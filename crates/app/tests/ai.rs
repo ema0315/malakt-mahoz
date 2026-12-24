@@ -15231,7 +15231,7 @@ fn cursor_replies_show_while_written_and_end_at_the_result_line(cx: &mut TestApp
         s.thinking_in_cli() && s.command_running() && s.streaming.is_none()
     });
     wait(cx, "書いている途中の返事", |s| {
-        s.streaming.as_deref() == Some("吾輩は")
+        s.streaming.as_deref() == Some("名前はまだ無い。\n\n吾輩は")
     });
     wait(cx, "返事", |s| !s.busy);
     assert!(started.elapsed() < Duration::from_secs(30));

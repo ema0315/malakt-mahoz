@@ -417,6 +417,48 @@ pub fn fake_acp_agent(dir: &std::path::Path) -> String {
 }
 
 #[cfg(unix)]
+pub fn acp_agent_that_looks_things_up(dir: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let update = |update: Value| json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "h3nd8wzr", "update": update}});
+    let chunk = |text: &str| {
+        update(
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}),
+        )
+    };
+    let script = format!(
+        "#!/bin/sh\n\
+         ends() {{ echo '{{\"jsonrpc\":\"2.0\",\"id\":'$1',\"result\":{{\"stopReason\":\"'$2'\"}}}}'; }}\n\
+         while IFS= read -r line; do\n\
+           id=$(printf '%s' \"${{line%%'\"params\"'*}}\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
+           case \"$line\" in\n\
+             *'\"optionId\":\"a\"'*) echo '{answer}'; ends $asked end_turn ;;\n\
+             *'\"optionId\":\"r\"'*) ends $asked cancelled ;;\n\
+             *'\"initialize\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"protocolVersion\":1}}}}' ;;\n\
+             *'\"session/new\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"sessionId\":\"h3nd8wzr\"}}}}' ;;\n\
+             *'\"session/prompt\"'*)\n\
+               asked=$id\n\
+               if [ -f \"$(dirname \"$0\")/cancels\" ]; then\n\
+                 echo '{first}'; sleep 0.3; ends $id cancelled\n\
+               else\n\
+                 echo '{first}'; echo '{tool}'; sleep 1; echo '{ask}'\n\
+               fi ;;\n\
+           esac\n\
+         done\n",
+        first = chunk("名前は"),
+        answer = chunk("まだ無い。"),
+        tool = update(json!({"sessionUpdate": "tool_call", "toolCallId": "q7xk2mvp", "title": "y9fz3wqd", "kind": "search"})),
+        ask = json!({"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": {
+            "sessionId": "h3nd8wzr", "toolCall": {"toolCallId": "q7xk2mvp", "title": "y9fz3wqd", "kind": "search"},
+            "options": [{"optionId": "a", "name": "Allow", "kind": "allow_once"},
+                        {"optionId": "r", "name": "Reject", "kind": "reject_once"}]}}),
+    );
+    let program = dir.join("h3nd8wzr-acp");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+#[cfg(unix)]
 pub fn set_in_the_last_acp_session(dir: &std::path::Path) -> Vec<(String, String)> {
     let said: Vec<Value> = std::fs::read_to_string(dir.join("said.jsonl"))
         .unwrap()

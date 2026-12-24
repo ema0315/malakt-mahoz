@@ -17,10 +17,19 @@ private func dated(_ date: Date?, day: Bool) -> String {
 }
 
 private extension EKCalendarItem {
-    var parted: Bool { (self as? EKEvent)?.isDetached ?? false }
+    var linkKey: String {
+        guard let event = self as? EKEvent, event.hasRecurrenceRules || event.isDetached else { return calendarItemIdentifier }
+        return "occurrence.\(Int64((event.occurrenceDate ?? event.startDate).timeIntervalSince1970)).\(calendarItemIdentifier)"
+    }
+
+    var rings: [Int] {
+        let from = (self as? EKEvent)?.startDate ?? (self as? EKReminder)?.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
+        let before = (alarms ?? []).compactMap { alarm in alarm.absoluteDate.map { at in from.map { $0.timeIntervalSince(at) } } ?? -alarm.relativeOffset }
+        return before.filter { $0 >= 0 && $0 <= 28 * 86_400 }.map { Int($0 / 60) }
+    }
 
     var entry: Record {
-        var made: Record = ["id": calendarItemIdentifier, "title": title ?? "", "description": notes ?? ""]
+        var made: Record = ["id": linkKey, "alarms": rings, "title": title ?? "", "description": notes ?? ""]
         if let event = self as? EKEvent {
             let start = event.startDate ?? Date()
             let end = event.endDate ?? start
@@ -129,26 +138,42 @@ struct CalendarPair: Codable, Equatable {
         calendars = store.calendars(for: kind)
     }
 
-    private func linked(_ key: String, _ calendar: String) -> EKCalendarItem? {
-        guard let item = store.calendarItem(withIdentifier: key), item.calendar?.calendarIdentifier == calendar,
-              reminders ? item is EKReminder : item is EKEvent, !item.hasRecurrenceRules, !item.parted else { return nil }
-        return item
+    private func alive(_ key: String) -> Bool {
+        let id = key.hasPrefix("occurrence.") ? key.split(separator: ".", maxSplits: 2).last.map(String.init) ?? key : key
+        return store.calendarItem(withIdentifier: id) != nil
     }
 
-    private func items(_ calendar: EKCalendar, _ links: [String: String]) async -> [EKCalendarItem] {
-        let found: [EKCalendarItem]
+    private func items(_ calendar: EKCalendar, _ links: [String: String]) async -> [String: EKCalendarItem] {
+        var made: [String: EKCalendarItem] = [:]
         if reminders {
-            found = await withCheckedContinuation { done in
+            let found: [EKReminder] = await withCheckedContinuation { done in
                 store.fetchReminders(matching: store.predicateForReminders(in: [calendar])) { found in done.resume(returning: found ?? []) }
             }
-        } else {
-            let begin = Calendar.current.startOfDay(for: Date())
-            let end = Calendar.current.date(byAdding: .day, value: 90, to: begin) ?? begin
-            found = store.events(matching: store.predicateForEvents(withStart: begin, end: end, calendars: [calendar]))
+            for item in found { made[item.linkKey] = item }
+            return made
         }
-        let near = found.filter { !$0.hasRecurrenceRules && !$0.parted }
-        let known = Set(near.map(\.calendarItemIdentifier))
-        return near + links.keys.filter { !known.contains($0) }.compactMap { linked($0, calendar.calendarIdentifier) }
+        let store = store
+        let today = Calendar.current.startOfDay(for: Date())
+        let last = Calendar.current.date(byAdding: .year, value: 4, to: today) ?? today
+        let old = links.keys.filter { $0.hasPrefix("occurrence.") }.compactMap { TimeInterval($0.split(separator: ".")[1]) }.min()
+        let first = old.map { Date(timeIntervalSince1970: $0 - 86_400) } ?? today
+        let (past, coming) = await Task.detached { () -> ([EKEvent], [EKEvent]) in
+            let read = { (from: Date, to: Date) in store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: [calendar])) }
+            return (first < today ? read(first, today) : [], read(today, last).sorted { $0.startDate < $1.startDate })
+        }.value
+        for event in past where links[event.linkKey] != nil { made[event.linkKey] = event }
+        var series = Set<String>()
+        for event in coming where event.startDate >= today || links[event.linkKey] != nil {
+            let name = (event.calendarItemExternalIdentifier ?? event.calendarItemIdentifier).components(separatedBy: "/RID=")[0]
+            let next = event.startDate >= today && (!(event.hasRecurrenceRules || event.isDetached) || series.insert(name).inserted)
+            if next || links[event.linkKey] != nil { made[event.linkKey] = event }
+        }
+        for key in links.keys where made[key] == nil {
+            guard let item = store.calendarItem(withIdentifier: key) as? EKEvent, item.calendar?.calendarIdentifier == calendar.calendarIdentifier,
+                  !item.hasRecurrenceRules, !item.isDetached else { continue }
+            made[key] = item
+        }
+        return made
     }
 
     func sync() {
@@ -173,27 +198,29 @@ struct CalendarPair: Codable, Equatable {
         let asked = profile
         var links = links(pair.calendar)
         let others = (kept(.event) + kept(.reminder)).map(\.calendar).filter { $0 != pair.calendar }
-        let elsewhere = others.flatMap { self.links($0).filter { store.calendarItem(withIdentifier: $0.key) != nil }.map(\.value) }
-        let found = await items(calendar, links).map(\.entry)
+        let elsewhere = others.flatMap { self.links($0).filter { alive($0.key) }.map(\.value) }
+        let found = await items(calendar, links)
         guard asked == m.profile, !m.locked else { throw CancellationError() }
         let made = try await m.send(native("agenda", [
             "kind": reminders ? "reminder" : "event", "workspace": pair.space, "writable": calendar.allowsContentModifications,
-            "items": found, "links": links, "elsewhere": elsewhere,
+            "items": found.values.map(\.entry).sorted { $0.text("start") < $1.text("start") }, "links": links, "elsewhere": elsewhere,
         ]), asked)
         links.merge(made.obj("links").compactMapValues { $0 as? String }) { _, new in new }
         m.prefs.set(links, forKey: ties(pair.calendar))
         for write in made.rows("writes") {
             let entry = write.obj("entry")
-            let old = write.selfID.isEmpty ? nil : linked(write.selfID, pair.calendar)
+            let rings = write["alarms"] as? [Int] ?? []
+            let old = write.selfID.isEmpty ? nil : found[write.selfID]
             if !write.selfID.isEmpty && old == nil { continue }
-            let key = reminders ? try remind(entry, old as? EKReminder, calendar) : try event(entry, old as? EKEvent, calendar)
+            let key = reminders ? try remind(entry, old as? EKReminder, calendar, rings) : try event(entry, old as? EKEvent, calendar, rings)
             links[key] = write.text("link")
+            if !write.selfID.isEmpty && key != write.selfID { links[write.selfID] = write.text("link") }
             m.prefs.set(links, forKey: ties(pair.calendar))
         }
         return (made["added"] as? Int ?? 0, made["updated"] as? Int ?? 0)
     }
 
-    private func remind(_ entry: Record, _ old: EKReminder?, _ place: EKCalendar) throws -> String {
+    private func remind(_ entry: Record, _ old: EKReminder?, _ place: EKCalendar, _ rings: [Int]) throws -> String {
         let made = old ?? EKReminder(eventStore: store)
         let parts: Set<Calendar.Component> = entry.text("due").count == 10 ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute]
         made.calendar = place
@@ -201,11 +228,12 @@ struct CalendarPair: Codable, Equatable {
         made.notes = entry.text("description")
         made.isCompleted = entry.flag("done")
         made.dueDateComponents = parsedDate(entry.text("due")).map { Calendar.current.dateComponents(parts, from: $0) }
+        if let due = parsedDate(entry.text("due")) { for before in rings { made.addAlarm(EKAlarm(absoluteDate: due.addingTimeInterval(Double(-before * 60)))) } }
         try store.save(made, commit: true)
-        return made.calendarItemIdentifier
+        return made.linkKey
     }
 
-    private func event(_ entry: Record, _ old: EKEvent?, _ place: EKCalendar) throws -> String {
+    private func event(_ entry: Record, _ old: EKEvent?, _ place: EKCalendar, _ rings: [Int]) throws -> String {
         guard let start = parsedDate(entry.text("start")), let end = parsedDate(entry.text("due")) else { throw Failure("「\(entry.text("title"))」の日時を読めませんでした") }
         let day = entry.text("start").count == 10
         let made = old ?? EKEvent(eventStore: store)
@@ -215,8 +243,9 @@ struct CalendarPair: Codable, Equatable {
         made.isAllDay = day
         made.startDate = start
         made.endDate = day ? Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: end) ?? end : end
+        for before in rings { made.addAlarm(EKAlarm(relativeOffset: Double(-before * 60))) }
         try store.save(made, span: .thisEvent, commit: true)
-        return made.calendarItemIdentifier
+        return made.linkKey
     }
 
     private func run(_ block: @escaping @MainActor () async throws -> Void) {

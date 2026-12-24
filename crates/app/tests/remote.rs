@@ -986,6 +986,21 @@ fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
     assert_eq!(refused.unwrap_err().to_string(), "このスマホは閲覧のみです");
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_phone_is_answered_by_an_agent_that_looks_things_up(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let command = common::acp_agent_that_looks_things_up(dir.path());
+    let provider = common::add_agent_command(cx, &command);
+    let bot = Bot::joined(cx);
+    let ask = agent("c1", provider, json!({"prompt": "吾輩は猫である"}));
+    let answer = during(cx, || bot.guest.ask(ask, WAIT).unwrap());
+    assert_eq!(answer, json!({"text": "名前は\n\nまだ無い。"}));
+}
+
 #[gpui_kit::test]
 fn a_phone_that_chose_cursor_is_answered_by_the_cursor_of_the_pc(cx: &mut TestAppContext) {
     let _one = alone();

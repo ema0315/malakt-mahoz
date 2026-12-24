@@ -13,6 +13,9 @@ pub const PROTOCOL_VERSION: u64 = 1;
 pub const MODELS_WAIT: Duration = Duration::from_secs(180);
 const AUTH_REQUIRED: i64 = -32000;
 const METHOD_NOT_FOUND: i64 = -32601;
+const LOOKING_UP: [&str; 3] = ["read", "search", "fetch"];
+const GO_ON: &str =
+    "使えないツールがありました。そのツールを使わずに、直前の依頼への答えの続きを書いてください。";
 const SIGN_INS_ALREADY_DONE: [&str; 2] = ["cached_token", "cursor_login"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,8 +58,10 @@ pub struct Turn {
     effort_set: bool,
     settings_set: usize,
     text: String,
-    calls: String,
-    used_own_tools: bool,
+    piece: usize,
+    view: String,
+    refused: Option<&'static str>,
+    went_on: bool,
     outcome: Option<Result<String, String>>,
     models: Vec<CatalogModel>,
     writes: Vec<String>,
@@ -110,8 +115,10 @@ impl Turn {
             effort_set: false,
             settings_set: 0,
             text: String::new(),
-            calls: String::new(),
-            used_own_tools: false,
+            piece: 0,
+            view: String::new(),
+            refused: None,
+            went_on: false,
             outcome: None,
             models: Vec::new(),
             writes: Vec::new(),
@@ -291,11 +298,15 @@ impl Turn {
         if self.waiting != waiting {
             return;
         }
+        self.prompt(&prompt);
+    }
+
+    fn prompt(&mut self, text: &str) {
         self.step = Step::Prompt;
         let session = self.session.clone();
         self.ask(
             "session/prompt",
-            json!({"sessionId": session, "prompt": [{"type": "text", "text": prompt}]}),
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}),
         );
     }
 
@@ -323,11 +334,46 @@ impl Turn {
     }
 
     fn reply_text(&self) -> String {
-        if self.used_own_tools {
-            format!("{}{}", self.calls, self.text)
-        } else {
-            self.text.clone()
+        let (before, last) = self.text.split_at(self.piece);
+        if self.piece > 0 && is_json(last) {
+            return format!("{}{last}", crate::cursor::fenced_calls(before));
         }
+        self.text.clone()
+    }
+
+    fn next_piece(&mut self) {
+        let whole = self.text[..crate::cursor::closed(&self.text)]
+            .trim_end()
+            .len();
+        self.text.truncate(whole);
+        if whole > 0 {
+            self.text.push_str("\n\n");
+        }
+        self.piece = self.text.len();
+    }
+
+    fn look(&mut self) {
+        let (before, last) = self.text.split_at(self.piece);
+        let hidden = self.piece > 0 && is_json(last);
+        self.view = crate::cursor::prose(if hidden { before } else { &self.text });
+    }
+
+    fn cancelled(&mut self) {
+        if !self.went_on {
+            self.went_on = true;
+            self.next_piece();
+            return self.prompt(GO_ON);
+        }
+        self.fail(match self.refused {
+            Some(what) => format!(
+                "{} は{what}を許可されなかったため、返事を途中でやめました",
+                self.name
+            ),
+            None => format!(
+                "{} が理由を知らせずに返事を途中でやめました。もう一度送ってください",
+                self.name
+            ),
+        });
     }
 
     fn respond(&mut self, message: &Value) {
@@ -416,7 +462,12 @@ impl Turn {
                 }
                 match result["stopReason"].as_str() {
                     Some("refusal") => self.fail(format!("{} が返事を断りました", self.name)),
-                    Some("cancelled") => self.fail(format!("{} が返事を止めました", self.name)),
+                    Some("cancelled") => self.cancelled(),
+                    Some("max_tokens" | "max_turn_requests") if self.text.trim().is_empty() => self
+                        .fail(format!(
+                            "{} が、答えを書く前に 1 回の長さの上限に達しました",
+                            self.name
+                        )),
                     _ => {
                         self.step = Step::Done;
                         self.outcome = Some(Ok(self.reply_text()));
@@ -432,15 +483,13 @@ impl Turn {
             Some("agent_message_chunk") => {
                 if let Some(text) = update["content"]["text"].as_str() {
                     self.text.push_str(text);
+                    self.look();
                 }
                 false
             }
             Some("agent_thought_chunk") => false,
             Some("tool_call") => {
-                self.used_own_tools = true;
-                self.calls
-                    .push_str(&crate::cursor::fenced_calls(&self.text));
-                self.text.clear();
+                self.next_piece();
                 true
             }
             Some("config_option_update") => {
@@ -454,10 +503,15 @@ impl Turn {
     }
 
     fn permission(&mut self, id: &Value, params: &Value) {
-        let reading = params["toolCall"]["kind"].as_str() == Some("read");
-        let kinds: &[&str] = if reading {
+        let asked = params["toolCall"]["kind"].as_str().unwrap_or_default();
+        let kinds: &[&str] = if LOOKING_UP.contains(&asked) {
             &["allow_once", "allow_always"]
         } else {
+            self.refused = Some(match asked {
+                "execute" => "コマンドの実行",
+                "edit" | "delete" | "move" => "ファイルの変更",
+                _ => "ツールの使用",
+            });
             &["reject_once", "reject_always"]
         };
         let options = params["options"].as_array().cloned().unwrap_or_default();
@@ -534,6 +588,11 @@ impl Turn {
     }
 }
 
+fn is_json(text: &str) -> bool {
+    let text = text.trim_start();
+    text.starts_with('{') || text.starts_with("```json")
+}
+
 fn sign_in_already_done(initialized: &Value) -> Option<String> {
     if let Some(method) = initialized["_meta"]["defaultAuthMethodId"].as_str() {
         return Some(method.to_owned());
@@ -596,11 +655,7 @@ impl Follow for Turn {
     }
 
     fn shown(&self) -> &str {
-        let text = match self.text.find(&format!("```{}", crate::wire::CURSOR_FENCE)) {
-            Some(at) => &self.text[..at],
-            None => &self.text,
-        };
-        text.trim()
+        &self.view
     }
 
     fn done(&self) -> bool {
@@ -1105,43 +1160,140 @@ mod tests {
     }
 
     #[test]
-    fn permissions_allow_reading_and_refuse_the_rest() {
-        let mut turn = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
-        started(&mut turn);
-        sent(&mut turn);
-        let ask = |id: u64, kind: &str| {
-            json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": {
-                "sessionId": "h3nd8wzr", "toolCall": {"toolCallId": "q7xk2mvp", "kind": kind},
-                "options": [{"optionId": "a", "name": "Allow", "kind": "allow_once"},
-                            {"optionId": "r", "name": "Reject", "kind": "reject_once"}]}})
-            .to_string()
-        };
-        turn.line(&ask(7, "read"));
-        turn.line(&ask(8, "execute"));
+    fn permissions_allow_looking_things_up_and_refuse_the_rest() {
+        let mut turn = prompted();
+        for (kind, picked) in [
+            ("read", "a"),
+            ("search", "a"),
+            ("fetch", "a"),
+            ("execute", "r"),
+            ("edit", "r"),
+            ("delete", "r"),
+            ("other", "r"),
+        ] {
+            turn.line(&asks_to_use(7, kind));
+            assert_eq!(
+                sent(&mut turn)[0],
+                json!({"jsonrpc": "2.0", "id": 7, "result": {"outcome": {"outcome": "selected", "optionId": picked}}}),
+                "{kind}"
+            );
+        }
         turn.line(
             &json!({"jsonrpc": "2.0", "id": 9, "method": "fs/read_text_file", "params": {}})
                 .to_string(),
         );
         let answers = sent(&mut turn);
-        assert_eq!(
-            answers[0],
-            json!({"jsonrpc": "2.0", "id": 7, "result": {"outcome": {"outcome": "selected", "optionId": "a"}}})
-        );
-        assert_eq!(answers[1]["result"]["outcome"]["optionId"], "r");
-        assert_eq!(answers[2]["id"], 9);
-        assert_eq!(answers[2]["error"]["code"], METHOD_NOT_FOUND);
+        assert_eq!(answers[0]["id"], 9);
+        assert_eq!(answers[0]["error"]["code"], METHOD_NOT_FOUND);
     }
 
-    #[test]
-    fn text_before_the_agents_own_tool_is_dropped() {
+    fn prompted() -> Turn {
         let mut turn = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
         started(&mut turn);
         sent(&mut turn);
+        turn
+    }
+
+    fn own_tool(kind: &str) -> String {
+        update(
+            json!({"sessionUpdate": "tool_call", "toolCallId": "q7xk2mvp", "title": "h3nd8wzr", "kind": kind}),
+        )
+    }
+
+    fn asks_to_use(id: u64, kind: &str) -> String {
+        json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": {
+            "sessionId": "h3nd8wzr", "toolCall": {"toolCallId": "q7xk2mvp", "kind": kind},
+            "options": [{"optionId": "a", "name": "Allow", "kind": "allow_once"},
+                        {"optionId": "r", "name": "Reject", "kind": "reject_once"}]}})
+        .to_string()
+    }
+
+    #[test]
+    fn text_before_the_agents_own_tool_stays_with_the_answer() {
+        let mut turn = prompted();
         turn.line(&chunk("名前はまだ無い。"));
-        turn.line(&update(json!({"sessionUpdate": "tool_call", "toolCallId": "q7xk2mvp", "title": "Read", "kind": "read"})));
+        turn.line(&own_tool("search"));
+        assert_eq!(turn.shown(), "名前はまだ無い。");
         turn.line(&chunk("吾輩は猫である。"));
+        let whole = "名前はまだ無い。\n\n吾輩は猫である。";
+        assert_eq!(turn.shown(), whole);
         turn.line(&reply(2, json!({"stopReason": "end_turn"})));
-        assert_eq!(turn.outcome(), Some(&Ok("吾輩は猫である。".to_owned())));
+        assert_eq!(turn.outcome(), Some(&Ok(whole.to_owned())));
+    }
+
+    #[test]
+    fn a_json_answer_after_the_agents_own_tool_is_returned_alone() {
+        let mut turn = prompted();
+        turn.line(&chunk("名前はまだ無い。"));
+        turn.line(&own_tool("fetch"));
+        turn.line(&chunk("{\"tool\":\"list_tasks\"}"));
+        assert_eq!(turn.shown(), "名前はまだ無い。");
+        turn.line(&reply(2, json!({"stopReason": "end_turn"})));
+        let answer = "{\"tool\":\"list_tasks\"}".to_owned();
+        assert_eq!(turn.outcome(), Some(&Ok(answer)));
+    }
+
+    #[test]
+    fn a_turn_cancelled_by_a_refused_tool_goes_on_without_it() {
+        let mut turn = prompted();
+        turn.line(&chunk("名前は"));
+        turn.line(&own_tool("execute"));
+        turn.line(&asks_to_use(7, "execute"));
+        sent(&mut turn);
+        turn.line(&reply(2, json!({"stopReason": "cancelled"})));
+        assert!(!turn.done());
+        let next = sent(&mut turn);
+        assert_eq!(next[0]["method"], "session/prompt");
+        assert_eq!(next[0]["params"]["sessionId"], "h3nd8wzr");
+        assert_eq!(next[0]["params"]["prompt"][0]["text"], GO_ON);
+        turn.line(&chunk("まだ無い。"));
+        turn.line(&reply(3, json!({"stopReason": "end_turn"})));
+        assert_eq!(turn.outcome(), Some(&Ok("名前は\n\nまだ無い。".to_owned())));
+    }
+
+    #[test]
+    fn a_turn_cancelled_again_ends_with_the_reason_and_keeps_its_text_shown() {
+        let ended = |refused: Option<&str>| {
+            let mut turn = prompted();
+            turn.line(&chunk("名前は"));
+            if let Some(kind) = refused {
+                turn.line(&asks_to_use(7, kind));
+            }
+            turn.line(&reply(2, json!({"stopReason": "cancelled"})));
+            turn.line(&reply(3, json!({"stopReason": "cancelled"})));
+            assert_eq!(turn.shown(), "名前は");
+            turn.outcome().unwrap().clone().unwrap_err()
+        };
+        for (kind, what) in [
+            ("execute", "コマンドの実行"),
+            ("edit", "ファイルの変更"),
+            ("other", "ツールの使用"),
+        ] {
+            assert_eq!(
+                ended(Some(kind)),
+                format!("k3vn8rtc は{what}を許可されなかったため、返事を途中でやめました")
+            );
+        }
+        assert_eq!(
+            ended(None),
+            "k3vn8rtc が理由を知らせずに返事を途中でやめました。もう一度送ってください"
+        );
+    }
+
+    #[test]
+    fn a_turn_over_its_limit_keeps_the_answer_or_tells_the_reason() {
+        let mut turn = prompted();
+        turn.line(&chunk("名前は"));
+        turn.line(&reply(2, json!({"stopReason": "max_tokens"})));
+        assert_eq!(turn.outcome(), Some(&Ok("名前は".to_owned())));
+        let mut empty = prompted();
+        empty.line(&reply(2, json!({"stopReason": "max_turn_requests"})));
+        assert_eq!(
+            empty.outcome(),
+            Some(&Err(
+                "k3vn8rtc が、答えを書く前に 1 回の長さの上限に達しました".to_owned()
+            ))
+        );
     }
 
     #[test]

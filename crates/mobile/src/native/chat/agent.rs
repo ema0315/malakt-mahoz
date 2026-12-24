@@ -245,6 +245,30 @@ mod tests {
         room.far.front.hold.store(false, Ordering::SeqCst);
     }
 
+    fn told(chat: &Value) -> Vec<&str> {
+        let rows = chat["history"].as_array().unwrap().iter();
+        rows.map(|row| row["t"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn an_agent_that_ends_midway_leaves_the_message_its_text_and_the_reason_in_the_chat() {
+        let mut room = room();
+        *room.far.front.fails.lock().unwrap() = Some("b4hq9n\nk7vd2x".into());
+        let chat = open(&room.s, &room.bot, None, None, None).unwrap();
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let web = ureq::Agent::new_with_defaults();
+        say(&mut room.s, chat, room.v.clone(), &web).unwrap();
+        let chat = open(&room.s, &room.bot, Some(id), None, None).unwrap();
+        assert_eq!(told(&chat), ["吾輩は猫である。", "吾輩は", "b4hq9n"]);
+        assert_eq!(chat["history"][2]["k"], "error");
+        *room.far.front.fails.lock().unwrap() = None;
+        let chat = say(&mut room.s, chat, room.v.clone(), &web).unwrap();
+        assert_eq!(chat["history"][4]["t"], "名前はまだ無い。");
+        let prompt = room.far.ran()[1]["prompt"].clone();
+        let prompt = prompt.as_str().unwrap();
+        assert!(prompt.contains("吾輩は") && !prompt.contains("b4hq9n"));
+    }
+
     #[test]
     fn asking_for_the_models_again_reads_them_anew_on_the_pc() {
         let mut room = room();
@@ -264,7 +288,7 @@ mod tests {
         let saying = std::thread::spawn(move || {
             let mut s = Store::open(path).unwrap();
             let web = ureq::Agent::new_with_defaults();
-            say(&mut s, chat, v, &web).unwrap_err().to_string()
+            say(&mut s, chat, v, &web).unwrap()
         });
         until("途中の文が出る", || {
             work::watch(&id, 0)["text"] == "吾輩は"
@@ -273,7 +297,8 @@ mod tests {
         pc::Command::Forget { id: pc.clone() }
             .run(&mut room.s)
             .unwrap();
-        assert_eq!(saying.join().unwrap(), work::REMOVED);
+        let chat = saying.join().unwrap();
+        assert_eq!(told(&chat), ["吾輩は猫である。", "吾輩は", work::REMOVED]);
         assert_eq!(room.far.front.stops.lock().unwrap().len(), 1);
         let wait = pc::Now::Wait {
             id: pc,
