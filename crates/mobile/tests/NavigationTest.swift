@@ -1281,10 +1281,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("PC chosen for the agent") { (try? await setting("AiShell").text("text")) == "自動" }
         await rest()
         m.settings("AiModel")
-        await seek("page-nav:Ai")
+        await seek("dialog-close")
         await tap("service")
         await wait("agents added on the PC") { m.services().contains { $0.text("name") == "c8j3yp" } }
         await tap("service:" + service)
+        await wait("agent chosen in the settings") { Seat(m: m).served().id == service }
         await tap("model")
         await seek("model:y9fz3wqd", 60)
         await capture("acp-models")
@@ -2061,7 +2062,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for name in ["q9st7b", "plan.q9st7b", "option.openai.q9st7b"] { try store.write(name, nil) }
         try store.write(key, nil)
         m.settings("AiModel")
-        await seek("page-nav:Ai")
+        await seek("dialog-close")
         await tap("service")
         await tap("service:openai")
         check(Seat(m: m).served().id == "openai", "chosen service")
