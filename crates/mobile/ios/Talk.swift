@@ -207,6 +207,12 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         }) { message }
     }
 
+    func pick(_ option: String) {
+        guard !running, pending == nil else { return }
+        sent = option
+        start { option }
+    }
+
     func deliver(_ text: String) {
         fresh = true
         let target = m.profile

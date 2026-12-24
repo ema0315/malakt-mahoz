@@ -6,6 +6,7 @@ use malakt_core::{lock, new_id, now_ms, reactions, Store};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
+    path::Path,
     sync::{
         atomic::{AtomicU64, Ordering},
         Mutex, MutexGuard, PoisonError,
@@ -100,6 +101,24 @@ fn history(s: &Store, id: &str, bot: &str) -> Result<Vec<Value>> {
     );
     let items = data["items"].as_array().context("会話を開けません")?;
     Ok(items.clone())
+}
+
+pub(super) fn copy_file(
+    s: &Store,
+    id: &str,
+    bot: &str,
+    (at, n): (usize, usize),
+    to: &Path,
+) -> Result<()> {
+    let items = history(s, id, bot)?;
+    let file = items.get(at).map(|item| &item["f"][n]);
+    let file = file.context("会話が変わりました。開き直してください")?;
+    let name = file["name"].as_str().unwrap_or_default();
+    let from = Path::new(file["path"].as_str().unwrap_or_default());
+    ensure!(from.is_file(), "「{name}」のファイルが見つかりません");
+    let mut from = std::fs::File::open(from)?;
+    std::io::copy(&mut from, &mut std::fs::File::create_new(to)?)?;
+    Ok(())
 }
 
 fn spoken(items: &[Value]) -> Vec<&Value> {

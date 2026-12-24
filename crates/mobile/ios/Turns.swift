@@ -1,0 +1,301 @@
+import SwiftUI
+
+private let PICTURE: CGFloat = 160
+
+struct StepLine: View {
+    let text: String
+    let state: String
+    let detail: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        HStack(alignment: .top, spacing: s(2)) {
+            ZStack { mark }.frame(height: rem(Size.XS * 1.618))
+            VStack(alignment: .leading, spacing: 0) {
+                Txt(text, size: Size.XS)
+                if !detail.isEmpty { Txt(detail, size: Size.XS, color: state == "denied" ? C.mutedText : C.danger) }
+            }
+            .wide()
+        }
+    }
+
+    @ViewBuilder private var mark: some View {
+        switch state {
+        case "running": Spinner(s(3))
+        case "done": Icon("check", size: s(3), tint: C.success)
+        case "denied": Icon("ban", size: s(3), tint: C.mutedText)
+        default: Icon("x", size: s(3), tint: C.danger)
+        }
+    }
+}
+
+struct Turned: View {
+    static let kinds: Set<String> = ["error", "choices", "refs", "files", "agent", "talk", "thread", "agents"]
+    @ObservedObject var m: Mobile
+    @ObservedObject var talk: Talk
+    let bot: Record
+    let row: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        shape.ink(nil).environment(\.halo, nil)
+    }
+
+    @ViewBuilder private var shape: some View {
+        switch row.text("kind") {
+        case "error": Fault(m: m, text: row.text("text"))
+        case "choices": Options(m: m, talk: talk, row: row)
+        case "refs": SentRefs(m: m, talk: talk, rows: row.rows("rows"))
+        case "files": SentFiles(m: m, talk: talk, at: row.int("at"), rows: row.rows("rows"))
+        case "agent": Continue(m: m, row: row)
+        case "talk":
+            Replied(m: m, row: row, icon: "terminal", end: "chevron-right", copies: "返事をコピー", open: { m.exchange(talk, bot, row) }) {
+                if last { Continue(m: m, row: row) }
+            }
+        case "thread":
+            Replied(m: m, row: row, icon: row.flag("failed") ? "circle-x" : "circle-check", end: "", copies: "結果をコピー", open: { m.openChat(talk.bot, row.text("chat")) }) { EmptyView() }
+        default: Batch(m: m, talk: talk, row: row)
+        }
+    }
+
+    private var last: Bool { talk.history.last { $0.text("kind") == "talk" && $0.runID == row.runID }?.int("at") == row.int("at") }
+}
+
+private extension Dictionary where Key == String, Value == Any {
+    var runID: String { "\(obj("run").text("cli"))/\(obj("run").selfID)" }
+    var place: Int { int("n") }
+}
+
+private struct Fault: View {
+    let m: Mobile
+    let text: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        Txt(text, color: C.dangerText)
+            .wide()
+            .padding(.horizontal, s(2)).padding(.vertical, s(1))
+            .tap("turn-error", hold: { m.layers.menu($0, [Choice("エラーをコピー", "copy") { m.copy(text, "コピーしました") }], .free) }, run: {})
+            .pane(Round.md, tint: C.danger, inset: false)
+    }
+}
+
+private struct Options: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var talk: Talk
+    let row: Record
+
+    var body: some View {
+        let open = row.flag("open") && m.writes && !talk.running && talk.pending == nil
+        let options = row.rows("options")
+        Wrap {
+            ForEach(Array(options.indices), id: \.self) { at in
+                let text = options[at].text("text")
+                Btn(text, options[at].flag("on") ? "check" : "", tag: "choice:\(text)", enabled: open, whole: true) { talk.pick(text) }
+            }
+        }
+        .wide()
+    }
+}
+
+private struct Chip: View {
+    let icon: String
+    let name: String
+    let tag: String
+    var tint: Color? = nil
+    let run: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(1.5)) {
+            Icon(icon, size: s(4), tint: tint ?? C.foreground)
+            Txt(name, lines: 1)
+        }
+        .padding(.horizontal, s(2))
+        .frame(height: s(8))
+        .press(tag, label: name, active: C.pressed, corner: Round.lg, run: run)
+        .pane(Round.lg, thick: .menu, inset: false)
+    }
+}
+
+private struct SentRefs: View {
+    let m: Mobile
+    let talk: Talk
+    let rows: [Record]
+
+    var body: some View {
+        Wrap(gap: s(1), end: true) {
+            ForEach(Array(rows.indices), id: \.self) { at in
+                let one = rows[at]
+                Chip(icon: one.text("icon"), name: one.text("name"), tag: "ref:\(one.text("name"))", tint: hue(one.text("tint"), C.foreground)) {
+                    if let go = one.maybe("go") { m.go(go) } else { talk.fault = one.text("gone") }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+private struct SentFiles: View {
+    let m: Mobile
+    let talk: Talk
+    let at: Int
+    let rows: [Record]
+
+    var body: some View {
+        Wrap(gap: s(1), end: true) {
+            ForEach(rows, id: \.place) { SentFile(m: m, chat: talk.id, bot: talk.bot, at: at, one: $0) }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+private struct SentFile: View {
+    let m: Mobile
+    let chat: String
+    let bot: String
+    let at: Int
+    let one: Record
+    @State private var image: UIImage?
+    @Environment(\.look) private var look
+
+    private var name: String { one.text("name") }
+    private var key: String { "\(m.profile).\(chat).\(at).\(one.place)" }
+    private var ask: Record { native("chat_file", ["id": chat, "bot": bot, "at": at, "n": one.place]) }
+
+    var body: some View {
+        let _ = look
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+                    .frame(width: u(PICTURE), height: u(PICTURE))
+                    .clipShape(RoundedRectangle(cornerRadius: Round.lg, style: .circular))
+                    .overlay(Frame(color: C.border, corner: Round.lg))
+                    .contentShape(Rectangle())
+                    .tap("file:\(name)", label: name) { m.openFile(ask, name) }
+            } else {
+                Chip(icon: one.text("icon"), name: name, tag: "file:\(name)") { m.openFile(ask, name) }
+            }
+        }
+        .task(id: key) {
+            image = Pictures.ready(key)
+            if image == nil && one.flag("image") { image = try? await Pictures.load(m, key, ask) }
+        }
+    }
+}
+
+private struct Continue: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+
+    var body: some View {
+        if m.mirrored && m.writes {
+            Btn("\(row.text("name")) で続ける", "terminal", tag: "continue-run") {
+                m.run { [m] in
+                    let made = try await m.send(native("continue_run", ["run": row.obj("run")]))
+                    m.window.terminal.show(m, made.text("pc"), made.int("terminal"), row.text("name"))
+                    m.window.go(Place("terminal"))
+                }
+            }
+        }
+    }
+}
+
+private struct Replied<More: View>: View {
+    let m: Mobile
+    let row: Record
+    let icon: String
+    let end: String
+    let copies: String
+    let open: () -> Void
+    @ViewBuilder let more: () -> More
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let failed = row.flag("failed")
+        let blocks = row.rows("prose")
+        VStack(alignment: .leading, spacing: s(2)) {
+            head.frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 0) {
+                if blocks.isEmpty { Txt(row.text("text"), color: failed ? C.danger : nil) } else { Prose(m, blocks, wide: true) }
+            }
+            .wide()
+            .padding(.leading, s(3))
+            .overlay(alignment: .leading) { (failed ? C.danger : C.border).frame(width: 2) }
+            .padding(.leading, s(2))
+            .tap("reply", hold: { m.layers.menu($0, [Choice(copies, "copy") { m.copy(row.text("text"), "コピーしました") }], .free) }, run: {})
+            more()
+        }
+    }
+
+    private var head: some View {
+        HStack(spacing: s(1.5)) {
+            Icon(icon, size: s(3.5), tint: icon == "circle-x" ? C.danger : icon == "circle-check" ? C.success : C.mutedText)
+            Quiet(row.text("title"), lines: 1)
+            if !row.text("time").isEmpty { Txt(row.text("time"), size: Size.XS, color: C.mutedText, mono: true, lines: 1) }
+            if !end.isEmpty { Icon(end, size: s(3.5), tint: C.mutedText) }
+        }
+        .padding(.horizontal, s(2))
+        .frame(minHeight: s(7))
+        .press("open:\(row.text("title"))", label: row.text("title"), active: C.pressed, corner: Round.md, run: open)
+    }
+}
+
+private struct Batch: View {
+    let m: Mobile
+    let talk: Talk
+    let row: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let jobs = row.rows("rows")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: s(2)) {
+                Icon("terminal", size: s(3), tint: row.flag("failed") ? C.danger : C.mutedText)
+                Txt(row.text("text"), size: Size.XS, lines: 1).layoutPriority(1)
+                Quiet(row.text("note"), lines: 1).wide()
+            }
+            .padding(.horizontal, s(2)).padding(.vertical, s(1))
+            ForEach(Array(jobs.indices), id: \.self) { line(jobs[$0]) }
+        }
+        .pane(Round.menu)
+    }
+
+    private func line(_ job: Record) -> some View {
+        HStack(alignment: .top, spacing: s(2)) {
+            StepLine(text: job.text("name"), state: job.text("state"), detail: job.text("detail"))
+            if !job.text("time").isEmpty { Txt(job.text("time"), size: Size.XS, color: C.mutedText, mono: true, lines: 1) }
+        }
+        .padding(.horizontal, s(2)).padding(.vertical, s(1))
+        .press("job:\(job.text("name"))", label: job.text("name")) {
+            if let go = job.maybe("go") { m.go(go) } else { talk.fault = job.text("gone") }
+        }
+        .topLine()
+    }
+}
+
+private extension Mobile {
+    func exchange(_ talk: Talk, _ bot: Record, _ row: Record) {
+        let said = talk.history.filter { $0.text("kind") == "talk" && $0.runID == row.runID }
+        layers.dialog("\(bot.text("name")) ⇄ \(row.text("name"))") { [self] _ in
+            ForEach(Array(said.indices), id: \.self) { at in
+                Quiet(bot.text("name"))
+                Txt(said[at].text("asked"))
+                    .padding(.horizontal, s(4)).padding(.vertical, s(2))
+                    .background(C.secondary, in: RoundedRectangle(cornerRadius: u(18), style: .circular))
+                Quiet(said[at].text("name"))
+                Prose(self, said[at].rows("prose"), wide: true)
+                    .wide()
+                    .padding(.horizontal, s(4)).padding(.vertical, s(3))
+                    .overlay(Frame(color: C.border, corner: u(18)))
+            }
+            Continue(m: self, row: row)
+        }
+    }
+}

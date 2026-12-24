@@ -10,7 +10,7 @@ use malakt_core::Store;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -133,6 +133,62 @@ fn fill(s: &mut Store) -> Result<()> {
     Ok(())
 }
 
+fn painting() -> Vec<u8> {
+    const SIDE: u32 = 96;
+    let size = 54 + SIDE * SIDE * 3;
+    let mut data = b"BM".to_vec();
+    for part in [size, 0, 54, 40, SIDE, SIDE, 1 | 24 << 16, 0, 0, 0, 0, 0, 0] {
+        data.extend(part.to_le_bytes());
+    }
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            data.extend([200 - y as u8, 90 + x as u8, 60 + (x + y) as u8 / 2]);
+        }
+    }
+    data
+}
+
+fn turns(path: &Path) -> Result<String> {
+    let mut s = Store::open(path)?;
+    let bot = s.main_ai_bot()?.id;
+    let task = s.add_task_in(None, "どこで生れたか")?.id;
+    let picture = path.with_file_name("h7wq3z.bmp");
+    std::fs::write(&picture, painting())?;
+    let run = json!({"cli": "claude", "id": "fj48a6", "shell": "", "dir": ""});
+    let id = malakt_core::new_id();
+    let items = json!([
+        {"k": "refs", "refs": [
+            {"kind": "task", "id": task, "name": "q7xk2m"},
+            {"kind": "task", "id": "m5zg7q", "name": "k92cvb"},
+        ]},
+        {"k": "files", "f": [
+            {"name": "h7wq3z.bmp", "path": picture, "image": true},
+            {"name": "b8nq3v.txt", "path": "", "image": false},
+        ]},
+        {"k": "user", "t": "吾輩は猫である。", "from": "p3v8rk", "ed": true},
+        {"k": "tool", "t": "q3w8rn", "s": "done", "d": null, "span": [1000, 3000]},
+        {"k": "tool", "t": "c5drx9", "s": "failed", "d": "h8mk45", "span": [3000, 66000]},
+        {"k": "talk", "run": run, "p": "どこで生れたか", "r": "とんと**見当**がつかぬ"},
+        {"k": "agents", "id": "u3tq94", "jobs": [
+            {"t": "xf84kn", "cli": "claude", "task": task, "s": "done", "d": null, "span": [0, 5000]},
+            {"t": "b2m6tc", "cli": "claude", "task": "", "s": "failed", "d": "y9fz3w", "span": [null, null]},
+        ]},
+        {"k": "thread", "chat": "", "t": "9afhv7", "reply": "薄暗いじめじめした所で", "e": null, "ms": 4000},
+        {"k": "error", "t": "mv83bz"},
+        {"k": "assistant", "t": "名前はまだ無い。"},
+        {"k": "choices", "c": ["y64ncr", "rsv9ct"]},
+    ]);
+    let chat = json!({"id": id, "bot": bot, "turns": [], "items": items});
+    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))?;
+    let entry = json!({
+        "id": id, "bot": bot, "title": "t6xw4h", "preview": "名前はまだ無い。",
+        "updated": malakt_core::now_ms(), "task": null
+    });
+    let all = json!({"current": id, "chats": [entry]});
+    s.set_setting("ai.chats", Some(&all.to_string()))?;
+    Ok(id)
+}
+
 pub fn run(what: &str) -> Result<Value> {
     let mut open = held(&OPEN);
     if open.is_none() {
@@ -151,6 +207,11 @@ pub fn run(what: &str) -> Result<Value> {
             return Ok(json!({}));
         }
         _ => {}
+    }
+    if what == "turns" {
+        let id = turns(&open.desk.path)?;
+        tell_changed();
+        return Ok(json!({"chat": id}));
     }
     let desk = open.desk.clone();
     let host = open.host.as_ref().context("PC がありません")?;
@@ -470,7 +531,7 @@ impl Room {
             }
             return Ok(self.mind());
         }
-        if what == "open" {
+        if matches!(what, "open" | "resume") {
             self.next += 1;
             let tab = Tab {
                 name: format!("w4n9zt{}", self.next),

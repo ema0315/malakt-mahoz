@@ -568,7 +568,10 @@ fn a_run_of_tools_is_one_row_between_the_messages() {
     let talk = see(&mut s, json!({"view":"talk","bot":bot,"id":id}));
     assert_eq!(texts(&talk["rows"], "kind"), ["time", "me", "tools", "bot"]);
     assert_eq!(talk["rows"][2]["text"], "ツール 2 件");
-    assert_eq!(talk["rows"][2]["rows"], json!(["q7xk2m", "t4hz9w"]));
+    assert_eq!(
+        texts(&talk["rows"][2]["rows"], "text"),
+        ["q7xk2m", "t4hz9w"]
+    );
     assert_eq!(talk["rows"][3]["model"], "b8nq3v");
 }
 
@@ -780,7 +783,7 @@ fn an_answered_proposal_shows_what_was_done_or_refused() {
         ["time", "me", "bot", "tools", "note", "bot", "note"]
     );
     assert_eq!(rows[2]["text"], "名前はまだ無い。");
-    assert_eq!(rows[3]["rows"], json!(["q7xk2m"]));
+    assert_eq!(texts(&rows[3]["rows"], "text"), ["q7xk2m"]);
     assert_eq!(rows[4]["text"], "続ける");
     assert_eq!(rows[6]["text"], "拒否しました");
 }
@@ -843,56 +846,120 @@ fn the_list_of_reactions_is_grouped_and_found_by_name() {
     assert_eq!(found["groups"], json!([{"name":"","rows":["👍"]}]));
 }
 
+fn desktop_chat(s: &mut Store, items: Value) -> Value {
+    let bot = s.main_ai_bot().unwrap().id;
+    let id = malakt_core::model::new_id();
+    let chat = json!({"id":id,"bot":bot,"turns":[],"items":items});
+    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+        .unwrap();
+    see(s, json!({"view":"talk","bot":bot,"id":id}))["rows"].clone()
+}
+
 #[test]
 fn everything_a_desktop_chat_holds_has_a_row() {
     let mut s = store();
-    let bot = s.main_ai_bot().unwrap().id;
-    let id = malakt_core::model::new_id();
-    let chat = json!({"id":id,"bot":bot,"turns":[],"items":[
-        {"k":"refs","refs":[{"kind":"task","id":"m5zg7q","name":"q7xk2m"}]},
-        {"k":"files","f":[{"name":"t4hz9w.png","path":"","image":true},{"name":"b8nq3v.txt","path":"","image":false}]},
-        {"k":"user","t":"吾輩は猫である。"},
-        {"k":"tool","t":"c5drx9","s":"failed","d":"h8mk45"},
-        {"k":"agent","run":{"cli":"r26bg9","id":"fj48a6"}},
-        {"k":"talk","run":{"cli":"r26bg9","id":"fj48a6"},"p":"どこで生れたか","r":"とんと見当がつかぬ"},
-        {"k":"agents","id":"u3tq94","jobs":[{"t":"xf84kn"},{"t":"b2m6tc"}]},
-        {"k":"thread","chat":"gz5shq","t":"9afhv7","reply":"薄暗いじめじめした所で","e":null},
-        {"k":"notice","t":"f4tm8y"},
-        {"k":"error","t":"mv83bz"},
-        {"k":"assistant","t":"名前はまだ無い。"},
-        {"k":"choices","c":["y64ncr","rsv9ct"]}
-    ]});
-    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
-        .unwrap();
-    let talk = see(&mut s, json!({"view":"talk","bot":bot,"id":id}));
-    let rows: Vec<(&str, &str)> = talk["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| (r["kind"].as_str().unwrap(), r["text"].as_str().unwrap()))
-        .collect();
+    let task = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    let space = s.create_workspace(None, "w4n9zt").unwrap().id;
+    let run = json!({"cli":"claude","id":"fj48a6","shell":"","dir":""});
+    let rows = desktop_chat(
+        &mut s,
+        json!([
+            {"k":"refs","refs":[
+                {"kind":"task","id":task,"name":"q7xk2m"},
+                {"kind":"workspace","id":space,"name":"w4n9zt"},
+                {"kind":"task","id":"m5zg7q","name":"k92cvb"}
+            ]},
+            {"k":"files","f":[
+                {"name":"t4hz9w.png","path":"","image":true},
+                {"name":"b8nq3v.txt","path":"","image":false}
+            ]},
+            {"k":"user","t":"吾輩は猫である。","from":"p3v8rk","ed":true},
+            {"k":"tool","t":"q3w8rn","s":"done","d":null,"span":[1000,3000]},
+            {"k":"tool","t":"c5drx9","s":"failed","d":"h8mk45","span":[3000,66000]},
+            {"k":"tool","t":"z4w9tn","s":"denied","d":null},
+            {"k":"agent","run":run},
+            {"k":"talk","run":run,"p":"どこで生れたか","r":"とんと見当がつかぬ"},
+            {"k":"agents","id":"u3tq94","jobs":[
+                {"t":"xf84kn","task":task,"s":"done","d":null,"span":[0,5000]},
+                {"t":"b2m6tc","task":"m5zg7q","s":"failed","d":"y9fz3w","span":[null,null]}
+            ]},
+            {"k":"thread","chat":"gz5shq","t":"9afhv7","reply":"薄暗いじめじめした所で","e":null,"ms":4000},
+            {"k":"thread","chat":"gz5shq","t":"r26bg9","reply":"","e":"n4vk7s","ms":0},
+            {"k":"notice","t":"f4tm8y"},
+            {"k":"error","t":"mv83bz"}
+        ]),
+    );
     assert_eq!(
-        rows,
+        texts(&rows, "kind"),
         [
-            ("me", "「q7xk2m」"),
-            ("me", "「t4hz9w.png」「b8nq3v.txt」"),
-            ("me", "吾輩は猫である。"),
-            ("tools", "ツール 1 件"),
-            ("tools", "r26bg9 の会話: fj48a6"),
-            ("tools", "r26bg9 の会話: fj48a6"),
-            ("tools", "エージェントに並列で頼んだ作業: 2 件"),
-            ("tools", "9afhv7"),
-            ("note", "f4tm8y"),
-            ("note", "mv83bz"),
-            ("bot", "名前はまだ無い。"),
-            ("note", "y64ncr / rsv9ct"),
+            "refs", "files", "me", "tools", "agent", "talk", "agents", "thread", "thread", "note",
+            "error"
         ]
     );
-    let inside = |at: usize| &talk["rows"][at]["rows"];
-    assert_eq!(inside(3), &json!(["c5drx9: h8mk45"]));
-    assert_eq!(inside(5), &json!(["どこで生れたか", "とんと見当がつかぬ"]));
-    assert_eq!(inside(6), &json!(["xf84kn", "b2m6tc"]));
-    assert_eq!(inside(7), &json!(["薄暗いじめじめした所で"]));
+    let refs = &rows[0]["rows"];
+    assert_eq!(texts(refs, "name"), ["q7xk2m", "w4n9zt", "k92cvb"]);
+    assert_eq!(refs[0]["go"], json!({"go":"task","id":task}));
+    assert_eq!(refs[1]["go"], json!({"go":"list","scope":space}));
+    assert_eq!(refs[2]["gone"], "タスク「k92cvb」は削除されています");
+    assert_eq!(texts(&rows[1]["rows"], "icon"), ["file-image", "file-text"]);
+    assert_eq!(rows[1]["rows"][0]["image"], true);
+    assert_eq!(
+        (&rows[2]["from"], &rows[2]["edited"]),
+        (&json!("p3v8rk"), &json!(true))
+    );
+    assert_eq!(rows[3]["text"], "ツール 3 件");
+    assert_eq!(rows[3]["time"], "1分5秒");
+    assert_eq!(rows[3]["failed"], true);
+    assert_eq!(
+        rows[3]["rows"],
+        json!([
+            {"text":"q3w8rn","state":"done","detail":null},
+            {"text":"c5drx9","state":"failed","detail":"h8mk45"},
+            {"text":"z4w9tn","state":"denied","detail":"拒否しました"}
+        ])
+    );
+    assert_eq!(rows[4]["name"], "Claude Code");
+    assert_eq!(rows[4]["run"]["id"], "fj48a6");
+    assert_eq!(rows[5]["title"], "Claude Code の返事");
+    assert_eq!(rows[5]["asked"], "どこで生れたか");
+    assert_eq!(rows[5]["text"], "とんと見当がつかぬ");
+    assert_eq!(rows[6]["text"], "エージェント 2 / 2");
+    assert_eq!(rows[6]["note"], "失敗 1");
+    assert_eq!(texts(&rows[6]["rows"], "state"), ["done", "failed"]);
+    assert_eq!(rows[6]["rows"][0]["time"], "5秒");
+    assert_eq!(rows[6]["rows"][1]["detail"], "y9fz3w");
+    assert_eq!(rows[7]["title"], "並列: 9afhv7");
+    assert_eq!(rows[7]["time"], "4秒");
+    assert_eq!(rows[8]["text"], "n4vk7s");
+    assert_eq!(rows[8]["failed"], true);
+    assert_eq!(rows[9]["text"], "f4tm8y");
+    assert_eq!(rows[10]["text"], "mv83bz");
+}
+
+#[test]
+fn the_last_choices_of_the_bot_can_be_picked_until_they_are_answered() {
+    let mut s = store();
+    let rows = desktop_chat(
+        &mut s,
+        json!([
+            {"k":"assistant","t":"吾輩は猫である。"},
+            {"k":"choices","c":["y64ncr","rsv9ct"]},
+            {"k":"user","t":"rsv9ct"},
+            {"k":"assistant","t":"名前はまだ無い。"},
+            {"k":"choices","c":["q7xk2m","t4hz9w"]}
+        ]),
+    );
+    assert_eq!(
+        texts(&rows, "kind"),
+        ["bot", "choices", "me", "bot", "choices"]
+    );
+    assert_eq!(rows[1]["open"], false);
+    assert_eq!(
+        rows[1]["options"],
+        json!([{"text":"y64ncr","on":false},{"text":"rsv9ct","on":true}])
+    );
+    assert_eq!(rows[4]["open"], true);
+    assert_eq!(texts(&rows[4]["options"], "text"), ["q7xk2m", "t4hz9w"]);
 }
 
 #[test]

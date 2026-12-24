@@ -136,6 +136,13 @@ pub enum Action {
         #[serde(default)]
         schedule: bool,
     },
+    ChatFile {
+        id: String,
+        bot: String,
+        at: usize,
+        n: usize,
+        path: String,
+    },
     Detach {
         id: String,
         parent: String,
@@ -402,6 +409,16 @@ impl Action {
                     s.attachment_data(&id)?
                 };
                 std::fs::File::create_new(path)?.write_all(&bytes)?;
+                json!({})
+            }
+            Self::ChatFile {
+                id,
+                bot,
+                at,
+                n,
+                path,
+            } => {
+                chat::copy_file(s, &id, &bot, (at, n), std::path::Path::new(&path))?;
                 json!({})
             }
             Self::DeleteChat { id, bot, updated } => {

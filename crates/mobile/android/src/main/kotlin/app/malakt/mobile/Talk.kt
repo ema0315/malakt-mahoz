@@ -213,6 +213,12 @@ class Talk(private val m: Mobile, val bot: String) {
         }) { message }
     }
 
+    fun pick(option: String) {
+        if (running || pending != null) return
+        sent = option
+        start { option }
+    }
+
     private fun start(lost: () -> Unit = {}, hears: Boolean = false, message: () -> String) {
         val target = m.profile
         val turn = ++round

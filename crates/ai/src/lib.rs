@@ -8,6 +8,7 @@ pub mod ansi;
 pub mod api;
 #[cfg(feature = "desktop")]
 pub mod chatgpt;
+pub mod cli;
 #[cfg(feature = "desktop")]
 pub mod compact;
 pub mod context;

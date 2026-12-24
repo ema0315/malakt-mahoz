@@ -1885,6 +1885,72 @@ fn the_phone_shows_the_context_and_the_bill_of_a_chat_of_the_pc(cx: &mut TestApp
     drop(dir);
 }
 
+fn talked(cx: &mut TestAppContext, bot: &str, items: Value) -> String {
+    let chat = malakt_core::new_id();
+    let saved = json!({"id": chat, "bot": bot, "turns": [], "items": items}).to_string();
+    let key = format!("ai.chat.{chat}");
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.set_setting(&key, Some(&saved)).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    chat
+}
+
+#[gpui_kit::test]
+fn the_phone_opens_a_file_of_a_chat_that_is_on_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (dir, bot, _) = start_with_bot(cx);
+    turn_on(cx);
+    let (kept, out) = (dir.path().join("q7xk2mvp"), dir.path().join("w4n9zt"));
+    std::fs::write(&kept, "吾輩は猫である。").unwrap();
+    let files = json!([{"name": "h3nd8w.png", "path": kept, "image": true}, {"name": "y9fz3w.txt", "path": "", "image": false}]);
+    let chat = talked(cx, &bot, json!([{"k": "files", "f": files}]));
+    let phone = Synced::joined(cx);
+    let file = |n: usize| json!({"op": "native", "action": "chat_file", "id": chat, "bot": bot, "at": 0, "n": n, "path": out});
+    phone.ask(cx, file(0)).unwrap();
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "吾輩は猫である。");
+    let gone = phone.ask(cx, file(1)).unwrap_err().to_string();
+    assert!(
+        gone.contains("「y9fz3w.txt」のファイルが見つかりません"),
+        "{gone}"
+    );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_phone_continues_an_agent_in_a_terminal_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (dir, _, _) = start_with_bot(cx);
+    turn_on(cx);
+    std::fs::write(dir.path().join("k7vh9p"), "echo \"m5zx82 $*\"\n").unwrap();
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some("sh ./k7vh9p".into())));
+    let phone = Synced::joined(cx);
+    let run = json!({"cli": "claude", "id": "q7xk2mvp", "shell": "/bin/sh", "dir": dir.path()});
+    let ask = json!({"op": "native", "action": "continue_run", "run": run});
+    let made = phone.ask(cx, ask).unwrap();
+    assert!(made["terminal"].is_u64());
+    assert!(made["pc"].is_string());
+    let shows = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let terms = malakt_mahoz::term::shared(cx);
+            let tabs = &terms.read(cx).tabs;
+            tabs.iter()
+                .any(|tab| tab.terminal.tail(50).contains("m5zx82 --resume q7xk2mvp"))
+        })
+    };
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if shows(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("続きがターミナルに出ない");
+}
+
 #[gpui_kit::test]
 fn the_phone_shows_what_is_left_of_the_plan_of_an_agent_of_the_pc(cx: &mut TestAppContext) {
     let _one = alone();

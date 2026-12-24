@@ -1021,6 +1021,27 @@ pub fn chat_time_break(prev_ms: Option<i64>, at_ms: i64) -> bool {
     prev_ms.is_none_or(|prev| at_ms - prev >= GAP_MS || day(prev) != day(at_ms))
 }
 
+pub fn file_icon(name: &str) -> &'static str {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "zip" | "7z" | "rar" | "gz" | "tgz" | "xz" | "bz2" | "tar" | "dmg" | "msi" | "exe" => {
+            "file-archive"
+        }
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "heic" | "ico" => "file-image",
+        "mp3" | "wav" | "flac" | "m4a" | "aac" | "ogg" => "file-music",
+        "mp4" | "mov" | "mkv" | "webm" | "avi" => "file-video-camera",
+        "csv" | "xlsx" | "xls" | "ods" => "file-spreadsheet",
+        "pdf" | "txt" | "md" | "doc" | "docx" | "rtf" => "file-text",
+        "json" | "js" | "ts" | "rs" | "py" | "html" | "css" | "xml" | "yaml" | "yml" | "toml" => {
+            "file-code"
+        }
+        _ => "file",
+    }
+}
+
 pub fn chat_elapsed_label(ms: i64) -> Option<String> {
     let seconds = ms / 1000;
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {

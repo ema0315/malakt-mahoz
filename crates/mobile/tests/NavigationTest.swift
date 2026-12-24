@@ -1400,6 +1400,32 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return rows.first { $0.selfID == id } ?? [:]
     }
 
+    private func turns() async throws {
+        let chat = try await stage("turns").text("chat")
+        let bot = m.base.text("mainBotId")
+        let left = m.talk(bot).id
+        await wait("chat of the PC with every kind of message") {
+            let all = try? await m.read(screen("chats", ["q": ""]))
+            return all?.rows("rows").contains { $0.selfID == chat } == true
+        }
+        m.openChat(bot, chat)
+        await seek("choice:y64ncr")
+        await capture("turns-end")
+        await seek("file:b8nq3v.txt")
+        await seek("ref:k92cvb")
+        await capture("turns")
+        await tap("ref:k92cvb")
+        await wait("deleted task named") { m.talk(bot).fault.contains("「k92cvb」は削除されています") }
+        m.talk(bot).fault = ""
+        await tap("open:Claude Code の返事")
+        await wait("question and answer of the agent") { m.layers.stack.count == 1 }
+        await capture("turns-talk")
+        m.layers.clear()
+        await tap("continue-run")
+        await wait("agent goes on in a terminal of the PC") { m.window.place.kind == "terminal" }
+        m.openChat(bot, left)
+    }
+
     private func mirror() async throws {
         try await openPc()
         let far = m.profile
@@ -1439,6 +1465,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("effort:high")
         await wait("effort chosen on the phone") { m.minds[m.mindKey()]?.said.text("effort") == "high" }
         await capture("mirror-ai")
+        try await turns()
+        m.settings("AiModel")
+        await seek("service")
         let shown = m.stamp
         await tap("service")
         await tap("service:local")

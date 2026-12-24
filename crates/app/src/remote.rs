@@ -39,6 +39,7 @@ const SLOT: &str = "phones.key";
 const SECRET_WHAT: &str = "スマホの接続の鍵";
 const VIEW_ONLY: &str = "このスマホは閲覧のみです";
 const PHONE_LOCK: &str = "スマホのアプリのロックをオンにする必要があります";
+const NOT_RESUMED: &str = "ターミナルを開けませんでした";
 const NOT_OUTSIDE: &str = "PC の「Tailscale で接続」がオフです";
 pub(crate) const CLOSED: &str = "このターミナルは閉じられました";
 const LOCKED: &str = "PC がロックされています";
@@ -1158,6 +1159,12 @@ impl Remote {
                 terms.open_for_phone(shell, dir, size().unwrap_or((80, 24)), cx)
             })?;
             return Ok(json!({ "terminal": self.launch | id }));
+        }
+        if what == "resume" {
+            let run = serde_json::from_value(ask["run"].clone()).map_err(|_| NOT_RESUMED)?;
+            let program = crate::ai::shared(cx).read(cx).agent_program.clone();
+            let id = terms.update(cx, |terms, cx| terms.open_agent_run(&run, program, cx));
+            return Ok(json!({ "terminal": self.launch | id.ok_or(NOT_RESUMED)? }));
         }
         let asked = ask["terminal"].as_u64().ok_or("terminal が必要です")?;
         let id = asked ^ self.launch;

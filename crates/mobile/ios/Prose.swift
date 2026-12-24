@@ -768,9 +768,9 @@ private struct Grid: View {
 
     static func ready(_ id: String) -> UIImage? { kept[id] }
 
-    static func load(_ m: Mobile, _ id: String) async throws -> UIImage? {
+    static func load(_ m: Mobile, _ id: String, _ ask: Record? = nil) async throws -> UIImage? {
         if let image = kept[id] { return image }
-        let image = try await m.copied(native("copy_file", ["id": id])) { file, _ in
+        let image = try await m.copied(ask ?? native("copy_file", ["id": id])) { file, _ in
             await Task.detached { (try? Data(contentsOf: file)).flatMap { Shrink.image($0, 1600) } }.value
         }
         kept[id] = image
@@ -817,12 +817,14 @@ struct Picture: View {
 }
 
 extension Mobile {
-    func openFile(_ id: String, _ name: String) {
+    func openFile(_ id: String, _ name: String) { openFile(native("copy_file", ["id": id]), name) }
+
+    func openFile(_ ask: Record, _ name: String) {
         run { [self] in
             let folder = try Folder.fresh()
             let file = folder.appendingPathComponent(safeName(name))
             do {
-                _ = try await send(native("copy_file", ["id": id, "path": file.path]))
+                _ = try await send(ask.with(["path": file.path]))
                 Files.open(self, file) { Folder.remove(folder) }
             } catch {
                 Folder.remove(folder)
