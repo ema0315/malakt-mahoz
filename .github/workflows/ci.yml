@@ -38,11 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      - run: cargo build --workspace --locked
-      - name: 落ちたときもキャッシュを残す
-        if: failure()
-        shell: bash
-        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+        with:
+          cache-from: test
+      - run: cargo build --workspace --locked --lib --bins --test build_hooks
 
   test:
     name: テスト（${{ matrix.os }}）

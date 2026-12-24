@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+tab=$(printf '\t')
+git -c core.quotePath=false ls-tree -r "$1" |
+  grep -vE "$tab(\.github/|\.githooks/|\.claude/|docs/|[^/]*\.md$)" |
+  git hash-object --stdin

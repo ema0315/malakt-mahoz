@@ -2,11 +2,12 @@
 set -e
 cd "$(git rev-parse --show-toplevel)"
 tree=$(git write-tree)
+.githooks/checked "$tree" malakt-verified && exit 0
 same=no
 if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then
   same=yes
 fi
 .githooks/verify
 if [ "$same" = yes ]; then
-  echo "$tree" > "$(git rev-parse --git-dir)/malakt-verified"
+  .githooks/build-inputs "$tree" > "$(git rev-parse --git-dir)/malakt-verified"
 fi
