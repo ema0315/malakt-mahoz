@@ -1169,6 +1169,7 @@ private struct Pills: View {
             service(served)
             if let config = served.config { model(served, config) }
             effort(served)
+            Meter(m: m, talk: talk, usage: talk.usage)
         }
         .wide()
         .padding(.top, s(2.5))

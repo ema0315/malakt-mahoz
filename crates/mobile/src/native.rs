@@ -36,6 +36,11 @@ pub enum Action {
     Acp {
         values: Values,
     },
+    Usage {
+        chat: String,
+        how: chat::usage::How,
+        values: Values,
+    },
     Incoming {
         command: String,
         #[serde(default)]
@@ -241,6 +246,12 @@ fn optional(text: &str) -> Option<String> {
 
 impl Action {
     pub fn run(self, s: &mut Store) -> anyhow::Result<Value> {
+        let done = self.act(s);
+        chat::usage::record(s);
+        done
+    }
+
+    fn act(self, s: &mut Store) -> anyhow::Result<Value> {
         Ok(match self {
             Self::Pc { command } => return command.run(s),
             Self::Caldav { command, values } => caldav::run(s, &command, values)?,
@@ -254,6 +265,7 @@ impl Action {
             Self::Shell { line, task } => crate::shell::run(s, &line, task.as_deref())?,
             Self::Models { values } => chat::services::models(&values)?,
             Self::Acp { values } => chat::agent::models(s, &values)?,
+            Self::Usage { chat, how, values } => chat::usage::drawn(s, &chat, how, &values)?,
             Self::Console { line, values } => console::run(s, &line, &values)?,
             Self::Gh { command, values } => crate::gh::handle(s, &command, &values)?,
             Self::Plugin { command, values } => crate::plugins::manage(s, &command, values)?,

@@ -4,8 +4,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::provider::Provider;
-use crate::wire::Wire;
+use crate::provider::{Provider, Wire};
 
 pub const PRICES_URL: &str = "https://models.dev/api.json";
 pub const CODEX_PAGE: &str = "https://chatgpt.com/codex/settings/usage";
@@ -319,16 +318,21 @@ pub fn codex_meter(lines: &[String], email: Option<&str>) -> Result<Meter, Strin
     })
 }
 
+#[cfg(feature = "desktop")]
 pub type TalkFn =
     dyn Fn(&crate::shell::Spec, &[String]) -> std::io::Result<Vec<String>> + Send + Sync;
+#[cfg(feature = "desktop")]
 pub type TalkDyn<'a> = dyn Fn(&crate::shell::Spec, &[String]) -> std::io::Result<Vec<String>> + 'a;
 
+#[cfg(feature = "desktop")]
 pub const CODEX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+#[cfg(feature = "desktop")]
 pub fn talk(spec: &crate::shell::Spec, lines: &[String]) -> std::io::Result<Vec<String>> {
     crate::shell::converse(spec, lines, codex_done, CODEX_WAIT)
 }
 
+#[cfg(feature = "desktop")]
 pub fn codex(
     version: &str,
     email: Option<&str>,
@@ -648,6 +652,7 @@ impl SignIn {
         )
     }
 
+    #[cfg(feature = "desktop")]
     pub fn read(&self, shell: &crate::shell::Shell) -> Result<String, String> {
         let place = shell.label();
         let missing = || {
@@ -770,6 +775,7 @@ pub fn grok_build(credentials: &str, now: i64, get: &GetDyn<'_>) -> Result<Meter
     grok_meter(&value)
 }
 
+#[cfg(feature = "desktop")]
 pub fn run_in(command: &str, shell: &crate::shell::Shell) -> Result<String, String> {
     let place = shell.label();
     match crate::shell::run(&shell.spec(command)) {

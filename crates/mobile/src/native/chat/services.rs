@@ -105,7 +105,7 @@ const DETAILS: Duration = Duration::from_secs(5);
 
 type Refusal = fn(u16, &str) -> String;
 
-fn get(
+pub(super) fn get(
     url: &str,
     headers: &[(&'static str, String)],
     open: bool,
@@ -137,7 +137,7 @@ fn get(
     response
         .body_mut()
         .with_config()
-        .limit(4 * 1024 * 1024)
+        .limit(super::LIMIT)
         .read_to_string()
         .map_err(|_| "モデルの一覧を読めませんでした。もう一度開いてください".to_owned())
 }
@@ -174,7 +174,18 @@ fn base(id: &str, raw: &str) -> Result<String> {
     Ok(base)
 }
 
-fn efforts(url: &str, key: &str, within: Duration) -> BTreeMap<String, Vec<String>> {
+pub(super) fn window(v: &Values, model: &str) -> Option<u64> {
+    let provider = v.get("provider").and_then(|id| Provider::parse(id))?;
+    let models = match provider {
+        Provider::OpenCode | Provider::OpenCodeGo => opencode(provider).ok()?,
+        Provider::Local => local_models(v.get("endpoint")?, v.get("token")?.trim(), DETAILS),
+        _ => return None,
+    };
+    let found = models.into_iter().find(|one| one.id == model);
+    found.and_then(|one| one.context).map(u64::from)
+}
+
+fn local_models(url: &str, key: &str, within: Duration) -> Vec<provider::CatalogModel> {
     let agent = crate::web();
     let end = Instant::now() + within;
     let left = || {
@@ -218,8 +229,7 @@ fn efforts(url: &str, key: &str, within: Duration) -> BTreeMap<String, Vec<Strin
     };
     let models = local::identify(&probe, url, key)
         .and_then(|server| local::catalog(&probe, &post, &server, key));
-    let models = models.unwrap_or_default().into_iter();
-    models.map(|model| (model.id, model.efforts)).collect()
+    models.unwrap_or_default()
 }
 
 fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
@@ -290,7 +300,8 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
     ensure!(!rows.is_empty(), "接続先に表示できるモデルがありません");
     let mut choices = options(p, rows);
     if p == Some(Provider::Local) {
-        let efforts = efforts(url, key, DETAILS);
+        let models = local_models(url, key, DETAILS).into_iter();
+        let efforts: BTreeMap<_, _> = models.map(|one| (one.id, one.efforts)).collect();
         for row in &mut choices {
             let known = row["id"].as_str().and_then(|id| efforts.get(id));
             row["efforts"] = json!(known.cloned().unwrap_or_default());
@@ -579,7 +590,7 @@ mod tests {
     fn slow_model_details_do_not_hold_back_the_list() {
         let place = local_server(Duration::from_secs(3));
         let start = Instant::now();
-        efforts(&place, "", Duration::from_secs(2));
+        local_models(&place, "", Duration::from_secs(2));
         assert!(start.elapsed() < Duration::from_secs(3));
     }
 

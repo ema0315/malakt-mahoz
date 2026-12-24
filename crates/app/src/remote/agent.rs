@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use super::tool::Key;
 use super::Remote;
 use crate::ai::{self, agents};
+use crate::usage::Plan;
 
 const EVERY: Duration = Duration::from_millis(120);
 const CURSOR: &str = "acp-cursor";
@@ -77,6 +78,9 @@ impl Remote {
             return;
         };
         let text = |name: &str| ask[name].as_str().unwrap_or_default().to_owned();
+        if let Some(plan) = ask["usage"].as_str().and_then(Plan::named) {
+            return self.metered(&key, plan, &ask, cx);
+        }
         let wanted = text("agent");
         let Some((provider, compat)) = answering(&wanted, cx) else {
             self.finish(&key, Err(NO_SUCH.into()));
@@ -108,6 +112,29 @@ impl Remote {
             });
         });
         self.waits_for(&key, task);
+    }
+
+    fn metered(&mut self, key: &Key, plan: Plan, ask: &Value, cx: &mut Context<Self>) {
+        let shell = ask["shell"].as_str().filter(|shell| !shell.is_empty());
+        let shell = shell
+            .map(str::to_owned)
+            .or_else(|| ai::shared(cx).read(cx).agent_profile.clone());
+        let label = crate::term::profile_label(shell.as_deref(), cx);
+        let email = ask["email"].as_str().map(str::to_owned);
+        let usage = crate::usage::shared(cx);
+        let reading = usage.read(cx).read_apart(plan, shell.as_deref(), email, cx);
+        let at = key.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let told = match reading.await {
+                Ok(meter) => json!({"meter": meter, "shell": label}),
+                Err(why) => json!({
+                    "error": malakt_ai::brief(&why), "shell": label,
+                    "note": shell::wsl_refusal_note_in(&why),
+                }),
+            };
+            let _ = this.update(cx, |this, _| this.finish(&at, Ok(told)));
+        });
+        self.waits_for(key, task);
     }
 
     fn answers(

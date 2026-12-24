@@ -209,6 +209,35 @@ pub fn models(v: &Values) -> Option<Result<Value>> {
     Some(Ok(json!({ "models": [row] })))
 }
 
+fn gauge() -> Value {
+    use malakt_ai::context::ContextSize;
+    use malakt_ai::gauge::{Gauge, Plan};
+    let parts = [4_000, 2_000, 18_000, 3_000, 0, 1_000, 9_000, 3_000];
+    Gauge {
+        meter: plan(),
+        context: Some(ContextSize::new(40_000, Some(200_000), &parts)),
+        shell: Some("w8dk3r".into()),
+        ..Gauge::of(Plan::ClaudeCode.provider())
+    }
+    .drawn()
+}
+
+pub fn meter(v: &Values) -> Option<malakt_ai::usage::Meter> {
+    part(v).and_then(|_| plan())
+}
+
+fn plan() -> Option<malakt_ai::usage::Meter> {
+    serde_json::from_value(json!({
+        "service": "Q7xk2mvp", "plan": "R4tn", "page": "https://q7xk2mvp.example/usage",
+        "windows": [
+            {"label": "5 時間", "percent": 12.0, "resets_at": null},
+            {"label": "1 週間", "percent": 84.0, "resets_at": null},
+        ],
+        "spend": null,
+    }))
+    .ok()
+}
+
 fn agent(line: Line, ask: Value) {
     let levels = json!(["high", "ultra"]);
     if ask["prompt"].is_null() {
@@ -356,6 +385,7 @@ impl Room {
             "model": MODELS[self.model], "modelName": MODELS[self.model],
             "models": models,
             "effort": if self.deep { "high" } else { "low" },
+            "usage": gauge(),
             "efforts": if self.local { json!([]) } else { json!(efforts) },
         })
     }

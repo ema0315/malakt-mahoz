@@ -64,6 +64,12 @@ impl Desk for Front {
                     line.say(&json!({"event": "agent", "call": ask["call"], "text": "吾輩は"}));
                     return line.answer(&ask, Err(why));
                 }
+                if ask["usage"].is_string() {
+                    let window = json!({"label": "x5gt", "percent": 40.0, "resets_at": null});
+                    let meter = json!({"service": "q7xk2mvp", "plan": null, "windows": [window],
+                        "spend": null, "page": "https://q7xk2mvp.example/usage"});
+                    return line.answer(&ask, Ok(json!({ "meter": meter })));
+                }
                 let model = json!({"id": "y9fz3wqd", "name": "Y9fz", "efforts": ["ultra"]});
                 match ask["prompt"].is_null() {
                     true => json!({"models": [model], "current": "y9fz3wqd", "efforts": ["ultra"]}),

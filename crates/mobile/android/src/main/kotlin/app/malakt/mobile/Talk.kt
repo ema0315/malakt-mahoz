@@ -85,6 +85,7 @@ class Talk(private val m: Mobile, val bot: String) {
     }
 
     val seat = Seat(m, this)
+    val usage = Usage(m, this)
     fun served() = seat.served()
 
     private fun ask() = screen("talk", "bot" to bot, "id" to id.ifEmpty { null }, "workspace" to workspace.ifEmpty { null }, "routine" to routine.ifEmpty { null })

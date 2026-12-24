@@ -1888,6 +1888,31 @@ open class NativeTest {
 
     private fun minds() = m.minds[m.mindKey()]?.said?.text("effort")
 
+    @Test fun theUsageAndTheContextStandInTheChat() {
+        val bot = ask(screen("base")).text("mainBotId")
+        answering("still")
+        on { openChat(bot) }
+        say(bot, CAT)
+        await("usage")
+        ui.onNodeWithTag("usage").assertContentDescriptionContains("コンテキスト", substring = true)
+        tap("usage")
+        ui.onNodeWithText("ツール定義", useUnmergedTree = true).assertIsDisplayed()
+        capture("usage-context")
+        on { layers.clear() }
+        joinPc()
+        on { openChat(base.text("mainBotId")) }
+        await("usage")
+        ui.onNodeWithTag("usage").assertContentDescriptionEquals("使用量 残り 16%")
+        capture("usage-chat")
+        tap("usage")
+        for (told in listOf("5 時間", "残り 88%", "40K / 200K 20%", "会話", "w8dk3r")) ui.onNodeWithText(told, useUnmergedTree = true).assertExists()
+        ui.onNodeWithTag("usage-page").assertExists()
+        capture("usage-plan")
+        on { act("theme", "value" to "dark") }
+        capture("usage-plan-dark")
+        on { layers.clear() }
+    }
+
     @Test fun aProfileOfThePcOpensOnThePhone() {
         write("k92cvb")
         joinPc()

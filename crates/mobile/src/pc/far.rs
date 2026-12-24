@@ -731,6 +731,10 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         "screen:base" => on_phone(path, pass(path, far, ask, input)?),
         "native:alerts" => told_here(path, pass(path, far, ask, input)?),
         "native:console" => typed(path, far, ask, input),
+        "native:usage" => {
+            let look = json!({"bot": ask["bot"], "chat": ask["chat"], "usage": ask["how"]});
+            Ok(json!({"usage": mind(path, far, look)?["usage"]}))
+        }
         "native:mcp" => tell(&far, http(ask)),
         "native:caldav" => caldav(path, far, ask, input),
         "native:job" if ask["command"] == "watch" => tell(&far, json!({"do": "check"})),
@@ -1004,7 +1008,7 @@ mod tests {
 
     #[test]
     fn every_operation_of_the_screens_works_on_a_profile_of_the_pc() {
-        let answered_apart = ["ask", "earlier", "mcp", "mind", "pc", "stop"];
+        let answered_apart = ["ask", "earlier", "mcp", "mind", "pc", "stop", "usage"];
         let done_by_the_pc_itself = ["answer", "arrange", "review_proposal"];
         let on_another_profile = ["import"];
         let drafts_of_an_old_version = ["resume"];
