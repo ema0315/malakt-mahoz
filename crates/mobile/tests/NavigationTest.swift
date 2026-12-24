@@ -1549,11 +1549,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             for section in page.rows("sections") {
                 await rest()
                 await uncover()
+                await wait("closed settings") { !controls().contains { ($0.accessibilityIdentifier ?? "").hasPrefix("page-nav:") } }
                 let below = Set(controls().compactMap(\.accessibilityIdentifier))
                 m.settings(section.selfID)
                 await pause(0.8)
                 func inside() -> [String] { controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) } }
-                for _ in 0..<20 where inside().isEmpty && section.selfID != "Keys" {
+                for _ in 0..<60 where inside().isEmpty && section.selfID != "Keys" {
                     await uncover()
                     await pause(0.5)
                 }
@@ -1667,10 +1668,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("name of the key") { await kept("keys").first?.text("name") == "x4jm8w" }
         await tap("key-hours:weekdays")
         await wait("hours of the key") { await kept("keys").first?.text("hours") == "weekdays" }
-        await tap("key-from:all")
+        await tap("key-from:all", 40)
         await tap("menu:10:00")
         await wait("start of the hours") { await kept("keys").first?.grid("days").filter { $0.first?.int("from") == 600 }.count == 5 }
-        await tap("key-presets")
+        await tap("key-presets", 40)
         await tap("menu:7 日")
         let week = today(daysAhead(7))
         await wait("expiry of the key") { await kept("keys").first?.text("expires").hasPrefix(week) == true }

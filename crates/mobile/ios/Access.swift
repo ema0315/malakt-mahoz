@@ -16,6 +16,7 @@ struct Fresh {
 @MainActor final class Access: ObservableObject {
     @Published private(set) var open = ""
     @Published var naming = false
+    @Published var wording: String?
     @Published var daily = false
     @Published var issued: Fresh?
 
@@ -64,6 +65,7 @@ struct AccessKeys: View {
             let made = told.text("made")
             access.show(made)
             access.issued = Fresh(id: made, secret: told.text("secret"))
+            access.wording = nil
             access.naming = true
         }
     }
@@ -195,14 +197,17 @@ private struct KeyDetail: View {
     }
 
     @ViewBuilder private var name: some View {
-        if access.naming { KeyName(key.text("name"), save: rename) } else {
+        if access.naming { KeyName(access: access, name: key.text("name"), save: rename) } else {
             HStack(spacing: s(1.5)) {
                 Txt(key.text("name"), lines: 1)
                 Icon("pencil", size: s(3.5), tint: C.mutedText)
             }
             .padding(.horizontal, s(2))
             .frame(height: u(26))
-            .press("key-name", label: key.text("name"), active: C.muted, corner: Round.md, hold: { m.layers.tip("名前を変更", $0) }) { access.naming = true }
+            .press("key-name", label: key.text("name"), active: C.muted, corner: Round.md, hold: { m.layers.tip("名前を変更", $0) }) {
+                access.wording = nil
+                access.naming = true
+            }
         }
     }
 
@@ -372,19 +377,16 @@ private struct KeyDetail: View {
 }
 
 private struct KeyName: View {
-    private let save: (String) -> Void
-    @State private var text: String
+    @ObservedObject var access: Access
+    let name: String
+    let save: (String) -> Void
     @State private var focus = Focus()
-
-    init(_ name: String, save: @escaping (String) -> Void) {
-        self.save = save
-        _text = State(initialValue: name)
-    }
 
     var body: some View {
         Entry(
-            text, tip: "アクセスキーの名前", tag: "key-name-input", small: true, focus: focus, all: true, leave: { save(text) }, done: { dismissKeyboard() }
-        ) { text = $0 }
+            access.wording ?? name, tip: "アクセスキーの名前", tag: "key-name-input", small: true, focus: focus, all: true,
+            leave: { save(access.wording ?? name) }, done: { dismissKeyboard() }
+        ) { access.wording = $0 }
             .onAppear { focus.request() }
     }
 }
