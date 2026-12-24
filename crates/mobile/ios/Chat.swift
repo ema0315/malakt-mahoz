@@ -210,23 +210,20 @@ private struct ChatBar: View {
                 Orb("message-square-plus", "新しいチャット") { talk.open("") }
                 Orb("ellipsis", "メニュー", tag: "chat-menu", place: { m.layers.menu($0, menu(), .topRight) })
             }
-            pill(warned ? u(136) : u(176))
+            pill
         }
         .padding(.horizontal, 10)
         .frame(height: u(44))
     }
 
-    private func pill(_ most: CGFloat) -> some View {
-        Limit(max: most) {
-            HStack(spacing: s(2)) {
-                Face(bot, u(24), busy: talk.running)
-                Txt(bot.text("name"), color: C.secondaryText, lines: 1)
-                Icon("chevron-down", size: rem(0.75), tint: C.mutedText)
-            }
-            .padding(.leading, u(4)).padding(.trailing, Capped.words(ORB))
-            .frame(height: ORB)
+    private var pill: some View {
+        HStack(spacing: s(1.5)) {
+            Face(bot, u(24), busy: talk.running)
+            Icon("chevron-down", size: rem(0.75), tint: C.mutedText)
         }
-        .press("bot-pill", active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
+        .padding(.leading, u(4)).padding(.trailing, Capped.words(ORB))
+        .frame(height: ORB)
+        .press("bot-pill", label: bot.text("name"), active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
         .pane(ORB / 2, thick: .menu, inset: false)
     }
 

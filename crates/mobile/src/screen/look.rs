@@ -1,6 +1,6 @@
 use anyhow::Result;
 use base64::Engine;
-use malakt_core::{appearance::scene_colors, drift, glyph, icon, palette, Store};
+use malakt_core::{appearance::scene_colors, drift, glyph, icon, palette, Store, WORKSPACE_COLORS};
 use serde_json::{json, Map, Value};
 
 use super::DEFAULT_WORKSPACE_ICON;
@@ -47,7 +47,11 @@ pub fn look(s: &Store) -> Result<Value> {
         .setting("app.name")?
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty());
-    let (icon, tone) = (s.setting("app.icon")?, s.setting("app.icon_color")?);
+    let icon = s.setting("app.icon")?;
+    let tint = s
+        .setting("app.icon_color")?
+        .as_deref()
+        .and_then(palette::tint);
     Ok(json!({
         "light":light,"dark":dark,"settle":SETTLE,"check":CHECK,
         "theme":s.setting("theme")?.unwrap_or_else(|| "system".into()),
@@ -66,10 +70,17 @@ pub fn look(s: &Store) -> Result<Value> {
         "cardRows":cards,
         "appName":name.unwrap_or_else(|| "Malakt Mahoz".into()),
         "appNamed":s.setting("app.name_hidden")?.is_none(),
+        "homeIcon":icon.as_deref().and_then(|icon| home(icon, tint)),
         "appIcon":icon,
-        "homeIcon":icon.as_deref().and_then(|icon| glyph::home_icon(icon, tone.as_deref())),
-        "appTint":tone.as_deref().and_then(palette::tint)
+        "appTint":tint
     }))
+}
+
+pub fn home(icon: &str, tint: Option<&str>) -> Option<String> {
+    let color = WORKSPACE_COLORS
+        .into_iter()
+        .find(|name| tint.is_some() && palette::tint(name) == tint);
+    glyph::home_icon(icon, color)
 }
 
 fn color(s: &Store, key: &str) -> Result<Option<palette::Color>> {

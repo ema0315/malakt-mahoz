@@ -6,7 +6,7 @@ mod list;
 pub(crate) mod look;
 mod menus;
 mod people;
-mod pick;
+pub(crate) mod pick;
 mod prose;
 mod settings;
 mod sheet;

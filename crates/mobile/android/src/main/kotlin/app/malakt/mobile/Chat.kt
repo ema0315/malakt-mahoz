@@ -158,12 +158,11 @@ private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list
     val warned = m.base.obj("jobs").optBoolean("auto")
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
-        Modifier.keep { bounds = it }.press("bot-pill", base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, m.botMenu(window, bot), Corner.TopCenter) }
-            .height(ORB).widthIn(max = if (warned) u(136) else u(176)).edge(1.dp, C.border, CircleShape).padding(start = u(4), end = u(10)),
-        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+        Modifier.keep { bounds = it }.press("bot-pill", bot.text("name"), base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, m.botMenu(window, bot), Corner.TopCenter) }
+            .height(ORB).edge(1.dp, C.border, CircleShape).padding(start = u(4), end = u(10)),
+        Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
         Face(bot, u(24), busy = talk.running)
-        Txt(bot.text("name"), Modifier.weight(1f, fill = false), color = C.secondaryText, lines = 1)
         Icon("chevron-down", size = rem(.75f), tint = C.mutedText)
     }
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(u(4)), Alignment.CenterVertically) {

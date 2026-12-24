@@ -198,7 +198,11 @@ struct Spoken: ViewModifier {
     private func traits<V: View>(_ view: V) -> some View {
         view.accessibilityAddTraits(on == true ? [.isButton, .isSelected] : .isButton)
             .accessibilityIdentifier(tag)
-            .accessibilityAction { if enabled { run() } }
+            .accessibilityAction {
+                guard enabled else { return }
+                InputKeeper.settle()
+                run()
+            }
             .disabled(!enabled)
             .background { if !enabled { Touch(enabled: false) { _ in } } }
     }
@@ -324,7 +328,11 @@ class TouchView: UIView {
 
     var rect: CGRect { convert(bounds, to: nil) }
 
-    func fire() { if enabled { run(rect) } }
+    func fire() {
+        guard enabled else { return }
+        InputKeeper.settle()
+        run(rect)
+    }
 
     func fireHold() { if enabled { hold?(rect) } }
 

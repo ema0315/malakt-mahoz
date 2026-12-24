@@ -219,6 +219,7 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
     static var atOnce = false
     static var turning = false
     static var removed = false
+    private static weak var typing: UIView?
     private var begun = false
     private var quiet = false
 
@@ -228,8 +229,14 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
         quiet = false
     }
 
+    @MainActor static func settle() {
+        guard let input = typing as? UITextInput, input.markedTextRange != nil else { return }
+        input.unmarkText()
+    }
+
     private func start(_ view: UIView) {
         begun = true
+        InputKeeper.typing = view
         DispatchQueue.main.async { [weak self, weak view] in
             guard let self, let view else { return }
             self.lit(true)
@@ -379,7 +386,10 @@ final class FocusArea: UITextView {
         send == nil ? nil : [UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(commit))]
     }
 
-    @objc private func commit() { send?() }
+    @objc private func commit() {
+        InputKeeper.settle()
+        send?()
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
