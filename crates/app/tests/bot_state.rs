@@ -3522,6 +3522,71 @@ every_place!(
 );
 
 #[cfg(unix)]
+fn looks_things_up_through_an_acp_agent_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let command = common::acp_agent_that_looks_things_up(dir.path());
+    let agent = common::add_agent_command(cx, &command);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
+    cx.run_until_parked();
+    say_here(cx, &here, "吾輩は猫である");
+    let mut written = Vec::new();
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        let (busy, text) = on.update(|cx| {
+            let s = talk.read(cx);
+            (s.busy, s.streaming.clone())
+        });
+        written.push(text.unwrap_or_default());
+        if !busy {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    written.dedup();
+    written.retain(|text| !text.is_empty());
+    assert_eq!(
+        written.first().map(String::as_str),
+        Some("名前は"),
+        "{spot:?}"
+    );
+    assert!(
+        written.iter().all(|text| text.starts_with("名前は")),
+        "{spot:?}: {written:?}"
+    );
+    let items = on.update(|cx| talk.read(cx).items.clone());
+    assert_eq!(
+        items.last().cloned(),
+        Some(Item::Assistant("名前は\n\nまだ無い。".into())),
+        "{spot:?}"
+    );
+
+    std::fs::write(dir.path().join("cancels"), "").unwrap();
+    say_here(cx, &here, "どこで生れたか");
+    wait_here(cx, &here, "途中で終わる返事");
+    let items = on.update(|cx| talk.read(cx).items.clone());
+    let why = "k3vn8rtc が理由を知らせずに返事を途中でやめました。もう一度送ってください";
+    assert_eq!(
+        items[items.len() - 3..],
+        [
+            Item::User("どこで生れたか".into()),
+            Item::Assistant("名前は\n\n名前は".into()),
+            Item::Error(why.into()),
+        ],
+        "{spot:?}"
+    );
+}
+#[cfg(unix)]
+every_place!(
+    every_place_looks_things_up_through_an_acp_agent_here,
+    looks_things_up_through_an_acp_agent_here
+);
+
+#[cfg(unix)]
 fn talks_through_an_acp_agent_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let dir = tempfile::tempdir().unwrap();
