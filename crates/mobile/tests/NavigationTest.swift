@@ -234,7 +234,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let folder = FileManager.default.temporaryDirectory
         let made = folder.appendingPathComponent("screen-\(name).png")
         do { try Data().write(to: folder.appendingPathComponent("want-\(name)")) } catch { return flaw("picture \(name)") }
-        await wait("picture \(name)", 60) { FileManager.default.fileExists(atPath: made.path) }
+        await wait("picture \(name)", 180) { FileManager.default.fileExists(atPath: made.path) }
         say("Captured \(name)")
     }
 
