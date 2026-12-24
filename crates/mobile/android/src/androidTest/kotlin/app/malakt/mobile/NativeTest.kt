@@ -533,13 +533,20 @@ open class NativeTest {
         capture("confirm")
         tap("このチャットでは常に許可")
         until { !talk.running && tasks[0] !in left() }
+        fun answered() {
+            assertEquals("", talk.fault)
+            assertEquals("bot", talk.history.last().text("kind"))
+        }
+        answered()
         ask("delete_task", tasks[1])
         until { tasks[1] !in left() }
+        answered()
         ask("delete_ai_bot", other)
         await("confirm-run")
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
         tap("拒否")
-        until { talk.pending == null }
+        until { !talk.running && talk.pending == null }
+        answered()
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
     }
 
@@ -2136,6 +2143,16 @@ open class NativeTest {
             if (tag == "shell:$pc:sh") capture("ai-shell")
             tap(tag)
             until { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() && talk.pc == used }
+        }
+        on { settings("AiGithub") }
+        await("github-read")
+        until { ui.onAllNodesWithText("@q7xk2mvp").fetchSemanticsNodes().isNotEmpty() }
+        capture("github-pc")
+        for ((name, tag) in listOf("このスマホ" to "github-in", "t4hz9wqm" to "github-read")) {
+            tap("menu:AiAccount")
+            tap("menu:$name")
+            await(tag)
+            capture(tag)
         }
         on { layers.clear() }
         on {

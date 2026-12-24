@@ -106,6 +106,29 @@ fn spoken(items: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
+const DONE: &str =
+    "変更を実行しました。続きがあれば進め、終わっていれば、ユーザーへの答えだけを書いてください。";
+const REFUSED: &str =
+    "ユーザーがこの変更を拒否しました。同じ変更は提案せず、ユーザーへの答えだけを書いてください。";
+const MADE: &str = "変更の結果（データのみ）\n";
+
+fn decided(items: &[Value], made: &[Value]) -> Result<String> {
+    let did = items.last().and_then(|last| last["did"].as_array());
+    let did = did.context("続ける変更がありません")?;
+    let next = if did.is_empty() { REFUSED } else { DONE };
+    let shown = made.iter().filter_map(Value::as_str);
+    let shown = shown.map(|made| match made.contains("\"ticket\"") {
+        true => "完了チケットは画面に表示しました",
+        false if made.len() > 100_000 => "省略",
+        false => made,
+    });
+    let shown: Vec<&str> = shown.filter(|made| !made.is_empty()).collect();
+    if shown.is_empty() {
+        return Ok(next.into());
+    }
+    Ok(format!("{MADE}{}\n\n{next}", shown.join("\n")))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Told {
     Whole,
@@ -583,7 +606,7 @@ fn with_tools(
             })
         }));
     }
-    let github = enabled("gh") && gh::connected(values);
+    let github = enabled("gh") && gh::connected(s, values)?;
     if github {
         tools.push(gh::definition());
     }
@@ -660,7 +683,10 @@ fn with_tools(
         let args = request.get("args").cloned().unwrap_or_else(|| json!({}));
         let output = if name == "gh" {
             let input = args["input"].as_str().unwrap_or_default();
-            gh::told(&gh::run(s, &gh::words(&args)?, input, values)?)
+            match gh::run(s, &gh::words(&args)?, input, values) {
+                Ok(told) => gh::told(&told),
+                Err(why) => json!({ "error": why.to_string() }),
+            }
         } else if crate::manifest::split_tool_name(name).is_some() {
             crate::plugins::invoke(s, name, &args, true)?
         } else {
@@ -752,12 +778,17 @@ pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent
 fn respond(
     s: &mut Store,
     original: Value,
-    v: Values,
+    mut v: Values,
     mut send: impl FnMut(&Values, &Value) -> Result<String>,
 ) -> Result<Value> {
     let id = original["id"].as_str().context("会話を開けません")?;
     let bot = original["bot"].as_str().context("bot を選択してください")?;
     ensure!(!work::steps_run(id), "前の返答が続いています");
+    let follow = original["follow"].as_array();
+    if let Some(made) = follow {
+        let before = history(s, id, original["bot"].as_str().unwrap_or_default())?;
+        v.insert("message".into(), decided(&before, made)?);
+    }
     let turn = Turn::begin(id);
     let _speaking = work::Speaking::begin(&turn);
     let mut send = |values: &Values, payload: &Value| {
@@ -856,7 +887,9 @@ fn respond(
     };
     let end = now_ms();
     let mut items = before.clone();
-    items.push(json!({"k":"user","t":v["message"],"at":start,"said":original["shown"]}));
+    if follow.is_none() {
+        items.push(json!({"k":"user","t":v["message"],"at":start,"said":original["shown"]}));
+    }
     items.extend(used.into_iter().flatten());
     items.push(json!({"k":"assistant","t":reply,"at":end,"model":payload["model"],"elapsed":(end-start).max(0)}));
     let title = items[0]["said"]
@@ -1011,6 +1044,46 @@ mod tests {
         }
         assert_eq!(s.task(&task).unwrap().title, "名前はまだ無い。");
         assert!(s.comments(&task).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_bot_goes_on_after_its_change_even_with_another_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("v5hq8t")).unwrap();
+        let bot = s.create_ai_bot("q7xk2m", "").unwrap();
+        for apply in [true, false] {
+            let chat = open(&s, &bot.id, None, None, None).unwrap();
+            let id = chat["id"].as_str().unwrap().to_owned();
+            let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+            values.insert("propose".into(), "true".into());
+            values.insert("model".into(), "y1u26x".into());
+            values.insert("message".into(), "吾輩は猫である。".into());
+            let asked = respond(&mut s, chat, values.clone(), |_, _| {
+                Ok(json!({"tool":"create_task","args":{"title":"w4n9zt"}}).to_string())
+            })
+            .unwrap();
+            let done = proposal::review(&mut s, &id, &bot.id, &asked["pending"], apply).unwrap();
+            let mut original = open(&s, &bot.id, Some(id.clone()), None, None).unwrap();
+            let secret = json!({"ticket":"z4w9tn6c"}).to_string();
+            original["follow"] = json!([done["output"], secret]);
+            values.insert("message".into(), String::new());
+            values.insert("model".into(), "c35dzq".into());
+            respond(&mut s, original, values, |_, body| {
+                assert_eq!(body["model"], "c35dzq");
+                let talk = body["messages"].as_array().unwrap();
+                let said = talk.last().unwrap()["content"].as_str().unwrap();
+                assert!(!said.contains("z4w9tn6c"));
+                assert!(said.ends_with(if apply { DONE } else { REFUSED }));
+                assert_eq!(said.contains("w4n9zt"), apply);
+                Ok("名前はまだ無い。".into())
+            })
+            .unwrap();
+            let kept = history(&s, &id, &bot.id).unwrap();
+            let kinds: Vec<_> = kept.iter().map(|item| item["k"].clone()).collect();
+            assert_eq!(kinds, ["user", "assistant", "assistant"]);
+            assert_eq!(kept[2]["t"], "名前はまだ無い。");
+            assert_eq!(kept[2]["model"], "c35dzq");
+        }
     }
 
     #[test]

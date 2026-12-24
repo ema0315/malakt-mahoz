@@ -5,7 +5,11 @@ use malakt_core::{
 use serde_json::{json, Value};
 
 use super::{list::tree, menus, space_look, Ctx};
-use crate::native::{self, Values};
+use crate::{
+    gh,
+    native::{self, Values},
+    pc,
+};
 
 pub fn settings(ctx: &Ctx<'_>, q: &str) -> Result<Value> {
     let (values, fields) = native::settings_fields(ctx.s)?;
@@ -151,6 +155,17 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
                 line["value"] = json!("");
             }
             line["shell"] = chosen["shell"].clone();
+        }
+        "AiAccount" if !desktop => {
+            let pcs = pc::saved(ctx.s)?;
+            let known = value == gh::PHONE || pcs.iter().any(|pc| pc.id == value);
+            line["value"] = json!(if known { value.as_str() } else { "" });
+            line["usual"] = json!(gh::usual(&pcs).map(|pc| &pc.id));
+            if !pcs.is_empty() {
+                let mut places: Vec<Value> = pcs.iter().map(|pc| pair(&pc.id, &pc.name)).collect();
+                places.push(pair(gh::PHONE, "このスマホ"));
+                line["choices"] = json!(places);
+            }
         }
         "AiWatchMinutes" => {
             let chosen = native::watch_minutes(ctx.s)?;
