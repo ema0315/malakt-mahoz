@@ -212,6 +212,21 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await pause(0.3)
     }
 
+    private func compose(_ tag: String, _ text: String) async {
+        await enter(tag, "")
+        guard let view = field(tag) as? UITextView else { return flaw("type into \(tag)") }
+        view.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0))
+        view.delegate?.textViewDidChange?(view)
+        await pause(0.3)
+        check(view.markedTextRange != nil && view.text == text, "words being converted in \(tag)")
+    }
+
+    private func apart(_ tags: [String]) {
+        let places = tags.compactMap { button($0)?.rect }
+        check(places.count == tags.count, "buttons \(tags)")
+        for (left, right) in zip(places, places.dropFirst()) { check(left.maxX <= right.minX, "buttons over each other in \(tags): \(places)") }
+    }
+
     private func holders(_ view: UIView) -> [UIView] { view.superview.map { [$0] + holders($0) } ?? [] }
 
     private func ends(_ name: String) {
@@ -951,6 +966,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("chats")
         await tap("chat:" + kept)
         await wait("opened chat") { talk.id == kept && talk.history.last?.text("text") == first }
+        await compose("message", third)
+        await tap("送信")
+        await wait("message box emptied of the words being converted") { typed("message") == "" && (field("message") as? UITextView)?.markedTextRange == nil }
+        await wait("answer to the words being converted", 120) { !talk.running && talk.history.last?.text("text") == first }
+        check(talk.history.contains { $0.text("text") == third }, "sent words that were being converted")
+        try await put("settings", "", "AiAutoRun", true)
+        try await m.load()
+        await seek("auto")
+        apart(["会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"])
+        await capture("chat-auto")
+        try await put("settings", "", "AiAutoRun", false)
+        try await m.load()
+        await wait("bar without the mark of running alone") { button("auto") == nil }
         await tap("chat-menu")
         await tap("menu:設定")
         await capture("bot")
