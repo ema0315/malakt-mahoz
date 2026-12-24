@@ -1203,6 +1203,48 @@ fn the_phone_works_on_the_profile_of_the_pc_and_reads_the_copy_while_it_is_cut(
     assert!(titles(cx).contains(&"薄暗い".to_owned()));
 }
 
+#[gpui_kit::test]
+fn every_screen_opens_from_the_copy_while_a_synced_workspace_is_cut(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let bot = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let found = [malakt_core::caldav::Found {
+                href: "/w6hq2n/".into(),
+                name: "w6hq2n".into(),
+                read_only: false,
+            }];
+            let s = &mut db.store;
+            let account = s
+                .add_caldav_account("https://n4rj9w.example/", "h3nd8w", "b3xv7t", &[], &found)
+                .unwrap();
+            s.place_caldav_calendars(&account, &["/w6hq2n/".into()])
+                .unwrap();
+            cx.notify();
+            s.main_ai_bot().unwrap().id
+        })
+    });
+    make_task(cx, "吾輩は猫である");
+    let phone = Synced::joined(cx);
+    assert!(phone.sees(cx, "吾輩は猫である"));
+    phone.wait(cx, "写しが届く", |info| {
+        info["at"].as_i64().unwrap() > 0
+    });
+    phone.cut(cx);
+    for ask in [
+        look(),
+        json!({"op": "screen", "view": "shell"}),
+        json!({"op": "screen", "view": "base"}),
+        json!({"op": "screen", "view": "list", "scope": "all"}),
+        json!({"op": "screen", "view": "chats", "q": ""}),
+        json!({"op": "screen", "view": "talk", "bot": bot}),
+    ] {
+        let said = phone.ask(cx, ask.clone());
+        assert!(said.is_ok(), "{ask}: {said:?}");
+    }
+    assert!(phone.sees(cx, "吾輩は猫である"));
+}
+
 fn look() -> Value {
     json!({"op": "screen", "view": "look"})
 }
