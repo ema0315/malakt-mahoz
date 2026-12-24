@@ -210,23 +210,20 @@ private struct ChatBar: View {
                 Orb("message-square-plus", "新しいチャット") { talk.open("") }
                 Orb("ellipsis", "メニュー", tag: "chat-menu", place: { m.layers.menu($0, menu(), .topRight) })
             }
-            pill(warned ? u(136) : u(176))
+            pill
         }
         .padding(.horizontal, 10)
         .frame(height: u(44))
     }
 
-    private func pill(_ most: CGFloat) -> some View {
-        Limit(max: most) {
-            HStack(spacing: s(2)) {
-                Face(bot, u(24), busy: talk.running)
-                Txt(bot.text("name"), color: C.secondaryText, lines: 1)
-                Icon("chevron-down", size: rem(0.75), tint: C.mutedText)
-            }
-            .padding(.leading, u(4)).padding(.trailing, Capped.words(ORB))
-            .frame(height: ORB)
+    private var pill: some View {
+        HStack(spacing: s(1.5)) {
+            Face(bot, u(24), busy: talk.running)
+            Icon("chevron-down", size: rem(0.75), tint: C.mutedText)
         }
-        .press("bot-pill", active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
+        .padding(.leading, u(4)).padding(.trailing, Capped.words(ORB))
+        .frame(height: ORB)
+        .press("bot-pill", label: bot.text("name"), active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
         .pane(ORB / 2, thick: .menu, inset: false)
     }
 
@@ -408,7 +405,7 @@ private struct Runs: View {
     }
 }
 
-private struct Dress {
+private struct Dress: Equatable {
     let fill: Color?
     let text: Color
     let line: Color?
@@ -462,7 +459,7 @@ private struct Conversation<Top: View>: View {
         .environment(\.halo, halo)
         .environment(\.floor, scene == nil ? 0 : Ground.busy)
         .preference(key: Ground.self, value: scene == nil ? 0 : Ground.busy)
-        .background { if let scene { Scene(scene).ignoresSafeArea() } }
+        .background { if let scene { Scene(scene, mark: "\(ObjectIdentifier(talk)).\(talk.edition)").equatable().ignoresSafeArea() } }
     }
 }
 
@@ -551,13 +548,12 @@ private struct History: View {
     @ObservedObject var talk: Talk
     let bot: Record
     @State private var wide: CGFloat = 0
-    @State private var tail: CGFloat = 0
-    @State private var floor: CGFloat = 0
+    @State private var edge = Edge()
     @Environment(\.look) private var look
 
     private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) }
 
-    private var ended: Bool { tail <= floor + s(6) }
+    private var ended: Bool { edge.tail <= edge.floor + s(6) }
 
     var body: some View {
         let _ = look
@@ -568,7 +564,7 @@ private struct History: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .room { wide = $0 - s(6) }
-        .background { Brink(bottom: true) { floor = $0 } }
+        .background { Brink(bottom: true) { edge.floor = $0 } }
     }
 
     private func list(_ rows: [Record]) -> some View {
@@ -578,14 +574,14 @@ private struct History: View {
         return ScrollViewReader { reader in
             Scroll(fill: true, free: true) {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
-                    ForEach(Array(rows.indices), id: \.self) { row(rows[$0], mine, theirs) }
-                    if !talk.sent.isEmpty { Said(m: m, row: ["text": talk.sent], coat: mine, mine: true, wide: wide) }
+                    ForEach(Array(rows.indices), id: \.self) { row(rows[$0], $0, mine, theirs) }
+                    if !talk.sent.isEmpty { Said(m: m, row: ["text": talk.sent], mark: talk.sent, coat: mine, mine: true, wide: wide).equatable() }
                     if !talk.steps.isEmpty { Steps(steps: talk.steps) }
                     if !talk.writing.isEmpty { Writing(m: m, text: talk.writing, coat: theirs, wide: wide) }
                     if let asks = talk.asks { PcAsk(talk: talk, asks: asks) }
                     if talk.running { working }
                     if let pending = talk.pending, !talk.running { Ask(talk: talk, pending: pending) }
-                    Color.clear.frame(height: 1).id("end").background { Brink { tail = $0 } }.onDisappear { tail = .infinity }
+                    Color.clear.frame(height: 1).id("end").background { Brink { edge.tail = $0 } }.onDisappear { edge.tail = .infinity }
                 }
                 .padding(s(3))
             }
@@ -602,13 +598,14 @@ private struct History: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { reader.scrollTo("end", anchor: .bottom) }
     }
 
-    @ViewBuilder private func row(_ row: Record, _ mine: Dress, _ theirs: Dress) -> some View {
+    @ViewBuilder private func row(_ row: Record, _ at: Int, _ mine: Dress, _ theirs: Dress) -> some View {
+        let mark = "\(ObjectIdentifier(talk)).\(talk.edition).\(at)"
         switch row.text("kind") {
         case "time": Dim(row.text("text")).padding(.top, s(2))
         case "note": Noted(text: row.text("text"))
         case "tools": Tools(talk: talk, row: row)
-        case "me": Said(m: m, row: row, coat: mine, mine: true, wide: wide)
-        default: Said(m: m, row: row, coat: theirs, mine: false, wide: wide)
+        case "me": Said(m: m, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable()
+        default: Said(m: m, row: row, mark: mark, coat: theirs, mine: false, wide: wide).equatable()
         }
     }
 
@@ -620,6 +617,11 @@ private struct History: View {
         }
         .padding(s(1))
     }
+}
+
+private final class Edge {
+    var tail: CGFloat = 0
+    var floor: CGFloat = 0
 }
 
 private struct Brink: View {
@@ -667,6 +669,7 @@ private struct Noted: View {
 private struct Said: View {
     let m: Mobile
     let row: Record
+    let mark: String
     let coat: Dress
     let mine: Bool
     let wide: CGFloat
@@ -675,6 +678,9 @@ private struct Said: View {
 
     var body: some View {
         let _ = look
+        #if NAVIGATION_TEST
+        let _ = Drawn.count(mark)
+        #endif
         if mine {
             Limit(max: wide > 0 ? wide * 0.85 : .infinity) { bubble }.frame(maxWidth: .infinity, alignment: .trailing)
         } else { bubble.frame(maxWidth: .infinity) }
@@ -708,6 +714,10 @@ private struct Said: View {
     }
 }
 
+extension Said: Equatable {
+    nonisolated static func == (a: Said, b: Said) -> Bool { a.mark == b.mark && a.mine == b.mine && a.wide == b.wide && a.coat == b.coat }
+}
+
 private struct Writing: View {
     @ObservedObject var m: Mobile
     let text: String
@@ -716,7 +726,7 @@ private struct Writing: View {
     @State private var row: Record = [:]
 
     var body: some View {
-        Said(m: m, row: row.isEmpty ? ["text": text] : row, coat: coat, mine: false, wide: wide)
+        Said(m: m, row: row.isEmpty ? ["text": text] : row, mark: row.isEmpty ? text : "prose:" + row.text("text"), coat: coat, mine: false, wide: wide).equatable()
             .task(id: text) {
                 let said = text
                 guard let shown = try? await m.read(screen("prose", ["text": said])), !Task.isCancelled else { return }

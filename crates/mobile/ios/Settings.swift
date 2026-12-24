@@ -81,30 +81,28 @@ extension Mobile {
 }
 
 private struct Slot: Identifiable {
-    enum Kind { case page, section, card }
+    enum Kind { case page, section, row }
 
     let kind: Kind
+    let id: String
     let row: Record
     let page: Int
-    let first: Bool
-
-    var id: String {
-        switch kind {
-        case .page: return "page:\(row.selfID)"
-        case .section: return "section:\(row.selfID)"
-        case .card: return "card:\(row.selfID)"
-        }
-    }
+    var first = false
+    var last = false
 }
 
 private func slots(_ pages: [Record], titled: Bool = true) -> [Slot] {
     var made: [Slot] = []
     for (index, page) in pages.enumerated() {
         let sections = page.rows("sections")
-        if titled { made.append(Slot(kind: .page, row: page, page: index, first: index == 0)) }
+        if titled { made.append(Slot(kind: .page, id: "page:\(page.selfID)", row: page, page: index)) }
         for section in sections {
-            if sections.count > 1 || section.text("name") != page.text("name") { made.append(Slot(kind: .section, row: section, page: index, first: false)) }
-            made.append(Slot(kind: .card, row: section, page: index, first: false))
+            if sections.count > 1 || section.text("name") != page.text("name") { made.append(Slot(kind: .section, id: "section:\(section.selfID)", row: section, page: index)) }
+            let rows = section.rows("rows")
+            for (at, row) in rows.enumerated() {
+                let id = at == 0 ? "card:\(section.selfID)" : "row:\(section.selfID):\(row.selfID)"
+                made.append(Slot(kind: .row, id: id, row: row, page: index, first: at == 0, last: at == rows.count - 1))
+            }
         }
     }
     return made
@@ -134,8 +132,13 @@ private struct SettingsFrame: View {
     }
 }
 
+@MainActor private final class Here: ObservableObject {
+    @Published var page = 0
+}
+
 private final class Spots {
     var rects: [String: CGRect] = [:]
+    var pages: [String: Int] = [:]
     var goal = ""
     var until = Date.distantPast
     var whole = CGRect.zero
@@ -154,12 +157,15 @@ private struct SettingsBody: View {
     let close: () -> Void
     @Binding var find: String
     @State var aimed: String
-    @State private var page = 0
+    @State private var here = Here()
     @State private var spots = Spots()
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
+        #if NAVIGATION_TEST
+        let _ = Drawn.count("settings")
+        #endif
         let seat = Seat(m: m)
         let pages = m.pagesOf(shown, seat, caught)
         let slots = slots(pages)
@@ -167,7 +173,7 @@ private struct SettingsBody: View {
             let wide = room.size.width >= PAGES
             ScrollViewReader { reader in
                 HStack(spacing: 0) {
-                    rail(pages, wide) { jump(reader, "page:\($0)", slots, room.size.height) }.frame(width: (wide ? u(180) : u(36)) + s(6))
+                    PageRail(here: here, all: all, pages: pages.map(\.selfID), wide: wide) { jump(reader, "page:\($0)", slots, room.size.height) }.frame(width: (wide ? u(180) : u(36)) + s(6))
                     VStack(alignment: .leading, spacing: 0) {
                         Entry(find, hint: "設定を検索", icon: "search", clear: true) { find = $0 }
                             .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(4), trailing: s(4)))
@@ -178,20 +184,6 @@ private struct SettingsBody: View {
                 }
                 .task(id: slots.count) { aim(reader, slots, room.size.height) }
             }
-        }
-    }
-
-    private func rail(_ pages: [Record], _ wide: Bool, _ go: @escaping (String) -> Void) -> some View {
-        let now = pages.indices.contains(page) ? pages[page].selfID : ""
-        return Scroll(fill: true) {
-            VStack(alignment: .leading, spacing: s(1)) {
-                ForEach(all.rows("pages"), id: \.selfID) { row in
-                    let id = row.selfID
-                    let hit = pages.contains { $0.selfID == id }
-                    PageLink(row: row, on: now == id, hit: hit, wide: wide) { if hit { go(id) } }
-                }
-            }
-            .padding(.leading, s(4)).padding(.trailing, s(2))
         }
     }
 
@@ -227,12 +219,13 @@ private struct SettingsBody: View {
 
     private func note(_ reader: ScrollViewProxy, _ slot: Slot, _ rect: CGRect, _ slots: [Slot], _ high: CGFloat) {
         spots.rects[slot.id] = rect
+        spots.pages[slot.id] = slot.page
         guard let last = slots.last else { return }
         if !spots.goal.isEmpty { reach(reader, last, high) }
         let ended = (spots.rects[last.id]?.maxY ?? .infinity) <= high - rem(2)
-        let top = slots.first { (spots.rects[$0.id]?.maxY ?? -1) > 8 }
-        let next = ended ? last.page : top?.page ?? 0
-        if next != page { page = next }
+        let top = spots.rects.filter { $0.value.maxY > 8 }.min { $0.value.minY < $1.value.minY }
+        let next = ended ? last.page : top.flatMap { spots.pages[$0.key] } ?? 0
+        if next != here.page { here.page = next }
     }
 
     private func reach(_ reader: ScrollViewProxy, _ last: Slot, _ high: CGFloat) {
@@ -285,6 +278,28 @@ private struct SettingsBody: View {
     }
 }
 
+private struct PageRail: View {
+    @ObservedObject var here: Here
+    let all: Record
+    let pages: [String]
+    let wide: Bool
+    let go: (String) -> Void
+
+    var body: some View {
+        let now = pages.indices.contains(here.page) ? pages[here.page] : ""
+        Scroll(fill: true) {
+            VStack(alignment: .leading, spacing: s(1)) {
+                ForEach(all.rows("pages"), id: \.selfID) { row in
+                    let id = row.selfID
+                    let hit = pages.contains(id)
+                    PageLink(row: row, on: now == id, hit: hit, wide: wide) { if hit { go(id) } }
+                }
+            }
+            .padding(.leading, s(4)).padding(.trailing, s(2))
+        }
+    }
+}
+
 private struct PageLink: View {
     let row: Record
     let on: Bool
@@ -327,15 +342,10 @@ private struct SlotView: View {
                 Quiet(name, size: Size.BASE, lines: 1)
             }
             .padding(.horizontal, s(1)).padding(.bottom, s(3))
-        case .card:
-            let rows = slot.row.rows("rows")
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.selfID) { at, row in
-                    SettingRow(m: m, seat: seat, row: row, first: at == 0, about: about, close: close)
-                }
-            }
-            .padding(.horizontal, s(1))
-            .padding(.bottom, s(8))
+        case .row:
+            SettingRow(m: m, seat: seat, row: slot.row, first: slot.first, about: about, close: close)
+                .padding(.horizontal, s(1))
+                .padding(.bottom, slot.last ? s(8) : 0)
         }
     }
 }

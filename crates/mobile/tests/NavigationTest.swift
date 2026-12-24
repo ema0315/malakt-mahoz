@@ -17,6 +17,12 @@ enum NavigationTest {
     }
 }
 
+@MainActor enum Drawn {
+    static var counts: [String: Int] = [:]
+
+    static func count(_ name: String) { counts[name, default: 0] += 1 }
+}
+
 private let first = "吾輩は猫である。"
 private let second = "名前はまだ無い。"
 private let third = "とんと見当がつかぬ。"
@@ -210,6 +216,21 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             view.delegate?.textViewDidChange?(view)
         }
         await pause(0.3)
+    }
+
+    private func compose(_ tag: String, _ text: String) async {
+        await enter(tag, "")
+        guard let view = field(tag) as? UITextView else { return flaw("type into \(tag)") }
+        view.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0))
+        view.delegate?.textViewDidChange?(view)
+        await pause(0.3)
+        check(view.markedTextRange != nil && view.text == text, "words being converted in \(tag)")
+    }
+
+    private func apart(_ tags: [String]) {
+        let places = tags.compactMap { button($0)?.rect }
+        check(places.count == tags.count, "buttons \(tags)")
+        for (left, right) in zip(places, places.dropFirst()) { check(left.maxX <= right.minX, "buttons over each other in \(tags): \(places)") }
     }
 
     private func holders(_ view: UIView) -> [UIView] { view.superview.map { [$0] + holders($0) } ?? [] }
@@ -716,7 +737,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func glass() async throws {
         let part = onScreen(-500, 3000, 800)
-        check(part.top == 440 && part.height == 920, "glass only around the screen")
+        check(part.top == 360 && part.height == 1080, "glass only around the screen")
+        check(onScreen(-501, 3000, 800) == part, "same glass while scrolling a little")
         check(onScreen(100, 200, 800) == (0, 200), "whole glass of a short card")
         let gray = sheer("#e6e6e6", over: "#ffffff", strength: 1)
         check(abs(gray.red * gray.alpha + 1 - gray.alpha - 230.0 / 255) < 0.01 && gray.alpha < 0.2, "same colour through the glass")
@@ -951,6 +973,20 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("chats")
         await tap("chat:" + kept)
         await wait("opened chat") { talk.id == kept && talk.history.last?.text("text") == first }
+        await steady(talk)
+        await compose("message", third)
+        await tap("送信")
+        await wait("message box emptied of the words being converted") { typed("message") == "" && (field("message") as? UITextView)?.markedTextRange == nil }
+        await wait("answer to the words being converted", 120) { !talk.running && talk.history.last?.text("text") == first }
+        check(talk.history.contains { $0.text("text") == third }, "sent words that were being converted")
+        try await put("settings", "", "AiAutoRun", true)
+        try await m.load()
+        await seek("auto")
+        apart(["会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"])
+        await capture("chat-auto")
+        try await put("settings", "", "AiAutoRun", false)
+        try await m.load()
+        await wait("bar without the mark of running alone") { button("auto") == nil }
         await tap("chat-menu")
         await tap("menu:設定")
         await capture("bot")
@@ -1391,6 +1427,32 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await m.load()
     }
 
+    private func steady(_ talk: Talk) async {
+        let moving = views(window).compactMap { $0 as? MotesView }.first?.layer.sublayers ?? []
+        check(moving.count == 18 && moving.allSatisfy { $0.animationKeys()?.count == 2 }, "moving background: \(moving.count)")
+        await pause(0.5)
+        let stamp = m.stamp
+        Drawn.counts = [:]
+        for text in [first, first + second, first + second + third] {
+            talk.writing = text
+            await pause(0.2)
+        }
+        check(Drawn.counts[first] != nil, "answer being written")
+        let again = Drawn.counts.filter { $0.key.hasPrefix("\(ObjectIdentifier(talk))") }
+        check(m.stamp != stamp || again.isEmpty, "earlier messages drawn again: \(again)")
+        talk.writing = ""
+        await pause(0.5)
+        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "history" }) else { return flaw("page of the chat") }
+        let from = page.contentOffset
+        Drawn.counts = [:]
+        for step in 1...10 {
+            page.contentOffset.y = from.y - CGFloat(step)
+            await pause(0.03)
+        }
+        check(m.stamp != stamp || Drawn.counts.isEmpty, "drawn again while scrolling: \(Drawn.counts)")
+        page.contentOffset = from
+    }
+
     private func pcBot() async throws {
         let before = try m.connections.read(key)
         _ = try answering("shell")
@@ -1606,6 +1668,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("page-nav:" + page.selfID)
             await capture("settings-" + page.selfID.lowercased())
         }
+        await tap("page-nav:" + (pages.first?.selfID ?? ""))
+        await pause(3.5)
+        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) else { return flaw("page of the settings") }
+        page.contentOffset.y = 0
+        await wait("first page of the settings") { button("page-nav:" + (pages.first?.selfID ?? ""))?.accessibilityTraits == .selected }
+        Drawn.counts = [:]
+        let stamp = m.stamp
+        for _ in 0..<400 where button("page-nav:General")?.accessibilityTraits != .selected {
+            page.contentOffset.y += 30
+            await pause(0.02)
+        }
+        check(button("page-nav:General")?.accessibilityTraits == .selected, "next page of the settings while scrolling")
+        check(m.stamp != stamp || Drawn.counts["settings"] == nil, "all settings drawn again while scrolling: \(Drawn.counts)")
         await enter("設定を検索", "ロック")
         await wait("settings search") { button("page-nav:Security") != nil && button("page-nav:Appearance") == nil }
         await rest()

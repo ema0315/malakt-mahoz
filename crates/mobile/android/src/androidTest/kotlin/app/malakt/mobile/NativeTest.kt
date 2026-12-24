@@ -424,6 +424,11 @@ open class NativeTest {
         capture("chats")
         tap("chat:$kept")
         until { m.talk(bot).id == kept }
+        change("put", "kind" to "settings", "id" to "", "key" to "AiAutoRun", "value" to true)
+        reach("auto")
+        val bar = listOf("会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu").map { ui.onNodeWithTag(it).fetchSemanticsNode().boundsInRoot }
+        bar.zipWithNext { left, right -> assertTrue("$bar", left.right <= right.left) }
+        change("put", "kind" to "settings", "id" to "", "key" to "AiAutoRun", "value" to false)
         val routine = change("make", "kind" to "routine", "workspace" to null).text("id")
         for ((key, value) in listOf("bot" to bot, "prompt" to NAMELESS, "enabled" to false)) change("put", "kind" to "routine", "id" to routine, "key" to key, "value" to value)
         on { automation("routine", "") }
