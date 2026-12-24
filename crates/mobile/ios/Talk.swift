@@ -23,6 +23,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     private(set) var routine = ""
     private var always: Set<String> = []
     private var fresh = false
+    private var rescued: (before: String, after: String)?
     private var job: Task<Void, Never>?
     private let key: String
 
@@ -154,15 +155,18 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     }
 
     func keepDraft(_ text: String) {
+        guard rescued == nil else { return }
         let key = Talk.draftKey(bot, "")
-        guard !m.drafts[key].contains(text) else { return }
-        m.drafts[key] = [m.drafts[key], text].filter { !$0.isEmpty }.joined(separator: "\n")
+        let before = m.drafts[key]
+        let after = [before, text].filter { !$0.isEmpty }.joined(separator: "\n")
+        m.drafts[key] = after
+        rescued = (before, after)
     }
 
-    func dropDraft(_ text: String) {
+    func dropDraft() {
         let key = Talk.draftKey(bot, "")
-        guard m.drafts[key].hasSuffix(text) else { return }
-        m.drafts[key] = String(m.drafts[key].dropLast(text.count)).trimmingCharacters(in: .newlines)
+        if let rescued, m.drafts[key] == rescued.after { m.drafts[key] = rescued.before }
+        rescued = nil
     }
 
     private func start(lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
