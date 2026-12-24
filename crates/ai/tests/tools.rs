@@ -704,7 +704,7 @@ fn rules_of_one_workspace_are_written_under_its_name_in_order() {
         )));
     }
     assert_eq!(
-        workspace_skills(&store, &[ws.as_str()], false, SkillForm::Names).unwrap(),
+        workspace_skills(&store, &[ws.as_str()], SkillForm::Names).unwrap(),
         format!(
             "ワークスペース「k4pzw8ne」のスキルです。同じように読んで従ってください。\n- n1sd4xqo（ID: {}、合うときだけ）: b1kz7umt\n- n2hw0frc（ID: {}、合うときだけ）: b2ev6pyl",
             ids[0], ids[1]

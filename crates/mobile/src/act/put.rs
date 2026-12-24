@@ -68,7 +68,6 @@ fn rule(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
             let code: String = read(value)?;
             patch.apply =
                 Some(Apply::parse(&code).ok_or_else(|| invalid("使う場面を選んでください"))?);
-            patch.enabled = Some(true);
         }
         _ => return Err(invalid("項目を確認してください")),
     }

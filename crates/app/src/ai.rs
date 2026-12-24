@@ -6507,10 +6507,9 @@ impl Session {
             workspaces.extend(own.clone());
         }
         let ids: Vec<&str> = workspaces.iter().map(String::as_str).collect();
-        let auto = self.auto || self.routine;
         Ok((
-            tools::global_skills(store, auto, form).map_err(fail)?,
-            tools::workspace_skills(store, &ids, auto, form).map_err(fail)?,
+            tools::global_skills(store, form).map_err(fail)?,
+            tools::workspace_skills(store, &ids, form).map_err(fail)?,
         ))
     }
 

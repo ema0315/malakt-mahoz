@@ -4020,12 +4020,10 @@ fn skills_text<'a>(skills: impl IntoIterator<Item = &'a AiSkill>, form: SkillFor
 }
 
 #[cfg(feature = "desktop")]
-pub fn global_skills(store: &Store, auto: bool, form: SkillForm) -> malakt_core::Result<String> {
+pub fn global_skills(store: &Store, form: SkillForm) -> malakt_core::Result<String> {
     let skills = store.ai_skills(None)?;
     Ok(skills_text(
-        skills
-            .iter()
-            .filter(|r| r.enabled && !r.body.is_empty() && r.apply.applies(auto)),
+        skills.iter().filter(|r| r.enabled && !r.body.is_empty()),
         form,
     ))
 }
@@ -4034,14 +4032,13 @@ pub fn global_skills(store: &Store, auto: bool, form: SkillForm) -> malakt_core:
 pub fn workspace_skills(
     store: &Store,
     workspaces: &[&str],
-    auto: bool,
     form: SkillForm,
 ) -> malakt_core::Result<String> {
     let mut seen = std::collections::HashSet::new();
     let mut groups: Vec<(String, Vec<AiSkill>)> = Vec::new();
     for id in workspaces {
         for (name, skill) in store.ai_skills_in(id)? {
-            if !skill.apply.applies(auto) || !seen.insert(skill.id.clone()) {
+            if !seen.insert(skill.id.clone()) {
                 continue;
             }
             match groups.iter_mut().find(|(n, _)| *n == name) {
@@ -4880,7 +4877,7 @@ mod tests {
     fn a_default_bot_keeps_the_whole_prompt_in_a_32k_window() {
         let store = Store::open_in_memory().unwrap();
         let bot = store.main_ai_bot().unwrap();
-        let rules = global_skills(&store, false, SkillForm::Names).unwrap();
+        let rules = global_skills(&store, SkillForm::Names).unwrap();
         let system = system_prompt_as(Some(&bot), &rules);
         assert!(crate::compact::fit_rules(&system, 32_768).is_none());
         assert!(system.ends_with(&rules));
@@ -5357,8 +5354,8 @@ mod tests {
             }
         }
         for form in [SkillForm::Names, SkillForm::Whole] {
-            let global = global_skills(&store, false, form).unwrap();
-            let own = workspace_skills(&store, &[&place.id], false, form).unwrap();
+            let global = global_skills(&store, form).unwrap();
+            let own = workspace_skills(&store, &[&place.id], form).unwrap();
             for n in 0..120 {
                 assert!(global.contains(&format!("q7xg{n}z")));
                 assert!(own.contains(&format!("q7xw{n}z")));
@@ -5406,10 +5403,10 @@ mod tests {
         let local = run(
             &mut store,
             "create_ai_skill",
-            json!({"workspace_id": work["id"], "body": "PR は優先度を高", "apply": "auto"}),
+            json!({"workspace_id": work["id"], "body": "PR は優先度を高", "apply": "always"}),
         );
         assert_eq!(local["name"], malakt_core::skills::NEW_SKILL_NAME);
-        assert_eq!(local["apply"], "auto");
+        assert_eq!(local["apply"], "always");
         let all = run(&mut store, "list_ai_skills", json!({}));
         assert_eq!(all["global"][0]["body"], "た時ばかりは");
         assert_eq!(all["workspaces"][0]["name"], "仕事");
@@ -5423,26 +5420,22 @@ mod tests {
 
         let team_id = team["id"].as_str().unwrap();
         assert_eq!(
-            global_skills(&store, false, SkillForm::Names).unwrap(),
+            global_skills(&store, SkillForm::Names).unwrap(),
             format!(
                 "- もあとで聞（ID: {}）: た時ばかりは",
                 global["id"].as_str().unwrap()
             )
         );
         assert_eq!(
-            global_skills(&store, false, SkillForm::Whole).unwrap(),
+            global_skills(&store, SkillForm::Whole).unwrap(),
             "## もあとで聞\nた時ばかりは"
         );
         assert_eq!(
-            workspace_skills(&store, &[team_id], false, SkillForm::Names).unwrap(),
-            ""
-        );
-        assert_eq!(
-            workspace_skills(&store, &[team_id, team_id], true, SkillForm::Whole).unwrap(),
+            workspace_skills(&store, &[team_id, team_id], SkillForm::Whole).unwrap(),
             "ワークスペース「仕事」のスキルです。いつも従ってください。\n## 新規スキル\nPR は優先度を高"
         );
         assert_eq!(
-            workspace_skills(&store, &[team_id, team_id], true, SkillForm::Names).unwrap(),
+            workspace_skills(&store, &[team_id, team_id], SkillForm::Names).unwrap(),
             format!(
                 "ワークスペース「仕事」のスキルです。同じように読んで従ってください。\n- 新規スキル（ID: {}）: PR は優先度を高",
                 local["id"].as_str().unwrap()
@@ -5456,19 +5449,15 @@ mod tests {
         assert_eq!(fit["apply"], "fit");
         assert_eq!(fit["description"], "吾輩は猫である");
         assert_eq!(fit["body"], "名前はまだ無い");
-        for auto in [false, true] {
-            assert!(global_skills(&store, auto, SkillForm::Names)
-                .unwrap()
-                .ends_with(&format!(
-                    "- h3nd8wzr（ID: {}、合うときだけ）: 吾輩は猫である",
-                    fit["id"].as_str().unwrap()
-                )));
-        }
-        assert!(global_skills(&store, false, SkillForm::Whole)
+        assert!(global_skills(&store, SkillForm::Names)
             .unwrap()
-            .ends_with(
-                "## h3nd8wzr（次の説明に合う作業のときだけ従う: 吾輩は猫である）\n名前はまだ無い"
-            ));
+            .ends_with(&format!(
+                "- h3nd8wzr（ID: {}、合うときだけ）: 吾輩は猫である",
+                fit["id"].as_str().unwrap()
+            )));
+        assert!(global_skills(&store, SkillForm::Whole).unwrap().ends_with(
+            "## h3nd8wzr（次の説明に合う作業のときだけ従う: 吾輩は猫である）\n名前はまだ無い"
+        ));
         run(&mut store, "delete_ai_rule", json!({"id": fit["id"]}));
         let read = run(
             &mut store,
@@ -5483,7 +5472,7 @@ mod tests {
             json!({"id": global["id"], "enabled": false, "name": "た時"}),
         );
         assert_eq!(off["name"], "た時");
-        assert_eq!(global_skills(&store, false, SkillForm::Names).unwrap(), "");
+        assert_eq!(global_skills(&store, SkillForm::Names).unwrap(), "");
         for bad in [
             json!({"id": global["id"], "apply": "sometimes"}),
             json!({"id": global["id"], "name": " "}),
@@ -5984,7 +5973,7 @@ mod tests {
             assert!(prompt.contains(word), "{word}");
         }
         let store = Store::open_in_memory().unwrap();
-        let rules = global_skills(&store, false, SkillForm::Whole).unwrap();
+        let rules = global_skills(&store, SkillForm::Whole).unwrap();
         let preset = malakt_core::skills::PRESETS[0];
         assert_eq!(rules, format!("## {}\n{}", preset.name, preset.body));
     }

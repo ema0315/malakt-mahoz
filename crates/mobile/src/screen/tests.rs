@@ -397,6 +397,35 @@ fn a_new_bot_can_be_named_colored_and_made_the_main_one() {
 }
 
 #[test]
+fn a_skill_is_automatic_or_always_on_and_a_stopped_one_says_so() {
+    let mut s = store();
+    let id = act(&mut s, json!({"act":"make","kind":"rule","workspace":null}))["id"].clone();
+    let state = |s: &mut Store| {
+        see(s, json!({"view":"auto","kind":"rule","workspace":null}))["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()["state"]
+            .clone()
+    };
+    let choices = |state: &Value| -> Vec<Value> {
+        let rows = state["menu"].as_array().unwrap();
+        rows.iter().map(|row| row["name"].clone()).collect()
+    };
+    assert_eq!(state(&mut s)["text"], "自動");
+    act(
+        &mut s,
+        json!({"act":"put","kind":"rule","id":id,"key":"enabled","value":false}),
+    );
+    let stopped = state(&mut s);
+    assert_eq!(stopped["text"], "停止中");
+    assert_eq!(choices(&stopped), ["自動", "いつも"]);
+    act(&mut s, stopped["menu"][1]["act"].clone());
+    assert_eq!(state(&mut s)["text"], "いつも");
+}
+
+#[test]
 fn rules_routines_schedules_and_caught_notices_are_edited_in_their_lists() {
     let mut s = store();
     for (kind, key, value) in [

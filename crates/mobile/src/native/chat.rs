@@ -112,14 +112,14 @@ enum Told {
     Listed,
 }
 
-fn skills(s: &Store, workspace: Option<&str>, auto: bool, told: Told) -> Result<String> {
+fn skills(s: &Store, workspace: Option<&str>, told: Told) -> Result<String> {
     let mut current = s.ai_skills(None)?;
     if let Some(workspace) = workspace {
         current.extend(s.ai_skills_in(workspace)?.into_iter().map(|(_, one)| one));
     }
     Ok(current
         .into_iter()
-        .filter(|one| one.enabled && one.apply.applies(auto) && !one.body.trim().is_empty())
+        .filter(|one| one.enabled && !one.body.trim().is_empty())
         .map(|one| match (one.apply, told) {
             (Apply::Fit, Told::Whole) => format!(
                 "次の説明に合う作業のときだけ従うスキル「{}」（{}）:\n{}",
@@ -157,7 +157,7 @@ pub(super) fn open(
         Some(r) => r.workspace_id.as_deref(),
         None => workspace.filter(|v| !v.is_empty() && *v != "unfiled"),
     };
-    let skills = skills(s, workspace, run.is_some(), Told::Whole)?;
+    let skills = skills(s, workspace, Told::Whole)?;
     let message = run.as_ref().map_or("", |r| r.prompt.as_str());
     let due = run.as_ref().filter(|r| r.enabled);
     let due = due.map(|r| r.next_at.as_str());
@@ -207,7 +207,7 @@ fn edit_task(
     );
     let before = s.task(id)?;
     let bot = s.main_ai_bot()?;
-    let current_skills = skills(s, before.workspace_id.as_deref(), true, Told::Whole)?;
+    let current_skills = skills(s, before.workspace_id.as_deref(), Told::Whole)?;
     let prompt = if comment {
         "新しいコメントからタスクの進捗 percent (0〜100)、状態 status (needs_action, in_process, completed)、期限 due を判断してください。"
     } else {
@@ -795,7 +795,7 @@ fn respond(
         messages.push(json!({"role":"system","content":actor.instructions}));
     }
     if v.get("policy").is_some_and(|v| v == "true") {
-        let current = skills(s, workspace, routine.is_some(), Told::Whole)?;
+        let current = skills(s, workspace, Told::Whole)?;
         ensure!(
             original["rules"] == current,
             "スキルが変わりました。開き直してください"
@@ -803,7 +803,7 @@ fn respond(
         if !current.is_empty() {
             let listed = v.get("expanded_read").is_some_and(|v| v == "true");
             let told = match listed {
-                true => skills(s, workspace, routine.is_some(), Told::Listed)?,
+                true => skills(s, workspace, Told::Listed)?,
                 false => current,
             };
             messages.push(json!({"role":"system","content":told}));
@@ -1410,7 +1410,7 @@ mod tests {
             &policy.id,
             &malakt_core::skills::SkillPatch {
                 enabled: Some(true),
-                apply: Some(malakt_core::skills::Apply::Auto),
+                apply: Some(malakt_core::skills::Apply::Always),
                 ..Default::default()
             },
         )
@@ -1433,7 +1433,7 @@ mod tests {
         let draft = open(&s, &bot.id, None, None, Some(&r.id)).unwrap();
         assert_eq!(draft["values"]["message"], "b2m6tc");
         assert_eq!(draft["values"]["policy"], "false");
-        let expected = format!("{}\n\nm5zg7q", skills(&s, None, true, Told::Whole).unwrap());
+        let expected = format!("{}\n\nm5zg7q", skills(&s, None, Told::Whole).unwrap());
         assert_eq!(draft["rules"], expected);
         assert_eq!(s.routine(&r.id).unwrap(), r);
         let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
@@ -1797,7 +1797,7 @@ mod tests {
         );
         let id = s.ai_skills(None).unwrap()[0].id.clone();
         assert_eq!(
-            skills(&s, Some(&ws.id), false, Told::Listed).unwrap(),
+            skills(&s, Some(&ws.id), Told::Listed).unwrap(),
             format!("スキル「h3nd8wzr」（ID: {id}）: 吾輩は猫である。\n説明に合う作業のときだけ、list_ai_skills に ids を渡して中身を読み、従ってください。")
         );
     }
