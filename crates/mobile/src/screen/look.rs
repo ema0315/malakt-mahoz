@@ -8,6 +8,9 @@ use crate::native;
 
 pub const OWN_SCENE: &str = "file:";
 
+pub const SETTLE: u64 = 600;
+pub const CHECK: u64 = 3000;
+
 pub fn scene_named(name: &str) -> bool {
     scene_colors(name).is_some() || name.starts_with(OWN_SCENE)
 }
@@ -46,7 +49,7 @@ pub fn look(s: &Store) -> Result<Value> {
         .filter(|name| !name.is_empty());
     let (icon, tone) = (s.setting("app.icon")?, s.setting("app.icon_color")?);
     Ok(json!({
-        "light":light,"dark":dark,
+        "light":light,"dark":dark,"settle":SETTLE,"check":CHECK,
         "theme":s.setting("theme")?.unwrap_or_else(|| "system".into()),
         "zoom":number("text.zoom", 100)?,
         "fonts":s.fonts()?,

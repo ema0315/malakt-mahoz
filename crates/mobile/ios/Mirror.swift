@@ -9,6 +9,8 @@ extension Mobile {
     var mirrored: Bool { Mobile.mirrors(profile) }
     var pcUnguarded: Bool { mirrored && far.flag("bare") }
     var edits: Bool { !mirrored || far.flag("can") }
+    var writes: Bool { !mirrored || far.flag("edit") }
+    var signal: String { far.text("signal").isEmpty ? "offline" : far.text("signal") }
 
     func reach(_ key: String) async throws {
         var news = try await send(distant("open", ["secret": pcSecret(), "lock": true]), key)
@@ -35,42 +37,159 @@ extension Mobile {
         }
     }
 
+    func syncNow() {
+        guard signal != "updating" else { return }
+        run { [self] in
+            if try await send(distant("sync", ["secret": pcSecret()])).flag("open") { try await load() }
+        }
+    }
+
+    func tie(_ space: Record) -> Tie? {
+        if space.isNull("synced") { return nil }
+        let account = space.text("account")
+        let state = mirrored ? far.obj("ties").obj(account) : Record()
+        let fault = accounts.faults[account] ?? state.text("error")
+        let (signal, told): (String, String)
+        if space.flag("orphan") { (signal, told) = ("offline", "連携のアカウントがありません") }
+        else if mirrored && !far.flag("open") { (signal, told) = ("offline", "オフライン") }
+        else if accounts.syncing.contains(account) || state.flag("syncing") { (signal, told) = ("updating", "更新中") }
+        else if !fault.isEmpty { (signal, told) = ("offline", fault) }
+        else { (signal, told) = ("online", "オンライン") }
+        return Tie(signal: signal, told: "\(space.text("synced")) · \(told)", account: space.flag("orphan") ? "" : account)
+    }
+
     func syncSheet(_ key: String) {
         layers.dialog("デバイス間同期") { [self] layer in MirrorSheet(m: self, key: key) { [self] in layers.close(layer) } }
     }
 }
 
-struct MirrorChip: View {
-    @ObservedObject var m: Mobile
+struct Tie {
+    let signal: String
+    let told: String
+    let account: String
+}
+
+private let turn = 0.9
+
+private func settling(_ from: Double, _ by: Double, _ span: Double, _ x: Double) -> Double {
+    let speed = 360 * span / turn
+    return from + speed * (x - 2 * x * x + x * x * x) + by * (3 * x * x - 2 * x * x * x)
+}
+
+private struct Turning {
+    var since: Date?
+    var stopped: Date?
+
+    func angle(_ now: Date, _ settle: Double) -> Double {
+        guard let since else { return 0 }
+        guard let stopped else { return max(0, now.timeIntervalSince(since)) / turn * 360 }
+        let from = (max(0, stopped.timeIntervalSince(since)) / turn * 360).truncatingRemainder(dividingBy: 360)
+        let least = 120 * settle / turn
+        var by = 180 - from.truncatingRemainder(dividingBy: 180)
+        while by < least { by += 180 }
+        return settling(from, by, settle, min(1, max(0, now.timeIntervalSince(stopped)) / settle))
+    }
+}
+
+struct SyncMark: View {
+    let signal: String
+    let size: CGFloat
+    var tint: Color?
+    @State private var turning = Turning()
+    @Environment(\.ink) private var ink
     @Environment(\.look) private var look
 
-    private var told: (String, String)? {
-        guard m.mirrored, !m.far.isEmpty else { return nil }
-        if m.far.text("state") == "refused" { return ("link-2-off", "PC で登録が取り消されました") }
-        if !m.far.flag("open") {
-            if m.far.text("state") == "opening" && m.far.text("why").isEmpty { return nil }
-            return ("wifi-off", m.far.text("when").isEmpty ? "未接続" : "\(m.far.text("when")) 時点")
-        }
-        return m.far.flag("edit") ? nil : ("eye", "閲覧のみ")
-    }
+    private var settle: Double { max(0.1, Look.data.num("settle", 600) / 1000) }
+    private var done: Bool { signal == "synced" }
+    private var off: Bool { signal == "offline" && turning.since == nil }
 
     var body: some View {
         let _ = look
         ZStack {
-            if let (icon, text) = told {
-                HStack(spacing: s(1.5)) {
-                    Icon(icon, size: rem(0.875), tint: C.mutedText)
-                    Txt(text, size: Size.XS, lines: 1)
+            if let since = turning.since {
+                TimelineView(.animation(minimumInterval: 1 / 60, paused: false)) { time in
+                    arrows.rotationEffect(.degrees(turning.angle(max(time.date, since), settle)))
                 }
-                .padding(.horizontal, s(3)).frame(height: s(7))
-                .pane(s(3.5), thick: .menu, inset: false)
-                .padding(.top, s(1))
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("mirror-chip")
-                .transition(.emerge)
-            }
+            } else { arrows.opacity(off ? 0 : 1) }
+            Icon("refresh-cw-off", size: size, tint: tint).opacity(off ? 1 : 0)
+            tick
         }
-        .animation(quint(0.2), value: told?.1)
+        .frame(width: size, height: size)
+        .compositingGroup()
+        .animation(quint(0.15), value: off)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: signal == "updating") {
+            if signal == "updating" {
+                if !Look.still { turning = Turning(since: Date()) }
+                return
+            }
+            guard turning.since != nil else { return }
+            turning.stopped = Date()
+            try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+            if !Task.isCancelled { turning = Turning() }
+        }
+    }
+
+    private var arrows: some View { Icon("refresh-cw", size: size, tint: tint) }
+
+    private var tick: some View {
+        ZStack {
+            Circle().frame(width: size * 0.68, height: size * 0.68).scaleEffect(done ? 1 : 0.01).position(x: size * 0.76, y: size * 0.76).blendMode(.destinationOut)
+            Path { path in
+                path.move(to: CGPoint(x: size * 0.57, y: size * 0.77))
+                path.addLine(to: CGPoint(x: size * 0.71, y: size * 0.91))
+                path.addLine(to: CGPoint(x: size * 0.95, y: size * 0.62))
+            }
+            .stroke(tint ?? ink ?? C.foreground, style: StrokeStyle(lineWidth: size * 0.11, lineCap: .round, lineJoin: .round))
+        }
+        .opacity(done ? 1 : 0)
+        .animation(done ? quint(0.2)?.delay(settle) : quint(0.3), value: done)
+    }
+}
+
+struct SyncButton: View {
+    @ObservedObject var m: Mobile
+    @State private var anchor = Anchor()
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let told = m.far.text("told").isEmpty ? "オフライン" : m.far.text("told")
+        ZStack {
+            Btn(icon: "", fill: .ghost, size: .s, tip: told, tag: "sync-now") { m.syncNow() }
+            SyncMark(signal: m.signal, size: rem(Big.s.icon))
+        }
+        .background(Pin(anchor: anchor))
+        .onChange(of: m.nudges) { _ in m.layers.tip(told, anchor.rect) }
+    }
+}
+
+struct SpaceMark: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var accounts: Accounts
+    let space: Record
+    @State private var ran = false
+    @State private var done = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        if let tie = m.tie(space) {
+            SyncMark(signal: done && tie.signal == "online" ? "synced" : tie.signal, size: s(3.5), tint: C.mutedText)
+                .frame(width: u(24), height: u(24))
+                .press("space-sync:\(space.selfID)", label: tie.told, active: C.pressed, corner: Round.md, hold: { m.layers.tip(tie.told, $0) }, at: { rect in
+                    m.layers.tip(tie.told, rect)
+                    if m.edits && !tie.account.isEmpty { accounts.sync(tie.account) }
+                })
+                .task(id: tie.signal) {
+                    done = ran && tie.signal == "online"
+                    ran = tie.signal == "updating"
+                    guard done else { return }
+                    try? await Task.sleep(nanoseconds: UInt64((Look.data.num("settle") + Look.data.num("check")) * 1_000_000))
+                    if !Task.isCancelled { done = false }
+                }
+        }
     }
 }
 

@@ -19,6 +19,7 @@ const HOME_ROWS: usize = 200;
 
 pub fn shell(ctx: &Ctx<'_>) -> Result<Value> {
     let synced = ctx.s.sync_labels_of_workspaces()?;
+    let accounts = ctx.s.caldav_accounts_of_workspaces()?;
     let mut children: HashMap<Option<&str>, Vec<&Workspace>> = HashMap::new();
     for space in &ctx.workspaces {
         children
@@ -44,6 +45,9 @@ pub fn shell(ctx: &Ctx<'_>) -> Result<Value> {
         row["parent"] = json!(space.parent_id);
         row["children"] = json!(below.is_some());
         row["synced"] = json!(synced.get(&space.id));
+        let account = accounts.get(&space.id);
+        row["account"] = json!(account.map(|(id, _)| id));
+        row["orphan"] = json!(account.is_some_and(|(_, kept)| !kept));
         spaces.push(row);
         stack.extend(below.into_iter().flatten().rev().map(|w| (*w, depth + 1)));
     }

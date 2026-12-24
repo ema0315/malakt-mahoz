@@ -65,7 +65,7 @@ extension Mobile {
             } catch {
                 guard target == profile, minds[key]?.turn == turn, !(error is CancellationError) else { return }
                 if lists { minds[key]?.busy = false }
-                if chooses { fail(error.localizedDescription) } else { minds[key]?.fault = error.localizedDescription }
+                if chooses { fail(error) } else if !(error is Away) { minds[key]?.fault = error.localizedDescription }
             }
         }
     }

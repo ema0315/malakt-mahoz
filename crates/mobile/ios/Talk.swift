@@ -94,7 +94,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     func load() {
         guard !running, routine.isEmpty else { return }
         Task {
-            do { try await read() } catch { if !(error is CancellationError) { fault = error.localizedDescription } }
+            do { try await read() } catch { if !(error is CancellationError) { fault = m.why(error) } }
         }
     }
 
@@ -193,7 +193,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 try await m.load()
             } catch {
                 if error is CancellationError || Task.isCancelled { return }
-                fault = error.localizedDescription
+                fault = m.why(error)
                 if !done { lost() }
             }
         }
@@ -253,7 +253,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
             }
             do { try await settle(approve) } catch {
                 if error is CancellationError || Task.isCancelled { return }
-                fault = error.localizedDescription
+                fault = m.why(error)
             }
         }
     }

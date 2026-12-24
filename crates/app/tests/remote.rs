@@ -1193,7 +1193,9 @@ fn the_phone_works_on_the_profile_of_the_pc_and_reads_the_copy_while_it_is_cut(
     phone.cut(cx);
     let info = phone.info();
     assert_eq!(info["can"], false);
-    assert!(info["when"].is_string());
+    assert_eq!(info["signal"], "offline");
+    let when = info["when"].as_str().unwrap();
+    assert_eq!(info["told"], format!("オフライン · 最終同期 {when}"));
     for title in ["吾輩は猫である", "名前はまだ無い", "どこで生れた"] {
         assert!(phone.sees(cx, title), "{title}");
     }
@@ -1201,6 +1203,51 @@ fn the_phone_works_on_the_profile_of_the_pc_and_reads_the_copy_while_it_is_cut(
     phone.open(cx, true);
     phone.ask(cx, add("薄暗い")).unwrap();
     assert!(titles(cx).contains(&"薄暗い".to_owned()));
+}
+
+#[gpui_kit::test]
+fn pressing_the_sync_of_the_phone_copies_at_once_and_connects_again(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    let press = json!({"far": "sync", "secret": phone.secret});
+    let name = |info: &Value| {
+        let told = info["told"].as_str().unwrap().to_owned();
+        told.split(" · ").next().unwrap().to_owned()
+    };
+    phone.wait(cx, "オンライン", |info| info["signal"] == "online");
+    assert_eq!(name(&phone.info()), "オンライン");
+    make_task(cx, "吾輩は猫である");
+    let info = phone.ask(cx, press.clone()).unwrap();
+    assert_eq!(
+        (&info["signal"], name(&info)),
+        (&json!("updating"), "更新中".into())
+    );
+    let copy = Store::open(&phone.path).unwrap();
+    let all = malakt_core::TaskFilter::default();
+    let kept = copy.tasks(malakt_core::Scope::All, &all).unwrap();
+    assert!(kept.iter().any(|task| task.title == "吾輩は猫である"));
+    phone.wait(cx, "同期完了", |info| info["signal"] == "synced");
+    phone.wait(cx, "オンラインに戻る", |info| {
+        info["signal"] == "online"
+    });
+    phone.cut(cx);
+    assert_eq!(phone.info()["signal"], "offline");
+    phone.ask(cx, press).unwrap();
+    assert_eq!(phone.info()["open"], true);
+}
+
+#[gpui_kit::test]
+fn a_change_while_the_phone_is_cut_says_so_apart_from_other_errors(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    phone.cut(cx);
+    let said = |ask: Value| -> Value {
+        serde_json::from_str(&malakt_mobile::request(&phone.path, &ask.to_string())).unwrap()
+    };
+    assert_eq!(said(add("吾輩は猫である"))["away"], true);
+    assert!(said(json!({"op": "native", "action": "k92cvb"}))["away"].is_null());
 }
 
 #[gpui_kit::test]
@@ -3174,6 +3221,32 @@ fn with_calendars(cx: &mut TestAppContext) -> Arc<MemorySecrets> {
         malakt_mahoz::caldav::connect(caldav, cx);
     });
     secrets
+}
+
+#[gpui_kit::test]
+fn the_phone_hears_when_an_account_of_a_workspace_cannot_sync(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, _bot, _) = start_with_bot(cx);
+    with_calendars(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    assert_eq!(phone.info()["ties"], json!({}));
+    let login = json!({"provider": "caldav", "endpoint": "https://n4rj9w.example/dav/",
+        "model": "w5hk8d", "token": "t8mz4q"});
+    let said = phone.ask(cx, caldav("discover", login)).unwrap();
+    let values = json!({"found": said["found"].to_string(), "chosen": "[\"/k92cvb/\"]",
+        "name": "m2c7yd", "token": "t8mz4q"});
+    let said = phone.ask(cx, caldav("add", values)).unwrap();
+    let id = said["added"].as_str().unwrap().to_owned();
+    let shell = json!({"op": "screen", "view": "shell"});
+    let shell = phone.ask(cx, shell).unwrap();
+    let rows = shell["workspaces"].as_array().unwrap();
+    let tied: Vec<_> = rows.iter().filter(|row| row["account"] == *id).collect();
+    assert_eq!(tied.len(), 1);
+    assert_eq!(tied[0]["orphan"], false);
+    phone.wait(cx, "失敗が届く", |info| {
+        info["ties"][&id]["error"].is_string() && info["ties"][&id]["syncing"] == false
+    });
 }
 
 #[gpui_kit::test]
