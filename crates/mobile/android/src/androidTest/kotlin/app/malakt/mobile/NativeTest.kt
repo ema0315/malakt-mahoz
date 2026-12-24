@@ -48,6 +48,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
@@ -2268,21 +2269,37 @@ open class NativeTest {
         val day = LocalDate.now().plusDays(33)
         val whole = json("title" to CAT, "description" to NAMELESS, "start" to "$day", "due" to "${day.plusDays(1)}")
         val event = writeEvent(resolver, calendar, whole, "")
-        assertEquals(whole.with("id" to event).toString().length, events(resolver, calendar).single().toString().length)
+        assertEquals(whole.with("id" to event, "alarms" to JSONArray()).toString().length, events(resolver, calendar).single().toString().length)
         assertEquals(listOf("$day", "${day.plusDays(1)}"), events(resolver, calendar).single().let { listOf(it.text("start"), it.text("due")) })
         val timed = whole.with("start" to "$day 13:25", "due" to "$day 14:40")
         assertEquals(event, writeEvent(resolver, calendar, timed, event))
-        val updated = events(resolver, calendar, event).single()
+        val updated = events(resolver, calendar, setOf(event)).single()
         assertEquals(listOf(CAT, NAMELESS, "$day 13:25", "$day 14:40"), listOf("title", "description", "start", "due").map(updated::text))
-        resolver.insert(Events.CONTENT_URI, ContentValues().apply {
+        val far = writeEvent(resolver, calendar, whole.with("start" to "${day.plusYears(6)}", "due" to "${day.plusYears(6)}"), "", listOf(10))
+        assertEquals(listOf(event, far), events(resolver, calendar).map { it.text("id") })
+        assertEquals("[10]", events(resolver, calendar).last().getJSONArray("alarms").toString())
+    }
+
+    @Test fun eachRoundOfARepeatingEventIsReadAndChangedAlone() = withCalendar { calendar ->
+        val resolver = app.contentResolver
+        val day = LocalDate.now()
+        fun at(date: LocalDate) = date.atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val series = resolver.insert(Events.CONTENT_URI, ContentValues().apply {
             put(Events.CALENDAR_ID, calendar.toLong())
-            put(Events.TITLE, "vu75bp")
-            put(Events.DTSTART, day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli())
+            put(Events.TITLE, CAT)
+            put(Events.DTSTART, at(day.minusDays(7)))
             put(Events.EVENT_TIMEZONE, ZoneId.systemDefault().id)
             put(Events.DURATION, "PT1H")
-            put(Events.RRULE, "FREQ=DAILY;COUNT=2")
-        })!!
-        assertEquals(1, events(resolver, calendar).size)
+            put(Events.RRULE, "FREQ=WEEKLY;COUNT=5")
+        })!!.lastPathSegment
+        fun rounds(vararg links: String) = events(resolver, calendar, links.toSet()).map { listOf(it.text("id"), it.text("title"), it.text("start"), it.text("due")) }
+        val (before, now, later) = listOf(-7L, 0L, 7L).map { "occurrence.${at(day.plusDays(it))}.$series" }
+        assertEquals(listOf(listOf(now, CAT, "$day 09:00", "$day 10:00")), rounds())
+        assertEquals(listOf(before, now), rounds(before).map { it[0] })
+        val moved = json("title" to NAMELESS, "description" to "", "start" to "$day 11:00", "due" to "$day 11:30")
+        repeat(2) { assertEquals(now, writeEvent(resolver, calendar, moved, now)) }
+        assertEquals(listOf(before, now, later).map { listOf(it, if (it == now) NAMELESS else CAT) }, rounds(before, later).map { it.take(2) }.sortedBy { it[0] })
+        assertEquals(listOf(listOf(now, NAMELESS, "$day 11:00", "$day 11:30")), rounds())
     }
 
     @Test fun aCalendarAndAWorkspaceAreSyncedBothWaysAndLetGo() = withCalendar { calendar ->

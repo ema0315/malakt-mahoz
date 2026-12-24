@@ -2008,6 +2008,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         event.startDate = daysAhead(2)
         event.endDate = daysAhead(2).addingTimeInterval(3600)
         try store.save(event, span: .thisEvent, commit: true)
+        let weekly = EKEvent(eventStore: store)
+        weekly.calendar = place
+        weekly.title = "k9tq4z"
+        weekly.startDate = daysAhead(1)
+        weekly.endDate = daysAhead(1).addingTimeInterval(1800)
+        weekly.addRecurrenceRule(EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, end: nil))
+        weekly.addAlarm(EKAlarm(relativeOffset: -600))
+        try store.save(weekly, span: .futureEvents, commit: true)
+        func rounds(_ title: String) -> [EKEvent] {
+            EKEventStore().events(matching: store.predicateForEvents(withStart: Date(), end: daysAhead(16), calendars: [place])).filter { $0.title == title }
+        }
+        func weeks() async throws -> [Record] { try await m.send(native("home"), m.profile).rows("tasks").filter { ["k9tq4z", "x2hv7c"].contains($0.text("title")) } }
         await tap("calendar-start")
         await wait("calendar to sync") { button("calendar-sync") != nil }
         let id = place.calendarIdentifier
@@ -2024,11 +2036,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let form = try await m.send(native("edit", ["kind": "task", "id": task]), m.profile).obj("values")
         check(!form.text("start").isEmpty && !form.text("due").isEmpty && form.text("workspace") == space, "start, end and workspace of the event")
         _ = try await m.send(native("save", ["kind": "task", "id": task, "original": form, "values": form.with(["description": first])]), m.profile)
+        check((try? await weeks().count) == 1, "one round of the repeating event")
+        guard let round = try await weeks().first?.selfID else { throw Failure("task of the round") }
+        let whole = try await m.send(native("edit", ["kind": "task", "id": round]), m.profile).obj("values")
+        _ = try await m.send(native("save", ["kind": "task", "id": round, "original": whole, "values": whole.with(["title": "x2hv7c"])]), m.profile)
         await tap("calendar-sync")
         await wait("event of the task") { seen().contains { $0.title == named && $0.notes == first } }
         await tap("calendar-sync")
         await pause(1)
         check(seen().filter { $0.title == named }.count == 1, "one event")
+        check(rounds("x2hv7c").count == 1 && rounds("k9tq4z").count == 2, "only one round changed")
+        check((try? await weeks().count) == 1, "one task of the round")
         check((try? await tasks().count) == 1, "one task")
         await tap("calendar-remove:" + id)
         await tap("confirm")

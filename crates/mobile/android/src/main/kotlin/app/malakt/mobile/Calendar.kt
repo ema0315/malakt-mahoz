@@ -7,9 +7,12 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
+import android.provider.CalendarContract.Instances
+import android.provider.CalendarContract.Reminders
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.compose.foundation.layout.*
@@ -23,6 +26,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -31,6 +35,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val minute = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+private const val DAY = 86_400_000L
 private val whole get() = ZoneId.systemDefault()
 
 private fun millis(raw: String): Long =
@@ -55,45 +60,114 @@ private fun calendars(resolver: ContentResolver): List<Shelf> {
     return made
 }
 
-internal fun events(resolver: ContentResolver, calendar: String, id: String? = null): List<JSONObject> {
-    val today = LocalDate.now()
-    fun edge(day: LocalDate, zone: ZoneId) = day.atStartOfDay(zone).toInstant().toEpochMilli().toString()
-    val last = today.plusDays(90)
-    val range = "((allDay=0 AND dtstart>=? AND dtstart<?) OR (allDay=1 AND dtstart>=? AND dtstart<?))"
-    val args = if (id != null) arrayOf(calendar, id) else arrayOf(calendar, edge(today, whole), edge(last, whole), edge(today, ZoneOffset.UTC), edge(last, ZoneOffset.UTC))
-    val columns = arrayOf(Events._ID, Events.TITLE, Events.DESCRIPTION, Events.DTSTART, Events.ALL_DAY, Events.DTEND)
-    val made = mutableListOf<JSONObject>()
-    resolver.query(
-        Events.CONTENT_URI, columns, "calendar_id=? AND deleted=0 AND rrule IS NULL AND rdate IS NULL AND original_id IS NULL AND ${if (id == null) range else "_id=?"}",
-        args, "${Events.DTSTART} ASC",
-    )?.use { rows ->
+private fun round(key: String): Pair<Long, String>? = key.split('.').takeIf { it.size == 3 && it[0] == "occurrence" }?.let { (it[1].toLongOrNull() ?: return null) to it[2] }
+
+private fun ContentResolver.column(from: Uri, name: String, where: String, vararg args: String): List<String> =
+    query(from, arrayOf(name), where, args, null)?.use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } }.orEmpty()
+
+private fun alive(resolver: ContentResolver, calendar: String, key: String) =
+    resolver.column(Events.CONTENT_URI, Events._ID, "calendar_id=? AND deleted=0 AND _id=?", calendar, round(key)?.second ?: key).isNotEmpty()
+
+private class Seen(val key: String, val event: String, val series: String?, val start: Long, val item: JSONObject)
+
+private fun read(resolver: ContentResolver, from: Uri, single: Boolean, where: String, calendar: String): List<Seen> {
+    val columns = if (single) arrayOf(Events._ID, Events.TITLE, Events.DESCRIPTION, Events.DTSTART, Events.ALL_DAY, Events.DTEND)
+    else arrayOf(Instances.EVENT_ID, Events.TITLE, Events.DESCRIPTION, Instances.BEGIN, Events.ALL_DAY, Instances.END, Events.ORIGINAL_ID, Events.ORIGINAL_INSTANCE_TIME)
+    val made = mutableListOf<Seen>()
+    resolver.query(from, columns, "calendar_id=? AND $where", arrayOf(calendar), "${columns[3]} ASC")?.use { rows ->
         while (rows.moveToNext()) {
+            val event = rows.getString(0)
             val start = rows.getLong(3)
             val day = rows.getInt(4) == 1
             val end = maxOf(start, if (day) rows.getLong(5) - 1 else rows.getLong(5))
-            made += json(
-                "id" to rows.getString(0), "title" to rows.getString(1).orEmpty(), "description" to rows.getString(2).orEmpty(),
-                "start" to moment(start, day), "due" to moment(end, day),
+            val series = if (single) null else rows.getString(6) ?: event
+            val key = if (series == null) event else "occurrence.${if (rows.isNull(6)) start else rows.getLong(7)}.$series"
+            made += Seen(
+                key, event, series, start,
+                json("id" to key, "title" to rows.getString(1).orEmpty(), "description" to rows.getString(2).orEmpty(), "start" to moment(start, day), "due" to moment(end, day)),
             )
         }
     }
     return made
 }
 
-internal fun writeEvent(resolver: ContentResolver, calendar: String, entry: JSONObject, id: String): String {
+private fun seen(resolver: ContentResolver, calendar: String, links: Set<String>): List<Seen> {
+    val today = LocalDate.now()
+    fun edge(day: LocalDate, zone: ZoneId = whole) = day.atStartOfDay(zone).toInstant().toEpochMilli()
+    fun coming(one: Seen) = one.item.text("start").take(10) >= today.toString()
+    val known = links.mapNotNull(String::toLongOrNull).joinToString(",")
+    val made = read(
+        resolver, Events.CONTENT_URI, true,
+        "deleted=0 AND rrule IS NULL AND rdate IS NULL AND original_id IS NULL AND ((allDay=0 AND dtstart>=${edge(today)}) OR (allDay=1 AND dtstart>=${edge(today, ZoneOffset.UTC)}) OR _id IN ($known))",
+        calendar,
+    ).toMutableList()
+    val series = resolver.column(Events.CONTENT_URI, Events._ID, "calendar_id=? AND deleted=0 AND (rrule IS NOT NULL OR rdate IS NOT NULL)", calendar).toSet()
+    if (series.isEmpty()) return made
+    val current = resolver.column(
+        Events.CONTENT_URI, Events._ID, "calendar_id=? AND deleted=0 AND (rrule IS NOT NULL OR rdate IS NOT NULL) AND (lastDate IS NULL OR lastDate>=${edge(today.minusDays(1))})", calendar,
+    ).toSet()
+    fun rounds(from: Long, to: Long) = read(
+        resolver, Instances.CONTENT_URI.buildUpon().appendPath("$from").appendPath("$to").build(), false,
+        "(rrule IS NOT NULL OR rdate IS NOT NULL OR original_id IS NOT NULL) AND (eventStatus IS NULL OR eventStatus<>${Events.STATUS_CANCELED})", calendar,
+    )
+    val first = links.mapNotNull { round(it)?.first }.minOrNull()?.minus(DAY) ?: Long.MAX_VALUE
+    var found = rounds(minOf(first, edge(today.minusDays(1))), edge(today.plusYears(1)))
+    if (current.any { id -> found.none { it.series == id && coming(it) } }) found = found + rounds(edge(today.plusYears(1)), edge(today.plusYears(4)))
+    val next = found.filter(::coming).distinctBy(Seen::series).map(Seen::key).toSet()
+    return made + found.filter { it.series in series && (it.key in next || it.key in links) }.distinctBy(Seen::key)
+}
+
+internal fun events(resolver: ContentResolver, calendar: String, links: Set<String> = emptySet()): List<JSONObject> {
+    val found = seen(resolver, calendar, links)
+    val rings = mutableMapOf<String, List<Int>>()
+    if (found.isNotEmpty()) resolver.query(
+        Reminders.CONTENT_URI, arrayOf(Reminders.EVENT_ID, Reminders.MINUTES), "${Reminders.MINUTES}>=0", null, null,
+    )?.use { rows -> while (rows.moveToNext()) rings.merge(rows.getString(0), listOf(rows.getInt(1)), List<Int>::plus) }
+    return found.map { it.item.with("alarms" to JSONArray(rings[it.event].orEmpty())) }
+}
+
+private fun named(resolver: ContentResolver, series: String): Boolean {
+    val columns = arrayOf(Events._SYNC_ID, Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE)
+    val (sync, name, type) = resolver.query(Events.CONTENT_URI, columns, "_id=?", arrayOf(series), null)?.use { rows ->
+        if (rows.moveToFirst()) List(3) { rows.getString(it) } else null
+    } ?: return false
+    if (sync != null) return true
+    if (type != CalendarContract.ACCOUNT_TYPE_LOCAL) return false
+    val uri = Events.CONTENT_URI.buildUpon().appendPath(series).appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+        .appendQueryParameter(Calendars.ACCOUNT_NAME, name).appendQueryParameter(Calendars.ACCOUNT_TYPE, type).build()
+    return resolver.update(uri, ContentValues().apply { put(Events._SYNC_ID, UUID.randomUUID().toString()) }, null, null) == 1
+}
+
+internal fun writeEvent(resolver: ContentResolver, calendar: String, entry: JSONObject, id: String, alarms: List<Int> = emptyList()): String {
     val day = entry.text("start").length == 10
+    val start = millis(entry.text("start"))
+    val end = millis(entry.text("due")) + if (day) DAY else 0L
     val values = ContentValues().apply {
-        put(Events.CALENDAR_ID, calendar.toLong())
         put(Events.TITLE, entry.text("title"))
         put(Events.DESCRIPTION, entry.text("description"))
-        put(Events.DTSTART, millis(entry.text("start")))
-        put(Events.DTEND, millis(entry.text("due")) + if (day) 86_400_000L else 0L)
+        put(Events.DTSTART, start)
         put(Events.ALL_DAY, if (day) 1 else 0)
         put(Events.EVENT_TIMEZONE, if (day) "UTC" else whole.id)
     }
-    val step = if (id.isEmpty()) ContentProviderOperation.newInsert(Events.CONTENT_URI).withValues(values).build()
-    else ContentProviderOperation.newUpdate(Events.CONTENT_URI).withSelection("_id=? AND calendar_id=? AND deleted=0", arrayOf(id, calendar)).withValues(values).withExpectedCount(1).build()
-    val done = resolver.applyBatch(CalendarContract.AUTHORITY, arrayListOf(step))
+    val part = round(id)
+    val event = if (part == null) id else {
+        val (at, series) = part
+        resolver.column(Events.CONTENT_URI, Events._ID, "calendar_id=? AND deleted=0 AND original_id=? AND originalInstanceTime=?", calendar, series, "$at").firstOrNull() ?: run {
+            if (!named(resolver, series)) return ""
+            values.put(Events.ORIGINAL_INSTANCE_TIME, at)
+            values.put(Events.DURATION, if (day) "P${(end - start) / DAY}D" else "P${(end - start) / 1000}S")
+            resolver.insert(Events.CONTENT_EXCEPTION_URI.buildUpon().appendPath(series).build(), values) ?: error("予定を保存できませんでした")
+            return id
+        }
+    }
+    values.put(Events.DTEND, end)
+    val steps = arrayListOf(
+        if (event.isEmpty()) ContentProviderOperation.newInsert(Events.CONTENT_URI).withValues(values).withValue(Events.CALENDAR_ID, calendar.toLong()).build()
+        else ContentProviderOperation.newUpdate(Events.CONTENT_URI).withSelection("_id=? AND calendar_id=? AND deleted=0", arrayOf(event, calendar)).withValues(values).withExpectedCount(1).build(),
+    )
+    for (before in alarms) steps += ContentProviderOperation.newInsert(Reminders.CONTENT_URI).withValueBackReference(Reminders.EVENT_ID, 0)
+        .withValue(Reminders.MINUTES, before).withValue(Reminders.METHOD, Reminders.METHOD_ALERT).build()
+    val done = resolver.applyBatch(CalendarContract.AUTHORITY, steps)
     return id.ifEmpty { done.first().uri?.lastPathSegment ?: error("予定を保存できませんでした") }
 }
 
@@ -168,11 +242,9 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
 
     private suspend fun sync(pair: CalendarPair, calendar: Shelf): JSONObject = withContext(Dispatchers.IO) {
         val known = ties(pair.calendar)
-        val near = events(resolver, pair.calendar)
-        val seen = near.map { it.text("id") }.toSet()
-        val found = near + known.keys.filter { it !in seen && it.toLongOrNull() != null }.flatMap { events(resolver, pair.calendar, it) }
+        val found = events(resolver, pair.calendar, known.keys)
         val elsewhere = pairs.filter { it.calendar != pair.calendar }.flatMap { other ->
-            ties(other.calendar).filterKeys { it.toLongOrNull() != null && events(resolver, other.calendar, it).isNotEmpty() }.values
+            ties(other.calendar).filterKeys { alive(resolver, other.calendar, it) }.values
         }
         val made = m.send(
             native(
@@ -185,8 +257,10 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
         links.edit().apply { for ((key, link) in made.map("links")) putString(prefix + key, link) }.apply()
         for (write in made.rows("writes")) {
             val id = write.text("id")
-            if (id.isNotEmpty() && events(resolver, pair.calendar, id).isEmpty()) continue
-            links.edit().putString(prefix + writeEvent(resolver, pair.calendar, write.obj("entry"), id), write.text("link")).apply()
+            if (id.isNotEmpty() && !alive(resolver, pair.calendar, id)) continue
+            val rings = write.getJSONArray("alarms").let { all -> List(all.length(), all::getInt) }
+            val written = writeEvent(resolver, pair.calendar, write.obj("entry"), id, rings)
+            if (written.isNotEmpty()) links.edit().putString(prefix + written, write.text("link")).apply()
         }
         made
     }

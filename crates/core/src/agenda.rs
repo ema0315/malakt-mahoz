@@ -1,4 +1,5 @@
 use crate::{
+    alert::{TaskAlerts, MAX_MINUTES},
     model::{date_of, time_of},
     text::normalize_line,
     view, Result, Scope, Status, Store, Task, TaskDraft, TaskFilter,
@@ -31,6 +32,8 @@ pub struct Item {
     pub id: String,
     #[serde(flatten)]
     pub entry: Entry,
+    #[serde(default)]
+    pub alarms: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -50,6 +53,7 @@ pub struct Write {
     pub id: String,
     pub entry: Entry,
     pub link: String,
+    pub alarms: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -98,12 +102,23 @@ fn turn<T: PartialEq>(base: Option<&T>, outside: &T, ours: &T, blank: bool) -> T
     }
 }
 
+const MOMENT: &str = "%Y-%m-%d %H:%M";
+
+fn moment(text: &str) -> Option<chrono::NaiveDateTime> {
+    chrono::NaiveDateTime::parse_from_str(text, MOMENT).ok()
+}
+
 fn hour_later(start: &str) -> String {
-    let form = "%Y-%m-%d %H:%M";
-    match chrono::NaiveDateTime::parse_from_str(start, form) {
-        Ok(at) => (at + chrono::Duration::hours(1)).format(form).to_string(),
-        Err(_) => start.to_owned(),
+    match moment(start) {
+        Some(at) => (at + chrono::Duration::hours(1)).format(MOMENT).to_string(),
+        None => start.to_owned(),
     }
+}
+
+fn lasts(entry: &Entry) -> Option<u32> {
+    let due = moment(&entry.due)?;
+    let start = moment(&entry.start).unwrap_or(due);
+    u32::try_from((due - start).num_minutes()).ok()
 }
 
 fn span(start: &str, due: &str) -> (String, String) {
@@ -260,7 +275,36 @@ fn merge(kind: Kind, task: &Task, outside: &Entry, base: Option<&Entry>) -> Merg
     }
 }
 
+fn once<'a>(links: &'a BTreeMap<&str, Link>, item: &str) -> Option<&'a Link> {
+    let (_, series) = item.strip_prefix("occurrence.")?.split_once('.')?;
+    let link = links.get(series)?;
+    let tied = links.values().filter(|l| l.task == link.task).count();
+    (tied == 1).then_some(link)
+}
+
 impl Store {
+    fn take_alarms(&mut self, task: &str, item: &Item, entry: &Entry) -> Result<()> {
+        let Some(long) = lasts(entry).filter(|_| !item.alarms.is_empty()) else {
+            return Ok(());
+        };
+        let timed = item.alarms.iter().map(|before| before.saturating_add(long));
+        self.set_task_alerts(&TaskAlerts {
+            task_id: task.to_owned(),
+            timed: Some(timed.filter(|m| *m <= MAX_MINUTES).collect()),
+            date: None,
+        })
+    }
+
+    fn alarms_of(&self, task: &str, entry: &Entry) -> Result<Vec<u32>> {
+        let Some(long) = lasts(entry) else {
+            return Ok(vec![]);
+        };
+        Ok(match self.task_alerts(task)?.timed {
+            Some(own) => own.iter().filter_map(|m| m.checked_sub(long)).collect(),
+            None => self.due_alert_standard()?.timed,
+        })
+    }
+
     pub fn sync_agenda(&mut self, outside: &Outside) -> Result<Synced> {
         let kind = outside.kind;
         let home = (outside.workspace != UNFILED).then_some(outside.workspace.as_str());
@@ -295,7 +339,9 @@ impl Store {
                 continue;
             }
             let entry = seen(kind, &item.entry);
-            let link = links.get(item.id.as_str());
+            let link = links
+                .get(item.id.as_str())
+                .or_else(|| once(&links, &item.id));
             let task = match link {
                 Some(link) => match by_id.get(link.task.as_str()) {
                     Some(task) => *task,
@@ -320,6 +366,7 @@ impl Store {
                             draft.start = (!entry.start.is_empty()).then(|| entry.start.clone());
                             draft.due = (!entry.due.is_empty()).then(|| entry.due.clone());
                             let task = self.create_task_shown(home, &draft)?;
+                            self.take_alarms(&task.id, item, &entry)?;
                             made.links
                                 .insert(item.id.clone(), Link::told(&task.id, &entry)?);
                             made.added += 1;
@@ -346,6 +393,7 @@ impl Store {
                     id: item.id.clone(),
                     link: Link::told(&task.id, &push)?,
                     entry: push,
+                    alarms: vec![],
                 });
             }
         }
@@ -366,6 +414,7 @@ impl Store {
             made.writes.push(Write {
                 id: String::new(),
                 link: Link::told(&task.id, &entry)?,
+                alarms: self.alarms_of(&task.id, &entry)?,
                 entry,
             });
             made.added += 1;
