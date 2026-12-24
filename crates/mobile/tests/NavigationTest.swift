@@ -68,6 +68,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     func flaw(_ text: String) {
         flaws.append(text)
         say("Navigation test flaw: \(text)" + (UIApplication.shared.applicationState == .active ? "" : ", not in front"))
+        for page in views(window).compactMap({ $0 as? UIScrollView }) where page.contentSize.height > page.bounds.height {
+            say("  scrolled \(page.accessibilityIdentifier ?? "") to \(page.contentOffset.y) of \(page.contentSize.height), \(page.bounds.height) high")
+        }
         save(shot(), "flaw-\(flaws.count)")
     }
 
@@ -1182,6 +1185,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await scroll(1)
             return field("key") == nil
         }
+        await wait("settings in sight at the end") { controls().contains { !($0.accessibilityIdentifier ?? "").hasPrefix("page-nav:") && $0.accessibilityIdentifier != "dialog-close" && reachable($0) } }
         await scroll(0)
         await seek("key-save", 30)
         check(typed("key") == "h4q9xw", "key that is not saved yet")
