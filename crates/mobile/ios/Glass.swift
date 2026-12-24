@@ -84,6 +84,7 @@ private struct Film: View {
 private struct Rim: View {
     let corner: CGFloat
     let line: Color?
+    let tinted: Bool
     let inside: Bool
     @Environment(\.look) private var look
 
@@ -92,7 +93,7 @@ private struct Rim: View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         ZStack {
             if let line { shape.strokeBorder(line, lineWidth: 1) }
-            else if Look.solid || (inside && !C.deep) { shape.strokeBorder(C.border, lineWidth: 1) }
+            else if Look.solid || (inside && !C.deep) || (real && !tinted && Look.scene.isEmpty) { shape.strokeBorder(C.border, lineWidth: 1) }
             else if inside || !real { shape.strokeBorder(LinearGradient(colors: C.rim, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1) }
         }
         .allowsHitTesting(false)
@@ -131,7 +132,7 @@ private struct Paned: ViewModifier {
             .environment(\.glazed, true)
             .environment(\.appeared, true)
             .modifier(Trimmed(corner: corner, scrolls: scrolls))
-            .overlay(Rim(corner: corner, line: line, inside: inside))
+            .overlay(Rim(corner: corner, line: line, tinted: tint != nil, inside: inside))
             .opacity(appeared ? 1 : 0)
             .background(under)
     }
@@ -192,25 +193,5 @@ extension View {
         if #available(iOS 26.0, *) { safeAreaBar(edge: edge, spacing: 0) { content() } } else {
             safeAreaInset(edge: edge, spacing: 0) { content().background(Fade(top: edge == .top)) }
         }
-    }
-}
-
-struct Glow: View {
-    @Environment(\.look) private var look
-
-    var body: some View {
-        let _ = look
-        let spots: [(UnitPoint, CGFloat)] = [
-            (UnitPoint(x: 0.1, y: 0.13), 0.78), (UnitPoint(x: 1, y: 0.36), 0.92), (UnitPoint(x: 0.03, y: 0.66), 0.9), (UnitPoint(x: 0.93, y: 0.92), 0.96),
-        ]
-        GeometryReader { room in
-            ZStack {
-                ForEach(Array(spots.indices), id: \.self) { at in
-                    let color = C.glow[at]
-                    RadialGradient(colors: [color, color.opacity(0)], center: spots[at].0, startRadius: 0, endRadius: room.size.width * spots[at].1)
-                }
-            }
-        }
-        .allowsHitTesting(false)
     }
 }
