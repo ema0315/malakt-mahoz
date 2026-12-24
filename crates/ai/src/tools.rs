@@ -4021,11 +4021,14 @@ pub fn bot_memory_note(bot: &AiBot) -> String {
     format!("この bot が前の会話で覚えたこと:\n{}", lines.join("\n"))
 }
 
+#[cfg(feature = "desktop")]
 const SKILLS_PERCENT: u64 = 2;
 #[cfg(feature = "desktop")]
 const EVERY_READ: &str = "どの作業でも、中身を読んで守る";
+#[cfg(feature = "desktop")]
 const SKILL_BRIEF_CHARS: usize = 24;
 
+#[cfg(feature = "desktop")]
 pub fn skills_room(window: Option<u64>) -> u64 {
     window.unwrap_or(crate::compact::FALLBACK_WINDOW) * SKILLS_PERCENT / 100
 }
@@ -4177,6 +4180,7 @@ pub fn workspace_skills(
 
 pub const WORKSPACE_SKILLS_HEAD: &str = "今のワークスペースのスキル（前に伝えたものの代わりです）:";
 
+#[cfg(feature = "desktop")]
 pub fn workspace_skills_note(turns: &[crate::wire::Turn], skills: &str) -> Option<String> {
     let before = crate::compact::workspace_skills_told(turns);
     let now = match (skills, &before) {
