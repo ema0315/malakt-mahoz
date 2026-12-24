@@ -287,7 +287,7 @@ extension Mobile {
     func pickPane() {
         let items = panes()
         layers.dialog("新しいウィンドウ", tall: true, bare: true) { [self] layer in
-            PanePicker(items: items.map(\.0)) { index, here in
+            PanePicker(m: self, items: items.map(\.0)) { index, here in
                 self.layers.close(layer)
                 self.window.menu = false
                 if here { self.window.go(items[index].1) } else { self.addWindow(items[index].1) }
@@ -331,55 +331,40 @@ private extension Place {
 }
 
 private struct PanePicker: View {
+    let m: Mobile
     let items: [Choice]
     let open: (Int, Bool) -> Void
     @State private var query = ""
-    @State private var selection: Int?
 
     var body: some View {
         let word = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows = items.indices.filter { word.isEmpty || (items[$0].label + items[$0].kind).localizedCaseInsensitiveContains(word) }
-        let current = selection.flatMap { rows.contains($0) ? $0 : nil } ?? rows.first
         VStack(spacing: s(2)) {
             Scroll(fill: true) {
                 VStack(spacing: s(1)) {
-                    ForEach(rows, id: \.self) { index in
-                        row(index, current == index)
-                    }
+                    ForEach(rows, id: \.self) { row($0) }
                     if rows.isEmpty { Quiet("一致する候補がありません") }
                 }.wide()
             }
-            if let current {
-                let item = items[current]
-                HStack(spacing: s(2)) {
-                    icon(item, rem(1.6))
-                    VStack(alignment: .leading, spacing: s(1)) {
-                        Txt(item.label, bold: true, lines: 1).wide().accessibilityIdentifier("pane-preview")
-                        Quiet(item.kind, lines: 2)
-                    }
-                }.padding(s(2)).pane()
-            }
-            HStack(spacing: s(2)) {
-                Entry(query, hint: "カラムを検索", tag: "pane-search", icon: "search", clear: true) { query = $0 }
-                Btn(icon: "replace", tip: "今のウィンドウで開く", tag: "pane-here", enabled: current != nil) {
-                    if let current { open(current, true) }
-                }
-                Btn("開く", fill: .primary, tag: "pane-open", enabled: current != nil) {
-                    if let current { open(current, false) }
-                }
-            }
+            Entry(query, hint: "カラムを検索", tag: "pane-search", icon: "search", clear: true) { query = $0 }
         }.padding(.horizontal, s(4))
     }
 
-    private func row(_ index: Int, _ on: Bool) -> some View {
+    private func row(_ index: Int) -> some View {
         let item = items[index]
         return HStack(spacing: s(2)) {
             icon(item, rem(1.1))
             Txt(item.label, lines: 1).wide()
-            if on { Icon("check", size: rem(1), tint: C.primary) }
         }
         .padding(.horizontal, s(2)).frame(minHeight: 44)
-        .press("menu:" + item.label, label: item.label, base: on ? C.accent : .clear, active: C.pressed, corner: Round.md, on: on) { selection = index }
+        .press("menu:" + item.label, label: item.label, active: C.pressed, corner: Round.md, hold: { m.layers.menu($0, menu(index), .free) }) { open(index, false) }
+    }
+
+    private func menu(_ index: Int) -> [Choice] {
+        [
+            Choice("新しいウィンドウで開く", "app-window") { open(index, false) },
+            Choice("今のウィンドウで開く", "replace") { open(index, true) },
+        ]
     }
 
     @ViewBuilder private func icon(_ item: Choice, _ size: CGFloat) -> some View {
