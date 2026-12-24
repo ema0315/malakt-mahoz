@@ -193,6 +193,7 @@ private struct SettingsBody: View {
                 if slots.isEmpty { Quiet("見つかりません。", size: Size.SM).padding(.horizontal, s(1)) }
                 ForEach(slots) { slot in
                     SlotView(m: m, seat: seat, slot: slot, about: about, close: close)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .background(GeometryReader { spot in follow(reader, slot, spot.frame(in: .named("settings")), slots, high) })
                         .id(slot.id)
                 }

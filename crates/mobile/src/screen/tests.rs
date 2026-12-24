@@ -536,6 +536,23 @@ fn exported_tasks_come_back_in_another_profile() {
 }
 
 #[test]
+fn a_chat_tells_the_time_row_of_the_next_message_before_it_is_sent() {
+    let mut s = store();
+    let bot = s.main_ai_bot().unwrap().id;
+    let blank = see(&mut s, json!({"view":"talk","bot":bot}));
+    assert!(blank["stamp"].as_str().unwrap().starts_with("今日 "));
+    let id = malakt_core::model::new_id();
+    let mut stamp = |at: i64| {
+        let chat = json!({"id":id,"bot":bot,"turns":[],"items":[{"k":"user","t":"吾輩は猫である。","at":at}]});
+        s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+            .unwrap();
+        see(&mut s, json!({"view":"talk","bot":bot,"id":id}))["stamp"].clone()
+    };
+    assert!(stamp(1).as_str().unwrap().starts_with("今日 "));
+    assert_eq!(stamp(malakt_core::now_ms()), "");
+}
+
+#[test]
 fn a_run_of_tools_is_one_row_between_the_messages() {
     let mut s = store();
     let bot = s.main_ai_bot().unwrap().id;

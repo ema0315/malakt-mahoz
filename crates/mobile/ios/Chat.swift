@@ -548,9 +548,12 @@ private struct History: View {
     @ObservedObject var talk: Talk
     let bot: Record
     @State private var wide: CGFloat = 0
+    @State private var space: CGFloat = 0
+    @State private var high: CGFloat = 0
     @State private var edge = Edge()
     @Environment(\.look) private var look
 
+    private var over: Bool { high > space }
     private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) }
 
     private var ended: Bool { edge.tail <= edge.floor + s(6) }
@@ -565,6 +568,7 @@ private struct History: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .room { wide = $0 - s(6) }
         .background { Brink(bottom: true) { edge.floor = $0 } }
+        .tall { space = $0 }
     }
 
     private func list(_ rows: [Record]) -> some View {
@@ -575,6 +579,7 @@ private struct History: View {
             Scroll(fill: true, free: true) {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
                     ForEach(Array(rows.indices), id: \.self) { row(rows[$0], $0, mine, theirs) }
+                    if !talk.sent.isEmpty && !talk.stamp.isEmpty { Dim(talk.stamp).padding(.top, s(2)) }
                     if !talk.sent.isEmpty { Said(m: m, row: ["text": talk.sent], mark: talk.sent, coat: mine, mine: true, wide: wide).equatable() }
                     if !talk.steps.isEmpty { Steps(steps: talk.steps) }
                     if !talk.writing.isEmpty { Writing(m: m, text: talk.writing, coat: theirs, wide: wide) }
@@ -584,8 +589,10 @@ private struct History: View {
                     Color.clear.frame(height: 1).id("end").background { Brink { edge.tail = $0 } }.onDisappear { edge.tail = .infinity }
                 }
                 .padding(s(3))
+                .tall { high = $0 }
             }
             .accessibilityIdentifier("history")
+            .onChange(of: over) { if $0 { jump(reader) } }
             .onAppear { jump(reader) }
             .onChange(of: "\(talk.id).\(rows.count + extra).\(talk.steps.count)") { _ in jump(reader) }
             .onChange(of: talk.writing) { _ in if ended { jump(reader) } }
@@ -594,8 +601,12 @@ private struct History: View {
     }
 
     private func jump(_ reader: ScrollViewProxy, _ wait: Double = 0.06) {
-        DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { reader.scrollTo("end", anchor: .bottom) }
+        DispatchQueue.main.async { settle(reader) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { settle(reader) }
+    }
+
+    private func settle(_ reader: ScrollViewProxy) {
+        if over { reader.scrollTo("end", anchor: .bottom) }
     }
 
     @ViewBuilder private func row(_ row: Record, _ at: Int, _ mine: Dress, _ theirs: Dress) -> some View {

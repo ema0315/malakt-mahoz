@@ -355,7 +355,8 @@ private fun Failed(text: String, close: () -> Unit) = Row(
 @Composable
 private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modifier: Modifier) {
     val rows = talk.history
-    val extra = (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) + (if (talk.pending != null) 1 else 0) +
+    val stamp = if (talk.sent.isEmpty()) "" else talk.stamp
+    val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) + (if (talk.pending != null) 1 else 0) +
         (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asks != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0)
     val scroll = rememberLazyListState()
     val key = Triple(talk.id, rows.size + extra, talk.steps.size)
@@ -381,6 +382,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
                 else -> Said(m, row, theirs, false)
             }
         }
+        if (stamp.isNotEmpty()) item { Muted(stamp, Modifier.fillMaxWidth().padding(top = s(2)), mono = true) }
         if (talk.sent.isNotEmpty()) item { Said(m, json("text" to talk.sent), mine, true) }
         if (talk.steps.isNotEmpty()) item { Steps(talk.steps) }
         if (talk.writing.isNotEmpty()) item(key = "writing") { Writing(m, talk.writing, theirs) }
