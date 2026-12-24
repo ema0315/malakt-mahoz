@@ -44,6 +44,8 @@ jobs:
         with:
           shared-key: mobile-android-device
           cache-on-failure: true
+      - name: 取り消されたときはキャッシュを残さない
+        run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"
       - run: go vet ./...
         working-directory: crates/mobile/gh
       - run: sh crates/mobile/android/build.sh
@@ -51,6 +53,9 @@ jobs:
         with:
           name: android-arm64-debug
           path: target/malakt-debug.apk
+      - name: 落ちたときもキャッシュを残す
+        if: failure()
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
   android:
     if: github.event_name != 'pull_request'
     strategy:
@@ -73,6 +78,8 @@ jobs:
         with:
           shared-key: mobile-android
           cache-on-failure: true
+      - name: 取り消されたときはキャッシュを残さない
+        run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"
       - run: go test ./...
         working-directory: crates/mobile/gh
       - run: sh crates/mobile/android/build.sh emulator
@@ -105,6 +112,9 @@ jobs:
         with:
           name: android-report-${{ matrix.part }}
           path: android-test.log
+      - name: 落ちたときもキャッシュを残す
+        if: failure()
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
   ios-device:
     if: github.event.action != 'closed'
     runs-on: xcode-27
@@ -120,21 +130,26 @@ jobs:
         with:
           shared-key: mobile-device
           cache-on-failure: true
+      - name: 取り消されたときはキャッシュを残さない
+        run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"
       - run: sh crates/mobile/ios/build.sh device
       - run: ditto -c -k --keepParent target/aarch64-apple-ios/Malakt.app Malakt-device.zip
       - uses: actions/upload-artifact@v6
         with:
           name: ios-arm64-unsigned
           path: Malakt-device.zip
+      - name: 落ちたときもキャッシュを残す
+        if: failure()
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
   ios:
     if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, ios: 18, suffix: '-18', xcode: /Applications/Xcode_26.3.app }
-          - { runner: macos-26, ios: 26, suffix: '-26' }
-          - { runner: xcode-27, ios: 27, suffix: '' }
+          - { runner: macos-15-intel, rust: x86_64-apple-ios, ios: 18, suffix: '-18', xcode: /Applications/Xcode_26.3.app }
+          - { runner: macos-26-intel, rust: x86_64-apple-ios, ios: 26, suffix: '-26' }
+          - { runner: xcode-27, rust: aarch64-apple-ios-sim, ios: 27, suffix: '' }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 62
     steps:
@@ -143,19 +158,21 @@ jobs:
         with:
           go-version-file: crates/mobile/gh/go.mod
           cache-dependency-path: crates/mobile/gh/go.sum
-      - run: rustup target add aarch64-apple-ios-sim
+      - run: rustup target add ${{ matrix.rust }}
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: mobile-simulator-${{ matrix.ios }}
+          shared-key: mobile-simulator-${{ matrix.ios }}-${{ matrix.rust }}
           cache-on-failure: true
+      - name: 取り消されたときはキャッシュを残さない
+        run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"
       - if: matrix.xcode
         run: echo "DEVELOPER_DIR=${{ matrix.xcode }}" >> "$GITHUB_ENV"
       - run: sh crates/mobile/ios/build.sh simulator
       - run: sh crates/mobile/ios/build.sh simulator-test
-      - run: ditto -c -k --keepParent target/aarch64-apple-ios-sim/Malakt.app Malakt.zip
+      - run: ditto -c -k --keepParent target/ios-simulator/Malakt.app Malakt.zip
       - uses: actions/upload-artifact@v6
         with:
-          name: ios-arm64-simulator${{ matrix.suffix }}
+          name: ios-simulator${{ matrix.suffix }}
           path: Malakt.zip
       - name: 指で画面を動かす
         timeout-minutes: 14
@@ -194,3 +211,6 @@ jobs:
           name: ios-screens${{ matrix.suffix }}
           path: screen-*.png
           if-no-files-found: error
+      - name: 落ちたときもキャッシュを残す
+        if: failure()
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"

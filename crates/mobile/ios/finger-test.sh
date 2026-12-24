@@ -9,7 +9,7 @@ stage "Boot iOS $version"
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 xcrun simctl bootstatus "$device" -b
 xcrun simctl ui "$device" appearance light
-xcrun simctl install "$device" target/aarch64-apple-ios-sim/Malakt.app
+xcrun simctl install "$device" target/ios-simulator/Malakt.app
 stage "Build"
 fingers() {
   xcodebuild "$1" -project "$project" -scheme Fingers -destination "id=$device" -derivedDataPath target/fingers
