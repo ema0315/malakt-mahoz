@@ -16,6 +16,7 @@ use std::{
 
 pub(super) mod agent;
 pub(crate) mod answer;
+pub(super) mod attached;
 pub(crate) mod layers;
 pub(super) mod usage;
 pub(crate) mod work;
@@ -147,15 +148,22 @@ pub(super) fn copy_file(
     s: &Store,
     id: &str,
     bot: &str,
-    (at, n): (usize, usize),
+    (at, n): (Option<usize>, usize),
+    shelf: &str,
     to: &Path,
 ) -> Result<()> {
-    let items = history(s, id, bot)?;
-    let file = items.get(at).map(|item| &item["f"][n]);
-    let file = file.context("会話が変わりました。開き直してください")?;
-    let name = file["name"].as_str().unwrap_or_default();
-    let from = Path::new(file["path"].as_str().unwrap_or_default());
-    ensure!(from.is_file(), "「{name}」のファイルが見つかりません");
+    let from = match at {
+        None => attached::on_shelf(s, shelf)?,
+        Some(at) => {
+            let items = history(s, id, bot)?;
+            let file = items.get(at).map(|item| &item["f"][n]);
+            let file = file.context("会話が変わりました。開き直してください")?;
+            let name = file["name"].as_str().unwrap_or_default();
+            let from = attached::find(s, file);
+            ensure!(from.is_file(), "「{name}」のファイルが見つかりません");
+            from
+        }
+    };
     let mut from = std::fs::File::open(from)?;
     std::io::copy(&mut from, &mut std::fs::File::create_new(to)?)?;
     Ok(())
@@ -168,11 +176,35 @@ fn spoken(items: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-fn told(items: &[Value]) -> Vec<Value> {
+fn turns_of(items: &[Value]) -> Vec<Value> {
+    let kept = |item: &&Value| {
+        matches!(item["k"].as_str(), Some("user" | "assistant" | "files")) && item["apart"] != true
+    };
+    let turn = |item: &Value| match item["k"] == "files" {
+        true => json!({"k": "files", "files": item["f"]}),
+        false => item.clone(),
+    };
+    items.iter().filter(kept).map(turn).collect()
+}
+
+fn told(s: &Store, items: &[Value]) -> Vec<Value> {
     let mut said = Vec::new();
-    let mut words = spoken(items).into_iter().peekable();
+    let mut words = turns_of(items).into_iter().peekable();
+    let mut files = Vec::new();
     while let Some(item) = words.next() {
-        said.push(json!({"role":item["k"],"content":item["t"]}));
+        if item["k"] == "files" {
+            files = attached::chosen(&item["files"]);
+            if words.peek().is_none_or(|next| next["k"] != "user") {
+                said.push(attached::asked(s, "", &std::mem::take(&mut files)));
+            }
+            continue;
+        }
+        if item["k"] == "user" {
+            let text = item["t"].as_str().unwrap_or_default();
+            said.push(attached::asked(s, text, &std::mem::take(&mut files)));
+        } else {
+            said.push(json!({"role":item["k"],"content":item["t"]}));
+        }
         let answered = words.peek().is_some_and(|next| next["k"] == "assistant");
         let own = item["r"].as_array().into_iter().flatten();
         let emoji = own.rev().find(|r| r["bot"] == true).map(|r| &r["e"]);
@@ -670,6 +702,7 @@ fn sent(
         |d| d.wire,
     );
     let plan = destination.is_none() && wire == Wire::Responses;
+    let payload = &attached::sent(payload, wire);
     let open = v.get("provider").is_some_and(|id| services::plain(id));
     let uri = url
         .parse::<ureq::http::Uri>()
@@ -805,7 +838,7 @@ fn with_tools(
     values: &Values,
     pc: &mut Option<work::Runner>,
     reacted: &mut Vec<String>,
-    mut hear: impl FnMut(&mut Option<work::Runner>) -> Vec<Value>,
+    mut hear: impl FnMut(&mut Option<work::Runner>) -> Vec<work::Told>,
     mut send: impl FnMut(&Value) -> Result<String>,
 ) -> Result<(String, Value)> {
     let enabled = |key: &str| values.get(key).is_some_and(|v| v == "true");
@@ -863,7 +896,7 @@ fn with_tools(
             let messages = payload["messages"].as_array_mut();
             messages
                 .context("会話を読めませんでした。会話を開き直してください")?
-                .extend(told);
+                .extend(asked_by_user(s, &told));
         }
         let reply = send(payload)?;
         if let Some(call) = work::asked(&reply).filter(|call| call["tool"] == reactions::TOOL) {
@@ -1016,11 +1049,16 @@ pub(super) fn steer(
     bot: &str,
     mark: &str,
     text: &str,
+    files: &Value,
     routes: bool,
 ) -> Result<Value> {
-    ensure!(!text.trim().is_empty(), "メッセージを入力してください");
-    let stops = route::is_stop(text);
-    match work::sends(id, mark, text, routes && !stops) {
+    let files = attached::chosen(files);
+    ensure!(
+        !text.trim().is_empty() || !files.is_empty(),
+        "メッセージを入力してください"
+    );
+    let stops = files.is_empty() && route::is_stop(text);
+    match work::sends(id, mark, text, &files, routes && !stops) {
         work::Steered::Late => {}
         work::Steered::Taken => {
             if stops {
@@ -1044,10 +1082,11 @@ pub(super) fn steer(
         history(s, id, bot).map_err(|_| invalid())?;
         let saved = s.setting(&key(id))?.ok_or_else(invalid)?;
         let mut chat: Value = serde_json::from_str(&saved).map_err(|_| invalid())?;
-        let said = json!({"k":"user","t":text,"at":now_ms()});
-        for list in ["items", "turns"] {
+        let said = attached::items(text, &files);
+        let turns = turns_of(&said);
+        for (list, added) in [("items", said), ("turns", turns)] {
             let list = chat[list].as_array_mut().ok_or_else(invalid)?;
-            list.push(said.clone());
+            list.extend(added);
         }
         s.set_setting(&key(id), Some(&chat.to_string()))?;
         Ok(true)
@@ -1191,15 +1230,14 @@ pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent
 }
 
 fn said_by_user(told: &[work::Told]) -> impl Iterator<Item = Value> + '_ {
-    let at = now_ms();
     told.iter()
         .filter(|one| !one.kept)
-        .map(move |one| json!({"k":"user","t":one.text,"at":at}))
+        .flat_map(|one| attached::items(&one.text, &one.files))
 }
 
-fn asked_by_user(told: &[work::Told]) -> impl Iterator<Item = Value> + '_ {
+fn asked_by_user<'a>(s: &'a Store, told: &'a [work::Told]) -> impl Iterator<Item = Value> + 'a {
     told.iter()
-        .map(|one| json!({"role":"user","content":one.text}))
+        .map(|one| attached::asked(s, &one.text, &one.files))
 }
 
 fn recent(before: &[Value], message: &str) -> Vec<String> {
@@ -1257,6 +1295,7 @@ fn respond(
     if let Some((_, asked)) = &edit {
         v.insert("message".into(), asked.clone());
     }
+    let files = attached::chosen(&original["files"]);
     let turn = Turn::begin(id);
     usage::begin();
     let _speaking = work::Speaking::begin(&turn);
@@ -1272,7 +1311,7 @@ fn respond(
         "入力した内容を読めませんでした。入力し直してください"
     );
     ensure!(
-        !v["model"].trim().is_empty() && !v["message"].trim().is_empty(),
+        !v["model"].trim().is_empty() && (!v["message"].trim().is_empty() || !files.is_empty()),
         "モデルとメッセージを入力してください"
     );
     let before = history(s, id, bot)?;
@@ -1324,7 +1363,7 @@ fn respond(
     if style {
         messages.push(json!({"role":"system","content":"今回だけ、あなたの会話欄を装飾できます。JSON オブジェクトで、answer に通常の回答、background に fade:#182134,#31234a のようなグラデーション、tint:#334455、lines:#ffffff,width=1,gap=20、同梱画像 image:sky・image:forest・image:dusk、動き sparkle・float・spin・fall のレイヤーを半角空白で最大8層。例えば image:dusk fade:#182134,#31234a,alpha=0.5 sparkle:#ffdd88,shape=star,count=20,size=6-14,speed=1 。形は star・dot・rays、bubbles に bot:#303653,#ffffff me:#6a4ab9,#ffffff の形式で両者の吹き出しの背景色と読みやすい文字色を指定してください。変更しないキーは省略します。"}));
     }
-    messages.extend(told(&before));
+    messages.extend(told(s, &before));
     let noted = saved_chat(s, id)?["notes"].take();
     let notes = heard(&json!({"notes":noted}), &before);
     if hears && notes.is_empty() {
@@ -1334,7 +1373,7 @@ fn respond(
         asked.push_str("\n\n");
         asked.push_str(&notes);
     }
-    messages.push(json!({"role":"user","content":asked}));
+    messages.push(attached::asked(s, &asked, &files));
     let start = now_ms();
     let model = s
         .setting(&format!("mobile.model.{bot}"))?
@@ -1358,8 +1397,15 @@ fn respond(
     }
     let model = payload["model"].clone();
     let said = |text: &str| json!({"k":"assistant","t":text,"at":now_ms(),"model":model});
-    let own = usize::from(follow.is_none() && !hears && edit.is_none());
-    work::begins(&turn, recent(&before, &v["message"]), before.len() + own);
+    let mut added = Vec::new();
+    if follow.is_none() && !hears && edit.is_none() {
+        added = attached::items(&v["message"], &files);
+        if let Some(said) = added.last_mut().filter(|said| said["k"] == "user") {
+            said["said"] = original["shown"].clone();
+        }
+    }
+    let base = before.len() + added.len();
+    work::begins(&turn, recent(&before, &v["message"]), base);
     let mut reacted = Vec::new();
     let mut log = Vec::new();
     let mut left = Vec::new();
@@ -1377,7 +1423,7 @@ fn respond(
                 }
                 log.extend(said_by_user(&heard.told));
                 work::logged(&turn, log.len());
-                asked_by_user(&heard.told).collect()
+                heard.told
             };
             with_tools(s, &mut payload, &v, &mut pc, &mut reacted, hear, |p| {
                 send(&v, p)
@@ -1416,7 +1462,7 @@ fn respond(
             }
             log.extend(said_by_user(&heard.told));
             work::logged(&turn, log.len());
-            messages.extend(asked_by_user(&heard.told));
+            messages.extend(asked_by_user(s, &heard.told));
             continue;
         }
         match answered {
@@ -1448,10 +1494,6 @@ fn respond(
         (reply, None)
     };
     let end = now_ms();
-    let mut added = Vec::new();
-    if follow.is_none() && !hears && edit.is_none() {
-        added.push(json!({"k":"user","t":v["message"],"at":start,"said":original["shown"]}));
-    }
     added.extend(log);
     let silent = reply.trim().is_empty() && (hears || !reacted.is_empty());
     if !silent {
@@ -1463,9 +1505,13 @@ fn respond(
     for (at, item) in work::parts(&turn) {
         added.insert(at.saturating_sub(before.len()).min(added.len()), item);
     }
-    let first = before.first().or(added.first());
+    let first = before.iter().chain(&added);
     let title = first
-        .and_then(|first| first["said"].as_str().or(first["t"].as_str()))
+        .filter_map(|first| {
+            let name = first["f"][0]["name"].as_str();
+            first["said"].as_str().or(first["t"].as_str()).or(name)
+        })
+        .next()
         .unwrap_or_default()
         .chars()
         .take(48)
@@ -1482,7 +1528,7 @@ fn respond(
     chat["turns"]
         .as_array_mut()
         .context("会話を開けません")?
-        .extend(spoken(&added).into_iter().cloned());
+        .extend(turns_of(&added));
     chat["pending"] = change;
     usage::keep(&mut chat);
     lock::write_while_unlocked(s, |s| {
@@ -1769,7 +1815,7 @@ mod tests {
         let id = chat["id"].as_str().unwrap().to_owned();
         let bot = chat["bot"].as_str().unwrap().to_owned();
         let routes = |s: &mut Store, mark: &str, text: &str, answer: &str| {
-            let said = steer(s, &id, &bot, mark, text, true).unwrap();
+            let said = steer(s, &id, &bot, mark, text, &Value::Null, true).unwrap();
             assert_eq!(said["routing"], true);
             let rows = work::watch(&id, 0)["rows"].clone();
             let row = rows.as_array().unwrap().last().unwrap().clone();
@@ -1802,7 +1848,7 @@ mod tests {
             let new = routes(&mut side, "m9z4q", "名前はまだ無い。", "NEW");
             assert_eq!(
                 new["parallel"],
-                json!([{"at": 1, "text": "名前はまだ無い。"}])
+                json!([{"at": 1, "text": "名前はまだ無い。", "files": []}])
             );
             let rows = &work::watch(&id, 0)["rows"];
             assert_eq!(rows[0]["wait"]["text"], "並列: 名前はまだ無い。");
@@ -1836,8 +1882,84 @@ mod tests {
         ];
         assert_eq!(kinds(&done), pairs(&told));
         assert_eq!(threads(&s).unwrap()[0]["of"], json!({"chat": id, "at": 1}));
-        let told = super::told(done["history"].as_array().unwrap());
+        let told = super::told(&s, done["history"].as_array().unwrap());
         assert!(told.iter().all(|m| m["content"] != "名前はまだ無い。"));
+    }
+
+    fn picture() -> Vec<u8> {
+        let mut data = std::io::Cursor::new(Vec::new());
+        let image = image::RgbImage::from_pixel(8, 8, image::Rgb([10, 20, 30]));
+        let image = image::DynamicImage::ImageRgb8(image);
+        image.write_to(&mut data, image::ImageFormat::Png).unwrap();
+        data.into_inner()
+    }
+
+    #[test]
+    fn files_sent_with_a_message_reach_the_bot_and_stay_in_the_chat() {
+        let (dir, mut s, mut chat, values) = talking("吾輩は猫である。");
+        let bot = chat["bot"].as_str().unwrap().to_owned();
+        let mut kept = Vec::new();
+        for (name, data) in [
+            ("q7xk2m.png", picture()),
+            ("w8dk3r.txt", "名前はまだ無い。".as_bytes().to_vec()),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, data).unwrap();
+            kept.push(attached::put(&s, &path).unwrap());
+        }
+        chat["files"] = json!(kept);
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let mut turn = 0;
+        let mut done = respond(&mut s, chat, values.clone(), |_, body| {
+            turn += 1;
+            let last = body["messages"].as_array().unwrap().last().unwrap().clone();
+            let body = json!({"messages": [last]});
+            use malakt_ai::provider::Wire;
+            let content = |wire| attached::sent(&body, wire)["messages"][0]["content"].clone();
+            let chat = content(Wire::Chat);
+            let words = chat[0]["text"].as_str().unwrap();
+            if turn == 1 {
+                assert!(
+                    words.contains("[「w8dk3r.txt」の中身]\n名前はまだ無い。"),
+                    "{words}"
+                );
+                assert!(words.ends_with("吾輩は猫である。"), "{words}");
+                let url = chat[1]["image_url"]["url"].as_str().unwrap();
+                assert!(url.starts_with("data:image/png;base64,"));
+                assert_eq!(content(Wire::Messages)[0]["type"], "image");
+                assert_eq!(content(Wire::Responses)[1]["type"], "input_image");
+                assert!(content(Wire::Gemini)[1]["inlineData"].is_object());
+                let later = json!([kept[1]]);
+                let sent = steer(&mut s_of(&dir), &id, &bot, "m9z4q", "", &later, false);
+                assert_eq!(sent.unwrap()["taken"], true);
+                let rows = &work::watch(&id, 0)["rows"];
+                assert_eq!(rows[0]["files"][0]["name"], "w8dk3r.txt");
+            }
+            Ok("書生という人間".into())
+        })
+        .unwrap();
+        assert_eq!(turn, 2);
+        let items = done["history"].as_array().unwrap().clone();
+        let kinds: Vec<_> = items
+            .iter()
+            .map(|item| item["k"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["files", "user", "assistant", "files", "assistant"]);
+        let to = dir.path().join("p4r7wd");
+        copy_file(&s, &id, &bot, (Some(0), 0), "", &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), picture());
+        done["shown"] = Value::Null;
+        respond(&mut s, done, values, |_, body| {
+            let all = body["messages"].as_array().unwrap();
+            let files = all.iter().filter(|message| message["files"].is_array());
+            assert_eq!(files.count(), 2);
+            Ok("とんと見当がつかぬ".into())
+        })
+        .unwrap();
+    }
+
+    fn s_of(dir: &tempfile::TempDir) -> Store {
+        Store::open(dir.path().join("h2m9xw")).unwrap()
     }
 
     #[test]
@@ -1857,7 +1979,16 @@ mod tests {
             assert!(work::steer(&id, "m9z4q", "名前はまだ無い。"));
             let moved = waiting(&id, "m9z4q", "parallel").unwrap();
             assert_eq!(moved["parallel"][0]["at"], 1);
-            let back = steer(&mut side, &id, &bot, "t8k3v", "さっきのは同じ会話で", true).unwrap();
+            let back = steer(
+                &mut side,
+                &id,
+                &bot,
+                "t8k3v",
+                "さっきのは同じ会話で",
+                &Value::Null,
+                true,
+            )
+            .unwrap();
             assert_eq!(back["back"], json!([1]));
             Ok("書生という人間".into())
         })
@@ -1918,7 +2049,16 @@ mod tests {
             Ok(json!({"tool":"create_task","args":{"title":"w4n9zt"}}).to_string())
         })
         .unwrap();
-        let taken = steer(&mut s, &id, &bot, "t8k3v", "どこで生れたか", false).unwrap();
+        let taken = steer(
+            &mut s,
+            &id,
+            &bot,
+            "t8k3v",
+            "どこで生れたか",
+            &Value::Null,
+            false,
+        )
+        .unwrap();
         assert_eq!(taken, json!({"taken":true,"kept":true}));
         let done = proposal::review(&mut s, &id, &bot, &asked["pending"], true).unwrap();
         let mut original = open(&s, &bot, Some(id.clone()), None, None).unwrap();
@@ -1936,7 +2076,16 @@ mod tests {
             Ok("とんと見当がつかぬ".into())
         })
         .unwrap();
-        let none = steer(&mut s, &id, &bot, "m9z4q", "名前はまだ無い。", false).unwrap();
+        let none = steer(
+            &mut s,
+            &id,
+            &bot,
+            "m9z4q",
+            "名前はまだ無い。",
+            &Value::Null,
+            false,
+        )
+        .unwrap();
         assert_eq!(none["taken"], false);
     }
 

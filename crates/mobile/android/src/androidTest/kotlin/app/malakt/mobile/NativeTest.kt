@@ -1050,6 +1050,60 @@ open class NativeTest {
         capture("chat-joined")
     }
 
+    private fun written(name: String, write: (java.io.OutputStream) -> Unit): Uri {
+        val file = File(ui.activity.cacheDir, name)
+        file.outputStream().use(write)
+        return Uri.fromFile(file)
+    }
+
+    @Test fun picturesAndFilesAreSentWithAMessage() {
+        ready()
+        answering("cat")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        until { talk.form != null }
+        tap("ファイルを添付")
+        await("menu:写真")
+        capture("attach-menu")
+        ui.onNodeWithTag("menu:ファイル").assertExists()
+        on { layers.clear() }
+        val picture = written("q7xk2m.png") { out ->
+            val image = android.graphics.Bitmap.createBitmap(320, 200, android.graphics.Bitmap.Config.ARGB_8888)
+            image.eraseColor(0xFF2A7F8E.toInt())
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }
+        val text = written("w8dk3r.txt") { it.write("名前はまだ無い。".toByteArray()) }
+        val extra = written("p4r7wd.txt") { it.write("とんと見当がつかぬ".toByteArray()) }
+        on { talk.attach(listOf(picture, text, extra)) }
+        until { talk.files.size == 3 && talk.files.all { it.part != null } }
+        ui.onAllNodesWithTag("ファイルを外す").onLast().performClick()
+        until { talk.files.size == 2 }
+        await("file:q7xk2m.png")
+        capture("attached")
+        say(bot, CAT)
+        assertEquals("", talk.fault)
+        assertTrue(talk.files.isEmpty())
+        await("file:w8dk3r.txt")
+        val row = talk.history.first { it.text("kind") == "files" }
+        assertEquals(listOf("q7xk2m.png", "w8dk3r.txt"), row.rows("rows").map { it.text("name") })
+        capture("attached-sent")
+        on { act("theme", "value" to "dark") }
+        stage("hold")
+        answering("hold")
+        type("message", CAT)
+        tap("送信")
+        until { talk.writing == "名前は" }
+        on { talk.attach(listOf(text)) }
+        until { talk.files.singleOrNull()?.part != null }
+        tap("送信")
+        until { talk.rows.any { it.rows("files").isNotEmpty() } }
+        capture("attached-waiting-dark")
+        stage("go")
+        until { !talk.running }
+        assertEquals(2, talk.history.count { it.text("kind") == "files" })
+    }
+
     @Test fun anotherRequestSentWhileTheBotThinksIsAnsweredInItsOwnThread() {
         ready()
         stage("hold")

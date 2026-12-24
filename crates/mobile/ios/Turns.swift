@@ -141,15 +141,39 @@ private struct SentRefs: View {
     }
 }
 
-private struct SentFiles: View {
+struct HeldFile: View {
     let m: Mobile
     let talk: Talk
-    let at: Int
+    let file: Carried
+    let drop: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let picture = file.part?.flag("image") == true
+        HStack(spacing: s(1)) {
+            if let part = file.part {
+                if picture { SentFile(m: m, chat: talk.id, bot: talk.bot, at: nil, one: part, size: 44) } else { Icon(part.text("icon"), size: s(3)) }
+            } else { Spinner(rem(0.75)) }
+            Limit(max: 220) { Txt(file.part?.text("name") ?? file.name, size: Size.XS, lines: 1) }
+            RemoveX("ファイルを外す", run: drop)
+        }
+        .padding(.vertical, picture ? s(0.5) : 0)
+        .padding(.leading, picture ? s(0.5) : s(2)).padding(.trailing, s(0.5))
+        .frame(minHeight: s(6))
+        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.secondary))
+    }
+}
+
+struct SentFiles: View {
+    let m: Mobile
+    let talk: Talk
+    let at: Int?
     let rows: [Record]
 
     var body: some View {
         Wrap(gap: s(1), end: true) {
-            ForEach(rows, id: \.place) { SentFile(m: m, chat: talk.id, bot: talk.bot, at: at, one: $0) }
+            ForEach(Array(rows.indices), id: \.self) { SentFile(m: m, chat: talk.id, bot: talk.bot, at: at, one: rows[$0]) }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -159,21 +183,22 @@ private struct SentFile: View {
     let m: Mobile
     let chat: String
     let bot: String
-    let at: Int
+    let at: Int?
     let one: Record
+    var size = PICTURE
     @State private var image: UIImage?
     @Environment(\.look) private var look
 
     private var name: String { one.text("name") }
-    private var key: String { "\(m.profile).\(chat).\(at).\(one.place)" }
-    private var ask: Record { native("chat_file", ["id": chat, "bot": bot, "at": at, "n": one.place]) }
+    private var key: String { at.map { "\(m.profile).\(chat).\($0).\(one.place)" } ?? "\(m.profile).\(one.text("path"))" }
+    private var ask: Record { native("chat_file", ["id": chat, "bot": bot, "at": at, "n": one.place, "shelf": at == nil ? one.text("path") : ""]) }
 
     var body: some View {
         let _ = look
         ZStack {
             if let image {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
-                    .frame(width: u(PICTURE), height: u(PICTURE))
+                    .frame(width: u(size), height: u(size))
                     .clipShape(RoundedRectangle(cornerRadius: Round.lg, style: .circular))
                     .overlay(Frame(color: C.border, corner: Round.lg))
                     .contentShape(Rectangle())

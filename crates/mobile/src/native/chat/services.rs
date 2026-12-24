@@ -430,7 +430,11 @@ pub(super) fn gemini(payload: &Value) -> Value {
             } else {
                 "user"
             };
-            contents.push(json!({"role":role,"parts":[part]}));
+            let parts = match row["content"].is_array() {
+                true => row["content"].clone(),
+                false => json!([part]),
+            };
+            contents.push(json!({"role":role,"parts":parts}));
         }
     }
     let mut body = json!({"contents":contents});

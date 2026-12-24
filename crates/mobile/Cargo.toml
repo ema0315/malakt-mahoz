@@ -13,7 +13,7 @@ stage = ["dep:polling"]
 
 [dependencies]
 malakt-caldav.workspace = true
-malakt-ai = { path = "../ai", default-features = false, features = ["reach"] }
+malakt-ai = { path = "../ai", default-features = false, features = ["reach", "files"] }
 url = "2"
 wasmi = {version = "0.46",default-features = false,features = ["std"]}
 wasmi_wasi = "0.46"
@@ -41,6 +41,7 @@ polling = "3"
 jni = "0.21"
 
 [dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
 wat = "1"
 tempfile = "3"
 p12-keystore = "0.4.2"

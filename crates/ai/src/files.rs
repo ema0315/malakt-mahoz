@@ -824,6 +824,106 @@ pub fn describe(parts: &[FilePart], inline: &[bool], text_below: bool) -> String
     out
 }
 
+pub struct Message<'a> {
+    pub files: &'a [FilePart],
+    pub inline: &'a [bool],
+    pub text: &'a str,
+}
+
+pub fn user_text(message: &Message, text_below: bool) -> String {
+    if message.files.is_empty() {
+        return message.text.to_owned();
+    }
+    let note = describe(message.files, message.inline, text_below);
+    format!("{note}\n{}", message.text)
+}
+
+pub fn messages_user(message: &Message) -> Value {
+    let mut blocks = Vec::new();
+    for (part, &inline) in message.files.iter().zip(message.inline) {
+        match (part.kind, &part.data, &part.text) {
+            (Kind::Image, Some(data), _) if inline => blocks.push(json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": part.mime, "data": base64(data)},
+            })),
+            (Kind::Pdf, Some(data), _) if inline => blocks.push(json!({
+                "type": "document",
+                "source": {"type": "base64", "media_type": "application/pdf", "data": base64(data)},
+                "title": part.name,
+            })),
+            (Kind::Text, _, Some(text)) => blocks.push(json!({
+                "type": "document",
+                "source": {"type": "text", "media_type": "text/plain", "data": &**text},
+                "title": part.name,
+            })),
+            _ => {}
+        }
+    }
+    blocks.push(json!({"type": "text", "text": user_text(message, false)}));
+    Value::Array(blocks)
+}
+
+pub fn chat_user(message: &Message) -> Value {
+    if message.files.is_empty() {
+        return Value::String(message.text.to_owned());
+    }
+    let mut parts = vec![json!({"type": "text", "text": user_text(message, true)})];
+    for (part, &inline) in message.files.iter().zip(message.inline) {
+        match (part.kind, &part.data) {
+            (Kind::Image, Some(data)) if inline => parts.push(json!({
+                "type": "image_url",
+                "image_url": {"url": data_url(&part.mime, data)},
+            })),
+            (Kind::Pdf, Some(data)) if inline => parts.push(json!({
+                "type": "file",
+                "file": {"filename": part.name, "file_data": data_url(&part.mime, data)},
+            })),
+            _ => {}
+        }
+    }
+    Value::Array(parts)
+}
+
+pub fn responses_user(message: &Message) -> Value {
+    if message.files.is_empty() {
+        return Value::String(message.text.to_owned());
+    }
+    let mut parts = vec![json!({"type": "input_text", "text": user_text(message, true)})];
+    for (part, &inline) in message.files.iter().zip(message.inline) {
+        match (part.kind, &part.data) {
+            (Kind::Image, Some(data)) if inline => parts.push(json!({
+                "type": "input_image",
+                "image_url": data_url(&part.mime, data),
+            })),
+            (Kind::Pdf, Some(data)) if inline => parts.push(json!({
+                "type": "input_file",
+                "filename": part.name,
+                "file_data": data_url(&part.mime, data),
+            })),
+            _ => {}
+        }
+    }
+    Value::Array(parts)
+}
+
+pub fn gemini_user(message: &Message) -> Vec<Value> {
+    let text = if message.files.is_empty() {
+        message.text.to_owned()
+    } else {
+        user_text(message, true)
+    };
+    let mut parts = vec![json!({"text": text})];
+    for (part, &inline) in message.files.iter().zip(message.inline) {
+        match (part.kind, &part.data) {
+            (Kind::Image | Kind::Pdf, Some(data)) if inline => parts.push(json!({
+                "inlineData": {"mimeType": part.mime, "data": base64(data)},
+            })),
+            _ => {}
+        }
+    }
+    parts
+}
+
 pub fn base64(data: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(data)
 }

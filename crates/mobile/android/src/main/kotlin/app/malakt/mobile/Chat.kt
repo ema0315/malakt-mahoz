@@ -3,7 +3,10 @@ package app.malakt.mobile
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
+import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -57,7 +60,6 @@ private val ORB get() = u(32)
 private val BAR get() = u(48) + 1.dp
 private val CURVE get() = u(18)
 private val TURNS = setOf("error", "choices", "refs", "files", "agent", "talk", "thread", "agents")
-private const val TEXT_FILE = 128 * 1024
 
 @Composable
 fun Orb(icon: String, tip: String, fill: Color = C.secondary, line: Color? = C.border, tint: Color = C.secondaryText, enabled: Boolean = true, tag: String = tip, place: (Rect) -> Unit = {}, run: () -> Unit = {}) {
@@ -421,7 +423,7 @@ private fun Failed(text: String, close: () -> Unit) = Row(
 private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modifier: Modifier) {
     val rows = talk.history
     val stamp = if (talk.sent.isEmpty()) "" else talk.stamp
-    val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) + (if (talk.pending != null) 1 else 0) +
+    val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sentFiles.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) + (if (talk.pending != null) 1 else 0) +
         (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asks != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0) + talk.rows.size + talk.later.size
     val scroll = rememberLazyListState()
     val spot = remember { Perch(m, scroll) }
@@ -451,6 +453,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
             }
         }
         if (stamp.isNotEmpty()) item { Muted(stamp, Modifier.fillMaxWidth().padding(top = s(2)), mono = true) }
+        if (talk.sentFiles.isNotEmpty()) item { SentFiles(m, talk, null, talk.sentFiles) }
         if (talk.sent.isNotEmpty()) item { Said(m, json("text" to talk.sent, "reactions" to talk.reacted.map { mapOf("emoji" to it, "who" to bot.text("name")) }), mine, true) }
         if (talk.rows.isEmpty()) {
             if (talk.steps.isNotEmpty()) item { Steps(talk.steps) }
@@ -464,12 +467,12 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
                 else -> Writing(m, row.text("text"), theirs)
             }
         }
-        for (one in talk.later.toList()) item(key = one.mark) { Followed(m, talk, json("text" to one.text), json("icon" to "clock", "text" to "送信待ち"), mine) }
+        for (one in talk.later.toList()) item(key = one.mark) { Followed(m, talk, json("text" to one.text, "files" to one.files), json("icon" to "clock", "text" to "送信待ち"), mine) }
         talk.asks?.let { asks -> item { PcAsk(talk, asks) } }
         if (talk.running) item {
             Line(Modifier.padding(horizontal = s(1), vertical = s(1)), s(3)) {
                 Face(bot, u(24), busy = true)
-                Shimmer(if (talk.sent.isEmpty()) "実行中" else "考え中")
+                Shimmer(if (talk.sent.isEmpty() && talk.sentFiles.isEmpty()) "実行中" else "考え中")
                 Elapsed(talk.since)
             }
         }
@@ -504,7 +507,9 @@ private fun Noted(text: String) = Box(Modifier.fillMaxWidth(), contentAlignment 
 
 @Composable
 private fun Followed(m: Mobile, talk: Talk, row: JSONObject, wait: JSONObject?, look: Triple<Color, Color, Color?>) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1))) {
-    Said(m, row, look, true)
+    val files = row.rows("files")
+    if (files.isNotEmpty()) SentFiles(m, talk, null, files)
+    if (row.text("text").isNotEmpty()) Said(m, row, look, true)
     if (wait != null) Row(Modifier.fillMaxWidth().testTag("waiting"), Arrangement.spacedBy(s(1), Alignment.End), Alignment.CenterVertically) {
         if (wait.text("icon").isEmpty()) Shimmer(wait.text("text")) else {
             val open = if (!wait.has("thread")) Modifier else Modifier.press("waiting-thread", "スレッドを開く", active = C.pressed, corner = Round.md) { talk.branch = wait.optInt("thread") }
@@ -727,6 +732,12 @@ private fun Blank(m: Mobile, talk: Talk, bot: JSONObject, modifier: Modifier) = 
     }
 }
 
+private fun copiedPictures(context: android.content.Context): List<android.net.Uri> {
+    val clip = context.getSystemService(android.content.ClipboardManager::class.java).primaryClip ?: return emptyList()
+    if (!clip.description.hasMimeType("image/*")) return emptyList()
+    return List(clip.itemCount) { clip.getItemAt(it).uri }.filterNotNull()
+}
+
 @Composable
 private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
     val key = talk.draft
@@ -737,31 +748,23 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
         field = next
         m.drafts[key] = next.text
     }
+    val files = rememberLauncherForActivityResult(OpenMultipleDocuments()) { talk.attach(it) }
+    val photos = rememberLauncherForActivityResult(PickMultipleVisualMedia()) { talk.attach(it) }
+    val layers = LocalLayers.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    val files = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) m.run {
-            val (name, text) = withContext(Dispatchers.IO) {
-                val named = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-                val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-                require(bytes.size <= TEXT_FILE) { "128 KB 以内の UTF-8 テキストを選んでください" }
-                named.orEmpty().ifEmpty { "file" } to try {
-                    Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
-                } catch (_: java.nio.charset.CharacterCodingException) {
-                    error("128 KB 以内の UTF-8 テキストを選んでください")
-                }
-            }
-            put(field.line("$name\n$text"))
-        }
-    }
+    var plus by remember { mutableStateOf(Rect.Zero) }
     val shape = RoundedCornerShape(u(21))
     val off = m.mirrored && m.signal == "offline"
-    val ready = (field.text.isNotBlank() || talk.about.isNotEmpty()) && talk.form != null
+    val ready = (field.text.isNotBlank() || talk.about.isNotEmpty() || talk.files.isNotEmpty()) && talk.files.all { it.part != null } && talk.form != null
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(top = s(1), bottom = s(3))) {
             Column(
                 Modifier.fillMaxWidth().rise(Rise.Mid, u(21)).clip(shape).background(C.secondary).edge(1.dp, C.input, shape).padding(s(1)).testTag("talkbox"),
                 Arrangement.spacedBy(s(1)),
             ) {
+                if (talk.files.isNotEmpty()) Wrap(Modifier.padding(horizontal = s(1)).padding(top = s(1)).testTag("held"), s(1)) {
+                    for (file in talk.files.toList()) HeldFile(m, talk, file) { talk.files.remove(file) }
+                }
                 if (talk.about.isNotEmpty()) Wrap(Modifier.padding(horizontal = s(1)).padding(top = s(1)), s(1)) {
                     for (task in talk.about.toList()) Line(Modifier.height(s(6)).clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(2), end = s(.5f)), s(1)) {
                         Icon("list-todo", size = s(3))
@@ -770,7 +773,16 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.Bottom) {
-                    Orb("plus", "ファイルを添付", Color.Transparent, null) { files.launch(arrayOf("text/*", "application/json", "application/xml")) }
+                    Box(Modifier.keep { plus = it }) {
+                        Orb("plus", "ファイルを添付", Color.Transparent, null) {
+                            val copied = copiedPictures(context)
+                            layers.menu(plus, listOfNotNull(
+                                Choice("写真", "image") { photos.launch(PickVisualMediaRequest(ImageOnly)) },
+                                Choice("ファイル", "paperclip") { files.launch(arrayOf("*/*")) },
+                                if (copied.isEmpty()) null else Choice("画像を貼り付け", "clipboard") { talk.attach(copied) },
+                            ), Corner.BottomLeft)
+                        }
+                    }
                     Box(Modifier.weight(1f).heightIn(min = ORB, max = 180.dp), contentAlignment = Alignment.CenterStart) {
                         Field(field, put, Modifier.fillMaxWidth().padding(horizontal = s(2.5f)), "${bot.text("name")} に聞く", tag = "message", most = Int.MAX_VALUE, bare = true)
                     }

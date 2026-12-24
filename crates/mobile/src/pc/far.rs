@@ -64,7 +64,9 @@ pub(crate) fn carry(ask: &Value) -> Option<Carry> {
         return chosen.then_some(Carry::In);
     }
     match (ask["action"].as_str(), ask["act"].as_str()) {
-        (Some("attach" | "add_asset"), _) | (_, Some("import" | "add_icon")) => Some(Carry::In),
+        (Some("attach" | "add_asset" | "chat_attach"), _) | (_, Some("import" | "add_icon")) => {
+            Some(Carry::In)
+        }
         (Some("copy_file" | "chat_file" | "bundle" | "export"), _) | (_, Some("export")) => {
             Some(Carry::Out)
         }
@@ -85,7 +87,7 @@ pub fn kind(ask: &Value) -> Option<Kind> {
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
             "clock" if ask["command"].is_null() => Some(Kind::Read),
             "agenda" | "clock" | "save" | "attach" | "detach" | "add_asset" | "restore"
-            | "delete_chat" | "react" => Some(Kind::Write),
+            | "delete_chat" | "react" | "chat_attach" => Some(Kind::Write),
             _ => None,
         },
         _ => None,
@@ -804,7 +806,7 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
         "steer" => {
             let say = json!({
                 "do": "say", "steer": true, "chat": ask["id"], "bot": ask["bot"],
-                "text": ask["text"], "mark": ask["mark"],
+                "text": ask["text"], "mark": ask["mark"], "files": ask["files"],
             });
             return tell(&far, say);
         }
@@ -940,7 +942,7 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
         &far,
         json!({
             "do": "say", "edit": edit["at"], "thread": original["thread"], "chat": id, "bot": original["bot"], "routine": original["routine"],
-            "workspace": original["workspace"], "text": text,
+            "workspace": original["workspace"], "text": text, "files": original["files"],
         }),
     );
     drop(moving);

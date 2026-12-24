@@ -37,6 +37,7 @@ struct Later {
     seq: u64,
     mark: String,
     text: String,
+    files: Vec<Value>,
     wait: Wait,
     kept: bool,
 }
@@ -45,10 +46,34 @@ struct Apart {
     seq: u64,
     mark: String,
     text: String,
+    files: Vec<Value>,
     at: usize,
     threaded: bool,
     done: bool,
     said: bool,
+}
+
+impl Apart {
+    fn items(&self) -> Vec<Value> {
+        let mut items = super::attached::items(&self.text, &self.files);
+        if !self.said {
+            items
+                .iter_mut()
+                .for_each(|item| item["apart"] = json!(true));
+        }
+        items
+    }
+}
+
+pub(crate) fn shown(files: &[Value]) -> Vec<Value> {
+    let row = |(n, file): (usize, &Value)| {
+        let name = file["name"].as_str().unwrap_or_default();
+        json!({
+            "n": n, "name": name, "icon": view::file_icon(name),
+            "image": file["image"] == true, "path": file["path"],
+        })
+    };
+    files.iter().enumerate().map(row).collect()
 }
 
 #[derive(Default)]
@@ -204,7 +229,7 @@ impl Work {
                     json!({"icon": "clock", "text": "送信待ち", "acts": acts})
                 }
             };
-            json!({"kind": "me", "text": one.text, "mark": one.mark, "wait": wait})
+            json!({"kind": "me", "text": one.text, "mark": one.mark, "files": shown(&one.files), "wait": wait})
         }));
         rows
     }
@@ -212,7 +237,9 @@ impl Work {
     fn apart_row(&self, row: &Value) -> Option<Value> {
         let at = row["apart"].as_u64()? as usize;
         let one = self.apart.iter().find(|one| one.at == at)?;
-        let mut row = json!({"kind": "me", "text": one.text, "mark": one.mark});
+        let mut row = json!({
+            "kind": "me", "text": one.text, "mark": one.mark, "files": shown(&one.files),
+        });
         if one.threaded {
             let title = clip(one.text.lines().next().unwrap_or_default(), 40);
             let back = (!one.done).then(|| act("back", "merge", "続きにする"));
@@ -233,12 +260,15 @@ impl Work {
                 return kept.at;
             }
         }
-        let at = self.base + self.logged + self.apart.len();
+        let before: usize = self.apart.iter().map(|one| one.items().len()).sum();
+        let own = super::attached::items(&one.text, &one.files).len();
+        let at = self.base + self.logged + before + own.saturating_sub(1);
         self.past.push(json!({"apart": at}));
         self.apart.push(Apart {
             seq: one.seq,
             mark: one.mark,
             text: one.text,
+            files: one.files,
             at,
             threaded,
             done: false,
@@ -260,6 +290,7 @@ impl Work {
             seq: one.seq,
             mark: one.mark.clone(),
             text: one.text.clone(),
+            files: one.files.clone(),
             wait: Wait::Told,
             kept: true,
         });
@@ -284,7 +315,7 @@ impl Work {
                 (Wait::Routing(_), to) => self.later[ix].wait = Wait::Routing(Some(to)),
                 (Wait::Told, Moved::Parallel) => {
                     let one = self.later.remove(ix);
-                    shift.starts(one.text.clone(), self.part(one, true));
+                    shift.starts(one.said(), self.part(one, true));
                 }
                 (Wait::Told, Moved::Continue) => {}
             }
@@ -318,8 +349,9 @@ pub(super) struct Shift {
 }
 
 impl Shift {
-    fn starts(&mut self, text: String, at: usize) {
-        self.parallel.push(json!({"at": at, "text": text}));
+    fn starts(&mut self, (text, files): (String, Vec<Value>), at: usize) {
+        self.parallel
+            .push(json!({"at": at, "text": text, "files": files}));
     }
 
     pub fn told(self) -> Value {
@@ -335,16 +367,16 @@ pub(super) enum Steered {
 }
 
 pub(super) fn steer(chat: &str, mark: &str, text: &str) -> bool {
-    matches!(sends(chat, mark, text, false), Steered::Taken)
+    matches!(sends(chat, mark, text, &[], false), Steered::Taken)
 }
 
-pub(super) fn sends(chat: &str, mark: &str, text: &str, routes: bool) -> Steered {
+pub(super) fn sends(chat: &str, mark: &str, text: &str, files: &[Value], routes: bool) -> Steered {
     change(chat, |work| {
         if !work.goes(chat) {
             return Steered::Late;
         }
         work.routes |= routes;
-        if routes {
+        if routes && files.is_empty() {
             let moved = route::reroute(text).and_then(|to| work.moves(to, None, None));
             if let Some(shift) = moved {
                 return Steered::Moved(shift);
@@ -355,6 +387,7 @@ pub(super) fn sends(chat: &str, mark: &str, text: &str, routes: bool) -> Steered
             seq: work.sent,
             mark: mark.to_owned(),
             text: text.to_owned(),
+            files: files.to_vec(),
             wait: match routes {
                 true => Wait::Routing(None),
                 false => Wait::Told,
@@ -422,7 +455,7 @@ pub(super) fn routed(chat: &str, mark: &str, route: Result<Route>) -> Shift {
             Ok(Route::Continue) => {}
             Ok(Route::New) => {
                 let one = work.later.remove(ix);
-                shift.starts(one.text.clone(), work.part(one, true));
+                shift.starts(one.said(), work.part(one, true));
             }
             Ok(Route::Move(to, target)) => {
                 let own = work.later[ix].seq;
@@ -482,7 +515,7 @@ pub(super) fn waits(chat: &str, mark: &str, act: &str) -> Result<(bool, Shift)> 
             work.later.insert(0, chosen);
             work.cut = true;
         } else if act == "parallel" {
-            shift.starts(chosen.text.clone(), work.part(chosen, true));
+            shift.starts(chosen.said(), work.part(chosen, true));
         }
         Ok((now, shift))
     })
@@ -523,11 +556,18 @@ pub(super) fn parts(turn: &super::Turn) -> Vec<(usize, Value)> {
         if work.turn != turn.number() {
             return Vec::new();
         }
-        let item = |one: &Apart| match one.said {
-            true => json!({"k": "user", "t": one.text, "at": now_ms()}),
-            false => json!({"k": "user", "t": one.text, "at": now_ms(), "apart": true}),
-        };
-        work.apart.iter().map(|one| (one.at, item(one))).collect()
+        let mut all = Vec::new();
+        for one in &work.apart {
+            let items = one.items();
+            let first = (one.at + 1).saturating_sub(items.len());
+            all.extend(
+                items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, item)| (first + n, item)),
+            );
+        }
+        all
     })
 }
 
@@ -538,6 +578,7 @@ pub(super) struct Heard {
 
 pub(super) struct Told {
     pub text: String,
+    pub files: Vec<Value>,
     pub kept: bool,
 }
 
@@ -563,7 +604,9 @@ pub(super) fn heard(turn: &super::Turn, reply: Option<&str>, note: Option<&str>)
         work.before.clear();
         work.text.clear();
         for one in told.iter().filter(|one| !one.kept) {
-            let row = json!({"kind": "me", "text": one.text, "mark": one.mark});
+            let row = json!({
+                "kind": "me", "text": one.text, "mark": one.mark, "files": shown(&one.files),
+            });
             work.past.push(row);
         }
         let told = told.into_iter().map(Later::told).collect();
@@ -572,9 +615,14 @@ pub(super) fn heard(turn: &super::Turn, reply: Option<&str>, note: Option<&str>)
 }
 
 impl Later {
+    fn said(&self) -> (String, Vec<Value>) {
+        (self.text.clone(), self.files.clone())
+    }
+
     fn told(self) -> Told {
         Told {
             text: self.text,
+            files: self.files,
             kept: self.kept,
         }
     }

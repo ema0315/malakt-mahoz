@@ -15,7 +15,7 @@ pub mod context;
 #[cfg(feature = "desktop")]
 pub mod cursor;
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "files")]
 pub mod files;
 #[cfg(feature = "desktop")]
 pub mod forge;

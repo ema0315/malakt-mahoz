@@ -1725,6 +1725,7 @@ fn start_answering(cx: &mut TestAppContext, answers: Arc<Answers>) -> (tempfile:
     let mut store = Store::open(dir.path().join("e6r9tb")).unwrap();
     malakt_core::lock::enable(&mut store).unwrap();
     let bot = store.create_ai_bot("m2c7yd", "").unwrap().id;
+    let files = dir.path().join("ai-files");
     cx.executor().allow_parking();
     cx.update(|cx| {
         cx.set_global(Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])])));
@@ -1732,6 +1733,7 @@ fn start_answering(cx: &mut TestAppContext, answers: Arc<Answers>) -> (tempfile:
             keys,
             env: Arc::new(|_| None),
             post: Arc::new(move |_, _, body, on_text| Ok(answers(body, on_text))),
+            files,
             ..AiConfig::default()
         };
         malakt_mahoz::init_with(store, config, cx);
@@ -1780,6 +1782,36 @@ fn a_message_from_the_phone_is_answered_by_the_acp_agent_of_the_pc(cx: &mut Test
     let set = set_in_the_last_acp_session(dir.path());
     assert!(set.contains(&("model".into(), "y9fz3wqd".into())));
     assert!(said.lock().unwrap().is_empty());
+}
+
+#[gpui_kit::test]
+fn files_sent_from_the_phone_reach_the_bot_of_the_pc_and_stay_in_the_chat(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, said) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let chat = malakt_core::new_id();
+    let own = tempfile::tempdir().unwrap();
+    let path = own.path().join("w8dk3r.txt");
+    std::fs::write(&path, "とんと見当がつかぬ").unwrap();
+    let put = json!({"op": "native", "action": "chat_attach", "path": path});
+    let part = phone.ask(cx, put).unwrap();
+    assert_eq!(part["name"], "w8dk3r.txt");
+    let ask = json!({"op": "native", "action": "ask",
+        "original": {"id": chat, "bot": bot, "files": [part]},
+        "values": {"message": "吾輩は猫である"}});
+    phone.ask(cx, ask).unwrap();
+    assert!(said.lock().unwrap()[0].contains("とんと見当がつかぬ"));
+    let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
+    let shown = phone.ask(cx, talk).unwrap();
+    let rows = shown["rows"].as_array().unwrap();
+    let files = rows.iter().find(|row| row["kind"] == "files").unwrap();
+    assert_eq!(files["rows"][0]["name"], "w8dk3r.txt");
+    let kept = own.path().join("m5hq2z.txt");
+    let copy = json!({"op": "native", "action": "chat_file", "id": chat, "bot": bot,
+        "at": files["at"], "n": 0, "path": kept});
+    phone.ask(cx, copy).unwrap();
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "とんと見当がつかぬ");
 }
 
 #[gpui_kit::test]

@@ -1191,6 +1191,33 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("mark of the answered thread") { talk.history.contains { $0.text("text") == apart && $0.maybe("thread") != nil } }
         check(talk.fault.isEmpty, "message in its own thread: \(talk.fault)")
         _ = try answering("cat")
+        try await attached(own)
+    }
+
+    private func attached(_ own: String) async throws {
+        m.openChat(own, "")
+        let talk = m.talk(own)
+        await wait("chat for the files") { talk.form != nil && !talk.running }
+        await tap("ファイルを添付")
+        await wait("menu of what to attach") { shows("menu:写真") && shows("menu:ファイル") }
+        await capture("attach-menu")
+        m.layers.clear()
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 200)).image { page in
+            UIColor(red: 0.16, green: 0.5, blue: 0.56, alpha: 1).setFill()
+            page.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
+        }
+        guard let data = picture.pngData() else { throw Failure("画像") }
+        talk.attach(data, "q7xk2m.png")
+        talk.attach(Data("名前はまだ無い。".utf8), "w8dk3r.txt")
+        await wait("files kept for the message") { talk.files.count == 2 && talk.files.allSatisfy { $0.part != nil } }
+        await capture("attached")
+        await enter("message", first)
+        await tap("送信")
+        await wait("answer to the files", 120) { !talk.running && talk.history.last?.text("text") == first }
+        check(talk.fault.isEmpty && talk.files.isEmpty, "files of a message: \(talk.fault)")
+        let sent = talk.history.last { $0.text("kind") == "files" }
+        check(sent?.rows("rows").map { $0.text("name") } == ["q7xk2m.png", "w8dk3r.txt"], "files in the chat")
+        await capture("attached-sent")
     }
 
     private func consent() async throws {

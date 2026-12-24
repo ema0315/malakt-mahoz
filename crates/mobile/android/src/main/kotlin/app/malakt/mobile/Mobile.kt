@@ -714,7 +714,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val folder = File(cache, UUID.randomUUID().toString()).apply { mkdir() }
         try {
             val file = withContext(Dispatchers.IO) {
-                val raw = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+                val raw = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: uri.lastPathSegment.takeIf { uri.scheme == "file" }
                 val name = raw?.substringAfterLast('/')?.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "file"
                 File(folder, name).also { copy ->
                     checkNotNull(resolver.openInputStream(uri)).use { from -> copy.outputStream().use { from.copyTo(it) } }
