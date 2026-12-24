@@ -1,5 +1,6 @@
 package app.malakt.mobile
 
+import android.content.MutableContextWrapper
 import android.util.Base64
 import android.view.ViewOutlineProvider
 import android.webkit.WebResourceRequest
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
@@ -149,6 +151,10 @@ private class Document(private val m: Mobile, private val id: String) {
         val made = File(m.cache, UUID.randomUUID().toString())
         try {
             val page = m.send(native("preview", "id" to id, "values" to values, "cache" to made.absolutePath))
+            if (fault.isEmpty() && shown?.text("mark") == page.text("mark")) {
+                made.deleteRecursively()
+                return
+            }
             folder?.deleteRecursively()
             folder = made
             shown = page.with("cache" to made.absolutePath)
@@ -307,11 +313,12 @@ private class LocalFiles(document: JSONObject) : WebViewClient() {
 }
 
 @Composable
-private fun Paper(document: JSONObject, modifier: Modifier) = key(document, Look.dark) {
+private fun Paper(document: JSONObject, modifier: Modifier) = key(document) {
+    val toned = LocalContext.current.toned(Look.dark)
     AndroidView(
         modifier = modifier.clipToBounds().testTag("artifact-view"),
-        factory = { context ->
-            WebView(context.toned(Look.dark)).apply {
+        factory = {
+            WebView(MutableContextWrapper(toned)).apply {
                 outlineProvider = ViewOutlineProvider.BOUNDS
                 clipToOutline = true
                 settings.allowFileAccess = false
@@ -324,6 +331,10 @@ private fun Paper(document: JSONObject, modifier: Modifier) = key(document, Look
                 val head = """<meta http-equiv="Content-Security-Policy" content="$POLICY"><meta name="viewport" content="width=device-width,initial-scale=1">"""
                 loadDataWithBaseURL(ORIGIN, head + document.text("html"), "text/html", "utf-8", null)
             }
+        },
+        update = {
+            (it.context as MutableContextWrapper).baseContext = toned
+            it.readToneAgain()
         },
         onRelease = {
             it.stopLoading()
