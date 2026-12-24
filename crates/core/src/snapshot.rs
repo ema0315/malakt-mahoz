@@ -12,13 +12,12 @@ use serde_json::{json, Value};
 
 use crate::{Error, Result, Store};
 
-const LEFT_OUT: [&str; 11] = [
+const LEFT_OUT: [&str; 10] = [
     "access_keys",
     "artifact_files",
     "artifact_objects",
     "artifact_versions",
     "blobs",
-    "caldav_accounts",
     "client_certs",
     "import_keys",
     "phones",
@@ -316,6 +315,55 @@ mod tests {
         assert!(next.len() < whole.len());
         take(&at, &next).unwrap();
         assert_eq!(titles(&at), ["n4rj9w", "z6qp3n"]);
+    }
+
+    #[test]
+    fn a_copy_names_the_account_a_workspace_is_synced_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("k92cvb.sqlite3");
+        let mut s = Store::open(dir.path().join("t8mz4q.sqlite3")).unwrap();
+        let found = [crate::caldav::Found {
+            href: "/w6hq2n/".into(),
+            name: "w6hq2n".into(),
+            read_only: false,
+        }];
+        let account = s
+            .add_caldav_account("https://n4rj9w.example/", "h3nd8w", "b3xv7t", &[], &found)
+            .unwrap();
+        s.place_caldav_calendars(&account, &["/w6hq2n/".into()])
+            .unwrap();
+        take(&at, &s.snapshot(&mut Sent::default()).unwrap()).unwrap();
+        let copy = Store::open(&at).unwrap();
+        let labels = copy.sync_labels_of_workspaces().unwrap();
+        assert_eq!(labels, s.sync_labels_of_workspaces().unwrap());
+        assert_eq!(labels.len(), 1);
+        assert_eq!(copy.caldav_accounts().unwrap(), [account]);
+    }
+
+    #[test]
+    fn a_copy_without_the_account_still_names_the_calendar() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("k92cvb.sqlite3");
+        let mut s = Store::open(&at).unwrap();
+        let found = [crate::caldav::Found {
+            href: "/w6hq2n/".into(),
+            name: "w6hq2n".into(),
+            read_only: false,
+        }];
+        let account = s
+            .add_caldav_account("https://n4rj9w.example/", "h3nd8w", "b3xv7t", &[], &found)
+            .unwrap();
+        s.place_caldav_calendars(&account, &["/w6hq2n/".into()])
+            .unwrap();
+        s.conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
+        s.conn.execute("DELETE FROM caldav_accounts", []).unwrap();
+        let labels = s.sync_labels_of_workspaces().unwrap();
+        assert_eq!(labels.into_values().collect::<Vec<_>>(), ["「w6hq2n」"]);
+        let why = s.caldav_account(&account.id).unwrap_err().to_string();
+        assert!(
+            why.contains("「連携」でアカウントを追加し直してください"),
+            "{why}"
+        );
     }
 
     #[test]
