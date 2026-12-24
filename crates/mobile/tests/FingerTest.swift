@@ -186,7 +186,7 @@ final class FingerTest: XCTestCase {
         down()
         wait("keyboard put away again") { !keyboard.exists && dock.isHittable }
 
-        if #available(iOS 26.0, *) { stop("bot").press(forDuration: 0.4, thenDragTo: stop("タスク")) } else { choose("タスク") }
+        if #available(iOS 26.0, *) { stop("bot").press(forDuration: 0.2, thenDragTo: stop("タスク")) } else { choose("タスク") }
         wait("page of the tasks") { !thing("message").exists }
 
         touch("設定")
@@ -205,6 +205,54 @@ final class FingerTest: XCTestCase {
 
     @MainActor private var row: [String] {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dock:bot:'")).allElementsBoundByIndex.map(\.label)
+    }
+
+    @MainActor private var order: [String] {
+        ["dock:tasks", "dock:bots", "dock:more"].filter { thing($0).exists }.sorted { thing($0).frame.midX < thing($1).frame.midX }
+    }
+
+    @MainActor
+    func testStopsMoveUnderTheFinger() {
+        continueAfterFailure = true
+        app.launch()
+        guard wait("dock", 40, { dock.exists && dock.isHittable }) else { return }
+        let plus = thing("fab").frame
+        stop("bot").press(forDuration: 1.2)
+        guard wait("stops to sort", 12, { thing("dock-off:dock:tasks").exists && thing("dock-done").exists }) else { return }
+        wait("page behind the sorting") { !thing("message").exists }
+        XCTAssertEqual(thing("dock-done").frame.minX, plus.minX, accuracy: 1, "same place for the button")
+        XCTAssertEqual(order, ["dock:tasks", "dock:bots", "dock:more"], "order before")
+
+        let from = thing("dock:tasks").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        let far = thing("dock:bots").frame.midX - thing("dock:tasks").frame.midX
+        from.press(forDuration: 0.3, thenDragTo: from.withOffset(CGVector(dx: far, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        wait("moved by the finger") { order == ["dock:bots", "dock:tasks", "dock:more"] }
+
+        touch("dock-off:dock:bots")
+        wait("taken off") { order == ["dock:tasks", "dock:more"] }
+        touch("dock-add")
+        touch("menu:bot")
+        wait("put back") { order == ["dock:tasks", "dock:bots", "dock:more"] }
+        touch("dock-done")
+        wait("sorted") { !thing("dock-done").exists && thing("fab").exists }
+
+        let start = stop("bot").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 1.2, thenDragTo: start.withOffset(CGVector(dx: -far, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        wait("moved by the finger that held it") { order == ["dock:bots", "dock:tasks", "dock:more"] }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        wait("sorted by a press beside the dock") { !thing("dock-done").exists }
+
+        app.terminate()
+        app.launch()
+        wait("same order after opening again", 40) { dock.exists && stop("bot").frame.midX < dock.frame.midX }
+        choose("bot")
+        wait("bot from the moved stop") { thing("message").exists }
+        stop("bot").press(forDuration: 1.2)
+        touch("dock-off:dock:bots")
+        touch("dock-add")
+        touch("menu:bot")
+        touch("dock-done")
+        wait("usual order again") { stop("bot").exists && stop("bot").frame.midX > dock.frame.midX }
     }
 
     @MainActor
@@ -244,20 +292,20 @@ final class FingerTest: XCTestCase {
         wait("same row after opening again", 40) { row == before }
     }
 
-    @MainActor private var notice: XCUIElement {
-        let outside = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        return outside.exists ? outside : app.alerts.firstMatch
+    @MainActor private var noticeOK: XCUIElement {
+        let outside = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["OK"].firstMatch
+        return outside.exists ? outside : app.alerts.buttons["OK"].firstMatch
     }
 
     @MainActor private var noticed: Bool {
-        let shown = notice
-        return shown.exists && shown.buttons.firstMatch.exists && shown.buttons.firstMatch.isHittable
+        let ok = noticeOK
+        return ok.exists && ok.isHittable
     }
 
     @MainActor private func changesTheHomeScreen(_ name: String, _ press: () -> Void) {
         press()
         guard wait("notice of \(name)", 20, { noticed }) else { return }
-        notice.buttons.firstMatch.tap()
+        noticeOK.tap()
         wait("app in front after \(name)", 20) { !noticed && app.state == .runningForeground && thing("color:teal").isHittable }
     }
 

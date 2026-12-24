@@ -23,6 +23,7 @@ pub(super) fn permitted(scene: &Scene) -> bool {
     !scene.layers.is_empty()
         && scene.layers.len() <= 8
         && scene.layers.iter().all(|l| match l {
+            Layer::Paint(Backdrop::Plugin(_), _) => false,
             Layer::Paint(Backdrop::Image(n), _) => wallpaper(n).is_some(),
             Layer::Motion(_, _, t) => {
                 matches!(t.shape.as_deref(), None | Some("star" | "dot" | "rays"))
@@ -66,6 +67,7 @@ fn drawn(s: &Store, bot: &AiBot, scene: &Scene, at: usize, layer: &Layer) -> Opt
     };
     let tuning = layer.tuning();
     Some(match layer {
+        Layer::Paint(Backdrop::Plugin(_), _) => return None,
         Layer::Paint(Backdrop::Tint(hues), _) => json!({
             "kind":"tint","colors":colors(hues),"alpha":tuning.alpha.unwrap_or(power.tint)
         }),

@@ -197,6 +197,9 @@ pub fn run_export(
     input: &Value,
     call: CallTool,
 ) -> Result<String, String> {
+    if found.manifest.is_pack() {
+        return Err("素材のプラグインは実行できません".into());
+    }
     let toml = std::fs::read(found.dir.join(manifest::FILE))
         .map_err(|e| format!("{} を読めませんでした: {e}", manifest::FILE))?;
     let wasm = std::fs::read(found.wasm_path())

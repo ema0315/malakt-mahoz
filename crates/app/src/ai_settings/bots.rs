@@ -756,7 +756,7 @@ impl AiSettings {
             Some(Backdrop::Lines(Vec::new())),
         ];
         choices.extend(images.into_iter().map(|name| Some(Backdrop::Image(name))));
-        if !choices.contains(&chosen) {
+        if !choices.contains(&chosen) && !matches!(chosen, Some(Backdrop::Plugin(_))) {
             choices.push(chosen.clone());
         }
         let scene = bot.scene();
@@ -771,6 +771,7 @@ impl AiSettings {
                 Some(Backdrop::Fade(..)) => "グラデーション",
                 Some(Backdrop::Lines(_)) => "線",
                 Some(Backdrop::Image(_)) => "画像",
+                Some(Backdrop::Plugin(_)) => continue,
             };
             let key = scene.clone().with_base(choice.clone()).key();
             swatches =
@@ -816,6 +817,48 @@ impl AiSettings {
                         }))
                         .test_support(),
                 );
+        }
+        for (i, (key, title)) in crate::studio::choices(false, cx).into_iter().enumerate() {
+            let id = bot.id.clone();
+            let backdrop = Backdrop::Plugin(key);
+            let selected = chosen.as_ref() == Some(&backdrop);
+            let key = scene.clone().with_base(Some(backdrop.clone())).key();
+            swatches = swatches.child(
+                div()
+                    .id(("ai-bot-pack", i))
+                    .aria_label(title.clone())
+                    .size(px(32.))
+                    .p(px(2.))
+                    .rounded(feel::md())
+                    .border_1()
+                    .border_color(if selected {
+                        theme.foreground
+                    } else {
+                        theme.transparent
+                    })
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded(px(4.))
+                            .overflow_hidden()
+                            .child(crate::backdrop::paint(&backdrop, style, bot, cx)),
+                    )
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_bot(
+                            &id,
+                            BotPatch {
+                                background: Some(key.clone()),
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                    }))
+                    .test_support(),
+            );
         }
         swatches
     }

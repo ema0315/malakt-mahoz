@@ -4,6 +4,7 @@ pub enum Backdrop {
     Fade(Vec<u32>),
     Lines(Vec<u32>),
     Image(String),
+    Plugin(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,7 +322,7 @@ pub fn unquote(text: &str) -> &str {
         .unwrap_or(text)
 }
 
-const KINDS: &str = "tint・fade・lines・image・sparkle・float・spin・fall";
+const KINDS: &str = "tint・fade・lines・image・plugin・sparkle・float・spin・fall";
 const EXTRAS: &str = "vivid・text・shadow";
 
 fn keys_of(kind: &str) -> &'static [&'static str] {
@@ -340,6 +341,12 @@ fn layer_of(token: &str) -> Result<Layer, String> {
         Some((kind, body)) => (kind.trim().to_ascii_lowercase(), body),
         None => (token.trim().to_ascii_lowercase(), ""),
     };
+    if crate::clock_style::plugin_key(token) {
+        return Ok(Layer::Paint(
+            Backdrop::Plugin(token.to_owned()),
+            Tuning::default(),
+        ));
+    }
     let effect = Effect::parse(&kind);
     if effect.is_none() && !["tint", "fade", "lines", "image"].contains(&kind.as_str()) {
         return Err(format!(
@@ -418,6 +425,7 @@ impl Layer {
             Layer::Paint(Backdrop::Tint(colors), tuning) => joined("tint", colors, tuning),
             Layer::Paint(Backdrop::Fade(colors), tuning) => joined("fade", colors, tuning),
             Layer::Paint(Backdrop::Lines(colors), tuning) => joined("lines", colors, tuning),
+            Layer::Paint(Backdrop::Plugin(key), _) => key.clone(),
             Layer::Paint(Backdrop::Image(name), tuning) => std::iter::once(quoted(name))
                 .chain(tuning.items())
                 .fold("image:".to_owned(), |key, item| match key.as_str() {

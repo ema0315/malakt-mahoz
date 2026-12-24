@@ -148,8 +148,22 @@ pub fn load(store: &Store) -> Plugins {
     match read_settings(store) {
         Ok(settings) => {
             let folders = folders(settings.use_default, &settings.dirs, env.as_deref());
+            let mut found = discover(&folders);
+            found.plugins.retain(|pack| {
+                for style in &pack.manifest.styles {
+                    if let Err(error) = malakt_core::clock_style::Paint::default().apply(&style.css)
+                    {
+                        found.problems.push(malakt_plugins::Problem {
+                            path: pack.dir.clone(),
+                            text: format!("{}: {error}", style.title),
+                        });
+                        return false;
+                    }
+                }
+                true
+            });
             Plugins {
-                found: discover(&folders),
+                found,
                 folders,
                 approved: settings.approved,
                 error: None,
@@ -806,6 +820,8 @@ impl MainView {
             .collect();
         json!({
             "plugins": list,
+            "styles":crate::studio::choices(false,cx).into_iter().map(|(id,title)|json!({"id":id,"title":title})).collect::<Vec<_>>(),
+            "sounds":crate::studio::choices(true,cx).into_iter().map(|(id,title)|json!({"id":id,"title":title})).collect::<Vec<_>>(),
             "folders": plugins.folders.iter().map(|f| json!({
                 "path": f.path.display().to_string(),
                 "from": source_code(f.from),
@@ -1211,6 +1227,13 @@ impl MainView {
                 .test_support()
         };
         let mut lines = col().gap_2();
+        if m.is_pack() {
+            lines = lines.child(line(
+                ("plugin-material", 0),
+                "palette",
+                format!("背景 {} 件・通知音 {} 件", m.styles.len(), m.sounds.len()),
+            ));
+        }
         for (ix, permission) in m.permissions.iter().enumerate() {
             let icon = match permission {
                 Permission::Read => "eye",

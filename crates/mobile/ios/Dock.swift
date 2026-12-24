@@ -13,6 +13,17 @@ enum Stop: Hashable {
         }
     }
 
+    init?(tag: String) {
+        switch tag {
+        case "dock:tasks": self = .tasks
+        case "dock:bots": self = .bots
+        case "dock:more": self = .more
+        default:
+            guard tag.hasPrefix("dock:bot:") else { return nil }
+            self = .bot(String(tag.dropFirst("dock:bot:".count)))
+        }
+    }
+
     var icon: String { ["dock:tasks": "list-todo", "dock:bots": "bot"][tag] ?? "ellipsis" }
 }
 
@@ -36,21 +47,60 @@ struct StopLook: Equatable {
 }
 
 extension Mobile {
-    static let plainPins = 2
+    static let mostStops = 5
 
-    func pinsKept() -> [String] { prefs.stringArray(forKey: "pins.\(profile)") ?? [] }
+    static func usual(_ pins: [String]) -> [Stop] { [.tasks, .bots] + pins.map { .bot($0) } + [.more] }
 
-    var pinned: [Record] { pins.compactMap { id in shell.rows("bots").first { $0.selfID == id } } }
+    func dockKept() -> [Stop] {
+        guard let tags = prefs.stringArray(forKey: "dock.\(profile)") else { return Mobile.usual(prefs.stringArray(forKey: "pins.\(profile)") ?? []) }
+        let kept = tags.compactMap(Stop.init(tag:))
+        return kept.contains(.more) ? kept : kept + [.more]
+    }
 
-    var stops: [StopLook] {
-        [StopLook(stop: .tasks, name: "タスク"), StopLook(stop: .bots, name: "bot")]
-            + pinned.map { StopLook(stop: .bot($0.selfID), name: $0.text("name"), face: $0) }
-            + [StopLook(stop: .more, name: "その他")]
+    var pins: [String] {
+        dock.compactMap { stop in
+            if case let .bot(id) = stop { return id }
+            return nil
+        }
+    }
+
+    var stops: [StopLook] { dock.compactMap(stopLook) }
+
+    var spareStops: [StopLook] {
+        ([.tasks, .bots] + shell.rows("bots").map { Stop.bot($0.selfID) }).filter { !dock.contains($0) }.compactMap(stopLook)
+    }
+
+    var rolls: Bool { stops.count > Mobile.mostStops }
+
+    private func stopLook(_ stop: Stop) -> StopLook? {
+        switch stop {
+        case .tasks: return StopLook(stop: stop, name: "タスク")
+        case .bots: return StopLook(stop: stop, name: "bot")
+        case .more: return StopLook(stop: stop, name: "その他")
+        case let .bot(id): return shell.rows("bots").first { $0.selfID == id }.map { StopLook(stop: stop, name: $0.text("name"), face: $0) }
+        }
+    }
+
+    func putStop(_ stop: Stop) {
+        guard !dock.contains(stop) else { return }
+        dock.insert(stop, at: dock.last == .more ? dock.count - 1 : dock.count)
+    }
+
+    func dropStop(_ stop: Stop) { if stop != .more { dock.removeAll { $0 == stop } } }
+
+    func moveStop(_ stop: Stop, to index: Int) {
+        var seen = stops.map(\.stop)
+        guard let from = seen.firstIndex(of: stop), seen.indices.contains(index), from != index else { return }
+        let shown = Set(seen)
+        seen.remove(at: from)
+        seen.insert(stop, at: index)
+        var next = seen.makeIterator()
+        dock = dock.map { shown.contains($0) ? next.next() ?? $0 : $0 }
     }
 
     func pinChoice(_ id: String) -> Choice {
         Choice("下のタブに表示", "", pins.contains(id)) { [self] in
-            if pins.contains(id) { pins.removeAll { $0 == id } } else { pins.append(id) }
+            if pins.contains(id) { dropStop(.bot(id)) } else { putStop(.bot(id)) }
         }
     }
 
@@ -95,8 +145,284 @@ extension Mobile {
         } else if let root { window.go(root) }
     }
 
+    func endSorting() { if sorting { withAnimation(quint(0.2)) { sorting = false } } }
+
+    func addsBot(_ window: Window) -> Bool { !window.menu && window.task.isEmpty && ["bot", "chats"].contains(window.place.kind) }
+
     func add(_ window: Window) {
-        if window.place.kind == "bot" { newBot(window) } else { newTask(window, window.place.kind == "list" ? window.place.id : "all") }
+        if addsBot(window) { return newBot(window) }
+        window.menu = false
+        newTask(window, window.place.kind == "list" ? window.place.id : "all")
+    }
+}
+
+@MainActor final class LiftPoint: ObservableObject {
+    @Published var at = CGPoint.zero
+}
+
+@MainActor final class Lift: ObservableObject {
+    @Published var held: StopLook?
+    @Published var lifted = false
+    @Published var roll: Stop?
+    let finger = LiftPoint()
+    var slots: [Int: CGRect] = [:]
+    private var grab = CGSize.zero
+    private var clock: Task<Void, Never>?
+
+    func slot(_ m: Mobile, _ x: CGFloat, _ bar: CGRect) -> Int? {
+        let count = m.stops.count
+        guard count > 0 else { return nil }
+        guard let first = slots[0], let last = slots[count - 1], m.sorting || m.rolls else {
+            return min(count - 1, max(0, Int((x - bar.minX - 4) / ((bar.width - 8) / CGFloat(count)))))
+        }
+        if m.rolls {
+            if x <= first.maxX { return 0 }
+            if x >= last.minX { return count - 1 }
+        }
+        let inner = m.rolls ? 1..<(count - 1) : 0..<count
+        return inner.min { abs((slots[$0]?.midX ?? .infinity) - x) < abs((slots[$1]?.midX ?? .infinity) - x) }
+    }
+
+    func onBadge(_ m: Mobile, _ point: CGPoint, _ bar: CGRect) -> Bool {
+        guard m.sorting, let index = slot(m, point.x, bar), let slot = slots[index], m.stops[index].stop != .more else { return false }
+        return OffBadge.area(slot).contains(point)
+    }
+
+    func lift(_ m: Mobile, _ point: CGPoint, _ bar: CGRect) {
+        guard let index = slot(m, point.x, bar) else { return }
+        clock?.cancel()
+        let wide = (bar.width - 8) / CGFloat(m.stops.count)
+        let place = m.sorting || m.rolls ? slots[index] : CGRect(x: bar.minX + 4 + wide * CGFloat(index), y: bar.minY + 4, width: wide, height: bar.height - 8)
+        guard let place else { return }
+        grab = CGSize(width: point.x - place.midX, height: point.y - place.midY)
+        finger.at = CGPoint(x: place.midX, y: place.midY)
+        held = m.stops[index]
+        withAnimation(quint(0.15)) { lifted = true }
+        clock = Task { [weak self, weak m] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled, let self, let m else { return }
+                self.reach(m, bar)
+            }
+        }
+    }
+
+    func drag(_ m: Mobile, _ point: CGPoint, _ bar: CGRect) {
+        guard held != nil else { return }
+        finger.at = CGPoint(x: point.x - grab.width, y: point.y - grab.height)
+        settle(m, bar)
+    }
+
+    private func settle(_ m: Mobile, _ bar: CGRect) {
+        guard let held, slots[m.stops.count - 1] != nil, let index = slot(m, finger.at.x, bar), m.stops.firstIndex(where: { $0.stop == held.stop }) != index else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(Look.still ? nil : .spring(response: 0.3, dampingFraction: 0.8)) { m.moveStop(held.stop, to: index) }
+    }
+
+    private func reach(_ m: Mobile, _ bar: CGRect) {
+        let stops = m.stops
+        guard held != nil, m.rolls, let first = slots[0], let last = slots[stops.count - 1] else { return }
+        let x = finger.at.x
+        guard x > first.maxX, x < last.minX, let index = slot(m, x, bar) else { return }
+        let side = DrawnStops.cell / 2
+        if x < first.maxX + side, index > 1 { roll = stops[index - 1].stop }
+        else if x > last.minX - side, index < stops.count - 2 { roll = stops[index + 1].stop }
+        settle(m, bar)
+    }
+
+    func drop(_ m: Mobile) {
+        clock?.cancel()
+        roll = nil
+        guard let held else { return }
+        let home = m.stops.firstIndex { $0.stop == held.stop }.flatMap { slots[$0] }
+        withAnimation(quint(0.2)) {
+            lifted = false
+            if let home { finger.at = CGPoint(x: home.midX, y: home.midY) }
+        }
+        clock = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Look.still ? 0 : 200_000_000)
+            if !Task.isCancelled { self?.held = nil }
+        }
+    }
+}
+
+private struct DockHold: UIViewRepresentable {
+    let m: Mobile
+    let lift: Lift
+    let shown: Bool
+
+    func makeUIView(context: Context) -> DockHoldView { DockHoldView() }
+
+    func updateUIView(_ view: DockHoldView, context: Context) {
+        view.m = m
+        view.lift = lift
+        view.shown = shown
+    }
+}
+
+final class DockHoldView: UIView, UIGestureRecognizerDelegate {
+    weak var m: Mobile?
+    var lift: Lift?
+    var shown = true
+    private(set) var press: UILongPressGestureRecognizer?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private var bar: CGRect { convert(bounds, to: nil) }
+
+    override func willMove(toWindow next: UIWindow?) {
+        super.willMove(toWindow: next)
+        if let press { press.view?.removeGestureRecognizer(press) }
+        press = nil
+        guard let next else { return }
+        let made = UILongPressGestureRecognizer(target: self, action: #selector(moved))
+        made.delegate = self
+        next.addGestureRecognizer(made)
+        press = made
+    }
+
+    @objc private func moved(_ press: UILongPressGestureRecognizer) {
+        guard let m, let lift else { return }
+        let point = press.location(in: nil)
+        switch press.state {
+        case .began:
+            if !m.sorting { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+            lift.lift(m, point, bar)
+            withAnimation(quint(0.2)) { m.sorting = true }
+        case .changed: lift.drag(m, point, bar)
+        case .ended, .cancelled, .failed: lift.drop(m)
+        default: break
+        }
+    }
+
+    func gestureRecognizer(_ first: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard shown, let m, let lift, let press, m.layers.stack.isEmpty else { return false }
+        let point = touch.location(in: nil)
+        guard bar.contains(point), !lift.onBadge(m, point, bar) else { return false }
+        let middle = m.rolls && lift.slot(m, point.x, bar).map { $0 > 0 && $0 < m.stops.count - 1 } == true
+        press.minimumPressDuration = !m.sorting ? 0.5 : middle ? 0.15 : 0
+        return true
+    }
+
+    func gestureRecognizer(_ first: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        var view = other.view
+        while let current = view {
+            if current is UITabBar { return true }
+            view = current.superview
+        }
+        return false
+    }
+}
+
+private struct OffBadge: View {
+    static let size: CGFloat = 18
+
+    static func area(_ slot: CGRect) -> CGRect { CGRect(x: slot.midX - 30, y: slot.minY - 6, width: 30, height: 30) }
+
+    let look: StopLook
+    let run: () -> Void
+    @Environment(\.look) private var signature
+
+    var body: some View {
+        let _ = signature
+        Icon("minus", size: 12, tint: C.background)
+            .frame(width: OffBadge.size, height: OffBadge.size)
+            .background(Circle().fill(C.mutedText))
+            .frame(width: 30, height: 30)
+            .press("dock-off:" + look.stop.tag, label: "\(look.name)を外す", active: .clear) { run() }
+    }
+}
+
+private struct Shaking: ViewModifier {
+    let on: Bool
+    let turn: Double
+
+    func body(content: Content) -> some View {
+        if on && !Look.still {
+            TimelineView(.animation) { now in
+                content.rotationEffect(.degrees(1.8 * sin(now.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600) * 24 + turn)))
+            }
+        } else { content }
+    }
+}
+
+private struct LiftedStop: View {
+    @ObservedObject var lift: Lift
+    @ObservedObject var finger: LiftPoint
+
+    init(_ lift: Lift) {
+        self.lift = lift
+        finger = lift.finger
+    }
+
+    var body: some View {
+        GeometryReader { room in
+            if let look = lift.held {
+                let origin = room.frame(in: .global).origin
+                StopFace(look: look, color: C.foreground)
+                    .frame(width: DrawnStops.cell, height: Dock.height - 8)
+                    .scaleEffect(lift.lifted ? 1.18 : 1)
+                    .shadow(color: .black.opacity(lift.lifted ? 0.3 : 0), radius: 6, y: 4)
+                    .position(x: finger.at.x - origin.x, y: finger.at.y - origin.y)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+struct StopSorting: View {
+    @ObservedObject var m: Mobile
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        if m.sorting {
+            ZStack(alignment: .bottom) {
+                Touch(tag: "dock-rest") { _ in m.endSorting() }.ignoresSafeArea().accessibilityHidden(true)
+                HStack {
+                    let spare = m.spareStops
+                    if !spare.isEmpty {
+                        HStack(spacing: s(1.5)) {
+                            Icon("plus", size: rem(0.875), tint: C.foreground)
+                            Txt("追加", size: Size.SM, lines: 1)
+                        }
+                        .modifier(DockPill(tag: "dock-add", label: "追加", tint: nil) { rect in
+                            m.layers.menu(rect, spare.map { row in
+                                Choice(row.name, row.face == nil ? row.stop.icon : "", face: row.face) { withAnimation(quint(0.2)) { m.putStop(row.stop) } }
+                            }, .bottomLeft)
+                        })
+                    }
+                    Spacer(minLength: 0)
+                    if !m.edits {
+                        Txt("完了", size: Size.SM, color: C.primaryText, lines: 1)
+                            .modifier(DockPill(tag: "dock-done", label: "完了", tint: C.primaryFill) { _ in m.endSorting() })
+                    }
+                }
+                .padding(.horizontal, 21).padding(.bottom, 8)
+            }
+            .transition(.emerge)
+        }
+    }
+}
+
+private struct DockPill: ViewModifier {
+    static let height: CGFloat = 38
+    let tag: String
+    let label: String
+    let tint: Color?
+    let run: (CGRect) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, Capped.words(DockPill.height)).frame(height: DockPill.height)
+            .press(tag, label: label, active: tint == nil ? C.pressed : C.primaryPressed, corner: DockPill.height / 2, at: run)
+            .pane(DockPill.height / 2, tint: tint, thick: .menu, inset: false)
     }
 }
 
@@ -105,25 +431,21 @@ struct Dock: View {
 
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
+    @StateObject private var lift = Lift()
     @State private var typing = false
     @Environment(\.look) private var look
 
     private var shown: Bool { !typing && window.place.kind != "terminal" }
-    private var adds: Bool { m.edits && !window.menu && window.task.isEmpty && ["home", "list", "bot"].contains(window.place.kind) }
 
     var body: some View {
         let _ = look
         HStack(spacing: 10) {
             stops.frame(height: Dock.height)
-            if adds {
-                let tip = window.place.kind == "bot" ? "bot を追加" : "新しいタスク"
-                Icon("plus", size: rem(1.4), tint: C.primaryText).frame(width: Dock.height, height: Dock.height)
-                    .press("fab", label: tip, active: C.primaryPressed, corner: Dock.height / 2, hold: { m.layers.tip(tip, $0) }) { m.add(window) }
-                    .pane(Dock.height / 2, tint: C.primaryFill, inset: false)
-                    .transition(.scale(scale: 0.6).combined(with: .emerge))
-            }
+                .background(DockHold(m: m, lift: lift, shown: shown))
+                .overlay(LiftedStop(lift))
+                .zIndex(1)
+            if m.edits { side }
         }
-        .animation(quint(0.2), value: adds)
         .padding(.horizontal, 21).padding(.top, 8)
         .offset(y: shown ? 0 : 420)
         .frame(height: shown ? Dock.height + 30 - max(10, Look.foot) : 0, alignment: .top)
@@ -135,6 +457,17 @@ struct Dock: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { type(false, $0) }
         .onChange(of: window.place) { _ in settle(0.4) }
         .onChange(of: window.task) { _ in settle(0.4) }
+        .onChange(of: "\(window.key) \(window.place) \(window.task) \(window.menu) \(typing)") { _ in m.endSorting() }
+        .onDisappear { m.endSorting() }
+    }
+
+    private var side: some View {
+        let tip = m.addsBot(window) ? "bot を追加" : "新しいタスク"
+        return Icon(m.sorting ? "check" : "plus", size: rem(1.4), tint: C.primaryText).frame(width: Dock.height, height: Dock.height)
+            .press(m.sorting ? "dock-done" : "fab", label: m.sorting ? "完了" : tip, active: C.primaryPressed, corner: Dock.height / 2, hold: { if !m.sorting { m.layers.tip(tip, $0) } }) {
+                if m.sorting { m.endSorting() } else { m.add(window) }
+            }
+            .pane(Dock.height / 2, tint: C.primaryFill, inset: false)
     }
 
     private func type(_ on: Bool, _ note: Notification) {
@@ -153,27 +486,53 @@ struct Dock: View {
     @ViewBuilder private var stops: some View {
         let on = m.stop(of: window)
         let all = m.stops
-        let rolls = m.pinned.count > Mobile.plainPins
+        let rolls = m.rolls
+        let drawing = rolls || m.sorting || lift.held != nil
         if #available(iOS 26.0, *) {
             ZStack {
-                SystemStops(stops: rolls ? all.filter { $0.face == nil } : all, on: on, hidden: rolls, tint: C.primary, now: { m.stop(of: window) }) { m.stop($0, window) }
-                    .opacity(rolls ? 0 : 1).allowsHitTesting(!rolls)
-                if rolls { drawn(all, on, true) }
+                SystemStops(stops: rolls ? all.filter { $0.face == nil } : all, on: on, hidden: drawing, tint: C.primary, now: { m.stop(of: window) }) { next in
+                    if !m.sorting { m.stop(next, window) }
+                }
+                .opacity(drawing ? 0 : 1).allowsHitTesting(!drawing)
+                if drawing { drawn(all, on) }
             }
-        } else { drawn(all, on, rolls) }
+        } else { drawn(all, on) }
     }
 
-    private func drawn(_ all: [StopLook], _ on: Stop, _ rolls: Bool) -> some View {
-        DrawnStops(stops: all, on: on, rolls: rolls) { m.stop($0, window) }.pane(Dock.height / 2, thick: .menu, inset: false)
+    private func drawn(_ all: [StopLook], _ on: Stop) -> some View {
+        DrawnStops(m: m, lift: lift, stops: all, on: on, rolls: m.rolls, sorting: m.sorting) { m.stop($0, window) }
+            .pane(Dock.height / 2, thick: .menu, inset: false)
     }
+}
+
+private struct StopFace: View {
+    let look: StopLook
+    let color: Color
+    @Environment(\.look) private var signature
+
+    var body: some View {
+        let _ = signature
+        VStack(spacing: 2) {
+            if let face = look.face { Face(face, 22, round: false) } else { Icon(look.stop.icon, size: 22, tint: color) }
+            Txt(look.name, size: 0.65, color: color, bold: true, lines: 1, leading: 1.1).padding(.horizontal, 3)
+        }
+    }
+}
+
+private struct Slotted: Equatable {
+    let index: Int
+    let frame: CGRect
 }
 
 private struct DrawnStops: View {
     static let cell: CGFloat = 56
 
+    let m: Mobile
+    @ObservedObject var lift: Lift
     let stops: [StopLook]
     let on: Stop
     let rolls: Bool
+    let sorting: Bool
     let run: (Stop) -> Void
     @Namespace private var space
     @Environment(\.look) private var look
@@ -181,14 +540,15 @@ private struct DrawnStops: View {
     var body: some View {
         let _ = look
         HStack(spacing: 0) {
-            if rolls {
-                stop(stops[0]).frame(width: DrawnStops.cell)
+            if rolls, let first = stops.first, let last = stops.last {
+                stop(first).frame(width: DrawnStops.cell).id(first.stop)
                 middle
-                stop(stops[stops.count - 1]).frame(width: DrawnStops.cell)
+                stop(last).frame(width: DrawnStops.cell).id(last.stop)
             } else { ForEach(stops, id: \.stop) { stop($0) } }
         }
         .padding(4)
         .animation(Look.still ? nil : .spring(response: 0.35, dampingFraction: 0.75), value: on)
+        .onDisappear { lift.slots = [:] }
     }
 
     private var middle: some View {
@@ -212,28 +572,60 @@ private struct DrawnStops: View {
                 GeometryReader { space in
                     Color.clear.task(id: "\(on.tag) \(space.size.width)") {
                         try? await Task.sleep(nanoseconds: 300_000_000)
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled, !sorting else { return }
                         withAnimation(Look.still ? nil : quint(0.25)) { reader.scrollTo(on, anchor: .center) }
                     }
                 }
             }
+            .onChange(of: lift.roll) { next in if let next { withAnimation(Look.still ? nil : quint(0.25)) { reader.scrollTo(next) } } }
             .onChange(of: on) { next in withAnimation(Look.still ? nil : quint(0.25)) { reader.scrollTo(next, anchor: .center) } }
         }
     }
 
     private func stop(_ look: StopLook) -> some View {
-        let chosen = look.stop == on
-        let color = chosen ? C.primary : C.foreground
-        return VStack(spacing: 2) {
-            if let face = look.face { Face(face, 22, round: false) } else { Icon(look.stop.icon, size: 22, tint: color) }
-            Txt(look.name, size: 0.65, color: color, bold: true, lines: 1, leading: 1.1).padding(.horizontal, 3)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .press(look.stop.tag, label: look.name, active: .clear, on: chosen) { run(look.stop) }
-        .background {
-            if chosen {
-                if rolls { Capsule().fill(C.accent) } else { Capsule().fill(C.accent).matchedGeometryEffect(id: "on", in: space) }
+        let chosen = look.stop == on && !sorting
+        let index = stops.firstIndex { $0.stop == look.stop } ?? 0
+        return StopFace(look: look, color: chosen ? C.primary : C.foreground)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(Pressing(look: look, on: chosen, sorting: sorting, index: index, count: stops.count, m: m, run: run))
+            .overlay(alignment: .top) {
+                if sorting && look.stop != .more { OffBadge(look: look) { withAnimation(quint(0.2)) { m.dropStop(look.stop) } }.offset(x: -15, y: -6) }
             }
+            .modifier(Shaking(on: sorting, turn: Double(index) * 2.1))
+            .opacity(lift.held?.stop == look.stop ? 0 : 1)
+            .background {
+                if chosen {
+                    if rolls { Capsule().fill(C.accent) } else { Capsule().fill(C.accent).matchedGeometryEffect(id: "on", in: space) }
+                }
+            }
+            .background {
+                GeometryReader { room in
+                    let slot = Slotted(index: index, frame: room.frame(in: .global))
+                    Color.clear.onAppear { lift.slots[slot.index] = slot.frame }.onChange(of: slot) { lift.slots[$0.index] = $0.frame }
+                }
+            }
+    }
+}
+
+private struct Pressing: ViewModifier {
+    let look: StopLook
+    let on: Bool
+    let sorting: Bool
+    let index: Int
+    let count: Int
+    let m: Mobile
+    let run: (Stop) -> Void
+
+    func body(content: Content) -> some View {
+        if sorting {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: look.name))
+                .accessibilityIdentifier(look.stop.tag)
+                .accessibilityAction(named: Text("前へ移動")) { if index > 0 { m.moveStop(look.stop, to: index - 1) } }
+                .accessibilityAction(named: Text("後ろへ移動")) { if index < count - 1 { m.moveStop(look.stop, to: index + 1) } }
+        } else {
+            content.press(look.stop.tag, label: look.name, active: .clear, on: on) { run(look.stop) }
         }
     }
 }

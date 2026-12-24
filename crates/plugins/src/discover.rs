@@ -49,6 +49,7 @@ pub struct Folder {
 #[derive(Debug, Clone)]
 pub struct Found {
     pub manifest: Manifest,
+    pub assets: Assets,
     pub dir: PathBuf,
     pub hash: String,
     pub shadowed: Vec<PathBuf>,
@@ -106,7 +107,7 @@ pub fn discover(folders: &[Folder]) -> Discovery {
         dirs.sort();
         for dir in dirs {
             match read_one(&dir) {
-                Ok((manifest, hash)) => {
+                Ok((manifest, hash, assets)) => {
                     if let Some(first) = found
                         .plugins
                         .iter_mut()
@@ -116,6 +117,7 @@ pub fn discover(folders: &[Folder]) -> Discovery {
                     } else {
                         found.plugins.push(Found {
                             manifest,
+                            assets,
                             dir,
                             hash,
                             shadowed: Vec::new(),
@@ -129,7 +131,9 @@ pub fn discover(folders: &[Folder]) -> Discovery {
     found
 }
 
-fn read_one(dir: &Path) -> Result<(Manifest, String), String> {
+type Assets = std::collections::BTreeMap<String, std::sync::Arc<[u8]>>;
+
+fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
     let path = dir.join(manifest::FILE);
     let text =
         std::fs::read(&path).map_err(|e| format!("{} を読めませんでした: {e}", manifest::FILE))?;
@@ -137,9 +141,38 @@ fn read_one(dir: &Path) -> Result<(Manifest, String), String> {
         .map_err(|_| format!("{} が UTF-8 ではありません", manifest::FILE))?;
     let manifest = Manifest::parse(&source)
         .map_err(|e| format!("{} が正しくありません: {e}", manifest::FILE))?;
+    let mut assets = Assets::new();
+    if manifest.is_pack() {
+        let mut budget = 32 * 1024 * 1024;
+        let mut hasher = Sha256::new();
+        hasher.update(b"resources");
+        for item in manifest.styles.iter().chain(&manifest.sounds) {
+            if item.file.is_empty() || assets.contains_key(&item.file) {
+                continue;
+            }
+            let path = dir.join(&item.file);
+            let meta = path
+                .symlink_metadata()
+                .map_err(|e| format!("{}: {e}", item.file))?;
+            if !meta.is_file() || meta.len() > budget {
+                return Err(format!(
+                    "素材を読み込めません（合計 32 MB まで）: {}",
+                    item.file
+                ));
+            }
+            let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", item.file))?;
+            budget = budget
+                .checked_sub(bytes.len() as u64)
+                .ok_or("素材が大きすぎます")?;
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(&bytes);
+            assets.insert(item.file.clone(), bytes.into());
+        }
+        return Ok((manifest, hash(&text, &hasher.finalize()), assets));
+    }
     let wasm = std::fs::read(dir.join(&manifest.wasm))
         .map_err(|e| format!("{} を読めませんでした: {e}", manifest.wasm))?;
-    Ok((manifest, hash(&text, &wasm)))
+    Ok((manifest, hash(&text, &wasm), assets))
 }
 
 pub fn hash(manifest: &[u8], wasm: &[u8]) -> String {
@@ -213,6 +246,43 @@ mod tests {
             from: Source::Default,
         }]);
         assert!(quiet.problems.is_empty());
+    }
+
+    #[test]
+    fn a_pack_needs_no_code_and_its_approval_covers_each_asset() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("k3vn8rtc");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("plugin.toml"),
+            r##"id="k3vn8rtc"
+name="q7xk2mvp"
+api=1
+version="1"
+[[styles]]
+id="q7xk2mvp"
+title="y9fz3wqd"
+css="color:#123456"
+file="y9fz3wqd.png"
+[[sounds]]
+id="w2hd5qpe"
+title="h3nd8wzr"
+file="h3nd8wzr.wav"
+"##,
+        )
+        .unwrap();
+        std::fs::write(dir.join("y9fz3wqd.png"), b"q7xk2mvp").unwrap();
+        std::fs::write(dir.join("h3nd8wzr.wav"), b"k3vn8rtc").unwrap();
+        let read = || discover(&[setting(root.path())]).plugins.remove(0);
+        let a = read();
+        assert_eq!(a.assets.len(), 2);
+        assert!(a.manifest.is_pack());
+        std::fs::write(dir.join("h3nd8wzr.wav"), b"q7xk2mvp").unwrap();
+        let b = read();
+        assert_ne!(a.hash, b.hash);
+        assert_eq!(a.assets["h3nd8wzr.wav"].as_ref(), b"k3vn8rtc");
+        std::fs::write(dir.join("y9fz3wqd.png"), b"w2hd5qpe").unwrap();
+        assert_ne!(b.hash, read().hash);
     }
 
     #[test]

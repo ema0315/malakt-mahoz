@@ -149,7 +149,22 @@ pub fn split_tool_name(name: &str) -> Option<(&str, &str)> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Resource {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub css: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Manifest {
+    #[serde(default)]
+    pub styles: Vec<Resource>,
+    #[serde(default)]
+    pub sounds: Vec<Resource>,
     pub id: String,
     pub name: String,
     pub version: String,
@@ -206,6 +221,10 @@ fn is_id(text: &str) -> bool {
 }
 
 impl Manifest {
+    pub fn is_pack(&self) -> bool {
+        !self.styles.is_empty() || !self.sounds.is_empty()
+    }
+
     pub fn parse(text: &str) -> Result<Manifest, String> {
         let mut manifest: Manifest = toml::from_str(text).map_err(|e| e.message().to_owned())?;
         manifest.permissions.sort_unstable();
@@ -254,6 +273,33 @@ impl Manifest {
                     "コマンド「{}」の title は 1〜{MAX_NAME_CHARS} 文字にしてください",
                     command.id
                 ));
+            }
+        }
+        if manifest.is_pack() {
+            if !manifest.commands.is_empty()
+                || !manifest.fields.is_empty()
+                || !manifest.columns.is_empty()
+                || !manifest.tools.is_empty()
+                || !manifest.permissions.is_empty()
+                || !manifest.settings.is_empty()
+                || manifest.wasm != DEFAULT_WASM
+            {
+                problems.push("スタイルと音のプラグインには実行機能を追加できません".into());
+            }
+            for (items, sound) in [(&manifest.styles, false), (&manifest.sounds, true)] {
+                let mut ids = std::collections::HashSet::new();
+                for item in items {
+                    if !is_id(&item.id)
+                        || !ids.insert(&item.id)
+                        || !titled(&item.title)
+                        || (item.file.is_empty() && (sound || item.css.is_empty()))
+                        || (sound && !item.css.is_empty())
+                        || item.file.contains(['/', '\\', ':'])
+                        || matches!(item.file.as_str(), "." | "..")
+                    {
+                        problems.push(format!("素材の指定を確認してください: {}", item.id));
+                    }
+                }
             }
         }
         manifest.check_parts(&mut problems);

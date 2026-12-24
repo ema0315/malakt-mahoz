@@ -95,6 +95,7 @@ fn backdrops(ctx: &Ctx<'_>, put: &Put<'_>, bot: &AiBot) -> Result<Vec<Value>> {
                 Some(Backdrop::Tint(_)) => ("色", None),
                 Some(Backdrop::Fade(_)) => ("グラデーション", None),
                 Some(Backdrop::Lines(_)) => ("線", None),
+                Some(Backdrop::Plugin(_)) => ("プラグイン", None),
                 Some(Backdrop::Image(name)) => ("画像", Some(name.clone())),
             };
             let look = choice

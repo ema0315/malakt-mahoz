@@ -1,6 +1,7 @@
 package app.malakt.mobile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -54,14 +55,24 @@ fun App(m: Mobile) {
         BackHandler(m.layers.open || !m.locked && (m.window.menu || m.window.task.isNotEmpty() || m.window.back.isNotEmpty())) { m.back() }
         Box(Modifier.fillMaxSize().background(C.background)) {
             Backdrop()
-            if (m.locked || m.pcUnguarded) LockScreen(m)
-            else Column(Modifier.fillMaxSize().testTag("shell")) {
+            val shut = m.locked || m.pcUnguarded
+            if (!shut) Column(Modifier.fillMaxSize().testTag("shell")) {
                 HeaderBar(m)
                 Tabs(m)
                 Box(
                     Modifier.weight(1f).fillMaxWidth().clipToBounds()
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                 ) { key(m.window.key) { Page(m, m.window) } }
+            }
+            AnimatedContent(
+                if (shut) m.locked else null, Modifier.fillMaxSize(),
+                transitionSpec = { EnterTransition.None togetherWith (if (targetState != null || Look.still) ExitTransition.None else fadeOut(tween(300, easing = Quint))) using null },
+                label = "lock",
+            ) { locked ->
+                if (locked != null) Box(Modifier.fillMaxSize().background(C.background)) {
+                    Backdrop()
+                    LockScreen(m, locked)
+                }
             }
         }
     }
@@ -77,7 +88,7 @@ fun Mobile.back() {
 }
 
 @Composable
-fun LockScreen(m: Mobile) {
+fun LockScreen(m: Mobile, locked: Boolean) {
     val activity = LocalContext.current as Main
     LifecycleResumeEffect(m.asks) {
         if (m.asks && m.locked && m.lockEnabled) {
@@ -90,10 +101,10 @@ fun LockScreen(m: Mobile) {
         Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.spacedBy(s(3), Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
         AppMark(Size.LG)
-        if (!m.locked) PcNeedsLock()
+        if (!locked) PcNeedsLock()
         else if (m.lockEnabled) {
             Txt("ロックされています", size = Size.XL)
-            Btn("パスキーで解除", "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { activity.authenticate(null) }
+            Btn("パスキーで解除", "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
         } else NeedsLock(m)
         val names = m.profiles.keys().asSequence().toList()
         if (names.size > 1) Btn(m.profiles.text(m.profile), "user", fill = Fill.Ghost, more = true, tag = "profile", modifier = Modifier.widthIn(max = 260.dp), place = {
@@ -157,7 +168,6 @@ private fun HeaderBar(m: Mobile) {
     ) {
         Row(Modifier.weight(1f), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
             Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = "メニュー", on = window.menu) { window.menu = !window.menu }
-            MainStar()
             if (spot.face != null) Face(spot.face, u(18)) else if (spot.tint != null) SpotIcon(spot, u(18))
             Txt(spot.title, Modifier.weight(1f).testTag("title"), Size.BASE, bold = true, lines = 1)
         }

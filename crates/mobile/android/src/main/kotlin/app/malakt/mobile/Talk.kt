@@ -50,6 +50,7 @@ class Talk(private val m: Mobile, val bot: String) {
 
     val held get() = running || fault.isNotEmpty()
     val draft get() = if (form?.rows("history").isNullOrEmpty()) "chat:$bot" else "chat:$id"
+    val stamp get() = form?.text("stamp").orEmpty()
     val history get() = form?.rows("rows").orEmpty()
     val pending get() = form?.optJSONObject("pending")
 
