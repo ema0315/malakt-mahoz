@@ -168,6 +168,18 @@ pub enum Action {
     Stop {
         id: String,
     },
+    Steer {
+        id: String,
+        bot: String,
+        text: String,
+        #[serde(default)]
+        mark: String,
+    },
+    Waiting {
+        id: String,
+        mark: String,
+        act: String,
+    },
     Answer {
         comment: String,
         bot: String,
@@ -444,6 +456,16 @@ impl Action {
             } => return chat::answer(s, &comment, &bot, values, &crate::web()),
             Self::Stop { id } => {
                 chat::stop(&id)?;
+                json!({})
+            }
+            Self::Steer {
+                id,
+                bot,
+                text,
+                mark,
+            } => return chat::steer(s, &id, &bot, &mark, &text),
+            Self::Waiting { id, mark, act } => {
+                chat::waiting(&id, &mark, &act)?;
                 json!({})
             }
             Self::Preview { id, values, cache } => {

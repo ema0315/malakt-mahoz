@@ -801,6 +801,20 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
         "ask" => return say(path, far, &ask),
         "mind" => return mind(path, far, ask),
         "stop" => return tell(&far, json!({"do": "stop_chat", "chat": ask["id"]})),
+        "steer" => {
+            let say = json!({
+                "do": "say", "steer": true, "chat": ask["id"], "bot": ask["bot"],
+                "text": ask["text"], "mark": ask["mark"],
+            });
+            return tell(&far, say);
+        }
+        "waiting" => {
+            let act = json!({
+                "do": "waiting", "chat": ask["id"], "at": ask["at"], "text": ask["text"],
+                "act": ask["act"],
+            });
+            return tell(&far, act);
+        }
         _ => {}
     }
     let kind = kind(&ask).context(NOT_HERE)?;
@@ -1022,8 +1036,10 @@ mod tests {
             "mcp",
             "mind",
             "pc",
+            "steer",
             "stop",
             "usage",
+            "waiting",
         ];
         let done_by_the_pc_itself = ["answer", "arrange", "review_proposal"];
         let on_another_profile = ["import"];

@@ -254,13 +254,10 @@ fn decide(
 ) -> Result<Value> {
     let mut chat = waiting(s, id, expected)?;
     let mut items = history(s, id, bot)?;
-    let last = items
-        .last_mut()
-        .context("会話に bot の返事がありません。会話を開き直してください")?;
-    ensure!(
-        last["k"] == "assistant" && last["at"] == expected["at"],
-        "回答が更新されています"
-    );
+    let answered = |item: &Value| item["k"] == "assistant" && item["at"] == expected["at"];
+    let at = items.iter().rposition(answered);
+    let at = at.context("回答が更新されています")?;
+    let last = &mut items[at];
     let mut result = json!({});
     if approve {
         let name = expected["name"]
@@ -350,7 +347,8 @@ fn decide(
             "変更案を取り消しました"
         }
     ));
-    if let Some(turn) = chat["turns"].as_array_mut().and_then(|t| t.last_mut()) {
+    let turns = chat["turns"].as_array_mut().into_iter().flatten();
+    if let Some(turn) = turns.rev().find(|turn| answered(turn)) {
         *turn = last.clone();
     }
     chat["pending"] = Value::Null;
@@ -361,10 +359,10 @@ fn decide(
         .as_array_mut()
         .and_then(|entries| entries.iter_mut().find(|v| v["id"] == id))
     {
-        entry["preview"] = chat["items"][items.len() - 1]["t"].clone();
+        entry["preview"] = chat["items"][at]["t"].clone();
         s.set_setting(super::INDEX, Some(&index.to_string()))?;
     }
-    result["status"] = chat["items"][items.len() - 1]["t"].clone();
+    result["status"] = chat["items"][at]["t"].clone();
     result["history"] = chat["items"].clone();
     Ok(result)
 }

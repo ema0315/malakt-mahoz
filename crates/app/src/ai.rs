@@ -427,6 +427,7 @@ pub struct Queued {
     attached_comments: Vec<(String, SharedString)>,
     files: Vec<AttachedFile>,
     shown: Option<(usize, usize)>,
+    phone: bool,
 }
 
 impl Queued {
@@ -2065,6 +2066,91 @@ pub struct Session {
     _subscriptions: Vec<Subscription>,
 }
 
+macro_rules! glance {
+    ($from:expr) => {
+        Glance {
+            items: &$from.items,
+            busy: $from.busy,
+            streaming: $from.streaming.as_ref(),
+            reactions: &$from.reactions,
+            pending: $from.pending.as_ref(),
+            conversation: &$from.conversation,
+            unread: &$from.unread,
+            queued: &$from.queued,
+            routing: &$from.routing_items,
+        }
+    };
+}
+
+pub(crate) struct Glance<'a> {
+    pub items: &'a [Item],
+    pub busy: bool,
+    pub streaming: Option<&'a String>,
+    reactions: &'a HashMap<usize, Vec<Reaction>>,
+    pub pending: Option<&'a Pending>,
+    conversation: &'a str,
+    unread: &'a HashSet<usize>,
+    queued: &'a [Queued],
+    routing: &'a [Option<usize>],
+}
+
+impl<'a> Glance<'a> {
+    pub fn bot_reactions(&self, ix: usize) -> Vec<SharedString> {
+        let list = self.reactions.get(&ix).into_iter().flatten();
+        list.filter(|r| r.by_bot).map(|r| r.emoji.clone()).collect()
+    }
+
+    fn of(session: &'a Session) -> Self {
+        glance!(session)
+    }
+
+    fn behind(conv: &'a Conv) -> Self {
+        glance!(conv)
+    }
+
+    pub fn running(&self) -> bool {
+        self.busy || !self.queued.is_empty() || !self.routing.is_empty()
+    }
+
+    pub fn waits(&self) -> usize {
+        self.queued.len() + self.routing.len()
+    }
+
+    pub fn waiting_at(&self, ix: usize, parallel: &[Parallel], cx: &App) -> Option<Waiting> {
+        if self.unread.contains(&ix) {
+            return Some(Waiting::Unread);
+        }
+        if self.routing.contains(&Some(ix)) {
+            return Some(Waiting::Routing);
+        }
+        if let Some(at) = self
+            .queued
+            .iter()
+            .position(|q| q.shown.is_some_and(|(_, last)| last == ix))
+        {
+            return Some(Waiting::Queued(at));
+        }
+        parallel
+            .iter()
+            .enumerate()
+            .find(|(_, p)| {
+                p.origin == self.conversation
+                    && !(p.done && p.session.read(cx).thread.is_some())
+                    && p.queued
+                        .as_ref()
+                        .and_then(|q| q.shown)
+                        .is_some_and(|(_, last)| last == ix)
+            })
+            .map(|(at, p)| Waiting::Parallel {
+                at,
+                chat: p.session.read(cx).chat_id().to_owned(),
+                title: p.title.clone(),
+                done: p.done,
+                movable: p.movable(),
+            })
+    }
+}
+
 struct Conv {
     turns: Vec<Turn>,
     pool_rules: String,
@@ -3506,7 +3592,9 @@ impl Session {
             std::mem::replace(&mut self.attached_comments, next.attached_comments),
             std::mem::replace(&mut self.files, next.files),
         );
+        let by_phone = std::mem::replace(&mut self.from_phone, next.phone);
         let sent = self.send_shown(&next.text, next.place, next.shown, cx);
+        self.from_phone = by_phone;
         (
             self.attached,
             self.attached_workspaces,
@@ -5398,41 +5486,38 @@ impl Session {
     }
 
     pub fn waiting_at(&self, ix: usize, cx: &App) -> Option<Waiting> {
-        if self.unread.contains(&ix) {
-            return Some(Waiting::Unread);
-        }
-        if self.routing_items.contains(&Some(ix)) {
-            return Some(Waiting::Routing);
-        }
-        if let Some(at) = self
-            .queued
-            .iter()
-            .position(|q| q.shown.is_some_and(|(_, last)| last == ix))
-        {
-            return Some(Waiting::Queued(at));
-        }
         let list = if self.guest {
             &shared(cx).read(cx).parallel
         } else {
             &self.parallel
         };
-        list.iter()
-            .enumerate()
-            .find(|(_, p)| {
-                p.origin == self.conversation
-                    && !(p.done && p.session.read(cx).thread.is_some())
-                    && p.queued
-                        .as_ref()
-                        .and_then(|q| q.shown)
-                        .is_some_and(|(_, last)| last == ix)
-            })
-            .map(|(at, p)| Waiting::Parallel {
-                at,
-                chat: p.session.read(cx).chat_id().to_owned(),
-                title: p.title.clone(),
-                done: p.done,
-                movable: p.movable(),
-            })
+        Glance::of(self).waiting_at(ix, list, cx)
+    }
+
+    pub(crate) fn glance(&self, chat: &str) -> Option<Glance<'_>> {
+        if self.conversation == chat {
+            return Some(Glance::of(self));
+        }
+        let mut behind = self.background.iter();
+        behind
+            .find(|conv| conv.conversation == chat)
+            .map(Glance::behind)
+    }
+
+    pub(crate) fn reached_afar<R>(
+        &mut self,
+        chat: &str,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Self, &mut Context<Self>) -> R,
+    ) -> Option<R> {
+        self.in_conv(chat, true, cx, act)
+    }
+
+    pub(crate) fn running_session(&self, chat: &str, cx: &App) -> Option<Entity<Session>> {
+        let mut running = self.parallel.iter().filter(|p| !p.done);
+        running
+            .find(|p| p.session.read(cx).conversation == chat)
+            .map(|p| p.session.clone())
     }
 
     pub fn waiting_to_parallel(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -6039,11 +6124,6 @@ impl Session {
 
     pub(crate) fn hears_reactions(&self) -> bool {
         self.busy || self.reaction_wait.is_some()
-    }
-
-    pub(crate) fn bot_reactions(&self, ix: usize) -> Vec<SharedString> {
-        let list = self.reactions.get(&ix).into_iter().flatten();
-        list.filter(|r| r.by_bot).map(|r| r.emoji.clone()).collect()
     }
 
     fn answer_reactions(&mut self, cx: &mut Context<Self>) {
@@ -7200,6 +7280,7 @@ impl Session {
                 )],
                 files: Vec::new(),
                 shown: None,
+                phone: false,
             };
             let after = After::Comment(CommentCall {
                 bot: bot.name.clone(),
@@ -7964,6 +8045,7 @@ impl Session {
                 attached_comments: Vec::new(),
                 files: Vec::new(),
                 shown: None,
+                phone: false,
             };
             let after = After::CheckIn(bot.name.clone());
             if self.start_parallel_as(
@@ -8067,6 +8149,7 @@ impl Session {
             attached_comments: Vec::new(),
             files: Vec::new(),
             shown: None,
+            phone: false,
         };
         let after = After::Routine {
             bot: bot.name.clone(),
@@ -10192,7 +10275,10 @@ impl Session {
                 self.attached_comments = next.attached_comments;
                 self.files = next.files;
                 let before = self.error.take();
-                if !self.send_shown(&next.text, next.place, next.shown, cx) {
+                let by_phone = std::mem::replace(&mut self.from_phone, next.phone);
+                let sent = self.send_shown(&next.text, next.place, next.shown, cx);
+                self.from_phone = by_phone;
+                if !sent {
                     let why = self.error.take();
                     self.error = Some(
                         format!(
@@ -10653,11 +10739,12 @@ impl Session {
     ) -> Result<(), String> {
         self.take_back(cx);
         self.from_phone = true;
-        let refused = match self.busy {
-            true => Some("bot が返答しています"),
+        let steers = self.busy;
+        let refused = match steers {
+            true => self.refuses(text, cx),
             false => self.send_blocked(text, cx),
         };
-        if refused.is_none() {
+        if refused.is_none() && !steers {
             self.phone_workspace = Some(workspace);
         }
         let sent = refused.is_none() && self.send(text, place, cx);
@@ -10665,7 +10752,7 @@ impl Session {
         if sent {
             return Ok(());
         }
-        if refused.is_none() {
+        if refused.is_none() && !steers {
             self.leave_phone();
         }
         let why = self.error.as_ref().map(ToString::to_string);
@@ -10819,6 +10906,7 @@ impl Session {
                 attached_comments: std::mem::take(&mut self.attached_comments),
                 files: std::mem::take(&mut self.files),
                 shown,
+                phone: self.from_phone,
             };
             if self.agent_wait.waiting || self.auto || self.own_command || self.provider.runs_cli()
             {
@@ -10852,6 +10940,7 @@ impl Session {
                 attached_comments: std::mem::take(&mut self.attached_comments),
                 files: std::mem::take(&mut self.files),
                 shown,
+                phone: self.from_phone,
             });
             self.agent_wait.poke();
             cx.notify();

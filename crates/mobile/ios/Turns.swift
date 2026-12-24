@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private let PICTURE: CGFloat = 160
 
@@ -101,7 +102,7 @@ private struct Options: View {
     }
 }
 
-private struct Chip: View {
+private struct Sent: View {
     let icon: String
     let name: String
     let tag: String
@@ -131,7 +132,7 @@ private struct SentRefs: View {
         Wrap(gap: s(1), end: true) {
             ForEach(Array(rows.indices), id: \.self) { at in
                 let one = rows[at]
-                Chip(icon: one.text("icon"), name: one.text("name"), tag: "ref:\(one.text("name"))", tint: hue(one.text("tint"), C.foreground)) {
+                Sent(icon: one.text("icon"), name: one.text("name"), tag: "ref:\(one.text("name"))", tint: hue(one.text("tint"), C.foreground)) {
                     if let go = one.maybe("go") { m.go(go) } else { talk.fault = one.text("gone") }
                 }
             }
@@ -178,7 +179,7 @@ private struct SentFile: View {
                     .contentShape(Rectangle())
                     .tap("file:\(name)", label: name) { m.openFile(ask, name) }
             } else {
-                Chip(icon: one.text("icon"), name: name, tag: "file:\(name)") { m.openFile(ask, name) }
+                Sent(icon: one.text("icon"), name: name, tag: "file:\(name)") { m.openFile(ask, name) }
             }
         }
         .task(id: key) {

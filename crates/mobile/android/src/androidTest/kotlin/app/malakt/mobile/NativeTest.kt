@@ -934,6 +934,52 @@ open class NativeTest {
         say(bot, NAMELESS)
     }
 
+    @Test fun aMessageSentWhileTheBotThinksJoinsItsAnswer() {
+        ready()
+        stage("hold")
+        answering("hold")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        until { talk.form != null }
+        type("message", CAT)
+        tap("送信")
+        until { talk.writing == "名前は" }
+        assertTrue(shown("停止") && !shown("送信"))
+        for (text in listOf("どこで生れたか", "見当がつかぬ")) {
+            type("message", text)
+            await("送信")
+            assertFalse(shown("停止"))
+            tap("送信")
+            await("停止")
+            until { talk.rows.any { it.text("text") == text && it.optJSONObject("wait") != null } && talk.later.isEmpty() }
+        }
+        assertEquals("", talk.fault)
+        capture("chat-waiting")
+        val last = talk.rows.last { it.text("kind") == "me" }
+        on { talk.waiting(last, "cancel") }
+        until { talk.rows.none { it.text("text") == "見当がつかぬ" } }
+        tap("waiting-now")
+        until { talk.rows.any { it.text("text") == "どこで生れたか" && it.optJSONObject("wait") == null } && talk.running }
+        until { talk.rows.last().text("kind") == "bot" }
+        capture("chat-sent-now")
+        tap("新しいチャット")
+        until { m.talk(bot) !== talk && m.talk(bot).form != null }
+        assertTrue(talk.running)
+        on { openChat(bot, talk.id) }
+        assertSame(talk, m.talk(bot))
+        type("message", "見当がつかぬ")
+        tap("送信")
+        until { talk.rows.any { it.optJSONObject("wait") != null } }
+        stage("go")
+        until { !talk.running }
+        assertEquals("", talk.fault)
+        assertTrue(talk.later.isEmpty() && talk.rows.isEmpty())
+        assertEquals(listOf(CAT, "どこで生れたか", "見当がつかぬ"), talk.history.filter { it.text("kind") == "me" }.map { it.text("text") })
+        assertTrue(talk.history.any { it.text("kind") == "note" && it.text("text") == "中止しました。" })
+        capture("chat-joined")
+    }
+
     @Test fun anAnswerIsShownWhileItIsWritten() {
         ready()
         val bot = m.base.text("mainBotId")

@@ -2736,6 +2736,124 @@ fn a_message_from_a_terminal_on_the_same_pc_is_answered_by_the_bot(cx: &mut Test
     assert!(said.lock().unwrap()[0].contains("吾輩は猫である"));
 }
 
+fn start_waiting(cx: &mut TestAppContext) -> (tempfile::TempDir, tempfile::TempDir, String, Here) {
+    let (store, bot, _) = start_with_bot(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_agent_command(cx, &common::acp_agent_that_waits(dir.path()));
+    let mut here = Here::opened(cx);
+    let choose = json!({"do": "mind", "bot": bot, "chat": "", "service": agent.as_str()});
+    assert_eq!(here.ask(cx, choose).get("error"), None);
+    (store, dir, bot, here)
+}
+
+fn waits(said: &Value, mark: &str) -> bool {
+    let rows = said["rows"].as_array().into_iter().flatten();
+    let mut own = rows.filter(|row| row["mark"] == mark);
+    own.any(|row| row["wait"]["text"] == "送信待ち")
+}
+
+fn said_in(cx: &mut TestAppContext, chat: &str) -> Vec<(String, String)> {
+    let saved = cx.update(|cx| {
+        let db = db::shared(cx).read(cx);
+        db.store.setting(&format!("ai.chat.{chat}")).unwrap()
+    });
+    let saved: Value = serde_json::from_str(&saved.unwrap()).unwrap();
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let items = saved["items"].as_array().unwrap().iter();
+    items
+        .map(|item| (text(&item["k"]), text(&item["t"])))
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_message_sent_from_the_phone_while_the_bot_thinks_joins_the_running_answer(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let (_store, dir, bot, mut here) = start_waiting(cx);
+    let (asked, gate) = (dir.path().join("asked"), dir.path().join("gate"));
+    let front = cx.update(|cx| ai::shared(cx).read(cx).chat_id().to_owned());
+    for (round, chat) in [front, malakt_core::new_id()].into_iter().enumerate() {
+        let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
+        assert_eq!(here.ask(cx, say.clone()).get("error"), None);
+        here.hears(cx, "書きはじめる", |said| {
+            said["running"] == true && said["text"] == "書生という"
+        });
+        let mut more = say.clone();
+        more["text"] = json!("どこで生れたか");
+        more["steer"] = json!(true);
+        more["mark"] = json!("m9z4q");
+        let taken = here.ask(cx, more.clone());
+        assert_eq!(taken["ok"], json!({"taken": true, "shown": true}));
+        here.hears(cx, "送信待ちが出る", |said| waits(said, "m9z4q"));
+        if round == 0 {
+            cx.update(|cx| ai::shared(cx).update(cx, |s, cx| s.clear(cx)));
+            more["text"] = json!("見当がつかぬ");
+            more["mark"] = json!("t8k3v");
+            let taken = here.ask(cx, more.clone());
+            assert_eq!(taken["ok"]["taken"], true, "{taken}");
+            here.hears(cx, "裏でも送信待ちが出る", |said| {
+                waits(said, "m9z4q") && waits(said, "t8k3v")
+            });
+        }
+        std::fs::write(&gate, "").unwrap();
+        here.hears(cx, "返答が終わる", |said| {
+            said["event"] == "chat" && said["running"] == false
+        });
+        let prompts = std::fs::read_to_string(&asked).unwrap();
+        assert!(prompts.lines().last().unwrap().contains("どこで生れたか"));
+        std::fs::remove_file(&asked).unwrap();
+        std::fs::remove_file(&gate).unwrap();
+        let said = said_in(cx, &chat);
+        let spoken = |kind: &str| said.iter().filter(|(k, _)| k == kind).count();
+        assert_eq!(spoken("user"), 3 - round, "{said:?}");
+        assert_eq!(said.last().unwrap().1, "名前はまだ無い");
+        assert_eq!(here.ask(cx, more)["ok"], json!({"taken": false}));
+    }
+}
+
+#[gpui_kit::test]
+fn a_waiting_message_is_sent_now_or_taken_back_from_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_store, _dir, bot, mut here) = start_waiting(cx);
+    let chat = malakt_core::new_id();
+    let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
+    here.ask(cx, say.clone());
+    here.hears(cx, "書きはじめる", |said| {
+        said["text"] == "書生という"
+    });
+    let mut rows = Vec::new();
+    for (mark, text) in [("m9z4q", "どこで生れたか"), ("t8k3v", "見当がつかぬ")] {
+        let mut more = say.clone();
+        more["steer"] = json!(true);
+        more["text"] = json!(text);
+        more["mark"] = json!(mark);
+        here.ask(cx, more);
+        let said = here.hears(cx, "送信待ちが出る", |said| waits(said, mark));
+        let found = said["rows"].as_array().unwrap().iter();
+        rows.push(
+            found
+                .clone()
+                .find(|row| row["mark"] == mark)
+                .unwrap()
+                .clone(),
+        );
+    }
+    let act = |row: &Value, act: &str| json!({"do": "waiting", "chat": chat, "at": row["at"], "text": row["text"], "act": act});
+    assert_eq!(here.ask(cx, act(&rows[0], "cancel")).get("error"), None);
+    assert!(here.ask(cx, act(&rows[0], "now"))["error"].is_string());
+    assert_eq!(here.ask(cx, act(&rows[1], "now")).get("error"), None);
+    here.hears(cx, "返答が終わる", |said| {
+        said["event"] == "chat" && said["running"] == false
+    });
+    let said = said_in(cx, &chat);
+    let texts: Vec<&str> = said.iter().map(|(_, text)| text.as_str()).collect();
+    assert!(!texts.contains(&"どこで生れたか"), "{texts:?}");
+    let at = |text: &str| texts.iter().position(|own| own.starts_with(text)).unwrap();
+    assert!(at("書生という") < at("中止しました"), "{texts:?}");
+    assert!(at("見当がつかぬ") < at("名前はまだ無い"), "{texts:?}");
+}
+
 #[gpui_kit::test]
 fn a_bot_that_only_reacts_is_seen_on_the_phone_at_once(cx: &mut TestAppContext) {
     let _one = alone();

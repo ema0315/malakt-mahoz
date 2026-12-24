@@ -1135,6 +1135,46 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("routine-run:" + routine)
         await wait("answer to the routine", 120) { !talk.running && talk.id != kept && talk.history.last?.text("text") == first }
         check(talk.fault.isEmpty, "routine: \(talk.fault)")
+        try await steered()
+    }
+
+    private func steered() async throws {
+        _ = try await stage("hold")
+        _ = try answering("hold")
+        let own = m.base.text("mainBotId")
+        m.openChat(own)
+        let talk = m.talk(own)
+        await wait("empty chat") { talk.form != nil && talk.history.isEmpty }
+        await enter("message", first)
+        await tap("送信")
+        await wait("answer being written") { talk.writing == "名前は" }
+        await wait("stop button while the message box is empty") { shows("停止") && !shows("送信") }
+        for text in ["どこで生れたか", third] {
+            await enter("message", text)
+            await wait("send button while the bot thinks") { shows("送信") && !shows("停止") }
+            await tap("送信")
+            await wait("message waiting for its turn") { talk.later.isEmpty && talk.rows.contains { $0.text("text") == text && $0.maybe("wait") != nil } }
+        }
+        check(talk.fault.isEmpty, "sent while the bot thinks: \(talk.fault)")
+        await capture("chat-waiting")
+        if let last = talk.rows.last(where: { $0.text("kind") == "me" }) { talk.waiting(last, "cancel") }
+        await wait("message taken back") { !talk.rows.contains { $0.text("text") == third } }
+        await tap("waiting-now")
+        await wait("message sent now") { talk.running && talk.rows.last?.text("kind") == "bot" && talk.rows.contains { $0.text("text") == "どこで生れたか" && $0.maybe("wait") == nil } }
+        await tap("新しいチャット")
+        await wait("new chat while the bot thinks") { m.talk(own) !== talk && m.talk(own).form != nil }
+        check(talk.running, "answer goes on behind the new chat")
+        m.openChat(own, talk.id)
+        check(m.talk(own) === talk, "chat of the running answer")
+        await enter("message", third)
+        await tap("送信")
+        await wait("another message waiting") { talk.rows.contains { $0.maybe("wait") != nil } }
+        _ = try await stage("go")
+        await wait("answer to every message", 120) { !talk.running }
+        check(talk.fault.isEmpty && talk.later.isEmpty && talk.rows.isEmpty, "end of the answer: \(talk.fault)")
+        check(talk.history.filter { $0.text("kind") == "me" }.map { $0.text("text") } == [first, "どこで生れたか", third], "messages in their order")
+        check(talk.history.contains { $0.text("text") == "中止しました。" }, "mark of the answer that was stopped")
+        _ = try answering("cat")
     }
 
     private func consent() async throws {
