@@ -422,7 +422,7 @@ rustup target add aarch64-linux-android
 sh crates/mobile/android/build.sh
 ```
 
-iOS は Apple Silicon の Mac と Xcode を使います。アプリは iOS 26 以降で動きます。
+iOS は Apple Silicon の Mac と Xcode を使います。アプリは iOS 27.3.1 以降で動きます。シミュレータ用のビルドは iOS 27.3 から動きます。
 
 シミュレータ用は起動済みのシミュレータにインストールできます。実機用の出力は未署名のアプリで、インストールには別途署名とプロビジョニングが必要です。
 
@@ -433,7 +433,7 @@ xcrun simctl install booted target/ios-simulator/Malakt.app
 sh crates/mobile/ios/build.sh device
 ```
 
-シミュレータでは起動した画面をライトとダークで確認します。画面の操作は `crates/mobile/tests/NavigationTest.swift`、指で触る動きは `crates/mobile/tests/FingerTest.swift` で、iOS 26・27 のシミュレータを使って確かめます。iOS のテストには、Swift の描画・操作の受け渡し・キーボード・OS の機能を通る確認だけを書きます。画面の中身・文言・操作の結果のように Rust だけで決まるものは、`crates/screens` と `crates/mobile` の Rust のテストで確かめます。テスト用のコードは通常のビルドに含めません。
+シミュレータでは起動した画面をライトとダークで確認します。画面の操作は `crates/mobile/tests/NavigationTest.swift`、指で触る動きは `crates/mobile/tests/FingerTest.swift` で、iOS 27 のシミュレータを使って確かめます。iOS のテストには、Swift の描画・操作の受け渡し・キーボード・OS の機能を通る確認だけを書きます。画面の中身・文言・操作の結果のように Rust だけで決まるものは、`crates/screens` と `crates/mobile` の Rust のテストで確かめます。テスト用のコードは通常のビルドに含めません。
 
 `NavigationTest` の `tests` は、1 件ごとに新しいプロファイルを用意して走ります。1 件ごとの時間を `Took` の行に出し、3 秒以上のものは最後の `Navigation times` の下に並べます。CI は記録の全文を画面と一緒に Artifact の `ios-screens` に残し、ビルドのキャッシュはそのあとに 5 分以内で保存します。キャッシュを保存できなくても、ジョブの結果は変わりません。画面の動きが止まり、Rust の返事がそろったら次の操作へ進みます。1 件が 120 秒を超えると、その 1 件を失敗にしてアプリを終了します。アプリが終了したときと、180 秒の間に記録が増えないときは、アプリを入れ直して次の 1 件から続けます。
 

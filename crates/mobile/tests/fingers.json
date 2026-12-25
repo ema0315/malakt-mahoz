@@ -89,7 +89,7 @@
       "name": "Debug",
       "buildSettings": {
         "SDKROOT": "iphoneos",
-        "IPHONEOS_DEPLOYMENT_TARGET": "26.0",
+        "IPHONEOS_DEPLOYMENT_TARGET": "27.3",
         "ONLY_ACTIVE_ARCH": "YES"
       }
     },

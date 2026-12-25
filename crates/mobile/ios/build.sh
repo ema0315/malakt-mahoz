@@ -3,11 +3,11 @@ set -eu
 cd "$(dirname "$0")/../../.."
 case "${1:-simulator}" in
     simulator|simulator-test)
-        sdk=iphonesimulator; place=ios-simulator; rust=aarch64-apple-ios-sim; triple=arm64-apple-ios26.0-simulator; profile=dev; made=debug; speed=-Onone ;;
-    device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; triple=arm64-apple-ios26.0; profile=phone; made=phone; speed=-O ;;
+        sdk=iphonesimulator; place=ios-simulator; rust=aarch64-apple-ios-sim; least=27.3; triple=arm64-apple-ios$least-simulator; profile=dev; made=debug; speed=-Onone ;;
+    device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; least=27.3.1; triple=arm64-apple-ios$least; profile=phone; made=phone; speed=-O ;;
     *) exit 2 ;;
 esac
-export IPHONEOS_DEPLOYMENT_TARGET=26.0
+export IPHONEOS_DEPLOYMENT_TARGET=$least
 features=
 if [ "${1:-simulator}" = simulator-test ]; then features=stage; fi
 cargo rustc --locked --lib -p malakt-mobile --target "$rust" --profile "$profile" --features "$features" --crate-type staticlib
@@ -30,7 +30,7 @@ for size in 120:60x60@2x 180:60x60@3x 152:76x76@2x~ipad 167:83.5x83.5@2x~ipad; d
     sips -z "${size%%:*}" "${size%%:*}" crates/app/assets/icon/icon.png --out "$out/AppIcon${size#*:}.png" >/dev/null
 done
 version=$(sh scripts/version.sh current)
-sed "s/@VERSION@/$version/; s/@BUILD@/${version##*.}/" crates/mobile/ios/Info.plist > "$out/Info.plist"
+sed "s/@VERSION@/$version/; s/@BUILD@/${version##*.}/; s/@LEAST@/$least/" crates/mobile/ios/Info.plist > "$out/Info.plist"
 cargo run --locked -p malakt-home-icons -- ios "$out"
 plutil -insert CFBundleIcons.CFBundleAlternateIcons -json "$(cat "${out%.app}.phone.json")" "$out/Info.plist"
 plutil -insert 'CFBundleIcons~ipad.CFBundleAlternateIcons' -json "$(cat "${out%.app}.pad.json")" "$out/Info.plist"
@@ -63,7 +63,7 @@ ls crates/mobile/ios/*.swift > "$work/sources"
 echo "$work/Malakt.swiftconstvalues" > "$work/values"
 xcrun appintentsmetadataprocessor --output "$out" --module-name Malakt --binary-file "$out/Malakt" \
     --toolchain-dir "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" --sdk-root "$(xcrun --sdk "$sdk" --show-sdk-path)" \
-    --xcode-version "$(xcodebuild -version | awk '/Build version/ { print $3 }')" --platform-family iOS --deployment-target 26.0 \
+    --xcode-version "$(xcodebuild -version | awk '/Build version/ { print $3 }')" --platform-family iOS --deployment-target "$least" \
     --bundle-identifier "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$out/Info.plist")" --target-triple "$triple" \
     --source-file-list "$work/sources" --swift-const-vals-list "$work/values" --compile-time-extraction
 if ! grep -q AskBot "$out/Metadata.appintents/extract.actionsdata"; then
