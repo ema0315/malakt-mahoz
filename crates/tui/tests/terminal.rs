@@ -137,7 +137,7 @@ fn panes_and_shells_stay_after_the_screen_is_closed_and_opened_again() {
     wait(&first, "分けたペインで中身を選べる", |s| {
         s.contains("新しいターミナル") && s.contains("k3v8x1")
     });
-    press(&first, &["\x1b[B"; 12]);
+    press(&first, &[&"\x1b[B".repeat(12)]);
     press(&first, &["\x1b[A", "\r"]);
     wait(&first, "シェルが開く", |s| {
         !s.contains("新しいターミナル")
@@ -433,7 +433,7 @@ fn locked_desk_with_the_app_open() -> LockedDesk {
 }
 
 #[test]
-fn the_screen_opens_with_the_app_and_locks_it() {
+fn the_screen_opens_with_the_app() {
     let mut on = locked_desk_with_the_app_open();
     let terminal = on.desk.open();
     wait(&terminal, "ロック中で開く", |s| {
@@ -441,7 +441,14 @@ fn the_screen_opens_with_the_app_and_locks_it() {
     });
     on.gate.keep_open(&mut on.store, seconds()).unwrap();
     wait(&terminal, "アプリの解除で開く", task_shown);
+}
 
+#[test]
+fn the_screen_locks_the_app_and_opens_with_it_again() {
+    let mut on = locked_desk_with_the_app_open();
+    on.gate.keep_open(&mut on.store, seconds()).unwrap();
+    let terminal = on.desk.open();
+    wait(&terminal, "解除中のアプリがあればすぐ開く", task_shown);
     press(&terminal, &[PREFIX, "\x0c"]);
     wait(&terminal, "ロックできる", |s| s.contains("ロック中"));
     let turned = on.gate.turned(&on.store, true, seconds()).unwrap();
