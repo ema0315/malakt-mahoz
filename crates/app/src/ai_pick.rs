@@ -46,7 +46,8 @@ impl Entry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerEvent {
     Added,
-    Unset,
+    Picked,
+    Unset(Provider),
 }
 
 const HEAD_PRESETS: &str = "おすすめ";
@@ -165,15 +166,12 @@ pub fn services(session: &Session) -> Vec<Provider> {
 
 pub fn service_groups(
     session: &Session,
+    set: impl Fn(&Provider) -> bool,
     hit: impl Fn(&Provider) -> bool,
 ) -> Vec<(SharedString, Vec<Provider>)> {
     let mut services = services(session);
     services.retain(hit);
-    shelve(
-        services,
-        |p| SharedString::from(p.access().group()),
-        |p| session.is_set(*p),
-    )
+    shelve(services, |p| SharedString::from(p.access().group()), set)
 }
 
 pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
@@ -208,7 +206,7 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
                     || p.compat()
                         .is_some_and(|c| c.base.to_lowercase().contains(&query))
             };
-            for (group, services) in service_groups(session, hit) {
+            for (group, services) in service_groups(session, |p| session.is_set(*p), hit) {
                 out.push(Entry::Head(group));
                 out.extend(services.into_iter().map(Entry::Service));
             }
@@ -418,12 +416,16 @@ impl AiPicker {
     }
 
     fn pick(&mut self, row: Entry, window: &mut Window, cx: &mut Context<Self>) {
-        let unset = match &row {
-            Entry::Service(p) | Entry::Model { provider: p, .. } => {
-                !self.session.read(cx).is_set(*p)
-            }
-            _ => false,
+        let service = match &row {
+            Entry::Service(p) | Entry::Model { provider: p, .. } => Some(*p),
+            _ => None,
         };
+        if let Some(unset) = service.filter(|p| !self.session.read(cx).is_set(*p)) {
+            self.input.update(cx, |s, cx| s.set_value("", window, cx));
+            self.close(cx);
+            cx.emit(PickerEvent::Unset(unset));
+            return;
+        }
         let added = self.session.update(cx, |s, cx| match &row {
             Entry::Service(p) => {
                 s.set_provider(*p, cx);
@@ -445,8 +447,8 @@ impl AiPicker {
         if added {
             cx.emit(PickerEvent::Added);
         }
-        if unset {
-            cx.emit(PickerEvent::Unset);
+        if service.is_some() {
+            cx.emit(PickerEvent::Picked);
         }
     }
 

@@ -3887,7 +3887,12 @@ fn old_tasks_are_left_alone(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
-    let (_world, window, _view, pane) = chat(cx, "k");
+    let (world, window, _view, pane) = chat(cx, "k");
+    for id in ["opencode-go", "gemini"] {
+        let named = |p: &Provider| p.as_str() == id;
+        let provider = Provider::ALL.into_iter().find(named).unwrap();
+        world.keys.set(provider, "q7xk2mvp").unwrap();
+    }
     ui(cx, window, |window, _| {
         for id in ["ai-pick-provider", "ai-pick-model", "ai-pick-effort"] {
             assert!(window.find(id).visible(), "{id}");
@@ -9000,7 +9005,8 @@ fn ollama_text(text: &str) -> Value {
 
 fn choose_local(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>) {
     open_settings(cx, window, pane);
-    pick_service(cx, window, Provider::Local);
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::Local, cx)));
     wait(cx, "種族であったそうだこ", |s| !s.local_searching);
 }
 
@@ -15600,7 +15606,7 @@ fn routine_shown_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool 
 
 #[gpui_kit::test]
 fn a_routine_is_folded_given_its_own_ai_and_deleted(cx: &mut TestAppContext) {
-    start(cx);
+    start_keyed(cx, Store::open_in_memory().unwrap(), "sk-ant-1");
     let (workspace, other) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let w = db.store.create_workspace(None, "v2kc9xhp").unwrap();
@@ -15642,6 +15648,16 @@ fn a_routine_is_folded_given_its_own_ai_and_deleted(cx: &mut TestAppContext) {
 
     let choice = |cx: &mut TestAppContext| read(cx, |s| s.routine_choice(&id));
     assert_eq!(choice(cx), None);
+    click(cx, window, "routine-service");
+    pick_menu_item(cx, window, &Provider::OpenAi.full_label());
+    cx.run_until_parked();
+    assert_eq!(choice(cx), None);
+    assert!(cx.update(|cx| view.read(cx).modal == malakt_mahoz::Modal::Appearance));
+    assert!(found(cx, window, "ai-key-input"));
+    for _ in 0..2 {
+        press(cx, window, "escape");
+    }
+    assert!(cx.update(|cx| view.read(cx).modal == malakt_mahoz::Modal::None));
     click(cx, window, "routine-service");
     pick_menu_item(cx, window, &Provider::Claude.full_label());
     assert_eq!(choice(cx).unwrap().provider, Provider::Claude.as_str());
@@ -18644,7 +18660,8 @@ fn an_empty_chatgpt_chat_offers_the_sign_in_and_not_the_api_key(cx: &mut TestApp
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     menu(cx, window, 0);
-    pick_service(cx, window, Provider::ChatGpt);
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::ChatGpt, cx)));
     wait(cx, "ものを見たしかも", |s| {
         s.key != KeyState::Unknown
     });

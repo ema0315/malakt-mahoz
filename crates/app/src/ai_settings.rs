@@ -398,10 +398,16 @@ impl AiRow {
     }
 }
 
+pub struct SetUp(pub Provider);
+
+impl EventEmitter<SetUp> for AiSettings {}
+
 pub struct AiSettings {
     window: AnyWindowHandle,
     session: Entity<Session>,
+    home: Entity<Session>,
     pick: Entity<Session>,
+    fitting: Option<Entity<Session>>,
     pick_watch: Option<Subscription>,
     key_input: Entity<InputState>,
     local_input: Entity<InputState>,
@@ -592,12 +598,23 @@ impl AiSettings {
             cx.subscribe_in(
                 &service_picker,
                 window,
-                |this, _, event: &PickerEvent, window, cx| {
-                    if *event == PickerEvent::Added {
+                |this, _, event: &PickerEvent, window, cx| match event {
+                    PickerEvent::Added => {
+                        this.stop_fitting(cx);
                         this.focus_custom(window, cx)
                     }
+                    PickerEvent::Picked => {
+                        this.stop_fitting(cx);
+                    }
+                    PickerEvent::Unset(provider) => this.fit(*provider, cx),
                 },
             ),
+            cx.on_release(|this, cx| {
+                if let Some(fitting) = this.fitting.take() {
+                    this.session
+                        .update(cx, |s, cx| s.release_guest(&fitting, cx));
+                }
+            }),
             cx.subscribe_in(
                 &custom_name,
                 window,
@@ -705,7 +722,9 @@ impl AiSettings {
         let mut this = Self {
             window: window.window_handle(),
             focus: cx.focus_handle(),
+            home: session.clone(),
             pick: session.clone(),
+            fitting: None,
             pick_watch: None,
             session,
             key_input,
@@ -763,15 +782,57 @@ impl AiSettings {
     }
 
     pub fn follow(&mut self, session: Entity<Session>, cx: &mut Context<Self>) {
-        if self.pick == session {
+        if self.home == session {
             return;
         }
-        self.pick_watch = Some(cx.observe(&session, |this, _, cx| this.sync_pick(cx)));
+        self.stop_fitting(cx);
         self.service_picker
             .update(cx, |p, cx| p.set_session(session.clone(), cx));
+        self.home = session.clone();
+        self.show_pick(session, cx);
+    }
+
+    fn show_pick(&mut self, session: Entity<Session>, cx: &mut Context<Self>) {
+        self.pick_watch = Some(cx.observe(&session, |this, _, cx| this.sync_pick(cx)));
         self.pick = session;
         self.model_open = false;
+        self.key_editing = false;
         self.sync_pick(cx);
+    }
+
+    pub fn fit(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        self.stop_fitting(cx);
+        if provider == self.home.read(cx).provider {
+            return;
+        }
+        let fitting = self.session.update(cx, |s, cx| {
+            if provider == Provider::Local && !s.local_searching {
+                s.search_local(cx);
+            }
+            s.new_fitting(provider, cx)
+        });
+        self.fitting = Some(fitting.clone());
+        self.show_pick(fitting, cx);
+    }
+
+    pub fn stop_fitting(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(fitting) = self.fitting.take() else {
+            return false;
+        };
+        self.show_pick(self.home.clone(), cx);
+        self.session
+            .update(cx, |s, cx| s.release_guest(&fitting, cx));
+        true
+    }
+
+    fn set_up_from_menu(&self, cx: &mut Context<Self>) -> choice::SetUp {
+        let settings = cx.entity().downgrade();
+        Rc::new(move |provider, _, cx| {
+            let _ = settings.update(cx, |this, cx| {
+                this.fit(provider, cx);
+                cx.emit(SetUp(provider));
+            });
+        })
     }
 
     fn sync_pick(&mut self, cx: &mut Context<Self>) {
@@ -918,7 +979,7 @@ impl AiSettings {
         } else if self.key_editing {
             self.cancel_key(window, cx);
         } else {
-            return false;
+            return self.stop_fitting(cx);
         }
         true
     }
@@ -1180,6 +1241,7 @@ impl AiSettings {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.session
                                         .update(cx, |s, cx| s.remove_custom(provider, cx));
+                                    this.stop_fitting(cx);
                                 })),
                         )
                         .into_any_element();
@@ -1954,7 +2016,10 @@ impl AiSettings {
             Some(_) => crate::term::agent_shell_label(chosen.as_deref(), cx),
             None => follow.clone(),
         };
-        let pick = self.pick.downgrade();
+        let places = match self.fitting {
+            Some(_) => vec![self.pick.downgrade(), self.home.downgrade()],
+            None => vec![self.pick.downgrade()],
+        };
         profile_choice(
             "agent-shell-choice",
             chosen,
@@ -1962,7 +2027,9 @@ impl AiSettings {
             shown,
             "標準に戻す",
             Rc::new(move |id, cx| {
-                let _ = pick.update(cx, |s, cx| s.set_agent_profile(id, cx));
+                for place in &places {
+                    let _ = place.update(cx, |s, cx| s.set_agent_profile(id, cx));
+                }
             }),
             cx,
         )
@@ -1992,7 +2059,8 @@ impl AiSettings {
     pub fn render_all(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let mut all = col().gap_4();
-        for group in AiGroup::ALL {
+        let fits = |group: &AiGroup| self.fitting.is_none() || *group == AiGroup::Model;
+        for group in AiGroup::ALL.into_iter().filter(fits) {
             let rows: Vec<AiRow> = AiRow::ALL
                 .into_iter()
                 .filter(|r| r.group() == group && r.shown_for(self.pick.read(cx), cx))

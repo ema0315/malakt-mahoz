@@ -67,7 +67,8 @@ private val folded = setOf("DoneWhen", "AutoLock", "LockedNotices", "AiShell", "
 private val fromPc = setOf("custom", "server", "plan", "key")
 private val apple = setOf("reminders")
 
-fun Mobile.settings(section: String = "", about: String = "") {
+fun Mobile.settings(section: String = "", about: String = "", fitting: String = "") {
+    this.fitting = fitting
     val access = Access()
     val unsent = mutableStateMapOf<String, String>()
     layers.dialog("設定", u(860), tall = true, bare = true) { layer ->
@@ -82,8 +83,9 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
     var find by remember { mutableStateOf("") }
     val all = view(m, screen("settings", "q" to "")) ?: return
     val shown = view(m, screen("settings", "q" to find.trim())) ?: return
-    val seat = remember { Seat(m) }
+    val seat = remember { Seat(m) { m.fitting } }
     KnowMind(m, m.mindKey())
+    if (m.fitting.isNotEmpty()) KnowMind(m, m.fitKey(m.fitting))
     val scroll = rememberLazyListState()
     val caught = view(m, screen("caught"))?.rows("rows").orEmpty().isNotEmpty()
     val pages = m.pagesOf(shown, seat, caught)
@@ -285,6 +287,7 @@ fun Mobile.put(row: JSONObject, value: Any?, then: (JSONObject) -> Unit = {}) {
     val put = row.obj("put")
     act("put", "kind" to put.text("kind"), "id" to put.text("id"), "key" to row.text("field").ifEmpty { row.text("id") }, "value" to value) { done ->
         if ("/" in put.text("id")) askMind(put.text("id"))
+        if (put.text("id").startsWith(fitKey(""))) askMind(mindKey())
         then(done)
     }
 }

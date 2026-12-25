@@ -921,6 +921,18 @@ impl MainView {
                     this.redraw_settings(cx);
                 }
             }),
+            cx.subscribe_in(
+                &ai_settings,
+                window,
+                |this, settings, event: &crate::ai_settings::SetUp, window, cx| {
+                    if this.modal != Modal::Appearance || this.sub_modal.is_some() {
+                        this.keep_own_typed(window, cx);
+                        this.open_appearance(window, cx);
+                        settings.update(cx, |s, cx| s.fit(event.0, cx));
+                    }
+                    this.show_appearance_section(CustomizeSection::AiModel, window, cx);
+                },
+            ),
             cx.observe(&download_settings, |_, _, cx| cx.notify()),
             cx.observe(&caldav_settings, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -3969,7 +3981,10 @@ impl MainView {
         self.appearance_section = CustomizeSection::ALL[0];
         self.appearance_pinned = false;
         self.preview_pick = None;
-        self.ai_settings.update(cx, |s, cx| s.show_skills(None, cx));
+        self.ai_settings.update(cx, |s, cx| {
+            s.stop_fitting(cx);
+            s.show_skills(None, cx)
+        });
         crate::browser::count_usage(cx);
         self.appearance_scroll
             .scroll_to(gpui_kit::ListOffset::default());

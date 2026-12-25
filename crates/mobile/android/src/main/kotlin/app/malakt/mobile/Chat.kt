@@ -850,10 +850,8 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
     Caret(served.name.ifEmpty { "サービス" }, "service", "サービス", mark = served.mark) { at ->
         layers.popup(at, Corner.BottomLeft) { layer ->
             ServicePick(m, served.id) { id ->
-                val unset = m.unset(id)
                 layers.close(layer)
-                talk.seat.service(id)
-                if (unset) m.setUp(id)
+                m.choose(id, talk.seat)
             }
         }
     }

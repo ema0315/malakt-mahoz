@@ -24,7 +24,7 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
             m.layers.popup(at) { layer ->
                 ServicePick(m, served.id) {
                     m.layers.close(layer)
-                    seat.service(it)
+                    m.choose(it, seat)
                 }
             }
         }
@@ -105,6 +105,7 @@ private fun CustomSetting(m: Mobile, served: Served) {
         Btn("いいえ", fill = Fill.Ghost, size = Big.S) { removing = false }
         Btn("はい", fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") {
             m.forget(served.row)
+            m.fitting = ""
             name = ""
             url = Connection.make(served.row).endpoint
             removing = false
@@ -129,7 +130,10 @@ private fun CustomOnPc(m: Mobile, row: JSONObject) {
     if (removing) Wrap(Modifier.fillMaxWidth(), end = true) {
         Txt("「${row.text("name")}」を本当に削除していいですか？")
         Btn("いいえ", fill = Fill.Ghost, size = Big.S) { removing = false }
-        Btn("はい", fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") { m.put(row, "") }
+        Btn("はい", fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") {
+            m.put(row, "")
+            m.fitting = ""
+        }
     }
     else Stack(Modifier.fillMaxWidth()) {
         Wrap(gap = s(1)) {
