@@ -295,7 +295,7 @@ fun Reset(run: () -> Unit) = Btn(icon = "rotate-ccw", fill = Fill.Ghost, size = 
 @Composable
 fun Plain(
     label: String, icon: String = "", modifier: Modifier = Modifier, tag: String = label, tip: String = "", enabled: Boolean = true, wide: Boolean = false,
-    more: Boolean = false, soft: Boolean = false, tall: Boolean = false, wraps: Boolean = false, busy: Boolean = false, open: (Rect) -> Unit,
+    more: Boolean = false, soft: Boolean = false, tall: Boolean = false, wraps: Boolean = false, busy: Boolean = false, mark: String = "", badge: String = "", open: (Rect) -> Unit,
 ) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
@@ -305,7 +305,10 @@ fun Plain(
         Arrangement.spacedBy(if (soft || tall) s(2) else s(1), if (wide && !more) Alignment.CenterHorizontally else Alignment.Start), Alignment.CenterVertically,
     ) {
         if (icon.isNotEmpty()) Icon(icon, size = rem(if (tall) 1f else .875f), tint = if (soft) C.mutedText else C.foreground)
-        Txt(label, Modifier.weight(1f, fill = wide && more), lines = if (wraps) Int.MAX_VALUE else 1, leading = 1.25f)
+        Line(Modifier.weight(1f, fill = wide && more), s(1)) {
+            Txt(label, Modifier.weight(1f, fill = false), lines = if (wraps) Int.MAX_VALUE else 1, leading = 1.25f)
+            if (mark.isNotEmpty()) Mark(mark, badge)
+        }
         if (busy) Spinner(rem(.75f)) else if (more) Icon("chevron-down", size = rem(if (soft) .875f else .75f), tint = if (soft) C.mutedText else C.foreground)
     }
 }

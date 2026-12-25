@@ -7894,7 +7894,7 @@ impl MainView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(agent.short_label()),
+                            .child(agent.label()),
                     )
                     .child(crate::ai_pick::access_badge(agent.access(), cx))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

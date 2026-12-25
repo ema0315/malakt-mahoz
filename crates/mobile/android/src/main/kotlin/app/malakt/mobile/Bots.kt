@@ -246,7 +246,7 @@ private fun Mind(m: Mobile, talk: Talk) {
     KnowMind(m, m.mindKey(talk.bot))
     Stack(Modifier.fillMaxWidth(), s(1)) {
         Wrap {
-            Plain(served.name, tag = "bot-service", tip = "サービス: ${served.name}", more = true) { at ->
+            Plain(served.name, tag = "bot-service", tip = "サービス: ${served.name}", more = true, mark = served.mark, badge = served.badge) { at ->
                 m.layers.popup(at) { layer ->
                     ServicePick(m, served.id) {
                         m.layers.close(layer)

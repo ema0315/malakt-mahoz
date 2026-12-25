@@ -143,6 +143,7 @@ private struct UsagePanel: View {
         return VStack(alignment: .leading, spacing: s(3)) {
             HStack(spacing: s(1)) {
                 Txt(head.text("name"), lines: 1)
+                if !head.text("mark").isEmpty { Mark(head.text("mark"), head.text("badge")) }
                 if !head.text("sub").isEmpty { Quiet("· \(head.text("sub"))", size: Size.SM, lines: 1) }
                 Spacer(minLength: 0)
                 if !head.text("page").isEmpty {

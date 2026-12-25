@@ -22,6 +22,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
@@ -221,6 +223,9 @@ private fun Made(m: Mobile, task: JSONObject) {
         }
     }
 }
+
+@Composable
+fun Mark(icon: String, name: String) = Box(Modifier.semantics { contentDescription = name }.edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(.5f))) { Icon(icon, size = rem(.75f), tint = C.mutedText) }
 
 @Composable
 fun Badge(text: String) = Box(Modifier.clip(CircleShape).background(C.secondary).edge(1.dp, C.border, CircleShape).padding(horizontal = s(1.5f))) { Quiet(text, lines = 1) }

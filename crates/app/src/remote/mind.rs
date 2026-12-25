@@ -37,9 +37,10 @@ fn service(provider: Provider) -> Value {
     json!({
         "id": provider.as_str(),
         "name": provider.label(),
-        "short": provider.short_label(),
+        "short": provider.label(),
         "group": provider.access().group(),
         "badge": provider.access().badge(),
+        "mark": provider.access().icon(),
         "kind": "pc",
     })
 }

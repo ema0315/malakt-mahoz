@@ -5235,11 +5235,16 @@ impl AiPane {
             picker(
                 "ai-pick-provider-menu",
                 Kind::Service,
-                pill(
-                    "ai-pick-provider",
-                    session.service_label().into(),
-                    provider.label().into(),
-                ),
+                button("ai-pick-provider")
+                    .ghost()
+                    .small()
+                    .h(px(28.))
+                    .px_1p5()
+                    .accessibility_label(provider.full_label())
+                    .child(crate::ai_pick::service_name(provider, cx))
+                    .dropdown_caret(true)
+                    .tooltip(provider.full_label())
+                    .tooltip_placement(Placement::Right),
             )
             .into_any_element(),
         );
