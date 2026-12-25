@@ -92,8 +92,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         [
             ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier),
             ("artifacts", artifacts), ("service", serve), ("checks", checks), ("incoming", incoming),
-            ("pcs", pcs), ("pc-bot", pcBot),
-            ("calendar", calendar),
         ]
     }
 
@@ -465,6 +463,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         key = UUID().uuidString
         try await m.change(key, "k6cs3n")
         m.forgetProfile(left)
+        try await forgetMirrors()
         try await act("theme", ["value": "light"])
         space = try await act("new_workspace").selfID
         try await act("rename_workspace", ["id": space, "text": "m5zx82"])
@@ -478,6 +477,20 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     func tests() async throws -> [(String, @MainActor () async throws -> Void)] {
         var made: [(String, @MainActor () async throws -> Void)] = [
+            ("lock before a PC", pcLock), ("letters of a code", pcLetters), ("joining stopped", pcStopped), ("PC refused", pcRefused), ("PC accepted", pcAccepted),
+            ("profile of a PC", mirrorShown), ("sync with a PC", mirrorSynced), ("PC that only shows", mirrorView), ("usage on a PC", mirrorUsage), ("model on a PC", mirrorModel),
+            ("effort on a PC", mirrorEffort), ("service on a PC", mirrorService), ("server on a PC", mirrorServer), ("first service on a PC", mirrorFirstService),
+            ("unsaved key for a PC", mirrorKeyKept), ("key on a PC", mirrorKey), ("custom service on a PC", mirrorCustom), ("GitHub on a PC", mirrorGithub),
+            ("switch of a PC", mirrorSwitch), ("plugin on a PC", mirrorPlugin), ("messages of a PC", turnsShown), ("picture of a PC", turnsPicture), ("deleted task of a PC", turnsDeleted),
+            ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
+            ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
+            ("dropped PC", mirrorDropped), ("drafts beside a PC", mirrorDrafts),
+            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
+            ("Ctrl on a PC", pcCtrl), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
+            ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
+            ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("message over the lock", keptOverLock),
+            ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
+            ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft),
             ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
             ("hidden column", hiddenColumn), ("resolved review", resolvedReview), ("list search", listSearch), ("stats", statsPage),
             ("pane in this window", paneHere), ("pane of the chats", paneChats),
@@ -2895,13 +2908,55 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func stage(_ what: String) async throws -> Record { try await m.send(linked("stage", ["do": what])) }
 
-    private func joinPc() async throws {
-        await enter("pc-code", try await stage("code").text("typed").replacingOccurrences(of: " ", with: "").lowercased())
-        await seek("pc-stop")
-        await pause(1.5)
+    private func newPc() async throws {
+        _ = try await stage("fresh")
+        m.verified(true)
     }
 
-    private func openPc() async throws {
+    private func paired() async throws -> (profile: String, pc: Record) {
+        try await newPc()
+        let kept = m.pcSecret()
+        let code = try await stage("invite").text("code")
+        let asked = try await m.send(pcAction("join", ["code": code, "name": "p3v8rk", "secret": kept, "lock": true]))
+        if kept.isEmpty { try m.connections.keepLinkKey(asked.text("secret")) }
+        return (asked.text("profile"), try await m.send(pcAction("joined")).obj("pc"))
+    }
+
+    private func ownPc() async throws -> String {
+        let pc = try await paired().pc.selfID
+        await m.remote.load()
+        guard !pc.isEmpty, m.remote.pcs.map(\.selfID) == [pc] else { throw Failure("PC") }
+        return pc
+    }
+
+    private func mirroring() async throws -> String {
+        let (far, pc) = try await paired()
+        try await m.joined(far, pc)
+        await wait("profile of the PC", 30) { m.profile == far && !m.locked && m.edits }
+        return far
+    }
+
+    private func mirroredTasks() async throws -> String {
+        let far = try await mirroring()
+        m.window.go(Place("list", "all"))
+        await wait("tasks of the PC") { await titles().contains(first) && button("fab") != nil }
+        return far
+    }
+
+    private func forgetMirrors() async throws {
+        for far in m.profiles.keys where Mobile.mirrors(far) {
+            _ = try await m.send(distant("forget"), far)
+            m.forgetProfile(far)
+        }
+    }
+
+    private func pcCode() async throws {
+        try await newPc()
+        m.addPc()
+        await wait("code of the PC") { field("pc-code") != nil }
+    }
+
+    private func pcLock() async throws {
         await tap("プロファイル")
         await capture("profile")
         await tap("profile-sync")
@@ -2910,22 +2965,45 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("pc-needs-lock")
         m.verified(true)
         await wait("code after the lock") { field("pc-code") != nil }
+    }
+
+    private func pcLetters() async throws {
+        try await pcCode()
         await enter("pc-code", "k7o2m")
         await wait("letters of the code") { typed("pc-code") == "K702 M" }
         await capture("pc-code")
-        try await joinPc()
+    }
+
+    private func pcStopped() async throws {
+        try await pcCode()
+        await enter("pc-code", try await stage("code").text("typed").replacingOccurrences(of: " ", with: "").lowercased())
+        await seek("pc-stop")
+        await wait("PC that was asked") { (try? await stage("joining").flag("joining")) == true }
         await capture("pc-joining")
         await tap("pc-stop")
         await wait("code again") { field("pc-code") != nil }
+    }
+
+    private func pcRefused() async throws {
+        try await pcCode()
         _ = try await stage("knock")
         await tap("pc-no")
         await wait("code after no") { field("pc-code") != nil }
+        check(!m.mirrored && m.profile == key, "own profile after no")
+    }
+
+    private func pcAccepted() async throws {
+        try m.connections.keepSecret("link", nil)
+        try await pcCode()
         _ = try await stage("knock")
         await seek("pc-yes")
         await capture("pc-asked")
         await tap("pc-yes")
         await wait("profile of the PC", 30) { m.mirrored && !m.locked && m.edits && m.layers.stack.isEmpty }
         check(try !m.connections.linkKey().isEmpty, "saved key")
+        try await m.change(key, m.profiles[key] ?? "")
+        await m.remote.load()
+        check(m.remote.pcs.map { $0.text("name") } == ["t4hz9wqm"], "added PC")
     }
 
     private func titles() async -> String { ((try? await m.send(screen("list", ["scope": "all"]))).map { line($0) }) ?? "" }
@@ -2936,86 +3014,127 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return rows.first { $0.selfID == id } ?? [:]
     }
 
-    private func turns() async throws {
+    private func turned() async throws -> String {
+        _ = try await mirroring()
         let chat = try await stage("turns").text("chat")
         let bot = m.base.text("mainBotId")
-        let left = m.talk(bot).id
-        await rest()
         await wait("chat of the PC with every kind of message") {
             let all = try? await m.read(screen("chats", ["q": ""]))
             return all?.rows("rows").contains { $0.selfID == chat } == true
         }
         m.openChat(bot, chat)
         await seek("choice:y64ncr")
+        return bot
+    }
+
+    private func turnsShown() async throws {
+        _ = try await turned()
         await capture("turns-end")
         await seek("file:b8nq3v.txt")
         await seek("ref:k92cvb")
         await capture("turns")
+    }
+
+    private func turnsPicture() async throws {
+        _ = try await turned()
         await hold("file:h7wq3z.bmp")
         await wait("menu of a picture") { button("menu:ほかのアプリで開く") != nil }
         await tap("menu:ほかのアプリで開く")
         await wait("sheet that opens a picture in another app") { window.rootViewController?.presentedViewController is UIActivityViewController }
         window.rootViewController?.dismiss(animated: false)
         await wait("sheet closed") { window.rootViewController?.presentedViewController == nil }
+    }
+
+    private func turnsDeleted() async throws {
+        let bot = try await turned()
         await tap("ref:k92cvb")
         await wait("deleted task named") { m.talk(bot).fault.contains("「k92cvb」は削除されています") }
         m.talk(bot).fault = ""
+    }
+
+    private func turnsAgent() async throws {
+        _ = try await turned()
         await tap("open:Claude Code の返事")
         await wait("question and answer of the agent") { m.layers.stack.count == 1 }
         await capture("turns-talk")
         m.layers.clear()
         await tap("continue-run")
         await wait("agent goes on in a terminal of the PC") { m.window.place.kind == "terminal" }
-        m.openChat(bot, left)
     }
 
-    private func mirror() async throws {
-        try await openPc()
-        let far = m.profile
+    private func mirrorShown() async throws {
+        let far = try await mirroredTasks()
         await wait("name from the PC") { m.profiles[far] == "g6r1nxkd" }
         await wait("look of the PC") { Look.scene == "sky" }
-        m.window.go(Place("list", "all"))
-        await wait("tasks of the PC") { await titles().contains(first) }
-        let before = Int(Date().timeIntervalSince1970 * 1000)
-        await seek("fab")
         m.act("add_task", ["scope": "unfiled", "title": "w8dk3r"])
         await wait("task written on the PC") { await titles().contains("w8dk3r") }
         await capture("mirror")
+    }
+
+    private func mirrorSynced() async throws {
+        _ = try await mirroredTasks()
         await wait("online") { m.signal == "online" }
         await tap("sync-now")
         await wait("updating") { m.signal == "updating" }
         await wait("synced") { m.signal == "synced" }
         await capture("mirror-synced")
         await wait("online again") { m.signal == "online" }
+    }
+
+    private func mirrorView() async throws {
+        _ = try await mirroredTasks()
         _ = try await stage("view")
         await wait("view only") { !m.edits && button("fab") == nil }
         await capture("mirror-view")
         m.window.go(Place("bot", m.base.text("mainBotId")))
         await wait("bot without a message box") { field("message") == nil }
         _ = try await stage("edit")
-        await wait("model of the PC") { m.edits && button("model")?.accessibilityLabel?.contains("n3v8qd") == true }
+        await wait("message box again") { m.edits && field("message") != nil }
+    }
+
+    private func mirrorBot() async throws {
+        _ = try await mirroring()
+        m.window.go(Place("bot", m.base.text("mainBotId")))
+        await wait("model of the PC") { button("model")?.accessibilityLabel?.contains("n3v8qd") == true }
+    }
+
+    private func mirrorUsage() async throws {
+        try await mirrorBot()
         await capture("mirror-bot")
         await wait("usage of the PC") { button("usage")?.accessibilityLabel == "使用量 残り 16%" }
         await tap("usage")
         await seek("usage-page")
         await capture("usage-plan")
-        m.layers.clear()
+    }
+
+    private func mirrorModel() async throws {
+        try await mirrorBot()
         await tap("model")
         await tap("model:w5t2kr")
         await wait("model chosen on the phone") { button("model")?.accessibilityLabel?.contains("w5t2kr") == true }
+    }
+
+    private func mirrorAi() async throws {
+        _ = try await mirroring()
         m.settings("AiModel")
         await seek("service")
+        await wait("service of the PC") { m.minds[m.mindKey()]?.said.obj("service").selfID == "claude" }
+    }
+
+    private func mirrorEffort() async throws {
+        try await mirrorAi()
         await tap("effort:high")
         await wait("effort chosen on the phone") { m.minds[m.mindKey()]?.said.text("effort") == "high" }
         await tap("fast:on")
         await wait("setting of the model turned on") { m.minds[m.mindKey()]?.said.rows("controls").last?.text("value") == "on" }
         await capture("mirror-ai")
-        try await turns()
-        m.settings("AiModel")
-        await seek("service")
+    }
+
+    private func mirrorService() async throws {
+        try await mirrorAi()
         await wait("nothing left to read") {
             let before = m.stamp
-            await pause(1)
+            await pause(0.5)
             return m.stamp == before
         }
         await tap("service")
@@ -3024,13 +3143,31 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         button("service:local")?.fire()
         await wait("server of the chosen service") { m.minds[m.mindKey()]?.said.obj("service").selfID == "local" && field("text:AiServer") != nil }
         check(button("effort:high") == nil && m.stamp == shown, "settings of the chosen service without waiting")
+    }
+
+    private func mirrorLocal() async throws {
+        try await mirrorAi()
+        Seat(m: m).service("local")
+        await wait("server of the service") { m.minds[m.mindKey()]?.said.obj("service").selfID == "local" && field("text:AiServer") != nil }
+    }
+
+    private func mirrorServer() async throws {
+        try await mirrorLocal()
         await tap("server:http://w8r3kd.example:11434")
         await wait("server chosen from the found ones") { m.minds[m.mindKey()]?.said.obj("rows").obj("AiServer").text("value") == "http://w8r3kd.example:11434" }
         await tap("server-search")
+    }
+
+    private func mirrorFirstService() async throws {
+        try await mirrorLocal()
         await tap("service")
         await tap("service:claude")
         await wait("settings of the first service") { m.minds[m.mindKey()]?.said.obj("service").selfID == "claude" && field("text:AiServer") == nil }
         await seek("effort:high")
+    }
+
+    private func mirrorKeyKept() async throws {
+        try await mirrorAi()
         await enter("key", "h4q9xw")
         dismissKeyboard()
         await pause(0.6)
@@ -3042,21 +3179,42 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await scroll(0)
         await seek("key-save", 30)
         check(typed("key") == "h4q9xw", "key that is not saved yet")
+    }
+
+    private func mirrorKey() async throws {
+        try await mirrorAi()
+        await enter("key", "h4q9xw")
         await tap("key-save")
         await seek("key-delete")
         await capture("mirror-key")
         await tap("key-delete")
         await wait("key removed on the PC") { button("key-delete") == nil && field("key") != nil }
+    }
+
+    private func mirrorCustom() async throws {
+        try await mirrorAi()
         await enter("custom-name", "d6m2zt", done: true)
         await wait("name of the service on the PC") { await kept("AiCustom").text("name") == "d6m2zt" }
         await capture("mirror-services")
+    }
+
+    private func mirrorGithub() async throws {
+        _ = try await mirroring()
         m.settings("AiGithub")
         await tap("github-read")
         await capture("mirror-github")
+    }
+
+    private func mirrorSwitch() async throws {
+        _ = try await mirroring()
         m.settings("Pc")
         await tap("switch:PcDownload1")
         await wait("setting of the app on the PC") { await kept("PcDownload1").text("value") == "true" }
         await capture("mirror-pc")
+    }
+
+    private func mirrorPlugin() async throws {
+        _ = try await mirroring()
         m.settings("Plugins")
         await tap("plugin-switch:k92cvb")
         await tap("plugin-approve")
@@ -3064,31 +3222,59 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ((try? await m.send(native("plugin", ["command": "list"])))?.rows("packages").first?.flag("enabled")) == true
         }
         await capture("mirror-plugins")
-        await rest()
-        m.window.go(Place("list", "all"))
-        await wait("edit again") { m.edits && button("fab") != nil }
+    }
+
+    private func mirrorAway() async throws {
+        let before = Int(Date().timeIntervalSince1970 * 1000)
+        _ = try await mirroredTasks()
         await wait("copy of the PC", 30) { ((try? await m.send(distant("info")))?.int("at") ?? 0) > before }
         _ = try await stage("off")
         await wait("away from the PC", 30) { !m.edits && button("fab") == nil }
-        check(await titles().contains("w8dk3r"), "copy while away")
+        check(await titles().contains(first), "copy while away")
         await wait("time of the copy") { !m.far.flag("open") && !m.far.text("when").isEmpty }
-        await pause(1)
         await capture("mirror-away")
         _ = try await stage("on")
         await wait("back on the PC", 60) { m.edits && button("fab") != nil }
+    }
+
+    private func bared() async throws -> String {
+        let far = try await mirroredTasks()
         _ = try await stage("bare")
         await wait("no lock on the PC", 30) { m.pcUnguarded && shows("profile") && button("fab") == nil }
+        return far
+    }
+
+    private func mirrorBare() async throws {
+        _ = try await bared()
         check(await titles().isEmpty, "copy without the lock of the PC")
         await capture("mirror-pc-needs-lock")
+        _ = try await stage("on")
+        await wait("lock of the PC again", 60) { !m.locked && m.edits && button("fab") != nil }
+    }
+
+    private func mirrorBareLeft() async throws {
+        let far = try await bared()
         m.selectProfile("data")
         await wait("another profile") { m.profile == "data" }
         await wait("own look of another profile") { Look.scene.isEmpty }
         m.selectProfile(far)
         await wait("back while the PC has no lock") { m.profile == far && !m.locked && m.pcUnguarded && shows("profile") && Look.scene == "sky" }
-        _ = try await stage("on")
-        await wait("lock of the PC again", 60) { !m.locked && m.edits }
-        m.window.go(Place("list", "all"))
-        await seek("fab")
+    }
+
+    private func mirrorNamed() async throws -> String {
+        let far = try await mirroring()
+        await wait("name from the PC") { m.profiles[far] == "g6r1nxkd" }
+        m.syncSheet(far)
+        await wait("name of the PC") { typed("mirror-name") == "g6r1nxkd" }
+        await tap("mirror-sync")
+        await enter("mirror-name", "z6qp3n", done: true)
+        await wait("own name") { m.profiles[far] == "z6qp3n" }
+        return far
+    }
+
+    private func mirrorName() async throws {
+        let far = try await mirroring()
+        await wait("name from the PC") { m.profiles[far] == "g6r1nxkd" }
         await tap("プロファイル")
         await tap("profile-more:\(far)")
         await wait("name of the PC") { typed("mirror-name") == "g6r1nxkd" }
@@ -3100,24 +3286,43 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("saved mark") { ticked(above: "mirror-name") }
         await wait("closed keyboard") { field("mirror-name")?.isFirstResponder == false }
         await capture("mirror-name")
+    }
+
+    private func mirrorNameBack() async throws {
+        let far = try await mirrorNamed()
         await tap("mirror-sync")
         await wait("name of the PC again") { m.profiles[far] == "g6r1nxkd" }
-        await rest()
+    }
+
+    private func mirrorLocked() async throws {
+        _ = try await mirroredTasks()
         m.lock()
         await wait("locked") { m.locked && shows("unlock") && button("fab") == nil }
         m.verified()
         await wait("unlocked", 30) { m.edits && button("fab") != nil }
+    }
+
+    private func mirrorUnguarded() async throws {
+        _ = try await mirroredTasks()
         m.verified(false)
         await wait("no lock") { m.locked && shows("lock-turn-on") && button("fab") == nil }
         await wait("copy without the lock") { await titles().isEmpty }
         await capture("mirror-needs-lock")
         m.verified(true)
         await wait("lock again", 30) { !m.locked && m.edits && button("fab") != nil }
+    }
+
+    private func mirrorDropped() async throws {
+        let far = try await mirroring()
         m.syncSheet(far)
         await tap("mirror-drop")
         await tap("confirm")
         await wait("removed profile") { m.profile == "data" && m.profiles[far] == nil }
         check(!FileManager.default.fileExists(atPath: Folder.documents.appendingPathComponent(far + ".sqlite3").path), "files of the removed profile")
+    }
+
+    private func mirrorDrafts() async throws {
+        _ = try await mirroring()
         let left = "direct:w6jt3p"
         let other = "direct:k92cvb"
         try m.keepDraft(key, other, third)
@@ -3127,20 +3332,48 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.verified()
         await wait("own profile", 30) { m.profile == key && !m.locked && m.shell.rows("workspaces").first?.selfID == space }
         check(m.drafts[left] == first && m.drafts[other] == third, "drafts in the profile they were written in")
-        m.drafts[left] = ""
-        m.drafts[other] = ""
     }
 
-    private func pcs() async throws {
-        try await mirror()
+    private func pcName() async throws {
+        _ = try await ownPc()
         m.settings("Remote")
-        await wait("added PC") { m.remote.pcs.map { $0.text("name") } == ["t4hz9wqm"] }
         await tap("pc-menu")
         await tap("menu:名前を変更")
         await enter("name", "m2c7yd8r", done: true)
         await wait("name of the PC") { m.remote.pcs.first?.text("name") == "m2c7yd8r" }
         await capture("settings-pcs")
-        await rest()
+    }
+
+    private func pcRemoved() async throws {
+        _ = try await ownPc()
+        m.settings("Remote")
+        await tap("pc-menu")
+        await tap("menu:登録を取り消す")
+        await tap("confirm")
+        await wait("removed PC") { m.remote.pcs.isEmpty }
+    }
+
+    private func rows(_ pane: Far) -> [String] { pane.sheet.text().components(separatedBy: "\n") }
+
+    private func farPane() async throws -> Far {
+        let pane = Far(m, try await ownPc())
+        m.window.go(Place("terminal"))
+        m.window.terminal.add(pane)
+        await wait("prompt of the PC") { pane.terminal != nil && rows(pane) == ["$"] }
+        return pane
+    }
+
+    private func writtenPane() async throws -> (pane: Far, typing: PcTyping, grid: PcGrid) {
+        let pane = try await farPane()
+        guard let typing = field("pc-input") as? PcTyping, let grid = typing.superview as? PcGrid else { throw Failure("screen of the PC") }
+        _ = typing.becomeFirstResponder()
+        await wait("keyboard of the PC") { typing.isFirstResponder }
+        await settle(1)
+        return (pane, typing, grid)
+    }
+
+    private func pcPlaces() async throws {
+        _ = try await ownPc()
         m.window.go(Place("terminal"))
         await tap("pane-add")
         await seek("pc-new")
@@ -3148,45 +3381,69 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("pc-new")
         await wait("terminal of the PC") { m.window.terminal.pane is Far }
         guard let pane = m.window.terminal.pane as? Far else { return }
-        func rows() -> [String] { pane.sheet.text().components(separatedBy: "\n") }
-        await wait("prompt of the PC") { rows() == ["$"] }
-        guard let typing = field("pc-input") as? PcTyping, let grid = typing.superview as? PcGrid else { throw Failure("screen of the PC") }
-        _ = typing.becomeFirstResponder()
-        await pause(1)
+        await wait("prompt of the PC") { rows(pane) == ["$"] }
+    }
+
+    private func pcTyped() async throws {
+        let (pane, typing, _) = try await writtenPane()
         typing.setMarkedText("吾輩は", selectedRange: NSRange(location: 3, length: 0))
         await pause(0.3)
-        check(typing.composing && rows() == ["$"], "text before it is settled")
+        check(typing.composing && rows(pane) == ["$"], "text before it is settled")
         save(shot(), "pc-typing")
         typing.unmarkText()
-        await wait("settled text") { rows() == ["$ 吾輩は"] }
+        await wait("settled text") { rows(pane) == ["$ 吾輩は"] }
         typing.insertText("猫で")
         typing.deleteBackward()
         typing.insertText("\n")
-        await wait("answer of the PC") { rows().contains("> 吾輩は猫") }
+        await wait("answer of the PC") { rows(pane).contains("> 吾輩は猫") }
         await capture("pc-terminal")
+    }
+
+    private func scrolledPane() async throws -> (pane: Far, picture: () -> Data) {
+        let (pane, _, grid) = try await writtenPane()
         pane.type("seq 90\n")
-        await wait("long answer") { rows().contains("90") }
+        await wait("long answer") { rows(pane).contains("90") }
         check(grid.accessibilityScroll(.down), "scrolled screen")
-        await wait("past lines") { pane.sheet.back > 0 && !rows().contains("90") }
+        await wait("past lines") { pane.sheet.back > 0 && !rows(pane).contains("90") }
+        return (pane, { UIGraphicsImageRenderer(bounds: grid.bounds).pngData { _ in grid.draw(grid.bounds) } })
+    }
+
+    private func pcScrolled() async throws {
+        let (pane, picture) = try await scrolledPane()
         for under in 0...1 { check(pane.sheet.line(pane.sheet.first + pane.sheet.rows + under)?.isEmpty == false, "lines under the scrolled screen") }
-        func picture() -> Data { UIGraphicsImageRenderer(bounds: grid.bounds).pngData { _ in grid.draw(grid.bounds) } }
         for _ in 0..<3 {
             let (back, seen) = (pane.sheet.back, picture())
             _ = try await stage("print")
             await wait("new lines below") { pane.sheet.back == back + 5 }
             check(seen == picture(), "lines that stay in place")
         }
+    }
+
+    private func pcCut() async throws {
+        let (pane, picture) = try await scrolledPane()
         let (parked, kept) = (pane.sheet.back, picture())
         _ = try await stage("cut")
         _ = try await stage("print")
         await wait("same lines after the PC returns", 30) { pane.sheet.back == parked + 5 }
         check(kept == picture(), "lines that stay in place after the PC returns")
+    }
+
+    private func pcCtrl() async throws {
+        let (pane, _) = try await scrolledPane()
         await tap("key:ctrl")
         pane.type("c")
-        await wait("key with Ctrl") { pane.sheet.back == 0 && rows().contains("$ ^C") && !pane.ctrl }
+        await wait("key with Ctrl") { pane.sheet.back == 0 && rows(pane).contains("$ ^C") && !pane.ctrl }
+    }
+
+    private func pcRestarted() async throws {
+        let pane = try await farPane()
         pane.type("exit\n")
         await tap("pc-restart")
-        await wait("restarted terminal") { !pane.exited && rows() == ["$"] }
+        await wait("restarted terminal") { !pane.exited && rows(pane) == ["$"] }
+    }
+
+    private func pcTwin() async throws {
+        let pane = try await farPane()
         guard let id = pane.terminal else { throw Failure("terminal of the PC") }
         m.addWindow(Place("terminal"))
         m.window.terminal.show(m, pane.pc, id, "")
@@ -3194,37 +3451,181 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("terminal in another tab") { twin.sheet.text() == "$" }
         m.select(0)
         await seek("key:ctrl")
-        await wait("terminal in the first tab") { pane.terminal == id && rows() == ["$"] }
+        await wait("terminal in the first tab") { pane.terminal == id && rows(pane) == ["$"] }
         pane.type(second + "\n")
-        await wait("answer in the first tab") { rows().contains("> " + second) }
-        m.closeWindow(1)
+        await wait("answer in the first tab") { rows(pane).contains("> " + second) }
+    }
+
+    private func pcEnded() async throws {
+        let pane = try await farPane()
         await tap("terminal-menu")
         await tap("menu:ターミナルを終了")
         await tap("confirm")
         await wait("ended terminal") { pane.gone }
         await tap("pc-new")
-        await wait("next terminal") { pane.terminal != nil && rows() == ["$"] }
-        m.window.terminal.close(m.window.terminal.index)
+        await wait("next terminal") { pane.terminal != nil && rows(pane) == ["$"] }
+    }
+
+    private func pcBackground() async throws {
+        let pane = try await farPane()
         let shell = m.window.terminal
+        shell.close(shell.index)
         check(shell.background.contains { $0 === pane }, "PC terminal in the background")
-        await pause(2)
+        await pause(0.8)
         await tap("pane-background")
         await tap("background-end:\(shell.background.firstIndex { $0 === pane } ?? 0)")
         await tap("confirm")
         await wait("ended background terminal of the PC", 30) { !shell.background.contains { $0 === pane } }
     }
 
-    private func pcAgent(_ own: String) async throws {
-        guard let service = m.services().first(where: { $0.text("kind") == "agent" })?.selfID else { throw Failure("agent") }
+    private func pcChat() async throws -> (own: String, talk: Talk) {
+        let pc = try await ownPc()
+        _ = try answering("shell")
+        try await m.load()
+        let own = m.base.text("mainBotId")
+        m.openChat(own)
+        let talk = m.talk(own)
+        await wait("PC of the bot") { talk.pc == pc }
+        return (own, talk)
+    }
+
+    private func pcAsking() async throws -> (own: String, talk: Talk) {
+        let (own, talk) = try await pcChat()
+        talk.send(second)
+        await seek("pc-allow", 60)
+        return (own, talk)
+    }
+
+    private func ended(_ talk: Talk) async {
+        talk.stop()
+        await wait("stopped answer", 60) { !talk.running }
+    }
+
+    private func pcAllowed() async throws {
+        let (_, talk) = try await pcChat()
+        await write(second)
+        await seek("pc-allow", 60)
+        await capture("pc-ask")
+        await tap("pc-allow")
+        await wait("next command", 60) { talk.steps.contains { $0.text("s") == "done" } && talk.asks != nil }
+        await capture("pc-steps")
+        await tap("停止")
+        await wait("stopped answer", 60) { !talk.running }
+        check(talk.history.contains { $0.text("kind") == "tools" }, "commands of the answer")
+        check(!talk.pc.isEmpty, "PC of the stopped answer")
+    }
+
+    private func pcAskedInClosedTab() async throws {
+        let (own, talk) = try await pcAsking()
+        m.addWindow()
+        m.closeWindow(0)
+        m.openChat(own)
+        check(m.talk(own) === talk, "answer in a tab that was closed")
+        await seek("pc-allow")
+        await ended(talk)
+    }
+
+    private func pcAskedByShortcut() async throws {
+        let (own, talk) = try await pcAsking()
+        let asked = Task { try await m.errand(own, third) { _ in } }
+        await wait("question of a shortcut beside a waiting answer", 60) { m.talk(own) !== talk && m.talk(own).asks != nil }
+        await seek("pc-allow")
+        await ended(m.talk(own))
+        _ = try? await asked.value
+        m.closeWindow(m.active)
+        check(m.talk(own) === talk, "waiting answer behind a shortcut")
+        await ended(talk)
+    }
+
+    private func pcRoutine() async throws {
+        let (own, talk) = try await pcAsking()
+        let routine = try await act("make", ["kind": "routine", "workspace": nil]).selfID
+        for (key, value) in [("bot", own), ("prompt", first), ("enabled", false)] as [(String, Any)] { try await put("routine", routine, key, value) }
+        try await m.load()
+        m.addWindow()
+        m.closeWindow(0)
+        m.runRoutine(own, routine, "")
+        let turn = m.talk(own)
+        check(turn !== talk, "routine beside a waiting answer")
+        await wait("command of the routine", 60) { turn.steps.contains { $0.text("s") == "done" } }
+        check(turn.asks == nil, "question of the routine")
+        await tap("停止")
+        await wait("stopped routine", 60) { !turn.running }
+        m.openChat(own, talk.id)
+        check(m.talk(own) === talk, "waiting answer opened from another chat")
+        await seek("pc-allow")
+        await ended(talk)
+    }
+
+    private func pcAskedInLeftProfile() async throws {
+        let (own, talk) = try await pcAsking()
+        try await m.change("w6jt3p", "r5mt28")
+        check(m.talks.isEmpty, "answers of another profile")
+        try await m.change(key, m.profiles[key] ?? "")
+        m.forgetProfile("w6jt3p")
+        m.verified()
+        m.openChat(own)
+        check(m.talk(own) === talk, "answer in a profile that was left")
+        await seek("pc-allow")
+        await ended(talk)
+    }
+
+    private func pcShell() async throws {
+        let (_, talk) = try await pcChat()
+        let pc = talk.pc
         m.settings("AiBehavior")
-        await tap("menu:AiShell")
-        await tap("shell:auto")
-        await wait("PC chosen for the agent") { (try? await setting("AiShell").text("text")) == "自動" }
-        await rest()
+        for (tag, text, used) in [("shell:off", "使わない", ""), ("shell:\(pc):sh", "t4hz9wqm · sh", pc), ("shell:auto", "自動", pc)] {
+            await tap("menu:AiShell")
+            await tap(tag)
+            await wait("shell \(text)") { (try? await setting("AiShell").text("text")) == text }
+            await wait("PC of the bot with \(text)") { talk.pc == used }
+        }
+        await capture("ai-shell")
+    }
+
+    private func pcGithub() async throws {
+        _ = try await ownPc()
+        m.settings("AiGithub")
+        await seek("github-read")
+        await capture("github-pc")
+        await tap("menu:AiAccount")
+        await tap("menu:このスマホ")
+        await seek("github-in")
+        await capture("github-phone")
+        await tap("menu:AiAccount")
+        await tap("menu:t4hz9wqm")
+        await seek("github-read")
+    }
+
+    private func keptOverLock() async throws {
+        m.verified(true)
+        let own = m.base.text("mainBotId")
+        m.openChat(own)
+        let talk = m.talk(own)
+        await wait("bot page") { talk.form != nil }
+        try m.stand(nil)
+        talk.send(first)
+        m.lock()
+        await wait("failed answer") { !talk.running }
+        m.verified()
+        await wait("message kept over the lock") { !m.locked && m.drafts[talk.draft] == first }
+    }
+
+    private func pcAgents() async throws -> String {
+        let pc = try await ownPc()
+        await wait("agents added on the PC") {
+            _ = try? await m.send(pcAction("open", ["id": pc, "secret": m.pcSecret(), "lock": true]))
+            await m.remote.load()
+            return m.services().contains { $0.text("name") == "c8j3yp" }
+        }
+        guard let service = m.services().first(where: { $0.text("kind") == "agent" })?.selfID else { throw Failure("agent") }
+        return service
+    }
+
+    private func agentChosen() async throws {
+        let service = try await pcAgents()
         m.settings("AiModel")
-        await seek("dialog-close")
         await tap("service")
-        await wait("agents added on the PC") { m.services().contains { $0.text("name") == "c8j3yp" } }
         await tap("service:" + service)
         await wait("agent chosen in the settings") { Seat(m: m).served().id == service }
         await tap("model")
@@ -3234,30 +3635,46 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("depths of the model") { m.depths(Seat(m: m).served()).map(\.0) == ["default", "high", "ultra"] }
         await tap("effort:ultra")
         await wait("chosen agent") { let served = Seat(m: m).served(); return served.id == service && served.model == "y9fz3wqd" && served.effort == "ultra" }
-        await rest()
+        Seat(m: m).effort("default")
+        await wait("usual depth") { Seat(m: m).served().effort == "default" }
+    }
+
+    private func agentTalk() async throws -> Talk {
+        let service = try await pcAgents()
+        Seat(m: m).service(service)
+        await wait("agent of the PC") { Seat(m: m).served().id == service }
+        Seat(m: m).model("y9fz3wqd")
+        await wait("model of the agent") { Seat(m: m).served().model == "y9fz3wqd" }
+        let own = m.base.text("mainBotId")
         m.openChat(own)
         let talk = m.talk(own)
         await wait("bot page") { talk.form != nil }
-        await enter("message", second)
-        await tap("送信")
+        return talk
+    }
+
+    private func agentAnswer() async throws {
+        let talk = try await agentTalk()
+        await write(second)
         await wait("answer that is being written", 60) { talk.running && talk.writing.hasPrefix("吾輩は猫") }
         await capture("acp-writing")
         await wait("answer of the agent", 60) { !talk.running && talk.history.last?.text("text").hasPrefix(first + second) == true }
         check(talk.fault.isEmpty, "agent: \(talk.fault)")
         await capture("acp-answer")
-        await enter("message", first)
-        await tap("送信")
+    }
+
+    private func agentStopped() async throws {
+        let talk = try await agentTalk()
+        await write(first)
         await wait("next answer", 60) { !talk.writing.isEmpty }
         await tap("停止")
         await wait("stopped agent", 60) { !talk.running && talk.history.last?.text("text").hasPrefix("中止しました") == true }
-        await enter("message", first)
+    }
+
+    private func agentRefused() async throws {
+        let talk = try await agentTalk()
         _ = try await stage("view")
-        await tap("送信")
+        await write(first)
         await wait("agent refused to a phone that only views", 60) { !talk.running && talk.history.last?.text("text").contains("このスマホは閲覧のみです") == true }
-        _ = try await stage("edit")
-        m.drafts[talk.draft] = ""
-        Seat(m: m).effort("default")
-        await wait("usual depth") { Seat(m: m).served().effort == "default" }
     }
 
     private func steady(_ talk: Talk) async {
@@ -3284,98 +3701,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         }
         check(m.stamp != stamp || Drawn.counts.isEmpty, "drawn again while scrolling: \(Drawn.counts)")
         page.contentOffset = from
-    }
-
-    private func pcBot() async throws {
-        let before = try m.connections.read(key)
-        _ = try answering("shell")
-        let own = m.base.text("mainBotId")
-        m.openChat(own)
-        let talk = m.talk(own)
-        await wait("PC of the bot") { talk.pc == m.remote.pcs.first?.selfID && !talk.pc.isEmpty }
-        await enter("message", second)
-        await tap("送信")
-        await seek("pc-allow", 120)
-        await capture("pc-ask")
-        m.addWindow()
-        m.closeWindow(0)
-        m.openChat(own)
-        check(m.talk(own) === talk, "answer in a tab that was closed")
-        await seek("pc-allow")
-        let asked = Task { try await m.errand(own, third) { _ in } }
-        await wait("question of a shortcut beside a waiting answer", 60) { m.talk(own) !== talk && m.talk(own).asks != nil }
-        await seek("pc-allow")
-        let errand = m.talk(own)
-        errand.stop()
-        await wait("stopped shortcut", 60) { !errand.running }
-        _ = try? await asked.value
-        m.closeWindow(m.active)
-        check(m.talk(own) === talk, "waiting answer behind a shortcut")
-        let routine = try await act("make", ["kind": "routine", "workspace": nil]).selfID
-        for (key, value) in [("bot", own), ("prompt", first), ("enabled", false)] as [(String, Any)] { try await put("routine", routine, key, value) }
-        try await m.load()
-        m.addWindow()
-        m.closeWindow(0)
-        m.runRoutine(own, routine, "")
-        let turn = m.talk(own)
-        check(turn !== talk, "routine beside a waiting answer")
-        await wait("command of the routine", 120) { turn.steps.contains { $0.text("s") == "done" } }
-        check(turn.asks == nil, "question of the routine")
-        await tap("停止")
-        await wait("stopped routine", 60) { !turn.running }
-        m.openChat(own, talk.id)
-        check(m.talk(own) === talk, "waiting answer opened from another chat")
-        await seek("pc-allow")
-        try await m.change("w6jt3p", "r5mt28")
-        check(m.talks.isEmpty, "answers of another profile")
-        try await m.change(key, m.profiles[key] ?? "")
-        m.verified()
-        m.openChat(own)
-        check(m.talk(own) === talk, "answer in a profile that was left")
-        await seek("pc-allow")
-        await tap("pc-allow")
-        await wait("next command", 120) { talk.steps.contains { $0.text("s") == "done" } && talk.asks != nil }
-        await capture("pc-steps")
-        await tap("停止")
-        await wait("stopped answer", 60) { !talk.running }
-        check(talk.history.contains { $0.text("kind") == "tools" }, "commands of the answer")
-        let pc = talk.pc
-        check(!pc.isEmpty, "PC of the stopped answer")
-        m.settings("AiBehavior")
-        for (tag, text, used) in [("shell:off", "使わない", ""), ("shell:\(pc):sh", "m2c7yd8r · sh", pc), ("shell:auto", "自動", pc), ("shell:off", "使わない", "")] {
-            await tap("menu:AiShell")
-            await tap(tag)
-            await wait("shell \(text)") { (try? await setting("AiShell").text("text")) == text }
-            await wait("PC of the bot with \(text)") { talk.pc == used }
-        }
-        await capture("ai-shell")
-        await rest()
-        m.settings("AiGithub")
-        await seek("github-read")
-        await capture("github-pc")
-        await tap("menu:AiAccount")
-        await tap("menu:このスマホ")
-        await seek("github-in")
-        await capture("github-phone")
-        await tap("menu:AiAccount")
-        await tap("menu:m2c7yd8r")
-        await seek("github-read")
-        await rest()
-        try m.stand(nil)
-        talk.send(first)
-        m.lock()
-        await wait("failed answer") { !talk.running }
-        m.verified()
-        await wait("message kept over the lock") { !m.locked && m.drafts[talk.draft] == first }
-        m.drafts[talk.draft] = ""
-        try await pcAgent(own)
-        try m.stand(before)
-        m.settings("Remote")
-        await tap("pc-menu")
-        await tap("menu:登録を取り消す")
-        await tap("confirm")
-        await wait("removed PC") { m.remote.pcs.isEmpty }
-        m.verified(false)
     }
 
     private func checks() async throws {
@@ -3489,34 +3814,59 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("stopped sync") { shows("peer-listen") }
     }
 
-    private func calendar() async throws {
-        let named = "v4n8xw"
+    private var calendarNames: [String] { ["v4n8xw", "k9tq4z", "x2hv7c"] }
+
+    private func events(_ place: EKCalendar, _ days: Double = 16) -> [EKEvent] {
+        let store = EKEventStore()
+        let found = store.predicateForEvents(withStart: Date(), end: daysAhead(days), calendars: store.calendars(for: .event).filter { $0.calendarIdentifier == place.calendarIdentifier })
+        return store.events(matching: found)
+    }
+
+    private func calendarPlace() throws -> (store: EKEventStore, place: EKCalendar) {
         guard EKEventStore.authorizationStatus(for: .event).rawValue == 3 else { throw Failure("access to the calendar") }
         let store = EKEventStore()
         guard let place = store.calendars(for: .event).first(where: { $0.allowsContentModifications }) else { throw Failure("calendar") }
-        m.settings("Sync")
-        let space = try await m.send(edit("new_workspace"), m.profile).selfID
-        _ = try await m.send(edit("rename_workspace", ["id": space, "text": "w8dk3r"]), m.profile)
-        func seen() -> [EKEvent] { EKEventStore().events(matching: store.predicateForEvents(withStart: Date(), end: daysAhead(4), calendars: [place])) }
-        func tasks() async throws -> [Record] { try await m.send(native("home"), m.profile).rows("tasks").filter { $0.text("title") == named } }
+        func old() -> EKEvent? { store.events(matching: store.predicateForEvents(withStart: Date(), end: daysAhead(30), calendars: [place])).first { calendarNames.contains($0.title) } }
+        while let event = old() { try store.remove(event, span: .futureEvents, commit: true) }
+        return (store, place)
+    }
+
+    private func calendarTied(weekly: Bool) async throws -> EKCalendar {
+        let (store, place) = try calendarPlace()
         let event = EKEvent(eventStore: store)
         event.calendar = place
-        event.title = named
-        event.startDate = daysAhead(2)
-        event.endDate = daysAhead(2).addingTimeInterval(3600)
-        try store.save(event, span: .thisEvent, commit: true)
-        let weekly = EKEvent(eventStore: store)
-        weekly.calendar = place
-        weekly.title = "k9tq4z"
-        weekly.startDate = daysAhead(1)
-        weekly.endDate = daysAhead(1).addingTimeInterval(1800)
-        weekly.addRecurrenceRule(EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, end: nil))
-        weekly.addAlarm(EKAlarm(relativeOffset: -600))
-        try store.save(weekly, span: .futureEvents, commit: true)
-        func rounds(_ title: String) -> [EKEvent] {
-            EKEventStore().events(matching: store.predicateForEvents(withStart: Date(), end: daysAhead(16), calendars: [place])).filter { $0.title == title }
+        event.title = weekly ? "k9tq4z" : "v4n8xw"
+        event.startDate = daysAhead(weekly ? 1 : 2)
+        event.endDate = event.startDate.addingTimeInterval(weekly ? 1800 : 3600)
+        if weekly {
+            event.addRecurrenceRule(EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, end: nil))
+            event.addAlarm(EKAlarm(relativeOffset: -600))
         }
-        func weeks() async throws -> [Record] { try await m.send(native("home"), m.profile).rows("tasks").filter { ["k9tq4z", "x2hv7c"].contains($0.text("title")) } }
+        try store.save(event, span: weekly ? .futureEvents : .thisEvent, commit: true)
+        m.prefs.set(try JSONEncoder().encode([CalendarPair(calendar: place.calendarIdentifier, space: space)]), forKey: "agenda.\(key).calendar")
+        m.settings("Sync")
+        await calendarSynced(place)
+        return place
+    }
+
+    private func calendarSynced(_ place: EKCalendar) async {
+        await tap("calendar-sync")
+        await wait("end of the sync") { button("calendar-remove:" + place.calendarIdentifier) != nil }
+    }
+
+    private func calendarTasks(_ names: [String]) async throws -> [Record] {
+        try await m.send(native("home"), key).rows("tasks").filter { names.contains($0.text("title")) }
+    }
+
+    private func calendarEdit(_ id: String, _ entries: [String: Any?]) async throws -> Record {
+        let form = try await m.send(native("edit", ["kind": "task", "id": id])).obj("values")
+        _ = try await m.send(native("save", ["kind": "task", "id": id, "original": form, "values": form.with(entries)]))
+        return form
+    }
+
+    private func calendarChosen() async throws {
+        let place = try calendarPlace().place
+        m.settings("Sync")
         await tap("calendar-start")
         await wait("calendar to sync") { controls().contains { $0.accessibilityIdentifier?.hasPrefix("calendar-list:") == true } }
         check(button("calendar-sync") == nil, "nothing to sync before a workspace is chosen")
@@ -3526,32 +3876,43 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("menu:" + place.title)
         }
         await tap("calendar-space:" + id)
-        await tap("menu:w8dk3r")
+        await tap("menu:m5zx82")
+        await seek("calendar-sync")
         await capture("calendar")
-        await tap("calendar-sync")
-        await wait("task of the event") { (try? await tasks().count) == 1 }
-        guard let task = try await tasks().first?.selfID else { throw Failure("task of the event") }
-        let form = try await m.send(native("edit", ["kind": "task", "id": task]), m.profile).obj("values")
+    }
+
+    private func calendarEvent() async throws {
+        let place = try await calendarTied(weekly: false)
+        guard let task = try await calendarTasks(["v4n8xw"]).first?.selfID else { throw Failure("task of the event") }
+        let form = try await calendarEdit(task, ["description": first])
         check(!form.text("start").isEmpty && !form.text("due").isEmpty && form.text("workspace") == space, "start, end and workspace of the event")
-        _ = try await m.send(native("save", ["kind": "task", "id": task, "original": form, "values": form.with(["description": first])]), m.profile)
-        check((try? await weeks().count) == 1, "one round of the repeating event")
-        guard let round = try await weeks().first?.selfID else { throw Failure("task of the round") }
-        let whole = try await m.send(native("edit", ["kind": "task", "id": round]), m.profile).obj("values")
-        _ = try await m.send(native("save", ["kind": "task", "id": round, "original": whole, "values": whole.with(["title": "x2hv7c"])]), m.profile)
-        await tap("calendar-sync")
-        await wait("event of the task") { seen().contains { $0.title == named && $0.notes == first } }
-        await tap("calendar-sync")
-        await pause(1)
-        check(seen().filter { $0.title == named }.count == 1, "one event")
-        check(rounds("x2hv7c").count == 1 && rounds("k9tq4z").count == 2, "only one round changed")
-        check((try? await weeks().count) == 1, "one task of the round")
-        check((try? await tasks().count) == 1, "one task")
-        await tap("calendar-remove:" + id)
+        await calendarSynced(place)
+        check(events(place).contains { $0.title == "v4n8xw" && $0.notes == first }, "event of the task")
+        await calendarSynced(place)
+        check(events(place).filter { $0.title == "v4n8xw" }.count == 1, "one event")
+        check(try await calendarTasks(["v4n8xw"]).count == 1, "one task")
+    }
+
+    private func calendarRound() async throws {
+        let place = try await calendarTied(weekly: true)
+        let found = try await calendarTasks(["k9tq4z", "x2hv7c"])
+        check(found.count == 1, "one round of the repeating event")
+        guard let round = found.first?.selfID else { throw Failure("task of the round") }
+        _ = try await calendarEdit(round, ["title": "x2hv7c"])
+        await calendarSynced(place)
+        await calendarSynced(place)
+        let titles = events(place).compactMap(\.title)
+        check(titles.filter { $0 == "x2hv7c" }.count == 1 && titles.filter { $0 == "k9tq4z" }.count == 2, "only one round changed")
+        check(try await calendarTasks(["k9tq4z", "x2hv7c"]).count == 1, "one task of the round")
+    }
+
+    private func calendarLeft() async throws {
+        let place = try await calendarTied(weekly: false)
+        await tap("calendar-remove:" + place.calendarIdentifier)
         await tap("confirm")
         await wait("calendar let go") { button("calendar-sync") == nil && button("calendar-start") != nil }
-        check(seen().contains { $0.title == named }, "event stays")
-        check((try? await tasks().count) == 1, "task stays")
-        _ = try await m.send(edit("delete_workspace", ["id": space]), m.profile)
+        check(events(place).contains { $0.title == "v4n8xw" }, "event stays")
+        check(try await calendarTasks(["v4n8xw"]).count == 1, "task stays")
     }
 
     private func calendars() async throws {

@@ -198,11 +198,15 @@ pub fn run(what: &str) -> Result<Value> {
         return Ok(json!({}));
     }
     let mut open = held(&OPEN);
+    if what == "fresh" {
+        *open = None;
+    }
     if open.is_none() {
         *open = Some(Open::new()?);
     }
     let open = open.as_mut().context("PC がありません")?;
     match what {
+        "fresh" => return Ok(json!({})),
         "off" => {
             open.host = None;
             return Ok(json!({}));
@@ -232,6 +236,11 @@ pub fn run(what: &str) -> Result<Value> {
         "code" => {
             let (code, typed) = host.offer()?;
             return Ok(json!({"code": code.text(), "typed": typed}));
+        }
+        "invite" => {
+            let code = host.invite()?;
+            room.invited = Some(code.once);
+            return Ok(json!({"code": code.text()}));
         }
         "knock" => {
             let code = host.invite()?;
