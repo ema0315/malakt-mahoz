@@ -1,8 +1,8 @@
 use super::ties;
-use crate::page::net::{
+use anyhow::{Context, Result};
+use malakt_ai::artifact::net::{
     fetch_asked, password_name, read_identity, reply, send, shown_body, state_label, Asked, State,
 };
-use anyhow::{Context, Result};
 use malakt_core::{
     artifact_net::{origin_of, Host},
     lock, new_id, view, Store,

@@ -31,6 +31,16 @@ pub struct Tool {
     pub local_files: bool,
 }
 
+impl Tool {
+    pub fn reads_and_writes_only_data(&self) -> bool {
+        self.group == Group::Data && !self.in_app_only && !self.local_files
+    }
+}
+
+pub fn is_data_only(name: &str) -> bool {
+    tool(Group::Data, name).is_some_and(Tool::reads_and_writes_only_data)
+}
+
 pub const SOURCE: &str = include_str!("../../../api/generated/tools.json");
 
 pub const TALK_SOURCE: &str = include_str!("../../../api/generated/talk.json");

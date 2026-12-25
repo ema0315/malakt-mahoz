@@ -8,7 +8,6 @@ pub mod studio;
 
 pub mod mcp;
 mod native;
-pub mod page;
 pub mod pair;
 pub mod pc;
 pub mod plugins;
