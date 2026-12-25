@@ -15,7 +15,6 @@ pub const AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize"
 pub const TOKEN_URL: &str = "https://auth.openai.com/api/accounts/oauth/token";
 pub const DISCOVERY_URL: &str = "https://auth.openai.com/.well-known/openid-configuration";
 pub const RESOURCE: &str = "https://api.openai.com/v1";
-pub const RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
 pub const MODELS_URL: &str = "https://api.openai.com/v1/models";
 
 const REGISTER_CLIENT: &str = "dynamic_agent_client";
@@ -105,9 +104,8 @@ impl Account {
         let Some(text) = store.read(ENTRY, WHAT)? else {
             return Ok(None);
         };
-        let value: Value = serde_json::from_str(&text).map_err(|e| {
-            fault("保存されている ChatGPT のサインインを読めませんでした。", e)
-        })?;
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|e| fault("保存されている ChatGPT のサインインを読めませんでした。", e))?;
         Self::from_json(&value)
             .map(Some)
             .ok_or_else(|| "保存されている ChatGPT のサインインの形が正しくありません".into())
@@ -361,8 +359,8 @@ pub fn models(access_token: &str, get: &GetFn) -> Result<Vec<(String, Option<Str
         MODELS_URL,
         &[("authorization", format!("Bearer {access_token}"))],
     )?;
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|e| fault("モデルの一覧を読めませんでした。", e))?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| fault("モデルの一覧を読めませんでした。", e))?;
     parse_models(&value)
 }
 

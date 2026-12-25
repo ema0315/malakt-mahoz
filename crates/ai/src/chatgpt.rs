@@ -1,6 +1,7 @@
 use crate::fault;
 use crate::keys::KeyStore;
 use crate::provider::Endpoint;
+pub use crate::provider::RESPONSES_URL;
 pub use crate::reply::{plan_error_text as error_text, SIGNED_OUT, USAGE_URL};
 use crate::wire::Wire;
 

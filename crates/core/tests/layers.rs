@@ -12,8 +12,8 @@ struct Rule {
 const SCREENS: [&str; 6] = [
     "crates/app/src",
     "crates/tui/src",
-    "crates/mobile/src/screen.rs",
-    "crates/mobile/src/screen",
+    "crates/screens/src/screen.rs",
+    "crates/screens/src/screen",
     "crates/mobile/ios",
     "crates/mobile/android/src/main",
 ];
@@ -69,7 +69,7 @@ const CHATS: Rule = Rule {
         "THREADS_SETTING",
         "chat_key(",
     ],
-    allowed: &[("crates/app/src/ai.rs", 18)],
+    allowed: &[("crates/app/src/ai.rs", 17)],
 };
 
 const SAVES: Rule = Rule {
@@ -78,6 +78,7 @@ const SAVES: Rule = Rule {
         "crates/app/src",
         "crates/tui/src",
         "crates/mobile/src",
+        "crates/screens/src",
         "crates/mobile/ios",
         "crates/mobile/android/src/main",
     ],
@@ -133,24 +134,21 @@ const SAVES: Rule = Rule {
         ("crates/app/src/ai_tools.rs", 1),
         ("crates/app/src/pr_times.rs", 1),
         ("crates/app/src/reminders.rs", 1),
-        ("crates/mobile/src/native/chat.rs", 1),
         ("crates/mobile/src/native/chat/answer.rs", 1),
         ("crates/mobile/src/native/chat/app_tools.rs", 1),
         ("crates/mobile/src/native/chat/jobs.rs", 2),
-        ("crates/mobile/src/native/earlier.rs", 1),
         ("crates/mobile/src/stage.rs", 2),
+        ("crates/screens/src/native/earlier.rs", 1),
+        ("crates/screens/src/native/talk.rs", 1),
     ],
 };
 
 const PHONE: Rule = Rule {
     name: "スマホの crate の利用",
     places: &SCREENS,
-    goes_to: "crates/core か crates/ai",
+    goes_to: "crates/screens か crates/core か crates/ai",
     words: &["malakt_mobile::"],
-    allowed: &[
-        ("crates/app/src/remote.rs", 1),
-        ("crates/app/src/remote/ties.rs", 1),
-    ],
+    allowed: &[],
 };
 
 fn root() -> PathBuf {
@@ -306,23 +304,28 @@ fn desktop_and_terminal_do_not_gain_uses_of_the_phone_crate() {
 }
 
 #[test]
-fn the_phone_crate_is_a_dependency_only_while_it_is_used() {
-    let used = uses(&PHONE);
-    for (package, dir) in [
-        ("malakt-mahoz", "crates/app/"),
-        ("malakt-tui", "crates/tui/"),
-    ] {
-        assert_eq!(
-            needed_by(package).contains("malakt-mobile"),
-            used.keys().any(|file| file.starts_with(dir)),
-            "{package}"
-        );
+fn desktop_and_terminal_do_not_depend_on_the_phone_crate() {
+    for dir in ["app", "tui"] {
+        let manifest = root().join("crates").join(dir).join("Cargo.toml");
+        let manifest = std::fs::read_to_string(manifest).unwrap();
+        let tables = manifest.split("\n[");
+        let direct: Vec<&str> = tables
+            .filter(|table| table.contains("dependencies]") && !table.contains("dev-dependencies]"))
+            .filter(|table| table.contains("malakt-mobile"))
+            .collect();
+        assert!(direct.is_empty(), "{dir}: {direct:?}");
     }
 }
 
 #[test]
 fn shared_crates_do_not_depend_on_screens() {
-    for package in ["malakt-core", "malakt-ai", "malakt-link"] {
+    for package in [
+        "malakt-core",
+        "malakt-ai",
+        "malakt-link",
+        "malakt-plugins",
+        "malakt-screens",
+    ] {
         let screens: Vec<String> = needed_by(package)
             .into_iter()
             .filter(|need| {

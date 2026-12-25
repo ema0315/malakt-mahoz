@@ -23,7 +23,7 @@ use malakt_core::phones::Phone;
 use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line, OFFER};
 use malakt_link::knock::knock;
 use malakt_link::{key_text, tailnet, Key, Keys, PC_NEEDS_LOCK};
-use malakt_mobile::serve::{self, Serve};
+use malakt_screens::serve::{self, Serve};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 

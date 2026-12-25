@@ -4,6 +4,7 @@ use crate::pc;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::tools::{RUN_SHELL, SLACK_FETCH, TERMINAL};
 use malakt_core::{bots::AiBot, chats::files_shown, lock, now_ms, AgentRun, Store};
+use malakt_screens::native::pcs::{self, choice};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -460,7 +461,7 @@ pub(super) fn runs_note(values: &super::Values, before: &[Value]) -> Option<Stri
 
 pub(super) struct Runner {
     turn: super::Turn,
-    pc: pc::Pc,
+    pc: pcs::Pc,
     shell: String,
     secret: String,
     bot: (String, String),
@@ -490,7 +491,7 @@ impl Runner {
         if id.is_empty() || secret.is_empty() {
             return Ok(None);
         }
-        let Some(pc) = pc::saved(s)?.into_iter().find(|pc| pc.id == id) else {
+        let Some(pc) = pcs::saved(s)?.into_iter().find(|pc| pc.id == id) else {
             return Ok(None);
         };
         change(&turn.chat, |work| {
@@ -523,7 +524,7 @@ impl Runner {
     }
 
     fn known(&self, store: &Shared) -> bool {
-        pc::registered(&held(store), &self.pc.id)
+        pcs::registered(&held(store), &self.pc.id)
     }
 
     pub fn run(
@@ -661,41 +662,9 @@ fn told(name: &str, args: &Value) -> String {
     }
 }
 
-pub(crate) const SHELL: &str = "mobile.pc.shell";
-const OFF: &str = "off";
-
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub(crate) struct Shell {
-    pub pc: String,
-    pub shell: String,
-    pub name: String,
-}
-
-fn picked(s: &Store, pcs: &[pc::Pc]) -> Result<Option<Shell>> {
-    let kept = s.setting(SHELL)?.unwrap_or_default();
-    if kept == OFF {
-        return Ok(Some(Shell::default()));
-    }
-    let kept: Option<Shell> = serde_json::from_str(&kept).ok();
-    Ok(kept.filter(|kept| pcs.iter().any(|pc| pc.id == kept.pc)))
-}
-
-pub(crate) fn choice(s: &Store) -> Result<Shell> {
-    let pcs = pc::saved(s)?;
-    if let Some(picked) = picked(s, &pcs)? {
-        return Ok(picked);
-    }
-    let usual = pcs.iter().max_by_key(|pc| (pc::reached(&pc.id), pc.added));
-    Ok(Shell {
-        pc: usual.map(|pc| pc.id.clone()).unwrap_or_default(),
-        ..Shell::default()
-    })
-}
-
 pub(super) fn shell_name(s: &Store) -> Result<Option<String>> {
     let on = choice(s)?;
-    let pcs = pc::saved(s)?;
+    let pcs = pcs::saved(s)?;
     Ok(pcs
         .into_iter()
         .find(|pc| pc.id == on.pc)
@@ -705,29 +674,10 @@ pub(super) fn shell_name(s: &Store) -> Result<Option<String>> {
         }))
 }
 
-pub(crate) fn chosen(s: &Store) -> Result<Option<Value>> {
-    let pcs = pc::saved(s)?;
-    if pcs.is_empty() {
-        return Ok(None);
-    }
-    let picked = picked(s, &pcs)?;
-    let text = match &picked {
-        None => "自動".to_owned(),
-        Some(shell) => match pcs.iter().find(|pc| pc.id == shell.pc) {
-            None => "使わない".to_owned(),
-            Some(pc) if shell.name.is_empty() => pc.name.clone(),
-            Some(pc) => format!("{} · {}", pc.name, shell.name),
-        },
-    };
-    let (pc, shell) = picked.map_or((Value::Null, Value::Null), |on| {
-        (json!(on.pc), json!(on.shell))
-    });
-    Ok(Some(json!({"text": text, "pc": pc, "shell": shell})))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use malakt_screens::native::pcs::{chosen, SHELL};
 
     #[test]
     fn a_tool_call_is_not_shown_as_an_answer() {
@@ -1280,7 +1230,7 @@ mod tests {
         let original = chat::open(&room.s, &room.bot, None, None, None).unwrap();
         assert_eq!(original["values"]["pc"], room.far.id.as_str());
         assert_eq!(original["values"]["pcShell"], "w8r3kd");
-        let name = pc::saved(&room.s).unwrap()[1].name.clone();
+        let name = pcs::saved(&room.s).unwrap()[1].name.clone();
         assert_eq!(
             chosen(&room.s).unwrap().unwrap()["text"],
             format!("{name} · m2c7yd")

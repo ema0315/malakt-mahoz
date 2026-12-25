@@ -1,56 +1,9 @@
-use anyhow::{Context, Result};
 use malakt_ai::files::{self, FilePart, Shelf};
 use malakt_ai::wire::Turn;
 use malakt_core::{now_ms, Store};
+pub(super) use malakt_screens::native::talk::attached::find;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
-
-fn dir(s: &Store) -> Result<PathBuf> {
-    let path = s.path().context("プロファイルを開いてください")?;
-    Ok(path.with_file_name("ai-files"))
-}
-
-fn shown(part: &FilePart) -> Value {
-    let mut told = part.to_json();
-    told["image"] = json!(part.is_image());
-    told
-}
-
-pub(in crate::native) fn put(s: &Store, path: &Path) -> Result<Value> {
-    let part = Shelf::new(dir(s)?).put_path(path);
-    let part = part.map_err(anyhow::Error::msg)?;
-    anyhow::ensure!(
-        !part.hash.is_empty(),
-        "「{}」は {} MB を超えるので添付できません",
-        part.name,
-        files::MAX_COPY_BYTES / 1024 / 1024
-    );
-    let mut told = shown(&part);
-    told["icon"] = json!(malakt_core::view::file_icon(&part.name));
-    Ok(told)
-}
-
-pub(super) fn find(s: &Store, file: &Value) -> PathBuf {
-    let kept = PathBuf::from(file["path"].as_str().unwrap_or_default());
-    if kept.is_file() {
-        return kept;
-    }
-    let hash = file["hash"].as_str().unwrap_or_default();
-    let name = kept.file_name().unwrap_or_default();
-    match dir(s) {
-        Ok(dir) if !hash.is_empty() => dir.join(&hash[..hash.len().min(16)]).join(name),
-        _ => kept,
-    }
-}
-
-pub(super) fn on_shelf(s: &Store, path: &str) -> Result<PathBuf> {
-    let file = Path::new(path).canonicalize()?;
-    anyhow::ensure!(
-        file.starts_with(dir(s)?.canonicalize()?),
-        "ファイルを開けません"
-    );
-    Ok(file)
-}
+use std::path::Path;
 
 pub(super) fn chosen(files: &Value) -> Vec<Value> {
     let files = files.as_array().into_iter().flatten().cloned();
