@@ -911,6 +911,21 @@ open class NativeTest : Screens() {
         capture("thread-dark")
     }
 
+    @Test fun aSentMessageLeavesTheFieldThoughTheKeyboardStillMovesTheCaret() {
+        answering("cat")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        type("message", "q7xk2m")
+        val field = ui.onNodeWithTag("message").fetchSemanticsNode().config
+        val send = ui.onNodeWithTag("送信").fetchSemanticsNode().config
+        ui.runOnUiThread {
+            send[SemanticsActions.OnClick].action!!()
+            field[SemanticsActions.SetSelection].action!!(0, 0, false)
+        }
+        until { !m.talk(bot).running && m.talk(bot).history.any { it.text("text") == "q7xk2m" } }
+        assertEquals("", ui.onNodeWithTag("message").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    }
+
     private fun say(bot: String, text: String) {
         type("message", text)
         tap("送信")
@@ -2600,6 +2615,7 @@ open class NativeTest : Screens() {
 
     private fun havePc() {
         stage("on")
+        stage("reset")
         stage("edit")
         locks(true)
         ready()

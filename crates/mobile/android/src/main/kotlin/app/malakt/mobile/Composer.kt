@@ -91,8 +91,9 @@ fun Composer(
     val kept = m.drafts[key]
     if (kept != field.text && !(kept.isEmpty() && field.text == start)) field = TextFieldValue(kept, TextRange(kept.length))
     val put = { next: TextFieldValue ->
+        val written = next.text != field.text
         field = next
-        m.drafts[key] = next.text
+        if (written) m.drafts[key] = next.text
     }
     val files = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) m.run {
