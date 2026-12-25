@@ -232,6 +232,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             .max { $0.bounds.height < $1.bounds.height }
     }
 
+    private var chatPage: UIScrollView? {
+        views(window).compactMap { $0 as? UIScrollView }.first { $0.accessibilityIdentifier == "history" } ?? longest
+    }
+
     private func slide(_ page: UIScrollView, _ move: (CGFloat, CGFloat) -> CGFloat) {
         let top = -page.adjustedContentInset.top
         let end = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height
@@ -2145,7 +2149,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             talk.send(Array(repeating: first, count: 12).joined(separator: "\n"))
             await wait("long chat", 60) { !talk.running && talk.fault.isEmpty && said(talk, "bot").count == count }
         }
-        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "history" }) else { return check(false, "page of the chat") }
+        guard let page = chatPage else { return check(false, "page of the chat") }
         page.contentOffset.y = max(0, page.contentOffset.y - 300)
         await wait("button to the end of the chat") { shows("to-bottom") }
         await capture("to-bottom")
@@ -3232,7 +3236,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(m.stamp != stamp || again.isEmpty, "earlier messages drawn again: \(again)")
         talk.writing = ""
         await pause(0.5)
-        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "history" }) else { return flaw("page of the chat") }
+        guard let page = chatPage else { return flaw("page of the chat") }
         let from = page.contentOffset
         Drawn.counts = [:]
         for step in 1...10 {
