@@ -26,6 +26,12 @@ fi
 stage() {
   echo "$(date -u '+%T')  $*"
 }
+running() {
+  pgrep -f "/Devices/$device/.*/Malakt.app/Malakt" | tail -1 || true
+}
+crashes() {
+  find ~/Library/Logs/DiagnosticReports -name 'Malakt*.ips' -mmin -15 -exec grep -lF "$device" {} + 2>/dev/null | tail -1 || true
+}
 software_keyboard() {
   defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$device" '<dict><key>ConnectHardwareKeyboard</key><false/></dict>'
 }

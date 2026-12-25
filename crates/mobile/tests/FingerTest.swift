@@ -216,6 +216,14 @@ final class FingerTest: XCTestCase {
         up()
         up()
         down()
+        touch("page-nav:Ai")
+        touch("key")
+        wait("keyboard in the settings") { keyboard.exists }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 3))
+        aboveKeyboard("key")
+        wait("key below the search of the settings") { thing("key").frame.minY >= thing("設定を検索").frame.maxY }
+        down()
+        wait("keyboard put away by the settings") { !keyboard.exists }
         touch("dialog-close")
         wait("closed settings by the button") { !thing("dialog-title").exists }
         touch("設定")

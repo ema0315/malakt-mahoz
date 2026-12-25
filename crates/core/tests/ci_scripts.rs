@@ -901,6 +901,81 @@ fn the_own_mac_is_checked_before_anything_is_installed_or_removed() {
 
 #[cfg(unix)]
 #[test]
+fn the_own_mac_stays_awake_until_the_job_ends() {
+    let bin = tempfile::tempdir().unwrap();
+    let told = bin.path().join("told");
+    fake_command(
+        bin.path(),
+        "ps",
+        r#"case "$*" in
+  "-o comm= -p 4207") echo /k3vd/bin/Runner.Worker ;;
+  "-o comm= -p "*) echo /bin/bash ;;
+  "-o ppid= -p "*) echo "  4207" ;;
+esac"#,
+    );
+    fake_command(
+        bin.path(),
+        "caffeinate",
+        r#"echo "$*" >"$TOLD.new" && mv "$TOLD.new" "$TOLD""#,
+    );
+    let ran = clean("sh")
+        .arg(script("mac-awake.sh"))
+        .env("PATH", path_with(bin.path()))
+        .env("TOLD", &told)
+        .status()
+        .unwrap();
+    assert!(ran.success());
+    for _ in 0..200 {
+        if told.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read_to_string(told).unwrap(), "-ims -w 4207\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn phone_failures_show_only_the_app_in_the_simulator_of_the_ci() {
+    let bin = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let reports = home.path().join("Library/Logs/DiagnosticReports");
+    std::fs::create_dir_all(&reports).unwrap();
+    for (name, device) in [("k3vd", "Q7XK-2MVP"), ("m4tr", "W8PZ-5HKD")] {
+        let path = format!(r"\/Devices\/{device}\/data\/Malakt.app\/Malakt");
+        std::fs::write(reports.join(format!("Malakt-{name}.ips")), path).unwrap();
+    }
+    fake_command(
+        bin.path(),
+        "xcrun",
+        r#"echo '{"devices":{"k3vd.iOS-27-0":[{"name":"iPhone 17e","udid":"Q7XK-2MVP"}]}}'"#,
+    );
+    fake_command(
+        bin.path(),
+        "pgrep",
+        r#"grep -- "$2" <<END | cut -d ' ' -f 1
+31 /Devices/Q7XK-2MVP/data/Malakt.app/Malakt
+32 /Devices/W8PZ-5HKD/data/Malakt.app/Malakt
+END"#,
+    );
+    let ran = clean("bash")
+        .args(["-euo", "pipefail", "-c", r#". "$0"; running; crashes"#])
+        .arg(script("../crates/mobile/ios/simulator.sh"))
+        .arg("27")
+        .env("PATH", path_with(bin.path()))
+        .env("HOME", home.path())
+        .env_remove("RUNNER_ENVIRONMENT")
+        .output()
+        .unwrap();
+    let kept = reports.join("Malakt-k3vd.ips");
+    assert_eq!(
+        String::from_utf8(ran.stdout).unwrap(),
+        format!("31\n{}\n", kept.display())
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_job_waiting_for_the_own_mac_does_not_run_again() {
     let retry = checked_out(script("mac-retry.sh"));
     let (_, rest) = retry.split_once("--jq '.jobs[]").unwrap();

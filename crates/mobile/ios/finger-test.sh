@@ -29,7 +29,7 @@ move() {
     if [ "$still" -ge 150 ]; then
       stage "Stuck"
       uptime
-      pid=$(pgrep -x Malakt | tail -1 || true)
+      pid=$(running)
       if [ -n "$pid" ]; then sample "$pid" 2 -mayDie 2>/dev/null | grep -A70 'com.apple.main-thread' || true; fi
       pkill -9 -P "$run" -x xcodebuild || kill -9 "$run" || true
       break
