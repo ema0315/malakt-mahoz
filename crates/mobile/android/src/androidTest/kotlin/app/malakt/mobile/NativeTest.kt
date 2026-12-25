@@ -95,11 +95,9 @@ open class NativeTest : Screens() {
         ui.onNodeWithTag("message").assertTextContains(NAMELESS)
     }
 
-    @Test fun tabsComeBackInTheirOrderWithNamesAndFilters() {
-        write(CAT)
+    @Test fun aPaneIsSearchedAndTheTabStaysAsItWas() {
         on {
             window.go(Place("list", "all"))
-            window.ask("all", json("q" to "吾輩"))
             window.terminal.console.fill("tasks")
             shortcut(keyText("新しいタブ"))
         }
@@ -108,18 +106,41 @@ open class NativeTest : Screens() {
         tap("dialog-close")
         assertEquals(1, m.windows.size)
         assertEquals("tasks", m.window.terminal.console.input.text)
+    }
+
+    @Test fun aPickedPaneOpensInANewTab() {
         on { pickPane() }
         capture("pane-picker")
         tap("menu:タイマー")
         until { m.windows.size == 2 && m.window.place.kind == "timer" }
-        ui.onNodeWithTag("tab:0").performTouchInput { longClick() }
+    }
+
+    private fun aListAndATimer() {
+        write(CAT)
+        on {
+            window.go(Place("list", "all"))
+            window.ask("all", json("q" to "吾輩"))
+            addWindow(Place("timer"))
+        }
+    }
+
+    @Test fun aTabIsNamedAndItsNameIsCleared() {
+        aListAndATimer()
+        hold("tab:0")
         tap("menu:名前を変更")
         name("d3nx8b")
         assertEquals("d3nx8b", m.windows[0].name)
         on { naming = "tab:${windows[0].key}" }
         name("")
         assertEquals("", m.windows[0].name)
-        on { naming = "tab:${windows[0].key}" }
+    }
+
+    @Test fun tabsComeBackInTheirOrderWithNamesAndFilters() {
+        aListAndATimer()
+        on {
+            windows[0].terminal.console.fill("tasks")
+            naming = "tab:${windows[0].key}"
+        }
         name("k7vq2m")
         on { moveWindow(1, 0) }
         capture("tabs")
@@ -133,6 +154,11 @@ open class NativeTest : Screens() {
             assertEquals(listOf(Place()), list.back)
             assertEquals("", list.terminal.console.input.text)
         }
+    }
+
+    @Test fun closingATabShowsTheOneBesideIt() {
+        aListAndATimer()
+        on { moveWindow(1, 0) }
         tap("tab-close:0")
         assertEquals(Place("list", "all"), m.window.place)
         ui.onAllNodesWithText(CAT).onFirst().assertExists()
@@ -143,27 +169,64 @@ open class NativeTest : Screens() {
         ui.waitForIdle()
     }
 
-    @Test fun terminalsAreGatheredInAGroupAndClosedTogether() {
+    private fun threeTerminals(): Terminal {
+        on {
+            window.go(Place("terminal"))
+            repeat(2) { window.terminal.add(Console()) }
+        }
+        return m.window.terminal
+    }
+
+    private fun Terminal.gather(vararg gathered: Int): Int {
+        val tabs = gathered.map { panes[it].id }
+        val row = strip
+        on {
+            row.run(json("strip" to "new", "tab" to tabs.first()))
+            val group = row.groups.single().getInt("id")
+            row.run(json("strip" to "rename", "group" to group, "name" to "k7vq2m"))
+            for (tab in tabs.drop(1)) row.run(json("strip" to "join", "tab" to tab, "group" to group))
+        }
+        return row.groups.single().getInt("id")
+    }
+
+    @Test fun terminalsAreAddedAndGatheredInANewGroup() {
         on { window.go(Place("terminal")) }
         tap("pane-add")
         tap("pane-add")
         val terminal = m.window.terminal
-        val (first, second, third) = terminal.panes.map { it.id }
+        assertEquals(3, terminal.panes.size)
         hold("pane:0")
         tap("menu:新しいグループに追加")
         name("k7vq2m")
         assertEquals("k7vq2m", terminal.strip.groups.single().text("name"))
+        assertEquals(listOf(terminal.panes[0].id), terminal.strip.groups.single().strings("tabs"))
+    }
+
+    @Test fun aTerminalJoinsAGroupBesideItsLastTab() {
+        val terminal = threeTerminals()
+        val (first, second, third) = terminal.panes.map { it.id }
+        terminal.gather(0)
         hold("pane:2")
         tap("menu:グループに追加")
         tap("menu:k7vq2m")
         assertEquals(listOf(first, third, second), terminal.panes.map { it.id })
         assertEquals(third, terminal.pane.id)
         capture("terminal-group")
-        val group = terminal.strip.groups.single().getInt("id")
+    }
+
+    @Test fun aGroupOfTerminalsIsColored() {
+        val terminal = threeTerminals()
+        val group = terminal.gather(0, 2)
         hold("group:$group")
         tap("menu:色")
         tap("menu:青緑")
         assertEquals("teal", terminal.strip.groups.single().text("color"))
+    }
+
+    @Test fun aFoldedGroupHidesItsTerminalsAndIsPassedOver() {
+        val terminal = threeTerminals()
+        val second = terminal.panes[1].id
+        val group = terminal.gather(0, 2)
         tap("group:$group")
         assertEquals(second, terminal.pane.id)
         ui.onNodeWithTag("pane:0").assertDoesNotExist()
@@ -172,6 +235,13 @@ open class NativeTest : Screens() {
         on { shortcut(keyText("次のターミナル")) }
         assertEquals(second, terminal.pane.id)
         tap("group:$group")
+        ui.onNodeWithTag("pane:0").assertExists()
+    }
+
+    @Test fun aGroupIsClosedWithoutTheTerminalThatLeftIt() {
+        val terminal = threeTerminals()
+        val (first, second, third) = terminal.panes.map { it.id }
+        val group = terminal.gather(0, 2)
         hold("pane:0")
         tap("menu:グループから外す")
         assertEquals(listOf(third), terminal.strip.groups.single().strings("tabs"))
@@ -179,12 +249,14 @@ open class NativeTest : Screens() {
         tap("menu:グループを閉じる")
         assertEquals(setOf(first, second), terminal.panes.map { it.id }.toSet())
         assertTrue(terminal.strip.groups.isEmpty())
-        hold("pane:0")
-        tap("menu:新しいグループに追加")
-        name("w3p8zd")
-        hold("group:1")
+    }
+
+    @Test fun terminalsStayWhenTheirGroupIsTakenApart() {
+        val terminal = threeTerminals()
+        val group = terminal.gather(0)
+        hold("group:$group")
         tap("menu:グループを解除")
-        assertTrue(terminal.strip.groups.isEmpty() && terminal.panes.size == 2)
+        assertTrue(terminal.strip.groups.isEmpty() && terminal.panes.size == 3)
     }
 
     @Test fun aClosedTerminalWaitsInTheBackground() {
@@ -488,7 +560,7 @@ open class NativeTest : Screens() {
         until { title() == NAMELESS }
     }
 
-    @Test fun pluginsAndCommandsRunAndTicketsFinishTasks() {
+    @Test fun aPluginIsApprovedAndItsActionsAreAdded() {
         val task = write(CAT)
         on { settings("Plugins") }
         tap("plugin-switch:bundled")
@@ -497,26 +569,39 @@ open class NativeTest : Screens() {
         capture("plugins")
         assertEquals("copy", ask(screen("task", "id" to task)).rows("plugins").first().rows("actions").first().text("id"))
         assertTrue("task-markdown__checklist" in ask(native("console", "line" to "tools")).text("output"))
+    }
+
+    @Test fun theColumnOfAPluginCountsTheSubtasks() {
+        val task = write(CAT)
+        ask(native("plugin", "command" to "enable", "values" to json("id" to "bundled")))
         change("subtask", "id" to task, "text" to NAMELESS)
-        on {
-            layers.clear()
-            window.go(Place("list", "all"))
-        }
+        on { window.go(Place("list", "all")) }
         until { ui.onAllNodes(hasText("サブタスク", substring = true), true).fetchSemanticsNodes().any { "0/1" in it.config[SemanticsProperties.Text].joinToString() } }
         capture("columns")
-        on {
-            layers.clear()
-            window.go(Place("terminal"))
-        }
-        type("terminal-input", "tasks | grep 吾輩")
+    }
+
+    private fun runInTheTerminal(line: String): String {
+        on { window.go(Place("terminal")) }
+        type("terminal-input", line)
         tap("terminal-run")
-        until { !m.window.terminal.console.busy }
-        val printed = m.window.terminal.console.output
+        val terminal = m.window.terminal
+        until { !terminal.pane.busy && '\n' in terminal.console.output }
+        return terminal.console.output
+    }
+
+    @Test fun theOutputOfACommandGoesToTheNextOne() {
+        write(CAT)
+        val printed = runInTheTerminal("tasks | grep 吾輩")
         assertTrue(printed, "吾輩" in printed.substringAfter('\n'))
         capture("terminal")
-        type("terminal-input", "gh --version")
-        tap("terminal-run")
-        until { !m.window.terminal.pane.busy && "gh version" in m.window.terminal.console.output }
+    }
+
+    @Test fun ghRunsInTheTerminal() {
+        runInTheTerminal("gh --version")
+        until { "gh version" in m.window.terminal.console.output }
+    }
+
+    @Test fun aTicketFinishesItsTask() {
         val made = ask(native("console", "line" to "add 吾輩")).text("created")
         val issued = JSONObject(ask(native("console", "line" to "issue_ticket ${json("task_id" to made)}")).text("output")).getString("ticket")
         assertTrue("吾輩" in ask(native("console", "line" to "ticket $issued")).text("output"))
@@ -588,7 +673,7 @@ open class NativeTest : Screens() {
         assertEquals(listOf("note" to "ルーティン「t4hz9w」", "bot" to CAT), told.filter { it.first != "time" })
     }
 
-    @Test fun aPluginThatFailsLeavesTheTasksOpen() {
+    private fun aPluginThatFails(): JSONObject {
         write(CAT)
         val folder = File(app.cacheDir, "q7xk2mvp").apply { mkdirs() }
         File(folder, "plugin.toml").writeText(
@@ -611,6 +696,11 @@ open class NativeTest : Screens() {
         val made = ask(native("plugin", "command" to "install", "values" to json("path" to folder.path))).rows("packages").first { it.text("name") == "t4hz9w" }
         ask(native("plugin", "command" to "enable", "values" to json("id" to made.text("id"))))
         on { renew() }
+        return made
+    }
+
+    @Test fun thePlaceAndTheWordsOfAPluginAreShown() {
+        val made = aPluginThatFails()
         open("Plugins", "plugin-menu:${made.text("id")}")
         tap("plugin-menu:${made.text("id")}")
         tap("menu:詳細")
@@ -618,11 +708,20 @@ open class NativeTest : Screens() {
         ui.onNode(hasText(NAMELESS) and hasAnyAncestor(hasTestTag("plugin-about")), true).assertExists()
         ui.onNode(hasText(made.text("folder")) and hasAnyAncestor(hasTestTag("plugin-about")), true).assertExists()
         capture("plugin-about")
-        on { layers.clear() }
+    }
+
+    @Test fun aPluginThatFailsLeavesTheListOpen() {
+        aPluginThatFails()
         on { window.go(Place("list", "all")) }
         await("list-faults")
         ui.onNode(hasText("「w8dk3r」を作れませんでした", substring = true), true).assertExists()
+        ui.onAllNodesWithText(CAT, useUnmergedTree = true).onFirst().assertExists()
         capture("fault-list")
+    }
+
+    @Test fun aPluginThatFailsLeavesTheTaskOpen() {
+        aPluginThatFails()
+        on { window.go(Place("list", "all")) }
         ui.onAllNodesWithText(CAT, useUnmergedTree = true).onFirst().performClick()
         reach("field-fault")
         ui.onNodeWithTag("description").assertExists()
@@ -682,37 +781,53 @@ open class NativeTest : Screens() {
         InstrumentationRegistry.getInstrumentation().removeMonitor(chooser)
     }
 
-    @Test fun aKindThatIsAlwaysAllowedDoesNotAllowAnother() {
+    private fun echoing(): Talk {
         answering("echo")
-        val tasks = listOf(CAT, NAMELESS).map(::write)
-        val other = change("new_bot").text("id")
-        on { window.go(Place("bot", base.text("mainBotId"))) }
-        val talk = m.talk(m.base.text("mainBotId"))
-        fun ask(tool: String, id: String) {
-            type("message", json("tool" to tool, "args" to json("id" to id)).toString())
-            tap("送信")
-        }
-        fun left() = ask(screen("list", "scope" to "all")).rows("rows").map { it.text("id") }
-        ask("delete_task", tasks[0])
+        return chatOf(m.base.text("mainBotId"))
+    }
+
+    private fun askFor(tool: String, id: String) {
+        type("message", json("tool" to tool, "args" to json("id" to id)).toString())
+        tap("送信")
+    }
+
+    private fun answered(talk: Talk) {
+        assertEquals("", talk.fault)
+        assertEquals("bot", talk.history.last().text("kind"))
+    }
+
+    private fun left() = ask(screen("list", "scope" to "all")).rows("rows").map { it.text("id") }
+
+    private fun deleteAlways(talk: Talk) {
+        val task = write(CAT)
+        askFor("delete_task", task)
         await("pc-ask")
-        assertTrue(tasks[0] in left())
+        assertTrue(task in left())
         capture("confirm")
         tap("pc-always")
-        until { !talk.running && tasks[0] !in left() }
-        fun answered() {
-            assertEquals("", talk.fault)
-            assertEquals("bot", talk.history.last().text("kind"))
-        }
-        answered()
-        ask("delete_task", tasks[1])
-        until { !talk.running && tasks[1] !in left() }
-        answered()
-        ask("delete_ai_bot", other)
+        until { !talk.running && task !in left() }
+        answered(talk)
+    }
+
+    @Test fun aKindThatIsAlwaysAllowedIsNotAskedAgain() {
+        val talk = echoing()
+        deleteAlways(talk)
+        val task = write(NAMELESS)
+        askFor("delete_task", task)
+        until { !talk.running && task !in left() }
+        answered(talk)
+    }
+
+    @Test fun aKindThatIsAlwaysAllowedDoesNotAllowAnother() {
+        val other = change("new_bot").text("id")
+        val talk = echoing()
+        deleteAlways(talk)
+        askFor("delete_ai_bot", other)
         await("pc-ask")
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
         tap("pc-deny")
         until { !talk.running && talk.asks == null }
-        answered()
+        answered(talk)
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
     }
 
@@ -1175,50 +1290,86 @@ open class NativeTest : Screens() {
         say(bot, NAMELESS)
     }
 
-    @Test fun aMessageSentWhileTheBotThinksJoinsItsAnswer() {
-        ready()
-        stage("hold")
-        answering("hold")
-        val bot = m.base.text("mainBotId")
+    private fun chatOf(bot: String): Talk {
         on { openChat(bot) }
         val talk = m.talk(bot)
         until { talk.form != null }
+        return talk
+    }
+
+    private fun thinking(): Talk {
+        ready()
+        stage("hold")
+        answering("hold")
+        val talk = chatOf(m.base.text("mainBotId"))
         type("message", CAT)
         tap("送信")
         until { talk.writing == "名前は" }
+        return talk
+    }
+
+    private fun finish(talk: Talk) {
+        stage("go")
+        until { !talk.running }
+        assertEquals("", talk.fault)
+    }
+
+    private fun waitWith(talk: Talk, text: String) {
+        type("message", text)
+        await("送信")
+        assertFalse(shown("停止"))
+        tap("送信")
+        await("停止")
+        until { talk.rows.any { it.text("text") == text && it.optJSONObject("wait")?.rows("acts").orEmpty().isNotEmpty() } && talk.later.isEmpty() }
+    }
+
+    private fun asked(talk: Talk) = talk.history.filter { it.text("kind") == "me" }.map { it.text("text") }
+
+    @Test fun messagesSentWhileTheBotThinksJoinItsAnswer() {
+        val talk = thinking()
         assertTrue(shown("停止") && !shown("送信"))
-        for (text in listOf("どこで生れたか", "見当がつかぬ")) {
-            type("message", text)
-            await("送信")
-            assertFalse(shown("停止"))
-            tap("送信")
-            await("停止")
-            until { talk.rows.any { it.text("text") == text && it.optJSONObject("wait")?.rows("acts").orEmpty().isNotEmpty() } && talk.later.isEmpty() }
-        }
+        for (text in listOf("どこで生れたか", "見当がつかぬ")) waitWith(talk, text)
         assertEquals("", talk.fault)
         capture("chat-waiting")
+        finish(talk)
+        assertTrue(talk.later.isEmpty() && talk.rows.isEmpty())
+        assertEquals(listOf(CAT, "どこで生れたか", "見当がつかぬ"), asked(talk))
+        capture("chat-joined")
+    }
+
+    @Test fun aWaitingMessageIsCancelled() {
+        val talk = thinking()
+        for (text in listOf("どこで生れたか", "見当がつかぬ")) waitWith(talk, text)
         val last = talk.rows.last { it.text("kind") == "me" }
         on { talk.waiting(last, "cancel") }
         until { talk.rows.none { it.text("text") == "見当がつかぬ" } }
+        finish(talk)
+        assertEquals(listOf(CAT, "どこで生れたか"), asked(talk))
+    }
+
+    @Test fun aWaitingMessageIsSentNow() {
+        val talk = thinking()
+        waitWith(talk, "どこで生れたか")
         tap("waiting-now")
         until { talk.rows.any { it.text("text") == "どこで生れたか" && it.optJSONObject("wait") == null } && talk.running }
         until { talk.rows.last().text("kind") == "bot" }
         capture("chat-sent-now")
+        finish(talk)
+        assertEquals(listOf(CAT, "どこで生れたか"), asked(talk))
+        assertTrue(talk.history.any { it.text("kind") == "note" && it.text("text").startsWith("中止しました") })
+    }
+
+    @Test fun aBotGoesOnThinkingWhileAnotherChatIsOpen() {
+        val talk = thinking()
+        val bot = talk.bot
         tap("新しいチャット")
         until { m.talk(bot) !== talk && m.talk(bot).form != null }
         assertTrue(talk.running)
         on { openChat(bot, talk.id) }
         assertSame(talk, m.talk(bot))
-        type("message", "見当がつかぬ")
-        tap("送信")
-        until { talk.rows.any { it.optJSONObject("wait") != null } }
-        stage("go")
-        until { !talk.running }
-        assertEquals("", talk.fault)
-        assertTrue(talk.later.isEmpty() && talk.rows.isEmpty())
-        assertEquals(listOf(CAT, "どこで生れたか", "見当がつかぬ"), talk.history.filter { it.text("kind") == "me" }.map { it.text("text") })
-        assertTrue(talk.history.any { it.text("kind") == "note" && it.text("text").startsWith("中止しました") })
-        capture("chat-joined")
+        waitWith(talk, "見当がつかぬ")
+        finish(talk)
+        assertEquals(listOf(CAT, "見当がつかぬ"), asked(talk))
     }
 
     private fun written(name: String, write: (java.io.OutputStream) -> Unit): Uri {
@@ -1227,79 +1378,83 @@ open class NativeTest : Screens() {
         return Uri.fromFile(file)
     }
 
-    @Test fun picturesAndFilesAreSentWithAMessage() {
-        ready()
-        answering("cat")
-        val bot = m.base.text("mainBotId")
-        on { openChat(bot) }
-        val talk = m.talk(bot)
-        until { talk.form != null }
+    private fun aPicture() = written("q7xk2m.png") { out ->
+        val image = Bitmap.createBitmap(320, 200, Bitmap.Config.ARGB_8888)
+        image.eraseColor(0xFF2A7F8E.toInt())
+        image.compress(Bitmap.CompressFormat.PNG, 100, out)
+    }
+
+    private fun aText() = written("w8dk3r.txt") { it.write("名前はまだ無い。".toByteArray()) }
+
+    private fun attach(talk: Talk, vararg files: Uri) {
+        on { talk.attach(files.toList()) }
+        until { talk.files.size == files.size && talk.files.all { it.part != null } }
+    }
+
+    @Test fun thePlacesToAttachFromAreShown() {
+        chatOf(m.base.text("mainBotId"))
         tap("ファイルを添付")
         await("menu:写真")
         capture("attach-menu")
         ui.onNodeWithTag("menu:ファイル").assertExists()
-        on { layers.clear() }
-        val picture = written("q7xk2m.png") { out ->
-            val image = android.graphics.Bitmap.createBitmap(320, 200, android.graphics.Bitmap.Config.ARGB_8888)
-            image.eraseColor(0xFF2A7F8E.toInt())
-            image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-        }
-        val text = written("w8dk3r.txt") { it.write("名前はまだ無い。".toByteArray()) }
-        val extra = written("p4r7wd.txt") { it.write("とんと見当がつかぬ".toByteArray()) }
-        say(bot, CAT)
-        val kept = talk.id
-        on { talk.attach(listOf(text)) }
-        until { talk.files.singleOrNull()?.part != null }
-        on { m.startChat(bot) }
-        until { talk.form != null && talk.id != kept }
-        assertTrue(talk.files.isEmpty())
-        on { talk.attach(listOf(picture, text, extra)) }
-        until { talk.files.size == 3 && talk.files.all { it.part != null } }
+    }
+
+    @Test fun anAttachedFileIsTakenOff() {
+        val talk = chatOf(m.base.text("mainBotId"))
+        attach(talk, aPicture(), aText(), written("p4r7wd.txt") { it.write("とんと見当がつかぬ".toByteArray()) })
         ui.onAllNodesWithTag("ファイルを外す").onLast().performClick()
         until { talk.files.size == 2 }
-        on { m.openChat(bot, kept) }
+        assertEquals(listOf("q7xk2m.png", "w8dk3r.txt"), talk.files.map { it.name })
+        await("file:q7xk2m.png")
+        capture("attached")
+    }
+
+    @Test fun attachedFilesStayWithTheirChat() {
+        answering("cat")
+        val bot = m.base.text("mainBotId")
+        val talk = chatOf(bot)
+        say(bot, CAT)
+        val kept = talk.id
+        attach(talk, aText())
+        on { startChat(bot) }
+        until { talk.form != null && talk.id != kept }
+        assertTrue(talk.files.isEmpty())
+        attach(talk, aPicture(), aText())
+        on { openChat(bot, kept) }
         until { talk.form != null && talk.id == kept }
         assertEquals("w8dk3r.txt", talk.files.single().name)
         on { talk.drop(talk.files.single()) }
-        on { m.startChat(bot) }
+        on { startChat(bot) }
         until { talk.form != null && talk.id != kept }
         assertEquals(2, talk.files.size)
-        await("file:q7xk2m.png")
-        capture("attached")
+    }
+
+    @Test fun picturesAndFilesAreSentWithAMessage() {
+        answering("cat")
+        val bot = m.base.text("mainBotId")
+        val talk = chatOf(bot)
+        attach(talk, aPicture(), aText())
         say(bot, CAT)
-        assertEquals("", talk.fault)
         assertTrue(talk.files.isEmpty())
         await("file:w8dk3r.txt")
         val row = talk.history.first { it.text("kind") == "files" }
         assertEquals(listOf("q7xk2m.png", "w8dk3r.txt"), row.rows("rows").map { it.text("name") })
         capture("attached-sent")
-        on { act("theme", "value" to "dark") }
-        stage("hold")
-        answering("hold")
-        type("message", CAT)
-        tap("送信")
-        until { talk.writing == "名前は" }
-        on { talk.attach(listOf(text)) }
-        until { talk.files.singleOrNull()?.part != null }
+    }
+
+    @Test fun aFileSentWhileTheBotThinksWaitsWithItsMessage() {
+        change("theme", "value" to "dark")
+        val talk = thinking()
+        attach(talk, aText())
         tap("送信")
         until { talk.rows.any { it.rows("files").isNotEmpty() } }
         capture("attached-waiting-dark")
-        stage("go")
-        until { !talk.running }
-        assertEquals(2, talk.history.count { it.text("kind") == "files" })
+        finish(talk)
+        assertEquals(1, talk.history.count { it.text("kind") == "files" })
     }
 
     @Test fun anotherRequestSentWhileTheBotThinksIsAnsweredInItsOwnThread() {
-        ready()
-        stage("hold")
-        answering("hold")
-        val bot = m.base.text("mainBotId")
-        on { openChat(bot) }
-        val talk = m.talk(bot)
-        until { talk.form != null }
-        type("message", CAT)
-        tap("送信")
-        until { talk.writing == "名前は" }
+        val talk = thinking()
         type("message", "ニャーニャー泣いて")
         tap("送信")
         await("waiting-thread")
@@ -1816,50 +1971,80 @@ open class NativeTest : Screens() {
         assertEquals(rules, kept("rules").map { it.text("id") })
     }
 
-    @Test fun aConnectedCalendarGoesBackToItsWorkspace() {
+    private fun calDavCalendars() = ask(native("caldav", "command" to "list")).rows("accounts").flatMap { it.rows("calendars") }.associateBy { it.text("name") }
+
+    private fun connectCalDav(): String {
         fun place(name: String, read: Boolean) = json("href" to "/$name/", "name" to name, "read" to read)
-        fun calendars() = ask(native("caldav", "command" to "list")).rows("accounts").flatMap { it.rows("calendars") }.associateBy { it.text("name") }
         val found = json(
             "base" to "https://az5pk3.example/dav/", "user" to "h4n8wq", "addresses" to emptyList<String>(),
             "calendars" to listOf(place("c7ge82", false), place("k3vw9r", true)),
         )
         val account = ask(native("caldav", "command" to "add", "values" to json("found" to "$found", "chosen" to "[\"/c7ge82/\"]", "name" to "t8mz4q"))).text("added")
-        val own = calendars().getValue("c7ge82").text("workspace")
-        assertTrue(own.isNotEmpty())
-        assertTrue(calendars().getValue("k3vw9r").isNull("workspace"))
-        val id = calendars().getValue("c7ge82").text("id")
         on { refresh() }
+        return account
+    }
+
+    private fun marked(space: String, told: String) =
+        ui.onAllNodes(hasTestTag("space-sync:$space") and hasContentDescription(told, substring = true)).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun onlyAConnectedCalendarHasAMarkedWorkspace() {
+        connectCalDav()
+        val own = calDavCalendars().getValue("c7ge82").text("workspace")
+        assertTrue(own.isNotEmpty())
+        assertTrue(calDavCalendars().getValue("k3vw9r").isNull("workspace"))
         tap("メニュー")
-        val mark = { told: String -> ui.onAllNodes(hasTestTag("space-sync:$own") and hasContentDescription(told, substring = true)).fetchSemanticsNodes().isNotEmpty() }
-        until { mark("オンライン") }
+        until { marked(own, "オンライン") }
         assertEquals(1, ui.onAllNodes(SemanticsMatcher("sync of a workspace") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("space-sync:") == true }).fetchSemanticsNodes().size)
         capture("space-sync")
+    }
+
+    @Test fun aConnectedCalendarGoesBackToItsWorkspace() {
+        connectCalDav()
+        val (id, own) = calDavCalendars().getValue("c7ge82").let { it.text("id") to it.text("workspace") }
         open("Sync", "caldav")
         tap("caldav-on:$id")
-        assertTrue(calendars().getValue("c7ge82").isNull("workspace"))
+        assertTrue(calDavCalendars().getValue("c7ge82").isNull("workspace"))
         assertFalse(shown("caldav-link:$id"))
         tap("caldav-on:$id")
-        assertEquals(own, calendars().getValue("c7ge82").text("workspace"))
+        assertEquals(own, calDavCalendars().getValue("c7ge82").text("workspace"))
         capture("caldav")
-        on { layers.clear() }
-        until { mark("パスワードかトークンを入力し直してください") }
+    }
+
+    @Test fun aFailedSyncIsMarkedUntilTheNextOneSucceeds() {
+        val account = connectCalDav()
+        val own = calDavCalendars().getValue("c7ge82").text("workspace")
+        val failed = "パスワードかトークンを入力し直してください"
+        tap("メニュー")
+        until { marked(own, "オンライン") }
+        tap("space-sync:$own")
+        until { marked(own, failed) }
         capture("space-sync-fault")
         tap("space-sync:$own")
-        until { mark("パスワードかトークンを入力し直してください") }
+        until { marked(own, failed) }
         fun heard(before: JSONObject, now: JSONObject) = on { accounts.hears(json(account to before), json(account to now)) }
         val healthy = json("syncing" to false)
         heard(healthy, healthy)
         heard(healthy, json("syncing" to true))
-        assertTrue(mark("パスワードかトークンを入力し直してください"))
+        assertTrue(marked(own, failed))
         heard(json("syncing" to true), healthy)
-        until { mark("オンライン") }
+        until { marked(own, "オンライン") }
+    }
+
+    @Test fun aConnectedCalendarMovesToANewWorkspace() {
+        connectCalDav()
+        val (id, own) = calDavCalendars().getValue("c7ge82").let { it.text("id") to it.text("workspace") }
         open("Sync", "caldav")
         tap("caldav-link:$id")
         tap("menu:新しいワークスペース")
-        assertFalse(calendars().getValue("c7ge82").text("workspace") in setOf("", own))
+        assertFalse(calDavCalendars().getValue("c7ge82").text("workspace") in setOf("", own))
+    }
+
+    @Test fun aCalDavAccountIsRemovedWithItsCalendars() {
+        val account = connectCalDav()
+        open("Sync", "caldav")
         tap("caldav-remove:$account")
         tap("confirm")
-        assertTrue(calendars().isEmpty())
+        assertTrue(calDavCalendars().isEmpty())
     }
 
     @Test fun anArtifactKeepsItsTextAndIsShownAsAPage() {
@@ -2483,33 +2668,56 @@ open class NativeTest : Screens() {
         until { m.remote.pcs.isEmpty() }
     }
 
+    private fun service() = m.minds[m.mindKey()]?.said?.obj("service")?.text("id")
+
+    private fun setOnThePc(set: Seat.() -> Unit, done: () -> Boolean) {
+        on { Seat(this).set() }
+        until(done)
+    }
+
+    private fun aiOfThePc() {
+        havePc()
+        on { settings("AiModel") }
+        await("service")
+        await("model")
+    }
+
     @Test fun theModelOfThePcIsShownAndChosenOnThePhone() {
         havePc()
-        val bot = m.base.text("mainBotId")
-        on { openChat(bot) }
+        on { openChat(base.text("mainBotId")) }
         until { ui.onAllNodesWithText("n3v8qd").fetchSemanticsNodes().isNotEmpty() }
         capture("mirror-bot")
         tap("model")
         tap("model:w5t2kr")
         until { ui.onAllNodesWithText("w5t2kr").fetchSemanticsNodes().isNotEmpty() }
-        on { settings("AiModel") }
-        await("service")
-        await("model")
+    }
+
+    @Test fun theDepthAndTheSpeedOfThePcAreChosenInTheSettings() {
+        aiOfThePc()
         tap("effort:high")
         until { minds() == "high" }
         tap("fast:on")
         until { knob("fast") == "on" }
         capture("mirror-ai")
         assertTrue(ui.onAllNodesWithTag("setting:AiServer").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun aLocalServiceOfThePcShowsItsServer() {
+        aiOfThePc()
         val before = m.stamp
         tap("service")
         tap("service:local")
-        until { m.minds[m.mindKey()]?.said?.obj("service")?.text("id") == "local" }
+        until { service() == "local" }
         await("text:AiServer")
         await("key-state")
         assertTrue(ui.onAllNodesWithTag("setting:AiEffort").fetchSemanticsNodes().isEmpty())
         assertEquals(before, m.stamp)
         capture("mirror-local")
+    }
+
+    @Test fun theServerOfALocalServiceOfThePcIsChosen() {
+        aiOfThePc()
+        setOnThePc({ service("local") }) { service() == "local" }
         tap("server:http://w8r3kd.example:11434")
         until { m.minds[m.mindKey()]?.said?.obj("rows")?.obj("AiServer")?.text("value") == "http://w8r3kd.example:11434" }
         tap("server-search")
@@ -2517,10 +2725,19 @@ open class NativeTest : Screens() {
         tap("service:claude")
         until { ui.onAllNodesWithTag("setting:AiServer").fetchSemanticsNodes().isEmpty() }
         await("setting:AiEffort")
-        on { layers.clear() }
+    }
+
+    private fun tunedChatOfThePc() {
+        havePc()
         on { openChat(base.text("mainBotId")) }
         await("effort")
-        ui.onNodeWithTag("effort").assertContentDescriptionEquals("モデルの設定: high · Fast")
+        setOnThePc({ effort("high") }) { minds() == "high" }
+        setOnThePc({ param("fast", "on") }) { knob("fast") == "on" }
+        tuned("high · Fast")
+    }
+
+    @Test fun theSettingsOfTheModelOfThePcAreChosenInTheChat() {
+        tunedChatOfThePc()
         tap("effort")
         capture("model-settings")
         tap("menu:1M")
@@ -2528,10 +2745,14 @@ open class NativeTest : Screens() {
         tap("effort")
         tap("menu:Fast")
         tuned("high · 1M")
+    }
+
+    @Test fun theSettingsOfTheModelOfThePcAreShownInTheDark() {
+        tunedChatOfThePc()
         on { act("theme", "value" to "dark") }
         tap("effort")
+        await("menu:1M")
         capture("model-settings-dark")
-        on { layers.clear() }
     }
 
     @Test fun theDepthsOfALocalModelAreOnlyTheOnesItHas() {
@@ -2576,43 +2797,74 @@ open class NativeTest : Screens() {
         on { layers.clear() }
     }
 
-    @Test fun everythingAChatOfThePcHoldsIsShownAndCanBeOpened() {
+    private fun aChatOfThePc(): Talk {
         havePc()
         val chat = stage("turns").text("chat")
         val bot = m.base.text("mainBotId")
         until { ask(screen("chats", "q" to "")).rows("rows").any { it.text("id") == chat } }
         on { openChat(bot, chat) }
         await("choices")
+        return m.talk(bot)
+    }
+
+    private fun seen(tag: String) = ui.onNodeWithTag("history").performScrollToNode(hasTestTag(tag))
+
+    @Test fun everythingAChatOfThePcHoldsIsShown() {
+        aChatOfThePc()
         capture("turns-end")
-        val seen = { tag: String -> ui.onNodeWithTag("history").performScrollToNode(hasTestTag(tag)) }
         seen("refs")
         until { ui.onAllNodesWithTag("file:h7wq3z.bmp", true).fetchSemanticsNodes().any { it.size.width == it.size.height } }
         capture("turns")
+        ui.onNodeWithText("（編集済み）", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun aPictureInAChatOfThePcOpensInAnotherApp() {
+        aChatOfThePc()
+        seen("refs")
+        await("file:h7wq3z.bmp")
         val chooser = InstrumentationRegistry.getInstrumentation().addMonitor(IntentFilter(Intent.ACTION_CHOOSER), null, true)
         hold("file:h7wq3z.bmp")
         capture("picture-menu")
         tap("menu:ほかのアプリで開く")
         until { chooser.hits == 1 }
         InstrumentationRegistry.getInstrumentation().removeMonitor(chooser)
-        ui.onNodeWithText("（編集済み）", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun whatAChatOfThePcNoLongerHasIsTold() {
+        val talk = aChatOfThePc()
+        seen("refs")
         tap("ref:k92cvb")
-        until { m.talk(bot).fault == "タスク「k92cvb」は削除されています" }
-        on { talk(bot).fault = "" }
+        until { talk.fault == "タスク「k92cvb」は削除されています" }
+        on { talk.fault = "" }
         tap("file:b8nq3v.txt")
         until { "b8nq3v.txt" in m.layers.notice?.text.orEmpty() }
+    }
+
+    @Test fun theAgentsOfAChatOfThePcAreShownInTheDark() {
+        aChatOfThePc()
         seen("agents")
         ui.onNodeWithText("y9fz3w", useUnmergedTree = true).assertExists()
         on { act("theme", "value" to "dark") }
         capture("turns-dark")
+    }
+
+    @Test fun theAnswerOfAnAgentOfThePcIsOpened() {
+        aChatOfThePc()
         seen("replied")
         tap("open:Claude Code の返事")
         ui.onAllNodesWithText("どこで生れたか").onLast().assertExists()
         capture("turns-talk")
-        on { layers.clear() }
+    }
+
+    @Test fun theWorkOfAnAgentOfThePcGoesOnInATerminal() {
+        aChatOfThePc()
+        seen("replied")
         tap("continue-run")
         until { m.window.place.kind == "terminal" && (m.window.terminal.pane as? Far)?.terminal != null }
-        on { openChat(bot, chat) }
-        await("history")
+    }
+
+    @Test fun aTaskInAChatOfThePcIsOpened() {
+        aChatOfThePc()
         seen("refs")
         tap("ref:q7xk2m")
         until { m.window.task.isNotEmpty() }
@@ -3237,52 +3489,95 @@ open class NativeTest : Screens() {
         assertTrue(prefs.getLong("last.$mine.tick", 0) > 0)
     }
 
-    @Test fun calendarEventsAreWrittenReadAndChanged() = withCalendar { calendar ->
+    @Test fun aWholeDayEventIsWrittenAndRead() = withCalendar { calendar ->
         val resolver = app.contentResolver
         val day = LocalDate.now().plusDays(33)
         val whole = json("title" to CAT, "description" to NAMELESS, "start" to "$day", "due" to "${day.plusDays(1)}")
         val event = writeEvent(resolver, calendar, whole, "")
         assertEquals(whole.with("id" to event, "alarms" to JSONArray()).toString().length, events(resolver, calendar).single().toString().length)
         assertEquals(listOf("$day", "${day.plusDays(1)}"), events(resolver, calendar).single().let { listOf(it.text("start"), it.text("due")) })
+    }
+
+    @Test fun aWholeDayBecomesAnHourOfTheSameEvent() = withCalendar { calendar ->
+        val resolver = app.contentResolver
+        val day = LocalDate.now().plusDays(33)
+        val whole = json("title" to CAT, "description" to NAMELESS, "start" to "$day", "due" to "${day.plusDays(1)}")
+        val event = writeEvent(resolver, calendar, whole, "")
         val timed = whole.with("start" to "$day 13:25", "due" to "$day 14:40")
         assertEquals(event, writeEvent(resolver, calendar, timed, event))
         val updated = events(resolver, calendar, setOf(event)).single()
         assertEquals(listOf(CAT, NAMELESS, "$day 13:25", "$day 14:40"), listOf("title", "description", "start", "due").map(updated::text))
+    }
+
+    @Test fun anEventYearsAheadIsReadWithItsAlarm() = withCalendar { calendar ->
+        val resolver = app.contentResolver
+        val day = LocalDate.now().plusDays(33)
+        val whole = json("title" to CAT, "description" to NAMELESS, "start" to "$day", "due" to "${day.plusDays(1)}")
+        val event = writeEvent(resolver, calendar, whole, "")
         val far = writeEvent(resolver, calendar, whole.with("start" to "${day.plusYears(6)}", "due" to "${day.plusYears(6)}"), "", listOf(10))
         assertEquals(listOf(event, far), events(resolver, calendar).map { it.text("id") })
         assertEquals("[10]", events(resolver, calendar).last().getJSONArray("alarms").toString())
     }
 
-    @Test fun eachRoundOfARepeatingEventIsReadAndChangedAlone() = withCalendar { calendar ->
-        val resolver = app.contentResolver
-        val day = LocalDate.now()
-        fun at(date: LocalDate) = date.atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val series = resolver.insert(Events.CONTENT_URI, ContentValues().apply {
+    private fun weekly(calendar: String): List<String> {
+        fun at(days: Long) = LocalDate.now().plusDays(days).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val series = app.contentResolver.insert(Events.CONTENT_URI, ContentValues().apply {
             put(Events.CALENDAR_ID, calendar.toLong())
             put(Events.TITLE, CAT)
-            put(Events.DTSTART, at(day.minusDays(7)))
+            put(Events.DTSTART, at(-7))
             put(Events.EVENT_TIMEZONE, ZoneId.systemDefault().id)
             put(Events.DURATION, "PT1H")
             put(Events.RRULE, "FREQ=WEEKLY;COUNT=5")
         })!!.lastPathSegment
-        fun rounds(vararg links: String) = events(resolver, calendar, links.toSet()).map { listOf(it.text("id"), it.text("title"), it.text("start"), it.text("due")) }
-        val (before, now, later) = listOf(-7L, 0L, 7L).map { "occurrence.${at(day.plusDays(it))}.$series" }
-        assertEquals(listOf(listOf(now, CAT, "$day 09:00", "$day 10:00")), rounds())
-        assertEquals(listOf(before, now), rounds(before).map { it[0] })
-        val moved = json("title" to NAMELESS, "description" to "", "start" to "$day 11:00", "due" to "$day 11:30")
-        repeat(2) { assertEquals(now, writeEvent(resolver, calendar, moved, now)) }
-        assertEquals(listOf(before, now, later).map { listOf(it, if (it == now) NAMELESS else CAT) }, rounds(before, later).map { it.take(2) }.sortedBy { it[0] })
-        assertEquals(listOf(listOf(now, NAMELESS, "$day 11:00", "$day 11:30")), rounds())
+        return listOf(-7L, 0L, 7L).map { "occurrence.${at(it)}.$series" }
     }
 
-    @Test fun aCalendarAndAWorkspaceAreSyncedBothWaysAndLetGo() = withCalendar { calendar ->
-        val resolver = app.contentResolver
-        val name = resolver.query(Calendars.CONTENT_URI, arrayOf(Calendars.CALENDAR_DISPLAY_NAME), "_id=?", arrayOf(calendar), null)!!.use { it.moveToFirst(); it.getString(0) }
+    private fun rounds(calendar: String, vararg links: String) =
+        events(app.contentResolver, calendar, links.toSet()).map { listOf(it.text("id"), it.text("title"), it.text("start"), it.text("due")) }
+
+    @Test fun eachRoundOfARepeatingEventIsRead() = withCalendar { calendar ->
+        val day = LocalDate.now()
+        val (before, now) = weekly(calendar)
+        assertEquals(listOf(listOf(now, CAT, "$day 09:00", "$day 10:00")), rounds(calendar))
+        assertEquals(listOf(before, now), rounds(calendar, before).map { it[0] })
+    }
+
+    @Test fun aRoundOfARepeatingEventIsChangedAlone() = withCalendar { calendar ->
+        val day = LocalDate.now()
+        val (before, now, later) = weekly(calendar)
+        val moved = json("title" to NAMELESS, "description" to "", "start" to "$day 11:00", "due" to "$day 11:30")
+        repeat(2) { assertEquals(now, writeEvent(app.contentResolver, calendar, moved, now)) }
+        assertEquals(listOf(before, now, later).map { listOf(it, if (it == now) NAMELESS else CAT) }, rounds(calendar, before, later).map { it.take(2) }.sortedBy { it[0] })
+        assertEquals(listOf(listOf(now, NAMELESS, "$day 11:00", "$day 11:30")), rounds(calendar))
+    }
+
+    private fun calendarTasks() = ask(native("home")).rows("tasks")
+
+    private fun aSpace(): String {
         val space = change("new_workspace").text("id")
         change("rename_workspace", "id" to space, "text" to "m5zx82")
+        return space
+    }
+
+    private fun anEvent(calendar: String): String {
         val day = LocalDate.now().plusDays(2)
-        val event = writeEvent(resolver, calendar, json("title" to CAT, "description" to "", "start" to "$day 14:00", "due" to "$day 15:00"), "")
-        fun tasks() = ask(native("home")).rows("tasks")
+        return writeEvent(app.contentResolver, calendar, json("title" to CAT, "description" to "", "start" to "$day 14:00", "due" to "$day 15:00"), "")
+    }
+
+    private fun syncedTask(calendar: String): String {
+        app.getSharedPreferences("agenda", 0).edit().putString(mine, JSONArray(listOf(json("calendar" to calendar, "space" to aSpace()))).toString()).commit()
+        anEvent(calendar)
+        open("Sync", "calendar")
+        tap("calendar-sync")
+        until { calendarTasks().any { it.text("title") == CAT } }
+        return calendarTasks().single { it.text("title") == CAT }.text("id")
+    }
+
+    @Test fun aCalendarIsPairedWithAWorkspace() = withCalendar { calendar ->
+        val resolver = app.contentResolver
+        val name = resolver.query(Calendars.CONTENT_URI, arrayOf(Calendars.CALENDAR_DISPLAY_NAME), "_id=?", arrayOf(calendar), null)!!.use { it.moveToFirst(); it.getString(0) }
+        val space = aSpace()
+        anEvent(calendar)
         open("Sync", "calendar")
         tap("calendar-start")
         until { ui.onAllNodes(hasTestTag("calendar-sync")).fetchSemanticsNodes().isNotEmpty() }
@@ -3295,23 +3590,34 @@ open class NativeTest : Screens() {
         tap("menu:m5zx82")
         capture("calendar")
         tap("calendar-sync")
-        until { tasks().any { it.text("title") == CAT } }
-        val task = tasks().single { it.text("title") == CAT }.text("id")
+        until { calendarTasks().any { it.text("title") == CAT } }
+        val task = calendarTasks().single { it.text("title") == CAT }.text("id")
         val form = ask(native("edit", "kind" to "task", "id" to task)).obj("values")
+        val day = LocalDate.now().plusDays(2)
         assertEquals(listOf("$day 14:00", "$day 15:00", space), listOf("start", "due", "workspace").map(form::text))
+    }
+
+    @Test fun aChangedTaskGoesToItsEvent() = withCalendar { calendar ->
+        val task = syncedTask(calendar)
+        val event = events(app.contentResolver, calendar).single().text("id")
+        val form = ask(native("edit", "kind" to "task", "id" to task)).obj("values")
         ask(native("save", "kind" to "task", "id" to task, "original" to form, "values" to form.with("title" to NAMELESS)))
         tap("calendar-sync")
-        until { events(resolver, calendar).single().text("title") == NAMELESS }
+        until { events(app.contentResolver, calendar).single().text("title") == NAMELESS }
         tap("calendar-sync")
-        assertEquals(1, tasks().size)
-        assertEquals(event, events(resolver, calendar).single().text("id"))
+        assertEquals(1, calendarTasks().size)
+        assertEquals(event, events(app.contentResolver, calendar).single().text("id"))
+    }
+
+    @Test fun theTasksAndTheEventsStayWhenACalendarIsLetGo() = withCalendar { calendar ->
+        syncedTask(calendar)
         tap("calendar-remove:$calendar")
         capture("calendar-remove")
         tap("confirm")
         until { !shown("calendar-list:$calendar") }
         assertFalse(shown("calendar-sync"))
-        assertEquals(1, tasks().size)
-        assertEquals(1, events(resolver, calendar).size)
+        assertEquals(1, calendarTasks().size)
+        assertEquals(1, events(app.contentResolver, calendar).size)
     }
 
     private fun promoted(): Boolean {
