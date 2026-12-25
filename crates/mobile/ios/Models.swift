@@ -1,13 +1,12 @@
 import SwiftUI
 
-private let FIRST = "claude"
-
 struct Served {
     let row: Record
     let own: Connection
     let ready: Bool
     let model: String
     let effort: String
+    var kept = true
 
     var id: String { row.selfID }
     var kind: String { row.text("kind") }
@@ -143,15 +142,49 @@ extension Mobile {
         (row.text("kind") == "custom" ? connection(row).called : nil) ?? row.text("name")
     }
 
-    func ready(_ row: Record, _ config: Connection) -> Bool {
+    private func judge(_ row: Record, _ config: Connection) -> Record {
+        let signed = ((try? connections.plan(profile)) ?? nil) != nil
+        let key = [row.text("kind"), config.endpoint, config.model, config.provider ?? "-", "\(!config.token.isEmpty)", "\(signed)"].joined(separator: "\n")
+        if let kept = verdicts[key] { return kept }
+        let said = (try? Rust.call("", ["judge": "link", "link": config.link(row.text("kind")), "signed": signed])) ?? [:]
+        verdicts[key] = said
+        return said
+    }
+
+    func ready(_ row: Record, _ config: Connection) -> Bool { judge(row, config).flag("ready") }
+
+    fileprivate func placed(_ talk: Talk?) -> Served {
+        let pick = talk?.pick ?? [:]
+        let insists = talk?.insists ?? false
+        let key = [pick.text("service"), pick.text("model"), pick.text("effort"), "\(insists)"].joined(separator: "\n")
+        if let kept = places[key] { return kept }
+        let services = services()
+        var sure = true
+        var signed = false
         do {
-            try config.validate()
-            switch row.text("kind") {
-            case "plan": return try connections.plan(profile) != nil
-            case "api": return !config.token.isEmpty
-            default: return true
-            }
-        } catch { return false }
+            signed = try connections.plan(profile) != nil
+            for row in services { _ = try connections.option(profile, row.selfID, services) }
+        } catch { sure = false }
+        var links: [String: Connection] = [:]
+        let rows = services.map { row -> Record in
+            let own = connection(row)
+            links[row.selfID] = own
+            return [
+                "id": row.selfID, "effort": row.flag("effort"), "free": row.flag("free"), "depths": row.rows("depths").map(\.selfID),
+                "told": (listed(own)?.depths ?? [:]).mapValues { $0.map(\.selfID) }, "link": own.link(row.text("kind")),
+            ]
+        }
+        let seats = base.obj("seats")
+        let wish: Record = [
+            "service": pick.text("service"), "model": pick.text("model"), "effort": pick.text("effort"), "insists": insists,
+            "wanted": wanted, "standard": standard, "efforts": seats.obj("efforts"), "earlier": seats.text("earlier"),
+        ]
+        let said = (try? Rust.call("", ["judge": "seat", "services": rows, "signed": signed, "wish": wish])) ?? [:]
+        let row = services.first { $0.selfID == said.text("service") } ?? [:]
+        let own = links[row.selfID] ?? Connection.make(row)
+        let served = Served(row: row, own: own, ready: said.flag("ready"), model: said.text("model"), effort: said.text("effort"), kept: said.flag("kept"))
+        if sure { places[key] = served }
+        return served
     }
 
     private func listKey(_ config: Connection) -> String { "\(profile).\(config.selection(services())).\(config.agent ? base.text("agentAt") : config.endpoint)" }
@@ -243,15 +276,7 @@ extension Mobile {
         }
     }
 
-    private func lists(_ row: Record, _ config: Connection) -> Bool {
-        switch row.text("kind") {
-        case "plan": return ((try? connections.plan(profile)) ?? nil) != nil
-        case "api": return !config.token.isEmpty
-        case "local": return config.endpoint.hasPrefix("https://") || config.endpoint.hasPrefix("http://")
-        case "custom": return config.endpoint.hasPrefix("https://")
-        default: return ready(row, config)
-        }
-    }
+    private func lists(_ row: Record, _ config: Connection) -> Bool { judge(row, config).flag("lists") }
 
     func lists(_ config: Connection) -> Bool {
         if mind(config) != nil { return true }
@@ -350,16 +375,6 @@ extension Mobile {
         }
     }
 
-    func depth(_ service: String, _ model: String) -> String {
-        let seats = base.obj("seats")
-        let own = seats.obj("efforts").text("\(service):\(model)")
-        return own.isEmpty ? seats.text("earlier") : own
-    }
-
-    func ready(_ service: String) -> Bool {
-        services().first { $0.selfID == service }.map { ready($0, connection($0)) } ?? false
-    }
-
     func botPick(_ bot: String) -> Record { base.obj("seats").obj("bots").obj(bot) }
 
     func seatAsk(_ entries: [String: Any?] = [:]) -> Record {
@@ -437,20 +452,7 @@ extension Mobile {
 
     private var place: String { mind ?? talk.map { m.mindKey($0.bot, $0.id) } ?? m.mindKey() }
 
-    func served() -> Served {
-        if m.mirrored { return m.servedByPc(place) }
-        let services = m.services()
-        let chosen = talk?.chosen.text("service") ?? ""
-        let current = m.standard
-        let standard = !m.wanted.isEmpty ? m.wanted : current.isEmpty ? FIRST : current
-        let wanted = chosen.isEmpty ? standard : chosen
-        let row = services.first { $0.selfID == wanted } ?? services.first ?? [:]
-        let own = m.connection(row)
-        let model = [talk?.chosen.text("model") ?? "", own.model].first { !$0.isEmpty } ?? ""
-        let effort = [talk?.chosen.text("effort") ?? "", m.depth(row.selfID, model), "default"].first { !$0.isEmpty } ?? ""
-        let offered = m.offers(row, own, model, effort)
-        return Served(row: row, own: own, ready: m.ready(row, own), model: model, effort: offered ? effort : "default")
-    }
+    func served() -> Served { m.mirrored ? m.servedByPc(place) : m.placed(talk) }
 
     func service(_ id: String) {
         if m.mirrored { return m.askMind(place, ["service": id]) }

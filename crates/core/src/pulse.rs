@@ -6,6 +6,8 @@ use crate::{Changes, Error, Id, Result, Store};
 
 pub const EXPIRE_EVERY: i64 = 60 * 60;
 
+const CLAIM_MS: i64 = 15 * 60 * 1000;
+
 pub const CHECK_IN_TITLE: &str = "毎日の声かけ";
 
 pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と明日が期限のタスク、期限を過ぎたタスク、\
@@ -131,8 +133,12 @@ pub struct Made {
     pub error: Option<String>,
 }
 
-pub fn check_in_key(bot: &str) -> String {
+fn check_in_key(bot: &str) -> String {
     format!("ai.bot.check_in.{bot}")
+}
+
+fn check_in_claim(bot: &str) -> String {
+    format!("ai.bot.check_in.claim.{bot}")
 }
 
 fn changed_on(bot: &AiBot, day: &str) -> bool {
@@ -230,11 +236,8 @@ impl Store {
         let (day, time) = now
             .split_once(' ')
             .ok_or_else(|| Error::Invalid(format!("日時が正しくありません: {now}")))?;
-        for bot in self.ai_bots()? {
-            if self.check_in_due(&bot, day, time)? && runs(self, &bot.id, None) {
-                self.set_setting(&check_in_key(&bot.id), Some(day))?;
-                return Ok(Some(Begun { bot, routine: None }));
-            }
+        if let Some(bot) = self.take_check_in(day, time, |s, bot| runs(s, bot, None))? {
+            return Ok(Some(Begun { bot, routine: None }));
         }
         let next = self.next_routine_of(now, |s, r| runs(s, &r.bot_id, Some(&r.id)))?;
         let routine = match next {
@@ -254,7 +257,54 @@ impl Store {
         }))
     }
 
-    pub fn check_in_due(&mut self, bot: &AiBot, day: &str, time: &str) -> Result<bool> {
+    pub fn take_check_in(
+        &mut self,
+        day: &str,
+        time: &str,
+        runs: impl Fn(&Store, &str) -> bool,
+    ) -> Result<Option<AiBot>> {
+        let begun = self.begin_check_in(day, time, crate::now_ms(), runs)?;
+        if let Some(bot) = &begun {
+            self.end_check_in(&bot.id, day, true)?;
+        }
+        Ok(begun)
+    }
+
+    pub fn begin_check_in(
+        &mut self,
+        day: &str,
+        time: &str,
+        now_ms: i64,
+        runs: impl Fn(&Store, &str) -> bool,
+    ) -> Result<Option<AiBot>> {
+        for bot in self.ai_bots()? {
+            if !self.check_in_due(&bot, day, time)?
+                || self.check_in_running(&bot.id, now_ms)?
+                || !runs(self, &bot.id)
+            {
+                continue;
+            }
+            self.set_setting(&check_in_claim(&bot.id), Some(&now_ms.to_string()))?;
+            return Ok(Some(bot));
+        }
+        Ok(None)
+    }
+
+    pub fn end_check_in(&mut self, bot: &str, day: &str, done: bool) -> Result<()> {
+        if done {
+            self.set_setting(&check_in_key(bot), Some(day))?;
+        }
+        self.set_setting(&check_in_claim(bot), None)
+    }
+
+    fn check_in_running(&self, bot: &str, now_ms: i64) -> Result<bool> {
+        let since = self.setting(&check_in_claim(bot))?;
+        Ok(since
+            .and_then(|at| at.parse::<i64>().ok())
+            .is_some_and(|at| now_ms - at < CLAIM_MS))
+    }
+
+    fn check_in_due(&mut self, bot: &AiBot, day: &str, time: &str) -> Result<bool> {
         let Some(at) = bot.check_in.as_deref().filter(|at| *at <= time) else {
             return Ok(false);
         };
@@ -327,6 +377,41 @@ mod tests {
             .unwrap();
         assert!(!s.check_in_due(&bot, "2026-07-11", "10:00").unwrap());
         assert!(s.check_in_due(&bot, "2026-07-12", "09:00").unwrap());
+    }
+
+    #[test]
+    fn a_check_in_that_began_is_left_alone_until_it_ends_or_its_claim_expires() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = timed(&mut s, "09:00");
+        let begin = |s: &mut Store, at| {
+            s.begin_check_in("2026-07-11", "09:00", at, |_, _| true)
+                .unwrap()
+                .map(|bot| bot.id)
+        };
+        assert_eq!(begin(&mut s, 0), Some(bot.id.clone()));
+        assert_eq!(begin(&mut s, CLAIM_MS - 1), None);
+        assert_eq!(begin(&mut s, CLAIM_MS), Some(bot.id.clone()));
+        s.end_check_in(&bot.id, "2026-07-11", false).unwrap();
+        assert_eq!(begin(&mut s, CLAIM_MS), Some(bot.id.clone()));
+        s.end_check_in(&bot.id, "2026-07-11", true).unwrap();
+        assert_eq!(begin(&mut s, CLAIM_MS * 2), None);
+    }
+
+    #[test]
+    fn every_bot_with_a_time_is_taken_once_a_day() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bots = [timed(&mut s, "09:00").id, timed(&mut s, "09:00").id];
+        s.create_ai_bot("h8mk45", "").unwrap();
+        let mut take = |day| {
+            std::iter::from_fn(|| s.take_check_in(day, "09:00", |_, _| true).unwrap())
+                .map(|bot| bot.id)
+                .collect::<Vec<_>>()
+        };
+        let first = take("2026-07-11");
+        assert_eq!(first.len(), 2);
+        assert!(bots.iter().all(|bot| first.contains(bot)));
+        assert!(take("2026-07-11").is_empty());
+        assert_eq!(take("2026-07-12").len(), 2);
     }
 
     #[test]

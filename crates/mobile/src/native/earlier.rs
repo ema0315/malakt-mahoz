@@ -14,8 +14,8 @@ use serde_json::{json, Value};
 
 use super::seat::EARLIER_EFFORT;
 use super::{
-    automation, bot_daily, bot_model, form, invalid, optional, save, save_settings, settings_form,
-    Form, Kind, Values,
+    automation, bot_model, form, invalid, optional, save, save_settings, settings_form, Form, Kind,
+    Values,
 };
 
 #[derive(Deserialize)]
@@ -256,9 +256,6 @@ fn bot(s: &mut Store, id: Option<&str>, v: &Values) -> Result<String> {
     s.update_ai_bot(&id, &patch)?;
     if let Some(model) = empty("botModel") {
         s.set_setting(&bot_model(&id), model.as_deref())?;
-    }
-    if let Some(daily) = v.get("daily") {
-        s.set_setting(&bot_daily(&id), flag(daily)?.then_some("1"))?;
     }
     Ok(id)
 }

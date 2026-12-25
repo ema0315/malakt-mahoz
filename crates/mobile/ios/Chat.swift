@@ -1414,11 +1414,6 @@ extension Mobile {
         return (listed(own)?.depths[model] ?? row.rows("depths")).map { ($0.selfID, $0.text("name")) }
     }
 
-    func offers(_ row: Record, _ own: Connection, _ model: String, _ effort: String) -> Bool {
-        if row.flag("free") && listed(own)?.depths[model] == nil { return true }
-        return levels(row, own, model).contains { $0.0 == effort }
-    }
-
     func depths(_ served: Served) -> [(String, String)] {
         told(served.own) ?? levels(served.row, served.own, served.model)
     }

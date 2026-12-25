@@ -7,7 +7,6 @@ import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
-import java.net.URI
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -41,17 +40,11 @@ data class Connection(
         else -> options.firstOrNull { endpoint.isNotBlank() && it.text("url") == endpoint }?.text("id") ?: "custom"
     }
 
+    fun link(kind: String) = json("kind" to kind, "endpoint" to endpoint, "model" to model, "provider" to provider, "key" to token.isNotEmpty())
+
     fun validate() {
-        require(model.isNotBlank()) { "モデルを選んでください" }
-        if (plan) {
-            require(endpoint == planEndpoint && token.isEmpty()) { "ChatGPT アカウントでサインインしてください" }
-            return
-        }
-        if (agent) return
-        val uri = runCatching { URI(endpoint) }.getOrNull()
-        require(uri != null && (uri.scheme == "https" || provider == "local" && uri.scheme == "http") && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.query == null && uri.fragment == null) {
-            "サーバーの URL を確かめてください"
-        }
+        val fault = JSONObject(Main.call("", json("judge" to "link", "link" to link("")).toString())).text("fault")
+        require(fault.isEmpty()) { fault }
     }
 
     companion object {

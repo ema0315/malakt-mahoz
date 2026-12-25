@@ -1,6 +1,7 @@
 package app.malakt.mobile
 
 import android.net.Uri
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -78,7 +79,8 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     private var round = 0
     private var after: (() -> Unit)? = null
     private val home = m.profile
-    private var insists = false
+    var insists by mutableStateOf(false)
+        private set
     private val owns get() = !form?.rows("history").isNullOrEmpty()
     var pick by mutableStateOf(m.botPick(bot))
         private set
@@ -90,11 +92,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
 
     private fun picked() = form?.takeIf { owns }?.optJSONObject("ai") ?: m.botPick(bot)
 
-    val asked: JSONObject
-        get() {
-            val service = pick.text("service")
-            return if (service.isEmpty() || insists || m.ready(service)) pick else JSONObject()
-        }
+    private val asked get() = if (served().kept) pick else JSONObject()
 
     fun choose(vararg entries: Pair<String, Any?>) {
         val before = asked
@@ -118,6 +116,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         if (form == null && !running) read()
     }
 
+    val placed = derivedStateOf { m.placed(this) }
     val seat = Seat(m, this)
     val usage = Usage(m, this)
     fun served() = seat.served()

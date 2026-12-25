@@ -17,7 +17,7 @@ use malakt_ai::{
 };
 use malakt_core::{
     download, lock, now_ms,
-    pulse::{check_in_key, Pulse, CHECK_IN_PROMPT, CHECK_IN_TITLE, REPEAT_PLACE},
+    pulse::{check_in_notice, Pulse, CHECK_IN_PROMPT, CHECK_IN_TITLE, REPEAT_PLACE},
     routine::Next,
     timing::{PrJob, PrTimes},
     view,
@@ -36,10 +36,6 @@ fn dated(s: &Store) -> malakt_core::Result<Option<String>> {
             let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
             parts.join("/")
         }))
-}
-
-fn enabled(s: &Store, key: &str) -> Result<bool> {
-    Ok(s.setting(key)?.as_deref() == Some("1"))
 }
 
 pub(in crate::native) fn jobs(s: &Store) -> malakt_core::Result<Value> {
@@ -254,65 +250,39 @@ fn uses_agent(v: &Values) -> Result<bool> {
         .any(super::agent::is_agent))
 }
 
-const CLAIM_MS: i64 = 15 * 60 * 1000;
-
-fn in_flight(s: &Store, claim: &str) -> malakt_core::Result<bool> {
-    Ok(s.setting(claim)?
-        .and_then(|at| at.parse::<i64>().ok())
-        .is_some_and(|at| now_ms() - at < CLAIM_MS))
-}
-
 fn daily(s: &mut Store, now: &str, mut v: Values, reach: &dyn Reach) -> Result<Value> {
     let (day, time) = now.split_once(' ').context("時刻を取得できません")?;
-    for bot in s.ai_bots()? {
-        let key = check_in_key(&bot.id);
-        if !enabled(s, &format!("mobile.daily.{}", bot.id))? || !s.check_in_due(&bot, day, time)? {
-            continue;
-        }
-        as_bot(&mut v, &bot.id)?;
-        v.remove("bots");
-        validate(&v)?;
-        let mut draft = open(s, &bot.id, None, None, None)?;
-        draft["shown"] = json!(CHECK_IN_TITLE);
-        v.insert("pc".into(), String::new());
-        v.insert(answer::READS.into(), "true".into());
-        let claim = format!("mobile.daily.claim.{}", bot.id);
-        let claimed = lock::write_while_unlocked(s, |s| {
-            if s.setting(&key)?.is_some_and(|last| last.as_str() >= day)
-                || in_flight(s, &claim)?
-                || s.ai_bot(&bot.id)? != bot
-                || s.setting(&format!("mobile.daily.{}", bot.id))?.as_deref() != Some("1")
-            {
-                return Ok(false);
-            }
-            s.set_setting(&claim, Some(&now_ms().to_string()))?;
-            Ok(true)
-        })?;
-        if !claimed {
-            return Ok(json!({}));
-        }
-        let answered = answer::alone(s, draft, &v, CHECK_IN_PROMPT.into(), None, reach);
-        if answered.is_ok() {
-            s.set_setting(&key, Some(day))?;
-        }
-        s.set_setting(&claim, None)?;
-        let chat = answered?;
-        let title = format!("{} からの声かけ", bot.name);
-        let chat_id = chat["id"].as_str().context("会話を取得できません")?;
-        let excerpt = chat["history"]
-            .as_array()
-            .and_then(|h| h.last())
-            .and_then(|m| m["t"].as_str())
-            .unwrap_or_default()
-            .chars()
-            .take(120)
-            .collect::<String>();
-        if lock::allows_outside(s, now_ms() / 1000)? {
-            s.add_bot_check_in_notice(&title, &excerpt, chat_id, &format!("{key}.{day}"))?;
-        }
-        return Ok(json!({"changed":true,"message":title}));
+    let begun =
+        lock::write_while_unlocked(s, |s| s.begin_check_in(day, time, now_ms(), |_, _| true))?;
+    let Some(bot) = begun else {
+        return Ok(json!({}));
+    };
+    let answered = check_in(s, &bot.id, &mut v, reach);
+    s.end_check_in(&bot.id, day, answered.is_ok())?;
+    let chat = answered?;
+    let title = check_in_notice(&bot.name, false);
+    let id = chat["id"].as_str().context("会話を取得できません")?;
+    let said = chat["history"]
+        .as_array()
+        .and_then(|h| h.last())
+        .and_then(|m| m["t"].as_str())
+        .unwrap_or_default();
+    let excerpt = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    if lock::allows_outside(s, now_ms() / 1000)? {
+        s.add_bot_check_in_notice(&title, &excerpt, id, &format!("check_in:{id}"))?;
     }
-    Ok(json!({}))
+    Ok(json!({"changed":true,"message":title}))
+}
+
+fn check_in(s: &mut Store, bot: &str, v: &mut Values, reach: &dyn Reach) -> Result<Value> {
+    as_bot(v, bot)?;
+    v.remove("bots");
+    validate(v)?;
+    let mut draft = open(s, bot, None, None, None)?;
+    draft["shown"] = json!(CHECK_IN_TITLE);
+    v.insert("pc".into(), String::new());
+    v.insert(answer::READS.into(), "true".into());
+    answer::alone(s, draft, v, CHECK_IN_PROMPT.into(), None, reach)
 }
 
 struct Whichever<'a> {
@@ -657,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn daily_check_in_requires_consent_and_only_reads_with_tools_once_a_day() {
+    fn daily_check_in_needs_only_the_time_of_the_bot_and_only_reads_with_tools_once_a_day() {
         use malakt_core::{bots::BotPatch, TaskDraft};
         let mut s = Store::open_in_memory().unwrap();
         let bot = s.create_ai_bot("rpi3sn", "me5m2t").unwrap();
@@ -681,15 +651,6 @@ mod tests {
             ("endpoint".into(), "".into()),
             ("model".into(), "j62uaz".into()),
         ]);
-        daily(
-            &mut s,
-            "2026-07-11 09:00",
-            v.clone(),
-            &played(|_, _| unreachable!()),
-        )
-        .unwrap();
-        s.set_setting(&format!("mobile.daily.{}", bot.id), Some("1"))
-            .unwrap();
         s.set_setting(&format!("mobile.model.{}", bot.id), Some("gw5e8k"))
             .unwrap();
         daily(
@@ -728,7 +689,9 @@ mod tests {
             &played(|_, _| unreachable!()),
         )
         .unwrap();
-        assert_eq!(s.notices(10).unwrap().len(), 1);
+        let notices = s.notices(10).unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].headline(), "rpi3sn から");
         let next = daily(
             &mut s,
             "2026-07-12 09:00",
@@ -751,8 +714,6 @@ mod tests {
             },
         )
         .unwrap();
-        s.set_setting(&format!("mobile.daily.{}", bot.id), Some("1"))
-            .unwrap();
         let v = Values::from([
             ("token".into(), "q3v7hb".into()),
             ("endpoint".into(), "".into()),
@@ -807,8 +768,6 @@ mod tests {
             },
         )
         .unwrap();
-        s.set_setting(&format!("mobile.daily.{}", bot.id), Some("1"))
-            .unwrap();
         let v = Values::from([
             ("token".into(), "y8c5rt".into()),
             ("endpoint".into(), "".into()),
@@ -924,8 +883,6 @@ mod tests {
             },
         )
         .unwrap();
-        s.set_setting(&format!("mobile.daily.{}", bot.id), Some("1"))
-            .unwrap();
         let bots = json!({
             &bot.id: {"endpoint":"g4t8zp","model":"u7k3bn","token":"","selectedModel":"true"}
         });
