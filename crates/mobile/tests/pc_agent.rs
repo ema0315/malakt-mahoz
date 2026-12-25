@@ -198,7 +198,7 @@ fn asking_for_the_models_again_reads_them_anew_on_the_pc() {
 
 #[test]
 fn a_pc_removed_while_its_agent_answers_stops_the_agent_and_is_left() {
-    let mut room = room();
+    let room = room();
     room.far.front.hold.store(true, Ordering::SeqCst);
     let chat = conversation(&room.s, &room.bot, None).unwrap();
     let id = chat["id"].as_str().unwrap().to_owned();

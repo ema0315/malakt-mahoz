@@ -3392,15 +3392,13 @@ impl Session {
         if worker.update(cx, |w, cx| w.answer_edits(cx) || w.send_next_queued(cx)) {
             return;
         }
-        if self.parallel[ix].done {
-            if worker.read(cx).unsaved {
-                let (id, json) = {
-                    let w = worker.read(cx);
-                    (w.conversation.clone(), w.chat_json())
-                };
-                if self.save_setting(&chat_key(&id), &json, cx) {
-                    worker.update(cx, |w, _| w.unsaved = false);
-                }
+        if self.parallel[ix].done && worker.read(cx).unsaved {
+            let (id, json) = {
+                let w = worker.read(cx);
+                (w.conversation.clone(), w.chat_json())
+            };
+            if self.save_setting(&chat_key(&id), &json, cx) {
+                worker.update(cx, |w, _| w.unsaved = false);
             }
         }
     }
@@ -8842,7 +8840,7 @@ impl Session {
         });
         self.agent_wait.poke();
         cx.notify();
-        return true;
+        true
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -9439,7 +9437,7 @@ impl Session {
         &mut self,
         args: &Value,
         cx: &mut Context<Self>,
-    ) -> Result<(String, Vec<(AgentPlan, String, String)>), String> {
+    ) -> Result<(String, AgentStarts), String> {
         let jobs = malakt_ai::agent::jobs(args)?;
         let text = |key: &str| {
             args.get(key)
@@ -11642,6 +11640,7 @@ fn find_local(config: &AiConfig, url: &str) -> local::Found {
     )
 }
 
+type AgentStarts = Vec<(AgentPlan, String, String)>;
 type NamedModels = Vec<(String, Option<String>)>;
 
 fn read_models(

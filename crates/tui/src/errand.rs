@@ -21,6 +21,8 @@ const KEY_WAIT_SECS: i64 = 60;
 
 pub type End = Result<Vec<Value>, String>;
 
+type Read = dyn Fn(&Watched) -> Result<Snapshot, Missed> + Send + Sync;
+
 pub enum Told {
     Ask(String, Sender<End>),
     Checked(Vec<Value>, End),
@@ -30,7 +32,7 @@ pub enum Told {
 
 #[derive(Clone)]
 pub struct Eyes {
-    pub read: Arc<dyn Fn(&Watched) -> Result<Snapshot, Missed> + Send + Sync>,
+    pub read: Arc<Read>,
     pub me: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     pub key: Arc<dyn Fn(&Seat) -> bool + Send + Sync>,
 }

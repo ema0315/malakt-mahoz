@@ -195,7 +195,7 @@ impl Own {
                 id,
                 values,
                 comment,
-            } => return Ok(chat::arrange(s, &id, values, comment)?),
+            } => chat::arrange(s, &id, values, comment)?,
             Self::Console { line, values } => console::run(s, &line, &values, &crate::gh::run)?,
         })
     }

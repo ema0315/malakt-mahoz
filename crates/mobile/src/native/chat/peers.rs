@@ -331,7 +331,6 @@ mod tests {
                 Ok(replies.next().unwrap())
             });
             let done = respond_with(&mut self.s, original, values, Some(talks), &sends);
-            drop(sends);
             (done.unwrap(), seen)
         }
     }

@@ -34,6 +34,7 @@ struct Ticket {
     by: String,
 }
 
+type Held = Rc<RefCell<HashMap<String, HashMap<u64, Task<()>>>>>;
 type Turns = Arc<Mutex<HashMap<String, u64>>>;
 
 #[derive(Default)]
@@ -88,7 +89,7 @@ impl Bridge {
         let asking = Asking::default();
         let moves = asking.clone();
         cx.spawn(async move |cx| {
-            let held: Rc<RefCell<HashMap<String, HashMap<u64, Task<()>>>>> = Rc::default();
+            let held: Held = Rc::default();
             let mut last = 0;
             while let Ok(order) = inbox.recv().await {
                 open(&moves).heard += 1;
