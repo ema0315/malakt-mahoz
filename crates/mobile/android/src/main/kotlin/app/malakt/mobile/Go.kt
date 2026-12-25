@@ -125,8 +125,7 @@ fun Mobile.deleteTasks(ids: List<String>, shared: Boolean = false) {
             Btn("キャンセル") { layers.close(layer) }
             if (linked) Btn("このワークスペースから外す") {
                 layers.close(layer)
-                for (id in ids) act("unlink", "id" to id, "workspace" to here)
-                gone()
+                act("unlink_tasks", "ids" to ids, "workspace" to here) { gone() }
             }
             Btn("削除する", fill = Fill.Danger, tag = "confirm") {
                 layers.close(layer)

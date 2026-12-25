@@ -143,8 +143,7 @@ extension Mobile {
                 if linked {
                     Btn("このワークスペースから外す") {
                         self.layers.close(layer)
-                        for id in ids { self.act("unlink", ["id": id, "workspace": here]) }
-                        gone()
+                        self.act("unlink_tasks", ["ids": ids, "workspace": here]) { _ in gone() }
                     }
                 }
                 Btn("削除する", fill: .danger, tag: "confirm") {

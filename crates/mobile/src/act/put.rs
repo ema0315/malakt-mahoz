@@ -1,4 +1,5 @@
 use malakt_core::{
+    act::Act,
     alert::Standard,
     bots::BotPatch,
     catch::CatchPatch,
@@ -14,7 +15,7 @@ use malakt_core::{
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
-use super::{done, invalid, toggle, NEW_PERSON};
+use super::{done, invalid, toggle};
 use crate::native;
 
 #[derive(Clone, Copy, Deserialize)]
@@ -267,22 +268,23 @@ fn caught(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
 }
 
 fn person(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
+    let id = id.to_owned();
     match key {
         "name" => {
-            let note = s
-                .people()?
-                .into_iter()
-                .find(|p| p.id == id)
-                .map(|p| p.note)
-                .unwrap_or_default();
-            s.update_person(id, &read::<String>(value)?, &note)?;
-            Ok(())
+            let text = read(value)?;
+            Act::RenamePerson { id, text }.run(s)?;
         }
-        "scope" => s.set_person_workspaces(id, &read::<Vec<Id>>(value)?),
-        _ => Err(invalid(
-            "この項目は変えられませんでした。画面を開き直してください",
-        )),
+        "scope" => {
+            let workspaces = read(value)?;
+            Act::PersonScope { id, workspaces }.run(s)?;
+        }
+        _ => {
+            return Err(invalid(
+                "この項目は変えられませんでした。画面を開き直してください",
+            ))
+        }
     }
+    Ok(())
 }
 
 fn bot(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
@@ -355,10 +357,7 @@ pub fn make(s: &mut Store, kind: Kind, workspace: Option<&str>) -> Result<Value>
             let made = s.create_catch_rule("")?;
             (made.id, made.name)
         }
-        Kind::Person => {
-            let made = s.create_person(NEW_PERSON, false)?;
-            (made.id, made.name)
-        }
+        Kind::Person => return Ok(json!(Act::AddPerson.run(s)?)),
         Kind::Bot => {
             let made = s.create_ai_bot("", "")?;
             (made.id, made.name)
@@ -378,7 +377,9 @@ pub fn drop(s: &mut Store, kind: Kind, id: &str) -> Result<Value> {
         Kind::Routine => s.delete_routine(id)?,
         Kind::Schedule => s.delete_schedule(id)?,
         Kind::Catch => s.delete_catch_rule(id)?,
-        Kind::Person => s.delete_person(id)?,
+        Kind::Person => {
+            Act::DeletePerson { id: id.to_owned() }.run(s)?;
+        }
         Kind::Bot => s.delete_ai_bot(id)?,
         Kind::Settings | Kind::Focus => {
             return Err(invalid(

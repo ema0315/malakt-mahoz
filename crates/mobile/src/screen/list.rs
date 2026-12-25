@@ -6,7 +6,7 @@ use malakt_core::{
     act::{self, Quick},
     columns::{self, Column},
     estimate::elapsed_label,
-    search, timing,
+    timing,
     view::{self, AssigneeFilter, ListQuery, ListRow, Priority, Sort, Tab, TimeFilter, Timing},
     Id, Role, Scope, Status, Task, Workspace,
 };
@@ -377,48 +377,21 @@ pub fn list(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
     let place = target_of(&query.scope).and_then(|id| ctx.space(id));
     let tasks = ctx.s.listed_tasks(scope_of(&query.scope))?;
     let filters = query.filters();
-    let name = |id: &str| ctx.person_name(id);
-    let texts = if filters.q.trim().is_empty() {
-        None
-    } else {
-        let mut index = search::Index::default();
-        Some(index.texts(
-            &tasks,
-            &ctx.s.inner_texts()?,
-            search::people_key(&ctx.people),
-            &|id| {
-                ctx.people
-                    .iter()
-                    .find(|p| p.id == id)
-                    .map_or_else(String::new, |p| p.name.clone())
-            },
-        ))
-    };
-    let timing = Timing {
-        workspaces: &ctx.workspaces,
-        standard: ctx.standard,
-        now: malakt_core::now_ms(),
-    };
-    let hits = view::apply_timed(
-        &tasks,
-        &filters,
-        ctx.me(),
-        &name,
-        &timing,
-        texts.as_deref().map(Vec::as_slice),
-    );
     let active = filters.active_count() > 0;
-    let outline = match place {
-        Some(space) => view::outline(
-            &tasks,
-            &hits,
-            &ctx.workspaces,
-            &space.id,
-            &query.open,
-            active,
-        ),
-        None => view::Outline::flat(hits),
-    };
+    let (counts, outline) = view::Listing::default().read(&view::Source {
+        tasks: &tasks,
+        inner_texts: ctx.s.searched_texts(&filters)?.as_ref(),
+        people: &ctx.people,
+        self_id: ctx.me(),
+        timing: Timing {
+            workspaces: &ctx.workspaces,
+            standard: ctx.standard,
+            now: malakt_core::now_ms(),
+        },
+        query: &filters,
+        root: place.map(|space| space.id.as_str()),
+        open: &query.open,
+    });
     let columns = columns::saved(ctx.s)?;
     let shown: Vec<Column> = columns
         .iter()
@@ -461,31 +434,20 @@ pub fn list(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
             }
         })
         .collect();
-    let counts = view::counts(&tasks, ctx.me());
     let tabs: Vec<Value> = [
-        (Tab::Open, "circle-dot", "未完了"),
-        (Tab::Closed, "circle-check", "完了"),
-        (Tab::Others, "users", "担当外"),
+        (Tab::Open, "circle-dot"),
+        (Tab::Closed, "circle-check"),
+        (Tab::Others, "users"),
     ]
     .into_iter()
-    .map(|(tab, icon, name)| {
+    .map(|(tab, icon)| {
         json!({
-            "id":tab.key(),"icon":icon,"name":name,
+            "id":tab.key(),"icon":icon,"name":tab.label(),
             "count":counts.of(tab),"on":filters.tab == tab
         })
     })
     .collect();
-    let empty = if tasks.is_empty() {
-        "まだタスクがありません"
-    } else if active {
-        "条件に合うタスクはありません。"
-    } else {
-        match filters.tab {
-            Tab::Open => "未完了のタスクはありません。",
-            Tab::Closed => "完了したタスクはありません。",
-            Tab::Others => "担当外のタスクはありません。",
-        }
-    };
+    let empty = view::empty_text(&tasks, &filters);
     let title = match scope_of(&query.scope) {
         Scope::All => "すべてのタスク".into(),
         Scope::Unfiled => "未所属のタスク".into(),

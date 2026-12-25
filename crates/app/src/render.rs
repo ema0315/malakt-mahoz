@@ -3682,17 +3682,7 @@ impl MainView {
                 .py_8()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child(if self.tasks.is_empty() {
-                    "まだタスクがありません"
-                } else if active > 0 {
-                    "条件に合うタスクはありません。"
-                } else {
-                    match self.query.tab {
-                        Tab::Open => "未完了のタスクはありません。",
-                        Tab::Closed => "完了したタスクはありません。",
-                        Tab::Others => "担当外のタスクはありません。",
-                    }
-                })
+                .child(view::empty_text(&self.tasks, &self.query))
                 .when(active > 0, |d| {
                     d.child(feel::gloss(
                         button("clear-filters")
@@ -3769,7 +3759,7 @@ impl MainView {
                     .child(tab(
                         "tab-open",
                         "circle-dot",
-                        "未完了",
+                        Tab::Open.label(),
                         self.counts.open,
                         Tab::Open,
                         self,
@@ -3778,7 +3768,7 @@ impl MainView {
                     .child(tab(
                         "tab-closed",
                         "circle-check",
-                        "完了",
+                        Tab::Closed.label(),
                         self.counts.closed,
                         Tab::Closed,
                         self,
@@ -3787,7 +3777,7 @@ impl MainView {
                     .child(tab(
                         "tab-others",
                         "users",
-                        "担当外",
+                        Tab::Others.label(),
                         self.counts.others,
                         Tab::Others,
                         self,
@@ -8057,7 +8047,7 @@ impl MainView {
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.write(cx, |s| s.delete_person(&id));
+                                this.act(Act::DeletePerson { id: id.clone() }, cx);
                             })),
                     )),
             );
@@ -8822,11 +8812,7 @@ impl MainView {
             .collect()
     }
 
-    #[cfg(test)]
-    pub(crate) fn current_settings(
-        &self,
-        cx: &App,
-    ) -> Vec<(&'static str, &'static str, &'static str)> {
+    pub fn current_settings(&self, cx: &App) -> Vec<(&'static str, &'static str, &'static str)> {
         self.customize_settings(cx)
             .into_iter()
             .map(|s| (s.section.page().label(), s.section.label(), s.name))

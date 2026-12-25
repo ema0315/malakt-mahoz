@@ -4,8 +4,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use anyhow::Result;
 use malakt_core::{
-    act::{self, NEW_PERSON},
-    archive,
+    act, archive,
     artifact::{Kind, NEW_TITLE},
     bots::BotPatch,
     columns::{self, Column},
@@ -39,10 +38,6 @@ pub enum Act {
     Redo,
     Theme {
         value: String,
-    },
-    WorkspaceBasis {
-        id: Id,
-        value: Option<String>,
     },
     StandardBasis {
         value: String,
@@ -179,19 +174,8 @@ fn import(s: &mut Store, place: Option<&str>, path: &Path) -> Result<Value> {
         }));
     }
     let batch = intake::read_file(path, &intake::FileOptions::default())?;
-    let made = match place {
-        Some(_) => None,
-        None => Some(s.create_workspace(None, batch.source.label())?.id),
-    };
-    let report = match s.import_batch(place.or(made.as_deref()), &batch) {
-        Ok(report) => report,
-        Err(error) => {
-            if let Some(id) = made {
-                s.delete_workspace(&id)?;
-            }
-            return Err(error.into());
-        }
-    };
+    let name = batch.source.label();
+    let report = act::from_outside(s, |s| act::import(s, place, name, &batch))?;
     Ok(json!({"notice":report.summary(batch.source)}))
 }
 
@@ -265,10 +249,6 @@ impl Act {
                 s.set_setting("theme", Some(&value))?;
                 done()
             }
-            Act::WorkspaceBasis { id, value } => {
-                s.set_workspace_time_basis(&id, value.as_deref().and_then(Basis::parse))?;
-                Ok(json!({"readPr":""}))
-            }
             Act::StandardBasis { value } => {
                 s.set_time_basis_standard(Basis::parse(&value).unwrap_or_default())?;
                 Ok(json!({"readPr":""}))
@@ -302,10 +282,7 @@ impl Act {
                 let made = s.create_artifact(task.as_deref(), &title, kind, &body)?;
                 Ok(json!({"id":made.id}))
             }
-            Act::SaveSpace(saved) => {
-                saved.save(s)?;
-                notice("ワークスペースの設定を保存しました。")
-            }
+            Act::SaveSpace(saved) => Ok(json!(saved.save(s)?)),
             Act::AddIcon { path } => {
                 let png = malakt_ai::picture::shrink_file_to(Path::new(&path), CUSTOM_ICON_PX)
                     .map_err(Error::Invalid)?;

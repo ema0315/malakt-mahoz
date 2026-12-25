@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+cd "$(git rev-parse --show-toplevel)"
+git -c core.quotePath=false diff --cached --name-only --diff-filter=d -- '*.rs' ':(exclude)vendor' |
+  tr '\n' '\0' | xargs -0 rustfmt --edition 2021 --check --

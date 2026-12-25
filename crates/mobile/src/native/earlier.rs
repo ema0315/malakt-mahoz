@@ -1,11 +1,12 @@
 use malakt_core::{
+    act::Act,
     bots::{BotPatch, Motion},
     catch::CatchPatch,
+    defaults::WorkspaceSettings,
     model::{DueRule, TaskDefaults},
     routine::RoutinePatch,
     schedule::SchedulePatch,
     skills::SkillPatch,
-    timing::Basis,
     view, Error, Result, Store,
 };
 use serde::Deserialize;
@@ -167,33 +168,43 @@ fn workspace(s: &mut Store, id: Option<&str>, v: &Values) -> Result<String> {
     let id = match id {
         Some(id) => {
             if let Some(name) = get("name") {
-                s.rename_workspace(id, name)?;
+                let (id, text) = (id.to_owned(), name.to_owned());
+                Act::RenameWorkspace { id, text }.run(s)?;
             }
             if let Some(parent) = get("parent") {
-                s.move_workspace(id, optional(parent).as_deref())?;
+                let act = Act::PlaceWorkspace {
+                    id: id.to_owned(),
+                    parent: optional(parent),
+                    at: usize::MAX,
+                };
+                act.run(s)?;
             }
             id.to_owned()
         }
         None => {
             let parent = get("parent").and_then(optional);
-            let name = get("name").unwrap_or("新規ワークスペース");
-            s.create_workspace(parent.as_deref(), name)?.id
+            let made = Act::NewWorkspace { parent }.run(s)?;
+            let id = made.id.unwrap_or_default();
+            if let Some(name) = get("name") {
+                let (id, text) = (id.clone(), name.to_owned());
+                Act::RenameWorkspace { id, text }.run(s)?;
+            }
+            id
         }
     };
-    if let Some(date) = get("date") {
-        s.set_workspace_date(&id, optional(date).as_deref())?;
-    }
     if let Some(basis) = get("basis") {
-        s.set_workspace_time_basis(&id, Basis::parse(basis))?;
+        let (id, value) = (id.clone(), optional(basis));
+        Act::WorkspaceBasis { id, value }.run(s)?;
     }
-    let before = s.task_defaults(&id)?;
+    let opened = s.workspace_settings(&id)?;
+    let before = opened.defaults.clone();
     let mut next = TaskDefaults {
         assignee_ids: get("people").map_or(before.assignee_ids.clone(), ids),
         due_time: get("time").map_or(before.due_time.clone(), str::to_owned),
         categories: get("labels").map_or(before.categories.clone(), lines),
         description: get("description").map_or(before.description.clone(), str::to_owned),
         link_workspace_ids: get("links").map_or(before.link_workspace_ids.clone(), ids),
-        ..before.clone()
+        ..before
     };
     if let Some(due) = get("due").map(str::trim) {
         next.due = match due.parse() {
@@ -205,8 +216,16 @@ fn workspace(s: &mut Store, id: Option<&str>, v: &Values) -> Result<String> {
     if let Some(priority) = get("priority") {
         next.priority = priority.parse().ok();
     }
-    if next != before {
-        s.set_task_defaults(&next)?;
+    let input = WorkspaceSettings {
+        date: get("date").map_or(opened.date.clone(), optional),
+        defaults: next,
+    };
+    if input != opened {
+        let act = Act::SaveWorkspace {
+            opened: Box::new(opened),
+            input: Box::new(input),
+        };
+        act.run(s)?;
     }
     Ok(id)
 }
@@ -242,7 +261,12 @@ fn bot(s: &mut Store, id: Option<&str>, v: &Values) -> Result<String> {
 fn person(s: &mut Store, id: Option<&str>, v: &Values) -> Result<String> {
     let before = match id {
         Some(id) => s.people()?.into_iter().find(|p| p.id == id),
-        None => Some(s.create_person(v.get("name").map_or("新規担当者", String::as_str), false)?),
+        None => {
+            let made = Act::AddPerson.run(s)?.id;
+            s.people()?
+                .into_iter()
+                .find(|p| Some(&p.id) == made.as_ref())
+        }
     };
     let before = before.ok_or_else(|| Error::Invalid("担当者が見つかりません".into()))?;
     let name = v.get("name").unwrap_or(&before.name);

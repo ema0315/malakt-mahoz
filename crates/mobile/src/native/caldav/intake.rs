@@ -2,8 +2,8 @@ use super::{Store, Values};
 use anyhow::{ensure, Context, Result};
 use malakt_caldav::slack::{Cli, BASE};
 use malakt_core::{
+    act,
     intake::{self, Batch, FileOptions, Source},
-    lock, now_ms,
 };
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -157,22 +157,9 @@ pub(super) fn import(s: &mut Store, v: &Values) -> Result<String> {
             online(&mut Web(token), source, raw)?
         }
     };
-    ensure!(lock::allows_outside(s, now_ms() / 1000)?, "ロック中です");
-    let ws = get("workspace");
-    let id = if ws.is_empty() {
-        s.create_workspace(None, source.label())?.id
-    } else {
-        ws.to_owned()
-    };
-    match s.import_batch(Some(&id), &batch) {
-        Ok(report) => Ok(report.summary(source)),
-        Err(e) => {
-            if ws.is_empty() {
-                s.delete_workspace(&id)?;
-            }
-            Err(e.into())
-        }
-    }
+    let place = Some(get("workspace")).filter(|id| !id.is_empty());
+    let report = act::from_outside(s, |s| act::import(s, place, source.label(), &batch))?;
+    Ok(report.summary(source))
 }
 
 #[cfg(test)]

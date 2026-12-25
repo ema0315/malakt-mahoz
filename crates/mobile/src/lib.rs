@@ -8,7 +8,7 @@ pub mod studio;
 
 #[path = "../../plugins/src/manifest.rs"]
 pub mod manifest;
-mod mcp;
+pub mod mcp;
 mod native;
 pub mod page;
 pub mod pair;
