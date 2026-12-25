@@ -3,13 +3,14 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use malakt_core::{
+    act::{self, Quick},
     columns::{self, Column},
     estimate::elapsed_label,
     search, timing,
     view::{self, AssigneeFilter, ListQuery, ListRow, Priority, Sort, Tab, TimeFilter, Timing},
-    Id, Role, Scope, Status, Task, TaskDraft, Workspace,
+    Id, Role, Scope, Status, Task, Workspace,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{
@@ -104,34 +105,6 @@ pub fn home(ctx: &Ctx<'_>, mine: bool) -> Result<Value> {
     }))
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct Quick {
-    pub status: Option<Status>,
-    pub priority: Option<u8>,
-    pub people: Option<Vec<Id>>,
-    pub due: Option<String>,
-}
-
-impl Quick {
-    pub fn onto(self, draft: &mut TaskDraft) {
-        if let Some(status) = self.status {
-            draft.status = status;
-        }
-        if let Some(priority) = self.priority {
-            draft.priority = priority;
-        }
-        if let Some(people) = self.people {
-            draft.assignee_ids = people;
-        }
-        match self.due {
-            Some(due) if due.is_empty() => draft.due = None,
-            Some(due) => draft.due = Some(due),
-            None => {}
-        }
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(default)]
 pub struct Query {
@@ -181,14 +154,6 @@ pub fn scope_of(scope: &str) -> Scope<'_> {
         "" | "all" => Scope::All,
         "unfiled" => Scope::Unfiled,
         id => Scope::Workspace(id),
-    }
-}
-
-pub fn tab_key(tab: Tab) -> &'static str {
-    match tab {
-        Tab::Open => "open",
-        Tab::Closed => "closed",
-        Tab::Others => "others",
     }
 }
 
@@ -505,7 +470,7 @@ pub fn list(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
     .into_iter()
     .map(|(tab, icon, name)| {
         json!({
-            "id":tab_key(tab),"icon":icon,"name":name,
+            "id":tab.key(),"icon":icon,"name":name,
             "count":counts.of(tab),"on":filters.tab == tab
         })
     })
@@ -592,16 +557,14 @@ fn task_row(ctx: &Ctx<'_>, task: &Arc<Task>, depth: usize, marks: &Marks) -> Val
 }
 
 fn quick(ctx: &Ctx<'_>, query: &Query) -> Result<Value> {
-    let place = target_of(&query.scope);
+    let home = act::place_of(ctx.s, &query.scope)?;
+    let place = home.as_deref();
     let mut draft = ctx.s.quick_draft(place)?;
     query.quick.clone().onto(&mut draft);
     let set = |next: Quick| {
-        json!({"quick":Quick {
-            status: next.status.or(Some(draft.status)),
-            priority: next.priority.or(Some(draft.priority)),
-            people: next.people.or_else(|| Some(draft.assignee_ids.clone())),
-            due: next.due.or_else(|| draft.due.clone().or(Some(String::new()))),
-        }})
+        let mut draft = draft.clone();
+        next.onto(&mut draft);
+        json!({"quick":Quick::of(&draft)})
     };
     let current = Priority::of(draft.priority);
     let people: Vec<Entry> = ctx

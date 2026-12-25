@@ -1,3 +1,4 @@
+use malakt_core::act::Act;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -402,9 +403,14 @@ impl MainView {
         let Some(place) = plan(&self.workspaces, &self.collapsed, &drag.id, &spot) else {
             return;
         };
-        let done = self.write(cx, |s| {
-            s.place_workspace(&drag.id, place.parent.as_deref(), place.index)
-        });
+        let done = self.act(
+            Act::PlaceWorkspace {
+                id: drag.id.clone(),
+                parent: place.parent.clone(),
+                at: place.index,
+            },
+            cx,
+        );
         if done.is_some() {
             if let Some(parent) = &place.parent {
                 if self.collapsed.remove(parent) {

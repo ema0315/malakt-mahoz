@@ -20,8 +20,16 @@ if ! failed=$($gh api "repos/$repo/actions/runs/$1/jobs?per_page=50" --jq '.jobs
   exit 0
 fi
 [ -n "$failed" ] || exit 0
-echo "pre-push: main の CI が落ちています。先に main を直してください。" >&2
+branch=$(git branch --show-current)
+bases=
+if [ -n "$branch" ]; then
+  bases=$($gh api "repos/$repo/pulls?state=open&head=${repo%%/*}:$branch" --jq '.[].base.ref') || bases=
+fi
+if [ -n "$bases" ] && ! printf '%s\n' "$bases" | grep -qx main; then exit 0; fi
+echo "pre-push: main の CI が落ちています。" >&2
 printf '%s\n' "$failed" >&2
 echo "  $4" >&2
+[ -n "$bases" ] || exit 0
+echo "main 向けのプルリクエストなので push を止めました。先に main を直してください。" >&2
 echo "main の CI を直すブランチだけ、MALAKT_MAIN_CI=ok を付けて push してください。" >&2
 exit 1

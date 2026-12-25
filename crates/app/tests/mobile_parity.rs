@@ -40,8 +40,13 @@ const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
     ("set_reminders_enabled", "sync_agenda"),
     ("set_task_status", "update_task"),
     ("sweep_repeats", "make_due_tasks"),
-    ("workspace_settings", "task_defaults"),
 ];
+
+const DONE_IN_SHARED_CODE: &[(&str, &str, &[&str])] = &[(
+    "../ai/src/runs.rs",
+    "runs::repeat(",
+    &["fail_repeat_ai", "finish_repeat_ai", "take_repeat_ai"],
+)];
 
 fn sources(dir: &Path, out: &mut String) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -49,11 +54,15 @@ fn sources(dir: &Path, out: &mut String) {
         if path.is_dir() {
             sources(&path, out);
         } else if path.extension().is_some_and(|kind| kind == "rs") {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
-            out.push_str(code);
+            out.push_str(&without_tests(&path));
         }
     }
+}
+
+fn without_tests(file: &Path) -> String {
+    let text = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
+    let code = text.split("#[cfg(test)]\nmod ").next();
+    code.unwrap_or_default().to_owned()
 }
 
 fn read(dir: &str) -> String {
@@ -86,6 +95,7 @@ fn uses(code: &str, name: &str) -> bool {
 #[test]
 fn what_the_desktop_does_with_the_data_is_done_on_the_phone() {
     let (core, desktop, phone) = (read("../core/src"), read("src"), read("../mobile/src"));
+    let desktop = desktop.replace("this.", "").replace("self.", "");
     let missing: BTreeSet<&str> = operations(&core)
         .into_iter()
         .filter(|name| uses(&desktop, name) && !uses(&phone, name))
@@ -100,6 +110,11 @@ fn what_the_desktop_does_with_the_data_is_done_on_the_phone() {
     .concat()
     .into_iter()
     .chain(DONE_ON_THE_PHONE_BY.iter().map(|(name, _)| *name))
+    .chain(
+        DONE_IN_SHARED_CODE
+            .iter()
+            .flat_map(|(_, _, names)| names.iter().copied()),
+    )
     .collect();
     let new: Vec<_> = missing.difference(&known).collect();
     assert!(new.is_empty(), "スマホ版にない操作: {new:?}");
@@ -107,5 +122,12 @@ fn what_the_desktop_does_with_the_data_is_done_on_the_phone() {
     assert!(old.is_empty(), "一覧から外す操作: {old:?}");
     for (name, by) in DONE_ON_THE_PHONE_BY {
         assert!(uses(&phone, by), "スマホ版で {name} の代わりの {by} がない");
+    }
+    for (file, call, names) in DONE_IN_SHARED_CODE {
+        assert!(phone.contains(call), "スマホ版が {call} を呼んでいない");
+        let shared = without_tests(&Path::new(env!("CARGO_MANIFEST_DIR")).join(file));
+        for name in *names {
+            assert!(uses(&shared, name), "{file} に {name} がない");
+        }
     }
 }

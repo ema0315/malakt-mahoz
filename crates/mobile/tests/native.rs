@@ -843,6 +843,28 @@ fn moving_to_unfiled_requires_explicitly_removing_all_secondary_workspaces() {
 }
 
 #[test]
+fn saving_several_fields_of_a_task_is_one_step_to_undo() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("k5eb7r");
+    let mut m = Client::open(&path).unwrap();
+    let id = save(&mut m, "task", None, json!({"title":"7hjf4s"}));
+    save(
+        &mut m,
+        "task",
+        Some(&id),
+        json!({"title":"w8jv94","percent":"30","status":"in_process","labels":"5f4dk3"}),
+    );
+    let task = Store::open(&path).unwrap().task(&id).unwrap();
+    assert_eq!((task.title.as_str(), task.percent), ("w8jv94", 30));
+    assert_eq!(task.status, Status::InProcess);
+    act(&mut m, json!({"act":"undo"}));
+    let task = Store::open(&path).unwrap().task(&id).unwrap();
+    assert_eq!((task.title.as_str(), task.percent), ("7hjf4s", 0));
+    assert_eq!(task.status, Status::NeedsAction);
+    assert!(task.categories.is_empty());
+}
+
+#[test]
 fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("w96h4c");

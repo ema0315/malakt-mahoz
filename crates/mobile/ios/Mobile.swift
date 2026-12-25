@@ -194,7 +194,13 @@ private let earlierKeys: [String: String] = [
 
     func say(_ text: String, undo: (() -> Void)? = nil) { layers.say(text, undo: undo) }
 
-    private func call(_ request: Record, _ target: String) async throws -> Record { try await Rust.later(path(target), request) }
+    private func call(_ request: Record, _ target: String) async throws -> Record {
+        #if NAVIGATION_TEST
+        Drawn.calls += 1
+        defer { Drawn.calls -= 1 }
+        #endif
+        return try await Rust.later(path(target), request)
+    }
 
     private func unpaid(_ values: Record) -> Bool {
         values.text("provider") == "chatgpt" && values.text("endpoint") == planEndpoint && values.text("token").isEmpty

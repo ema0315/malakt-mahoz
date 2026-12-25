@@ -1,3 +1,4 @@
+use malakt_core::act::Act;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -72,7 +73,11 @@ impl MainView {
             return true;
         }
         self.error = None;
-        self.edit_task_by_id(&target.id, cx, |d| d.estimate = value);
+        let act = Act::Estimate {
+            id: target.id.clone(),
+            text: value.map(|e| e.label()).unwrap_or_default(),
+        };
+        self.act(act, cx);
         if self.error.is_some() {
             return false;
         }

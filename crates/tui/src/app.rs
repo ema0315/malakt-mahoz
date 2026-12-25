@@ -9,6 +9,7 @@ use std::time::Duration;
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use malakt_core::act::{self, Act, Done};
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::folders::Home;
@@ -31,7 +32,7 @@ use crate::editor::Editor;
 use crate::head::{self, Head};
 use crate::seat::{self, Seat};
 use crate::wire::{self, Refusal, Sent};
-use crate::{draw, link, shell, tasks};
+use crate::{draw, link, shell};
 
 pub enum Msg {
     Join(u64, TcpStream, (u16, u16), f32),
@@ -40,7 +41,6 @@ pub enum Msg {
     Unlock(u64, Result<(), Refusal>),
     Shell,
     Bot(String, Step),
-    Repeated(Result<(), String>),
     Desk(Value),
     DeskGone,
     Stop,
@@ -188,7 +188,6 @@ pub struct App {
     seen: i64,
     pulse: Pulse,
     minute: String,
-    repeats: Option<std::thread::JoinHandle<()>>,
 }
 
 impl App {
@@ -240,7 +239,6 @@ impl App {
             seen: -1,
             pulse: Pulse::default(),
             minute: String::new(),
-            repeats: None,
         };
         app.panes
             .insert(0, Pane::Tasks(Box::new(TaskList::of(Place::All))));
@@ -606,19 +604,16 @@ impl App {
         let seconds = malakt_core::now_ms() / 1000;
         let beat = self.pulse.beat(&mut self.store, now, seconds);
         let begun = self.begin_jobs(now);
-        let repeats = self.begin_repeats();
-        let done = beat.map(|_| ()).and(begun).and(repeats);
+        let done = beat.map(|_| ()).and(begun);
         self.note(done);
     }
 
     fn begin_jobs(&mut self, now: &str) -> malakt_core::Result<()> {
         while let Some(job) = self.store.begin_job(now, bot::runs_here)? {
-            let routine = job.routine.as_ref().map(|r| r.id.as_str());
-            let (_, ai) = Seat::of_job(&self.store, &job.bot.id, routine);
             let place = job.place(&self.store)?;
             let id = malakt_core::new_id();
-            let (bot, run) = (job.bot.clone(), bot::run_of(&job));
-            let mut chat = Chat::begin(&id, job, ai, &place);
+            let bot = job.bot.clone();
+            let mut chat = Chat::begin(&id, job, &place);
             let saved = chat.save(&mut self.store, &self.db);
             let work = Work {
                 db: self.db.clone(),
@@ -626,28 +621,12 @@ impl App {
                 bot,
                 saved: chat.saved.clone(),
                 homes: self.homes.clone(),
-                run: Some(run),
+                run: Some(bot::checks_in()),
             };
             self.chats.insert(id, chat);
             bot::start(work, self.out.clone());
             self.saved(saved);
         }
-        Ok(())
-    }
-
-    fn begin_repeats(&mut self) -> malakt_core::Result<()> {
-        let running = self.repeats.as_ref().is_some_and(|run| !run.is_finished());
-        let main = self.store.main_ai_bot()?;
-        if running
-            || self.store.repeat_ai_jobs()?.iter().all(|job| job.failed)
-            || !bot::runs_here(&self.store, &main.id, None)
-        {
-            return Ok(());
-        }
-        let (db, homes, out) = (self.db.clone(), self.homes.clone(), self.out.clone());
-        self.repeats = Some(std::thread::spawn(move || {
-            let _ = out.send(Msg::Repeated(bot::repeats(&db, &homes)));
-        }));
         Ok(())
     }
 
@@ -939,11 +918,12 @@ impl App {
                     ('s', Status::NeedsAction) => Status::InProcess,
                     _ => Status::NeedsAction,
                 };
-                let me = self.me();
-                let id = task.id.clone();
-                let done = self
-                    .write(|s| s.set_status_as(&id, status, me.as_deref()))
-                    .map(|_| ());
+                let act = Act::Status {
+                    id: task.id.clone(),
+                    status,
+                    body: String::new(),
+                };
+                let done = self.change_task(act).map(|_| ());
                 self.note(done);
             }
             _ => {}
@@ -959,7 +939,11 @@ impl App {
         &mut self,
         write: impl FnOnce(&mut Store) -> malakt_core::Result<T>,
     ) -> malakt_core::Result<T> {
-        tasks::write(&mut self.store, write)
+        act::from_outside(&mut self.store, write)
+    }
+
+    fn change_task(&mut self, act: Act) -> malakt_core::Result<Done> {
+        self.write(|s| act.run(s))
     }
 
     fn enter(&mut self, list: &mut TaskList) {
@@ -974,18 +958,30 @@ impl App {
                 let Some(id) = list.open.as_ref().map(|(t, _)| t.id.clone()) else {
                     return;
                 };
-                self.write(|s| s.add_comment(&id, me.as_deref(), &text))
-                    .map(|_| ())
+                let act = Act::Comment {
+                    id,
+                    body: text.clone(),
+                    review: false,
+                    reply: None,
+                    status: None,
+                    quote: None,
+                    anchor: None,
+                };
+                self.change_task(act).map(|_| ())
             }
             _ => {
-                let place = match &list.place {
-                    Place::Workspace(id) => Ok(Some(id.clone())),
-                    Place::Unfiled => Ok(None),
-                    Place::All => self.store.task_prefs().map(|p| p.workspace_id),
+                let scope = match &list.place {
+                    Place::Workspace(id) => id.clone(),
+                    Place::Unfiled => act::UNFILED.into(),
+                    Place::All => act::ALL.into(),
                 };
-                place
-                    .and_then(|place| self.write(|s| tasks::add(s, place.as_deref(), text.trim())))
-                    .map(|task| list.query.tab = view::tab_of(&task, me.as_deref()))
+                let act = Act::AddTask {
+                    scope,
+                    title: text.clone(),
+                    quick: None,
+                };
+                self.change_task(act)
+                    .map(|done| list.query.tab = done.tab.unwrap_or_default())
             }
         };
         if done.is_err() {
@@ -1623,12 +1619,6 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 }
                 Msg::Shell => {}
                 Msg::Bot(id, step) => app.step(&id, step),
-                Msg::Repeated(done) => {
-                    app.note(Ok(()));
-                    if let Err(error) = done {
-                        app.notice = Some(format!("定期実行ができませんでした。{error}"));
-                    }
-                }
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Stop => {
@@ -1649,5 +1639,43 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 guest = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use malakt_core::{repeat::Rule, routine::RoutinePatch, TaskDraft};
+
+    #[test]
+    fn work_that_may_need_commands_is_left_for_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, _inbox) = channel();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), out).unwrap();
+        let start = "2026-07-10 08:00";
+        let now = "2026-07-11 09:00";
+        let rule = Rule {
+            time: Some("09:00".into()),
+            ..Rule::daily("2026-07-11")
+        };
+        let s = &mut app.store;
+        let made = s
+            .create_routine(None, None, "m2kx9pqa", Some(&rule), start)
+            .unwrap();
+        let patch = RoutinePatch {
+            prompt: Some("吾輩は猫である。".into()),
+            ..Default::default()
+        };
+        let routine = s.update_routine(&made.id, &patch, start).unwrap();
+        let task = s.create_task(None, &TaskDraft::titled("w4n9zt")).unwrap();
+        s.set_repeat(&task.id, Some(&rule), start).unwrap();
+        s.set_repeat_ai(&task.id, "名前はまだ無い。", start)
+            .unwrap();
+        app.beat(now);
+        assert!(app.chats.is_empty());
+        assert_eq!(app.store.routine(&routine.id).unwrap(), routine);
+        assert!(app.store.routine_due(now).unwrap());
+        let waiting = app.store.repeat_ai_jobs().unwrap();
+        assert!(waiting.len() == 1 && !waiting[0].failed);
     }
 }

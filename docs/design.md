@@ -25,7 +25,7 @@
 - 設定は 1 項目ずつ作る。見ているページが変わったときは、左のページの列だけを描き直す。
 - スクロールの位置は `@State` の値に入れない。
 
-`NavigationTest.swift` の `steady` と `settings` が、描き直した回数を確かめる。
+`NavigationTest.swift` の `steady` と `settingsScroll` が、描き直した回数を確かめる。
 
 ## 書きかけの文（iPhone 版と Android 版）
 

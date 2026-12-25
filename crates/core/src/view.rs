@@ -13,6 +13,16 @@ pub enum Tab {
     Others,
 }
 
+impl Tab {
+    pub fn key(self) -> &'static str {
+        match self {
+            Tab::Open => "open",
+            Tab::Closed => "closed",
+            Tab::Others => "others",
+        }
+    }
+}
+
 pub fn is_others(task: &Task, self_id: Option<&str>) -> bool {
     task.status.is_open()
         && !task.assignee_ids.is_empty()

@@ -23,7 +23,7 @@ jobs:
       group: stack
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - env:
@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.after }}

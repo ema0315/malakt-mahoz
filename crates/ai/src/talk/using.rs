@@ -1,0 +1,277 @@
+use std::cell::Cell;
+use std::collections::HashMap;
+
+use serde_json::{json, Value};
+
+use super::fitting::is_pool;
+use super::{Ask, Halt, Line, Step, Talk};
+use crate::api::ToolDef;
+use crate::peers::{self, ASK_BOT};
+use crate::permit::{self, Verdict};
+use crate::tools::{self, MAX_CHOICES, MAX_CHOICE_CHARS, TERMINAL};
+use crate::wire::{self, ToolCall, Turn};
+use crate::{clip_tail, compact, toolbox, MAX_TOOL_OUTPUT_CHARS};
+
+pub const REACT: &str = "react_to_message";
+pub const CHOICE: &str = "ask_choice";
+const DENIED: &str = "ユーザーが拒否しました";
+const STOPPED: &str = "ユーザーが中止しました";
+const STOPPED_SHOWN: &str = "中止しました";
+const CHOICES_LATER: &str = "頼まれた仕事が残っていれば、選択肢を待たずに、先にツールで済ませてください。選択肢は、ツールの結果を読んだあとに書く返事の本文の下に、ボタンで出ます。ユーザーの最後の発言に答える返事の本文（質問には答え、作業には結果）を書いて、返事を終えてください。ask_choice をもう一度呼ぶ必要はありません。選択肢を文で並べ直さないでください。";
+const CHOICES_SHOWN: &str =
+    "ユーザーが選ぶのを待ってください。ほかのツールは使わず、返事を終えてください。";
+const CHOICES_NEED_REPLY: &str = "（ユーザーの発言ではなく、アプリからの知らせです。ask_choice の選択肢は、返事の本文のすぐ下にだけ出ます。ユーザーの最後の発言に答える返事の本文を書いて、返事を終えてください。選択肢はその下に出ます。ツールは呼ばず、選択肢を文で並べ直さないでください。）";
+
+pub trait Tools: Sync {
+    fn bot(&self) -> String;
+
+    fn all(&self) -> Vec<ToolDef>;
+
+    fn permit<'a>(&self, call: &'a ToolCall) -> (permit::Run, permit::Call<'a>);
+
+    fn confirm(&self, call: &ToolCall) -> bool;
+
+    fn run(&self, call: &ToolCall) -> Result<String, String>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolState {
+    Running,
+    Done(String),
+    Denied,
+    Failed(String),
+}
+
+enum Fault {
+    Denied,
+    Failed(String),
+}
+
+type Outcome = Result<String, Fault>;
+
+#[derive(Default)]
+struct Choices {
+    later: Option<Vec<String>>,
+    nudged: bool,
+}
+
+impl Talk {
+    pub fn answer(
+        &mut self,
+        ask: &Ask,
+        line: &dyn Line,
+        tools: &dyn Tools,
+        tell: &dyn Fn(Step),
+    ) -> Result<(), Halt> {
+        let after_words = Cell::new(false);
+        let tell = |step: Step| {
+            match &step {
+                Step::Said { .. } => after_words.set(true),
+                Step::Notice(_) | Step::Tool { .. } | Step::Choices(_) => after_words.set(false),
+                Step::Sending | Step::Writing(_) | Step::Used(_) | Step::Context { .. } => {}
+            }
+            tell(step);
+        };
+        let show = |options: &[String]| {
+            let fits = after_words.get();
+            if fits {
+                tell(Step::Choices(options.to_vec()));
+            }
+            fits
+        };
+        let mut choices = Choices::default();
+        loop {
+            let calls = self.round(ask, line, &tell)?.calls;
+            if calls.is_empty() {
+                let Some(options) = choices.later.take() else {
+                    return Ok(());
+                };
+                if show(&options) || std::mem::replace(&mut choices.nudged, true) {
+                    return Ok(());
+                }
+                choices.later = Some(options);
+                self.turns.push(Turn::User(CHOICES_NEED_REPLY.into()));
+                continue;
+            }
+            if self.use_tools(&calls, line, tools, &tell, &show, &mut choices)? {
+                return Ok(());
+            }
+        }
+    }
+
+    fn use_tools(
+        &mut self,
+        calls: &[ToolCall],
+        line: &dyn Line,
+        tools: &dyn Tools,
+        tell: &dyn Fn(Step),
+        show: &dyn Fn(&[String]) -> bool,
+        choices: &mut Choices,
+    ) -> Result<bool, Halt> {
+        let alone = calls.iter().all(|call| !is_shown(call));
+        let state = |at: usize, state: ToolState| {
+            if is_shown(&calls[at]) {
+                tell(Step::Tool {
+                    at,
+                    call: calls[at].clone(),
+                    state,
+                });
+            }
+        };
+        let lone = peers::lone_split(calls, &tools.bot());
+        let peers = |at: &usize| calls[*at].name == ASK_BOT && lone != Some(*at);
+        let several = calls.iter().filter(|call| call.name == ASK_BOT).count() > 1;
+        let mut waits = false;
+        let mut only_reacted = true;
+        let stopped = Cell::new(false);
+        let is_stopped = || {
+            stopped.set(stopped.get() || line.stopped());
+            stopped.get()
+        };
+        if !is_stopped() {
+            (0..calls.len()).for_each(|at| state(at, ToolState::Running));
+        }
+        std::thread::scope(|scope| {
+            let mut asked = HashMap::new();
+            if several && !is_stopped() {
+                for at in (0..calls.len()).filter(peers) {
+                    asked.insert(at, scope.spawn(move || attempt(tools, &calls[at])));
+                }
+            }
+            for (at, call) in calls.iter().enumerate() {
+                let asked = asked.remove(&at);
+                let done = if is_stopped() && asked.is_none() {
+                    Err(Fault::Failed(STOPPED.into()))
+                } else if call.name == CHOICE {
+                    options(&call.args).map_err(Fault::Failed).map(|options| {
+                        let shown = alone && show(&options);
+                        waits |= shown;
+                        let (key, next) = match shown {
+                            true => ("shown", CHOICES_SHOWN),
+                            false => ("later", CHOICES_LATER),
+                        };
+                        let output = json!({key: options, "next": next}).to_string();
+                        choices.later = (!shown).then_some(options);
+                        output
+                    })
+                } else if lone == Some(at) {
+                    Err(Fault::Failed(peers::LONE_SPLIT.into()))
+                } else if is_pool(&call.name) {
+                    allow(tools, call)
+                        .and_then(|()| self.use_pool(&call.name, &call.args).map_err(Fault::Failed))
+                } else {
+                    match asked {
+                        Some(asked) => asked
+                            .join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                        None => attempt(tools, call),
+                    }
+                };
+                only_reacted &= call.name == REACT && done.is_ok();
+                let stopped = done.is_err() && is_stopped();
+                state(
+                    at,
+                    match &done {
+                        Ok(output) => ToolState::Done(output.clone()),
+                        Err(_) if stopped => ToolState::Failed(STOPPED_SHOWN.into()),
+                        Err(Fault::Denied) => ToolState::Denied,
+                        Err(Fault::Failed(e)) => {
+                            ToolState::Failed(tools::shown_failure(&call.name, e))
+                        }
+                    },
+                );
+                let done = done.map_err(|fault| match fault {
+                    _ if stopped => STOPPED.to_owned(),
+                    Fault::Denied => DENIED.to_owned(),
+                    Fault::Failed(e) => e,
+                });
+                self.keep_result(call, done);
+            }
+        });
+        if is_stopped() {
+            return Err(Halt::Stopped);
+        }
+        Ok(waits || (only_reacted && choices.later.is_none()))
+    }
+
+    fn keep_result(&mut self, call: &ToolCall, done: Result<String, String>) {
+        let is_error = done.is_err();
+        let output = match done {
+            Ok(output) if call.name == TERMINAL => compact::clip_terminal_output(output),
+            Ok(output) => {
+                let output = compact::skills_once(&self.skills_held, &call.name, output);
+                clip_tail(&output, MAX_TOOL_OUTPUT_CHARS)
+            }
+            Err(error) => {
+                let mut error = clip_tail(&error, MAX_TOOL_OUTPUT_CHARS);
+                if error != STOPPED && wire::failed_the_same_before(&self.turns, call, &error) {
+                    error.push_str(&wire::repeated_failure_note(&call.name));
+                }
+                error
+            }
+        };
+        self.turns.push(Turn::Tool {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            output,
+            is_error,
+        });
+    }
+}
+
+fn is_shown(call: &ToolCall) -> bool {
+    call.name != REACT && call.name != CHOICE
+}
+
+fn attempt(tools: &dyn Tools, call: &ToolCall) -> Outcome {
+    if call.name == toolbox::READ_TOOLS {
+        return toolbox::read(&tools.all(), &call.args).map_err(Fault::Failed);
+    }
+    allow(tools, call)?;
+    tools.run(call).map_err(Fault::Failed)
+}
+
+fn allow(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
+    let (run, asked) = tools.permit(call);
+    #[cfg(feature = "desktop")]
+    if let Some(cli) = (call.name == tools::RUN_SHELL && !run.read_only)
+        .then(|| call.args["command"].as_str())
+        .flatten()
+        .and_then(crate::agent::shell_work)
+    {
+        return Err(Fault::Failed(crate::agent::shell_work_refusal(cli)));
+    }
+    match permit::judge(run, asked) {
+        Verdict::Refuse(why) => Err(Fault::Failed(why.into())),
+        Verdict::Ask if !tools.confirm(call) => Err(Fault::Denied),
+        Verdict::Ask | Verdict::Run => Ok(()),
+    }
+}
+
+pub fn options(args: &Value) -> Result<Vec<String>, String> {
+    let options: Vec<String> = args["options"]
+        .as_array()
+        .ok_or("options が必要です")?
+        .iter()
+        .map(|option| option.as_str().map(|o| o.trim().to_owned()))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("options は文字の配列です")?
+        .into_iter()
+        .filter(|option| !option.is_empty())
+        .collect();
+    if !(2..=MAX_CHOICES).contains(&options.len()) {
+        return Err(format!("選択肢は 2〜{MAX_CHOICES} 個にしてください"));
+    }
+    match options
+        .iter()
+        .find(|option| option.chars().count() > MAX_CHOICE_CHARS)
+    {
+        Some(long) => Err(format!(
+            "選択肢は 1 つ {MAX_CHOICE_CHARS} 文字までにしてください: {long}"
+        )),
+        None => Ok(options),
+    }
+}
+
+#[cfg(test)]
+mod tests;

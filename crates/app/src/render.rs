@@ -1,3 +1,4 @@
+use malakt_core::act::Act;
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -4734,7 +4735,10 @@ impl MainView {
                 ("prio", ix),
                 priority_label(current, cx),
                 Self::priority_options(current),
-                move |this, value, cx| this.edit_task_by_id(&id, cx, |d| d.priority = value),
+                move |this, value, cx| {
+                    let id = id.clone();
+                    this.act(Act::Priority { id, value }, cx);
+                },
                 cx,
             )
         };
@@ -4745,13 +4749,8 @@ impl MainView {
                 self.assignee_cell(&task.assignee_ids, table, cx),
                 self.assignee_options(task.workspace_id.as_deref(), &task.assignee_ids),
                 move |this, person: Id, cx| {
-                    this.edit_task_by_id(&id, cx, |d| {
-                        if let Some(i) = d.assignee_ids.iter().position(|a| a == &person) {
-                            d.assignee_ids.remove(i);
-                        } else {
-                            d.assignee_ids.push(person);
-                        }
-                    })
+                    let id = id.clone();
+                    this.act(Act::Person { id, person }, cx);
                 },
                 cx,
             )
@@ -5539,14 +5538,16 @@ impl MainView {
                         },
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.write(cx, |s| s.set_comment_pinned(&pin_id, !pinned));
+                        let id = pin_id.clone();
+                        this.act(Act::PinComment { id, on: !pinned }, cx);
                     })),
                 ))
             })
             .child(feel::gloss(
                 tool(("del-comment", ix).into(), "trash", "削除").on_click(cx.listener(
                     move |this, _, _, cx| {
-                        this.write(cx, |s| s.delete_comment(&delete_id));
+                        let id = delete_id.clone();
+                        this.act(Act::DeleteComment { id }, cx);
                     },
                 )),
             ))
@@ -6849,7 +6850,9 @@ impl MainView {
             "p-prio",
             priority_label(current_priority, cx),
             Self::priority_options(current_priority),
-            |this, value, cx| this.edit_task(cx, |d| d.priority = value),
+            |this, value, cx| {
+                this.act_on_open(cx, |id| Act::Priority { id, value });
+            },
             cx,
         );
 
@@ -6877,7 +6880,7 @@ impl MainView {
                     cx,
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.edit_task(cx, |d| d.percent = value)
+                    this.act_on_open(cx, |id| Act::Percent { id, value });
                 }))
                 .test_support(),
             );
@@ -6970,7 +6973,7 @@ impl MainView {
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.edit_task(cx, |d| d.parent_id = None)
+                                this.act_on_open(cx, |id| Act::Parent { id, parent: None });
                             })),
                     ))
             }
@@ -8054,7 +8057,7 @@ impl MainView {
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.write(cx, |s| s.delete_person(&id));
+                                this.act(Act::DeletePerson { id: id.clone() }, cx);
                             })),
                     )),
             );
