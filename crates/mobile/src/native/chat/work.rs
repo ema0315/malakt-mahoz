@@ -729,6 +729,63 @@ pub(super) fn write(turn: &super::Turn, part: Option<&str>) {
     });
 }
 
+pub(super) fn step(turn: &super::Turn, at: Option<usize>, row: &Value) -> usize {
+    change(&turn.chat, |work| {
+        if work.turn != turn.number() {
+            return 0;
+        }
+        match at.and_then(|at| work.steps.get_mut(at)) {
+            Some(step) => *step = row.clone(),
+            None if at.is_none() => work.steps.push(row.clone()),
+            None => {}
+        }
+        at.unwrap_or(work.steps.len() - 1)
+    })
+}
+
+pub(super) fn permitted(
+    turn: &super::Turn,
+    at: &str,
+    (place, name): (&str, &str),
+    tool: &str,
+    text: &str,
+) -> bool {
+    let always = (place.to_owned(), tool.to_owned());
+    let mut works = works();
+    let mut mine = None;
+    let answer = loop {
+        if !turn.going() {
+            break Answer::Deny;
+        }
+        let work = works.entry(at.to_owned()).or_default();
+        if mine.is_some() {
+            if let Some(answer) = work.answer.take() {
+                break answer;
+            }
+        } else if work.always.contains(&always) {
+            return true;
+        } else if work.asks.is_null() && work.answer.is_none() {
+            work.revision += 1;
+            let id = work.revision;
+            work.asks = json!({"id": id, "tool": tool, "text": text, "pc": name});
+            mine = Some(id);
+            NEWS.notify_all();
+        }
+        works = paused(works, STEP);
+    };
+    let work = works.entry(at.to_owned()).or_default();
+    if mine.is_some_and(|id| work.asks.is_null() || work.asks["id"] == id) {
+        work.asks = Value::Null;
+        work.answer = None;
+    }
+    if answer == Answer::Always {
+        work.always.insert(always);
+    }
+    work.revision += 1;
+    NEWS.notify_all();
+    answer != Answer::Deny
+}
+
 pub(super) fn stepped(turn: &super::Turn, step: &Value) {
     change(&turn.chat, |work| {
         if work.turn == turn.number() {
@@ -798,6 +855,7 @@ pub(super) struct Runner {
     bot: (String, String),
     auto: bool,
     attended: bool,
+    asker: String,
     pub routine: Option<(String, String)>,
     pub items: Vec<Value>,
     runs: Vec<AgentRun>,
@@ -843,6 +901,10 @@ impl Runner {
             bot: (bot.id.clone(), bot.name.clone()),
             auto: s.setting("ai.auto_run")?.as_deref() == Some("1"),
             attended: text("unattended") != "true",
+            asker: values
+                .get(super::peers::ASKER)
+                .unwrap_or(&turn.chat)
+                .clone(),
             routine: None,
             items: Vec::new(),
             runs: runs_in(before),
@@ -898,39 +960,9 @@ impl Runner {
         if !self.attended {
             return Err(UNATTENDED.into());
         }
-        let always = (self.pc.id.clone(), name.to_owned());
-        let open = self.change(|work| {
-            let open = work.always.contains(&always);
-            if !open {
-                let id = work.revision;
-                work.answer = None;
-                work.asks =
-                    json!({"id": id, "tool": name, "text": words(name, args), "pc": self.pc.name});
-            }
-            open
-        });
-        if open {
-            return Ok(true);
-        }
-        let mut works = works();
-        let answer = loop {
-            if !self.turn.going() {
-                break Answer::Deny;
-            }
-            let work = works.entry(self.turn.chat.clone()).or_default();
-            if let Some(answer) = work.answer.take() {
-                break answer;
-            }
-            works = paused(works, STEP);
-        };
-        drop(works);
-        self.change(|work| {
-            work.asks = Value::Null;
-            if answer == Answer::Always {
-                work.always.insert(always);
-            }
-        });
-        Ok(answer != Answer::Deny)
+        let place = (self.pc.id.as_str(), self.pc.name.as_str());
+        let text = words(name, args);
+        Ok(permitted(&self.turn, &self.asker, place, name, &text))
     }
 
     pub fn run(&mut self, s: &mut Store, name: &str, args: &Value) -> Result<Value> {

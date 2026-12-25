@@ -10,7 +10,12 @@ use crate::native::{appearance_form, change_settings};
 
 pub(super) const CHOICE: &str = "ask_choice";
 
-const READS: [&str; 3] = ["find_icons", "get_customization", "get_ai_settings"];
+const READS: [&str; 4] = [
+    "find_icons",
+    "get_customization",
+    "get_ai_settings",
+    super::jobs::CHECK,
+];
 const WRITES: [&str; 13] = [
     "undo",
     "redo",
@@ -106,6 +111,7 @@ pub(super) fn label(s: &Store, name: &str, args: &Value) -> String {
         ),
         "get_customization" => "カスタマイズを取得".into(),
         "get_ai_settings" => "AI の設定を取得".into(),
+        super::jobs::CHECK => "定期チェック".into(),
         "gh" => format!(
             "コマンドを実行: {}",
             crate::gh::line(args).unwrap_or_default()
