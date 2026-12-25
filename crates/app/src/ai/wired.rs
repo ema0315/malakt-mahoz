@@ -590,7 +590,7 @@ impl Wired {
                     model: &model,
                     effort,
                     prompt,
-                    writing: Writing::Told { told, tell },
+                    writing: Some(Writing { told, tell }),
                 };
                 Session::ask_cli(&live, &config, cli, ask, cx).await
             })
@@ -802,10 +802,7 @@ impl talk::Tools for Wired {
             let done = Session::run_tool(&live, &config, &call, instructed, cx).await?;
             let reports = live.read_with(cx, |s, _| s.agent_wait.reports.clone());
             desk.keep_agents(&chat, reports.map_err(gone)?);
-            done.map_err(|error| match error {
-                ToolError::Denied => "ユーザーが拒否しました".to_owned(),
-                ToolError::Failed(why) => why,
-            })
+            done.map_err(|ToolError::Failed(why)| why)
         })
     }
 }

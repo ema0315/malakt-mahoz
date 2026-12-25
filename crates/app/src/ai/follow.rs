@@ -225,11 +225,7 @@ impl Session {
     }
 
     fn room_talks(&self, cx: &App) -> Option<Talks> {
-        let shared = !self.worker || self.guest || self.roomed;
-        let own = shared
-            && !self.auto
-            && !self.own_command
-            && (self.ask_note.is_none() || self.errand.is_some());
+        let own = !self.auto && !self.own_command;
         talks(cx).filter(|_| own && !self.is_mirror())
     }
 
@@ -500,7 +496,7 @@ impl Session {
         })?;
         let mut left = Vec::new();
         for p in std::mem::take(&mut self.parallel) {
-            match p.branched() && p.origin == id {
+            match p.branched && p.origin == id {
                 true => p.session.update(cx, |s, _| {
                     s.kill_command();
                     s.kill_agents();
@@ -687,7 +683,6 @@ impl Session {
             worker.update(cx, |w, _| {
                 w.conversation.clone_from(&branch.chat);
                 w.thread.clone_from(&branch.thread);
-                w.roomed = true;
                 w.busy = true;
             });
             let watch = cx.observe(&worker, |this, worker, cx| {
@@ -704,7 +699,7 @@ impl Session {
                 ended: None,
                 after: None,
                 queued: Some(queued),
-                in_room: true,
+                branched: true,
                 asking: Vec::new(),
                 asking_watch: Vec::new(),
                 asked_by: None,
@@ -714,7 +709,7 @@ impl Session {
         }
         let gone = |p: &Parallel, cx: &App| {
             let chat = &p.session.read(cx).conversation;
-            p.branched() && p.origin == origin && !p.done && !going.contains(chat)
+            p.branched && p.origin == origin && !p.done && !going.contains(chat)
         };
         let stopped = self.parallel.iter().filter(|p| gone(p, cx));
         let stopped: Vec<_> = stopped.map(|p| p.session.clone()).collect();
@@ -729,7 +724,7 @@ impl Session {
     }
 
     fn time_parallel(&mut self, holder: &Entity<Session>, live: bool, cx: &mut Context<Self>) {
-        let own = |p: &&mut Parallel| p.in_room && p.session == *holder;
+        let own = |p: &&mut Parallel| p.session == *holder;
         let Some(p) = self.parallel.iter_mut().find(own) else {
             return;
         };
@@ -740,7 +735,7 @@ impl Session {
         p.done = !live;
         if live {
             (p.error, p.queued, p.started, p.ended) = (None, None, now, None);
-            p.delivered &= p.branched();
+            p.delivered &= p.branched;
         } else {
             p.ended = Some(now);
             let items = &holder.read(cx).items;
@@ -752,10 +747,10 @@ impl Session {
                 Item::Error(why) => Some(why.clone()),
                 _ => None,
             });
-            if p.asked_by.is_some() {
-                self.answer_asker(holder, cx);
-            } else if let Some(after) = p.after.clone() {
-                self.end_errand(holder, &after, cx);
+            match p.after.clone().filter(|_| p.asking.is_empty()) {
+                Some(after) => self.end_errand(holder, &after, cx),
+                None if !p.branched => self.end_talk(holder, cx),
+                None => {}
             }
             self.trim_parallel(cx);
         }
@@ -828,23 +823,16 @@ impl Session {
         }
     }
 
-    pub(super) fn asks_in_room(&self, origin: &str, cx: &App) -> Option<Option<String>> {
+    pub(super) fn asks_on(&self, origin: &str, cx: &App) -> Option<String> {
         let talks = talks(cx)?;
-        let behind = self.background.iter();
-        let mut behind = behind.filter(|conv| conv.conversation == origin);
-        if behind.any(|conv| conv.apart.is_some())
-            || (self.conversation == origin && self.apart.is_some())
-        {
-            return Some(None);
-        }
         let runs = talks.rooms.running().iter().any(|chat| chat == origin);
         let mut parallel = self.parallel.iter();
         let errand =
             parallel.any(|p| p.after.is_some() && p.session.read(cx).conversation == origin);
-        runs.then(|| (!errand).then(|| origin.to_owned()))
+        (runs && !errand).then(|| origin.to_owned())
     }
 
-    fn answer_asker(&mut self, worker: &Entity<Session>, cx: &mut Context<Self>) {
+    fn end_talk(&mut self, worker: &Entity<Session>, cx: &mut Context<Self>) {
         let Some(p) = self.parallel.iter_mut().find(|p| p.session == *worker) else {
             return;
         };
@@ -862,20 +850,38 @@ impl Session {
             matches!(made.last(), Some(Item::Notice(text)) if stopped_parts(text).is_some());
         let (chat, title) = (w.conversation.clone(), p.title.clone());
         let ms = p.elapsed(malakt_core::now_ms());
-        let told = ThreadResult {
-            told: true,
-            ..ThreadResult::of(chat, title, p.error.as_ref(), reply, ms)
-        };
-        let answer = match stopped {
-            true => Err(ASKED_STOPPED.to_owned()),
-            false => Ok(told),
-        };
-        for tx in std::mem::take(&mut p.asking) {
-            drop(tx.try_send(answer.clone()));
-        }
+        let result = ThreadResult::of(chat.clone(), title.clone(), p.error.as_ref(), reply, ms);
+        let asking = std::mem::take(&mut p.asking);
         p.asking_watch.clear();
-        (p.delivered, p.in_room) = (true, false);
-        worker.update(cx, |w, _| (w.roomed, w.alone) = (false, false));
+        p.delivered = stopped || !asking.is_empty();
+        if !p.delivered {
+            self.results.push((p.origin.clone(), result.clone()));
+        }
+        for tx in asking {
+            drop(tx.try_send(match stopped {
+                true => Err(ASKED_STOPPED.to_owned()),
+                false => Ok(ThreadResult {
+                    told: true,
+                    ..result.clone()
+                }),
+            }));
+        }
+        self.name_row(&chat, title, None, cx);
+        self.deliver_results(cx);
+    }
+
+    fn name_row(
+        &mut self,
+        chat: &str,
+        title: SharedString,
+        comment: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(row) = self.chats.iter_mut().find(|row| row.id == chat) {
+            row.title = title;
+            row.comment = comment.or(row.comment.take());
+            self.save_index(cx);
+        }
     }
 
     fn end_errand(&mut self, worker: &Entity<Session>, after: &After, cx: &mut Context<Self>) {
@@ -896,13 +902,11 @@ impl Session {
             return;
         }
         let title = self.parallel[ix].title.clone();
-        if let Some(row) = self.chats.iter_mut().find(|row| row.id == chat) {
-            row.title = title;
-            if let After::Comment(call) = after {
-                row.comment = Some(call.task.clone());
-            }
-            self.save_index(cx);
-        }
+        let comment = match after {
+            After::Comment(call) => Some(call.task.clone()),
+            _ => None,
+        };
+        self.name_row(&chat, title, comment, cx);
         self.after_notice(after, worker, error.as_ref(), cx);
         self.parallel[ix].delivered = matches!(after, After::Comment(_));
     }

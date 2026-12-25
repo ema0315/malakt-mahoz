@@ -305,7 +305,6 @@ pub enum Cmd {
     ThreadGuest {
         of: ThreadOf,
         bot: Option<String>,
-        note: String,
         key: String,
     },
     ReleaseGuest {
@@ -849,7 +848,7 @@ impl ipc::Shared for Session {
                         ended: p.ended,
                         after,
                         queued: p.queued,
-                        in_room: false,
+                        branched: false,
                         asking: Vec::new(),
                         asking_watch: Vec::new(),
                         asked_by: p.asked_by,
@@ -1032,7 +1031,7 @@ impl ipc::Shared for Session {
                     cx.notify();
                 }
             },
-            Cmd::ThreadGuest { of, bot, note, key } => match self.thread_guest(of, bot, note, cx) {
+            Cmd::ThreadGuest { of, bot, key } => match self.thread_guest(of, bot, cx) {
                 Ok(session) => share_as(&session, key, cx),
                 Err(error) => {
                     self.error = Some(error.into());
