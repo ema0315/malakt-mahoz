@@ -11423,6 +11423,44 @@ every_place!(
     up_and_down_reach_the_ends_of_the_input_here
 );
 
+fn the_caret_moves_by_japanese_words_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back("という考も");
+    let chat = here.chat.clone();
+    let word = if cfg!(target_os = "macos") {
+        "alt"
+    } else {
+        "ctrl"
+    };
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input("吾輩は猫である", cx);
+        window.press(&format!("{word}-left"), cx);
+        window.press(&format!("{word}-left"), cx);
+        window.input("。", cx);
+        window.press(&format!("{word}-shift-left"), cx);
+        window.press(&format!("{word}-shift-left"), cx);
+        window.input("名前", cx);
+        window.press(&format!("{word}-right"), cx);
+        window.input("、", cx);
+        chat.update(cx, |pane, cx| pane.submit(window, cx));
+    });
+    wait_here(cx, &here, "生れたかと");
+    let items = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().read(cx).items.clone());
+    assert_eq!(
+        items.first(),
+        Some(&Item::User("吾輩は名前で、ある".into())),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_moves_the_caret_by_japanese_words,
+    the_caret_moves_by_japanese_words_here
+);
+
 fn keeps_the_input_open_to_the_ime_while_it_tells_the_caret_here(
     cx: &mut TestAppContext,
     spot: Spot,

@@ -199,6 +199,7 @@ pub use text::{
     TaskToggleEvent, Text, TextView, TextViewDefaults, TextViewMotion, TextViewPlugin,
     TextViewState, TextViewStyle, html, markdown, markdown_ast,
 };
+pub use text_boundary::unspaced_word_range_at;
 pub use text_selection::{
     TextSelection, TextSelectionContentKey, TextSelectionCoverage, TextSelectionEndpoint,
     TextSelectionEvent, TextSelectionHandle, TextSelectionLayer, TextSelectionProjection,

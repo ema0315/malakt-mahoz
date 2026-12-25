@@ -180,6 +180,11 @@ version = "0.3"
 [dependencies.tracing]
 version = "0.1.41"
 
+[dependencies.icu_segmenter]
+version = "2.4.0"
+features = ["compiled_data"]
+default-features = false
+
 [dependencies.unicode-bidi]
 version = "0.3.18"
 

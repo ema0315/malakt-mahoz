@@ -6,7 +6,7 @@ use ropey::Rope;
 use sum_tree::Bias;
 
 use super::{InputBaseState, RopeExt as _};
-use crate::text_boundary::word_range_from_chars;
+use crate::text_boundary::{is_unspaced_letter, unspaced_word_range_at, word_range_from_chars};
 
 /// Unique identifier for a cursor/selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
@@ -82,6 +82,14 @@ impl TextSelector {
             return None;
         };
 
+        if is_unspaced_letter(char) {
+            let row = text.offset_to_point(offset).row;
+            let start = text.line_start_offset(row);
+            let line = text.slice_line(row).to_string();
+            return unspaced_word_range_at(&line, offset - start)
+                .map(|word| start + word.start..start + word.end);
+        }
+
         let end = offset + char.len_utf8();
         let prev_chars = text.chars_at(offset).reversed().take(128);
         let next_chars = text.chars_at(end).take(128);
@@ -116,8 +124,8 @@ mod tests {
             (1, 0, Some("abcde")),
             (1, 4, Some("abcde")),
             (1, 5, Some(" ")),
-            (1, 6, Some("中")),
-            (1, 9, Some("文")),
+            (1, 6, Some("中文")),
+            (1, 9, Some("中文")),
             (1, 13, Some("🎉")),
             (1, 20, Some("test")),
             (2, 5, Some("[")),
