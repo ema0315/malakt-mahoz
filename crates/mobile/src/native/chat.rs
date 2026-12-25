@@ -1279,6 +1279,32 @@ mod tests {
     }
 
     #[test]
+    fn a_dialog_the_bot_opens_is_told_while_the_bot_still_answers_and_counts_once() {
+        let (dir, _s, chat, values) = talking("吾輩は猫である。");
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let open_gate = gate.clone();
+        host::played(&dir.path().join("h2m9xw"), move |_, body| {
+            let last = body["messages"].as_array().unwrap().last().unwrap();
+            if last["role"] != "tool" {
+                let ask = json!({"tool":"open_dialog","args":{"name":"notices"}});
+                return Ok(ask.to_string());
+            }
+            while !open_gate.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok("名前はまだ無い。".into())
+        });
+        let run = sent_from_a_screen(&dir, &chat, values);
+        let news = until(&id, |news| news["goes"][0]["go"] == "dialog");
+        assert_eq!(news["running"], true);
+        gate.store(true, Ordering::SeqCst);
+        let done = run.join().unwrap();
+        assert_eq!(done["goes"], news["goes"]);
+        assert_eq!(done["goes"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_message_that_waits_is_taken_back_and_a_stopped_answer_leaves_its_mark() {
         let (dir, _s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();

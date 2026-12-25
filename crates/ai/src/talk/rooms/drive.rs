@@ -425,14 +425,24 @@ impl Seat {
         self.inner.change(&self.chat, self.serial, act)
     }
 
+    fn write(&self, act: impl FnOnce(&mut Room)) {
+        let mut rooms = open(&self.inner.rooms);
+        let Some(room) = self.inner.own(&mut rooms, &self.chat, self.serial) else {
+            return;
+        };
+        act(room);
+        self.inner.wrote(room);
+        self.inner.told(rooms, &self.chat);
+    }
+
     fn tell(&self, step: Step) {
         let host = &self.inner.host;
         match step {
             Step::Sending => {
-                self.change(|room| room.writing.clear());
+                self.write(|room| room.writing.clear());
             }
             Step::Writing(text) => {
-                self.change(|room| room.writing.push_str(&text));
+                self.write(|room| room.writing.push_str(&text));
             }
             Step::Said { text, joined } => {
                 self.change(|room| {

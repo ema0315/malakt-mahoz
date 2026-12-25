@@ -19,11 +19,13 @@ use crate::{brief, tools};
 
 mod drive;
 mod keep;
+mod look;
 mod shown;
 
 use drive::Stop;
 pub use drive::Stopped;
 pub use keep::{Keep, Listed, ScreenStore};
+pub use look::{Asks, Branch, Look, Scene, Waits};
 pub use shown::{
     ChatState, Pending, Row, RowStep, RowWait, Sent, SentAs, StepState, WaitState, WaitingAct,
 };
@@ -201,6 +203,7 @@ struct Room {
     writing: String,
     saved: Option<String>,
     version: u64,
+    drawn: u64,
 }
 
 type All = HashMap<String, Room>;
@@ -266,6 +269,7 @@ impl Room {
             writing: String::new(),
             saved: None,
             version: 0,
+            drawn: 0,
         }
     }
 
@@ -593,6 +597,11 @@ impl Inner {
     }
 
     fn touched(&self, room: &mut Room) {
+        self.wrote(room);
+        room.drawn = room.version;
+    }
+
+    fn wrote(&self, room: &mut Room) {
         room.version = self.number();
         self.wake.notify_all();
     }
@@ -627,6 +636,7 @@ impl Inner {
                 let own = threads.into_iter().find(|thread| thread.id == chat);
                 room.thread = own.map(|thread| thread.of);
                 room.version = self.number();
+                room.drawn = room.version;
                 rooms.insert(chat.to_owned(), room);
             }
         }
@@ -1017,6 +1027,14 @@ impl Rooms {
         let room = rooms.get(chat)?;
         let said = room.shown.iter().find(|(_, (_, last))| *last == at)?.0;
         room.branches.get(said).cloned()
+    }
+
+    pub fn tell(&self, chat: &str) {
+        let mut rooms = open(&self.0.rooms);
+        if let Some(room) = rooms.get_mut(chat) {
+            self.0.touched(room);
+            self.0.told(rooms, chat);
+        }
     }
 
     pub fn react(&self, chat: &str, at: usize, emoji: &str) -> Result<(), String> {

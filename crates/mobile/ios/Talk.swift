@@ -608,6 +608,7 @@ struct Branch: Equatable {
             asks = news.maybe("asks")
             reacted = news.strings("reacted")
             writing = news.text("text")
+            if home == m.profile { move(news.rows("goes")) }
             offer()
         }
     }
@@ -650,10 +651,19 @@ struct Branch: Equatable {
 
     private var holder: Window? { m.windows.first { window in m.talks.contains { $0.value === self && $0.key.hasPrefix("\(window.key).") } } }
 
-    private func took(_ news: Record) {
-        for next in news.rows("goes") {
+    private func move(_ goes: [Record]) {
+        for next in goes {
+            let turn = next.int("n")
+            if turn > 0 {
+                guard turn > m.shownMoves[id] ?? 0 else { continue }
+                m.shownMoves[id] = turn
+            }
             if next.text("go") == "mind" { minds.append(next) } else if let holder { m.wish(next, holder) }
         }
+    }
+
+    private func took(_ news: Record) {
+        move(news.rows("goes"))
         for job in news.rows("jobs") { m.arrange(job.selfID, comment: job.flag("comment")) }
     }
 }
