@@ -9313,7 +9313,7 @@ fn phone_continues_the_chat_before_its_last_reply(
     }
     chats::save(&mut phone, chat, &both).unwrap();
     talks::keep(&mut phone, &key, Some(&was), &pc).unwrap();
-    for mut app in [cx.clone(), here.cx(cx)] {
+    for app in [cx.clone(), here.cx(cx)] {
         app.update(|cx| {
             db::shared(cx).update(cx, |db, cx| {
                 db.changed_outside();
@@ -13272,7 +13272,7 @@ fn an_unset_agent_is_set_up_in_the_shell_of_the_talk_here(cx: &mut TestAppContex
     let settle = |cx: &mut TestAppContext| {
         for _ in 0..200 {
             cx.run_until_parked();
-            let mut on = here.cx(cx);
+            let on = here.cx(cx);
             on.run_until_parked();
             let told = on.update(|cx| {
                 let talk = here.chat.read(cx).session().read(cx);
