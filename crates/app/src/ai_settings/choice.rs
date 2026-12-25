@@ -18,6 +18,8 @@ pub type SetUp = Rc<dyn Fn(Provider, Option<String>, &mut App)>;
 
 pub type Names = [&'static str; 6];
 
+type Group = (SharedString, Vec<(Provider, bool, Choice)>);
+
 pub fn buttons(
     names: Names,
     talk: &Entity<Session>,
@@ -36,14 +38,13 @@ pub fn buttons(
     };
     let to = |p: Provider| session.choice_beside(p, choice.as_ref());
     let set = |p: &Provider| session.is_set_in(*p, to(*p).shell.as_deref());
-    let services: Vec<(SharedString, Vec<(Provider, bool, Choice)>)> =
-        crate::ai_pick::service_groups(session, set, |_| true)
-            .into_iter()
-            .map(|(group, services)| {
-                let rows = services.into_iter();
-                (group, rows.map(|p| (p, set(&p), to(p))).collect())
-            })
-            .collect();
+    let services: Vec<Group> = crate::ai_pick::service_groups(session, set, |_| true)
+        .into_iter()
+        .map(|(group, services)| {
+            let rows = services.into_iter();
+            (group, rows.map(|p| (p, set(&p), to(p))).collect())
+        })
+        .collect();
     let service = button(names[0]).accessibility_label(format!("サービス: {service_label}"));
     let service = match provider {
         Some(p) => service.child(crate::ai_pick::service_name(p, true)),
