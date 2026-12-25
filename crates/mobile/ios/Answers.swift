@@ -7,7 +7,11 @@ struct Answer: Equatable {
 }
 
 extension Mobile {
-    func answering(_ id: String) -> [Record] { answers.filter { $0.task == id }.compactMap { bot($0.bot) } }
+    func answering(_ id: String) -> [Record] {
+        let own = answers.filter { $0.task == id }.map(\.bot)
+        let there = mirrored ? far.obj("autos").rows("answering").filter { $0.text("task") == id }.map { $0.text("bot") } : []
+        return (own + there).compactMap { bot($0) }
+    }
 
     func said(_ id: String, _ done: Record) {
         arrange(id, comment: true)

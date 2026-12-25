@@ -42,6 +42,7 @@ pub mod permit;
 pub mod picture;
 pub mod pr;
 pub mod provider;
+pub mod queue;
 #[cfg(feature = "reach")]
 pub mod reach;
 pub mod reply;

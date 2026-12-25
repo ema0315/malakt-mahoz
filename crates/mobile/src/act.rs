@@ -501,10 +501,14 @@ impl Act {
                 } else {
                     s.set_status_as(&id, status, me.as_deref())?
                 };
-                Ok(match view::status_notice(&before, &after, status, wrote) {
+                let mut said = match view::status_notice(&before, &after, status, wrote) {
                     Some(text) => json!({"notice":text,"undo":!wrote}),
                     None => json!({}),
-                })
+                };
+                if wrote {
+                    call_after_status(s, &id, &mut said)?;
+                }
+                Ok(said)
             }
             Act::Title { id, text } => {
                 edit(s, &id, |d| d.title = text)?;
@@ -916,10 +920,14 @@ fn comment(
         let before = s.task(id)?;
         let wrote = !body.trim().is_empty();
         let after = s.comment_with_status(id, me.as_deref(), &body, status)?;
-        return Ok(match view::status_notice(&before, &after, status, wrote) {
+        let mut said = match view::status_notice(&before, &after, status, wrote) {
             Some(text) => json!({"notice":text}),
             None => json!({}),
-        });
+        };
+        if wrote {
+            call_after_status(s, id, &mut said)?;
+        }
+        return Ok(said);
     }
     let anchor = match quote {
         Some(quote) => Anchor::find(&s.task(id)?.description, &quote),
@@ -936,11 +944,22 @@ fn comment(
             ..Default::default()
         },
     )?;
-    let calls: Vec<Value> = crate::native::chat::answer::calls(s, &made)?
-        .into_iter()
-        .map(|call| json!(call.bot))
-        .collect();
-    Ok(json!({"id":made.id,"calls":calls}))
+    Ok(json!({"id":made.id,"calls":calls(s, &made)?}))
+}
+
+fn call_after_status(s: &Store, task: &str, said: &mut Value) -> malakt_core::Result<()> {
+    let mine = |c: &malakt_core::Comment| c.actor == malakt_core::Actor::Me;
+    let written = s.comments(task)?.into_iter().filter(mine);
+    if let Some(made) = written.max_by_key(|c| (c.created_at, c.id.clone())) {
+        said["calls"] = calls(s, &made)?;
+        said["id"] = json!(made.id);
+    }
+    Ok(())
+}
+
+fn calls(s: &Store, made: &malakt_core::Comment) -> malakt_core::Result<Value> {
+    let calls = malakt_core::botcall::called_by(s, made)?;
+    Ok(calls.into_iter().map(|call| json!(call.bot)).collect())
 }
 
 fn check_notice(s: &mut Store, id: &str) -> malakt_core::Result<Value> {
