@@ -36,7 +36,6 @@ pub fn bot(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
             bubbles(&put, &bot, Speaker::Bot),
             bubbles(&put, &bot, Speaker::Me)
         ],
-        "model":ctx.s.setting(&crate::native::bot_model(&bot.id))?.unwrap_or_default(),
         "checkIn":check_in(&put, &bot),
         "memories":bot.memories().map(|fact| json!({
             "text":fact,"act":{"act":"forget","id":bot.id,"fact":fact}

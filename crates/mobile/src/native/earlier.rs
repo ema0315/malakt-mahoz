@@ -12,6 +12,7 @@ use malakt_core::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::seat::EARLIER_EFFORT;
 use super::{
     automation, bot_daily, bot_model, form, invalid, optional, save, save_settings, settings_form,
     Form, Kind, Values,
@@ -110,7 +111,7 @@ impl Draft {
         let id = self.source.id.as_deref();
         let kind = self.source.kind.as_str();
         let edits = id.is_some() || matches!(kind, "settings" | "focus");
-        let changed = match (edits, kind) {
+        let mut changed = match (edits, kind) {
             (true, _) => self.changed(),
             (false, "task" | "artifact") => self.values.clone(),
             (false, _) => self.filled(),
@@ -125,8 +126,12 @@ impl Draft {
                 save(s, kind, id, overlay(now, &changed))?
             }
             "settings" => {
+                let effort = changed.remove("AiEffort");
                 let now = settings_form(s)?.values;
                 save_settings(s, overlay(now.clone(), &changed), &now)?;
+                if let Some(effort) = effort {
+                    s.set_setting(EARLIER_EFFORT, optional(&effort).as_deref())?;
+                }
                 String::new()
             }
             "focus" => focus(s, &changed)?,

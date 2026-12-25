@@ -316,6 +316,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (changed) resetTimer()
         stamp++
         awaitClock()
+        seatsMoved(target)?.let { if (target == profile && !locked) base = it }
         if (hasAlerts) tellNews()
     }
 
