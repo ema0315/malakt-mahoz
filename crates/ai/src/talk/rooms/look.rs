@@ -12,6 +12,7 @@ use crate::wire::Turn;
 pub struct Look {
     pub rests: bool,
     pub since: Option<i64>,
+    pub awaiting: bool,
     pub writing: String,
     pub ask: Option<Asks>,
     pub scene: Option<Scene>,
@@ -75,7 +76,11 @@ impl Rooms {
             .collect();
         rooms.iter().any(|(chat, room)| {
             let thinks = room.run.as_ref().is_some_and(|run| {
-                let waits = run.awaiting || open_ask(&room) || asking.contains(&chat.as_str());
+                let behind = run.behind.as_ref().and_then(|screen| rooms.get(screen));
+                let waits = run.awaiting
+                    || open_ask(&room)
+                    || asking.contains(&chat.as_str())
+                    || behind.as_ref().is_some_and(open_ask);
                 run.stop.listens() || !waits && !asks(chat)
             });
             let routing = room.queue.waiting();
@@ -126,6 +131,7 @@ impl Rooms {
         Some(Look {
             rests: room.rests(),
             since: since(room),
+            awaiting: room.run.as_ref().is_some_and(|run| run.awaiting),
             writing: room.writing.clone(),
             ask,
             scene,

@@ -241,6 +241,7 @@ impl Session {
         let changed = look.scene.is_some();
         self.busy = look.since.is_some();
         self.busy_since = look.since;
+        self.agent_wait.waiting = look.awaiting;
         self.streaming = Some(look.writing).filter(|text| !text.is_empty());
         self.show_ask(look.ask);
         if let Some(scene) = look.scene {
@@ -500,6 +501,10 @@ impl Session {
 
     pub(super) fn wait_in_room(&mut self, id: u64, act: WaitingAct, cx: &mut Context<Self>) {
         self.in_room(cx, |_, talks, chat| talks.rooms.waiting(chat, id, act));
+        if !self.worker {
+            let chat = self.conversation.clone();
+            self.follow_room(&chat, cx);
+        }
     }
 
     pub(super) fn branch_back(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -545,20 +550,14 @@ impl Session {
         };
         self.db.update(cx, |db, _| {
             talks.store.read(&mut db.store, &[id])?;
-            talks.rooms.delete_chat(id)?;
+            talks.rooms.delete_chat_only(id)?;
             talks.store.write(&mut db.store)
         })?;
-        let mut left = Vec::new();
-        for p in std::mem::take(&mut self.parallel) {
-            match p.branched && p.origin == id {
-                true => p.session.update(cx, |s, _| {
-                    s.kill_command();
-                    s.kill_agents();
-                }),
-                false => left.push(p),
+        for p in &mut self.parallel {
+            if p.branched && !p.done && (p.origin == id || gone.contains(&p.origin)) {
+                (p.delivered, p.queued) = (false, None);
             }
         }
-        self.parallel = left;
         Ok(gone)
     }
 
@@ -712,6 +711,9 @@ impl Session {
     }
 
     fn follow_branches(&mut self, origin: &str, waits: &[Waits], cx: &mut Context<Self>) {
+        let Some(talks) = talks(cx) else {
+            return;
+        };
         let mut going = Vec::new();
         for waits in waits {
             let (Wait::Parallel { done }, Some(branch)) = (waits.wait, &waits.branch) else {
@@ -737,10 +739,11 @@ impl Session {
                     false => holder.read(cx).bot.clone(),
                 });
             let worker = self.new_worker(bot, cx);
-            worker.update(cx, |w, _| {
+            worker.update(cx, |w, cx| {
                 w.conversation.clone_from(&branch.chat);
                 w.thread.clone_from(&branch.thread);
                 w.busy = true;
+                w.follow_own(&talks, cx);
             });
             let watch = cx.observe(&worker, |this, worker, cx| {
                 this.parallel_changed(&worker, cx)

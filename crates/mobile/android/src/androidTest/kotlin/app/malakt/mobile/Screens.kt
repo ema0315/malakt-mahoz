@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
@@ -43,6 +44,8 @@ abstract class Screens {
         private val savers = Executors.newSingleThreadExecutor()
         private val saving = mutableListOf<Future<*>>()
 
+        private val newProfile by lazy { UUID.randomUUID().toString() }
+
         @JvmStatic @AfterClass fun everyPictureIsSaved() {
             saving.forEach { it.get() }
             saving.clear()
@@ -58,11 +61,20 @@ abstract class Screens {
             prefs.edit().putString("current", mine).putString("names", json(mine to "q8ab5n").toString()).commit()
             Main.holdHttp(true)
             Main.offersAi = false
+            startFromANewProfile()
         }
     }
-    protected val took = object : ExternalResource() {
+
+    private fun startFromANewProfile() {
+        val made = File(app.filesDir, "$newProfile.sqlite3")
+        if (!made.exists()) Main.call(made.path, edit("sweep").toString())
+        for (part in listOf("", "-wal")) File(made.path + part).takeIf { it.exists() }?.copyTo(File(app.filesDir, "$mine.sqlite3$part"))
+    }
+
+    private val took = object : ExternalResource() {
         protected var name = ""
         protected var since = 0L
+        var opened = 0L
 
         override fun apply(base: Statement, described: Description): Statement {
             name = described.methodName
@@ -74,8 +86,8 @@ abstract class Screens {
         }
 
         override fun after() {
-            val seconds = String.format(Locale.ROOT, "%.2f", (System.nanoTime() - since) / 1e9)
-            runner.sendStatus(0, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\nTook $seconds $name\n") })
+            fun seconds(until: Long) = String.format(Locale.ROOT, "%.2f", (until - since) / 1e9)
+            runner.sendStatus(0, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\nTook ${seconds(System.nanoTime())} $name opened ${seconds(opened)}\n") })
         }
     }
     protected val ui = createAndroidComposeRule<Main>()
@@ -84,10 +96,13 @@ abstract class Screens {
 
     protected var asked = 0
 
-    @Before fun answerForTheOwner() = ui.runOnUiThread {
-        ui.activity.owner = {
-            asked += 1
-            true
+    @Before fun answerForTheOwner() {
+        took.opened = System.nanoTime()
+        ui.runOnUiThread {
+            ui.activity.owner = {
+                asked += 1
+                true
+            }
         }
     }
 
@@ -156,9 +171,12 @@ abstract class Screens {
 
     protected var typed = false
 
+    private fun keyboardShown() = ui.runOnIdle { ui.activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }
+
     protected fun waitForTheKeyboard(node: SemanticsNodeInteraction) {
         if (!typed) return
         typed = false
+        val field = ui.onAllNodes(hasSetTextAction() and isFocused(), true)
         var place = node.fetchSemanticsNode().boundsInWindow
         var since = SystemClock.uptimeMillis()
         until {
@@ -167,7 +185,8 @@ abstract class Screens {
                 place = now
                 since = SystemClock.uptimeMillis()
             }
-            SystemClock.uptimeMillis() - since >= 500
+            val risen = keyboardShown() == field.fetchSemanticsNodes().isNotEmpty()
+            SystemClock.uptimeMillis() - since >= if (risen) 50 else 500
         }
         if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
         ready()
@@ -211,7 +230,7 @@ abstract class Screens {
         ui.runOnUiThread { ui.activity.window.insetsController?.hide(WindowInsets.Type.ime()) }
         ui.waitForIdle()
         val (seen, place) = screenshot() to app
-        saving += savers.submit { place.openFileOutput("screen-$name.png", 0).use { assertTrue(seen.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
+        saving += savers.submit { place.openFileOutput("screen-$name.jpg", 0).use { assertTrue(seen.compress(Bitmap.CompressFormat.JPEG, 90, it)) } }
     }
 
     protected fun withCalendar(block: (String) -> Unit) {

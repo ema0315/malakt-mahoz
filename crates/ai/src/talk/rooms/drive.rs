@@ -190,6 +190,12 @@ impl Inner {
                 rooms = open(&self.rooms);
                 continue;
             }
+            if let Some(run) = by
+                .and_then(|by| rooms.get_mut(by))
+                .and_then(|room| room.run.as_mut())
+            {
+                run.behind = (!asks).then(|| shown_in.to_owned());
+            }
             let woken = self.wake.wait_timeout(rooms, LOOK);
             rooms = woken.unwrap_or_else(PoisonError::into_inner).0;
         }
