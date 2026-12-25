@@ -134,7 +134,7 @@ class Layers(private val scope: CoroutineScope) {
         bare: Boolean = false,
         leave: () -> Boolean = { true },
         content: @Composable ColumnScope.(DialogLayer) -> Unit,
-    ) = open(DialogLayer(title, width, tall, bare, leave, content), 200)
+    ) = DialogLayer(title, width, tall, bare, leave, content).also { open(it, 200) }
 
     fun close(layer: Layer) {
         if (layer.leaving) return

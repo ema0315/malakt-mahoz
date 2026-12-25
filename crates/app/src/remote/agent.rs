@@ -160,6 +160,9 @@ impl Remote {
         if let Some(plan) = ask["usage"].as_str().and_then(Plan::named) {
             return self.metered(&key, plan, &ask, cx);
         }
+        if ask["here"] == true {
+            return self.finds(&key, &text("shell"), cx);
+        }
         let wanted = text("agent");
         let Some((provider, compat)) = answering(&wanted, cx) else {
             self.finish(&key, Err(NO_SUCH.into()));
@@ -191,6 +194,26 @@ impl Remote {
             });
         });
         self.waits_for(&key, task);
+    }
+
+    fn finds(&mut self, key: &Key, shell: &str, cx: &mut Context<Self>) {
+        let session = ai::shared(cx).read(cx);
+        let search = session.agent_search();
+        let shell = Some(shell.to_owned())
+            .filter(|shell| !shell.is_empty())
+            .or_else(|| session.agent_profile.clone());
+        let shell = crate::term::agent_shell(shell.as_deref(), cx);
+        let finding = cx
+            .background_executor()
+            .spawn(async move { search(&shell) });
+        let at = key.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let found = finding.await;
+            let _ = this.update(cx, |this, _| {
+                this.finish(&at, Ok(json!({ "agents": found })));
+            });
+        });
+        self.waits_for(key, task);
     }
 
     fn metered(&mut self, key: &Key, plan: Plan, ask: &Value, cx: &mut Context<Self>) {
