@@ -696,10 +696,6 @@ pub(crate) fn watch(s: &Store) -> malakt_core::Result<Watch> {
 
 pub(crate) use seat::earlier_model as bot_model;
 
-pub(crate) fn bot_daily(id: &str) -> String {
-    format!("mobile.daily.{id}")
-}
-
 pub(crate) fn conversation(
     s: &Store,
     bot: &str,
