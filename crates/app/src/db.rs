@@ -252,11 +252,7 @@ impl Db {
 
     pub fn take_notices(&mut self, now: i64) -> (Vec<malakt_core::notice::Notice>, bool) {
         let made = self.pulse.alerts(&mut self.store, now).unwrap_or_default();
-        let pending = self.store.undelivered_notices().unwrap_or_default();
-        if !pending.is_empty() {
-            let ids: Vec<_> = pending.iter().map(|n| n.id.clone()).collect();
-            let _ = self.store.mark_notices_delivered(&ids);
-        }
+        let pending = self.store.take_notices().unwrap_or_default();
         (pending, made > 0)
     }
 

@@ -1035,6 +1035,20 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("notice:" + notice)
         await wait("task of the notice") { m.window.task == late && m.shell.int("unread") == 0 }
         await tap("detail-close")
+        check(Alerts.presents("news.\(key).\(notice)").contains(.banner) && Alerts.presents("alert.\(key).clock-1").isEmpty, "banners in front")
+        guard let told = Alerts.told("news.\(key).\(notice)") else { throw Failure("told notice") }
+        m.opens(told.profile, told.id)
+        await wait("task of the pressed notification") { m.window.task == late }
+        await tap("detail-close")
+        m.verified(true)
+        m.lock()
+        m.opens(told.profile, told.id)
+        await pause(0.5)
+        check(m.locked && m.window.task.isEmpty, "pressed notification behind the lock")
+        m.verified()
+        await wait("task of the notification after the lock") { !m.locked && m.window.task == late }
+        m.verified(false)
+        await tap("detail-close")
     }
 
     private func artifacts() async throws {

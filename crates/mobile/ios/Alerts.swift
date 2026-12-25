@@ -2,7 +2,41 @@ import AVFoundation
 import Foundation
 import UserNotifications
 
+final class Bell: NSObject, UNUserNotificationCenterDelegate {
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notice: UNNotification, withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void
+    ) { show(Alerts.presents(notice.request.identifier)) }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive answer: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void
+    ) {
+        let at = Alerts.told(answer.notification.request.identifier)
+        Task { @MainActor in
+            if let at { Mobile.shared.opens(at.profile, at.id) }
+            done()
+        }
+    }
+}
+
 enum Alerts {
+    static func presents(_ id: String) -> UNNotificationPresentationOptions { id.contains(".clock-") ? [] : [.banner, .list, .sound] }
+
+    static func told(_ id: String) -> (profile: String, id: String)? {
+        let parts = id.split(separator: ".").map(String.init)
+        return parts.count == 3 && parts[0] == "news" ? (parts[1], parts[2]) : nil
+    }
+
+    static func tell(_ target: String, _ rows: [Record]) async throws {
+        guard !rows.isEmpty, await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized else { return }
+        for row in rows {
+            let body = UNMutableNotificationContent()
+            body.title = row.text("title")
+            body.body = row.text("body")
+            body.sound = .default
+            try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "news.\(target).\(row.selfID)", content: body, trigger: nil))
+        }
+    }
+
     static func allow() async throws -> Bool {
         try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
     }
