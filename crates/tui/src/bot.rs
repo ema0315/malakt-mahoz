@@ -411,7 +411,7 @@ impl Host for Mind {
         Err("ターミナル版は並列の会話を始めません".into())
     }
 
-    fn splits(&self, _: &str) -> bool {
+    fn splits(&self, _: &str, _: &str) -> bool {
         false
     }
 

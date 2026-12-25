@@ -243,7 +243,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         values.text("provider") == "chatgpt" && values.text("endpoint") == planEndpoint && values.text("token").isEmpty()
 
     private fun plans(request: JSONObject) =
-        request.text("action") in setOf("answer", "ask", "route", "arrange", "job", "models", "usage") && request.optJSONObject("values")?.let(::unpaid) == true
+        request.text("action") in setOf("answer", "ask", "arrange", "job", "models", "usage") && request.optJSONObject("values")?.let(::unpaid) == true
 
     private fun bots(request: JSONObject) =
         if (request.text("action") == "job") JSONObject(request.optJSONObject("values")?.text("bots").orEmpty().ifEmpty { "{}" }) else JSONObject()

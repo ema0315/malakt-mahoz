@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use malakt_core::{chats, now_ms, reactions};
 use serde_json::{json, Value};
@@ -21,12 +22,31 @@ const BROKEN: &str = "処理が途中で止まりました";
 const NO_REPLY: &str = "返事が空でした";
 const NOTHING_TO_REACT: &str = "リアクションを付けるユーザーの発言がありません";
 
+const LOOK: Duration = Duration::from_millis(150);
+
 type Bells = HashMap<u64, Box<dyn Fn() + Send>>;
 
 #[derive(Default)]
 pub(super) struct Stop {
     rung: AtomicBool,
     bells: Mutex<(u64, Bells)>,
+}
+
+#[derive(Clone)]
+pub struct Stopped(Arc<Stop>);
+
+impl Stopped {
+    pub fn rung(&self) -> bool {
+        self.0.rung()
+    }
+}
+
+pub(super) struct Question<'a> {
+    pub shown_in: &'a str,
+    pub by: Option<&'a str>,
+    pub tool: &'a str,
+    pub text: &'a str,
+    pub pc: Option<&'a str>,
 }
 
 enum Event<T> {
@@ -87,6 +107,7 @@ struct Seat {
     chat: String,
     serial: u64,
     stop: Arc<Stop>,
+    model: String,
     line: SharedLine,
     uses: SharedTools,
 }
@@ -105,6 +126,58 @@ impl Inner {
         self.touched(room);
         self.told(rooms, chat);
         Some(done)
+    }
+
+    pub(super) fn asked(&self, question: &Question, runs: &dyn Fn(&All) -> bool) -> bool {
+        let Question { shown_in, by, .. } = *question;
+        let tool = question.tool.to_owned();
+        let id = self.number();
+        let tell = |mut rooms: MutexGuard<'_, All>| {
+            for chat in [Some(shown_in), by].into_iter().flatten() {
+                if let Some(room) = rooms.get_mut(chat) {
+                    self.touched(room);
+                }
+            }
+            self.told(rooms, shown_in);
+        };
+        let mut rooms = open(&self.rooms);
+        loop {
+            let runs = runs(&rooms);
+            let Some(room) = rooms.get_mut(shown_in) else {
+                return false;
+            };
+            let own = room.ask.as_ref().filter(|asked| asked.id == id);
+            let answer = own.and_then(|asked| asked.answer);
+            let asks = own.is_some();
+            if !runs || answer.is_some() {
+                if asks {
+                    room.ask = None;
+                }
+                if answer == Some(Decision::Always) && !room.allowed.contains(&tool) {
+                    room.allowed.push(tool);
+                }
+                tell(rooms);
+                return runs && answer != Some(Decision::Deny);
+            }
+            if !asks && room.allowed.contains(&tool) {
+                return true;
+            }
+            if room.ask.is_none() {
+                room.ask = Some(Asked {
+                    id,
+                    by: by.map(str::to_owned),
+                    tool: tool.clone(),
+                    text: question.text.to_owned(),
+                    pc: question.pc.map(str::to_owned),
+                    answer: None,
+                });
+                tell(rooms);
+                rooms = open(&self.rooms);
+                continue;
+            }
+            let woken = self.wake.wait_timeout(rooms, LOOK);
+            rooms = woken.unwrap_or_else(PoisonError::into_inner).0;
+        }
     }
 
     fn read(self: &Arc<Self>, stop: &Stop, chat: &str, message: &Message) -> Result<Read, String> {
@@ -197,24 +270,26 @@ fn answer(
     if let Some(Turn::User(text)) = turns.last_mut() {
         *text = words + &after;
     }
-    let (bot, parallel, context) = inner
+    let (bot, origin, context) = inner
         .change(chat, serial, |room| {
             show_unread_links(room, failed);
             room.turns.clone_from(&turns);
-            let parallel = room.branch.is_some();
-            (room.bot.clone(), parallel, room.context.clone())
+            let origin = room.branch.as_ref().map(|(origin, _)| origin.clone());
+            (room.bot.clone(), origin, room.context.clone())
         })
         .ok_or(Halt::Stopped)?;
     let setup = {
         let (host, chat) = (inner.host.clone(), chat.to_owned());
         let (message, turns) = (message.clone(), turns.clone());
+        let rings = Stopped(stop.clone());
         stop.unless(&|_| {}, move |_| {
             host.begin(&Start {
                 chat: &chat,
                 bot: &bot,
                 message: &message,
                 turns: &turns,
-                parallel,
+                origin: origin.as_deref(),
+                stop: rings,
                 context,
             })
         })
@@ -236,6 +311,7 @@ fn answer(
         chat: chat.to_owned(),
         serial,
         stop: stop.clone(),
+        model: setup.model.clone(),
         line: setup.line.clone(),
         uses: setup.uses.clone(),
     };
@@ -271,6 +347,11 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     room.writing.clear();
     room.close_own_ask();
     room.slots.clear();
+    let made = room.items.iter_mut().rev();
+    let mut made = made.take_while(|item| item["k"] != "user");
+    if let Some(said) = made.find(|item| item["k"] == "assistant") {
+        said["elapsed"] = (now_ms() - since).max(0).into();
+    }
     match &done {
         Ok(()) => {}
         Err(Halt::Failed(why)) => room.items.push(json!({"k": "error", "t": brief(why)})),
@@ -357,7 +438,9 @@ impl Seat {
                             let before = item["t"].as_str().unwrap_or_default();
                             item["t"] = format!("{before}{text}").into();
                         }
-                        None => room.items.push(json!({"k": "assistant", "t": text})),
+                        None => room.items.push(json!({
+                            "k": "assistant", "t": text, "at": now_ms(), "model": self.model,
+                        })),
                     }
                 });
             }
@@ -390,7 +473,10 @@ impl Seat {
             return;
         }
         let (opened, made) = match &state {
-            ToolState::Done(output) => (host.opened(call, output), host.made(call, output)),
+            ToolState::Done(output) => (
+                host.opened(call, output),
+                host.made(&self.chat, call, output),
+            ),
             _ => (None, Vec::new()),
         };
         self.change(|room| {
@@ -594,58 +680,26 @@ impl Tools for Seat {
     fn confirm(&self, call: &ToolCall) -> bool {
         let host = &self.inner.host;
         let (mut text, pc) = host.question(&self.chat, call);
-        let id = self.inner.number();
-        let mut rooms = open(&self.inner.rooms);
-        let screen = self.screen(&rooms);
+        let screen = self.screen(&open(&self.inner.rooms));
         if screen.is_some() {
-            let bot = rooms.get(&self.chat).map(|room| room.bot.clone());
-            drop(rooms);
+            let bot = open(&self.inner.rooms)
+                .get(&self.chat)
+                .map(|room| room.bot.clone());
             if let Some(name) = bot.and_then(|bot| host.asker(&bot)) {
                 text = format!("{name}: {text}");
             }
-            rooms = open(&self.inner.rooms);
         }
-        let shown_in = screen.as_ref().unwrap_or(&self.chat).clone();
-        loop {
-            let runs = self.inner.own(&mut rooms, &self.chat, self.serial);
-            let runs = runs.is_some() && !self.stop.rung();
-            let Some(room) = rooms.get_mut(&shown_in) else {
-                return false;
-            };
-            let own = room.ask.as_ref().filter(|asked| asked.id == id);
-            let answer = own.and_then(|asked| asked.answer);
-            let asks = own.is_some();
-            if !runs || answer.is_some() {
-                if asks {
-                    room.ask = None;
-                }
-                if answer == Some(Decision::Always) && !room.allowed.contains(&call.name) {
-                    room.allowed.push(call.name.clone());
-                }
-                self.inner.touched(room);
-                self.inner.told(rooms, &shown_in);
-                return runs && answer != Some(Decision::Deny);
-            }
-            if !asks && room.allowed.contains(&call.name) {
-                return true;
-            }
-            if room.ask.is_none() {
-                room.ask = Some(Asked {
-                    id,
-                    by: screen.is_some().then(|| self.chat.clone()),
-                    tool: call.name.clone(),
-                    text: text.clone(),
-                    pc: pc.clone(),
-                    answer: None,
-                });
-                self.inner.touched(room);
-                self.inner.told(rooms, &shown_in);
-                rooms = open(&self.inner.rooms);
-                continue;
-            }
-            let woken = self.inner.wake.wait(rooms);
-            rooms = woken.unwrap_or_else(PoisonError::into_inner);
-        }
+        let question = Question {
+            shown_in: screen.as_ref().unwrap_or(&self.chat),
+            by: screen.is_some().then_some(&*self.chat),
+            tool: &call.name,
+            text: &text,
+            pc: pc.as_deref(),
+        };
+        self.inner.asked(&question, &|rooms| {
+            let run = rooms.get(&self.chat).and_then(|room| room.run.as_ref());
+            run.is_some_and(|run| run.serial == self.serial) && !self.stop.rung()
+        })
     }
 
     fn run(&self, call: &ToolCall) -> Result<String, String> {

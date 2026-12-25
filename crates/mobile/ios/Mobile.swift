@@ -207,7 +207,7 @@ private let earlierKeys: [String: String] = [
     }
 
     private func plans(_ request: Record) -> Bool {
-        ["answer", "ask", "route", "arrange", "job", "models", "usage"].contains(request.text("action")) && unpaid(request.obj("values"))
+        ["answer", "ask", "arrange", "job", "models", "usage"].contains(request.text("action")) && unpaid(request.obj("values"))
     }
 
     private func bots(_ request: Record) -> Record {

@@ -732,7 +732,7 @@ private struct History: View {
     @Environment(\.look) private var look
 
     private var over: Bool { high > space }
-    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.sentFiles.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
+    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.sentFiles.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.steps.isEmpty ? 0 : 1) + (talk.asker == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
 
     private var ended: Bool { edge.tail <= edge.floor + s(6) }
 
@@ -767,7 +767,7 @@ private struct History: View {
                     }
                     ForEach(Array(now.indices), id: \.self) { live(now[$0], mine, theirs) }
                     ForEach(talk.later, id: \.mark) { followed(["text": $0.text, "files": $0.files], $0.mark, Record.waiting, mine) }
-                    if let asks = talk.asks { PcAsk(talk: talk, asks: asks) }
+                    if let asker = talk.asker, let asks = asker.asks { PcAsk(talk: asker, asks: asks) }
                     if talk.running { working }
                     Color.clear.frame(height: 1).id("end").background { Brink { edge.tail = $0 } }.onDisappear { edge.tail = .infinity }
                 }

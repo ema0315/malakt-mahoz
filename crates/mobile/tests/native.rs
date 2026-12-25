@@ -2454,5 +2454,5 @@ fn a_stopped_talk_does_not_wait_for_the_reply_of_the_service() {
     let ask = json!({"op":"native","action":"ask","original":original,"values":values});
     let ended = m.call(&ask.to_string());
     drop(user.join().unwrap());
-    assert!(ended.contains("止めました"), "{ended}");
+    assert!(ended.contains("中止しました"), "{ended}");
 }

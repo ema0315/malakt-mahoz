@@ -83,7 +83,7 @@ pub(super) struct Outcome {
 
 pub(super) struct Hands<'a, 's> {
     pub store: &'a Shared<'s>,
-    pub turn: &'a Going,
+    pub turn: Going,
     pub bot: AiBot,
     pub values: Mutex<Values>,
     pub run: permit::Run,
@@ -136,9 +136,20 @@ impl Given {
     }
 
     pub fn plugins(&self) -> Vec<String> {
-        let own = self.all.iter().map(|tool| tool.name.to_string());
-        own.filter(|name| manifest::split_tool_name(name).is_some())
-            .collect()
+        plugins_of(&self.all)
+    }
+}
+
+fn plugins_of(all: &[ToolDef]) -> Vec<String> {
+    let own = all.iter().map(|tool| tool.name.to_string());
+    own.filter(|name| manifest::split_tool_name(name).is_some())
+        .collect()
+}
+
+pub(super) fn label(store: &Shared, call: &ToolCall) -> String {
+    match work::Runner::takes(&call.name) {
+        true => work::said(&call.name, &call.args),
+        false => app_tools::label(&held(store), &call.name, &call.args),
     }
 }
 
@@ -152,11 +163,11 @@ pub(super) struct Seat {
 }
 
 impl<'a, 's> Hands<'a, 's> {
-    pub fn new(store: &'a Shared<'s>, turn: &'a Going, seat: Seat, given: Given) -> Self {
+    pub fn new(store: &'a Shared<'s>, turn: &Going, seat: Seat, given: Given) -> Self {
         let asker = seat.values.get(peers::ASKER).unwrap_or(&turn.chat);
         Self {
             store,
-            turn,
+            turn: turn.clone(),
             asker: asker.clone(),
             bot: seat.bot,
             values: Mutex::new(seat.values),
@@ -174,11 +185,8 @@ impl<'a, 's> Hands<'a, 's> {
         held(&self.made).halted.clone()
     }
 
-    pub fn outcome(self) -> Outcome {
-        let mut made = self
-            .made
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
+    pub fn outcome(&self) -> Outcome {
+        let mut made = std::mem::take(&mut *held(&self.made));
         made.goes.sort_by_key(|go| go["go"] != "lock");
         Outcome {
             reacted: made.reacted,
@@ -189,13 +197,46 @@ impl<'a, 's> Hands<'a, 's> {
     }
 
     pub fn label(&self, call: &ToolCall) -> String {
-        match work::Runner::takes(&call.name) {
-            true => work::said(&call.name, &call.args),
-            false => app_tools::label(&held(self.store), &call.name, &call.args),
+        label(self.store, call)
+    }
+
+    pub fn plugins(&self) -> Vec<String> {
+        plugins_of(&self.all)
+    }
+
+    pub fn carry(&self, into: &mut Values) {
+        let values = held(&self.values);
+        for key in ["account", "github"] {
+            if let Some(value) = values.get(key) {
+                into.insert(key.into(), value.clone());
+            }
         }
     }
 
-    fn rows(&self, call: &str) -> Vec<Value> {
+    pub fn question(&self, call: &ToolCall) -> (String, Option<String>) {
+        let (text, (_, pc)) = self.asked(call);
+        (
+            text,
+            Some(pc).filter(|pc| !pc.is_empty()).map(str::to_owned),
+        )
+    }
+
+    fn asked(&self, call: &ToolCall) -> (String, (&str, &str)) {
+        let (name, args) = (call.name.as_str(), &call.args);
+        let on_pc = self
+            .pc
+            .as_ref()
+            .filter(|_| work::Runner::takes(name))
+            .map(work::Runner::place);
+        let text = match (on_pc, name) {
+            (Some(_), _) => work::words(name, args),
+            (None, GH) => work::visible(&gh::line(args).unwrap_or_default()),
+            _ => permit::question(&held(self.store), name, args, ""),
+        };
+        (text, on_pc.unwrap_or_default())
+    }
+
+    pub fn rows(&self, call: &str) -> Vec<Value> {
         let mut made = held(&self.made);
         let (own, rest) = std::mem::take(&mut made.rows)
             .into_iter()
@@ -253,7 +294,12 @@ impl<'a, 's> Hands<'a, 's> {
         let mut values = held(&self.values).clone();
         values.insert("id".into(), self.turn.chat.clone());
         let input = args["input"].as_str().unwrap_or_default();
-        let told = gh::run(&held(self.store), &gh::words(args)?, input, &values)?;
+        let words = gh::words(args)?;
+        let path = held(self.store).path().map(ToOwned::to_owned);
+        let told = match path {
+            Some(path) => gh::run(&Store::open(path)?, &words, input, &values)?,
+            None => gh::run(&held(self.store), &words, input, &values)?,
+        };
         if let Some(account) = &told.account {
             let mut values = held(&self.values);
             for (key, from) in [("account", "account"), ("github", "secret")] {
@@ -349,24 +395,8 @@ impl Tools for Hands<'_, '_> {
     }
 
     fn confirm(&self, call: &ToolCall) -> bool {
-        let (name, args) = (call.name.as_str(), &call.args);
-        let on_pc = self
-            .pc
-            .as_ref()
-            .filter(|_| work::Runner::takes(name))
-            .map(work::Runner::place);
-        let text = match (on_pc, name) {
-            (Some(_), _) => work::words(name, args),
-            (None, GH) => work::visible(&gh::line(args).unwrap_or_default()),
-            _ => permit::question(&held(self.store), name, args, ""),
-        };
-        work::permitted(
-            self.turn,
-            &self.asker,
-            on_pc.unwrap_or_default(),
-            name,
-            &text,
-        )
+        let (text, place) = self.asked(call);
+        work::permitted(&self.turn, &self.asker, place, &call.name, &text)
     }
 
     fn run(&self, call: &ToolCall) -> Result<String, String> {
@@ -387,7 +417,7 @@ impl Tools for Hands<'_, '_> {
         }
         let keep = |row: Value| held(&self.made).rows.push((call.id.clone(), row));
         if let Some(peers) = self.peers.as_ref().filter(|_| name == ASK_BOT) {
-            return peers.ask(self.store, self.turn, args, &keep);
+            return peers.ask(self.store, &self.turn, args, &keep);
         }
         if let Some(pc) = self.pc.as_ref().filter(|_| work::Runner::takes(name)) {
             return pc.run(self.store, name, args, &keep);
@@ -440,7 +470,6 @@ impl<'a> Log<'a> {
     pub fn told(&self, told: &[work::Told]) {
         self.rows.borrow_mut().extend(super::said_by_user(told));
         self.apart.set(true);
-        work::logged(self.turn, self.rows.borrow().len());
     }
 
     pub fn into_rows(self) -> Vec<Value> {
@@ -581,7 +610,7 @@ impl Line for Speech<'_, '_> {
             model: self.model,
             effort: self.effort,
             turns: &self.turns.borrow(),
-            turn: Some(self.hands.turn),
+            turn: Some(&self.hands.turn),
         };
         let sent = self.reach.send(&letter, on_text);
         match self.hands.turn.going() {
@@ -599,7 +628,7 @@ impl Line for Speech<'_, '_> {
     }
 
     fn steered(&self) -> Vec<Turn> {
-        let Some(told) = work::heard(self.hands.turn, false, None) else {
+        let Some(told) = work::heard(&self.hands.turn, false, None) else {
             return Vec::new();
         };
         self.hears(&told).unwrap_or_else(|_| {

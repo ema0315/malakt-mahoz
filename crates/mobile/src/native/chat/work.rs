@@ -1,7 +1,7 @@
 use super::hands::{held, Shared};
+use super::host;
 use crate::pc;
-use anyhow::{ensure, Result};
-use malakt_ai::route::{self, Moved, Route};
+use anyhow::{ensure, Context, Result};
 use malakt_ai::tools::{RUN_SHELL, SLACK_FETCH, TERMINAL};
 use malakt_core::{bots::AiBot, lock, now_ms, view, AgentRun, Store};
 use serde::Deserialize;
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_secs(25);
 const STEP: Duration = Duration::from_millis(150);
 const PACE: Duration = Duration::from_millis(100);
+pub(super) const SENT_ALREADY: &str = "この発言は送信済みです";
 pub(super) const REMOVED: &str = "この PC は登録されていません";
 const CALL: &str = "```malakt-tool";
 
@@ -24,42 +25,10 @@ pub(crate) enum Answer {
     Deny,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Wait {
-    Routing(Option<Moved>),
-    Told,
-}
-
 struct Later {
-    seq: u64,
     mark: String,
     text: String,
     files: Vec<Value>,
-    wait: Wait,
-    kept: bool,
-}
-
-struct Apart {
-    seq: u64,
-    mark: String,
-    text: String,
-    files: Vec<Value>,
-    at: usize,
-    threaded: bool,
-    done: bool,
-    said: bool,
-}
-
-impl Apart {
-    fn items(&self) -> Vec<Value> {
-        let mut items = super::attached::items(&self.text, &self.files);
-        if !self.said {
-            items
-                .iter_mut()
-                .for_each(|item| item["apart"] = json!(true));
-        }
-        items
-    }
 }
 
 pub(crate) fn shown(files: &[Value]) -> Vec<Value> {
@@ -89,12 +58,6 @@ struct Work {
     open: bool,
     cut: bool,
     later: Vec<Later>,
-    apart: Vec<Apart>,
-    recent: Vec<String>,
-    base: usize,
-    logged: usize,
-    sent: u64,
-    routes: bool,
     past: Vec<Value>,
     seen: usize,
 }
@@ -125,6 +88,9 @@ fn paused(
 
 pub(crate) fn watch(chat: &str, after: u64) -> Value {
     let until = Instant::now() + POLL;
+    if let Some(news) = host::watch(chat, after) {
+        return news;
+    }
     let mut works = works();
     let written = |works: &BTreeMap<String, Work>| {
         let work = works.get(chat);
@@ -154,6 +120,11 @@ pub(crate) fn watch(chat: &str, after: u64) -> Value {
             };
         }
         works = paused(works, left);
+        drop(works);
+        if let Some(news) = host::watch(chat, after) {
+            return news;
+        }
+        works = self::works();
     }
 }
 
@@ -189,124 +160,17 @@ impl Work {
         if self.past.is_empty() && self.later.is_empty() {
             return Vec::new();
         }
-        let mut rows: Vec<Value> = self
-            .past
-            .iter()
-            .map(|row| self.apart_row(row).unwrap_or_else(|| row.clone()))
-            .collect();
+        let mut rows = self.past.clone();
         rows.extend(self.unsaid().into_iter().map(|mut row| {
             row["writing"] = json!(row["kind"] == "bot");
             row
         }));
-        rows.extend(self.later.iter().filter(|one| !one.kept).map(|one| {
-            let wait = match one.wait {
-                Wait::Routing(_) => json!({"icon": "", "text": "振り分け中", "acts": []}),
-                Wait::Told => {
-                    let mut acts = vec![act("now", "zap", "止めて送信")];
-                    if self.routes {
-                        acts.push(act("parallel", "split", "並列にする"));
-                    }
-                    acts.push(act("cancel", "x", "取り消す"));
-                    json!({"icon": "clock", "text": "送信待ち", "acts": acts})
-                }
-            };
+        rows.extend(self.later.iter().map(|one| {
+            let acts = [act("now", "zap", "止めて送信"), act("cancel", "x", "取り消す")];
+            let wait = json!({"icon": "clock", "text": "送信待ち", "acts": acts});
             json!({"kind": "me", "text": one.text, "mark": one.mark, "files": shown(&one.files), "wait": wait})
         }));
         rows
-    }
-
-    fn apart_row(&self, row: &Value) -> Option<Value> {
-        let at = row["apart"].as_u64()? as usize;
-        let one = self.apart.iter().find(|one| one.at == at)?;
-        let mut row = json!({
-            "kind": "me", "text": one.text, "mark": one.mark, "files": shown(&one.files),
-        });
-        if one.threaded {
-            let title = clip(one.text.lines().next().unwrap_or_default(), 40);
-            let back = (!one.done).then(|| act("back", "merge", "続きにする"));
-            let acts: Vec<Value> = back.into_iter().collect();
-            row["wait"] = json!({
-                "icon": "messages-square", "text": format!("並列: {title}"),
-                "thread": at, "acts": acts,
-            });
-        }
-        Some(row)
-    }
-
-    fn part(&mut self, one: Later, threaded: bool) -> usize {
-        if one.kept {
-            if let Some(kept) = self.apart.iter_mut().find(|kept| kept.seq == one.seq) {
-                kept.threaded = threaded;
-                kept.said = false;
-                return kept.at;
-            }
-        }
-        let before: usize = self.apart.iter().map(|one| one.items().len()).sum();
-        let own = super::attached::items(&one.text, &one.files).len();
-        let at = self.base + self.logged + before + own.saturating_sub(1);
-        self.past.push(json!({"apart": at}));
-        self.apart.push(Apart {
-            seq: one.seq,
-            mark: one.mark,
-            text: one.text,
-            files: one.files,
-            at,
-            threaded,
-            done: false,
-            said: false,
-        });
-        at
-    }
-
-    fn back(&mut self, at: usize) -> bool {
-        let Some(one) = self.apart.iter_mut().find(|one| one.at == at) else {
-            return false;
-        };
-        if !one.threaded || one.done {
-            return false;
-        }
-        one.threaded = false;
-        one.said = true;
-        self.later.push(Later {
-            seq: one.seq,
-            mark: one.mark.clone(),
-            text: one.text.clone(),
-            files: one.files.clone(),
-            wait: Wait::Told,
-            kept: true,
-        });
-        true
-    }
-
-    fn moves(&mut self, to: Moved, target: Option<u64>, own: Option<u64>) -> Option<Shift> {
-        let going = |one: &&Apart| one.threaded && !one.done;
-        let seqs: Vec<u64> = self
-            .later
-            .iter()
-            .map(|one| one.seq)
-            .chain(self.apart.iter().filter(going).map(|one| one.seq))
-            .filter(|seq| Some(*seq) != own)
-            .collect();
-        let last = target
-            .filter(|seq| seqs.contains(seq))
-            .or_else(|| seqs.iter().copied().max())?;
-        let mut shift = Shift::default();
-        if let Some(ix) = self.later.iter().position(|one| one.seq == last) {
-            match (self.later[ix].wait, to) {
-                (Wait::Routing(_), to) => self.later[ix].wait = Wait::Routing(Some(to)),
-                (Wait::Told, Moved::Parallel) => {
-                    let one = self.later.remove(ix);
-                    shift.starts(one.said(), self.part(one, true));
-                }
-                (Wait::Told, Moved::Continue) => {}
-            }
-        } else if to == Moved::Continue {
-            let at = self.apart.iter().find(|one| one.seq == last)?.at;
-            if self.back(at) {
-                shift.back.push(at);
-            }
-        }
-        Some(shift)
     }
 
     fn goes(&self, chat: &str) -> bool {
@@ -318,244 +182,37 @@ fn act(id: &str, icon: &str, name: &str) -> Value {
     json!({"id": id, "icon": icon, "name": name})
 }
 
-fn clip(text: &str, most: usize) -> String {
-    text.chars().take(most).collect()
-}
-
-#[derive(Debug, Default, PartialEq)]
-pub(super) struct Shift {
-    parallel: Vec<Value>,
-    back: Vec<usize>,
-    why: Option<String>,
-}
-
-impl Shift {
-    fn starts(&mut self, (text, files): (String, Vec<Value>), at: usize) {
-        self.parallel
-            .push(json!({"at": at, "text": text, "files": files}));
-    }
-
-    pub fn told(self) -> Value {
-        json!({"parallel": self.parallel, "back": self.back, "why": self.why})
-    }
-}
-
-pub(super) enum Steered {
-    Late,
-    Taken,
-    Routing,
-    Moved(Shift),
-}
-
-pub(super) fn steer(chat: &str, mark: &str, text: &str) -> bool {
-    matches!(sends(chat, mark, text, &[], false), Steered::Taken)
-}
-
-pub(super) fn sends(chat: &str, mark: &str, text: &str, files: &[Value], routes: bool) -> Steered {
+pub(super) fn steer(chat: &str, mark: &str, text: &str, files: &[Value]) -> bool {
     change(chat, |work| {
-        if !work.goes(chat) {
-            return Steered::Late;
-        }
-        work.routes |= routes;
-        if routes && files.is_empty() {
-            let moved = route::reroute(text).and_then(|to| work.moves(to, None, None));
-            if let Some(shift) = moved {
-                return Steered::Moved(shift);
-            }
-        }
-        work.sent += 1;
-        work.later.push(Later {
-            seq: work.sent,
-            mark: mark.to_owned(),
-            text: text.to_owned(),
-            files: files.to_vec(),
-            wait: match routes {
-                true => Wait::Routing(None),
-                false => Wait::Told,
-            },
-            kept: false,
-        });
-        match routes {
-            true => Steered::Routing,
-            false => Steered::Taken,
-        }
-    })
-}
-
-pub(super) fn question(chat: &str, mark: &str) -> Option<String> {
-    change(chat, |work| {
-        let own = work.later.iter().find(|one| one.mark == mark)?;
-        let mut recent = work.recent.clone();
-        for row in &work.past {
-            let who = match row["kind"].as_str() {
-                Some("me") => "ユーザー",
-                Some("bot") => "AI",
-                _ => continue,
-            };
-            let text = row["text"].as_str().unwrap_or_default();
-            recent.push(format!("{who}: {}", clip(text, 300)));
-        }
-        let now = work.written(written_words(&work.text));
-        if !now.trim().is_empty() {
-            recent.push(format!("AI: {}", clip(&now, 300)));
-        }
-        let recent = recent.split_off(recent.len().saturating_sub(6));
-        let others = work.later.iter().filter(|one| one.seq != own.seq);
-        let mut waiting: Vec<String> = others
-            .map(|one| {
-                let state = match one.wait {
-                    Wait::Routing(_) => "振り分け中",
-                    Wait::Told => "今の会話の続き",
-                };
-                format!("[{}] {state}: {}", one.seq, clip(&one.text, 300))
-            })
-            .collect();
-        let apart = work.apart.iter().filter(|one| one.threaded && !one.done);
-        waiting
-            .extend(apart.map(|one| format!("[{}] 別の会話: {}", one.seq, clip(&one.text, 300))));
-        Some(route::question(&recent, &waiting, &own.text))
-    })
-}
-
-pub(super) fn routed(chat: &str, mark: &str, route: Result<Route>) -> Shift {
-    change(chat, |work| {
-        let mut shift = Shift::default();
-        let Some(ix) = work.later.iter().position(|one| one.mark == mark) else {
-            return shift;
-        };
-        let Wait::Routing(chosen) = work.later[ix].wait else {
-            return shift;
-        };
-        work.later[ix].wait = Wait::Told;
-        let route = match chosen {
-            Some(Moved::Parallel) => Ok(Route::New),
-            Some(Moved::Continue) => Ok(Route::Continue),
-            None => route,
-        };
-        match route {
-            Ok(Route::Continue) => {}
-            Ok(Route::New) => {
-                let one = work.later.remove(ix);
-                shift.starts(one.said(), work.part(one, true));
-            }
-            Ok(Route::Move(to, target)) => {
-                let own = work.later[ix].seq;
-                if let Some(made) = work.moves(to, target, Some(own)) {
-                    let at = work.later.iter().position(|one| one.seq == own);
-                    if let Some(at) = at {
-                        let one = work.later.remove(at);
-                        work.part(one, false);
-                    }
-                    return made;
-                }
-            }
-            Err(why) => {
-                shift.why = Some(format!(
-                    "振り分けられなかったので、続きとして送ります: {why}"
-                ));
-            }
-        }
-        shift
-    })
-}
-
-fn moved(works: &BTreeMap<String, Work>, turn: &super::Turn) -> bool {
-    works.get(&turn.chat).is_none_or(|work| {
-        let routing = |one: &Later| matches!(one.wait, Wait::Routing(_));
-        work.turn != turn.number() || !turn.going() || !work.later.iter().any(routing)
-    })
-}
-
-pub(super) fn settled(turn: &super::Turn) {
-    let mut works = works();
-    while !moved(&works, turn) {
-        works = paused(works, STEP);
-    }
-}
-
-pub(super) fn waits(chat: &str, mark: &str, act: &str) -> Result<(bool, Shift)> {
-    change(chat, |work| {
-        let mut shift = Shift::default();
         let goes = work.goes(chat);
-        if act == "back" {
-            let at = work.apart.iter().find(|one| one.mark == mark);
-            let at = at.filter(|_| goes).map(|one| one.at);
-            if let Some(at) = at.filter(|at| work.back(*at)) {
-                shift.back.push(at);
-                return Ok((false, shift));
-            }
+        if goes {
+            work.later.push(Later {
+                mark: mark.to_owned(),
+                text: text.to_owned(),
+                files: files.to_vec(),
+            });
         }
-        let told = |one: &Later| one.mark == mark && one.wait == Wait::Told;
-        let at = work.later.iter().position(told);
-        let Some(at) = at.filter(|_| goes) else {
-            anyhow::bail!("この発言は送信済みです");
-        };
+        goes
+    })
+}
+
+pub(super) fn waits(chat: &str, mark: &str, act: &str) -> Result<bool> {
+    change(chat, |work| {
+        let at = work.later.iter().position(|one| one.mark == mark);
+        let at = at.filter(|_| work.goes(chat)).context(SENT_ALREADY)?;
         let chosen = work.later.remove(at);
         let now = act == "now";
         if now {
             work.later.insert(0, chosen);
             work.cut = true;
-        } else if act == "parallel" {
-            shift.starts(chosen.said(), work.part(chosen, true));
         }
-        Ok((now, shift))
-    })
-}
-
-pub(super) fn apart(chat: &str, at: usize) -> Option<String> {
-    let works = works();
-    let one = works.get(chat)?.apart.iter().find(|one| one.at == at)?;
-    Some(one.text.clone())
-}
-
-pub(super) fn parted(chat: &str, at: usize) {
-    change(chat, |work| {
-        for one in work.apart.iter_mut().filter(|one| one.at == at) {
-            one.done = true;
-        }
-    });
-}
-
-pub(super) fn begins(turn: &super::Turn, recent: Vec<String>, base: usize) {
-    change(&turn.chat, |work| {
-        work.recent = recent;
-        work.base = base;
-        work.logged = 0;
-    });
-}
-
-pub(super) fn logged(turn: &super::Turn, count: usize) {
-    change(&turn.chat, |work| {
-        if work.turn == turn.number() {
-            work.logged = count;
-        }
-    });
-}
-
-pub(super) fn parts(turn: &super::Turn) -> Vec<(usize, Value)> {
-    change(&turn.chat, |work| {
-        if work.turn != turn.number() {
-            return Vec::new();
-        }
-        let mut all = Vec::new();
-        for one in &work.apart {
-            let items = one.items();
-            let first = (one.at + 1).saturating_sub(items.len());
-            all.extend(
-                items
-                    .into_iter()
-                    .enumerate()
-                    .map(|(n, item)| (first + n, item)),
-            );
-        }
-        all
+        Ok(now)
     })
 }
 
 pub(super) struct Told {
     pub text: String,
     pub files: Vec<Value>,
-    pub kept: bool,
 }
 
 pub(super) fn heard(turn: &super::Turn, ends: bool, note: Option<&str>) -> Option<Vec<Told>> {
@@ -563,9 +220,7 @@ pub(super) fn heard(turn: &super::Turn, ends: bool, note: Option<&str>) -> Optio
         if work.turn != turn.number() {
             return None;
         }
-        let ready = work.later.iter().take_while(|one| one.wait == Wait::Told);
-        let ready = ready.count();
-        let told: Vec<Later> = work.later.drain(..ready).collect();
+        let told = std::mem::take(&mut work.later);
         if told.is_empty() {
             work.open &= !ends;
             return None;
@@ -577,7 +232,7 @@ pub(super) fn heard(turn: &super::Turn, ends: bool, note: Option<&str>) -> Optio
         work.seen = work.steps.len();
         work.before.clear();
         work.text.clear();
-        for one in told.iter().filter(|one| !one.kept) {
+        for one in &told {
             let row = json!({
                 "kind": "me", "text": one.text, "mark": one.mark, "files": shown(&one.files),
             });
@@ -588,15 +243,10 @@ pub(super) fn heard(turn: &super::Turn, ends: bool, note: Option<&str>) -> Optio
 }
 
 impl Later {
-    fn said(&self) -> (String, Vec<Value>) {
-        (self.text.clone(), self.files.clone())
-    }
-
     fn told(self) -> Told {
         Told {
             text: self.text,
             files: self.files,
-            kept: self.kept,
         }
     }
 }
@@ -633,13 +283,21 @@ fn occupied(works: &BTreeMap<String, Work>, chat: &str) -> bool {
 }
 
 pub(super) fn speaks(chat: &str) -> bool {
-    occupied(&works(), chat)
+    host::speaks(chat) || occupied(&works(), chat)
+}
+
+pub(super) fn nudge() {
+    let _works = works();
+    NEWS.notify_all();
+}
+
+pub(super) fn sits(turn: &super::Turn) {
+    change(&turn.chat, |work| work.turn = turn.number());
 }
 
 pub(super) fn ends(chat: &str) {
-    let mut works = works();
-    while occupied(&works, chat) {
-        works = paused(works, STEP);
+    while speaks(chat) {
+        drop(paused(works(), STEP));
     }
 }
 
@@ -661,9 +319,6 @@ impl Speaking {
             work.later.clear();
             work.past.clear();
             work.seen = 0;
-            work.apart.clear();
-            work.recent.clear();
-            work.routes = false;
         });
         Self(turn.clone())
     }
@@ -680,7 +335,6 @@ impl Drop for Speaking {
                 work.text.clear();
                 work.later.clear();
                 work.past.clear();
-                work.apart.clear();
             }
         });
     }
@@ -719,6 +373,10 @@ pub(super) fn permitted(
     tool: &str,
     text: &str,
 ) -> bool {
+    let pc = Some(name).filter(|name| !name.is_empty());
+    if let Some(answer) = host::confirm(at, turn, (tool, text, pc)) {
+        return answer;
+    }
     let always = (place.to_owned(), tool.to_owned());
     let mut works = works();
     let mut mine = None;
@@ -756,6 +414,9 @@ pub(super) fn permitted(
 }
 
 pub(crate) fn decide(chat: &str, ask: u64, answer: Answer) -> Result<()> {
+    if let Some(done) = host::decide(chat, ask, answer) {
+        return done;
+    }
     change(chat, |work| {
         ensure!(work.asks["id"] == ask, "確認は終わっています");
         work.asks = Value::Null;

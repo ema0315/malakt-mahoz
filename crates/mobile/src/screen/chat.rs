@@ -61,8 +61,10 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
     };
     let threads = crate::native::threads(ctx.s)?;
     let kept = talk.thread.as_ref().and_then(|of| {
-        let found = threads.iter().find(|t| t["of"] == json!(of))?;
-        found["id"].as_str().map(str::to_owned)
+        let found = threads.iter().find(|t| t["of"] == json!(of));
+        let found = found.and_then(|found| found["id"].as_str());
+        let found = found.map(str::to_owned);
+        found.or_else(|| crate::native::branch(&of.chat, of.at))
     });
     let mut out = crate::native::conversation(
         ctx.s,

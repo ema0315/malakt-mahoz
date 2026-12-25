@@ -1121,7 +1121,6 @@ mod tests {
         ];
         let done_by_the_pc_itself = ["answer", "arrange", "run_failed"];
         let on_another_profile = ["import"];
-        let sorted_by_the_pc_itself = ["route"];
         let drafts_of_an_old_version = ["resume"];
         let asked = asked_by_the_screens();
         assert!(asked.len() > 30, "{asked:?}");
@@ -1132,7 +1131,6 @@ mod tests {
                 || answered_apart.contains(&action.as_str())
                 || done_by_the_pc_itself.contains(&action.as_str())
                 || on_another_profile.contains(&action.as_str())
-                || sorted_by_the_pc_itself.contains(&action.as_str())
                 || drafts_of_an_old_version.contains(&action.as_str());
             assert!(known, "{action}");
         }

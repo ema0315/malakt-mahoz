@@ -1,0 +1,683 @@
+use super::{
+    agent, attached, gh, hands, history, level, line, open, peers, reactions, saved_chat, system,
+    talks, usage, with_carried, work, Turn, Values, PLACE,
+};
+use crate::native::chat::hands::{held, Hands, Reach, Shared};
+use anyhow::{ensure, Context, Result};
+use malakt_ai::files::{FilePart, Shelf};
+use malakt_ai::permit;
+use malakt_ai::provider::{Effort, Endpoint};
+use malakt_ai::talk::{
+    ChatState, Coordinator, Decision, Host, Line, Message, Rooms, Row, SentAs, Setup, Start,
+    WaitState, WaitingAct,
+};
+use malakt_ai::usage::Tokens;
+use malakt_ai::wire::{Media, ToolCall, Turn as Said};
+use malakt_core::chats::ThreadOf;
+use malakt_core::{lock, now_ms, Store};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const POLL: Duration = Duration::from_secs(25);
+const PACE: Duration = Duration::from_millis(100);
+const FIRST: u64 = 1 << 40;
+
+type Own = Hands<'static, 'static>;
+
+#[cfg(test)]
+type Play = Arc<dyn Fn(&Values, &Value) -> Result<String> + Send + Sync>;
+
+#[derive(Clone)]
+struct Seat {
+    values: Values,
+    place: Option<agent::Place>,
+}
+
+struct Desk {
+    rooms: Rooms,
+    phone: Arc<Phone>,
+}
+
+struct Live {
+    desk: &'static Desk,
+    base: usize,
+    files: Vec<FilePart>,
+    hands: Vec<Arc<Own>>,
+}
+
+struct Phone {
+    path: PathBuf,
+    store: &'static Shared<'static>,
+    web: ureq::Agent,
+    seats: Mutex<BTreeMap<String, Seat>>,
+    #[cfg(test)]
+    play: Option<Play>,
+}
+
+static DESKS: Mutex<BTreeMap<PathBuf, &'static Desk>> = Mutex::new(BTreeMap::new());
+static LIVE: Mutex<BTreeMap<String, Live>> = Mutex::new(BTreeMap::new());
+
+fn told(why: anyhow::Error) -> String {
+    why.to_string()
+}
+
+impl Desk {
+    fn build(phone: Phone) -> Result<&'static Self> {
+        let kept = Arc::new(Mutex::new(Store::open(&phone.path)?));
+        let shelf = Shelf::new(phone.path.with_file_name("ai-files"));
+        let phone = Arc::new(phone);
+        let rooms = Rooms::new(kept, shelf, phone.clone());
+        Ok(Box::leak(Box::new(Self { rooms, phone })))
+    }
+
+    fn of(s: &Store, web: &ureq::Agent) -> Result<&'static Self> {
+        let path = s.path().context("プロファイルを開いてください")?;
+        let mut desks = held(&DESKS);
+        if let Some(desk) = desks.get(path) {
+            return Ok(desk);
+        }
+        let desk = Self::build(Phone::new(path.to_owned(), web.clone())?)?;
+        desks.insert(path.to_owned(), desk);
+        Ok(desk)
+    }
+}
+
+fn live(chat: &str) -> Option<&'static Desk> {
+    let desk = held(&LIVE).get(chat).map(|live| live.desk)?;
+    (!desk.rooms.rests(chat)).then_some(desk)
+}
+
+fn listed(chat: &str) -> Option<&'static Desk> {
+    held(&LIVE).get(chat).map(|live| live.desk)
+}
+
+pub(super) fn speaks(chat: &str) -> bool {
+    live(chat).is_some()
+}
+
+pub(super) fn items(chat: &str) -> Option<Vec<Value>> {
+    live(chat)?.rooms.items(chat).ok()
+}
+
+pub(super) fn before(chat: &str) -> Option<Vec<Value>> {
+    let mut items = items(chat)?;
+    items.truncate(held(&LIVE).get(chat)?.base);
+    Some(items)
+}
+
+pub(crate) fn branch(chat: &str, at: usize) -> Option<String> {
+    let desks: Vec<&'static Desk> = held(&DESKS).values().copied().collect();
+    let found = desks.iter().find_map(|desk| desk.rooms.branch(chat, at))?;
+    speaks(&found).then_some(found)
+}
+
+pub(super) fn confirm(chat: &str, turn: &Turn, asked: (&str, &str, Option<&str>)) -> Option<bool> {
+    let desk = live(chat)?;
+    let going = || turn.going();
+    Some(desk.rooms.confirm(chat, &turn.chat, asked, &going))
+}
+
+pub(super) fn decide(chat: &str, ask: u64, answer: work::Answer) -> Option<Result<()>> {
+    let answer = match answer {
+        work::Answer::Allow => Decision::Allow,
+        work::Answer::Always => Decision::Always,
+        work::Answer::Deny => Decision::Deny,
+    };
+    let done = listed(chat)?.rooms.decide(chat, ask, answer);
+    Some(done.map_err(anyhow::Error::msg))
+}
+
+pub(super) fn stop(chat: &str) -> bool {
+    let desk = listed(chat);
+    if let Some(desk) = desk {
+        desk.rooms.stop(chat);
+    }
+    desk.is_some()
+}
+
+pub(super) fn delete(chat: &str) -> Result<()> {
+    match listed(chat) {
+        Some(desk) => desk.rooms.delete_chat(chat).map_err(anyhow::Error::msg),
+        None => Ok(()),
+    }
+}
+
+fn message(s: &Store, text: &str, files: &[Value]) -> Message {
+    Message {
+        text: text.to_owned(),
+        files: attached::parts(&attached::asked(s, "", files)),
+        place: PLACE.into(),
+        ..Message::default()
+    }
+}
+
+pub(super) fn steer(chat: &str, mark: &str, text: &str, files: &[Value]) -> Option<Result<Value>> {
+    let desk = listed(chat)?;
+    let mut message = message(&held(desk.phone.store), text, files);
+    message.mark = Some(mark.to_owned());
+    let lives = held(&LIVE);
+    lives.get(chat)?;
+    let sent = desk.rooms.state(chat).and_then(|state| {
+        let sent = desk.rooms.say(chat, &state.bot, message, None)?;
+        Ok(json!({"taken": true, "shown": sent.state != SentAs::Moved}))
+    });
+    Some(sent.map_err(anyhow::Error::msg))
+}
+
+pub(super) fn waiting(chat: &str, mark: &str, act: &str) -> Option<Result<Value>> {
+    let desk = listed(chat)?;
+    let done = || {
+        let act: WaitingAct = serde_json::from_value(json!(act))?;
+        let state = desk.rooms.state(chat).map_err(anyhow::Error::msg)?;
+        let mut rows = state.rows.iter();
+        let row = rows.find(|row| row.mark.as_deref() == Some(mark));
+        let id = row.and_then(|row| row.id).context(work::SENT_ALREADY)?;
+        let done = desk.rooms.waiting(chat, id, act);
+        done.map_err(anyhow::Error::msg)?;
+        Ok(json!({}))
+    };
+    Some(done())
+}
+
+pub(super) fn watch(chat: &str, after: u64) -> Option<Value> {
+    let desk = listed(chat)?;
+    let seen = after.checked_sub(FIRST);
+    let state = desk.rooms.watch(chat, seen, POLL).and_then(|news| {
+        if seen.is_some() && news.is_some_and(|state| !state.writing.is_empty()) {
+            std::thread::sleep(PACE);
+        }
+        desk.rooms.state(chat)
+    });
+    let Ok(state) = state else {
+        std::thread::sleep(PACE);
+        return Some(json!({
+            "revision": after, "running": false, "steps": [], "asks": null, "text": "",
+        }));
+    };
+    let base = held(&LIVE).get(chat).map_or(0, |live| live.base);
+    Some(seen_as(desk, chat, &state, base))
+}
+
+fn steps(row: &Row) -> impl Iterator<Item = Value> + '_ {
+    row.steps
+        .iter()
+        .map(|step| json!({"t": step.text, "s": step.state, "d": step.detail}))
+}
+
+fn wait(row: &Row) -> Option<Value> {
+    let wait = row.wait.as_ref()?;
+    let acts: Vec<Value> = wait
+        .acts
+        .iter()
+        .map(|act| match act {
+            WaitingAct::Now => json!({"id": "now", "icon": "zap", "name": "止めて送信"}),
+            WaitingAct::Parallel => {
+                json!({"id": "parallel", "icon": "split", "name": "並列にする"})
+            }
+            WaitingAct::Cancel => json!({"id": "cancel", "icon": "x", "name": "取り消す"}),
+            WaitingAct::Back => json!({"id": "back", "icon": "merge", "name": "続きにする"}),
+        })
+        .collect();
+    let (icon, text) = match wait.state {
+        WaitState::Routing => ("", "振り分け中".to_owned()),
+        WaitState::Queued => ("clock", "送信待ち".to_owned()),
+        WaitState::Unread => ("circle-alert", "未送信".to_owned()),
+        WaitState::Parallel => {
+            let title = wait.title.as_deref().unwrap_or_default();
+            ("messages-square", format!("並列: {title}"))
+        }
+    };
+    let mut told = json!({"icon": icon, "text": text, "acts": acts});
+    if wait.state == WaitState::Parallel {
+        told["thread"] = json!(row.at);
+    }
+    Some(told)
+}
+
+fn row_of(row: &Row) -> Value {
+    match row.kind {
+        "user" => {
+            let files: Vec<Value> = row
+                .files
+                .iter()
+                .map(|file| {
+                    let mut file = file.clone();
+                    file["image"] = json!(file["kind"] == "image");
+                    file
+                })
+                .collect();
+            json!({"kind": "me", "text": row.text, "mark": row.mark.as_deref().unwrap_or_default(),
+                "files": work::shown(&files), "wait": wait(row)})
+        }
+        "steps" => json!({"kind": "steps", "steps": steps(row).collect::<Vec<_>>()}),
+        "bot" => json!({"kind": "bot", "text": row.text}),
+        _ => json!({"kind": "note", "text": row.text}),
+    }
+}
+
+fn seen_as(desk: &Desk, chat: &str, state: &ChatState, base: usize) -> Value {
+    let (told, own): (Vec<&Row>, Vec<&Row>) = state.rows.iter().partition(|row| row.at < base);
+    let said = own.iter().filter(|row| row.kind == "bot");
+    let writing = Some(state.writing.trim()).filter(|text| !text.is_empty());
+    let text: Vec<&str> = said.map(|row| row.text.as_str()).chain(writing).collect();
+    let mut rows = Vec::new();
+    if own.iter().any(|row| row.kind == "user") {
+        let waits = |row: &&Row| {
+            let wait = row.wait.as_ref();
+            wait.is_some_and(|wait| matches!(wait.state, WaitState::Routing | WaitState::Queued))
+        };
+        rows = own.iter().map(|row| row_of(row)).collect();
+        if let Some(text) = writing {
+            let at = own.iter().position(waits).unwrap_or(rows.len());
+            rows.insert(at, json!({"kind": "bot", "text": text, "writing": true}));
+        }
+    }
+    let apart = own.iter().filter(|row| {
+        let wait = row.wait.as_ref();
+        wait.is_some_and(|wait| wait.done == Some(false))
+    });
+    let asks = desk.rooms.asking(chat).map(|ask| {
+        json!({"id": ask.id, "tool": ask.tool, "text": ask.text, "pc": ask.pc.unwrap_or_default()})
+    });
+    json!({
+        "revision": state.version + FIRST,
+        "running": !desk.rooms.rests(chat),
+        "steps": own.iter().flat_map(|row| steps(row)).collect::<Vec<_>>(),
+        "asks": asks,
+        "text": text.join("\n\n"),
+        "rows": rows,
+        "apart": apart.map(|row| row.at).collect::<Vec<_>>(),
+        "reacted": told.last().map(|row| &row.bot_reactions),
+    })
+}
+
+fn put(desk: &'static Desk, original: &Value, v: &Values) -> Result<()> {
+    let id = original["id"].as_str().context("会話を開けません")?;
+    let bot = original["bot"].as_str().context("bot を選択してください")?;
+    let text = v.get("message").map(String::as_str).unwrap_or_default();
+    let files = attached::chosen(&original["files"]);
+    let anew = original["hears"] != true && original["edit"].is_null();
+    ensure!(
+        v.get("model").is_some_and(|model| !model.trim().is_empty())
+            && (!anew || !text.trim().is_empty() || !files.is_empty()),
+        "モデルとメッセージを入力してください"
+    );
+    let (mut message, kept, place) = {
+        let s = held(desk.phone.store);
+        let kept = history(&s, id, bot)?.len();
+        (message(&s, text, &files), kept, agent::Place::of(&s, v)?)
+    };
+    message.workspace = original["workspace"].as_str().map(str::to_owned);
+    let own = usize::from(!message.files.is_empty()) + usize::from(!text.trim().is_empty());
+    let seat = Seat {
+        values: v.clone(),
+        place,
+    };
+    held(&desk.phone.seats).insert(id.to_owned(), seat);
+    let thread: Option<ThreadOf> = serde_json::from_value(original["thread"].clone()).ok();
+    let mut lives = held(&LIVE);
+    lives.entry(id.to_owned()).or_insert(Live {
+        desk,
+        base: kept + if anew { own } else { 0 },
+        files: Vec::new(),
+        hands: Vec::new(),
+    });
+    let sent = if original["hears"] == true {
+        desk.rooms.answer_reactions(id, PLACE).map(drop)
+    } else if anew {
+        desk.rooms.say(id, bot, message, thread).map(drop)
+    } else {
+        let at = original["edit"]["at"].as_u64().context(super::CHANGED)?;
+        let text = original["edit"]["text"].as_str().unwrap_or_default();
+        desk.rooms.edit(id, at as usize, text)
+    };
+    if sent.is_err() && desk.rooms.rests(id) {
+        lives.remove(id);
+    }
+    sent.map_err(anyhow::Error::msg)
+}
+
+fn ended(chat: &str) -> Option<Live> {
+    let mut seen = None;
+    loop {
+        let desk = {
+            let mut lives = held(&LIVE);
+            let desk = lives.get(chat)?.desk;
+            if desk.rooms.rests(chat) {
+                held(&desk.phone.seats).remove(chat);
+                return lives.remove(chat);
+            }
+            desk
+        };
+        if let Ok(Some(state)) = desk.rooms.watch(chat, seen, POLL) {
+            seen = Some(state.version);
+        }
+    }
+}
+
+pub(super) fn ask(
+    s: &mut Store,
+    original: &Value,
+    v: &Values,
+    web: &ureq::Agent,
+) -> Result<Option<Value>> {
+    let id = original["id"].as_str().context("会話を開けません")?;
+    let follows = original["follow"] == true;
+    let old = original["routine"].is_string() || s.path().is_none();
+    if !follows && (old || !speaks(id) && work::speaks(id)) {
+        return Ok(None);
+    }
+    if !follows {
+        put(Desk::of(s, web)?, original, v)?;
+        work::nudge();
+    }
+    let done = ended(id);
+    let bot = original["bot"].as_str().unwrap_or_default();
+    let workspace = original["workspace"].as_str();
+    let mut chat = open(s, bot, Some(id.to_owned()), workspace, None)?;
+    let last = chat["history"].as_array().into_iter().flatten().rev();
+    let mut last = last.filter(|row| matches!(row["k"].as_str(), Some("error" | "assistant")));
+    let failed = last.next().filter(|row| row["k"] == "error");
+    if let Some(failed) = failed.map(|row| row["t"].clone()) {
+        chat["failed"] = failed;
+    }
+    let (mut jobs, mut goes) = (Vec::new(), Vec::new());
+    for hands in done.into_iter().flat_map(|live| live.hands) {
+        let made = hands.outcome();
+        jobs.extend(made.jobs);
+        goes.extend(made.goes);
+        if let Some(account) = made.account {
+            chat["github"] = account;
+        }
+    }
+    goes.sort_by_key(|go| go["go"] != "lock");
+    chat["jobs"] = json!(jobs);
+    chat["goes"] = json!(goes);
+    Ok(Some(chat))
+}
+
+#[cfg(test)]
+pub(super) fn played(
+    path: &std::path::Path,
+    play: impl Fn(&Values, &Value) -> Result<String> + Send + Sync + 'static,
+) {
+    let mut phone = Phone::new(path.to_owned(), crate::web()).unwrap();
+    phone.play = Some(Arc::new(play));
+    let desk = Desk::build(phone).unwrap();
+    held(&DESKS).insert(path.to_owned(), desk);
+}
+
+struct Voice {
+    phone: Phoned,
+    chat: String,
+    seat: Seat,
+    model: String,
+    effort: Effort,
+    turn: Option<Turn>,
+    turns: Vec<Said>,
+}
+
+struct Phoned {
+    store: &'static Shared<'static>,
+    web: ureq::Agent,
+    #[cfg(test)]
+    play: Option<Play>,
+}
+
+impl Line for Voice {
+    fn endpoint(&self) -> Result<Endpoint, String> {
+        #[cfg(test)]
+        if self.phone.play.is_some() {
+            return Ok(line::practice());
+        }
+        let web = line::Web {
+            place: self.seat.place.clone(),
+            agent: &self.phone.web,
+        };
+        let endpoint = web.endpoint(&self.seat.values, &self.model, self.effort);
+        endpoint.map_err(told)
+    }
+
+    fn send(
+        &self,
+        endpoint: &Endpoint,
+        body: &Value,
+        on_text: &dyn Fn(&str),
+    ) -> Result<Value, String> {
+        let open = lock::allows_outside(&held(self.phone.store), now_ms() / 1000);
+        if !open.map_err(|why| why.to_string())? {
+            return Err("ロック中です".into());
+        }
+        #[cfg(test)]
+        if let Some(play) = &self.phone.play {
+            let said = play(&self.seat.values, body).map_err(told)?;
+            return Ok(line::scripted(&said));
+        }
+        let mut turns = self.turns.clone();
+        if let Some(live) = held(&LIVE).get(&self.chat) {
+            turns.push(Said::Files(live.files.clone()));
+        }
+        let web = line::Web {
+            place: self.seat.place.clone(),
+            agent: &self.phone.web,
+        };
+        let letter = hands::Letter {
+            values: &self.seat.values,
+            endpoint,
+            body,
+            model: &self.model,
+            effort: self.effort,
+            turns: &turns,
+            turn: self.turn.as_ref(),
+        };
+        let said = web.send(&letter, on_text)?;
+        web.spent(&self.seat.values, &self.model, None);
+        Ok(said)
+    }
+
+    fn fresh_artifacts(&self, turns: &[Said]) -> Option<String> {
+        malakt_ai::fresh::note(&held(self.phone.store), turns)
+    }
+}
+
+impl Phone {
+    fn new(path: PathBuf, web: ureq::Agent) -> Result<Self> {
+        let store = Box::leak(Box::new(Store::open(&path)?));
+        Ok(Self {
+            path,
+            store: Box::leak(Box::new(Mutex::new(store))),
+            web,
+            seats: Mutex::default(),
+            #[cfg(test)]
+            play: None,
+        })
+    }
+
+    fn seat(&self, chat: &str) -> Option<Seat> {
+        held(&self.seats).get(chat).cloned()
+    }
+
+    fn hands(chat: &str) -> Option<Arc<Own>> {
+        held(&LIVE).get(chat)?.hands.last().cloned()
+    }
+
+    fn voice(&self, chat: &str, seat: Seat, model: String, effort: Effort) -> Voice {
+        Voice {
+            phone: Phoned {
+                store: self.store,
+                web: self.web.clone(),
+                #[cfg(test)]
+                play: self.play.clone(),
+            },
+            chat: chat.to_owned(),
+            seat,
+            model,
+            effort,
+            turn: None,
+            turns: Vec::new(),
+        }
+    }
+
+    fn sit(&self, start: &Start) -> Result<Setup> {
+        let chat = start.chat;
+        let seat = self.seat(chat);
+        let mut seat = seat
+            .or_else(|| self.seat(start.origin?))
+            .context("サービスを選んでください")?;
+        let text = &start.message.text;
+        let hears = text == reactions::TURN;
+        seat.values.insert("message".into(), text.clone());
+        if let Some(before) = Self::hands(chat) {
+            before.carry(&mut seat.values);
+        }
+        held(&self.seats).insert(chat.to_owned(), seat.clone());
+        if start.origin.is_some() {
+            let desk = *held(&DESKS).get(&self.path).context("会話を開けません")?;
+            let files = usize::from(!start.message.files.is_empty());
+            let base = files + usize::from(!text.trim().is_empty());
+            held(&LIVE).entry(chat.to_owned()).or_insert(Live {
+                desk,
+                base,
+                files: Vec::new(),
+                hands: Vec::new(),
+            });
+            work::nudge();
+        }
+        let turn = Turn::in_room(chat, start.stop.clone());
+        work::sits(&turn);
+        let v = &seat.values;
+        let (hands, model, effort, system, note) = {
+            let s = held(self.store);
+            let bot = s.ai_bot(start.bot)?;
+            let model = super::model(&s, v, start.bot)?;
+            let effort = level(&s, v)?;
+            let before = history(&s, chat, start.bot)?;
+            let workspace = start.message.workspace.as_deref();
+            let pc = work::Runner::new(&s, &turn, &bot, v, &before)?;
+            let system = system(&s, v, &bot, &json!({"workspace": workspace}), pc.as_ref())?;
+            let peers = peers::Peers {
+                talks: talks(&self.web),
+                bot: bot.clone(),
+                workspace: workspace.map(str::to_owned),
+                values: v.clone(),
+                user: (!hears).then(|| text.clone()),
+            };
+            let memory = malakt_ai::tools::bot_memory_note(&bot);
+            let runs = work::runs_note(v, &before);
+            let notes: Vec<String> = [Some(memory), runs].into_iter().flatten().collect();
+            let given = hands::Given::of(&s, v, false, pc.is_some(), true)?;
+            let own = hands::Seat {
+                bot,
+                values: v.clone(),
+                run: permit::Run {
+                    strict: true,
+                    ..Default::default()
+                },
+                pc,
+                peers: Some(peers),
+                routine: None,
+            };
+            drop(s);
+            let hands = Arc::new(Hands::new(self.store, &turn, own, given));
+            (hands, model, effort, system, notes.join("\n\n"))
+        };
+        if let Some(live) = held(&LIVE).get_mut(chat) {
+            live.files.clear();
+            live.hands.push(hands.clone());
+        }
+        let window = usage::seen_window(v, &model);
+        let chat_stream = line::stream(v);
+        let mut voice = self.voice(chat, seat, model.clone(), effort);
+        voice.turn = Some(turn);
+        voice.turns = start.turns.to_vec();
+        let all = malakt_ai::talk::Tools::all(&*hands);
+        Ok(Setup {
+            model,
+            effort,
+            system,
+            note,
+            tools: malakt_ai::toolbox::offered(all),
+            plugins: hands.plugins(),
+            window,
+            media: Media::All,
+            chat_stream,
+            show_writing: true,
+            line: Arc::new(voice),
+            uses: hands,
+        })
+    }
+}
+
+impl Host for Phone {
+    fn begin(&self, start: &Start) -> Result<Setup, String> {
+        self.sit(start).map_err(told)
+    }
+
+    fn coordinator(&self, chat: &str, _: &str) -> Result<Coordinator, String> {
+        let seat = self.seat(chat).ok_or("サービスを選んでください")?;
+        let chosen = held(self.store).setting("mobile.ai.coordinator");
+        let chosen = chosen.map_err(|why| why.to_string())?;
+        let chosen = chosen.filter(|name| !name.trim().is_empty());
+        let model = chosen.unwrap_or_else(|| seat.values["model"].clone());
+        let model = model.trim().to_owned();
+        let voice = self.voice(chat, seat, model.clone(), Effort::Default);
+        Ok(Coordinator {
+            model,
+            line: Arc::new(voice),
+        })
+    }
+
+    fn splits(&self, chat: &str, _: &str) -> bool {
+        let seat = self.seat(chat);
+        seat.is_some_and(|seat| !agent::is_agent(&seat.values))
+    }
+
+    fn words(&self, chat: &str, message: &Message) -> Result<String, String> {
+        if let Some(live) = held(&LIVE).get_mut(chat) {
+            live.files.extend(message.files.iter().cloned());
+        }
+        with_carried(&mut held(self.store), &message.text).map_err(told)
+    }
+
+    fn asker(&self, bot: &str) -> Option<String> {
+        Some(held(self.store).ai_bot(bot).ok()?.name)
+    }
+
+    fn question(&self, chat: &str, call: &ToolCall) -> (String, Option<String>) {
+        match Self::hands(chat) {
+            Some(hands) => hands.question(call),
+            None => (call.name.clone(), None),
+        }
+    }
+
+    fn summary(&self, call: &ToolCall) -> String {
+        hands::label(self.store, call)
+    }
+
+    fn made(&self, chat: &str, call: &ToolCall, _: &str) -> Vec<Value> {
+        let hands = Self::hands(chat);
+        hands.map_or_else(Vec::new, |hands| hands.rows(&call.id))
+    }
+
+    fn used(&self, chat: &str, tokens: Tokens) {
+        let Some(seat) = self.seat(chat) else {
+            return;
+        };
+        let s = held(self.store);
+        let bot = saved_chat(&s, chat).unwrap_or_default();
+        let bot = bot["bot"].as_str().unwrap_or_default();
+        if let Ok(model) = super::model(&s, &seat.values, bot) {
+            usage::spent(seat.place.as_ref(), &seat.values, &model, Some(tokens));
+            usage::record(&s);
+        }
+    }
+
+    fn halted(&self, chat: &str) {
+        if let Err(why) = gh::stop(chat) {
+            eprintln!("{why}");
+        }
+    }
+}
