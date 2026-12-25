@@ -35,6 +35,11 @@ fn passkey(
     asked
 }
 
+fn let_bots_answer(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| wait_for_rooms(cx));
+}
+
 fn enable_lock(cx: &mut TestAppContext) {
     cx.update(|cx| db::shared(cx).update(cx, |db, _| lock::enable(&mut db.store).unwrap()));
 }
@@ -15473,6 +15478,7 @@ fn shows_bot_faces_in_mentions_here(cx: &mut TestAppContext, spot: TaskSpot) {
     });
 }
 fn shows_picked_mentions_with_faces_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let_bots_answer(cx);
     let here = task_place(cx, spot);
     let cx = &mut here.cx(cx);
     let (task, bot) = write_in(cx, &here.view, |s| {
@@ -15779,6 +15785,7 @@ every_task_place!(
 );
 
 fn hands_a_bot_comment_to_the_bot_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let_bots_answer(cx);
     let mut parent = cx.clone();
     let here = task_place(cx, spot);
     let cx = &mut here.cx(cx);
