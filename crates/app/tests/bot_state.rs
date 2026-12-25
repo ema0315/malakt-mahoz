@@ -93,6 +93,10 @@ fn file_store() -> (tempfile::TempDir, std::path::PathBuf, Store) {
     (dir, path, store)
 }
 
+fn agents_do_not_start(cx: &mut gpui_kit::App) {
+    malakt_mahoz::ai::agents::set_ask(Arc::new(|_, _, _| Err("名前はまだ無い。".into())), cx);
+}
+
 fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)) -> World {
     cx.executor().allow_parking();
     let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
@@ -209,6 +213,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
     };
     cx.update(|cx| {
         malakt_mahoz::init_with(store, config.clone(), cx);
+        agents_do_not_start(cx);
         wait_for_rooms(cx);
     });
     World {
@@ -2082,8 +2087,10 @@ fn start_child(cx: &mut TestAppContext, world: &World) -> TestAppContext {
     let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
     let me = cx.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
     child.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
-    child
-        .update(|cx| malakt_mahoz::init_with(Store::open(path).unwrap(), world.config.clone(), cx));
+    child.update(|cx| {
+        malakt_mahoz::init_with(Store::open(path).unwrap(), world.config.clone(), cx);
+        agents_do_not_start(cx);
+    });
     cx.run_until_parked();
     child
 }
@@ -3248,8 +3255,7 @@ fn shows_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_shows_plan_usage_here, shows_plan_usage_here);
 
-fn shows_the_chatgpt_account_of_its_own_bot_here(cx: &mut TestAppContext, spot: Spot) {
-    let world = start(cx);
+fn sign_in_to_openai(world: &World) {
     world
         .config
         .keys
@@ -3260,6 +3266,11 @@ fn shows_the_chatgpt_account_of_its_own_bot_here(cx: &mut TestAppContext, spot: 
     account.email = Some("qm9z4s7s@ij8nrifm.example".into());
     account.refresh_token = Some("rt_v6tn2kcl".into());
     account.save(&*world.config.keys).unwrap();
+}
+
+fn shows_the_chatgpt_account_of_its_own_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    sign_in_to_openai(&world);
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
@@ -12035,7 +12046,16 @@ fn the_wheel_moves_only_the_open_list(
 }
 
 fn the_service_button_shows_how_the_service_is_paid_for_here(cx: &mut TestAppContext, spot: Spot) {
-    let world = start(cx);
+    let mut world = start(cx);
+    sign_in_to_openai(&world);
+    world.config.agents = Arc::new(|_| vec!["acp-claude".into()]);
+    cx.update(|cx| {
+        ai::init(world.config.clone(), cx);
+        agents_do_not_start(cx);
+        ai::shared(cx).update(cx, |s, cx| {
+            s.set_local_url("http://h4vz9kbc.example:1337", cx)
+        });
+    });
     let here = place(cx, &world, spot, &world.first.id.clone());
     for (query, provider, badge) in [
         ("ChatGPT API", "openai", "key-round"),

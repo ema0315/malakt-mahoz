@@ -3874,6 +3874,30 @@ open class NativeTest : Screens() {
         until { m.talk(m.base.text("mainBotId")).seat.served().id == "local" }
     }
 
+    @Test fun theFirstLookAppliesAThemeAtOnce() {
+        on { offerLook() }
+        await("theme:midnight")
+        assertFalse(shown("theme-save"))
+        capture("first-look")
+        tap("theme:midnight")
+        until { Look.dark }
+        assertTrue(shown("first-look-done"))
+        tap("first-look-done")
+        until { m.layers.stack.isEmpty() }
+        on { showLook() }
+        assertTrue(m.layers.stack.isEmpty())
+    }
+
+    @Test fun theFirstLookFollowsTheAiPromo() {
+        on { dressing = true }
+        assertTrue(promoted())
+        assertFalse(shown("first-look-done"))
+        tap("ai-promo-cancel")
+        await("first-look-done")
+        tap("first-look-done")
+        until { m.layers.stack.isEmpty() }
+    }
+
     @Test fun theAiPromoOffersTheAgentsOfThePc() {
         knowPc()
         assertTrue(promoted())

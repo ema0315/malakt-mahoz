@@ -101,7 +101,8 @@ jobs:
         timeout-minutes: 5
         with:
           name: ios-fingers
-          path: fingers.log
+          path: |
+            fingers.log
       - name: CI のシミュレータを止める
         if: always() && env.MALAKT_TEST_DEVICE != ''
         timeout-minutes: 2
