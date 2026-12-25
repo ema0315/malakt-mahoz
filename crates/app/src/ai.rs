@@ -17,6 +17,7 @@ use malakt_ai::slack;
 use malakt_ai::watch;
 use malakt_ai::wire::{self, Media, Reply, ToolCall, Turn, Wire};
 use malakt_ai::{clip_tail, tools, Effort, Provider, MAX_TOOL_OUTPUT_CHARS};
+use malakt_core::botcall::{not_for_me, NOT_FOR_ME};
 use malakt_core::bots::AiBot;
 use serde_json::Value;
 
@@ -73,6 +74,7 @@ pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と
 
 pub const CHECK_IN_TITLE: &str = "毎日の声かけ";
 
+use malakt_ai::queue::{unread_note, STOPPED_NOTE};
 pub use malakt_ai::route::{is_stop, reroute, Moved};
 use malakt_ai::route::{Route, PROMPT as ROUTE_PROMPT};
 
@@ -264,10 +266,6 @@ pub fn stopped_parts(text: &str) -> Option<(&'static str, Option<&str>)> {
     let elapsed = text.strip_prefix(STOPPED_AFTER)?;
     Some(("中止しました", Some(elapsed)))
 }
-const STOPPED_NOTE: &str =
-    "ユーザーが、この前の依頼の実行を途中で止めました（会話には「中止しました。」と出ています）。\
-     その依頼の発言と、止めるまでに読んだ中身やツールの結果は、この会話に残っています。\
-     「さっきの」「読めてた？」のように前の依頼を指す発言には、それを読んで答えてください。";
 
 pub struct Parallel {
     pub session: Entity<Session>,
@@ -399,8 +397,6 @@ impl After {
     }
 }
 
-const NOT_FOR_ME: &str = "NONE";
-
 fn comment_prompt(task: &str, thread: Option<&str>, named: bool) -> String {
     let reply = thread
         .map(|root| format!("、reply_to: {root}"))
@@ -418,13 +414,6 @@ fn comment_prompt(task: &str, thread: Option<&str>, named: bool) -> String {
         ));
     }
     text
-}
-
-fn not_for_me(reply: &str) -> bool {
-    reply
-        .trim()
-        .trim_matches(|c: char| c.is_ascii_punctuation() || "。．".contains(c))
-        .eq_ignore_ascii_case(NOT_FOR_ME)
 }
 
 const UNATTENDED_RUNS: &str = "コマンドとエージェントの CLI は、確認なしで使えます。\
@@ -3384,7 +3373,7 @@ impl Session {
             w.attached_comments = queued.attached_comments.clone();
             w.files = queued.files.clone();
         });
-        let sent = worker.update(cx, |w, cx| w.send(&queued.text, queued.place.clone(), cx));
+        let sent = worker.update(cx, |w, cx| w.send_queued(&queued, cx));
         if !sent {
             let why = worker.read(cx).error.clone();
             self.error = Some(
@@ -6827,9 +6816,6 @@ impl Session {
             return;
         }
         let db = self.db.read(cx);
-        if !db.unlocked {
-            return;
-        }
         let now = malakt_core::now_ms();
         let Some((mark, seen)) = &self.call_mark else {
             match db.store.latest_comment_written(now).and_then(|latest| {
@@ -6901,20 +6887,20 @@ impl Session {
         let read = {
             let store = &self.db.read(cx).store;
             store.ai_bots().and_then(|bots| {
-                let comments = store.comments(&comment.task_id)?;
                 let task = store.task(&comment.task_id)?;
-                let people = store.people()?;
-                Ok((bots, comments, task, people))
+                let calls = malakt_core::botcall::called_by(store, comment)?;
+                Ok((bots, task, calls))
             })
         };
-        let (bots, comments, task, people) = match read {
+        let (bots, task, calls) = match read {
             Ok(read) => read,
             Err(e) => {
                 self.call_failed(comment, &e.to_string(), cx);
                 return;
             }
         };
-        for call in malakt_core::botcall::calls(comment, &comments, &bots, &people) {
+        let phone = !self.db.read(cx).unlocked;
+        for call in calls {
             let Some(bot) = bots.iter().find(|b| b.id == call.bot) else {
                 continue;
             };
@@ -6934,7 +6920,7 @@ impl Session {
                 )],
                 files: Vec::new(),
                 shown: None,
-                phone: false,
+                phone,
             };
             let after = After::Comment(CommentCall {
                 bot: bot.name.clone(),
@@ -7034,7 +7020,7 @@ impl Session {
         let p = &mut self.parallel[ix];
         let before = (p.after.replace(after.clone()), p.title.clone());
         p.title = title;
-        let sent = worker.update(cx, |w, cx| w.send(&queued.text, queued.place.clone(), cx));
+        let sent = worker.update(cx, |w, cx| w.send_queued(&queued, cx));
         if !sent {
             let why = worker.read(cx).error.clone();
             let p = &mut self.parallel[ix];
@@ -7077,6 +7063,19 @@ impl Session {
             Err(e) => format!("{text}: {why}（通知にも出せませんでした: {e}）").into(),
         });
         cx.notify();
+    }
+
+    pub(crate) fn comments_answered(&self) -> Vec<Value> {
+        self.parallel
+            .iter()
+            .filter(|p| !p.done)
+            .filter_map(|p| match &p.after {
+                Some(After::Comment(call)) => {
+                    Some(serde_json::json!({"task": call.task, "bot": call.bot_id}))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn answering(&self, task: &str) -> Vec<(&str, &str)> {
@@ -10335,6 +10334,13 @@ impl Session {
         Ok(sent)
     }
 
+    fn send_queued(&mut self, queued: &Queued, cx: &mut Context<Self>) -> bool {
+        self.from_phone = queued.phone;
+        let sent = self.send(&queued.text, queued.place.clone(), cx);
+        self.from_phone = false;
+        sent
+    }
+
     pub(crate) fn send_from_phone(
         &mut self,
         text: &str,
@@ -11939,13 +11945,7 @@ impl Session {
                 unread.sort_unstable();
                 for ix in unread {
                     if let Some(what) = s.items.get(ix).and_then(sent_words) {
-                        s.reaction_notes.push((
-                            usize::MAX,
-                            format!(
-                                "ユーザーが前に送った発言「{}」は、止めたので読んでいません。",
-                                clip_chars(&what, MAX_EDIT_OLD_CHARS)
-                            ),
-                        ));
+                        s.reaction_notes.push((usize::MAX, unread_note(&what)));
                     }
                 }
                 if !s.reaction_notes.is_empty() {

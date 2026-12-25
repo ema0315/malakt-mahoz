@@ -19,7 +19,10 @@ pub(super) fn now(cx: &App) -> Value {
         json!({"title": kind.titled(tasks), "task": tasks.first().map(|(id, _)| id)})
     });
     let apart = session.parallel_running(cx);
-    json!({"autos": autos.collect::<Vec<_>>(), "apart": apart, "tasks": session.handed(cx)})
+    json!({
+        "autos": autos.collect::<Vec<_>>(), "apart": apart, "tasks": session.handed(cx),
+        "answering": session.comments_answered(),
+    })
 }
 
 impl Remote {

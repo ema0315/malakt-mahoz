@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::*;
+use malakt_ai::permit;
 use malakt_core::bots::AiBot;
 use malakt_term::{Key, Terminal};
 use serde_json::{json, Value};
@@ -217,23 +218,9 @@ pub fn foreign(args: &Value, cx: &App) -> Option<(u64, SharedString)> {
     (tab.bot.is_none() && !tab.lent).then(|| (id, tab.label()))
 }
 
-pub fn needs_confirmation(args: &Value) -> bool {
-    matches!(action(args), "open" | "send")
-}
-
 pub fn confirmation_text(args: &Value, cx: &App) -> String {
-    let lend = foreign(args, cx).map(|(_, label)| {
-        format!("ユーザーが開いたターミナル「{label}」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。")
-    });
-    let does = match action(args) {
-        "open" => Some(match text_arg(args, "command") {
-            Some(command) => format!("ターミナルを開いて実行します: {command}"),
-            None => "ターミナルを開きます。".to_owned(),
-        }),
-        "send" => Some(format!("ターミナルに入力します: {}", typed(args))),
-        _ => None,
-    };
-    lend.into_iter().chain(does).collect::<Vec<_>>().join("\n")
+    let lent = foreign(args, cx).map(|(_, label)| label);
+    permit::terminal_question(args, &typed(args), lent.as_deref())
 }
 
 pub fn summary(args: &Value) -> String {
@@ -861,7 +848,7 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{needs_confirmation, opened_summary, parse_key, summary, summary_tab, ticks};
+    use super::{opened_summary, parse_key, summary, summary_tab, ticks};
     use serde_json::json;
 
     #[test]
@@ -910,7 +897,7 @@ mod tests {
             ("close", false),
         ] {
             assert_eq!(
-                needs_confirmation(&json!({"action": action})),
+                malakt_ai::permit::asks(super::TOOL, &json!({"action": action})),
                 asks,
                 "{action}"
             );

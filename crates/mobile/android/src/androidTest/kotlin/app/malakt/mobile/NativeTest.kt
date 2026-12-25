@@ -338,6 +338,20 @@ open class NativeTest {
         capture("quote")
     }
 
+    @Test fun romajiSuggestsABotWithAKanaName() {
+        val bot = change("new_bot").text("id")
+        change("rename_bot", "id" to bot, "text" to "えて")
+        val task = write(CAT)
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        type("composer", "@e")
+        capture("mention")
+        tap("mention:えて")
+        assertEquals("@えて ", m.drafts["comment:$task"])
+    }
+
     @Test fun aTaskOpensATerminalOfItsOwn() {
         val task = write(CAT)
         on {
@@ -1925,12 +1939,15 @@ open class NativeTest {
     }
 
     @Test fun aDraftStaysInTheProfileItWasWrittenIn() {
-        on { addProfile() }
         val left = "direct:w6jt3p"
+        val other = "direct:k92cvb"
+        on { drafts[other] = NAMELESS }
+        on { addProfile() }
         on { keepDraft(mine, left, CAT) }
         assertEquals("", m.drafts[left])
         on { selectProfile(mine) }
         until { m.profile == mine && m.drafts[left] == CAT }
+        assertEquals(NAMELESS, m.drafts[other])
     }
 
     @Test fun dueTasksHaveAlarmsWhileTheyAreOn() {

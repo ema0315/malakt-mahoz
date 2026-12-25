@@ -6,12 +6,14 @@ mod draw;
 mod editor;
 mod head;
 mod link;
+mod seat;
 mod shell;
+mod tasks;
 mod wire;
 
 use std::path::Path;
 
-use malakt_core::{home, Store, TaskDraft};
+use malakt_core::{home, Store};
 
 const USAGE: &str = "\
 使い方:
@@ -48,12 +50,12 @@ fn add(db: &Path, words: &[String]) -> Result<(), String> {
                 .ok_or(format!("ワークスペース「{name}」がありません"))?
                 .id,
         ),
-        None => None,
+        None => store.task_prefs().map_err(text)?.workspace_id,
     };
-    let draft = TaskDraft::titled(title.join(" "));
-    let task = malakt_core::lock::write_while_unlocked(&mut store, |_| Ok(()))
-        .and_then(|()| store.create_task(place.as_deref(), &draft))
-        .map_err(text)?;
+    store.ensure_self().map_err(text)?;
+    let title = title.join(" ");
+    let task =
+        tasks::write(&mut store, |s| tasks::add(s, place.as_deref(), &title)).map_err(text)?;
     println!("{}  {}", task.id, task.title);
     Ok(())
 }
@@ -63,9 +65,10 @@ fn prefix(db: &Path, name: Option<&String>) -> Result<(), String> {
     let mut store = Store::open(db).map_err(text)?;
     if let Some(name) = name {
         let head = head::Head::named(name)?;
-        malakt_core::lock::write_while_unlocked(&mut store, |_| Ok(()))
-            .and_then(|()| store.set_setting(head::SETTING, Some(&head.code())))
-            .map_err(text)?;
+        tasks::write(&mut store, |s| {
+            s.set_setting(head::SETTING, Some(&head.code()))
+        })
+        .map_err(text)?;
     }
     let held = store.setting(head::SETTING).map_err(text)?;
     println!("{}", head::Head::from_setting(held).label());
