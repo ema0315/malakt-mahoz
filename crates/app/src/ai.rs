@@ -1897,6 +1897,10 @@ impl Session {
         (self.config.keys.clone(), self.config.env.clone())
     }
 
+    pub(crate) fn agent_search(&self) -> Arc<AgentsFn> {
+        self.config.agents.clone()
+    }
+
     pub(crate) fn key_store(&self) -> Arc<dyn KeyStore> {
         self.config.keys.clone()
     }

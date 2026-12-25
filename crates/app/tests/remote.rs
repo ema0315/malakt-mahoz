@@ -1171,6 +1171,25 @@ fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
     assert_eq!(refused.unwrap_err().to_string(), "このスマホは閲覧のみです");
 }
 
+#[gpui_kit::test]
+fn a_phone_finds_the_agents_in_use_on_the_pc_in_the_same_order(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let config = AiConfig {
+        keys: Arc::new(MemoryKeys::default()),
+        agents: Arc::new(|_| vec!["acp-codex".into(), "acp-claude".into()]),
+        ..AiConfig::default()
+    };
+    start(cx);
+    cx.update(|cx| malakt_mahoz::ai::init(config, cx));
+    turn_on(cx);
+    let bot = Bot::joined(cx);
+    let ask = json!({"do": "agent", "call": "c1", "agent": "", "shell": "r8", "here": true});
+    let found = during(cx, || bot.guest.ask(ask, WAIT).unwrap());
+    assert_eq!(found, json!({"agents": ["acp-codex", "acp-claude"]}));
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_phone_is_answered_by_an_agent_that_looks_things_up(cx: &mut TestAppContext) {

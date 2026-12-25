@@ -2,7 +2,13 @@ package app.malakt.mobile
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.CancellationException
 
 fun Mobile.offerAi() {
     promoting = true
@@ -17,15 +23,29 @@ fun Mobile.promoteAi() {
     layers.dialog("あなただけのボットです") { layer -> Promo(this@promoteAi, layer) }
 }
 
+private suspend fun Mobile.agentsHere(): List<String> = try {
+    send(native("agents_here", "values" to json("pcSecret" to pcSecret()))).strings("agents")
+} catch (cancelled: CancellationException) { throw cancelled }
+catch (_: Exception) { emptyList() }
+
 @Composable
 private fun Promo(m: Mobile, layer: DialogLayer) {
-    val picked = Seat(m).served().id == "local"
+    var agents by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(Unit) {
+        agents = m.agentsHere()
+        val untouched = m.standard.isEmpty() && m.wanted.isEmpty() && m.base.obj("seats").obj("bots").length() == 0
+        if (untouched) agents.firstOrNull()?.let { Seat(m).service(it) }
+    }
+    val picked = Seat(m).served().id
+    val services = m.services()
+    val offered = (agents + "local").mapNotNull { id -> services.firstOrNull { it.text("id") == id } }
     Line(gap = s(3)) {
         Icon("bot", size = s(8), tint = C.primary)
         Quiet("ボットがタスクの追加・管理・更新をしてくれます。", Modifier.weight(1f), Size.SM)
     }
-    m.services().firstOrNull { it.text("id") == "local" }?.let { local ->
-        PickRow("ai-promo-local", m.called(local), picked, badge = local.text("badge"), mark = local.text("mark")) { Seat(m).service("local") }
+    for (row in offered) {
+        val id = row.text("id")
+        PickRow("ai-promo-$id", m.called(row), picked == id, badge = row.text("badge"), mark = row.text("mark")) { Seat(m).service(id) }
     }
     Wrap(Modifier.fillMaxWidth(), end = true) {
         Btn("二度と表示しない", tag = "ai-promo-never") {
@@ -36,7 +56,8 @@ private fun Promo(m: Mobile, layer: DialogLayer) {
         Btn("botsを開く", "bot", fill = Fill.Primary, tag = "ai-promo-open") {
             m.layers.close(layer)
             m.openChat("")
-            if (picked) Seat(m, m.talk(m.base.text("mainBotId"))).service("local")
+            val seat = Seat(m, m.talk(m.base.text("mainBotId")))
+            if (picked == "local" || picked in agents && seat.served().id != picked) seat.service(picked)
         }
     }
 }
