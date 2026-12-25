@@ -769,9 +769,9 @@ private struct History: View {
                     ForEach(talk.later, id: \.mark) { followed(["text": $0.text, "files": $0.files], $0.mark, Record.waiting, mine) }
                     if let asker = talk.asker, let asks = asker.asks { PcAsk(talk: asker, asks: asks) }
                     if talk.running { working }
-                    Color.clear.frame(height: 1).id("end").background { Brink { edge.tail = $0 } }.onDisappear { edge.tail = .infinity }
+                    Color.clear.frame(height: 1 + s(3)).id("end").background { Brink { edge.tail = $0 } }.onDisappear { edge.tail = .infinity }
                 }
-                .padding(s(3))
+                .padding([.horizontal, .top], s(3))
                 .tall { high = $0 }
                 .background(PerchFinder(spot: spot))
             }
