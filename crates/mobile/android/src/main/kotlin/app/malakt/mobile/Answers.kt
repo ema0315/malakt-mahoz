@@ -17,7 +17,7 @@ fun Mobile.said(id: String, done: JSONObject) {
     for (bot in done.strings("calls")) answer(Answer(id, done.text("id"), bot))
 }
 
-private fun Mobile.answer(one: Answer) {
+fun Mobile.answer(one: Answer) {
     if (one in answers) return
     val target = profile
     answers.add(one)

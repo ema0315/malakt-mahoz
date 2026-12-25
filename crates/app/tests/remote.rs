@@ -5156,7 +5156,7 @@ fn a_profile_stays_on_the_pc_until_the_phone_says_yes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_profile_held_by_the_phone_is_read_on_the_pc_and_follows_the_phone(cx: &mut TestAppContext) {
+fn a_profile_held_by_the_phone_is_edited_on_the_pc_only_while_connected(cx: &mut TestAppContext) {
     if ran_in_its_own_process() {
         return;
     }
@@ -5212,17 +5212,31 @@ fn a_profile_held_by_the_phone_is_read_on_the_pc_and_follows_the_phone(cx: &mut 
         let feed = door(cx).feed.unwrap();
         feed.at.is_some() && feed.signal != Signal::Offline
     });
-    let refused = cx.update(|cx| {
-        db::shared(cx).update(cx, |db, _| {
-            let draft = malakt_core::TaskDraft::titled("k92cvb");
-            db.store.create_task(None, &draft).unwrap_err().to_string()
-        })
+    until(cx, "PC で編集できる", |cx| {
+        door(cx).feed.unwrap().edits
     });
-    assert_eq!(refused, malakt_core::held::REFUSED);
+    let add = |cx: &mut TestAppContext, title: &str| {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                let draft = malakt_core::TaskDraft::titled(title);
+                let made = db.store.create_task(None, &draft);
+                cx.notify();
+                made.map(|task| task.id).map_err(|e| e.to_string())
+            })
+        })
+    };
+    let made = add(cx, "k92cvb").unwrap();
+    until(cx, "PC のタスクがスマホに届く", |_| {
+        held.task(&made).is_ok_and(|task| task.title == "k92cvb")
+    });
+    let news = phone.ask(json!({"feed": "wait"})).unwrap();
+    assert!(news["at"].as_u64().unwrap() > 0);
 
     phone.ask(json!({"link": "rest", "now": true})).unwrap();
     until(cx, "切れるとオフラインになる", |cx| {
         door(cx).feed.unwrap().signal == Signal::Offline
     });
     assert!(titled(cx, "名前はまだ無い"));
+    assert!(!door(cx).feed.unwrap().edits);
+    assert_eq!(add(cx, "m5zx82").unwrap_err(), malakt_core::held::REFUSED);
 }

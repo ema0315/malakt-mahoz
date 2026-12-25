@@ -74,6 +74,7 @@ private let earlierKeys: [String: String] = [
     }
     private(set) lazy var accounts = Accounts(self)
     private var following: Task<Void, Never>?
+    private var fed = ""
     var finishing = ""
     private(set) lazy var taker = Taker(self)
     var offered = 0
@@ -332,6 +333,24 @@ private let earlierKeys: [String: String] = [
         guard base.flag("feeds"), !mirrored, !locked else { return }
         let target = profile
         Task { _ = try? await send(json(["feed": "open", "secret": pcSecret(), "lock": lockEnabled]), target) }
+        guard fed != target else { return }
+        fed = target
+        Task { [weak self] in await self?.followEdits(target) }
+    }
+
+    private func followEdits(_ target: String) async {
+        defer { if fed == target { fed = "" } }
+        var seen = 0
+        while target == profile, !locked, base.flag("feeds") {
+            do {
+                let news = try await hear(json(["feed": "wait", "after": seen]))
+                guard target == profile, !locked else { return }
+                for call in news.rows("called") { answer(Answer(task: call.text("task"), comment: call.text("comment"), bot: call.text("bot"))) }
+                guard news.int("at") > seen else { continue }
+                try await load()
+                seen = news.int("at")
+            } catch { try? await Task.sleep(nanoseconds: 2_000_000_000) }
+        }
     }
 
     func keepSeats(_ seats: Record) { base["seats"] = seats }

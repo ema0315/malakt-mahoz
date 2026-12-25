@@ -18,7 +18,7 @@ extension Mobile {
         for bot in done.strings("calls") { answer(Answer(task: id, comment: done.selfID, bot: bot)) }
     }
 
-    private func answer(_ one: Answer) {
+    func answer(_ one: Answer) {
         guard !answers.contains(one) else { return }
         let target = profile
         answers.append(one)

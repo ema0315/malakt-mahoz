@@ -1,20 +1,22 @@
-use super::live::Live;
+use super::live::{Link, Live};
 use super::{close, connect, held, Pc, LIVE};
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
+use malakt_core::edits::{self, Called};
 use malakt_core::feed::Have;
 use malakt_core::handover::PC;
 use malakt_core::Store;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 const PIECE: usize = 1024 * 1024;
 const LONG: Duration = Duration::from_secs(120);
 const LOOK: Duration = Duration::from_secs(1);
+const POLL: Duration = Duration::from_secs(25);
 const REST: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Deserialize)]
@@ -24,6 +26,10 @@ pub(crate) enum Command {
         secret: String,
         #[serde(default)]
         lock: bool,
+    },
+    Wait {
+        #[serde(default)]
+        after: u64,
     },
 }
 
@@ -37,7 +43,10 @@ fn pc_of(store: &Store) -> Result<Option<Pc>> {
 
 impl Command {
     pub(crate) fn run(self, path: &Path) -> Result<Value> {
-        let Self::Open { secret, lock } = self;
+        let (secret, lock) = match self {
+            Self::Wait { after } => return Ok(WROTE.wait(path, after, POLL)),
+            Self::Open { secret, lock } => (secret, lock),
+        };
         let Some(pc) = pc_of(&Store::open(path)?)? else {
             return Ok(json!({}));
         };
@@ -64,67 +73,160 @@ fn next_live(path: &Path, pc: &str) -> Option<Arc<Live>> {
     live
 }
 
+#[derive(Default)]
+struct Fed {
+    had: Option<((u64, u64), Have)>,
+    edits: bool,
+    edited: u64,
+    seen: Option<i64>,
+}
+
+impl Fed {
+    fn forget(&mut self) {
+        *self = Self::default();
+    }
+}
+
 fn feed_while_wanted(path: &Path, pc: &str) {
-    let mut had: Option<((u64, u64), Have)> = None;
-    let mut seen = None;
+    let mut fed = Fed::default();
     let mut store = None;
     while let Some(live) = next_live(path, pc) {
         let link = live.link();
         if !link.open() {
-            (had, seen) = (None, None);
+            fed.forget();
             live.news(link.revision, LOOK);
             continue;
         }
         let turn = (link.opened, link.asked);
-        if had.as_ref().is_some_and(|(at, _)| *at != turn) {
-            (had, seen) = (None, None);
+        if fed.had.as_ref().is_some_and(|(at, _)| *at != turn) {
+            fed.forget();
         }
-        let fed = feed(path, &live, turn, &mut store, &mut had, &mut seen);
-        let wait = match fed {
-            Ok(()) => LOOK,
+        match feed(path, &live, &link, &mut store, &mut fed) {
+            Ok(()) => rest_until_asked(&live, &link),
             Err(e) => {
-                eprintln!("PC に変更を送れませんでした: {e}");
-                (had, seen) = (None, None);
-                REST
+                eprintln!("PC と同期できませんでした: {e}");
+                fed.forget();
+                std::thread::sleep(REST);
             }
-        };
-        std::thread::sleep(wait);
+        }
+    }
+}
+
+fn rest_until_asked(live: &Live, before: &Link) {
+    let until = Instant::now() + LOOK;
+    let mut link = live.link();
+    while (link.opened, link.asked, link.edited) == (before.opened, before.asked, before.edited) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || !live.news(link.revision, left) {
+            break;
+        }
+        link = live.link();
     }
 }
 
 fn feed(
     path: &Path,
     live: &Live,
-    turn: (u64, u64),
+    link: &Link,
     store: &mut Option<Store>,
-    had: &mut Option<((u64, u64), Have)>,
-    seen: &mut Option<i64>,
+    fed: &mut Fed,
 ) -> Result<()> {
     let store = match store {
         Some(store) => store,
         None => store.insert(Store::open(path)?),
     };
-    let version = store.data_version()?;
-    if *seen == Some(version) {
+    let known = fed.had.is_some();
+    let edited = fed.edits && fed.edited != link.edited;
+    if known && !edited && fed.seen == Some(store.data_version()?) {
         return Ok(());
     }
-    let have = match had {
-        Some((_, have)) => have,
-        None => {
-            let mut said = live.long(step("begin"), LONG)?;
-            let have = serde_json::from_value(said["have"].take())?;
-            &mut had.insert((turn, have)).1
-        }
-    };
-    while let Some(fed) = store.feed(have)? {
-        send(live, &fed.packed)?;
-        if !fed.more {
+    if !known {
+        let mut ask = step("begin");
+        ask["edits"] = json!(true);
+        let mut said = live.long(ask, LONG)?;
+        let have = serde_json::from_value(said["have"].take())?;
+        fed.edits = said["edits"] == true;
+        fed.had = Some(((link.opened, link.asked), have));
+    }
+    let (_, have) = fed.had.as_mut().context("PC の同期の状態がありません")?;
+    if fed.edits && (!known || edited) {
+        take_edits(path, live, have)?;
+        fed.edited = link.edited;
+    }
+    let version = store.data_version()?;
+    while let Some(sent) = store.feed(have)? {
+        send(live, &sent.packed)?;
+        if !sent.more {
             break;
         }
     }
     live.long(step("done"), LONG)?;
-    *seen = Some(version);
+    fed.seen = Some(version);
     Ok(())
+}
+
+fn take_edits(path: &Path, live: &Live, have: &mut Have) -> Result<()> {
+    let mut ask = step("edits");
+    loop {
+        let said = live.long(ask, LONG)?;
+        let Some(batch) = said["batch"].as_str() else {
+            return Ok(());
+        };
+        let size = said["size"].as_u64().unwrap_or_default() as usize;
+        let mut packed = Vec::with_capacity(size);
+        while packed.len() < size {
+            let mut ask = step("edit");
+            ask["at"] = json!(packed.len());
+            let said = live.long(ask, LONG)?;
+            let piece = BASE64_STANDARD.decode(said["data"].as_str().unwrap_or_default())?;
+            ensure!(!piece.is_empty(), "PC の変更を受け取れません");
+            packed.extend(piece);
+        }
+        ask = step("edits");
+        ask["heard"] = json!(batch);
+        match edits::apply(path, batch, &packed, have) {
+            Ok(called) => WROTE.told(path, called),
+            Err(e) if e.busy() => return Err(e.into()),
+            Err(e) => ask["refused"] = json!(e.to_string()),
+        }
+    }
+}
+
+#[derive(Default)]
+struct News {
+    at: u64,
+    called: Vec<Called>,
+}
+
+struct Wrote {
+    news: Mutex<BTreeMap<PathBuf, News>>,
+    more: Condvar,
+}
+
+static WROTE: Wrote = Wrote {
+    news: Mutex::new(BTreeMap::new()),
+    more: Condvar::new(),
+};
+
+impl Wrote {
+    fn told(&self, path: &Path, called: Vec<Called>) {
+        let mut news = held(&self.news);
+        let one = news.entry(path.to_owned()).or_default();
+        one.at += 1;
+        one.called.extend(called);
+        self.more.notify_all();
+    }
+
+    fn wait(&self, path: &Path, after: u64, most: Duration) -> Value {
+        let quiet = |news: &mut BTreeMap<PathBuf, News>| {
+            news.get(path)
+                .is_none_or(|one| one.at <= after && one.called.is_empty())
+        };
+        let waited = self.more.wait_timeout_while(held(&self.news), most, quiet);
+        let mut news = waited.unwrap_or_else(|e| e.into_inner()).0;
+        let one = news.entry(path.to_owned()).or_default();
+        json!({"at": one.at, "called": std::mem::take(&mut one.called)})
+    }
 }
 
 fn step(step: &str) -> Value {
@@ -140,4 +242,28 @@ fn send(live: &Live, packed: &[u8]) -> Result<()> {
     }
     live.long(step("take"), LONG)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_screen_hears_of_the_changes_of_the_pc_and_takes_each_call_once() {
+        let path = Path::new("t8mz4q.sqlite3");
+        let called = Called {
+            task: "w5hk8d".into(),
+            comment: "m5zx82".into(),
+            bot: "h3nd8w".into(),
+        };
+        WROTE.told(path, vec![called.clone()]);
+        assert_eq!(
+            WROTE.wait(path, 0, Duration::ZERO),
+            json!({"at": 1, "called": [called]})
+        );
+        assert_eq!(
+            WROTE.wait(path, 1, Duration::ZERO),
+            json!({"at": 1, "called": []})
+        );
+    }
 }

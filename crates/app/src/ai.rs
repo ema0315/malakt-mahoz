@@ -5680,7 +5680,7 @@ impl Session {
             .iter()
             .filter(|c| c.actor == malakt_core::Actor::Me)
             .collect();
-        if mine.is_empty() {
+        if mine.is_empty() || db.at_phone() {
             return;
         }
         let ids: Vec<String> = mine.iter().map(|c| c.id.clone()).collect();

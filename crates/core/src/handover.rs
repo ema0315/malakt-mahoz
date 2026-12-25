@@ -22,7 +22,7 @@ pub const BROKEN: &str = "届いたデータが元のデータと一致しませ
 const FILE: &str = "file:";
 const PLUGIN: &str = "plugin.toml";
 const SOUNDS: [&str; 2] = ["sound", "break_sound"];
-const PRIVATE: [&str; 7] = [
+const PRIVATE: [&str; 9] = [
     "lock.*",
     "phones.*",
     "mobile.pcs",
@@ -30,6 +30,8 @@ const PRIVATE: [&str; 7] = [
     AWAY,
     PC,
     crate::held::FED,
+    crate::held::LENT,
+    crate::held::HEARD,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -258,6 +260,7 @@ pub fn pack(path: &Path, out: &Path, name: &str, plugins: &[PathBuf]) -> Result<
         conn.execute("DELETE FROM settings WHERE key GLOB ?1", [private])?;
     }
     conn.execute("DELETE FROM phones", [])?;
+    conn.execute("DELETE FROM outbox", [])?;
     set(&conn, TERM, &term.to_string())?;
     take_in(&conn, path, plugins)?;
     conn.execute_batch("VACUUM")?;
