@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -332,18 +333,21 @@ fun Picture(m: Mobile, block: JSONObject, modifier: Modifier = Modifier) {
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (failure: Exception) { m.fail(failure.message ?: "画像を開けませんでした") }
     }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     image?.let {
         Image(
             it, block.text("alt"),
-            modifier.widthIn(max = it.width.dp).clip(RoundedCornerShape(Round.md)).tap(tag = "picture:$id") { m.openFile(id, block.text("alt")) },
+            modifier.widthIn(max = it.width.dp).keep { at -> bounds = at }.clip(RoundedCornerShape(Round.md)).tap(tag = "picture:$id", hold = { m.pictureMenu(bounds) { m.openFile(id, block.text("alt"), true) } }) { m.openFile(id, block.text("alt")) },
             contentScale = ContentScale.FillWidth,
         )
     }
 }
 
-fun Mobile.openFile(id: String, name: String) = run {
+fun Mobile.pictureMenu(at: Rect, open: () -> Unit) = layers.menu(at, listOf(Choice("ほかのアプリで開く", "external-link", run = open)), Corner.Free)
+
+fun Mobile.openFile(id: String, name: String, choose: Boolean = false) = run {
     val folder = File(cache, "open").apply { mkdirs() }
     val file = File(File(folder, UUID.randomUUID().toString()).apply { mkdir() }, name.substringAfterLast('/').ifEmpty { "file" })
     send(native("copy_file", "id" to id, "path" to file.absolutePath))
-    Files.open(getApplication(), file)
+    Files.open(getApplication(), file, choose)
 }

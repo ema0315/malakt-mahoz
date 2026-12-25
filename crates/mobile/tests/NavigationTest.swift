@@ -1760,6 +1760,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await seek("file:b8nq3v.txt")
         await seek("ref:k92cvb")
         await capture("turns")
+        await hold("file:h7wq3z.bmp")
+        await wait("menu of a picture") { button("menu:ほかのアプリで開く") != nil }
+        await tap("menu:ほかのアプリで開く")
+        await wait("sheet that opens a picture in another app") { window.rootViewController?.presentedViewController is UIActivityViewController }
+        window.rootViewController?.dismiss(animated: false)
+        await wait("sheet closed") { window.rootViewController?.presentedViewController == nil }
         await tap("ref:k92cvb")
         await wait("deleted task named") { m.talk(bot).fault.contains("「k92cvb」は削除されています") }
         m.talk(bot).fault = ""
