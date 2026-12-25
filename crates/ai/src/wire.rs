@@ -160,6 +160,8 @@ const MAX_TOKENS: u64 = 128_000;
 
 const SMALL_MAX_TOKENS: u64 = 16_000;
 
+const NAMESPACE: &str = "malakt";
+
 pub const CONTINUE: &str = "（アプリから: 今の返事は、1 回の返事の長さの上限で途中で切れました。切れた文は会話に残っていて、途中だったツールの呼び出しは実行されていません。どう進めるかは、あなたが決めてください。文の途中なら、同じことを書き直さずに切れたところから続けてください。一度に扱う量が多すぎたのなら、小さく分けてやり直してください（100 件で切れたなら 30 件ずつ処理し、残りは次の回で続ける、など）。頼まれたことが全部終わるまで続けてください。）";
 
 static OUTPUT_CAPS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
@@ -569,7 +571,7 @@ fn responses_body(request: &Request) -> Value {
                             "arguments": call.args.to_string(),
                         });
                         if request.plan {
-                            item["namespace"] = json!(crate::chatgpt::NAMESPACE);
+                            item["namespace"] = json!(NAMESPACE);
                         }
                         input.push(item);
                     }
@@ -597,7 +599,7 @@ fn responses_body(request: &Request) -> Value {
     let tools = if request.plan && !tools.is_empty() {
         vec![json!({
             "type": "namespace",
-            "name": crate::chatgpt::NAMESPACE,
+            "name": NAMESPACE,
             "description": "Malakt Mahoz のタスクと画面を読み書きするツール",
             "tools": tools,
         })]
@@ -1623,10 +1625,10 @@ mod tests {
         let namespaces = body["tools"].as_array().unwrap();
         assert_eq!(namespaces.len(), 1);
         assert_eq!(namespaces[0]["type"], "namespace");
-        assert_eq!(namespaces[0]["name"], crate::chatgpt::NAMESPACE);
+        assert_eq!(namespaces[0]["name"], NAMESPACE);
         assert_eq!(namespaces[0]["tools"][0]["name"], "list_tasks");
         assert_eq!(namespaces[0]["tools"][0]["type"], "function");
-        assert_eq!(body["input"][2]["namespace"], crate::chatgpt::NAMESPACE);
+        assert_eq!(body["input"][2]["namespace"], NAMESPACE);
         assert_eq!(body["input"][2]["name"], "list_tasks");
 
         let none = super::body(Wire::Responses, &Request { tools: &[], ..plan });

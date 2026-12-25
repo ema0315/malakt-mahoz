@@ -90,11 +90,24 @@ import SwiftUI
         try drafts.save()
     }
 
+    static func put(_ profile: String, _ key: String, _ text: String) throws {
+        let drafts = Drafts()
+        try drafts.load(profile)
+        drafts[key] = text
+        try drafts.save()
+    }
+
     func save() throws {
         guard !profile.isEmpty, kept != written else { return }
         let next = kept
         let data = try JSONSerialization.data(withJSONObject: next, options: [.sortedKeys])
         try data.write(to: Drafts.file(profile), options: [.atomic, .completeFileProtection])
         written = next
+    }
+}
+
+extension Mobile {
+    func keepDraft(_ target: String, _ key: String, _ text: String) throws {
+        if target == profile { drafts[key] = text } else { try Drafts.put(target, key, text) }
     }
 }

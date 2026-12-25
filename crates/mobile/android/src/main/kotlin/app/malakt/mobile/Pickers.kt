@@ -670,10 +670,10 @@ fun Mobile.changeStatus(id: String) = layers.dialog("状態を変更") { layer -
     var next by remember { mutableStateOf(if (task.optBoolean("closed")) names[0].first else names[2].first) }
     val key = "status:$id"
     val send = {
-        act("status", "id" to id, "status" to next, "body" to m.drafts[key]) {
+        act("status", "id" to id, "status" to next, "body" to m.drafts[key]) { done ->
             m.drafts[key] = ""
             layers.close(layer)
-            m.arrange(id, true)
+            m.said(id, done)
         }
         Unit
     }

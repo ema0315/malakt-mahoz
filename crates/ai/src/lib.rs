@@ -9,7 +9,7 @@ pub mod api;
 #[cfg(feature = "desktop")]
 pub mod chatgpt;
 pub mod cli;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "files")]
 pub mod compact;
 pub mod context;
 #[cfg(feature = "desktop")]
@@ -21,7 +21,7 @@ pub mod files;
 pub mod forge;
 #[cfg(feature = "desktop")]
 pub mod forge_watch;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "files")]
 pub mod fresh;
 pub mod gauge;
 #[cfg(feature = "desktop")]
@@ -38,9 +38,11 @@ pub mod link;
 pub mod local;
 #[cfg(feature = "desktop")]
 pub mod page;
+pub mod permit;
 pub mod picture;
 pub mod pr;
 pub mod provider;
+pub mod queue;
 #[cfg(feature = "reach")]
 pub mod reach;
 pub mod reply;
@@ -52,18 +54,17 @@ pub mod shell;
 pub mod slack;
 #[cfg(feature = "desktop")]
 pub mod stage;
-#[cfg(feature = "desktop")]
 pub mod toolbox;
 pub mod tools;
 pub mod usage;
 #[cfg(feature = "desktop")]
 pub mod watch;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "files")]
 pub mod wire;
 
 #[cfg(feature = "desktop")]
 pub use provider::{Effort, Provider};
-#[cfg(feature = "desktop")]
+#[cfg(feature = "files")]
 pub use wire::{Reply, ToolCall, Turn, Wire};
 
 pub const MAX_TOOL_OUTPUT_CHARS: usize = 20_000;

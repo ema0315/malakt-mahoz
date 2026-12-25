@@ -56,6 +56,7 @@ pub mod phones;
 pub mod pomodoro;
 pub mod prefs;
 pub mod prose;
+pub mod pulse;
 pub mod reactions;
 pub mod remind;
 pub mod repeat;

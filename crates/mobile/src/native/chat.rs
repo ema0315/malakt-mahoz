@@ -852,18 +852,7 @@ struct Did {
     log: Vec<Value>,
 }
 
-fn with_tools(
-    s: &mut Store,
-    payload: &mut Value,
-    values: &Values,
-    pc: &mut Option<work::Runner>,
-    did: &mut Did,
-    mut hear: impl FnMut(&mut Option<work::Runner>) -> Vec<work::Told>,
-    mut send: impl FnMut(&Value) -> Result<String>,
-) -> Result<(String, Value)> {
-    let enabled = |key: &str| values.get(key).is_some_and(|v| v == "true");
-    let read = enabled("tools");
-    let extra = enabled("expanded_read");
+fn reading_tools(s: &Store, read: bool, extra: bool) -> Result<Vec<Value>> {
     let mut tools = Vec::new();
     if read {
         tools = crate::plugins::tools(s, true)?;
@@ -880,6 +869,36 @@ fn with_tools(
             })
         }));
     }
+    Ok(tools)
+}
+
+pub(crate) fn every_tool(s: &Store) -> Result<Vec<Value>> {
+    let mut tools = reading_tools(s, true, true)?;
+    tools.push(gh::definition());
+    tools.extend(proposal::choices(s, true, true)?);
+    tools.extend(crate::pc::tools());
+    let all = malakt_ai::api::tools().iter();
+    tools.extend(
+        all.filter(|t| t.name == reactions::TOOL)
+            .map(|t| json!({"name":t.name,"inputSchema":t.schema})),
+    );
+    tools.extend(app_tools::choice_definition());
+    Ok(tools)
+}
+
+fn with_tools(
+    s: &mut Store,
+    payload: &mut Value,
+    values: &Values,
+    pc: &mut Option<work::Runner>,
+    did: &mut Did,
+    mut hear: impl FnMut(&mut Option<work::Runner>) -> Vec<work::Told>,
+    mut send: impl FnMut(&Value) -> Result<String>,
+) -> Result<(String, Value)> {
+    let enabled = |key: &str| values.get(key).is_some_and(|v| v == "true");
+    let read = enabled("tools");
+    let extra = enabled("expanded_read");
+    let mut tools = reading_tools(s, read, extra)?;
     let github = enabled("gh") && gh::connected(s, values)?;
     if github {
         tools.push(gh::definition());
