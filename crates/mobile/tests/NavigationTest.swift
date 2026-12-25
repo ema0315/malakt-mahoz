@@ -2987,6 +2987,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try store.savePlan("q9st7b", ["secret": "{\"client_id\":\"k5w9rd\",\"refresh_token\":null}"])
         check(try store.plan("q9st7b") == nil && store.read("plan.q9st7b") != nil, "signed out of the plan")
         for name in ["q9st7b", "plan.q9st7b", "option.openai.q9st7b"] { try store.write(name, nil) }
+        let own: Record = ["provider": "openai", "endpoint": planEndpoint, "model": "xn3v7k", "token": "fx52zk"]
+        let lacking = own.with(["provider": "chatgpt", "token": ""])
+        let job = native("job", ["values": own.with(["bots": line(["r5mt28": lacking, "k92cvb": own] as Record)])])
+        let sent = m.signed(job, "d5jg7r").obj("values")
+        let bots = try parsed(sent.text("bots"))
+        check(sent.text("token") == "fx52zk" && line(bots.obj("k92cvb")) == line(own), "other connections of the job")
+        check(bots.obj("r5mt28").text("token") == "d5jg7r", "account of the bot on the plan")
+        check(m.signed(native("ask", ["values": lacking]), "d5jg7r").obj("values").text("token") == "d5jg7r", "account of the talk")
         try store.write(key, nil)
         m.settings("AiModel")
         await seek("dialog-close")
