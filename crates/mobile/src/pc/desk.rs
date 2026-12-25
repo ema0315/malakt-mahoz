@@ -13,6 +13,7 @@ pub(crate) struct Front {
     pub removed: AtomicBool,
     pub hold: AtomicBool,
     pub forgets: AtomicBool,
+    pub silent: AtomicBool,
     pub ran: Mutex<Vec<Value>>,
     pub says: Mutex<Option<String>>,
     pub fails: Mutex<Option<String>>,
@@ -71,6 +72,8 @@ impl Desk for Front {
                     json!({"held": 0})
                 } else if ask["last"] == true {
                     json!({"path": "q7xk2m/w8dk3r.pdf"})
+                } else if self.silent.load(Ordering::SeqCst) {
+                    json!({})
                 } else {
                     json!({"held": at + data})
                 }
