@@ -94,7 +94,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - run: cargo bench -p malakt-core --locked -- --warm-up-time 1 --measurement-time 2 | tee bench.txt
+      - name: 計測する
+        shell: bash
+        run: cargo bench -p malakt-core --locked --bench store -- --warm-up-time 1 --measurement-time 2 | tee bench.txt
       - name: 落ちたときもキャッシュを残す
         if: failure()
         shell: bash
