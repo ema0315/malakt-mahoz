@@ -77,8 +77,7 @@ fn a_long_prompt_reaches_every_cli_through_stdin() {
 }
 
 #[cfg(windows)]
-#[test]
-fn a_long_prompt_reaches_the_cli_from_powershell_and_cmd() {
+fn a_long_prompt_reaches(cli: Cli, shell: &Shell) {
     let prompt = "q7xk2mvp".repeat(20_000);
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("k3vn8rtc.cmd");
@@ -87,41 +86,62 @@ fn a_long_prompt_reaches_the_cli_from_powershell_and_cmd() {
         "@echo off\r\npowershell -NoProfile -NonInteractive -Command \"[Console]::In.ReadToEnd().Length\"\r\n",
     )
     .unwrap();
-    let shells = [
-        Shell::PowerShell {
-            program: "powershell.exe".into(),
-            legacy: true,
-        },
-        Shell::Cmd,
-    ];
-    for shell in &shells {
-        for cli in [Cli::Cursor, Cli::Agy] {
-            let mut long = run(cli, true);
-            long.program = program.display().to_string();
-            long.prompt = prompt.clone();
-            let (spec, _file) = spec(shell, &long, dir.path()).unwrap();
-            let (tx, rx) = std::sync::mpsc::channel();
-            malakt_ai::shell::spawn(&spec, move |event| {
-                let _ = tx.send(event);
-            })
-            .unwrap();
-            let mut out = Vec::new();
-            loop {
-                match rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap() {
-                    malakt_ai::shell::Event::Exit(code) => {
-                        assert_eq!(code, Some(0), "{cli:?} {shell:?} {out:?}");
-                        break;
-                    }
-                    malakt_ai::shell::Event::Stdout(line) => out.push(line),
-                    malakt_ai::shell::Event::Stderr(line) => out.push(line),
-                }
+    let mut long = run(cli, true);
+    long.program = program.display().to_string();
+    long.prompt = prompt.clone();
+    let (spec, _file) = spec(shell, &long, dir.path()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    malakt_ai::shell::spawn(&spec, move |event| {
+        let _ = tx.send(event);
+    })
+    .unwrap();
+    let mut out = Vec::new();
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap() {
+            malakt_ai::shell::Event::Exit(code) => {
+                assert_eq!(code, Some(0), "{cli:?} {shell:?} {out:?}");
+                break;
             }
-            let length: usize = out
-                .iter()
-                .rev()
-                .find_map(|line| line.trim().parse().ok())
-                .unwrap_or_else(|| panic!("{cli:?} {shell:?} {out:?}"));
-            assert!(length >= prompt.len(), "{cli:?} {shell:?} {length}");
+            malakt_ai::shell::Event::Stdout(line) => out.push(line),
+            malakt_ai::shell::Event::Stderr(line) => out.push(line),
         }
     }
+    let length: usize = out
+        .iter()
+        .rev()
+        .find_map(|line| line.trim().parse().ok())
+        .unwrap_or_else(|| panic!("{cli:?} {shell:?} {out:?}"));
+    assert!(length >= prompt.len(), "{cli:?} {shell:?} {length}");
+}
+
+#[cfg(windows)]
+fn powershell() -> Shell {
+    Shell::PowerShell {
+        program: "powershell.exe".into(),
+        legacy: true,
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_long_prompt_reaches_cursor_from_powershell() {
+    a_long_prompt_reaches(Cli::Cursor, &powershell());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_long_prompt_reaches_cursor_from_cmd() {
+    a_long_prompt_reaches(Cli::Cursor, &Shell::Cmd);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_long_prompt_reaches_agy_from_powershell() {
+    a_long_prompt_reaches(Cli::Agy, &powershell());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_long_prompt_reaches_agy_from_cmd() {
+    a_long_prompt_reaches(Cli::Agy, &Shell::Cmd);
 }

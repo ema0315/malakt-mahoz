@@ -487,7 +487,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("undo bot", undoBot), ("undo file", undoFile), ("open picture", openPicture), ("undo by the menu", { [self] in try await undoStatus { m.headerMenu(.zero) } }),
             ("undo by the key", { [self] in try await undoStatus { m.shortcut("元に戻す") } }), ("rows upside down", rowsTurned), ("pick every row", pickAll), ("redo", redo),
             ("notice page", noticePage), ("notice row", noticeRow), ("pressed notification", noticePressed), ("notification behind the lock", noticeLocked),
-            ("timer", { [self] in try await clockPage("timer", "running") }), ("pomodoro", { [self] in try await clockPage("pomodoro", "active") }), ("worked time", clockTip), ("clock sounds", clockSounds),
+            ("timer", { [self] in try await clockPage("timer", "running") }), ("pomodoro", { [self] in try await clockPage("pomodoro", "active") }), ("worked time", clockTip), ("clock sounds", clockSounds), ("music that is not there", musicAbsent),
             ("settings pages", settingsPages), ("settings scroll", settingsScroll), ("settings search", settingsSearch),
             ("saved theme", themeSaved), ("scene", scenePage), ("text zoom", textZoom),
             ("smaller text", { [self] in try await zoomStep("縮小", "110") }), ("fonts", fonts), ("larger text", { [self] in try await zoomStep("拡大", "125") }),
@@ -1095,6 +1095,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("closed tip") { m.layers.tip == nil }
         await hold("rounds")
         check(m.layers.tip?.text == worked, "work of today after a long press")
+    }
+
+    private func musicAbsent() async throws {
+        let patience = Music.patience
+        Music.patience = 0.2
+        defer { Music.patience = patience }
+        m.window.go(Place("pomodoro"))
+        for tag in ["music-previous", "music-toggle", "music-next"] {
+            m.layers.hush()
+            await tap(tag)
+            await wait("no music after \(tag)") { m.layers.notice?.danger == true && m.layers.notice?.text == "再生中の音楽がありません" }
+        }
     }
 
     private func clockSounds() async throws {

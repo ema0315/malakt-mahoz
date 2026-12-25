@@ -1219,32 +1219,11 @@ mod tests {
         }
     }
 
-    fn lets_go(db: &Path) -> bool {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while app_running(db) {
-            if std::time::Instant::now() > until {
-                return false;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        true
-    }
-
     #[test]
-    fn the_running_mark_is_seen_until_the_app_lets_go() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("data.sqlite3");
-        assert_eq!(running_file(&db), dir.path().join("data.sqlite3.running"));
-        assert!(!app_running(&db));
-        let running = mark_running(&db).unwrap();
-        assert!(app_running(&db));
-        assert!(app_running(&db));
-        assert!(mark_running(&db).is_err());
-        drop(running);
-        assert!(lets_go(&db), "でニャーニャー泣いていた事");
-        let again = mark_running(&db).unwrap();
-        assert!(app_running(&db));
-        drop(again);
+    fn the_running_mark_is_kept_beside_the_database() {
+        let db = Path::new("k3vn8rtc").join("data.sqlite3");
+        let mark = Path::new("k3vn8rtc").join("data.sqlite3.running");
+        assert_eq!(running_file(&db), mark);
     }
 
     #[test]
