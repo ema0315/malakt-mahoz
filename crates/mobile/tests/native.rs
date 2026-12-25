@@ -1035,7 +1035,12 @@ fn external_notifications_respect_filters_and_only_prepare_a_draft() {
     put(&mut m, "settings", "", json!({"AiCatchBrowser":"true"}));
     let mut excluded = capture.clone();
     excluded["values"]["body"] = json!("s8qk4r");
-    assert_eq!(send(&mut m, excluded)["changed"], false);
+    let missed = send(&mut m, excluded.clone());
+    assert_eq!(
+        (&missed["changed"], &missed["missed"]),
+        (&json!(false), &json!(true))
+    );
+    assert_eq!(send(&mut m, excluded)["missed"], false);
     assert_eq!(send(&mut m, capture.clone())["changed"], true);
     let again = send(&mut m, capture.clone());
     assert_eq!(again["changed"], false);

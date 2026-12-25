@@ -7,8 +7,6 @@ use std::{
     sync::{LazyLock, Mutex, MutexGuard, PoisonError},
 };
 
-const RECENT: usize = 20;
-
 #[derive(Clone)]
 pub(crate) struct Missed {
     pub id: String,
@@ -39,7 +37,6 @@ pub fn miss(s: &Store, caught: &Caught) -> bool {
         caught: caught.clone(),
     };
     kept.insert(0, one);
-    kept.truncate(RECENT);
     true
 }
 
@@ -48,7 +45,7 @@ pub(super) fn list(s: &Store) -> Result<Vec<Value>> {
 }
 pub(super) fn run(s: &mut Store, command: &str, values: &Values) -> Result<Value> {
     let get = |k: &str| values.get(k).map_or("", String::as_str);
-    let mut changed = false;
+    let (mut changed, mut missed_one) = (false, false);
     match command {
         "capture" => {
             let source =
@@ -75,7 +72,7 @@ pub(super) fn run(s: &mut Store, command: &str, values: &Values) -> Result<Value
                         changed = true;
                     }
                 } else {
-                    miss(s, &item);
+                    missed_one = miss(s, &item);
                 }
             }
         }
@@ -110,5 +107,5 @@ pub(super) fn run(s: &mut Store, command: &str, values: &Values) -> Result<Value
         }
         _ => return Err(invalid("この操作はできません。アプリを更新してください")),
     }
-    Ok(json!({"changed":changed,"items":list(s)?}))
+    Ok(json!({"changed":changed,"missed":missed_one,"items":list(s)?}))
 }

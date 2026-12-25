@@ -1,4 +1,4 @@
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -21,11 +21,14 @@ const LONGEST: usize = 1100;
 const NONE: &str = "この環境ではサーバーに接続できません";
 const NO_PLACE: &str = "データベースの場所が分からないので、MCP を HTTP で起動できません。";
 
+pub(super) type Program = Arc<Mutex<Option<String>>>;
+
 struct Tied {
     keys: Arc<dyn KeyStore>,
     here: Option<(Arc<dyn Secrets>, Discover)>,
     notes: async_channel::Sender<Note>,
     homes: crate::skill_folders::Homes,
+    program: Program,
 }
 
 impl Tied {
@@ -40,7 +43,9 @@ impl Ties for Tied {
     }
 
     fn resume_command(&self, run: &malakt_core::AgentRun) -> Option<String> {
-        crate::agent_chip::resume_line(run, None).map(|(_, line)| line)
+        let program = self.program.lock();
+        let program = program.unwrap_or_else(PoisonError::into_inner).clone();
+        crate::agent_chip::resume_line(run, program.as_deref()).map(|(_, line)| line)
     }
 
     fn secret(&self, account: &str, url: &str) -> Result<String, String> {
@@ -95,13 +100,18 @@ impl Ties for Tied {
     }
 }
 
-pub(super) fn ties(notes: async_channel::Sender<Note>, cx: &App) -> Arc<dyn Ties> {
+pub(super) fn ties(
+    notes: async_channel::Sender<Note>,
+    program: Program,
+    cx: &App,
+) -> Arc<dyn Ties> {
     let caldav = cx.try_global::<CalDav>();
     Arc::new(Tied {
         keys: crate::ai::shared(cx).read(cx).key_store(),
         here: caldav.map(|c| (c.secrets.clone(), c.discover.clone())),
         notes,
         homes: crate::skill_folders::homes(cx),
+        program,
     })
 }
 
