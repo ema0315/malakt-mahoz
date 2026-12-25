@@ -2045,6 +2045,23 @@ open class NativeTest {
         unlock()
     }
 
+    @Test fun theLockForgetsWhatWasReadAndTheUnlockReadsItAgain() {
+        val task = write(CAT)
+        on {
+            window.go(Place("bot", base.text("mainBotId")))
+            window.task = task
+        }
+        assertTrue(m.shell.length() > 0 && m.base.length() > 0)
+        locks(true)
+        on { lock() }
+        assertEquals(0, m.shell.length() + m.base.length() + m.minds.size)
+        unlock()
+        until { m.shell.length() > 0 && m.base.length() > 0 }
+        assertEquals(task, m.window.task)
+        assertEquals(CAT, ask(screen("task", "id" to task)).text("title"))
+        assertEquals(false, ask(edit("undo")).optBoolean("undone"))
+    }
+
     @Test fun oneUnlockOpensEveryProfile() {
         on { addProfile() }
         val other = m.profile

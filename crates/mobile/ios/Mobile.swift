@@ -492,6 +492,17 @@ private let earlierKeys: [String: String] = [
         remote.rest(false)
         sync.cancel()
         dismissKeyboard()
+        forget()
+    }
+
+    private func forget() {
+        shell = [:]
+        base = [:]
+        minds = [:]
+        for talk in talks.values { talk.forget() }
+        Pictures.forget()
+        let held = path
+        run { _ = try await Rust.later(held, ["forget": held]) }
     }
 
     func keep() {
