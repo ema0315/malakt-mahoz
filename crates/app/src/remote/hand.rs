@@ -232,7 +232,7 @@ impl Remote {
         Ok(profiles::global(cx).base.join(FOLDER).join(id))
     }
 
-    fn phone(&self, line: &Line) -> Option<Phone> {
+    pub(super) fn phone(&self, line: &Line) -> Option<Phone> {
         let known = held(&self.known);
         known.iter().find(|phone| phone.id == line.device).cloned()
     }

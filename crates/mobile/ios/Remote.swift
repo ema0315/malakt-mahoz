@@ -160,7 +160,14 @@ func linked(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(en
         }
     }
 
-    func ease() { if users == 0 || !m.awake { rest(false) } }
+    func ease() {
+        guard users == 0 || !m.awake else { return }
+        let rested = rest(false)
+        Task {
+            await rested.value
+            if m.awake { m.feed() }
+        }
+    }
 
     @discardableResult
     func rest(_ now: Bool) -> Task<Void, Never> { Task { [m = m] in _ = try? await m.send(linked("rest", ["now": now])) } }

@@ -207,7 +207,8 @@ impl Mirror {
     }
 
     pub fn request(&mut self, poll: bool, cx: &mut Context<Self>) {
-        if self.remote || self.stopped || cx.global::<Reminders>().target.is_none() {
+        let at_phone = self.db.read(cx).at_phone();
+        if at_phone || self.remote || self.stopped || cx.global::<Reminders>().target.is_none() {
             return;
         }
         let read = {

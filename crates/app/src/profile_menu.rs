@@ -13,6 +13,7 @@ use gpui_kit::*;
 use crate::feel::{self, Lit};
 use crate::press::button;
 use crate::profiles::{self, Profile, Profiles};
+use crate::remote::feed::Signal;
 use crate::render::{app_icon, col, px, row};
 use crate::scroll::Menus;
 use crate::state::{MainView, Modal};
@@ -378,7 +379,7 @@ impl MainView {
                 })
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_profile_menu(window, cx))),
         );
-        div()
+        let profile = div()
             .relative()
             .child(trigger)
             .when_some(anchor, |d, anchor| {
@@ -398,7 +399,34 @@ impl MainView {
                         .with_priority(2),
                     ),
                 )
-            })
+            });
+        row().children(self.feed_button(cx)).child(profile)
+    }
+
+    fn feed_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let shown = crate::remote::shared(cx).read(cx).door.feed.clone()?;
+        let icon = app_icon(match shown.signal {
+            Signal::Offline => "refresh-cw-off",
+            Signal::Synced => "check",
+            Signal::Online | Signal::Updating => "refresh-cw",
+        });
+        let button = match shown.signal {
+            Signal::Updating => button("profile-feed").child(
+                gpui_kit::component::spinner::Spinner::new()
+                    .icon(icon)
+                    .small(),
+            ),
+            _ => button("profile-feed").icon(icon),
+        };
+        let button = button
+            .ghost()
+            .small()
+            .tooltip(shown.told(malakt_core::now_ms()))
+            .on_click(move |_, _, cx| match shown.signal {
+                Signal::Offline => cx.defer(crate::sync_window::open_anywhere),
+                _ => crate::remote::shared(cx).update(cx, |remote, cx| remote.sync_feed(cx)),
+            });
+        Some(feel::gloss(button).into_any_element())
     }
 
     fn profile_panel(

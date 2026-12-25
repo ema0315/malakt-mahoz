@@ -178,6 +178,9 @@ impl Db {
     }
 
     pub fn sweep_repeats(&mut self, now: &str) -> bool {
+        if self.at_phone() {
+            return false;
+        }
         let made = self.store.make_due_tasks(now);
         let changed = self.repeat_error != made.error;
         self.repeat_error = made.error;
@@ -186,6 +189,7 @@ impl Db {
 
     pub fn expire_notices(&mut self, now: i64) -> bool {
         !self.remote
+            && !self.at_phone()
             && self
                 .pulse
                 .expire(&mut self.store, now)
@@ -251,6 +255,9 @@ impl Db {
     }
 
     pub fn take_notices(&mut self, now: i64) -> (Vec<malakt_core::notice::Notice>, bool) {
+        if self.at_phone() {
+            return (Vec::new(), false);
+        }
         let made = self.pulse.alerts(&mut self.store, now).unwrap_or_default();
         let pending = self.store.take_notices().unwrap_or_default();
         (pending, made > 0)
@@ -260,9 +267,19 @@ impl Db {
         self.remote
     }
 
+    pub fn at_phone(&self) -> bool {
+        self.store.holder().is_ok_and(|holder| holder.is_some())
+    }
+
     pub fn changed_outside(&mut self) -> bool {
         let version = self.store.data_version().unwrap_or(self.data_version);
-        std::mem::replace(&mut self.data_version, version) != version
+        let changed = std::mem::replace(&mut self.data_version, version) != version;
+        if changed {
+            if let Err(error) = self.store.follow_holder() {
+                eprintln!("プロファイルの持ち主を読めませんでした: {error}");
+            }
+        }
+        changed
     }
 
     pub fn clear_opened(&self) {
@@ -432,6 +449,10 @@ pub fn lock_if_idle(now: i64, cx: &mut App) {
     if shared(cx).read(cx).idle_lock_due(now) {
         lock_now(cx);
     }
+}
+
+pub fn at_phone(cx: &App) -> bool {
+    shared(cx).read(cx).at_phone()
 }
 
 pub fn locked(cx: &App) -> bool {

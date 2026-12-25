@@ -313,6 +313,12 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         try { block() } catch (failure: Exception) { fail(failure, "操作できませんでした") }
     }
 
+    fun feed() {
+        if (!base.optBoolean("feeds") || mirrored || locked) return
+        val target = profile
+        scope.launch { runCatching { send(json("feed" to "open", "secret" to pcSecret(), "lock" to lockEnabled), target) } }
+    }
+
     suspend fun load() {
         val target = profile
         val look = call(screen("look"), target)
@@ -329,6 +335,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         base = nextBase
         if (changed) resetTimer()
         stamp++
+        feed()
         if (nextBase.optBoolean("away") && finishing != target) {
             finishing = target
             finishHand()

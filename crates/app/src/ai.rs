@@ -654,6 +654,7 @@ pub fn item_from(v: &Value) -> Item {
 
 pub const UNSENT_EMPTY: &str = "未入力";
 pub const UNSENT_LOCKED: &str = "ロック中";
+pub const UNSENT_AT_PHONE: &str = "持ち主はスマホです";
 pub const UNSENT_LOADING: &str = "ファイルの読み込み中";
 pub const UNSENT_NO_KEY: &str = "API キーなし";
 pub const UNSENT_SIGNED_OUT: &str = "ChatGPT にサインインしていません";
@@ -6336,7 +6337,7 @@ impl Session {
             let alive = this.update(cx, |s, cx| {
                 let now = chrono::DateTime::from_timestamp(s.watch_now(cx), 0)
                     .map(|t| t.with_timezone(&chrono::Local));
-                if let Some(now) = now {
+                if let Some(now) = now.filter(|_| !s.db.read(cx).at_phone()) {
                     let (day, time) = (now.format("%Y-%m-%d"), now.format("%H:%M"));
                     s.check_in_at(&day.to_string(), &time.to_string(), cx);
                     s.run_routines(&format!("{day} {time}"), cx);
@@ -6548,7 +6549,7 @@ impl Session {
     }
 
     fn watch_due(&self, cx: &App) -> bool {
-        self.watch.due(self.watch_last(cx), self.watch_now(cx))
+        !self.db.read(cx).at_phone() && self.watch.due(self.watch_last(cx), self.watch_now(cx))
     }
 
     pub fn check_github(&mut self, cx: &mut Context<Self>) -> bool {
@@ -8810,6 +8811,8 @@ impl Session {
             Some(UNSENT_EMPTY)
         } else if locked {
             Some(UNSENT_LOCKED)
+        } else if self.db.read(cx).at_phone() {
+            Some(UNSENT_AT_PHONE)
         } else if self.files_loading() {
             Some(UNSENT_LOADING)
         } else {

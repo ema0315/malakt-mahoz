@@ -26,7 +26,7 @@ const LEFT_OUT: [&str; 10] = [
 ];
 const PRIVATE: [&str; 4] = ["lock.", "owner.", "phones.", "mobile.pcs"];
 
-type Rows = HashMap<String, u64>;
+pub(crate) type Rows = HashMap<String, u64>;
 
 #[derive(Default)]
 pub struct Sent {
@@ -40,21 +40,21 @@ impl Sent {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct Part {
-    name: String,
-    columns: Vec<String>,
-    key: Vec<String>,
-    gone: Vec<String>,
-    rows: Vec<Vec<Value>>,
+pub(crate) struct Part {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub key: Vec<String>,
+    pub gone: Vec<String>,
+    pub rows: Vec<Vec<Value>>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct Snapshot {
-    whole: bool,
-    tables: Vec<Part>,
+pub(crate) struct Snapshot {
+    pub whole: bool,
+    pub tables: Vec<Part>,
 }
 
-struct Held<'a>(&'a Value);
+pub(crate) struct Held<'a>(pub &'a Value);
 
 impl ToSql for Held<'_> {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
@@ -76,7 +76,7 @@ impl ToSql for Held<'_> {
     }
 }
 
-fn cell(value: ValueRef<'_>) -> Value {
+pub(crate) fn cell(value: ValueRef<'_>) -> Value {
     match value {
         ValueRef::Null => Value::Null,
         ValueRef::Integer(n) => json!(n),
@@ -88,11 +88,11 @@ fn cell(value: ValueRef<'_>) -> Value {
     }
 }
 
-fn quoted(name: &str) -> String {
+pub(crate) fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-fn listed(names: &[String]) -> String {
+pub(crate) fn listed(names: &[String]) -> String {
     let names: Vec<String> = names.iter().map(|name| quoted(name)).collect();
     names.join(", ")
 }
@@ -108,7 +108,10 @@ fn tables(conn: &Connection) -> rusqlite::Result<Vec<String>> {
         .collect()
 }
 
-fn columns(conn: &Connection, table: &str) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
+pub(crate) fn columns(
+    conn: &Connection,
+    table: &str,
+) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
     let mut all = Vec::new();
     let mut key = Vec::new();
     let mut stmt = conn.prepare(&format!("PRAGMA main.table_info({})", quoted(table)))?;
@@ -178,7 +181,7 @@ fn part(conn: &Connection, table: &str, before: &Rows) -> Result<(Part, Rows)> {
     Ok((part, now))
 }
 
-fn take_part(conn: &Connection, part: &Part) -> Result<()> {
+pub(crate) fn take_part(conn: &Connection, part: &Part) -> Result<()> {
     let (own, _) = columns(conn, &part.name)?;
     let table = quoted(&part.name);
     let same: Vec<usize> = (0..part.columns.len())
@@ -209,13 +212,26 @@ fn take_part(conn: &Connection, part: &Part) -> Result<()> {
     Ok(())
 }
 
-pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
-    drop(Store::open(path)?);
+pub(crate) fn pack(snapshot: &Snapshot) -> Result<Vec<u8>> {
+    let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    serde_json::to_vec(snapshot)
+        .map_err(std::io::Error::from)
+        .and_then(|text| packed.write_all(&text))
+        .and_then(|()| packed.finish())
+        .map_err(|e| Error::Invalid(format!("プロファイルの写しを作れませんでした: {e}")))
+}
+
+pub(crate) fn unpack(packed: &[u8]) -> Result<Snapshot> {
     let mut text = Vec::new();
     flate2::read::ZlibDecoder::new(packed)
         .read_to_end(&mut text)
-        .map_err(|e| Error::Invalid(format!("PC の写しを読めませんでした: {e}")))?;
-    let snapshot: Snapshot = serde_json::from_slice(&text)?;
+        .map_err(|e| Error::Invalid(format!("プロファイルの写しを読めませんでした: {e}")))?;
+    Ok(serde_json::from_slice(&text)?)
+}
+
+pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
+    drop(Store::open(path)?);
+    let snapshot = unpack(packed)?;
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.pragma_update(None, "foreign_keys", "OFF")?;
@@ -252,14 +268,7 @@ impl Store {
             now.insert(table, rows);
         }
         drop(read);
-        let mut packed =
-            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-        let done = serde_json::to_vec(&snapshot)
-            .map_err(std::io::Error::from)
-            .and_then(|text| packed.write_all(&text))
-            .and_then(|()| packed.finish());
-        let packed =
-            done.map_err(|e| Error::Invalid(format!("PC の写しを作れませんでした: {e}")))?;
+        let packed = pack(&snapshot)?;
         sent.tables = now;
         Ok(packed)
     }

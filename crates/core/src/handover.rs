@@ -15,12 +15,21 @@ use crate::{new_id, schema, Result, Store};
 pub const ID: &str = "owner.id";
 pub const TERM: &str = "owner.term";
 pub const AWAY: &str = "owner.away";
+pub const PC: &str = "owner.pc";
 pub const OLDER: &str = "受け取る端末のアプリが古いので、移譲できません。アプリを更新してください";
 pub const BROKEN: &str = "届いたデータが元のデータと一致しません。もう一度移譲してください";
 
 const FILE: &str = "file:";
 const SOUNDS: [&str; 2] = ["sound", "break_sound"];
-const PRIVATE: [&str; 5] = ["lock.*", "phones.*", "mobile.pcs", "mobile.news.*", AWAY];
+const PRIVATE: [&str; 7] = [
+    "lock.*",
+    "phones.*",
+    "mobile.pcs",
+    "mobile.news.*",
+    AWAY,
+    PC,
+    crate::held::FED,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Slip {
@@ -105,7 +114,7 @@ fn file_name(path: &Path) -> String {
     name.to_owned()
 }
 
-fn sound_keys() -> impl Iterator<Item = String> {
+pub(crate) fn sound_keys() -> impl Iterator<Item = String> {
     [Owner::Timer, Owner::Pomodoro]
         .into_iter()
         .flat_map(|owner| SOUNDS.map(|field| format!("{}.{field}.path", owner.key())))

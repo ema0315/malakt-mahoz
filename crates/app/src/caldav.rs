@@ -374,7 +374,7 @@ impl Syncer {
             *self.again.entry(account_id.to_owned()).or_default() |= poll;
             return;
         }
-        if !cx.has_global::<CalDav>() {
+        if !cx.has_global::<CalDav>() || self.db.read(cx).at_phone() {
             return;
         }
         self.running.insert(account_id.to_owned());
