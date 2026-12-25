@@ -269,7 +269,11 @@ impl MainView {
         basis: Option<Basis>,
         cx: &mut Context<Self>,
     ) {
-        self.write(cx, |s| s.set_workspace_time_basis(id, basis).map(|_| ()));
+        let act = Act::WorkspaceBasis {
+            id: id.to_owned(),
+            value: basis.map(|b| b.code()),
+        };
+        self.act(act, cx);
         self.reload(cx);
         if basis.is_some_and(|b| b.uses_pr()) {
             crate::pr_times::read_now(None, cx);

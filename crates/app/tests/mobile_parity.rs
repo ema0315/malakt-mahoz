@@ -39,8 +39,6 @@ const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
     ("set_actor", "acting"),
     ("set_reminders_enabled", "sync_agenda"),
     ("set_task_status", "update_task"),
-    ("sweep_repeats", "make_due_tasks"),
-    ("workspace_settings", "task_defaults"),
 ];
 
 fn sources(dir: &Path, out: &mut String) {
@@ -86,6 +84,10 @@ fn uses(code: &str, name: &str) -> bool {
 #[test]
 fn what_the_desktop_does_with_the_data_is_done_on_the_phone() {
     let (core, desktop, phone) = (read("../core/src"), read("src"), read("../mobile/src"));
+    let runs =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../ai/src/runs.rs"));
+    let phone = phone + &runs.unwrap();
+    let desktop = desktop.replace("this.", "").replace("self.", "");
     let missing: BTreeSet<&str> = operations(&core)
         .into_iter()
         .filter(|name| uses(&desktop, name) && !uses(&phone, name))

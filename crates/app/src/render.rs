@@ -8057,7 +8057,7 @@ impl MainView {
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.write(cx, |s| s.delete_person(&id));
+                                this.act(Act::DeletePerson { id: id.clone() }, cx);
                             })),
                     )),
             );

@@ -13,13 +13,14 @@ pub(crate) mod runs;
 mod settings;
 use malakt_ai::watched::Watch;
 use malakt_core::{
+    act::{self, Act, Quick, When},
     alert, estimate, lock,
     notice::HIDDEN_NOTICE,
     now_ms, pomodoro,
     prefs::{NewAssignee, NewDue},
     timer,
     timing::{Basis, EndBasis, Period, StartBasis, WeekStart},
-    view, when, Error, Id, Result, Roles, Scope, Status, Store, TaskDraft, TaskFilter,
+    view, when, Error, Id, Result, Role, Roles, Scope, Status, Store, TaskDraft, TaskFilter,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -498,7 +499,7 @@ impl Action {
                 let shown: Vec<Value> = drafts.iter().map(earlier::Draft::shown).collect();
                 json!({"drafts":shown})
             }
-            Self::Resume { draft } => lock::write_while_unlocked(s, |s| draft.resume(s))?,
+            Self::Resume { draft } => act::from_outside(s, |s| draft.resume(s))?,
             Self::Edit { kind, id } => {
                 let f = form(s, kind, id.as_deref(), true)?;
                 let mut data = serde_json::to_value(&f)?;
@@ -511,7 +512,7 @@ impl Action {
                 id,
                 original,
                 values,
-            } => lock::write_while_unlocked(s, |s| {
+            } => act::from_outside(s, |s| {
                 let current = form(s, kind, id.as_deref(), false)?;
                 if id.is_some() && current.values != original {
                     return Err(invalid("別の場所で変更されました。開き直してください"));
@@ -1011,124 +1012,279 @@ fn settings_form(s: &Store) -> Result<Form> {
     Ok(f)
 }
 
-fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String> {
-    let number = |key: &str| {
-        v[key]
-            .parse::<u8>()
-            .map_err(|_| invalid("数字で入力してください"))
-    };
-    let status = || Status::parse(&v["status"]).ok_or_else(|| invalid("状態を選び直してください"));
-    let flag = |key: &str| {
-        v[key]
-            .parse::<bool>()
-            .map_err(|_| invalid("選択してください"))
-    };
-    let ids = |key: &str| {
-        v[key]
-            .split(',')
-            .filter(|x| !x.is_empty())
-            .map(String::from)
-            .collect::<Vec<_>>()
-    };
-    let basis = || {
-        optional(&v["basis"])
-            .map(|b| Basis::parse(&b).ok_or_else(|| invalid("計測方法を選んでください")))
-            .transpose()
-    };
-    match kind {
-        Kind::Artifact => return documents::save(s, id, &v),
-        Kind::Task => {
-            let workspace = optional(&v["workspace"]);
+fn list(text: &str) -> Vec<String> {
+    text.split([',', '\n'])
+        .filter(|item| !item.is_empty())
+        .map(String::from)
+        .collect()
+}
 
-            let old = id.map(|i| s.task(i)).transpose()?;
-            let mut draft = old.as_ref().map(TaskDraft::from).unwrap_or_default();
-            draft.title = v["title"].clone();
-            draft.description = v["description"].clone();
-            draft.priority = number("priority")?;
-            draft.percent = number("percent")?;
-            draft.status = status()?;
-            draft.parent_id = optional(&v["parent"]);
-            draft.assignee_ids = ids("people");
-            draft.time_basis = basis()?;
-            draft.urls = v["urls"].lines().map(String::from).collect();
-            draft.categories = v["labels"].lines().map(String::from).collect();
-            let date = |key: &str| optional(&v[key]).map(|d| when::resolve(&d, &view::now(), None));
-            draft.due = date("due");
-            draft.start = date("start");
-            draft.estimate = optional(&v["estimate"])
-                .map(|text| {
-                    estimate::parse(&text)
-                        .ok_or_else(|| invalid("予想工数は 1:30 のように入力してください"))
-                })
-                .transpose()?;
-            if let Some(id) = id {
-                let next = ids("links");
-                if workspace.is_none() && !next.is_empty() {
-                    return Err(invalid("未分類にするには副所属をすべて外してください"));
-                }
-                s.set_primary_workspace(id, workspace.as_deref())?;
-                let before = s.task(id)?.linked_workspace_ids;
-                for link in &before {
-                    if !next.contains(link) {
-                        s.unlink_task(id, link)?;
-                    }
-                }
-                for link in next {
-                    if !before.contains(&link) && workspace.as_ref() != Some(&link) {
-                        s.link_task(id, &link)?;
-                    }
-                }
-                s.update_task(id, &draft)?;
-                if let Some(before) = old {
-                    for person in &draft.assignee_ids {
-                        if let Some(roles) = before.roles_of(person) {
-                            let role_key = format!("roles_{person}");
-                            if v[&role_key].is_empty() {
-                                return Err(invalid("担当者の役割を選んでください"));
-                            }
-                            let next = Roles::parse(&v[&role_key]);
-                            if roles != next {
-                                s.set_assignee_roles(id, person, next)?;
-                            }
-                            let done = flag(&format!("done_{person}"))?;
-                            if done != before.is_done_by(person) {
-                                s.set_assignee_done(id, person, done)?;
-                            }
-                        }
-                    }
-                }
-                for comment in s.comments(id)? {
-                    if !comment.is_completion_report() {
-                        s.set_comment_pinned(&comment.id, flag(&format!("pin_{}", comment.id))?)?;
-                    }
-                    if comment.is_thread_root() {
-                        s.set_comment_resolved(
-                            &comment.id,
-                            flag(&format!("resolved_{}", comment.id))?,
-                        )?;
-                    }
-                }
-                let rule = (!v["repeat"].is_empty())
-                    .then(|| automation::rule(&v))
-                    .transpose()?;
-                let now = view::now();
-                s.set_repeat(id, rule.as_ref(), &now)?;
-                if !v["comment"].trim().is_empty() {
-                    s.add_comment(id, None, &v["comment"])?;
-                }
-            } else {
-                let task = s.create_task_shown(workspace.as_deref(), &draft)?;
-                s.remember_quick(workspace.as_deref(), &draft)?;
-                return Ok(task.id);
+fn only_in(these: &[String], others: &[String]) -> Vec<String> {
+    let mut found = these.to_vec();
+    found.retain(|item| !others.contains(item));
+    found
+}
+
+struct Edits<'a> {
+    before: &'a Values,
+    after: &'a Values,
+}
+
+impl Edits<'_> {
+    fn text(&self, key: &str) -> String {
+        self.after.get(key).cloned().unwrap_or_default()
+    }
+
+    fn changed(&self, key: &str) -> Option<String> {
+        (self.before.get(key) != self.after.get(key)).then(|| self.text(key))
+    }
+
+    fn number(&self, key: &str) -> Result<u8> {
+        let number = self.text(key).parse();
+        number.map_err(|_| invalid("数字で入力してください"))
+    }
+
+    fn status(&self) -> Result<Status> {
+        Status::parse(&self.text("status")).ok_or_else(|| invalid("状態を選び直してください"))
+    }
+
+    fn date(&self, key: &str) -> Option<String> {
+        optional(&self.text(key)).map(|date| when::resolve(&date, &view::now(), None))
+    }
+
+    fn lists(&self, key: &str) -> (Vec<String>, Vec<String>) {
+        let before = self.before.get(key).map(|text| list(text));
+        let (before, after) = (before.unwrap_or_default(), list(&self.text(key)));
+        (only_in(&before, &after), only_in(&after, &before))
+    }
+
+    fn flags(&self, prefix: &str) -> Result<Vec<(Id, bool)>> {
+        let keys = self.after.keys();
+        keys.filter_map(|key| Some((key.strip_prefix(prefix)?, self.changed(key)?)))
+            .map(|(id, on)| match on.parse() {
+                Ok(on) => Ok((id.to_owned(), on)),
+                Err(_) => Err(invalid("選択してください")),
+            })
+            .collect()
+    }
+
+    fn quick(&self) -> Result<Quick> {
+        Ok(Quick {
+            status: Some(self.status()?),
+            priority: Some(self.number("priority")?),
+            people: Some(list(&self.text("people"))),
+            due: Some(self.date("due").unwrap_or_default()),
+        })
+    }
+
+    fn places(&self, id: &str) -> Result<Vec<Act>> {
+        let home = optional(&self.text("workspace"));
+        if home.is_none() && !self.text("links").is_empty() {
+            return Err(invalid("未分類にするには副所属をすべて外してください"));
+        }
+        let mut acts = Vec::new();
+        if self.changed("workspace").is_some() {
+            acts.push(Act::Move {
+                ids: vec![id.to_owned()],
+                workspace: home.clone(),
+            });
+        }
+        let (mut gone, mut new) = self.lists("links");
+        gone.retain(|place| Some(place) != home.as_ref());
+        new.retain(|place| Some(place) != home.as_ref());
+        acts.extend(gone.into_iter().map(|workspace| Act::Unlink {
+            id: id.to_owned(),
+            workspace,
+        }));
+        acts.extend(new.into_iter().map(|workspace| Act::Link {
+            id: id.to_owned(),
+            workspace,
+        }));
+        Ok(acts)
+    }
+
+    fn roles(&self, id: &str) -> Result<Vec<Act>> {
+        let people = list(&self.text("people"));
+        let mut acts = Vec::new();
+        for person in people {
+            let key = format!("roles_{person}");
+            let Some(next) = self.changed(&key) else {
+                continue;
+            };
+            if next.is_empty() {
+                return Err(invalid("担当者の役割を選んでください"));
+            }
+            let next = Roles::parse(&next);
+            let now = Roles::parse(self.before.get(&key).map_or("", String::as_str));
+            let turned = |role: &Role| now.contains(*role) != next.contains(*role);
+            let mut turned: Vec<Role> = Role::ALL.into_iter().filter(turned).collect();
+            turned.sort_by_key(|role| now.contains(*role));
+            acts.extend(turned.into_iter().map(|role| Act::Role {
+                id: id.to_owned(),
+                person: person.clone(),
+                role: role.code().into(),
+            }));
+        }
+        for (person, _) in self.flags("done_")? {
+            if list(&self.text("people")).contains(&person) {
+                let id = id.to_owned();
+                acts.push(Act::Share { id, person });
             }
         }
-        Kind::Focus => {
-            return Err(invalid(
-                "この項目は変えられませんでした。画面を開き直してください",
-            ))
-        }
+        Ok(acts)
     }
-    Ok(id.unwrap_or_default().into())
+
+    fn fields(&self, id: &str) -> Result<Vec<Act>> {
+        let id = || id.to_owned();
+        let mut acts = Vec::new();
+        if let Some(text) = self.changed("description") {
+            acts.push(Act::Description { id: id(), text });
+        }
+        if self.changed("percent").is_some() {
+            let value = self.number("percent")?;
+            acts.push(Act::Percent { id: id(), value });
+        }
+        if self.changed("start").is_some() {
+            acts.push(Act::Date {
+                id: id(),
+                field: When::Start,
+                value: self.date("start"),
+            });
+        }
+        if let Some(text) = self.changed("estimate") {
+            if optional(&text).is_some() && estimate::parse(&text).is_none() {
+                return Err(invalid("予想工数は 1:30 のように入力してください"));
+            }
+            acts.push(Act::Estimate { id: id(), text });
+        }
+        if let Some(basis) = self.changed("basis") {
+            let value = optional(&basis);
+            if value.as_deref().is_some_and(|b| Basis::parse(b).is_none()) {
+                return Err(invalid("計測方法を選んでください"));
+            }
+            acts.push(Act::TaskBasis { id: id(), value });
+        }
+        let lines = |values: &Values, key: &str| -> Vec<String> {
+            let text = values.get(key).map(String::as_str).unwrap_or_default();
+            text.lines().map(String::from).collect()
+        };
+        for key in ["labels", "urls"] {
+            let (before, after) = (lines(self.before, key), lines(self.after, key));
+            for text in only_in(&before, &after) {
+                acts.push(match key {
+                    "labels" => Act::RemoveLabel { id: id(), text },
+                    _ => Act::RemoveUrl { id: id(), text },
+                });
+            }
+            for text in only_in(&after, &before) {
+                acts.push(match key {
+                    "labels" => Act::AddLabel { id: id(), text },
+                    _ => Act::AddUrl { id: id(), text },
+                });
+            }
+        }
+        if let Some(parent) = self.changed("parent") {
+            let parent = optional(&parent);
+            acts.push(Act::Parent { id: id(), parent });
+        }
+        Ok(acts)
+    }
+
+    fn acts(&self, id: &str) -> Result<Vec<Act>> {
+        let own = || id.to_owned();
+        let mut acts = self.places(id)?;
+        if let Some(text) = self.changed("title") {
+            acts.push(Act::Title { id: own(), text });
+        }
+        if self.changed("priority").is_some() {
+            let value = self.number("priority")?;
+            acts.push(Act::Priority { id: own(), value });
+        }
+        if self.changed("due").is_some() {
+            acts.push(Act::Date {
+                id: own(),
+                field: When::Due,
+                value: self.date("due"),
+            });
+        }
+        acts.extend(self.fields(id)?);
+        let (gone, new) = self.lists("people");
+        acts.extend(
+            gone.into_iter()
+                .chain(new)
+                .map(|person| Act::Person { id: own(), person }),
+        );
+        acts.extend(self.roles(id)?);
+        if self.changed("status").is_some() {
+            acts.push(Act::Status {
+                id: own(),
+                status: self.status()?,
+                body: String::new(),
+            });
+        }
+        for (id, on) in self.flags("pin_")? {
+            acts.push(Act::PinComment { id, on });
+        }
+        for (id, on) in self.flags("resolved_")? {
+            acts.push(Act::ResolveComment { id, on });
+        }
+        let rhythm = ["repeat", "every", "from", "at", "weekdays"];
+        if rhythm.iter().any(|key| self.changed(key).is_some()) {
+            let set = !self.text("repeat").is_empty();
+            let rule = set.then(|| automation::rule(self.after)).transpose()?;
+            acts.push(Act::Repeat { id: own(), rule });
+        }
+        let body = self.text("comment");
+        if !body.trim().is_empty() {
+            acts.push(Act::Comment {
+                id: own(),
+                body,
+                review: false,
+                reply: None,
+                status: None,
+                quote: None,
+                anchor: None,
+            });
+        }
+        Ok(acts)
+    }
+}
+
+fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String> {
+    match kind {
+        Kind::Artifact => documents::save(s, id, &v),
+        Kind::Task => {
+            let before = form(s, kind, id, false)?.values;
+            let edits = Edits {
+                before: &before,
+                after: &v,
+            };
+            if let Some(id) = id {
+                for act in edits.acts(id)? {
+                    act.run(s)?;
+                }
+                return Ok(id.into());
+            }
+            edits.fields("")?;
+            let place = optional(&v["workspace"]);
+            let scope = place.unwrap_or_else(|| act::UNFILED.into());
+            let add = Act::AddTask {
+                scope: scope.clone(),
+                title: v["title"].clone(),
+                quick: Some(edits.quick()?),
+            };
+            let id = add.run(s)?.id.unwrap_or_default();
+            for act in edits.fields(&id)? {
+                act.run(s)?;
+            }
+            let quick = edits.quick()?;
+            Act::Quick { scope, quick }.run(s)?;
+            Ok(id)
+        }
+        Kind::Focus => Err(invalid(
+            "この項目は変えられませんでした。画面を開き直してください",
+        )),
+    }
 }
 
 struct ClockEnd {
