@@ -15654,10 +15654,19 @@ fn a_routine_is_folded_given_its_own_ai_and_deleted(cx: &mut TestAppContext) {
     assert_eq!(choice(cx), None);
     assert!(cx.update(|cx| view.read(cx).modal == malakt_mahoz::Modal::Appearance));
     assert!(found(cx, window, "ai-key-input"));
-    for _ in 0..2 {
-        press(cx, window, "escape");
-    }
-    assert!(cx.update(|cx| view.read(cx).modal == malakt_mahoz::Modal::None));
+    press(cx, window, "escape");
+    assert!(cx.update(|cx| view.read(cx).modal == malakt_mahoz::Modal::Appearance));
+    assert!(!found(cx, window, "ai-key-input"));
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(
+                malakt_mahoz::state::CustomizeSection::AiRoutines,
+                window,
+                cx,
+            )
+        })
+    });
+    assert!(routine_shown_open(cx, window));
     click(cx, window, "routine-service");
     pick_menu_item(cx, window, &Provider::Claude.full_label());
     assert_eq!(choice(cx).unwrap().provider, Provider::Claude.as_str());

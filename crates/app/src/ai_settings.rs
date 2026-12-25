@@ -1032,6 +1032,10 @@ impl AiSettings {
     pub fn close_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.model_open {
             self.close_models(window, cx);
+        } else if self.fitting.is_some() && !self.key_editing {
+            self.stop_fitting(cx);
+        } else if self.fitting.is_some() {
+            self.cancel_key(window, cx);
         } else if self.bot_icons_open || self.bot_open.is_some() {
             self.cancel_bot(window, cx);
         } else if self.skill_open.is_some() {
@@ -1045,7 +1049,7 @@ impl AiSettings {
         } else if self.key_editing {
             self.cancel_key(window, cx);
         } else {
-            return self.stop_fitting(cx);
+            return false;
         }
         true
     }
