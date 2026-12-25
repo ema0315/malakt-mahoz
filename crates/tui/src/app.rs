@@ -10,6 +10,7 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use malakt_core::bots::AiBot;
+use malakt_core::chats;
 use malakt_core::folders::Home;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::{
@@ -402,15 +403,13 @@ impl App {
     }
 
     fn latest_chat(&self, bot: &str) -> Option<(String, Value)> {
-        let index: Value = serde_json::from_str(&self.store.setting("ai.chats").ok()??).ok()?;
-        let id = index["chats"]
-            .as_array()?
-            .iter()
-            .find(|c| c["bot"] == bot && c["task"].is_null())?["id"]
-            .as_str()?
-            .to_owned();
-        let saved = self.store.setting(&format!("ai.chat.{id}")).ok()??;
-        Some((id, serde_json::from_str(&saved).ok()?))
+        let index = chats::index(&self.store).ok()?;
+        let mut rows = index.chats.into_iter();
+        let id = rows
+            .find(|c| c.bot.as_deref() == Some(bot) && c.task.is_none())?
+            .id;
+        let saved = chats::load(&self.store, &id).ok()??;
+        Some((id, saved))
     }
 
     fn new_chat(&mut self, bot: &str) -> String {
