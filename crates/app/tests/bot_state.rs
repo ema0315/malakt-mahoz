@@ -12744,3 +12744,69 @@ fn a_bot_in_a_pane_changes_only_the_asked_app_settings(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert!(cx.update(|cx| guest.read(cx).slack_browser));
 }
+
+fn keeps_services_without_settings_below_and_opens_their_settings_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    use malakt_mahoz::ai_pick::{entries, Entry, Kind};
+    let world = start(cx);
+    let mut config = world.config.clone();
+    config.agents = Arc::new(|_| vec!["acp-codex".into()]);
+    cx.update(|cx| malakt_mahoz::ai::init(config, cx));
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    click_here(cx, &here, "ai-pick-provider");
+    let mut on = here.cx(cx);
+    let rows = |on: &mut TestAppContext, query: &str| {
+        on.update(|cx| {
+            let talk = here.chat.read(cx).session().clone();
+            entries(Kind::Service, query, talk.read(cx))
+        })
+    };
+    let unset = Entry::Head("未設定".into());
+    for _ in 0..200 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        if rows(&mut on, "")
+            .iter()
+            .any(|row| *row == Entry::Service(Provider::OpenAi))
+            && rows(&mut on, "openai").first() == Some(&unset)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let shown = rows(&mut on, "");
+    let below = shown.iter().position(|row| *row == unset).unwrap();
+    let names: Vec<String> = shown[..below]
+        .iter()
+        .map(|row| match row {
+            Entry::Head(name) => name.to_string(),
+            Entry::Service(p) => p.as_str().to_owned(),
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(
+        names,
+        ["ACP エージェント", "acp-codex", "API", "claude"],
+        "{spot:?}"
+    );
+
+    type_here(cx, &here, "openai");
+    let at = rows(&mut on, "openai")
+        .iter()
+        .position(|row| *row == Entry::Service(Provider::OpenAi))
+        .unwrap();
+    click_here(cx, &here, ("ai-pick-row", at));
+    for _ in 0..4 {
+        cx.run_until_parked();
+        on.run_until_parked();
+    }
+    let provider = on.update(|cx| here.chat.read(cx).session().read(cx).provider);
+    assert_eq!(provider, Provider::OpenAi, "{spot:?}");
+    assert!(on.update(|cx| here.chat.read(cx).settings_open), "{spot:?}");
+}
+every_place!(
+    every_place_keeps_services_without_settings_below_and_opens_their_settings_here,
+    keeps_services_without_settings_below_and_opens_their_settings_here
+);

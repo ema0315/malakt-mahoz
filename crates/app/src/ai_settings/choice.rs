@@ -6,7 +6,6 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::Sizable;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_ai::provider::Access;
 use malakt_ai::{Effort, Provider};
 
 use super::row;
@@ -33,21 +32,17 @@ pub fn buttons(
         (Some(p), _) => p.full_label().into(),
         (None, label) => label.unwrap_or_default().into(),
     };
-    let providers = session.providers();
-    let services: Vec<(SharedString, Vec<(Provider, Choice)>)> = Access::ALL
-        .into_iter()
-        .map(|access| {
-            (
-                SharedString::from(access.group()),
-                providers
-                    .iter()
-                    .filter(|p| p.access() == access)
-                    .map(|p| (*p, session.choice_of(*p, None)))
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .filter(|(_, rows)| !rows.is_empty())
-        .collect();
+    let services: Vec<(SharedString, Vec<(Provider, Choice)>)> =
+        crate::ai_pick::service_groups(session, |_| true)
+            .into_iter()
+            .map(|(group, services)| {
+                let rows = services.into_iter();
+                (
+                    group,
+                    rows.map(|p| (p, session.choice_of(p, None))).collect(),
+                )
+            })
+            .collect();
     let service = button(names[0]).accessibility_label(format!("サービス: {service_label}"));
     let service = match provider {
         Some(p) => service.child(crate::ai_pick::service_name(p, cx)),

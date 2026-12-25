@@ -95,6 +95,39 @@ fun Mobile.told(config: Connection): List<Pair<String, String>>? = mind(config)?
 
 fun Mobile.services() = if (mirrored) minds.values.firstOrNull { it.known }?.said?.rows("services").orEmpty() else base.rows("services")
 
+class Family(val name: String, val rows: List<JSONObject>, val unset: Boolean)
+
+private val Mobile.agentPlace get() = "$profile.${base.text("agentAt")}"
+
+suspend fun Mobile.findAgents() {
+    val at = agentPlace
+    if (mirrored || base.text("agentAt") == "/") return
+    try {
+        agentsHere[at] = send(native("agents_here", "values" to json("pcSecret" to pcSecret()))).strings("agents")
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) {}
+}
+
+fun Mobile.shelved(rows: List<JSONObject>): List<Family> {
+    val asked = rows.map { row ->
+        val shown = json("id" to row.text("id"), "group" to row.text("group"))
+        if (mirrored) shown.with("unset" to row.optBoolean("unset")) else shown.with("link" to connection(row).link(row.text("kind")))
+    }
+    val agents = if (base.text("agentAt") == "/") emptyList() else agentsHere[agentPlace]
+    val ask = json("judge" to "shelf", "services" to asked, "signed" to signed(), "agents" to agents).toString()
+    val known = rows.associateBy { it.text("id") }
+    return JSONObject(Main.call("", ask)).rows("groups").map { group ->
+        Family(group.text("name"), group.strings("ids").mapNotNull(known::get), group.optBoolean("unset"))
+    }
+}
+
+fun Mobile.unset(id: String) = shelved(services()).any { family -> family.unset && family.rows.any { it.text("id") == id } }
+
+fun Mobile.setUp(id: String) {
+    Seat(this).service(id)
+    settings("AiModel")
+}
+
 fun Mobile.connection(row: JSONObject): Connection {
     val id = row.text("id")
     return modelled(id, unsaved["$id.$profile"] ?: runCatching { connections.option(profile, id, services()) }.getOrNull() ?: Connection.make(row))

@@ -90,6 +90,7 @@ private let earlierKeys: [String: String] = [
     @Published var minds: [String: Mindset] = [:]
     var places: [String: Served] = [:]
     var verdicts: [String: Record] = [:]
+    @Published var agentsHere: [String: [String]] = [:]
     @Published var dock = Mobile.usual([]) { didSet { prefs.set(dock.map(\.tag), forKey: "dock.\(profile)") } }
     @Published var sorting = false
     var picking: Task<Void, Never>?

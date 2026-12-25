@@ -162,6 +162,14 @@ pub fn lookup(
     }
 }
 
+pub fn has_key(
+    store: &dyn KeyStore,
+    provider: Provider,
+    env: impl Fn(&str) -> Option<String>,
+) -> bool {
+    !provider.needs_key() || !matches!(lookup(store, provider, env), Ok(None))
+}
+
 pub fn shown(key: &str, source: Source) -> String {
     match source {
         Source::ChatGpt => crate::chatgpt::Account::from_secret(key)
