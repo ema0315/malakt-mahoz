@@ -33,7 +33,7 @@ struct World {
 }
 
 #[derive(Default, Clone)]
-struct Mock(Arc<(Mutex<World>, Condvar)>);
+struct Mock(Arc<(Mutex<World>, Condvar)>, Stopped);
 
 impl Mock {
     fn with<T>(&self, act: impl FnOnce(&mut World) -> T) -> T {
@@ -85,6 +85,9 @@ impl Line for Mock {
         write("m9z4q");
         let mut world = open(&self.0 .0);
         loop {
+            if self.1.rung() {
+                return Err(String::new());
+            }
             let ready = world
                 .answers
                 .iter_mut()
@@ -177,7 +180,7 @@ impl Host for Mock {
             media: Media::None,
             chat_stream: ChatStream::Off,
             show_writing: true,
-            line: Arc::new(self.clone()),
+            line: Arc::new(Mock(self.0.clone(), start.stop.clone())),
             uses: Arc::new(self.clone()),
         })
     }
