@@ -26,6 +26,7 @@ use malakt_core::bots::AiBot;
 use malakt_core::carried;
 use malakt_core::chats::{self, clip as clip_chars, key as chat_key, TITLE_CHARS};
 pub use malakt_core::chats::{Reaction, ThreadInfo, ThreadOf};
+use malakt_core::roots::Said;
 use serde_json::Value;
 
 use crate::db::{self, Db};
@@ -471,6 +472,21 @@ pub struct Run {
     pub detail: SharedString,
     pub seen: bool,
     pub items: Vec<Item>,
+}
+
+fn said<'a>(items: &'a [Item], times: &HashMap<usize, i64>) -> Vec<Said<'a>> {
+    let one = |(ix, item): (usize, &'a Item)| {
+        let (kind, text) = match item {
+            Item::User(text) => ("user", text.as_ref()),
+            Item::Assistant(text) => ("assistant", text.as_ref()),
+            Item::Refs(_) => ("refs", ""),
+            Item::Files(_) => ("files", ""),
+            _ => ("", ""),
+        };
+        let at = times.get(&ix).copied();
+        Said { kind, at, text }
+    };
+    items.iter().enumerate().map(one).collect()
 }
 
 pub fn item_json(item: &Item) -> Value {
@@ -2906,14 +2922,34 @@ impl Session {
     fn thread_guest_at(&self, of: &ThreadOf, cx: &App) -> Option<usize> {
         self.guests
             .iter()
-            .position(|g| g.session.read(cx).thread.as_ref() == Some(of))
+            .position(|g| self.is_thread_of(&g.session, of, cx))
+    }
+
+    pub fn is_thread_of(&self, session: &Entity<Session>, of: &ThreadOf, cx: &App) -> bool {
+        let thread = session.read(cx).thread.as_ref();
+        let thread = thread.filter(|thread| thread.chat == of.chat);
+        thread.is_some_and(|thread| self.seated(thread, cx) == self.seated(of, cx))
+    }
+
+    pub fn seated(&self, of: &ThreadOf, cx: &App) -> ThreadOf {
+        if !self.db.read(cx).at_phone() {
+            return of.clone();
+        }
+        let guests = || {
+            let mut guests = self.guests.iter().map(|g| g.session.read(cx));
+            guests.find_map(|guest| guest.glance(&of.chat))
+        };
+        match self.glance(&of.chat).or_else(guests) {
+            Some(seen) => of.clone().seated(&said(seen.items, seen.item_times)),
+            None => of.clone(),
+        }
     }
 
     pub fn thread_marks(&self, chat: &str, cx: &App) -> HashMap<usize, ThreadMark> {
         let mut marks = HashMap::new();
         for t in self.threads.iter().filter(|t| t.of.chat == chat) {
             marks.insert(
-                t.of.at,
+                self.seated(&t.of, cx).at,
                 ThreadMark {
                     replies: t.replies,
                     updated: t.updated,
@@ -2932,6 +2968,7 @@ impl Session {
             let Some(of) = g.thread.as_ref().filter(|of| of.chat == chat) else {
                 continue;
             };
+            let of = self.seated(of, cx);
             let replies = thread_replies(&g.items);
             if replies == 0 {
                 continue;
@@ -2988,6 +3025,7 @@ impl Session {
         bot: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<Entity<Session>, String> {
+        let of = self.seated(&of, cx);
         if self.is_mirror() {
             let existing = self
                 .thread_guest_at(&of, cx)
@@ -3009,12 +3047,14 @@ impl Session {
         let running = self
             .parallel
             .iter()
-            .position(|p| p.session.read(cx).thread.as_ref() == Some(&of));
+            .position(|p| self.is_thread_of(&p.session, &of, cx));
         if let Some(ix) = running {
             let p = self.parallel.remove(ix);
             return Ok(self.add_guest(p.session, cx));
         }
-        let Some(info) = self.threads.iter().find(|t| t.of == of).cloned() else {
+        let mut threads = self.threads.iter().filter(|t| t.of.chat == of.chat);
+        let known = threads.find(|t| self.seated(&t.of, cx) == of).cloned();
+        let Some(info) = known else {
             let guest = self.new_worker(bot, cx);
             guest.update(cx, |g, _| {
                 g.thread = Some(of);

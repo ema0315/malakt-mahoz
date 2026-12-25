@@ -16,8 +16,8 @@ use crate::held::own;
 use crate::snapshot::{
     bytes, cell, columns, listed, pack, quoted, take_part, unpack, Held, Part, Rows, Snapshot,
 };
-use crate::talks::{with_current, without_current};
-use crate::{Error, Result, Store};
+use crate::talks::{chat_of, is_talk, with_current, without_current};
+use crate::{roots, Error, Result, Store};
 
 const LEFT_OUT: [&str; 7] = [
     "access_keys",
@@ -358,7 +358,20 @@ pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
         if let Some(waiting) = waiting.get(&part.name) {
             leave(part, waiting)?;
         }
+        if part.name != "settings" {
+            take_part(&tx, part)?;
+            continue;
+        }
+        let at = part.columns.iter().position(|name| name == "key");
+        let keys = part.rows.iter().filter_map(|row| row[at?].as_str());
+        let talks: Vec<String> = keys.filter(|key| is_talk(key)).map(str::to_owned).collect();
+        let touched = talks.iter().filter_map(|key| chat_of(key));
+        let touched: HashSet<String> = touched.map(str::to_owned).collect();
+        let threads = roots::mark(&tx, &touched)?;
         take_part(&tx, part)?;
+        if !talks.is_empty() {
+            roots::seat(&tx, &touched, threads.as_deref())?;
+        }
     }
     tx.commit()?;
     Ok(())

@@ -231,7 +231,7 @@ PC の元のデータは残ります。スマホの新しいプロファイル�
 
 PC では声かけ、ルーティン、定期チェック、繰り返し、CalDAV の同期、通知の作成を実行しません。ウィンドウの配置、ロック、シェル、ダウンロードの設定は PC のものを使います。背景の画像とタイマーの音のファイルは、変えたときにもう一方へ送ります。PC で既読にした通知は、次の同期のあとも既読のままです。
 
-PC の `owner.away` の `phone` が持ち主のスマホ、スマホの `owner.pc` が送り先の PC です。書き込みを断る処理は `core/src/held.rs`、PC に送る差分は `core/src/feed.rs`、スマホに送る PC の変更は `core/src/edits.rs`、会話を合わせる処理は `core/src/talks.rs`、送信は `mobile/src/pc/feed.rs`、受け取りは `app/src/remote/feed.rs` です。
+PC の `owner.away` の `phone` が持ち主のスマホ、スマホの `owner.pc` が送り先の PC です。書き込みを断る処理は `core/src/held.rs`、PC に送る差分は `core/src/feed.rs`、スマホに送る PC の変更は `core/src/edits.rs`、会話を合わせる処理は `core/src/talks.rs`、スレッドの元の発言を探す処理は `core/src/roots.rs`、送信は `mobile/src/pc/feed.rs`、受け取りは `app/src/remote/feed.rs` です。
 
 ### 始まりと終わり
 

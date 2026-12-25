@@ -71,7 +71,7 @@ pub(crate) fn setting(conn: &Connection, key: &str) -> rusqlite::Result<Option<S
     .optional()
 }
 
-fn set(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+pub(crate) fn set(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO settings(key, value) VALUES (?1, ?2)",
         [key, value],

@@ -1,11 +1,11 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
 use crate::chats::{INDEX, THREADS};
 use crate::handover::PC;
-use crate::{Result, Store};
+use crate::{roots, Result, Store};
 
 const CHAT: &str = "ai.chat.";
 const MARKS: [&str; 3] = ["r", "un", "ed"];
@@ -82,6 +82,17 @@ fn listed(was: &Value, now: &Value, mine: &Value) -> Vec<Value> {
     ids.into_iter().filter_map(one).collect()
 }
 
+fn at_home(threads: &Value, now: &Value) -> Value {
+    let mut threads = threads.clone();
+    for thread in threads.as_array_mut().into_iter().flatten() {
+        let known = rows(now).iter().find(|one| one["id"] == thread["id"]);
+        if let Some(known) = known.filter(|one| one["of"]["root"].is_object()) {
+            thread["of"] = known["of"].clone();
+        }
+    }
+    threads
+}
+
 pub fn same_item(item: &Value) -> String {
     if item["k"] == "user" && item["at"].is_i64() {
         return format!("user {}", item["at"]);
@@ -99,7 +110,7 @@ fn begins(row: Option<&Value>) -> bool {
     row.is_some_and(|row| matches!(row["k"].as_str(), Some("user" | "files" | "refs")))
 }
 
-fn seats(was: &[String], side: &[String]) -> Vec<Option<usize>> {
+fn seats_of(was: &[String], side: &[String]) -> Vec<Option<usize>> {
     let mut next = 0;
     was.iter()
         .map(|id| {
@@ -113,7 +124,7 @@ fn seats(was: &[String], side: &[String]) -> Vec<Option<usize>> {
 fn weave(was: &[Value], now: &[Value], mine: &[Value], same: fn(&Value) -> String) -> Woven {
     let ids = |side: &[Value]| side.iter().map(same).collect::<Vec<_>>();
     let old = ids(was);
-    let (in_now, in_mine) = (seats(&old, &ids(now)), seats(&old, &ids(mine)));
+    let (in_now, in_mine) = (seats_of(&old, &ids(now)), seats_of(&old, &ids(mine)));
     let mut all = Woven {
         rows: Vec::new(),
         now: vec![0; now.len()],
@@ -219,7 +230,10 @@ pub fn merged(key: &str, was: Option<&str>, now: Option<&str>, mine: Option<&str
         return only(mine);
     };
     let (all, moved) = match key {
-        THREADS => (listed(&was, &now, &mine).into(), Vec::new()),
+        THREADS => {
+            let (was, mine) = (at_home(&was, &now), at_home(&mine, &now));
+            (listed(&was, &now, &mine).into(), Vec::new())
+        }
         INDEX => {
             let mut rows = listed(&was["chats"], &now["chats"], &mine["chats"]);
             rows.sort_by_key(|row| Reverse(row["updated"].as_i64()));
@@ -270,11 +284,29 @@ pub(crate) fn with_current(index: &str, before: Option<&str>) -> Result<String> 
     Ok(index.to_string())
 }
 
+pub fn seats(was: &[Value], now: &[Value]) -> Vec<Option<usize>> {
+    let ids = |side: &[Value]| side.iter().map(same_item).collect::<Vec<_>>();
+    seats_of(&ids(was), &ids(now))
+}
+
+fn shared(store: &Store) -> Result<bool> {
+    Ok(store.holder()?.is_some() || store.setting(PC)?.is_some())
+}
+
+pub(crate) fn seat_threads(store: &Store, before: Option<&str>) -> Result<()> {
+    if shared(store)? {
+        roots::seat(&store.conn, &HashSet::new(), before)?;
+    }
+    Ok(())
+}
+
 pub fn keep(store: &mut Store, key: &str, was: Option<&str>, mine: &str) -> Result<String> {
-    if store.holder()?.is_none() && store.setting(PC)?.is_none() {
+    if !shared(store)? {
         store.set_setting(key, Some(mine))?;
         return Ok(mine.to_owned());
     }
+    let touched: HashSet<String> = chat_of(key).map(str::to_owned).into_iter().collect();
+    let before = roots::mark(&store.conn, &touched)?;
     let mut kept = mine.to_owned();
     store.change_setting(key, |now| {
         if let Some(text) = merged(key, was, now.as_deref(), Some(mine)).text {
@@ -282,7 +314,14 @@ pub fn keep(store: &mut Store, key: &str, was: Option<&str>, mine: &str) -> Resu
         }
         Some(kept.clone())
     })?;
-    Ok(kept)
+    if key == INDEX {
+        return Ok(kept);
+    }
+    roots::seat(&store.conn, &touched, before.as_deref())?;
+    match key {
+        THREADS => Ok(store.setting(key)?.unwrap_or(kept)),
+        _ => Ok(kept),
+    }
 }
 
 #[cfg(test)]
