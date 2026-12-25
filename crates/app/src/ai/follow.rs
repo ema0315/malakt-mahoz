@@ -218,8 +218,15 @@ impl Session {
         let Some(holder) = holder else {
             return true;
         };
-        self.in_holder(&holder, chat, cx, |s, cx| s.follow_own(&talks, cx));
-        if look.rests && changed {
+        let rested = look.rests && changed;
+        let own = holder == cx.entity();
+        self.in_holder(&holder, chat, cx, |s, cx| {
+            s.follow_own(&talks, cx);
+            if rested && own {
+                s.room_rested(&cx.entity(), chat, cx);
+            }
+        });
+        if rested && !own {
             self.room_rested(&holder, chat, cx);
         }
         self.time_parallel(&holder, !look.rests, cx);
@@ -379,8 +386,9 @@ impl Session {
             .filter_map(|one| one.shown)
             .flat_map(|(first, last)| first..=last)
             .collect();
+        let mut rows = self.saved_rows();
         if !shown.is_empty() {
-            self.leave_rows(&shown);
+            self.leave_rows(&rows, &shown);
         }
         self.saved_chat.0 = usize::MAX;
         for edit in edits {
@@ -407,6 +415,9 @@ impl Session {
                 let what = clip_chars(&one.text, 20);
                 let why = self.error.take();
                 let why = why.map(|why| format!(": {why}")).unwrap_or_default();
+                let (first, last) = one.shown.unwrap_or((1, 0));
+                let unsent = (first..=last).filter_map(|ix| rows.get_mut(ix).map(Value::take));
+                self.show_unsent(&unsent.collect::<Vec<_>>(), cx);
                 self.error = Some(format!("{behind}「{what}」を送れませんでした{why}").into());
                 cx.notify();
             }
@@ -421,11 +432,25 @@ impl Session {
         true
     }
 
-    fn leave_rows(&mut self, gone: &HashSet<usize>) {
-        let chat: Value = serde_json::from_str(&self.chat_json()).unwrap_or_default();
-        let Some(items) = chat["items"].as_array() else {
+    fn saved_rows(&self) -> Vec<Value> {
+        let mut chat: Value = serde_json::from_str(&self.chat_json()).unwrap_or_default();
+        match chat["items"].take() {
+            Value::Array(rows) => rows,
+            _ => Vec::new(),
+        }
+    }
+
+    fn show_unsent(&mut self, rows: &[Value], cx: &mut Context<Self>) {
+        if self.room.is_none() {
+            self.take_items(rows);
             return;
-        };
+        }
+        for row in rows {
+            self.add_row(item_from(row), cx);
+        }
+    }
+
+    fn leave_rows(&mut self, items: &[Value], gone: &HashSet<usize>) {
         let kept = items.iter().enumerate();
         let kept = kept.filter(|(ix, _)| !gone.contains(ix));
         let kept: Vec<Value> = kept.map(|(_, item)| item.clone()).collect();
@@ -557,10 +582,13 @@ impl Session {
 
     fn room_rested(&mut self, holder: &Entity<Session>, chat: &str, cx: &mut Context<Self>) {
         let own = *holder == cx.entity();
-        if own && self.conversation != chat {
-            return;
-        }
-        let read = |s: &Session| (s.own_choice(), s.chat_task.clone(), s.chat_mark());
+        let read = |s: &Session| {
+            let choice = match s.front.is_some() {
+                true => s.chat_ai.clone(),
+                false => s.own_choice(),
+            };
+            (choice, s.chat_task.clone(), s.chat_mark())
+        };
         let (choice, task, mark) = if own {
             read(self)
         } else {
