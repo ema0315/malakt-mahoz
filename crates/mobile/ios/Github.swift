@@ -8,6 +8,7 @@ import UIKit
     @Published private(set) var code = ""
     private var page = ""
     private var id = ""
+    private var follower: Task<Void, Never>?
     private weak var browser: UIViewController?
 
     init(_ m: Mobile) { self.m = m }
@@ -63,10 +64,9 @@ import UIKit
         let target = m.profile
         let own = UUID().uuidString
         id = own
+        follower = follow(own)
         Task {
-            let follower = follow(own)
             defer {
-                follower.cancel()
                 if id == own { end() }
             }
             do {
@@ -77,11 +77,13 @@ import UIKit
     }
 
     func leave() {
-        browser?.dismiss(animated: true)
+        m.dismiss(browser)
         browser = nil
     }
 
     private func end() {
+        follower?.cancel()
+        follower = nil
         id = ""
         code = ""
         page = ""

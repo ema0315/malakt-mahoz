@@ -512,7 +512,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
             ("Ctrl on a PC", pcCtrl), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
-            ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("message over the lock", keptOverLock),
+            ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
             ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft),
             ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
@@ -1271,7 +1271,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.settings("AccessKeys")
         await tap("key-add")
         await wait("name to write") { field("key-name-input")?.isFirstResponder == true }
+        guard let page = longest else { return flaw("page of the key") }
+        let left = page.contentOffset.y
         for _ in 0..<5 where field("key-name-input") != nil { await scroll(0) }
+        slide(page) { _, _ in left - page.bounds.height * 2 }
         await seek("key-back", 30)
         await wait("name still to write") { field("key-name-input")?.isFirstResponder == true }
         await enter("key-name-input", "x4jm8w", done: true)
@@ -3727,6 +3730,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("menu:AiAccount")
         await tap("menu:t4hz9wqm")
         await seek("github-read")
+    }
+
+    private func pageLeft() async throws {
+        let page = UIViewController()
+        m.present(page)
+        await wait("page being opened") { page.isBeingPresented }
+        m.dismiss(page)
+        await wait("page closed after it opened") { window.rootViewController?.presentedViewController == nil }
     }
 
     private func keptOverLock() async throws {

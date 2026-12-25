@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -16,6 +17,7 @@ class Github(private val m: Mobile) {
         private set
     private var page = ""
     private var id = ""
+    private var follower: Job? = null
 
     private fun key(profile: String = m.profile) = "github.$profile"
 
@@ -56,21 +58,20 @@ class Github(private val m: Mobile) {
         val target = m.profile
         val own = UUID.randomUUID().toString()
         id = own
+        follower = m.run { follow(own) }
         m.scope.launch {
-            val follower = launch { follow(own) }
             try {
                 val account = m.send(native("gh", "command" to "sign_in", "values" to json("id" to own)), target)
                 if (id == own) keep(account, target)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { if (id == own) m.fail(failure.message.orEmpty()) }
-            finally {
-                follower.cancel()
-                if (id == own) end()
-            }
+            finally { if (id == own) end() }
         }
     }
 
     private fun end() {
+        follower?.cancel()
+        follower = null
         id = ""
         code = ""
         page = ""
