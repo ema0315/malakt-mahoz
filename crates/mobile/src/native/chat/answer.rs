@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 
 const REFUSED: &str =
     "この操作は使えません。ほかの方法で進めるか、ユーザーへの答えだけを書いてください。";
+pub(super) const READS: &str = "reads";
+const READING: [&str; 4] = ["tools", "expanded_read", "include", "policy"];
 const TOOLS: [&str; 7] = [
     "tools",
     "expanded_read",
@@ -74,7 +76,11 @@ pub(super) fn alone(
         let bot = bot.context("bot を選択してください")?;
         let mut values: Values = serde_json::from_value(original["values"].clone())?;
         values.extend(v.clone());
-        values.extend(TOOLS.map(|key| (key.to_owned(), "true".to_owned())));
+        let given = match v.contains_key(READS) {
+            true => &READING[..],
+            false => &TOOLS[..],
+        };
+        values.extend(given.iter().map(|key| (key.to_string(), "true".to_owned())));
         values.insert("message".into(), message);
         let asker = v.get(peers::ASKER);
         if asker.is_none() {
