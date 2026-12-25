@@ -13,7 +13,9 @@ pub(crate) mod runs;
 mod settings;
 use malakt_ai::watched::Watch;
 use malakt_core::{
-    alert, estimate, lock, now_ms, pomodoro,
+    alert, estimate, lock,
+    notice::HIDDEN_NOTICE,
+    now_ms, pomodoro,
     prefs::{NewAssignee, NewDue},
     timer,
     timing::{Basis, EndBasis, Period, StartBasis, WeekStart},
@@ -38,6 +40,14 @@ const CHIME_MS: i64 = 5000;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Alerts,
+    News {
+        #[serde(default)]
+        quiet: bool,
+        #[serde(default)]
+        after: Option<i64>,
+        #[serde(default)]
+        open: Vec<String>,
+    },
     Models {
         values: Values,
     },
@@ -334,6 +344,32 @@ fn optional(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+const NEWS_STARTED: &str = "mobile.news";
+
+fn news(s: &mut Store, quiet: bool, after: Option<i64>, open: &[String]) -> Result<Value> {
+    let last = after.unwrap_or_else(now_ms);
+    let (found, quiet) = if on_desktop() {
+        (s.unread_notices_after(last)?, quiet || after.is_none())
+    } else {
+        let first = s.setting(NEWS_STARTED)?.is_none();
+        if first {
+            s.set_setting(NEWS_STARTED, Some("1"))?;
+        }
+        (s.take_notices()?, quiet || first)
+    };
+    let last = found.iter().map(|n| n.created_at).fold(last, i64::max);
+    let hidden = !on_desktop() && hides_titles(s)?;
+    let rows: Vec<Value> = found
+        .iter()
+        .filter(|n| !quiet && !n.kind.rings_by_itself() && !n.is_read_in(open))
+        .map(|n| match hidden {
+            true => json!({"id":n.id,"title":HIDDEN_NOTICE,"body":""}),
+            false => json!({"id":n.id,"title":n.headline(),"body":n.excerpt}),
+        })
+        .collect();
+    Ok(json!({"news":rows,"last":last}))
+}
+
 impl Action {
     pub fn run(self, s: &mut Store) -> anyhow::Result<Value> {
         let done = self.act(s);
@@ -405,6 +441,7 @@ impl Action {
                 upcoming.sort_by_key(|item| item["at"].as_i64());
                 json!({"alerts":upcoming})
             }
+            Self::News { quiet, after, open } => news(s, quiet, after, &open)?,
             Self::Home => {
                 let now = view::now();
                 if !on_desktop() {
