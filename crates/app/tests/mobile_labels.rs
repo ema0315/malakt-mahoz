@@ -191,7 +191,8 @@ fn called(before: &str) -> &str {
 }
 
 fn literals(source: &str) -> Vec<(String, String)> {
-    let source = source.split("#[cfg(test)]").next().unwrap();
+    let source = source.replace("\r\n", "\n");
+    let source = source.split("#[cfg(test)]\nmod ").next().unwrap();
     let bytes = source.as_bytes();
     let mut open: Vec<&str> = Vec::new();
     let mut found = Vec::new();
@@ -260,8 +261,12 @@ fn words(parts: &[(&str, &str)]) -> BTreeSet<String> {
 }
 
 fn phones() -> [(&'static str, BTreeSet<String>); 2] {
-    let shared = [("mobile/src", "rs"), ("mobile/src", "json")];
-    let with = |own| words(&[shared[0], shared[1], own]);
+    let shared = [
+        ("mobile/src", "rs"),
+        ("screens/src", "rs"),
+        ("screens/src", "json"),
+    ];
+    let with = |own| words(&[shared[0], shared[1], shared[2], own]);
     [
         ("iPhone", with(("mobile/ios", "swift"))),
         ("Android", with(("mobile/android/src/main", "kt"))),
@@ -292,6 +297,15 @@ fn a_label_is_read_with_the_control_it_is_on() {
             ("名前", "x::Tooltip::new")
         ]
     );
+}
+
+#[test]
+fn only_the_test_modules_are_left_out_of_the_labels() {
+    let source =
+        "#[cfg(test)]\ntype A = B;\nact(\"吾輩\");\n#[cfg(test)]\nmod tests { act(\"猫\") }";
+    for source in [source.to_owned(), source.replace('\n', "\r\n")] {
+        assert_eq!(literals(&source), [("吾輩".to_owned(), "act".to_owned())]);
+    }
 }
 
 #[test]

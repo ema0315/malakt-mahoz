@@ -1673,3 +1673,24 @@ fn the_answer_of_another_bot_opens_with_that_bot() {
     );
     assert_eq!(rows[0]["bot"], bot);
 }
+
+#[test]
+fn a_link_to_an_attached_file_opens_the_file_by_its_name() {
+    let mut s = store();
+    let task = act(&mut s, json!({"act":"add_task","title":"q7xk2m"}));
+    let task = task["id"].as_str().unwrap();
+    let file = s
+        .add_attachment(task, None, "g3k4v.txt", "吾輩は猫である。".as_bytes())
+        .unwrap();
+    let mut draft = TaskDraft::from(&s.task(task).unwrap());
+    draft.description = malakt_core::attachmentlink::snippet(&file.name, &file.id);
+    s.update_task(task, &draft).unwrap();
+    let sheet = see(&mut s, json!({"view":"task","id":task}));
+    assert_eq!(
+        sheet["prose"][0]["spans"][0]["chip"],
+        json!({
+            "text":"g3k4v.txt","icon":"paperclip",
+            "go":{"go":"file","id":file.id,"name":"g3k4v.txt"}
+        })
+    );
+}
