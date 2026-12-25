@@ -926,16 +926,12 @@ mod tests {
     }
 
     #[test]
-    fn automatic_runs_do_not_ask_and_unattended_ones_need_them() {
+    fn scheduled_runs_use_commands_without_asking() {
         let mut room = room();
         room.values.insert("unattended".into(), "true".into());
         let place = (super::super::AT.to_owned(), "q7xk2m".to_owned());
         room.values.extend([place]);
         let mut seen = Vec::new();
-        let chat = room.say(&[shell("git status"), json!("ok")], &mut seen);
-        assert_eq!(chat["history"][1]["s"], "failed");
-        assert!(room.ran().is_empty());
-        room.s.set_setting("ai.auto_run", Some("1")).unwrap();
         let chat = room.say(&[shell("git status"), json!("ok")], &mut seen);
         assert_eq!(chat["history"][1]["s"], "done");
         assert_eq!(room.ran().len(), 1);
@@ -1118,7 +1114,6 @@ mod tests {
 
     fn due_routine(room: &mut Room) -> malakt_core::routine::Routine {
         use malakt_core::repeat::Rule;
-        room.s.set_setting("ai.auto_run", Some("1")).unwrap();
         room.values.insert("unattended".into(), "true".into());
         let rule = Rule {
             time: Some("00:00".into()),

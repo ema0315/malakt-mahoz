@@ -2420,6 +2420,7 @@ open class NativeTest : Screens() {
         ready()
         val asked = ask(pc("join", "code" to stage("code").text("code"), "name" to "q7xk2mvp", "secret" to m.pcSecret(), "lock" to true))
         m.connections.linkKey = asked.text("secret")
+        until { stage("joining").getBoolean("joining") }
         stage("allow")
         val kept = ask(pc("joined")).obj("pc")
         on { run { joined(asked.text("profile"), kept) } }
@@ -3052,7 +3053,7 @@ open class NativeTest : Screens() {
         assertSame(talk, m.talk(bot))
     }
 
-    @Test fun aRoutineAsksInItsOwnChat() {
+    @Test fun aRoutineRunsCommandsWithoutAskingInItsOwnChat() {
         val (bot, talk) = waitForAnApproval()
         val routine = change("make", "kind" to "routine", "workspace" to null).text("id")
         for ((key, value) in listOf("bot" to bot, "prompt" to CAT, "enabled" to false)) change("put", "kind" to "routine", "id" to routine, "key" to key, "value" to value)
@@ -3063,7 +3064,9 @@ open class NativeTest : Screens() {
         }
         val turn = m.talk(bot)
         assertNotSame(talk, turn)
-        await("pc-ask")
+        until { turn.steps.any { it.text("s") == "done" } }
+        assertNull(turn.asks)
+        assertFalse(shown("pc-ask"))
         tap("停止")
         until { !turn.running }
         on { openChat(bot, talk.id) }

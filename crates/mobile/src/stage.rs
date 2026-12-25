@@ -240,6 +240,7 @@ pub fn run(what: &str) -> Result<Value> {
                 let _ = knock(&loopback(), &code, &AtomicBool::new(false));
             });
         }
+        "joining" => return Ok(json!({"joining": room.joining.is_some()})),
         "allow" | "deny" => {
             let joining = room.joining.take().context("登録の途中ではありません")?;
             let device = (what == "allow").then(|| key_text(&joining.key));
