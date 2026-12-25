@@ -25,15 +25,6 @@ impl Seat {
         Self::of_chat(store, bot, &Value::Null)
     }
 
-    pub fn of_job(store: &Store, bot: &str, routine: Option<&str>) -> (Self, Value) {
-        let own = routine.and_then(|id| Seats::load(store).seats.routine(id));
-        let chat = own.map_or(
-            Value::Null,
-            |choice| serde_json::json!({"ai": choice.json()}),
-        );
-        (Self::of_chat(store, bot, &chat), chat["ai"].clone())
-    }
-
     pub fn of_chat(store: &Store, bot: &str, chat: &Value) -> Self {
         let seats = Seats::load(store).seats;
         Choice::read(&chat["ai"])

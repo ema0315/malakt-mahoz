@@ -208,7 +208,8 @@ impl Stack {
             r#"echo "$*" >> "$GH_LOG"
 case "$*" in
   *git/ref/heads/stack*)
-    name=${*#*git/ref/heads/}
+    call=$*
+    name=${call#*git/ref/heads/}
     git rev-parse "origin/${name%% *}" ;;
   *"pulls?state=open&base="*) echo "$OPEN_PULLS" ;;
   *"--jq .head.ref") echo q7xk2mvp ;;

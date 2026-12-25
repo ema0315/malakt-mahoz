@@ -72,6 +72,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private let window: UIWindow
     private let m: Mobile
     private var flaws: [String] = []
+    private var earlierFlaws = 0
     private var times: [(name: String, seconds: Double)] = []
     private var key = ""
     private var space = ""
@@ -97,7 +98,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func hold(_ tag: String) async {
         await seek(tag)
-        button(tag)?.fireHold()
+        (touches(tag).last { $0.hold != nil && reachable($0) } ?? button(tag))?.fireHold()
         await settle()
     }
 
@@ -116,6 +117,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     func timed(_ name: String, _ seconds: Double) {
+        earlierFlaws = flaws.count
         times.append((name, seconds))
         say(String(format: "Took %.2f %@", seconds, name))
     }
@@ -145,7 +147,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     @discardableResult
     private func wait(_ label: String, _ seconds: Int = 10, _ passed: () async -> Bool) async -> Bool {
-        let end = Date(timeIntervalSinceNow: Double(flaws.count > 8 ? min(seconds, 2) : seconds))
+        let end = Date(timeIntervalSinceNow: Double(flaws.count - earlierFlaws > 8 ? min(seconds, 2) : seconds))
         repeat {
             if await passed() { return true }
             await pause(0.016)
@@ -204,8 +206,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         }
     }
 
+    private func touches(_ tag: String) -> [TouchView] {
+        views(window).compactMap { $0 as? TouchView }.filter { $0.accessibilityIdentifier == tag && $0.enabled }
+    }
+
     private func button(_ tag: String) -> TouchView? {
-        let found = views(window).compactMap { $0 as? TouchView }.filter { $0.accessibilityIdentifier == tag && $0.enabled }
+        let found = touches(tag)
         return found.last { reachable($0) } ?? found.last
     }
 
@@ -572,16 +578,20 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func hiddenColumn() async throws {
         await hold("due:" + task)
         await tap("menu:この列を隠す")
-        await wait("hidden column") { !shows("due:" + task) && shows("status:" + task) }
+        await wait("hidden column") { button("due:" + task) == nil }
+        await seek("status:" + task)
         try await act("column", ["id": "due", "hidden": false])
         try await m.load()
         await seek("due:" + task)
     }
 
     private func resolvedReview() async throws {
+        m.window.go(Place())
+        await wait("page before the list") { button("comments:" + task) == nil && button("card:" + space) != nil }
         let review = try await act("comment", ["id": task, "body": "q7xk2m", "review": true]).selfID
         try await act("resolve_comment", ["id": review, "on": true])
         try await m.load()
+        await tap("card:" + space)
         await tap("comments:" + task)
         await wait("newest comment in a resolved review") { m.window.comment == review && button("reply:" + review) != nil }
     }
@@ -2776,7 +2786,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let tops = shown.flatMap { $0 }
         say("\(label): \(shown.count) frames, tops \(tops.reduce(into: [CGFloat]()) { if $0.last != $1 { $0.append($1) } })")
         check(shown.count > 10, "frames of the \(label)")
-        check(shown.allSatisfy { $0.count == 1 }, "\(label) shown once in every frame")
+        let odd = shown.enumerated().filter { $0.element.count != 1 }.map { "\($0.offset): \($0.element.count)" }
+        check(odd.isEmpty, "\(label) shown once in every frame, not in \(odd.prefix(8)) of \(shown.count)")
         check((tops.max() ?? 0) - (tops.min() ?? 0) <= 1, "\(label) stays where it appeared")
     }
 
@@ -3269,9 +3280,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func checks() async throws {
         m.window.go(Place("bot", m.base.text("mainBotId")))
+        let earlier = try await m.read(screen("runs")).rows("rows").map(\.selfID)
         m.check()
-        await wait("failed check") { !m.checking && m.autos.isEmpty }
-        guard let failed = try await m.read(screen("runs")).rows("rows").first?.selfID else { throw Failure("実行") }
+        var failed = ""
+        await wait("failed check") {
+            let rows = (try? await m.read(screen("runs")))?.rows("rows") ?? []
+            failed = rows.first { $0.flag("failed") && !earlier.contains($0.selfID) }?.selfID ?? ""
+            return !failed.isEmpty && !m.checking && m.autos.isEmpty
+        }
+        guard !failed.isEmpty else { throw Failure("実行") }
         await tap("run:" + failed)
         await capture("run-failed")
         await tap("run-close:" + failed)
