@@ -151,12 +151,23 @@ fn theme(s: &Store, name: &str, own: bool) -> Result<String> {
         .with_context(|| format!("テーマに「{name}」はありません"))
 }
 
+fn typed(arg: &str, text: &str) -> Value {
+    match arg {
+        "clear" | "blur" | "text_size" => json!(text.parse::<u16>().ok()),
+        "auto_lock_minutes" => json!(text.parse::<u32>().unwrap_or(0)),
+        "cards" | "floating" | "show_app_name" => json!(text == "true"),
+        "scene" if text.is_empty() => json!("none"),
+        "feel" if text.is_empty() => json!("standard"),
+        _ => json!(Some(text).filter(|text| !text.is_empty())),
+    }
+}
+
 fn values(s: &Store, rows: &[(&str, &str)]) -> Result<Value> {
     let form = crate::native::settings_values(s)?;
-    let rows = rows
-        .iter()
-        .map(|(arg, key)| ((*arg).to_owned(), json!(form.get(*key))));
-    Ok(Value::Object(rows.collect()))
+    let rows = rows.iter();
+    Ok(rows
+        .filter_map(|(arg, key)| Some(((*arg).to_owned(), typed(arg, form.get(*key)?))))
+        .collect())
 }
 
 fn minds(s: &Store) -> Result<Value> {
@@ -387,7 +398,7 @@ pub(super) fn write(s: &mut Store, name: &str, args: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use malakt_core::columns::Column;
+    use malakt_core::{columns::Column, settings};
 
     #[test]
     fn every_tool_is_defined_for_the_phone_without_files_of_the_pc() {
@@ -442,6 +453,24 @@ mod tests {
             s.ai_bot(&bot.id).unwrap().icon,
             found[0].as_str().map(str::to_owned)
         );
+    }
+
+    #[test]
+    fn a_bot_reads_the_look_with_the_types_of_the_pc() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut now = read(&s, "get_customization", &json!({})).unwrap();
+        now.as_object_mut().unwrap().remove("themes");
+        let stock = json!({"mode":"system","scene":"none","clear":settings::CLEAR.standard,
+            "blur":settings::BLUR.standard,"cards":false,"floating":false,"density":"standard",
+            "text_size":100,"feel":"standard","due_format":"date","accent":null,
+            "light_background":null,"dark_background":null,"app_name":null,"show_app_name":true});
+        assert_eq!(now, stock);
+        let look = json!({"scene":"sky","clear":30,"blur":40,"cards":true,"text_size":125,
+            "feel":"glass","accent":"#128ba8","app_name":"q7xk2m","show_app_name":false});
+        let now = write(&mut s, "set_appearance", &look).unwrap();
+        for (key, value) in look.as_object().unwrap() {
+            assert_eq!(&now[key], value, "{key}");
+        }
     }
 
     #[test]
@@ -535,12 +564,12 @@ mod tests {
         let kept = write(&mut s, "lock", &chosen).unwrap();
         assert_eq!(
             kept,
-            json!({"auto_lock_minutes":"15","locked_notices":"hidden"})
+            json!({"auto_lock_minutes":15,"locked_notices":"hidden"})
         );
         let never = json!({"action":"set_options","auto_lock_minutes":0});
         assert_eq!(
             write(&mut s, "lock", &never).unwrap()["auto_lock_minutes"],
-            ""
+            0
         );
     }
 
