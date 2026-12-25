@@ -192,10 +192,9 @@ fn a_comment_follows_the_one_before_from_the_same_speaker_within_five_minutes() 
 
 #[test]
 fn a_setting_changes_from_what_another_connection_saved_last() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("data.sqlite3");
-    let mut one = Store::open(&path).unwrap();
-    let mut two = Store::open(&path).unwrap();
+    let shared_in_memory = "file:/q7xk2mvp?vfs=memdb";
+    let mut one = Store::open(shared_in_memory).unwrap();
+    let mut two = Store::open(shared_in_memory).unwrap();
     let append = |word: &'static str| {
         move |now: Option<String>| Some(format!("{}{word}", now.unwrap_or_default()))
     };

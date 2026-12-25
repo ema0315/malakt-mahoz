@@ -165,7 +165,7 @@ fn code_that_compiled_is_not_compiled_again_before_it_is_committed() {
     repo.write("docs/q7xk2mvp.md", "w5tn8xj\n");
     repo.git(&["add", "-A"]);
     assert!(repo.hook("pre-commit", "").status.success());
-    assert!(repo.ran().is_empty());
+    assert_eq!(repo.ran(), ["format"]);
 }
 
 #[test]
