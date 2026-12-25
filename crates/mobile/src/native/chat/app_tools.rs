@@ -2,6 +2,7 @@ use anyhow::{bail, ensure, Context, Result};
 use malakt_ai::{
     api::{self, Group},
     app_summary,
+    settings_patch::SettingsPatch,
     tools::{MAX_CHOICES, MAX_CHOICE_CHARS},
     view_args::{arrange_columns, columns_json},
 };
@@ -63,6 +64,7 @@ const LOOKS: [(&str, &str); 14] = [
 ];
 const SHOWN: (&str, &str) = ("show_app_name", "AppNameShown");
 
+const ROUTING: (&str, &str) = ("routing_model", "AiCoordinator");
 const MINDS: [(&str, &str); 7] = [
     ("arrange", "AiArrange"),
     ("track", "AiTrack"),
@@ -70,7 +72,7 @@ const MINDS: [(&str, &str); 7] = [
     ("watch_minutes", "AiWatchMinutes"),
     ("watch_instruction", "AiWatchInstruction"),
     ("auto_run", "AiAutoRun"),
-    ("routing_model", "AiCoordinator"),
+    ROUTING,
 ];
 const SEAT: [&str; 3] = ["provider", "model", "effort"];
 const FACE: [(&str, &str); 2] = [("icon", "app.icon"), ("color", "app.icon_color")];
@@ -259,6 +261,24 @@ fn change(s: &mut Store, rows: &[(&str, &str)], args: &Value) -> Result<()> {
     Ok(())
 }
 
+fn put_minds(s: &mut Store, args: &Value) -> Result<()> {
+    for arg in args
+        .as_object()
+        .context("変えるものを選んでください")?
+        .keys()
+    {
+        ensure!(
+            MINDS.iter().any(|(name, _)| name == arg),
+            "{arg} は、この端末では変えられません"
+        );
+    }
+    let patch = SettingsPatch::from_args(args).map_err(anyhow::Error::msg)?;
+    if let Some(model) = args.get(ROUTING.0) {
+        change(s, &[ROUTING], &json!({ROUTING.0: model}))?;
+    }
+    Ok(patch.write(s)?)
+}
+
 fn face(s: &Store) -> Result<Value> {
     let mut face = json!({});
     for (arg, key) in FACE {
@@ -372,7 +392,7 @@ pub(super) fn write(s: &mut Store, name: &str, args: &Value) -> Result<Value> {
             if let Some(rest) = rest.as_object_mut() {
                 rest.retain(|key, _| !SEAT.contains(&key.as_str()));
             }
-            change(s, &MINDS, &rest)?;
+            put_minds(s, &rest)?;
             let mut now = read(s, "get_ai_settings", args)?;
             if let Some(seat) = seat {
                 for key in SEAT.iter().filter(|key| !seat[**key].is_null()) {

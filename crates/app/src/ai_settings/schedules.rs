@@ -14,7 +14,7 @@ use malakt_core::schedule::{
 };
 use malakt_core::timing::{self, Basis, EndBasis, StartBasis};
 use malakt_core::view::Priority;
-use malakt_core::{alert, Person, Role, Roles, Status, Store, Task, Workspace};
+use malakt_core::{alert, Person, Role, Status, Store, Task, Workspace};
 
 use super::skills::workspace_tree;
 use super::{col, delete_button, fold_mark, name_input, newer, px, row, AiSettings, CONTROL_WIDTH};
@@ -1131,33 +1131,10 @@ impl AiSettings {
                             let on = roles.contains(role);
                             let pid = pid.clone();
                             let patch = move |s: &Schedule| {
-                                let Some(now) = s.roles_of(&pid) else {
+                                if s.roles_of(&pid).is_none() {
                                     return SchedulePatch::default();
-                                };
-                                let next = if on {
-                                    now.without(role)
-                                } else {
-                                    now.with(role)
-                                };
-                                let next = if next.is_empty() { now } else { next };
-                                let roles = |other: &String| {
-                                    let mine = s.roles_of(other).unwrap_or_default();
-                                    if *other == pid {
-                                        next
-                                    } else if next.contains(Role::A) && !on {
-                                        let rest = mine.without(Role::A);
-                                        if rest.is_empty() {
-                                            Roles::R
-                                        } else {
-                                            rest
-                                        }
-                                    } else {
-                                        mine
-                                    }
-                                };
-                                task_patch(s, |t| {
-                                    t.roles = s.assignee_ids.iter().map(roles).collect()
-                                })
+                                }
+                                task_patch(s, |t| t.roles = s.roles_turned(&pid, role, !on))
                             };
                             menu = menu.item(
                                 PopupMenuItem::new(format!("{}（{}）", role.code(), role.label()))

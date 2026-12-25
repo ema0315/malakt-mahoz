@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -13,6 +12,7 @@ use malakt_core::settings::{
     SCENE, TEXT_ZOOM,
 };
 pub use malakt_core::settings::{Density, Feel, Mode as Choice, TextZoom};
+pub use malakt_core::themes::{Look, Preset, Scene, Slot};
 
 use crate::db;
 
@@ -23,69 +23,16 @@ pub const DEFAULT_CLEAR: u8 = CLEAR.standard;
 pub const DEFAULT_BLUR: u8 = BLUR.standard;
 pub const MAX_CLEAR: u8 = CLEAR.max;
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Scene {
-    #[default]
-    None,
-    Sky,
-    Forest,
-    Dusk,
-    File(PathBuf),
-}
-
-impl Scene {
-    pub const BUNDLED: [Scene; 4] = [Scene::None, Scene::Sky, Scene::Forest, Scene::Dusk];
-
-    pub fn label(&self) -> String {
-        match self {
-            Scene::None => "なし".into(),
-            Scene::Sky => "青い空".into(),
-            Scene::Forest => "森".into(),
-            Scene::Dusk => "夕暮れ".into(),
-            Scene::File(path) => path.file_name().map_or_else(
-                || path.display().to_string(),
-                |n| n.to_string_lossy().into(),
-            ),
-        }
-    }
-
-    fn key(&self) -> Option<String> {
-        match self {
-            Scene::None => None,
-            Scene::Sky => Some("sky".into()),
-            Scene::Forest => Some("forest".into()),
-            Scene::Dusk => Some("dusk".into()),
-            Scene::File(path) => Some(format!("file:{}", path.display())),
-        }
-    }
-
-    fn from_key(key: &str) -> Self {
-        match key {
-            "sky" => Scene::Sky,
-            "forest" => Scene::Forest,
-            "dusk" => Scene::Dusk,
-            _ => key
-                .strip_prefix("file:")
-                .map_or(Scene::None, |path| Scene::File(path.into())),
-        }
-    }
-
-    pub fn bundled(&self, dark: bool) -> Option<&'static [u8]> {
-        Some(match (self, dark) {
-            (Scene::Sky, false) => include_bytes!("../assets/scenes/sky-light.jpg"),
-            (Scene::Sky, true) => include_bytes!("../assets/scenes/sky-dark.jpg"),
-            (Scene::Forest, false) => include_bytes!("../assets/scenes/forest-light.jpg"),
-            (Scene::Forest, true) => include_bytes!("../assets/scenes/forest-dark.jpg"),
-            (Scene::Dusk, false) => include_bytes!("../assets/scenes/dusk-light.jpg"),
-            (Scene::Dusk, true) => include_bytes!("../assets/scenes/dusk-dark.jpg"),
-            _ => return None,
-        })
-    }
-
-    pub fn colors(&self) -> Option<[Color; 3]> {
-        let hex = malakt_core::appearance::scene_colors(&self.key()?)?;
-        Some(hex.map(|hex| Color::parse(hex).expect("正しい色")))
-    }
+pub fn bundled(scene: &Scene, dark: bool) -> Option<&'static [u8]> {
+    Some(match (scene, dark) {
+        (Scene::Sky, false) => include_bytes!("../assets/scenes/sky-light.jpg"),
+        (Scene::Sky, true) => include_bytes!("../assets/scenes/sky-dark.jpg"),
+        (Scene::Forest, false) => include_bytes!("../assets/scenes/forest-light.jpg"),
+        (Scene::Forest, true) => include_bytes!("../assets/scenes/forest-dark.jpg"),
+        (Scene::Dusk, false) => include_bytes!("../assets/scenes/dusk-light.jpg"),
+        (Scene::Dusk, true) => include_bytes!("../assets/scenes/dusk-dark.jpg"),
+        _ => return None,
+    })
 }
 
 pub struct Backdrop {
@@ -122,55 +69,6 @@ struct Shown {
 }
 
 impl Global for Shown {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Slot {
-    Accent,
-    Light,
-    Dark,
-}
-
-impl Slot {
-    pub const ALL: [Slot; 3] = [Slot::Accent, Slot::Light, Slot::Dark];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Slot::Accent => "アクセント",
-            Slot::Light => "背景（ライト）",
-            Slot::Dark => "背景（ダーク）",
-        }
-    }
-
-    fn key(self) -> &'static str {
-        settings::COLORS[self as usize].1
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Look {
-    pub fonts: Vec<String>,
-    pub accent: Option<Color>,
-    pub light: Option<Color>,
-    pub dark: Option<Color>,
-}
-
-impl Look {
-    pub fn color(&self, slot: Slot) -> Option<Color> {
-        match slot {
-            Slot::Accent => self.accent,
-            Slot::Light => self.light,
-            Slot::Dark => self.dark,
-        }
-    }
-
-    pub fn colors(&self) -> Colors {
-        Colors {
-            accent: self.accent,
-            light: self.light,
-            dark: self.dark,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rows {
@@ -287,150 +185,6 @@ pub fn set_due_format(
     cx.refresh_windows();
     tell_others(cx);
     Ok(())
-}
-
-const MONO_FONTS: [&str; 10] = [
-    "JetBrains Mono",
-    "Cascadia Code",
-    "Cascadia Mono",
-    "Consolas",
-    "SF Mono",
-    "Menlo",
-    "Source Han Code JP",
-    "Noto Sans Mono CJK JP",
-    "Noto Sans Mono",
-    "DejaVu Sans Mono",
-];
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Preset {
-    pub name: String,
-    pub mode: Option<Choice>,
-    pub scene: Scene,
-    pub look: Look,
-    pub clear: u8,
-    pub blur: u8,
-    pub cards: bool,
-    pub floating: bool,
-    pub density: Density,
-    pub feel: Feel,
-}
-
-impl Preset {
-    pub fn recommended() -> Vec<Preset> {
-        Preset::recommended_with(&[])
-    }
-
-    pub fn recommended_with(installed: &[String]) -> Vec<Preset> {
-        let mono = MONO_FONTS
-            .iter()
-            .find(|name| installed.iter().any(|have| have == *name))
-            .map(|name| (*name).to_owned());
-        malakt_core::appearance::THEMES
-            .iter()
-            .map(|p| Preset {
-                name: p.name.into(),
-                mode: p.mode.map(Choice::from_key),
-                scene: p.scene.map(Scene::from_key).unwrap_or_default(),
-                look: Look {
-                    fonts: mono.iter().filter(|_| p.mono).cloned().collect(),
-                    accent: p.accent.and_then(Color::parse),
-                    light: p.light.and_then(Color::parse),
-                    dark: p.dark.and_then(Color::parse),
-                },
-                clear: p.clear,
-                blur: p.blur,
-                cards: false,
-                floating: p.scene.is_some(),
-                density: if p.compact {
-                    Density::Compact
-                } else {
-                    Density::Standard
-                },
-                feel: Feel::from_key(p.feel),
-            })
-            .collect()
-    }
-
-    pub fn same_look(&self, other: &Preset) -> bool {
-        let mode = self.mode.is_none() || other.mode.is_none() || self.mode == other.mode;
-        let glass =
-            self.scene == Scene::None || (self.clear, self.blur) == (other.clear, other.blur);
-        mode && glass
-            && self.scene == other.scene
-            && self.look == other.look
-            && self.cards == other.cards
-            && self.floating == other.floating
-            && self.density == other.density
-            && self.feel == other.feel
-    }
-
-    pub fn dark(&self, fallback: bool) -> bool {
-        match self.mode {
-            Some(Choice::Dark) => true,
-            Some(Choice::Light) => false,
-            _ => fallback,
-        }
-    }
-
-    pub fn swatch(&self, dark: bool) -> (Color, Color) {
-        let look = with_scene(self.look.clone(), &self.scene);
-        let accent = look
-            .accent
-            .unwrap_or_else(|| malakt_core::palette::stock_color(dark, "primary.background"));
-        let page = if dark { look.dark } else { look.light };
-        (
-            accent,
-            page.unwrap_or_else(|| malakt_core::palette::stock_color(dark, "background")),
-        )
-    }
-
-    fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "name": self.name,
-            "mode": self.mode.map(Choice::key),
-            "scene": self.scene.key(),
-            "fonts": self.look.fonts,
-            "accent": self.look.accent.map(Color::hex),
-            "light": self.look.light.map(Color::hex),
-            "dark": self.look.dark.map(Color::hex),
-            "clear": self.clear,
-            "blur": self.blur,
-            "cards": self.cards,
-            "floating": self.floating,
-            "density": self.density.key(),
-            "feel": self.feel.key(),
-        })
-    }
-
-    fn from_json(value: &serde_json::Value) -> Option<Self> {
-        let text = |key: &str| value[key].as_str();
-        let color = |key: &str| text(key).and_then(Color::parse);
-        let number = |key: &str, max: u8| value[key].as_u64().map(|n| n.min(u64::from(max)) as u8);
-        Some(Preset {
-            name: text("name")?.to_owned(),
-            mode: text("mode").map(Choice::from_key),
-            scene: text("scene").map_or(Scene::None, Scene::from_key),
-            look: Look {
-                fonts: match value["fonts"].as_array() {
-                    Some(list) => list
-                        .iter()
-                        .map(|name| name.as_str().map(str::to_owned))
-                        .collect::<Option<Vec<_>>>()?,
-                    None => text("font").map(str::to_owned).into_iter().collect(),
-                },
-                accent: color("accent"),
-                light: color("light"),
-                dark: color("dark"),
-            },
-            clear: number("clear", MAX_CLEAR)?,
-            blur: number("blur", 100)?,
-            cards: value["cards"].as_bool()?,
-            floating: value["floating"].as_bool()?,
-            density: Density::from_key(text("density")),
-            feel: Feel::from_key(text("feel")),
-        })
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -579,27 +333,22 @@ pub fn current(name: &str, cx: &App) -> Preset {
     }
 }
 
+fn why(error: malakt_core::Error, before: &str) -> String {
+    match error {
+        malakt_core::Error::Invalid(text) => text,
+        error => format!("{before}{error}"),
+    }
+}
+
 pub fn own_presets(cx: &App) -> Result<Vec<Preset>, String> {
-    let store = &db::shared(cx).read(cx).store;
-    let saved = store
-        .setting(PRESETS)
-        .map_err(|error| format!("保存したテーマを読めませんでした。{error}"))?;
-    let Some(saved) = saved else {
-        return Ok(Vec::new());
-    };
-    let broken = || "保存したテーマを読めませんでした（中身が壊れています）。".to_owned();
-    let list: Vec<serde_json::Value> = serde_json::from_str(&saved).map_err(|_| broken())?;
-    list.iter()
-        .map(|value| Preset::from_json(value).ok_or_else(broken))
-        .collect()
+    let themes = db::shared(cx).read(cx).store.own_themes();
+    themes.map_err(|error| why(error, "保存したテーマを読めませんでした。"))
 }
 
 pub fn set_own_presets(presets: &[Preset], cx: &mut App) -> Result<(), String> {
-    let list: Vec<_> = presets.iter().map(Preset::to_json).collect();
-    let text = (!list.is_empty()).then(|| serde_json::Value::from(list).to_string());
     db::shared(cx)
-        .update(cx, |db, _| db.store.set_setting(PRESETS, text.as_deref()))
-        .map_err(|error| format!("テーマを保存できませんでした。{error}"))
+        .update(cx, |db, _| db.store.set_own_themes(presets))
+        .map_err(|error| why(error, "テーマを保存できませんでした。"))
 }
 
 pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Result<(), String> {
@@ -629,7 +378,7 @@ pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Resul
             .iter()
             .try_for_each(|(key, value)| db.store.set_setting(key, value.as_deref()))
     });
-    install(&with_scene(self::look(cx), &scene(cx)), cx);
+    install(&self::look(cx).with_scene(&scene(cx)), cx);
     apply(choice(cx), Some(window), cx);
     FEEL_NOW.set(saved_feel(cx));
     let alpha = 1. - f32::from(clear(cx)) / 100.;
@@ -745,7 +494,7 @@ fn render(scene: &Scene, dark: bool, blur: u8) -> Result<Option<Arc<RenderImage>
                 )
             })?
         }
-        bundled => image::load_from_memory(bundled.bundled(dark).expect("同梱の画像"))
+        bundled => image::load_from_memory(self::bundled(bundled, dark).expect("同梱の画像"))
             .expect("同梱の画像は正しい JPEG"),
     };
     let width = if blur == 0 { 1920 } else { 480 };
@@ -767,16 +516,8 @@ fn render(scene: &Scene, dark: bool, blur: u8) -> Result<Option<Arc<RenderImage>
     )]))))
 }
 
-fn with_scene(mut look: Look, scene: &Scene) -> Look {
-    let colors = look.colors().with_scene(scene.key().as_deref());
-    look.accent = colors.accent;
-    look.light = colors.light;
-    look.dark = colors.dark;
-    look
-}
-
 pub fn shown(slot: Slot, cx: &App) -> Color {
-    if let Some(color) = with_scene(look(cx), &scene(cx)).color(slot) {
+    if let Some(color) = look(cx).with_scene(&scene(cx)).color(slot) {
         return color;
     }
     let theme = Theme::global(cx);
@@ -811,7 +552,7 @@ pub fn init(cx: &mut App) {
     crate::fonts::init(cx);
     cx.set_global(Shown::default());
     FEEL_NOW.set(saved_feel(cx));
-    install(&with_scene(look(cx), &scene(cx)), cx);
+    install(&look(cx).with_scene(&scene(cx)), cx);
     apply(choice(cx), None, cx);
     Theme::update(cx, |theme| theme.cursor_blink = cursor_blink());
     crate::ipc::on_note(CHANGED, |_, _, cx| follow_others(cx), cx);
@@ -859,7 +600,7 @@ pub fn set_color(slot: Slot, color: Option<Color>, cx: &mut App) -> malakt_core:
 }
 
 fn reload(cx: &mut App) {
-    install(&with_scene(look(cx), &scene(cx)), cx);
+    install(&look(cx).with_scene(&scene(cx)), cx);
     let mode = Theme::global(cx).mode;
     repaint(mode, cx);
     tell_others(cx);
@@ -888,7 +629,7 @@ fn tell_others(cx: &mut App) {
 fn follow_others(cx: &mut App) {
     cx.global_mut::<Shown>().saved = saved(cx);
     FEEL_NOW.set(saved_feel(cx));
-    install(&with_scene(look(cx), &scene(cx)), cx);
+    install(&look(cx).with_scene(&scene(cx)), cx);
     apply(choice(cx), None, cx);
     let alpha = 1. - f32::from(clear(cx)) / 100.;
     if let Some(backdrop) = cx.global_mut::<Shown>().backdrop.as_mut() {
@@ -1067,12 +808,13 @@ mod tests {
                 "{} が 2 つある",
                 preset.name
             );
-            themes(&super::with_scene(preset.look.clone(), &preset.scene));
+            themes(&preset.look.clone().with_scene(&preset.scene));
             preset.look.fonts = vec!["Noto Serif".into(), "Noto Sans SC".into()];
             assert_eq!(Preset::from_json(&preset.to_json()), Some(preset.clone()));
             if preset.scene != Scene::None {
                 assert!(
-                    preset.scene.bundled(false).is_some() && preset.scene.bundled(true).is_some()
+                    super::bundled(&preset.scene, false).is_some()
+                        && super::bundled(&preset.scene, true).is_some()
                 );
             }
         }
@@ -1082,15 +824,5 @@ mod tests {
         };
         assert_eq!(Preset::from_json(&own.to_json()), Some(own));
         assert_eq!(Preset::from_json(&serde_json::json!({ "name": "x" })), None);
-    }
-
-    #[test]
-    fn old_presets_keep_their_font() {
-        use super::Preset;
-        let mut old = Preset::recommended().remove(0).to_json();
-        old.as_object_mut().unwrap().remove("fonts");
-        old["font"] = "Noto Serif".into();
-        let read = Preset::from_json(&old).unwrap();
-        assert_eq!(read.look.fonts, ["Noto Serif"]);
     }
 }

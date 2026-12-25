@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use malakt_core::prefs::{WATCH_INSTRUCTION, WATCH_MINUTES};
+use malakt_core::settings::{WATCH, WATCH_ASK, WATCH_EVERY};
 use malakt_core::{Scope, Store, Task, TaskFilter};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,17 +36,17 @@ impl Watch {
     pub fn read(store: &Store, enabled: bool) -> malakt_core::Result<Self> {
         let usual = Self::default();
         Ok(Self {
-            enabled: match store.setting("ai.watch.enabled")? {
+            enabled: match store.setting(WATCH.key)? {
                 Some(on) => on != "0",
                 None => enabled,
             },
             minutes: store
-                .setting("ai.watch.minutes")?
+                .setting(WATCH_EVERY)?
                 .and_then(|minutes| minutes.parse().ok())
                 .filter(|minutes| WATCH_MINUTES.contains(minutes))
                 .unwrap_or(usual.minutes),
             instruction: store
-                .setting("ai.watch.instruction")?
+                .setting(WATCH_ASK)?
                 .filter(|text| !text.trim().is_empty())
                 .unwrap_or(usual.instruction),
         })
@@ -296,8 +297,8 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         assert!(Watch::read(&s, true).unwrap().due(None, 0));
         assert!(!Watch::read(&s, false).unwrap().due(None, 0));
-        s.set_setting("ai.watch.enabled", Some("1")).unwrap();
-        s.set_setting("ai.watch.minutes", Some("60")).unwrap();
+        s.set_setting(WATCH.key, Some("1")).unwrap();
+        s.set_setting(WATCH_EVERY, Some("60")).unwrap();
         s.set_setting(LAST, Some("1000")).unwrap();
         let watch = Watch::read(&s, false).unwrap();
         assert_eq!(watch.instruction, WATCH_INSTRUCTION);

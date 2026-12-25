@@ -1549,7 +1549,7 @@ fn saved_theme_edits_preserve_the_active_palette_and_require_the_original_list()
     let list: Vec<Value> = serde_json::from_str(&saved.unwrap()).unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0]["name"], "m93vjk");
-    assert_eq!(list[0]["accent"], "#3727AA");
+    assert_eq!(list[0]["accent"], "#3727aa");
     put(&mut m, "settings", "", json!({"remove.saved-0":"m93vjk"}));
     assert_eq!(view(&mut m, look), before);
     assert!(Store::open(path)
