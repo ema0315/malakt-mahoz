@@ -202,7 +202,7 @@ struct Spoken: ViewModifier {
     }
 
     private func traits<V: View>(_ view: V) -> some View {
-        view.contentShape(.accessibility, Rectangle())
+        view.modifier(SpokenArea())
             .accessibilityAddTraits(on == true ? [.isButton, .isSelected] : .isButton)
             .accessibilityIdentifier(tag)
             .accessibilityAction {
@@ -212,6 +212,12 @@ struct Spoken: ViewModifier {
             }
             .disabled(!enabled)
             .background { if !enabled { Touch(enabled: false) { _ in } } }
+    }
+}
+
+private struct SpokenArea: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) { content.contentShape(.accessibility, Rectangle()) } else { content }
     }
 }
 
