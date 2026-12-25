@@ -2225,6 +2225,36 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn a_bot_asked_by_a_github_check_confirms_on_the_chat_in_front(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("たば", "").unwrap();
+    let world = start_keyed(cx, store, "k");
+    let task = watched_task(cx, 1440);
+    set_pull(&world, pull("OPEN", json!([]), json!([])));
+    tick(cx, 1);
+    let comments = json!([{"author": {"login": "epjomkef"}, "body": "も思わなか", "createdAt": "2026-11-25T03:00:00Z"}]);
+    set_pull(&world, pull("OPEN", comments, json!([])));
+    world.tool(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": helper.id, "message": "吾輩は猫である"}),
+    );
+    world.tool("b1", "delete_task", json!({"id": task}));
+    cx.executor().advance_clock(Duration::from_secs(1440 * 60));
+    wait(cx, "名前はまだ無い", |s| s.pending.is_some());
+    let asked = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
+    assert!(asked.starts_with("たば: "), "{asked}");
+
+    world.reply(text_reply("名前はまだ無い。"));
+    world.reply(text_reply("どこで生れたか"));
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.answer(ai::Decision::Deny, cx)));
+    wait(cx, "とんと見当がつかぬ", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    assert!(cx.update(|cx| db::shared(cx).read(cx).store.task(&task).is_ok()));
+}
+
+#[gpui_kit::test]
 fn a_merge_on_github_is_told_until_the_task_is_completed(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let task = watched_task(cx, 1440);

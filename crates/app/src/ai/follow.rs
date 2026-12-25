@@ -150,11 +150,35 @@ impl Session {
         }
     }
 
+    fn follow_apart(&mut self, talks: &Talks, chat: &str, cx: &mut Context<Self>) -> bool {
+        let borrows = |apart: &Option<Apart>| apart.as_ref().is_some_and(|one| one.chat == chat);
+        let conv = match borrows(&self.apart) {
+            true => Some(self.conversation.clone()),
+            false => {
+                let mut behind = self.background.iter();
+                let behind = behind.find(|conv| borrows(&conv.apart));
+                behind.map(|conv| conv.conversation.clone())
+            }
+        };
+        let Some(conv) = conv else {
+            return false;
+        };
+        let ask = talks.rooms.look(chat, None).and_then(|look| look.ask);
+        self.in_conv(&conv, false, cx, |s, cx| {
+            s.show_ask(ask);
+            cx.notify();
+        });
+        true
+    }
+
     pub(super) fn follow_room(&mut self, chat: &str, cx: &mut Context<Self>) -> bool {
         let Some(talks) = talks(cx) else {
             return true;
         };
         self.write_rooms(&talks, cx);
+        if self.follow_apart(&talks, chat, cx) {
+            return true;
+        }
         let mut holder = self.holder(chat, cx);
         if holder.is_none() {
             if let Some(origin) = talks.rooms.origin(chat) {
@@ -843,6 +867,7 @@ impl Session {
         let Some(apart) = self.apart.take() else {
             return;
         };
+        self.show_ask(None);
         let rows = apart.talks.rooms.items(&apart.chat).unwrap_or_default();
         self.items.truncate(apart.from);
         self.items.extend(rows.iter().skip(1).map(item_from));
@@ -853,6 +878,16 @@ impl Session {
 
     pub(super) fn asks_on(&self, origin: &str, cx: &App) -> Option<String> {
         let talks = talks(cx)?;
+        let mut behind = self.background.iter();
+        let apart = match self.conversation == origin {
+            true => self.apart.as_ref(),
+            false => behind
+                .find(|conv| conv.conversation == origin)
+                .and_then(|conv| conv.apart.as_ref()),
+        };
+        if let Some(apart) = apart {
+            return Some(apart.chat.clone());
+        }
         let runs = talks.rooms.running().iter().any(|chat| chat == origin);
         let mut parallel = self.parallel.iter();
         let errand =
@@ -961,7 +996,7 @@ impl Session {
             Decision::AllowAlways => talk::Decision::Always,
             Decision::Deny => talk::Decision::Deny,
         };
-        drop(talks.rooms.decide(&self.conversation, ask, answer));
+        drop(talks.rooms.decide(self.room_chat(), ask, answer));
     }
 }
 
