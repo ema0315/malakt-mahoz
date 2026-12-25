@@ -19,7 +19,7 @@ use malakt_core::{
 };
 use serde_json::{json, Value};
 
-use super::{jobs, open, saved_chat, stop, work, Turn, Values, STOPPED};
+use super::{jobs, open, saved_chat, stop, usage, work, Turn, Values, STOPPED};
 
 pub(super) const ASKER: &str = "asker";
 pub(super) const NOTE: &str = "askNote";
@@ -29,7 +29,11 @@ const TOGETHER: &str =
     "このアプリでは、いくつもの bot に同時に送るとき、args をオブジェクトの配列にして 1 回で返す。";
 const STEP: Duration = Duration::from_millis(100);
 
+const WAITS_FOR_YOU: &str =
+    "この chat_id の会話は、あなたの返事を待っています。返事に書けば伝わります。別の話は chat_id を空にして送ってください。";
+
 static HELD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+static WAITS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 pub(super) type Talks =
     Arc<dyn Fn(&mut Store, Value, &Values, String) -> Result<Value> + Send + Sync>;
@@ -55,6 +59,38 @@ struct Job {
     from: String,
     workspace: Option<String>,
     values: Values,
+    running: Mutex<bool>,
+}
+
+struct Wait(String, String);
+
+impl Wait {
+    fn begin(asker: &str, asked: &str) -> Result<Self> {
+        let mut waits = WAITS.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut reached = BTreeSet::from([asked]);
+        loop {
+            ensure!(!reached.contains(asker), WAITS_FOR_YOU);
+            let next = waits.iter().filter(|(from, _)| reached.contains(&**from));
+            let next: Vec<&str> = next.map(|(_, to)| to.as_str()).collect();
+            let before = reached.len();
+            reached.extend(next);
+            if reached.len() == before {
+                break;
+            }
+        }
+        waits.push((asker.to_owned(), asked.to_owned()));
+        Ok(Self(asker.to_owned(), asked.to_owned()))
+    }
+}
+
+impl Drop for Wait {
+    fn drop(&mut self) {
+        let mut waits = WAITS.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = |(from, to): &(String, String)| *from == self.0 && *to == self.1;
+        if let Some(at) = waits.iter().position(own) {
+            waits.swap_remove(at);
+        }
+    }
 }
 
 struct Hold(String);
@@ -88,6 +124,7 @@ fn row(args: &Value, state: &str, why: Option<&str>, span: Value) -> Value {
 
 impl Job {
     fn run(&self, path: &Path, talks: &Talks, asker: &Turn) -> Result<Value> {
+        let _wait = Wait::begin(&asker.chat, &self.chat)?;
         let _hold = loop {
             asker.check()?;
             if let Some(hold) = Hold::take(&self.chat) {
@@ -99,7 +136,22 @@ impl Job {
         let chat = Some(self.chat.clone());
         let mut original = open(&s, &self.bot.id, chat, self.workspace.as_deref(), None)?;
         original["from"] = json!(self.from);
-        talks(&mut s, original, &self.values, self.message.clone())
+        self.runs(true);
+        let ended = talks(&mut s, original, &self.values, self.message.clone());
+        self.runs(false);
+        usage::record(&s);
+        ended
+    }
+
+    fn runs(&self, on: bool) {
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = on;
+    }
+
+    fn stop(&self) {
+        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if *running {
+            let _ = stop(&self.chat);
+        }
     }
 
     fn title(&self) -> String {
@@ -161,6 +213,7 @@ impl Peers {
             from: self.bot.name.clone(),
             workspace: self.workspace.clone(),
             values,
+            running: Mutex::new(false),
         })
     }
 
@@ -227,7 +280,7 @@ impl Peers {
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) if !turn.going() => {
                         for job in jobs.iter().flatten() {
-                            let _ = stop(&job.chat);
+                            job.stop();
                         }
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -484,5 +537,106 @@ mod tests {
         user.join().unwrap();
         assert_eq!(asked.rows[0]["s"], "failed");
         assert_eq!(asked.rows[1]["e"], STOPPED);
+    }
+
+    #[test]
+    fn a_bot_that_asks_back_into_the_talk_waiting_for_it_is_refused() {
+        let first = Wait::begin("a4k7wz", "b9d3sn").unwrap();
+        let second = Wait::begin("b9d3sn", "c44vwx").unwrap();
+        let refused = |from, to| Wait::begin(from, to).err().map(|why| why.to_string());
+        assert_eq!(refused("b9d3sn", "a4k7wz").unwrap(), WAITS_FOR_YOU);
+        assert_eq!(refused("c44vwx", "a4k7wz").unwrap(), WAITS_FOR_YOU);
+        assert!(refused("a4k7wz", "c44vwx").is_none());
+        drop(second);
+        assert!(refused("c44vwx", "a4k7wz").is_none());
+        drop(first);
+        assert!(refused("b9d3sn", "a4k7wz").is_none());
+    }
+
+    #[test]
+    fn stopping_the_talk_leaves_the_talks_it_only_waits_for_or_has_finished() {
+        let mut room = room();
+        let mut chats = Vec::new();
+        for _ in 0..2 {
+            let original = open(&room.s, &room.other.id, None, None, None).unwrap();
+            let id = original["id"].as_str().unwrap().to_owned();
+            room.ask_in(
+                original,
+                &talks(mpsc::channel().0, |_| "ニャーニャー".into()),
+                vec!["ニャーニャー".into()],
+            );
+            chats.push(id);
+        }
+        let (busy, over) = (chats[0].clone(), chats[1].clone());
+        let own = Turn::begin(&busy);
+        let _speaking = work::Speaking::begin(&own);
+        let next = Arc::new(Mutex::new(None));
+        let (tell, heard) = mpsc::channel();
+        let done = over.clone();
+        let talks: Talks = Arc::new(move |_, original, _, _| {
+            let id = original["id"].as_str().unwrap();
+            let turn = Turn::begin(id);
+            tell.send(()).unwrap();
+            if id == done {
+                return Ok(json!({"history": []}));
+            }
+            while turn.going() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            bail!(STOPPED)
+        });
+        let peers = Peers {
+            talks,
+            bot: room.own.clone(),
+            workspace: None,
+            values: room.values.clone(),
+            user: None,
+        };
+        let turn = Turn::begin(&new_id());
+        let (asker, ended, later) = (turn.chat.clone(), over.clone(), next.clone());
+        let user = std::thread::spawn(move || {
+            heard.iter().take(2).count();
+            crate::pc::desk::until("先の会話が終わる", || {
+                let waits = WAITS.lock().unwrap();
+                !waits.contains(&(asker.clone(), ended.clone()))
+            });
+            *later.lock().unwrap() = Some(Turn::begin(&ended));
+            stop(&asker).unwrap();
+        });
+        let bot = &room.other.id;
+        let args = json!([
+            {"bot_id": bot, "message": "薄暗い", "chat_id": busy},
+            {"bot_id": bot, "message": "じめじめ", "chat_id": over},
+            {"bot_id": bot, "message": "ニャーニャー"},
+        ]);
+        let asked = peers.ask(&room.s, &turn, &args).unwrap();
+        user.join().unwrap();
+        assert_eq!(asked.rows[5]["e"], STOPPED);
+        assert!(own.going());
+        assert!(next.lock().unwrap().as_ref().unwrap().going());
+    }
+
+    #[test]
+    fn what_an_asked_bot_spends_is_recorded() {
+        let mut room = room();
+        let talks: Talks = Arc::new(|_, _, v, _| {
+            let mut v = v.clone();
+            v.insert("provider".into(), "claude".into());
+            let tokens = malakt_ai::usage::Tokens {
+                input: 7,
+                ..Default::default()
+            };
+            usage::spent(
+                None,
+                &v,
+                &json!({"model": "n3v8qd", "messages": []}),
+                Some(tokens),
+            );
+            bail!("k7m2xq")
+        });
+        let ask = call(json!({"bot_id": room.other.id, "message": "薄暗い"}));
+        room.ask(&talks, vec![ask, "書生という人間".into()]);
+        let kept = room.s.ai_usage_since("anthropic", "").unwrap();
+        assert_eq!((kept[0].model.as_str(), kept[0].input), ("n3v8qd", 7));
     }
 }
