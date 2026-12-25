@@ -38,7 +38,7 @@ private let earlierKeys: [String: String] = [
     weak var stage: UIWindow? { didSet { dress() } }
 
     @Published private(set) var profiles: [String: String]
-    @Published private(set) var profile: String
+    @Published private(set) var profile: String { didSet { places = [:] } }
     @Published private(set) var hasAlerts: Bool
     @Published private(set) var lockEnabled: Bool
     @Published private(set) var locked: Bool { didSet { Rust.holdHttp(locked) } }
@@ -60,7 +60,7 @@ private let earlierKeys: [String: String] = [
 
     @Published private(set) var stamp = 0
     @Published private(set) var shell = Record()
-    @Published private(set) var base = Record()
+    @Published private(set) var base = Record() { didSet { places = [:] } }
     private var spaces: Set<String> = []
     @Published private(set) var far = Record()
     @Published private(set) var nudges = 0
@@ -80,13 +80,20 @@ private let earlierKeys: [String: String] = [
     @Published var arranging: [String: Record] = [:]
     @Published private(set) var autos: [String: Record] = [:]
     @Published var answers: [Answer] = []
-    @Published var lists: [String: Listed] = [:]
-    @Published var unsaved: [String: Connection] = [:]
+    @Published var lists: [String: Listed] = [:] { didSet { places = [:] } }
+    @Published var unsaved: [String: Connection] = [:] { didSet { places = [:] } }
     @Published var minds: [String: Mindset] = [:]
+    var places: [String: Served] = [:]
+    var verdicts: [String: Record] = [:]
     @Published var dock = Mobile.usual([]) { didSet { prefs.set(dock.map(\.tag), forKey: "dock.\(profile)") } }
     @Published var sorting = false
     var picking: Task<Void, Never>?
-    @Published var wanted: String { didSet { prefs.set(wanted, forKey: "service.\(profile)") } }
+    @Published var wanted: String {
+        didSet {
+            places = [:]
+            prefs.set(wanted, forKey: "service.\(profile)")
+        }
+    }
 
     let strip = Strip()
     let fetched = Fetched()
@@ -116,7 +123,10 @@ private let earlierKeys: [String: String] = [
         wanted = prefs.string(forKey: "service.\(current)") ?? ""
         shortcuts = Mobile.keysKept(prefs.dictionary(forKey: "shortcuts") as? [String: String] ?? [:])
         dock = dockKept()
-        connections.changed = { [weak self] in self?.objectWillChange.send() }
+        connections.changed = { [weak self] in
+            self?.places = [:]
+            self?.objectWillChange.send()
+        }
         strip.order = { [unowned self] in self.windows.map(\.key) }
         strip.active = { [unowned self] in self.window.key }
         strip.settle = { [unowned self] in self.settle($0, $1, $2) }

@@ -44,17 +44,15 @@ struct Connection: Equatable {
         return options.first { !endpoint.isEmpty && $0.text("url") == endpoint }?.selfID ?? "custom"
     }
 
+    func link(_ kind: String) -> Record {
+        var row: Record = ["kind": kind, "endpoint": endpoint, "model": model, "key": !token.isEmpty]
+        if let provider { row["provider"] = provider }
+        return row
+    }
+
     func validate() throws {
-        guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure("モデルを選んでください") }
-        if plan {
-            guard endpoint == planEndpoint, token.isEmpty else { throw Failure("ChatGPT アカウントでサインインしてください") }
-            return
-        }
-        if agent { return }
-        guard let url = URLComponents(string: endpoint), url.scheme == "https" || provider == "local" && url.scheme == "http", url.host?.isEmpty == false,
-              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
-            throw Failure("サーバーの URL を確かめてください")
-        }
+        let fault = try Rust.call("", ["judge": "link", "link": link("")]).text("fault")
+        guard fault.isEmpty else { throw Failure(fault) }
     }
 
     static func make(_ row: Record) -> Connection { Connection(row.text("url"), row.text("model"), provider: row.selfID) }
