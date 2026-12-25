@@ -3794,11 +3794,12 @@ open class NativeTest : Screens() {
         assertTrue(promoted())
         tap("ai-promo-never")
         until { m.base.optBoolean("aiPromoHidden") }
-        tap("ai-promo-cancel")
         assertFalse(promoted())
         hidePromo(false)
         assertTrue(promoted())
         tap("ai-promo-local")
+        until { Seat(m).served().id == "local" }
+        tap("ai-promo-open")
         until { m.window.place.kind == "bot" && Seat(m).served().id == "local" }
         until { m.talk(m.base.text("mainBotId")).seat.served().id == "local" }
     }

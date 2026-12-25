@@ -74,7 +74,7 @@ private let earlierKeys: [String: String] = [
     }
     private(set) lazy var accounts = Accounts(self)
     private var following: Task<Void, Never>?
-    private var finishing = ""
+    var finishing = ""
     var talks: [String: Talk] = [:]
     var shownMoves: [String: Int] = [:]
     private var away: [String: [String: Talk]] = [:]

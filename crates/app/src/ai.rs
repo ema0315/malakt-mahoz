@@ -6824,7 +6824,7 @@ impl Session {
                     let keyed = first
                         && !found.is_empty()
                         && matches!(
-                            keys::lookup(&*config.keys, Provider::Claude, |_| None),
+                            keys::lookup(&*config.keys, Provider::Claude, |n| (config.env)(n)),
                             Ok(Some(_))
                         );
                     (found, keyed)
@@ -6837,7 +6837,7 @@ impl Session {
                 cx.notify();
                 match best {
                     Some(best) if first && !keyed && this.untouched(cx) => {
-                        this.start_with_agent(&best, cx)
+                        this.start_with_service(&best, cx)
                     }
                     _ => false,
                 }
@@ -6856,13 +6856,13 @@ impl Session {
             return;
         }
         if self.seats.bots.is_empty() && self.items.is_empty() {
-            self.start_with_agent(provider.as_str(), cx);
+            self.start_with_service(provider.as_str(), cx);
         } else {
             self.set_provider(provider, cx);
         }
     }
 
-    fn start_with_agent(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+    fn start_with_service(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let Some(provider) = self.provider_named(id) else {
             return false;
         };

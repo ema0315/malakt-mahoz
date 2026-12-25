@@ -392,7 +392,7 @@ pub fn servers(v: &Values) -> Option<Value> {
     part(v)?;
     let used = v.get("endpoint").filter(|url| !url.is_empty());
     let used = used.map_or(SERVER, String::as_str);
-    Some(json!({"servers": near(used), "url": used, "fault": null}))
+    Some(json!({"servers": near(used), "url": used, "away": true, "fault": null}))
 }
 
 fn gauge() -> Value {

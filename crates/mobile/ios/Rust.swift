@@ -6,8 +6,11 @@ enum Rust {
         guard let raw = malakt_call(path, input) else { throw Failure("データを開けません") }
         defer { malakt_free(raw) }
         let answer = try parsed(String(cString: raw))
-        if answer.flag("away") { throw Away(message: answer.text("error")) }
-        if answer.has("error") { throw Failure(answer.text("error")) }
+        if answer.has("error") {
+            let why = answer.text("error")
+            if answer.flag("away") { throw Away(message: why) }
+            throw Failure(why)
+        }
         return answer
     }
 

@@ -1774,14 +1774,14 @@ private let turnLimit = 120
         try await m.load()
         check(await promoted(), "promo once more")
         await tap("ai-promo-never")
-        await wait("hidden promo") { m.base.flag("aiPromoHidden") }
-        await tap("ai-promo-cancel")
-        await wait("closed promo") { m.layers.stack.isEmpty }
+        await wait("hidden promo") { m.base.flag("aiPromoHidden") && m.layers.stack.isEmpty }
         check(await !promoted(), "promo hidden for good")
         try await act("hide_ai_promo", ["on": false])
         try await m.load()
         check(await promoted(), "promo shown again")
         await tap("ai-promo-local")
+        await wait("chosen local AI") { Seat(m: m).served().id == "local" }
+        await tap("ai-promo-open")
         await wait("local AI from the promo") { m.window.place.kind == "bot" && Seat(m: m).served().id == "local" }
         check(m.talk(m.base.text("mainBotId")).served().id == "local", "local AI in the chat from the promo")
     }

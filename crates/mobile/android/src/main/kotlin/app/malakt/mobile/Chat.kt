@@ -870,7 +870,7 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
 }
 
 @Composable
-private fun PickRow(tag: String, label: String, on: Boolean, hint: String = "", badge: String = "", mark: String = "", run: () -> Unit) = Row(
+fun PickRow(tag: String, label: String, on: Boolean, hint: String = "", badge: String = "", mark: String = "", run: () -> Unit) = Row(
     Modifier.fillMaxWidth().press(tag, base = if (on) C.accent else Color.Transparent, active = C.pressed, corner = Round.md, run = run).padding(horizontal = s(2), vertical = s(1)),
     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
