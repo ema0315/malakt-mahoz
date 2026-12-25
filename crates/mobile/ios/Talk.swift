@@ -696,7 +696,7 @@ struct Branch: Equatable {
         }
     }
 
-    private var home: Window? { m.windows.first { window in m.talks.contains { $0.value === self && $0.key.hasPrefix("\(window.key).") } } }
+    private var holder: Window? { m.windows.first { window in m.talks.contains { $0.value === self && $0.key.hasPrefix("\(window.key).") } } }
 
     private func settle(_ approve: Bool) async throws {
         let github = try m.github.values()
@@ -706,7 +706,7 @@ struct Branch: Equatable {
         try await read()
         if output.contains("\"ticket\""), let last = history.last(where: { $0.text("kind") == "tools" }) { opened.append(last.int("at")) }
         try await m.load()
-        if let next = done.maybe("go"), let home { m.go(next, home) }
+        if let next = done.maybe("go"), let holder { m.go(next, holder) }
         for job in done.rows("jobs") { m.arrange(job.selfID, comment: job.flag("comment")) }
     }
 }
