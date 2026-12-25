@@ -726,12 +726,13 @@ open class NativeTest {
         bar.zipWithNext { left, right -> assertTrue("$bar", left.right <= right.left) }
         change("put", "kind" to "settings", "id" to "", "key" to "AiAutoRun", "value" to false)
         val routine = change("make", "kind" to "routine", "workspace" to null).text("id")
-        for ((key, value) in listOf("bot" to bot, "prompt" to NAMELESS, "enabled" to false)) change("put", "kind" to "routine", "id" to routine, "key" to key, "value" to value)
+        for ((key, value) in listOf("bot" to bot, "name" to "t4hz9w", "prompt" to NAMELESS, "enabled" to false)) change("put", "kind" to "routine", "id" to routine, "key" to key, "value" to value)
         on { automation("routine", "") }
         tap("routine-run:$routine")
         until { !m.talk(bot).running && m.talk(bot).id !in listOf("", kept) }
         assertEquals("", m.talk(bot).fault)
-        assertTrue(m.talk(bot).history.any { it.text("text") == NAMELESS })
+        val told = m.talk(bot).history.map { it.text("kind") to it.text("text") }
+        assertEquals(listOf("note" to "ルーティン「t4hz9w」", "bot" to CAT), told.filter { it.first != "time" })
     }
 
     @Test fun aPluginThatFailsLeavesTheTasksOpen() {
@@ -1466,7 +1467,9 @@ open class NativeTest {
         on { talk.waiting(moved, "back") }
         until { m.talks.values.count { it.thread?.chat == talk.id && it.running } == 1 }
         tap("waiting-thread")
-        await("thread-root")
+        await("thread")
+        until { ui.onAllNodes(hasText("ニャーニャー泣いて") and hasAnyAncestor(hasTestTag("thread"))).fetchSemanticsNodes().size == 1 }
+        assertFalse(shown("thread-root"))
         capture("chat-parallel-thread")
         stage("go")
         until { !thread.running && !talk.running }

@@ -115,6 +115,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private var following: Job? = null
     val drafts = Drafts(app.noBackupFilesDir)
     val talks = mutableStateMapOf<String, Talk>()
+    val shownMoves = mutableMapOf<String, Long>()
     private val away = HashMap<String, Map<String, Talk>>()
     val arranging = mutableStateMapOf<String, JSONObject>()
     val autos = mutableStateMapOf<String, JSONObject>()
