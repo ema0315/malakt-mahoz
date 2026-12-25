@@ -54,7 +54,7 @@ pub struct Message {
     pub place: String,
     pub workspace: Option<String>,
     pub mark: Option<String>,
-    pub rewrites: Option<String>,
+    pub row: Option<usize>,
     pub errand: Option<Errand>,
 }
 
@@ -420,6 +420,7 @@ impl Room {
         let old: Value = serde_json::from_str(&old).unwrap_or_default();
         let had = old["items"].as_array().map_or(0, Vec::len);
         let new = Self::read(saved, shelf)?;
+        let was_unread = |at: usize| old["items"][at]["un"] == true;
         let result = |item: &Value| (item["k"] == "thread").then(|| item["chat"].clone());
         let known: Vec<Value> = new.items.iter().filter_map(result).collect();
         let since = self.items.split_off(had.min(self.items.len()));
@@ -432,6 +433,13 @@ impl Room {
         let rows = self.items.len();
         self.shown.retain(|_, (_, last)| *last < rows);
         self.marks.retain(|at, _| *at < rows);
+        for at in 0..rows {
+            match (was_unread(at), self.items[at]["un"] == true) {
+                (false, true) => self.leave_unread(at),
+                (true, false) => self.forget_unread(at),
+                _ => {}
+            }
+        }
         self.bot = new.bot;
         self.turns = new.turns;
         self.squeezed = new.squeezed;
@@ -439,6 +447,33 @@ impl Room {
         self.rest = new.rest;
         self.saved = new.saved;
         Ok(())
+    }
+
+    fn said_at(&self, at: usize) -> Option<u64> {
+        let mut shown = self.shown.iter();
+        shown.find(|(_, (_, last))| *last == at).map(|(id, _)| *id)
+    }
+
+    fn row_of(&self, id: u64) -> Option<usize> {
+        self.shown.get(&id).map(|(_, last)| *last)
+    }
+
+    fn leave_unread(&mut self, at: usize) {
+        let known = self.said_at(at);
+        if known.is_some_and(|id| self.queue.wait_of(id).is_some()) {
+            return;
+        }
+        let first = known.and_then(|id| self.shown.remove(&id));
+        let first = first.map_or(at, |(first, _)| first);
+        let said = said_of(&self.items[at]);
+        let id = self.queue.restore_unread(&said, Message::default());
+        self.shown.insert(id, (first, at));
+    }
+
+    fn forget_unread(&mut self, at: usize) {
+        if let Some(id) = self.said_at(at) {
+            self.queue.forget_unread(id);
+        }
     }
 
     fn save(&mut self, id: &str, store: &dyn Keep) -> Result<(), String> {
@@ -770,7 +805,9 @@ impl Inner {
 
     fn start_said(self: &Arc<Self>, room: &mut Room, chat: &str, said: Said<Message>) {
         room.show(&said);
+        let row = room.row_of(said.id);
         let mut message = said.body;
+        message.row = row;
         message.text = said.text;
         let after = String::new();
         self.start(room, chat, Lead { message, after });
@@ -784,6 +821,7 @@ impl Inner {
             let edit = room.edits.remove(0);
             let message = Message {
                 text: edit.new,
+                row: Some(edit.at),
                 place: edit.place,
                 workspace: room.workspace.clone(),
                 ..Message::default()

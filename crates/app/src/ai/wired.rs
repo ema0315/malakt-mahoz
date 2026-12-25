@@ -12,6 +12,7 @@ use malakt_ai::talk::{
 use malakt_ai::toolbox;
 
 use super::reports::Reports;
+use super::turn_said::TurnSaid;
 use super::*;
 
 const CLOSED: &str = "チャットが閉じられました";
@@ -332,7 +333,7 @@ impl Desk {
 impl Host for Desk {
     fn begin(&self, start: &Start) -> Result<Setup, String> {
         let ticket = self.bridge.ticket(start.chat);
-        let said = start.message.text.clone();
+        let (said, row) = (start.message.text.clone(), start.message.row);
         let errand = start.message.errand.as_ref();
         let by_bot = errand.is_some_and(|errand| errand.asked.is_some());
         let apart = self.apart(start.chat);
@@ -355,8 +356,8 @@ impl Host for Desk {
                     .update(cx, |s, cx| {
                         if said != REACTION_TURN && !apart {
                             s.turn_user = match by_bot {
-                                true => s.asked_user.clone().into_iter().collect(),
-                                false => vec![said],
+                                true => TurnSaid::from_user(s.asked_user.clone()),
+                                false => TurnSaid::at(row, said),
                             };
                         }
                         s.desk = Some(desk);
@@ -447,7 +448,7 @@ impl Host for Desk {
             });
         }
         let (live, config, text) = (self.live(chat), self.config.clone(), message.text.clone());
-        let rewrites = message.rewrites.clone();
+        let row = message.row;
         let carried = super::follow::carried_in(&message.refs);
         let (root, own) = (self.session.clone(), chat.to_owned());
         let ticket = self.bridge.ticket(chat);
@@ -458,11 +459,7 @@ impl Host for Desk {
             let (extra, _) = live
                 .update(cx, |s, cx| {
                     if text != REACTION_TURN {
-                        let mut said = s.turn_user.iter_mut();
-                        match said.find(|said| Some(&**said) == rewrites.as_ref()) {
-                            Some(said) => said.clone_from(&text),
-                            None => s.turn_user.push(text.clone()),
-                        }
+                        s.turn_user.hear(row, &text);
                     }
                     s.read_attached(&tasks, &workspaces, &comments, cx)
                 })

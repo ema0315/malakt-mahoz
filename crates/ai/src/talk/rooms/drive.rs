@@ -573,13 +573,18 @@ impl Seat {
             let first = {
                 let mut rooms = open(&self.inner.rooms);
                 let room = self.inner.own(&mut rooms, &self.chat, self.serial);
-                room.and_then(|room| room.queue.first().cloned())
+                room.and_then(|room| {
+                    let said = room.queue.first()?.clone();
+                    let row = room.row_of(said.id);
+                    Some((said, row))
+                })
             };
-            let Some(said) = first else {
+            let Some((said, row)) = first else {
                 break;
             };
             let mut message = said.body;
             message.text = said.text;
+            message.row = row;
             let Ok(Read { words, failed }) = self.inner.read(&self.stop, &self.chat, &message)
             else {
                 break;
@@ -603,7 +608,7 @@ impl Seat {
         for edit in edits.into_iter().flatten() {
             let message = Message {
                 text: edit.new,
-                rewrites: Some(edit.old.clone()),
+                row: Some(edit.at),
                 ..Message::default()
             };
             let words = self.inner.read(&self.stop, &self.chat, &message);

@@ -365,6 +365,10 @@ impl<P> Queue<P> {
         id
     }
 
+    pub fn forget_unread(&mut self, id: u64) {
+        self.unread.retain(|said| said.id != id);
+    }
+
     pub fn wait_of(&self, id: u64) -> Option<Wait> {
         if self.unread.iter().any(|said| said.id == id) {
             return Some(Wait::Unread);
