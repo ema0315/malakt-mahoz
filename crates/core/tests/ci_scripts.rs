@@ -512,12 +512,10 @@ fn landing_again_takes_in_a_stack_that_was_left_behind() {
     stack.publish("stack-4e5f6a7b");
     stack.run("stack-land.sh", &[]);
     assert_eq!(stack.stacks().len(), 1);
-    for file in ["k3vd", "w8pz"] {
-        assert_eq!(
-            stack.git("origin", &["show", &format!("main:crates/app/{file}")]),
-            file
-        );
-    }
+    assert_eq!(
+        stack.git("origin", &["grep", "", "main", "--", "crates/app"]),
+        "main:crates/app/k3vd:k3vd\nmain:crates/app/w8pz:w8pz"
+    );
 }
 
 #[test]

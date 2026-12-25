@@ -159,9 +159,18 @@ fn panes_and_shells_stay_after_the_screen_is_closed_and_opened_again() {
     wait(&again, "続きが見える", |s| {
         ran(s) && s.contains("k3v8x1") && s.contains("w5t2n6")
     });
+}
+
+#[test]
+fn stopping_ends_the_shells_and_closes_the_screen() {
+    let desk = Desk::new();
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains("新規"));
+    click(&terminal, place(&terminal, "新規"));
+    wait(&terminal, "シェルが開く", |s| !s.contains("未完了"));
     assert!(desk.run(&["stop"]));
     let start = Instant::now();
-    while !again.exited() || desk.run(&["stop"]) {
+    while !terminal.exited() || desk.run(&["stop"]) {
         assert!(start.elapsed() < Duration::from_secs(20), "本体が終わる");
         std::thread::sleep(Duration::from_millis(10));
     }
