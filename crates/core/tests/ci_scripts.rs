@@ -1117,6 +1117,7 @@ esac"#,
         .env("PATH", path_with(bin.path()))
         .env("GITHUB_RUN_ID", "1")
         .env("GITHUB_RUN_ATTEMPT", "1")
+        .env_remove("RUNNER_ENVIRONMENT")
         .output()
         .unwrap();
     assert!(!ran.status.success());
