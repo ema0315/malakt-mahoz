@@ -146,11 +146,11 @@ actions!(
     ]
 );
 
-pub const APP_NAME: &str = "Malakt Mahoz";
+pub const APP_NAME: &str = malakt_core::home::APP_NAME;
 pub const FRAME_CONTEXT: &str = "WindowFrame";
 pub const UI_SCALE: f32 = 1.25;
 pub const TEXT_SCALE: f32 = 1.1;
-pub const APP_ID: &str = "io.github.ema0315.malakt-mahoz";
+pub const APP_ID: &str = malakt_core::home::APP_ID;
 
 pub fn app_name() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();

@@ -1,3 +1,4 @@
+use malakt_core::catch::CatchJob;
 use malakt_core::{lock, new_id, now_ms, Result, Store};
 use serde_json::{json, Value};
 
@@ -60,6 +61,17 @@ pub fn record(
         save(s, runs)
     })?;
     Ok(())
+}
+
+pub fn caught(
+    s: &mut Store,
+    job: &CatchJob,
+    end: std::result::Result<Vec<Value>, String>,
+) -> Result<std::result::Result<Vec<Value>, String>> {
+    if end.is_ok() {
+        s.finish_catch(&job.id)?;
+    }
+    Ok(end.map_err(|why| job.failure(&why)))
 }
 
 pub fn repeat(

@@ -403,7 +403,7 @@ fn gh_in_wsl() -> bool {
     }
     let signed = github::whoami(true)
         .into_iter()
-        .find(|spec| crate::ai::read_login(std::slice::from_ref(spec)).is_some());
+        .find(|spec| malakt_ai::github::read_login(std::slice::from_ref(spec)).is_some());
     match signed {
         Some(spec) => *FOUND.get_or_init(|| spec.program == "wsl.exe"),
         None => !shell::installed("gh"),

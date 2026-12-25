@@ -27,6 +27,7 @@ use crate::bot::{self, Chat, Minds, State};
 use crate::desk::Desk;
 use crate::dots::{Album, Grain};
 use crate::editor::Editor;
+use crate::errand::{Errands, Told};
 use crate::head::{self, Head};
 use crate::seat::{self, Seat};
 use crate::wire::{self, Refusal, Sent};
@@ -40,6 +41,7 @@ pub enum Msg {
     Shell,
     Bot(String),
     Fault(String),
+    Errand(Told),
     Desk(Value),
     DeskGone,
     Stop,
@@ -203,6 +205,7 @@ pub struct App {
     seen: i64,
     pulse: Pulse,
     minute: String,
+    errands: Errands,
 }
 
 impl App {
@@ -254,6 +257,7 @@ impl App {
             seen: -1,
             pulse: Pulse::default(),
             minute: String::new(),
+            errands: Errands::default(),
         };
         app.panes
             .insert(0, Pane::Tasks(Box::new(TaskList::of(Place::All))));
@@ -270,6 +274,9 @@ impl App {
 
     fn refresh(&mut self) -> malakt_core::Result<()> {
         self.app_open = home::held(&self.db);
+        if self.app_open {
+            self.errands.app_opened();
+        }
         for chat in self.chats.values_mut() {
             if chat.waiting && !chat.busy() && !self.app_open {
                 if let Err(error) = chat.save(&mut self.store, &self.db) {
@@ -611,6 +618,27 @@ impl App {
         let begun = self.begin_jobs(now);
         let done = beat.map(|_| ()).and(begun);
         self.note(done);
+        self.after_errand(Ok(()));
+    }
+
+    fn run_errands(&mut self) -> malakt_core::Result<()> {
+        self.errands
+            .begin(&mut self.store, &self.minds, &self.db, &self.out)
+    }
+
+    fn errand(&mut self, told: Told) {
+        let done = self
+            .errands
+            .told(told, &mut self.store, &self.minds, &self.db);
+        self.after_errand(done);
+    }
+
+    fn after_errand(&mut self, done: Result<(), String>) {
+        let begun = self.run_errands();
+        self.note(begun);
+        if let Some(why) = done.err().or(self.errands.trouble.take()) {
+            self.notice = Some(why);
+        }
     }
 
     fn begin_jobs(&mut self, now: &str) -> malakt_core::Result<()> {
@@ -684,6 +712,10 @@ impl App {
     }
 
     fn heard(&mut self, id: &str) {
+        if let Some(done) = self.errands.hear(id, &mut self.store, &self.minds) {
+            self.after_errand(done);
+            return;
+        }
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
@@ -1642,6 +1674,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Shell => {}
                 Msg::Bot(id) => app.heard(&id),
                 Msg::Fault(why) => app.notice = Some(why),
+                Msg::Errand(told) => app.errand(told),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Stop => {

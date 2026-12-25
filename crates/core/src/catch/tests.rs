@@ -158,3 +158,18 @@ fn the_text_joins_the_title_and_the_body() {
     assert_eq!(Source::parse("browser"), Some(Source::Browser));
     assert_eq!(Source::Os.label(), "OS の通知");
 }
+
+#[test]
+fn a_heard_notification_waits_for_the_bot_only_when_a_rule_fits() {
+    let mut s = Store::open_in_memory().unwrap();
+    let fits = rule(&mut s, "r4tn", "", "");
+    let heard = s.hear_catch(&caught("r4tn", " w8dz ", "")).unwrap();
+    assert_eq!(heard, Hearing::Fits(fits));
+    assert_eq!(s.catch_jobs().unwrap()[0].caught.title, "w8dz");
+    let other = caught("k5vz", "w8dz", "");
+    let missed = s.hear_catch(&other).unwrap();
+    assert_eq!(missed, Hearing::Missed(other));
+    let empty = s.hear_catch(&caught("r4tn", " ", "")).unwrap();
+    assert_eq!(empty, Hearing::Empty);
+    assert_eq!(s.catch_jobs().unwrap().len(), 1);
+}
