@@ -305,6 +305,24 @@ pub struct ThreadResult {
 }
 
 impl ThreadResult {
+    fn of(
+        chat: String,
+        title: SharedString,
+        error: Option<&SharedString>,
+        reply: Option<SharedString>,
+        ms: i64,
+    ) -> Self {
+        let empty = reply.is_none().then(|| "返事が空でした".into());
+        Self {
+            chat,
+            title,
+            error: error.cloned().or(empty),
+            reply: reply.unwrap_or_default(),
+            ms,
+            told: false,
+        }
+    }
+
     fn note(&self) -> String {
         match &self.error {
             Some(error) => format!(
@@ -323,14 +341,24 @@ impl ThreadResult {
 
 const MAX_RESULT_NOTE_CHARS: usize = 2000;
 const MAX_KEPT_PARALLEL: usize = 12;
+const ASKED_STOPPED: &str = "ユーザーが、相手の bot の会話を止めました";
 
 impl Parallel {
     pub fn elapsed(&self, now: i64) -> i64 {
         (self.ended.unwrap_or(now) - self.started).max(0)
     }
 
+    fn restart(&mut self) {
+        (self.done, self.delivered, self.error, self.queued) = (false, false, None, None);
+        (self.started, self.ended) = (malakt_core::now_ms(), None);
+    }
+
     pub fn movable(&self) -> bool {
         !self.done && self.queued.is_some()
+    }
+
+    fn branched(&self) -> bool {
+        self.in_room && self.after.is_none() && self.asked_by.is_none()
     }
 
     pub fn origin(&self) -> &str {
@@ -361,6 +389,20 @@ pub(crate) struct CommentCall {
 }
 
 impl After {
+    fn errand(&self, title: &str) -> malakt_ai::talk::Errand {
+        let call = match self {
+            After::Comment(call) => Some(call),
+            _ => None,
+        };
+        malakt_ai::talk::Errand {
+            shown: Some(self.title()),
+            asked: None,
+            title: title.to_owned(),
+            task: call.map(|call| call.task.clone()),
+            may_pass: call.is_some_and(|call| !call.named),
+        }
+    }
+
     fn title(&self) -> String {
         match self {
             After::CheckIn(_) => CHECK_IN_TITLE.to_owned(),
@@ -1346,7 +1388,9 @@ pub struct Session {
     picked: bool,
     chat_ai: Option<Choice>,
     room: Option<u64>,
-    branch: bool,
+    roomed: bool,
+    alone: bool,
+    errand: Option<malakt_ai::talk::Errand>,
     dismissed: Vec<String>,
     cursor_picked: std::collections::BTreeMap<String, String>,
     custom_added: bool,
@@ -2222,7 +2266,9 @@ impl Session {
             picked: false,
             chat_ai: None,
             room: None,
-            branch: false,
+            roomed: false,
+            alone: false,
+            errand: None,
             dismissed: Vec::new(),
             cursor_picked: Default::default(),
             custom_added: false,
@@ -2676,43 +2722,31 @@ impl Session {
         shared(cx).update(cx, |root, cx| root.branch_back(ix, cx));
     }
 
-    fn start_parallel_as(
+    fn start_errand(
         &mut self,
-        queued: Queued,
-        bot: Option<String>,
-        label: Option<&str>,
-        after: Option<After>,
+        queued: &Queued,
+        (bot, name): (&str, &str),
+        after: After,
         choice: Option<Choice>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let check_in = matches!(after, Some(After::CheckIn(_)));
-        let routine = match &after {
-            Some(After::Routine { workspace, .. }) => Some(workspace.clone()),
-            _ => None,
-        };
-        let comment_space = match &after {
-            Some(After::Comment(call)) => Some(call.workspace.clone()),
-            _ => None,
-        };
-        let worker = self.new_worker(bot, cx);
+        let worker = self.new_worker(Some(bot.to_owned()), cx);
         if let Some(choice) = choice {
             worker.update(cx, |w, cx| w.apply(&choice, cx));
         }
-        worker.update(cx, |w, _| {
-            w.read_only = check_in;
-            if let Some(workspace) = routine {
-                w.routine = true;
-                w.workspace = workspace;
+        let title = format!("{name}: {}", after.title());
+        let sent = worker.update(cx, |w, cx| {
+            match &after {
+                After::CheckIn(_) => w.read_only = true,
+                After::Routine { workspace, .. } => {
+                    w.routine = true;
+                    w.workspace.clone_from(workspace);
+                }
+                After::Comment(call) => w.workspace.clone_from(&call.workspace),
             }
-            if let Some(workspace) = comment_space {
-                w.workspace = workspace;
-            }
-            w.attached = queued.attached.clone();
-            w.attached_workspaces = queued.attached_workspaces.clone();
-            w.attached_comments = queued.attached_comments.clone();
-            w.files = queued.files.clone();
+            (w.roomed, w.alone) = (true, true);
+            w.send_errand(queued, &after, &title, cx)
         });
-        let sent = worker.update(cx, |w, cx| w.send_queued(&queued, cx));
         if !sent {
             let why = worker.read(cx).error.clone();
             self.error = Some(
@@ -2725,44 +2759,45 @@ impl Session {
             );
             return false;
         }
-        if let Some(after) = &after {
-            let shown: SharedString = after.title().into();
-            worker.update(cx, |w, _| {
-                for item in &mut w.items {
-                    if matches!(item, Item::User(text) if text.as_ref() == queued.text) {
-                        *item = Item::Notice(shown.clone());
-                    }
-                }
-            });
-        }
         let watch = cx.observe(&worker, |this, worker, cx| {
             this.parallel_changed(&worker, cx)
         });
-        let title = match &after {
-            Some(after) => after.title(),
-            None => clip_chars(queued.text.lines().next().unwrap_or_default(), TITLE_CHARS),
-        };
         self.parallel.push(Parallel {
             session: worker,
-            title: match label {
-                Some(name) => format!("{name}: {title}").into(),
-                None => title.into(),
-            },
+            title: title.into(),
             done: false,
             error: None,
             origin: self.conversation.clone(),
             delivered: false,
             started: malakt_core::now_ms(),
             ended: None,
-            queued: after.is_none().then_some(queued),
-            after,
-            in_room: false,
+            queued: None,
+            after: Some(after),
+            in_room: true,
             asking: Vec::new(),
             asking_watch: Vec::new(),
             asked_by: None,
             _watch: watch,
         });
         true
+    }
+
+    fn send_errand(
+        &mut self,
+        queued: &Queued,
+        after: &After,
+        title: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.attached.clone_from(&queued.attached);
+        self.attached_workspaces
+            .clone_from(&queued.attached_workspaces);
+        self.attached_comments.clone_from(&queued.attached_comments);
+        self.files.clone_from(&queued.files);
+        self.errand = Some(after.errand(title));
+        let sent = self.send_queued(queued, cx);
+        self.errand = None;
+        sent
     }
 
     fn new_worker(&mut self, bot: Option<String>, cx: &mut Context<Self>) -> Entity<Session> {
@@ -3423,6 +3458,7 @@ impl Session {
             w.load_chat(&saved);
             w.follow_chat_ai(cx);
             w.conversation = info.id.clone();
+            w.saved_chat = w.chat_mark();
         });
         let watch = cx.observe(&worker, |this, worker, cx| {
             this.parallel_changed(&worker, cx)
@@ -3479,12 +3515,7 @@ impl Session {
         if worker.read(cx).busy {
             let p = &mut self.parallel[ix];
             if p.done {
-                p.done = false;
-                p.error = None;
-                p.delivered = false;
-                p.started = malakt_core::now_ms();
-                p.ended = None;
-                p.queued = None;
+                p.restart();
             }
             cx.notify();
             return;
@@ -3603,21 +3634,10 @@ impl Session {
         if stopped {
             p.delivered = true;
             for tx in asking {
-                let _ = tx.try_send(Err("ユーザーが、相手の bot の会話を止めました".to_owned()));
+                let _ = tx.try_send(Err(ASKED_STOPPED.to_owned()));
             }
         } else if after.is_none() {
-            let result = ThreadResult {
-                chat: id,
-                title,
-                error: match (&error, &reply) {
-                    (Some(e), _) => Some(e.clone()),
-                    (None, None) => Some("返事が空でした".into()),
-                    (None, Some(_)) => None,
-                },
-                reply: reply.unwrap_or_default(),
-                ms: p.elapsed(now),
-                told: false,
-            };
+            let result = ThreadResult::of(id, title, error.as_ref(), reply, p.elapsed(now));
             if asking.is_empty() {
                 self.results.push((p.origin.clone(), result));
                 self.deliver_results(cx);
@@ -3804,12 +3824,32 @@ impl Session {
         };
         let (from_id, from) = (from.id.clone(), from.name.as_str());
         let note = malakt_ai::agent::asked_note(from, user);
+        let head = clip_chars(message.lines().next().unwrap_or_default(), TITLE_CHARS);
+        let title = format!("{}: {head}", bot.name);
+        let errand = self
+            .asks_in_room(origin, cx)
+            .map(|chat| malakt_ai::talk::Errand {
+                asked: Some(malakt_ai::talk::AskedBy {
+                    name: from.to_owned(),
+                    note: note.clone(),
+                    chat,
+                }),
+                title: title.clone(),
+                ..Default::default()
+            });
+        let in_room = errand.is_some();
         let at = worker.read(cx).items.len();
         let sent = worker.update(cx, |w, cx| {
             w.ask_note = Some(note);
             w.asked_user = user.map(str::to_owned);
             w.ask_unattended = unattended;
+            (w.roomed, w.alone) = (in_room, in_room);
+            w.errand = errand;
             let sent = w.send(message, place.to_owned(), cx);
+            w.errand = None;
+            if in_room {
+                w.ask_note = None;
+            }
             if sent {
                 let ix = w
                     .items
@@ -3843,6 +3883,10 @@ impl Session {
         };
         match self.parallel.iter_mut().find(|p| p.session == worker) {
             Some(p) => {
+                p.in_room = in_room;
+                if in_room && p.done {
+                    p.restart();
+                }
                 p.origin = origin.to_owned();
                 p.asked_by = Some(from_id);
                 p.asking.push(tx);
@@ -3852,10 +3896,9 @@ impl Session {
                 let observe = cx.observe(&worker, |this, worker, cx| {
                     this.parallel_changed(&worker, cx)
                 });
-                let head = clip_chars(message.lines().next().unwrap_or_default(), TITLE_CHARS);
                 self.parallel.push(Parallel {
                     session: worker,
-                    title: format!("{}: {head}", bot.name).into(),
+                    title: title.into(),
                     done: false,
                     error: None,
                     origin: origin.to_owned(),
@@ -3864,7 +3907,7 @@ impl Session {
                     ended: None,
                     after: None,
                     queued: None,
-                    in_room: false,
+                    in_room,
                     asking: vec![tx],
                     asking_watch: vec![watch],
                     asked_by: Some(from_id),
@@ -4336,11 +4379,14 @@ impl Session {
         }
         if ix < self.parallel.len() {
             let p = self.parallel.remove(ix);
-            if p.in_room {
+            let errand = p.in_room && !p.branched();
+            if errand && !p.done {
+                self.leave_errand(&p.session, cx);
+            } else if p.in_room {
                 let chat = p.session.read(cx).conversation.clone();
                 self.dismissed.push(chat);
             }
-            if !p.done {
+            if !p.done && !errand {
                 p.session.update(cx, |s, cx| s.stop(cx));
             }
             cx.notify();
@@ -6090,14 +6136,7 @@ impl Session {
                 }
                 continue;
             }
-            if !self.start_parallel_as(
-                queued,
-                Some(bot.id.clone()),
-                Some(&bot.name),
-                Some(after),
-                None,
-                cx,
-            ) {
+            if !self.start_errand(&queued, (&bot.id, &bot.name), after, None, cx) {
                 let why = self.error.take().map(|e| e.to_string()).unwrap_or_default();
                 self.call_failed(comment, &format!("{}: {why}", bot.name), cx);
             }
@@ -6161,18 +6200,18 @@ impl Session {
             }
             (_, after) => after,
         };
-        let title: SharedString = format!("{name}: {}", after.title()).into();
-        worker.update(cx, |w, _| {
+        let title = format!("{name}: {}", after.title());
+        let in_room = worker.update(cx, |w, _| {
             w.workspace = workspace;
-            w.attached = queued.attached.clone();
-            w.attached_workspaces = queued.attached_workspaces.clone();
-            w.attached_comments = queued.attached_comments.clone();
-            w.files = queued.files.clone();
+            if !w.busy {
+                (w.roomed, w.alone) = (true, true);
+            }
+            w.roomed
         });
         let p = &mut self.parallel[ix];
         let before = (p.after.replace(after.clone()), p.title.clone());
-        p.title = title;
-        let sent = worker.update(cx, |w, cx| w.send_queued(&queued, cx));
+        p.title = title.clone().into();
+        let sent = worker.update(cx, |w, cx| w.send_errand(&queued, &after, &title, cx));
         if !sent {
             let why = worker.read(cx).error.clone();
             let p = &mut self.parallel[ix];
@@ -6186,6 +6225,15 @@ impl Session {
                 .into(),
             );
             return false;
+        }
+        if in_room {
+            let p = &mut self.parallel[ix];
+            (p.in_room, p.asked_by) = (true, None);
+            if p.done {
+                p.restart();
+            }
+            cx.notify();
+            return true;
         }
         let shown: SharedString = after.title().into();
         worker.update(cx, |w, _| {
@@ -6753,14 +6801,7 @@ impl Session {
                 phone: false,
             };
             let after = After::CheckIn(bot.name.clone());
-            if self.start_parallel_as(
-                queued,
-                Some(bot.id.clone()),
-                Some(&bot.name),
-                Some(after),
-                None,
-                cx,
-            ) {
+            if self.start_errand(&queued, (&bot.id, &bot.name), after, None, cx) {
                 started += 1;
             }
         }
@@ -6852,14 +6893,7 @@ impl Session {
             workspace: routine.workspace_id.clone(),
         };
         let choice = self.routine_choice(&routine.id);
-        if self.start_parallel_as(
-            queued,
-            Some(bot.id),
-            Some(&bot.name),
-            Some(after),
-            choice,
-            cx,
-        ) {
+        if self.start_errand(&queued, (&bot.id, &bot.name), after, choice, cx) {
             return true;
         }
         let why = self.error.take().map(|e| e.to_string()).unwrap_or_default();

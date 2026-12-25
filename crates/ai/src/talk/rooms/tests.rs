@@ -1080,3 +1080,99 @@ fn a_weak_handle_does_not_keep_the_rooms() {
     drop(rooms);
     assert!(weak.get().is_none());
 }
+
+fn errand(may_pass: bool) -> Message {
+    let errand = Errand {
+        shown: Some("h3nq8w".into()),
+        asked: None,
+        title: "r5tz1c".into(),
+        task: Some("t4hz9w".into()),
+        may_pass,
+    };
+    Message {
+        errand: Some(errand),
+        ..message(FIRST)
+    }
+}
+
+#[test]
+fn an_errand_shows_its_name_for_the_request_and_is_listed_only_when_it_ends() {
+    let (rooms, mock, store) = rooms();
+    rooms.say(CHAT, BOT, errand(false), None).unwrap();
+    until(&rooms, |state| state.writing == "m9z4q");
+    assert!(chats::load(&open(&store), CHAT).unwrap().is_none());
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    let items = saved(&store, CHAT)["items"].clone();
+    assert_eq!(
+        (&items[0]["k"], &items[0]["t"]),
+        (&json!("notice"), &json!("h3nq8w"))
+    );
+    assert_eq!(items[1]["t"], REPLY);
+    let index = chats::index(&open(&store)).unwrap();
+    let row = &index.chats[0];
+    assert_eq!(
+        (row.title.as_str(), row.comment.as_deref()),
+        ("r5tz1c", Some("t4hz9w"))
+    );
+}
+
+#[test]
+fn an_errand_passed_over_is_kept_only_when_it_was_asked_by_name() {
+    for (may_pass, kept) in [(true, false), (false, true)] {
+        let (rooms, mock, store) = rooms();
+        mock.answers(FIRST, reply("NONE", &[]));
+        rooms.say(CHAT, BOT, errand(may_pass), None).unwrap();
+        until(&rooms, |state| !state.running);
+        let found = chats::load(&open(&store), CHAT).unwrap();
+        assert_eq!(found.is_some(), kept);
+    }
+}
+
+#[test]
+fn leaving_a_running_chat_halts_it_and_keeps_what_was_saved() {
+    let (rooms, mock, store) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    let before = saved(&store, CHAT);
+    rooms.say(CHAT, BOT, errand(false), None).unwrap();
+    rooms.leave(CHAT);
+    assert!(rooms.running().is_empty());
+    assert_eq!(mock.with(|world| world.halted.clone()), [CHAT]);
+    assert_eq!(saved(&store, CHAT), before);
+    assert_eq!(rooms.state(CHAT).unwrap().rows.len(), 2);
+}
+
+#[test]
+fn a_chat_asked_by_a_bot_is_told_by_whom_and_asks_on_the_chat_of_that_bot() {
+    let (rooms, mock, _) = rooms();
+    let own = "n6gx4d";
+    say(&rooms, FIRST);
+    let asked = AskedBy {
+        name: "b7m2q".into(),
+        note: "h3nq8w".into(),
+        chat: Some(CHAT.into()),
+    };
+    let sent = Message {
+        errand: Some(Errand {
+            asked: Some(asked),
+            title: "r5tz1c".into(),
+            ..Errand::default()
+        }),
+        ..message(SECOND)
+    };
+    mock.answers(SECOND, reply("", &[("delete_task", json!({}))]));
+    rooms.say(own, BOT, sent, None).unwrap();
+    let state = until(&rooms, |state| state.ask.is_some());
+    let ask = state.ask.unwrap();
+    assert_eq!(ask.text, format!("{BOT}-name: delete_task"));
+    let items = rooms.items(own).unwrap();
+    assert_eq!(
+        (&items[0]["t"], &items[0]["from"]),
+        (&json!(SECOND), &json!("b7m2q"))
+    );
+    assert!(mock.sent().iter().any(|sent| sent.contains("h3nq8w")));
+    rooms.decide(CHAT, ask.id, Decision::Deny).unwrap();
+    until(&rooms, |state| state.ask.is_none());
+}

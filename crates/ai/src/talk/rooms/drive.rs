@@ -312,7 +312,10 @@ fn answer(
     };
     let squeezed = inner
         .change(chat, serial, |room| {
-            let mut notes = room.hears_later();
+            let asked = message.errand.as_ref().and_then(|one| one.asked.as_ref());
+            let mut notes: Vec<String> =
+                asked.map(|asked| asked.note.clone()).into_iter().collect();
+            notes.extend(room.hears_later());
             notes.extend(Some(setup.note.clone()).filter(|note| !note.trim().is_empty()));
             let now = malakt_core::view::now_for_ai();
             let note = tools::turn_note(&now, &message.place, &notes.join("\n"));
@@ -384,6 +387,9 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     }
     room.keep(chat, &*inner.store);
     let goes_on = inner.start_next(room, chat);
+    if room.rests() {
+        room.errand = None;
+    }
     inner.touched(room);
     let branch = match goes_on || room.queue.waits() > 0 {
         true => None,
@@ -425,7 +431,7 @@ fn result(room: &Room, chat: &str, ms: i64) -> Value {
 impl Seat {
     fn screen(&self, rooms: &All) -> Option<String> {
         let origin = |chat: &String| {
-            let (origin, _) = rooms.get(chat)?.branch.as_ref()?;
+            let origin = rooms.get(chat)?.asker()?;
             rooms.contains_key(origin).then(|| origin.clone())
         };
         std::iter::successors(origin(&self.chat), origin).last()
