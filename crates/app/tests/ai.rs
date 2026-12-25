@@ -8659,6 +8659,42 @@ fn the_ai_promo_keeps_its_buttons_in_a_low_window_and_its_round_corners(cx: &mut
 }
 
 #[gpui_kit::test]
+fn the_first_look_follows_the_ai_promo(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.offer_first_look(cx);
+            view.offer_ai(cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
+    click(cx, window, "modal-cancel");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::FirstLook));
+    click(cx, window, "first-look-done");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
+}
+
+#[gpui_kit::test]
+fn the_first_look_comes_alone_when_the_ai_promo_stays_hidden(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world
+        .keys
+        .set(Provider::Claude, "sk-ant-test-12345678")
+        .unwrap();
+    let (_window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.offer_first_look(cx);
+            view.offer_ai(cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::FirstLook));
+}
+
+#[gpui_kit::test]
 fn the_ai_promo_can_be_hidden_for_good(cx: &mut TestAppContext) {
     let _world = start(cx);
     let (window, view) = open(cx, wide());

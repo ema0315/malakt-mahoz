@@ -106,23 +106,18 @@ private let turnLimit = 120
     }
 
     func limited(_ name: String, _ turn: Turn, _ work: @escaping @MainActor () async throws -> Void) async {
-        let job = Task { @MainActor in
+        Task { @MainActor in
             do { try await work() } catch { flaw("\(name): \(error.localizedDescription)") }
             turn.over = true
         }
         let end = Date(timeIntervalSinceNow: Double(turnLimit))
         while !turn.over, Date() < end { await pause(0.016) }
         guard !turn.over else { return }
-        job.cancel()
         flaw("\(name): stopped after \(turnLimit) seconds")
-    }
-
-    private func leaveIfStopped() async {
-        if Task.isCancelled { await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in } }
+        exit(1)
     }
 
     func flaw(_ text: String) {
-        guard !Task.isCancelled else { return }
         flaws.append(text)
         say("Navigation test flaw: \(text)" + (UIApplication.shared.applicationState == .active ? "" : ", not in front"))
         for page in views(window).compactMap({ $0 as? UIScrollView }) where page.contentSize.height > page.bounds.height {
@@ -162,7 +157,6 @@ private let turnLimit = 120
 
     @discardableResult
     private func wait(_ label: String, _ seconds: Int = 10, _ passed: () async -> Bool) async -> Bool {
-        await leaveIfStopped()
         let end = Date(timeIntervalSinceNow: Double(flaws.count - earlierFlaws > 8 ? min(seconds, 2) : seconds))
         repeat {
             if await passed() { return true }
@@ -174,7 +168,6 @@ private let turnLimit = 120
 
     private func pause(_ seconds: Double) async {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-        await leaveIfStopped()
     }
 
     private func reply<Value>(or missing: Value, _ ask: (@escaping (Value) -> Void) -> Void) async -> Value {
