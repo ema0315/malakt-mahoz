@@ -1154,26 +1154,24 @@ open class NativeTest {
         }
         val text = written("w8dk3r.txt") { it.write("名前はまだ無い。".toByteArray()) }
         val extra = written("p4r7wd.txt") { it.write("とんと見当がつかぬ".toByteArray()) }
-        on { talk.attach(listOf(picture, text, extra)) }
-        until { talk.files.size == 3 && talk.files.all { it.part != null } }
-        ui.onAllNodesWithTag("ファイルを外す").onLast().performClick()
-        until { talk.files.size == 2 }
-        on { m.startChat(bot) }
-        until { talk.form != null }
         say(bot, CAT)
-        assertTrue(talk.history.none { it.text("kind") == "files" })
         val kept = talk.id
         on { talk.attach(listOf(text)) }
         until { talk.files.singleOrNull()?.part != null }
         on { m.startChat(bot) }
         until { talk.form != null && talk.id != kept }
-        assertEquals(2, talk.files.size)
+        assertTrue(talk.files.isEmpty())
+        on { talk.attach(listOf(picture, text, extra)) }
+        until { talk.files.size == 3 && talk.files.all { it.part != null } }
+        ui.onAllNodesWithTag("ファイルを外す").onLast().performClick()
+        until { talk.files.size == 2 }
         on { m.openChat(bot, kept) }
         until { talk.form != null && talk.id == kept }
         assertEquals("w8dk3r.txt", talk.files.single().name)
         on { talk.drop(talk.files.single()) }
         on { m.startChat(bot) }
         until { talk.form != null && talk.id != kept }
+        assertEquals(2, talk.files.size)
         await("file:q7xk2m.png")
         capture("attached")
         say(bot, CAT)
