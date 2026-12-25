@@ -3502,6 +3502,25 @@ open class NativeTest : Screens() {
         on { layers.clear() }
     }
 
+    @Test fun waitingToSignInToGithubAndCancellingLeaveNothingWorking() {
+        open("AiGithub", "github-in")
+        ui.runOnUiThread {
+            m.github.signIn()
+            assertEquals(0, m.working)
+        }
+        await("github-waiting")
+        ui.runOnUiThread {
+            assertTrue(m.github.waiting)
+            assertEquals(0, m.working)
+        }
+        tap("github-cancel")
+        await("github-in")
+        ui.runOnUiThread {
+            assertFalse(m.github.waiting)
+            assertEquals(0, m.working)
+        }
+    }
+
     @Test fun aMessageSentAsTheScreenLocksIsKept() {
         knowPc()
         val bot = m.shell.rows("bots").first().text("id")

@@ -153,6 +153,8 @@ fn on_pc() -> MutexGuard<'static, BTreeMap<String, String>> {
 
 pub(crate) fn stop(id: &str) -> Result<()> {
     on_pc().remove(id);
+    #[cfg(feature = "stage")]
+    crate::stage::leave_sign_in(id);
     let running = live().contains(id);
     if running {
         stopped(id)?;
@@ -176,6 +178,10 @@ pub(crate) fn act(actor: impl FnMut(&Value) -> Value + 'static) {
 fn asked(ask: &Value) -> Result<Value> {
     #[cfg(test)]
     if let Some(reply) = ACTOR.with_borrow_mut(|actor| actor.as_mut().map(|play| play(ask))) {
+        return Ok(reply);
+    }
+    #[cfg(feature = "stage")]
+    if let Some(reply) = crate::stage::sign_in(ask) {
         return Ok(reply);
     }
     Ok(serde_json::from_str(&called(&ask.to_string())?)?)

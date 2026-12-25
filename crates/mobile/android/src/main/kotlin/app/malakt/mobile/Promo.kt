@@ -17,7 +17,7 @@ fun Mobile.promoteAi() {
     promoting = false
     val unread = runCatching { connections.read(profile) }.isFailure
     if (mirrored || unread || base.optBoolean("aiPromoHidden") || window.place.kind == "bot" || Seat(this).served().ready) return
-    layers.dialog("AI で楽々タスク管理") { layer -> Promo(this@promoteAi, layer) }
+    layers.dialog("あなただけのボットです") { layer -> Promo(this@promoteAi, layer) }
 }
 
 @Composable
