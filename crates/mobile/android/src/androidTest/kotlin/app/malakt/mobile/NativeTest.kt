@@ -626,6 +626,12 @@ open class NativeTest {
         val talk = m.talk(m.base.text("mainBotId"))
         assertEquals("q7xk2m", m.drafts[talk.draft])
         capture("attached")
+        on {
+            drafts.save()
+            drafts.load(profile)
+        }
+        assertEquals(listOf(place, comment), talk.about.map { it.text("url") })
+        assertEquals("q7xk2m", m.drafts[talk.draft])
         ui.onNodeWithTag("drop:$place").assertContentDescriptionEquals("ワークスペースを外す")
         ui.onNodeWithTag("drop:$comment").assertContentDescriptionEquals("コメントを外す")
         tap("drop:$place")
