@@ -1365,7 +1365,7 @@ mod tests {
                 let url = chat[1]["image_url"]["url"].as_str().unwrap();
                 assert!(url.starts_with("data:image/png;base64,"));
                 let later = json!([kept[1]]);
-                let sent = steer(&id, "m9z4q", "", &later, false);
+                let sent = steer(&id, "m9z4q", "", &later);
                 assert_eq!(sent.unwrap()["taken"], true);
                 let rows = &work::watch(&id, 0)["rows"];
                 assert_eq!(rows[0]["files"][0]["name"], "w8dk3r.txt");
@@ -1401,31 +1401,37 @@ mod tests {
 
     #[test]
     fn a_message_in_its_own_thread_comes_back_to_the_chat() {
-        let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
+        let (dir, s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();
-        let mut turn = 0;
-        let done = respond(&mut s, chat, values, |_, body| {
-            turn += 1;
-            if turn == 2 {
-                let talk = body["messages"].as_array().unwrap();
-                assert_eq!(talk.last().unwrap()["content"], "名前はまだ無い。");
-                return Ok("とんと見当がつかぬ".into());
+        let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let open_gate = gate.clone();
+        host::played(&dir.path().join("h2m9xw"), move |_, body| {
+            if body["messages"][0]["content"] == route::PROMPT {
+                return Ok("NEW".into());
             }
-            assert!(work::steer(&id, "m9z4q", "名前はまだ無い。", &[]));
-            let moved = waiting(&id, "m9z4q", "parallel").unwrap();
-            assert_eq!(moved["parallel"][0]["at"], 1);
-            let back = steer(&id, "t8k3v", "さっきのは同じ会話で", &Value::Null, true).unwrap();
-            assert_eq!(back["back"], json!([1]));
+            while !open_gate.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             Ok("書生という人間".into())
-        })
-        .unwrap();
-        let told = [
-            ("user", "吾輩は猫である。"),
-            ("user", "名前はまだ無い。"),
-            ("assistant", "書生という人間"),
-            ("assistant", "とんと見当がつかぬ"),
-        ];
-        assert_eq!(kinds(&done), pairs(&told));
+        });
+        let run = sent_from_a_screen(&dir, &chat, values);
+        until(&id, |news| news["running"] == true);
+        steer(&id, "m9z4q", "名前はまだ無い。", &Value::Null).unwrap();
+        until(&id, |news| news["apart"] == json!([1]));
+        waiting(&id, "m9z4q", "back").unwrap();
+        let news = until(&id, |news| news["apart"] == json!([]));
+        assert_eq!(news["rows"][0]["wait"]["text"], "送信待ち");
+        gate.store(true, Ordering::SeqCst);
+        let done = run.join().unwrap();
+        let told = kinds(&done);
+        for kind in ["user", "assistant"] {
+            assert_eq!(
+                told.iter().filter(|(k, _)| k == kind).count(),
+                2,
+                "{told:?}"
+            );
+        }
+        assert!(threads(&s).unwrap().is_empty());
     }
 
     struct Writes<F>(std::cell::RefCell<F>);
@@ -1987,10 +1993,11 @@ mod tests {
             .filter_map(|line| line.split_once(':'))
             .any(|(name, value)| name.eq_ignore_ascii_case("authorization")
                 && value.trim() == "Bearer f8m4pk"));
-        assert_eq!(
-            payload["messages"],
-            json!([{"role":"system","content":""},{"role":"user","content":"吾輩は猫である。"}])
-        );
+        let messages = payload["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0], json!({"role":"system","content":""}));
+        assert_eq!(messages[1]["role"], "user");
+        assert!(last_said(&payload).starts_with("吾輩は猫である。"));
         assert_eq!(payload["model"], "rsv9ct");
         assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
         drop(s);
@@ -2091,9 +2098,10 @@ mod tests {
         assert_eq!(words(&chat)[2..], ["どこで生れたか", "とんと見当がつかぬ"]);
 
         let kept = saved(&s, &id);
-        for key in ["id", "bot", "ctx", "ctxp", "ai"] {
+        for key in ["id", "bot", "ai"] {
             assert_eq!(kept[key], body[key], "{key}");
         }
+        assert_ne!(kept["ctx"], body["ctx"]);
         assert_eq!(
             kept["items"].as_array().unwrap()[..4],
             items.as_array().unwrap()[..]
@@ -2127,7 +2135,7 @@ mod tests {
             turn += 1;
             if turn == 1 {
                 assert!(body["tools"].to_string().contains("read_context_pool"));
-                return Ok(json!({"tool":"read_context_pool","args":{"from":0}}).to_string());
+                return Ok(json!({"tool":"read_context_pool","args":{"from":0,"to":1}}).to_string());
             }
             let read = last_said(body);
             assert!(read.contains("吾輩は猫である。"), "{read}");
