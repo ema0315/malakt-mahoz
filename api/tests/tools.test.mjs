@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile, NodeHost } from "@typespec/compiler";
-import { toolsOf, toolsJson, GROUPS } from "../tools.mjs";
+import { toolsOf, toolsJson, talkOf, talkJson, GROUPS } from "../tools.mjs";
 import { has, namespace } from "../lib.js";
 
 const api = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -163,4 +163,44 @@ test("a doc written over several lines is joined into one line", async () => {
 test("tools.json is the tools list as indented json with a trailing newline", () => {
   const tools = [{ name: "q7xk2mvp", group: "data" }];
   assert.equal(toolsJson(tools), `${JSON.stringify({ tools }, null, 2)}\n`);
+});
+
+test("the talk commands built from main.tsp are the ones in generated/talk.json and are not tools", async () => {
+  const program = await compile(NodeHost, join(api, "main.tsp"), { noEmit: true });
+  const { commands, failures } = talkOf(program);
+  assert.deepEqual(failures, []);
+  assert.equal(talkJson(commands), await readFile(join(api, "generated", "talk.json"), "utf8"));
+  const names = new Set(toolsOf(program).tools.map((tool) => tool.name));
+  assert.deepEqual(commands.filter((command) => names.has(command.name)), []);
+});
+
+test("a talk command has a schema for what it returns", async () => {
+  const program = await compileSource(`
+using Malakt;
+namespace Malakt.Talk {
+  model Seen { version: int64; }
+  @doc("q7xk2mvp") op k3vb8wza(chat: string): Seen;
+  @doc("r9tn4hce") op x8hc5ljn(): void;
+}
+`);
+  const { commands, failures } = talkOf(program);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(commands, [
+    {
+      name: "k3vb8wza",
+      description: "q7xk2mvp",
+      input_schema: {
+        type: "object",
+        properties: { chat: { type: "string" } },
+        required: ["chat"],
+        additionalProperties: false,
+      },
+      output_schema: { type: "object", properties: { version: { type: "integer" } }, required: ["version"] },
+    },
+    {
+      name: "x8hc5ljn",
+      description: "r9tn4hce",
+      input_schema: { type: "object", properties: {}, required: [], additionalProperties: false },
+    },
+  ]);
 });
