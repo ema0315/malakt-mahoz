@@ -70,8 +70,8 @@ class Traffic(private val m: Mobile, private val artifact: String) {
         answer(done.text("script"))
     }
 
-    fun decide(origin: String, allowed: Boolean, cert: String) = m.run {
-        told = ask("decide", "origin" to origin, "allowed" to allowed, "cert" to cert.ifEmpty { null })
+    fun decide(origin: String, allowed: Boolean, cert: String, only: String? = null) = m.run {
+        told = ask("decide", "origin" to origin, "allowed" to allowed, "cert" to cert.ifEmpty { null }, "only" to only)
         val ready = waits.filter { it.origin == origin }
         waits.removeAll(ready)
         for (wait in ready) m.run { go(wait.n, wait.text, wait.answer) }
@@ -199,11 +199,11 @@ private fun Panel(m: Mobile, traffic: Traffic) {
                     if (m.writes) RemoveX("許可を取り消す", "net-forget:$origin") { traffic.forget(origin) }
                 }
                 Wrap(Modifier.fillMaxWidth(), end = true) {
-                    CertButton(m, traffic, host.text("cert"), "net-cert:$origin", pick) { traffic.decide(origin, open, it) }
+                    CertButton(m, traffic, host.text("cert"), "net-cert:$origin", pick) { traffic.decide(origin, open, it, "cert") }
                     Btn(
                         if (open) "許可" else "拒否", fill = Fill.Ghost, size = Big.S, tint = if (open) null else C.danger,
                         tip = if (open) "拒否にする" else "許可にする", tag = "net-state:$origin", enabled = m.writes,
-                    ) { traffic.decide(origin, !open, host.text("cert")) }
+                    ) { traffic.decide(origin, !open, host.text("cert"), "allowed") }
                 }
             }
         }
