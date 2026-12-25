@@ -337,7 +337,7 @@ impl Session {
             place,
             workspace: self.workspace.clone(),
             mark: None,
-            rewrites: None,
+            row: None,
             errand: self.errand.take(),
         })
     }
