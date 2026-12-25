@@ -10,6 +10,10 @@ run = "cargo run -p malakt-mahoz"
 description = "アプリを起動する（リリースビルド）"
 run = "cargo run --release -p malakt-mahoz"
 
+[tasks.first-run]
+description = "空のデータで、初回起動の状態のアプリを開く（リリースビルド）。閉じるとそのデータは消える"
+run = "node scripts/first-run.mjs"
+
 [tasks.tui]
 description = "ターミナル版を起動する（リリースビルド）。mise run tui -- <コマンド> でコマンドを渡せる"
 run = "cargo run --release --locked -p malakt-tui --"

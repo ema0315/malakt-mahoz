@@ -56,6 +56,7 @@ pub enum Modal {
     Notices,
     Ticket(Id),
     Appearance,
+    FirstLook,
     AiPromo,
     Stats(Option<Id>),
     ProfileIcon(String),
@@ -709,8 +710,9 @@ pub struct MainView {
     agents_sought: Option<Task<()>>,
     agents_known: bool,
     agents_started: bool,
+    first_look_waiting: bool,
     pub ai_promo_never: bool,
-    pub(crate) ai_promo_focus: bool,
+    pub(crate) dialog_focus: bool,
     pub sidebar_hidden: bool,
     pub sidebar_turns: usize,
     pub sort_turns: usize,
@@ -975,6 +977,7 @@ impl MainView {
                     return;
                 }
                 this.finish_naming_task(cx);
+                this.show_first_look(cx);
                 let place = this.ai_place();
                 let workspace = match &this.nav {
                     Nav::Workspace(id) => Some(id.clone()),
@@ -1443,8 +1446,9 @@ impl MainView {
             agents_sought: None,
             agents_known: false,
             agents_started: false,
+            first_look_waiting: false,
             ai_promo_never: false,
-            ai_promo_focus: false,
+            dialog_focus: false,
             sidebar_hidden: false,
             sidebar_turns: 0,
             sort_turns: 0,
@@ -6200,6 +6204,22 @@ impl MainView {
         cx.notify();
     }
 
+    pub fn offer_first_look(&mut self, cx: &mut Context<Self>) {
+        self.first_look_waiting = true;
+        cx.notify();
+    }
+
+    fn show_first_look(&mut self, cx: &mut Context<Self>) {
+        if !self.first_look_waiting || self.ai_promo_waiting || self.modal != Modal::None {
+            return;
+        }
+        self.first_look_waiting = false;
+        self.fonts = crate::theme::fonts(cx);
+        self.modal = Modal::FirstLook;
+        self.dialog_focus = true;
+        cx.notify();
+    }
+
     pub fn offer_ai(&mut self, cx: &mut Context<Self>) {
         self.ai_promo_waiting = true;
         self.check_ai_promo(cx);
@@ -6222,6 +6242,11 @@ impl MainView {
     }
 
     fn check_ai_promo(&mut self, cx: &mut Context<Self>) {
+        self.decide_ai_promo(cx);
+        self.show_first_look(cx);
+    }
+
+    fn decide_ai_promo(&mut self, cx: &mut Context<Self>) {
         if !self.ai_promo_waiting || !self.unlocked(cx) {
             return;
         }
@@ -6267,7 +6292,7 @@ impl MainView {
         if !self.ai_open {
             self.ai_promo_never = false;
             self.modal = Modal::AiPromo;
-            self.ai_promo_focus = true;
+            self.dialog_focus = true;
             cx.notify();
         }
     }

@@ -73,6 +73,7 @@ fn main() {
         std::process::exit(0);
     }
     malakt_mahoz::crash::record(&path);
+    let first = malakt_core::home::never_used(&malakt_core::home::base_dir(), &path);
     let store = match malakt_core::Store::open(&path) {
         Ok(store) => store,
         Err(error) => {
@@ -126,6 +127,9 @@ fn main() {
                             view.error = Some(error.clone().into());
                         }
                         view.start_mcp_http_at_launch(cx);
+                        if first {
+                            view.offer_first_look(cx);
+                        }
                         view.offer_ai(cx);
                     })
                 })
