@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.Instrumentation
 import android.content.ContentValues
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
@@ -15,6 +16,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import java.io.File
 import java.time.ZoneId
 import java.util.Locale
@@ -130,7 +133,23 @@ abstract class Screens {
     }
 
     protected open fun turn() {
-        ui.runOnUiThread { ui.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        val upright = ui.activity
+        runner.runOnMainSync { upright.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        awaitTheScreenMadeAfter(upright)
+    }
+
+    private fun awaitTheScreenMadeAfter(earlier: Main) {
+        val since = SystemClock.uptimeMillis()
+        var made = false
+        while (!made) {
+            assertTrue("the screen was not made again", SystemClock.uptimeMillis() - since < WAIT)
+            Thread.sleep(10)
+            runner.runOnMainSync {
+                made = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).any {
+                    it is Main && it !== earlier && it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                }
+            }
+        }
     }
 
     protected fun services(): List<JSONObject> {
