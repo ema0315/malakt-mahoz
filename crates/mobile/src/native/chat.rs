@@ -1877,7 +1877,7 @@ mod tests {
         let id = says(&mut s, &bot, None, Value::Null, said).unwrap()["id"].clone();
         let id = id.as_str().unwrap();
         let done = says(&mut s, &bot, Some(id), Value::Null, |_, _| {
-            react(&mut Store::open(&path)?, id, &bot, 1, "❤️")?;
+            react(&mut Store::open(&path)?, id, &bot, (1, ""), "❤️")?;
             Ok("fj48a6".into())
         })
         .unwrap();
