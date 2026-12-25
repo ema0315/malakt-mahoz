@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
+use malakt_core::ai_usage::{Spent, UsageRow};
+use malakt_core::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -227,6 +230,96 @@ impl Meter {
             .fold(0., f64::max)
             .clamp(0., 100.)
     }
+}
+
+pub const GAP: Duration = Duration::from_secs(60);
+pub const SETTLE: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum How {
+    Now,
+    See,
+    Open,
+    Retry,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Reading {
+    pub meter: Option<Meter>,
+    pub fault: Option<String>,
+    pub note: Option<String>,
+    pub at: Option<Instant>,
+    pub due: Option<Instant>,
+    pub loading: bool,
+    pub again: bool,
+}
+
+impl Reading {
+    pub fn wants(&self, how: How, now: Instant) -> bool {
+        match (how, self.at) {
+            (How::Now, _) => false,
+            (How::Retry, _) => true,
+            _ if self.loading => false,
+            (_, None) => true,
+            (How::See, Some(_)) => self.due.is_some_and(|due| now >= due),
+            (How::Open, Some(at)) => now.saturating_duration_since(at) >= GAP,
+        }
+    }
+
+    pub fn used(&mut self, now: Instant) -> Option<Duration> {
+        if self.due.is_some() {
+            return None;
+        }
+        let wait = self.at.map_or(SETTLE, |at| {
+            GAP.saturating_sub(now.saturating_duration_since(at))
+                .max(SETTLE)
+        });
+        self.due = Some(now + wait);
+        Some(wait)
+    }
+
+    pub fn begin(&mut self) -> bool {
+        self.again = self.loading;
+        !std::mem::replace(&mut self.loading, true)
+    }
+
+    pub fn took(&mut self, read: Result<Meter, (String, Option<String>)>, now: Instant) {
+        self.at = Some(now);
+        self.loading = false;
+        match read {
+            Ok(meter) => (self.meter, self.fault, self.note) = (Some(meter), None, None),
+            Err((fault, note)) => (self.fault, self.note) = (Some(fault), note),
+        }
+    }
+
+    pub fn show(&self, gauge: &mut crate::gauge::Gauge, now: Instant) {
+        gauge.meter = self.meter.clone();
+        gauge.fault = self.fault.clone();
+        gauge.note = self.note.clone();
+        gauge.loading |= self.loading || self.at.is_none();
+        let due = self.due.map(|due| due.saturating_duration_since(now));
+        gauge.again = due.map(|left| left.as_secs() + 1);
+    }
+}
+
+pub fn record(store: &Store, service: &str, model: &str, tokens: &Tokens) -> Result<(), String> {
+    let spent = Spent {
+        input: tokens.input,
+        output: tokens.output,
+        cache_read: tokens.cache_read,
+        cache_write: tokens.cache_write,
+        reported: tokens.cost,
+    };
+    store
+        .add_ai_usage(&crate::gauge::today(), service, model, &spent)
+        .map_err(|e| format!("API 料金を記録できませんでした: {e}"))
+}
+
+pub fn recorded(store: &Store, service: &str) -> Result<Vec<UsageRow>, String> {
+    store
+        .ai_usage_since(service, &crate::gauge::month_start())
+        .map_err(|e| format!("API 料金の記録を読めませんでした: {e}"))
 }
 
 pub fn window_label(minutes: i64) -> String {
@@ -898,6 +991,100 @@ pub fn antigravity_meter(output: &str) -> Result<Meter, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TICK: Duration = Duration::from_millis(1);
+
+    fn empty() -> Meter {
+        Meter {
+            service: "q7xk2mvp".into(),
+            plan: None,
+            windows: Vec::new(),
+            spend: None,
+            page: String::new(),
+        }
+    }
+
+    fn read_at(at: Instant) -> Reading {
+        let mut reading = Reading::default();
+        reading.took(Err(("q7xk2mvp".into(), None)), at);
+        reading
+    }
+
+    #[test]
+    fn a_meter_is_read_at_first_and_again_after_the_gap() {
+        let at = Instant::now();
+        let first = Reading::default();
+        let wants = |reading: &Reading, now| {
+            [How::Now, How::See, How::Open, How::Retry].map(|how| reading.wants(how, now))
+        };
+        assert_eq!(wants(&first, at), [false, true, true, true]);
+        let read = read_at(at);
+        assert_eq!(wants(&read, at + GAP - TICK), [false, false, false, true]);
+        assert_eq!(wants(&read, at + GAP), [false, false, true, true]);
+    }
+
+    #[test]
+    fn a_reply_is_followed_by_one_reading_after_it_settles() {
+        let at = Instant::now();
+        assert_eq!(Reading::default().used(at), Some(SETTLE));
+        let mut read = read_at(at);
+        assert_eq!(read.used(at), Some(GAP));
+        assert_eq!(read.used(at + SETTLE), None);
+        assert!(!read.wants(How::See, at + GAP - TICK));
+        assert!(read.wants(How::See, at + GAP));
+        for (after, wait) in [
+            (GAP - SETTLE - TICK, SETTLE + TICK),
+            (GAP - SETTLE, SETTLE),
+            (GAP - SETTLE + TICK, SETTLE),
+        ] {
+            assert_eq!(read_at(at).used(at + after), Some(wait));
+        }
+    }
+
+    #[test]
+    fn a_reading_asked_while_loading_is_repeated_once() {
+        let mut reading = Reading::default();
+        assert!(reading.begin());
+        assert!(!reading.wants(How::Open, Instant::now()));
+        assert!(!reading.begin());
+        assert!(reading.again);
+        reading.took(Ok(empty()), Instant::now());
+        assert!(reading.begin());
+        assert!(!reading.again);
+    }
+
+    #[test]
+    fn a_failed_reading_keeps_the_last_meter() {
+        let now = Instant::now();
+        let mut reading = Reading::default();
+        let mut gauge = crate::gauge::Gauge::of(Provider::Local);
+        reading.show(&mut gauge, now);
+        assert!(gauge.loading && gauge.again.is_none());
+        reading.took(Ok(empty()), now);
+        reading.took(Err(("q7xk2mvp".into(), Some("k3vn8rtc".into()))), now);
+        reading.used(now);
+        let mut gauge = crate::gauge::Gauge::of(Provider::Local);
+        reading.show(&mut gauge, now);
+        assert!(gauge.meter.is_some() && !gauge.loading);
+        assert_eq!(gauge.fault.as_deref(), Some("q7xk2mvp"));
+        assert_eq!(gauge.note.as_deref(), Some("k3vn8rtc"));
+        assert_eq!(gauge.again, Some(GAP.as_secs() + 1));
+    }
+
+    #[test]
+    fn a_recorded_reply_is_read_back_for_its_service() {
+        let store = Store::open_in_memory().unwrap();
+        let tokens = Tokens {
+            input: 12,
+            output: 30,
+            ..Tokens::default()
+        };
+        record(&store, "openai", "q7xk2mvp", &tokens).unwrap();
+        let rows = recorded(&store, "openai").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].model, "q7xk2mvp");
+        assert!(recorded(&store, "mistral").unwrap().is_empty());
+    }
 
     #[test]
     fn claude_usage_counts_cache_reads_and_writes_apart() {
