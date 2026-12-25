@@ -50,6 +50,7 @@ pub(super) struct Peers {
 pub(super) struct Asked {
     pub rows: Vec<Value>,
     pub output: Value,
+    pub worked: bool,
 }
 
 struct Job {
@@ -293,6 +294,7 @@ impl Peers {
                     let why = why.to_string();
                     malakt_ai::brief(&why).to_owned()
                 });
+                asked.worked |= why.is_none();
                 let state = if why.is_some() { "failed" } else { "done" };
                 let shown = row(&wanted[at], state, why.as_deref(), json!([from, until]));
                 work::step(turn, Some(steps[at]), &shown);
@@ -638,5 +640,46 @@ mod tests {
         room.ask(&talks, vec![ask, "書生という人間".into()]);
         let kept = room.s.ai_usage_since("anthropic", "").unwrap();
         assert_eq!((kept[0].model.as_str(), kept[0].input), ("n3v8qd", 7));
+    }
+
+    #[test]
+    fn the_same_request_that_keeps_failing_ends_the_talk() {
+        let room = room();
+        let mut s = room.s;
+        let original = open(&s, &room.own.id, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();
+        values.extend(room.values);
+        let talks = talks(mpsc::channel().0, |_| "ニャーニャー".into());
+        let wrong = call(json!({"bot_id": "h3nd8wzr", "message": "薄暗い"}));
+        let mut asked = 0;
+        let ended = respond_with(&mut s, original, values, Some(&talks), |_, _| {
+            asked += 1;
+            Ok(wrong.clone())
+        });
+        assert_eq!(asked, super::super::SAME_FAILURES);
+        assert_eq!(ended.unwrap_err().to_string(), super::super::STUCK);
+    }
+
+    #[test]
+    fn a_stopped_talk_does_not_wait_for_the_reply_of_the_service() {
+        let room = room();
+        let mut s = room.s;
+        let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", service.local_addr().unwrap());
+        let mut values = room.values;
+        values.remove("bots");
+        values.insert("provider".into(), "local".into());
+        values.insert("endpoint".into(), url);
+        let original = open(&s, &room.own.id, None, None, None).unwrap();
+        let id = original["id"].as_str().unwrap().to_owned();
+        let user = std::thread::spawn(move || {
+            let (asked, _) = service.accept().unwrap();
+            stop(&id).unwrap();
+            (service, asked)
+        });
+        let said = "吾輩は猫である。".to_owned();
+        let ended = super::super::alone(&mut s, original, &values, said, &crate::web());
+        assert_eq!(ended.unwrap_err().to_string(), STOPPED);
+        drop(user.join().unwrap());
     }
 }
