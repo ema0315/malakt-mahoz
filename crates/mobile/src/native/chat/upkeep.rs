@@ -159,7 +159,6 @@ mod tests {
         };
         let made = edit_task(&mut s, &task.id, &values(), false, read, &reach).unwrap();
         assert_eq!(made, json!({"changed": true, "bot": "as5f1x"}));
-        drop(reach);
         assert!(bodies[0].contains("吾輩は猫である。") && bodies[0].contains("q6gcs2"));
         assert!(bodies[0].contains(upkeep::ARRANGE_PLACE));
         let now = s.task(&task.id).unwrap();
@@ -201,7 +200,6 @@ mod tests {
         });
         let read = |_: &Store, _: &Linked, _: &Values| -> Result<String, String> { unreachable!() };
         edit_task(&mut s, &task.id, &values(), true, read, &reach).unwrap();
-        drop(reach);
         assert!(bodies[0].contains("q8ewg3") && bodies[0].contains("z5kd2a"));
         let now = s.task(&task.id).unwrap();
         assert_eq!(now.status, Status::Cancelled);
