@@ -211,6 +211,8 @@ private struct SettingsBody: View {
         }
         .coordinateSpace(name: "settings")
         .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in spots.goal = "" })
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { _ in spots.goal = "" }
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { _ in spots.goal = "" }
         .accessibilityIdentifier("settings")
     }
 

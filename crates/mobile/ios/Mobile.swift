@@ -930,7 +930,7 @@ private let earlierKeys: [String: String] = [
         nameProfile(key, name)
         prefs.set(key, forKey: "current")
         sync.cancel()
-        remote.rest(true)
+        let rested = remote.rest(true)
         remote.forget()
         plan.stop()
         github.cancel()
@@ -965,6 +965,10 @@ private let earlierKeys: [String: String] = [
         dress()
         if !locked {
             try drafts.load(key)
+            if proven {
+                await rested.value
+                try await reach(key)
+            }
             if proven || !mirrored { try await load() }
             if mirrored { follow() } else { movePhoto() }
         }

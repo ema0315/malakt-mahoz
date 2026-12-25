@@ -48,7 +48,7 @@ suspend fun Mobile.reach(key: String) {
     fun waits() = if (news.optBoolean("bare")) news.text("why").isEmpty() else news.optLong("at") == 0L
     while (!news.optBoolean("open") && waits() && news.text("state") != "refused" && left-- > 0) {
         delay(200)
-        news = send(far("info"), key)
+        news = send(if (news.text("state") == "closed") far("open", "secret" to pcSecret(), "lock" to true) else far("info"), key)
     }
 }
 

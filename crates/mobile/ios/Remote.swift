@@ -162,7 +162,8 @@ func linked(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(en
 
     func ease() { if users == 0 || !m.awake { rest(false) } }
 
-    func rest(_ now: Bool) { Task { [m = m] in _ = try? await m.send(linked("rest", ["now": now])) } }
+    @discardableResult
+    func rest(_ now: Bool) -> Task<Void, Never> { Task { [m = m] in _ = try? await m.send(linked("rest", ["now": now])) } }
 
     func push(_ pc: String, _ what: String, _ entries: [String: Any?]) {
         let box = boxes[pc] ?? Outbox(m, pc)
