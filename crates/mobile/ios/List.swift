@@ -689,7 +689,7 @@ private struct QuickAdd: View {
         let due = quick.obj("due")
         VStack(alignment: .leading, spacing: s(2)) {
             HStack(spacing: s(2)) {
-                Entry(drafts[key], hint: "タスクを追加…", tag: "quick-add", icon: "plus", focus: focus, done: add) { drafts[key] = $0 }
+                Entry(drafts[key], hint: "タスクを追加…", tip: "タスクを追加", tag: "quick-add", icon: "plus", focus: focus, done: add) { drafts[key] = $0 }
                 Btn("追加", fill: .primary, tag: "quick-submit", enabled: !drafts[key].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, run: add)
             }
             Wrap(gap: s(1)) {

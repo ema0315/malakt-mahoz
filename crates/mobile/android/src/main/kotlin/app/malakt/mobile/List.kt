@@ -497,7 +497,7 @@ private fun QuickAdd(m: Mobile, window: Window, scope: String, list: JSONObject)
         Modifier.fillMaxWidth().background(C.muted.copy(alpha = .3f)).padding(horizontal = s(3), vertical = s(2)), Arrangement.spacedBy(s(2)),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
-            Entry(text, { m.drafts[key] = it }, Modifier.weight(1f), "タスクを追加…", tag = "quick-add", icon = "plus", done = add)
+            Entry(text, { m.drafts[key] = it }, Modifier.weight(1f), "タスクを追加…", tip = "タスクを追加", tag = "quick-add", icon = "plus", done = add)
             Btn("追加", fill = Fill.Primary, tag = "quick-submit", enabled = text.isNotBlank(), run = add)
         }
         Wrap(gap = s(1)) {

@@ -249,6 +249,10 @@ pub fn run(what: &str) -> Result<Value> {
             }
             let _ = joining.answer.send(device);
         }
+        "reset" => {
+            room.kept.clear();
+            (room.deep, room.local, room.model) = (false, false, 0);
+        }
         "print" => room.print(),
         "cut" => room.known.iter().for_each(|key| host.cut(&key_text(key))),
         _ => bail!("この操作はありません"),
