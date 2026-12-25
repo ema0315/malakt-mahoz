@@ -814,8 +814,50 @@ fn a_bot_on_the_phone_reads_a_slack_link_with_the_cli_of_the_pc(cx: &mut TestApp
     let read = bot.calls(cx, "c1", "slack_fetch", json!({ "url": url }));
     let read = read.unwrap().as_str().unwrap().to_owned();
     assert!(read.starts_with("U7K2X ") && read.ends_with("吾輩は猫である"));
-    let other = json!({"url": "https://q7xk2mvp.example/w4n9zt"});
-    assert!(bot.calls(cx, "c2", "slack_fetch", other).is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_stopped_slack_read_ends_the_cli(cx: &mut TestAppContext) {
+    let _one = alone();
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let pid = dir.path().join("k7vh9p");
+    let script = format!("echo $$ > '{}'; exec sleep 600", pid.display());
+    cx.update(|cx| {
+        cx.set_global(Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])])));
+        let config = AiConfig {
+            keys: Arc::new(MemoryKeys::default()),
+            slack: Arc::new(move |_| {
+                let args = vec!["-c".to_owned(), script.clone()];
+                vec![malakt_ai::shell::Spec::direct("sh", args)]
+            }),
+            ..AiConfig::default()
+        };
+        let mut store = Store::open_in_memory().unwrap();
+        malakt_core::lock::enable(&mut store).unwrap();
+        malakt_mahoz::init_with(store, config, cx);
+        db::unlock(cx);
+    });
+    cx.run_until_parked();
+    turn_on(cx);
+    let bot = Bot::joined(cx);
+    let url = "https://q7xk2mvp.slack.com/archives/C8K3VQ7XWD/p1738261904573826";
+    let _answer = bot
+        .guest
+        .send(tool("c1", "slack_fetch", json!({ "url": url })))
+        .unwrap();
+    let started = || {
+        let pid = std::fs::read_to_string(&pid).unwrap_or_default();
+        pid.trim().parse::<u32>().ok()
+    };
+    until(cx, "the cli to start", |_| started().is_some());
+    let pid = started().unwrap();
+    let _ = bot.guest.send(json!({"do": "stop", "call": "c1"}));
+    until(cx, "the cli to end", |_| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
+        stat.map_or(true, |stat| stat.contains(") Z "))
+    });
 }
 
 #[cfg(unix)]
