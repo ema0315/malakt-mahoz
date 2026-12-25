@@ -667,6 +667,11 @@ mod tests {
     use crate::TaskDraft;
 
     fn base() -> Data {
+        static BASE: std::sync::OnceLock<Data> = std::sync::OnceLock::new();
+        BASE.get_or_init(made).clone()
+    }
+
+    fn made() -> Data {
         let mut s = Store::open_in_memory().unwrap();
         let ws = s.create_workspace(None, "場所").unwrap();
         s.create_person("担当", false).unwrap();

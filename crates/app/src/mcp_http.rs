@@ -497,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_port_that_is_already_taken() {
+    fn a_fixed_port_that_is_taken_is_refused_and_opens_once_free() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("data.sqlite3");
         let _store = Store::open(&path).unwrap();
@@ -526,9 +526,26 @@ mod tests {
         assert!(!text.contains("os error"), "{text}");
         assert_eq!(slot.port(), None);
 
+        drop(taken);
+        assert_eq!(open_once_free(&slot, &path, &fixed), busy);
+        assert_eq!(slot.port(), Some(busy));
+        slot.close();
+        assert_eq!(slot.port(), None);
+        wait_until_refused(busy);
+    }
+
+    #[test]
+    fn an_automatic_port_avoids_a_taken_one_and_stays_when_a_fixed_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let _store = Store::open(&path).unwrap();
+        let slot = Slot::default();
+        let taken = bind_outside_ephemeral_ports();
+        let busy = taken.local_addr().unwrap().port();
         let auto = Config {
+            autostart: false,
             mode: PortMode::Auto,
-            ..fixed
+            port: busy,
         };
         let port = slot.open(&path, &auto).unwrap();
         assert_ne!(port, busy);
@@ -537,14 +554,26 @@ mod tests {
         assert_eq!(post(port, "", &ping).0, 200);
         assert_eq!(slot.open(&path, &auto).unwrap(), port);
 
+        let fixed = Config {
+            mode: PortMode::Fixed,
+            ..auto
+        };
         assert!(slot.open(&path, &fixed).is_err());
         assert_eq!(slot.port(), Some(port));
         assert_eq!(post(port, "", &ping).0, 200);
+    }
 
+    #[test]
+    fn a_port_taken_by_this_app_is_told_as_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let _store = Store::open(&path).unwrap();
+        let slot = Slot::default();
         let other = Http::start(path.clone(), 0).unwrap();
         let theirs = Config {
+            autostart: false,
+            mode: PortMode::Fixed,
             port: other.port(),
-            ..fixed
         };
         assert_eq!(
             slot.open(&path, &theirs).unwrap_err(),
@@ -553,9 +582,27 @@ mod tests {
                 ours: true
             }
         );
-        drop(other);
+    }
 
+    #[test]
+    fn a_taken_port_is_refused_soon_after_closing_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let _store = Store::open(&path).unwrap();
+        let slot = Slot::default();
+        let taken = bind_outside_ephemeral_ports();
+        let busy = taken.local_addr().unwrap().port();
+        let auto = Config {
+            autostart: false,
+            mode: PortMode::Auto,
+            port: busy,
+        };
+        slot.open(&path, &auto).unwrap();
         slot.close();
+        let fixed = Config {
+            mode: PortMode::Fixed,
+            ..auto
+        };
         let started = Instant::now();
         assert_eq!(
             slot.open(&path, &fixed).unwrap_err(),
@@ -565,12 +612,5 @@ mod tests {
             }
         );
         assert!(started.elapsed() < Duration::from_secs(3));
-
-        drop(taken);
-        assert_eq!(open_once_free(&slot, &path, &fixed), busy);
-        assert_eq!(slot.port(), Some(busy));
-        slot.close();
-        assert_eq!(slot.port(), None);
-        wait_until_refused(busy);
     }
 }

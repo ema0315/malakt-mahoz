@@ -115,9 +115,32 @@ impl Drop for Moving {
     }
 }
 
+type Job = Box<dyn FnOnce() + Send>;
+
+trait Clock: Send + Sync {
+    fn now(&self) -> Instant;
+    fn after(&self, wait: Duration, job: Job);
+}
+
+struct Real;
+
+impl Clock for Real {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn after(&self, wait: Duration, job: Job) {
+        std::thread::spawn(move || {
+            std::thread::sleep(wait);
+            job();
+        });
+    }
+}
+
 pub(super) struct Live {
     pc: Pc,
     keys: Keys,
+    clock: Arc<dyn Clock>,
     guest: Mutex<Option<Arc<Guest>>>,
     seen: Mutex<Seen>,
     news: Condvar,
@@ -126,9 +149,17 @@ pub(super) struct Live {
 
 impl Live {
     pub fn start(pc: Pc, keys: Keys) -> Arc<Self> {
-        let live = Arc::new(Self {
+        let live = Self::new(pc, keys, Arc::new(Real));
+        let kept = live.clone();
+        std::thread::spawn(move || kept.keep());
+        live
+    }
+
+    fn new(pc: Pc, keys: Keys, clock: Arc<dyn Clock>) -> Arc<Self> {
+        Arc::new(Self {
             pc,
             keys,
+            clock,
             guest: Mutex::new(None),
             seen: Mutex::new(Seen {
                 revision: 1,
@@ -158,10 +189,7 @@ impl Live {
             }),
             news: Condvar::new(),
             saying: Mutex::default(),
-        });
-        let kept = live.clone();
-        std::thread::spawn(move || kept.keep());
-        live
+        })
     }
 
     pub fn uses(&self, keys: &Keys) -> bool {
@@ -258,12 +286,14 @@ impl Live {
         let live = self.clone();
         self.after(CALM, turn, move |seen| {
             let pressed = std::mem::take(&mut seen.pressed);
-            let due = seen.done_at.is_none_or(|at| at.elapsed() >= DONE_EVERY);
+            let due = seen
+                .done_at
+                .is_none_or(|at| live.clock.now().duration_since(at) >= DONE_EVERY);
             let told = stops(&live.pc.id).is_empty();
             seen.updating = false;
             seen.done = seen.whole() && told && (pressed || due);
             if seen.done {
-                let at = Instant::now();
+                let at = live.clock.now();
                 seen.done_at = Some(at);
                 live.later(
                     DONE,
@@ -290,19 +320,21 @@ impl Live {
         then: impl FnOnce(&mut Seen) + Send + 'static,
     ) {
         let live = self.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(wait);
-            let mut seen = held(&live.seen);
-            if !still(&seen) {
-                return;
-            }
-            let before = (seen.updating, seen.done);
-            then(&mut seen);
-            if before != (seen.updating, seen.done) {
-                seen.revision += 1;
-                live.news.notify_all();
-            }
-        });
+        self.clock.after(
+            wait,
+            Box::new(move || {
+                let mut seen = held(&live.seen);
+                if !still(&seen) {
+                    return;
+                }
+                let before = (seen.updating, seen.done);
+                then(&mut seen);
+                if before != (seen.updating, seen.done) {
+                    seen.revision += 1;
+                    live.news.notify_all();
+                }
+            }),
+        );
     }
 
     pub fn copied(&self, owed: u64) {
@@ -699,53 +731,109 @@ mod tests {
         assert_eq!(views.lock().unwrap()[1]["terminal"], 7);
     }
 
-    fn linked() -> (std::sync::MutexGuard<'static, ()>, Far, Arc<Live>) {
-        let one = alone();
-        let far = Far::start("p7a2b4");
-        let live = opens(&far, &Keys::generate().unwrap());
-        until("open", || live.state() == "open");
-        (one, far, live)
+    const TICK: Duration = Duration::from_millis(1);
+
+    struct Hand {
+        now: Mutex<Instant>,
+        jobs: Mutex<Vec<(Instant, Job)>>,
+    }
+
+    impl Clock for Hand {
+        fn now(&self) -> Instant {
+            *held(&self.now)
+        }
+
+        fn after(&self, wait: Duration, job: Job) {
+            let at = self.now() + wait;
+            held(&self.jobs).push((at, job));
+        }
+    }
+
+    impl Hand {
+        fn pass(&self, time: Duration) {
+            let end = self.now() + time;
+            loop {
+                let next = {
+                    let mut jobs = held(&self.jobs);
+                    let next = (0..jobs.len())
+                        .filter(|i| jobs[*i].0 <= end)
+                        .min_by_key(|i| jobs[*i].0);
+                    next.map(|i| jobs.remove(i))
+                };
+                let Some((at, job)) = next else {
+                    break;
+                };
+                *held(&self.now) = at;
+                job();
+            }
+            *held(&self.now) = end;
+        }
+    }
+
+    fn linked(id: &str) -> (Arc<Hand>, Arc<Live>) {
+        let hand = Arc::new(Hand {
+            now: Mutex::new(Instant::now()),
+            jobs: Mutex::default(),
+        });
+        let pc: Pc = serde_json::from_value(json!({
+            "id": id, "name": id, "port": 1, "addresses": [], "added": 1,
+        }))
+        .unwrap();
+        let live = Live::new(pc, Keys::generate().unwrap(), hand.clone());
+        live.change(|seen| {
+            seen.state = "open";
+            seen.owe();
+        });
+        (hand, live)
     }
 
     #[test]
     fn only_a_long_transfer_is_told_and_short_ones_do_not_blink() {
-        let (_one, _far, live) = linked();
+        let (hand, live) = linked("w5tn8xj");
         live.copied(live.link().owed);
         let told = live.link().revision;
         for _ in 0..4 {
-            drop(live.moves(Move::Copy));
-            std::thread::sleep(LASTS / 4);
+            let short = live.moves(Move::Copy);
+            hand.pass(LASTS - TICK);
+            drop(short);
+            hand.pass(TICK);
         }
-        std::thread::sleep(CALM);
+        hand.pass(CALM);
         assert_eq!(live.link().revision, told);
         let long = live.moves(Move::Copy);
-        until("updating", || live.link().updating);
+        hand.pass(LASTS);
+        assert!(live.link().updating);
         drop(long);
         for _ in 0..4 {
-            std::thread::sleep(CALM / 4);
+            hand.pass(CALM - TICK);
             assert!(live.link().updating);
             drop(live.moves(Move::Copy));
         }
-        until("settled", || !live.link().updating);
+        hand.pass(CALM);
+        assert!(!live.link().updating);
     }
 
     #[test]
     fn done_is_told_for_a_moment_only_when_nothing_is_left_to_copy() {
-        let (_one, _far, live) = linked();
+        let (hand, live) = linked("h2vd6rc");
         drop(live.moves(Move::Press));
         assert!(live.link().updating);
-        until("settled", || !live.link().updating);
+        hand.pass(CALM);
+        assert!(!live.link().updating);
         assert!(!live.link().done);
         let press = || {
             let moving = live.moves(Move::Press);
             live.copied(live.link().owed);
             drop(moving);
-            until("done", || live.link().done);
+            hand.pass(CALM);
+            assert!(live.link().done);
         };
         press();
         drop(live.moves(Move::Copy));
+        hand.pass(DONE - TICK);
         assert!(live.link().done);
-        until("online", || !live.link().done);
+        hand.pass(TICK);
+        assert!(!live.link().done);
         press();
         live.hear(json!({"event": "changed"}));
         assert!(!live.link().done);
@@ -760,18 +848,23 @@ mod tests {
 
     #[test]
     fn done_after_an_automatic_copy_is_not_told_again_soon() {
-        let (_one, _far, live) = linked();
+        let (hand, live) = linked("m3kq9zt");
         let copy = || {
             let moving = live.moves(Move::Copy);
-            until("updating", || live.link().updating);
+            hand.pass(LASTS);
+            assert!(live.link().updating);
             live.copied(live.link().owed);
             drop(moving);
-            until("settled", || !live.link().updating);
+            hand.pass(CALM);
+            assert!(!live.link().updating);
             live.link().done
         };
         assert!(copy());
-        until("online", || !live.link().done);
+        hand.pass(DONE);
+        assert!(!live.link().done);
         assert!(!copy());
+        hand.pass(DONE_EVERY);
+        assert!(copy());
     }
 
     #[test]
