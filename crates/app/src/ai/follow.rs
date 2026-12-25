@@ -17,6 +17,19 @@ pub struct Talks {
 
 impl Global for Talks {}
 
+pub(super) struct Apart {
+    talks: Talks,
+    chat: String,
+    from: usize,
+}
+
+impl Drop for Apart {
+    fn drop(&mut self) {
+        self.talks.desk.give_back(&self.chat);
+        self.talks.rooms.leave(&self.chat);
+    }
+}
+
 pub fn serve(session: &Entity<Session>, cx: &mut App) -> Rooms {
     let bridge = Bridge::open(cx);
     let desk = Desk::new(bridge, session, cx);
@@ -749,8 +762,81 @@ impl Session {
         cx.notify();
     }
 
+    pub(super) fn room_chat(&self) -> &str {
+        let apart = self.apart.as_ref();
+        apart.map_or(&self.conversation, |apart| &apart.chat)
+    }
+
+    pub(super) async fn talk_apart(
+        this: &Live,
+        message: String,
+        place: String,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
+        let ended = this
+            .update(cx, |s, cx| s.begin_apart(message, place, cx))
+            .map_err(gone)??;
+        let done = ended.recv().await;
+        let done = done.unwrap_or_else(|_| Err("チャットが閉じられました".into()));
+        this.update(cx, |s, _| s.end_apart(done.is_err()))
+            .map_err(gone)?;
+        done
+    }
+
+    fn begin_apart(
+        &mut self,
+        text: String,
+        place: String,
+        cx: &mut Context<Self>,
+    ) -> Result<async_channel::Receiver<Result<(), String>>, String> {
+        let talks = talks(cx).ok_or("会話を始められませんでした")?;
+        let bot = self.speaking_bot(cx)?.id;
+        let (tell, ended) = async_channel::bounded(1);
+        let chat = malakt_core::new_id();
+        self.db
+            .update(cx, |db, _| talks.store.read(&mut db.store, &[&chat]))?;
+        talks.desk.lend(&chat, &self.conversation, tell);
+        self.apart = Some(Apart {
+            talks: talks.clone(),
+            chat: chat.clone(),
+            from: self.items.len(),
+        });
+        let errand = talk::Errand {
+            shown: Some(String::new()),
+            unlisted: true,
+            ..Default::default()
+        };
+        let message = Message {
+            text,
+            place,
+            errand: Some(errand),
+            ..Message::default()
+        };
+        talks.rooms.say(&chat, &bot, message, None)?;
+        Ok(ended)
+    }
+
+    pub(super) fn end_apart(&mut self, failed: bool) {
+        let Some(apart) = self.apart.take() else {
+            return;
+        };
+        let rows = apart.talks.rooms.items(&apart.chat).unwrap_or_default();
+        self.items.truncate(apart.from);
+        self.items.extend(rows.iter().skip(1).map(item_from));
+        if failed {
+            self.items.pop_if(|item| matches!(item, Item::Error(_)));
+        }
+    }
+
     pub(super) fn asks_in_room(&self, origin: &str, cx: &App) -> Option<Option<String>> {
         let talks = talks(cx)?;
+        let behind = self.background.iter();
+        let mut behind = behind.filter(|conv| conv.conversation == origin);
+        if behind.any(|conv| conv.apart.is_some())
+            || (self.conversation == origin && self.apart.is_some())
+        {
+            return Some(None);
+        }
         let runs = talks.rooms.running().iter().any(|chat| chat == origin);
         let mut parallel = self.parallel.iter();
         let errand =

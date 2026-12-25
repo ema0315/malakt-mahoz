@@ -388,7 +388,15 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     room.keep(chat, &*inner.store);
     let goes_on = inner.start_next(room, chat);
     if room.rests() {
-        room.errand = None;
+        let errand = room.errand.take();
+        if errand.is_some_and(|errand| errand.unlisted) {
+            let ended = match &done {
+                Ok(()) => Ok(()),
+                Err(Halt::Failed(why)) => Err(why.clone()),
+                Err(Halt::Stopped) => Err(STOPPED.to_owned()),
+            };
+            inner.host.ended(chat, ended);
+        }
     }
     inner.touched(room);
     let branch = match goes_on || room.queue.waits() > 0 {
