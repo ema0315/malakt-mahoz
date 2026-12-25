@@ -19,6 +19,7 @@ use malakt_core::{lock, now_ms, Store};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -47,6 +48,30 @@ struct Live {
     base: usize,
     files: Vec<FilePart>,
     hands: Vec<Arc<Own>>,
+    goes: Vec<Value>,
+}
+
+impl Live {
+    fn collect_moves(&mut self) -> bool {
+        let before = self.goes.len();
+        let made = self.hands.iter().flat_map(|hands| hands.moves());
+        self.goes.extend(made.map(|mut go| {
+            go["n"] = json!(MOVES.fetch_add(1, Ordering::Relaxed) + 1);
+            go
+        }));
+        self.goes.len() > before
+    }
+}
+
+fn show_moves(chat: &str) {
+    let desk = {
+        let mut lives = held(&LIVE);
+        let live = lives.get_mut(chat);
+        live.and_then(|live| live.collect_moves().then_some(live.desk))
+    };
+    if let Some(desk) = desk {
+        desk.rooms.tell(chat);
+    }
 }
 
 struct Phone {
@@ -59,6 +84,7 @@ struct Phone {
 }
 
 static DESKS: Mutex<BTreeMap<PathBuf, &'static Desk>> = Mutex::new(BTreeMap::new());
+static MOVES: AtomicU64 = AtomicU64::new(0);
 static LIVE: Mutex<BTreeMap<String, Live>> = Mutex::new(BTreeMap::new());
 
 fn told(why: anyhow::Error) -> String {
@@ -198,8 +224,12 @@ pub(super) fn watch(chat: &str, after: u64) -> Option<Value> {
             "revision": after, "running": false, "steps": [], "asks": null, "text": "",
         }));
     };
-    let base = held(&LIVE).get(chat).map_or(0, |live| live.base);
-    Some(seen_as(desk, chat, &state, base))
+    let (base, goes) = held(&LIVE)
+        .get(chat)
+        .map_or((0, Vec::new()), |live| (live.base, live.goes.clone()));
+    let mut seen = seen_as(desk, chat, &state, base);
+    seen["goes"] = json!(goes);
+    Some(seen)
 }
 
 fn steps(row: &Row) -> impl Iterator<Item = Value> + '_ {
@@ -325,6 +355,7 @@ fn put(desk: &'static Desk, original: &Value, v: &Values) -> Result<()> {
         base: kept + if anew { own } else { 0 },
         files: Vec::new(),
         hands: Vec::new(),
+        goes: Vec::new(),
     });
     let sent = if original["hears"] == true {
         desk.rooms.answer_reactions(id, PLACE).map(drop)
@@ -375,7 +406,8 @@ pub(super) fn ask(
         put(Desk::of(s, web)?, original, v)?;
         work::nudge();
     }
-    let done = ended(id);
+    let mut done = ended(id);
+    seat::settle(s, id, seat::sent(v))?;
     let bot = original["bot"].as_str().unwrap_or_default();
     let workspace = original["workspace"].as_str();
     let mut chat = open(s, bot, Some(id.to_owned()), workspace, None)?;
@@ -385,18 +417,19 @@ pub(super) fn ask(
     if let Some(failed) = failed.map(|row| row["t"].clone()) {
         chat["failed"] = failed;
     }
-    let (mut jobs, mut goes) = (Vec::new(), Vec::new());
+    if let Some(live) = &mut done {
+        live.collect_moves();
+        chat["goes"] = json!(live.goes);
+    }
+    let mut jobs = Vec::new();
     for hands in done.into_iter().flat_map(|live| live.hands) {
         let made = hands.outcome();
         jobs.extend(made.jobs);
-        goes.extend(made.goes);
         if let Some(account) = made.account {
             chat["github"] = account;
         }
     }
-    goes.sort_by_key(|go| go["go"] != "lock");
     chat["jobs"] = json!(jobs);
-    chat["goes"] = json!(goes);
     Ok(Some(chat))
 }
 
@@ -448,6 +481,9 @@ impl Line for Voice {
         body: &Value,
         on_text: &dyn Fn(&str),
     ) -> Result<Value, String> {
+        if self.turn.is_some() {
+            show_moves(&self.chat);
+        }
         let open = lock::allows_outside(&held(self.phone.store), now_ms() / 1000);
         if !open.map_err(|why| why.to_string())? {
             return Err("ロック中です".into());
@@ -544,6 +580,7 @@ impl Phone {
                 base,
                 files: Vec::new(),
                 hands: Vec::new(),
+                goes: Vec::new(),
             });
             work::nudge();
         }

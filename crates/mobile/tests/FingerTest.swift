@@ -39,6 +39,18 @@ final class FingerTest: XCTestCase {
         if found.exists { found.tap() }
     }
 
+    @MainActor private static var met = false
+
+    @MainActor private func launch() {
+        app.launch()
+        guard !Self.met else { return }
+        Self.met = true
+        guard thing("ai-promo-never").waitForExistence(timeout: 40) else { return }
+        touch("ai-promo-never")
+        touch("ai-promo-cancel")
+        wait("closed promo") { !thing("ai-promo-cancel").exists }
+    }
+
     @MainActor private func choose(_ name: String) {
         let next = stop(name)
         wait("see the stop \(name)") { next.exists && next.frame.midX.isFinite && next.isHittable }
@@ -92,7 +104,7 @@ final class FingerTest: XCTestCase {
     @MainActor
     func testScreensFollowTheFinger() {
         continueAfterFailure = true
-        app.launch()
+        launch()
         guard wait("dock", 40, { dock.exists && dock.isHittable }) else { return }
 
         let add = thing("fab").frame
@@ -216,7 +228,7 @@ final class FingerTest: XCTestCase {
     @MainActor
     func testStopsMoveUnderTheFinger() {
         continueAfterFailure = true
-        app.launch()
+        launch()
         guard wait("dock", 40, { dock.exists && dock.isHittable }) else { return }
         let plus = thing("fab").frame
         stop("bot").press(forDuration: 1.2)
@@ -245,7 +257,7 @@ final class FingerTest: XCTestCase {
         wait("sorted by a press beside the dock") { !thing("dock-done").exists }
 
         app.terminate()
-        app.launch()
+        launch()
         wait("same order after opening again", 40) { dock.exists && stop("bot").frame.midX < dock.frame.midX }
         choose("bot")
         wait("bot from the moved stop") { thing("message").exists }
@@ -260,7 +272,7 @@ final class FingerTest: XCTestCase {
     @MainActor
     func testTheRowOfBotsRolls() {
         continueAfterFailure = true
-        app.launch()
+        launch()
         guard wait("dock", 40, { dock.exists && dock.isHittable }) else { return }
         choose("bot")
         wait("bot") { thing("message").exists }
@@ -290,7 +302,7 @@ final class FingerTest: XCTestCase {
         wait("bot without a stop") { first.isSelected }
 
         app.terminate()
-        app.launch()
+        launch()
         wait("same row after opening again", 40) { row == before }
     }
 
@@ -314,7 +326,7 @@ final class FingerTest: XCTestCase {
     @MainActor
     func testTheChosenIconIsWornOnTheHomeScreen() {
         continueAfterFailure = false
-        app.launch()
+        launch()
         wait("dock", 40) { dock.exists && dock.isHittable }
         touch("設定")
         wait("settings") { thing("dialog-title").exists }

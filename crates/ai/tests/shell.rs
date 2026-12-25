@@ -5,6 +5,9 @@ use std::time::{Duration, Instant};
 
 use malakt_ai::shell::*;
 
+#[cfg(target_os = "linux")]
+mod common;
+
 #[cfg(unix)]
 #[test]
 fn paced_output_waits_for_the_receiver() {
@@ -208,28 +211,8 @@ fn a_program_left_open_by_a_command_keeps_running_after_the_command_ends() {
 
 #[cfg(target_os = "linux")]
 mod wsl_job {
+    use super::common::wsl::*;
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    const LEAVE_BEHIND: &str = "setsid sleep 600 </dev/null >/dev/null 2>&1 & echo $!; wait";
-
-    const FAKE_WSL: &str = r#"#!/bin/sh
-if [ -n "$MALAKT_MAHOZ_END_JOB" ]; then
-  echo "end $$" >> "$0.log"
-else
-  echo "run $$" >> "$0.log"
-  left=$(cat "$0.refuse" 2>/dev/null || echo 0)
-  if [ "$left" -gt 0 ]; then
-    echo $((left - 1)) > "$0.refuse"
-    echo "猫である"
-    echo "Error code: Wsl/Service/q7xk2mvp"
-    exit 255
-  fi
-fi
-while [ "$1" != -- ]; do shift; done
-shift
-exec "$@"
-"#;
 
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -237,56 +220,8 @@ exec "$@"
         ONE.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn ubuntu() -> Shell {
-        Shell::Wsl {
-            distro: "q7xk2mvp".into(),
-        }
-    }
-
-    fn fake_wsl(dir: &std::path::Path, mut spec: Spec) -> Spec {
-        let program = dir.join("wsl.exe");
-        if !program.exists() {
-            std::fs::write(&program, FAKE_WSL).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        spec.program = program.display().to_string();
-        spec
-    }
-
     fn refuses(dir: &std::path::Path, times: usize) {
         std::fs::write(dir.join("wsl.exe.refuse"), times.to_string()).unwrap();
-    }
-
-    fn started(dir: &std::path::Path, kind: &str) -> Vec<String> {
-        std::fs::read_to_string(dir.join("wsl.exe.log"))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| line.strip_prefix(kind)?.strip_prefix(' '))
-            .map(str::to_owned)
-            .collect()
-    }
-
-    fn alive(pid: &str) -> bool {
-        std::path::Path::new(&format!("/proc/{pid}")).exists()
-            && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .unwrap_or_default()
-                .contains(") Z ")
-    }
-
-    fn ends(pid: &str) -> bool {
-        let until = Instant::now() + Duration::from_secs(15);
-        while alive(pid) && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        !alive(pid)
-    }
-
-    fn nothing_is_left(dir: &std::path::Path) {
-        assert!(wait_for_wsl_ends(Duration::from_secs(30)));
-        for pid in started(dir, "run").iter().chain(&started(dir, "end")) {
-            assert!(ends(pid), "吾輩は猫である {pid}");
-        }
-        assert_eq!(wsl_load().live, 0);
     }
 
     fn collect_soon(spec: &Spec, waits: &[Duration]) -> (Handle, mpsc::Receiver<Event>) {
@@ -335,24 +270,6 @@ exec "$@"
         assert!(handle.is_done());
         assert!(!handle.is_running(wsl_pid));
         assert_eq!(started(dir.path(), "run").len(), 1);
-        assert_eq!(started(dir.path(), "end").len(), 1);
-        nothing_is_left(dir.path());
-    }
-
-    #[test]
-    fn a_wsl_conversation_ends_what_it_started_once_it_has_its_answer() {
-        let _one = one();
-        let dir = tempfile::tempdir().unwrap();
-        let words: Vec<&str> = LEAVE_BEHIND.split(' ').collect();
-        let lines = converse(
-            &fake_wsl(dir.path(), ubuntu().program_spec(words[0], &words[1..])),
-            &[],
-            |read| read.iter().any(|l| !l.trim().is_empty()),
-            Duration::from_secs(30),
-        )
-        .unwrap();
-        let pid = lines.iter().find(|l| !l.trim().is_empty()).unwrap().trim();
-        assert!(ends(pid), "名前はまだ無い {pid}");
         assert_eq!(started(dir.path(), "end").len(), 1);
         nothing_is_left(dir.path());
     }

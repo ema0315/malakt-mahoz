@@ -19,6 +19,7 @@ use crate::wire::{Media, ToolCall, Turn};
 use crate::{permit, tools};
 
 const BROKEN: &str = "処理が途中で止まりました";
+const STOPPED: &str = "中止しました";
 const NO_REPLY: &str = "返事が空でした";
 const NOTHING_TO_REACT: &str = "リアクションを付けるユーザーの発言がありません";
 
@@ -347,6 +348,7 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     room.writing.clear();
     room.close_own_ask();
     room.slots.clear();
+    room.placed.clear();
     let made = room.items.iter_mut().rev();
     let mut made = made.take_while(|item| item["k"] != "user");
     if let Some(said) = made.find(|item| item["k"] == "assistant") {
@@ -356,6 +358,9 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
         Ok(()) => {}
         Err(Halt::Failed(why)) => room.items.push(json!({"k": "error", "t": brief(why)})),
         Err(Halt::Stopped) => {
+            for item in &mut room.items {
+                super::end_jobs(item, STOPPED, Some(now_ms()));
+            }
             let text = match malakt_core::view::chat_elapsed_label(now_ms() - since) {
                 Some(elapsed) => format!("中止しました・{elapsed}"),
                 None => "中止しました。".into(),
@@ -420,14 +425,24 @@ impl Seat {
         self.inner.change(&self.chat, self.serial, act)
     }
 
+    fn write(&self, act: impl FnOnce(&mut Room)) {
+        let mut rooms = open(&self.inner.rooms);
+        let Some(room) = self.inner.own(&mut rooms, &self.chat, self.serial) else {
+            return;
+        };
+        act(room);
+        self.inner.wrote(room);
+        self.inner.told(rooms, &self.chat);
+    }
+
     fn tell(&self, step: Step) {
         let host = &self.inner.host;
         match step {
             Step::Sending => {
-                self.change(|room| room.writing.clear());
+                self.write(|room| room.writing.clear());
             }
             Step::Writing(text) => {
-                self.change(|room| room.writing.push_str(&text));
+                self.write(|room| room.writing.push_str(&text));
             }
             Step::Said { text, joined } => {
                 self.change(|room| {

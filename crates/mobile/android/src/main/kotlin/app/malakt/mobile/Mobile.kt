@@ -115,6 +115,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private var following: Job? = null
     val drafts = Drafts(app.noBackupFilesDir)
     val talks = mutableStateMapOf<String, Talk>()
+    val shownMoves = mutableMapOf<String, Long>()
     private val away = HashMap<String, Map<String, Talk>>()
     val arranging = mutableStateMapOf<String, JSONObject>()
     val autos = mutableStateMapOf<String, JSONObject>()
@@ -133,6 +134,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val lists = mutableStateMapOf<String, Listed>()
     val unsaved = mutableStateMapOf<String, Connection>()
     val minds = mutableStateMapOf<String, Mindset>()
+    var picking: Job? = null
     private var asked by mutableStateOf(prefs.getString("service.$profile", "")!!)
     var wanted
         get() = asked
@@ -148,6 +150,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         private set
     val window get() = windows[active.coerceIn(windows.indices)]
     var naming by mutableStateOf("")
+    var promoting = false
 
     var shortcuts by mutableStateOf(boundKeys(JSONObject(prefs.getString("shortcuts", "{}")!!)))
         private set
@@ -316,8 +319,17 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (changed) resetTimer()
         stamp++
         awaitClock()
-        seatsMoved(target)?.let { if (target == profile && !locked) base = it }
+        seatsMoved(target)?.let {
+            if (target != profile || locked) return@let
+            keepSeats(it)
+            for (talk in talks.values) if (!talk.running) talk.repick()
+        }
+        promoteAi()
         if (hasAlerts) tellNews()
+    }
+
+    fun keepSeats(seats: JSONObject) {
+        base = base.with("seats" to seats)
     }
 
     private suspend fun tellNews(quiet: Boolean = false) {
@@ -695,7 +707,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (command == "watch" && !mirrored) autos[command] = json("title" to "定期チェック")
         try {
             val asks = command in ASKED + setOf("watch", "routine", "icon", "daily", "pr")
-            val values = if (asks) connections.read(target)?.takeIf(::usable)?.json() ?: JSONObject() else JSONObject()
+            val values = if (asks) standing()?.takeIf(::usable)?.json() ?: JSONObject() else JSONObject()
             if (asks && command != "icon") values.put("bots", ownChoices().toString())
             values.put("id", id)
             if (command == "icon" && !values.has("endpoint")) return false

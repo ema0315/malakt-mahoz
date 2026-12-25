@@ -963,3 +963,60 @@ fn an_answer_is_halted_before_the_one_that_takes_its_place_begins() {
     ended(&rooms);
     assert_eq!(mock.with(|world| world.began.clone()), [0, 1]);
 }
+
+#[test]
+fn a_row_shown_by_a_tool_changes_in_place_and_ends_when_the_answer_is_stopped() {
+    let (rooms, _, store) = rooms();
+    let row = |state: &str| {
+        json!({"k": "agents", "id": "w5t2hx8b", "jobs": [
+            {"t": SECOND, "s": state, "d": null, "span": [1, null]},
+        ]})
+    };
+    rooms.show_row(CHAT, "w5t2hx8b", row("waiting"));
+    thinking(&rooms);
+    rooms.show_row(CHAT, "w5t2hx8b", row("waiting"));
+    rooms.show_row(CHAT, "w5t2hx8b", row("running"));
+    assert_eq!(rooms.items(CHAT).unwrap()[1..], [row("running")]);
+    rooms.stop(CHAT);
+    ended(&rooms);
+    let shown = rooms.items(CHAT).unwrap();
+    let job = &shown[1]["jobs"][0];
+    assert_eq!(
+        (&job["s"], &job["d"]),
+        (&json!("failed"), &json!("中止しました"))
+    );
+    assert!(job["span"][1].is_i64());
+    assert_eq!(saved(&store, CHAT)["items"][1], shown[1]);
+}
+
+#[test]
+fn a_look_brings_the_rows_again_only_after_they_changed() {
+    let (rooms, mock, _) = rooms();
+    say(&rooms, FIRST);
+    until(&rooms, |state| state.writing == "m9z4q");
+    let look = rooms.look(CHAT, None).unwrap();
+    assert!(look.since.is_some());
+    let scene = look.scene.unwrap();
+    assert_eq!(scene.items[0]["t"], FIRST);
+    let same = rooms.look(CHAT, Some(scene.drawn)).unwrap();
+    assert_eq!((same.scene, same.writing.as_str()), (None, "m9z4q"));
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    let look = rooms.look(CHAT, Some(scene.drawn)).unwrap();
+    assert_eq!((look.since, look.scene.unwrap().items.len()), (None, 2));
+}
+
+#[test]
+fn a_look_names_the_parallel_chat_and_the_chat_it_came_from() {
+    let (rooms, _, _) = rooms();
+    thinking(&rooms);
+    let id = follow(&rooms, SECOND);
+    rooms.waiting(CHAT, id, WaitingAct::Parallel).unwrap();
+    let scene = rooms.look(CHAT, None).unwrap().scene.unwrap();
+    let waits = &scene.waits[0];
+    assert_eq!((waits.said.id, waits.last), (id, 1));
+    assert_eq!(waits.wait, Wait::Parallel { done: false });
+    let own = &waits.branch.as_ref().unwrap().chat;
+    assert_eq!(rooms.origin(own).as_deref(), Some(CHAT));
+    assert_eq!(rooms.origin(CHAT), None);
+}

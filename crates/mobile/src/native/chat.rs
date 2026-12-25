@@ -254,9 +254,10 @@ pub(super) fn open(
         Some(items) => items,
         None => history(s, &id, bot)?,
     };
-    let noted = !heard(&saved_chat(s, &id)?, &items).is_empty();
+    let saved = saved_chat(s, &id)?;
+    let noted = !heard(&saved, &items).is_empty();
     Ok(json!({"id":id,"bot":bot,"look":layers::render(s,&actor),
-        "routine":routine,"shown":shown,"due":due,"workspace":workspace,"history":items,"noted":noted,"live":going,
+        "routine":routine,"shown":shown,"due":due,"workspace":workspace,"history":items,"noted":noted,"live":going,"ai":seat::of_chat(&saved),
         "values":{"pc":on.pc,"pcShell":on.shell,"endpoint":"","model":"","token":"","policy":"false","include":"false","message":message.unwrap_or_default()}}))
 }
 
@@ -637,6 +638,7 @@ fn respond_with(
     let mut talk = Talk::new(turns.clone());
     talk.squeezed = kept["sq"].as_u64().unwrap_or_default() as usize;
     let due = original["due"].as_str();
+    let chosen = seat::sent(&v);
     let seat = hands::Seat {
         bot: actor,
         values: v,
@@ -808,6 +810,7 @@ fn respond_with(
         chats::save(s, id, &chat)?;
         chats::save_index(s, &all)
     })?;
+    seat::settle(s, id, chosen)?;
     let mut chat = open(s, bot, Some(id.to_owned()), workspace, None)?;
     if why.is_some() {
         chat["failed"] = json!(why);
@@ -1119,6 +1122,32 @@ mod tests {
             ["吾輩は猫である。", "名前はまだ無い。", "どこで生れたか"]
         );
         assert!(done["failed"].is_null());
+    }
+
+    #[test]
+    fn a_dialog_the_bot_opens_is_told_while_the_bot_still_answers_and_counts_once() {
+        let (dir, _s, chat, values) = talking("吾輩は猫である。");
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let open_gate = gate.clone();
+        host::played(&dir.path().join("h2m9xw"), move |_, body| {
+            let last = body["messages"].as_array().unwrap().last().unwrap();
+            if last["role"] != "tool" {
+                let ask = json!({"tool":"open_dialog","args":{"name":"notices"}});
+                return Ok(ask.to_string());
+            }
+            while !open_gate.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok("名前はまだ無い。".into())
+        });
+        let run = sent_from_a_screen(&dir, &chat, values);
+        let news = until(&id, |news| news["goes"][0]["go"] == "dialog");
+        assert_eq!(news["running"], true);
+        gate.store(true, Ordering::SeqCst);
+        let done = run.join().unwrap();
+        assert_eq!(done["goes"], news["goes"]);
+        assert_eq!(done["goes"].as_array().unwrap().len(), 1);
     }
 
     #[test]

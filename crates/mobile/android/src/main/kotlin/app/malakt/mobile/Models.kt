@@ -20,13 +20,21 @@ class Served(val row: JSONObject, val own: Connection, val ready: Boolean, val m
 
 class Listed {
     var rows by mutableStateOf(emptyList<JSONObject>())
-    var efforts by mutableStateOf(emptyMap<String, List<String>>())
+    var depths by mutableStateOf(emptyMap<String, List<JSONObject>>())
     var knobs by mutableStateOf(emptyMap<String, List<JSONObject>>())
     val asked = mutableSetOf<String>()
     var next: Connection? = null
     var busy by mutableStateOf(false)
     var fault by mutableStateOf("")
     var current by mutableStateOf("")
+
+    fun take(reply: JSONObject) {
+        fun sorted(key: String) = reply.obj(key).let { all -> all.keys().asSequence().associateWith(all::rows) }
+        depths = sorted("depths")
+        knobs = sorted("knobs")
+        current = reply.text("current")
+        rows = reply.rows("rows")
+    }
 }
 
 data class Mindset(val said: JSONObject = JSONObject(), val fault: String = "", val busy: Boolean = false, val turn: Int = 0) {
@@ -88,18 +96,55 @@ fun Mobile.services() = if (mirrored) minds.values.firstOrNull { it.known }?.sai
 
 fun Mobile.connection(row: JSONObject): Connection {
     val id = row.text("id")
-    return unsaved["$id.$profile"] ?: runCatching { connections.option(profile, id, services()) }.getOrNull() ?: Connection.make(row)
+    return modelled(id, unsaved["$id.$profile"] ?: runCatching { connections.option(profile, id, services()) }.getOrNull() ?: Connection.make(row))
+}
+
+private fun Mobile.modelled(id: String, config: Connection): Connection {
+    val model = if (mirrored) "" else base.obj("seats").obj("models").text(id)
+    return if (model.isEmpty()) config else config.copy(model = model)
+}
+
+val Mobile.standard: String
+    get() {
+        val seats = base.obj("seats")
+        if (seats.optBoolean("settled")) return seats.text("standard")
+        return runCatching { connections.read(profile) }.getOrNull()?.selection(services()).orEmpty()
+    }
+
+fun Mobile.standing(): Connection? {
+    val id = standard.ifEmpty { return null }
+    return connections.option(profile, id, services())?.let { modelled(id, it) }
+}
+
+fun Mobile.stand(next: Connection?) {
+    connections.choose(profile, services(), next)
+    val id = next?.selection(services()).orEmpty()
+    remember(id, if (next == null) JSONObject() else json(id to next.model))
+}
+
+private fun Mobile.remember(service: String?, models: JSONObject) {
+    if (mirrored) return
+    val seats = base.obj("seats")
+    val kept = seats.obj("models")
+    val stands = service == null || seats.optBoolean("settled") && service == seats.text("standard")
+    if (stands && models.keys().asSequence().all { kept.text(it) == models.text(it) }) return
+    val next = seats.with("models" to kept.merged(models))
+    changeSeats(seatAsk("standing" to json("service" to service, "models" to models)), if (service == null) next else next.with("standard" to service, "settled" to true))
 }
 
 fun Mobile.called(row: JSONObject): String = (if (row.text("kind") == "custom") connection(row).called else null) ?: row.text("name")
 
-fun Mobile.levels(row: JSONObject, own: Connection, model: String): List<Pair<String, String>>? {
+fun Mobile.levels(row: JSONObject, own: Connection, model: String): List<Pair<String, String>> {
     if (!row.optBoolean("effort")) return emptyList()
-    val told = listed(own)?.efforts?.get(model) ?: return if (own.agent) null else if (row.text("kind") == "local") emptyList() else efforts
-    return if (told.isEmpty()) emptyList() else listOf(efforts.first()) + told.map { it to it }
+    return (listed(own)?.depths?.get(model) ?: row.rows("depths")).map { it.text("id") to it.text("name") }
 }
 
-fun Mobile.depths(served: Served) = told(served.own) ?: levels(served.row, served.own, served.model) ?: efforts
+private fun Mobile.offers(row: JSONObject, own: Connection, model: String, effort: String): Boolean {
+    if (row.optBoolean("free") && listed(own)?.depths?.get(model) == null) return true
+    return levels(row, own, model).any { it.first == effort }
+}
+
+fun Mobile.depths(served: Served) = told(served.own) ?: levels(served.row, served.own, served.model)
 
 fun Mobile.knobs(served: Served): List<JSONObject> = mind(served.own)?.said?.rows("controls") ?: listed(served.own)?.knobs?.get(served.model).orEmpty()
 
@@ -222,17 +267,8 @@ fun Mobile.listModels(config: Connection, again: Boolean = false) {
         try {
             val values = config.json().with("provider" to id)
             if (agent) {
-                val reply = send(native("acp", "values" to values.with("pcSecret" to pcSecret(), "fresh" to "$again")), target)
-                val models = reply.rows("models")
-                val first = json("id" to "default", "name" to "標準のモデル", "group" to "おすすめ")
-                list.efforts = models.filter { it.has("efforts") }.associate { it.text("id") to it.strings("efforts") } + ("default" to reply.strings("efforts"))
-                list.knobs = models.filter { it.has("controls") }.associate { it.text("id") to it.rows("controls") } + ("default" to reply.rows("controls"))
-                list.current = reply.text("current")
-                list.rows = listOf(first) + models.filter { it.text("id") != "default" }.map { json("id" to it.text("id"), "name" to it.text("name"), "group" to "利用可能なモデル") }
-            } else {
-                list.rows = send(native("models", "values" to values), target).rows("models")
-                list.efforts = list.rows.filter { it.has("efforts") }.associate { it.text("id") to it.strings("efforts") }
-            }
+                list.take(send(native("acp", "values" to values.with("pcSecret" to pcSecret(), "fresh" to "$again")), target))
+            } else list.take(send(native("models", "values" to values), target))
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             list.fault = failure.message.orEmpty()
@@ -252,13 +288,16 @@ fun Mobile.keep(row: JSONObject, next: Connection) = attempt {
     val key = "$id.$profile"
     if (!ready(row, next)) {
         unsaved[key] = next
+        if (next.model.isNotEmpty()) remember(null, json(id to next.model))
         listModels(next)
     } else {
-        val current = runCatching { connections.read(profile) }.getOrNull()
-        if (current == null || wanted == id || current.selection(services()) == id) {
-            connections.choose(profile, services(), next)
+        if (standard.isEmpty() || wanted == id || standard == id) {
+            stand(next)
             wanted = ""
-        } else connections.write("option.$id.$profile", next)
+        } else {
+            connections.write("option.$id.$profile", next)
+            remember(null, json(id to next.model))
+        }
         unsaved.remove(key)
         listModels(next)
     }
@@ -266,8 +305,10 @@ fun Mobile.keep(row: JSONObject, next: Connection) = attempt {
 
 fun Mobile.forget(row: JSONObject) = attempt {
     val id = row.text("id")
+    val stood = standard == id
     connections.write("option.$id.$profile", null)
     if (runCatching { connections.read(profile) }.getOrNull()?.selection(services()) == id) connections.write(profile, null)
+    remember(if (stood) "" else null, json(id to ""))
     unsaved.remove("$id.$profile")
 }
 
@@ -286,32 +327,69 @@ fun Mobile.depth(service: String, model: String): String {
     return seats.obj("efforts").text("$service:$model").ifEmpty { seats.text("earlier") }
 }
 
-fun Mobile.botSeat(bot: String): Pair<String, String>? {
-    val own = base.obj("seats").obj("bots").optJSONObject(bot) ?: return null
-    val service = own.text("service")
-    if (service.isEmpty()) return "" to own.text("model")
-    val row = services().firstOrNull { it.text("id") == service } ?: return null
-    return if (ready(row, connection(row))) service to own.text("model") else null
-}
+fun Mobile.ready(service: String) = services().firstOrNull { it.text("id") == service }?.let { ready(it, connection(it)) } ?: false
 
-private fun Mobile.knownSeats(standard: Served): List<JSONObject> {
-    val picks = prefs.all.filterKeys { it.startsWith("talk.$profile.") }.values.mapNotNull { saved -> runCatching { JSONObject(saved as String) }.getOrNull() }
-    val picked = picks.filter { it.text("model").isNotEmpty() }.map { json("service" to it.text("service").ifEmpty { standard.id }, "model" to it.text("model")) }
-    return services().map { json("service" to it.text("id"), "model" to connection(it).model) } + picked
-}
+fun Mobile.botPick(bot: String) = base.obj("seats").obj("bots").obj(bot)
 
-fun Mobile.seatAsk(picked: JSONObject? = null): JSONObject {
+fun Mobile.seatAsk(vararg entries: Pair<String, Any?>): JSONObject {
     val standard = Seat(this).served()
-    return native("seat", "standard" to if (standard.ready) standard.id else "", "known" to knownSeats(standard), "picked" to picked)
+    val known = services().map { json("service" to it.text("id"), "model" to connection(it).model) }
+    return native("seat", "standard" to if (standard.ready) standard.id else "", "service" to standard.id, "known" to known, *entries)
+}
+
+fun Mobile.choosePick(bot: String, chat: String, pick: JSONObject) {
+    val ask = seatAsk("chosen" to pick.with("bot" to bot, "chat" to chat))
+    val seats = base.obj("seats")
+    changeSeats(ask, seats.with("bots" to seats.obj("bots").with(bot to pick)))
+}
+
+private fun Mobile.changeSeats(ask: JSONObject, next: JSONObject) {
+    keepSeats(next)
+    val target = profile
+    val before = picking
+    picking = run {
+        before?.join()
+        try {
+            val kept = send(ask, target)
+            if (target == profile) keepSeats(kept)
+        } catch (failure: Exception) {
+            if (target == profile && failure !is CancellationException) load()
+            throw failure
+        }
+    }
 }
 
 suspend fun Mobile.seatsMoved(target: String): JSONObject? {
-    if (mirrored || !base.obj("seats").optBoolean("moves") || !Seat(this).served().ready) return null
+    if (mirrored) return null
+    val head = "talk.$target."
+    val picks = JSONObject()
+    for ((name, saved) in prefs.all) {
+        if (!name.startsWith(head)) continue
+        val kept = runCatching { JSONObject(saved as String) }.getOrNull() ?: continue
+        val pick = JSONObject()
+        for (key in listOf("service", "model", "effort")) if (!kept.isNull(key)) pick.put(key, kept.text(key))
+        picks.put(name.removePrefix(head), pick)
+    }
+    val stood = unsettled()
+    if (picks.length() == 0 && stood == null && !(base.obj("seats").optBoolean("moves") && Seat(this).served().ready)) return null
     return try {
-        send(seatAsk(), target)
-        send(screen("base"), target)
+        val seats = send(seatAsk("picks" to picks, "standing" to stood), target)
+        val editor = prefs.edit()
+        for (name in picks.keys()) editor.remove(head + name)
+        editor.apply()
+        seats
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { null }
+}
+
+private fun Mobile.unsettled(): JSONObject? {
+    if (base.obj("seats").optBoolean("settled") || runCatching { connections.read(profile) }.isFailure) return null
+    val models = JSONObject()
+    for (row in services()) {
+        val id = row.text("id")
+        runCatching { connections.option(profile, id, services()) }.getOrNull()?.let { models.put(id, it.model) }
+    }
+    return json("service" to standard, "models" to models, "moved" to true)
 }
 
 fun Mobile.usable(config: Connection) = services().firstOrNull { it.text("id") == config.selection(services()) }?.let { ready(it, config) } ?: true
@@ -331,15 +409,13 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val mi
     fun served(): Served {
         if (m.mirrored) return m.servedByPc(place)
         val services = m.services()
-        val saved = runCatching { m.connections.read(m.profile) }.getOrNull()
-        val chosen = talk?.pick?.text("service").orEmpty()
-        val standard = m.wanted.ifEmpty { saved?.selection(services).orEmpty() }.ifEmpty { FIRST }
-        val bot = if (chosen.isEmpty()) talk?.let { m.botSeat(it.bot) } else null
-        val row = services.firstOrNull { it.text("id") == chosen.ifEmpty { bot?.first.orEmpty() }.ifEmpty { standard } } ?: services.firstOrNull() ?: JSONObject()
+        val chosen = talk?.asked?.text("service").orEmpty()
+        val standard = m.wanted.ifEmpty { m.standard }.ifEmpty { FIRST }
+        val row = services.firstOrNull { it.text("id") == chosen.ifEmpty { standard } } ?: services.firstOrNull() ?: JSONObject()
         val own = m.connection(row)
-        val model = talk?.pick?.text("model").orEmpty().ifEmpty { bot?.second.orEmpty() }.ifEmpty { own.model }
-        val effort = talk?.pick?.text("effort").orEmpty().ifEmpty { m.depth(row.text("id"), model) }.ifEmpty { "default" }
-        val offered = m.levels(row, own, model)?.any { it.first == effort } ?: true
+        val model = talk?.asked?.text("model").orEmpty().ifEmpty { own.model }
+        val effort = talk?.asked?.text("effort").orEmpty().ifEmpty { m.depth(row.text("id"), model) }.ifEmpty { "default" }
+        val offered = m.offers(row, own, model, effort)
         return Served(row, own, m.ready(row, own), model, if (offered) effort else "default")
     }
 
@@ -357,7 +433,7 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val mi
     fun model(id: String) {
         if (m.mirrored) return m.askMind(place, "model" to id)
         val served = served()
-        if (talk != null) talk.choose("model" to id)
+        if (talk != null) talk.choose("model" to id, "effort" to null)
         if (talk == null || served.own.model.isEmpty()) m.keep(served.row, served.own.copy(model = id))
         else if (served.own.agent) m.listModels(served.own.copy(model = id))
     }
@@ -368,7 +444,7 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val mi
         else {
             val served = served()
             m.run {
-                m.send(m.seatAsk(json("service" to served.id, "model" to served.model, "effort" to id)))
+                m.send(m.seatAsk("picked" to json("service" to served.id, "model" to served.model, "effort" to id)))
                 m.load()
             }
         }

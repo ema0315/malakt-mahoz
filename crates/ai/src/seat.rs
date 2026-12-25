@@ -501,9 +501,19 @@ impl Seats {
         self.save_efforts(store, next.efforts)
     }
 
-    pub fn bring_bots(&mut self, store: &mut Store, brought: Choices) -> Result<(), String> {
+    pub fn put_bot(&mut self, store: &mut Store, id: &str, choice: Choice) -> Result<(), String> {
         let mut all = self.bots.clone();
-        all.extend(brought);
+        all.insert(id.to_owned(), choice);
+        if all != self.bots {
+            put(store, BOTS, Some(&text(&all)))?;
+            self.bots = all;
+        }
+        Ok(())
+    }
+
+    pub fn bring_bots(&mut self, store: &mut Store, brought: Choices) -> Result<(), String> {
+        let mut all = brought;
+        all.extend(self.bots.clone());
         put(store, BOTS, Some(&text(&all)))?;
         self.bots = all;
         Ok(())
@@ -796,6 +806,21 @@ mod tests {
         assert_eq!(again.level("custom", "q7xk2mvp"), Effort::Low);
         assert_eq!(again.effort_of(Provider::Claude, "y9fz3wqd"), Effort::High);
         assert_eq!(again.level("claude", "m4rt8zkc"), Effort::Default);
+    }
+
+    #[test]
+    fn choices_brought_to_the_bots_leave_the_ones_already_chosen() {
+        let mut store = Store::open_in_memory().unwrap();
+        let one = store.create_ai_bot("q7xk2mvp", "").unwrap().id;
+        let own = choice(Provider::Claude, "m4rt8zkc", Effort::Low);
+        let mut seats = reopened(&store);
+        seats.set_bot(&mut store, &one, own.clone()).unwrap();
+        let brought = choice(Provider::OpenAi, "y9fz3wqd", Effort::High);
+        let all = [one.clone(), "n6vj3s".to_owned()].map(|id| (id, brought.clone()));
+        seats.bring_bots(&mut store, all.into()).unwrap();
+        let again = reopened(&store);
+        assert_eq!(again.bots[&one], own);
+        assert_eq!(again.bots["n6vj3s"], brought);
     }
 
     #[test]

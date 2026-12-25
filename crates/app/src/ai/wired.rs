@@ -192,6 +192,12 @@ impl Desk {
             })
     }
 
+    pub(super) fn show(&self, chat: &str, row: &str, item: Value) {
+        if let Some(rooms) = self.rooms.get() {
+            rooms.show_row(chat, row, item);
+        }
+    }
+
     fn keep_agents(&self, chat: &str, reports: Arc<Reports>) {
         if reports.left() == 0 {
             return;
@@ -206,7 +212,7 @@ impl Desk {
     }
 
     fn live(&self, chat: &str) -> Live {
-        Live::at(self.session.clone(), chat.to_owned())
+        Live::anywhere(self.session.clone(), chat.to_owned())
     }
 }
 
@@ -214,12 +220,16 @@ impl Host for Desk {
     fn begin(&self, start: &Start) -> Result<Setup, String> {
         let ticket = self.bridge.ticket(start.chat);
         let said = start.message.text.clone();
+        let (root, chat) = (self.session.clone(), start.chat.to_owned());
+        let desk = self.clone();
         let (live, config) = (self.live(start.chat), self.config.clone());
         let (turns, context) = (start.turns.to_vec(), start.context.clone());
         let (seat, bot, notes, all, window) = self.bridge.ask(&ticket, async move |cx| {
             if let Some(reading) = cx.update(crate::skill_folders::reread) {
                 reading.await;
             }
+            root.update(cx, |root, cx| root.follow_room(&chat, cx))
+                .map_err(gone)?;
             let (provider, model, effort) = live
                 .read_with(cx, |s, _| {
                     let (provider, model) = (s.provider, s.model().to_owned());
@@ -234,12 +244,14 @@ impl Host for Desk {
                     if said != REACTION_TURN {
                         s.turn_user = vec![said];
                     }
+                    s.desk = Some(desk);
                     let plan = chatgpt::Account::from_secret(&key).is_some();
                     let window = s.context_window(provider, &model, plan);
                     let size = context.map(|(used, parts)| {
                         malakt_ai::compact::ContextSize::new(used, window, &parts)
                     });
                     let notes = s.screen_notes(&turns, window, size, cx)?;
+                    s.pool_rules.clone_from(&notes.system);
                     Ok::<_, String>((window, s.speaking_bot(cx)?.id, notes))
                 })
                 .map_err(gone)??;
@@ -316,18 +328,12 @@ impl Host for Desk {
 
     fn read(&self, chat: &str, message: &Message) -> Result<Read, String> {
         let (live, config, text) = (self.live(chat), self.config.clone(), message.text.clone());
-        let mut carried: [Vec<(String, SharedString)>; 3] = Default::default();
-        for one in &message.refs {
-            let list = match RefKind::from_key(one["kind"].as_str()) {
-                RefKind::Task => 0,
-                RefKind::Workspace => 1,
-                RefKind::Comment => 2,
-            };
-            let text = |key: &str| one[key].as_str().unwrap_or_default().to_owned();
-            carried[list].push((text("id"), text("name").into()));
-        }
+        let carried = super::follow::carried_in(&message.refs);
+        let (root, own) = (self.session.clone(), chat.to_owned());
         let ticket = self.bridge.ticket(chat);
         self.bridge.ask(&ticket, async move |cx| {
+            root.update(cx, |root, cx| root.follow_room(&own, cx))
+                .map_err(gone)?;
             let [tasks, workspaces, comments] = carried;
             let (extra, _) = live
                 .update(cx, |s, cx| {

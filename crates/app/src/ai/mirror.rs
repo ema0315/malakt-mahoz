@@ -797,6 +797,7 @@ impl ipc::Shared for Session {
                     tool: p.tool,
                     answer,
                     from_parallel: p.from_parallel,
+                    ask: None,
                     _keep: p.waited.then_some(keep),
                 }
             });
@@ -848,6 +849,7 @@ impl ipc::Shared for Session {
                         ended: p.ended,
                         after,
                         queued: p.queued,
+                        in_room: false,
                         asking: Vec::new(),
                         asking_watch: Vec::new(),
                         asked_by: p.asked_by,

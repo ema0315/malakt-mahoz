@@ -4540,27 +4540,33 @@ fn page_fetch(world: &World, tab: u64, from: &str, call: u64, url: &str) {
     );
 }
 
+const CREATED: &[u8] =
+    b"HTTP/1.1 201 Created\r\ncontent-length: 8\r\nx-w8dz: r4ty\r\nconnection: close\r\n\r\nq7xk2mvp";
+
+fn open_artifact(cx: &mut TestAppContext, window: AnyWindowHandle, id: &str) -> (u64, String) {
+    click(cx, window, "browser-new");
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(cx, window, &malakt_core::artifact::url(id), "enter");
+    let page = malakt_mahoz::artifact::page_url(id);
+    assert_eq!(
+        terms(cx, |t| t.page(tab).map(|p| p.url.clone())),
+        Some(page.clone())
+    );
+    (tab, page)
+}
+
 fn an_artifact_page_talks_to_an_api_the_user_allows_here(cx: &mut TestAppContext, spot: ShellSpot) {
     cx.executor().allow_parking();
     let world = start_for(cx, spot);
     let id = make_artifact(cx, None, "q7xk2mvp", "<p>q7xk2mvp</p>");
-    let (port, got) = web_server(
-        b"HTTP/1.1 201 Created\r\ncontent-length: 8\r\nx-w8dz: r4ty\r\nconnection: close\r\n\r\nq7xk2mvp",
-    );
+    let (port, got) = web_server(CREATED);
     let api = format!("http://127.0.0.1:{port}/v1/q7xk2mvp");
     let origin = format!("http://127.0.0.1:{port}");
     let here = shell_place(cx, spot);
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    click(cx, window, "browser-new");
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
-    input_and_press(cx, window, &malakt_core::artifact::url(&id), "enter");
-    let page = malakt_mahoz::artifact::page_url(&id);
-    assert_eq!(
-        terms(cx, |t| t.page(tab).map(|p| p.url.clone())),
-        Some(page.clone())
-    );
+    let (tab, page) = open_artifact(cx, window, &id);
     let fake = world.fake(tab);
 
     page_fetch(world, tab, &page, 1, &api);
@@ -4641,15 +4647,6 @@ fn an_artifact_page_talks_to_an_api_the_user_allows_here(cx: &mut TestAppContext
     assert!(found(cx, window, "net"), "{spot:?}");
     assert!(found(cx, window, ("net-sent", 2usize)));
     click(cx, window, ("net-sent", 2usize));
-    for choice in [
-        malakt_mahoz::theme::Choice::Light,
-        malakt_mahoz::theme::Choice::Dark,
-    ] {
-        ui(cx, window, |window, cx| {
-            malakt_mahoz::theme::set(choice, window, cx).unwrap()
-        });
-        round_corners_show_what_is_around(cx, window, &format!("{spot:?} {choice:?}"));
-    }
     press(cx, window, "escape");
     assert!(!found(cx, window, "net"), "Esc で閉じる");
     assert_eq!(
@@ -4705,6 +4702,52 @@ fn an_artifact_page_talks_to_an_api_the_user_allows_here(cx: &mut TestAppContext
 every_shell_place!(
     every_shell_place_lets_an_artifact_talk_to_an_allowed_api,
     an_artifact_page_talks_to_an_api_the_user_allows_here
+);
+
+fn the_net_panel_keeps_inside_its_round_corners_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    cx.executor().allow_parking();
+    let world = start_for(cx, spot);
+    let id = make_artifact(cx, None, "q7xk2mvp", "<p>q7xk2mvp</p>");
+    let (port, _) = web_server(CREATED);
+    let api = format!("http://127.0.0.1:{port}/v1/q7xk2mvp");
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    let (tab, page) = open_artifact(cx, window, &id);
+    let fake = world.fake(tab);
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            db.store
+                .add_client_cert(None, "legacy.p12", "legacy.p12")
+                .unwrap()
+        })
+    });
+    page_fetch(world, tab, &page, 1, &api);
+    click(cx, window, "net-ask-allow");
+    for call in [1, 2] {
+        if call == 2 {
+            page_fetch(world, tab, &page, call, &api);
+        }
+        let answer = page_answer(cx, window, &fake, call);
+        assert!(answer.starts_with("{\"ok\":"), "{spot:?}: {answer}");
+    }
+    assert_eq!(terms(cx, |t| t.net.certs.len()), 1, "{spot:?}");
+    click(cx, window, "open-net");
+    click(cx, window, ("net-sent", 2usize));
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("{spot:?} {choice:?}"));
+    }
+}
+every_shell_place!(
+    every_shell_place_keeps_the_net_panel_inside_its_round_corners,
+    the_net_panel_keeps_inside_its_round_corners_here
 );
 
 static DRAGGED_OUT: Mutex<Vec<(u64, std::path::PathBuf)>> = Mutex::new(Vec::new());

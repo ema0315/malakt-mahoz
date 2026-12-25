@@ -1409,15 +1409,18 @@ private struct Caret: View {
 }
 
 extension Mobile {
-    func levels(_ row: Record, _ own: Connection, _ model: String) -> [(String, String)]? {
+    func levels(_ row: Record, _ own: Connection, _ model: String) -> [(String, String)] {
         guard row.flag("effort") else { return [] }
-        let local = row.text("kind") == "local"
-        guard let told = listed(own)?.efforts[model] else { return own.agent ? nil : local ? [] : efforts }
-        return told.isEmpty ? [] : [efforts[0]] + told.map { ($0, $0) }
+        return (listed(own)?.depths[model] ?? row.rows("depths")).map { ($0.selfID, $0.text("name")) }
+    }
+
+    func offers(_ row: Record, _ own: Connection, _ model: String, _ effort: String) -> Bool {
+        if row.flag("free") && listed(own)?.depths[model] == nil { return true }
+        return levels(row, own, model).contains { $0.0 == effort }
     }
 
     func depths(_ served: Served) -> [(String, String)] {
-        told(served.own) ?? levels(served.row, served.own, served.model) ?? efforts
+        told(served.own) ?? levels(served.row, served.own, served.model)
     }
 }
 

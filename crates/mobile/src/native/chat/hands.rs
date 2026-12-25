@@ -185,13 +185,19 @@ impl<'a, 's> Hands<'a, 's> {
         held(&self.made).halted.clone()
     }
 
+    pub fn moves(&self) -> Vec<Value> {
+        let mut goes = std::mem::take(&mut held(&self.made).goes);
+        goes.sort_by_key(|go| go["go"] != "lock");
+        goes
+    }
+
     pub fn outcome(&self) -> Outcome {
-        let mut made = std::mem::take(&mut *held(&self.made));
-        made.goes.sort_by_key(|go| go["go"] != "lock");
+        let goes = self.moves();
+        let made = std::mem::take(&mut *held(&self.made));
         Outcome {
             reacted: made.reacted,
             jobs: made.jobs,
-            goes: made.goes,
+            goes,
             account: made.account,
         }
     }
