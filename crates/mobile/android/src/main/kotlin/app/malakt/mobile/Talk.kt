@@ -172,6 +172,21 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         m.askMind(m.mindKey(bot, id))
     }
 
+    fun forget() {
+        if (held || thread != null || editing != null || edits.isNotEmpty() || later.isNotEmpty() || routine.isNotEmpty()) return
+        if (form?.rows("history").isNullOrEmpty()) return
+        turn++
+        hearing?.cancel()
+        val from = shelf
+        form = null
+        rows = emptyList()
+        steps = emptyList()
+        output = ""
+        sent = ""
+        sentFiles = emptyList()
+        if (shelf != from) shelves.remove(from)?.let { put(it.toList(), true) }
+    }
+
     fun react(at: Int, emoji: String) {
         if (!m.writes) return
         val chat = id
@@ -288,6 +303,20 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     fun send(text: String) {
         if (files.any { it.part == null }) return
         deliver(text, files.mapNotNull { it.part }.also { shelves.remove(shelf) })
+    }
+
+    fun absorb(text: String) {
+        if (listOf("task/", "workspace/", "comment/").none { "malakt-mahoz://$it" in text }) return
+        m.run {
+            val said = m.read(screen("carried", "text" to text))
+            if (m.drafts[draft] != text || said.rows("about").isEmpty()) return@run
+            m.drafts[draft] = said.text("rest")
+            hold(said)
+        }
+    }
+
+    fun hold(said: JSONObject) {
+        for (one in said.rows("about")) if (about.none { it.text("url") == one.text("url") }) about.add(one)
     }
 
     private fun deliver(text: String, parts: List<JSONObject>) {
@@ -724,11 +753,11 @@ fun Mobile.runRoutine(bot: String, routine: String, workspace: String) {
 fun Mobile.askAbout(task: JSONObject) {
     val own = base.text("mainBotId")
     openChat(own)
-    talk(own).about.apply {
-        clear()
-        add(json("title" to task.text("title"), "url" to task.text("url")))
-    }
+    talk(own).about.clear()
+    carry(task.text("url"), own)
 }
+
+fun Mobile.carry(link: String, own: String) = run { talk(own).hold(read(screen("carried", "text" to link))) }
 
 fun Mobile.deleteChat(row: JSONObject) = layers.confirm("会話を消す", "「${row.text("title")}」を消します。元に戻せません。", "消す") {
     run {

@@ -225,7 +225,7 @@ private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list
     val warned = m.base.obj("jobs").optBoolean("auto")
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
-        Modifier.keep { bounds = it }.press("bot-pill", bot.text("name"), base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, m.botMenu(window, bot), Corner.TopCenter) }
+        Modifier.keep { bounds = it }.press("bot-pill", "bot を選ぶ", base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, m.botMenu(window, bot), Corner.TopCenter) }
             .height(ORB).edge(1.dp, C.border, CircleShape).padding(start = u(4), end = u(10)),
         Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
@@ -795,6 +795,7 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
     val put = { next: TextFieldValue ->
         field = next
         m.drafts[key] = next.text
+        talk.absorb(next.text)
     }
     val files = rememberLauncherForActivityResult(OpenMultipleDocuments()) { talk.attach(it) }
     val photos = rememberLauncherForActivityResult(PickMultipleVisualMedia()) { talk.attach(it) }
@@ -815,9 +816,9 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                 }
                 if (talk.about.isNotEmpty()) Wrap(Modifier.padding(horizontal = s(1)).padding(top = s(1)), s(1)) {
                     for (task in talk.about.toList()) Line(Modifier.height(s(6)).clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(2), end = s(.5f)), s(1)) {
-                        Icon("list-todo", size = s(3))
+                        Icon(task.text("icon"), size = s(3), tint = tint(task.text("tint"), C.foreground))
                         Txt(task.text("title"), Modifier.widthIn(max = 220.dp), Size.XS, lines = 1)
-                        RemoveX("タスクを外す") { talk.about.remove(task) }
+                        RemoveX(task.text("drop"), "drop:${task.text("url")}") { talk.about.remove(task) }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.Bottom) {

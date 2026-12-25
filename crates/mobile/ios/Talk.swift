@@ -178,6 +178,20 @@ struct Branch: Equatable {
         m.askMind(m.mindKey(bot, id))
     }
 
+    func forget() {
+        guard !held, !busy, thread == nil, editing == nil, edits.isEmpty, later.isEmpty, routine.isEmpty, !(form?.rows("history").isEmpty ?? true) else { return }
+        turn += 1
+        hearing?.cancel()
+        let from = shelf
+        form = nil
+        rows = []
+        steps = []
+        output = ""
+        sent = ""
+        sentFiles = []
+        carryFiles(from)
+    }
+
     private func carryFiles(_ from: String) {
         guard shelf != from, let moved = shelves.removeValue(forKey: from) else { return }
         files = moved + files
@@ -312,6 +326,20 @@ struct Branch: Equatable {
         files = []
         deliver(text, parts)
     }
+
+    func absorb(_ text: String) {
+        guard ["task/", "workspace/", "comment/"].contains(where: { text.contains("malakt-mahoz://" + $0) }) else { return }
+        m.run { [self] in
+            let said = try await m.read(screen("carried", ["text": text]))
+            guard m.drafts[draft] == text, !said.rows("about").isEmpty else { return }
+            m.drafts[draft] = said.text("rest")
+            hold(about: said.rows("about"))
+        }
+    }
+
+    func hold(about more: [Record]) { about += more.filter { one in !about.contains { $0.text("url") == one.text("url") } } }
+
+    func drop(_ one: Record) { about.removeAll { $0.text("url") == one.text("url") } }
 
     private func deliver(_ text: String, _ parts: [Record]) {
         let links = about.map { "[\($0.text("title"))](\($0.text("url")))" }.joined(separator: " ")
@@ -788,7 +816,15 @@ extension Mobile {
     func askAbout(_ task: Record) {
         let own = base.text("mainBotId")
         openChat(own)
-        talk(own).about = [["title": task.text("title"), "url": task.text("url")]]
+        talk(own).about = []
+        carry(task.text("url"), own)
+    }
+
+    func carry(_ link: String, _ own: String) {
+        run { [self] in
+            let said = try await read(screen("carried", ["text": link]))
+            talk(own).hold(about: said.rows("about"))
+        }
     }
 
     func deleteChat(_ row: Record) {

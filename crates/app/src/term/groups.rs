@@ -1,32 +1,8 @@
 use gpui_kit::*;
-use serde::{Deserialize, Serialize};
 
 use super::{mirror::Cmd, Terms};
 
-pub use malakt_core::WORKSPACE_COLORS as COLORS;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TabGroup {
-    pub id: u64,
-    pub name: String,
-    pub color: String,
-    pub collapsed: bool,
-    pub tabs: Vec<u64>,
-}
-
-pub fn color_name(color: &str) -> &'static str {
-    match color {
-        "red" => "赤",
-        "orange" => "オレンジ",
-        "yellow" => "黄",
-        "green" => "緑",
-        "teal" => "青緑",
-        "blue" => "青",
-        "purple" => "紫",
-        "pink" => "ピンク",
-        _ => "灰",
-    }
-}
+pub use malakt_core::tab_groups::{self, color_name, TabGroup, COLORS};
 
 impl Terms {
     pub fn group(&self, id: u64) -> Option<&TabGroup> {
@@ -34,12 +10,11 @@ impl Terms {
     }
 
     pub fn group_of(&self, tab: u64) -> Option<&TabGroup> {
-        self.groups.iter().find(|group| group.tabs.contains(&tab))
+        tab_groups::of(&self.groups, &tab)
     }
 
     pub fn group_named(&self, name: &str) -> Option<&TabGroup> {
-        let name = name.trim();
-        self.groups.iter().find(|group| group.name == name)
+        tab_groups::named(&self.groups, name)
     }
 
     pub fn group_shown(&self, id: u64) -> Vec<u64> {
@@ -57,48 +32,11 @@ impl Terms {
     }
 
     pub(crate) fn grouped(&self, ids: Vec<u64>) -> Vec<u64> {
-        if self.groups.is_empty() {
-            return ids;
-        }
-        let mut out: Vec<u64> = Vec::with_capacity(ids.len());
-        for id in &ids {
-            if out.contains(id) {
-                continue;
-            }
-            match self.group_of(*id) {
-                Some(group) => out.extend(ids.iter().filter(|m| group.tabs.contains(m))),
-                None => out.push(*id),
-            }
-        }
-        out
+        tab_groups::gathered(&self.groups, ids)
     }
 
     fn holds(&self, tab: u64) -> bool {
         self.tab(tab).is_some() || self.page(tab).is_some_and(|page| !page.popup)
-    }
-
-    fn next_color(&self) -> String {
-        let used = |color: &&str| self.groups.iter().any(|group| group.color == *color);
-        COLORS
-            .iter()
-            .find(|color| !used(color))
-            .copied()
-            .unwrap_or(COLORS[self.groups.len() % COLORS.len()])
-            .to_owned()
-    }
-
-    fn default_group_name(&self) -> String {
-        (1..)
-            .map(|n| format!("グループ {n}"))
-            .find(|name| self.group_named(name).is_none())
-            .unwrap_or_default()
-    }
-
-    fn take_from_groups(&mut self, tabs: &[u64]) {
-        for group in &mut self.groups {
-            group.tabs.retain(|tab| !tabs.contains(tab));
-        }
-        self.groups.retain(|group| !group.tabs.is_empty());
     }
 
     fn groups_changed(&mut self, cx: &mut Context<Self>) {
@@ -122,48 +60,18 @@ impl Terms {
         if tabs.is_empty() {
             return None;
         }
-        let name = name
-            .map(|name| name.trim().to_owned())
-            .filter(|name| !name.is_empty());
-        let id = match name.as_deref().and_then(|name| self.group_named(name)) {
-            Some(group) => group.id,
-            None => {
-                let id = self.next;
-                self.next += 1;
-                let group = TabGroup {
-                    id,
-                    name: name.unwrap_or_else(|| self.default_group_name()),
-                    color: self.next_color(),
-                    collapsed: false,
-                    tabs: Vec::new(),
-                };
-                self.groups.push(group);
-                id
-            }
-        };
-        self.put_in_group(&tabs, id);
+        let id = tab_groups::gather(
+            &mut self.groups,
+            self.next,
+            &tabs,
+            name.as_deref(),
+            self.active.as_ref(),
+        );
+        if id == self.next {
+            self.next += 1;
+        }
         self.groups_changed(cx);
         Some(id)
-    }
-
-    fn put_in_group(&mut self, tabs: &[u64], id: u64) {
-        for group in &mut self.groups {
-            if group.id != id {
-                group.tabs.retain(|tab| !tabs.contains(tab));
-            }
-        }
-        let active = self.active;
-        if let Some(group) = self.groups.iter_mut().find(|group| group.id == id) {
-            for tab in tabs {
-                if !group.tabs.contains(tab) {
-                    group.tabs.push(*tab);
-                }
-            }
-            if active.is_some_and(|active| tabs.contains(&active)) {
-                group.collapsed = false;
-            }
-        }
-        self.groups.retain(|group| !group.tabs.is_empty());
     }
 
     pub fn move_to_group(&mut self, tabs: Vec<u64>, group: u64, cx: &mut Context<Self>) {
@@ -177,7 +85,7 @@ impl Terms {
         if tabs.is_empty() || self.group(group).is_none() {
             return;
         }
-        self.put_in_group(&tabs, group);
+        tab_groups::join(&mut self.groups, &tabs, group, self.active.as_ref());
         self.groups_changed(cx);
     }
 
@@ -185,7 +93,7 @@ impl Terms {
         if self.ask_owner(cx, || Cmd::UngroupTabs { tabs: tabs.clone() }) {
             return;
         }
-        self.take_from_groups(&tabs);
+        tab_groups::leave(&mut self.groups, &tabs);
         self.groups_changed(cx);
     }
 
@@ -218,13 +126,7 @@ impl Terms {
         }) {
             return;
         }
-        let name = name.trim().to_owned();
-        if name.is_empty() {
-            return;
-        }
-        if let Some(have) = self.groups.iter_mut().find(|have| have.id == group) {
-            have.name = name;
-        }
+        tab_groups::rename(&mut self.groups, group, &name);
         self.groups_changed(cx);
     }
 
@@ -235,12 +137,7 @@ impl Terms {
         }) {
             return;
         }
-        if !COLORS.contains(&color.as_str()) {
-            return;
-        }
-        if let Some(have) = self.groups.iter_mut().find(|have| have.id == group) {
-            have.color = color;
-        }
+        tab_groups::paint(&mut self.groups, group, &color);
         self.groups_changed(cx);
     }
 
@@ -251,17 +148,10 @@ impl Terms {
         let Some(at) = self.groups.iter().position(|have| have.id == group) else {
             return;
         };
-        self.groups[at].collapsed = collapsed;
-        let inside = self.groups[at].tabs.clone();
+        tab_groups::fold(&mut self.groups, group, collapsed);
+        let inside = &self.groups[at].tabs;
         if collapsed && self.active.is_some_and(|active| inside.contains(&active)) {
-            let order = self.order();
-            let from = order.iter().position(|id| inside.contains(id)).unwrap_or(0);
-            let outside = |id: &&u64| !inside.contains(id) && !self.in_collapsed_group(**id);
-            let next = order[from..]
-                .iter()
-                .find(outside)
-                .or_else(|| order[..from].iter().rev().find(outside))
-                .copied();
+            let next = tab_groups::beside(&self.groups, &self.order(), group);
             match next {
                 Some(next) => self.activate(Some(next), cx),
                 None if self.ai_shown => self.activate(None, cx),
@@ -272,17 +162,11 @@ impl Terms {
     }
 
     pub(crate) fn open_group(&mut self, tab: u64) {
-        if let Some(group) = self
-            .groups
-            .iter_mut()
-            .find(|group| group.tabs.contains(&tab))
-        {
-            group.collapsed = false;
-        }
+        tab_groups::unfold_around(&mut self.groups, &tab);
     }
 
     pub(crate) fn forget_in_groups(&mut self, tab: u64) {
-        self.take_from_groups(&[tab]);
+        tab_groups::leave(&mut self.groups, &[tab]);
     }
 }
 

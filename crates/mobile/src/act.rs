@@ -8,6 +8,7 @@ use malakt_core::{
     artifact::{Kind, NEW_TITLE},
     bots::BotPatch,
     bulk::{BulkOp, ListMode},
+    columns::{self, Column},
     commentlink,
     estimate::{self, Reading},
     face::Owner,
@@ -139,6 +140,13 @@ pub enum Act {
     Repeat {
         id: Id,
         rule: Option<repeat::Rule>,
+    },
+    Column {
+        id: String,
+        hidden: bool,
+    },
+    DueFormat {
+        value: String,
     },
     RepeatAi {
         id: Id,
@@ -631,6 +639,18 @@ impl Act {
             }
             Act::Repeat { id, rule } => {
                 s.set_repeat(&id, rule.as_ref(), &view::now())?;
+                done()
+            }
+            Act::Column { id, hidden } => {
+                let column = Column::of(&id)
+                    .ok_or_else(|| Error::Invalid(format!("列がありません: {id}")))?;
+                columns::hide(s, column, hidden)?;
+                done()
+            }
+            Act::DueFormat { value } => {
+                let value = view::DueFormat::from_key(Some(&value));
+                let saved = (value != view::DueFormat::default()).then(|| value.key());
+                s.set_setting("due.format", saved)?;
                 done()
             }
             Act::RepeatAi { id, text } => {
