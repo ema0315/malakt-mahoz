@@ -133,7 +133,7 @@ const SAVES: Rule = Rule {
         ("crates/app/src/ai_tools.rs", 1),
         ("crates/app/src/pr_times.rs", 1),
         ("crates/app/src/reminders.rs", 1),
-        ("crates/mobile/src/native/chat.rs", 2),
+        ("crates/mobile/src/native/chat.rs", 1),
         ("crates/mobile/src/native/chat/answer.rs", 1),
         ("crates/mobile/src/native/chat/app_tools.rs", 1),
         ("crates/mobile/src/native/chat/jobs.rs", 2),
@@ -182,7 +182,7 @@ fn without_tests(text: &str) -> String {
         let opens_tests = line == "#[cfg(test)]"
             && lines
                 .peek()
-                .is_some_and(|next| next.starts_with("mod ") && next.ends_with('{'));
+                .is_some_and(|next| next.contains("mod ") && next.ends_with('{'));
         if opens_tests {
             lines.by_ref().find(|line| *line == "}");
         } else {
@@ -351,6 +351,8 @@ fn shared_crates_do_not_depend_on_screens() {
 fn the_check_counts_words_outside_tests() {
     let code = "use malakt_ai::http::get;\nfn a() {\n    mcp_http::start();\n    http::get();\n}\n\n#[cfg(test)]\nmod tests {\n    fn b() {\n        http::get();\n    }\n}\n\nfn c() {\n    http::get();\n}\n";
     assert_eq!(count(&without_tests(code), "http::"), 3);
+    let shared = code.replace("mod tests", "pub(crate) mod tests");
+    assert_eq!(count(&without_tests(&shared), "http::"), 3);
     let saves = "this.rename_workspace(id, cx);\nself.store.rename_workspace(id, name);\n";
     assert_eq!(count(&of_the_store(saves), ".rename_workspace("), 1);
     assert_eq!(count("format!(\"ai.chat.{id}\")", "\"ai.chat."), 1);
