@@ -8646,7 +8646,9 @@ impl Session {
     }
 
     pub(crate) fn settling(&self) -> bool {
-        matches!(self.chatgpt, ChatGptSignIn::SigningOut) || self.github_reading()
+        matches!(self.chatgpt, ChatGptSignIn::SigningOut)
+            || self.github_reading()
+            || self.local_searching
     }
 
     pub(crate) fn github_reading(&self) -> bool {
@@ -13452,49 +13454,16 @@ fn gone<E>(_: E) -> String {
     String::new()
 }
 
-type LocalFound = (Vec<Server>, Result<(Server, Vec<CatalogModel>), String>);
-
-fn find_local(config: &AiConfig, url: &str) -> LocalFound {
+fn find_local(config: &AiConfig, url: &str) -> local::Found {
     let key = match keys::lookup(&*config.keys, Provider::Local, |n| (config.env)(n)) {
         Ok(found) => found.map(|(key, _)| key).unwrap_or_default(),
         Err(e) => return (Vec::new(), Err(e)),
     };
-    let probe: local::Probe = &*config.probe;
-    let url = local::normalize(url);
-    let (found, chosen) = std::thread::scope(|scope| {
-        let chosen = (!url.is_empty()).then(|| scope.spawn(|| local::identify(probe, &url, &key)));
-        let found = local::detect(probe, &key);
-        let chosen = chosen.map(|asked| asked.join());
-        (found, chosen)
-    });
-    let server = match chosen {
-        Some(Ok(server)) => server,
-        Some(Err(_)) => Err(format!("{url} に問い合わせできませんでした")),
-        None => found.first().cloned().ok_or_else(|| {
-            "手元に AI のサーバーが見つかりません。Ollama や LM Studio などを起動するか、サーバーの URL を入れてください".to_owned()
-        }),
+    let post = config.post.clone();
+    let post = move |url: &str, headers: &[(&'static str, String)], body: &Value| {
+        post(url, headers, body, &|_| {})
     };
-    let result = server.and_then(|server| {
-        let post = config.post.clone();
-        let post = move |url: &str, headers: &[(&'static str, String)], body: &Value| {
-            post(url, headers, body, &|_| {})
-        };
-        let catalog = local::catalog(probe, &post, &server, &key).map_err(|e| {
-            format!(
-                "{} のモデルの一覧を読めませんでした: {e}",
-                server.kind.label()
-            )
-        })?;
-        if catalog.is_empty() {
-            return Err(format!(
-                "{}（{}）に、チャットに使えるモデルが入っていません",
-                server.kind.label(),
-                server.address()
-            ));
-        }
-        Ok((server, catalog))
-    });
-    (found, result)
+    local::find(&*config.probe, &post, &[local::HERE.into()], url, &key)
 }
 
 type NamedModels = Vec<(String, Option<String>)>;

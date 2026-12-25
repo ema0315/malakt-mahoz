@@ -325,6 +325,23 @@ pub fn models(v: &Values) -> Option<Result<Value>> {
     Some(Ok(json!({ "models": [row] })))
 }
 
+const SERVER: &str = "http://w8r3kd.example:1234";
+
+fn near(used: &str) -> Value {
+    let row = |id: &str, name: &str| json!({"id": id, "name": name, "on": id == used});
+    json!([
+        row(SERVER, "LM Studio"),
+        row("http://w8r3kd.example:11434", "Ollama")
+    ])
+}
+
+pub fn servers(v: &Values) -> Option<Value> {
+    part(v)?;
+    let used = v.get("endpoint").filter(|url| !url.is_empty());
+    let used = used.map_or(SERVER, String::as_str);
+    Some(json!({"servers": near(used), "url": used, "fault": null}))
+}
+
 fn gauge() -> Value {
     use malakt_ai::context::ContextSize;
     use malakt_ai::gauge::{Gauge, Plan};
@@ -500,7 +517,8 @@ impl Room {
         });
         let mut rows = self.live();
         if self.local {
-            rows["AiServer"] = json!({"look": "text", "value": "http://w8r3kd.example:1234"});
+            let used = self.kept.get("AiServer").map_or(SERVER, String::as_str);
+            rows["AiServer"] = json!({"look": "server", "value": used, "servers": near(used)});
             rows["AiKey"] = json!({"text": "••••", "own": true});
         } else {
             rows["AiServer"] = Value::Null;
@@ -538,7 +556,7 @@ impl Room {
             "PaneKeys": menu("PaneKeys"),
             "AiShell": menu("AiShell"), "AiUsageShell": menu("AiUsageShell"),
             "AiAgentShell": menu("AiAgentShell"), "AiCoordinator": menu("AiCoordinator"),
-            "AiServer": {"look": "text", "value": kept("AiServer")},
+            "AiServer": {"look": "server", "value": kept("AiServer"), "servers": near(kept("AiServer"))},
             "AiAccount": {"look": "account", "text": "@w8r3kd"},
             "AiKey": {"text": if kept("AiKey").is_empty() { "" } else { "••••" }, "own": true},
             "AiChatGpt": {"text": kept("AiChatGpt")},

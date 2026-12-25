@@ -1856,6 +1856,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("service:local")
         await wait("server of the chosen service") { m.minds[m.mindKey()]?.said.obj("service").selfID == "local" && field("text:AiServer") != nil }
         check(button("effort:high") == nil && m.stamp == shown, "settings of the chosen service without waiting")
+        await tap("server:http://w8r3kd.example:11434")
+        await wait("server chosen from the found ones") { m.minds[m.mindKey()]?.said.obj("rows").obj("AiServer").text("value") == "http://w8r3kd.example:11434" }
+        await tap("server-search")
         await tap("service")
         await tap("service:claude")
         await wait("settings of the first service") { field("text:AiServer") == nil && button("effort:high") != nil }
@@ -2983,6 +2986,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await enter("pick-search", "q8y3pv")
         check(button("model:typed") == nil && Seat(m: m).served().model == before, "a search is not a model ID")
         await back()
+        await tap("service")
+        await tap("service:local")
+        await enter("server-url", "https://r5mt28.example/q7xk2m")
+        dismissKeyboard()
+        await tap("server:http://w8r3kd.example:1234", 20)
+        await wait("server chosen from the found ones") { Seat(m: m).served().own.endpoint == "http://w8r3kd.example:1234" }
         await rest()
     }
 
