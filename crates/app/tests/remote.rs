@@ -1171,6 +1171,25 @@ fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
     assert_eq!(refused.unwrap_err().to_string(), "このスマホは閲覧のみです");
 }
 
+#[gpui_kit::test]
+fn a_phone_finds_the_agents_in_use_on_the_pc_in_the_same_order(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let config = AiConfig {
+        keys: Arc::new(MemoryKeys::default()),
+        agents: Arc::new(|_| vec!["acp-codex".into(), "acp-claude".into()]),
+        ..AiConfig::default()
+    };
+    start(cx);
+    cx.update(|cx| malakt_mahoz::ai::init(config, cx));
+    turn_on(cx);
+    let bot = Bot::joined(cx);
+    let ask = json!({"do": "agent", "call": "c1", "agent": "", "shell": "r8", "here": true});
+    let found = during(cx, || bot.guest.ask(ask, WAIT).unwrap());
+    assert_eq!(found, json!({"agents": ["acp-codex", "acp-claude"]}));
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_phone_is_answered_by_an_agent_that_looks_things_up(cx: &mut TestAppContext) {
@@ -5018,6 +5037,122 @@ fn a_profile_stays_on_the_phone_until_the_pc_says_yes(cx: &mut TestAppContext) {
     assert!(moving.adds_a_task());
     moving.started(cx, "hand-yes").unwrap();
     assert_eq!(moving.listed(), 2);
+}
+
+struct Leaving {
+    phone: Synced,
+    pc: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl Leaving {
+    fn new(cx: &mut TestAppContext) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let pc = dir.path().join("t8mz4q.sqlite3");
+        let mut s = Store::open(&pc).unwrap();
+        s.create_task(None, &malakt_core::TaskDraft::titled("吾輩は猫である"))
+            .unwrap();
+        let keys = Arc::new(MemoryKeys::default());
+        keys.write("api-key-claude", "", "r5vbn8qk").unwrap();
+        start_with(cx, s, keys);
+        turn_on(cx);
+        Self {
+            phone: Synced::joined(cx),
+            pc,
+            _dir: dir,
+        }
+    }
+
+    fn offered(&self, cx: &mut TestAppContext) -> u64 {
+        with(cx, |remote, cx| {
+            let id = remote.phones(cx)[0].id.clone();
+            remote.give_profile(&id, cx);
+        });
+        self.phone.wait(cx, "スマホに確認が出る", |info| {
+            info["offer"]["turn"].is_u64()
+        });
+        let info = self.phone.now(json!({"far": "info"})).unwrap();
+        info["offer"]["turn"].as_u64().unwrap()
+    }
+
+    fn take(&self, cx: &mut TestAppContext, turn: u64) -> Result<Value, String> {
+        let start = json!({
+            "take": "start", "turn": turn, "secret": self.phone.secret, "lock": true,
+        });
+        self.phone.ask(cx, start)
+    }
+
+    fn away(&self) -> Option<Value> {
+        malakt_core::handover::away(&Store::open(&self.pc).unwrap()).unwrap()
+    }
+}
+
+#[gpui_kit::test]
+fn a_profile_of_the_pc_moves_to_the_phone_and_the_pc_keeps_its_data(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let leaving = Leaving::new(cx);
+    let turn = leaving.offered(cx);
+    assert_eq!(leaving.away(), None);
+    let said = leaving.take(cx, turn).unwrap();
+    let profile = said["profile"].as_str().unwrap();
+    let at = std::path::Path::new(&leaving.phone.path);
+    let own = Store::open(at.with_file_name(format!("{profile}.sqlite3"))).unwrap();
+    let titles = |s: &Store| {
+        let all = s
+            .tasks(malakt_core::Scope::All, &malakt_core::TaskFilter::default())
+            .unwrap();
+        all.into_iter().map(|task| task.title).collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&own), ["吾輩は猫である"]);
+    assert_eq!(titles(&Store::open(&leaving.pc).unwrap()), titles(&own));
+    assert_eq!(malakt_core::handover::term(&own).unwrap(), 1);
+    assert_eq!(malakt_core::handover::away(&own).unwrap(), None);
+    let pc = own.setting(malakt_core::handover::PC).unwrap().unwrap();
+    let pc: Value = serde_json::from_str(&pc).unwrap();
+    assert_eq!(pc["id"], leaving.phone.phone.pc);
+    let away = leaving.away().unwrap();
+    assert_eq!(away["phone"]["name"], "h3n07f");
+    let claude = said["connections"].as_array().unwrap().iter();
+    let claude: Vec<_> = claude.filter(|row| row["token"] == "r5vbn8qk").collect();
+    assert_eq!(claude.len(), 1);
+    assert_eq!(claude[0]["provider"], "claude");
+    until(cx, "PC の表示が終わる", |cx| {
+        door(cx).giving.is_none()
+    });
+    let finish = json!({"take": "finish", "secret": leaving.phone.secret});
+    let again = leaving.phone.ask(cx, finish).unwrap();
+    assert_eq!(again, said);
+    leaving.phone.ask(cx, json!({"take": "done"})).unwrap();
+    let info = leaving.phone.now(json!({"far": "info"})).unwrap();
+    assert_eq!(info["taking"], false);
+}
+
+#[gpui_kit::test]
+fn a_profile_stays_on_the_pc_until_the_phone_says_yes(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let leaving = Leaving::new(cx);
+    leaving.offered(cx);
+    leaving.phone.ask(cx, json!({"take": "refuse"})).unwrap();
+    until(cx, "PC に返事が届く", |cx| door(cx).giving.is_none());
+    assert_eq!(
+        door(cx).error.as_deref(),
+        Some("スマホで「いいえ」が選ばれました")
+    );
+    let turn = leaving.offered(cx);
+    cx.update(sync_window::open_anywhere);
+    cx.run_until_parked();
+    let window = cx.update(|cx| sync_window::window(cx)).expect("開く");
+    assert!(visible(cx, window, "give-profile"));
+    click(cx, window, "give-stop");
+    leaving
+        .phone
+        .wait(cx, "確認が消える", |info| info["offer"].is_null());
+    assert!(leaving.take(cx, turn).is_err());
+    assert_eq!(leaving.away(), None);
 }
 
 #[gpui_kit::test]

@@ -33,7 +33,7 @@ use crate::db::{self, Db};
 use crate::term;
 use screen::Screen;
 
-pub use hand::{Handing, Rings};
+pub use hand::{Giving, Handing, Rings};
 pub use near::{Near, Peers};
 
 pub const KEY: &str = "remote";
@@ -70,6 +70,7 @@ pub struct Door {
     pub near: Vec<Near>,
     pub asking: Option<String>,
     pub handing: Option<Handing>,
+    pub giving: Option<Giving>,
     pub feed: Option<feed::Shown>,
 }
 
@@ -93,6 +94,7 @@ impl Default for Door {
             near: Vec::new(),
             asking: None,
             handing: None,
+            giving: None,
             feed: None,
         }
     }
@@ -122,6 +124,8 @@ pub enum Cmd {
     Remove { id: String },
     Take { asked: u64 },
     Refuse,
+    Give { id: String },
+    StopGiving,
     Feed,
 }
 
@@ -658,6 +662,7 @@ impl Remote {
     }
 
     fn shut(&mut self, cx: &mut Context<Self>) {
+        self.end_giving();
         self.turn += 1;
         self.leave_phones(cx);
         self.host = None;
@@ -786,6 +791,7 @@ impl Remote {
             host.withdraw();
         }
         self.refuse_hand();
+        self.drop_offer();
         self.deny_join();
         self.call_off();
         self.drop_code();
@@ -1089,6 +1095,7 @@ impl Remote {
                 }
                 self.met.insert(line.id);
                 self.jobs.met(&line.device, ask["app"].as_str());
+                self.hand_met(&line, &ask);
                 let answer = self.hello(&line, cx);
                 line.answer(&ask, Ok(answer));
             }
@@ -1165,6 +1172,7 @@ impl Remote {
         let edit = self.edits(line);
         answer["edit"] = json!(edit);
         answer["hand"] = json!(true);
+        answer["offer"] = self.offer_for(&line.device);
         answer["addresses"] = json!(self.door.addresses);
         self.profile = shown_profile(cx);
         answer["profile"] = self.profile.clone();
@@ -1441,6 +1449,8 @@ impl crate::ipc::Shared for Remote {
             Cmd::Remove { id } => self.remove(&id, cx),
             Cmd::Take { asked } => self.take_profile(asked, cx),
             Cmd::Refuse => self.refuse_profile(cx),
+            Cmd::Give { id } => self.give_profile(&id, cx),
+            Cmd::StopGiving => self.stop_giving(cx),
             Cmd::Feed => self.sync_feed(cx),
         }
     }

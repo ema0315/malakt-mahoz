@@ -146,6 +146,11 @@ pub(super) fn kept(folder: &Path) -> Vec<Pc> {
     all
 }
 
+pub(super) fn pc_of(path: &Path) -> Result<Pc> {
+    let far = saved(path)?.context("PC のプロファイルがありません")?;
+    Ok(follow(path, far)?.pc)
+}
+
 pub(super) fn adopt(path: &Path, pc: Pc, name: &str, from: &Store) -> Result<()> {
     Command::Joined { pc }.run(path)?;
     snapshot::take(path, &from.snapshot(&mut snapshot::Sent::default())?)?;
@@ -243,6 +248,8 @@ fn info(path: &Path, far: Far) -> Result<Value> {
         "can": open && far.edit,
         "ties": link.as_ref().map_or(&Value::Null, |link| &link.ties),
         "autos": link.as_ref().map_or(&Value::Null, |link| &link.autos),
+        "offer": link.as_ref().filter(|link| link.open()).map_or(&Value::Null, |link| &link.offer),
+        "taking": super::take::waits(path),
         "pc": far.pc.name,
         "id": far.pc.id,
         "name": if far.sync || far.own.is_empty() { &far.shown.name } else { &far.own },
@@ -506,8 +513,8 @@ fn ours(ask: &Value) -> bool {
             is("act") == "put" && ask["kind"] == "settings" && whose::key(is("key")) == Whose::Phone
         }
         _ => match is("action") {
-            "models" | "local_servers" | "acp" | "model_param" | "account" | "gh" | "shell"
-            | "tui" | "page_menu" => true,
+            "models" | "local_servers" | "acp" | "agents_here" | "model_param" | "account"
+            | "gh" | "shell" | "tui" | "page_menu" => true,
             "job" => matches!(is("command"), "release" | "release_auto" | "github"),
             _ => false,
         },

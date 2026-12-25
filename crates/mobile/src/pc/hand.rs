@@ -22,13 +22,13 @@ use std::time::{Duration, Instant};
 
 const PIECE: usize = 1024 * 1024;
 const ANSWERED: Duration = Duration::from_secs(180);
-const SENT: Duration = Duration::from_secs(60);
-const CHECKED: Duration = Duration::from_secs(600);
-const TRIES: usize = 5;
+pub(super) const SENT: Duration = Duration::from_secs(60);
+pub(super) const CHECKED: Duration = Duration::from_secs(600);
+pub(super) const TRIES: usize = 5;
 const PASSED: &str = "このプロファイルの持ち主は PC です";
 const TALKING: &str = "bot の返事が終わってから移譲してください";
 const RUNNING: &str = "移譲しています";
-const CHANGING: &str = "移譲している間に変更が続きました。もう一度移譲してください";
+pub(super) const CHANGING: &str = "移譲している間に変更が続きました。もう一度移譲してください";
 const UNFINISHED: &str = "PC につながると移譲が完了します";
 
 #[derive(Debug, Deserialize)]
@@ -55,10 +55,10 @@ pub(crate) enum Command {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Keys {
-    logins: Vec<Login>,
-    plan: String,
-    caldav: BTreeMap<String, String>,
-    certs: BTreeMap<String, String>,
+    pub(super) logins: Vec<Login>,
+    pub(super) plan: String,
+    pub(super) caldav: BTreeMap<String, String>,
+    pub(super) certs: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,25 +73,25 @@ struct Away {
 }
 
 #[derive(Default)]
-struct Progress {
+pub(super) struct Progress {
     running: bool,
     asking: bool,
-    got: u64,
-    size: u64,
+    pub(super) got: u64,
+    pub(super) size: u64,
 }
 
-static NOW: Mutex<Progress> = Mutex::new(Progress {
+pub(super) static NOW: Mutex<Progress> = Mutex::new(Progress {
     running: false,
     asking: false,
     got: 0,
     size: 0,
 });
-static STOPS: AtomicBool = AtomicBool::new(false);
+pub(super) static STOPS: AtomicBool = AtomicBool::new(false);
 
-struct Running;
+pub(super) struct Running;
 
 impl Running {
-    fn start() -> Result<Self> {
+    pub(super) fn start() -> Result<Self> {
         let mut now = held(&NOW);
         ensure!(!now.running, RUNNING);
         *now = Progress {
@@ -114,6 +114,18 @@ impl Drop for Running {
 
 pub(crate) fn busy() -> bool {
     held(&NOW).running
+}
+
+pub(super) fn look() -> Value {
+    let now = held(&NOW);
+    json!({
+        "asking": now.asking,
+        "got": (now.size > 0).then(|| now.got * 100 / now.size),
+    })
+}
+
+pub(super) fn stop() {
+    STOPS.store(true, Ordering::SeqCst);
 }
 
 pub(crate) fn passed(s: &Store, input: &str) -> Result<()> {
@@ -153,12 +165,12 @@ impl Keys {
     }
 }
 
-fn going() -> Result<()> {
+pub(super) fn going() -> Result<()> {
     ensure!(!STOPS.load(Ordering::SeqCst), STOPPED);
     Ok(())
 }
 
-fn reach(pc: &Pc, secret: &str) -> Result<Arc<Live>> {
+pub(super) fn reach(pc: &Pc, secret: &str) -> Result<Arc<Live>> {
     RESTING.store(false, Ordering::SeqCst);
     connect(pc.clone(), secret)?;
     let until = Instant::now() + OPENING;
@@ -175,7 +187,7 @@ fn reach(pc: &Pc, secret: &str) -> Result<Arc<Live>> {
     }
 }
 
-fn ask(live: &Live, step: &str, mut ask: Value, wait: Duration) -> Result<Value> {
+pub(super) fn ask(live: &Live, step: &str, mut ask: Value, wait: Duration) -> Result<Value> {
     ask["do"] = json!("hand");
     ask["step"] = json!(step);
     let answer = live.send(ask)?;
@@ -340,15 +352,9 @@ impl Command {
                 let away = away(path)?.context("移譲を始め直してください")?;
                 finish(path, away, &secret)
             }
-            Self::Look => {
-                let now = held(&NOW);
-                Ok(json!({
-                    "asking": now.asking,
-                    "got": (now.size > 0).then(|| now.got * 100 / now.size),
-                }))
-            }
+            Self::Look => Ok(look()),
             Self::Stop => {
-                STOPS.store(true, Ordering::SeqCst);
+                stop();
                 Ok(json!({}))
             }
             Self::State => Ok(json!({"away": away(path)?.is_some()})),

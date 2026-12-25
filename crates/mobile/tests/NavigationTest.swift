@@ -587,7 +587,7 @@ private let turnLimit = 120
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
             ("lock", lock), ("profiles", profiles),
-            ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen), ("promo of the AI", promo),
+            ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen), ("promo of the AI", promo), ("promo with the agents of the PC", promoAgents),
         ]
         for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
             made.append(("still dock on \(place.kind)", { [self] in try await dockStill(place.kind == "bot" ? Place("bot", bot) : place) }))
@@ -1784,6 +1784,19 @@ private let turnLimit = 120
         await tap("ai-promo-open")
         await wait("local AI from the promo") { m.window.place.kind == "bot" && Seat(m: m).served().id == "local" }
         check(m.talk(m.base.text("mainBotId")).served().id == "local", "local AI in the chat from the promo")
+    }
+
+    private func promoAgents() async throws {
+        _ = try await pcAgents()
+        check(await promoted(), "promo with a PC")
+        await wait("agent in use chosen first") { Seat(m: m).served().id == "acp-codex" }
+        let tops = ["acp-codex", "acp-claude", "local"].compactMap { button("ai-promo-" + $0).map { $0.convert($0.bounds, to: window).minY } }
+        check(tops.count == 3 && tops == tops.sorted(), "order of the agents \(tops)")
+        await capture("ai-promo-agents")
+        await tap("ai-promo-acp-claude")
+        await wait("chosen agent") { Seat(m: m).served().id == "acp-claude" }
+        await tap("ai-promo-open")
+        await wait("agent from the promo") { m.window.place.kind == "bot" && m.talk(m.base.text("mainBotId")).served().id == "acp-claude" }
     }
 
     private func serverChosen() async throws {
