@@ -40,7 +40,6 @@ pub enum Msg {
     Unlock(u64, Result<(), Refusal>),
     Shell,
     Bot(String, Step),
-    Repeated(Result<(), String>),
     Desk(Value),
     DeskGone,
     Stop,
@@ -188,7 +187,6 @@ pub struct App {
     seen: i64,
     pulse: Pulse,
     minute: String,
-    repeats: Option<std::thread::JoinHandle<()>>,
 }
 
 impl App {
@@ -240,7 +238,6 @@ impl App {
             seen: -1,
             pulse: Pulse::default(),
             minute: String::new(),
-            repeats: None,
         };
         app.panes
             .insert(0, Pane::Tasks(Box::new(TaskList::of(Place::All))));
@@ -606,19 +603,16 @@ impl App {
         let seconds = malakt_core::now_ms() / 1000;
         let beat = self.pulse.beat(&mut self.store, now, seconds);
         let begun = self.begin_jobs(now);
-        let repeats = self.begin_repeats();
-        let done = beat.map(|_| ()).and(begun).and(repeats);
+        let done = beat.map(|_| ()).and(begun);
         self.note(done);
     }
 
     fn begin_jobs(&mut self, now: &str) -> malakt_core::Result<()> {
         while let Some(job) = self.store.begin_job(now, bot::runs_here)? {
-            let routine = job.routine.as_ref().map(|r| r.id.as_str());
-            let (_, ai) = Seat::of_job(&self.store, &job.bot.id, routine);
             let place = job.place(&self.store)?;
             let id = malakt_core::new_id();
-            let (bot, run) = (job.bot.clone(), bot::run_of(&job));
-            let mut chat = Chat::begin(&id, job, ai, &place);
+            let bot = job.bot.clone();
+            let mut chat = Chat::begin(&id, job, &place);
             let saved = chat.save(&mut self.store, &self.db);
             let work = Work {
                 db: self.db.clone(),
@@ -626,28 +620,12 @@ impl App {
                 bot,
                 saved: chat.saved.clone(),
                 homes: self.homes.clone(),
-                run: Some(run),
+                run: Some(bot::checks_in()),
             };
             self.chats.insert(id, chat);
             bot::start(work, self.out.clone());
             self.saved(saved);
         }
-        Ok(())
-    }
-
-    fn begin_repeats(&mut self) -> malakt_core::Result<()> {
-        let running = self.repeats.as_ref().is_some_and(|run| !run.is_finished());
-        let main = self.store.main_ai_bot()?;
-        if running
-            || self.store.repeat_ai_jobs()?.iter().all(|job| job.failed)
-            || !bot::runs_here(&self.store, &main.id, None)
-        {
-            return Ok(());
-        }
-        let (db, homes, out) = (self.db.clone(), self.homes.clone(), self.out.clone());
-        self.repeats = Some(std::thread::spawn(move || {
-            let _ = out.send(Msg::Repeated(bot::repeats(&db, &homes)));
-        }));
         Ok(())
     }
 
@@ -1623,12 +1601,6 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 }
                 Msg::Shell => {}
                 Msg::Bot(id, step) => app.step(&id, step),
-                Msg::Repeated(done) => {
-                    app.note(Ok(()));
-                    if let Err(error) = done {
-                        app.notice = Some(format!("定期実行ができませんでした。{error}"));
-                    }
-                }
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Stop => {
@@ -1649,5 +1621,43 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 guest = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use malakt_core::{repeat::Rule, routine::RoutinePatch, TaskDraft};
+
+    #[test]
+    fn work_that_may_need_commands_is_left_for_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, _inbox) = channel();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), out).unwrap();
+        let start = "2026-07-10 08:00";
+        let now = "2026-07-11 09:00";
+        let rule = Rule {
+            time: Some("09:00".into()),
+            ..Rule::daily("2026-07-11")
+        };
+        let s = &mut app.store;
+        let made = s
+            .create_routine(None, None, "m2kx9pqa", Some(&rule), start)
+            .unwrap();
+        let patch = RoutinePatch {
+            prompt: Some("吾輩は猫である。".into()),
+            ..Default::default()
+        };
+        let routine = s.update_routine(&made.id, &patch, start).unwrap();
+        let task = s.create_task(None, &TaskDraft::titled("w4n9zt")).unwrap();
+        s.set_repeat(&task.id, Some(&rule), start).unwrap();
+        s.set_repeat_ai(&task.id, "名前はまだ無い。", start)
+            .unwrap();
+        app.beat(now);
+        assert!(app.chats.is_empty());
+        assert_eq!(app.store.routine(&routine.id).unwrap(), routine);
+        assert!(app.store.routine_due(now).unwrap());
+        let waiting = app.store.repeat_ai_jobs().unwrap();
+        assert!(waiting.len() == 1 && !waiting[0].failed);
     }
 }
