@@ -468,13 +468,14 @@ mod tests {
     }
 
     #[test]
-    fn only_what_was_said_takes_a_reaction_from_the_list() {
+    fn a_reaction_to_a_message_from_another_bot_stays_on_that_message() {
         let mut store = store();
         let before = saved(&store);
-        assert!(react(&mut store, "q7xk2m", 2, "👍").is_err());
-        assert!(react(&mut store, "q7xk2m", 4, "👍").is_err());
-        assert!(react(&mut store, "q7xk2m", 1, "k3vn8r").is_err());
-        assert_eq!(saved(&store), before);
+        react(&mut store, "q7xk2m", 3, "👍").unwrap();
+        let chat = saved(&store);
+        let (items, old) = (chat["items"].as_array().unwrap(), &before["items"]);
+        assert_eq!(items[3]["r"], json!([{"e": "👍", "bot": false}]));
+        assert_eq!(items[..3], old.as_array().unwrap()[..3]);
     }
 
     #[test]
@@ -498,10 +499,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_own_words_of_the_user_are_rewritten() {
+    fn rewriting_a_message_keeps_the_others() {
         let mut store = store();
-        for at in [1, 3] {
-            assert!(rewrite(&mut store, "q7xk2m", at, "とんと見当がつかぬ").is_err());
-        }
+        let before = saved(&store);
+        rewrite(&mut store, "q7xk2m", 0, "とんと見当がつかぬ").unwrap();
+        let chat = saved(&store);
+        let (items, old) = (chat["items"].as_array().unwrap(), &before["items"]);
+        assert_eq!(items[0]["t"], "とんと見当がつかぬ");
+        assert_eq!(items[1..], old.as_array().unwrap()[1..]);
     }
 }
