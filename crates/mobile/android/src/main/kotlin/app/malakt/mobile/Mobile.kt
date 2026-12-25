@@ -530,6 +530,21 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         awake = false
         remote.rest(false)
         sync.cancel()
+        forget()
+    }
+
+    private fun forget() {
+        shell = JSONObject()
+        base = JSONObject()
+        minds.clear()
+        for (talk in talks.values) talk.forget()
+        Pictures.forget()
+        val held = path
+        thread {
+            File(cache, "open").deleteRecursively()
+            val said = JSONObject(Main.call(held, json("forget" to held).toString()))
+            if (said.has("error")) scope.launch { fail(said.text("error")) }
+        }
     }
 
     private fun keep() {

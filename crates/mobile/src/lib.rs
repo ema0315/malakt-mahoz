@@ -279,7 +279,35 @@ fn lane(input: &str) -> Lane {
     }
 }
 
+static EDITS: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
+static VIEWS: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Forget {
+    forget: String,
+}
+
+fn forget(path: &str) -> Result<Value> {
+    for kept in [&EDITS, &VIEWS] {
+        let mut kept = kept
+            .lock()
+            .map_err(|_| anyhow::anyhow!("アプリを開き直してください"))?;
+        if let Some(client) = kept.as_mut() {
+            if client.store.path() == Some(Path::new(path)) {
+                client.store.forget_in_memory()?;
+            }
+        }
+    }
+    Ok(json!({}))
+}
+
 pub fn request(path: &str, input: &str) -> String {
+    if let Ok(ask) = serde_json::from_str::<Forget>(input) {
+        return forget(&ask.forget)
+            .unwrap_or_else(|e| json!({"error":told(&e)}))
+            .to_string();
+    }
     if let Ok(suggest) = serde_json::from_str::<suggest::Suggest>(input) {
         return suggest.run().to_string();
     }
@@ -303,8 +331,6 @@ pub fn request(path: &str, input: &str) -> String {
             Err(e) => json!({"error":told(&e)}).to_string(),
         };
     }
-    static EDITS: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
-    static VIEWS: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
     let run = || -> Result<String> {
         let kept = match lane(input) {
             Lane::Edits => &EDITS,
