@@ -27,6 +27,7 @@ use crate::desk::Desk;
 use crate::dots::{Album, Grain};
 use crate::editor::Editor;
 use crate::head::{self, Head};
+use crate::seat::{self, Seat};
 use crate::wire::{self, Refusal, Sent};
 use crate::{draw, link, shell};
 
@@ -154,6 +155,7 @@ pub struct App {
     pub app_open: bool,
     desk: Option<Desk>,
     sent: HashMap<u64, (String, String)>,
+    talked: Option<String>,
     pub layout: Layout,
     pub panes: HashMap<PaneId, Pane>,
     pub chats: BTreeMap<String, Chat>,
@@ -202,6 +204,7 @@ impl App {
             app_open: false,
             desk: None,
             sent: HashMap::new(),
+            talked: None,
             layout: Layout::default(),
             panes: HashMap::new(),
             chats: BTreeMap::new(),
@@ -951,8 +954,24 @@ impl App {
         }
     }
 
+    fn remember_bot(&mut self) {
+        if let Some(Pane::Bot { chat, .. }) = self.panes.get(&self.layout.focus()) {
+            self.talked = self.chats.get(chat).map(|c| c.bot.clone());
+        }
+    }
+
+    pub fn ai_bot(&self) -> Option<&AiBot> {
+        let talked = self.talked.as_deref();
+        let found = self.bots.iter().find(|b| Some(&*b.id) == talked);
+        found.or(self.bots.first())
+    }
+
+    fn seat(&self) -> Seat {
+        let bot = self.ai_bot().map_or("", |b| &b.id);
+        Seat::of_bot(&self.store, bot)
+    }
+
     pub fn setting(&self, key: &str) -> String {
-        let (provider, model) = bot::service(&self.store);
         match key {
             head::SETTING if self.choosing_head => "キーを押す".into(),
             head::SETTING => self.head.label(),
@@ -963,26 +982,27 @@ impl App {
                 Some(minutes) => format!("{minutes} 分後"),
                 None => "しない".into(),
             },
-            "ai.provider" => provider.label().to_owned(),
-            "ai.model" => model,
+            "ai.provider" => self.seat().provider.label().to_owned(),
+            "ai.model" => self.seat().model,
             _ => self.store.setting(key).ok().flatten().unwrap_or_default(),
         }
     }
 
     fn key_settings(&mut self, at: &mut usize, editor: &mut Option<Editor>, key: KeyEvent) {
         let (name, _) = SETTINGS[*at];
-        let provider = bot::service(&self.store).0;
+        let provider = self.seat().provider;
+        let bot = self.ai_bot().map_or(String::new(), |b| b.id.clone());
+        let bots = self.bots.clone();
         if let Some(open) = editor {
             match key.code {
                 KeyCode::Esc => *editor = None,
                 KeyCode::Enter => {
                     let text = open.take();
-                    let key = match name {
-                        "ai.model" => format!("ai.model.{}", provider.as_str()),
-                        _ => name.to_owned(),
-                    };
                     let value = Some(text.trim()).filter(|t| !t.is_empty());
-                    let done = self.write(|s| s.set_setting(&key, value));
+                    let done = self.write(|s| match name {
+                        "ai.model" => seat::choose_model(s, &bots, &bot, value),
+                        _ => s.set_setting(name, value),
+                    });
                     self.note(done);
                     *editor = None;
                 }
@@ -1019,9 +1039,16 @@ impl App {
                     },
                     ("panes.keys", _) if self.keys == Keys::Herdr => Keys::Tmux.code(),
                     ("panes.keys", _) => Keys::Herdr.code(),
-                    ("ai.provider", Claude) => OpenAi.as_str(),
-                    ("ai.provider", OpenAi) => Local.as_str(),
-                    ("ai.provider", _) => Claude.as_str(),
+                    ("ai.provider", now) => {
+                        let next = match now {
+                            Claude => OpenAi,
+                            OpenAi => Local,
+                            _ => Claude,
+                        };
+                        let done = self.write(|s| seat::choose_provider(s, &bots, &bot, next));
+                        self.note(done);
+                        return;
+                    }
                     _ => {
                         *editor = Some(Editor::with(&self.setting(name)));
                         return;
@@ -1476,6 +1503,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                         }
                         _ => true,
                     };
+                    app.remember_bot();
                     if !stay {
                         let _ = on.stream.shutdown(Shutdown::Both);
                         guest = None;

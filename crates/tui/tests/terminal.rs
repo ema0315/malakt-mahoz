@@ -434,3 +434,40 @@ fn the_screen_opens_and_locks_with_the_app_on_the_same_computer() {
     press(&again, &["\x11"]);
     closes(&again);
 }
+
+#[test]
+fn the_ai_settings_are_those_of_the_bot_talked_to_last() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let own = json!({
+        &bot.id: {"provider": "claude", "model": "k3v8x1", "effort": "high"},
+        "b5": {"provider": "openai", "model": "w5t2n6", "effort": "low"},
+    });
+    let save = |store: &mut Store, value: &Value| {
+        store
+            .set_setting("ai.bot.ai", Some(&value.to_string()))
+            .unwrap();
+    };
+    save(&mut store, &own);
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    click(&terminal, place(&terminal, "設定"));
+    let shown = format!("k3v8x1 · {}", bot.name);
+    wait(&terminal, "bot のモデルが出る", |s| {
+        s.contains(&shown)
+    });
+    click(&terminal, place(&terminal, "k3v8x1"));
+    press(&terminal, &["\x7f"; 6]);
+    press(&terminal, &["m9z4q", "\r"]);
+    let shown = format!("m9z4q · {}", bot.name);
+    wait(&terminal, "変えたモデルが出る", |s| {
+        s.contains(&shown)
+    });
+    let saved = store.setting("ai.bot.ai").unwrap().unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved[&bot.id]["model"], "m9z4q");
+    assert_eq!(saved["b5"], own["b5"]);
+}

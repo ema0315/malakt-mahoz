@@ -16,6 +16,7 @@ use crate::bot::{Chat, State};
 use crate::dots;
 use crate::editor::Editor;
 use crate::link::{self, Link};
+use crate::seat::Seat;
 use crate::wire::Refusal;
 
 const PAGE: Color = Color::Rgb(0x09, 0x09, 0x0b);
@@ -788,9 +789,9 @@ fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
     }
 }
 
-fn provider_of(app: &App) -> String {
-    let model = app.setting("ai.model");
-    malakt_ai::provider::display_name(&model)
+fn model_of(app: &App, chat: &Chat) -> String {
+    let seat = Seat::of_chat(&app.store, &chat.bot, &chat.saved);
+    malakt_ai::provider::display_name(&seat.model)
 }
 
 fn talk(
@@ -830,7 +831,7 @@ fn talk(
             put(
                 frame,
                 row(beside, 1),
-                Line::styled(provider_of(app), ink(MUTED)),
+                Line::styled(model_of(app, chat), ink(MUTED)),
             );
             body.y += 4;
             body.height -= 4;
@@ -957,7 +958,13 @@ fn settings(
             None => {
                 let asking = *key == crate::head::SETTING && app.choosing_head;
                 let color = if asking { GOLD } else { MUTED };
-                put(frame, right, Line::styled(app.setting(key), ink(color)));
+                let shown = match (*key, app.ai_bot()) {
+                    ("ai.provider" | "ai.model", Some(bot)) => {
+                        format!("{} · {}", app.setting(key), bot.name)
+                    }
+                    _ => app.setting(key),
+                };
+                put(frame, right, Line::styled(shown, ink(color)));
             }
         }
     }
