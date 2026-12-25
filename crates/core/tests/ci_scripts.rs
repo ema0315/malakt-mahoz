@@ -844,28 +844,77 @@ fn a_phone_build_that_fails_reports_its_errors_on_the_run() {
 }
 
 #[test]
-fn the_phone_records_are_kept_before_a_short_cache_save() {
+fn the_phone_records_are_kept_without_saving_a_build_cache() {
     let workflow = checked_out(script("../.github/workflows/ios.yml"));
     let (_, job) = workflow.split_once("\n  ios:\n").unwrap();
     let (job, _) = job.split_once("\n  next:\n").unwrap();
-    assert!(!job.contains("rust-cache"));
-    let (records, save) = job
-        .split_once("      - name: ビルドのキャッシュを残す\n")
-        .unwrap();
     for record in [
         "screen-*.png",
         "navigation.log",
         "navigation-errors.log",
         "fingers.log",
     ] {
-        assert!(
-            records.contains(&format!("            {record}\n")),
-            "{record}"
-        );
+        assert!(job.contains(&format!("            {record}\n")), "{record}");
     }
-    assert!(save.contains("        timeout-minutes: 5\n        continue-on-error: true\n"));
-    assert!(save.contains("actions/cache/save@"));
-    assert!(!save.contains("upload-artifact"));
+    assert!(!workflow.contains("rust-cache"));
+    assert!(!workflow.contains("actions/cache"));
+}
+
+#[test]
+fn only_main_and_manual_runs_reach_the_own_mac() {
+    let mut own = Vec::new();
+    for file in std::fs::read_dir(script("../.github/workflows")).unwrap() {
+        let file = file.unwrap();
+        let workflow = checked_out(file.path());
+        if !workflow.contains("self-hosted") {
+            continue;
+        }
+        own.push(file.file_name().into_string().unwrap());
+        let (_, rest) = workflow.split_once("\non:\n").unwrap();
+        let triggers: Vec<_> = rest
+            .lines()
+            .take_while(|line| line.is_empty() || line.starts_with(' '))
+            .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
+            .collect();
+        assert_eq!(triggers, ["  push:", "  workflow_dispatch:"]);
+        assert!(rest.starts_with("  push:\n    branches: [main]\n"));
+    }
+    own.sort();
+    assert_eq!(own, ["ci.yml", "ios.yml"]);
+}
+
+#[test]
+fn the_own_mac_is_checked_before_anything_is_installed_or_removed() {
+    let setup = checked_out(script("../.github/actions/setup/action.yml"));
+    let (before, _) = setup.split_once("jdx/mise-action").unwrap();
+    assert!(before.contains("scripts/mac-runner.sh"));
+    let runner = checked_out(script("mac-runner.sh"));
+    let (checks, changes) = runner
+        .split_once("if [ \"$missing\" != 0 ]; then exit 1; fi\n")
+        .unwrap();
+    assert!(!checks.contains("GITHUB_ENV"));
+    assert!(changes.contains("git clean -ffdxq -e /target\n"));
+    for home in ["CARGO_HOME", "RUSTUP_HOME", "MISE_DATA_DIR", "GOPATH"] {
+        assert!(changes.contains(&format!("\n{home}=$kept/")), "{home}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_job_waiting_for_the_own_mac_does_not_run_again() {
+    let retry = checked_out(script("mac-retry.sh"));
+    let (_, rest) = retry.split_once("--jq '.jobs[]").unwrap();
+    let (filter, _) = rest.split_once('\'').unwrap();
+    let jobs = r#"{"jobs":[
+        {"id":3,"conclusion":"cancelled","runner_name":"","labels":["self-hosted","macOS"]},
+        {"id":7,"conclusion":"cancelled","runner_name":"","labels":["macos-26"]},
+        {"id":8,"conclusion":"cancelled","runner_name":"k3vd","labels":["macos-26"]}]}"#;
+    let picked = clean("jq")
+        .args(["-n", "--argjson", "all", jobs])
+        .arg(format!("$all | .jobs[]{filter}"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(picked.stdout).unwrap(), "7\n");
 }
 
 #[test]

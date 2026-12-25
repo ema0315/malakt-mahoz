@@ -22,63 +22,48 @@ concurrency:
 
 jobs:
   ios-device:
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+        with:
+          clean: false
+      - uses: ./.github/actions/setup
+        with:
+          phone: device
       - uses: actions/setup-go@v6
         with:
           go-version-file: crates/mobile/gh/go.mod
-          cache-dependency-path: crates/mobile/gh/go.sum
+          cache: false
       - run: rustup target add aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: mobile-device
-          cache-on-failure: true
-      - name: 取り消されたときはキャッシュを残さない
-        run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"
       - run: sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh device
       - run: ditto -c -k --keepParent target/aarch64-apple-ios/Malakt.app Malakt-device.zip
       - uses: actions/upload-artifact@v6
         with:
           name: ios-arm64-unsigned
           path: Malakt-device.zip
-      - name: 落ちたときもキャッシュを残す
-        if: failure()
-        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
   ios:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, ios: 18, suffix: '-18', xcode: /Applications/Xcode_26.3.app }
-          - { runner: macos-26, ios: 26, suffix: '-26' }
-          - { runner: xcode-27, ios: 27, suffix: '' }
-    runs-on: ${{ matrix.runner }}
+          - { ios: 18, suffix: '-18' }
+          - { ios: 26, suffix: '-26' }
+          - { ios: 27, suffix: '' }
+    runs-on: [self-hosted, macOS]
     timeout-minutes: 75
-    env:
-      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v7
+        with:
+          clean: false
+      - uses: ./.github/actions/setup
+        with:
+          phone: ${{ matrix.ios }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: crates/mobile/gh/go.mod
-          cache-dependency-path: crates/mobile/gh/go.sum
+          cache: false
       - run: rustup target add aarch64-apple-ios-sim
-      - id: kept
-        uses: actions/cache/restore@v5
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target/debug
-            target/aarch64-apple-ios-sim
-          key: ios-simulator-${{ matrix.ios }}-${{ hashFiles('Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml') }}
-          restore-keys: ios-simulator-${{ matrix.ios }}-
-      - if: matrix.xcode
-        run: echo "DEVELOPER_DIR=${{ matrix.xcode }}" >> "$GITHUB_ENV"
-      - run: sudo mdutil -a -i off || true
       - run: sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh simulator
       - id: simulator_tests
         run: |
@@ -126,26 +111,10 @@ jobs:
           path: |
             fingers.mp4
             fingers.log
-      - name: シミュレータを止め、毎回ビルドするクレートをキャッシュから外す
-        if: always() && !cancelled() && steps.simulator_tests.outcome == 'success' && steps.kept.outputs.cache-hit != 'true'
+      - name: CI のシミュレータを止める
+        if: always() && env.MALAKT_TEST_DEVICE != ''
         timeout-minutes: 2
-        continue-on-error: true
-        run: |
-          rm -rf target/debug/deps/*malakt* target/aarch64-apple-ios-sim/debug/*malakt* target/aarch64-apple-ios-sim/debug/deps/*malakt*
-          xcrun simctl shutdown all
-      - name: ビルドのキャッシュを残す
-        if: always() && !cancelled() && steps.simulator_tests.outcome == 'success' && steps.kept.outputs.cache-hit != 'true'
-        timeout-minutes: 5
-        continue-on-error: true
-        uses: actions/cache/save@v5
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target/debug
-            target/aarch64-apple-ios-sim
-          key: ${{ steps.kept.outputs.cache-primary-key }}
+        run: xcrun simctl shutdown "$MALAKT_TEST_DEVICE" || true
   next:
     name: 割り当てられなかったジョブを確かめる
     needs: [ios-device, ios]
