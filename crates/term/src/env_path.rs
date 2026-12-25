@@ -6,8 +6,9 @@ pub fn fresh() -> Option<OsString> {
         let machine = registry::read(
             registry::HKEY_LOCAL_MACHINE,
             r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+            "Path",
         );
-        let user = registry::read(registry::HKEY_CURRENT_USER, "Environment");
+        let user = registry::read(registry::HKEY_CURRENT_USER, "Environment", "Path");
         if machine.is_none() && user.is_none() {
             return None;
         }
@@ -62,13 +63,16 @@ pub fn has(name: &str) -> bool {
 }
 
 #[cfg(windows)]
-mod registry {
+pub(crate) mod registry {
     use std::ffi::c_void;
 
     pub const HKEY_LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
     pub const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
     const RRF_RT_REG_SZ: u32 = 0x0000_0002;
     const RRF_RT_REG_EXPAND_SZ: u32 = 0x0000_0004;
+    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+    const KEY_READ: u32 = 0x0002_0019;
+    const KEY_NAME_MAX: usize = 256;
     const ERROR_SUCCESS: i32 = 0;
     const ERROR_MORE_DATA: i32 = 234;
 
@@ -83,15 +87,91 @@ mod registry {
             data: *mut c_void,
             len: *mut u32,
         ) -> i32;
+        fn RegOpenKeyExW(
+            key: *mut c_void,
+            sub_key: *const u16,
+            options: u32,
+            access: u32,
+            opened: *mut *mut c_void,
+        ) -> i32;
+        fn RegEnumKeyExW(
+            key: *mut c_void,
+            index: u32,
+            name: *mut u16,
+            len: *mut u32,
+            reserved: *mut u32,
+            class: *mut u16,
+            class_len: *mut u32,
+            written: *mut c_void,
+        ) -> i32;
+        fn RegCloseKey(key: *mut c_void) -> i32;
+    }
+
+    pub fn number(key: isize, sub_key: &str, value: &str) -> Option<u32> {
+        let (sub_key, value) = (wide(sub_key), wide(value));
+        let mut found = 0u32;
+        let mut len = size_of::<u32>() as u32;
+        let status = unsafe {
+            RegGetValueW(
+                key as *mut c_void,
+                sub_key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&raw mut found).cast(),
+                &mut len,
+            )
+        };
+        (status == ERROR_SUCCESS).then_some(found)
+    }
+
+    pub fn sub_keys(key: isize, sub_key: &str) -> Vec<String> {
+        let sub_key = wide(sub_key);
+        let mut opened = std::ptr::null_mut();
+        let status = unsafe {
+            RegOpenKeyExW(
+                key as *mut c_void,
+                sub_key.as_ptr(),
+                0,
+                KEY_READ,
+                &mut opened,
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        let mut names = Vec::new();
+        for index in 0.. {
+            let mut name = [0u16; KEY_NAME_MAX];
+            let mut len = name.len() as u32;
+            let status = unsafe {
+                RegEnumKeyExW(
+                    opened,
+                    index,
+                    name.as_mut_ptr(),
+                    &mut len,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
+            if status != ERROR_SUCCESS {
+                break;
+            }
+            names.push(String::from_utf16_lossy(&name[..len as usize]));
+        }
+        unsafe { RegCloseKey(opened) };
+        names
     }
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    pub fn read(key: isize, sub_key: &str) -> Option<String> {
+    pub fn read(key: isize, sub_key: &str, value: &str) -> Option<String> {
         let sub_key = wide(sub_key);
-        let value = wide("Path");
+        let value = wide(value);
         for _ in 0..3 {
             let mut len = 0u32;
             let status = unsafe {
@@ -157,6 +237,18 @@ mod tests {
         );
         assert_eq!(merge("", "", ""), "");
         assert_eq!(merge(";;", " ", "a"), "a");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_registry_lists_the_keys_and_numbers_under_a_key() {
+        let windows = r"SOFTWARE\Microsoft\Windows NT";
+        let keys = registry::sub_keys(registry::HKEY_LOCAL_MACHINE, windows);
+        assert!(keys.iter().any(|key| key == "CurrentVersion"), "{keys:?}");
+        let current = format!(r"{windows}\CurrentVersion");
+        let major = "CurrentMajorVersionNumber";
+        let number = registry::number(registry::HKEY_LOCAL_MACHINE, &current, major);
+        assert!(number.is_some_and(|major| major >= 10), "{number:?}");
     }
 
     #[cfg(not(windows))]
