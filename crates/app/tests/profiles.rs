@@ -429,3 +429,50 @@ fn a_running_profile_is_unlocked_when_it_is_opened_from_an_unlocked_one(cx: &mut
     profiles::hand_unlock(&base, &other.id).unwrap();
     assert!(unlocked(cx));
 }
+
+fn lets_go(running: impl Fn() -> bool) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while running() {
+        if std::time::Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    true
+}
+
+#[test]
+fn the_running_mark_is_seen_until_the_app_lets_go() {
+    use malakt_mahoz::mcp::{app_running, mark_running};
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("data.sqlite3");
+    assert!(!app_running(&db));
+    let running = mark_running(&db).unwrap();
+    assert!(app_running(&db));
+    assert!(app_running(&db));
+    assert!(mark_running(&db).is_err());
+    drop(running);
+    assert!(lets_go(|| app_running(&db)));
+    let again = mark_running(&db).unwrap();
+    assert!(app_running(&db));
+    drop(again);
+}
+
+#[test]
+fn a_running_profile_is_not_removed() {
+    use malakt_mahoz::profiles::{database_in, dir_in};
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path();
+    let a = profiles::add(base, "A").unwrap();
+    std::fs::create_dir_all(dir_in(base, &a.id)).unwrap();
+    assert!(!profiles::running(base, &a.id));
+    let held = malakt_mahoz::mcp::mark_running(&database_in(base, &a.id)).unwrap();
+    assert!(profiles::running(base, &a.id));
+    assert!(!profiles::running(base, ""));
+    let error = profiles::remove(base, &a.id).unwrap_err();
+    assert!(error.contains("「A」"), "{error}");
+    assert!(dir_in(base, &a.id).exists());
+    drop(held);
+    assert!(lets_go(|| profiles::running(base, &a.id)));
+    profiles::remove(base, &a.id).unwrap();
+}

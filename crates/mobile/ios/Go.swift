@@ -98,6 +98,7 @@ extension Mobile {
         case "app_icon": wear()
         case "approve_plugin": askPlugin(id)
         case "artifact": window.go(Place("artifact", id))
+        case "file": openFile(id, to.text("name"))
         case "url": browse(to.text("url"))
         case "pomodoro": window.go(Place("pomodoro"))
         case "read_pr": readPr(id)

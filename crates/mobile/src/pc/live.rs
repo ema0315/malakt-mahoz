@@ -706,32 +706,7 @@ impl Live {
 
 #[cfg(test)]
 mod tests {
-    use super::super::desk::{alone, until, Far};
-    use super::super::{connect, live};
     use super::*;
-
-    fn opens(far: &Far, keys: &Keys) -> Arc<Live> {
-        let pc: Pc = serde_json::from_value(far.row()).unwrap();
-        connect(pc, &keys.text()).unwrap();
-        live(&far.id).unwrap()
-    }
-
-    #[test]
-    fn a_terminal_that_could_not_be_ended_is_shown_again_after_the_pc_returns() {
-        let _one = alone();
-        let mut far = Far::start("p7a2b4");
-        let live = opens(&far, &Keys::generate().unwrap());
-        until("つながる", || live.state() == "open");
-        live.ask(json!({"do": "view", "terminal": 7})).unwrap();
-        let views = far.front.views.clone();
-        assert_eq!(views.lock().unwrap().len(), 1);
-        far.closes();
-        until("切れる", || live.state() != "open");
-        assert!(live.ask(json!({"do": "end", "terminal": 7})).is_err());
-        far.opens();
-        until("もう一度見る", || views.lock().unwrap().len() == 2);
-        assert_eq!(views.lock().unwrap()[1]["terminal"], 7);
-    }
 
     const TICK: Duration = Duration::from_millis(1);
 
@@ -867,20 +842,5 @@ mod tests {
         assert!(!copy());
         hand.pass(DONE_EVERY);
         assert!(copy());
-    }
-
-    #[test]
-    fn a_pc_that_refused_is_not_asked_again_at_once() {
-        let _one = alone();
-        let far = Far::start("p7a2b4");
-        far.front.removed.store(true, Ordering::SeqCst);
-        let keys = Keys::generate().unwrap();
-        let first = opens(&far, &keys);
-        until("断られる", || first.state() == "refused");
-        assert!(Arc::ptr_eq(&first, &opens(&far, &keys)));
-        assert!(!Arc::ptr_eq(
-            &first,
-            &opens(&far, &Keys::generate().unwrap())
-        ));
     }
 }

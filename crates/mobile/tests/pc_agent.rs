@@ -336,3 +336,142 @@ fn told(chat: &Value) -> Vec<&str> {
     let rows = chat["history"].as_array().unwrap().iter();
     rows.map(|row| row["t"].as_str().unwrap()).collect()
 }
+
+#[test]
+fn a_plan_run_on_the_pc_shows_the_same_meter_as_the_pc() {
+    let mut room = room();
+    room.v.insert("provider".into(), "acp-agy".into());
+    let usage = |room: &Room, how: &str| {
+        let ask = json!({"action": "usage", "chat": "", "how": how, "values": room.v});
+        room.native(ask)["usage"].clone()
+    };
+    let first = usage(&room, "now");
+    assert_eq!(first["loading"], true);
+    assert_eq!(first["label"], "使用量");
+    assert!(room.far.ran().is_empty());
+    let told = usage(&room, "see");
+    assert_eq!(told["face"]["text"], "残り 60%");
+    assert_eq!(told["head"]["name"], "q7xk2mvp");
+    assert_eq!(told["shell"], room.far.row()["name"]);
+    assert_eq!(room.far.ran()[0]["usage"], "antigravity");
+    usage(&room, "open");
+    assert_eq!(room.far.ran().len(), 1);
+    assert_eq!(usage(&room, "now")["again"], Value::Null);
+    let chat = conversation(&room.s, &room.bot, None).unwrap();
+    let web = ureq::Agent::new_with_defaults();
+    ask(&mut room.s, chat, room.v.clone(), &web).unwrap();
+    assert_eq!(room.far.ran().len(), 2);
+    assert!(usage(&room, "now")["again"].as_u64().unwrap() > 50);
+    usage(&room, "retry");
+    assert_eq!(room.far.ran().len(), 3);
+    *room.far.front.fails.lock().unwrap() = Some("名前はまだ無い。".into());
+    let told = usage(&room, "retry");
+    assert_eq!(told["fault"], "名前はまだ無い。");
+    assert_eq!(told["face"]["text"], "残り 60%");
+}
+
+fn opens(room: &Room, secret: &str) {
+    let open = json!({"action": "pc", "command": "open", "id": room.far.id,
+        "secret": secret, "lock": true});
+    room.native(open);
+}
+
+fn state(room: &Room) -> Value {
+    linked(json!({"link": "wait", "id": room.far.id}))["state"].clone()
+}
+
+#[test]
+fn a_terminal_that_could_not_be_ended_is_shown_again_after_the_pc_returns() {
+    let mut room = room();
+    opens(&room, &room.v["pcSecret"]);
+    until("つながる", || state(&room) == "open");
+    let asks = |room: &Room, what: &str| {
+        let ask = json!({"do": what, "terminal": 7});
+        linked(json!({"link": "ask", "id": room.far.id, "ask": ask}))
+    };
+    assert!(asks(&room, "view").get("error").is_none());
+    let views = room.far.front.views.clone();
+    assert_eq!(views.lock().unwrap().len(), 1);
+    room.far.closes();
+    until("切れる", || state(&room) != "open");
+    assert!(asks(&room, "end")["error"].is_string());
+    room.far.opens();
+    until("もう一度見る", || views.lock().unwrap().len() == 2);
+    assert_eq!(views.lock().unwrap()[1]["terminal"], 7);
+}
+
+#[test]
+fn a_pc_that_refused_is_not_asked_again_at_once() {
+    let room = room();
+    room.far.front.removed.store(true, Ordering::SeqCst);
+    let knocks = || room.far.front.knocks.load(Ordering::SeqCst);
+    opens(&room, &room.v["pcSecret"]);
+    until("断られる", || state(&room) == "refused");
+    let once = knocks();
+    opens(&room, &room.v["pcSecret"]);
+    assert_eq!(state(&room), "refused");
+    opens(&room, &Keys::generate().unwrap().text());
+    until("もう一度断られる", || {
+        knocks() > once && state(&room) == "refused"
+    });
+    assert_eq!(knocks(), once * 2);
+}
+
+fn gh_values(room: &Room) -> Value {
+    json!({"id": "w8dk3r", "pcSecret": room.v["pcSecret"], "columns": "44"})
+}
+
+#[test]
+fn a_gh_command_runs_on_the_pc_without_the_sign_in_of_the_phone() {
+    let mut room = room();
+    let id = room.far.id.clone();
+    room.s.set_setting("mobile.gh", Some(&id)).unwrap();
+    let mut values = gh_values(&room);
+    values["account"] = json!("q7xk2mvp");
+    values["github"] = json!("z4w9tn6c");
+    let run =
+        |line: &str| room.native(json!({"action": "console", "line": line, "values": values}));
+    let told = run("echo 猫 | gh issue list -R h3nd8wzr/y9fz3wqd");
+    assert_eq!(told["output"], "名前はまだ無い。\n");
+    assert_eq!(told["links"], json!(["https://github.com/h3nd8wzr"]));
+    assert_eq!(told["github"], Value::Null);
+    run("gh auth login");
+    let ran = room.far.ran();
+    assert_eq!(ran[0]["name"], "gh");
+    assert_eq!(
+        ran[0]["args"],
+        json!({"args": ["issue", "list", "-R", "h3nd8wzr/y9fz3wqd"], "input": "猫", "columns": 44})
+    );
+    assert_eq!(ran[1]["args"]["args"], json!(["auth", "login", "--web"]));
+    assert!(!json!(ran).to_string().contains("z4w9tn6c"));
+}
+
+#[test]
+fn the_settings_read_the_gh_account_of_the_pc() {
+    let room = room();
+    let told =
+        room.native(json!({"action": "gh", "command": "account", "values": gh_values(&room)}));
+    assert_eq!(told, json!({"text": "@q7xk2mvp"}));
+}
+
+#[test]
+fn a_gh_command_on_the_pc_is_stopped_from_the_phone() {
+    let room = room();
+    room.far.front.hold.store(true, Ordering::SeqCst);
+    let values = gh_values(&room);
+    let failed = std::thread::scope(|scope| {
+        let run = json!({"action": "console", "line": "gh run watch 7", "values": values});
+        let path = room.path();
+        let running = scope.spawn(move || {
+            let mut run = run;
+            run["op"] = json!("native");
+            let mut client = Client::open(path).unwrap();
+            serde_json::from_str::<Value>(&client.call(&run.to_string())).unwrap()
+        });
+        until("PC に届く", || !room.far.ran().is_empty());
+        room.native(json!({"action": "gh", "command": "stop", "values": values}));
+        running.join().unwrap()
+    });
+    assert_eq!(failed["error"], "止めました");
+    assert_eq!(room.far.front.stops.lock().unwrap().len(), 1);
+}

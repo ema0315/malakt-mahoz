@@ -30,9 +30,6 @@ const FIRST: u64 = 1 << 40;
 
 type Own = Hands<'static, 'static>;
 
-#[cfg(test)]
-type Play = Arc<dyn Fn(&Values, &Value) -> Result<String> + Send + Sync>;
-
 #[derive(Clone)]
 struct Seat {
     values: Values,
@@ -81,8 +78,6 @@ struct Phone {
     store: &'static Shared<'static>,
     web: ureq::Agent,
     seats: Mutex<BTreeMap<String, Seat>>,
-    #[cfg(test)]
-    play: Option<Play>,
 }
 
 static DESKS: Mutex<BTreeMap<PathBuf, &'static Desk>> = Mutex::new(BTreeMap::new());
@@ -458,17 +453,6 @@ pub(super) fn ask(
     Ok(Some(chat))
 }
 
-#[cfg(test)]
-pub(super) fn played(
-    path: &std::path::Path,
-    play: impl Fn(&Values, &Value) -> Result<String> + Send + Sync + 'static,
-) {
-    let mut phone = Phone::new(path.to_owned(), crate::web()).unwrap();
-    phone.play = Some(Arc::new(play));
-    let desk = Desk::build(phone).unwrap();
-    held(&DESKS).insert(path.to_owned(), desk);
-}
-
 fn untold(s: &Store, start: &Start) -> Result<Option<ThreadOf>> {
     let noted = |turn: &Said| matches!(turn, Said::User(text) if text.contains(THREAD_NOTE));
     let answered = |turn: &Said| matches!(turn, Said::Assistant { .. });
@@ -492,16 +476,10 @@ struct Voice {
 struct Phoned {
     store: &'static Shared<'static>,
     web: ureq::Agent,
-    #[cfg(test)]
-    play: Option<Play>,
 }
 
 impl Line for Voice {
     fn endpoint(&self) -> Result<Endpoint, String> {
-        #[cfg(test)]
-        if self.phone.play.is_some() {
-            return Ok(line::practice());
-        }
         let web = line::Web {
             place: self.seat.place.clone(),
             agent: &self.phone.web,
@@ -522,11 +500,6 @@ impl Line for Voice {
         let open = lock::allows_outside(&held(self.phone.store), now_ms() / 1000);
         if !open.map_err(|why| why.to_string())? {
             return Err("ロック中です".into());
-        }
-        #[cfg(test)]
-        if let Some(play) = &self.phone.play {
-            let said = play(&self.seat.values, body).map_err(told)?;
-            return Ok(line::scripted(&said));
         }
         let mut turns = self.turns.clone();
         if let Some(live) = held(&LIVE).get(&self.chat) {
@@ -563,8 +536,6 @@ impl Phone {
             store: Box::leak(Box::new(Mutex::new(store))),
             web,
             seats: Mutex::default(),
-            #[cfg(test)]
-            play: None,
         })
     }
 
@@ -581,8 +552,6 @@ impl Phone {
             phone: Phoned {
                 store: self.store,
                 web: self.web.clone(),
-                #[cfg(test)]
-                play: self.play.clone(),
             },
             chat: chat.to_owned(),
             seat,
