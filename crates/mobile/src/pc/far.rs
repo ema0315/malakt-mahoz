@@ -662,7 +662,7 @@ fn on_phone(path: &Path, mut base: Value) -> Result<Value> {
     let own = native::base(&store)?;
     base["autoLock"] = json!(malakt_core::lock::phone_auto_after(&store)?);
     let theirs = std::mem::replace(&mut base["jobs"], own["jobs"].clone());
-    for name in ["auto", "watch", "interval"] {
+    for name in ["auto", "watch", "due"] {
         base["jobs"][name] = theirs[name].clone();
     }
     for name in ["icon", "os", "browser", "links", "slack"] {
