@@ -64,7 +64,7 @@ pub enum Modal {
     ArtifactEdit,
 }
 
-pub const AI_PROMO_SETTING: &str = "ai.promo.hidden";
+pub use malakt_core::settings::AI_PROMO_HIDDEN as AI_PROMO_SETTING;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceNaming {

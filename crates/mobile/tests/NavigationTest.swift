@@ -509,7 +509,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
             ("lock", lock), ("profiles", profiles),
-            ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen),
+            ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen), ("promo of the AI", promo),
         ]
         for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
             made.append(("still dock on \(place.kind)", { [self] in try await dockStill(place.kind == "bot" ? Place("bot", bot) : place) }))
@@ -1624,6 +1624,32 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("model")
         await enter("pick-search", "q8y3pv")
         check(button("model:typed") == nil && Seat(m: m).served().model == before, "a search is not a model ID")
+    }
+
+    private func promoted() async -> Bool {
+        m.offerAi()
+        await settle()
+        return button("ai-promo-open") != nil
+    }
+
+    private func promo() async throws {
+        check(await promoted(), "promo without a service")
+        await capture("ai-promo")
+        await tap("ai-promo-open")
+        await wait("chat from the promo") { m.window.place.kind == "bot" && m.layers.stack.isEmpty }
+        check(await !promoted(), "promo over a chat")
+        m.window.go(Place())
+        check(await promoted(), "promo again")
+        await tap("ai-promo-never")
+        await wait("hidden promo") { m.base.flag("aiPromoHidden") }
+        await tap("ai-promo-cancel")
+        await wait("closed promo") { m.layers.stack.isEmpty }
+        check(await !promoted(), "promo hidden for good")
+        try await act("hide_ai_promo", ["on": false])
+        try await m.load()
+        check(await promoted(), "promo shown again")
+        await tap("ai-promo-local")
+        await wait("local AI from the promo") { m.window.place.kind == "bot" && Seat(m: m).served().id == "local" }
     }
 
     private func serverChosen() async throws {

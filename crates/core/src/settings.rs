@@ -4,6 +4,7 @@ use crate::{Result, Store};
 
 pub const MODE: &str = "theme";
 pub const SCENE: &str = "scene";
+pub const AI_PROMO_HIDDEN: &str = "ai.promo.hidden";
 pub const PRESETS: &str = "presets";
 pub const DENSITY: &str = "density";
 pub const FEEL: &str = "feel";

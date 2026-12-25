@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 class Main : ComponentActivity() {
     companion object {
         init { System.loadLibrary("malakt_mobile") }
+        var offersAi = true
         @JvmStatic external fun stopHttp()
         @JvmStatic external fun holdHttp(on: Boolean)
         @JvmStatic external fun call(path: String, input: String): String
@@ -85,7 +86,10 @@ class Main : ComponentActivity() {
             App(client)
         }
         reachEdges()
-        if (savedInstanceState == null) ring(intent)
+        if (savedInstanceState == null) {
+            ring(intent)
+            if (offersAi) client.offerAi()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
