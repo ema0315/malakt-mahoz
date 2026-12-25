@@ -42,8 +42,10 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
@@ -95,7 +97,7 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
         if (at < 0) return@LaunchedEffect
         scroll.scrollToItem(at)
         withTimeoutOrNull(SETTLE) {
-            snapshotFlow { dragged to (scroll.firstVisibleItemIndex != at && scroll.canScrollForward) }.takeWhile { !it.first }.collect { if (it.second) scroll.scrollToItem(at) }
+            snapshotFlow { dragged to (scroll.firstVisibleItemIndex != at && scroll.canScrollForward) }.takeWhile { !it.first }.collect { if (it.second) withContext(Dispatchers.Main.immediate) { scroll.scrollToItem(at) } }
         }
         aimed = ""
     }
