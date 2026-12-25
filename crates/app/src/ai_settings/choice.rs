@@ -1,12 +1,13 @@
 use std::rc::Rc;
 
 use crate::press::button;
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::Sizable;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::provider::Access;
-use malakt_ai::Effort;
+use malakt_ai::{Effort, Provider};
 
 use super::row;
 use crate::ai::agents::{self, Target};
@@ -29,11 +30,11 @@ pub fn buttons(
         .as_ref()
         .and_then(|c| session.provider_named(&c.provider));
     let service_label: SharedString = match (provider, unset) {
-        (Some(p), _) => p.label().into(),
+        (Some(p), _) => p.full_label().into(),
         (None, label) => label.unwrap_or_default().into(),
     };
     let providers = session.providers();
-    let services: Vec<(SharedString, Vec<(SharedString, Choice)>)> = Access::ALL
+    let services: Vec<(SharedString, Vec<(Provider, Choice)>)> = Access::ALL
         .into_iter()
         .map(|access| {
             (
@@ -41,15 +42,18 @@ pub fn buttons(
                 providers
                     .iter()
                     .filter(|p| p.access() == access)
-                    .map(|p| (p.label().into(), session.choice_of(*p, None)))
+                    .map(|p| (*p, session.choice_of(*p, None)))
                     .collect::<Vec<_>>(),
             )
         })
         .filter(|(_, rows)| !rows.is_empty())
         .collect();
-    let service = button(names[0])
-        .accessibility_label(format!("サービス: {service_label}"))
-        .label(service_label)
+    let service = button(names[0]).accessibility_label(format!("サービス: {service_label}"));
+    let service = match provider {
+        Some(p) => service.child(crate::ai_pick::service_name(p, cx)),
+        None => service.label(service_label),
+    };
+    let service = service
         .outline()
         .small()
         .dropdown_caret(true)
@@ -67,17 +71,26 @@ pub fn buttons(
                 }
                 for (group, rows) in &services {
                     menu = menu.label(group.clone());
-                    for (label, to) in rows {
+                    for (provider, to) in rows {
+                        let provider = *provider;
                         let (pick, to) = (pick.clone(), to.clone());
                         let checked = chosen.as_ref().is_some_and(|c| c.provider == to.provider);
-                        menu =
-                            menu.item(PopupMenuItem::new(label.clone()).checked(checked).on_click(
-                                move |_, _, cx| {
-                                    if !checked {
-                                        pick(Some(to.clone()), cx)
-                                    }
-                                },
-                            ));
+                        menu = menu.item(
+                            PopupMenuItem::element(move |_, cx| {
+                                crate::ai_pick::service_name(provider, cx)
+                                    .id(provider.as_str())
+                                    .aria_label(provider.full_label())
+                                    .flex_1()
+                                    .justify_between()
+                                    .test_support()
+                            })
+                            .checked(checked)
+                            .on_click(move |_, _, cx| {
+                                if !checked {
+                                    pick(Some(to.clone()), cx)
+                                }
+                            }),
+                        );
                     }
                 }
                 menu

@@ -15,6 +15,8 @@ class Served(val row: JSONObject, val own: Connection, val ready: Boolean, val m
     val kind get() = row.text("kind")
     val config get() = own.takeIf { ready }
     val name get() = own.called ?: row.text("name")
+    val badge get() = row.text("badge")
+    val mark get() = row.text("mark")
 }
 
 class Listed {

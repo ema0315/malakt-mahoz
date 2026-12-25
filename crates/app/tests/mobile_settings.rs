@@ -61,6 +61,8 @@ fn phones_use_the_desktop_services_groups_and_recommendations() {
         for (p, row) in desktop.into_iter().zip(entries) {
             assert_eq!(row["id"], p.as_str());
             assert_eq!(row["name"], p.label());
+            assert_eq!(row["badge"], access.badge());
+            assert_eq!(row["mark"], access.icon());
             if p.runs_cli() {
                 assert_eq!(row["kind"], "agent");
             } else {

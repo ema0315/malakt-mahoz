@@ -1420,14 +1420,18 @@ private struct Caret: View {
     private let label: String
     private let tag: String
     private let tip: String
+    private let mark: String
+    private let spoken: String
     private let busy: Bool
     private let place: (CGRect) -> Void
     @Environment(\.look) private var look
 
-    init(_ label: String, _ tag: String, _ tip: String, busy: Bool = false, place: @escaping (CGRect) -> Void) {
+    init(_ label: String, _ tag: String, _ tip: String, mark: String = "", spoken: String? = nil, busy: Bool = false, place: @escaping (CGRect) -> Void) {
         self.label = label
         self.tag = tag
         self.tip = tip
+        self.mark = mark
+        self.spoken = spoken ?? label
         self.busy = busy
         self.place = place
     }
@@ -1437,12 +1441,13 @@ private struct Caret: View {
         Limit(max: 220) {
             HStack(spacing: s(1)) {
                 Txt(label, color: C.secondaryText, lines: 1, leading: 1.25)
+                if !mark.isEmpty { Mark(mark, "") }
                 if busy { Spinner(rem(0.875)) } else { Icon("chevron-down", size: rem(0.875), tint: C.secondaryText.opacity(0.75)) }
             }
             .padding(.horizontal, Capped.words(u(28)))
             .frame(height: u(28))
         }
-        .press(tag, label: tip == label ? label : "\(tip): \(label)", active: C.pressed, corner: u(14), at: place)
+        .press(tag, label: tip == label ? label : "\(tip): \(spoken)", active: C.pressed, corner: u(14), at: place)
         .pane(u(14), thick: .menu, inset: false)
     }
 }
@@ -1477,8 +1482,7 @@ private struct Pills: View {
     }
 
     private func service(_ served: Served) -> some View {
-        let short = served.own.called ?? served.row.text("short")
-        return Caret(short.isEmpty ? m.mirrored ? served.name : "サービス" : short, "service", "サービス") { rect in
+        Caret(served.name.isEmpty ? "サービス" : served.name, "service", "サービス", mark: served.mark, spoken: served.spoken) { rect in
             m.layers.popup(rect, .bottomLeft) { layer in
                 ServicePick(m: m, on: served.id) { id in
                     m.layers.close(layer)
@@ -1512,6 +1516,7 @@ private struct PickRow: View {
     let on: Bool
     var hint = ""
     var badge = ""
+    var mark = ""
     let run: () -> Void
     @Environment(\.look) private var look
 
@@ -1521,7 +1526,7 @@ private struct PickRow: View {
             ZStack { if on { Icon("check", size: rem(1)) } }.frame(width: rem(1))
             Txt(label, lines: 1).wide().layoutPriority(1)
             if !hint.isEmpty { Limit(max: u(120)) { Quiet(hint, lines: 1) } }
-            if !badge.isEmpty { Quiet(badge, lines: 1).fixedSize().padding(.horizontal, s(1)).panel(.clear, C.border, Round.md) }
+            if !mark.isEmpty { Mark(mark, badge) }
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
         .press(tag, base: on ? C.accent : .clear, active: C.pressed, corner: Round.md, on: on, run: run)
@@ -1613,7 +1618,7 @@ struct ServicePick: View {
 
     private var rows: [Record] {
         let word = find.trimmingCharacters(in: .whitespacesAndNewlines)
-        return m.services().filter { word.isEmpty || m.called($0).localizedCaseInsensitiveContains(word) || $0.text("group").localizedCaseInsensitiveContains(word) }
+        return m.services().filter { word.isEmpty || "\(m.called($0)) \($0.text("badge")) \($0.text("group"))".localizedCaseInsensitiveContains(word) }
     }
 
     var body: some View {
@@ -1621,11 +1626,11 @@ struct ServicePick: View {
             ForEach(Family.of(rows)) { family in
                 Heading(family.id)
                 ForEach(family.rows, id: \.selfID) { row in
-                    PickRow(tag: "service:\(row.selfID)", label: m.called(row), on: row.selfID == on, badge: row.text("badge")) { pick(row.selfID) }
+                    PickRow(tag: "service:\(row.selfID)", label: m.called(row), on: row.selfID == on, badge: row.text("badge"), mark: row.text("mark")) { pick(row.selfID) }
                 }
             }
             if rows.isEmpty { Quiet("見つかりません", size: Size.SM).padding(s(2)) }
-            if m.mirrored { PickRow(tag: "service:add", label: "サービスを追加", on: false, badge: "") { pick("add") } }
+            if m.mirrored { PickRow(tag: "service:add", label: "サービスを追加", on: false) { pick("add") } }
         }
         .loadsPcs(m, when: !m.mirrored)
     }
