@@ -2449,7 +2449,7 @@ open class NativeTest : Screens() {
         await("pc-code")
     }
 
-    @Test fun aPcThatKnocksIsRefusedAndThenJoined() {
+    private fun joinPc() {
         standBeforeThePc()
         stage("knock")
         tap("pc-no")
@@ -2459,7 +2459,11 @@ open class NativeTest : Screens() {
         capture("pc-asked")
         tap("pc-yes")
         until { m.mirrored && !m.locked && m.edits && m.stamp > 0 }
+        ready()
+        on { layers.clear() }
     }
+
+    @Test fun aPcThatKnocksIsRefusedAndThenJoined() = joinPc()
 
     @Test fun aJoinedPcIsConnectedInTheSettings() {
         knowPc()
@@ -2839,7 +2843,7 @@ open class NativeTest : Screens() {
     }
 
     @Test fun theProfileOfThePcNeedsTheLockOfThePhone() {
-        havePc()
+        joinPc()
         on { window.go(Place("list", "all")) }
         until { ui.onAllNodesWithText(CAT).fetchSemanticsNodes().isNotEmpty() }
         await("fab")
@@ -3048,7 +3052,7 @@ open class NativeTest : Screens() {
         assertSame(talk, m.talk(bot))
     }
 
-    @Test fun aRoutineIsRefusedInItsOwnChatWhileTheApprovalWaits() {
+    @Test fun aRoutineAsksInItsOwnChat() {
         val (bot, talk) = waitForAnApproval()
         val routine = change("make", "kind" to "routine", "workspace" to null).text("id")
         for ((key, value) in listOf("bot" to bot, "prompt" to CAT, "enabled" to false)) change("put", "kind" to "routine", "id" to routine, "key" to key, "value" to value)
@@ -3059,8 +3063,7 @@ open class NativeTest : Screens() {
         }
         val turn = m.talk(bot)
         assertNotSame(talk, turn)
-        until { turn.steps.any { it.text("s") == "failed" && "オート実行がオフ" in it.text("d") } }
-        assertFalse(shown("pc-ask"))
+        await("pc-ask")
         tap("停止")
         until { !turn.running }
         on { openChat(bot, talk.id) }
