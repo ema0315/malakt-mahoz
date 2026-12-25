@@ -4552,6 +4552,12 @@ fn a_page_of_a_synced_profile_sends_from_the_pc_with_the_certificates_there(
     assert_eq!(got["row"]["state"], "200 · 6 B", "{got}");
     assert_eq!(got["row"]["cert"], "legacy.p12");
     phone.cut(cx);
+    let early = net("ask", json!({"text": text.to_string()}));
+    let early = phone.ask(cx, early).unwrap();
+    assert!(early["script"]
+        .as_str()
+        .unwrap()
+        .starts_with("window.__malaktData(7, {\"error\""));
     let failed = phone.ask(cx, send).unwrap();
     assert_eq!(failed["row"]["state"], "失敗");
     assert!(failed["script"]
