@@ -99,4 +99,13 @@ mod tests {
         assert_eq!(rows, ["吾輩は猫", "である"]);
         assert_eq!(caret, (6, 1));
     }
+
+    #[test]
+    fn end_goes_back_behind_the_last_letter() {
+        let mut editor = Editor::with("吾輩");
+        editor.press("home");
+        assert!(editor.press("end"));
+        editor.insert("は");
+        assert_eq!(editor.text(), "吾輩は");
+    }
 }

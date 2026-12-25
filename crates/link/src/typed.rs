@@ -96,4 +96,10 @@ mod tests {
         assert_eq!(spaced("k7q2m9"), "K7Q2 M9");
         assert!(read("K7Q2").is_err());
     }
+
+    #[test]
+    fn a_code_uses_letters_from_the_whole_alphabet() {
+        let drawn: String = (0..20).map(|_| fresh().unwrap()).collect();
+        assert!(drawn.chars().any(|c| "DEFGHJKMNPQRTVWXY".contains(c)));
+    }
 }

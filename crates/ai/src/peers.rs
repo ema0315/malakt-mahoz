@@ -57,3 +57,24 @@ pub fn lone_split(calls: &[crate::wire::ToolCall], own_bot: &str) -> Option<usiz
     let (first, _) = splits.next()?;
     splits.next().is_none().then_some(first)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bot_is_told_who_sent_the_instruction_and_what_the_user_said() {
+        let note = asked_note("q7xk2mvp", Some("吾輩は猫である。"));
+        assert!(note.contains("AI bot「q7xk2mvp」が送った指示です"));
+        assert!(note.contains("「吾輩は猫である。」です"));
+    }
+
+    #[test]
+    fn the_answer_of_a_bot_carries_the_chat_and_a_failure_is_an_error() {
+        assert_eq!(
+            answer_of("名前はまだ無い。", None, "r4tn8wzc"),
+            Ok("名前はまだ無い。\nchat_id: r4tn8wzc".into())
+        );
+        assert!(answer_of("", Some("y9fz3wqd"), "r4tn8wzc").is_err());
+    }
+}

@@ -269,4 +269,9 @@ mod tests {
         assert_eq!(take_arg(&mut args), Ok(Some("k9".to_owned())));
         assert_eq!(args, ["add"]);
     }
+
+    #[test]
+    fn the_usual_database_is_a_data_file() {
+        assert!(usual_database().ends_with(DATA_FILE));
+    }
 }

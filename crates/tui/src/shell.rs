@@ -40,3 +40,14 @@ pub fn press(terminal: &malakt_term::Terminal, key: KeyEvent) {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_and_home_are_named() {
+        assert_eq!(name_of(KeyCode::Esc).as_deref(), Some("escape"));
+        assert_eq!(name_of(KeyCode::Home).as_deref(), Some("home"));
+    }
+}

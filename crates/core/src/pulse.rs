@@ -486,4 +486,16 @@ mod tests {
         let tomorrow = crate::view::add_days(&today, 1);
         assert!(s.check_in_due(&bot, &tomorrow, "00:00").unwrap());
     }
+
+    #[test]
+    fn a_check_in_set_today_for_this_very_minute_is_due() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = timed(&mut s, "09:00");
+        let changed = chrono::DateTime::from_timestamp_millis(bot.updated_at).unwrap();
+        let day = changed
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string();
+        assert!(s.check_in_due(&bot, &day, "09:00").unwrap());
+    }
 }

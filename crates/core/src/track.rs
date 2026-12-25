@@ -56,3 +56,22 @@ impl Tracked {
         draft
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Store;
+
+    #[test]
+    fn a_label_names_only_what_was_changed() {
+        let mut s = Store::open_in_memory().unwrap();
+        let before = s.create_task(None, &TaskDraft::titled("w4n9zt")).unwrap();
+        let mut after = before.clone();
+        after.percent = 50;
+        let tracked = Tracked {
+            before,
+            after: after.clone(),
+        };
+        assert_eq!(tracked.label(&after).as_deref(), Some("0% → 50%"));
+    }
+}

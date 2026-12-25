@@ -1108,4 +1108,30 @@ mod tests {
         }
         assert_eq!(rules, both);
     }
+
+    #[test]
+    fn a_cleaned_skill_has_a_one_line_description() {
+        let store = Store::open_in_memory().unwrap();
+        let skill = AiSkill {
+            description: " q7\nk9 ".into(),
+            ..store.ai_skills(None).unwrap().remove(0)
+        };
+        assert_eq!(clean(&skill).unwrap().description, "q7 k9");
+    }
+
+    #[test]
+    fn importing_the_same_edited_preset_under_another_id_adds_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        let held = AiSkill {
+            body: "吾輩は猫である。".into(),
+            ..store.ai_skills(None).unwrap().remove(0)
+        };
+        save(&store.conn, &held).unwrap();
+        let incoming = AiSkill {
+            id: "q7xk2mvp".into(),
+            ..held.clone()
+        };
+        import(&store.conn, &incoming).unwrap();
+        assert_eq!(store.ai_skills(None).unwrap(), [held]);
+    }
 }

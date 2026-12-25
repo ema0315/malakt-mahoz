@@ -23,6 +23,8 @@ struct World {
     halted: Vec<String>,
     began: Vec<usize>,
     awaits: bool,
+    made: Vec<Value>,
+    offers: Vec<ToolDef>,
     lacks: Option<Vec<Lack>>,
     report: Option<String>,
     route: Option<Result<&'static str, String>>,
@@ -174,7 +176,7 @@ impl Host for Mock {
             effort: Effort::Default,
             system: "y9fz3wqd".into(),
             note: String::new(),
-            tools: Vec::new(),
+            tools: self.with(|world| world.offers.clone()),
             plugins: Vec::new(),
             window: None,
             media: Media::None,
@@ -210,6 +212,10 @@ impl Host for Mock {
 
     fn question(&self, _: &str, call: &ToolCall) -> (String, Option<String>) {
         (call.name.clone(), Some("p4r6t".into()))
+    }
+
+    fn made(&self, _: &str, _: &ToolCall, _: &str) -> Vec<Value> {
+        self.with(|world| world.made.clone())
     }
 
     fn awaits_agents(&self, _: &str) -> bool {
@@ -1355,4 +1361,78 @@ fn an_unlisted_errand_tells_how_it_ended_and_leaves_no_chat() {
     let told = mock.with(|world| world.ended.pop()).unwrap();
     assert_eq!(told, Err("h3nq8w\nr5tz1c".to_owned()));
     assert!(chats::load(&open(&store), CHAT).unwrap().is_none());
+}
+
+#[test]
+fn a_line_has_no_notice_about_what_a_model_lacks_unless_it_gives_one() {
+    assert_eq!(Router(Ok("CONTINUE")).lack_notice(Lack::Tools), None);
+}
+
+#[test]
+fn what_the_model_cannot_do_is_told_in_the_words_of_its_line() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| {
+        world.lacks = Some(Vec::new());
+        world.offers = crate::tools::definitions();
+    });
+    mock.fails(FIRST, "k3v8 does not support tools");
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    ended(&rooms);
+    let notice = json!({"k": "notice", "t": THIRD});
+    assert!(rooms.items(CHAT).unwrap().contains(&notice));
+}
+
+#[test]
+fn an_answer_tells_how_long_it_took() {
+    let (rooms, mock, _) = rooms();
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    ended(&rooms);
+    let elapsed = rooms.items(CHAT).unwrap()[1]["elapsed"].as_i64().unwrap();
+    assert!(elapsed < 60_000);
+}
+
+#[test]
+fn a_row_made_by_a_tool_is_added_to_the_chat() {
+    let (rooms, mock, _) = rooms();
+    let row = json!({"k": "notice", "t": THIRD, "run": {"id": "h3nq8w"}});
+    mock.with(|world| world.made = vec![row.clone()]);
+    mock.answers(FIRST, reply("", &[("list_tasks", json!({}))]));
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    ended(&rooms);
+    assert!(rooms.items(CHAT).unwrap().contains(&row));
+}
+
+#[test]
+fn an_answer_ends_once_no_agent_is_awaited() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.awaits = true);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    while open(&rooms.0.rooms)[CHAT].doing() != Bot::AwaitingAgents {
+        std::thread::yield_now();
+    }
+    mock.with(|world| world.awaits = false);
+    rooms.poke();
+    assert_eq!(ended(&rooms).rows.len(), 2);
+}
+
+#[test]
+fn a_question_is_answered_only_from_the_chat_that_shows_it() {
+    let (rooms, mock, _) = rooms();
+    let own = "n6gx4d";
+    rooms.say(own, BOT, message(THIRD), None).unwrap();
+    mock.answers(FIRST, reply("", &[("delete_task", json!({}))]));
+    say(&rooms, FIRST);
+    let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    assert!(rooms.decide(own, ask.id, Decision::Allow).is_err());
+    rooms.stop(own);
+    while open(&rooms.0.rooms)[own].run.is_some() || rooms.0.telling.load(Ordering::SeqCst) > 0 {
+        std::thread::yield_now();
+    }
+    assert!(!rooms.working(&|_| false, &|_| 0));
+    rooms.stop(CHAT);
+    ended(&rooms);
 }

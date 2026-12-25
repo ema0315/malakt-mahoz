@@ -1019,4 +1019,13 @@ mod tests {
         let logs = store.work_logs(Some(&task.id), None, 10).unwrap();
         assert_eq!(store.work_log(&logs[0].id).unwrap(), Some(logs[0].clone()));
     }
+
+    #[test]
+    fn a_resumed_timer_ends_after_only_the_time_that_is_left() {
+        let mut t = Timer::new(&short());
+        t.start(0);
+        t.pause(10 * MIN);
+        t.start(20 * MIN);
+        assert_eq!(t.ends_at(), Some(35 * MIN));
+    }
 }

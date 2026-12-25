@@ -657,3 +657,13 @@ fn serve(shared: &Shared, shaken: Shaken) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_port_of_a_slot_is_one_of_the_ports_of_the_app() {
+        assert_eq!(port_for("a"), 47_907);
+    }
+}

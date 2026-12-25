@@ -419,4 +419,19 @@ mod tests {
             Some("p12 のファイルを読めませんでした")
         );
     }
+
+    #[test]
+    fn a_certificate_is_named_by_its_id_and_an_unknown_id_has_no_name() {
+        let net = super::Net {
+            certs: vec![malakt_core::artifact_net::Cert {
+                id: "q7xk2mvp".into(),
+                name: "r4tn8wzc".into(),
+                path: String::new(),
+                created_at: 0,
+            }],
+            ..super::Net::default()
+        };
+        assert_eq!(net.cert_name("q7xk2mvp"), Some("r4tn8wzc"));
+        assert_eq!(net.cert_name("y9fz3wqd"), None);
+    }
 }

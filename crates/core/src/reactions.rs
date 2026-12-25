@@ -459,4 +459,13 @@ mod tests {
         assert_eq!(search("up")[0], "👍");
         assert!(search("q7xk2mvp").is_empty());
     }
+
+    #[test]
+    fn a_reply_is_cut_with_an_ellipsis_only_past_thirty_characters() {
+        let text = "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。";
+        let thirty: String = text.chars().take(30).collect();
+        assert!(note(&thirty, "👍").contains(&format!("「{thirty}」")));
+        let longer: String = text.chars().take(31).collect();
+        assert!(note(&longer, "👍").contains(&format!("「{thirty}…」")));
+    }
 }

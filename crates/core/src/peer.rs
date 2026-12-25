@@ -484,4 +484,16 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn a_copied_task_keeps_its_status() {
+        let mut a = Store::open_in_memory().unwrap();
+        let mut b = Store::open_in_memory().unwrap();
+        let task = a.create_task(None, &TaskDraft::titled("w4n9zt")).unwrap();
+        a.set_task_status(&task.id, Status::Completed).unwrap();
+        let remote = a.peer_packet(Selection::Tasks).unwrap();
+        let local = b.peer_packet(Selection::Tasks).unwrap();
+        local.review(remote).unwrap().apply(&mut b, &[]).unwrap();
+        assert_eq!(b.task(&task.id).unwrap().status, Status::Completed);
+    }
 }

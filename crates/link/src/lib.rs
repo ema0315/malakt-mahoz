@@ -240,4 +240,10 @@ mod tests {
         assert_eq!(key_of(&key_text(&keys.public)).unwrap(), keys.public);
         assert!(Keys::parse("q7xk2mvp").is_err());
     }
+
+    #[test]
+    fn an_address_outside_the_range_of_tailscale_is_not_taken_for_it() {
+        assert!(!tailnet("10.100.0.1".parse().unwrap()));
+        assert!(!tailnet("100.1.0.1".parse().unwrap()));
+    }
 }

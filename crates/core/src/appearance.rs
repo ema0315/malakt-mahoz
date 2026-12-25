@@ -230,4 +230,10 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn a_dark_tinted_theme_colors_the_dark_page() {
+        let midnight = THEMES.iter().find(|t| t.id == "midnight").unwrap();
+        assert_eq!((midnight.light, midnight.dark), (None, Some("#0d1424")));
+    }
 }

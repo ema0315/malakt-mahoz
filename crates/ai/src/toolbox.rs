@@ -267,4 +267,20 @@ mod tests {
         };
         assert_eq!(unwrap(&direct), direct);
     }
+
+    #[test]
+    fn a_tool_of_the_app_is_listed_with_a_short_hint() {
+        let line = |name: &str| {
+            let tools = crate::api::tools().iter();
+            let mut found = tools.filter(|t| t.group != crate::api::Group::Mcp && t.name == name);
+            let found = found.next().unwrap();
+            index(&[tool(found.name, found.description)])
+        };
+        assert_eq!(
+            line("update_ai_bot"),
+            "update_ai_bot: bot profile and instructions"
+        );
+        assert_eq!(line("pane"), "pane: split view");
+        assert_eq!(line("apply_theme"), "apply_theme: built-in or saved theme");
+    }
 }

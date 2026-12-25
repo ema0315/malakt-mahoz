@@ -1236,4 +1236,14 @@ mod tests {
         assert_eq!(again[0], sent[0]);
         assert_eq!(again.len(), 3);
     }
+
+    #[test]
+    fn the_index_of_the_squeezed_part_takes_a_tenth_of_the_room() {
+        let turns = talk(40);
+        let squeezed = turns.len() - 1;
+        let expected = digest(&turns[..squeezed], 60, 150, false);
+        assert_ne!(expected, digest(&turns[..squeezed], 6000, 150, false));
+        let out = shortened(&turns, 600, squeezed).unwrap();
+        assert!(matches!(&out[0], Turn::User(text) if text.starts_with(&expected)));
+    }
 }

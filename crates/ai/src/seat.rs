@@ -1252,4 +1252,9 @@ mod tests {
         assert_eq!(sent(service, some, Effort::Max), Effort::Default);
         assert_eq!(sent(service, None, Effort::Max), Effort::Max);
     }
+
+    #[test]
+    fn the_models_of_a_provider_of_its_own_are_kept_under_its_name() {
+        assert_eq!(listed_key(Provider::Claude), Provider::Claude.as_str());
+    }
 }

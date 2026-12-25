@@ -411,4 +411,13 @@ mod tests {
         assert_eq!(copy.setting("theme").unwrap().as_deref(), Some("dark"));
         assert!(!crate::lock::is_enabled(&copy).unwrap());
     }
+
+    #[test]
+    fn nothing_counts_as_sent_until_the_first_snapshot() {
+        let s = Store::open_in_memory().unwrap();
+        let mut sent = Sent::default();
+        assert!(sent.is_empty());
+        s.snapshot(&mut sent).unwrap();
+        assert!(!sent.is_empty());
+    }
 }

@@ -377,4 +377,21 @@ mod tests {
         put(&mut s, Kind::Focus, "", "rounds", json!(3)).unwrap();
         assert_eq!(s.pomodoro_settings().unwrap().rounds, 3);
     }
+
+    #[test]
+    fn single_fields_of_schedules_catches_and_the_timer_are_written() {
+        let mut s = Store::open_in_memory().unwrap();
+        let id = make(&mut s, Kind::Schedule, None).unwrap().id.unwrap();
+        let enabled = !s.schedule(&id).unwrap().enabled;
+        put(&mut s, Kind::Schedule, &id, "enabled", json!(enabled)).unwrap();
+        assert_eq!(s.schedule(&id).unwrap().enabled, enabled);
+        put(&mut s, Kind::Schedule, &id, "estimate", json!("2h")).unwrap();
+        let written = s.schedule(&id).unwrap().task.estimate;
+        assert!(matches!(estimate::read("2h"), Reading::Value(e) if written == Some(e)));
+        let id = make(&mut s, Kind::Catch, None).unwrap().id.unwrap();
+        put(&mut s, Kind::Catch, &id, "text", json!("q7xk2m")).unwrap();
+        assert_eq!(s.catch_rule(&id).unwrap().text, "q7xk2m");
+        put(&mut s, Kind::Focus, "", "work", json!(37)).unwrap();
+        assert_eq!(s.pomodoro_settings().unwrap().work, 37);
+    }
 }

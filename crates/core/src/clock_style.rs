@@ -204,4 +204,13 @@ mod tests {
             )
         );
     }
+
+    #[test]
+    fn a_font_and_a_break_sound_take_only_known_values() {
+        let mut style = Style::default();
+        assert!(style.set(Owner::Timer, "font", "q7xk2mvp").is_err());
+        style.set(Owner::Pomodoro, "break_sound", "local").unwrap();
+        assert_eq!(style.break_sound, "local");
+        assert!(style.set(Owner::Timer, "break_sound", "local").is_err());
+    }
 }

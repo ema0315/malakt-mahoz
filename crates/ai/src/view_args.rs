@@ -238,3 +238,24 @@ pub fn arrange_list(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_keys_of_a_table_are_listed_in_order() {
+        assert_eq!(
+            names(&[("q7xk2mvp", 1), ("r4tn8wzc", 2)]),
+            ["q7xk2mvp", "r4tn8wzc"]
+        );
+    }
+
+    #[test]
+    fn a_list_is_narrowed_to_a_known_person() {
+        let mut query = ListQuery::default();
+        let args = json!({"assignee": "q7xk2mvp"});
+        arrange_list(&mut query, &args, &["q7xk2mvp"], &[]).unwrap();
+        assert_eq!(query.assignee, AssigneeFilter::Person("q7xk2mvp".into()));
+    }
+}

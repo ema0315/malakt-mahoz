@@ -465,4 +465,17 @@ mod tests {
         assert_eq!(LockedNotices::Title.label(), "タイトルを出す");
         assert_eq!(LockedNotices::Hidden.label(), "タイトルを出さない");
     }
+
+    #[test]
+    fn a_screen_started_while_open_is_not_told_of_the_opening_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Store::open(dir.path().join("q7.sqlite3")).unwrap();
+        let (mut a, b) = (open(), open());
+        enable(&mut a).unwrap();
+        let mut one = Gate::from_now(&a).unwrap();
+        one.keep_open(&mut a, 1_000).unwrap();
+        let mut two = Gate::from_now(&b).unwrap();
+        a.set_setting("q7xk2mvp", Some("1")).unwrap();
+        assert_eq!(two.turned(&b, false, 1_001).unwrap(), None);
+    }
 }

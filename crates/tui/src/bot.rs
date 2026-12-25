@@ -796,4 +796,24 @@ pub(crate) mod tests {
         assert!(usage::recorded(&desk.store, "opencode").unwrap().is_empty());
         assert!(inbox.try_recv().is_err());
     }
+
+    #[test]
+    fn a_half_written_answer_gives_way_when_the_chat_has_grown_elsewhere() {
+        let mut desk = Desk::new();
+        let mut chat = Chat::new("c4", "b2");
+        desk.say(&mut chat, "k3");
+        let mut other = Chat::load("b2", chat.saved.clone());
+        desk.say(&mut other, "m8");
+        chat.writing = "w5".into();
+        chat.reread(&desk.store).unwrap();
+        assert_eq!(chat.saved, other.saved);
+        assert!(chat.writing.is_empty());
+    }
+
+    #[test]
+    fn tools_that_only_work_in_the_app_are_not_offered_here() {
+        let offered = tools_here();
+        assert!(offered.iter().all(|t| !tools::in_app_only(&t.name)));
+        assert!(offered.len() > 2);
+    }
 }
