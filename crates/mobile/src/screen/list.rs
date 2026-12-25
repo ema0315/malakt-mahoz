@@ -446,6 +446,7 @@ pub fn list(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
         "tabs":tabs,"filters":selects(ctx, &query, labels),"filtered":active,
         "rows":rows,"more":outline.rows.len() > query.limit,
         "visible":outline.visible.iter().map(|&i| &tasks[i].id).collect::<Vec<_>>(),
+        "byHand":Sort::ALL.get(query.sort) == Some(&Sort::Manual) && !query.descending,
         "empty":empty,"quick":quick(ctx, &query)?,
         "bulk":{
             "status":Status::ALL.map(|s| json!({"name":s.label(),"value":s.as_str()})),

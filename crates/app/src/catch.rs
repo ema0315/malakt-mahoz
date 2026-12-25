@@ -462,9 +462,14 @@ impl Catcher {
         }
         let result = db::shared(cx).update(cx, |db, cx| {
             let rule = db.store.catch_match(&caught)?;
-            if let Some(rule) = &rule {
-                db.store.push_catch(rule, &caught)?;
-                cx.notify();
+            match &rule {
+                Some(rule) => {
+                    db.store.push_catch(rule, &caught)?;
+                    cx.notify();
+                }
+                None => {
+                    malakt_mobile::missed_notice(&db.store, &caught);
+                }
             }
             Ok::<_, malakt_core::Error>(rule)
         });

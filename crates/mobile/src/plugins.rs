@@ -215,11 +215,12 @@ fn describe(s: &Store, pkg: &Package) -> Result<Value> {
         commands.push(json!({"id":t.name,"name":t.description,"export":"tool","on":"task","input":t.input.to_string()}));
     }
     let fields=m.settings.iter().map(|f|json!({"id":f.id,"name":f.title,"toggle":f.kind==SettingKind::Toggle,"options":f.options,"value":values[&f.id]})).collect::<Vec<_>>();
-    Ok(
-        json!({"id":pkg.hash,"enabled":enabled(s,pkg),"name":m.name,"version":m.version,"folder":m.id,"description":m.description,
-    "permissions":m.permissions.iter().map(|p|p.label()).collect::<Vec<_>>(),"commands":commands,"fields":fields,"settings":values}),
-    )
+    Ok(json!({"id":pkg.hash,"enabled":enabled(s,pkg),
+    "changed":pkg.shelved.as_ref().is_some_and(|held| held.changed).then_some(CHANGED),"name":m.name,"version":m.version,"folder":m.id,"description":m.description,
+    "permissions":m.permissions.iter().map(|p|p.label()).collect::<Vec<_>>(),"commands":commands,"fields":fields,"settings":values}))
 }
+
+const CHANGED: &str = "有効にしたあとでファイルが変わりました。もう一度有効にするまで動きません";
 
 fn checked(s: &Store, pkg: &Package, v: &Values) -> Result<Value> {
     let raw: Value = serde_json::from_str(v.get("settings").map_or("", String::as_str))?;

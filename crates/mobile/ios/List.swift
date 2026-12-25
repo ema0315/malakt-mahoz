@@ -148,7 +148,7 @@ private struct ListBody: View {
         let cards = Look.cards
         Group {
             if row.text("kind") == "folder" { FolderRow(m: m, window: window, scope: scope, row: row, card: cards) }
-            else { TaskRow(m: m, window: window, row: row, card: cards) }
+            else { TaskRow(m: m, window: window, row: row, card: cards, among: list.flag("byHand") ? list.strings("visible") : []) }
         }
         .padding(.horizontal, cards ? s(2) : 0).padding(.vertical, cards ? s(1) : 0)
     }
@@ -481,6 +481,7 @@ private struct TaskRow: View {
     @ObservedObject var window: Window
     let row: Record
     let card: Bool
+    let among: [String]
     @Environment(\.look) private var look
 
     var body: some View {
@@ -496,7 +497,7 @@ private struct TaskRow: View {
         .frame(minHeight: u(96) * Look.cardRows - (card ? 2 : 1))
         .bottomLine(nil, !card)
         .press("task:\(id)", base: lit ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
-            m.menuOf(rect, "task", ["id": id], .free)
+            m.menuOf(rect, "task", ["id": id, "among": among], .free)
         }) { window.task = id }
         .modifier(Carded(on: card))
     }

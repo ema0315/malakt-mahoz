@@ -352,6 +352,8 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
     val form = talk.form
     val look = form?.optJSONObject("look")
     val shade = look?.optJSONObject("halo")?.takeIf { it.optDouble("alpha") > 0 }
+    val unread = form?.optBoolean("unread") == true
+    LaunchedEffect(talk.id, unread) { if (unread) m.act("read_chat", "id" to talk.id) }
     Box(modifier.fillMaxWidth()) {
             if (look != null) Scene(look, Modifier.fillMaxSize())
             val ink = look?.text("ink").orEmpty()
@@ -550,7 +552,12 @@ private fun Followed(m: Mobile, talk: Talk, row: JSONObject, wait: JSONObject?, 
     val files = row.rows("files")
     if (files.isNotEmpty()) SentFiles(m, talk, null, files)
     if (row.text("text").isNotEmpty()) Said(m, row, look, true)
-    if (wait != null) Row(Modifier.fillMaxWidth().testTag("waiting"), Arrangement.spacedBy(s(1), Alignment.End), Alignment.CenterVertically) {
+    if (wait != null) Waiting(talk, row, wait)
+}
+
+@Composable
+private fun Waiting(talk: Talk, row: JSONObject, wait: JSONObject) {
+    Row(Modifier.fillMaxWidth().testTag("waiting"), Arrangement.spacedBy(s(1), Alignment.End), Alignment.CenterVertically) {
         if (wait.text("icon").isEmpty()) Shimmer(wait.text("text")) else {
             val open = if (!wait.has("thread")) Modifier else Modifier.press("waiting-thread", "スレッドを開く", active = C.pressed, corner = Round.md) { talk.branch = wait.optInt("thread") }
             Row(open.weight(1f, fill = false).height(u(28)).padding(horizontal = s(1)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
@@ -619,6 +626,7 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
             }
         }
         if (row.optBoolean("edited")) Muted("（編集済み）", Modifier.align(Alignment.End))
+        if (talk != null) row.optJSONObject("wait")?.let { Waiting(talk, row, it) }
         val chips = row.rows("reactions")
         if (chips.isNotEmpty()) CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
             Wrap(Modifier.fillMaxWidth(), s(1), end = mine) { for (chip in chips) Reacted(chip) { react?.invoke(chip.text("emoji")) } }

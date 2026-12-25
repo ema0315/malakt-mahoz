@@ -152,7 +152,7 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
             items(rows, { it.text("kind") + it.text("id") + it.optInt("depth") }) { row ->
                 Box(Modifier.slice(false, false).then(if (cards) Modifier.padding(horizontal = s(2), vertical = s(1)) else Modifier)) {
                     if (row.text("kind") == "folder") FolderRow(m, window, scope, row, cards)
-                    else TaskRow(m, window, row, cards)
+                    else TaskRow(m, window, row, cards, if (list.optBoolean("byHand")) list.strings("visible") else emptyList())
                 }
             }
             if (m.edits) item("quick") { Box(Modifier.foot().slice(false, true)) { QuickAdd(m, window, scope, list) } }
@@ -357,7 +357,7 @@ private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject,
 }
 
 @Composable
-private fun TaskRow(m: Mobile, window: Window, row: JSONObject, card: Boolean) {
+private fun TaskRow(m: Mobile, window: Window, row: JSONObject, card: Boolean, among: List<String>) {
     val id = row.text("id")
     val picked = id in window.picked
     val closed = row.optBoolean("closed")
@@ -367,7 +367,7 @@ private fun TaskRow(m: Mobile, window: Window, row: JSONObject, card: Boolean) {
         Modifier.fillMaxWidth().heightIn(min = u(96) * Look.cardRows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
             .press(
                 "task:$id", base = if (picked || shown) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .6f),
-                corner = if (card) Round.lg else 0.dp, hold = { m.menuOf(bounds, "task", "id" to id, corner = Corner.Free) },
+                corner = if (card) Round.lg else 0.dp, hold = { m.menuOf(bounds, "task", "id" to id, "among" to among, corner = Corner.Free) },
             ) { window.task = id }
             .padding(horizontal = s(3)),
         Arrangement.spacedBy(s(1), Alignment.CenterVertically),

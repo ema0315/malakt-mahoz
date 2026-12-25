@@ -6,7 +6,7 @@ pub(crate) mod chat;
 pub(crate) mod console;
 mod documents;
 mod earlier;
-mod incoming;
+pub(crate) mod incoming;
 pub(crate) mod page_net;
 pub(crate) mod pages;
 pub(crate) mod runs;
@@ -239,6 +239,9 @@ pub enum Action {
         draft: Value,
     },
     PageLink {
+        url: String,
+    },
+    PageMenu {
         url: String,
     },
     PageNet(page_net::Net),
@@ -593,6 +596,10 @@ impl Action {
                 draft,
             } => return pages::say(s, &host, &at, &text, &draft),
             Self::PageLink { url } => pages::link(s, &url),
+            Self::PageMenu { url } => {
+                let to = malakt_core::translate::toggled(&url);
+                json!({"name":malakt_core::translate::label(&url),"to":to})
+            }
             Self::PageNet(net) => return net.run(s),
             Self::Bundle { id, path, stamp } => return documents::bundle(s, &id, &path, &stamp),
             Self::AddAsset { id, path, stamp } => return documents::add(s, &id, &path, &stamp),

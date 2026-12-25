@@ -329,7 +329,11 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             let now = view::now();
             let repeats = s.sweep_repeats(&now)?;
             let schedules = s.sweep_schedules(&now)?;
-            Ok(json!({"changed":!repeats.is_empty()||!schedules.is_empty()}))
+            let seconds = now_ms() / 1000;
+            let due = s.sweep_due_alerts(seconds)?.made;
+            let expired = s.expire_notices(seconds)?.deleted;
+            let made = repeats.len() + schedules.len() + due + expired;
+            Ok(json!({"changed":made > 0}))
         }
         "icon" => {
             validate(&v)?;

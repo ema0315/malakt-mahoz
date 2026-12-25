@@ -1,6 +1,7 @@
 use anyhow::Result;
 use malakt_core::{
     estimate::elapsed_label,
+    notice::NoticeKind,
     pomodoro::duration_label,
     repeat, tasklink,
     timing::{self, Basis},
@@ -76,6 +77,9 @@ pub fn task(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
             format!("{} 件", files.len())
         }
     });
+    let unread = ctx.s.unread_task_notices(id)?;
+    sheet["unread"] = json!(!unread.is_empty());
+    sheet["answered"] = json!(unread.contains(&NoticeKind::BotCheckIn));
     sheet["tracked"] = json!(crate::native::tracked_label(&task));
     sheet["runs"] = json!(super::runs::of_task(ctx, id)?);
     talk::onto(ctx, &task, &comments, &mut sheet)?;

@@ -1614,7 +1614,10 @@ fn respond(
     }
     let failed = fault.is_some();
     added.extend(fault.map(|why| json!({"k":"error","t":why})));
-    added.extend(said_by_user(&left));
+    added.extend(said_by_user(&left).map(|mut item| {
+        item["un"] = json!(true);
+        item
+    }));
     for (at, item) in work::parts(&turn) {
         added.insert(at.saturating_sub(before.len()).min(added.len()), item);
     }
@@ -1650,6 +1653,11 @@ fn respond(
         let mut items = history(s, id, bot).map_err(|_| invalid())?;
         if unmarked(&items) != unmarked(&before) {
             return Err(invalid());
+        }
+        for item in &mut items {
+            if let Some(item) = item.as_object_mut() {
+                item.remove("un");
+            }
         }
         items.append(&mut added);
         let asked = items

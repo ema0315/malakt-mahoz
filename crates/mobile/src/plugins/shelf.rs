@@ -10,6 +10,7 @@ pub struct Shelved {
     pub toml: String,
     pub assets: std::collections::BTreeMap<String, Vec<u8>>,
     pub enabled: bool,
+    pub changed: bool,
     pub settings: Value,
 }
 

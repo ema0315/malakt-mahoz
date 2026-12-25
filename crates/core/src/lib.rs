@@ -72,6 +72,7 @@ pub mod ticket;
 pub mod timer;
 pub mod timing;
 pub mod track;
+pub mod translate;
 pub mod undo;
 pub mod view;
 pub mod weblink;

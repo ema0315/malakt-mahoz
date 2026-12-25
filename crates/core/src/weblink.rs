@@ -1,3 +1,8 @@
+pub fn is_web(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
 pub fn clean(input: &str) -> Option<String> {
     let text = input.trim();
     if text.is_empty() || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
