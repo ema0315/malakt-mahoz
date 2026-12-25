@@ -99,7 +99,7 @@ abstract class Screens {
         }
     }
     protected val ui = createAndroidComposeRule<Main>()
-    @get:Rule val rules: RuleChain = RuleChain.outerRule(took).around(fresh).around(ui)
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(Watch).around(took).around(fresh).around(ui)
     protected val m get() = ui.activity.client
 
     protected var asked = 0

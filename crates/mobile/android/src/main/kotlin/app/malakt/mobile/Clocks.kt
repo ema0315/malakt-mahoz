@@ -67,6 +67,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -137,16 +138,21 @@ object Chime {
 
     fun ring(m: Mobile, sound: JSONObject) = m.run {
         val owner = sound.text("owner")
-        m.copied(native("clock_sound", "owner" to owner, "field" to sound.text("field"))) { file, _ ->
-            val next = MediaPlayer()
-            try {
-                next.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+        val next = MediaPlayer()
+        try {
+            next.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+            m.copied(native("clock_sound", "owner" to owner, "field" to sound.text("field"))) { file, _ ->
                 file.inputStream().use { next.setDataSource(it.fd) }
                 withContext(Dispatchers.IO) { next.prepare() }
-                players.put(owner, next)?.release()
-                next.start()
-                delay(10_000)
-            } finally {
+            }
+            next.start()
+        } catch (failure: Throwable) {
+            next.release()
+            throw failure
+        }
+        players.put(owner, next)?.release()
+        m.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try { delay(10_000) } finally {
                 if (players[owner] === next) players.remove(owner)
                 next.release()
             }
