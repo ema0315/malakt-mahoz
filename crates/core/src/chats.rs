@@ -1,0 +1,325 @@
+use std::borrow::Borrow;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use crate::{Error, Result, Store};
+
+pub const INDEX: &str = "ai.chats";
+pub const THREADS: &str = "ai.threads";
+pub const TITLE_CHARS: usize = 40;
+pub const PREVIEW_CHARS: usize = 80;
+pub const UNTITLED: &str = "新しいチャット";
+
+pub fn key(id: &str) -> String {
+    format!("ai.chat.{id}")
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Row {
+    pub id: String,
+    #[serde(default, deserialize_with = "text_or_empty")]
+    pub title: String,
+    #[serde(default)]
+    pub task: Option<String>,
+    #[serde(default)]
+    pub bot: Option<String>,
+    #[serde(default)]
+    pub comment: Option<String>,
+    #[serde(default)]
+    pub updated: i64,
+    #[serde(default, deserialize_with = "text_or_empty")]
+    pub preview: String,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
+}
+
+fn text_or_empty<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> std::result::Result<String, D::Error> {
+    Ok(Option::deserialize(from)?.unwrap_or_default())
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Index {
+    #[serde(default)]
+    pub current: Option<String>,
+    #[serde(deserialize_with = "rows")]
+    pub chats: Vec<Row>,
+}
+
+fn rows<'de, D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Vec<Row>, D::Error> {
+    let rows = Vec::<Value>::deserialize(from)?.into_iter();
+    Ok(rows
+        .filter_map(|row| serde_json::from_value(row).ok())
+        .collect())
+}
+
+impl Index {
+    pub fn touch(&mut self, new: Row) {
+        let row = match self.chats.iter().position(|row| row.id == new.id) {
+            Some(at) => {
+                let mut row = self.chats.remove(at);
+                row.updated = new.updated;
+                row.preview = new.preview;
+                row.rest.extend(new.rest);
+                row
+            }
+            None => new,
+        };
+        self.chats.insert(0, row);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadOf {
+    pub chat: String,
+    pub at: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadInfo {
+    pub id: String,
+    pub of: ThreadOf,
+    pub bot: Option<String>,
+    pub replies: usize,
+    pub updated: i64,
+    #[serde(default)]
+    pub failed: bool,
+}
+
+pub fn load(store: &Store, id: &str) -> Result<Option<Value>> {
+    let saved = store.setting(&key(id))?;
+    Ok(saved.map(|text| serde_json::from_str(&text)).transpose()?)
+}
+
+pub fn save(store: &mut Store, id: &str, chat: &Value) -> Result<()> {
+    store.set_setting(&key(id), Some(&chat.to_string()))
+}
+
+pub fn index(store: &Store) -> Result<Index> {
+    let saved = store.setting(INDEX)?;
+    let index = saved.map(|text| serde_json::from_str(&text)).transpose()?;
+    Ok(index.unwrap_or_default())
+}
+
+pub fn save_index(store: &mut Store, index: &Index) -> Result<()> {
+    store.set_setting(INDEX, Some(&serde_json::to_string(index)?))
+}
+
+pub fn touch(store: &mut Store, row: Row) -> Result<()> {
+    let mut done: Result<()> = Ok(());
+    store.change_setting(INDEX, |now| {
+        let index = match &now {
+            Some(text) => serde_json::from_str(text),
+            None => Ok(Index {
+                current: Some(row.id.clone()),
+                chats: Vec::new(),
+            }),
+        };
+        let text = index.and_then(|mut index: Index| {
+            index.touch(row);
+            serde_json::to_string(&index)
+        });
+        match text {
+            Ok(text) => Some(text),
+            Err(why) => {
+                done = Err(Error::Json(why));
+                now
+            }
+        }
+    })?;
+    done
+}
+
+pub fn threads(store: &Store) -> Result<Vec<ThreadInfo>> {
+    let saved = store.setting(THREADS)?;
+    Ok(serde_json::from_str(saved.as_deref().unwrap_or("[]"))?)
+}
+
+pub fn save_threads(store: &mut Store, threads: &[ThreadInfo]) -> Result<()> {
+    store.set_setting(THREADS, Some(&serde_json::to_string(threads)?))
+}
+
+pub fn put_thread(store: &mut Store, thread: ThreadInfo) -> Result<()> {
+    let mut all = threads(store)?;
+    all.retain(|one| one.id != thread.id);
+    all.push(thread);
+    save_threads(store, &all)
+}
+
+pub fn delete(store: &mut Store, id: &str) -> Result<()> {
+    let mut all = index(store)?;
+    let (gone, kept): (Vec<_>, Vec<_>) = threads(store)?.into_iter().partition(|t| t.of.chat == id);
+    for thread in &gone {
+        store.set_setting(&key(&thread.id), None)?;
+    }
+    if !gone.is_empty() {
+        save_threads(store, &kept)?;
+    }
+    store.set_setting(&key(id), None)?;
+    all.chats.retain(|row| row.id != id);
+    if all.current.as_deref() == Some(id) {
+        all.current = None;
+    }
+    save_index(store, &all)
+}
+
+pub fn clip(text: &str, max: usize) -> String {
+    let mut left = text.chars();
+    let mut out: String = left.by_ref().take(max).collect();
+    if left.next().is_some() {
+        out.push('…');
+    }
+    out
+}
+
+fn shown(item: &Value) -> &str {
+    let said = item["said"].as_str().filter(|said| !said.is_empty());
+    let text = said.or(item["t"].as_str());
+    text.unwrap_or_default()
+}
+
+pub fn title<T: Borrow<Value>>(items: impl IntoIterator<Item = T>) -> String {
+    let mut file = None;
+    for item in items {
+        let item = item.borrow();
+        if item["k"] == "user" && item["apart"] != true {
+            return clip(shown(item).lines().next().unwrap_or_default(), TITLE_CHARS);
+        }
+        if file.is_none() && item["k"] == "files" {
+            file = item["f"][0]["name"].as_str().map(str::to_owned);
+        }
+    }
+    file.map_or(UNTITLED.into(), |name| clip(&name, TITLE_CHARS))
+}
+
+pub fn preview<T: Borrow<Value>>(items: impl DoubleEndedIterator<Item = T>) -> String {
+    let line = |item: T| {
+        let item = item.borrow();
+        let said = matches!(item["k"].as_str(), Some("user" | "assistant"));
+        let mut lines = shown(item).lines().map(str::trim);
+        let line = lines.find(|line| !line.is_empty());
+        line.filter(|_| said && item["apart"] != true)
+            .map(|line| clip(line, PREVIEW_CHARS))
+    };
+    items.rev().find_map(line).unwrap_or_default()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reaction {
+    pub emoji: String,
+    pub by_bot: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Marks {
+    pub at: Option<i64>,
+    pub span: Option<(i64, i64)>,
+    pub edited: bool,
+    pub unread: bool,
+    pub from: Option<String>,
+    pub reactions: Vec<Reaction>,
+}
+
+impl Marks {
+    pub fn of(item: &Value) -> Self {
+        let reactions = item["r"].as_array().into_iter().flatten();
+        Self {
+            at: item["at"].as_i64(),
+            span: item["span"][0].as_i64().zip(item["span"][1].as_i64()),
+            edited: item["ed"] == true,
+            unread: item["un"] == true,
+            from: item["from"].as_str().map(str::to_owned),
+            reactions: reactions
+                .filter_map(|r| {
+                    Some(Reaction {
+                        emoji: r["e"].as_str()?.to_owned(),
+                        by_bot: r["bot"] == true,
+                    })
+                })
+                .collect(),
+        }
+    }
+
+    pub fn put(&self, item: &mut Value) {
+        if let Some(at) = self.at {
+            item["at"] = at.into();
+        }
+        if let Some((start, end)) = self.span {
+            item["span"] = json!([start, end]);
+        }
+        if self.edited {
+            item["ed"] = true.into();
+        }
+        if self.unread {
+            item["un"] = true.into();
+        }
+        if let Some(from) = &self.from {
+            item["from"] = from.as_str().into();
+        }
+        if !self.reactions.is_empty() {
+            let reactions = self.reactions.iter();
+            item["r"] = reactions
+                .map(|r| json!({"e": r.emoji, "bot": r.by_bot}))
+                .collect();
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Call {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub args: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Raw {
+    pub wire: Value,
+    pub v: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "k", rename_all = "lowercase")]
+pub enum Turn {
+    User {
+        #[serde(rename = "t", default, deserialize_with = "text_or_empty")]
+        text: String,
+    },
+    Files {
+        #[serde(default)]
+        files: Vec<Value>,
+    },
+    Assistant {
+        #[serde(rename = "t", default, deserialize_with = "text_or_empty")]
+        text: String,
+        #[serde(default)]
+        calls: Vec<Call>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        raw: Option<Raw>,
+    },
+    Tool {
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        name: String,
+        #[serde(rename = "t", default, deserialize_with = "text_or_empty")]
+        output: String,
+        #[serde(rename = "e", default)]
+        is_error: bool,
+    },
+}
+
+pub fn turns(chat: &Value) -> impl Iterator<Item = Turn> + '_ {
+    let turns = chat["turns"].as_array().into_iter().flatten();
+    turns.filter_map(|turn| Turn::deserialize(turn).ok())
+}
+
+pub fn from_first_ask(turns: &[Turn]) -> &[Turn] {
+    let asked = |turn: &Turn| matches!(turn, Turn::User { .. } | Turn::Files { .. });
+    &turns[turns.iter().position(asked).unwrap_or(turns.len())..]
+}
