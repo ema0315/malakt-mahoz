@@ -396,6 +396,7 @@ private struct OffBadge: View {
             .frame(width: OffBadge.size, height: OffBadge.size)
             .background(Circle().fill(C.mutedText))
             .frame(width: 30, height: 30)
+            .allowsHitTesting(false)
             .press("dock-off:" + look.stop.tag, label: "\(look.name)を外す", active: .clear) { run() }
     }
 }

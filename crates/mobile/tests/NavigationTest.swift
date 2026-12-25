@@ -220,7 +220,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private var longest: UIScrollView? {
         views(window).compactMap { $0 as? UIScrollView }
-            .filter { !($0 is UITextView) && $0.contentSize.height > $0.bounds.height && reachable($0) }
+            .filter { !($0 is UITextView) && $0.contentSize.height > $0.bounds.inset(by: $0.adjustedContentInset).height + 1 && reachable($0) }
             .max { $0.bounds.height < $1.bounds.height }
     }
 
@@ -1031,6 +1031,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func openLinkedFile() async throws {
         let file = try await attach(Data(second.utf8), "g3k4v.txt")
         try await act("comment", ["id": late, "body": "[g3k4v.txt](malakt-mahoz://attachment/\(file))", "review": false])
+        try await m.load()
         await openTask(late)
         func link() -> ProseView? { views(window).compactMap { $0 as? ProseView }.last { $0.accessibilityLabel == "g3k4v.txt" } }
         await wait("link to a file") { link() != nil }
