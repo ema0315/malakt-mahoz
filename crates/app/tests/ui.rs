@@ -1,5 +1,6 @@
 mod common;
 use common::*;
+use malakt_core::act::Act;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
@@ -10739,9 +10740,17 @@ fn pr_times_become_the_elapsed_basis(cx: &mut TestAppContext) {
     let id = all_tasks(cx)[0].id.clone();
     cx.update(|cx| {
         view.update(cx, |v, cx| {
-            v.edit_task_by_id(&id, cx, |d| {
-                d.urls = vec!["https://github.com/o/r/pull/404".into()]
-            })
+            let old = "https://github.com/o/r/pull/7".into();
+            let new = "https://github.com/o/r/pull/404".into();
+            let first = id.clone();
+            v.act(
+                Act::RemoveUrl {
+                    id: first,
+                    text: old,
+                },
+                cx,
+            );
+            v.act(Act::AddUrl { id, text: new }, cx);
         })
     });
     click(cx, window, "elapsed-basis");

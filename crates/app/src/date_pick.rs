@@ -1,3 +1,4 @@
+use malakt_core::act::{self, Act};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -231,10 +232,12 @@ impl MainView {
             DateTarget::Task { id, which, .. } => {
                 let which = *which;
                 self.error = None;
-                self.edit_task_by_id(id, cx, |d| match which {
-                    When::Start => d.start = value,
-                    When::Due => d.due = value,
-                });
+                let field = match which {
+                    When::Start => act::When::Start,
+                    When::Due => act::When::Due,
+                };
+                let id = id.clone();
+                self.act(Act::Date { id, field, value }, cx);
                 if self.error.is_some() {
                     return false;
                 }
