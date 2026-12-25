@@ -71,7 +71,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 private val PANEL = hex("#0b0b0e")
@@ -903,7 +905,7 @@ fun PomodoroPage(m: Mobile) {
                             Toggler(clock.running) { clock.tick(if (clock.running) "pause" else "work") }
                             Btn(icon = "skip-forward", fill = Fill.Ghost, tip = "次の段へ") { clock.tick("skip") }
                         }
-                        Music()
+                        Music(m)
                     }
                 }
             }
@@ -911,10 +913,19 @@ fun PomodoroPage(m: Mobile) {
     }
 }
 
+private const val MUSIC_STARTS = 3_000L
+
 @Composable
-private fun Music() {
+private fun Music(m: Mobile) {
     val audio = LocalContext.current.getSystemService(AudioManager::class.java)
-    fun press(code: Int) = listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { audio.dispatchMediaKeyEvent(KeyEvent(it, code)) }
+    fun press(code: Int) {
+        val played = audio.isMusicActive
+        listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { audio.dispatchMediaKeyEvent(KeyEvent(it, code)) }
+        if (!played) m.scope.launch {
+            val started = withTimeoutOrNull(MUSIC_STARTS) { while (!audio.isMusicActive) delay(100) }
+            if (started == null) m.fail("再生中の音楽がありません")
+        }
+    }
     Line(gap = s(1)) {
         Btn(icon = "skip-back", fill = Fill.Ghost, size = Big.XS, tip = "前の曲", tint = C.mutedText) { press(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
         Btn(icon = "music", fill = Fill.Ghost, size = Big.XS, tip = "再生中の音楽を再生 / 一時停止", tag = "music-toggle", tint = C.mutedText) {
