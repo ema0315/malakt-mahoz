@@ -160,6 +160,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val window get() = windows[active.coerceIn(windows.indices)]
     var naming by mutableStateOf("")
     var promoting = false
+    var dressing = false
+    val untouched = files.list().orEmpty().none { it.endsWith(".sqlite3") }
 
     var shortcuts by mutableStateOf(boundKeys(JSONObject(prefs.getString("shortcuts", "{}")!!)))
         private set
@@ -378,6 +380,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             for (talk in talks.values) if (!talk.running) talk.repick()
         }
         promoteAi()
+        showLook()
         if (hasAlerts) tellNews()
     }
 

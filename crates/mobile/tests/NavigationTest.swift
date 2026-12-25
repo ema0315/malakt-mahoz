@@ -588,6 +588,7 @@ private let turnLimit = 120
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
             ("lock", lock), ("profiles", profiles),
             ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen), ("promo of the AI", promo), ("promo with the agents of the PC", promoAgents),
+            ("first look", firstLook), ("first look after the promo", firstLookAfterPromo),
         ]
         for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
             made.append(("still dock on \(place.kind)", { [self] in try await dockStill(place.kind == "bot" ? Place("bot", bot) : place) }))
@@ -1797,6 +1798,32 @@ private let turnLimit = 120
         await tap("ai-promo-open")
         await wait("local AI from the promo") { m.window.place.kind == "bot" && Seat(m: m).served().id == "local" }
         check(m.talk(m.base.text("mainBotId")).served().id == "local", "local AI in the chat from the promo")
+    }
+
+    private func firstLook() async throws {
+        let worn = try await setting("Themes").rows("choices").first { $0.flag("on") }?.selfID
+        m.offerLook()
+        await wait("first look") { shows("theme:midnight") }
+        check(button("theme-save") == nil, "only themes to choose in the first look")
+        await capture("first-look")
+        await tap("theme:midnight")
+        await wait("chosen theme") { (try? await setting("Themes").rows("choices").first { $0.selfID == "midnight" }?.flag("on")) == true }
+        await tap("first-look-done")
+        await wait("closed first look") { m.layers.stack.isEmpty }
+        m.showLook()
+        check(m.layers.stack.isEmpty, "first look only once")
+        if let worn { try await put("settings", "", "preset", worn) }
+        try await m.load()
+    }
+
+    private func firstLookAfterPromo() async throws {
+        m.dressing = true
+        check(await promoted(), "promo before the first look")
+        check(button("first-look-done") == nil, "first look behind the promo")
+        await tap("ai-promo-cancel")
+        await wait("first look after the promo") { shows("first-look-done") }
+        await tap("first-look-done")
+        await wait("closed first look") { m.layers.stack.isEmpty }
     }
 
     private func promoAgents() async throws {

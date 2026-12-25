@@ -108,6 +108,8 @@ private let earlierKeys: [String: String] = [
     var window: Window { windows[min(max(active, 0), windows.count - 1)] }
     @Published var naming = ""
     var promoting = false
+    var dressing = false
+    private(set) var untouched = false
     @Published private(set) var checking = false
     private(set) var why = ""
     @Published private(set) var shortcuts: [String: String]
@@ -117,6 +119,7 @@ private let earlierKeys: [String: String] = [
 
     init() {
         awake = true
+        untouched = Mobile.neverUsed()
         let prefs = UserDefaults.standard
         var names = prefs.dictionary(forKey: "profiles") as? [String: String] ?? [:]
         if names["data"] == nil && !prefs.bool(forKey: "passed.data") || names["data"] == "標準" { names["data"] = "デフォルト" }
@@ -140,6 +143,11 @@ private let earlierKeys: [String: String] = [
         Look.path = path
         asks = locked
         if locked { peek() } else { open() }
+    }
+
+    private static func neverUsed() -> Bool {
+        let kept = (try? FileManager.default.contentsOfDirectory(atPath: Folder.documents.path)) ?? []
+        return !kept.contains { $0.hasSuffix(".sqlite3") }
     }
 
     private static func keysKept(_ saved: [String: String]) -> [String: String] {
@@ -322,6 +330,7 @@ private let earlierKeys: [String: String] = [
             for talk in talks.values where !talk.running { talk.repick() }
         }
         promoteAi()
+        showLook()
         if hasAlerts { try await tellNews() }
         feed()
         if nextBase.flag("away"), finishing != target {
