@@ -43,12 +43,6 @@ jobs:
           name: ios-arm64-unsigned
           path: Malakt-device.zip
   ios:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { ios: 26, suffix: '-26' }
-          - { ios: 27, suffix: '' }
     runs-on: [self-hosted, macOS]
     timeout-minutes: 75
     steps:
@@ -57,7 +51,7 @@ jobs:
           clean: false
       - uses: ./.github/actions/setup
         with:
-          phone: ${{ matrix.ios }}
+          phone: 27
       - uses: actions/setup-go@v6
         with:
           go-version-file: crates/mobile/gh/go.mod
@@ -67,30 +61,30 @@ jobs:
       - id: simulator_tests
         run: |
           sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh simulator-test
-          sh crates/mobile/ios/report.sh bash crates/mobile/ios/finger-test.sh ${{ matrix.ios }} build
+          sh crates/mobile/ios/report.sh bash crates/mobile/ios/finger-test.sh 27 build
       - run: ditto -c -k --keepParent target/ios-simulator/Malakt.app Malakt.zip
       - uses: actions/upload-artifact@v6
         with:
-          name: ios-simulator${{ matrix.suffix }}
+          name: ios-simulator
           path: Malakt.zip
       - name: シミュレータを起動してアプリをインストールする
         id: simulator_setup
         timeout-minutes: 12
-        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} prepare
+        run: bash crates/mobile/ios/simulator-test.sh 27 prepare
       - name: 通常起動と明暗の切り替えを確認する
         id: simulator_launch
         if: always() && !cancelled() && steps.simulator_setup.outcome == 'success'
         timeout-minutes: 12
-        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} launch
+        run: bash crates/mobile/ios/simulator-test.sh 27 launch
       - name: 画面操作をシミュレータで確認する
         if: always() && !cancelled() && steps.simulator_launch.outcome == 'success'
         timeout-minutes: 32
-        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} navigation
+        run: bash crates/mobile/ios/simulator-test.sh 27 navigation
       - uses: actions/upload-artifact@v6
         if: always()
         timeout-minutes: 5
         with:
-          name: ios-screens${{ matrix.suffix }}
+          name: ios-screens
           path: |
             launch.png
             dark.png
@@ -101,15 +95,13 @@ jobs:
       - name: 指で画面を動かす
         if: always() && !cancelled() && steps.simulator_tests.outcome == 'success'
         timeout-minutes: 22
-        run: bash crates/mobile/ios/finger-test.sh ${{ matrix.ios }}
+        run: bash crates/mobile/ios/finger-test.sh 27
       - uses: actions/upload-artifact@v6
         if: always()
         timeout-minutes: 5
         with:
-          name: ios-fingers${{ matrix.suffix }}
-          path: |
-            fingers.mp4
-            fingers.log
+          name: ios-fingers
+          path: fingers.log
       - name: CI のシミュレータを止める
         if: always() && env.MALAKT_TEST_DEVICE != ''
         timeout-minutes: 2

@@ -154,6 +154,12 @@ pub(in crate::native) fn models(s: &Store, v: &Values) -> Result<Value> {
     Ok(said)
 }
 
+pub(in crate::native) fn here(s: &Store, v: &Values) -> Result<Value> {
+    let mut v = v.clone();
+    v.insert("provider".into(), String::new());
+    Place::find(s, &v)?.ask(&v, "", json!({"here": true}), &|| true, &|_| {})
+}
+
 type Kept = BTreeMap<String, String>;
 
 fn kept(s: &Store) -> Result<Kept> {

@@ -36,11 +36,14 @@ pub(super) struct Link {
     pub profile: Value,
     pub ties: Value,
     pub autos: Value,
+    pub offer: Value,
     pub updating: bool,
     pub done: bool,
     pub owed: u64,
     pub copied: u64,
     pub tries: u64,
+    pub opened: u64,
+    pub asked: u64,
 }
 
 impl Link {
@@ -79,6 +82,8 @@ struct Seen {
     wanted: bool,
     hurry: bool,
     tries: u64,
+    opened: u64,
+    asked: u64,
     owed: u64,
     copied: u64,
     writing: usize,
@@ -180,6 +185,8 @@ impl Live {
                 wanted: true,
                 hurry: false,
                 tries: 0,
+                opened: 0,
+                asked: 0,
                 owed: 0,
                 copied: 0,
                 writing: 0,
@@ -451,7 +458,10 @@ impl Live {
                 }
             },
         )?;
-        let hello = guest.ask(json!({"do": "hello", "app": app(), "lock": true}), ANSWER)?;
+        let hello = guest.ask(
+            json!({"do": "hello", "app": app(), "lock": true, "hand": true}),
+            ANSWER,
+        )?;
         let guest = Arc::new(guest);
         *held(&self.guest) = Some(guest.clone());
         let mut views = Vec::new();
@@ -460,6 +470,7 @@ impl Live {
                 return;
             }
             seen.state = "open";
+            seen.opened += 1;
             seen.bare = false;
             seen.error.clear();
             if hello["terminals"].is_array() {
@@ -510,9 +521,11 @@ impl Live {
                     ));
                 }
             }),
+            Some("feed") => self.change(|seen| seen.asked += 1),
             Some("access") => self.change(|seen| seen.hello["edit"] = event["edit"].clone()),
             Some("ties") => self.change(|seen| seen.hello["ties"] = event["ties"].clone()),
             Some("autos") => self.change(|seen| seen.hello["autos"] = event["autos"].clone()),
+            Some("offer") => self.change(|seen| seen.hello["offer"] = event["offer"].clone()),
             Some("profile") => {
                 self.change(|seen| seen.hello["profile"] = event["profile"].clone());
             }
@@ -611,11 +624,14 @@ impl Live {
             profile: seen.hello["profile"].clone(),
             ties: seen.hello["ties"].clone(),
             autos: seen.hello["autos"].clone(),
+            offer: seen.hello["offer"].clone(),
             updating: seen.updating,
             done: seen.done,
             owed: seen.owed,
             copied: seen.copied,
             tries: seen.tries,
+            opened: seen.opened,
+            asked: seen.asked,
         }
     }
 

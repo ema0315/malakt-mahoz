@@ -8,7 +8,7 @@
   <key>CFBundleVersion</key><string>@BUILD@</string>
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>MinimumOSVersion</key><string>26.0</string>
+  <key>MinimumOSVersion</key><string>@LEAST@</string>
   <key>NSCalendarsUsageDescription</key><string>選択したカレンダーとタスクを照合して同期します。</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>選択したカレンダーとタスクを照合して同期します。</string>
   <key>NSRemindersUsageDescription</key><string>選択したリストとタスクを照合して同期します。</string>

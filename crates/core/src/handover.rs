@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -15,12 +15,22 @@ use crate::{new_id, schema, Result, Store};
 pub const ID: &str = "owner.id";
 pub const TERM: &str = "owner.term";
 pub const AWAY: &str = "owner.away";
+pub const PC: &str = "owner.pc";
 pub const OLDER: &str = "受け取る端末のアプリが古いので、移譲できません。アプリを更新してください";
 pub const BROKEN: &str = "届いたデータが元のデータと一致しません。もう一度移譲してください";
 
 const FILE: &str = "file:";
+const PLUGIN: &str = "plugin.toml";
 const SOUNDS: [&str; 2] = ["sound", "break_sound"];
-const PRIVATE: [&str; 5] = ["lock.*", "phones.*", "mobile.pcs", "mobile.news.*", AWAY];
+const PRIVATE: [&str; 7] = [
+    "lock.*",
+    "phones.*",
+    "mobile.pcs",
+    "mobile.news.*",
+    AWAY,
+    PC,
+    crate::held::FED,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Slip {
@@ -105,7 +115,7 @@ fn file_name(path: &Path) -> String {
     name.to_owned()
 }
 
-fn sound_keys() -> impl Iterator<Item = String> {
+pub(crate) fn sound_keys() -> impl Iterator<Item = String> {
     [Owner::Timer, Owner::Pomodoro]
         .into_iter()
         .flat_map(|owner| SOUNDS.map(|field| format!("{}.{field}.path", owner.key())))
@@ -201,11 +211,20 @@ fn take_in(conn: &Connection, path: &Path, plugins: &[PathBuf]) -> Result<()> {
             files.push((name, from));
         }
     }
+    let mut seen = BTreeSet::new();
     for root in plugins {
-        tree(root, "plugins", &mut files)?;
+        let Ok(entries) = std::fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.path().join(PLUGIN).is_file() && seen.insert(name.clone()) {
+                tree(&entry.path(), &format!("plugins/{name}"), &mut files)?;
+            }
+        }
     }
     files.sort();
-    files.dedup_by(|a, b| a.0 == b.0);
     conn.execute_batch(
         "CREATE TABLE handover_files (name TEXT PRIMARY KEY NOT NULL, data BLOB NOT NULL) STRICT",
     )?;
@@ -419,6 +438,7 @@ mod tests {
         put(&dir.path().join("certs/m5zx82/p5kw78.p12"), "9dfx2g");
         let plugins = path.with_extension("plugins");
         put(&plugins.join("hj8q4c/plugin.toml"), "r5vbn8qk");
+        put(&plugins.join("x2m9tw/b8hs5k.txt"), "吾輩は猫である");
 
         let out = dir.path().join("out");
         let slip = pack(&path, &out, "c5drx9", &[plugins]).unwrap().slip;
@@ -455,6 +475,7 @@ mod tests {
             assert_eq!(read(there.path(), &cert), "9dfx2g");
             let plugin = at.with_extension("plugins").join("hj8q4c/plugin.toml");
             assert_eq!(std::fs::read_to_string(plugin).unwrap(), "r5vbn8qk");
+            assert!(!at.with_extension("plugins").join("x2m9tw").exists());
         }
     }
 
@@ -500,6 +521,7 @@ mod tests {
         crate::lock::enable(&mut s).unwrap();
         s.add_phone("q7xk2mvp", "key1", true).unwrap();
         s.set_setting("mobile.pcs", Some("[]")).unwrap();
+        s.set_setting(PC, Some("{}")).unwrap();
         s.set_setting("theme", Some("dark")).unwrap();
         let out = dir.path().join("out");
         pack(&path, &out, "c5drx9", &[]).unwrap();
@@ -507,6 +529,7 @@ mod tests {
         assert!(!crate::lock::is_enabled(&copy).unwrap());
         assert!(copy.phones().unwrap().is_empty());
         assert_eq!(copy.setting("mobile.pcs").unwrap(), None);
+        assert_eq!(copy.setting(PC).unwrap(), None);
         assert_eq!(copy.setting("theme").unwrap().as_deref(), Some("dark"));
     }
 

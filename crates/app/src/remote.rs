@@ -1,5 +1,6 @@
 mod agent;
 mod autos;
+pub mod feed;
 mod hand;
 mod live;
 mod mind;
@@ -32,7 +33,7 @@ use crate::db::{self, Db};
 use crate::term;
 use screen::Screen;
 
-pub use hand::{Handing, Rings};
+pub use hand::{Giving, Handing, Rings};
 pub use near::{Near, Peers};
 
 pub const KEY: &str = "remote";
@@ -69,6 +70,8 @@ pub struct Door {
     pub near: Vec<Near>,
     pub asking: Option<String>,
     pub handing: Option<Handing>,
+    pub giving: Option<Giving>,
+    pub feed: Option<feed::Shown>,
 }
 
 impl Default for Door {
@@ -91,6 +94,8 @@ impl Default for Door {
             near: Vec::new(),
             asking: None,
             handing: None,
+            giving: None,
+            feed: None,
         }
     }
 }
@@ -119,6 +124,9 @@ pub enum Cmd {
     Remove { id: String },
     Take { asked: u64 },
     Refuse,
+    Give { id: String },
+    StopGiving,
+    Feed,
 }
 
 enum Note {
@@ -217,6 +225,7 @@ pub struct Remote {
     screens: HashMap<(u64, u64), Screen>,
     jobs: tool::Jobs,
     hand: hand::Hand,
+    feed: feed::Feed,
     desks: HashMap<String, Serve>,
     program: ties::Program,
     talks: Vec<talk::Talking>,
@@ -316,6 +325,7 @@ impl Remote {
             screens: HashMap::new(),
             jobs: Default::default(),
             hand: Default::default(),
+            feed: Default::default(),
             desks: HashMap::new(),
             program: ties::Program::default(),
             talks: Vec::new(),
@@ -334,8 +344,10 @@ impl Remote {
             return this;
         }
         this.reload(cx);
+        this.follow_feed(cx);
         cx.observe(&db, |this, _, cx| {
             this.reload(cx);
+            this.follow_feed(cx);
             this.lock_changed(cx);
             this.changed(cx);
             this.follow_autos(cx);
@@ -650,6 +662,7 @@ impl Remote {
     }
 
     fn shut(&mut self, cx: &mut Context<Self>) {
+        self.end_giving();
         self.turn += 1;
         self.leave_phones(cx);
         self.host = None;
@@ -778,6 +791,7 @@ impl Remote {
             host.withdraw();
         }
         self.refuse_hand();
+        self.drop_offer();
         self.deny_join();
         self.call_off();
         self.drop_code();
@@ -987,6 +1001,7 @@ impl Remote {
 
     fn drop_met(&mut self, line: u64, cx: &mut Context<Self>) {
         self.hand_left(line);
+        self.feed_left(line, cx);
         self.met.remove(&line);
         self.screens.retain(|(at, _), _| *at != line);
         self.pieces.retain(|(at, _), _| *at != line);
@@ -1080,6 +1095,7 @@ impl Remote {
                 }
                 self.met.insert(line.id);
                 self.jobs.met(&line.device, ask["app"].as_str());
+                self.hand_met(&line, &ask);
                 let answer = self.hello(&line, cx);
                 line.answer(&ask, Ok(answer));
             }
@@ -1111,6 +1127,7 @@ impl Remote {
             "call" if live::takes(&ask["ask"]) && self.edits(&line) => {
                 self.turn(line, ask, cx);
             }
+            "feed" => self.feed(line, ask, cx),
             _ if serve::takes(what) => self.at_desk(line, ask, cx),
             "mind" if self.edits(&line) || !mind::chooses(&ask) => self.mind(line, ask, cx),
             _ if !self.edits(&line) => line.answer(&ask, Err(VIEW_ONLY.into())),
@@ -1155,6 +1172,7 @@ impl Remote {
         let edit = self.edits(line);
         answer["edit"] = json!(edit);
         answer["hand"] = json!(true);
+        answer["offer"] = self.offer_for(&line.device);
         answer["addresses"] = json!(self.door.addresses);
         self.profile = shown_profile(cx);
         answer["profile"] = self.profile.clone();
@@ -1431,6 +1449,9 @@ impl crate::ipc::Shared for Remote {
             Cmd::Remove { id } => self.remove(&id, cx),
             Cmd::Take { asked } => self.take_profile(asked, cx),
             Cmd::Refuse => self.refuse_profile(cx),
+            Cmd::Give { id } => self.give_profile(&id, cx),
+            Cmd::StopGiving => self.stop_giving(cx),
+            Cmd::Feed => self.sync_feed(cx),
         }
     }
 }

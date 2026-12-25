@@ -1,24 +1,26 @@
 use std::collections::HashSet;
 use std::fs;
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use base64::prelude::{Engine, BASE64_STANDARD};
 use gpui_kit::*;
+use malakt_ai::artifact::net::{password_name, PASSWORD_WHAT};
 use malakt_ai::keys::{KeyStore, KeychainOf};
-use malakt_ai::moved::{settle, Login};
-use malakt_core::handover::{self, Place, Slip};
+use malakt_ai::moved::{gather, settle, Login};
+use malakt_core::handover::{self, Packed, Place, Slip};
 use malakt_core::home::{database_in, dir_in, key_service_of, valid_id};
 use malakt_core::phones::Phone;
 use malakt_core::{lock, Store};
 use malakt_link::host::{free_port, port_for, Line};
 use malakt_link::{key_text, Keys};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-use super::{held, pc_name, Remote, OUTSIDE, PORT, SECRET_WHAT, SLOT};
+use super::{held, pc_name, shown_profile, Remote, OUTSIDE, PORT, SECRET_WHAT, SLOT};
+use crate::caldav::{CalDav, Secrets};
 use crate::db;
 use crate::profiles;
 
@@ -30,6 +32,8 @@ const PC_LOCKED: &str = "PC のアプリのロックを解除してください"
 const NOT_ASKED: &str = "移譲を始め直してください";
 const REFUSED: &str = "PC で「いいえ」が選ばれました";
 const BUSY: &str = "PC はほかのプロファイルを受け取っています";
+const DECLINED: &str = "スマホで「いいえ」が選ばれました";
+const PIECE: usize = 1024 * 1024;
 const PASSED: &str = "このプロファイルはもう移譲されています";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +41,13 @@ pub struct Handing {
     pub phone: String,
     pub profile: String,
     pub asked: u64,
+    pub got: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Giving {
+    pub phone: String,
+    pub profile: String,
     pub got: Option<u8>,
 }
 
@@ -52,6 +63,20 @@ pub(super) struct Hand {
     allowed: HashSet<(String, String)>,
     device: Option<(String, u64)>,
     turn: u64,
+    offer: Option<Offer>,
+    packed: Arc<Mutex<Option<Packed>>>,
+    takes: HashSet<u64>,
+}
+
+struct Offer {
+    device: String,
+    turn: u64,
+    line: Option<u64>,
+}
+
+struct Vault {
+    keys: Arc<dyn KeyStore>,
+    secrets: Option<Arc<dyn Secrets>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -216,6 +241,72 @@ fn fill(
     }))
 }
 
+fn piece_of(out: &Path, at: u64) -> Result<Value, String> {
+    let keep = fault("プロファイルのデータを読め");
+    let mut from = fs::File::open(out).map_err(&keep)?;
+    from.seek(SeekFrom::Start(at)).map_err(&keep)?;
+    let mut piece = Vec::with_capacity(PIECE);
+    from.take(PIECE as u64)
+        .read_to_end(&mut piece)
+        .map_err(&keep)?;
+    Ok(json!({"data": BASE64_STANDARD.encode(&piece)}))
+}
+
+impl Vault {
+    fn open(&self, store: &Store) -> Result<Value, String> {
+        let said = |e: malakt_core::Error| e.to_string();
+        let mut caldav = Map::new();
+        if let Some(secrets) = &self.secrets {
+            for account in store.caldav_accounts().map_err(said)? {
+                if let Some(password) = secrets.get(&account.id)? {
+                    caldav.insert(account.id, json!(password));
+                }
+            }
+        }
+        let mut certs = Map::new();
+        for cert in store.client_certs().map_err(said)? {
+            if let Some(password) = self.keys.read(&password_name(&cert.id), PASSWORD_WHAT)? {
+                certs.insert(cert.id, json!(password));
+            }
+        }
+        let plan = self.keys.read("chatgpt-account", "ChatGPT のサインイン")?;
+        Ok(json!({
+            "logins": gather(store, &*self.keys)?, "plan": plan.unwrap_or_default(),
+            "caldav": caldav, "certs": certs,
+        }))
+    }
+}
+
+fn seal(
+    path: &Path,
+    packed: Option<Packed>,
+    hash: &Value,
+    phone: &Phone,
+    vault: &Vault,
+) -> Result<Value, String> {
+    let said = |e: malakt_core::Error| e.to_string();
+    let store = Store::open(path).map_err(said)?;
+    if let Some(away) = handover::away(&store).map_err(said)? {
+        let same = away["phone"]["key"] == phone.public_key && away["hash"] == *hash;
+        return match same {
+            true => Ok(json!({"keys": vault.open(&store)?})),
+            false => Err(PASSED.into()),
+        };
+    }
+    let Some(packed) = packed.filter(|one| *hash == one.slip.hash) else {
+        return Ok(json!({"again": true}));
+    };
+    let keys = vault.open(&store)?;
+    let to = json!({
+        "phone": {"key": phone.public_key, "name": phone.name},
+        "hash": packed.slip.hash, "profile": packed.slip.id,
+    });
+    Ok(match packed.seal(&to).map_err(said)? {
+        true => json!({"keys": keys}),
+        false => json!({"again": true}),
+    })
+}
+
 fn adopt(base: &Path, made: &Made, phone: &str) -> Result<(), String> {
     let listed = profiles::read(base)?;
     let taken = listed.iter().any(|one| one.label() == made.name);
@@ -227,6 +318,203 @@ fn adopt(base: &Path, made: &Made, phone: &str) -> Result<(), String> {
 }
 
 impl Remote {
+    pub(super) fn hand_met(&mut self, line: &Line, ask: &Value) {
+        if ask["hand"] == true {
+            self.hand.takes.insert(line.id);
+        }
+    }
+
+    pub(super) fn offer_for(&self, device: &str) -> Value {
+        match (&self.hand.offer, &self.door.giving) {
+            (Some(offer), Some(giving)) if offer.device == device => {
+                json!({"turn": offer.turn, "name": giving.profile})
+            }
+            _ => Value::Null,
+        }
+    }
+
+    fn tell_offer(&self, device: &str) {
+        let event = json!({"event": "offer", "offer": self.offer_for(device)});
+        for line in self.lines.values() {
+            if line.device == device && self.met.contains(&line.id) {
+                line.say(&event);
+            }
+        }
+    }
+
+    pub fn give_profile(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.asks_owner(cx, || super::Cmd::Give { id: id.to_owned() }) || db::locked(cx) {
+            return;
+        }
+        if self.door.handing.is_some() || self.door.giving.is_some() {
+            return;
+        }
+        let phone = held(&self.known).iter().find(|one| one.id == id).cloned();
+        let Some(phone) = phone.filter(|phone| phone.can_edit) else {
+            return;
+        };
+        match handover::away(&self.db.read(cx).store) {
+            Ok(None) => {}
+            Ok(Some(_)) => return self.fail(PASSED.into(), cx),
+            Err(e) => return self.fail(e.to_string(), cx),
+        }
+        let old = |line: &&Line| line.device == id && self.met.contains(&line.id);
+        let lines: Vec<u64> = self
+            .lines
+            .values()
+            .filter(old)
+            .map(|line| line.id)
+            .collect();
+        if !lines.is_empty() && !lines.iter().any(|line| self.hand.takes.contains(line)) {
+            return self.fail(handover::OLDER.into(), cx);
+        }
+        self.hand.turn += 1;
+        self.hand.offer = Some(Offer {
+            device: id.to_owned(),
+            turn: self.hand.turn,
+            line: None,
+        });
+        let name = shown_profile(cx)["name"].as_str().map(str::to_owned);
+        self.door.error = None;
+        self.door.giving = Some(Giving {
+            phone: phone.name,
+            profile: name.unwrap_or_else(pc_name),
+            got: None,
+        });
+        self.tell_offer(id);
+        cx.notify();
+    }
+
+    pub fn stop_giving(&mut self, cx: &mut Context<Self>) {
+        if self.asks_owner(cx, || super::Cmd::StopGiving) {
+            return;
+        }
+        self.end_giving();
+        cx.notify();
+    }
+
+    pub(super) fn end_giving(&mut self) {
+        held(&self.hand.packed).take();
+        self.door.giving = None;
+        if let Some(offer) = self.hand.offer.take() {
+            self.tell_offer(&offer.device);
+        }
+    }
+
+    pub(super) fn drop_offer(&mut self) {
+        if self
+            .door
+            .giving
+            .as_ref()
+            .is_some_and(|one| one.got.is_none())
+        {
+            self.end_giving();
+        }
+    }
+
+    fn pause_giving(&mut self) {
+        if let Some(giving) = &mut self.door.giving {
+            giving.got = None;
+        }
+    }
+
+    fn give_step(
+        &mut self,
+        line: &Line,
+        ask: &Value,
+        phone: Phone,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let path = self.db.read(cx).store.path().ok_or(NOT_ASKED)?.to_owned();
+        let out = malakt_screens::reach::beside(&path, ".hand");
+        let step = ask["step"].as_str().unwrap_or_default();
+        let offered = self.hand.offer.as_ref();
+        let turn = offered.filter(|one| one.device == line.device);
+        let turn = turn.map(|one| one.turn);
+        let (line, ask) = (line.clone(), ask.clone());
+        if step == "seal" {
+            let packed = turn.and_then(|_| held(&self.hand.packed).take());
+            let ai = crate::ai::shared(cx).read(cx);
+            let vault = Vault {
+                keys: ai.key_store(),
+                secrets: cx.try_global::<CalDav>().map(|one| one.secrets.clone()),
+            };
+            let work = cx.background_executor().spawn(async move {
+                let said = seal(&path, packed, &ask["hash"], &phone, &vault);
+                (said, ask, out)
+            });
+            cx.spawn(async move |this, cx| {
+                let (said, ask, out) = work.await;
+                let given = said.as_ref().is_ok_and(|said| said["keys"].is_object());
+                line.answer(&ask, said);
+                let _ = this.update(cx, |this, cx| {
+                    if given {
+                        let _ = fs::remove_file(out);
+                        this.end_giving();
+                        this.db.update(cx, |db, cx| {
+                            if db.changed_outside() {
+                                cx.notify();
+                            }
+                        });
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return Ok(());
+        }
+        let turn = turn.ok_or(NOT_ASKED)?;
+        match step {
+            "refuse" => {
+                self.end_giving();
+                line.answer(&ask, Ok(json!({})));
+                self.fail(DECLINED.into(), cx);
+            }
+            "pause" => {
+                self.pause_giving();
+                line.answer(&ask, Ok(json!({})));
+                cx.notify();
+            }
+            "take" => {
+                if ask["turn"] != turn {
+                    return Err(NOT_ASKED.into());
+                }
+                let giving = self.door.giving.as_mut().ok_or(NOT_ASKED)?;
+                giving.got = Some(0);
+                let name = giving.profile.clone();
+                if let Some(offer) = &mut self.hand.offer {
+                    offer.line = Some(line.id);
+                }
+                let settings = malakt_plugins::shelf::read_settings(&self.db.read(cx).store)?;
+                let roots = malakt_plugins::folders(settings.use_default, &settings.dirs, None);
+                let roots: Vec<PathBuf> = roots.into_iter().map(|one| one.path).collect();
+                let kept = self.hand.packed.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        let made = handover::pack(&path, &out, &name, &roots);
+                        let said = made.map_err(|e| e.to_string()).map(|packed| {
+                            let slip = json!({"slip": packed.slip});
+                            *held(&kept) = Some(packed);
+                            slip
+                        });
+                        line.answer(&ask, said);
+                    })
+                    .detach();
+                cx.notify();
+            }
+            _ => {
+                let at = ask["at"].as_u64().ok_or(NOT_ASKED)?;
+                let size = fs::metadata(&out).map_or(1, |now| now.len().max(1));
+                if let Some(giving) = &mut self.door.giving {
+                    giving.got = Some((at.min(size) * 100 / size) as u8);
+                    cx.notify();
+                }
+                std::thread::spawn(move || line.answer(&ask, piece_of(&out, at)));
+            }
+        }
+        Ok(())
+    }
+
     fn receiving(&self, id: &str, cx: &App) -> Result<PathBuf, String> {
         if !valid_id(id) {
             return Err(NOT_ASKED.into());
@@ -234,7 +522,7 @@ impl Remote {
         Ok(profiles::global(cx).base.join(FOLDER).join(id))
     }
 
-    fn phone(&self, line: &Line) -> Option<Phone> {
+    pub(super) fn phone(&self, line: &Line) -> Option<Phone> {
         let known = held(&self.known);
         known.iter().find(|phone| phone.id == line.device).cloned()
     }
@@ -262,6 +550,12 @@ impl Remote {
             line.answer(ask, Ok(json!({})));
             cx.notify();
             return Ok(());
+        }
+        if matches!(
+            ask["step"].as_str(),
+            Some("take" | "give" | "seal" | "refuse" | "pause")
+        ) {
+            return self.give_step(line, ask, phone, cx);
         }
         let id = ask["profile"].as_str().ok_or(NOT_ASKED)?.to_owned();
         let folder = self.receiving(&id, cx)?;
@@ -411,6 +705,11 @@ impl Remote {
     }
 
     pub(super) fn hand_left(&mut self, line: u64) {
+        self.hand.takes.remove(&line);
+        let offer = self.hand.offer.as_ref();
+        if offer.is_some_and(|offer| offer.line == Some(line)) {
+            self.pause_giving();
+        }
         if self.hand.device.as_ref().is_some_and(|(_, at)| *at == line) {
             self.hand.waiting = None;
             self.hand.device = None;
