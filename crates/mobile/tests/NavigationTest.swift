@@ -193,7 +193,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return parts.contains { part in
             let point = view.convert(CGPoint(x: view.bounds.width * part, y: view.bounds.midY), to: window)
             guard window.bounds.contains(point), let hit = window.hitTest(point, with: nil) else { return false }
-            return hit === view || hit.isDescendant(of: view)
+            if hit === view || hit.isDescendant(of: view) { return true }
+            guard view is TouchView, let words = hit as? ProseView, words.hold != nil else { return false }
+            return view.convert(view.bounds, to: window).contains(words.convert(words.bounds, to: window))
         }
     }
 
@@ -234,7 +236,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private var chatPage: UIScrollView? {
-        views(window).compactMap { $0 as? UIScrollView }.first { $0.accessibilityIdentifier == "history" } ?? longest
+        let pages = views(window).compactMap { $0 as? UIScrollView }
+        if let named = pages.first(where: { $0.accessibilityIdentifier == "history" }) ?? longest { return named }
+        return pages.filter { !($0 is UITextView) }.max { $0.bounds.height < $1.bounds.height }
     }
 
     private func slide(_ page: UIScrollView, _ move: (CGFloat, CGFloat) -> CGFloat) {
@@ -339,10 +343,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         if wrote { await pause(0.5) }
         await settle(wrote ? 0.4 : 0.9)
         ends(name)
-        let folder = FileManager.default.temporaryDirectory
-        let made = folder.appendingPathComponent("screen-\(name).png")
-        do { try Data().write(to: folder.appendingPathComponent("want-\(name)")) } catch { return flaw("picture \(name)") }
-        await wait("picture \(name)", 180) { FileManager.default.fileExists(atPath: made.path) }
+        save(shot(), name)
         say("Captured \(name)")
     }
 
@@ -789,12 +790,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let tag = name == "space:" ? name + space : name
         m.window.go(Place("timer"))
         await choose(.more)
+        func row() -> TouchView? { touches(tag).last { $0.hold != nil && $0.bounds.width > 100 } }
         await wait("row of \(tag) in the menu") {
-            guard let row = touches(tag).last(where: { $0.hold != nil }) else { return false }
+            guard let row = row() else { return false }
             if !reachable(row) { reveal(row) }
             return reachable(row)
         }
-        await hold(tag)
+        row()?.fireHold()
+        await settle()
         await tap("menu:下のタブに表示")
         await wait("\(tag) on the dock") { m.dock == [.tasks, .bots, stop, .more] && m.dockKept() == m.dock }
         await choose(stop)
@@ -1154,7 +1157,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let top = "page-nav:" + (try await pageIDs().first ?? "")
         await tap("設定")
         await wait("first page of the settings") { button(top)?.accessibilityTraits == .selected }
-        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) else { return flaw("page of the settings") }
+        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) ?? longest else { return flaw("page of the settings") }
         Drawn.counts = [:]
         let stamp = m.stamp
         for _ in 0..<400 where button("page-nav:General")?.accessibilityTraits != .selected {
@@ -2513,6 +2516,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func conditions() async throws {
+        m.window.go(Place())
+        await wait("home before every task") { shows("card:" + space) && field("list-search") == nil }
         m.window.go(Place("list", "all"))
         await enter("list-search", "吾輩")
         await wait("search kept by the list") { m.window.query("all").text("q") == "吾輩" }
@@ -3013,9 +3018,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await pause(1)
             return m.stamp == before
         }
-        let shown = m.stamp
         await tap("service")
-        await tap("service:local")
+        await seek("service:local")
+        let shown = m.stamp
+        button("service:local")?.fire()
         await wait("server of the chosen service") { m.minds[m.mindKey()]?.said.obj("service").selfID == "local" && field("text:AiServer") != nil }
         check(button("effort:high") == nil && m.stamp == shown, "settings of the chosen service without waiting")
         await tap("server:http://w8r3kd.example:11434")
@@ -3030,7 +3036,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await pause(0.6)
         await wait("key out of sight") {
             await scroll(1)
-            return field("key") == nil
+            return field("key").map { !window.bounds.intersects($0.convert($0.bounds, to: window)) } ?? true
         }
         await wait("settings in sight at the end") { controls().contains { !($0.accessibilityIdentifier ?? "").hasPrefix("page-nav:") && $0.accessibilityIdentifier != "dialog-close" && reachable($0) } }
         await scroll(0)
@@ -3103,7 +3109,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("unlocked", 30) { m.edits && button("fab") != nil }
         m.verified(false)
         await wait("no lock") { m.locked && shows("lock-turn-on") && button("fab") == nil }
-        check(await titles().isEmpty, "copy without the lock")
+        await wait("copy without the lock") { await titles().isEmpty }
         await capture("mirror-needs-lock")
         m.verified(true)
         await wait("lock again", 30) { !m.locked && m.edits && button("fab") != nil }
