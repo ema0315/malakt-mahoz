@@ -1,64 +1,8 @@
 use super::{lock, Store, Value, Values};
 use anyhow::{anyhow, Result};
-use malakt_core::{new_id, now_ms};
+pub use malakt_ai::runs::{all, title};
+use malakt_ai::runs::{record, save};
 use serde_json::json;
-
-const SAVED: &str = "ai.runs";
-const NO_COMMANDS: &str = "質問せずに最後まで実行してください。削除はできません。";
-
-pub fn title(kind: &str, tasks: &[&str]) -> String {
-    let label = match kind {
-        "track" => "コメントからの更新",
-        "watch" => "定期チェック",
-        "repeat" => "定期実行",
-        "catch" => "外部通知",
-        _ => "タスクの整理",
-    };
-    match tasks {
-        [] => label.to_owned(),
-        tasks => format!("{label}: {}", tasks.join("、")),
-    }
-}
-
-pub(crate) fn all(s: &Store) -> malakt_core::Result<Vec<Value>> {
-    let saved = s.setting(SAVED)?;
-    Ok(saved
-        .and_then(|runs| serde_json::from_str(&runs).ok())
-        .unwrap_or_default())
-}
-
-fn save(s: &mut Store, runs: Vec<Value>) -> malakt_core::Result<()> {
-    s.set_setting(SAVED, Some(&Value::Array(runs).to_string()))
-}
-
-fn record(s: &mut Store, kind: &str, tasks: &[Value], end: Result<Vec<Value>>) -> Result<()> {
-    let (items, full) = match end {
-        Ok(items) => (items, String::new()),
-        Err(why) => (Vec::new(), why.to_string()),
-    };
-    if items.is_empty() && full.is_empty() && tasks.is_empty() {
-        return Ok(());
-    }
-    let error = (!full.is_empty()).then(|| malakt_ai::brief(&full));
-    let run = json!({
-        "id": new_id(), "kind": kind, "tasks": tasks, "at": now_ms(), "error": error,
-        "detail": full, "seen": error.is_none(), "items": items,
-    });
-    let same = |old: &Value| {
-        ["kind", "tasks", "detail", "seen"]
-            .iter()
-            .all(|key| old[key] == run[key])
-    };
-    lock::write_while_unlocked(s, |s| {
-        let mut runs = all(s)?;
-        match runs.last_mut().filter(|old| error.is_some() && same(old)) {
-            Some(old) => old["at"] = run["at"].clone(),
-            None => runs.push(run.clone()),
-        }
-        save(s, runs)
-    })?;
-    Ok(())
-}
 
 fn named(s: &Store, ids: &[String]) -> Vec<Value> {
     let tasks = ids.iter().filter_map(|id| s.task(id).ok());
@@ -69,12 +13,12 @@ fn named(s: &Store, ids: &[String]) -> Vec<Value> {
 
 pub(super) fn failed(s: &mut Store, kind: &str, tasks: &[String], why: &str) -> Result<()> {
     let tasks = named(s, tasks);
-    record(s, kind, &tasks, Err(anyhow!("{why}")))
+    Ok(record(s, kind, &tasks, Err(why.to_owned()))?)
 }
 
 pub(super) fn done(s: &mut Store, kind: &str, tasks: &[String], items: Vec<Value>) -> Result<()> {
     let tasks = named(s, tasks);
-    record(s, kind, &tasks, Ok(items))
+    Ok(record(s, kind, &tasks, Ok(items))?)
 }
 
 pub(super) fn seen(s: &mut Store, id: &str) -> Result<Value> {
@@ -132,35 +76,20 @@ pub(super) fn ended(chat: &Value) -> Result<Vec<Value>> {
     }
 }
 
-fn repeat_prompt(job: &malakt_core::repeat::AiJob) -> String {
-    format!(
-        "（アプリの定期実行からの自動のメッセージです）\n\
-         繰り返しのタスク「{title}」（id: {id}）の新しい回を、アプリが作りました。\
-         次の指示を実行して、結果をこのタスクにコメントしてください。{NO_COMMANDS}\n\n\
-         指示: {prompt}\n",
-        title = job.title,
-        id = job.task_id,
-        prompt = job.prompt,
-    )
-}
-
 pub(super) fn repeat(
     s: &mut Store,
-    values: Values,
-    ask: impl FnOnce(&mut Store, Values, String) -> Result<Value>,
+    ask: impl FnOnce(&mut Store, String) -> Result<Value>,
 ) -> Result<Value> {
-    let Some(job) = s.take_repeat_ai()? else {
-        return Ok(json!({}));
-    };
-    let end = ask(s, values, repeat_prompt(&job)).and_then(|chat| ended(&chat));
-    match &end {
-        Ok(_) => s.finish_repeat_ai(&job.task_id)?,
-        Err(_) => s.fail_repeat_ai(&job.task_id, &job.prompt)?,
-    }
-    let end = end.map_err(|why| anyhow!("「{}」の定期実行: {why}", job.title));
-    let tasks = [json!({"id": job.task_id, "title": job.title})];
-    record(s, "repeat", &tasks, end)?;
-    Ok(json!({"changed": true}))
+    let commands = super::chat::commands(s)?;
+    let ran = malakt_ai::runs::repeat(s, commands, |s, message| {
+        let ended = ask(s, message).and_then(|chat| ended(&chat));
+        ended.map_err(|why| why.to_string())
+    })?;
+    Ok(if ran {
+        json!({"changed": true})
+    } else {
+        json!({})
+    })
 }
 
 pub(super) fn caught(
@@ -176,10 +105,9 @@ pub(super) fn caught(
         s.finish_catch(&job.id)?;
     }
     let end = end.map_err(|why| {
-        anyhow!(
+        format!(
             "外部通知のルール「{}」（{}）: {why}",
-            job.rule,
-            job.caught.app
+            job.rule, job.caught.app
         )
     });
     record(s, "catch", &[], end)?;
@@ -218,10 +146,7 @@ mod tests {
         assert_eq!(waiting(&s).unwrap()["repeat"], Value::Null);
         s.sweep_repeats("2026-12-07 08:00").unwrap();
         assert_eq!(waiting(&s).unwrap()["repeat"]["title"], "定期実行: w4n9zt");
-        repeat(&mut s, Values::new(), |_, _, _| {
-            Err(anyhow!("接続できません\nh8mk45"))
-        })
-        .unwrap();
+        repeat(&mut s, |_, _| Err(anyhow!("接続できません\nh8mk45"))).unwrap();
         assert_eq!(waiting(&s).unwrap()["repeat"], Value::Null);
         let failed = shown(&mut s).remove(0);
         assert_eq!(failed["title"], "定期実行: w4n9zt");
@@ -236,7 +161,7 @@ mod tests {
         );
         again(&mut s, failed["id"].as_str().unwrap()).unwrap();
         assert_eq!(shown(&mut s)[0]["seen"], true);
-        repeat(&mut s, Values::new(), |_, _, asked| {
+        repeat(&mut s, |_, asked| {
             assert!(asked.contains(CAT) && asked.contains("w4n9zt"));
             Ok(chat("名前はまだ無い。"))
         })
@@ -313,7 +238,7 @@ mod tests {
             .unwrap();
         s.set_repeat_ai(&task.id, CAT, start).unwrap();
         s.sweep_repeats("2026-12-07 08:00").unwrap();
-        repeat(&mut s, Values::new(), |_, _, _| {
+        repeat(&mut s, |_, _| {
             let mut chat = chat(CAT);
             chat["failed"] = json!("h8mk45");
             Ok(chat)

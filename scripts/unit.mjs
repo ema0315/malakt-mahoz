@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
@@ -23,15 +23,29 @@ function git(...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
 }
 
-function test(program, ...args) {
-  const env = { ...process.env, RUSTC_BOOTSTRAP: "1", RUST_TEST_TIME_UNIT: LIMIT };
-  const { status, stdout, stderr, error } = spawnSync(
-    program,
-    ["-Zunstable-options", "--ensure-time", ...args],
-    { env, encoding: "utf8", maxBuffer: 1 << 28 },
-  );
-  if (error) throw error;
-  return { passed: status === 0, text: stdout + stderr };
+function test(program, shown, ...args) {
+  const env = {
+    ...process.env,
+    RUSTC_BOOTSTRAP: "1",
+    RUST_TEST_TIME_UNIT: LIMIT,
+    RUST_TEST_TIME_INTEGRATION: LIMIT,
+  };
+  const child = spawn(program, ["-Zunstable-options", "--ensure-time", ...args], {
+    env,
+    stdio: ["inherit", "pipe", "pipe"],
+  });
+  return new Promise((done, failed) => {
+    let text = "";
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding("utf8");
+      stream.on("data", (part) => {
+        text += part;
+        if (shown) process.stdout.write(part);
+      });
+    }
+    child.on("error", failed);
+    child.on("close", (status) => done({ passed: status === 0, text }));
+  });
 }
 
 function contents(program) {
@@ -46,32 +60,46 @@ function contents(program) {
   return hash.digest("hex");
 }
 
-function run(marks, program) {
+async function passes(program, shown) {
+  const { passed, text } = await test(program, shown);
+  if (!passed) {
+    const failed = text.split("\n").filter((line) => /^test .+ \.\.\. FAILED/.test(line));
+    const slow = failed.map((line) => TOO_SLOW.exec(line)?.[1]);
+    if (failed.length === 0 || !slow.every(Boolean)) {
+      if (!shown) console.error(text);
+      return false;
+    }
+    const still = [];
+    for (const name of slow) {
+      const alone = await test(program, false, "--exact", name);
+      if (!alone.passed) still.push(alone.text);
+    }
+    if (still.length > 0) {
+      console.error(still.join("\n"));
+      return false;
+    }
+  }
+  if (!shown) console.log(`${basename(program)}: ${/^test result: .*$/m.exec(text)?.[0] ?? ""}`);
+  return true;
+}
+
+async function runUnlessPassed(marks, program) {
   for (const key of HOOK_GIT_ENV) delete process.env[key];
   const mark = join(marks, basename(program));
   const now = contents(program);
   if (existsSync(mark) && readFileSync(mark, "utf8") === now) return 0;
-  const { passed, text } = test(program);
-  if (!passed) {
-    const failed = text.split("\n").filter((line) => /^test .+ \.\.\. FAILED/.test(line));
-    const slow = failed.map((line) => TOO_SLOW.exec(line)?.[1]);
-    const alone = failed.length > 0 && slow.every(Boolean) && slow.map((name) => test(program, "--exact", name));
-    const still = alone && alone.filter((one) => !one.passed);
-    if (!alone || still.length > 0) {
-      console.error(still ? still.map((one) => one.text).join("\n") : text);
-      return 1;
-    }
-  }
-  console.log(`${basename(program)}: ${/^test result: .*$/m.exec(text)?.[0] ?? ""}`);
+  if (!(await passes(program, false))) return 1;
   mkdirSync(marks, { recursive: true });
   writeFileSync(mark, now);
   return 0;
 }
 
-const [mode, marks, program] = process.argv.slice(2);
-if (mode === "--run") process.exit(run(marks, resolve(program)));
-const dir = resolve(root, git("rev-parse", "--git-dir").trim(), "malakt-units");
-const runner = JSON.stringify([process.execPath, file, "--run", dir]);
+const [mode, ...given] = process.argv.slice(2);
+if (mode === "--run") process.exit(await runUnlessPassed(given[0], resolve(given[1])));
+if (mode === "--run-always") process.exit((await passes(resolve(given[0]), true)) ? 0 : 1);
+const all = mode === "--all";
+const marks = resolve(root, git("rev-parse", "--git-dir").trim(), "malakt-units");
+const runner = JSON.stringify([process.execPath, file, ...(all ? ["--run-always"] : ["--run", marks])]);
 const { status, error } = spawnSync(
   "cargo",
   [
@@ -83,6 +111,7 @@ const { status, error } = spawnSync(
     "--no-fail-fast",
     "--lib",
     "--bins",
+    ...(all ? ["--tests"] : []),
     "-q",
   ],
   { cwd: root, stdio: "inherit" },

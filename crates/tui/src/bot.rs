@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
+use malakt_ai::permit::{self, Verdict};
 use malakt_ai::{
     clip_tail, http, keys, local, provider, reply, tools, wire, Effort, Provider, Turn,
     MAX_TOOL_OUTPUT_CHARS,
@@ -9,6 +10,7 @@ use malakt_core::actor::Actor;
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::folders::{self, Home};
+use malakt_core::pulse::{Begun, REPEAT_PLACE};
 use malakt_core::{home, Store};
 use serde_json::{json, Value};
 
@@ -44,6 +46,7 @@ pub struct Chat {
     pub answer: Option<Sender<bool>>,
     pub since: i64,
     pub waiting: bool,
+    pub job: Option<Begun>,
     far: Option<Far>,
 }
 
@@ -67,8 +70,44 @@ impl Chat {
             answer: None,
             since: 0,
             waiting: false,
+            job: None,
             far: None,
         }
+    }
+
+    pub fn begin(id: &str, job: Begun, ai: Value, place: &str) -> Self {
+        let now = malakt_core::now_ms();
+        let mut chat = Self::new(id, &job.bot.id);
+        if !ai.is_null() {
+            chat.saved["ai"] = ai;
+        }
+        chat.push("items", json!({"k": "notice", "t": job.title(), "at": now}));
+        chat.push("turns", asked(&job.message(false), place));
+        chat.state = State::Thinking;
+        chat.since = now;
+        chat.job = Some(job);
+        chat
+    }
+
+    pub fn end_job(&mut self, store: &mut Store) -> malakt_core::Result<()> {
+        let Some(job) = &self.job else {
+            return Ok(());
+        };
+        let said = self.items().iter().rev();
+        let said = said
+            .filter(|item| item["k"] == "assistant")
+            .find_map(|item| item["t"].as_str().filter(|text| !text.is_empty()));
+        let (failed, text) = match (&self.state, said) {
+            (State::Failed(why), _) => (true, why.as_str()),
+            (_, Some(said)) => (false, said),
+            (_, None) => (true, "返事が空でした"),
+        };
+        let excerpt = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let kind = job.routine.as_ref().map_or("check_in", |_| "routine");
+        let dedupe = format!("{kind}:{}", self.id());
+        store.add_bot_check_in_notice(&job.notice(failed), &excerpt, self.id(), &dedupe)?;
+        self.job = None;
+        Ok(())
     }
 
     fn said_links(&self) -> impl DoubleEndedIterator<Item = String> + '_ {
@@ -155,7 +194,10 @@ impl Chat {
     }
 
     pub fn title(&self) -> String {
-        chats::title(self.items())
+        match &self.job {
+            Some(job) => format!("{}: {}", job.bot.name, job.title()),
+            None => chats::title(self.items()),
+        }
     }
 
     fn id(&self) -> &str {
@@ -256,6 +298,57 @@ fn turns_of(saved: &Value) -> Vec<Turn> {
         .collect()
 }
 
+pub fn asked(text: &str, place: &str) -> Value {
+    let note = tools::turn_note(&malakt_core::view::now_for_ai(), place, "");
+    json!({"k": "user", "t": format!("{text}{note}")})
+}
+
+pub fn runs_here(store: &Store, bot: &str, routine: Option<&str>) -> bool {
+    !only_in_app(Seat::of_job(store, bot, routine).0.provider)
+}
+
+pub fn run_of(job: &Begun) -> permit::Run {
+    permit::Run {
+        read_only: job.routine.is_none(),
+        instructed: job.routine.is_some(),
+        ..Default::default()
+    }
+}
+
+pub fn repeats(db: &Path, homes: &[Home]) -> Result<(), String> {
+    let core = |e: malakt_core::Error| e.to_string();
+    let mut store = Store::open(db).map_err(core)?;
+    let ask = |store: &mut Store, message: String| {
+        let work = Work {
+            db: db.to_owned(),
+            chat: String::new(),
+            bot: store.main_ai_bot().map_err(core)?,
+            saved: json!({"turns": [asked(&message, REPEAT_PLACE)]}),
+            homes: homes.to_vec(),
+            run: Some(permit::Run {
+                automatic: true,
+                instructed: true,
+                ..Default::default()
+            }),
+        };
+        let items = std::cell::RefCell::new(Vec::new());
+        think(&work, &|step| {
+            if let Step::Said { item, .. } = step {
+                if item["k"] != "assistant" || item["t"] != "" {
+                    items.borrow_mut().push(item);
+                }
+            }
+        })?;
+        Ok(items.into_inner())
+    };
+    loop {
+        let closed = home::while_app_closed(db).map_err(|e| e.to_string())?;
+        if closed.is_none() || !malakt_ai::runs::repeat(&mut store, false, ask).map_err(core)? {
+            return Ok(());
+        }
+    }
+}
+
 fn only_in_app(provider: Provider) -> bool {
     use Provider::{ChatGpt, Cursor, OpenCode, OpenCodeGo};
     provider.is_agent() || matches!(provider, ChatGpt | Cursor | OpenCode | OpenCodeGo)
@@ -294,6 +387,7 @@ pub struct Work {
     pub bot: AiBot,
     pub saved: Value,
     pub homes: Vec<Home>,
+    pub run: Option<permit::Run>,
 }
 
 pub fn start(work: Work, out: Sender<Msg>) {
@@ -368,16 +462,36 @@ fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
             return Ok(());
         }
         for call in calls {
-            let allowed = !tools::needs_confirmation(&call.name) || auto_run(&store) || {
-                let (answer, wait) = std::sync::mpsc::channel();
-                tell(Step::Ask {
-                    question: tools::confirmation_text(&store, &call.name, &call.args, &shell),
-                    answer,
-                });
-                wait.recv().unwrap_or(false)
-            };
+            let refused = work.run.and_then(|run| {
+                let call = permit::Call {
+                    name: &call.name,
+                    args: &call.args,
+                    plugin_reads: None,
+                    borrows: false,
+                    relayed: false,
+                    always: false,
+                };
+                match permit::judge(run, call) {
+                    Verdict::Run => None,
+                    Verdict::Ask => Some("ユーザーが見ていないので、確認できません"),
+                    Verdict::Refuse(why) => Some(why),
+                }
+            });
+            let allowed = work.run.is_some()
+                || !tools::needs_confirmation(&call.name)
+                || auto_run(&store)
+                || {
+                    let (answer, wait) = std::sync::mpsc::channel();
+                    tell(Step::Ask {
+                        question: tools::confirmation_text(&store, &call.name, &call.args, &shell),
+                        answer,
+                    });
+                    wait.recv().unwrap_or(false)
+                };
             let started = malakt_core::now_ms();
-            let result = if allowed {
+            let result = if let Some(why) = refused {
+                Err(why.into())
+            } else if allowed {
                 let actor = Actor::Bot {
                     id: work.bot.id.clone(),
                     name: work.bot.name.clone(),
@@ -468,6 +582,49 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    #[test]
+    fn a_routine_becomes_a_chat_of_its_bot_and_a_notice_when_it_ends() {
+        use malakt_core::repeat::Rule;
+        let mut desk = Desk::new();
+        let bot = desk.store.create_ai_bot("q7xk2mvp", "").unwrap();
+        let start = "2026-07-10 08:00";
+        let rule = Rule {
+            time: Some("09:00".into()),
+            ..Rule::daily("2026-07-11")
+        };
+        let made = desk
+            .store
+            .create_routine(None, Some(&bot.id), "m2kx9pqa", Some(&rule), start)
+            .unwrap();
+        let patch = malakt_core::routine::RoutinePatch {
+            prompt: Some("吾輩は猫である。".into()),
+            ..Default::default()
+        };
+        desk.store.update_routine(&made.id, &patch, start).unwrap();
+        let now = "2026-07-11 09:00";
+        let job = desk.store.begin_job(now, |_, _, _| true).unwrap().unwrap();
+        assert!(run_of(&job).instructed && !run_of(&job).read_only);
+        let place = job.place(&desk.store).unwrap();
+        let ai = json!({"provider": "claude", "model": "k3v8"});
+        let mut chat = Chat::begin("c4", job, ai.clone(), &place);
+        let asked = chat.saved["turns"][0]["t"].as_str().unwrap();
+        assert!(asked.contains("吾輩は猫である。") && asked.contains(&place));
+        assert_eq!(chat.saved["ai"], ai);
+        assert_eq!(chat.title(), "q7xk2mvp: ルーティン「m2kx9pqa」");
+        chat.push(
+            "items",
+            json!({"k": "assistant", "t": "名前は\nまだ無い。"}),
+        );
+        chat.state = State::Idle;
+        chat.end_job(&mut desk.store).unwrap();
+        chat.end_job(&mut desk.store).unwrap();
+        let told = desk.store.notices(10).unwrap();
+        let told: Vec<_> = told.iter().filter(|n| n.chat_id.is_some()).collect();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].text, "q7xk2mvp のルーティン「m2kx9pqa」");
+        assert_eq!(told[0].excerpt, "名前は まだ無い。");
     }
 
     #[test]
@@ -590,6 +747,7 @@ mod tests {
             bot,
             saved: json!({"turns": [{"k": "user", "t": "k3"}]}),
             homes: Vec::new(),
+            run: None,
         };
         let turns = std::cell::RefCell::new(Vec::new());
         let asked = std::cell::Cell::new(0);

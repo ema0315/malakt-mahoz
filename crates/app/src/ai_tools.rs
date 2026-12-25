@@ -1525,13 +1525,10 @@ impl Session {
             "set_ai_settings" => self.ai_set_settings(args, cx)?,
             "check_github" => {
                 if !self.watch.enabled {
-                    return Err(
-                        "定期チェックがオフです。set_ai_settings の watch_enabled でオンにできます"
-                            .into(),
-                    );
+                    return Err(malakt_ai::watched::OFF.into());
                 }
                 if !self.check_github(cx) {
-                    return Err("今は定期チェックをできません（ほかの処理が動いています）".into());
+                    return Err(malakt_ai::watched::BUSY.into());
                 }
                 return Ok(json!({"started": true}).to_string());
             }
