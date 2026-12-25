@@ -2183,6 +2183,28 @@ open class NativeTest : Screens() {
         until { m.drafts["direct:$id"].isEmpty() }
     }
 
+    @Test fun escapeAsksBeforeAWrittenPageIsLeft() {
+        val id = ask(edit("new_artifact", "task" to null, "kind" to "markdown", "body" to CAT)).text("id")
+        on { window.go(Place("artifact", id)) }
+        expectPage(CAT)
+        tap("edit-artifact")
+        val text = "document.getElementById('page')?.contentDocument?.querySelector('[data-md]')"
+        until { told("location.pathname") == "\"/.edit/\"" && told("!!$text?.closest('[contenteditable=true]')") == "true" }
+        told("{ const at = $text; at.textContent = 't8mz4q'; at.dispatchEvent(new Event('input', { bubbles: true })) } ''")
+        until { "t8mz4q" in m.drafts["direct:$id"] }
+        fun press(key: String) =
+            told("(document.activeElement.contentDocument?.body ?? document.activeElement).dispatchEvent(new KeyboardEvent('keydown', { key: '$key', bubbles: true, cancelable: true, view: document.activeElement.contentWindow ?? window })); ''")
+        press("Escape")
+        assertEquals("true", told("document.getElementById('ask').open"))
+        press("Escape")
+        assertEquals("false", told("document.getElementById('ask').open"))
+        assertTrue("t8mz4q" in told("$text.textContent"))
+        press("Escape")
+        press("Enter")
+        expectPage(CAT)
+        assertTrue(CAT in ask(native("edit", "kind" to "artifact", "id" to id)).obj("values").text("body"))
+    }
+
     private fun openAPage(): String {
         val id = ask(edit("new_artifact", "task" to null, "kind" to "markdown", "body" to CAT)).text("id")
         on { window.go(Place("artifact", id)) }

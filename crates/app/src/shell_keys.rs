@@ -290,6 +290,7 @@ pub fn browser_help() -> Vec<(&'static str, &'static str)> {
         (pick("Ctrl+P", "⌘P"), "印刷・PDF に保存"),
         (pick("Ctrl+E", "⌘E"), "アーティファクトを編集"),
         (crate::artifact_direct::SAVE_KEY, "ページの上の編集を保存"),
+        ("Esc", "ページの上の編集を閉じる"),
         (pick("Ctrl+J", "⌥⌘L"), "ダウンロード"),
         (pick("F11", "⌃⌘F"), "全画面"),
     ]

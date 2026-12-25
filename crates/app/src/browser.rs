@@ -3678,7 +3678,10 @@ impl BrowserPane {
                 return;
             };
             let id = page.id;
-            this.terms.update(cx, |terms, cx| terms.edit_page(id, cx));
+            this.terms.update(cx, |terms, cx| {
+                terms.edit_page(id, cx);
+                terms.focus_page(id, cx);
+            });
         }))
         .on_action(
             cx.listener(|this, _: &crate::shell_keys::ShowDownloads, window, cx| {
@@ -5229,7 +5232,10 @@ impl Render for BrowserPane {
                     )
                     .selected(editing)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.terms.update(cx, |terms, cx| terms.edit_page(id, cx))
+                        this.terms.update(cx, |terms, cx| {
+                            terms.edit_page(id, cx);
+                            terms.focus_page(id, cx);
+                        })
                     })),
                 )
             }))

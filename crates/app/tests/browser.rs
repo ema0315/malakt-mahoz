@@ -4152,8 +4152,11 @@ fn a_page_is_rewritten_where_it_is_shown_here(cx: &mut TestAppContext, spot: She
         Some("# 吾輩は猫である\n\nどこで生れたか\n"),
         "{spot:?}"
     );
+    let focused = |fake: &Fake| fake.calls.borrow().iter().filter(|c| *c == "focus").count();
+    let before = focused(&fake);
     click(&mut on, window, "browser-artifact-edit");
     pump(cx, &mut on);
+    assert_eq!(focused(&fake), before + 1, "{spot:?}");
     assert_eq!(toggled(&fake), 2, "{spot:?}");
     world.send(tab, Event::EditPage);
     pump(cx, &mut on);
