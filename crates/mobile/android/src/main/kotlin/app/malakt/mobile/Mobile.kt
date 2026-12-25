@@ -188,7 +188,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             while (target == profile && !locked) {
                 try {
                     var news = hear(far("wait", "after" to seen))
-                    if (news.text("state") == "closed") news = send(far("open", "secret" to pcSecret(), "lock" to true), target)
+                    if (news.text("state") == "closed") {
+                        news = send(far("open", "secret" to pcSecret(), "lock" to true), target)
+                        Art.forget()
+                    }
                     if (target != profile || locked) return@launch
                     seen = news.getLong("revision")
                     if (news.optBoolean("bare") && !pcUnguarded) layers.clear()
