@@ -720,6 +720,23 @@ struct Run: View {
     private func tint(_ look: String) -> Color { look == "danger" ? C.danger : look == "quiet" ? C.mutedText : C.foreground }
 }
 
+private struct Placed: Identifiable {
+    let id: Int
+    let at: Int
+    let row: Record
+
+    static func all(_ rows: [Record]) -> [Placed] {
+        var times = 0
+        return rows.enumerated().map { at, row in
+            if row.text("kind") == "time" {
+                times += 1
+                return Placed(id: -times, at: at, row: row)
+            }
+            return Placed(id: at - times, at: at, row: row)
+        }
+    }
+}
+
 private struct History: View {
     @ObservedObject var m: Mobile
     @ObservedObject var talk: Talk
@@ -757,10 +774,7 @@ private struct History: View {
         return ScrollViewReader { reader in
             Scroll(fill: true, free: true) {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
-                    ForEach(Array(rows.indices), id: \.self) { row(rows[$0], $0, mine, theirs).background(PerchRow(spot: spot, at: $0)) }
-                    if !talk.sent.isEmpty && !talk.stamp.isEmpty { Dim(talk.stamp).padding(.top, s(2)) }
-                    if !talk.sentFiles.isEmpty { SentFiles(m: m, talk: talk, at: nil, rows: talk.sentFiles) }
-                    if !talk.sent.isEmpty { Said(m: m, talk: talk, row: ["text": talk.sent, "reactions": talk.reacted.map { json(["emoji": $0, "who": bot.text("name")]) }], mark: talk.sent + talk.reacted.joined(), coat: mine, mine: true, wide: wide).equatable() }
+                    ForEach(Placed.all(rows + talk.unsaved(bot))) { one in row(one.row, one.at, mine, theirs).background(PerchRow(spot: spot, at: one.at)) }
                     if now.isEmpty {
                         if !talk.steps.isEmpty { Steps(steps: talk.steps) }
                         if !talk.writing.isEmpty { Writing(m: m, text: talk.writing, coat: theirs, wide: wide) }
@@ -781,7 +795,7 @@ private struct History: View {
             .onChange(of: "\(talk.id).\(rows.count + extra).\(talk.steps.count).\(talk.reacted.count + (rows.last?.rows("reactions").count ?? 0))") { _ in follow(reader, true) }
             .onChange(of: talk.editing) { at in
                 guard let at, let place = talk.history.firstIndex(where: { $0.text("kind") == "me" && $0.int("at", -1) == at }) else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { reader.scrollTo(place) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { show(reader, place) }
             }
             .overlay(alignment: .bottom) {
                 if spot.away {
@@ -804,10 +818,15 @@ private struct History: View {
         for wait in [0, 0.06, 0.2] {
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
                 guard spot.held == kept else { return }
-                if !spot.sees(kept.row) { reader.scrollTo(kept.row, anchor: .top) }
+                if !spot.sees(kept.row) { show(reader, kept.row, .top) }
                 spot.place(kept)
             }
         }
+    }
+
+    private func show(_ reader: ScrollViewProxy, _ at: Int, _ anchor: UnitPoint? = nil) {
+        guard let one = Placed.all(talk.history).first(where: { $0.at == at }) else { return }
+        reader.scrollTo(one.id, anchor: anchor)
     }
 
     private func jump(_ reader: ScrollViewProxy, _ wait: Double = 0.06) {
@@ -820,7 +839,7 @@ private struct History: View {
     }
 
     @ViewBuilder private func row(_ row: Record, _ at: Int, _ mine: Dress, _ theirs: Dress) -> some View {
-        let mark = "\(ObjectIdentifier(talk)).\(talk.edition).\(at)"
+        let mark = "\(ObjectIdentifier(talk)).\(talk.edition).\(at).\(row.text("mark"))"
         switch row.text("kind") {
         case "time": Dim(row.text("text")).padding(.top, s(2))
         case "note": Noted(text: row.text("text"))
