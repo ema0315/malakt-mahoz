@@ -33,6 +33,7 @@ use crate::state::{DropTarget, MainView};
 use crate::term::{self, TermPane};
 use crate::{ClearShell, CloseChats, StopAi};
 use malakt_core::bots::{AiBot, Speaker};
+use malakt_core::carried;
 
 pub fn chat_help() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -3445,66 +3446,21 @@ impl AiPane {
 
     fn absorb_task_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
-        let mut found: Vec<(String, SharedString)> = Vec::new();
-        let mut workspaces: Vec<(String, SharedString)> = Vec::new();
-        let mut comments: Vec<(String, SharedString)> = Vec::new();
-        {
-            let store = &self.db.read(cx).store;
-            for id in malakt_core::tasklink::find(&text) {
-                if let Ok(task) = store.task(id) {
-                    found.push((id.to_owned(), task.title.into()));
-                }
-            }
-            for id in malakt_core::wslink::find(&text) {
-                if let Ok(ws) = store.workspace(id) {
-                    workspaces.push((id.to_owned(), ws.name.into()));
-                }
-            }
-            for id in malakt_core::commentlink::find(&text) {
-                if let Ok(comment) = store.comment(id) {
-                    let name = malakt_core::commentlink::label(&comment.body);
-                    comments.push((id.to_owned(), name.into()));
-                }
-            }
-        }
-        if found.is_empty() && workspaces.is_empty() && comments.is_empty() {
+        let found = carried::find(&self.db.read(cx).store, &text);
+        if found.is_empty() {
             return;
         }
-        let (tasks, workspaces, comments) = self.session.update(cx, |s, cx| {
-            let tasks: Vec<String> = found
-                .into_iter()
-                .map(|(id, title)| {
-                    s.attach_task(&id, title, cx);
-                    malakt_core::tasklink::url(&id)
-                })
-                .collect();
-            let workspaces: Vec<String> = workspaces
-                .into_iter()
-                .map(|(id, name)| {
-                    s.attach_workspace(&id, name, cx);
-                    malakt_core::wslink::url(&id)
-                })
-                .collect();
-            let comments: Vec<String> = comments
-                .into_iter()
-                .map(|(id, name)| {
-                    s.attach_comment(&id, name, cx);
-                    malakt_core::commentlink::url(&id)
-                })
-                .collect();
-            (tasks, workspaces, comments)
+        let rest = carried::without(&text, &found);
+        self.session.update(cx, |s, cx| {
+            for one in found {
+                let name = one.name.into();
+                match one.kind {
+                    carried::Kind::Task => s.attach_task(&one.id, name, cx),
+                    carried::Kind::Workspace => s.attach_workspace(&one.id, name, cx),
+                    carried::Kind::Comment => s.attach_comment(&one.id, name, cx),
+                }
+            }
         });
-        let mut links: Vec<String> = tasks
-            .into_iter()
-            .chain(workspaces)
-            .chain(comments)
-            .collect();
-        links.sort_by_key(|link| std::cmp::Reverse(link.len()));
-        let mut rest = text;
-        for link in &links {
-            rest = rest.replace(link.as_str(), "");
-        }
-        let rest = rest.trim().to_owned();
         self.input.update(cx, |s, cx| s.set_value(rest, window, cx));
         cx.notify();
     }

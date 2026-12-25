@@ -88,6 +88,9 @@ pub enum View {
     Prose {
         text: String,
     },
+    Carried {
+        text: String,
+    },
     Settings {
         #[serde(default)]
         q: String,
@@ -144,6 +147,7 @@ impl View {
             View::Linkable { id } => list::linkable(&Ctx::new(s)?, &id)?,
             View::Space { id } => space::space(&Ctx::new(s)?, &id)?,
             View::Tickets { id } => space::tickets(&Ctx::new(s)?, &id)?,
+            View::Carried { text } => chat::carried(&Ctx::new(s)?, &text),
             View::Menu(of) => json!({"items":menus::menu(&Ctx::new(s)?, of)?}),
             View::Prose { text } => json!({"blocks":prose::blocks(&Ctx::new(s)?, &text)}),
             View::Settings { q } => settings::settings(&Ctx::new(s)?, &q)?,

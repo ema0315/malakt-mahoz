@@ -978,6 +978,27 @@ fn a_ticket_used_by_someone_else_is_told_on_the_phone() {
 }
 
 #[test]
+fn the_lock_forgets_the_undo_history_and_keeps_the_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v7mk3d");
+    let path = path.to_str().unwrap();
+    let ask = |request: Value| -> Value {
+        serde_json::from_str(&malakt_mobile::request(path, &request.to_string())).unwrap()
+    };
+    let add =
+        |title: &str| ask(json!({"op":"act","act":"add_task","scope":"unfiled","title":title}));
+    let undo = json!({"op":"act","act":"undo"});
+    add("ov2n7j");
+    add("z6qp3n");
+    assert_eq!(ask(undo.clone())["undone"], true);
+    assert_eq!(ask(json!({"forget":path})), json!({}));
+    assert_eq!(ask(undo)["undone"], false);
+    let left = ask(json!({"op":"native","action":"home"}));
+    assert_eq!(left["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(left["tasks"][0]["title"], "ov2n7j");
+}
+
+#[test]
 fn device_notifications_follow_the_profile_and_respect_title_privacy() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = Client::open(dir.path().join("z3un9v")).unwrap();
