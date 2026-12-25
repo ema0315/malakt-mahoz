@@ -551,7 +551,29 @@ fn read_meter(
             let text = credentials(&meter::CLAUDE_SIGN_IN, shell)?;
             meter::claude_code(&text, malakt_core::now_ms(), &*config.get)
         }
+        Plan::CursorAgent => {
+            let told = run(meter::CURSOR_USAGE, shell).ok();
+            if let Some(read) = told.and_then(|said| meter::agent_usage(&said, "Cursor")) {
+                return read;
+            }
+            let post = |url: &str, headers: &[(&'static str, String)], body: &serde_json::Value| {
+                (config.post)(url, headers, body, &|_| {})
+            };
+            let signed = credentials(&meter::CURSOR_SIGN_IN, shell)
+                .and_then(|text| meter::cursor_signed_in(&text, &post));
+            match (
+                signed,
+                keys::lookup(&*config.keys, Provider::Cursor, |n| (config.env)(n))?,
+            ) {
+                (Err(_), Some((key, _))) => meter::cursor(&key, &post),
+                (signed, _) => signed,
+            }
+        }
         Plan::GrokBuild => {
+            let told = run(meter::GROK_USAGE, shell).ok();
+            if let Some(read) = told.and_then(|said| meter::agent_usage(&said, "Grok")) {
+                return read;
+            }
             let text = credentials(&meter::GROK_SIGN_IN, shell)?;
             meter::grok_build(&text, malakt_core::now_ms() / 1000, &*config.get)
         }

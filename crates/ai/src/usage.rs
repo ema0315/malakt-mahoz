@@ -21,6 +21,8 @@ pub const CLAUDE_BETA: &str = "oauth-2025-04-20";
 pub const GROK_PAGE: &str = "https://grok.com";
 pub const AGY_PAGE: &str = "https://antigravity.google";
 pub const AGY_USAGE: &str = "agy usage --json";
+pub const GROK_USAGE: &str = "agent-host usage --json";
+pub const CURSOR_USAGE: &str = "cursor-agent usage --json";
 pub const GROK_USAGE_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 pub const CLAUDE_KEYCHAIN: [&str; 4] = [
     "find-generic-password",
@@ -28,6 +30,22 @@ pub const CLAUDE_KEYCHAIN: [&str; 4] = [
     "Claude Code-credentials",
     "-w",
 ];
+
+pub const CURSOR_KEYCHAIN: [&str; 6] = [
+    "find-generic-password",
+    "-a",
+    "cursor-user",
+    "-s",
+    "cursor-access-token",
+    "-w",
+];
+#[cfg(feature = "desktop")]
+const CURSOR_DPAPI: &str = "$ErrorActionPreference='Stop'; \
+    Add-Type -AssemblyName System.Security; \
+    $f = Join-Path $env:APPDATA 'Cursor\\auth.dpapi'; \
+    $b = [Convert]::FromBase64String((Get-Content -Raw -LiteralPath $f | ConvertFrom-Json).dpapi); \
+    $p = [Security.Cryptography.ProtectedData]::Unprotect($b, $null, 'CurrentUser'); \
+    [Console]::Out.Write([Text.Encoding]::UTF8.GetString($p))";
 
 pub type PostDyn<'a> =
     dyn Fn(&str, &[(&'static str, String)], &Value) -> Result<Value, String> + 'a;
@@ -568,27 +586,46 @@ fn cursor_token(key: &str, post: &PostDyn<'_>, fresh: bool) -> Result<String, St
     Ok(token)
 }
 
+fn cursor_call(token: &str, method: &str, post: &PostDyn<'_>) -> Result<Value, String> {
+    post(
+        &format!("{CURSOR_API}/aiserver.v1.DashboardService/{method}"),
+        &[
+            ("authorization", format!("Bearer {token}")),
+            ("connect-protocol-version", "1".into()),
+        ],
+        &json!({}),
+    )
+}
+
 pub fn cursor(key: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
-    let call = |token: &str, method: &str| {
-        post(
-            &format!("{CURSOR_API}/aiserver.v1.DashboardService/{method}"),
-            &[
-                ("authorization", format!("Bearer {token}")),
-                ("connect-protocol-version", "1".into()),
-            ],
-            &json!({}),
-        )
-    };
     let mut token = cursor_token(key, post, false)?;
-    let usage = match call(&token, "GetCurrentPeriodUsage") {
+    let usage = match cursor_call(&token, "GetCurrentPeriodUsage", post) {
         Ok(usage) => usage,
         Err(_) => {
             token = cursor_token(key, post, true)?;
-            call(&token, "GetCurrentPeriodUsage")
+            cursor_call(&token, "GetCurrentPeriodUsage", post)
                 .map_err(|_| "Cursor の使用量を読めません".to_owned())?
         }
     };
-    let plan = call(&token, "GetPlanInfo").unwrap_or(Value::Null);
+    let plan = cursor_call(&token, "GetPlanInfo", post).unwrap_or(Value::Null);
+    cursor_meter(&usage, &plan)
+}
+
+pub fn cursor_signed_in(credentials: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
+    let saved: Value = serde_json::from_str(credentials.trim())
+        .map_err(|_| "Cursor のサインインの情報を読めませんでした".to_owned())?;
+    let token = saved["accessToken"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .ok_or("Cursor がサインインしていません。Cursor の CLI を開いてサインインしてください")?;
+    let usage = cursor_call(token, "GetCurrentPeriodUsage", post).map_err(|e| {
+        if key_rejected(&e) {
+            "Cursor のサインインの期限が切れています。Cursor の CLI を一度開いてください".to_owned()
+        } else {
+            "Cursor の使用量を読めません".to_owned()
+        }
+    })?;
+    let plan = cursor_call(token, "GetPlanInfo", post).unwrap_or(Value::Null);
     cursor_meter(&usage, &plan)
 }
 
@@ -761,6 +798,41 @@ pub const GROK_SIGN_IN: SignIn = SignIn {
     name: "Grok Build",
 };
 
+pub const CURSOR_SIGN_IN: SignIn = SignIn {
+    env: "XDG_CONFIG_HOME",
+    dir: ".config",
+    file: "cursor/auth.json",
+    name: "Cursor",
+};
+
+#[cfg(feature = "desktop")]
+fn cursor_saved() -> Option<String> {
+    let said = |program: &str, args: &[&str]| {
+        let args = args.iter().map(|a| (*a).to_owned()).collect();
+        match crate::shell::run(&crate::shell::Spec::direct(program, args)) {
+            Ok((Some(0), out, _)) => Some(out),
+            _ => None,
+        }
+    };
+    if cfg!(target_os = "macos") {
+        let token = said("security", &CURSOR_KEYCHAIN)?;
+        return Some(json!({"accessToken": token.trim()}).to_string());
+    }
+    if !cfg!(windows) {
+        return None;
+    }
+    let file = std::path::PathBuf::from(std::env::var_os("APPDATA")?)
+        .join("Cursor")
+        .join("auth.json");
+    let plain = std::fs::read_to_string(file)
+        .ok()
+        .filter(|text| text.contains("\"accessToken\""));
+    plain.or_else(|| {
+        let args = ["-NoProfile", "-NonInteractive", "-Command", CURSOR_DPAPI];
+        said("powershell", &args)
+    })
+}
+
 impl SignIn {
     pub fn command(&self) -> String {
         format!(
@@ -792,6 +864,11 @@ impl SignIn {
             );
             if let Ok((Some(0), out, _)) = crate::shell::run(&spec) {
                 return Ok(out);
+            }
+        }
+        if self.name == CURSOR_SIGN_IN.name {
+            if let Some(saved) = cursor_saved() {
+                return Ok(saved);
             }
         }
         let dir = std::env::var_os(self.env)
@@ -892,14 +969,65 @@ pub fn grok_build(credentials: &str, now: i64, get: &GetDyn<'_>) -> Result<Meter
     grok_meter(&value)
 }
 
+fn printed_json(output: &str) -> Option<Value> {
+    let body = output.get(output.find('{')?..=output.rfind('}')?)?;
+    serde_json::from_str(body).ok()
+}
+
+pub fn agent_usage(output: &str, service: &str) -> Option<Result<Meter, String>> {
+    let said = printed_json(output)?;
+    let part = ["planUsage", "usage", "spend"]
+        .iter()
+        .find_map(|key| said.get(*key).filter(|v| v.is_object()))
+        .unwrap_or(&said);
+    let resets_at = seconds_of(&part["resetsAtMs"]);
+    let cents = |of: &Value| {
+        Some(Spend {
+            used: number(&of["usedCents"])? / 100.,
+            limit: number(&of["limitCents"])
+                .filter(|l| *l > 0.)
+                .map(|l| l / 100.),
+        })
+    };
+    let spend = cents(&part["onDemand"]).or_else(|| cents(part));
+    let percent = number(&part["usedPercent"]).or_else(|| {
+        let spend = spend.as_ref()?;
+        Some(spend.used / spend.limit? * 100.)
+    });
+    let Some(percent) = percent else {
+        return match said["status"].as_str()? {
+            "managedByTeam" => Some(Err(format!("{service} の使用量はチームが管理しています"))),
+            "planUsage" | "spend" | "noBillingData" => {
+                Some(Err(format!("{service} の返事に使用量がありません")))
+            }
+            _ => None,
+        };
+    };
+    let label = match part["period"].as_str() {
+        Some("weekly") => window_label(10080),
+        Some("monthly") => "月間".into(),
+        _ => "プラン".into(),
+    };
+    Some(Ok(Meter {
+        service: service.into(),
+        plan: None,
+        windows: vec![Window {
+            label,
+            percent: percent.clamp(0., 100.),
+            resets_at,
+        }],
+        spend,
+        page: GROK_PAGE.into(),
+    }))
+}
+
 #[cfg(feature = "desktop")]
 pub fn run_in(command: &str, shell: &crate::shell::Shell) -> Result<String, String> {
-    let place = shell.label();
-    match crate::shell::run(&shell.spec(command)) {
-        Ok((Some(0), out, _)) => Ok(out),
-        Ok(_) => Err(format!("{place} で {command} が失敗しました")),
-        Err(e) => Err(crate::fault(&format!("{place} を起動できません"), e)),
-    }
+    let spec = crate::acp::spec(command, shell);
+    let done = |lines: &[String]| printed_json(&lines.join("\n")).is_some();
+    crate::shell::converse(&spec, &[], done, CODEX_WAIT)
+        .map(|lines| lines.join("\n"))
+        .map_err(|_| format!("{} で {command} が失敗しました", shell.label()))
 }
 
 fn agy_window(window: &str) -> String {
@@ -1451,6 +1579,53 @@ mod tests {
             .0
             .ends_with("/aiserver.v1.DashboardService/GetCurrentPeriodUsage"));
         assert_eq!(calls[1].1, "Bearer w8dz");
+    }
+
+    #[test]
+    fn cursor_reads_the_dashboard_with_the_sign_in_of_its_cli() {
+        let post = |url: &str, headers: &[(&'static str, String)], _: &Value| {
+            assert_eq!(headers[0].1, "Bearer h3nd8wzr");
+            Ok(if url.ends_with("GetCurrentPeriodUsage") {
+                json!({"planUsage": {"totalPercentUsed": 10}})
+            } else {
+                json!({"planInfo": {"planName": "Pro"}})
+            })
+        };
+        let saved = json!({"accessToken": "h3nd8wzr", "refreshToken": "k3vn8rtc"}).to_string();
+        let meter = cursor_signed_in(&saved, &post).unwrap();
+        assert_eq!(meter.plan.as_deref(), Some("Pro"));
+        assert_eq!(meter.windows[0].percent, 10.);
+        assert_eq!(
+            CURSOR_SIGN_IN.command(),
+            "cat \"${XDG_CONFIG_HOME:-$HOME/.config}/cursor/auth.json\""
+        );
+    }
+
+    #[test]
+    fn the_usage_command_of_the_agent_gives_its_plan_window() {
+        let said = json!({"status": "planUsage", "period": "weekly", "usedPercent": 35.5,
+            "resetsAtMs": 1_797_238_800_000_i64});
+        let meter = agent_usage(&format!("q7xk2mvp\n{said}\n"), "Cursor")
+            .unwrap()
+            .unwrap();
+        assert_eq!(meter.service, "Cursor");
+        assert_eq!(
+            meter.windows,
+            [Window {
+                label: "週間".into(),
+                percent: 35.5,
+                resets_at: Some(1_797_238_800)
+            }]
+        );
+        let spent = json!({"status": "spend", "usedCents": 500, "limitCents": 2000}).to_string();
+        let meter = agent_usage(&spent, "Grok").unwrap().unwrap();
+        assert_eq!(meter.windows[0].percent, 25.);
+        let team = json!({"status": "managedByTeam"}).to_string();
+        assert!(agent_usage(&team, "Grok").unwrap().is_err());
+        assert_eq!(
+            agent_usage(&json!({"status": "apiKey"}).to_string(), "Grok"),
+            None
+        );
     }
 
     #[test]

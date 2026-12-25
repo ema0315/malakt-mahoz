@@ -30,17 +30,19 @@ pub enum Plan {
     Go,
     Codex,
     ClaudeCode,
+    CursorAgent,
     GrokBuild,
     Antigravity,
 }
 
 impl Plan {
-    const ALL: [Plan; 7] = [
+    const ALL: [Plan; 8] = [
         Plan::ChatGpt,
         Plan::Cursor,
         Plan::Go,
         Plan::Codex,
         Plan::ClaudeCode,
+        Plan::CursorAgent,
         Plan::GrokBuild,
         Plan::Antigravity,
     ];
@@ -52,6 +54,7 @@ impl Plan {
             Plan::Go => "go",
             Plan::Codex => "codex",
             Plan::ClaudeCode => "claude-code",
+            Plan::CursorAgent => "cursor-agent",
             Plan::GrokBuild => "grok-build",
             Plan::Antigravity => "antigravity",
         }
@@ -60,7 +63,11 @@ impl Plan {
     pub fn runs_agent(self) -> bool {
         matches!(
             self,
-            Plan::Codex | Plan::ClaudeCode | Plan::GrokBuild | Plan::Antigravity
+            Plan::Codex
+                | Plan::ClaudeCode
+                | Plan::CursorAgent
+                | Plan::GrokBuild
+                | Plan::Antigravity
         )
     }
 
@@ -75,6 +82,7 @@ impl Plan {
             Plan::Go => Provider::OpenCodeGo,
             Plan::Codex => agent(CODEX_AGENT),
             Plan::ClaudeCode => agent(CLAUDE_AGENT),
+            Plan::CursorAgent => agent(CURSOR_AGENT),
             Plan::GrokBuild => agent(GROK_AGENT),
             Plan::Antigravity => agent(AGY_AGENT),
         }
@@ -108,7 +116,7 @@ pub fn billing(provider: Provider) -> Billing {
         Provider::OpenCodeGo => Billing::Plan(Plan::Go),
         provider if provider.as_str() == CODEX_AGENT => Billing::Plan(Plan::Codex),
         provider if provider.as_str() == CLAUDE_AGENT => Billing::Plan(Plan::ClaudeCode),
-        provider if provider.as_str() == CURSOR_AGENT => Billing::Plan(Plan::Cursor),
+        provider if provider.as_str() == CURSOR_AGENT => Billing::Plan(Plan::CursorAgent),
         provider if provider.as_str() == GROK_AGENT => Billing::Plan(Plan::GrokBuild),
         provider if provider.as_str() == AGY_AGENT => Billing::Plan(Plan::Antigravity),
         provider => meter::price_service(provider).map_or(Billing::Free, Billing::Api),
@@ -682,7 +690,10 @@ mod tests {
             billing(agent(CLAUDE_AGENT)),
             Billing::Plan(Plan::ClaudeCode)
         );
-        assert_eq!(billing(agent(CURSOR_AGENT)), Billing::Plan(Plan::Cursor));
+        assert_eq!(
+            billing(agent(CURSOR_AGENT)),
+            Billing::Plan(Plan::CursorAgent)
+        );
         assert!(Plan::ALL.iter().all(|p| Plan::named(p.name()) == Some(*p)));
         assert_eq!(billing(Provider::Local), Billing::Free);
     }
