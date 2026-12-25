@@ -465,7 +465,7 @@ private fun Failed(text: String, close: () -> Unit) = Row(
 private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modifier: Modifier) {
     val rows = talk.history
     val stamp = if (talk.sent.isEmpty()) "" else talk.stamp
-    val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sentFiles.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) + (if (talk.pending != null) 1 else 0) +
+    val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sentFiles.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) +
         (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asks != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0) + talk.rows.size + talk.later.size
     val scroll = rememberLazyListState()
     val spot = remember { Perch(m, scroll) }
@@ -518,8 +518,6 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
                 Elapsed(talk.since)
             }
         }
-        val pending = talk.pending
-        if (pending != null && !talk.running) item { Ask(m, talk, pending) }
     }
     AnimatedVisibility(spot.away, Modifier.align(Alignment.BottomCenter).padding(bottom = s(3)), fadeIn(), fadeOut()) {
         Orb("arrow-down", "一番下へ", fill = C.background, tag = "to-bottom") { m.scope.launch { spot.end() } }
@@ -703,7 +701,6 @@ private fun Tools(talk: Talk, row: JSONObject) {
             }
             if (open) Stack(Modifier.fillMaxWidth().topLine().padding(horizontal = s(2), vertical = s(1.5f)), s(1)) {
                 for (line in rows) StepLine(line.text("text"), line.text("state"), line.text("detail"))
-                if (last && talk.output.isNotEmpty()) Output(talk.output)
             }
         }
     }
@@ -731,31 +728,15 @@ private fun PcAsk(talk: Talk, asks: JSONObject) = CompositionLocalProvider(Local
         Arrangement.spacedBy(s(2)),
     ) {
         Line {
-            Icon("monitor", size = rem(.875f), tint = C.mutedText)
-            Txt("${asks.text("pc")} で実行", Modifier.weight(1f), lines = 1)
+            val pc = asks.text("pc")
+            if (pc.isNotEmpty()) Icon("monitor", size = rem(.875f), tint = C.mutedText)
+            Txt(if (pc.isEmpty()) "実行の確認" else "$pc で実行", Modifier.weight(1f), lines = 1)
         }
         Output(asks.text("text"))
         Wrap(Modifier.fillMaxWidth(), end = true) {
             Btn("拒否", fill = Fill.Ghost, size = Big.S, tag = "pc-deny") { talk.decide("deny") }
             Btn("このチャットでは常に許可", size = Big.S, tag = "pc-always") { talk.decide("always") }
             Btn("許可", fill = Fill.Primary, size = Big.S, tag = "pc-allow") { talk.decide("allow") }
-        }
-    }
-}
-
-@Composable
-private fun Ask(m: Mobile, talk: Talk, pending: JSONObject) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
-    Column(
-        Modifier.fillMaxWidth().rise(Rise.Mid, Round.md).panel(C.background, C.primary, Round.md).padding(s(3)).testTag("confirm-run"),
-        Arrangement.spacedBy(s(2)),
-    ) {
-        Txt(pending.text("label"))
-        if (pending.text("target").isNotEmpty()) Quiet(pending.text("target"))
-        Output(pending.text("args"))
-        Wrap {
-            Btn("許可", fill = Fill.Primary, size = Big.S) { talk.answer(true) }
-            Btn("このチャットでは常に許可", size = Big.S) { talk.answer(true, true) }
-            Btn("拒否", size = Big.S) { talk.answer(false) }
         }
     }
 }

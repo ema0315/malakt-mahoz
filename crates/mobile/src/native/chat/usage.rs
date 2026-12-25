@@ -1,6 +1,6 @@
 use super::{agent, services, work, Values};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use malakt_ai::context::{known_window, tokens_of, ContextSize, Part};
+use malakt_ai::context::{known_window, ContextSize};
 use malakt_ai::gauge::{self, Billing, Gauge, Plan, PriceList};
 use malakt_ai::provider::Provider;
 use malakt_ai::reply;
@@ -8,7 +8,7 @@ pub use malakt_ai::usage::How;
 use malakt_ai::usage::{self as meter, Meter, Reading, Tokens};
 use malakt_core::Store;
 use serde_json::{json, Value};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -26,7 +26,6 @@ struct Turned {
 
 thread_local! {
     static TURNED: RefCell<Turned> = RefCell::default();
-    static PLUGINS: Cell<u64> = const { Cell::new(0) };
     static PAID: RefCell<Vec<Paid>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -77,64 +76,22 @@ fn seat(s: &Store, v: &Values, plan: Plan) -> Key {
 
 pub(super) fn begin() {
     TURNED.take();
-    PLUGINS.set(0);
 }
 
-pub(super) fn plugins(tools: &[Value]) {
-    let own = tools.iter().filter(|tool| {
-        let name = tool["name"].as_str().unwrap_or_default();
-        crate::manifest::split_tool_name(name).is_some()
-    });
-    PLUGINS.set(own.map(|tool| tokens_of(&tool.to_string())).sum());
-}
-
-fn parts(payload: &Value) -> Vec<u64> {
-    let mut sizes = [0; Part::ALL.len()];
-    for message in payload["messages"].as_array().into_iter().flatten() {
-        let text = message["content"].as_str().unwrap_or_default();
-        let size = tokens_of(text);
-        let part = match message["role"].as_str() {
-            Some("system") if text.ends_with(malakt_ai::tools::CARRY_OUT) => Part::Tools,
-            Some("system") if super::tells_skills(text) => Part::Skills,
-            Some("system") => Part::System,
-            _ if text.starts_with(work::RESULT) || text.starts_with(super::TOOL_RESULT) => {
-                Part::Results
-            }
-            _ => Part::Talk,
-        };
-        let note = match part {
-            Part::Talk => text.find(malakt_ai::tools::NOTE_HEAD),
-            _ => None,
-        };
-        let note = note.map_or(0, |at| tokens_of(&text[at..])).min(size);
-        sizes[Part::Notes as usize] += note;
-        sizes[part as usize] += size - note;
-    }
-    let plugins = PLUGINS.get().min(sizes[Part::Tools as usize]);
-    sizes[Part::Tools as usize] -= plugins;
-    sizes[Part::Plugins as usize] += plugins;
-    sizes.to_vec()
-}
-
-pub(super) fn spent(
-    place: Option<&agent::Place>,
-    v: &Values,
-    payload: &Value,
-    tokens: Option<Tokens>,
-) {
-    let parts = parts(payload);
-    let all = tokens.map(|t| t.input + t.output + t.cache_read + t.cache_write);
+pub(super) fn sized(used: u64, parts: Vec<u64>) {
     TURNED.set(Turned {
-        used: Some(all.unwrap_or_else(|| parts.iter().sum())),
+        used: Some(used),
         parts,
     });
+}
+
+pub(super) fn spent(place: Option<&agent::Place>, v: &Values, model: &str, tokens: Option<Tokens>) {
     let Some(provider) = provider(v) else {
         return;
     };
     match (gauge::billing(provider), tokens) {
         (Billing::Api(service), Some(tokens)) => {
-            let model = payload["model"].as_str().unwrap_or_default().to_owned();
-            PAID.with_borrow_mut(|paid| paid.push((service, model, tokens)));
+            PAID.with_borrow_mut(|paid| paid.push((service, model.to_owned(), tokens)));
         }
         (Billing::Plan(plan), _) => {
             let now = Instant::now();
@@ -348,8 +305,24 @@ pub(in crate::native) fn drawn(
 mod tests {
     use super::*;
     use crate::link::Keys;
-    use crate::native::chat::{open, respond};
+    use crate::native::chat::hands::{Letter, Reach};
+    use crate::native::chat::{line, open, respond_with};
     use crate::pc::desk::{alone, Far};
+    use malakt_ai::provider::{Effort, Endpoint};
+
+    struct Priced;
+
+    impl Reach for Priced {
+        fn endpoint(&self, _: &Values, _: &str, _: Effort) -> anyhow::Result<Endpoint> {
+            Ok(line::practice())
+        }
+
+        fn send(&self, _: &Letter, _: &dyn Fn(&str)) -> Result<Value, String> {
+            let mut said = line::scripted("fj48a6");
+            said["usage"] = json!({"prompt_tokens": 30_000, "completion_tokens": 10_000});
+            Ok(said)
+        }
+    }
 
     fn values(rows: &[(&str, &str)]) -> Values {
         let rows = rows.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
@@ -370,21 +343,11 @@ mod tests {
             ("model", "claude-opus-5-1"),
             ("message", "名前はまだ無い。"),
             ("include", "true"),
-            ("tools", "true"),
         ]);
         let ask = |s: &Store, how: How| drawn(s, &id, how, &v).unwrap()["usage"].take();
         assert_eq!(ask(&s, How::Now)["context"], Value::Null);
         assert_eq!(ask(&s, How::Now)["face"]["text"], "$0.00");
-        let tokens = Tokens {
-            input: 30_000,
-            output: 10_000,
-            ..Tokens::default()
-        };
-        respond(&mut s, chat, v.clone(), |v, payload| {
-            spent(None, v, payload, Some(tokens));
-            Ok("fj48a6".into())
-        })
-        .unwrap();
+        respond_with(&mut s, chat, v.clone(), None, &Priced).unwrap();
         record(&s);
         let shelf = json!({"anthropic": {"claude-opus-5-1": {"input": 5.0, "output": 25.0}}});
         std::fs::write(dir.path().join(gauge::PRICES_FILE), shelf.to_string()).unwrap();
@@ -429,7 +392,7 @@ mod tests {
         ask(How::Open);
         assert_eq!(far.ran().len(), 1);
         assert_eq!(ask(How::Now)["again"], Value::Null);
-        spent(None, &v, &json!({"messages": []}), None);
+        spent(None, &v, "default", None);
         assert!(ask(How::Now)["again"].as_u64().unwrap() > 50);
         ask(How::Retry);
         assert_eq!(far.ran().len(), 2);

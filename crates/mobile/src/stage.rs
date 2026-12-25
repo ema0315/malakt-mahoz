@@ -259,6 +259,10 @@ fn part(v: &Values) -> Option<&str> {
     v.get("endpoint")?.strip_prefix(STILL)
 }
 
+pub fn plays(v: &Values) -> bool {
+    part(v).is_some()
+}
+
 pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result<String>> {
     let said = payload["messages"].as_array()?.last()?;
     if payload["messages"][0]["content"] == malakt_ai::route::PROMPT {
@@ -290,15 +294,15 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
             while HOLDS.load(Ordering::SeqCst) && !moves {
                 std::thread::sleep(LETTER);
             }
-            offer(said["content"].as_str()?)
+            offer(said["content"].as_str()?, said["role"] == "tool")
         }
         _ => "吾輩は猫である。".to_owned(),
     }))
 }
 
-fn offer(said: &str) -> String {
+fn offer(said: &str, answers: bool) -> String {
     let call = |name: &str, args: Value| json!({"tool": name, "args": args}).to_string();
-    if said.starts_with("ツールの結果") {
+    if answers {
         let options = json!({"options": ["どこで生れたか", "見当がつかぬ"]});
         format!("名前はまだ無い。\n{}", call("ask_choice", options))
     } else if said.contains("ニャーニャー泣いて") {

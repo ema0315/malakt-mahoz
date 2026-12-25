@@ -1,4 +1,4 @@
-use super::{open, peers, proposal, respond_with, work, Turn, Values, DONE, PLACE, STOPPED};
+use super::{hands::Reach as Way, open, peers, respond_with, Values};
 use anyhow::{Context, Result};
 use malakt_core::chats;
 use malakt_core::{
@@ -7,20 +7,7 @@ use malakt_core::{
 };
 use serde_json::{json, Value};
 
-const REFUSED: &str =
-    "この操作は使えません。ほかの方法で進めるか、ユーザーへの答えだけを書いてください。";
 pub(super) const READS: &str = "reads";
-const READING: [&str; 4] = ["tools", "expanded_read", "include", "policy"];
-const TOOLS: [&str; 7] = [
-    "tools",
-    "expanded_read",
-    "propose",
-    "expanded_write",
-    "gh",
-    "include",
-    "policy",
-];
-
 fn prompt(s: &Store, task: &Task, said: &Comment, named: bool) -> Result<String> {
     let people = s.people()?;
     let talk: Vec<Value> = s
@@ -51,66 +38,24 @@ fn prompt(s: &Store, task: &Task, said: &Comment, named: bool) -> Result<String>
     Ok(text)
 }
 
-fn deed(s: &Store, pending: &Value) -> String {
-    let text = |key: &str| pending[key].as_str().unwrap_or_default();
-    if pending["destructive"] == true {
-        let args = serde_json::from_str(text("args")).unwrap_or_default();
-        return malakt_ai::permit::question(s, text("name"), &args, "");
-    }
-    format!("{}\n{}", text("label"), text("target"))
-        .trim()
-        .to_owned()
-}
-
 pub(super) fn alone(
     s: &mut Store,
-    mut original: Value,
+    original: Value,
     v: &Values,
-    mut message: String,
+    message: String,
     talks: Option<&peers::Talks>,
-    mut send: impl FnMut(&Values, &Value) -> Result<String>,
+    reach: &dyn Way,
 ) -> Result<Value> {
-    loop {
-        let text = |key: &str| original[key].as_str().map(str::to_owned);
-        let (bot, workspace, comment) = (text("bot"), text("workspace"), text("comment"));
-        let bot = bot.context("bot を選択してください")?;
-        let mut values: Values = serde_json::from_value(original["values"].clone())?;
-        values.extend(v.clone());
-        let given = match v.contains_key(READS) {
-            true => &READING[..],
-            false => &TOOLS[..],
-        };
-        values.extend(given.iter().map(|key| (key.to_string(), "true".to_owned())));
-        values.insert("message".into(), message);
-        let asker = v.get(peers::ASKER);
-        if asker.is_none() {
-            values.insert("unattended".into(), "true".into());
-        }
-        let attended = values.get("unattended").is_none_or(|on| on != "true");
-        let next = respond_with(s, original, values.clone(), talks, &mut send)?;
-        if next["pending"].is_null() {
-            return Ok(next);
-        }
-        let id = next["id"].as_str().context("会話を開けません")?.to_owned();
-        let mut safe = next["pending"]["confirm"] != true;
-        if let Some(asker) = asker.filter(|_| !safe) {
-            let turn = Turn::now(&id).context(STOPPED)?;
-            let said = deed(s, &next["pending"]);
-            let tool = next["pending"]["name"].as_str().unwrap_or_default();
-            safe = malakt_core::settings::AUTO_RUN.read(s)?
-                || attended && work::permitted(&turn, asker, ("", PLACE), tool, &said);
-            turn.check()?;
-        }
-        proposal::settle(s, &id, &bot, &next["pending"], safe, &values)?;
-        let (told, shown) = match safe {
-            true => (DONE, "続ける"),
-            false => (REFUSED, "使えない操作"),
-        };
-        message = told.to_owned();
-        original = open(s, &bot, Some(id), workspace.as_deref(), None)?;
-        original["comment"] = json!(comment);
-        original["shown"] = json!(shown);
+    let mut values: Values = serde_json::from_value(original["values"].clone())?;
+    values.extend(v.clone());
+    for key in ["include", "policy"] {
+        values.insert(key.into(), "true".into());
     }
+    values.insert("message".into(), message);
+    if !v.contains_key(peers::ASKER) {
+        values.insert("unattended".into(), "true".into());
+    }
+    respond_with(s, original, values, talks, reach)
 }
 
 pub(in crate::native) fn answer(
@@ -119,7 +64,7 @@ pub(in crate::native) fn answer(
     bot: &str,
     v: &Values,
     talks: Option<&peers::Talks>,
-    mut send: impl FnMut(&str, &Values, &Value) -> Result<String>,
+    reach: &dyn Way,
 ) -> Result<Value> {
     let said = s.comment(comment)?;
     let task = s.task(&said.task_id)?;
@@ -138,17 +83,16 @@ pub(in crate::native) fn answer(
     let mut original = open(s, bot, chat, task.workspace_id.as_deref(), None)?;
     original["comment"] = json!(task.id);
     original["shown"] = json!(title);
-    let id = original["id"]
-        .as_str()
-        .context("会話を開けません")?
-        .to_owned();
-    let ended = alone(s, original, v, message, talks, |v, body| send(&id, v, body))?;
-    let last = ended["history"].as_array().and_then(|rows| rows.last());
+    let ended = alone(s, original, v, message, talks, reach)?;
+    let rows = ended["history"].as_array().into_iter().flatten().rev();
+    let last = rows
+        .into_iter()
+        .find(|row| matches!(row["k"].as_str(), Some("assistant" | "error" | "notice")));
     let reply = last
         .and_then(|row| row["t"].as_str())
         .context("会話に bot の返事がありません。会話を開き直してください")?
         .to_owned();
-    let failed = last.is_some_and(|row| row["k"] == "error");
+    let failed = last.is_some_and(|row| row["k"] != "assistant");
     if !named && not_for_me(&reply) {
         return Ok(json!({"bot":actor.name}));
     }
@@ -185,6 +129,7 @@ pub(in crate::native) fn answer(
 
 #[cfg(test)]
 mod tests {
+    use super::super::line::played;
     use super::*;
 
     #[test]
@@ -211,10 +156,17 @@ mod tests {
             "ニャーニャー".to_owned(),
             json!({"tool":"update_task","args":{"id":task.id,"title":"v8kq3m"}}).to_string(),
         ];
-        let done = answer(&mut s, &said.id, &bot.id, &values, None, |_, _, body| {
-            assert_eq!(body["model"], "c35dzq");
-            Ok(replies.pop().unwrap())
-        })
+        let done = answer(
+            &mut s,
+            &said.id,
+            &bot.id,
+            &values,
+            None,
+            &played(|_, body| {
+                assert_eq!(body["model"], "c35dzq");
+                Ok(replies.pop().unwrap())
+            }),
+        )
         .unwrap();
         let made = s.comment(done["id"].as_str().unwrap()).unwrap();
         assert_eq!(made.body, "ニャーニャー");
@@ -262,14 +214,14 @@ mod tests {
             &v,
             "吾輩は猫である。".into(),
             None,
-            |v, _| {
+            &played(|v, _| {
                 places.push((v["pc"].clone(), v["unattended"].clone()));
                 Ok(replies.pop().unwrap())
-            },
+            }),
         )
         .unwrap();
         assert_eq!(places[0], ("n5c8vr".to_owned(), "true".to_owned()));
-        assert_eq!(ended["pending"], Value::Null);
+        assert_eq!(ended["history"][1]["s"], "done");
         assert_eq!(s.task(&task.id).unwrap().title, "v8kq3m");
         let next = s.all_routines().unwrap().remove(0).next_at;
         assert!(next > made.next_at);
