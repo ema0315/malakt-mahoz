@@ -26,7 +26,6 @@ const PORT: u16 = 1455;
 const CALLBACK_PATH: &str = "/auth/callback";
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const REFRESH_MARGIN: u64 = 120;
-pub const NAMESPACE: &str = "malakt";
 
 const ENTRY: &str = "chatgpt-account";
 const WHAT: &str = "ChatGPT のサインイン";

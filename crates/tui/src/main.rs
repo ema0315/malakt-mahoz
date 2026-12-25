@@ -6,6 +6,7 @@ mod draw;
 mod editor;
 mod head;
 mod link;
+mod seat;
 mod shell;
 mod tasks;
 mod wire;

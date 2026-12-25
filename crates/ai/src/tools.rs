@@ -23,8 +23,7 @@ pub const REPO_FETCH: &str = "repo_fetch";
 pub const SLACK_FETCH: &str = "slack_fetch";
 pub const RUN_SHELL: &str = "run_shell";
 pub const TERMINAL: &str = "terminal";
-#[cfg(feature = "desktop")]
-pub const STAGE_FILES: &str = crate::stage::TOOL;
+pub const STAGE_FILES: &str = "stage_files";
 #[cfg(feature = "desktop")]
 pub const IMPORT_STAGED: &str = crate::stage::IMPORT;
 #[cfg(feature = "desktop")]
@@ -3827,7 +3826,6 @@ pub fn summary(name: &str, args: &Value) -> String {
     let arg = |key: &str| optional(args, key).unwrap_or_default().to_owned();
     match name {
         "list_workspaces" => "ワークスペース一覧を取得".into(),
-        #[cfg(feature = "desktop")]
         crate::toolbox::READ_TOOLS => format!(
             "ツールの説明を読む: {}",
             args["names"]
