@@ -7596,6 +7596,42 @@ fn the_same_bot_in_a_task_screen_pane_and_another_process_window_keeps_apart(
 }
 
 #[gpui_kit::test]
+fn a_model_chosen_for_a_profile_of_a_phone_is_saved_once(cx: &mut TestAppContext) {
+    use malakt_core::held::{away_to, Holder, LENT};
+    let _world = start(cx);
+    let owner = session(cx);
+    let holder = Holder {
+        key: "h3nd8w".into(),
+        name: "b3xv7t".into(),
+    };
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            let away = away_to(&holder).to_string();
+            let away_key = malakt_core::handover::AWAY;
+            db.store.set_setting(away_key, Some(&away)).unwrap();
+            db.store.follow_holder().unwrap();
+            db.store.set_setting(LENT, Some("1")).unwrap();
+        })
+    });
+    cx.run_until_parked();
+    let told = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = told.clone();
+    let _watch = cx.update(|cx| {
+        cx.observe(&owner, move |_, _| {
+            count.set(count.get() + 1);
+            assert!(count.get() < 100);
+        })
+    });
+    cx.update(|cx| owner.update(cx, |s, cx| s.set_model("q7xk2mvp", cx)));
+    cx.run_until_parked();
+    assert!(told.get() > 0);
+    read(cx, |s| {
+        assert_eq!(s.model(), "q7xk2mvp");
+        assert_eq!(s.error, None);
+    });
+}
+
+#[gpui_kit::test]
 fn another_process_sees_the_chosen_model_and_hands_back_its_window_state(cx: &mut TestAppContext) {
     let world = start(cx);
     let owner = session(cx);
