@@ -132,6 +132,10 @@ static EAR: Mutex<Option<Arc<Ear>>> = Mutex::new(None);
 static RESTING: AtomicBool = AtomicBool::new(false);
 static STOPS: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
 
+pub fn show_progress_faster(times: u32) {
+    live::PACE.store(times.max(1), Ordering::Relaxed);
+}
+
 fn held<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
     it.lock().unwrap_or_else(|e| e.into_inner())
 }

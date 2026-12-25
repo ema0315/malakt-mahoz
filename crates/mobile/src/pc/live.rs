@@ -5,6 +5,7 @@ use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -124,6 +125,8 @@ trait Clock: Send + Sync {
 
 struct Real;
 
+pub(super) static PACE: AtomicU32 = AtomicU32::new(1);
+
 impl Clock for Real {
     fn now(&self) -> Instant {
         Instant::now()
@@ -131,7 +134,7 @@ impl Clock for Real {
 
     fn after(&self, wait: Duration, job: Job) {
         std::thread::spawn(move || {
-            std::thread::sleep(wait);
+            std::thread::sleep(wait / PACE.load(Ordering::Relaxed));
             job();
         });
     }
@@ -706,7 +709,6 @@ mod tests {
     use super::super::desk::{alone, until, Far};
     use super::super::{connect, live};
     use super::*;
-    use std::sync::atomic::Ordering;
 
     fn opens(far: &Far, keys: &Keys) -> Arc<Live> {
         let pc: Pc = serde_json::from_value(far.row()).unwrap();

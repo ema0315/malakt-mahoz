@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext, Bounds, Entity, MouseButton, Pixels, Point, Size,
+    px, size, AnyWindowHandle, AppContext, Bounds, Entity, InputEvent, KeyDownEvent, KeyUpEvent,
+    Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Size,
     TestAppContext, WindowBounds, WindowOptions,
 };
 use malakt_mahoz::ai::{self, Session};
@@ -84,6 +85,70 @@ pub fn look(
         window.render_frame(cx);
         f(window, cx);
     });
+}
+
+pub fn draw_changed(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    window.draw(cx).clear(cx);
+}
+
+pub fn tap_at(window: &mut gpui_kit::Window, position: Point<Pixels>, cx: &mut gpui_kit::App) {
+    let (button, modifiers) = (MouseButton::Left, window.modifiers());
+    let moved = MouseMoveEvent {
+        position,
+        pressed_button: None,
+        modifiers,
+    };
+    let down = MouseDownEvent {
+        button,
+        position,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    };
+    let up = MouseUpEvent {
+        button,
+        position,
+        modifiers,
+        click_count: 1,
+    };
+    for event in [
+        moved.to_platform_input(),
+        down.to_platform_input(),
+        up.to_platform_input(),
+    ] {
+        window.dispatch_event(event, cx);
+        draw_changed(window, cx);
+    }
+}
+
+pub fn tap(
+    window: &mut gpui_kit::Window,
+    id: impl Into<gpui_kit::ElementId>,
+    cx: &mut gpui_kit::App,
+) {
+    window.render_frame(cx);
+    let id = id.into();
+    let target = window.find(id.clone());
+    assert!(target.visible(), "{id:?}");
+    tap_at(window, target.bounds().center(), cx);
+}
+
+pub fn strike(window: &mut gpui_kit::Window, key: &str, cx: &mut gpui_kit::App) {
+    window.render_frame(cx);
+    let mut keystroke = Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+    if matches!(keystroke.key.as_str(), "enter" | "tab") {
+        let down = KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        window.dispatch_event(down.to_platform_input(), cx);
+    } else {
+        keystroke = keystroke.with_simulated_ime();
+        window.dispatch_keystroke(keystroke.clone(), cx);
+    }
+    window.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+    draw_changed(window, cx);
 }
 
 pub fn visible(
@@ -319,6 +384,18 @@ pub fn frame_of(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Entity<Main
     })
 }
 
+pub fn free_port() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static TAKEN: AtomicU16 = AtomicU16::new(0);
+    let own = (std::process::id() % 1000) as u16 * 10;
+    loop {
+        let port = 20000 + (own + TAKEN.fetch_add(1, Ordering::Relaxed)) % 12000;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+}
+
 pub fn tiny_png() -> Vec<u8> {
     let mut out = Vec::new();
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 3, image::Rgb([200, 30, 30])))
@@ -367,12 +444,12 @@ pub fn read<R>(cx: &mut TestAppContext, f: impl FnOnce(&Session) -> R) -> R {
 }
 
 pub fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
-    for _ in 0..1500 {
+    for _ in 0..7500 {
         cx.run_until_parked();
         if read(cx, &f) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(2));
     }
     panic!("輩は猫である名前はまだ無: {what}");
 }

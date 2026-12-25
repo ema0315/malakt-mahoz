@@ -12,7 +12,7 @@ mod mcp;
 mod native;
 pub mod page;
 pub mod pair;
-mod pc;
+pub mod pc;
 pub mod plugins;
 mod programs;
 mod screen;
