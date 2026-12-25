@@ -5082,6 +5082,13 @@ impl Leaving {
         self.phone.ask(cx, start)
     }
 
+    fn taken(&self, said: &Value) -> String {
+        let profile = said["profile"].as_str().unwrap();
+        let at = std::path::Path::new(&self.phone.path);
+        let own = at.with_file_name(format!("{profile}.sqlite3"));
+        own.to_string_lossy().into_owned()
+    }
+
     fn away(&self) -> Option<Value> {
         malakt_core::handover::away(&Store::open(&self.pc).unwrap()).unwrap()
     }
@@ -5096,9 +5103,7 @@ fn a_profile_of_the_pc_moves_to_the_phone_and_the_pc_keeps_its_data(cx: &mut Tes
     let turn = leaving.offered(cx);
     assert_eq!(leaving.away(), None);
     let said = leaving.take(cx, turn).unwrap();
-    let profile = said["profile"].as_str().unwrap();
-    let at = std::path::Path::new(&leaving.phone.path);
-    let own = Store::open(at.with_file_name(format!("{profile}.sqlite3"))).unwrap();
+    let own = Store::open(leaving.taken(&said)).unwrap();
     let titles = |s: &Store| {
         let all = s
             .tasks(malakt_core::Scope::All, &malakt_core::TaskFilter::default())
@@ -5160,49 +5165,36 @@ fn a_profile_held_by_the_phone_is_read_on_the_pc_and_follows_the_phone(cx: &mut 
     if ran_in_its_own_process() {
         return;
     }
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("t8mz4q.sqlite3");
-    let keys = Arc::new(MemoryKeys::default());
-    start_with(cx, Store::open(&path).unwrap(), keys);
-    turn_on(cx);
-    let phone = Handset::joined(cx);
-    let mut held = Store::open(&phone.path).unwrap();
-    let pcs: Value = serde_json::from_str(&held.setting("mobile.pcs").unwrap().unwrap()).unwrap();
-    let pc = pcs[0].to_string();
-    held.set_setting(malakt_core::handover::PC, Some(&pc))
-        .unwrap();
-    held.create_task(None, &malakt_core::TaskDraft::titled("吾輩は猫である"))
-        .unwrap();
+    let leaving = Leaving::new(cx);
     assert_eq!(door(cx).feed, None);
-    let away = malakt_core::held::away_to(&malakt_core::held::Holder {
-        key: phones(cx)[0].public_key.clone(),
-        name: "h3n07f".into(),
+    let turn = leaving.offered(cx);
+    let said = leaving.take(cx, turn).unwrap();
+    until(cx, "PC が閲覧のみになる", |cx| {
+        door(cx)
+            .feed
+            .is_some_and(|feed| feed.signal == Signal::Offline)
     });
-    let mut outside = Store::open(&path).unwrap();
-    outside
-        .set_setting(malakt_core::handover::AWAY, Some(&away.to_string()))
+    let own = leaving.taken(&said);
+    let mut held = Store::open(&own).unwrap();
+    held.create_task(None, &malakt_core::TaskDraft::titled("q7xk2mvp"))
         .unwrap();
-    cx.update(|cx| {
-        db::shared(cx).update(cx, |db, cx| {
-            assert!(db.changed_outside());
-            cx.notify();
-        })
-    });
-    cx.run_until_parked();
-    assert_eq!(door(cx).feed.unwrap().signal, Signal::Offline);
-
-    phone
-        .ask(json!({"feed": "open", "secret": phone.secret, "lock": true}))
-        .unwrap();
+    let phone = &leaving.phone;
+    let ask = |input: Value| {
+        let told = malakt_mobile::request(&own, &input.to_string());
+        let told: Value = serde_json::from_str(&told).unwrap();
+        assert!(told.get("error").is_none(), "{told}");
+        told
+    };
+    let base = ask(json!({"op": "screen", "view": "base"}));
+    assert_eq!(base["feeds"], true);
+    ask(json!({"feed": "open", "secret": phone.secret, "lock": true}));
     let titled = |cx: &mut TestAppContext, title: &str| {
         cx.update(|cx| {
             let tasks = db::shared(cx).read(cx).store.all_tasks().unwrap();
             tasks.iter().any(|task| task.title == title)
         })
     };
-    until(cx, "PC にタスクが届く", |cx| {
-        titled(cx, "吾輩は猫である")
-    });
+    until(cx, "PC にタスクが届く", |cx| titled(cx, "q7xk2mvp"));
     held.create_task(None, &malakt_core::TaskDraft::titled("名前はまだ無い"))
         .unwrap();
     until(cx, "あとの変更も届く", |cx| {
@@ -5220,7 +5212,7 @@ fn a_profile_held_by_the_phone_is_read_on_the_pc_and_follows_the_phone(cx: &mut 
     });
     assert_eq!(refused, malakt_core::held::REFUSED);
 
-    phone.ask(json!({"link": "rest", "now": true})).unwrap();
+    ask(json!({"link": "rest", "now": true}));
     until(cx, "切れるとオフラインになる", |cx| {
         door(cx).feed.unwrap().signal == Signal::Offline
     });
