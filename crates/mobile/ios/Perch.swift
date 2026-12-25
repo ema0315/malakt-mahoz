@@ -13,6 +13,9 @@ struct Held: Equatable {
     private weak var page: UIScrollView?
     private var watch: NSKeyValueObservation?
     private var rest: Task<Void, Never>?
+    private(set) var lifts = 0
+    private var last = CGPoint.zero
+    private var high: CGFloat = 0
     private var chat = ""
     private var key = ""
     private var prefs: UserDefaults?
@@ -53,8 +56,13 @@ struct Held: Equatable {
         while let now = above, !(now is UIScrollView) { above = now.superview }
         guard let found = above as? UIScrollView, found !== page else { return }
         page = found
+        last = found.contentOffset
+        high = found.contentSize.height
         watch = found.observe(\.contentOffset) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.moved() }
+            MainActor.assumeIsolated {
+                self?.lifted()
+                self?.moved()
+            }
         }
     }
 
@@ -75,6 +83,17 @@ struct Held: Equatable {
         if abs(move) > 0.5 { page.contentOffset.y += move }
     }
 
+    private func left(_ page: UIScrollView) -> CGFloat {
+        page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height - page.contentOffset.y
+    }
+
+    private func lifted() {
+        guard let page else { return }
+        if page.contentSize.height == high, page.contentOffset.y < last.y - 1, left(page) > s(6) { lifts += 1 }
+        last = page.contentOffset
+        high = page.contentSize.height
+    }
+
     private func moved() {
         rest?.cancel()
         rest = Task { [weak self] in
@@ -86,8 +105,7 @@ struct Held: Equatable {
 
     private func rested() {
         guard let page, page.window != nil, !key.isEmpty else { return }
-        let left = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height - page.contentOffset.y
-        let next = left > s(6)
+        let next = left(page) > s(6)
         if away != next { away = next }
         guard next else {
             held = nil

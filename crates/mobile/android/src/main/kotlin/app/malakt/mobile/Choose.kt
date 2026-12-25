@@ -103,7 +103,7 @@ private fun Bar(wide: Float, high: Float, color: Color) = Box(Modifier.fillMaxWi
 private fun frame(high: Int, fill: Color) = Modifier.fillMaxWidth().height(u(high)).clip(RoundedCornerShape(Round.md)).background(fill).border(1.dp, C.border, RoundedCornerShape(Round.md))
 
 @Composable
-fun Themes(m: Mobile, row: JSONObject) = Wrap(gap = s(1)) {
+fun Themes(m: Mobile, row: JSONObject, saves: Boolean = true) = Wrap(gap = s(1)) {
     for (choice in row.rows("choices")) {
         val id = choice.text("id")
         val own = choice.optBoolean("own")
@@ -127,7 +127,7 @@ fun Themes(m: Mobile, row: JSONObject) = Wrap(gap = s(1)) {
             }
         }
     }
-    Tile(false, "theme-save", u(124), {
+    if (saves) Tile(false, "theme-save", u(124), {
         val names = row.rows("choices").map { it.text("name") }.toSet()
         val name = generateSequence(1) { it + 1 }.map { if (it == 1) "新しいテーマ" else "新しいテーマ $it" }.first { it !in names }
         m.act("put", "kind" to "settings", "id" to "", "key" to "presetName", "value" to name) {

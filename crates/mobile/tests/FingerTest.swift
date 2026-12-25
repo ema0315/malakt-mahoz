@@ -45,6 +45,9 @@ final class FingerTest: XCTestCase {
         guard thing("ai-promo-never").waitForExistence(timeout: 40) else { return }
         touch("ai-promo-never")
         wait("closed promo") { !thing("ai-promo-cancel").exists }
+        guard thing("first-look-done").waitForExistence(timeout: 10) else { return }
+        touch("first-look-done")
+        wait("closed first look") { !thing("first-look-done").exists }
     }
 
     @MainActor private func choose(_ name: String) {
