@@ -3418,11 +3418,10 @@ fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
         })
     };
     let settle = |cx: &mut TestAppContext| {
-        for _ in 0..200 {
+        keep_looking(Duration::from_millis(200), || {
             cx.run_until_parked();
             here.cx(cx).run_until_parked();
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        });
     };
     let shown = |cx: &mut TestAppContext| {
         cx.executor()
@@ -4487,9 +4486,11 @@ every_place_for_each!(every_place_keeps_still_under_the_pointer, keeps_still_und
     at_rest_above => Pointer::AtRest(1..5),
     at_rest_in_the_middle => Pointer::AtRest(4..9),
     at_rest_below => Pointer::AtRest(8..12),
-    at_work_above => Pointer::AtWork(1..5),
-    at_work_in_the_middle => Pointer::AtWork(4..9),
-    at_work_below => Pointer::AtWork(8..12),
+    at_work_at_the_top => Pointer::AtWork(1..4),
+    at_work_above => Pointer::AtWork(3..6),
+    at_work_in_the_middle => Pointer::AtWork(5..8),
+    at_work_below => Pointer::AtWork(7..10),
+    at_work_at_the_bottom => Pointer::AtWork(9..12),
 });
 
 fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
@@ -8978,6 +8979,12 @@ fn splits_a_thread_from_a_message_here(cx: &mut TestAppContext, spot: Spot) {
     on.executor()
         .advance_clock(std::time::Duration::from_secs(1));
     on.run_until_parked();
+    let answered = std::time::Instant::now();
+    while !found_here(cx, &here, ("ai-thread-last", row)) {
+        assert!(answered.elapsed() < Duration::from_secs(2), "{spot:?}");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(2));
+    }
     assert!(found_here(cx, &here, ("ai-thread-chip", row)), "{spot:?}");
     assert!(found_here(cx, &here, ("ai-thread-count", row)), "{spot:?}");
     assert!(found_here(cx, &here, ("ai-thread-last", row)), "{spot:?}");
@@ -9938,11 +9945,10 @@ fn continues_the_cli(cx: &mut TestAppContext, spot: Spot, from_reply: bool) {
     let first = cx.update(|cx| terms.read(cx).active_tab().map(|tab| tab.id));
     if from_reply {
         click_here(cx, &here, chip);
-        for _ in 0..100 {
+        keep_looking(Duration::from_millis(500), || {
             cx.run_until_parked();
             on.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        });
         assert_eq!(cx.update(|cx| terms.read(cx).tabs.len()), 1, "{spot:?}");
         assert_eq!(
             cx.update(|cx| terms.read(cx).active_tab().map(|tab| tab.id)),

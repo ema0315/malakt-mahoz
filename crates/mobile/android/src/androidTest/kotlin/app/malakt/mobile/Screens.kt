@@ -61,6 +61,7 @@ abstract class Screens {
             prefs.edit().putString("current", mine).putString("names", json(mine to "q8ab5n").toString()).commit()
             Main.holdHttp(true)
             Main.offersAi = false
+            Look.still = true
             startFromANewProfile()
         }
     }

@@ -82,6 +82,13 @@ fn press(terminal: &Terminal, keys: &[&str]) {
     }
 }
 
+fn press_and_wait(terminal: &Terminal, keys: &[&str], what: &str, ready: impl Fn(&str) -> bool) {
+    let (last, before) = keys.split_last().unwrap();
+    press(terminal, before);
+    terminal.write(last.as_bytes().to_vec());
+    wait(terminal, what, ready);
+}
+
 fn place(terminal: &Terminal, text: &str) -> (usize, usize) {
     let shot = terminal.snapshot();
     let wanted: Vec<char> = text.chars().collect();
@@ -107,7 +114,7 @@ fn mouse(terminal: &Terminal, action: Action, at: (usize, usize)) {
 }
 
 fn click(terminal: &Terminal, at: (usize, usize)) {
-    mouse(terminal, Action::Press, at);
+    terminal.mouse(Button::Left, Action::Press, at, &Key::default());
     mouse(terminal, Action::Release, at);
 }
 
@@ -133,18 +140,16 @@ fn panes_and_shells_stay_after_the_screen_is_closed_and_opened_again() {
     let first = desk.open();
     wait(&first, "タスクが出る", |s| s.contains("k3v8x1"));
 
-    press(&first, &[PREFIX, "v"]);
-    wait(&first, "分けたペインで中身を選べる", |s| {
+    let choices = "分けたペインで中身を選べる";
+    press_and_wait(&first, &[PREFIX, "v"], choices, |s| {
         s.contains("新しいターミナル") && s.contains("k3v8x1")
     });
-    press(&first, &["\x1b[B"; 12]);
-    press(&first, &["\x1b[A", "\r"]);
-    wait(&first, "シェルが開く", |s| {
+    let last_but_one = format!("{}\x1b[A", "\x1b[B".repeat(12));
+    press_and_wait(&first, &[&last_but_one, "\r"], "シェルが開く", |s| {
         !s.contains("新しいターミナル")
     });
-    press(&first, &["echo m9z4q", "\r"]);
     let ran = |s: &str| s.matches("m9z4q").count() >= 2;
-    wait(&first, "シェルが答える", ran);
+    press_and_wait(&first, &["echo m9z4q", "\r"], "シェルが答える", ran);
 
     press(&first, &[PREFIX, "q"]);
     closes(&first);
@@ -433,7 +438,7 @@ fn locked_desk_with_the_app_open() -> LockedDesk {
 }
 
 #[test]
-fn the_screen_opens_with_the_app_and_locks_it() {
+fn the_screen_opens_with_the_app() {
     let mut on = locked_desk_with_the_app_open();
     let terminal = on.desk.open();
     wait(&terminal, "ロック中で開く", |s| {
@@ -441,7 +446,14 @@ fn the_screen_opens_with_the_app_and_locks_it() {
     });
     on.gate.keep_open(&mut on.store, seconds()).unwrap();
     wait(&terminal, "アプリの解除で開く", task_shown);
+}
 
+#[test]
+fn the_screen_locks_the_app_and_opens_with_it_again() {
+    let mut on = locked_desk_with_the_app_open();
+    on.gate.keep_open(&mut on.store, seconds()).unwrap();
+    let terminal = on.desk.open();
+    wait(&terminal, "解除中のアプリがあればすぐ開く", task_shown);
     press(&terminal, &[PREFIX, "\x0c"]);
     wait(&terminal, "ロックできる", |s| s.contains("ロック中"));
     let turned = on.gate.turned(&on.store, true, seconds()).unwrap();
@@ -493,10 +505,10 @@ fn the_ai_settings_are_those_of_the_bot_talked_to_last() {
         s.contains(&shown)
     });
     click(&terminal, place(&terminal, "k3v8x1"));
-    press(&terminal, &["\x7f"; 6]);
-    press(&terminal, &["m9z4q", "\r"]);
     let shown = format!("m9z4q · {}", bot.name);
-    wait(&terminal, "変えたモデルが出る", |s| {
+    let erase = "\x7f".repeat(6);
+    let keys = [erase.as_str(), "m9z4q", "\r"];
+    press_and_wait(&terminal, &keys, "変えたモデルが出る", |s| {
         s.contains(&shown)
     });
     let saved = store.setting("ai.bot.ai").unwrap().unwrap();
@@ -573,10 +585,8 @@ fn a_model_being_typed_goes_to_the_bot_it_was_opened_for() {
         s.contains("メッセージ")
     });
     click(&terminal, place(&terminal, "ターミナル版"));
-    press(&terminal, &["\r"]);
-    wait(&terminal, "閉じると最後の bot に替わる", |s| {
-        s.contains("h3vz8n · w5t2n6")
-    });
+    let last = "閉じると最後の bot に替わる";
+    press_and_wait(&terminal, &["\r"], last, |s| s.contains("h3vz8n · w5t2n6"));
     let saved = store.setting("ai.bot.ai").unwrap().unwrap();
     let saved: Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved[&first.id]["model"], "k3v8x1m9z4q");

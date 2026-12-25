@@ -23,6 +23,8 @@ const SETTINGS_OF_OLD_DESKTOP_VERSIONS: &[&str] = &["setting_keys"];
 const NOT_SHOWN_ON_THE_DESKTOP: &[&str] = &["listed_open_counts", "usage"];
 
 const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
+    ("ai_skill", "ai_skills"),
+    ("catch_rule", "catch_rules"),
     ("claim_routine", "finish_due_routine"),
     ("comments_changed_since", "add_comment"),
     ("comments_imported", "add_comment"),
@@ -40,6 +42,7 @@ const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
     ("set_reminders_enabled", "sync_agenda"),
     ("set_task_status", "update_task"),
     ("sweep_repeats", "make_due_tasks"),
+    ("take_check_in", "begin_check_in"),
 ];
 
 const DONE_IN_SHARED_CODE: &[(&str, &str, &[&str])] = &[
@@ -48,6 +51,7 @@ const DONE_IN_SHARED_CODE: &[(&str, &str, &[&str])] = &[
         "runs::repeat(",
         &["fail_repeat_ai", "finish_repeat_ai", "take_repeat_ai"],
     ),
+    ("../core/src/catch/missed.rs", "missed(", &["file_path"]),
     (
         "../core/src/put.rs",
         "put::drop(",
@@ -106,7 +110,8 @@ fn uses(code: &str, name: &str) -> bool {
 
 #[test]
 fn what_the_desktop_does_with_the_data_is_done_on_the_phone() {
-    let (core, desktop, phone) = (read("../core/src"), read("src"), read("../mobile/src"));
+    let (core, desktop) = (read("../core/src"), read("src"));
+    let phone = read("../screens/src") + &read("../mobile/src");
     let desktop = desktop.replace("this.", "").replace("self.", "");
     let missing: BTreeSet<&str> = operations(&core)
         .into_iter()
