@@ -294,7 +294,7 @@ struct ArtifactPage: View {
             Spacer(minLength: 0)
             Btn(icon: "pencil", fill: .ghost, size: .s, tip: "編集", tag: "edit-artifact", enabled: m.writes, on: page.editing) { edit() }
             TrafficButton(m: m, traffic: m.traffic(id))
-            Btn(icon: "history", fill: .ghost, size: .s, tip: "版の履歴", place: versions)
+            Btn(icon: "history", fill: .ghost, size: .s, tip: "版の履歴", enabled: !page.choices("version").isEmpty, place: versions)
             Btn(icon: "file-down", fill: .ghost, size: .s, tip: "ダウンロード") { m.downloadArtifact(id) }
             Btn(icon: "trash", fill: .ghost, size: .s, tip: "削除") { m.deleteArtifact(id, page.values["title"] ?? "", then: leave) }
         }
