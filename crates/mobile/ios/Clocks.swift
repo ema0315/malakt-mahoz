@@ -664,6 +664,7 @@ private struct Flash: View {
 struct Rounds: Equatable {
     let done: Int
     let all: Int
+    let worked: String
 }
 
 struct ClockFace: View {
@@ -676,6 +677,7 @@ struct ClockFace: View {
     var change: (() -> Void)? = nil
     var editor: ((TimeStyle) -> AnyView)? = nil
     @Environment(\.look) private var look
+    @Environment(\.layers) private var layers
 
     var body: some View {
         let _ = look
@@ -764,8 +766,7 @@ struct ClockFace: View {
                     else { Circle().strokeBorder(C.border, lineWidth: 1).frame(width: u(7), height: u(7)) }
                 }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: "\(rounds.done) / \(rounds.all) 回"))
+            .tap("rounds", label: "\(rounds.done) / \(rounds.all) 回　\(rounds.worked)", hold: { layers?.tip(rounds.worked, $0) }, at: { layers?.tip(rounds.worked, $0) })
         }
     }
 
@@ -1088,7 +1089,7 @@ struct PomodoroPage: View {
             if state.has("focusFace") {
                 ClockFace(
                     face: state.text("focusFace"), base: moment, status: state.text("phase") + (run == "paused" ? "（一時停止中）" : ""),
-                    rounds: Rounds(done: min(state.int("done"), state.int("rounds")), all: state.int("rounds")), flash: clock.flash, art: music.art
+                    rounds: Rounds(done: min(state.int("done"), state.int("rounds")), all: state.int("rounds"), worked: state.text("worked")), flash: clock.flash, art: music.art
                 )
             } else { Spacer(minLength: 0) }
             FocusTask(m: m, id: state.text("task")) { page = "tasks" }

@@ -19,6 +19,8 @@ use malakt_ai::wire::{self, Media, Reply, ToolCall, Turn, Wire};
 use malakt_ai::{clip_tail, tools, Effort, Provider, MAX_TOOL_OUTPUT_CHARS};
 use malakt_core::botcall::{not_for_me, NOT_FOR_ME};
 use malakt_core::bots::AiBot;
+use malakt_core::chats::{self, clip as clip_chars, key as chat_key, TITLE_CHARS};
+pub use malakt_core::chats::{ThreadInfo, ThreadOf};
 use serde_json::Value;
 
 use crate::db::{self, Db};
@@ -28,87 +30,15 @@ pub mod mirror;
 pub use mirror::Cmd;
 
 const MAX_SHELL_LINES: usize = 4000;
-const MAX_WATCH_LINKS: usize = 50;
 const MAX_WATCH_CHARS: usize = 4000;
 pub use malakt_core::prefs::WATCH_MINUTES;
 const WATCH_TICK: std::time::Duration = std::time::Duration::from_secs(60);
-const WATCH_LAST_SETTING: &str = "ai.watch.last";
+pub use malakt_ai::watched::Watch;
+use malakt_ai::watched::{self, link_text, Round, Watched};
 
 const BROWSER_LINKS_SETTING: &str = "ai.links.browser";
 const SLACK_BROWSER_SETTING: &str = "ai.links.slack_browser";
 pub use malakt_core::prefs::WATCH_INSTRUCTION as DEFAULT_WATCH_INSTRUCTION;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Watch {
-    pub enabled: bool,
-    pub minutes: u32,
-    pub instruction: String,
-}
-
-impl Default for Watch {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            minutes: 1440,
-            instruction: DEFAULT_WATCH_INSTRUCTION.to_owned(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum Watched {
-    GitHub(Link),
-    Forge(forge::Link),
-}
-
-impl Watched {
-    fn url(&self) -> String {
-        match self {
-            Self::GitHub(link) => link.url(),
-            Self::Forge(link) => link.url(),
-        }
-    }
-}
-
-type WatchTarget = (Watched, Vec<(String, String)>);
-
-fn watch_targets(store: &malakt_core::Store) -> Result<Vec<WatchTarget>, String> {
-    let filter = malakt_core::TaskFilter {
-        open_only: true,
-        ..Default::default()
-    };
-    let mut tasks = store
-        .tasks(malakt_core::Scope::All, &filter)
-        .map_err(|e| format!("タスクを読めませんでした: {e}"))?;
-    tasks.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
-    let mut targets: Vec<WatchTarget> = Vec::new();
-    for task in tasks {
-        let text = link_text(&task);
-        let links = github::find_links(&text)
-            .into_iter()
-            .filter(|link| matches!(link.kind, github::Kind::Issue(_) | github::Kind::Pull(_)))
-            .map(Watched::GitHub)
-            .chain(
-                forge::find_links(&text)
-                    .into_iter()
-                    .filter(forge::Link::watchable)
-                    .map(Watched::Forge),
-            );
-        for link in links {
-            let entry = (task.id.clone(), task.title.clone());
-            match targets.iter().position(|(l, _)| *l == link) {
-                Some(ix) => {
-                    if !targets[ix].1.contains(&entry) {
-                        targets[ix].1.push(entry);
-                    }
-                }
-                None if targets.len() < MAX_WATCH_LINKS => targets.push((link, vec![entry])),
-                None => {}
-            }
-        }
-    }
-    Ok(targets)
-}
 
 const UI_SETTING: &str = "ai.ui";
 const UI_VERSION: u64 = 2;
@@ -132,13 +62,11 @@ const EFFORTS_SETTING: &str = "ai.efforts";
 const CURSOR_PARAMS_SETTING: &str = "ai.cursor_params";
 const LEGACY_EFFORT_SETTING: &str = "ai.effort";
 const MAX_MODEL_NAMES: usize = 300;
-const CHATS_SETTING: &str = "ai.chats";
 const BOT_SETTING: &str = "ai.bot";
 const BOT_AI_SETTING: &str = "ai.bot.ai";
 const ROUTINE_AI_SETTING: &str = "ai.routine.ai";
 const RUNS_SETTING: &str = "ai.runs";
 const RUN_LOG_LINES: usize = 40;
-const MAX_TITLE_CHARS: usize = 40;
 
 pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と明日が期限のタスク、期限を過ぎたタスク、\
 進んでいないタスクをツールで読み、ユーザーに今日伝えたいことを 3 文までで書いてください。\
@@ -498,10 +426,6 @@ fn routine_prompt(name: &str, prompt: &str) -> String {
     )
 }
 
-fn chat_key(id: &str) -> String {
-    format!("ai.chat.{id}")
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatInfo {
     pub id: String,
@@ -514,21 +438,33 @@ pub struct ChatInfo {
     pub preview: SharedString,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadOf {
-    pub chat: String,
-    pub at: usize,
+impl From<chats::Row> for ChatInfo {
+    fn from(row: chats::Row) -> Self {
+        Self {
+            id: row.id,
+            title: row.title.into(),
+            task: row.task,
+            bot: row.bot,
+            comment: row.comment,
+            updated: row.updated,
+            preview: row.preview.into(),
+        }
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadInfo {
-    pub id: String,
-    pub of: ThreadOf,
-    pub bot: Option<String>,
-    pub replies: usize,
-    pub updated: i64,
-    #[serde(default)]
-    pub failed: bool,
+impl From<&ChatInfo> for chats::Row {
+    fn from(info: &ChatInfo) -> Self {
+        Self {
+            id: info.id.clone(),
+            title: info.title.to_string(),
+            task: info.task.clone(),
+            bot: info.bot.clone(),
+            comment: info.comment.clone(),
+            updated: info.updated,
+            preview: info.preview.to_string(),
+            rest: Default::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -554,8 +490,6 @@ fn thread_replies(items: &[Item]) -> usize {
         .count()
 }
 
-const THREADS_SETTING: &str = "ai.threads";
-
 pub fn thread_note(items: &[Item], at: usize) -> String {
     let said = |item: &Item| match item {
         Item::User(text) => Some((true, text.to_string())),
@@ -566,21 +500,8 @@ pub fn thread_note(items: &[Item], at: usize) -> String {
     malakt_ai::tools::thread_note(&before, items.get(at).and_then(said))
 }
 
-const MAX_PREVIEW_CHARS: usize = 80;
 fn chat_preview(items: &[Item]) -> SharedString {
-    items
-        .iter()
-        .rev()
-        .find_map(|item| match item {
-            Item::User(text) | Item::Assistant(text) => text
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .map(|line| clip_chars(line, MAX_PREVIEW_CHARS)),
-            _ => None,
-        })
-        .unwrap_or_default()
-        .into()
+    chats::preview(items.iter().map(item_json)).into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -780,16 +701,6 @@ fn asked_note(from: &str, user: Option<&str>) -> String {
     )
 }
 
-fn clip_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_owned()
-    } else {
-        let mut out: String = text.chars().take(max).collect();
-        out.push('…');
-        out
-    }
-}
-
 pub const UNSENT_EMPTY: &str = "未入力";
 pub const UNSENT_LOCKED: &str = "ロック中";
 pub const UNSENT_LOADING: &str = "ファイルの読み込み中";
@@ -856,17 +767,6 @@ impl Fetch {
             Self::Slack(link) => link.url(),
         }
     }
-}
-
-fn link_text(task: &malakt_core::Task) -> String {
-    let mut text = task.title.clone();
-    for url in &task.urls {
-        text.push('\n');
-        text.push_str(url);
-    }
-    text.push('\n');
-    text.push_str(&task.description);
-    text
 }
 
 fn find_sources(text: &str) -> Vec<Fetch> {
@@ -2297,11 +2197,11 @@ impl Session {
         let auto_run;
         let ui: SavedUi;
         let chat: Option<Value>;
-        let mut chats = Vec::new();
+        let chats: Vec<ChatInfo>;
         let mut threads: Vec<ThreadInfo> = Vec::new();
         let mut model_names = HashMap::new();
         let mut listed_cache: HashMap<String, Listed> = HashMap::new();
-        let mut current = None;
+        let current: Option<String>;
         let bot;
         let mut legacy_chat = false;
         let mut runs = Vec::new();
@@ -2449,33 +2349,15 @@ impl Session {
             {
                 model_names = names;
             }
-            if let Some(saved) = read(THREADS_SETTING) {
-                match serde_json::from_str(&saved) {
-                    Ok(list) => threads = list,
-                    Err(e) => {
-                        threads_error =
-                            Some(format!("スレッドの一覧を読めませんでした: {e}").into())
-                    }
+            match chats::threads(store) {
+                Ok(list) => threads = list,
+                Err(e) => {
+                    threads_error = Some(format!("スレッドの一覧を読めませんでした: {e}").into())
                 }
             }
-            if let Some(index) =
-                read(CHATS_SETTING).and_then(|v| serde_json::from_str::<Value>(&v).ok())
-            {
-                current = index["current"].as_str().map(str::to_owned);
-                for v in index["chats"].as_array().into_iter().flatten() {
-                    if let Some(id) = v["id"].as_str() {
-                        chats.push(ChatInfo {
-                            id: id.to_owned(),
-                            title: v["title"].as_str().unwrap_or_default().to_owned().into(),
-                            task: v["task"].as_str().map(str::to_owned),
-                            bot: v["bot"].as_str().map(str::to_owned),
-                            comment: v["comment"].as_str().map(str::to_owned),
-                            updated: v["updated"].as_i64().unwrap_or(0),
-                            preview: v["preview"].as_str().unwrap_or_default().to_owned().into(),
-                        });
-                    }
-                }
-            }
+            let index = chats::index(store).unwrap_or_default();
+            current = index.current;
+            chats = index.chats.into_iter().map(ChatInfo::from).collect();
             let saved = match &current {
                 Some(id) => read(&chat_key(id)),
                 None => {
@@ -2529,17 +2411,7 @@ impl Session {
             track = read("ai.track").as_deref() != Some("0");
             browser_links = read(BROWSER_LINKS_SETTING).as_deref() == Some("1");
             slack_browser = read(SLACK_BROWSER_SETTING).as_deref() == Some("1");
-            let defaults = Watch::default();
-            watch = Watch {
-                enabled: read("ai.watch.enabled").as_deref() != Some("0"),
-                minutes: read("ai.watch.minutes")
-                    .and_then(|v| v.parse().ok())
-                    .filter(|m| WATCH_MINUTES.contains(m))
-                    .unwrap_or(defaults.minutes),
-                instruction: read("ai.watch.instruction")
-                    .filter(|v| !v.trim().is_empty())
-                    .unwrap_or(defaults.instruction),
-            };
+            watch = Watch::read(store, true).unwrap_or_default();
             (provider, effort, efforts, models, coordinators)
         };
         if threads_error.is_some() {
@@ -2957,48 +2829,22 @@ impl Session {
         if self.worker {
             return true;
         }
-        let chats: Vec<Value> = self
-            .chats
-            .iter()
-            .map(|c| {
-                serde_json::json!({
-                    "id": c.id, "title": c.title, "task": c.task, "bot": c.bot,
-                    "comment": c.comment, "updated": c.updated, "preview": c.preview,
-                })
-            })
-            .collect();
         let current = self
             .front
             .as_deref()
             .or(self.locked_chat.as_ref().map(|locked| locked.id.as_str()))
             .unwrap_or(&self.conversation);
-        let index = serde_json::json!({"current": current, "chats": chats}).to_string();
-        self.save_setting(CHATS_SETTING, &index, cx)
+        let index = chats::Index {
+            current: Some(current.to_owned()),
+            chats: self.chats.iter().map(chats::Row::from).collect(),
+        };
+        self.keep(cx, |store| chats::save_index(store, &index))
     }
 
     fn chat_title(&self) -> SharedString {
         match &self.chat_task {
             Some((_, title)) => title.clone(),
-            None => self
-                .items
-                .iter()
-                .find_map(|item| match item {
-                    Item::User(text) => Some(clip_chars(
-                        text.lines().next().unwrap_or_default(),
-                        MAX_TITLE_CHARS,
-                    )),
-                    _ => None,
-                })
-                .or_else(|| {
-                    self.items.iter().find_map(|item| match item {
-                        Item::Files(files) => {
-                            files.first().map(|f| clip_chars(&f.name, MAX_TITLE_CHARS))
-                        }
-                        _ => None,
-                    })
-                })
-                .unwrap_or_else(|| "新しいチャット".to_owned())
-                .into(),
+            None => chats::title(self.items.iter().map(item_json)).into(),
         }
     }
 
@@ -3494,10 +3340,7 @@ impl Session {
         });
         let title = match &after {
             Some(after) => after.title(),
-            None => clip_chars(
-                queued.text.lines().next().unwrap_or_default(),
-                MAX_TITLE_CHARS,
-            ),
+            None => clip_chars(queued.text.lines().next().unwrap_or_default(), TITLE_CHARS),
         };
         self.parallel.push(Parallel {
             session: worker,
@@ -3704,15 +3547,7 @@ impl Session {
     }
 
     fn save_threads(&mut self, threads: Vec<ThreadInfo>, cx: &mut Context<Self>) -> bool {
-        let json = match serde_json::to_string(&threads) {
-            Ok(json) => json,
-            Err(e) => {
-                self.error = Some(format!("スレッドの一覧を保存できませんでした: {e}").into());
-                cx.notify();
-                return false;
-            }
-        };
-        if !self.save_setting(THREADS_SETTING, &json, cx) {
+        if !self.keep(cx, |store| chats::save_threads(store, &threads)) {
             return false;
         }
         self.threads = threads;
@@ -4615,7 +4450,7 @@ impl Session {
                 let observe = cx.observe(&worker, |this, worker, cx| {
                     this.parallel_changed(&worker, cx)
                 });
-                let head = clip_chars(message.lines().next().unwrap_or_default(), MAX_TITLE_CHARS);
+                let head = clip_chars(message.lines().next().unwrap_or_default(), TITLE_CHARS);
                 self.parallel.push(Parallel {
                     session: worker,
                     title: format!("{}: {head}", bot.name).into(),
@@ -5612,44 +5447,8 @@ impl Session {
     }
 
     fn chat_json(&self) -> String {
-        let mut turns: Vec<Value> = Vec::new();
-        let mut start = self.turns.len();
-        for (ix, turn) in self.turns.iter().enumerate().rev() {
-            let value = match turn {
-                Turn::User(text) => serde_json::json!({"k": "user", "t": text}),
-                Turn::Files(parts) => serde_json::json!({
-                    "k": "files",
-                    "files": parts.iter().map(FilePart::to_json).collect::<Vec<_>>(),
-                }),
-                Turn::Assistant { text, calls, raw } => {
-                    let mut value = serde_json::json!({
-                        "k": "assistant",
-                        "t": text,
-                        "calls": calls.iter().map(|c| serde_json::json!({
-                            "id": c.id, "name": c.name, "args": c.args,
-                        })).collect::<Vec<_>>(),
-                    });
-                    if let Some((wire, raw)) = raw {
-                        value["raw"] = serde_json::json!({"wire": wire, "v": raw});
-                    }
-                    value
-                }
-                Turn::Tool {
-                    id,
-                    name,
-                    output,
-                    is_error,
-                } => serde_json::json!({
-                    "k": "tool", "id": id, "name": name, "t": output, "e": is_error,
-                }),
-            };
-            turns.push(value);
-            if matches!(turn, Turn::User(_) | Turn::Files(_)) {
-                start = ix;
-            }
-        }
-        turns.reverse();
-        let turns = turns.split_off(turns.len() - (self.turns.len() - start));
+        let turns: Vec<_> = self.turns.iter().map(Turn::saved).collect();
+        let turns = chats::from_first_ask(&turns);
         let waiting = self.waiting_lasts();
         let items: Vec<Value> = self
             .items
@@ -5657,27 +5456,24 @@ impl Session {
             .enumerate()
             .map(|(ix, item)| {
                 let mut value = item_json(item);
-                if let Some(at) = self.item_times.get(&ix) {
-                    value["at"] = (*at).into();
+                let reactions = self.reactions.get(&ix).into_iter().flatten();
+                chats::Marks {
+                    at: self.item_times.get(&ix).copied(),
+                    span: self
+                        .tool_spans
+                        .get(&ix)
+                        .and_then(|(start, end)| Some((*start, (*end)?))),
+                    edited: self.edited.contains(&ix),
+                    unread: self.unread.contains(&ix) || waiting.contains(&ix),
+                    from: self.asked.get(&ix).map(ToString::to_string),
+                    reactions: reactions
+                        .map(|r| chats::Reaction {
+                            emoji: r.emoji.to_string(),
+                            by_bot: r.by_bot,
+                        })
+                        .collect(),
                 }
-                if let Some((start, Some(end))) = self.tool_spans.get(&ix) {
-                    value["span"] = serde_json::json!([start, end]);
-                }
-                if self.edited.contains(&ix) {
-                    value["ed"] = true.into();
-                }
-                if self.unread.contains(&ix) || waiting.contains(&ix) {
-                    value["un"] = true.into();
-                }
-                if let Some(from) = self.asked.get(&ix) {
-                    value["from"] = from.as_ref().into();
-                }
-                if let Some(list) = self.reactions.get(&ix).filter(|l| !l.is_empty()) {
-                    value["r"] = list
-                        .iter()
-                        .map(|r| serde_json::json!({"e": r.emoji.as_ref(), "bot": r.by_bot}))
-                        .collect();
-                }
+                .put(&mut value);
                 value
             })
             .collect();
@@ -5698,75 +5494,37 @@ impl Session {
     }
 
     fn load_chat(&mut self, chat: &Value) {
-        let text = |v: &Value| v["t"].as_str().unwrap_or_default().to_owned();
         let shelf = Shelf::new(self.config.files.clone());
         for v in chat["items"].as_array().into_iter().flatten() {
-            if let Some(at) = v["at"].as_i64() {
-                self.item_times.insert(self.items.len(), at);
+            let (ix, marks) = (self.items.len(), chats::Marks::of(v));
+            if let Some(at) = marks.at {
+                self.item_times.insert(ix, at);
             }
-            if let (Some(start), Some(end)) = (v["span"][0].as_i64(), v["span"][1].as_i64()) {
-                self.tool_spans.insert(self.items.len(), (start, Some(end)));
+            if let Some((start, end)) = marks.span {
+                self.tool_spans.insert(ix, (start, Some(end)));
             }
-            let reactions: Vec<Reaction> = v["r"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|r| {
-                    Some(Reaction {
-                        emoji: r["e"].as_str()?.to_owned().into(),
-                        by_bot: r["bot"].as_bool().unwrap_or(false),
-                    })
-                })
-                .collect();
-            if !reactions.is_empty() {
-                self.reactions.insert(self.items.len(), reactions);
+            if !marks.reactions.is_empty() {
+                let reactions = marks.reactions.into_iter().map(|r| Reaction {
+                    emoji: r.emoji.into(),
+                    by_bot: r.by_bot,
+                });
+                self.reactions.insert(ix, reactions.collect());
             }
-            if v["ed"].as_bool() == Some(true) {
-                self.edited.insert(self.items.len());
+            if marks.edited {
+                self.edited.insert(ix);
             }
-            if v["un"].as_bool() == Some(true) {
-                self.unread.insert(self.items.len());
+            if marks.unread {
+                self.unread.insert(ix);
             }
-            if let Some(from) = v["from"].as_str() {
-                self.asked.insert(self.items.len(), from.to_owned().into());
+            if let Some(from) = marks.from {
+                self.asked.insert(ix, from.into());
             }
             self.items.push(item_from(v));
         }
-        for v in chat["turns"].as_array().into_iter().flatten() {
-            self.turns.push(match v["k"].as_str() {
-                Some("user") => Turn::User(text(v)),
-                Some("files") => Turn::Files(
-                    v["files"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|f| shelf.load(f))
-                        .collect(),
-                ),
-                Some("assistant") => Turn::Assistant {
-                    text: text(v),
-                    calls: v["calls"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|c| ToolCall {
-                            id: c["id"].as_str().unwrap_or_default().to_owned(),
-                            name: c["name"].as_str().unwrap_or_default().to_owned(),
-                            args: c["args"].clone(),
-                        })
-                        .collect(),
-                    raw: serde_json::from_value::<Wire>(v["raw"]["wire"].clone())
-                        .ok()
-                        .map(|wire| (wire, v["raw"]["v"].clone())),
-                },
-                _ => Turn::Tool {
-                    id: v["id"].as_str().unwrap_or_default().to_owned(),
-                    name: v["name"].as_str().unwrap_or_default().to_owned(),
-                    output: text(v),
-                    is_error: v["e"].as_bool().unwrap_or(false),
-                },
-            });
-        }
+        let turns = chats::turns(chat).filter_map(|turn| {
+            Turn::restored(turn, |f| Some(f.iter().map(|f| shelf.load(f)).collect()))
+        });
+        self.turns.extend(turns);
         self.context_used = chat["ctx"].as_u64();
         self.squeezed = chat["sq"].as_u64().unwrap_or(0) as usize;
         self.context_parts = chat["ctxp"]
@@ -7976,22 +7734,11 @@ impl Session {
     }
 
     fn watch_last(&self, cx: &App) -> Option<i64> {
-        self.db
-            .read(cx)
-            .store
-            .setting(WATCH_LAST_SETTING)
-            .ok()
-            .flatten()
-            .and_then(|v| v.parse().ok())
+        watched::last(&self.db.read(cx).store)
     }
 
     fn watch_due(&self, cx: &App) -> bool {
-        if !self.watch.enabled {
-            return false;
-        }
-        let interval = i64::from(self.watch.minutes) * 60;
-        self.watch_last(cx)
-            .is_none_or(|last| self.watch_now(cx) - last >= interval)
+        self.watch.due(self.watch_last(cx), self.watch_now(cx))
     }
 
     pub fn check_github(&mut self, cx: &mut Context<Self>) -> bool {
@@ -8009,7 +7756,7 @@ impl Session {
     fn check_github_now(&mut self, cx: &mut Context<Self>) -> bool {
         let now = self.watch_now(cx);
         let last = self.watch_last(cx);
-        if !self.save_setting(WATCH_LAST_SETTING, &now.to_string(), cx) {
+        if !self.save_setting(watched::LAST, &now.to_string(), cx) {
             return false;
         }
         self.begin_auto(RunKind::Watch, Vec::new());
@@ -8214,114 +7961,53 @@ impl Session {
                 now_label()
             ));
         }
-        let (targets, mut seen) = this
-            .read_with(cx, |s, cx| {
-                let store = &s.db.read(cx).store;
-                let seen: HashMap<String, Value> = store
-                    .setting("ai.watch.seen")
-                    .map_err(|e| format!("前回の結果を読めませんでした: {e}"))?
-                    .and_then(|v| serde_json::from_str(&v).ok())
-                    .unwrap_or_default();
-                Ok::<_, String>((watch_targets(store)?, seen))
-            })
+        let mut round = this
+            .read_with(cx, |s, cx| Round::begin(&s.db.read(cx).store, last))
             .map_err(gone)??;
-
-        let mut changed = Vec::new();
-        let mut failed = Vec::new();
-        let mut now: HashMap<String, Value> = HashMap::new();
+        let targets = round.targets.clone();
         let only_github = targets
             .iter()
-            .all(|(watched, _)| matches!(watched, Watched::GitHub(_)));
+            .all(|(link, _)| matches!(link, Watched::GitHub(_)));
         let mut no_gh = false;
-        for (watched, tasks) in &targets {
-            let url = watched.url();
-            let read = match watched {
+        for target in &targets {
+            let read = match &target.0 {
                 Watched::GitHub(_) if no_gh => Err(WatchError::NoGh),
                 Watched::GitHub(link) => Self::watch_read(this, &config, link, cx).await,
                 Watched::Forge(link) => Self::watch_read_forge(this, &config, link, cx)
                     .await
                     .map_err(WatchError::Link),
             };
-            match read {
-                Ok(snapshot) => {
-                    let progress = match seen.get(&url).and_then(watch::Mark::from_json) {
-                        Some(mark) => snapshot.since(&mark),
-                        None => snapshot.after(last),
-                    };
-                    if let Some(progress) = progress {
-                        let github = matches!(watched, Watched::GitHub(_));
-                        changed.push((url.clone(), tasks.clone(), progress, github));
-                    }
-                    now.insert(url, snapshot.mark().to_json());
-                }
+            let read = match read {
                 Err(WatchError::NoGh) if only_github => return Err(NO_GH.into()),
-                Err(error) => {
-                    let error = match error {
-                        WatchError::NoGh => {
-                            no_gh = true;
-                            NO_GH.to_owned()
-                        }
-                        WatchError::Link(error) => error,
-                    };
-                    if let Some(old) = seen.remove(&url) {
-                        now.insert(url.clone(), old);
-                    }
-                    failed.push(format!("{url}: {error}"));
+                Err(WatchError::NoGh) => {
+                    no_gh = true;
+                    Err(NO_GH.to_owned())
                 }
-            }
+                Err(WatchError::Link(error)) => Err(error),
+                Ok(snapshot) => Ok(snapshot),
+            };
+            round.told(target, read);
         }
-        let json = serde_json::to_string(&now).map_err(|e| e.to_string())?;
         this.update(cx, |s, cx| {
-            s.db.update(cx, |db, _| {
-                db.store.set_setting("ai.watch.seen", Some(&json))
-            })
-            .map_err(|e| format!("チェック結果を保存できませんでした: {e}"))
+            s.db.update(cx, |db, _| round.keep(&mut db.store))
         })
         .map_err(gone)??;
 
-        let mut status = format!(
-            "{} にチェックしました。リンク {} 件中、進展 {} 件。",
-            now_label(),
-            targets.len(),
-            changed.len()
-        );
-        if !failed.is_empty() {
-            status.push_str(&format!(" 取得できなかったもの: {}", failed.join(" / ")));
-        }
-        if changed.is_empty() {
+        let status = round.status(&now_label());
+        let Some(message) = round.message(me.as_deref(), &instruction) else {
             return Ok(status);
-        }
-
-        let me_note = match me.as_ref().filter(|_| changed.iter().any(|c| c.3)) {
-            Some(login) => format!("「自分」はユーザー本人（GitHub の @{login}）です。\n"),
-            None => String::new(),
         };
-        let mut message = format!(
-            "（アプリの定期チェックからの自動のメッセージです）\n\
-             タスクに書かれている issue とプルリクエストのリンクに、前回のチェックから進展がありました。\n{me_note}\n指示: {instruction}\n"
-        );
-        for (url, tasks, progress, github) in &changed {
-            message.push_str(&format!("\n## {url}\n関連するタスク:\n"));
-            for (id, title) in tasks {
-                message.push_str(&format!("- {title}（id: {id}）\n"));
-            }
-            let me = me.as_deref().filter(|_| *github);
-            message.push_str(&progress.describe(me, |secs| {
-                malakt_core::view::format_datetime(secs.saturating_mul(1000))
-            }));
-        }
-        let urls: Vec<&str> = changed.iter().map(|(url, ..)| url.as_str()).collect();
         this.update(cx, |s, cx| {
             s.watch_status = Some(status.clone().into());
-            s.auto_tasks = changed
-                .iter()
-                .flat_map(|(_, tasks, ..)| tasks.iter())
-                .map(|(id, title)| (id.clone(), title.clone().into()))
+            s.auto_tasks = round
+                .tasks()
+                .into_iter()
+                .map(|(id, title)| (id, title.into()))
                 .collect();
             s.items.push(Item::Notice(
                 format!(
                     "定期チェック: {} に進展がありました。AI がタスクにコメントします。",
-                    urls.join("、")
+                    round.urls().join("、")
                 )
                 .into(),
             ));
@@ -8428,9 +8114,15 @@ impl Session {
     }
 
     fn save_setting(&mut self, key: &str, value: &str, cx: &mut Context<Self>) -> bool {
-        let result = self
-            .db
-            .update(cx, |db, _| db.store.set_setting(key, Some(value)));
+        self.keep(cx, |store| store.set_setting(key, Some(value)))
+    }
+
+    fn keep(
+        &mut self,
+        cx: &mut Context<Self>,
+        write: impl FnOnce(&mut malakt_core::Store) -> malakt_core::Result<()>,
+    ) -> bool {
+        let result = self.db.update(cx, |db, _| write(&mut db.store));
         match result {
             Ok(()) => {
                 self.error = None;

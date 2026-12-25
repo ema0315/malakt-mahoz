@@ -261,67 +261,6 @@ impl Link {
         ]
     }
 
-    pub fn api_requests(&self) -> Vec<String> {
-        match self.service {
-            Service::Bitbucket => {
-                let base = format!(
-                    "https://api.bitbucket.org/2.0/repositories/{}",
-                    self.repo_path()
-                );
-                match &self.kind {
-                    Kind::Repo | Kind::Path { .. } => vec![base],
-                    Kind::Issue(n) => vec![
-                        format!("{base}/issues/{n}"),
-                        format!("{base}/issues/{n}/comments?pagelen=100&sort=-created_on"),
-                    ],
-                    Kind::Pull(n) => vec![
-                        format!("{base}/pullrequests/{n}"),
-                        format!("{base}/pullrequests/{n}/comments?pagelen=100&sort=-created_on"),
-                    ],
-                    Kind::File { reference, path } => {
-                        vec![format!(
-                            "{base}/src/{}/{}",
-                            encode(reference),
-                            encode_path(path)
-                        )]
-                    }
-                    Kind::Commit(sha) => vec![format!("{base}/diff/{sha}")],
-                }
-            }
-            Service::BitbucketServer => {
-                let (project, repo) = (encode(&self.parts[0]), encode(&self.parts[1]));
-                let base = format!(
-                    "{}/rest/api/1.0/projects/{project}/repos/{repo}",
-                    self.origin
-                );
-                match &self.kind {
-                    Kind::Repo | Kind::Path { .. } | Kind::Issue(_) => vec![base],
-                    Kind::Pull(n) => vec![
-                        format!("{base}/pull-requests/{n}"),
-                        format!("{base}/pull-requests/{n}/activities?limit=100"),
-                    ],
-                    Kind::File { reference, path } => {
-                        let at = if reference.is_empty() {
-                            String::new()
-                        } else {
-                            format!("?at={}", encode(reference))
-                        };
-                        vec![format!(
-                            "{}/projects/{project}/repos/{repo}/raw/{}{at}",
-                            self.origin,
-                            encode_path(path)
-                        )]
-                    }
-                    Kind::Commit(sha) => vec![
-                        format!("{base}/commits/{sha}"),
-                        format!("{base}/commits/{sha}/diff?contextLines=3"),
-                    ],
-                }
-            }
-            _ => Vec::new(),
-        }
-    }
-
     pub fn public_requests(&self) -> Vec<String> {
         match self.service {
             Service::GitLab => {
