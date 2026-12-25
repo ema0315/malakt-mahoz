@@ -54,6 +54,7 @@ pub struct Message {
     pub place: String,
     pub workspace: Option<String>,
     pub mark: Option<String>,
+    pub rewrites: Option<String>,
     pub errand: Option<Errand>,
 }
 
@@ -427,6 +428,10 @@ impl Room {
                 .into_iter()
                 .filter(|item| result(item).is_some_and(|chat| !known.contains(&chat))),
         );
+        let rows = self.items.len();
+        self.shown.retain(|_, (_, last)| *last < rows);
+        self.marks.retain(|at, _| *at < rows);
+        self.bot = new.bot;
         self.turns = new.turns;
         self.squeezed = new.squeezed;
         self.context = new.context;
@@ -713,10 +718,19 @@ impl Inner {
     ) -> Result<&'a mut Room, String> {
         if rooms.get(chat).is_none_or(Room::settled) {
             let saved = self.store.chat(chat)?;
-            let held = rooms.get(chat);
-            if held.is_none_or(|room| room.saved != saved) {
+            let changed = |room: &Room| room.saved != saved;
+            if rooms.get(chat).is_none_or(changed) {
                 let mut room = match (saved, bot) {
-                    (Some(saved), _) => Room::read(saved, &self.shelf)?,
+                    (Some(saved), _) => match rooms.remove(chat) {
+                        Some(mut room) => {
+                            if let Err(why) = room.take_saved(saved, &self.shelf) {
+                                rooms.insert(chat.to_owned(), room);
+                                return Err(why);
+                            }
+                            room
+                        }
+                        None => Room::read(saved, &self.shelf)?,
+                    },
                     (None, Some(bot)) => Room::new(bot),
                     (None, None) => {
                         rooms.remove(chat);

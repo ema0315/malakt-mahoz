@@ -597,6 +597,7 @@ impl Seat {
         for edit in edits.into_iter().flatten() {
             let message = Message {
                 text: edit.new,
+                rewrites: Some(edit.old.clone()),
                 ..Message::default()
             };
             let words = self.inner.read(&self.stop, &self.chat, &message);

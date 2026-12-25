@@ -447,6 +447,7 @@ impl Host for Desk {
             });
         }
         let (live, config, text) = (self.live(chat), self.config.clone(), message.text.clone());
+        let rewrites = message.rewrites.clone();
         let carried = super::follow::carried_in(&message.refs);
         let (root, own) = (self.session.clone(), chat.to_owned());
         let ticket = self.bridge.ticket(chat);
@@ -457,7 +458,11 @@ impl Host for Desk {
             let (extra, _) = live
                 .update(cx, |s, cx| {
                     if text != REACTION_TURN {
-                        s.turn_user.push(text.clone());
+                        let mut said = s.turn_user.iter_mut();
+                        match said.find(|said| Some(&**said) == rewrites.as_ref()) {
+                            Some(said) => said.clone_from(&text),
+                            None => s.turn_user.push(text.clone()),
+                        }
                     }
                     s.read_attached(&tasks, &workspaces, &comments, cx)
                 })

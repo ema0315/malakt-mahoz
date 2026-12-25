@@ -210,6 +210,7 @@ impl Session {
         let Some(look) = talks.rooms.look(chat, seen) else {
             return true;
         };
+        self.write_rooms(&talks, cx);
         let changed = look.scene.is_some();
         if let Some(scene) = look.scene {
             talks.seen.borrow_mut().insert(chat.to_owned(), scene.drawn);
@@ -295,6 +296,9 @@ impl Session {
         match done {
             Ok(done) => {
                 self.error = None;
+                if !self.worker {
+                    self.write_rooms(&talks, cx);
+                }
                 Some(done)
             }
             Err(why) => {
@@ -332,6 +336,7 @@ impl Session {
             place,
             workspace: self.workspace.clone(),
             mark: None,
+            rewrites: None,
             errand: self.errand.take(),
         })
     }
