@@ -17367,20 +17367,18 @@ fn access_to_notifications_is_asked_and_then_listened_to(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn the_newest_notifications_are_listed_first(cx: &mut TestAppContext) {
+fn every_notification_is_listed_newest_first(cx: &mut TestAppContext) {
     start(cx);
-    for i in 0..malakt_mahoz::catch::RECENT + 2 {
+    for i in 0..22 {
         hear(cx, "r4tn", &format!("w8dz{i}"), "c6ni");
     }
     let recent = catch_recent(cx);
-    assert_eq!(recent.len(), malakt_mahoz::catch::RECENT);
-    assert_eq!(
-        recent[0].caught.title,
-        format!("w8dz{}", malakt_mahoz::catch::RECENT + 1)
-    );
+    assert_eq!(recent.len(), 22);
+    assert_eq!(recent[0].caught.title, "w8dz21");
+    assert_eq!(recent[21].caught.title, "w8dz0");
     hear(cx, "r4tn", "", "");
     let after = catch_recent(cx).len();
-    assert_eq!(after, malakt_mahoz::catch::RECENT);
+    assert_eq!(after, 22);
 }
 
 fn catch_rules(cx: &mut TestAppContext) -> Vec<malakt_core::catch::CatchRule> {

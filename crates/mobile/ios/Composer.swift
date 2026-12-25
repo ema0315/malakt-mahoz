@@ -1,21 +1,8 @@
 import SwiftUI
 import UIKit
 
-private let asking = try? NSRegularExpression(pattern: "(^|[\\s（(、。])[@＠]([^\\s@＠]*)$")
-
-extension Draft {
-    var asked: String? {
-        let head = before
-        guard let found = asking?.firstMatch(in: head, range: NSRange(location: 0, length: (head as NSString).length)) else { return nil }
-        return (head as NSString).substring(with: found.range(at: 2))
-    }
-
-    func mention(_ name: String) -> Draft {
-        let head = before as NSString
-        let from = head.length - ((asked ?? "") as NSString).length - 1
-        let lead = head.substring(to: max(0, from)) + "@\(name) "
-        return Draft(lead + after, NSRange(location: (lead as NSString).length, length: 0))
-    }
+private func suggested(_ before: String, _ faces: [Record]) -> [Record] {
+    (try? Rust.call("", json(["suggest": "mentions", "before": before, "faces": faces])))?.rows("found") ?? []
 }
 
 struct Mentions: View {
@@ -26,21 +13,23 @@ struct Mentions: View {
 
     var body: some View {
         let _ = look
-        if let asked = field.asked {
-            let found = people.filter { asked.isEmpty || $0.text("name").localizedCaseInsensitiveContains(asked) }
-            if !found.isEmpty { Wrap(gap: s(1)) { ForEach(Array(found.indices), id: \.self) { index in row(found[index]) } } }
-        }
+        let found = suggested(field.before, people)
+        if !found.isEmpty { Wrap(gap: s(1)) { ForEach(Array(found.indices), id: \.self) { index in row(found[index]) } } }
     }
 
-    private func row(_ person: Record) -> some View {
+    private func row(_ hit: Record) -> some View {
+        let person = people[hit.int("at")]
         let name = person.text("name")
+        let head = hit.text("before")
         return HStack(spacing: s(1)) {
             Speaker(person.merged(["main": false]), u(18))
             Txt("@" + name, lines: 1)
             if person.flag("main") { MainStar() }
         }
         .padding(.leading, s(1)).padding(.trailing, s(2)).padding(.vertical, s(0.5)).padding(1)
-        .press("mention:\(name)", active: C.pressed, corner: Round.md) { pick(field.mention(name)) }
+        .press("mention:\(name)", active: C.pressed, corner: Round.md) {
+            pick(Draft(head + field.after, NSRange(location: (head as NSString).length, length: 0)))
+        }
         .overlay(Frame(color: C.border, corner: Round.md))
     }
 }

@@ -417,11 +417,8 @@ impl Act {
             Act::Sweep => {
                 let now = view::now();
                 s.undo_mark()?;
-                s.sweep_repeats(&now)?;
-                s.sweep_schedules(&now)?;
                 let seconds = malakt_core::now_ms() / 1000;
-                s.sweep_due_alerts(seconds)?;
-                s.expire_notices(seconds)?;
+                malakt_core::pulse::Pulse::default().beat(s, &now, seconds)?;
                 s.undo_skip()?;
                 return Ok(json!({}));
             }

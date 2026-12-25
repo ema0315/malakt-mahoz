@@ -2190,6 +2190,30 @@ fn the_phone_opens_a_file_of_a_chat_that_is_on_the_pc(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui_kit::test]
+fn the_phone_copies_the_resume_command_that_the_pc_runs(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, _) = start_with_bot(cx);
+    turn_on(cx);
+    let run = json!({"cli": "claude", "id": "q7xk2mvp", "shell": "/bin/sh", "dir": ""});
+    let chat = talked(cx, &bot, json!([{"k": "agent", "run": run}]));
+    let phone = Synced::joined(cx);
+    let ask = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
+    for (program, line) in [
+        (None, "claude --resume q7xk2mvp"),
+        (Some("k7vh9p"), "k7vh9p --resume q7xk2mvp"),
+    ] {
+        cx.update(|cx| {
+            ai::shared(cx).update(cx, |s, _| s.agent_program = program.map(str::to_owned))
+        });
+        let shown = phone.ask(cx, ask.clone()).unwrap().to_string();
+        assert!(
+            shown.contains(&format!("\"command\":\"{line}\"")),
+            "{shown}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn the_phone_continues_an_agent_in_a_terminal_of_the_pc(cx: &mut TestAppContext) {

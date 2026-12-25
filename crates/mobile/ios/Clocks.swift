@@ -52,7 +52,7 @@ struct ClockDress {
 }
 
 @MainActor enum Chime {
-    private static var player: AVAudioPlayer?
+    private(set) static var players: [String: AVAudioPlayer] = [:]
     private static var rung = Set<String>()
 
     static func heard(_ m: Mobile, _ state: Record) {
@@ -61,15 +61,19 @@ struct ClockDress {
 
     static func ring(_ m: Mobile, _ sound: Record) {
         m.run {
-            let ask = native("clock_sound", ["owner": sound.text("owner"), "field": sound.text("field")])
+            let owner = sound.text("owner")
+            let ask = native("clock_sound", ["owner": owner, "field": sound.text("field")])
             let data = try await m.copied(ask) { file, _ in try Data(contentsOf: file) }
             try AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
             let next = try AVAudioPlayer(data: data)
-            player?.stop()
-            player = next
+            players[owner]?.stop()
+            players[owner] = next
             next.play()
             try await Task.sleep(nanoseconds: 10_000_000_000)
-            if player === next { next.stop() }
+            if players[owner] === next {
+                next.stop()
+                players[owner] = nil
+            }
         }
     }
 }

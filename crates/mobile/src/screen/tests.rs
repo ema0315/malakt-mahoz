@@ -1511,6 +1511,27 @@ fn a_notice_without_a_rule_makes_the_rule_of_its_app() {
 }
 
 #[test]
+fn every_notice_without_a_rule_stays_in_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = crate::Client::open(dir.path().join("k92cvb")).unwrap();
+    m.store
+        .set_setting(malakt_core::catch::BROWSER_SETTING, Some("1"))
+        .unwrap();
+    let mut send =
+        |ask: Value| -> Value { serde_json::from_str(&m.call(&ask.to_string())).unwrap() };
+    for n in 1..=25 {
+        let told = send(
+            json!({"op":"native","action":"incoming","command":"capture","values":{
+                "source":"browser","app":"c77xj9","title":"d4v4w5","body":n.to_string()
+            }}),
+        );
+        assert_eq!(told["missed"], true);
+        let shown = send(json!({"op":"screen","view":"caught"}));
+        assert_eq!(shown["rows"].as_array().unwrap().len(), n);
+    }
+}
+
+#[test]
 fn the_menu_of_a_page_translates_it_and_goes_back() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = crate::Client::open(dir.path().join("k92cvb")).unwrap();

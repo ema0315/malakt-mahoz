@@ -11,7 +11,6 @@ use serde_json::{Map, Value};
 use crate::db;
 
 pub const KEY: &str = "catch";
-pub const RECENT: usize = 20;
 const LOGO: &[u8] = include_bytes!("../assets/icon/icon.png");
 
 static BROWSER_ON: AtomicBool = AtomicBool::new(false);
@@ -489,7 +488,6 @@ impl Catcher {
                 rule,
             },
         );
-        self.recent.truncate(RECENT);
         cx.notify();
     }
 }
