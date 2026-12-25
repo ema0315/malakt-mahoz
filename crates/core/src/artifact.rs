@@ -1986,7 +1986,7 @@ mod tests {
         let one = store
             .create_artifact(None, "q7xk2mvp", html, "<MALAKT-SLOT></MALAKT-SLOT>")
             .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        crate::model::later::pass_ms(2);
         let two = "<malakt-slot name=\"side\"/><malakt-slot name=\"main\"/><malakt-slot/>";
         let two = store.create_artifact(None, "t6rc1vbn", html, two).unwrap();
         let frames = store.artifact_frames().unwrap();

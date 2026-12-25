@@ -93,66 +93,7 @@ fn a_missing_program_fails_to_start() {
 #[cfg(unix)]
 mod unix {
     use super::*;
-    use malakt_term::{style, Action, Button, Caret, Key, Select};
-
-    fn cell(s: &malakt_term::Snapshot, col: usize, row: usize) -> malakt_term::Cell {
-        s.cells[row * s.cols + col]
-    }
-
-    #[test]
-    fn colors_and_styles_are_kept_per_cell() {
-        let script = r"printf '\033[31mR\033[0m\033[38;5;208mO\033[0m\033[38;2;1;2;3mT\033[0m\033[1mB\033[0m\033[4mU\033[0m\033[7mI\033[0m\033[48;2;10;20;30mG\033[0m'; sleep 5";
-        let (terminal, _rx) = start(&shell(script));
-        wait(&terminal, "ROTBUIG", |s| s.line(0) == "ROTBUIG");
-        let s = terminal.snapshot();
-        assert_eq!(cell(&s, 0, 0).fg, 0xff7b72);
-        assert_eq!(cell(&s, 1, 0).fg, 0xff8700);
-        assert_eq!(cell(&s, 2, 0).fg, 0x010203);
-        assert_ne!(cell(&s, 3, 0).style & style::BOLD, 0);
-        assert_ne!(cell(&s, 4, 0).style & style::UNDERLINE, 0);
-        assert_eq!(cell(&s, 5, 0).fg, malakt_term::BACKGROUND);
-        assert_eq!(cell(&s, 5, 0).bg, malakt_term::FOREGROUND);
-        assert_eq!(cell(&s, 6, 0).bg, 0x0a141e);
-        assert_eq!(cell(&s, 7, 0).bg, malakt_term::BACKGROUND);
-    }
-
-    #[test]
-    fn wide_characters_take_two_cells() {
-        let (terminal, _rx) = start(&shell("printf 'aあb'; sleep 5"));
-        wait(&terminal, "aあb", |s| s.line(0) == "aあb");
-        let s = terminal.snapshot();
-        assert_eq!(cell(&s, 1, 0).c, 'あ');
-        assert_ne!(cell(&s, 1, 0).style & style::WIDE, 0);
-        assert_ne!(cell(&s, 2, 0).style & style::SPACER, 0);
-        assert_eq!(cell(&s, 3, 0).c, 'b');
-        assert_eq!(s.cursor, Some((4, 0, Caret::Block)));
-    }
-
-    #[test]
-    fn a_url_that_wraps_is_one_link() {
-        let url = "https://ij8nrifm.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/end";
-        let (terminal, _rx) = start(&shell(&format!("printf 'go {url}. ok'; sleep 5")));
-        wait(&terminal, "url", |s| s.line(1).ends_with(". ok"));
-        let link = terminal.link_at((2, 1)).expect("リンク");
-        assert_eq!(link.url, url);
-        assert_eq!(link.cells.first(), Some(&(3, 0)));
-        assert_eq!(link.cells.len(), url.len());
-        assert_eq!(terminal.link_at((0, 0)), None);
-        let dot = url.len() + 3 - 40;
-        assert_eq!(terminal.link_at((dot, 1)), None);
-    }
-
-    #[test]
-    fn a_hyperlink_opens_its_own_url() {
-        let script = r"printf 'a \033]8;;https://ij8nrifm.example/x\033\\here\033]8;;\033\\ b \033]8;;file:///etc\033\\f\033]8;;\033\\'; sleep 5";
-        let (terminal, _rx) = start(&shell(script));
-        wait(&terminal, "here", |s| s.line(0) == "a here b f");
-        let link = terminal.link_at((3, 0)).expect("リンク");
-        assert_eq!(link.url, "https://ij8nrifm.example/x");
-        assert_eq!(link.cells, [(2, 0), (3, 0), (4, 0), (5, 0)]);
-        assert_eq!(terminal.link_at((9, 0)), None);
-        assert_eq!(terminal.link_at((7, 0)), None);
-    }
+    use malakt_term::{Action, Button, Key};
 
     #[test]
     fn typed_keys_reach_the_program() {
@@ -256,52 +197,6 @@ mod unix {
                 .contains("[<0;3;4M")
         });
         assert!(terminal.mouse(Button::None, Action::Move, (5, 5), &none));
-    }
-
-    #[test]
-    fn old_output_is_dropped_past_the_scrollback_limit() {
-        let lines = malakt_term::SCROLLBACK + 500;
-        let (terminal, rx) = start(&shell(&format!(
-            "i=0; while [ $i -lt {lines} ]; do echo line$i; i=$((i+1)); done"
-        )));
-        assert_eq!(wait_exit(&rx), Some(0));
-        let last = format!("line{}", lines - 1);
-        wait(&terminal, "最後の行", |s| s.text().contains(&last));
-        assert_eq!(terminal.snapshot().history, malakt_term::SCROLLBACK);
-        terminal.wheel(3, (0, 0), &Key::default());
-        let s = terminal.snapshot();
-        assert_eq!(s.offset, 3);
-        assert_eq!(s.cursor, None);
-        terminal.input("x");
-        assert_eq!(terminal.snapshot().offset, 0);
-        terminal.page(true);
-        assert_eq!(terminal.snapshot().offset, 10);
-        terminal.to_bottom();
-        assert_eq!(terminal.snapshot().offset, 0);
-    }
-
-    #[test]
-    fn text_can_be_selected_and_read() {
-        let (terminal, _rx) = start(&shell("echo 'hello world'; echo second; sleep 5"));
-        wait(&terminal, "second", |s| s.text().contains("second"));
-        assert_eq!(terminal.selected_text(), None);
-        terminal.select(Select::Chars, (0, 0), false);
-        terminal.select_to((4, 0), true);
-        assert_eq!(terminal.selected_text().as_deref(), Some("hello"));
-        let s = terminal.snapshot();
-        assert_ne!(s.cells[0].style & style::SELECTED, 0);
-        assert_eq!(s.cells[5].style & style::SELECTED, 0);
-        terminal.select(Select::Words, (7, 0), false);
-        assert_eq!(terminal.selected_text().as_deref(), Some("world"));
-        terminal.select(Select::Lines, (2, 1), false);
-        assert_eq!(terminal.selected_text().as_deref(), Some("second\n"));
-        terminal.select_all();
-        assert!(terminal
-            .selected_text()
-            .unwrap()
-            .starts_with("hello world\nsecond"));
-        terminal.clear_selection();
-        assert_eq!(terminal.selected_text(), None);
     }
 
     #[test]

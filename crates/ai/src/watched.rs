@@ -8,6 +8,8 @@ use serde_json::Value;
 use crate::link::{forge, github};
 use crate::watch::{format_time, Mark, Progress, Snapshot};
 
+pub const OFF: &str = "定期チェックがオフです。set_ai_settings の watch_enabled でオンにできます";
+pub const BUSY: &str = "今は定期チェックをできません（ほかの処理が動いています）";
 pub const LAST: &str = "ai.watch.last";
 const SEEN: &str = "ai.watch.seen";
 const MAX_LINKS: usize = 50;

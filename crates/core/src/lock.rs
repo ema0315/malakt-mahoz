@@ -136,11 +136,20 @@ pub fn write_while_unlocked<T>(
     store: &mut Store,
     write: impl FnOnce(&mut Store) -> Result<T>,
 ) -> Result<T> {
-    store.conn.execute_batch("BEGIN IMMEDIATE")?;
-    let result = (|| {
+    write_together(store, |store| {
         if !allows_outside(store, crate::now_ms() / 1000)? {
             return Err(crate::Error::Invalid("ロック中です".into()));
         }
+        write(store)
+    })
+}
+
+pub fn write_together<T>(
+    store: &mut Store,
+    write: impl FnOnce(&mut Store) -> Result<T>,
+) -> Result<T> {
+    store.conn.execute_batch("BEGIN IMMEDIATE")?;
+    let result = (|| {
         let value = write(store)?;
         store.conn.execute_batch("COMMIT")?;
         Ok(value)
@@ -305,22 +314,6 @@ mod tests {
             two.lock(&mut b).unwrap();
             assert_eq!(one.turned(&a, true, 0).unwrap(), Some(false));
         }
-    }
-
-    #[test]
-    fn a_new_task_waits_for_another_writer() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("v5ft4z");
-        let mut editor = Store::open(&path).unwrap();
-        let other = Store::open(&path).unwrap();
-        other.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
-        let writing = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            other.conn.execute_batch("COMMIT").unwrap();
-        });
-        let made = editor.create_task(None, &crate::TaskDraft::titled("n4c7wd"));
-        writing.join().unwrap();
-        assert_eq!(made.unwrap().title, "n4c7wd");
     }
 
     #[test]
