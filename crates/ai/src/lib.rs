@@ -56,6 +56,8 @@ pub mod shell;
 pub mod slack;
 #[cfg(feature = "desktop")]
 pub mod stage;
+#[cfg(feature = "files")]
+pub mod talk;
 pub mod toolbox;
 pub mod tools;
 pub mod usage;
