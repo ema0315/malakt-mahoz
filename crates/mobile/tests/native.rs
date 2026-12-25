@@ -2404,3 +2404,25 @@ fn romaji_after_an_at_sign_suggests_a_bot_with_a_kana_name() {
     assert_eq!(all, ["自分", "AI bot", "えて"]);
     assert!(suggest("えて").is_empty());
 }
+
+#[test]
+fn a_stopped_talk_does_not_wait_for_the_reply_of_the_service() {
+    let _one = alone();
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("k7vh9p");
+    let mut m = Client::open(&path).unwrap();
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", service.local_addr().unwrap());
+    let bot = view(&mut m, json!({"view":"base"}))["mainBotId"].clone();
+    let user = std::thread::spawn(move || {
+        let (asked, _) = service.accept().unwrap();
+        let mut m = Client::open(&path).unwrap();
+        send(&mut m, json!({"action":"stop","id":"q7xk2mvp"}));
+        (service, asked)
+    });
+    let ask = json!({"op":"native","action":"ask","original":{"id":"q7xk2mvp","bot":bot},
+        "values":{"message":"吾輩は猫である。","provider":"local","endpoint":url,"model":"n3v8qd"}});
+    let ended = m.call(&ask.to_string());
+    drop(user.join().unwrap());
+    assert!(ended.contains("止めました"), "{ended}");
+}
