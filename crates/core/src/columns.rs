@@ -178,7 +178,11 @@ pub fn hide(s: &mut Store, column: Column, hidden: bool) -> Result<()> {
     for c in columns.iter_mut().filter(|c| c.column == column) {
         c.hidden = hidden;
     }
-    s.set_setting(COLUMNS_SETTING, Some(&format_columns(&columns)))
+    save(s, &columns)
+}
+
+pub fn save(s: &mut Store, columns: &[TableColumn]) -> Result<()> {
+    s.set_setting(COLUMNS_SETTING, Some(&format_columns(columns)))
 }
 
 #[cfg(test)]
