@@ -582,7 +582,7 @@ private let turnLimit = 120
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
             ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
             ("end of a long chat", longChat), ("thread", threaded), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
-            ("words to select", selectWords), ("group of services", serviceGroup), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
+            ("words to select", selectWords), ("group of services", serviceGroup), ("service without a key", serviceUnset), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
@@ -2389,6 +2389,16 @@ private let turnLimit = 120
         guard let group = groups.first(where: { entry in !entry.key.isEmpty && !entry.value.contains { m.called($0).contains(entry.key) } }) else { throw Failure("group") }
         await enter("pick-search", group.key)
         for row in group.value { await seek("service:" + row.selfID) }
+    }
+
+    private func serviceUnset() async throws {
+        _ = try await talking("cat")
+        let last = m.shelved(m.services()).last
+        check(last?.unset == true && last?.rows.contains { $0.selfID == "gemini" } == true, "services without a key come last")
+        await tap("service")
+        await enter("pick-search", "Gemini")
+        await tap("service:gemini")
+        await wait("settings of the service without a key") { Seat(m: m).served().id == "gemini" && field("key") != nil }
     }
 
     private func twoPanes() -> Terminal {

@@ -58,6 +58,7 @@ pub mod runs;
 pub mod script;
 pub mod seat;
 pub mod settings_patch;
+pub mod shelf;
 #[cfg(feature = "desktop")]
 pub mod shell;
 #[cfg(feature = "desktop")]

@@ -60,6 +60,12 @@ pub fn catalog(added: &[Agent]) -> Value {
     ] {
         rows.push(json!({"id":id,"name":name,"badge":Access::Api.badge(),"mark":Access::Api.icon(),"kind":"custom","group":Access::Api.group(),"url":"","model":"","models":[],"effort":id!="custom-gemini","free":false,"depths":usual_depths(id!="custom-gemini")}));
     }
+    let place = |row: &Value| {
+        Access::ALL
+            .iter()
+            .position(|access| row["mark"] == access.icon())
+    };
+    rows.sort_by_key(place);
     Value::Array(rows)
 }
 

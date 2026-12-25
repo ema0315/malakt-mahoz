@@ -4224,7 +4224,7 @@ fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(
         heads,
-        ["サブスクリプション", "API", "ACP エージェント", "ローカル"]
+        ["サブスクリプション", "ACP エージェント", "API", "未設定"]
     );
     let under = |name: &str| -> Vec<Provider> {
         let at = rows
@@ -4243,7 +4243,7 @@ fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
         under("サブスクリプション"),
         [Provider::ChatGpt, Provider::OpenCodeGo, Provider::Cursor]
     );
-    assert_eq!(under("ローカル"), [Provider::Local]);
+    assert_eq!(under("未設定"), [Provider::Local]);
     let agents = under("ACP エージェント");
     assert_eq!(agents.first().unwrap().label(), "Claude Code");
     assert_eq!(agents.last(), Some(&agent));
