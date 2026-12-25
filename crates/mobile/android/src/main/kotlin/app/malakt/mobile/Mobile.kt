@@ -983,7 +983,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun goHome() {
-        val key = profiles.keys().asSequence().firstOrNull { !mirrors(it) }
+        val key = profiles.keys().asSequence().filterNot(::mirrors).minByOrNull { it != "data" }
         change(key ?: UUID.randomUUID().toString(), if (key == null) "デフォルト" else profiles.text(key))
     }
 
