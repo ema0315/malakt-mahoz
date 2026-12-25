@@ -2996,6 +2996,19 @@ open class NativeTest {
         until { pane.gone }
         tap("pc-new")
         until { pane.terminal != null && "$" in pane.sheet.text() }
+        val left = checkNotNull(pane.terminal)
+        val terminal = m.window.terminal
+        tap("pane-close:${terminal.index}")
+        assertEquals(listOf(pane), terminal.background.toList())
+        until { ask(pc("list")).rows("pcs").single().text("state") == "closed" }
+        tap("pane-background")
+        tap("background-end:0")
+        tap("confirm")
+        until { terminal.background.isEmpty() }
+        assertNull(m.layers.notice)
+        tap("pane-add")
+        await("pc-new")
+        ui.onNodeWithTag("pc-terminal:$left").assertDoesNotExist()
         open("Remote", "pcs")
         tap("pc-menu")
         tap("menu:登録を取り消す")
