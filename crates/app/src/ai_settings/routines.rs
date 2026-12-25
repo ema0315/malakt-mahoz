@@ -620,7 +620,7 @@ impl AiSettings {
             &self.session,
             session.routine_choice(&r.id),
             Some("bot の AI"),
-            pick_ai,
+            (pick_ai, self.set_up_from_menu(cx)),
             cx,
         );
 

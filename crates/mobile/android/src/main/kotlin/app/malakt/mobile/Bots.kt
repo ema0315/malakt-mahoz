@@ -250,7 +250,7 @@ private fun Mind(m: Mobile, talk: Talk) {
                 m.layers.popup(at) { layer ->
                     ServicePick(m, served.id) {
                         m.layers.close(layer)
-                        seat.service(it)
+                        m.choose(it, seat)
                     }
                 }
             }

@@ -1325,6 +1325,7 @@ pub struct Session {
     dismissed: Vec<String>,
     cursor_picked: std::collections::BTreeMap<String, String>,
     custom_added: bool,
+    fitting: bool,
     read_only: bool,
     routine: bool,
     from_phone: bool,
@@ -2210,6 +2211,7 @@ impl Session {
             dismissed: Vec::new(),
             cursor_picked: Default::default(),
             custom_added: false,
+            fitting: false,
             read_only: false,
             routine: false,
             from_phone: false,
@@ -2815,6 +2817,24 @@ impl Session {
         self.add_guest(guest, cx)
     }
 
+    pub fn new_fitting(&mut self, provider: Provider, cx: &mut Context<Self>) -> Entity<Session> {
+        if self.is_mirror() {
+            let mirror =
+                self.mirror_guest(None, None, |key| Cmd::FittingGuest { provider, key }, cx);
+            mirror.update(cx, |m, _| m.provider = provider);
+            return mirror;
+        }
+        let guest = self.new_worker(None, cx);
+        let shell = self.agent_profile.clone();
+        guest.update(cx, |g, cx| {
+            g.fitting = true;
+            g.agent_profile = shell;
+            g.set_provider(provider, cx);
+            g.picked = false;
+        });
+        self.add_guest(guest, cx)
+    }
+
     pub fn name_chat(&mut self, chat: &str) {
         if self.items.is_empty() {
             self.conversation = chat.to_owned();
@@ -3208,7 +3228,10 @@ impl Session {
         });
         let coordinators = self.coordinators.clone();
         let links = (self.browser_links, self.slack_browser);
+        let local_url = self.local_url.clone();
         session.update(cx, |g, _| {
+            g.provider = g.custom(g.provider).unwrap_or(g.provider);
+            g.local_url = local_url;
             g.coordinators = coordinators;
             (g.browser_links, g.slack_browser) = links;
         });
@@ -3219,6 +3242,9 @@ impl Session {
 
     fn guest_choice(&self, session: &Entity<Session>, cx: &App) -> Option<Choice> {
         let g = session.read(cx);
+        if g.fitting {
+            return Some(g.choice());
+        }
         if let Some(own) = g.own_choice() {
             return Some(own);
         }
@@ -3239,6 +3265,7 @@ impl Session {
                         || (g.provider == self.provider && g.key != self.key)
                         || g.seats.customs != self.seats.customs
                         || g.seats.params != self.seats.params
+                        || g.local_url != self.local_url
                         || g.coordinators != self.coordinators
                         || g.browser_links != self.browser_links
                         || g.slack_browser != self.slack_browser
@@ -3264,6 +3291,10 @@ impl Session {
                 g.picked = false;
                 g.choice()
             });
+            if session.read(cx).fitting {
+                self.keep_fitted(&choice, cx);
+                return;
+            }
             self.keep_effort(&choice, cx);
             if let Ok(bot) = session.read(cx).current_bot(cx) {
                 self.set_bot_choice(&bot.id, choice, cx);
@@ -3273,6 +3304,29 @@ impl Session {
         if !picked.is_empty() {
             self.keep_cursor_params(picked, cx);
         }
+    }
+
+    fn keep_fitted(&mut self, choice: &Choice, cx: &mut Context<Self>) {
+        let Some(provider) = self
+            .provider_named(&choice.provider)
+            .filter(|p| *p != self.provider)
+        else {
+            return;
+        };
+        let kept = self.with_seats(cx, |seats, store| {
+            seats.save_model(store, provider, &choice.model)
+        });
+        if self.kept(kept, cx).is_none() {
+            return;
+        }
+        for guest in self.guests.iter().map(|g| g.session.clone()) {
+            guest.update(cx, |g, _| {
+                if g.provider != provider {
+                    g.seats.keep_model(provider, &choice.model);
+                }
+            });
+        }
+        self.keep_effort(choice, cx);
     }
 
     fn keep_effort(&mut self, choice: &Choice, cx: &mut Context<Self>) {
@@ -5098,6 +5152,17 @@ impl Session {
         choice
     }
 
+    pub fn choice_beside(&self, provider: Provider, now: Option<&Choice>) -> Choice {
+        let mut choice = self.choice_of(provider, None);
+        if let Some(shell) = now
+            .and_then(|now| now.shell.clone())
+            .filter(|_| provider.is_agent())
+        {
+            choice.shell = Some(shell);
+        }
+        choice
+    }
+
     pub fn set_bot_choice(&mut self, id: &str, choice: Choice, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetBotChoice {
             id: id.to_owned(),
@@ -6856,6 +6921,10 @@ impl Session {
     }
 
     pub fn is_set(&self, provider: Provider) -> bool {
+        self.is_set_in(provider, self.agent_profile.as_deref())
+    }
+
+    pub fn is_set_in(&self, provider: Provider, shell: Option<&str>) -> bool {
         let addressed = match provider {
             Provider::Local => {
                 !self.local_url.is_empty()
@@ -6867,12 +6936,12 @@ impl Session {
         let signs = Signs {
             keyed: self.agents_news.has_key(provider),
             addressed,
-            agents: self.agents_news.agents(),
+            agents: self.agents_news.agents(shell),
         };
         shelf::is_set(provider.as_str(), Needs::of(provider), signs)
     }
 
-    fn read_keyed(&self, cx: &mut Context<Self>) {
+    pub(crate) fn read_keyed(&self, cx: &mut Context<Self>) {
         let (config, providers) = (self.config.clone(), self.providers());
         cx.spawn(async move |_, cx| {
             let keyed = cx
@@ -6892,8 +6961,12 @@ impl Session {
 
     fn read_ready(&self, cx: &mut Context<Self>) {
         self.read_keyed(cx);
-        let shell = crate::term::agent_shell(None, cx);
-        if shell.is_wsl() && agents::news(cx).agents().is_some() {
+        self.look_in(self.agent_profile.clone(), cx);
+    }
+
+    fn look_in(&self, place: Option<String>, cx: &mut Context<Self>) {
+        let shell = crate::term::agent_shell(place.as_deref(), cx);
+        if shell.is_wsl() && agents::news(cx).agents(place.as_deref()).is_some() {
             return;
         }
         let search = self.agent_search();
@@ -6902,7 +6975,7 @@ impl Session {
                 .background_executor()
                 .spawn(async move { search(&shell) })
                 .await;
-            cx.update(|cx| agents::found_here(found, cx));
+            cx.update(|cx| agents::found_in(place.as_deref(), found, cx));
         })
         .detach();
     }
@@ -7190,6 +7263,9 @@ impl Session {
         else {
             return;
         };
+        if choice.shell.is_some() {
+            self.look_in(choice.shell.clone(), cx);
+        }
         let target = agents::Target {
             provider,
             shell: choice.shell.clone(),
@@ -7876,6 +7952,7 @@ impl Session {
         match self.config.keys.set(self.provider, key) {
             Ok(()) => {
                 self.error = None;
+                agents::key_changed(self.provider, true, cx);
                 self.refresh_key(cx);
             }
             Err(e) => self.error = Some(e.into()),

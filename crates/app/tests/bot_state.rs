@@ -7485,6 +7485,7 @@ fn bubble_colors_wrap_inside_the_bot_list_of_the_settings(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppContext) {
     let world = start(cx);
+    sign_in_to_openai(&world);
     let (window, view) = open(cx);
     let place = Place::Customize;
     open_place(cx, window, &view, place);
@@ -7496,11 +7497,11 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
     assert_eq!(open_bot_of(cx, &view, place), None);
 
     press_row(cx, window, &view, place, 1);
-    let now = read(cx, |s| s.bot_choice(&world.a.id)).provider;
-    let other = read(cx, |s| s.providers())
-        .into_iter()
-        .find(|p| p.as_str() != now)
-        .unwrap();
+    let other = Provider::OpenAi;
+    assert_ne!(
+        read(cx, |s| s.bot_choice(&world.a.id)).provider,
+        other.as_str()
+    );
     reveal_settings(cx, window, "ai-bot-service", -120.);
     click(cx, window, "ai-bot-service");
     pick_menu_item(cx, window, &other.full_label());
@@ -12970,21 +12971,122 @@ fn keeps_services_without_settings_below_and_opens_their_settings_here(
         "{spot:?}"
     );
 
-    type_here(cx, &here, "openai");
-    let at = rows(&mut on, "openai")
-        .iter()
-        .position(|row| *row == Entry::Service(Provider::OpenAi))
-        .unwrap();
-    click_here(cx, &here, ("ai-pick-row", at));
-    for _ in 0..4 {
-        cx.run_until_parked();
-        on.run_until_parked();
-    }
-    let provider = on.update(|cx| here.chat.read(cx).session().read(cx).provider);
-    assert_eq!(provider, Provider::OpenAi, "{spot:?}");
+    let pick_openai = |cx: &mut TestAppContext| {
+        type_here(cx, &here, "openai");
+        let at = rows(&mut here.cx(cx), "openai")
+            .iter()
+            .position(|row| *row == Entry::Service(Provider::OpenAi))
+            .unwrap();
+        click_here(cx, &here, ("ai-pick-row", at));
+    };
+    let settle = |cx: &mut TestAppContext, done: &dyn Fn(&mut TestAppContext) -> bool| {
+        for _ in 0..200 {
+            cx.run_until_parked();
+            here.cx(cx).run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("{spot:?}");
+    };
+    let provider = |cx: &mut TestAppContext| {
+        here.cx(cx)
+            .update(|cx| here.chat.read(cx).session().read(cx).provider)
+    };
+    pick_openai(cx);
+    settle(cx, &|cx| found_here(cx, &here, "ai-key-input"));
+    assert_eq!(provider(cx), Provider::Claude, "{spot:?}");
     assert!(on.update(|cx| here.chat.read(cx).settings_open), "{spot:?}");
+
+    click_here(cx, &here, "ai-key-input");
+    type_here(cx, &here, "sk-proj-q7xk2mvp");
+    click_here(cx, &here, "ai-key-save");
+    settle(cx, &|cx| {
+        here.cx(cx).update(|cx| {
+            let talk = here.chat.read(cx).session().clone();
+            talk.read(cx).is_set(Provider::OpenAi)
+        })
+    });
+    assert_eq!(provider(cx), Provider::Claude, "{spot:?}");
+
+    click_here(cx, &here, "ai-settings-toggle");
+    click_here(cx, &here, "ai-pick-provider");
+    pick_openai(cx);
+    settle(cx, &|cx| provider(cx) == Provider::OpenAi);
 }
 every_place!(
     every_place_keeps_services_without_settings_below_and_opens_their_settings_here,
     keeps_services_without_settings_below_and_opens_their_settings_here
 );
+
+#[gpui_kit::test]
+fn an_agent_is_set_up_only_in_the_shell_that_has_it(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let mut config = world.config.clone();
+    config.agents = Arc::new(|shell| {
+        let agent = match shell.is_wsl() {
+            true => "acp-codex",
+            false => "acp-claude",
+        };
+        vec![agent.into()]
+    });
+    cx.update(|cx| {
+        ai::init(config, cx);
+        agents_do_not_start(cx);
+        let profile = malakt_term::Profile {
+            id: "wsl:h3nd8wzr".into(),
+            name: "h3nd8wzr".into(),
+            kind: malakt_term::profile::Kind::Wsl,
+            program: "wsl.exe".into(),
+            args: vec!["-d".into(), "h3nd8wzr".into()],
+        };
+        malakt_mahoz::term::shared(cx).update(cx, |t, cx| t.set_profiles(vec![profile], cx));
+    });
+    let owner = session(cx);
+    for (shell, here, gone) in [
+        (None, "acp-claude", "acp-codex"),
+        (Some("wsl:h3nd8wzr"), "acp-codex", "acp-claude"),
+    ] {
+        cx.update(|cx| {
+            owner.update(cx, |s, cx| {
+                s.set_agent_profile(shell, cx);
+                s.want_saved_models(cx);
+            })
+        });
+        let set = |cx: &mut TestAppContext, id: &str| {
+            read(cx, |s| s.is_set(s.provider_named(id).unwrap()))
+        };
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if !set(cx, gone) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(set(cx, here), "{shell:?}");
+        assert!(!set(cx, gone), "{shell:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn an_unset_service_picked_for_a_bot_opens_its_settings_and_keeps_the_bot(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx);
+    let place = Place::Customize;
+    open_place(cx, window, &view, place);
+    press_row(cx, window, &view, place, 1);
+    cx.run_until_parked();
+    let before = read(cx, |s| s.bot_choice(&world.a.id));
+    reveal_settings(cx, window, "ai-bot-service", -120.);
+    click(cx, window, "ai-bot-service");
+    pick_menu_item(cx, window, &Provider::OpenAi.full_label());
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.bot_choice(&world.a.id)), before);
+    assert_eq!(read(cx, |s| s.provider), Provider::Claude);
+    let mut asks_key = false;
+    ui(cx, window, |window, _| {
+        asks_key = window.try_find("ai-key-input").is_some()
+    });
+    assert!(asks_key);
+}

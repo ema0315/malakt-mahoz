@@ -10,7 +10,7 @@ use malakt_ai::Provider;
 use malakt_link::host::Line;
 use serde_json::{json, Map, Value};
 
-use super::{own, Remote};
+use super::{mind, own, Remote};
 use crate::ai::{self, EnvFn, GithubAccount, Session};
 use crate::ai_settings::AiRow;
 use crate::term;
@@ -287,7 +287,8 @@ impl Remote {
                 let (bot, chat) = place.unwrap_or_default();
                 let seat = self.seat(&json!({"bot": bot, "chat": chat}), cx)?;
                 let session = seat.session.clone();
-                let done = self.keep(key, &value, &session, cx);
+                let fitting = mind::fitted(&json!({"chat": chat})).is_some();
+                let done = self.keep(key, &value, &session, fitting, cx);
                 seat.leave(cx);
                 done?;
             }
@@ -300,13 +301,18 @@ impl Remote {
         key: &str,
         value: &str,
         session: &Entity<Session>,
+        fitting: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let root = ai::shared(cx);
         session.update(cx, |s, _| s.error = None);
         match key {
             "AiCustom" => return custom(session.read(cx).provider, value, cx),
-            "AiAgentShell" => session.update(cx, |s, cx| {
+            "AiAgentShell" => match fitting {
+                true => &root,
+                false => session,
+            }
+            .update(cx, |s, cx| {
                 s.set_agent_profile((!value.is_empty()).then_some(value), cx)
             }),
             "AiChatGpt" if !value.is_empty() => {
@@ -320,7 +326,10 @@ impl Remote {
                     key => s.save_key(key, cx),
                 });
                 if *session != root {
-                    root.update(cx, |s, cx| s.refresh_key(cx));
+                    root.update(cx, |s, cx| {
+                        s.read_keyed(cx);
+                        s.refresh_key(cx)
+                    });
                 }
             }
         }

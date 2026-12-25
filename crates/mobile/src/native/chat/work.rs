@@ -140,12 +140,12 @@ impl Work {
         self.text.clear();
     }
 
-    fn unsaid(&self) -> Vec<Value> {
+    fn unsaid(&self, now: &str) -> Vec<Value> {
         let mut rows = Vec::new();
         if let Some(steps) = self.steps.get(self.seen..).filter(|new| !new.is_empty()) {
             rows.push(json!({"kind": "steps", "steps": steps}));
         }
-        let text = self.written(&written_words(&self.text));
+        let text = self.written(now);
         if !text.trim().is_empty() {
             rows.push(json!({"kind": "bot", "text": text}));
         }
@@ -157,10 +157,14 @@ impl Work {
             return Vec::new();
         }
         let mut rows = self.past.clone();
-        rows.extend(self.unsaid().into_iter().map(|mut row| {
-            row["writing"] = json!(row["kind"] == "bot");
-            row
-        }));
+        rows.extend(
+            self.unsaid(&written_words(&self.text))
+                .into_iter()
+                .map(|mut row| {
+                    row["writing"] = json!(row["kind"] == "bot");
+                    row
+                }),
+        );
         rows.extend(self.later.iter().map(|one| {
             let acts = [act("now", "zap", "止めて送信"), act("cancel", "x", "取り消す")];
             let wait = json!({"icon": "clock", "text": "送信待ち", "acts": acts});
@@ -221,7 +225,7 @@ pub(super) fn heard(turn: &super::Turn, ends: bool, note: Option<&str>) -> Optio
             work.open &= !ends;
             return None;
         }
-        let rows = work.unsaid();
+        let rows = work.unsaid(&words_before_call(&work.text));
         work.past.extend(rows);
         work.past
             .extend(note.map(|text| json!({"kind": "note", "text": text})));
@@ -709,6 +713,18 @@ mod tests {
         assert_eq!(watch("f5wq8r", 0)["text"], "名前は\n\nまだ無い。");
         drop(speaking);
         assert_eq!(watch("f5wq8r", 0)["text"], "");
+    }
+
+    #[test]
+    fn the_code_at_the_end_of_the_words_stays_whole_after_a_follow_up_is_heard() {
+        let turn = super::super::Turn::begin("k3v9mt");
+        let speaking = Speaking::begin(&turn);
+        write(&turn, Some("名前は`q7xk2m`"));
+        assert!(steer("k3v9mt", "m9z4q", "まだ無い。", &[]));
+        assert_eq!(watch("k3v9mt", 0)["rows"][0]["text"], "名前は`q7xk2m");
+        assert_eq!(heard(&turn, false, None).unwrap().len(), 1);
+        assert_eq!(watch("k3v9mt", 0)["rows"][0]["text"], "名前は`q7xk2m`");
+        drop(speaking);
     }
 
     #[test]

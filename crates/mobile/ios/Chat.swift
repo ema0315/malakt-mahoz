@@ -1486,10 +1486,8 @@ private struct Pills: View {
         Caret(served.name.isEmpty ? "サービス" : served.name, "service", "サービス", mark: served.mark, spoken: served.spoken) { rect in
             m.layers.popup(rect, .bottomLeft) { layer in
                 ServicePick(m: m, on: served.id) { id in
-                    let unset = m.unset(id)
                     m.layers.close(layer)
-                    talk.seat.service(id)
-                    if unset { m.setUp(id) }
+                    m.choose(id, talk.seat)
                 }
             }
         }
