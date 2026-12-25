@@ -65,6 +65,7 @@ pub mod stage;
 pub mod talk;
 pub mod toolbox;
 pub mod tools;
+pub mod upkeep;
 pub mod usage;
 pub mod view_args;
 pub mod watch;

@@ -675,12 +675,7 @@ impl Action {
                 id,
                 values,
                 comment,
-            } => {
-                let made = chat::arrange(s, &id, values, comment)?;
-                let kind = if comment { "track" } else { "arrange" };
-                runs::done(s, kind, &[id], Vec::new())?;
-                return Ok(made);
-            }
+            } => return Ok(chat::arrange(s, &id, values, comment)?),
             Self::Access {
                 command,
                 id,

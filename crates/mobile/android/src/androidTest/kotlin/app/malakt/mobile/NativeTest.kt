@@ -533,7 +533,7 @@ open class NativeTest {
         val task = write(CAT)
         fun percent() = ask(screen("task", "id" to task)).rows("props").first { it.text("kind") == "percent" }.optInt("value")
         change("put", "kind" to "settings", "id" to "", "key" to "AiTrack", "value" to true)
-        answering("still")
+        answering("refuse")
         change("comment", "id" to task, "body" to NAMELESS, "review" to false)
         on {
             window.go(Place("list", "all"))

@@ -2,6 +2,7 @@ use super::{work, Result, Store, Turn, Values};
 use crate::pc::{self, Caller, Pc};
 use anyhow::{bail, ensure, Context};
 use malakt_ai::provider::Effort;
+use malakt_ai::tools::SLACK_FETCH;
 use malakt_ai::wire;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -67,6 +68,21 @@ impl Place {
         let provider = v.get("provider").map(String::as_str).unwrap_or_default();
         let kept = kept(&Store::open(&self.profile)?)?;
         Ok(chosen_of(&kept, provider, model))
+    }
+
+    pub fn slack(&self, url: &str) -> Result<String> {
+        let caller = Caller {
+            pc: &self.pc,
+            shell: &self.shell,
+            secret: &self.secret,
+            bot: "",
+            name: "",
+            runs: &[],
+        };
+        let ask = json!({"do": "tool", "name": SLACK_FETCH, "args": {"url": url}});
+        let told = pc::done(&caller, ask, &|| true, &|_| {});
+        pc::settle(work::busy());
+        Ok(told?.as_str().unwrap_or_default().to_owned())
     }
 
     pub fn of(s: &Store, v: &Values) -> Result<Option<Self>> {
@@ -449,8 +465,8 @@ mod tests {
         let mut room = room();
         room.s.set_setting("ai.arrange", Some("1")).unwrap();
         let task = room.s.add_task_in(None, "吾輩は猫である。").unwrap().id;
-        let failed = arrange(&mut room.s, &task, room.v.clone(), false);
-        assert!(failed.unwrap_err().to_string().contains("反映できません"));
+        let done = arrange(&mut room.s, &task, room.v.clone(), false).unwrap();
+        assert_eq!(done["changed"], false);
         let prompt = room.far.ran()[0]["prompt"].clone();
         assert!(prompt.as_str().unwrap().contains("吾輩は猫である。"));
     }

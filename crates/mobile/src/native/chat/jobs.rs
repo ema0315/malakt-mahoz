@@ -104,14 +104,14 @@ fn github(path: &str) -> Result<Value> {
         .read_json()?)
 }
 
-fn public(url: &str) -> Result<String, String> {
+pub(super) fn public(url: &str, accept: &str) -> Result<String, String> {
     let request = crate::web()
         .get(url)
         .config()
         .timeout_global(Some(Duration::from_secs(20)))
         .build()
         .header("User-Agent", "Malakt-Mobile")
-        .header("Accept", "application/json");
+        .header("Accept", accept);
     let mut response = request.call().map_err(|why| why.to_string())?;
     let body = response.body_mut().with_config().limit(2_000_000);
     body.read_to_string().map_err(|why| why.to_string())
@@ -135,7 +135,10 @@ fn progress(s: &Store, link: &Watched, v: &Values) -> Result<Snapshot, String> {
             if urls.is_empty() {
                 return Err(format!("{} は API を直接読めません", link.service.name()));
             }
-            let bodies: Result<Vec<_>, _> = urls.iter().map(|url| public(url)).collect();
+            let bodies: Result<Vec<_>, _> = urls
+                .iter()
+                .map(|url| public(url, "application/json"))
+                .collect();
             link.watch_snapshot(&bodies?)
         }
     }
@@ -206,7 +209,7 @@ fn check(
     Ok(output)
 }
 
-fn validate(v: &Values) -> Result<()> {
+pub(super) fn validate(v: &Values) -> Result<()> {
     ensure!(
         ["token", "endpoint", "model"]
             .iter()

@@ -354,7 +354,19 @@ impl<'a, 's> Hands<'a, 's> {
             data_tools::allowed(name, true),
             "「{name}」というツールはありません"
         );
-        let made = self.write(|s| data_tools::execute(s, name, args))?;
+        let tracked = held(&self.values).contains_key(super::upkeep::TRACKS);
+        let made = self.write(|s| {
+            let id = args["id"]
+                .as_str()
+                .filter(|_| tracked && name == "update_task");
+            let before = id.and_then(|id| s.task(id).ok());
+            let made = data_tools::execute(s, name, args)?;
+            if let Some(before) = before {
+                let after = s.task(&before.id)?;
+                super::remember(s, before, after);
+            }
+            Ok(made)
+        })?;
         let task = match name {
             "create_task" => Some(&made["id"]),
             "add_comment" => Some(&args["task_id"]),
