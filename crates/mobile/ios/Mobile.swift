@@ -191,7 +191,7 @@ private let earlierKeys: [String: String] = [
     func send(_ request: Record, _ target: String? = nil) async throws -> Record {
         let target = target ?? profile
         let values = request.obj("values")
-        let planned = ["answer", "ask", "arrange", "job", "models", "usage"].contains(request.text("action")) && values.text("provider") == "chatgpt"
+        let planned = ["answer", "ask", "route", "arrange", "job", "models", "usage"].contains(request.text("action")) && values.text("provider") == "chatgpt"
             && values.text("endpoint") == planEndpoint && values.text("token").isEmpty
         guard planned else {
             let reply = try await call(request, target)

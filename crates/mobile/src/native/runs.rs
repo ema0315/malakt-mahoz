@@ -1,5 +1,5 @@
 use super::{lock, Store, Value, Values};
-use anyhow::{anyhow, Context as _, Result};
+use anyhow::{anyhow, Result};
 use malakt_core::{new_id, now_ms};
 use serde_json::json;
 
@@ -20,7 +20,7 @@ pub fn title(kind: &str, tasks: &[&str]) -> String {
     }
 }
 
-pub(crate) fn all(s: &Store) -> Result<Vec<Value>> {
+pub(crate) fn all(s: &Store) -> malakt_core::Result<Vec<Value>> {
     let saved = s.setting(SAVED)?;
     Ok(saved
         .and_then(|runs| serde_json::from_str(&runs).ok())
@@ -32,7 +32,6 @@ fn save(s: &mut Store, runs: Vec<Value>) -> malakt_core::Result<()> {
 }
 
 fn record(s: &mut Store, kind: &str, tasks: &[Value], end: Result<Vec<Value>>) -> Result<()> {
-    let mut runs = all(s)?;
     let (items, full) = match end {
         Ok(items) => (items, String::new()),
         Err(why) => (Vec::new(), why.to_string()),
@@ -50,11 +49,14 @@ fn record(s: &mut Store, kind: &str, tasks: &[Value], end: Result<Vec<Value>>) -
             .iter()
             .all(|key| old[key] == run[key])
     };
-    match runs.last_mut().filter(|old| error.is_some() && same(old)) {
-        Some(old) => old["at"] = run["at"].clone(),
-        None => runs.push(run),
-    }
-    lock::write_while_unlocked(s, |s| save(s, runs))?;
+    lock::write_while_unlocked(s, |s| {
+        let mut runs = all(s)?;
+        match runs.last_mut().filter(|old| error.is_some() && same(old)) {
+            Some(old) => old["at"] = run["at"].clone(),
+            None => runs.push(run.clone()),
+        }
+        save(s, runs)
+    })?;
     Ok(())
 }
 
@@ -76,12 +78,15 @@ pub(super) fn done(s: &mut Store, kind: &str, tasks: &[String], items: Vec<Value
 }
 
 pub(super) fn seen(s: &mut Store, id: &str) -> Result<Value> {
-    let mut runs = all(s)?;
-    let run = runs.iter_mut().find(|run| run["id"] == id);
-    let run = run.context("実行が見つかりません")?;
-    run["seen"] = json!(true);
-    let run = run.clone();
-    save(s, runs)?;
+    let run = lock::write_while_unlocked(s, |s| {
+        let mut runs = all(s)?;
+        let run = runs.iter_mut().find(|run| run["id"] == id);
+        let run = run.ok_or_else(|| super::invalid("実行が見つかりません"))?;
+        run["seen"] = json!(true);
+        let run = run.clone();
+        save(s, runs)?;
+        Ok(run)
+    })?;
     Ok(run)
 }
 
@@ -115,9 +120,16 @@ pub(super) fn waiting(s: &Store) -> malakt_core::Result<Value> {
     }))
 }
 
-pub(super) fn said(chat: &Value) -> Vec<Value> {
+fn said(chat: &Value) -> Vec<Value> {
     let items = chat["history"].as_array().into_iter().flatten();
     items.filter(|item| item["k"] != "user").cloned().collect()
+}
+
+pub(super) fn ended(chat: &Value) -> Result<Vec<Value>> {
+    match chat["failed"].as_str() {
+        Some(why) => Err(anyhow!("{why}")),
+        None => Ok(said(chat)),
+    }
 }
 
 fn repeat_prompt(job: &malakt_core::repeat::AiJob) -> String {
@@ -140,7 +152,7 @@ pub(super) fn repeat(
     let Some(job) = s.take_repeat_ai()? else {
         return Ok(json!({}));
     };
-    let end = ask(s, values, repeat_prompt(&job)).map(|chat| said(&chat));
+    let end = ask(s, values, repeat_prompt(&job)).and_then(|chat| ended(&chat));
     match &end {
         Ok(_) => s.finish_repeat_ai(&job.task_id)?,
         Err(_) => s.fail_repeat_ai(&job.task_id, &job.prompt)?,
@@ -159,7 +171,7 @@ pub(super) fn caught(
     let Some(job) = s.take_catch()? else {
         return Ok(json!({}));
     };
-    let end = ask(s, values, malakt_core::catch::prompt(&job)).map(|chat| said(&chat));
+    let end = ask(s, values, malakt_core::catch::prompt(&job)).and_then(|chat| ended(&chat));
     if end.is_ok() {
         s.finish_catch(&job.id)?;
     }
@@ -290,5 +302,44 @@ mod tests {
         assert_eq!(shown(&mut s)[0]["seen"], true);
         failed(&mut s, "watch", &[], "接続できません").unwrap();
         assert_eq!(shown(&mut s).len(), 2);
+    }
+
+    #[test]
+    fn a_run_that_broke_off_midway_waits_to_be_tried_again() {
+        let mut s = Store::open_in_memory().unwrap();
+        let task = s.create_task(None, &TaskDraft::titled("w4n9zt")).unwrap();
+        let start = "2026-11-27 12:00";
+        s.set_repeat(&task.id, Some(&Rule::weekly("2026-11-30")), start)
+            .unwrap();
+        s.set_repeat_ai(&task.id, CAT, start).unwrap();
+        s.sweep_repeats("2026-12-07 08:00").unwrap();
+        repeat(&mut s, Values::new(), |_, _, _| {
+            let mut chat = chat(CAT);
+            chat["failed"] = json!("h8mk45");
+            Ok(chat)
+        })
+        .unwrap();
+        assert!(s.repeat_ai_jobs().unwrap()[0].failed);
+        assert_eq!(shown(&mut s)[0]["reason"], "「w4n9zt」の定期実行: h8mk45");
+    }
+
+    #[test]
+    fn runs_that_end_at_the_same_time_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x6r82k");
+        Store::open(&path).unwrap();
+        let ends = |kind: &'static str| {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                let mut s = Store::open(path).unwrap();
+                for at in 0..10 {
+                    done(&mut s, kind, &[], vec![json!({"k": "assistant", "t": at})]).unwrap();
+                }
+            })
+        };
+        for one in [ends("arrange"), ends("track")] {
+            one.join().unwrap();
+        }
+        assert_eq!(all(&Store::open(&path).unwrap()).unwrap().len(), 20);
     }
 }

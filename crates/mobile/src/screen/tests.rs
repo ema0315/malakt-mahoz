@@ -1351,3 +1351,18 @@ fn github_offers_the_registered_pcs_and_this_phone() {
     s.set_setting("mobile.pcs", None).unwrap();
     assert_eq!(account(&mut s)["value"], "");
 }
+
+#[test]
+fn the_answer_of_another_bot_opens_with_that_bot() {
+    let mut s = store();
+    let bot = s.create_ai_bot("q7xk2m", "").unwrap().id;
+    let id = malakt_core::model::new_id();
+    let chat = json!({"id":id,"bot":bot,"turns":[],"items":[]});
+    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+        .unwrap();
+    let rows = desktop_chat(
+        &mut s,
+        json!([{"k":"thread","chat":id,"t":"9afhv7","reply":"薄暗いじめじめした所で","e":null,"ms":0}]),
+    );
+    assert_eq!(rows[0]["bot"], bot);
+}
