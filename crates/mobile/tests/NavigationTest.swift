@@ -976,6 +976,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("deleted file") { await sheet(late).rows("files").isEmpty }
         await tap("undo")
         await wait("file that came back") { await sheet(late).rows("files").map(\.selfID) == [file] }
+        let drawn = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 200)).pngData { UIColor.systemTeal.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 320, height: 200)) }
+        let photo = FileManager.default.temporaryDirectory.appendingPathComponent("m5r8xc.png")
+        try drawn.write(to: photo)
+        let picture = try await m.send(native("attach", ["id": late, "path": photo.path, "schedule": false])).selfID
+        try await m.load()
+        await hold("picture:\(picture)")
+        await tap("menu:ほかのアプリで開く")
+        await wait("sheet that opens a picture of a task in another app") { window.rootViewController?.presentedViewController is UIActivityViewController }
+        window.rootViewController?.dismiss(animated: false)
+        await wait("sheet of the picture closed") { window.rootViewController?.presentedViewController == nil }
+        await tap("file-delete:m5r8xc.png")
+        await wait("deleted picture") { await sheet(late).rows("files").map(\.selfID) == [file] }
         let before = await sheet(late).obj("status").selfID
         for again in [{ [m] in m.headerMenu(.zero) }, { [m] in m.shortcut("元に戻す") }] as [() -> Void] {
             m.act("status", ["id": late, "status": "in_process"])

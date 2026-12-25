@@ -344,7 +344,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (locked || pressed != wanted) return@run
         pressed = null
         if (shell.length() == 0) load()
-        val row = read(screen("notices", "id" to wanted.second)).rows("rows").firstOrNull() ?: return@run
+        val row = read(screen("notices", "id" to wanted.second)).rows("rows").firstOrNull { it.text("id") == wanted.second } ?: return@run
         layers.clear()
         act("read_notice", "id" to wanted.second)
         row.optJSONObject("go")?.let { go(it) }

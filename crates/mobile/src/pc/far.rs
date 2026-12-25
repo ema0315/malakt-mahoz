@@ -693,19 +693,24 @@ fn told_here(path: &Path, mut said: Value) -> Result<Value> {
     Ok(said)
 }
 
+fn told_until(kept: Option<&str>) -> Result<(Value, Value)> {
+    Ok(match kept.map(serde_json::from_str).transpose()? {
+        Some(Value::Object(mut kept)) => (kept["at"].take(), kept["ids"].take()),
+        at => (at.unwrap_or_default(), Value::Null),
+    })
+}
+
 fn news(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
     let mut home = Store::open(path.with_file_name(HOME))?;
     let key = format!("mobile.news.{}", far.pc.id);
-    let after = home.setting(&key)?;
-    ask["after"] = json!(after
-        .as_deref()
-        .and_then(|told| serde_json::from_str::<native::Told>(told).ok()));
+    let before = home.setting(&key)?;
+    (ask["after"], ask["told"]) = told_until(before.as_deref())?;
     let input = ask.to_string();
     let Ok(said) = pass(path, far, ask, &input) else {
         return Ok(json!({"news": []}));
     };
-    let last = said["last"].to_string();
-    if after.as_ref() != Some(&last) {
+    let last = json!({"at": said["last"], "ids": said["told"]}).to_string();
+    if before.as_ref() != Some(&last) {
         home.set_setting(&key, Some(&last))?;
     }
     told_here(path, said)
@@ -1131,6 +1136,49 @@ mod tests {
                 || drafts_of_an_old_version.contains(&action.as_str());
             assert!(known, "{action}");
         }
+    }
+
+    #[test]
+    fn a_kept_time_of_the_news_is_read_in_the_earlier_form_too() {
+        let read = |kept: Option<&str>| told_until(kept).unwrap();
+        assert_eq!(read(None), (Value::Null, Value::Null));
+        assert_eq!(
+            read(Some("1738261904573")),
+            (json!(1738261904573_i64), Value::Null)
+        );
+        assert_eq!(
+            read(Some(r#"{"at":1738261904573,"ids":["q7xk2mvp"]}"#)),
+            (json!(1738261904573_i64), json!(["q7xk2mvp"]))
+        );
+    }
+
+    #[test]
+    fn the_news_reach_a_phone_that_only_knows_the_time() {
+        let mut s = Store::open_in_memory().unwrap();
+        for text in ["m2vx8rjd", "h5pk7qse"] {
+            s.add_bot_check_in_notice(text, "", "q7xk2mvp", text)
+                .unwrap();
+        }
+        let taken = s.take_notices().unwrap();
+        let (first, last) = (taken[0].created_at, taken[1].created_at);
+        let mut ask = |after: Value, told: Value| {
+            let ask = json!({"action": "news", "after": after, "told": told});
+            let action: native::Action = serde_json::from_value(ask).unwrap();
+            as_desktop(|| action.run(&mut s)).unwrap()
+        };
+        let all = ask(json!(first - 1), Value::Null);
+        assert_eq!(all["news"].as_array().unwrap().len(), 2);
+        assert_eq!(all["last"], last);
+        let none = ask(json!(last), Value::Null);
+        assert_eq!(
+            (&none["news"], &none["last"], &none["told"]),
+            (&json!([]), &json!(last), &Value::Null)
+        );
+        assert_eq!(ask(json!(last), all["told"].clone())["news"], json!([]));
+        assert_eq!(
+            ask(json!(last), json!([taken[0].id]))["news"][0]["title"],
+            "h5pk7qse"
+        );
     }
 
     #[test]
