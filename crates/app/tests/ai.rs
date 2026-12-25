@@ -9876,6 +9876,38 @@ fn the_bot_hears_reactions_and_answers_only_when_needed(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn a_reaction_not_yet_told_is_told_after_the_chat_is_opened_again(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
+    world.reply(text_reply("名前はまだ無い。"));
+    say(cx, window, &pane, "吾輩は猫である。");
+    wait(cx, "返事", |s| !s.busy);
+    let id = read(cx, |s| s.chat_id().to_owned());
+    let noted = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let store = &db::shared(cx).read(cx).store;
+            malakt_core::chats::load(store, &id).unwrap().unwrap()["notes"].clone()
+        })
+    };
+    session(cx).update(cx, |s, cx| s.toggle_reaction(1, "🎉", cx));
+    assert_eq!(noted(cx), json!([{"at": 1, "emoji": "🎉"}]));
+
+    session(cx).update(cx, |s, cx| s.clear(cx));
+    session(cx).update(cx, |s, cx| s.open_chat(&id, cx));
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+    assert_eq!(world.sent().len(), 1);
+    assert_eq!(noted(cx), json!([{"at": 1, "emoji": "🎉"}]));
+
+    world.reply(text_reply("どこで生れたか"));
+    say(cx, window, &pane, "とんと見当がつかぬ。");
+    wait(cx, "続きの返事", |s| !s.busy && s.items.len() == 4);
+    let asked = world.sent().last().unwrap().2["messages"].to_string();
+    assert!(asked.contains("🎉 のリアクションを付けました"), "{asked}");
+    cx.run_until_parked();
+    assert_eq!(noted(cx), Value::Null);
+}
+
+#[gpui_kit::test]
 fn the_top_bar_keeps_its_buttons_apart_in_a_narrow_chat(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let long = store
