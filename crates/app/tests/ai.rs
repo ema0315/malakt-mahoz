@@ -9653,7 +9653,7 @@ fn system_text(world: &World, n: usize) -> String {
         .to_owned()
 }
 
-fn store_with_a_helper() -> (Store, malakt_core::AiBot, malakt_core::AiBot) {
+fn store_with_a_helper() -> (Store, malakt_core::bots::AiBot, malakt_core::bots::AiBot) {
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
     let helper = store
