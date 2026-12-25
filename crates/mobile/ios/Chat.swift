@@ -1485,8 +1485,10 @@ private struct Pills: View {
         Caret(served.name.isEmpty ? "サービス" : served.name, "service", "サービス", mark: served.mark, spoken: served.spoken) { rect in
             m.layers.popup(rect, .bottomLeft) { layer in
                 ServicePick(m: m, on: served.id) { id in
+                    let unset = m.unset(id)
                     m.layers.close(layer)
                     talk.seat.service(id)
+                    if unset { m.setUp(id) }
                 }
             }
         }
@@ -1595,9 +1597,10 @@ private struct Heading: View {
     }
 }
 
-private struct Family: Identifiable {
+struct Family: Identifiable {
     let id: String
     var rows: [Record]
+    var unset = false
 
     static func of(_ rows: [Record]) -> [Family] {
         var made: [Family] = []
@@ -1622,7 +1625,7 @@ struct ServicePick: View {
 
     var body: some View {
         PickList($find, more: { EmptyView() }) {
-            ForEach(Family.of(rows)) { family in
+            ForEach(m.shelved(rows)) { family in
                 Heading(family.id)
                 ForEach(family.rows, id: \.selfID) { row in
                     PickRow(tag: "service:\(row.selfID)", label: m.called(row), on: row.selfID == on, mark: Badged(row)) { pick(row.selfID) }
@@ -1632,6 +1635,7 @@ struct ServicePick: View {
             if m.mirrored { PickRow(tag: "service:add", label: "サービスを追加", on: false) { pick("add") } }
         }
         .loadsPcs(m, when: !m.mirrored)
+        .task { await m.findAgents() }
     }
 }
 

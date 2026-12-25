@@ -79,6 +79,7 @@ pub mod skills;
 pub mod snapshot;
 pub mod store;
 pub mod tab_groups;
+pub mod talks;
 pub mod tasklink;
 pub mod text;
 pub mod themes;

@@ -849,8 +849,10 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
     Caret(served.name.ifEmpty { "サービス" }, "service", "サービス", mark = served.mark) { at ->
         layers.popup(at, Corner.BottomLeft) { layer ->
             ServicePick(m, served.id) { id ->
+                val unset = m.unset(id)
                 layers.close(layer)
                 talk.seat.service(id)
+                if (unset) m.setUp(id)
             }
         }
     }
@@ -903,12 +905,13 @@ private fun Heading(text: String) = Box(Modifier.fillMaxWidth().height(rem(Size.
 @Composable
 fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
     if (!m.mirrored) LoadPcs(m)
+    LaunchedEffect(m.profile) { m.findAgents() }
     var find by remember { mutableStateOf("") }
     val rows = m.services().filter { "${m.called(it)} ${it.text("badge")} ${it.text("group")}".contains(find.trim(), true) }
     Picker(find, { find = it }) {
-        for ((group, list) in rows.groupBy { it.text("group") }) {
-            Heading(group)
-            for (row in list) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, mark = Badged.of(row)) { pick(row.text("id")) }
+        for (family in m.shelved(rows)) {
+            Heading(family.name)
+            for (row in family.rows) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, mark = Badged.of(row)) { pick(row.text("id")) }
         }
         if (rows.isEmpty()) Quiet("見つかりません", Modifier.padding(s(2)), Size.SM)
         if (m.mirrored) PickRow("service:add", "サービスを追加", false) { pick("add") }

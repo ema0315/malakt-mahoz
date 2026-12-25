@@ -14,6 +14,7 @@ use malakt_ai::keys::{self, KeyStore, Source};
 use malakt_ai::local::{self, Lack, Server};
 use malakt_ai::provider::{self, CatalogModel, Compat, Endpoint, Shape};
 use malakt_ai::seat::{self, listed_key, Seats};
+use malakt_ai::shelf::{self, Needs, Signs};
 use malakt_ai::shell::{self, Shell, Spec};
 use malakt_ai::slack;
 use malakt_ai::talk::WaitingAct;
@@ -32,6 +33,7 @@ use crate::db::{self, Db};
 
 pub mod agents;
 pub mod follow;
+mod held;
 pub mod mirror;
 mod reports;
 mod turn_said;
@@ -654,7 +656,7 @@ pub fn item_from(v: &Value) -> Item {
 
 pub const UNSENT_EMPTY: &str = "未入力";
 pub const UNSENT_LOCKED: &str = "ロック中";
-pub const UNSENT_AT_PHONE: &str = "持ち主はスマホです";
+pub const UNSENT_AT_PHONE: &str = "スマホでアプリを開くと送れます";
 pub const UNSENT_LOADING: &str = "ファイルの読み込み中";
 pub const UNSENT_NO_KEY: &str = "API キーなし";
 pub const UNSENT_SIGNED_OUT: &str = "ChatGPT にサインインしていません";
@@ -1337,6 +1339,7 @@ pub struct Session {
     pub queued: Vec<Queued>,
     pub parallel: Vec<Parallel>,
     pub guests: Vec<Guest>,
+    outside_seen: u64,
     asked_guests: Vec<EntityId>,
     background: Vec<Conv>,
     front: Option<String>,
@@ -2221,6 +2224,7 @@ impl Session {
             queued: Vec::new(),
             parallel: Vec::new(),
             guests: Vec::new(),
+            outside_seen: 0,
             asked_guests: Vec::new(),
             background: Vec::new(),
             front: None,
@@ -2258,6 +2262,7 @@ impl Session {
         }
         this._subscriptions = vec![
             cx.observe(&this.db.clone(), |this, _, cx| {
+                this.follow_phone_talks(cx);
                 if this.bot.is_none() && !this.busy {
                     this.follow_bot(cx);
                 }
@@ -2298,6 +2303,7 @@ impl Session {
         this.bot_choice_for_old_chat(cx);
         this.follow_bot(cx);
         this.chat_task = this.linked_task();
+        this.know_talks(cx);
         this.saved_ui = this.ui_json();
         if !this.legacy_chat {
             this.saved_chat = this.chat_mark();
@@ -2455,7 +2461,10 @@ impl Session {
             current: Some(current.to_owned()),
             chats: self.chats.iter().map(chats::Row::from).collect(),
         };
-        self.keep(cx, |store| chats::save_index(store, &index))
+        if !self.db.read(cx).at_phone() {
+            return self.keep(cx, |store| chats::save_index(store, &index));
+        }
+        self.save_index_at_phone(&index, cx)
     }
 
     fn chat_title(&self) -> SharedString {
@@ -2475,7 +2484,7 @@ impl Session {
         }
         let id = self.conversation.clone();
         let chat = self.chat_json();
-        if !self.save_setting(&chat_key(&id), &chat, cx) {
+        if !self.save_talk(&id, &chat, cx) {
             return false;
         }
         self.reread_room(&id, cx);
@@ -2845,7 +2854,7 @@ impl Session {
                 "「{title}」は並列で動いています。終わってから開けます"
             ));
         }
-        let saved = match self.db.read(cx).store.setting(&chat_key(chat)) {
+        let saved = match self.read_talk(chat, cx) {
             Ok(Some(text)) => serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()),
             Ok(None) => Err("保存した中身がありません".to_owned()),
             Err(e) => Err(e.to_string()),
@@ -2875,6 +2884,9 @@ impl Session {
     }
 
     fn save_threads(&mut self, threads: Vec<ThreadInfo>, cx: &mut Context<Self>) -> bool {
+        if self.db.read(cx).at_phone() {
+            return self.save_threads_at_phone(&threads, cx);
+        }
         if !self.keep(cx, |store| chats::save_threads(store, &threads)) {
             return false;
         }
@@ -2883,7 +2895,7 @@ impl Session {
     }
 
     fn save_thread(&mut self, info: ThreadInfo, json: &str, cx: &mut Context<Self>) -> bool {
-        if !self.save_setting(&chat_key(&info.id), json, cx) {
+        if !self.save_talk(&info.id, json, cx) {
             return false;
         }
         let mut threads = self.threads.clone();
@@ -3010,7 +3022,7 @@ impl Session {
             });
             return Ok(self.add_guest(guest, cx));
         };
-        let saved = match self.db.read(cx).store.setting(&chat_key(&info.id)) {
+        let saved = match self.read_talk(&info.id, cx) {
             Ok(Some(text)) => serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()),
             Ok(None) => Err("保存した中身がありません".to_owned()),
             Err(e) => Err(e.to_string()),
@@ -3275,7 +3287,7 @@ impl Session {
                     &json,
                     cx,
                 );
-            } else if self.save_setting(&chat_key(&id), &json, cx) {
+            } else if self.save_talk(&id, &json, cx) {
                 let comment = self.comment_of(&id);
                 self.chats.retain(|c| c.id != id);
                 self.chats.insert(
@@ -3328,7 +3340,7 @@ impl Session {
         let Some(info) = self.chats.iter().find(|c| c.id == chat).cloned() else {
             return fail(self, "会話の一覧から消えています".to_owned(), cx);
         };
-        let saved = match self.db.read(cx).store.setting(&chat_key(chat)) {
+        let saved = match self.read_talk(chat, cx) {
             Ok(Some(text)) => serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()),
             Ok(None) => Err("保存した中身がありません".to_owned()),
             Err(e) => Err(e.to_string()),
@@ -3414,7 +3426,7 @@ impl Session {
                 let w = worker.read(cx);
                 (w.conversation.clone(), w.chat_json())
             };
-            if self.save_setting(&chat_key(&id), &json, cx) {
+            if self.save_talk(&id, &json, cx) {
                 worker.update(cx, |w, _| w.unsaved = false);
             }
         }
@@ -4705,6 +4717,9 @@ impl Session {
             cx.notify();
             return;
         }
+        if self.only_views(cx) {
+            return;
+        }
         let Some(item) = self.items.get(ix) else {
             return;
         };
@@ -4834,7 +4849,7 @@ impl Session {
         }
         let old = old.to_string();
         let waiting = self.waiting_at(ix, cx);
-        if matches!(waiting, Some(Waiting::Parallel { .. })) {
+        if matches!(waiting, Some(Waiting::Parallel { .. })) || self.only_views(cx) {
             return false;
         }
         if self.uses_room(cx) {
@@ -6800,6 +6815,58 @@ impl Session {
         all
     }
 
+    pub fn is_set(&self, provider: Provider) -> bool {
+        let addressed = match provider {
+            Provider::Local => {
+                !self.local_url.is_empty()
+                    || self.local_server.is_some()
+                    || self.lists.of(provider).is_some()
+            }
+            _ => provider.compat().is_some_and(|c| !c.base.is_empty()),
+        };
+        let signs = Signs {
+            keyed: self.agents_news.has_key(provider),
+            addressed,
+            agents: self.agents_news.agents(),
+        };
+        shelf::is_set(provider.as_str(), Needs::of(provider), signs)
+    }
+
+    fn read_keyed(&self, cx: &mut Context<Self>) {
+        let (config, providers) = (self.config.clone(), self.providers());
+        cx.spawn(async move |_, cx| {
+            let keyed = cx
+                .background_executor()
+                .spawn(async move {
+                    let keyed = |p: &Provider| {
+                        p.needs_key() && keys::has_key(&*config.keys, *p, |n| (config.env)(n))
+                    };
+                    let found = providers.into_iter().filter(keyed);
+                    found.map(|p| p.as_str().to_owned()).collect()
+                })
+                .await;
+            cx.update(|cx| agents::keyed_here(keyed, cx));
+        })
+        .detach();
+    }
+
+    fn read_ready(&self, cx: &mut Context<Self>) {
+        self.read_keyed(cx);
+        let shell = crate::term::agent_shell(None, cx);
+        if shell.is_wsl() && agents::news(cx).agents().is_some() {
+            return;
+        }
+        let search = self.agent_search();
+        cx.spawn(async move |_, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { search(&shell) })
+                .await;
+            cx.update(|cx| agents::found_here(found, cx));
+        })
+        .detach();
+    }
+
     fn untouched(&mut self, cx: &mut Context<Self>) -> bool {
         let store = &self.db.read(cx).store;
         let untouched = self.seats.untouched(store).and_then(|untouched| {
@@ -6814,6 +6881,7 @@ impl Session {
     }
 
     pub fn find_agents(&mut self, cx: &mut Context<Self>) -> Task<bool> {
+        self.read_keyed(cx);
         let shell = crate::term::agent_shell(None, cx);
         let first = self.untouched(cx);
         if shell.is_wsl() && !first {
@@ -7686,6 +7754,9 @@ impl Session {
                 .spawn(async move { keys::lookup(&*config.keys, provider, |n| (config.env)(n)) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if provider.needs_key() {
+                    agents::key_changed(provider, !matches!(found, Ok(None)), cx);
+                }
                 if this.provider != provider {
                     return;
                 }
@@ -7820,6 +7891,7 @@ impl Session {
                 match result {
                     Ok(_) => {
                         this.chatgpt_error = None;
+                        this.read_keyed(cx);
                         if this.provider == Provider::ChatGpt {
                             this.refresh_key(cx);
                         }
@@ -7861,6 +7933,7 @@ impl Session {
             let _ = this.update(cx, |this, cx| {
                 this.chatgpt = ChatGptSignIn::Idle;
                 this.chatgpt_error = result.err().map(Into::into);
+                this.read_keyed(cx);
                 if this.provider == Provider::ChatGpt {
                     this.refresh_key(cx);
                 }
@@ -7904,6 +7977,7 @@ impl Session {
         if self.ask_owner(cx, || Cmd::WantSavedModels) {
             return;
         }
+        self.read_ready(cx);
         let used: Vec<Provider> = self
             .providers()
             .into_iter()
@@ -8168,7 +8242,7 @@ impl Session {
         if self.conversation != locked.fresh || !self.items.is_empty() || self.conv_live() {
             return false;
         }
-        let chat = match self.db.read(cx).store.setting(&chat_key(&locked.id)) {
+        let chat = match self.read_talk(&locked.id, cx) {
             Ok(Some(text)) => serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()),
             Ok(None) => Err("保存した中身がありません".to_owned()),
             Err(e) => Err(e.to_string()),
@@ -8401,7 +8475,7 @@ impl Session {
         }
         self.parallel
             .retain(|p| p.session.read(cx).conversation != id);
-        let chat = match self.db.read(cx).store.setting(&chat_key(id)) {
+        let chat = match self.read_talk(id, cx) {
             Ok(Some(text)) => serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()),
             Ok(None) => Err("保存した中身がありません".to_owned()),
             Err(e) => Err(e.to_string()),
@@ -8429,7 +8503,7 @@ impl Session {
     }
 
     pub fn delete_chat(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.ask_owner(cx, || Cmd::DeleteChat { id: id.to_owned() }) {
+        if self.ask_owner(cx, || Cmd::DeleteChat { id: id.to_owned() }) || self.only_views(cx) {
             return;
         }
         if let Some(at) = self.background.iter().position(|c| c.conversation == id) {
@@ -8815,7 +8889,7 @@ impl Session {
             Some(UNSENT_EMPTY)
         } else if locked {
             Some(UNSENT_LOCKED)
-        } else if self.db.read(cx).at_phone() {
+        } else if self.db.read(cx).only_views() {
             Some(UNSENT_AT_PHONE)
         } else if self.files_loading() {
             Some(UNSENT_LOADING)

@@ -592,7 +592,11 @@ impl AiSettings {
             cx.subscribe_in(
                 &service_picker,
                 window,
-                |this, _, _: &PickerEvent, window, cx| this.focus_custom(window, cx),
+                |this, _, event: &PickerEvent, window, cx| {
+                    if *event == PickerEvent::Added {
+                        this.focus_custom(window, cx)
+                    }
+                },
             ),
             cx.subscribe_in(
                 &custom_name,

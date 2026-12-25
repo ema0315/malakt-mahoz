@@ -46,6 +46,15 @@ fn service(provider: Provider) -> Value {
     })
 }
 
+fn services(session: &Session) -> Vec<Value> {
+    let rows = ai_pick::services(session).into_iter().map(|provider| {
+        let mut row = service(provider);
+        row["unset"] = json!(!session.is_set(provider));
+        row
+    });
+    rows.collect()
+}
+
 fn models(session: &Session) -> Vec<Value> {
     let mut group = SharedString::default();
     let mut rows = Vec::new();
@@ -81,7 +90,7 @@ fn told(session: &Session) -> Value {
     });
     json!({
         "service": service(session.provider),
-        "services": session.providers().into_iter().map(service).collect::<Vec<_>>(),
+        "services": services(session),
         "model": model,
         "modelName": shown.as_ref(),
         "models": models(session),

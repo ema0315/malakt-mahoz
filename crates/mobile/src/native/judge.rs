@@ -1,5 +1,6 @@
 use super::chat::services;
 use malakt_ai::seat::{seated, Offered, Wish};
+use malakt_ai::shelf::{is_set, shelve, Needs, Signs, UNSET};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -54,6 +55,38 @@ impl Link {
 }
 
 #[derive(Deserialize)]
+pub(crate) struct Shown {
+    id: String,
+    group: String,
+    #[serde(default)]
+    unset: bool,
+    link: Option<Link>,
+}
+
+impl Shown {
+    fn set(&self, signed: bool, agents: Option<&[String]>) -> bool {
+        let Some(link) = &self.link else {
+            return !self.unset;
+        };
+        let needs = match link.kind.as_str() {
+            "plan" | "api" => Needs::Key,
+            "agent" => Needs::Agent,
+            _ => Needs::Address,
+        };
+        let signs = Signs {
+            keyed: if link.kind == "plan" {
+                signed
+            } else {
+                link.key
+            },
+            addressed: !link.endpoint.trim().is_empty(),
+            agents,
+        };
+        is_set(&self.id, needs, signs)
+    }
+}
+
+#[derive(Deserialize)]
 pub(crate) struct Service {
     #[serde(flatten)]
     offered: Offered,
@@ -72,6 +105,12 @@ pub(crate) enum Judge {
         services: Vec<Service>,
         signed: bool,
         wish: Wish,
+    },
+    Shelf {
+        services: Vec<Shown>,
+        #[serde(default)]
+        signed: bool,
+        agents: Option<Vec<String>>,
     },
 }
 
@@ -95,6 +134,19 @@ impl Judge {
                 };
                 let services: Vec<_> = services.into_iter().map(fill).collect();
                 json!(seated(&services, &wish))
+            }
+            Self::Shelf {
+                services,
+                signed,
+                agents,
+            } => {
+                let set = |row: &Shown| row.set(signed, agents.as_deref());
+                let groups = shelve(services, |row| row.group.clone(), set).into_iter();
+                let groups = groups.map(|(name, rows)| {
+                    let ids: Vec<_> = rows.into_iter().map(|row| row.id).collect();
+                    json!({"unset": name == UNSET, "name": name, "ids": ids})
+                });
+                json!({ "groups": groups.collect::<Vec<_>>() })
             }
         }
     }
@@ -156,6 +208,56 @@ mod tests {
     fn an_agent_of_a_pc_needs_no_address_or_key() {
         let agent = link("agent", services::AGENT, false);
         assert_eq!(told(agent, false), ok(true, true));
+    }
+
+    fn shelved(ask: Value) -> Value {
+        let told = serde_json::from_value::<Judge>(ask).unwrap().run();
+        let groups = told["groups"].as_array().unwrap().iter();
+        groups
+            .map(|group| json!([group["name"], group["ids"], group["unset"]]))
+            .collect()
+    }
+
+    #[test]
+    fn services_without_their_settings_are_listed_last() {
+        let row =
+            |id: &str, group: &str, link: Value| json!({"id": id, "group": group, "link": link});
+        let at = "https://y9fz3wqd.example/v1";
+        let services = json!([
+            row("chatgpt", "g1", link("plan", at, false)),
+            row("claude", "g2", link("api", at, false)),
+            row("openai", "g2", link("api", at, true)),
+            row("acp-codex", "g3", link("agent", services::AGENT, false)),
+            row("acp-claude", "g3", link("agent", services::AGENT, false)),
+            row("custom-3", "g3", link("agent", services::AGENT, false)),
+            row("local", "g4", link("local", "", false)),
+            row("custom", "g2", link("custom", at, false)),
+        ]);
+        let ask = json!({"judge": "shelf", "services": services, "agents": ["acp-codex"]});
+        assert_eq!(
+            shelved(ask),
+            json!([
+                ["g2", ["openai", "custom"], false],
+                ["g3", ["acp-codex", "custom-3"], false],
+                ["未設定", ["chatgpt", "claude", "acp-claude", "local"], true],
+            ])
+        );
+        let signed = json!([row("chatgpt", "g1", link("plan", at, false))]);
+        let ask = json!({"judge": "shelf", "services": signed, "signed": true});
+        assert_eq!(shelved(ask), json!([["g1", ["chatgpt"], false]]));
+    }
+
+    #[test]
+    fn the_services_of_a_pc_are_listed_as_the_pc_says() {
+        let services = json!([
+            {"id": "claude", "group": "g2", "unset": true},
+            {"id": "openai", "group": "g2", "unset": false},
+        ]);
+        let ask = json!({"judge": "shelf", "services": services});
+        assert_eq!(
+            shelved(ask),
+            json!([["g2", ["openai"], false], ["未設定", ["claude"], true]])
+        );
     }
 
     #[test]

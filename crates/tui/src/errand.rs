@@ -126,9 +126,9 @@ fn check(db: &Path, last: Option<i64>, eyes: Eyes, out: &Sender<Msg>) -> (Vec<Va
 }
 
 fn has_key(seat: &Seat) -> bool {
-    let env = |name: &str| std::env::var(name).ok();
-    let key = || keys::lookup(&keys::Keychain, seat.provider, env);
-    !seat.provider.needs_key() || !matches!(key(), Ok(None))
+    keys::has_key(&keys::Keychain, seat.provider, |name| {
+        std::env::var(name).ok()
+    })
 }
 
 impl Errands {

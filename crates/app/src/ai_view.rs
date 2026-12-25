@@ -979,11 +979,17 @@ impl AiPane {
             cx.observe(&picker, |this, _, cx| {
                 crate::part::quiet_redraw(&this.pulse, cx)
             }),
-            cx.subscribe_in(&picker, window, |this, _, _: &PickerEvent, window, cx| {
-                this.open_settings(window, cx);
-                this.settings.update(cx, |s, cx| s.focus_custom(window, cx));
-                cx.notify();
-            }),
+            cx.subscribe_in(
+                &picker,
+                window,
+                |this, _, event: &PickerEvent, window, cx| {
+                    this.open_settings(window, cx);
+                    if *event == PickerEvent::Added {
+                        this.settings.update(cx, |s, cx| s.focus_custom(window, cx));
+                    }
+                    cx.notify();
+                },
+            ),
             cx.observe(&term::shared(cx), |_, _, cx| cx.notify()),
             cx.observe(&db, |this, db, cx| {
                 if db.read(cx).unlocked {

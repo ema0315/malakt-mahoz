@@ -512,7 +512,7 @@ pub enum Access {
 }
 
 impl Access {
-    pub const ALL: [Access; 4] = [Access::Plan, Access::Api, Access::Acp, Access::Local];
+    pub const ALL: [Access; 4] = [Access::Plan, Access::Acp, Access::Api, Access::Local];
 
     pub fn group(self) -> &'static str {
         match self {
@@ -1421,13 +1421,13 @@ mod tests {
                     "credit-card",
                     "#0b8e21".to_owned()
                 ),
-                ("API", "API", "key-round", "#0a54ff".to_owned()),
                 (
                     "ACP エージェント",
                     "ACP",
                     "square-terminal",
                     "#e90c0c".to_owned()
                 ),
+                ("API", "API", "key-round", "#0a54ff".to_owned()),
                 ("ローカル", "ローカル", "monitor", "#666666".to_owned()),
             ]
         );
