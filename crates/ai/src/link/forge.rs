@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Service {
     GitLab,
@@ -710,4 +712,180 @@ impl Link {
             }
         }
     }
+}
+
+impl Link {
+    pub fn public_requests(&self) -> Vec<String> {
+        match self.service {
+            Service::GitLab => {
+                let base = format!(
+                    "{}/api/v4/projects/{}",
+                    self.origin,
+                    encode(&self.parts.join("/"))
+                );
+                match &self.kind {
+                    Kind::Repo | Kind::Path { .. } => vec![base],
+                    Kind::Issue(n) => vec![
+                        format!("{base}/issues/{n}"),
+                        format!("{base}/issues/{n}/notes?sort=desc&per_page=100"),
+                    ],
+                    Kind::Pull(n) => vec![
+                        format!("{base}/merge_requests/{n}"),
+                        format!("{base}/merge_requests/{n}/notes?sort=desc&per_page=100"),
+                    ],
+                    Kind::File { reference, path } => vec![format!(
+                        "{base}/repository/files/{}/raw?ref={}",
+                        encode(path),
+                        encode(reference)
+                    )],
+                    Kind::Commit(sha) => vec![format!("{base}/repository/commits/{sha}/diff")],
+                }
+            }
+            Service::Gitea => {
+                let base = format!("{}/api/v1/repos/{}", self.origin, self.repo_path());
+                match &self.kind {
+                    Kind::Repo | Kind::Path { .. } => vec![base],
+                    Kind::Issue(n) => vec![
+                        format!("{base}/issues/{n}"),
+                        format!("{base}/issues/{n}/comments"),
+                    ],
+                    Kind::Pull(n) => vec![
+                        format!("{base}/pulls/{n}"),
+                        format!("{base}/issues/{n}/comments"),
+                    ],
+                    Kind::File { reference, path } => vec![format!(
+                        "{base}/raw/{}?ref={}",
+                        encode_path(path),
+                        encode(reference)
+                    )],
+                    Kind::Commit(sha) => vec![format!("{base}/git/commits/{sha}.diff")],
+                }
+            }
+            Service::Bitbucket | Service::BitbucketServer => self.api_requests(),
+            Service::Azure | Service::Svn => Vec::new(),
+        }
+    }
+
+    pub fn format_responses(&self, bodies: &[String]) -> String {
+        let parsed: Vec<Option<Value>> = bodies
+            .iter()
+            .map(|b| serde_json::from_str::<Value>(b).ok())
+            .collect();
+        let main = match (&self.kind, parsed.first()) {
+            (Kind::Issue(_) | Kind::Pull(_), Some(Some(v))) => v,
+            _ => return bodies.join("\n\n"),
+        };
+        let mut out = match self.service {
+            Service::GitLab => format!(
+                "title: {}\nstate: {}\nauthor: {}\n\n{}",
+                text(main, &["title"]),
+                text(main, &["state"]),
+                text(main, &["author", "username"]),
+                text(main, &["description"]),
+            ),
+            Service::Gitea => format!(
+                "title: {}\nstate: {}\nauthor: {}\n\n{}",
+                text(main, &["title"]),
+                text(main, &["state"]),
+                text(main, &["user", "login"]),
+                text(main, &["body"]),
+            ),
+            Service::Bitbucket => {
+                let body = match &self.kind {
+                    Kind::Issue(_) => text(main, &["content", "raw"]),
+                    _ => text(main, &["description"]),
+                };
+                let author = match text(main, &["author", "display_name"]) {
+                    a if a.is_empty() => text(main, &["reporter", "display_name"]),
+                    a => a,
+                };
+                format!(
+                    "title: {}\nstate: {}\nauthor: {author}\n\n{body}",
+                    text(main, &["title"]),
+                    text(main, &["state"]),
+                )
+            }
+            Service::BitbucketServer => format!(
+                "title: {}\nstate: {}\nauthor: {}\n\n{}",
+                text(main, &["title"]),
+                text(main, &["state"]),
+                text(main, &["author", "user", "displayName"]),
+                text(main, &["description"]),
+            ),
+            Service::Azure | Service::Svn => return bodies.join("\n\n"),
+        };
+        let mut comments: Vec<(String, String, String)> = match parsed.get(1) {
+            Some(Some(v)) => self.comments(v),
+            Some(None) => {
+                out.push_str("\n\n");
+                out.push_str(&bodies[1]);
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        comments.sort_by(|a, b| a.1.cmp(&b.1));
+        for (who, at, body) in comments {
+            out.push_str(&format!("\n\n--- {who} ({at})\n{body}"));
+        }
+        out
+    }
+
+    fn comments(&self, v: &Value) -> Vec<(String, String, String)> {
+        let items = |v: &Value| -> Vec<Value> {
+            match v {
+                Value::Array(items) => items.clone(),
+                _ => v
+                    .get("values")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
+            }
+        };
+        items(v)
+            .iter()
+            .filter_map(|c| match self.service {
+                Service::GitLab if c.get("system").and_then(Value::as_bool) == Some(true) => None,
+                Service::GitLab => Some((
+                    text(c, &["author", "username"]),
+                    text(c, &["created_at"]),
+                    text(c, &["body"]),
+                )),
+                Service::Gitea => Some((
+                    text(c, &["user", "login"]),
+                    text(c, &["created_at"]),
+                    text(c, &["body"]),
+                )),
+                Service::Bitbucket => Some((
+                    text(c, &["user", "display_name"]),
+                    text(c, &["created_on"]),
+                    text(c, &["content", "raw"]),
+                )),
+                Service::BitbucketServer
+                    if c.get("action").and_then(Value::as_str) == Some("COMMENTED") =>
+                {
+                    Some((
+                        text(c, &["user", "displayName"]),
+                        c.get("createdDate")
+                            .and_then(Value::as_i64)
+                            .map(|ms| ms.to_string())
+                            .unwrap_or_default(),
+                        text(c, &["comment", "text"]),
+                    ))
+                }
+                _ => None,
+            })
+            .filter(|(_, _, body)| !body.is_empty())
+            .collect()
+    }
+}
+
+fn text(v: &Value, keys: &[&str]) -> String {
+    let mut v = v;
+    for key in keys {
+        match v.get(key) {
+            Some(next) => v = next,
+            None => return String::new(),
+        }
+    }
+    v.as_str().unwrap_or_default().to_owned()
 }

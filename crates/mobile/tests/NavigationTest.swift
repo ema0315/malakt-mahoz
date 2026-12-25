@@ -2632,7 +2632,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let before = try m.connections.read(key)
         func percent() async -> Int { await sheet(late).rows("props").first { $0.text("kind") == "percent" }?.int("value") ?? -1 }
         try await put("settings", "", "AiTrack", true)
-        _ = try answering("still")
+        _ = try answering("refuse")
         try await act("comment", ["id": late, "body": first, "review": false])
         try await m.load()
         let old = await percent()

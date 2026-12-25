@@ -783,7 +783,9 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             try {
                 val served = Seat(this@Mobile).served()
                 val connection = served.config ?: error("${served.name} の接続を設定してください")
-                val result = send(native("arrange", "id" to id, "comment" to comment, "values" to connection.json().with("pcSecret" to pcSecret())), target)
+                val values = connection.json().with("pcSecret" to pcSecret())
+                if (!comment) github.values(target).forEach { (name, value) -> values.put(name, value) }
+                val result = send(native("arrange", "id" to id, "comment" to comment, "values" to values), target)
                 arranging.remove(id)
                 if (target == profile && !locked) {
                     if (result.optBoolean("changed")) say(result.text("bot") + "がタスクを更新しました")

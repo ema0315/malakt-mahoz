@@ -1,0 +1,239 @@
+use malakt_core::{view, Comment, Task};
+
+use crate::link::{forge, github, slack};
+use crate::watched::link_text;
+use crate::{brief, clip_tail, fault};
+
+pub const MAX_TASKS: usize = 5;
+pub const MAX_LINKS: usize = 5;
+pub const MAX_COMMENTS: usize = 12;
+const MAX_LINK_CHARS: usize = 4000;
+const MAX_TRACK_CHARS: usize = 4000;
+
+pub const ARRANGE_PLACE: &str = "新しいタスクの整理（アプリが自動で始めました）";
+pub const TRACK_PLACE: &str = "コメントからの更新（アプリが自動で始めました）";
+
+const ARRANGE: &str = "（アプリからの自動のメッセージです）\n\
+    次のタスクが新しく作られたか、新しいリンクが書かれました。それぞれのタスクを update_task で整えてください。\n\
+    - タイトルは、中身が一目で分かる短い言葉にする。URL が入っているタイトルは、リンク先の題を元に付け直す（「〜のレビュー」のようにユーザーが書いた目的は残す）。\n\
+    - 説明には、リンクの URL と要点を書く。タスクの URL の欄にあるリンクは、説明に URL を書き写さず、要点だけを書く。ユーザーが書いた文は消さない。\n\
+    - 中身から分かる範囲で、優先度や期限を入れる。期限の時刻が分かるときは、時刻も入れる。\n\
+    - 直すところがなければ、何も変えない。\n\
+    - タスクを新しく作らない。消さない。\n\
+    - タイトルと説明には、タスクの中身だけを書く。読めなかったリンクや、確かめられなかったことについての注記を書かない。\n";
+
+const TRACK: &str = "（アプリからの自動のメッセージです）\n\
+    次のタスクにコメントが書かれました。コメントから読み取れることを、それぞれのタスクに update_task で反映してください。\n\
+    - percent（進捗率、0〜100）を、説明とコメントの流れから見積もる。作業の何割が終わったかが分かるときだけ変える。\n\
+    - 着手したと読み取れれば status を in_process に、終わったと読み取れれば completed に、やめたと読み取れれば cancelled にする。\n\
+    - 期限や開始日、優先度が変わったと読み取れれば、due、start、priority を変える。\n\
+    - 読み取れることがなければ、何も変えない。推測で変えない。\n\
+    - タイトルと説明は変えない。コメントを書かない。タスクを作らない。消さない。\n\
+    - ユーザーに聞き返さない。\n";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Linked {
+    GitHub(github::Link),
+    Forge(forge::Link),
+    Slack(slack::Link),
+}
+
+impl Linked {
+    pub fn url(&self) -> String {
+        match self {
+            Self::GitHub(link) => link.url(),
+            Self::Forge(link) => link.url(),
+            Self::Slack(link) => link.url(),
+        }
+    }
+}
+
+pub fn find_links(text: &str) -> Vec<Linked> {
+    let github = github::find_links(text).into_iter().map(Linked::GitHub);
+    let forge = forge::find_links(text).into_iter().map(Linked::Forge);
+    let slack = slack::find_links(text).into_iter().map(Linked::Slack);
+    github.chain(forge).chain(slack).collect()
+}
+
+pub fn links_of(task: &Task) -> Vec<Linked> {
+    find_links(&link_text(task))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missed {
+    pub task: String,
+    pub url: String,
+    pub why: String,
+}
+
+impl Missed {
+    pub fn note(&self) -> String {
+        brief(&format!(
+            "{} を読み込めませんでした: {}",
+            self.url, self.why
+        ))
+        .to_owned()
+    }
+
+    pub fn fault(&self) -> String {
+        let more = self.why.lines().skip(1);
+        let detail: Vec<&str> = std::iter::once(self.url.as_str()).chain(more).collect();
+        fault(brief(&self.why), detail.join("\n"))
+    }
+}
+
+pub struct Arranging {
+    pub message: Option<String>,
+    pub missed: Vec<Missed>,
+}
+
+fn or_none(text: &str) -> &str {
+    if text.trim().is_empty() {
+        "（なし）"
+    } else {
+        text
+    }
+}
+
+pub async fn arranging(
+    tasks: &[(&Task, &[Linked])],
+    mut read: impl AsyncFnMut(&Linked) -> Result<String, String>,
+) -> Arranging {
+    let mut message = ARRANGE.to_owned();
+    let mut missed = Vec::new();
+    let mut any = false;
+    for (task, links) in tasks {
+        let mut section = format!("\n## タスク（id: {}）\nタイトル: {}\n", task.id, task.title);
+        if !task.urls.is_empty() {
+            section.push_str(&format!("URL: {}\n", task.urls.join(" ")));
+        }
+        section.push_str(&format!("説明: {}\n", or_none(&task.description)));
+        let mut told = links.is_empty();
+        for link in links.iter().take(MAX_LINKS) {
+            let url = link.url();
+            match read(link).await {
+                Ok(content) => {
+                    told = true;
+                    let content = clip_tail(&content, MAX_LINK_CHARS);
+                    section.push_str(&format!("### {url} の中身\n{content}\n"));
+                }
+                Err(why) => missed.push(Missed {
+                    task: task.id.clone(),
+                    url,
+                    why,
+                }),
+            }
+        }
+        if told {
+            message.push_str(&section);
+            any = true;
+        }
+    }
+    Arranging {
+        message: any.then_some(message),
+        missed,
+    }
+}
+
+pub fn tracking<'a>(tasks: impl IntoIterator<Item = (&'a Task, &'a [Comment])>) -> String {
+    let mut message = TRACK.to_owned();
+    for (task, comments) in tasks {
+        message.push_str(&format!(
+            "\n## タスク（id: {}）\nタイトル: {}\n状態: {}\n進捗: {}%\n期限: {}\n説明: {}\n### コメント（古い順）\n",
+            task.id,
+            task.title,
+            task.status.as_str(),
+            task.percent,
+            task.due.as_deref().unwrap_or("（なし）"),
+            clip_tail(or_none(&task.description), MAX_TRACK_CHARS)
+        ));
+        let mut ordered: Vec<&Comment> = comments.iter().collect();
+        ordered.sort_by_key(|c| c.created_at);
+        let skip = ordered.len().saturating_sub(MAX_COMMENTS);
+        let lines = ordered[skip..].iter().map(|comment| {
+            let at = view::format_datetime(comment.updated_at);
+            format!("- {at}: {}\n", comment.body)
+        });
+        message.push_str(&clip_tail(&lines.collect::<String>(), MAX_TRACK_CHARS));
+    }
+    message
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::wait;
+    use malakt_core::{Store, TaskDraft};
+
+    fn task(s: &mut Store, description: &str) -> Task {
+        let mut draft = TaskDraft::titled("w4n9zt");
+        draft.description = description.into();
+        s.create_task(None, &draft).unwrap()
+    }
+
+    #[test]
+    fn five_links_of_a_new_task_are_read_and_the_sixth_is_not() {
+        let mut s = Store::open_in_memory().unwrap();
+        let links: String = (1..=4)
+            .map(|n| format!("https://github.com/q7xk2m/t4hz9w/issues/{n} "))
+            .chain((5..=6).map(|n| format!("https://gitlab.com/h8mk45/w4n9zt/-/issues/{n} ")))
+            .collect();
+        let task = task(&mut s, &links);
+        let links = links_of(&task);
+        assert_eq!(links.len(), 6);
+        let mut read = Vec::new();
+        let made = wait(arranging(&[(&task, &links)], async |link| {
+            read.push(link.url());
+            Ok("吾輩は猫である。".into())
+        }));
+        assert_eq!(read.len(), 5);
+        let message = made.message.unwrap();
+        assert_eq!(message.matches("吾輩は猫である。").count(), 5);
+        assert!(message.contains(&format!("## タスク（id: {}）", task.id)));
+        assert!(made.missed.is_empty());
+    }
+
+    #[test]
+    fn a_task_whose_links_cannot_be_read_is_left_alone_and_told() {
+        let mut s = Store::open_in_memory().unwrap();
+        let plain = task(&mut s, "名前はまだ無い。");
+        let linked = task(&mut s, "https://github.com/q7xk2m/t4hz9w/pull/7");
+        let links = links_of(&linked);
+        let made = wait(arranging(&[(&plain, &[]), (&linked, &links)], async |_| {
+            Err("p2syj7\nh8mk45".to_owned())
+        }));
+        let message = made.message.unwrap();
+        assert!(message.contains(&plain.id) && !message.contains(&linked.id));
+        let missed = &made.missed[0];
+        let url = "https://github.com/q7xk2m/t4hz9w/pull/7";
+        assert_eq!(missed.task, linked.id);
+        assert_eq!(
+            missed.note(),
+            format!("{url} を読み込めませんでした: p2syj7")
+        );
+        assert_eq!(missed.fault(), format!("p2syj7\n{url}\nh8mk45"));
+        let made = wait(arranging(&[(&linked, &links)], async |_| {
+            Err("p2syj7".into())
+        }));
+        assert!(made.message.is_none());
+    }
+
+    #[test]
+    fn the_last_twelve_comments_are_told_from_old_to_new() {
+        let mut s = Store::open_in_memory().unwrap();
+        let task = task(&mut s, "");
+        for n in 10..23 {
+            s.add_comment(&task.id, None, &format!("k3vn{n}")).unwrap();
+        }
+        let mut comments = s.comments(&task.id).unwrap();
+        for (at, comment) in comments.iter_mut().enumerate() {
+            comment.created_at = at as i64;
+        }
+        let message = tracking([(&task, comments.as_slice())]);
+        assert!(!message.contains(&comments[0].body));
+        let at = |n: usize| message.find(&comments[n].body).unwrap();
+        assert!(at(1) < at(12));
+        assert!(message.contains("説明: （なし）"));
+        assert!(message.contains("cancelled") && message.contains("start"));
+    }
+}

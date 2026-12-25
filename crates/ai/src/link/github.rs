@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 pub const MAX_LINKS: usize = 5;
 
 pub(crate) const HOST: &str = "https://github.com/";
@@ -48,6 +50,92 @@ impl Link {
             Kind::Pull(n) => format!("{base}/pull/{n}"),
             Kind::File { reference, path } => format!("{base}/blob/{reference}/{path}"),
             Kind::Commit(sha) => format!("{base}/commit/{sha}"),
+        }
+    }
+}
+
+pub(crate) const ISSUE_FIELDS: &str =
+    "number,title,state,author,body,labels,assignees,milestone,closedAt,url,comments";
+pub(crate) const PULL_FIELDS: &str = "number,title,state,isDraft,author,body,labels,assignees,baseRefName,headRefName,reviewDecision,mergedAt,closedAt,additions,deletions,changedFiles,url,comments,reviews";
+
+impl Link {
+    fn api(&self) -> (String, &'static str) {
+        let base = format!("repos/{}", self.slug());
+        match &self.kind {
+            Kind::Repo => (base, "application/vnd.github+json"),
+            Kind::Issue(n) | Kind::Pull(n) => {
+                (format!("{base}/issues/{n}"), "application/vnd.github+json")
+            }
+            Kind::File { reference, path } => (
+                format!("{base}/contents/{path}?ref={reference}"),
+                "application/vnd.github.raw",
+            ),
+            Kind::Commit(sha) => (
+                format!("{base}/commits/{sha}"),
+                "application/vnd.github.diff",
+            ),
+        }
+    }
+
+    pub fn view_args(&self) -> Vec<String> {
+        let slug = self.slug();
+        match &self.kind {
+            Kind::Repo => vec!["repo".into(), "view".into(), slug],
+            Kind::Issue(n) => vec![
+                "issue".into(),
+                "view".into(),
+                n.to_string(),
+                "-R".into(),
+                slug,
+                "--json".into(),
+                ISSUE_FIELDS.into(),
+            ],
+            Kind::Pull(n) => vec![
+                "pr".into(),
+                "view".into(),
+                n.to_string(),
+                "-R".into(),
+                slug,
+                "--json".into(),
+                PULL_FIELDS.into(),
+            ],
+            Kind::File { .. } | Kind::Commit(_) => {
+                let (path, accept) = self.api();
+                vec!["api".into(), "-H".into(), format!("Accept: {accept}"), path]
+            }
+        }
+    }
+
+    pub fn api_request(&self) -> (String, &'static str) {
+        let (path, accept) = self.api();
+        (format!("https://api.github.com/{path}"), accept)
+    }
+
+    pub fn format_api_response(&self, body: &str) -> String {
+        let field = |v: &Value, key: &str| {
+            v.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        match (&self.kind, serde_json::from_str::<Value>(body)) {
+            (Kind::Issue(_) | Kind::Pull(_), Ok(v)) => format!(
+                "title: {}\nstate: {}\nauthor: {}\n\n{}",
+                field(&v, "title"),
+                field(&v, "state"),
+                v.get("user").map(|u| field(u, "login")).unwrap_or_default(),
+                field(&v, "body"),
+            ),
+            (Kind::Repo, Ok(v)) => format!(
+                "name: {}\ndescription: {}\ndefault branch: {}\nopen issues: {}",
+                field(&v, "full_name"),
+                field(&v, "description"),
+                field(&v, "default_branch"),
+                v.get("open_issues_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            ),
+            _ => body.to_owned(),
         }
     }
 }

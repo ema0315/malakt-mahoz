@@ -341,7 +341,7 @@ impl Host for Desk {
                 words: format!("{text}{extra}"),
                 failed: Vec::new(),
             };
-            for link in find_sources(&text) {
+            for link in find_links(&text) {
                 let (added, failed) = Session::read_source(&live, &config, &link, cx).await;
                 read.words.push_str(&added);
                 read.failed.extend(failed);
