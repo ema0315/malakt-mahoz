@@ -20,6 +20,7 @@ struct World {
     sent: Vec<Value>,
     ran: Vec<String>,
     halted: Vec<String>,
+    began: Vec<usize>,
     awaits: bool,
     report: Option<String>,
     route: Option<Result<&'static str, String>>,
@@ -145,7 +146,10 @@ impl Tools for Mock {
 
 impl Host for Mock {
     fn begin(&self, start: &Start) -> Result<Setup, String> {
-        self.with(|world| world.contexts.push(start.context.clone()));
+        self.with(|world| {
+            world.contexts.push(start.context.clone());
+            world.began.push(world.halted.len());
+        });
         Ok(Setup {
             model: "q7xk2mvp".into(),
             effort: Effort::Default,
@@ -946,4 +950,16 @@ fn the_states_are_written_as_the_api_defines_them() {
         ]),
         json!(["idle", "now", "unread", "always"])
     );
+}
+
+#[test]
+fn an_answer_is_halted_before_the_one_that_takes_its_place_begins() {
+    let (rooms, mock, _) = rooms();
+    thinking(&rooms);
+    let id = follow(&rooms, SECOND);
+    mock.answers(SECOND, reply(REPLY, &[]));
+    mock.answers(THIRD, reply(REPLY, &[]));
+    rooms.waiting(CHAT, id, WaitingAct::Now).unwrap();
+    ended(&rooms);
+    assert_eq!(mock.with(|world| world.began.clone()), [0, 1]);
 }

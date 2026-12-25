@@ -414,7 +414,14 @@ impl Seat {
                     item["t"] = opened.into();
                 }
             }
-            room.items.extend(made);
+            for row in made {
+                let run = &row["run"]["id"];
+                let known =
+                    run.is_string() && room.items.iter().any(|one| one["run"]["id"] == *run);
+                if !known {
+                    room.items.push(row);
+                }
+            }
         });
     }
 

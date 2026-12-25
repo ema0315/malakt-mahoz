@@ -29,9 +29,11 @@ use crate::db::{self, Db};
 
 pub mod agents;
 pub mod mirror;
+mod reports;
 pub mod wired;
 pub use malakt_ai::seat::Choice;
 pub use mirror::Cmd;
+use reports::{AgentDone, AgentEvent, AgentWait, JobResult};
 
 const MAX_SHELL_LINES: usize = 4000;
 const MAX_WATCH_CHARS: usize = 4000;
@@ -1154,115 +1156,7 @@ impl AgentPlan {
     }
 }
 
-struct JobResult {
-    text: String,
-    session: Option<String>,
-    failed: Option<String>,
-    pasted: Vec<String>,
-}
-
 const MAX_RESULT_COMMENT_CHARS: usize = 8000;
-
-enum AgentEvent {
-    Done {
-        batch: String,
-        ix: usize,
-        result: Result<JobResult, String>,
-    },
-    Talk(String),
-    Poke,
-}
-
-struct AgentWait {
-    tx: async_channel::Sender<AgentEvent>,
-    rx: async_channel::Receiver<AgentEvent>,
-    left: usize,
-    waiting: bool,
-    tasks: Vec<Task<()>>,
-}
-
-impl AgentWait {
-    fn new() -> Self {
-        let (tx, rx) = async_channel::unbounded();
-        Self {
-            tx,
-            rx,
-            left: 0,
-            waiting: false,
-            tasks: Vec::new(),
-        }
-    }
-
-    fn poke(&self) {
-        if self.left > 0 {
-            let _ = self.tx.try_send(AgentEvent::Poke);
-        }
-    }
-
-    fn clear(&mut self) {
-        *self = Self::new();
-    }
-}
-
-fn agents_report(done: &[(String, String, Result<JobResult, String>)], left: usize) -> String {
-    let count = done.len();
-    let failed = done
-        .iter()
-        .filter(|(_, _, r)| r.as_ref().map_or(true, |r| r.failed.is_some()))
-        .count();
-    let mut text = if failed == 0 {
-        format!("並列で頼んだ作業のうち {count} 件が終わりました。")
-    } else {
-        format!(
-            "並列で頼んだ作業のうち {} 件が終わり、{failed} 件が失敗しました。",
-            count - failed
-        )
-    };
-    if left > 0 {
-        text.push_str(&format!(
-            "残りの {left} 件は裏で動いています。残りの結果は、終わったものから順にこの会話に届きます。\
-             全部を待たずに、届いた結果をその都度処理して、ユーザーに短く伝えてください（待つためのツールは呼ばないでください）。"
-        ));
-    } else {
-        text.push_str("これで頼んだ作業は全部終わりました。");
-    }
-    text.push_str(
-        "終わった作業の結果は、それぞれのタスクのコメントに書いてあります（add_comment で書き直さないでください）。\n",
-    );
-    if failed > 0 {
-        text.push_str(
-            "失敗した作業の続きは、その作業の session_id を渡して頼み直すと、止まったところから始まります。\n",
-        );
-    }
-    let each = (MAX_TOOL_OUTPUT_CHARS / count.max(1))
-        .saturating_sub(200)
-        .max(300);
-    for (title, task, result) in done {
-        text.push_str(&format!("\n## {title}\ntask_id: {task}\n"));
-        let result = match result {
-            Ok(result) => result,
-            Err(why) => {
-                text.push_str(&format!("失敗: {why}\n"));
-                continue;
-            }
-        };
-        if let Some(session) = &result.session {
-            text.push_str(&format!("session_id: {session}\n"));
-        }
-        if let Some(why) = &result.failed {
-            text.push_str(&format!("失敗: {why}\n"));
-        }
-        if !result.pasted.is_empty() {
-            text.push_str(&format!(
-                "タスクの URL 欄に貼った URL: {}\n",
-                result.pasted.join(" ")
-            ));
-        }
-        text.push_str(&clip_tail(result.text.trim_end(), each));
-        text.push('\n');
-    }
-    text
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LineKind {
@@ -2769,6 +2663,20 @@ impl Session {
         .detach();
     }
 
+    async fn coordinator_key(
+        config: &AiConfig,
+        provider: Provider,
+        cx: &mut AsyncApp,
+    ) -> Result<String, String> {
+        let config = config.clone();
+        let found = cx
+            .background_executor()
+            .spawn(async move { keys::lookup(&*config.keys, provider, |n| (config.env)(n)) })
+            .await?;
+        let (key, _) = found.ok_or("API キーが設定されていません")?;
+        Ok(key)
+    }
+
     async fn route_run(
         this: &Live,
         config: &AiConfig,
@@ -2777,15 +2685,7 @@ impl Session {
         asked: String,
         cx: &mut AsyncApp,
     ) -> Result<Route, String> {
-        let found = {
-            let config = config.clone();
-            cx.background_executor()
-                .spawn(async move { keys::lookup(&*config.keys, provider, |n| (config.env)(n)) })
-                .await?
-        };
-        let Some((key, _)) = found else {
-            return Err("API キーが設定されていません".into());
-        };
+        let key = Self::coordinator_key(config, provider, cx).await?;
         let turns = [Turn::User(asked)];
         let request = wire::Request {
             model,
@@ -4080,6 +3980,14 @@ impl Session {
         } else {
             Relayed::Here
         }
+    }
+
+    fn step_summary(&self, call: &ToolCall, cx: &App) -> String {
+        let (name, args) = (call.name.as_str(), &call.args);
+        self.ask_summary(name, args, cx)
+            .or_else(|| crate::ai_tools::summary(name, args))
+            .or_else(|| crate::plugins::tool_summary(name, cx))
+            .unwrap_or_else(|| tools::summary(name, args))
     }
 
     fn ask_summary(&self, name: &str, args: &Value, cx: &App) -> Option<String> {
@@ -10089,6 +9997,21 @@ impl Session {
         }
     }
 
+    async fn read_source(
+        this: &Live,
+        config: &AiConfig,
+        link: &Fetch,
+        cx: &mut AsyncApp,
+    ) -> (String, Option<String>) {
+        match Self::fetch(this, config, link, cx).await {
+            Ok(content) => (format!("\n\n[{} の中身]\n{content}", link.url()), None),
+            Err(error) => {
+                let note = format!("{} を取得できませんでした: {error}", link.url());
+                (format!("\n\n[{note}]"), Some(note))
+            }
+        }
+    }
+
     async fn add_sources(
         this: &Live,
         config: &AiConfig,
@@ -10097,13 +10020,7 @@ impl Session {
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
         for link in find_sources(text) {
-            let (added, failed) = match Self::fetch(this, config, &link, cx).await {
-                Ok(content) => (format!("\n\n[{} の中身]\n{content}", link.url()), None),
-                Err(error) => {
-                    let note = format!("{} を取得できませんでした: {error}", link.url());
-                    (format!("\n\n[{note}]"), Some(note))
-                }
-            };
+            let (added, failed) = Self::read_source(this, config, &link, cx).await;
             this.update(cx, |s, cx| {
                 if let Some(Turn::User(message)) = s.turns.get_mut(at) {
                     message.push_str(&added);
@@ -10133,7 +10050,7 @@ impl Session {
     }
 
     fn kill_agents(&mut self) -> bool {
-        let waited = self.agent_wait.left > 0;
+        let waited = self.agent_wait.left() > 0;
         self.agent_wait.clear();
         let handles = std::mem::take(&mut self.agent_handles);
         let mut failed: Vec<String> = Vec::new();
@@ -10445,7 +10362,7 @@ impl Session {
             .map_err(gone)??;
         let label = plan.cli.label();
         let report = this
-            .read_with(cx, |s, _| s.agent_wait.tx.clone())
+            .read_with(cx, |s, _| s.agent_wait.reports.clone())
             .map_err(gone)?;
         let running = {
             let this = this.clone();
@@ -10454,12 +10371,11 @@ impl Session {
                     Ok(text) => format!("{label} に頼んだ作業が終わりました。\n{text}"),
                     Err(why) => format!("{label} に頼んだ作業が失敗しました: {why}"),
                 };
-                let _ = report.send(AgentEvent::Talk(text)).await;
+                report.tell(AgentEvent::Talk(text));
             })
         };
         this.update(cx, |s, _| {
-            s.agent_wait.left += 1;
-            s.agent_wait.tasks.push(running);
+            s.agent_wait.begin(vec![running]);
             s.poke_if_waiting();
         })
         .map_err(gone)?;
@@ -10635,7 +10551,7 @@ impl Session {
         &mut self,
         args: &Value,
         cx: &mut Context<Self>,
-    ) -> Result<(String, Vec<AgentPlan>), String> {
+    ) -> Result<(String, Vec<(AgentPlan, String, String)>), String> {
         let jobs = malakt_ai::agent::jobs(args)?;
         let text = |key: &str| {
             args.get(key)
@@ -10715,7 +10631,7 @@ impl Session {
             id: id.clone(),
             jobs: jobs
                 .iter()
-                .zip(tasks)
+                .zip(tasks.clone())
                 .map(|(job, task)| AgentJob {
                     title: job.title.clone().into(),
                     cli: job.cli.key().to_owned(),
@@ -10728,7 +10644,10 @@ impl Session {
                 .collect(),
         }));
         cx.notify();
-        Ok((id, plans))
+        let jobs = jobs.into_iter().zip(tasks);
+        let begun = plans.into_iter().zip(jobs);
+        let begun = begun.map(|(plan, (job, task))| (plan, job.title, task));
+        Ok((id, begun.collect()))
     }
 
     fn note_agent_start(
@@ -11049,26 +10968,29 @@ impl Session {
 
     async fn ask_agents(this: &Live, args: &Value, cx: &mut AsyncApp) -> Result<String, String> {
         let gone = |_| "チャットが閉じられました".to_owned();
-        let (batch, plans) = this
+        let (batch, jobs) = this
             .update(cx, |s, cx| s.begin_agents(args, cx))
             .map_err(gone)??;
-        let count = plans.len();
+        let count = jobs.len();
         let report = this
-            .read_with(cx, |s, _| s.agent_wait.tx.clone())
+            .read_with(cx, |s, _| s.agent_wait.reports.clone())
             .map_err(gone)?;
         let mut running = Vec::new();
-        for (ix, plan) in plans.into_iter().enumerate() {
+        for (ix, (plan, title, task)) in jobs.into_iter().enumerate() {
             let (this, batch, report) = (this.clone(), batch.clone(), report.clone());
             running.push(cx.spawn(async move |cx| {
                 let result = Self::agent_job(&this, &batch, ix, plan, cx)
                     .await
                     .map_err(|_| "チャットが閉じられました".to_owned());
-                let _ = report.send(AgentEvent::Done { batch, ix, result }).await;
+                report.tell(AgentEvent::Done(AgentDone {
+                    title,
+                    task,
+                    result,
+                }));
             }));
         }
         this.update(cx, |s, _| {
-            s.agent_wait.left += count;
-            s.agent_wait.tasks.extend(running);
+            s.agent_wait.begin(running);
             s.poke_if_waiting();
         })
         .map_err(gone)?;
@@ -11087,32 +11009,30 @@ impl Session {
         cx: &mut AsyncApp,
     ) -> Result<Option<String>, String> {
         let gone = |_| "チャットが閉じられました".to_owned();
-        let (left, rx) = this
-            .read_with(cx, |s, _| (s.agent_wait.left, s.agent_wait.rx.clone()))
+        let (left, reports) = this
+            .read_with(cx, |s, _| {
+                (s.agent_wait.left(), s.agent_wait.reports.clone())
+            })
             .map_err(gone)?;
         if left == 0 {
             return Ok(None);
         }
-        let mut done = Vec::new();
-        loop {
-            match rx.recv().await {
-                Ok(AgentEvent::Poke) if poked => {
+        let first = loop {
+            match reports.next().await {
+                Some(AgentEvent::Poke) if poked => {
                     let waiting = this
                         .read_with(cx, |s, _| !s.queued.is_empty() || !s.edits.is_empty())
                         .map_err(gone)?;
                     if waiting {
-                        break;
+                        break None;
                     }
                 }
-                Ok(AgentEvent::Poke) => {}
-                Ok(event) => {
-                    done.push(event);
-                    break;
-                }
-                Err(_) => return Err("チャットが閉じられました".to_owned()),
+                Some(AgentEvent::Poke) => {}
+                Some(event) => break Some(event),
+                None => return Err("チャットが閉じられました".to_owned()),
             }
-        }
-        this.update(cx, |s, _| s.ready_agents(done)).map_err(gone)
+        };
+        Ok(reports.ready(first))
     }
 
     fn poke_if_waiting(&self) {
@@ -11121,61 +11041,10 @@ impl Session {
         }
     }
 
-    fn ready_agents(&mut self, mut events: Vec<AgentEvent>) -> Option<String> {
-        while let Ok(event) = self.agent_wait.rx.try_recv() {
-            events.push(event);
-        }
-        let mut done = Vec::new();
-        let mut talks = Vec::new();
-        for event in events {
-            match event {
-                AgentEvent::Done { batch, ix, result } => done.push((batch, ix, result)),
-                AgentEvent::Talk(text) => talks.push(text),
-                AgentEvent::Poke => {}
-            }
-        }
-        if done.is_empty() && talks.is_empty() {
-            return None;
-        }
-        self.agent_wait.left = self
-            .agent_wait
-            .left
-            .saturating_sub(done.len() + talks.len());
-        if done.is_empty() {
-            let left = self.agent_wait.left;
-            let mut text = talks.join("\n\n");
-            if left > 0 {
-                text = format!(
-                    "ほかに頼んだ {left} 件の作業は裏で動いています。結果は終わったものから順にこの会話に届きます。\n{text}"
-                );
-            }
-            return Some(text);
-        }
-        let done: Vec<_> = done
-            .into_iter()
-            .map(|(batch, ix, result)| {
-                let (title, task) = self
-                    .items
-                    .iter()
-                    .rev()
-                    .find_map(|item| match item {
-                        Item::Agents(b) if b.id == batch => b.jobs.get(ix),
-                        _ => None,
-                    })
-                    .map(|job| (job.title.to_string(), job.task.clone()))
-                    .unwrap_or_default();
-                (title, task, result)
-            })
-            .collect();
-        let report = agents_report(&done, self.agent_wait.left);
-        talks.push(report);
-        Some(talks.join("\n\n"))
-    }
-
     async fn wait_agents(this: &Live, cx: &mut AsyncApp) -> Result<bool, String> {
         loop {
             let pending = this
-                .read_with(cx, |s, _| s.agent_wait.left > 0)
+                .read_with(cx, |s, _| s.agent_wait.left() > 0)
                 .map_err(gone)?;
             if !pending {
                 return Ok(false);
@@ -11399,7 +11268,7 @@ impl Session {
                     let pending = this
                         .update(cx, |s, cx| {
                             s.keep_written();
-                            let pending = s.agent_wait.left > 0;
+                            let pending = s.agent_wait.left() > 0;
                             if pending {
                                 s.items.push(Item::failure(&error));
                             }
@@ -11449,12 +11318,7 @@ impl Session {
                         s.tool_spans
                             .insert(s.items.len(), (malakt_core::now_ms(), None));
                         s.items.push(Item::Tool {
-                            summary: s
-                                .ask_summary(&call.name, &call.args, cx)
-                                .or_else(|| crate::ai_tools::summary(&call.name, &call.args))
-                                .or_else(|| crate::plugins::tool_summary(&call.name, cx))
-                                .unwrap_or_else(|| tools::summary(&call.name, &call.args))
-                                .into(),
+                            summary: s.step_summary(call, cx).into(),
                             state: ToolState::Running,
                         });
                     }
@@ -11552,15 +11416,8 @@ impl Session {
                     ),
                 };
                 only_reacted &= call.name == REACT_TOOL && output.is_ok();
-                let opened = match &output {
-                    Ok(output) if call.name == crate::term::bot::TOOL => {
-                        crate::term::bot::opened_summary(&call.args, output)
-                    }
-                    Ok(output) if call.name == crate::browser::TOOL => {
-                        crate::browser::opened_summary(&call.args, output)
-                    }
-                    _ => None,
-                };
+                let opened = output.as_ref().ok();
+                let opened = opened.and_then(|output| opened_summary(call, output));
                 let resumed = match &output {
                     Ok(output) if call.name == crate::term::bot::TOOL => {
                         malakt_ai::agent::resume_of(output)
@@ -11627,7 +11484,7 @@ impl Session {
                 .update(cx, |s, cx| {
                     let links = s.steer(cx);
                     let mut changed = links.is_some();
-                    if let Some(report) = s.ready_agents(Vec::new()) {
+                    if let Some(report) = s.agent_wait.reports.ready(None) {
                         s.turns.push(Turn::User(report));
                         changed = true;
                     }
@@ -13603,6 +13460,14 @@ fn without_fetch_notes(store: &malakt_core::Store, args: &Value) -> Value {
         map.insert("description".into(), Value::String(kept));
     }
     args
+}
+
+fn opened_summary(call: &ToolCall, output: &str) -> Option<String> {
+    match call.name.as_str() {
+        crate::term::bot::TOOL => crate::term::bot::opened_summary(&call.args, output),
+        crate::browser::TOOL => crate::browser::opened_summary(&call.args, output),
+        _ => None,
+    }
 }
 
 fn gone<E>(_: E) -> String {
