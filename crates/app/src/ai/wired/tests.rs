@@ -125,7 +125,7 @@ fn halting_a_chat_ends_only_what_that_chat_waits_for(cx: &mut TestAppContext) {
     let waits = |chat: &'static str| {
         let (bridge, held, start) = (bridge.clone(), held.clone(), start.clone());
         std::thread::spawn(move || {
-            bridge.ask(chat, async move |_| {
+            bridge.ask(&bridge.ticket(chat), async move |_| {
                 start.send(()).map_err(|e| e.to_string())?;
                 held.recv().await.map_err(|e| e.to_string())
             })
@@ -137,7 +137,7 @@ fn halting_a_chat_ends_only_what_that_chat_waits_for(cx: &mut TestAppContext) {
         move || {
             started.recv().unwrap();
             started.recv().unwrap();
-            bridge.halt("c4");
+            bridge.halt("c4", |_| {});
             halted.join().unwrap()
         }
     });
@@ -147,6 +147,70 @@ fn halting_a_chat_ends_only_what_that_chat_waits_for(cx: &mut TestAppContext) {
         other.join().unwrap()
     });
     assert_eq!(done, Ok(()));
+}
+
+#[gpui_kit::test]
+fn a_halted_answer_cannot_ask_again_but_the_next_one_can(cx: &mut TestAppContext) {
+    let bridge = cx.update(Bridge::open);
+    cx.executor().allow_parking();
+    let done = beside(cx, move || {
+        let old = bridge.ticket("c4");
+        bridge.halt("c4", |_| {});
+        let new = bridge.ticket("c4");
+        [old, new].map(|ticket| bridge.ask(&ticket, async |_| Ok(())))
+    });
+    assert_eq!(done, [Err(CLOSED.to_owned()), Ok(())]);
+}
+
+#[gpui_kit::test]
+fn a_shared_room_answers_with_the_carried_task_and_shows_the_step(cx: &mut TestAppContext) {
+    let call = json!({"type": "tool_use", "id": "c1", "name": "create_task",
+        "input": {"title": TITLE}});
+    let (desk, chat, bodies) = desk(
+        cx,
+        vec![
+            json!({"stop_reason": "tool_use", "content": [call]}),
+            json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": REPLY}]}),
+        ],
+    );
+    let (task, bot) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft::titled("k3vd9wqa");
+            let task = db.store.create_task(None, &draft).unwrap();
+            (task.id, db.store.ai_bot_or_main(None).unwrap().id)
+        })
+    });
+    let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+    let changes = desk.changes();
+    let shelf = Shelf::new(std::env::temp_dir().join("q7xk2mvp"));
+    let rooms = Rooms::new(store, shelf, Arc::new(desk.clone()));
+    desk.serve(&rooms);
+    let items = beside(cx, move || {
+        let message = Message {
+            text: "k3".into(),
+            refs: vec![json!({"kind": "task", "id": task, "name": "k3vd9wqa"})],
+            ..Message::default()
+        };
+        rooms.say(&chat, &bot, message, None).unwrap();
+        while !rooms.running().is_empty() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        rooms.items(&chat).unwrap()
+    });
+    let kinds: Vec<_> = items
+        .iter()
+        .map(|item| item["k"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["refs", "user", "tool", "assistant"]);
+    let step = tools::summary("create_task", &json!({"title": TITLE}));
+    assert_eq!(
+        (&items[2]["t"], &items[2]["s"]),
+        (&json!(step), &json!("done"))
+    );
+    assert_eq!(items[3]["t"], REPLY);
+    let first = bodies.lock().unwrap()[0].to_string();
+    assert!(first.contains("添えたタスク「k3vd9wqa」"));
+    assert!(changes.try_recv().is_ok());
 }
 
 #[test]
@@ -159,4 +223,23 @@ fn a_cli_tells_only_the_text_added_since_the_last_line() {
         tell_added(&mut told, &tell, text);
     }
     assert_eq!(*heard.borrow(), ["吾輩は", "猫である。"]);
+}
+
+#[test]
+fn a_running_job_keeps_its_state_on_the_way_to_the_shared_room() {
+    for state in [JobState::Waiting, JobState::Running, JobState::Done] {
+        let batch = Item::Agents(AgentBatch {
+            id: "w5t2hx8b".into(),
+            jobs: vec![AgentJob {
+                title: TITLE.into(),
+                cli: "codex".into(),
+                task: "k3vd9wqa".into(),
+                state,
+                started: Some(1),
+                ended: None,
+                run: None,
+            }],
+        });
+        assert_eq!(item_from(&live_json(&batch)), batch);
+    }
 }

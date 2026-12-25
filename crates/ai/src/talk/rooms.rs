@@ -190,6 +190,7 @@ struct Room {
     shown: HashMap<u64, (usize, usize)>,
     marks: HashMap<usize, String>,
     slots: HashMap<usize, usize>,
+    placed: HashMap<String, usize>,
     queue: Queue<Message>,
     next: VecDeque<Said<Message>>,
     edits: Vec<Edit>,
@@ -254,6 +255,7 @@ impl Room {
             shown: HashMap::new(),
             marks: HashMap::new(),
             slots: HashMap::new(),
+            placed: HashMap::new(),
             queue: Queue::new(true),
             next: VecDeque::new(),
             edits: Vec::new(),
@@ -311,6 +313,7 @@ impl Room {
                     item.insert("d".into(), INTERRUPTED.into());
                 }
             }
+            end_jobs(item, INTERRUPTED, None);
         }
         for (said, (_, last)) in &self.shown {
             let waits = self.queue.wait_of(*said);
@@ -534,6 +537,22 @@ impl Room {
     }
 }
 
+fn end_jobs(item: &mut Value, why: &str, ended: Option<i64>) {
+    if item["k"] != "agents" {
+        return;
+    }
+    for job in item["jobs"].as_array_mut().into_iter().flatten() {
+        if !matches!(job["s"].as_str(), Some("waiting" | "running")) {
+            continue;
+        }
+        job["s"] = "failed".into();
+        job["d"] = why.into();
+        if job["span"][0].is_i64() && ended.is_some() {
+            job["span"][1] = ended.into();
+        }
+    }
+}
+
 fn said_of(item: &Value) -> String {
     let names = item["f"].as_array().into_iter().flatten();
     let names: Vec<&str> = names.filter_map(|file| file["name"].as_str()).collect();
@@ -738,10 +757,10 @@ impl Inner {
             self.start_next(room, chat);
             self.touched(room);
         }
-        self.told(rooms, chat);
         if let Some(gone) = gone {
             self.host.halted(&gone);
         }
+        self.told(rooms, chat);
         if let Some(why) = why {
             self.host.warn(chat, &why);
         }
@@ -797,9 +816,9 @@ impl Rooms {
         let id = said.id;
         room.next.push_back(said);
         room.halt();
+        self.0.host.halted(chat);
         self.0.touched(room);
         self.0.told(rooms, chat);
-        self.0.host.halted(chat);
         Ok(SentAs::Started.with(Some(id)))
     }
 
@@ -853,24 +872,23 @@ impl Rooms {
         if let Some(room) = rooms.get_mut(chat) {
             self.0.touched(room);
         }
-        self.0.told(rooms, chat);
         if let Some(gone) = gone {
             self.0.host.halted(&gone);
         }
+        self.0.told(rooms, chat);
         Ok(sent)
     }
 
     pub fn waiting(&self, chat: &str, id: u64, act: WaitingAct) -> Result<(), String> {
         let mut rooms = open(&self.0.rooms);
         let room = self.0.room(&mut rooms, chat, None)?;
-        let mut gone = None;
         match act {
             WaitingAct::Now => {
                 let said = room.queue.interrupt_with(id).ok_or(ALREADY_SENT)?;
                 room.next.push_front(said);
                 room.halt();
+                self.0.host.halted(chat);
                 self.0.start_next(room, chat);
-                gone = Some(chat.to_owned());
             }
             WaitingAct::Cancel => {
                 let said = room.queue.cancel(id).ok_or(ALREADY_SENT)?;
@@ -883,7 +901,9 @@ impl Rooms {
             }
             WaitingAct::Back => {
                 let shift = room.queue.to_queued(id).ok_or(ALREADY_SENT)?;
-                gone = self.0.shift(&mut rooms, chat, shift);
+                if let Some(gone) = self.0.shift(&mut rooms, chat, shift) {
+                    self.0.host.halted(&gone);
+                }
                 if let Some(room) = rooms.get_mut(chat) {
                     self.0.start_next(room, chat);
                 }
@@ -893,9 +913,6 @@ impl Rooms {
             self.0.touched(room);
         }
         self.0.told(rooms, chat);
-        if let Some(gone) = gone {
-            self.0.host.halted(&gone);
-        }
         Ok(())
     }
 
@@ -911,12 +928,12 @@ impl Rooms {
             room.queue.put_unread(said);
         }
         room.halt();
+        self.0.host.halted(chat);
         if room.run.is_none() {
             room.keep(chat, &*self.0.store);
         }
         self.0.touched(room);
         self.0.told(rooms, chat);
-        self.0.host.halted(chat);
     }
 
     pub fn decide(&self, chat: &str, ask: u64, answer: Decision) -> Result<(), String> {
@@ -966,6 +983,26 @@ impl Rooms {
             };
             rooms.values().find(asks).and_then(shown::pending)
         })
+    }
+
+    pub fn show_row(&self, chat: &str, row: &str, item: Value) {
+        let mut rooms = open(&self.0.rooms);
+        let Some(room) = rooms.get_mut(chat).filter(|room| {
+            let run = room.run.as_ref();
+            run.is_some_and(|run| !run.stopping)
+        }) else {
+            return;
+        };
+        let at = room.placed.get(row).copied();
+        match at.and_then(|at| room.items.get_mut(at)) {
+            Some(shown) => *shown = item,
+            None => {
+                room.placed.insert(row.to_owned(), room.items.len());
+                room.items.push(item);
+            }
+        }
+        self.0.touched(room);
+        self.0.told(rooms, chat);
     }
 
     pub fn rests(&self, chat: &str) -> bool {
@@ -1092,11 +1129,10 @@ impl Rooms {
             }
             None => false,
         });
-        self.0.wake.notify_all();
-        drop(rooms);
         for id in ids {
             self.0.host.halted(&id);
         }
+        self.0.wake.notify_all();
         Ok(())
     }
 
