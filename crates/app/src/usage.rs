@@ -553,7 +553,9 @@ fn read_meter(
         }
         Plan::CursorAgent => {
             let told = run(meter::CURSOR_USAGE, shell).ok();
-            if let Some(read) = told.and_then(|said| meter::agent_usage(&said, "Cursor")) {
+            if let Some(read) =
+                told.and_then(|said| meter::agent_usage(&said, "Cursor", meter::CURSOR_PAGE))
+            {
                 return read;
             }
             let post = |url: &str, headers: &[(&'static str, String)], body: &serde_json::Value| {
@@ -561,17 +563,19 @@ fn read_meter(
             };
             let signed = credentials(&meter::CURSOR_SIGN_IN, shell)
                 .and_then(|text| meter::cursor_signed_in(&text, &post));
-            match (
-                signed,
-                keys::lookup(&*config.keys, Provider::Cursor, |n| (config.env)(n))?,
-            ) {
-                (Err(_), Some((key, _))) => meter::cursor(&key, &post),
-                (signed, _) => signed,
+            if signed.is_ok() {
+                return signed;
+            }
+            match keys::lookup(&*config.keys, Provider::Cursor, |n| (config.env)(n))? {
+                Some((key, _)) => meter::cursor(&key, &post),
+                None => signed,
             }
         }
         Plan::GrokBuild => {
             let told = run(meter::GROK_USAGE, shell).ok();
-            if let Some(read) = told.and_then(|said| meter::agent_usage(&said, "Grok")) {
+            if let Some(read) =
+                told.and_then(|said| meter::agent_usage(&said, "Grok", meter::GROK_PAGE))
+            {
                 return read;
             }
             let text = credentials(&meter::GROK_SIGN_IN, shell)?;
@@ -1372,7 +1376,55 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{asks_usage, used_fraction, Provider};
+    use std::sync::Arc;
+
+    use malakt_ai::keys::KeyStore;
+    use malakt_ai::shell::Shell;
+    use serde_json::json;
+
+    use super::{asks_usage, read_meter, used_fraction, AiConfig, Plan, Provider};
+
+    struct LockedKeys;
+
+    impl KeyStore for LockedKeys {
+        fn read(&self, _: &str, _: &str) -> Result<Option<String>, String> {
+            Err("w8dz".into())
+        }
+
+        fn write(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            Err("w8dz".into())
+        }
+
+        fn remove(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("w8dz".into())
+        }
+    }
+
+    #[test]
+    fn cursor_usage_from_the_sign_in_of_its_cli_does_not_need_the_keychain() {
+        let config = AiConfig {
+            keys: Arc::new(LockedKeys),
+            env: Arc::new(|_| None),
+            post: Arc::new(|url, _, _, _| {
+                Ok(if url.ends_with("GetCurrentPeriodUsage") {
+                    json!({"planUsage": {"totalPercentUsed": 10}})
+                } else {
+                    json!({"planInfo": {"planName": "Pro"}})
+                })
+            }),
+            ..AiConfig::default()
+        };
+        let meter = read_meter(
+            Plan::CursorAgent,
+            &config,
+            &Shell::standard(),
+            &|_, _| Ok(Vec::new()),
+            &|_, _| Ok(json!({"accessToken": "h3nd8wzr"}).to_string()),
+            &|_, _| Err("q7xk2mvp".into()),
+        )
+        .unwrap();
+        assert_eq!(meter.windows[0].percent, 10.);
+    }
 
     #[test]
     fn the_ring_fills_with_what_was_used() {

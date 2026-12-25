@@ -970,11 +970,18 @@ pub fn grok_build(credentials: &str, now: i64, get: &GetDyn<'_>) -> Result<Meter
 }
 
 fn printed_json(output: &str) -> Option<Value> {
-    let body = output.get(output.find('{')?..=output.rfind('}')?)?;
-    serde_json::from_str(body).ok()
+    for (start, _) in output.match_indices(['{', '[']) {
+        let mut values = serde_json::Deserializer::from_str(&output[start..]).into_iter::<Value>();
+        match values.next()? {
+            Ok(value) => return Some(value),
+            Err(error) if error.is_eof() => return None,
+            Err(_) => {}
+        }
+    }
+    None
 }
 
-pub fn agent_usage(output: &str, service: &str) -> Option<Result<Meter, String>> {
+pub fn agent_usage(output: &str, service: &str, page: &str) -> Option<Result<Meter, String>> {
     let said = printed_json(output)?;
     let part = ["planUsage", "usage", "spend"]
         .iter()
@@ -1017,7 +1024,7 @@ pub fn agent_usage(output: &str, service: &str) -> Option<Result<Meter, String>>
             resets_at,
         }],
         spend,
-        page: GROK_PAGE.into(),
+        page: page.into(),
     }))
 }
 
@@ -1112,12 +1119,7 @@ fn agy_windows(value: &Value, group: Option<&str>, hint: Option<&str>, out: &mut
 
 pub fn antigravity_meter(output: &str) -> Result<Meter, String> {
     let unreadable = || "Antigravity の使用量の返事を読めませんでした".to_owned();
-    let start = output.find(['{', '[']).ok_or_else(unreadable)?;
-    let value = serde_json::Deserializer::from_str(&output[start..])
-        .into_iter::<Value>()
-        .next()
-        .and_then(Result::ok)
-        .ok_or_else(unreadable)?;
+    let value = printed_json(output).ok_or_else(unreadable)?;
     let mut windows = Vec::new();
     agy_windows(&value, None, None, &mut windows);
     if windows.is_empty() {
@@ -1605,10 +1607,11 @@ mod tests {
     fn the_usage_command_of_the_agent_gives_its_plan_window() {
         let said = json!({"status": "planUsage", "period": "weekly", "usedPercent": 35.5,
             "resetsAtMs": 1_797_238_800_000_i64});
-        let meter = agent_usage(&format!("q7xk2mvp\n{said}\n"), "Cursor")
+        let meter = agent_usage(&format!("q7xk2mvp\n{said}\n"), "Cursor", CURSOR_PAGE)
             .unwrap()
             .unwrap();
         assert_eq!(meter.service, "Cursor");
+        assert_eq!(meter.page, CURSOR_PAGE);
         assert_eq!(
             meter.windows,
             [Window {
@@ -1618,12 +1621,13 @@ mod tests {
             }]
         );
         let spent = json!({"status": "spend", "usedCents": 500, "limitCents": 2000}).to_string();
-        let meter = agent_usage(&spent, "Grok").unwrap().unwrap();
+        let meter = agent_usage(&spent, "Grok", GROK_PAGE).unwrap().unwrap();
         assert_eq!(meter.windows[0].percent, 25.);
+        assert_eq!(meter.page, GROK_PAGE);
         let team = json!({"status": "managedByTeam"}).to_string();
-        assert!(agent_usage(&team, "Grok").unwrap().is_err());
+        assert!(agent_usage(&team, "Grok", GROK_PAGE).unwrap().is_err());
         assert_eq!(
-            agent_usage(&json!({"status": "apiKey"}).to_string(), "Grok"),
+            agent_usage(&json!({"status": "apiKey"}).to_string(), "Grok", GROK_PAGE),
             None
         );
     }
@@ -1760,6 +1764,27 @@ mod tests {
             CLAUDE_SIGN_IN.command(),
             "cat \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json\""
         );
+    }
+
+    #[test]
+    fn a_printed_list_is_read_once_its_last_line_arrives() {
+        let lines = [
+            "[q7xk2mvp] h3nd8wzr",
+            "[",
+            r#"{"window": "5h", "remaining_fraction": 0.75},"#,
+            r#"{"window": "weekly", "remaining_fraction": 0.4}"#,
+            "]",
+        ];
+        assert_eq!(printed_json(&lines[..4].join("\n")), None);
+        let output = lines.join("\n");
+        assert!(printed_json(&output).is_some());
+        let percents: Vec<f64> = antigravity_meter(&output)
+            .unwrap()
+            .windows
+            .iter()
+            .map(|window| window.percent)
+            .collect();
+        assert_eq!(percents, [25., 60.]);
     }
 
     #[test]
