@@ -127,9 +127,11 @@ private struct Cast: View {
         GeometryReader { room in
             if room.size.width >= 1, room.size.height >= 1 {
                 let shade = Shade(room.size, corner, C.deep, scale)
-                Image(uiImage: shade.picture).resizable(capInsets: shade.caps)
-                    .frame(width: room.size.width + 2 * Shade.reach, height: room.size.height + 2 * Shade.reach)
-                    .offset(x: -Shade.reach, y: -Shade.reach)
+                if let picture = shade.picture.cgImage {
+                    Image(decorative: picture, scale: scale).resizable(capInsets: shade.caps)
+                        .frame(width: room.size.width + 2 * Shade.reach, height: room.size.height + 2 * Shade.reach)
+                        .offset(x: -Shade.reach, y: -Shade.reach)
+                }
             }
         }
         .allowsHitTesting(false)

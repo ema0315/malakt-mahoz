@@ -26,6 +26,7 @@ import UniformTypeIdentifiers
 
 @MainActor final class Picker: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
     private static var kept: [Picker] = []
+    private static var latest: UIDocumentPickerViewController?
     private var files: ([URL]) -> Void = { _ in }
     private var photo: (NSItemProvider) -> Void = { _ in }
 
@@ -33,6 +34,7 @@ import UniformTypeIdentifiers
         let keeper = Picker()
         keeper.files = done
         let page = UIDocumentPickerViewController(forOpeningContentTypes: folder ? [.folder] : types, asCopy: !folder)
+        latest = page
         page.allowsMultipleSelection = many
         page.delegate = keeper
         page.presentationController?.delegate = keeper
