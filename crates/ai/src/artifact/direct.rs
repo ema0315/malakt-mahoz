@@ -40,8 +40,18 @@ button:hover{background:color-mix(in srgb,var(--fg) 8%,transparent)}\
 button:active{transform:scale(.95)}\
 #save{background:var(--main);border-color:var(--main);color:var(--on)}\
 #save:hover{background:var(--main);opacity:.88}\
+#ask{box-sizing:border-box;width:min(360px,calc(100vw - 32px));padding:18px;border:1px solid var(--line);\
+border-radius:12px;background:var(--bg);color:var(--fg);box-shadow:0 12px 40px rgba(0,0,0,.3);\
+font:14px/1.6 system-ui,-apple-system,'Segoe UI','Hiragino Sans','Yu Gothic UI',sans-serif}\
+#ask[open]{animation:ask .16s ease-out}\
+#ask::backdrop{background:rgba(0,0,0,.35)}\
+@keyframes ask{from{opacity:0;transform:translateY(8px)}}\
+#ask p{margin:0 0 16px}\
+#ask div{display:flex;justify-content:flex-end;gap:8px}\
+#discard{background:var(--bad);border-color:var(--bad);color:var(--on)}\
+#discard:hover{background:var(--bad);opacity:.88}\
 #save:disabled{opacity:.4;cursor:default;transform:none}\
-@media(prefers-reduced-motion:reduce){#bar,button{transition:none}#bar.nudge{animation:none}}";
+@media(prefers-reduced-motion:reduce){#bar,button{transition:none}#ask[open],#bar.nudge{animation:none}}";
 
 const SCRIPT: &str = r#"(() => {
   const frame = document.getElementById("page");
@@ -51,6 +61,9 @@ const SCRIPT: &str = r#"(() => {
   const cancel = document.getElementById("cancel");
   const save = document.getElementById("save");
   const label = document.getElementById("label");
+  const ask = document.getElementById("ask");
+  const discard = document.getElementById("discard");
+  const stay = document.getElementById("stay");
   const SCROLL = "malakt-direct-scroll";
   const BLOCKS = new Set(["P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "BLOCKQUOTE",
     "PRE", "HR", "TABLE", "SECTION", "DETAILS"]);
@@ -65,6 +78,8 @@ const SCRIPT: &str = r#"(() => {
   let base = [];
   let rest = [];
   let gone = false;
+  let settled = false;
+  let writing = null;
   let areas = [];
   const regions = () => Array.from(doc.querySelectorAll("[data-malakt-edit]"));
   const bare = (node) => {
@@ -285,7 +300,42 @@ const SCRIPT: &str = r#"(() => {
       save.disabled = false;
     }
   };
+  const back = () => {
+    ask.close();
+    if (!writing) return;
+    writing.el.focus({ preventScroll: true });
+    if (!writing.range) return;
+    const picked = writing.el.ownerDocument.getSelection();
+    picked.removeAllRanges();
+    picked.addRange(writing.range);
+  };
+  const exit = (from) => {
+    if (busy || gone || (doc && !settled)) return;
+    if (!changed() && !rest.length) { leave(); return; }
+    const el = from.document.activeElement;
+    const picked = from.getSelection();
+    writing = el && { el, range: el.isContentEditable && picked.rangeCount ? picked.getRangeAt(0).cloneRange() : null };
+    ask.showModal();
+    discard.focus();
+  };
+  const escape = (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    if (ask.open) back();
+    else exit(e.view);
+  };
   const keys = (e) => {
+    escape(e);
+    if (ask.open) {
+      if (e.key !== "Enter") return;
+      const held = e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey;
+      if (!held && e.target === stay) return;
+      e.preventDefault();
+      if (!held) leave();
+      return;
+    }
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.isComposing) return;
     if (about.saveKeys.includes(e.key.length === 1 ? e.key.toLowerCase() : e.key)) {
       e.preventDefault();
@@ -336,6 +386,7 @@ const SCRIPT: &str = r#"(() => {
     if (y) frame.contentWindow.scrollTo(0, y);
     bar.classList.add("on");
     restore().then(() => {
+      settled = true;
       if (areas.length && document.activeElement === document.body && doc.activeElement === doc.body) {
         areas[0].el.focus({ preventScroll: true });
       }
@@ -345,6 +396,9 @@ const SCRIPT: &str = r#"(() => {
   document.addEventListener("keydown", keys);
   save.addEventListener("click", send);
   cancel.addEventListener("click", leave);
+  discard.addEventListener("click", leave);
+  stay.addEventListener("click", back);
+  ask.addEventListener("cancel", (e) => { e.preventDefault(); back(); });
   again.addEventListener("click", () => {
     clearTimeout(later);
     keep(draft(true));
@@ -400,6 +454,10 @@ pub fn page(editing: &core::Editing) -> String {
          <button id=\"again\" hidden>読み直す</button>\
          <button id=\"cancel\">キャンセル</button>\
          <button id=\"save\" title=\"{SAVE_KEY}\" disabled>保存</button></div>\
+         <dialog id=\"ask\" aria-labelledby=\"asked\">\
+         <p id=\"asked\">変更が破棄されますがよろしいでしょうか？</p>\
+         <div><button id=\"stay\" title=\"Esc\">キャンセル</button>\
+         <button id=\"discard\" title=\"Enter\">破棄</button></div></dialog>\
          <script>const about = {about};{SCRIPT}</script></body></html>",
         escaped(&editing.title)
     )
@@ -532,5 +590,21 @@ mod tests {
         assert!(shown.contains(&format!(
             r#"<button id="save" title="{SAVE_KEY}" disabled>保存</button>"#
         )));
+    }
+
+    #[test]
+    fn escape_leaves_the_edit_page_and_asks_before_changes_are_thrown_away() {
+        let shown = page(&Editing {
+            id: "q7xk2mvp".into(),
+            title: "w3n8c5rd".into(),
+            kind: Kind::Markdown,
+            at: 7,
+            whole: false,
+        });
+        assert!(shown.contains("変更が破棄されますがよろしいでしょうか？"));
+        assert!(shown.contains(r#"<button id="stay" title="Esc">キャンセル</button>"#));
+        assert!(shown.contains(r#"<button id="discard" title="Enter">破棄</button>"#));
+        assert!(shown.contains("if (!changed() && !rest.length) { leave(); return; }"));
+        assert!(shown.contains("if (ask.open) back();"));
     }
 }
