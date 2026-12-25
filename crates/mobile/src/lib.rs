@@ -64,6 +64,10 @@ pub fn ask(
     native::chat::ask(s, original, values, agent)
 }
 
+pub fn busy() -> bool {
+    native::chat::work::busy()
+}
+
 pub fn server_models(url: &str, within: std::time::Duration) -> Vec<String> {
     let models = native::chat::services::local_models(url, "", within);
     models.into_iter().map(|model| model.id).collect()
