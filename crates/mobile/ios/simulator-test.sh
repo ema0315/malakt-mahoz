@@ -18,7 +18,7 @@ finish() {
   if [ -f navigation.log ]; then told || true; fi
   if [ "$code" != 0 ] && kill -0 "${pid:-}" 2>/dev/null; then within 30 sample "$pid" 2 -mayDie 2>/dev/null | grep -A70 'com.apple.main-thread' || true; fi
   if [ "$code" != 0 ]; then
-    for report in $(find ~/Library/Logs/DiagnosticReports -name 'Malakt*.ips' -mmin -15 2>/dev/null | tail -1); do head -c 9000 "$report"; echo; done
+    crashes | while IFS= read -r report; do head -c 9000 "$report"; echo; done
     if [ "$phase" = launch ]; then
       xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "Malakt" OR eventMessage CONTAINS "app.malakt.mobile"' 2>/dev/null | grep -iE 'terminat|exit|kill|crash|fatal|watchdog|cycle' | tail -40 | cut -c1-400 || true
     fi
@@ -38,7 +38,11 @@ finish() {
 trap finish EXIT
 if [[ "$phase" == prepare || "$phase" == all ]]; then
   stage "Boot iOS $version"
-  defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+  if own; then
+    xcrun simctl shutdown "$device" 2>/dev/null || true
+    xcrun simctl erase "$device"
+  fi
+  software_keyboard
   xcrun simctl bootstatus "$device" -b
   stage "Install"
   xcrun simctl ui "$device" appearance light
