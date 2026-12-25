@@ -273,6 +273,7 @@ private struct ServerSetting: View {
             } while now.endpoint != asked.endpoint
             if now.endpoint.isEmpty && !found.text("url").isEmpty {
                 now.endpoint = found.text("url")
+                if found.flag("away") { now.token = "" }
                 m.keep(row, now)
             } else { m.listModels(now, again: true) }
         }
