@@ -291,6 +291,7 @@ struct Touch: UIViewRepresentable {
     var label = ""
     var enabled = true
     var on = false
+    var spoken = false
     var anchor: Anchor? = nil
     var hold: ((CGRect) -> Void)? = nil
     var change: (Bool) -> Void = { _ in }
@@ -301,7 +302,9 @@ struct Touch: UIViewRepresentable {
     func updateUIView(_ view: TouchView, context: Context) {
         view.accessibilityIdentifier = tag
         view.accessibilityLabel = label
+        view.isAccessibilityElement = spoken
         view.accessibilityTraits = on ? .selected : []
+        if spoken { view.accessibilityTraits.insert(.button) }
         view.enabled = enabled
         view.hold = hold
         view.change = change
@@ -345,6 +348,11 @@ class TouchView: UIView {
         guard enabled else { return }
         InputKeeper.settle()
         run(rect)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        fire()
+        return enabled
     }
 
     func fireHold() { if enabled { hold?(rect) } }

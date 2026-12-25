@@ -742,13 +742,11 @@ private struct History: View {
     @ObservedObject var talk: Talk
     let bot: Record
     @State private var wide: CGFloat = 0
-    @State private var space: CGFloat = 0
-    @State private var high: CGFloat = 0
+    @State private var over = false
     @State private var edge = Edge()
     @StateObject private var spot = Perch()
     @Environment(\.look) private var look
 
-    private var over: Bool { high > space }
     private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.sentFiles.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.steps.isEmpty ? 0 : 1) + (talk.asker == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
 
     private var ended: Bool { edge.tail <= edge.floor + s(6) || edge.whole && spot.unmoved }
@@ -765,7 +763,12 @@ private struct History: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .room { wide = $0 - s(6) }
         .background { Brink(bottom: true) { edge.floor = $0 } }
-        .tall { space = $0 }
+        .tall { edge.space = $0; measure() }
+    }
+
+    private func measure() {
+        let next = edge.high > edge.space
+        if over != next { over = next }
     }
 
     private func list(_ rows: [Record]) -> some View {
@@ -788,7 +791,7 @@ private struct History: View {
                     Color.clear.frame(height: 1 + s(3)).id("end").background { Brink { edge.tail = $0 } }.onDisappear { edge.tail = .infinity }
                 }
                 .padding([.horizontal, .top], s(3))
-                .tall { high = $0 }
+                .tall { edge.high = $0; measure() }
                 .background(PerchFinder(spot: spot))
             }
             .accessibilityIdentifier("history")
@@ -933,6 +936,8 @@ private final class Edge {
     var tail: CGFloat = .infinity
     var status: CGFloat = .infinity
     var floor: CGFloat = 0
+    var space: CGFloat = 0
+    var high: CGFloat = 0
     var whole = false
 }
 
