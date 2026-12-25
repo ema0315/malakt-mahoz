@@ -11,15 +11,15 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::compact::{short_count, ContextSize, Part};
 pub use malakt_ai::gauge::{
-    bill, billing, left_text, money, month_start, part_label, today, Bill, Billing, Gauge, Plan,
+    billing, left_text, money, month_start, part_label, today, Bill, Billing, Gauge, Plan,
     CONTEXT_LABEL, SHELL_LABEL,
 };
 use malakt_ai::gauge::{
-    counted, now_unix, read_prices, reset_label, spend_text, PRICES_FILE, SERVICES,
+    now_unix, read_prices, reset_label, spend_text, PriceList, PRICES_FILE, SERVICES,
 };
 use malakt_ai::keys::{self, Source};
 pub use malakt_ai::usage::asks_usage;
-use malakt_ai::usage::{self as meter, How, Meter, Prices, Reading, TalkFn, Tokens};
+use malakt_ai::usage::{self as meter, How, Meter, Reading, TalkFn, Tokens};
 pub use malakt_ai::usage::{GAP, SETTLE};
 use malakt_ai::Provider;
 use malakt_core::ai_usage::UsageRow;
@@ -53,9 +53,7 @@ pub struct Usage {
     talk: Arc<TalkFn>,
     meters: HashMap<Plan, Fetch>,
     rows: HashMap<&'static str, Result<Vec<UsageRow>, SharedString>>,
-    prices: Option<Arc<Prices>>,
-    prices_loading: bool,
-    prices_error: Option<SharedString>,
+    prices: PriceList,
     codex_profile: Option<String>,
     _codex_watch: Option<Subscription>,
     agent_profiles: HashMap<Plan, Option<String>>,
@@ -84,9 +82,7 @@ pub fn init(config: AiConfig, cx: &mut App) {
         talk: Arc::new(meter::talk),
         meters: HashMap::new(),
         rows: HashMap::new(),
-        prices: None,
-        prices_loading: false,
-        prices_error: None,
+        prices: PriceList::default(),
         codex_profile: None,
         agent_profiles: HashMap::new(),
         credentials: Arc::new(|sign_in: &meter::SignIn, shell: &malakt_ai::shell::Shell| {
@@ -107,7 +103,7 @@ pub fn init(config: AiConfig, cx: &mut App) {
             };
             shared(cx).update(cx, |usage, cx| {
                 if usage.rows.contains_key(service) {
-                    usage.reload(service, cx);
+                    usage.reload(service, How::See, cx);
                     cx.notify();
                 }
             });
@@ -236,7 +232,7 @@ pub fn record(service: &'static str, model: &str, tokens: Tokens, cx: &mut App) 
     let recorded = written.is_ok();
     usage.update(cx, |usage, cx| {
         match written {
-            Ok(()) => usage.reload(service, cx),
+            Ok(()) => usage.reload(service, How::See, cx),
             Err(e) => {
                 usage.rows.insert(service, Err(e.into()));
             }
@@ -284,13 +280,13 @@ impl Usage {
         self.meters.get(&plan).is_some_and(|f| f.reading.loading)
     }
 
-    fn reload(&mut self, service: &'static str, cx: &mut Context<Self>) {
+    fn reload(&mut self, service: &'static str, how: How, cx: &mut Context<Self>) {
         let rows = meter::recorded(&crate::db::shared(cx).read(cx).store, service);
         let rows = rows.map_err(SharedString::from);
-        let unpriced = rows.as_ref().is_ok_and(|rows| rows.iter().any(counted));
+        let counted = rows.as_deref().unwrap_or_default();
+        let unpriced = self.prices.wants(counted, how);
         self.rows.insert(service, rows);
-        if unpriced && self.prices.is_none() && !self.prices_loading && self.prices_error.is_none()
-        {
+        if unpriced {
             self.load_prices(cx);
         }
     }
@@ -299,13 +295,7 @@ impl Usage {
         match self.rows.get(service) {
             None => Ok(None),
             Some(Err(e)) => Err(e.clone()),
-            Some(Ok(rows)) => match bill(rows, self.prices.as_deref(), &today()) {
-                Some(bill) => Ok(Some(bill)),
-                None => match &self.prices_error {
-                    Some(e) => Err(e.clone()),
-                    None => Ok(None),
-                },
-            },
+            Some(Ok(rows)) => self.prices.bill(rows, &today()).map_err(Into::into),
         }
     }
 
@@ -323,7 +313,7 @@ impl Usage {
             }
             Billing::Api(service) => {
                 if !self.rows.contains_key(service) {
-                    self.reload(service, cx);
+                    self.reload(service, How::See, cx);
                     cx.notify();
                 }
             }
@@ -339,10 +329,7 @@ impl Usage {
                 }
             }
             Billing::Api(service) => {
-                if self.prices.is_none() && !self.prices_loading {
-                    self.prices_error = None;
-                }
-                self.reload(service, cx);
+                self.reload(service, How::Open, cx);
                 cx.notify();
             }
             Billing::Free => {}
@@ -353,8 +340,7 @@ impl Usage {
         match billing {
             Billing::Plan(plan) => self.read(plan, ASK_RETRY, RETRY_SHOWN, cx),
             Billing::Api(service) => {
-                self.prices_error = None;
-                self.reload(service, cx);
+                self.reload(service, How::Retry, cx);
                 cx.notify();
             }
             Billing::Free => {}
@@ -508,7 +494,7 @@ impl Usage {
     }
 
     fn load_prices(&mut self, cx: &mut Context<Self>) {
-        self.prices_loading = true;
+        self.prices.begin();
         let path = self.prices_path();
         let get = self.config.get.clone();
         cx.spawn(async move |this, cx| {
@@ -517,14 +503,7 @@ impl Usage {
                 .spawn(async move { read_prices(&path, &*get) })
                 .await;
             let _ = this.update(cx, |usage, cx| {
-                usage.prices_loading = false;
-                match loaded {
-                    Ok(prices) => {
-                        usage.prices = Some(Arc::new(prices));
-                        usage.prices_error = None;
-                    }
-                    Err(e) => usage.prices_error = Some(e.into()),
-                }
+                usage.prices.took(loaded);
                 cx.notify();
             });
         })
