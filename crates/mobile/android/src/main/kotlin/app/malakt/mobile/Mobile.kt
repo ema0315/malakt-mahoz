@@ -221,6 +221,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var fed = ""
+
     var nudges by mutableIntStateOf(0)
         private set
 
@@ -327,6 +329,24 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (!base.optBoolean("feeds") || mirrored || locked) return
         val target = profile
         scope.launch { runCatching { send(json("feed" to "open", "secret" to pcSecret(), "lock" to lockEnabled), target) } }
+        if (fed == target) return
+        fed = target
+        scope.launch { try { followEdits(target) } finally { if (fed == target) fed = "" } }
+    }
+
+    private suspend fun followEdits(target: String) {
+        var seen = 0L
+        while (target == profile && !locked && base.optBoolean("feeds")) {
+            try {
+                val news = hear(json("feed" to "wait", "after" to seen))
+                if (target != profile || locked) return
+                for (call in news.rows("called")) answer(Answer(call.text("task"), call.text("comment"), call.text("bot")))
+                if (news.getLong("at") <= seen) continue
+                load()
+                seen = news.getLong("at")
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { delay(2000) }
+        }
     }
 
     suspend fun load() {

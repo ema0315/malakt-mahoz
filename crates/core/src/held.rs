@@ -2,11 +2,16 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::edits::recorded;
+use crate::feed::{private, shape};
 use crate::handover::AWAY;
+use crate::snapshot::quoted;
 use crate::{Result, Store};
 
-pub const REFUSED: &str = "このプロファイルの持ち主はスマホです。スマホで変更してください";
+pub const REFUSED: &str = "持ち主のスマホでアプリを開いている間だけ変更できます";
 pub const FED: &str = "owner.fed";
+pub const LENT: &str = "owner.lent";
+pub const HEARD: &str = "owner.heard";
 
 const OWN: [&str; 42] = [
     "lock.*",
@@ -52,7 +57,8 @@ const OWN: [&str; 42] = [
     "app_look.changed",
     "theme.changed",
 ];
-const OPEN: [&str; 3] = ["task_log", "phones", "settings"];
+const TALKS: [&str; 3] = ["ai.chats", "ai.chat.*", "ai.threads"];
+const OPEN: [&str; 4] = ["outbox", "phones", "settings", "task_log"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Holder {
@@ -77,6 +83,57 @@ fn installed(conn: &Connection) -> rusqlite::Result<bool> {
     found.exists([])
 }
 
+fn any_key(keys: &[&str], row: &str) -> String {
+    let keys: Vec<String> = keys
+        .iter()
+        .map(|key| format!("{row}.key GLOB '{key}'"))
+        .collect();
+    keys.join(" OR ")
+}
+
+fn own_keys(row: &str) -> String {
+    any_key(&OWN, row)
+}
+
+fn records(conn: &Connection, table: &str, own: &str) -> rusqlite::Result<[(String, String); 3]> {
+    let shape = shape(conn, table)?;
+    let key = |row: &str| {
+        let key: Vec<String> = shape
+            .key
+            .iter()
+            .map(|name| format!("{row}.{}", quoted(name)))
+            .collect();
+        format!("json_array({})", key.join(", "))
+    };
+    let when = |row: &str| match own {
+        "" => String::new(),
+        own => format!("WHEN NOT ({})", own.replace("new.", &format!("{row}."))),
+    };
+    let (made, was) = (
+        recorded(table, &shape, "new", false),
+        recorded(table, &shape, "old", true),
+    );
+    let moved = made.replace(
+        "WHERE NOT EXISTS",
+        &format!("WHERE {} <> {} AND NOT EXISTS", key("new"), key("old")),
+    );
+    let on = |event: &str, row: &str, body: &str| {
+        (
+            format!("held_{table}_{event}_kept"),
+            format!(
+                "AFTER {event} ON main.{} {} BEGIN {body} END",
+                quoted(table),
+                when(row)
+            ),
+        )
+    };
+    Ok([
+        on("INSERT", "new", &made),
+        on("UPDATE", "new", &format!("{was} {moved}")),
+        on("DELETE", "old", &was),
+    ])
+}
+
 fn triggers(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut all = Vec::new();
     let tables = conn
@@ -84,29 +141,38 @@ fn triggers(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let stop = format!("BEGIN SELECT RAISE(ABORT, '{REFUSED}'); END");
+    let lent = format!("EXISTS (SELECT 1 FROM settings WHERE key = '{LENT}')");
     for table in tables {
         if table.starts_with("sqlite_") || OPEN.contains(&table.as_str()) {
             continue;
         }
+        let closed = private(&table);
+        if !closed {
+            all.extend(records(conn, &table, "")?);
+        }
+        let when = match closed {
+            true => String::new(),
+            false => format!("WHEN NOT {lent} "),
+        };
         for event in ["INSERT", "UPDATE", "DELETE"] {
             if table == "notices" && event == "UPDATE" {
                 continue;
             }
             all.push((
                 format!("held_{table}_{event}"),
-                format!("AFTER {event} ON main.\"{table}\" {stop}"),
+                format!("AFTER {event} ON main.\"{table}\" {when}{stop}"),
             ));
         }
     }
     for (event, row) in [("INSERT", "new"), ("UPDATE", "new"), ("DELETE", "old")] {
-        let own = OWN
-            .map(|own| format!("{row}.key GLOB '{own}'"))
-            .join(" OR ");
+        let own = own_keys(row);
+        let talks = any_key(&TALKS, row);
         all.push((
             format!("held_settings_{event}"),
-            format!("AFTER {event} ON main.settings WHEN NOT ({own}) {stop}"),
+            format!("AFTER {event} ON main.settings WHEN NOT ({own}) AND (NOT {lent} OR {talks}) {stop}"),
         ));
     }
+    all.extend(records(conn, "settings", &own_keys("new"))?);
     Ok(all)
 }
 
@@ -125,6 +191,10 @@ impl Store {
             .get("phone")
             .map(|phone| serde_json::from_value(phone.clone()))
             .transpose()?)
+    }
+
+    pub fn lent(&self) -> Result<bool> {
+        Ok(self.setting(LENT)?.is_some())
     }
 
     pub fn follow_holder(&mut self) -> Result<bool> {

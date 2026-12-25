@@ -44,6 +44,7 @@ pub(super) struct Link {
     pub tries: u64,
     pub opened: u64,
     pub asked: u64,
+    pub edited: u64,
 }
 
 impl Link {
@@ -84,6 +85,7 @@ struct Seen {
     tries: u64,
     opened: u64,
     asked: u64,
+    edited: u64,
     owed: u64,
     copied: u64,
     writing: usize,
@@ -187,6 +189,7 @@ impl Live {
                 tries: 0,
                 opened: 0,
                 asked: 0,
+                edited: 0,
                 owed: 0,
                 copied: 0,
                 writing: 0,
@@ -522,6 +525,7 @@ impl Live {
                 }
             }),
             Some("feed") => self.change(|seen| seen.asked += 1),
+            Some("edited") => self.change(|seen| seen.edited += 1),
             Some("access") => self.change(|seen| seen.hello["edit"] = event["edit"].clone()),
             Some("ties") => self.change(|seen| seen.hello["ties"] = event["ties"].clone()),
             Some("autos") => self.change(|seen| seen.hello["autos"] = event["autos"].clone()),
@@ -632,6 +636,7 @@ impl Live {
             tries: seen.tries,
             opened: seen.opened,
             asked: seen.asked,
+            edited: seen.edited,
         }
     }
 

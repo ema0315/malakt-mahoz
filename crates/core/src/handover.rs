@@ -19,10 +19,13 @@ pub const PC: &str = "owner.pc";
 pub const OLDER: &str = "受け取る端末のアプリが古いので、移譲できません。アプリを更新してください";
 pub const BROKEN: &str = "届いたデータが元のデータと一致しません。もう一度移譲してください";
 
+pub(crate) const FILES: &str = "handover_files";
 const FILE: &str = "file:";
+const SCENES: &str = "scenes";
+const SOUND_FILES: &str = "sounds";
 const PLUGIN: &str = "plugin.toml";
 const SOUNDS: [&str; 2] = ["sound", "break_sound"];
-const PRIVATE: [&str; 7] = [
+const PRIVATE: [&str; 9] = [
     "lock.*",
     "phones.*",
     "mobile.pcs",
@@ -30,6 +33,8 @@ const PRIVATE: [&str; 7] = [
     AWAY,
     PC,
     crate::held::FED,
+    crate::held::LENT,
+    crate::held::HEARD,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,7 +64,7 @@ fn version(conn: &Connection) -> rusqlite::Result<i64> {
     conn.query_row("PRAGMA data_version", [], |row| row.get(0))
 }
 
-fn setting(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+pub(crate) fn setting(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
     conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
         row.get(0)
     })
@@ -137,18 +142,76 @@ fn scenes(value: &mut Value, change: &mut dyn FnMut(&str) -> Option<String>) {
     }
 }
 
+pub(crate) fn with_files(
+    key: &str,
+    value: &str,
+    change: &mut dyn FnMut(&str, &str) -> Option<String>,
+) -> Result<String> {
+    if key == PRESETS {
+        let mut all: Value = serde_json::from_str(value)?;
+        scenes(&mut all, &mut |scene| change(SCENES, scene));
+        return Ok(all.to_string());
+    }
+    let next = if key == SCENE {
+        let scene = value.strip_prefix(FILE);
+        let next = scene.and_then(|scene| change(SCENES, scene));
+        next.map(|next| format!("{FILE}{next}"))
+    } else if sound_keys().any(|sound| sound == key) {
+        change(SOUND_FILES, value)
+    } else {
+        None
+    };
+    Ok(next.unwrap_or_else(|| value.to_owned()))
+}
+
+pub(crate) fn file_keys() -> impl Iterator<Item = String> {
+    [SCENE, PRESETS]
+        .into_iter()
+        .map(str::to_owned)
+        .chain(sound_keys())
+}
+
 fn move_scenes(conn: &Connection, change: &mut dyn FnMut(&str) -> Option<String>) -> Result<()> {
-    if let Some(scene) = setting(conn, SCENE)? {
-        if let Some(next) = scene.strip_prefix(FILE).and_then(&mut *change) {
-            set(conn, SCENE, &format!("{FILE}{next}"))?;
+    for key in [SCENE, PRESETS] {
+        if let Some(value) = setting(conn, key)? {
+            let next = with_files(key, &value, &mut |_, scene| change(scene))?;
+            set(conn, key, &next)?;
         }
     }
-    if let Some(presets) = setting(conn, PRESETS)? {
-        let mut value: Value = serde_json::from_str(&presets)?;
-        scenes(&mut value, change);
-        set(conn, PRESETS, &value.to_string())?;
-    }
     Ok(())
+}
+
+fn split(name: &str) -> Option<(&str, PathBuf)> {
+    let parts: Vec<&str> = name.split('/').collect();
+    let safe = |part: &&str| !matches!(*part, "" | "." | "..") && !part.contains(['\\', ':']);
+    (parts.len() > 1 && parts.iter().all(safe)).then(|| (parts[0], parts[1..].iter().collect()))
+}
+
+fn root(path: &Path, kind: &str) -> Option<PathBuf> {
+    match kind {
+        SCENES | "certs" => Some(path.with_file_name(kind)),
+        SOUND_FILES | "plugins" => Some(path.with_extension(kind)),
+        _ => None,
+    }
+}
+
+pub(crate) fn name_of(kind: &str, file: &str) -> Option<String> {
+    let mut last: Vec<&str> = file.rsplit(['/', '\\']).take(2).collect();
+    last.reverse();
+    let name = format!("{kind}/{}", last.join("/"));
+    split(&name).is_some().then_some(name)
+}
+
+pub(crate) fn place_of(path: &Path, name: &str) -> Option<PathBuf> {
+    let (kind, inside) = split(name)?;
+    Some(root(path, kind)?.join(inside))
+}
+
+pub(crate) fn source_of(path: &Path, kind: &str, file: &str) -> PathBuf {
+    match kind {
+        SOUND_FILES => path.with_extension(SOUND_FILES).join(file),
+        _ => path.parent().unwrap_or(Path::new("")).join(file),
+    }
 }
 
 fn certs(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
@@ -180,7 +243,7 @@ fn take_in(conn: &Connection, path: &Path, plugins: &[PathBuf]) -> Result<()> {
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     let mut found = 0;
     move_scenes(conn, &mut |scene| {
-        let from = folder.join(scene);
+        let from = source_of(path, SCENES, scene);
         if !from.is_file() {
             return None;
         }
@@ -193,7 +256,7 @@ fn take_in(conn: &Connection, path: &Path, plugins: &[PathBuf]) -> Result<()> {
         let Some(sound) = setting(conn, &key)? else {
             continue;
         };
-        let from = path.with_extension("sounds").join(sound);
+        let from = source_of(path, SOUND_FILES, &sound);
         if from.is_file() {
             let name = format!("sounds/{key}/{}", file_name(&from));
             set(conn, &key, &name)?;
@@ -258,6 +321,7 @@ pub fn pack(path: &Path, out: &Path, name: &str, plugins: &[PathBuf]) -> Result<
         conn.execute("DELETE FROM settings WHERE key GLOB ?1", [private])?;
     }
     conn.execute("DELETE FROM phones", [])?;
+    conn.execute("DELETE FROM outbox", [])?;
     set(&conn, TERM, &term.to_string())?;
     take_in(&conn, path, plugins)?;
     conn.execute_batch("VACUUM")?;
@@ -340,33 +404,19 @@ pub fn unpack(path: &Path, place: Place) -> Result<()> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut placed = BTreeMap::new();
     for name in names {
-        let parts: Vec<&str> = name.split('/').collect();
-        let safe = |part: &&str| !matches!(*part, "" | "." | "..") && !part.contains(['\\', ':']);
-        if parts.len() < 2 || !parts.iter().all(safe) {
+        let Some((kind, inside)) = split(&name) else {
             continue;
-        }
-        let inside: PathBuf = parts[1..].iter().collect();
-        let (root, at) = match parts[0] {
-            "scenes" => {
-                let own = Path::new("scenes").join(new_id());
-                (
-                    folder.clone(),
-                    folder.join(own).join(parts[parts.len() - 1]),
-                )
-            }
-            "certs" => (folder.clone(), folder.join("certs").join(inside)),
-            "sounds" => {
-                let root = path.with_extension("sounds");
-                (
-                    root.clone(),
-                    root.join(new_id()).join(parts[parts.len() - 1]),
-                )
-            }
-            "plugins" => {
-                let root = path.with_extension("plugins");
-                (root.clone(), root.join(inside))
-            }
-            _ => continue,
+        };
+        let Some(root) = root(path, kind) else {
+            continue;
+        };
+        let at = match kind {
+            SCENES | SOUND_FILES => root.join(new_id()).join(file_name(&inside)),
+            _ => root.join(&inside),
+        };
+        let base = match kind {
+            SOUND_FILES => &root,
+            _ => &folder,
         };
         std::fs::create_dir_all(at.parent().unwrap_or(&folder))?;
         let data: Vec<u8> = conn.query_row(
@@ -375,7 +425,7 @@ pub fn unpack(path: &Path, place: Place) -> Result<()> {
             |row| row.get(0),
         )?;
         std::fs::write(&at, data)?;
-        placed.insert(name, text(shown(&root, at)));
+        placed.insert(name, text(shown(base, at)));
     }
     move_scenes(&conn, &mut |scene| placed.get(scene).cloned())?;
     for key in sound_keys() {

@@ -686,6 +686,15 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     DROP INDEX ai_rules_workspace;
     CREATE INDEX ai_skills_workspace ON ai_skills(workspace_id, position);
     "#,
+    r#"
+    CREATE TABLE outbox (
+        name TEXT NOT NULL,
+        id TEXT NOT NULL,
+        was TEXT,
+        batch TEXT NOT NULL,
+        PRIMARY KEY (batch, name, id)
+    ) STRICT, WITHOUT ROWID;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

@@ -344,6 +344,7 @@ impl Remote {
             return this;
         }
         this.reload(cx);
+        this.lend(false, cx);
         this.follow_feed(cx);
         cx.observe(&db, |this, _, cx| {
             this.reload(cx);
