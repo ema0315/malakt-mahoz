@@ -50,7 +50,7 @@ pub fn buttons(
         .collect();
     let service = button(names[0]).accessibility_label(format!("サービス: {service_label}"));
     let service = match provider {
-        Some(p) => service.child(crate::ai_pick::service_name(p, cx)),
+        Some(p) => service.child(crate::ai_pick::service_name(p, true)),
         None => service.label(service_label),
     };
     let service = service
@@ -76,8 +76,8 @@ pub fn buttons(
                         let (pick, to) = (pick.clone(), to.clone());
                         let checked = chosen.as_ref().is_some_and(|c| c.provider == to.provider);
                         menu = menu.item(
-                            PopupMenuItem::element(move |_, cx| {
-                                crate::ai_pick::service_name(provider, cx)
+                            PopupMenuItem::element(move |_, _| {
+                                crate::ai_pick::service_name(provider, true)
                                     .id(provider.as_str())
                                     .aria_label(provider.full_label())
                                     .flex_1()

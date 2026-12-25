@@ -1420,13 +1420,13 @@ private struct Caret: View {
     private let label: String
     private let tag: String
     private let tip: String
-    private let mark: String
+    private let mark: Badged?
     private let spoken: String
     private let busy: Bool
     private let place: (CGRect) -> Void
     @Environment(\.look) private var look
 
-    init(_ label: String, _ tag: String, _ tip: String, mark: String = "", spoken: String? = nil, busy: Bool = false, place: @escaping (CGRect) -> Void) {
+    init(_ label: String, _ tag: String, _ tip: String, mark: Badged? = nil, spoken: String? = nil, busy: Bool = false, place: @escaping (CGRect) -> Void) {
         self.label = label
         self.tag = tag
         self.tip = tip
@@ -1441,7 +1441,7 @@ private struct Caret: View {
         Limit(max: 220) {
             HStack(spacing: s(1)) {
                 Txt(label, color: C.secondaryText, lines: 1, leading: 1.25)
-                if !mark.isEmpty { Mark(mark, "") }
+                if let mark { Mark(mark, named: Mark.roomy).accessibilityHidden(true) }
                 if busy { Spinner(rem(0.875)) } else { Icon("chevron-down", size: rem(0.875), tint: C.secondaryText.opacity(0.75)) }
             }
             .padding(.horizontal, Capped.words(u(28)))
@@ -1515,8 +1515,7 @@ struct PickRow: View {
     let label: String
     let on: Bool
     var hint = ""
-    var badge = ""
-    var mark = ""
+    var mark: Badged?
     let run: () -> Void
     @Environment(\.look) private var look
 
@@ -1526,7 +1525,7 @@ struct PickRow: View {
             ZStack { if on { Icon("check", size: rem(1)) } }.frame(width: rem(1))
             Txt(label, lines: 1).wide().layoutPriority(1)
             if !hint.isEmpty { Limit(max: u(120)) { Quiet(hint, lines: 1) } }
-            if !mark.isEmpty { Mark(mark, badge) }
+            if let mark { Mark(mark) }
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
         .press(tag, base: on ? C.accent : .clear, active: C.pressed, corner: Round.md, on: on, run: run)
@@ -1626,7 +1625,7 @@ struct ServicePick: View {
             ForEach(Family.of(rows)) { family in
                 Heading(family.id)
                 ForEach(family.rows, id: \.selfID) { row in
-                    PickRow(tag: "service:\(row.selfID)", label: m.called(row), on: row.selfID == on, badge: row.text("badge"), mark: row.text("mark")) { pick(row.selfID) }
+                    PickRow(tag: "service:\(row.selfID)", label: m.called(row), on: row.selfID == on, mark: Badged(row)) { pick(row.selfID) }
                 }
             }
             if rows.isEmpty { Quiet("見つかりません", size: Size.SM).padding(s(2)) }

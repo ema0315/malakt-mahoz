@@ -1158,7 +1158,7 @@ fn head(
                 .items_center()
                 .gap_1p5()
                 .child(title)
-                .child(access_badge(access, cx))
+                .child(access_badge(access, true))
                 .when_some(sub, |d, sub| {
                     d.child(
                         div()

@@ -423,7 +423,7 @@ impl AiPicker {
         ) = match entry {
             Entry::Head(_) | Entry::ModelsOf(_) => {
                 let title = match entry {
-                    Entry::ModelsOf(p) => service_name(*p, cx).into_any_element(),
+                    Entry::ModelsOf(p) => service_name(*p, true).into_any_element(),
                     Entry::Head(text) => text.clone().into_any_element(),
                     _ => return div().into_any_element(),
                 };
@@ -540,7 +540,7 @@ impl AiPicker {
                         .child(hint),
                 )
             })
-            .when_some(badge, |d, access| d.child(access_badge(access, cx)))
+            .when_some(badge, |d, access| d.child(access_badge(access, true)))
             .when_some(tip, |d, tip| {
                 d.tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
@@ -560,29 +560,42 @@ impl AiPicker {
     }
 }
 
-pub fn access_badge(access: Access, cx: &App) -> AnyElement {
-    let theme = cx.theme();
+const PILL_NAMES_FROM: Pixels = px(360.);
+
+pub fn pill_names_fit(room: Pixels) -> bool {
+    room >= PILL_NAMES_FROM
+}
+
+pub fn access_badge(access: Access, named: bool) -> AnyElement {
     div()
         .id(access.icon())
         .aria_label(access.group())
+        .flex()
+        .flex_row()
         .flex_none()
+        .items_center()
+        .gap_1()
         .p_0p5()
-        .rounded(feel::md())
-        .border_1()
-        .border_color(theme.border)
-        .child(
-            app_icon(access.icon())
-                .size_3()
-                .text_color(theme.muted_foreground),
-        )
-        .tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(access.group()).build(window, cx)
+        .when(named, |d| d.px_1())
+        .rounded(px(4.))
+        .bg(rgb(access.color()))
+        .text_color(white())
+        .text_xs()
+        .line_height(px(12.))
+        .child(app_icon(access.icon()).size_3().text_color(white()))
+        .when(named, |d| {
+            d.child(div().id("access-name").child(access.badge()).test_support())
+        })
+        .when(!named, |d| {
+            d.tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(access.group()).build(window, cx)
+            })
         })
         .test_support()
         .into_any_element()
 }
 
-pub fn service_name(provider: Provider, cx: &App) -> Div {
+pub fn service_name(provider: Provider, named: bool) -> Div {
     div()
         .flex()
         .flex_row()
@@ -590,7 +603,7 @@ pub fn service_name(provider: Provider, cx: &App) -> Div {
         .gap_1p5()
         .min_w_0()
         .child(div().min_w_0().truncate().child(provider.label()))
-        .child(access_badge(provider.access(), cx))
+        .child(access_badge(provider.access(), named))
 }
 
 impl Render for AiPicker {
@@ -686,5 +699,16 @@ impl Render for AiPicker {
                         .child(foot),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pill_names_fit, px};
+
+    #[test]
+    fn the_kind_is_named_from_the_width_that_fits_it() {
+        assert!(!pill_names_fit(px(359.)));
+        assert!(pill_names_fit(px(360.)));
     }
 }

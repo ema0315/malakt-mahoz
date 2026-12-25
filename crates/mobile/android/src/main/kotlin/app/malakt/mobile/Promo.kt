@@ -45,7 +45,7 @@ private fun Promo(m: Mobile, layer: DialogLayer) {
     }
     for (row in offered) {
         val id = row.text("id")
-        PickRow("ai-promo-$id", m.called(row), picked == id, badge = row.text("badge"), mark = row.text("mark")) { Seat(m).service(id) }
+        PickRow("ai-promo-$id", m.called(row), picked == id, mark = Badged.of(row)) { Seat(m).service(id) }
     }
     Wrap(Modifier.fillMaxWidth(), end = true) {
         Btn("二度と表示しない", tag = "ai-promo-never") {

@@ -20,8 +20,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -224,8 +226,24 @@ private fun Made(m: Mobile, task: JSONObject) {
     }
 }
 
+class Badged(val icon: String, val name: String, val tint: String) {
+    companion object {
+        fun of(row: JSONObject) = row.text("mark").takeIf { it.isNotEmpty() }?.let { Badged(it, row.text("badge"), row.text("tint")) }
+    }
+}
+
 @Composable
-fun Mark(icon: String, name: String) = Box(Modifier.semantics { contentDescription = name }.edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(.5f))) { Icon(icon, size = rem(.75f), tint = C.mutedText) }
+fun roomy() = LocalConfiguration.current.screenWidthDp >= 448
+
+@Composable
+fun Mark(mark: Badged, named: Boolean = true) = Line(
+    Modifier.clearAndSetSemantics { contentDescription = mark.name }.clip(RoundedCornerShape(rem(.25f))).background(tint(mark.tint, C.mutedText))
+        .padding(horizontal = s(if (named) 1f else .5f), vertical = s(.5f)),
+    s(1),
+) {
+    Icon(mark.icon, size = rem(.75f), tint = Color.White)
+    if (named) Txt(mark.name, size = Size.XS, color = Color.White, lines = 1, leading = 1f)
+}
 
 @Composable
 fun Badge(text: String) = Box(Modifier.clip(CircleShape).background(C.secondary).edge(1.dp, C.border, CircleShape).padding(horizontal = s(1.5f))) { Quiet(text, lines = 1) }

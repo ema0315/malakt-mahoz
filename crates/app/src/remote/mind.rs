@@ -41,6 +41,7 @@ fn service(provider: Provider) -> Value {
         "group": provider.access().group(),
         "badge": provider.access().badge(),
         "mark": provider.access().icon(),
+        "tint": provider.access().tint(),
         "kind": "pc",
     })
 }

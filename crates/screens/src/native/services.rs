@@ -44,13 +44,13 @@ pub fn catalog(added: &[Agent]) -> Value {
                 p.default_model()
             };
             let offers = p.supports_effort() || p.runs_cli();
-            rows.push(json!({"id":p.as_str(),"name":p.label(),"badge":access.badge(),"mark":access.icon(),"group":access.group(),"kind":kind,
+            rows.push(json!({"id":p.as_str(),"name":p.label(),"badge":access.badge(),"mark":access.icon(),"tint":access.tint(),"group":access.group(),"kind":kind,
                 "url":endpoint(p),"model":default,"models":options(Some(p),vec![]),"effort":offers,"free":p.runs_cli(),"depths":usual_depths(offers && p != Provider::Local)}));
         }
     }
     for agent in added {
         let access = Access::Acp;
-        rows.push(json!({"id":agent.id,"name":agent.name,"badge":access.badge(),"mark":access.icon(),"group":access.group(),"kind":"agent",
+        rows.push(json!({"id":agent.id,"name":agent.name,"badge":access.badge(),"mark":access.icon(),"tint":access.tint(),"group":access.group(),"kind":"agent",
             "url":PC,"model":"default","models":[],"effort":true,"free":true,"depths":usual_depths(true)}));
     }
     for (id, name) in [
@@ -58,7 +58,7 @@ pub fn catalog(added: &[Agent]) -> Value {
         ("custom-claude", "Claude 互換"),
         ("custom-gemini", "Gemini 互換"),
     ] {
-        rows.push(json!({"id":id,"name":name,"badge":Access::Api.badge(),"mark":Access::Api.icon(),"kind":"custom","group":Access::Api.group(),"url":"","model":"","models":[],"effort":id!="custom-gemini","free":false,"depths":usual_depths(id!="custom-gemini")}));
+        rows.push(json!({"id":id,"name":name,"badge":Access::Api.badge(),"mark":Access::Api.icon(),"tint":Access::Api.tint(),"kind":"custom","group":Access::Api.group(),"url":"","model":"","models":[],"effort":id!="custom-gemini","free":false,"depths":usual_depths(id!="custom-gemini")}));
     }
     Value::Array(rows)
 }

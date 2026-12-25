@@ -29,7 +29,7 @@ private struct Promo: View {
                 Quiet("ボットがタスクの追加・管理・更新をしてくれます。", size: Size.SM)
             }
             ForEach(offered, id: \.selfID) { row in
-                PickRow(tag: "ai-promo-\(row.selfID)", label: m.called(row), on: picked == row.selfID, badge: row.text("badge"), mark: row.text("mark")) { Seat(m: m).service(row.selfID) }
+                PickRow(tag: "ai-promo-\(row.selfID)", label: m.called(row), on: picked == row.selfID, mark: Badged(row)) { Seat(m: m).service(row.selfID) }
             }
             Foot {
                 Btn("二度と表示しない", tag: "ai-promo-never") {

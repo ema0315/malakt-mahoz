@@ -320,23 +320,29 @@ struct Badge: View {
 }
 
 struct Mark: View {
-    let icon: String
-    let name: String
+    static var roomy: Bool { Look.wide >= 448 }
+
+    let badged: Badged
+    let named: Bool
     @Environment(\.look) private var look
 
-    init(_ icon: String, _ name: String) {
-        self.icon = icon
-        self.name = name
+    init(_ badged: Badged, named: Bool = true) {
+        self.badged = badged
+        self.named = named
     }
 
     var body: some View {
         let _ = look
-        Icon(icon, size: rem(0.75), tint: C.mutedText).padding(s(0.5) + 1)
-            .overlay(Frame(color: C.border, corner: Round.md))
-            .fixedSize()
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: name))
-            .allowsHitTesting(false)
+        HStack(spacing: s(1)) {
+            Icon(badged.icon, size: rem(0.75), tint: .white)
+            if named { Txt(badged.name, size: Size.XS, color: .white, lines: 1, leading: 1) }
+        }
+        .padding(.horizontal, s(named ? 1 : 0.5) + 1).padding(.vertical, s(0.5) + 1)
+        .background(RoundedRectangle(cornerRadius: rem(0.25)).fill(hue(badged.tint, C.mutedText)))
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: badged.name))
+        .allowsHitTesting(false)
     }
 }
 
