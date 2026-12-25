@@ -246,6 +246,11 @@ fn heard(chat: &Value, items: &[Value]) -> String {
     notes.collect::<Vec<_>>().join("\n")
 }
 
+pub(crate) fn bot_of(s: &Store, chat: &str) -> Result<Option<String>> {
+    let saved = saved_chat(s, chat)?;
+    Ok((!saved.is_null()).then(|| owner(s, &saved)).transpose()?)
+}
+
 fn saved_chat(s: &Store, id: &str) -> Result<Value> {
     Ok(match s.setting(&key(id))? {
         Some(saved) => serde_json::from_str(&saved)?,
@@ -1374,8 +1379,10 @@ fn respond(
     if let Some(id) = original["id"].as_str().filter(|id| work::speaks(id)) {
         let (id, text) = (id.to_owned(), v.get("message").cloned().unwrap_or_default());
         let bot = original["bot"].as_str().unwrap_or_default().to_owned();
-        let taken =
-            original["follow"].is_null() && !text.trim().is_empty() && work::steer(&id, "", &text);
+        let taken = original["follow"].is_null()
+            && original["edit"].is_null()
+            && !text.trim().is_empty()
+            && work::steer(&id, "", &text);
         work::ends(&id);
         if taken {
             let workspace = original["workspace"].as_str();
@@ -1517,6 +1524,7 @@ fn respond(
     let mut left = Vec::new();
     let guided = using_tools || pc.is_some();
     let mut fault = None;
+    let mut broke = None;
     let (reply, mut change) = loop {
         let answered = if guided {
             let hear = |pc: &mut Option<work::Runner>| {
@@ -1587,8 +1595,9 @@ fn respond(
                 let ran = !log.is_empty() || !left.is_empty() || !work::parts(&turn).is_empty();
                 let kept = turn.going() && !written.is_empty() && (ran || routine.is_none());
                 ensure!(kept || ran, why);
+                broke = Some(malakt_ai::brief(&why.to_string()).to_owned());
                 if kept {
-                    fault = Some(malakt_ai::brief(&why.to_string()).to_owned());
+                    fault.clone_from(&broke);
                     break (written, Value::Null);
                 }
                 break (why.to_string(), Value::Null);
@@ -1638,10 +1647,11 @@ fn respond(
         Some(saved) => serde_json::from_str(&saved)?,
         None => json!({"id":id,"bot":bot,"turns":[]}),
     };
+    let rewritten = edit.map(|(_, asked)| json!({"k":"user","t":asked}));
     chat["turns"]
         .as_array_mut()
         .context("会話を開けません")?
-        .extend(turns_of(&added));
+        .extend(rewritten.into_iter().chain(turns_of(&added)));
     chat["pending"] = change;
     usage::keep(&mut chat);
     lock::write_while_unlocked(s, |s| {
@@ -1711,7 +1721,11 @@ fn respond(
         s.set_setting(&key(id), Some(&chat.to_string()))?;
         s.set_setting(INDEX, Some(&all.to_string()))
     })?;
-    open(s, bot, Some(id.to_owned()), workspace, None)
+    let mut chat = open(s, bot, Some(id.to_owned()), workspace, None)?;
+    if broke.is_some() {
+        chat["failed"] = json!(broke);
+    }
+    Ok(chat)
 }
 
 mod jobs;
@@ -2163,13 +2177,13 @@ mod tests {
             if turn == 1 {
                 let own = Turn::now(&id).unwrap();
                 work::write(&own, Some("書生という"));
-                assert!(work::steer(&id, "t8k3v", "取り消す"));
+                assert!(work::steer(&id, "t8k3v", "一番獰悪な種族"));
                 assert!(work::steer(&id, "m9z4q", "名前はまだ無い。"));
                 waiting(&id, "t8k3v", "cancel").unwrap();
                 waiting(&id, "m9z4q", "now").unwrap();
                 assert!(!own.going());
                 assert!(waiting(&id, "m9z4q", "now").is_err());
-                return Ok("遅れて届いた文".into());
+                return Ok("ニャーニャー泣いて".into());
             }
             let talk = body["messages"].as_array().unwrap();
             let last: Vec<&str> = talk[talk.len() - 2..]
@@ -3248,6 +3262,45 @@ mod tests {
             (&json!("どこで生れたか"), &json!(true))
         );
         assert_eq!(items[2]["t"], "とんと見当がつかぬ");
+        let turns = saved(&s, id)["turns"].as_array().unwrap().clone();
+        assert_eq!(turns.len(), 4);
+        let read = turns[2]["t"].as_str().unwrap();
+        assert!(read.starts_with("どこで生れたか"), "{read}");
+        assert!(read.contains(&format!("前の発言: 「{old}」")), "{read}");
+    }
+
+    #[test]
+    fn a_message_rewritten_in_another_pane_waits_for_the_running_answer() {
+        let (dir, mut s, chat, values) = talking("吾輩は猫である。");
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let bot = chat["bot"].as_str().unwrap().to_owned();
+        let chat = respond(&mut s, chat, values.clone(), |_, _| {
+            Ok("名前はまだ無い。".into())
+        })
+        .unwrap();
+        let mut other = s_of(&dir);
+        let mut edit = chat.clone();
+        edit["edit"] = json!({"at": 0, "text": "どこで生れたか"});
+        let (tell, told) = mpsc::channel();
+        respond(&mut s, chat, values.clone(), move |_, _| {
+            let (edit, values) = (edit.clone(), values.clone());
+            let mut other = std::mem::replace(&mut other, Store::open_in_memory().unwrap());
+            let tell = tell.clone();
+            std::thread::spawn(move || {
+                let done = respond(&mut other, edit, values, |_, _| {
+                    Ok("とんと見当がつかぬ".into())
+                });
+                tell.send(done).unwrap();
+            });
+            std::thread::sleep(Duration::from_millis(300));
+            Ok("書生という人間".into())
+        })
+        .unwrap();
+        told.recv().unwrap().unwrap();
+        let items = history(&s, &id, &bot).unwrap();
+        assert_eq!(items[0]["t"], "どこで生れたか");
+        assert_eq!(items.last().unwrap()["t"], "とんと見当がつかぬ");
+        assert_eq!(items.iter().filter(|item| item["k"] == "user").count(), 2);
     }
 
     #[test]

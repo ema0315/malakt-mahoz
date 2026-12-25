@@ -957,6 +957,15 @@ fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
     let listed = during(cx, || bot.guest.ask(listed, WAIT).unwrap());
     assert_eq!(listed["current"], "default");
     assert_eq!(listed["models"][0]["id"], "default");
+    let mut kept = Value::Null;
+    for (at, data, last) in [(0, "5ZC+6Lyp", false), (8, "44Gv54yr", true)] {
+        let piece = json!({"do": "agent_file", "call": format!("f{at}"), "file": "m9z4q",
+            "name": "w8dk3r.txt", "at": at, "data": data, "last": last});
+        kept = during(cx, || bot.guest.ask(piece, WAIT).unwrap());
+    }
+    let kept = kept["path"].as_str().unwrap().to_owned();
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "吾輩は猫");
+    std::fs::remove_file(kept).unwrap();
     let chosen = json!({"id": "y9fz3wqd", "name": "Y9fz", "efforts": ["high", "ultra"],
         "controls": [{"id": "fast", "name": "Fast", "switch": true, "value": "off", "usual": "off",
             "choices": [{"id": "off", "name": "Standard", "on": false}, {"id": "on", "name": "Fast", "on": true}]}]});
@@ -3008,6 +3017,47 @@ fn a_message_sent_from_the_phone_while_the_bot_thinks_joins_the_running_answer(
 }
 
 #[gpui_kit::test]
+fn a_file_sent_alone_while_the_bot_thinks_waits_in_a_row_of_its_own(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_store, _dir, bot, mut here) = start_waiting(cx);
+    let chat = malakt_core::new_id();
+    let mut say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
+    here.ask(cx, say.clone());
+    here.hears(cx, "書きはじめる", |said| {
+        said["text"] == "書生という"
+    });
+    let own = tempfile::tempdir().unwrap();
+    let path = own.path().join("w8dk3r.txt");
+    std::fs::write(&path, "とんと見当がつかぬ").unwrap();
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let put = json!({"op": "native", "action": "chat_attach", "path": path});
+    let part = phone.ask(cx, put).unwrap();
+    say["steer"] = json!(true);
+    for (mark, text, files) in [
+        ("m9z4q", "", json!([part])),
+        ("t8k3v", "どこで生れたか", json!([])),
+    ] {
+        say["mark"] = json!(mark);
+        say["text"] = json!(text);
+        say["files"] = files;
+        assert_eq!(here.ask(cx, say.clone())["ok"]["shown"], true);
+    }
+    let said = here.hears(cx, "どちらも待つ", |said| {
+        waits(said, "m9z4q") && waits(said, "t8k3v")
+    });
+    let rows = said["rows"].as_array().unwrap();
+    let of = |mark: &str| rows.iter().find(|row| row["mark"] == mark).unwrap();
+    assert_eq!(of("m9z4q")["files"][0]["name"], "w8dk3r.txt");
+    assert!(of("t8k3v")["files"].is_null());
+    let act = json!({"do": "waiting", "chat": chat, "at": of("m9z4q")["at"], "text": "", "act": "cancel"});
+    assert_eq!(here.ask(cx, act).get("error"), None);
+    here.hears(cx, "ファイルだけ取り消される", |said| {
+        !waits(said, "m9z4q") && waits(said, "t8k3v")
+    });
+}
+
+#[gpui_kit::test]
 fn a_waiting_message_is_sent_now_or_taken_back_from_the_phone(cx: &mut TestAppContext) {
     let _one = alone();
     let (_store, _dir, bot, mut here) = start_waiting(cx);
@@ -3130,7 +3180,9 @@ fn a_message_rewritten_on_the_phone_is_answered_again_by_the_bot_of_the_pc(
     };
     phone.ask(cx, ask(Value::Null)).unwrap();
     let edit = json!({"at": 0, "text": "どこで生れたか"});
+    lock(cx);
     phone.ask(cx, ask(edit)).unwrap();
+    assert!(cx.update(|cx| db::locked(cx)));
     let heard = said.lock().unwrap().last().unwrap().clone();
     assert!(heard.contains("どこで生れたか"), "{heard}");
     assert!(heard.contains("前の発言: 「吾輩は猫である」"), "{heard}");
