@@ -93,6 +93,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private var clocks: Job? = null
     private var rang = 0L
     private var pressed: Pair<String, String>? = null
+    private val wishes = mutableListOf<Pair<JSONObject, Window>>()
 
     var stamp by mutableIntStateOf(0)
         private set
@@ -307,6 +308,21 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         openPressed()
     }
 
+    fun wish(to: JSONObject, window: Window) {
+        if (!locked) go(to, window) else if (to.text("go") != "lock") wishes.add(to to window)
+    }
+
+    private fun openWished() = run {
+        if (wishes.isEmpty() && talks.values.none { it.waits }) return@run
+        val target = profile
+        if (shell.length() == 0) load()
+        if (locked || target != profile) return@run
+        for (talk in talks.values) if (!talk.running) talk.sit()
+        val due = wishes.toList()
+        wishes.clear()
+        for ((to, window) in due) if (window in windows) wish(to, window)
+    }
+
     private fun openPressed() = run {
         val wanted = pressed ?: return@run
         if (wanted.first != profile) change(wanted.first, profiles.text(wanted.first))
@@ -497,6 +513,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         awake = true
         resetTimer()
         if (closed) open()
+        openWished()
         openPressed()
     }
 
@@ -885,6 +902,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         answers.clear()
         unsaved.clear()
         minds.clear()
+        wishes.clear()
         asked = prefs.getString("service.$key", "")!!
         layers.clear()
         restoreWindows()

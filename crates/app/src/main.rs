@@ -101,9 +101,10 @@ fn main() {
             }
             malakt_mahoz::child::serve(cx);
             malakt_mahoz::browser::use_system_browser(cx);
-            malakt_mahoz::term::shared(cx).update(cx, |terms, _| {
+            malakt_mahoz::term::shared(cx).update(cx, |terms, cx| {
                 terms.register_mcp = true;
                 terms.cursor_home = dirs::home_dir();
+                terms.load_profiles(cx);
             });
             malakt_mahoz::skill_folders::connect(malakt_ai::tools::skill_home(), cx);
             malakt_mahoz::ai::shared(cx).update(cx, |ai, cx| ai.read_github(cx));
