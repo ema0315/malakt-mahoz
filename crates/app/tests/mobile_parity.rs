@@ -39,20 +39,14 @@ const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
     ("set_actor", "acting"),
     ("set_reminders_enabled", "sync_agenda"),
     ("set_task_status", "update_task"),
+    ("sweep_repeats", "make_due_tasks"),
 ];
 
-const DONE_IN_SHARED_CODE: &[(&str, &str, &[&str])] = &[
-    (
-        "../ai/src/runs.rs",
-        "runs::repeat(",
-        &["fail_repeat_ai", "finish_repeat_ai", "take_repeat_ai"],
-    ),
-    (
-        "../core/src/act.rs",
-        "act::from_outside(",
-        &["bulk_apply", "new_task_draft"],
-    ),
-];
+const DONE_IN_SHARED_CODE: &[(&str, &str, &[&str])] = &[(
+    "../ai/src/runs.rs",
+    "runs::repeat(",
+    &["fail_repeat_ai", "finish_repeat_ai", "take_repeat_ai"],
+)];
 
 fn sources(dir: &Path, out: &mut String) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -101,9 +95,6 @@ fn uses(code: &str, name: &str) -> bool {
 #[test]
 fn what_the_desktop_does_with_the_data_is_done_on_the_phone() {
     let (core, desktop, phone) = (read("../core/src"), read("src"), read("../mobile/src"));
-    let runs =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../ai/src/runs.rs"));
-    let phone = phone + &runs.unwrap();
     let desktop = desktop.replace("this.", "").replace("self.", "");
     let missing: BTreeSet<&str> = operations(&core)
         .into_iter()
