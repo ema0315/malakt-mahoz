@@ -925,13 +925,10 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     assert_eq!(talk["bubbles"]["light"]["bot"]["fill"], "#123456ff");
     let base = view(&mut reopened, json!({"view":"base"}));
     assert_eq!(base["seats"]["bots"][&bot]["model"], "j4gq1i");
-    let daily = format!("mobile.daily.{bot}");
     let check_in = |pc: &Store| pc.ai_bot(&bot).unwrap().check_in;
     assert_eq!(check_in(&pc).as_deref(), Some("09:05"));
-    assert_eq!(pc.setting(&daily).unwrap().as_deref(), Some("1"));
     put(&mut reopened, "bot", &bot, json!({"checkIn":null}));
     assert_eq!(check_in(&pc), None);
-    assert_eq!(pc.setting(&daily).unwrap(), None);
     pc.set_setting("color.accent", Some("#356781")).unwrap();
     put(&mut reopened, "settings", "", json!({"TextZoom":"110"}));
     assert_eq!(
@@ -2020,8 +2017,8 @@ fn what_was_being_written_in_an_earlier_version_goes_on() {
     let bot = resume(
         "bot",
         Some(&bot.id),
-        json!({"memory":"","checkIn":"","daily":"false","botModel":""}),
-        json!({"memory":"名前はまだ無い。","checkIn":"09:00","daily":"true","botModel":"f7w2gj"}),
+        json!({"memory":"","checkIn":"","botModel":""}),
+        json!({"memory":"名前はまだ無い。","checkIn":"09:00","botModel":"f7w2gj"}),
     );
     let kept = store.ai_bot(&bot).unwrap();
     assert_eq!(

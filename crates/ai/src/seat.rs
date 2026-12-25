@@ -194,6 +194,85 @@ pub fn sent(provider: Provider, told: Option<&[String]>, effort: Effort) -> Effo
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Offered {
+    pub id: String,
+    pub model: String,
+    pub effort: bool,
+    pub free: bool,
+    pub depths: Vec<String>,
+    pub told: BTreeMap<String, Vec<String>>,
+    #[serde(skip)]
+    pub ready: bool,
+}
+
+impl Offered {
+    fn offers(&self, model: &str, effort: &str) -> bool {
+        match self.told.get(model) {
+            None if self.free => true,
+            told => self.effort && told.unwrap_or(&self.depths).iter().any(|own| own == effort),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Wish {
+    pub service: String,
+    pub model: String,
+    pub effort: String,
+    pub insists: bool,
+    pub wanted: String,
+    pub standard: String,
+    pub efforts: BTreeMap<String, String>,
+    pub earlier: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Seated {
+    pub service: String,
+    pub model: String,
+    pub effort: String,
+    pub ready: bool,
+    pub kept: bool,
+}
+
+pub fn seated(services: &[Offered], wish: &Wish) -> Seated {
+    fn first<'a>(among: &[&'a str]) -> &'a str {
+        let mut among = among.iter().copied();
+        among.find(|one| !one.is_empty()).unwrap_or_default()
+    }
+    let named = |id: &str| services.iter().find(|one| one.id == id);
+    let usable = || named(&wish.service).is_some_and(|one| one.ready);
+    let kept = wish.service.is_empty() || wish.insists || usable();
+    let [service, model, effort] = match kept {
+        true => [&*wish.service, &*wish.model, &*wish.effort],
+        false => [""; 3],
+    };
+    let usual = Provider::Claude.as_str();
+    let service = first(&[service, &wish.wanted, &wish.standard, usual]);
+    let nothing = Offered::default();
+    let own = named(service).or(services.first()).unwrap_or(&nothing);
+    let model = first(&[model, &own.model]);
+    let level = wish.efforts.get(&level_key(&own.id, model));
+    let level = level.map(String::as_str).unwrap_or_default();
+    let usual = Effort::Default.as_str();
+    let effort = first(&[effort, level, &wish.earlier, usual]);
+    let effort = if own.offers(model, effort) {
+        effort
+    } else {
+        usual
+    };
+    Seated {
+        service: own.id.clone(),
+        model: model.to_owned(),
+        effort: effort.to_owned(),
+        ready: own.ready,
+        kept,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seats {
     pub customs: Vec<Provider>,
@@ -838,6 +917,87 @@ mod tests {
         let told = lists.told(service, "q7xk2mvp").unwrap();
         assert_eq!(told, ["low", "high"]);
         assert_eq!(lists.told(service, "y9fz3wqd"), None);
+    }
+
+    fn offer(id: &str, model: &str, ready: bool) -> Offered {
+        Offered {
+            id: id.to_owned(),
+            model: model.to_owned(),
+            effort: true,
+            depths: ["default", "low", "high"].map(str::to_owned).into(),
+            ready,
+            ..Offered::default()
+        }
+    }
+
+    fn wish(service: &str, model: &str, effort: &str) -> Wish {
+        Wish {
+            service: service.to_owned(),
+            model: model.to_owned(),
+            effort: effort.to_owned(),
+            ..Wish::default()
+        }
+    }
+
+    fn at(services: &[Offered], wish: &Wish) -> [String; 3] {
+        let found = seated(services, wish);
+        [found.service, found.model, found.effort]
+    }
+
+    #[test]
+    fn a_chosen_service_that_cannot_be_used_gives_way_to_the_standard_one() {
+        let services = [
+            offer("claude", "q7xk2mvp", true),
+            offer("openai", "y9fz3wqd", false),
+        ];
+        let mut chosen = wish("openai", "m4rt8zkc", "high");
+        chosen.standard = "claude".to_owned();
+        let found = seated(&services, &chosen);
+        assert_eq!((found.kept, found.ready), (false, true));
+        assert_eq!(at(&services, &chosen), ["claude", "q7xk2mvp", "default"]);
+        chosen.insists = true;
+        let found = seated(&services, &chosen);
+        assert_eq!((found.kept, found.ready), (true, false));
+        assert_eq!(at(&services, &chosen), ["openai", "m4rt8zkc", "high"]);
+    }
+
+    #[test]
+    fn the_service_picked_last_comes_before_the_standard_one() {
+        let services = [
+            offer("openai", "y9fz3wqd", true),
+            offer("claude", "q7xk2mvp", true),
+            offer("local", "m4rt8zkc", true),
+        ];
+        let mut nothing = Wish::default();
+        assert_eq!(seated(&services, &nothing).service, "claude");
+        nothing.standard = "openai".to_owned();
+        assert_eq!(seated(&services, &nothing).service, "openai");
+        nothing.wanted = "local".to_owned();
+        assert_eq!(seated(&services, &nothing).service, "local");
+    }
+
+    #[test]
+    fn the_effort_kept_for_a_model_is_used_when_the_model_has_it() {
+        let mut service = offer("openai", "y9fz3wqd", true);
+        let mut plain = wish("openai", "", "");
+        plain.earlier = "high".to_owned();
+        let level = ("openai:y9fz3wqd".to_owned(), "low".to_owned());
+        plain.efforts = BTreeMap::from([level]);
+        let effort = |service: &Offered, wish: &Wish| {
+            let [_, _, effort] = at(std::slice::from_ref(service), wish);
+            effort
+        };
+        assert_eq!(effort(&service, &plain), "low");
+        plain.efforts.clear();
+        assert_eq!(effort(&service, &plain), "high");
+        let ultra = wish("openai", "", "ultra");
+        assert_eq!(effort(&service, &ultra), "default");
+        service.free = true;
+        assert_eq!(effort(&service, &ultra), "ultra");
+        let told = vec!["default".to_owned(), "low".to_owned()];
+        service.told = BTreeMap::from([("y9fz3wqd".to_owned(), told)]);
+        assert_eq!(effort(&service, &ultra), "default");
+        assert_eq!(effort(&service, &wish("openai", "", "low")), "low");
     }
 
     #[test]

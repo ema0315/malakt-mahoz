@@ -158,17 +158,22 @@ pub(super) fn plain(id: &str) -> bool {
     id == "local"
 }
 
+pub(in crate::native) const AGENT: &str = super::agent::PC;
+pub(in crate::native) const UNKNOWN_ADDRESS: &str = "サーバーの URL を確かめてください";
+
+pub(in crate::native) fn address(id: &str, raw: &str) -> Option<url::Url> {
+    let url = url::Url::parse(raw.trim()).ok()?;
+    let safe = (url.scheme() == "https" || plain(id) && url.scheme() == "http")
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && url.query().is_none();
+    safe.then_some(url)
+}
+
 fn base(id: &str, raw: &str) -> Result<String> {
-    let url = url::Url::parse(raw.trim()).context("サーバーの URL を確かめてください")?;
-    ensure!(
-        (url.scheme() == "https" || plain(id) && url.scheme() == "http")
-            && url.host_str().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.fragment().is_none()
-            && url.query().is_none(),
-        "サーバーの URL を確かめてください"
-    );
+    let url = address(id, raw).context(UNKNOWN_ADDRESS)?;
     let mut base = provider::normalize_base(raw);
     if id == "local" && url.path().trim_matches('/').is_empty() {
         base.push_str("/v1");

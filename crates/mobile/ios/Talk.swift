@@ -70,7 +70,7 @@ struct Branch: Equatable {
     private var job: Task<Void, Never>?
     private var after: (() -> Void)?
     private var hearing: Task<Void, Never>?
-    private var insists = false
+    private(set) var insists = false
     private let home: String
 
     init(_ m: Mobile, _ bot: String, _ thread: Branch? = nil) {
@@ -99,10 +99,7 @@ struct Branch: Equatable {
         return own
     }
 
-    var chosen: Record {
-        let service = pick.text("service")
-        return service.isEmpty || insists || m.ready(service) ? pick : [:]
-    }
+    private var chosen: Record { served().kept ? pick : [:] }
 
     func choose(_ entries: [String: Any?]) {
         m.objectWillChange.send()

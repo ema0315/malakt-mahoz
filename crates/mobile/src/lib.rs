@@ -299,6 +299,9 @@ pub fn request(path: &str, input: &str) -> String {
     if let Ok(suggest) = serde_json::from_str::<suggest::Suggest>(input) {
         return suggest.run().to_string();
     }
+    if let Ok(judge) = serde_json::from_str::<native::Judge>(input) {
+        return judge.run().to_string();
+    }
     if let Ok(strip) = serde_json::from_str::<strip::Strip>(input) {
         return strip.run().to_string();
     }
