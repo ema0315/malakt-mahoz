@@ -51,6 +51,9 @@ pub enum Action {
     Models {
         values: Values,
     },
+    LocalServers {
+        values: Values,
+    },
     Acp {
         values: Values,
     },
@@ -409,6 +412,7 @@ impl Action {
             #[cfg(target_os = "android")]
             Self::Shell { line, task } => crate::shell::run(s, &line, task.as_deref())?,
             Self::Models { values } => chat::services::models(&values)?,
+            Self::LocalServers { values } => chat::services::servers(s, &values)?,
             Self::Acp { values } => chat::agent::models(s, &values)?,
             Self::ModelParam {
                 provider,

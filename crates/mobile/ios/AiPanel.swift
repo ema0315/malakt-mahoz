@@ -31,6 +31,7 @@ struct AiSetting: View {
         case "coordinator": Coordinator(m: m, row: row, served: served)
         case "custom" where m.mirrored: CustomOnPc(m: m, row: row).id("\(row.text("name")).\(row.text("url")).\(served.id)")
         case "custom": CustomSetting(m: m, served: served).id("\(served.id).\(m.profile)")
+        case "server" where m.mirrored: ServerOnPc(m: m, row: row).id("\(served.id).\(m.profile)")
         case "server": ServerSetting(m: m, served: served, tip: row.text("name")).id("\(served.id).\(m.profile)")
         case "plan": PlanSetting(m: m, plan: m.plan, kept: m.mirrored ? row.text("text") : nil)
         case "key" where m.mirrored:
@@ -232,36 +233,108 @@ private struct ServerSetting: View {
     @ObservedObject var m: Mobile
     let served: Served
     let tip: String
+    @State private var found: Record = [:]
+    @State private var busy = false
+
+    var body: some View {
+        let own = served.own
+        let listed = m.listed(own)
+        ServerPick(
+            value: own.endpoint, tip: tip, tag: "server-url", servers: found.rows("servers"), busy: busy || listed?.busy == true,
+            fault: own.endpoint.isEmpty ? found.text("fault") : listed?.fault ?? "", put: use, search: { search(served.own) }
+        )
+        .onAppear { if own.endpoint.isEmpty && found.isEmpty { search(own) } }
+    }
+
+    private func use(_ place: String) {
+        var next = served.own
+        if place != next.endpoint {
+            next.endpoint = place
+            next.token = ""
+            m.keep(served.row, next)
+        }
+        search(next)
+    }
+
+    private func search(_ first: Connection) {
+        guard !busy else { return }
+        busy = true
+        let row = served.row
+        let target = m.profile
+        m.run {
+            defer { busy = false }
+            var asked = first
+            var now = first
+            repeat {
+                asked = now
+                found = try await m.send(native("local_servers", ["values": asked.json.with(["provider": row.selfID])]), target)
+                guard target == m.profile else { return }
+                now = m.connection(row)
+            } while now.endpoint != asked.endpoint
+            if now.endpoint.isEmpty && !found.text("url").isEmpty {
+                now.endpoint = found.text("url")
+                m.keep(row, now)
+            } else { m.listModels(now, again: true) }
+        }
+    }
+}
+
+private struct ServerOnPc: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+
+    var body: some View {
+        ServerPick(
+            value: row.text("value"), tip: row.text("name"), tag: "text:AiServer", servers: row.rows("servers"), busy: row.flag("busy"),
+            fault: row.text("fault"), put: { m.put(row, $0) }, search: { m.put(row, row.text("value")) }
+        )
+    }
+}
+
+private struct ServerPick: View {
+    let value: String
+    let tip: String
+    let tag: String
+    let servers: [Record]
+    let busy: Bool
+    let fault: String
+    let put: (String) -> Void
+    let search: () -> Void
     @State private var url: String
 
-    init(m: Mobile, served: Served, tip: String) {
-        self.m = m
-        self.served = served
+    init(value: String, tip: String, tag: String, servers: [Record], busy: Bool, fault: String, put: @escaping (String) -> Void, search: @escaping () -> Void) {
+        self.value = value
         self.tip = tip
-        _url = State(initialValue: served.own.endpoint)
+        self.tag = tag
+        self.servers = servers
+        self.busy = busy
+        self.fault = fault
+        self.put = put
+        self.search = search
+        _url = State(initialValue: value)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: s(1)) {
-            place
-            if let fault = m.listed(served.own)?.fault, !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger).accessibilityIdentifier("server-fault") }
+        VStack(alignment: .leading, spacing: s(2)) {
+            HStack(spacing: s(1)) {
+                Entry(url, hint: "自動で探す", tip: tip, tag: tag, small: true, kind: .URL, leave: save, done: save) { url = $0 }
+                Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "探し直す", tag: "server-search", busy: busy, run: search)
+            }
+            if !servers.isEmpty {
+                Wrap(gap: s(1)) {
+                    ForEach(servers, id: \.selfID) { server in
+                        Ticked(server.text("name"), server.selfID == value || value.isEmpty && server.flag("on"), "server:\(server.selfID)") { put(server.selfID) }
+                    }
+                }
+            }
+            if !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger).accessibilityIdentifier("server-fault") }
         }
-    }
-
-    private var place: some View {
-        HStack(spacing: s(1)) {
-            Entry(url, hint: "https://", tip: tip, tag: "server-url", small: true, kind: .URL, leave: save, done: save) { url = $0 }
-            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", tag: "server-models", enabled: m.lists(served.own), busy: m.listed(served.own)?.busy == true) { m.listModels(served.own, again: true) }
-        }
+        .onChange(of: value) { url = $0 }
     }
 
     private func save() {
         let place = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard place != served.own.endpoint else { return }
-        var next = served.own
-        next.endpoint = place
-        next.token = ""
-        m.keep(served.row, next)
+        if place != value { put(place) }
     }
 }
 

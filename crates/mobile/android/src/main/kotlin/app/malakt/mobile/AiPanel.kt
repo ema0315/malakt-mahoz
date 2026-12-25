@@ -41,7 +41,8 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
         else -> key(served.id, m.profile) {
             when (row.text("look")) {
                 "custom" -> if (m.mirrored) CustomOnPc(m, row) else CustomSetting(m, served)
-                "server" -> ServerSetting(m, served, name)
+                "server" -> if (m.mirrored) ServerPick(row.text("value"), name, "text:AiServer", row.rows("servers"), row.optBoolean("busy"), row.text("fault"), { m.put(row, row.text("value")) }) { m.put(row, it) }
+                else ServerSetting(m, served, name)
                 "plan" -> PlanSetting(m.plan, if (m.mirrored) row.text("text").ifEmpty { null } else m.plan.account)
                 "key" -> if (m.mirrored) KeySetting("${served.id}.${m.profile}", row.text("text"), !row.optBoolean("needed"), row.optBoolean("own"), name, { m.put(row, "") }) { m.put(row, it) }
                 else KeySetting("${served.id}.${m.profile}", served.own.token.let { if (it.isEmpty()) "" else masked(it) }, served.kind != "api", true, name, { m.dropKey(served) }) { m.keep(served.row, served.own.copy(token = it)) }
@@ -144,13 +145,57 @@ private fun CustomOnPc(m: Mobile, row: JSONObject) {
 
 @Composable
 private fun ServerSetting(m: Mobile, served: Served, tip: String) {
-    var url by remember { mutableStateOf(served.own.endpoint) }
-    val save = { if (url.trim() != served.own.endpoint) m.keep(served.row, served.own.copy(endpoint = url.trim(), token = "")) }
-    Line(Modifier.fillMaxWidth(), s(1)) {
-        Entry(url, { url = it }, Modifier.weight(1f), "https://", tip, "server-url", small = true, kind = KeyboardType.Uri, leave = save, done = save)
-        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", tag = "server-models", enabled = m.lists(served.own), busy = m.listed(served.own)?.busy == true) { m.listModels(served.own, true) }
+    val own = served.own
+    var found by remember { mutableStateOf(JSONObject()) }
+    var busy by remember { mutableStateOf(false) }
+    val search = { first: Connection ->
+        if (!busy) {
+            busy = true
+            val target = m.profile
+            m.run {
+                try {
+                    var now = first
+                    do {
+                        val asked = now
+                        found = m.send(native("local_servers", "values" to asked.json().with("provider" to served.id)), target)
+                        if (target != m.profile) return@run
+                        now = m.connection(served.row)
+                    } while (now.endpoint != asked.endpoint)
+                    if (now.endpoint.isEmpty() && found.text("url").isNotEmpty()) m.keep(served.row, now.copy(endpoint = found.text("url")))
+                    else m.listModels(now, true)
+                } finally { busy = false }
+            }
+        }
     }
-    m.listed(served.own)?.fault?.takeIf { it.isNotEmpty() }?.let { Txt(it, Modifier.testTag("server-fault"), Size.XS, C.danger) }
+    LaunchedEffect(Unit) { if (own.endpoint.isEmpty()) search(own) }
+    val listed = m.listed(own)
+    ServerPick(
+        own.endpoint, tip, "server-url", found.rows("servers"), busy || listed?.busy == true,
+        if (own.endpoint.isEmpty()) found.text("fault") else listed?.fault.orEmpty(), { search(own) },
+    ) { place ->
+        val next = if (place == own.endpoint) own else own.copy(endpoint = place, token = "")
+        if (next != own) m.keep(served.row, next)
+        search(next)
+    }
+}
+
+@Composable
+private fun ServerPick(value: String, tip: String, tag: String, servers: List<JSONObject>, busy: Boolean, fault: String, search: () -> Unit, put: (String) -> Unit) {
+    var url by remember(value) { mutableStateOf(value) }
+    val save = { if (url.trim() != value) put(url.trim()) }
+    Stack(Modifier.fillMaxWidth()) {
+        Line(Modifier.fillMaxWidth(), s(1)) {
+            Entry(url, { url = it }, Modifier.weight(1f), "自動で探す", tip, tag, small = true, kind = KeyboardType.Uri, leave = save, done = save)
+            Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "探し直す", tag = "server-search", busy = busy, run = search)
+        }
+        if (servers.isNotEmpty()) Wrap(gap = s(1)) {
+            for (server in servers) {
+                val id = server.text("id")
+                Ticked(server.text("name"), id == value || value.isEmpty() && server.optBoolean("on"), "server:$id") { put(id) }
+            }
+        }
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("server-fault"), Size.XS, C.danger)
+    }
 }
 
 @Composable

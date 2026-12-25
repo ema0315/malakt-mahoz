@@ -1774,6 +1774,21 @@ open class NativeTest {
         assertEquals(before, Seat(m).served().model)
     }
 
+    @Test fun aLocalServerIsSearchedAndChosen() {
+        on { settings("AiModel") }
+        tap("service")
+        tap("service:local")
+        await("server-fault")
+        ui.onNodeWithTag("server-fault", true).assertTextContains("手元に AI のサーバーが見つかりません", substring = true)
+        capture("server-none")
+        type("server-url", "https://r5mt28.example/q7xk2m")
+        ui.onNodeWithTag("server-url").performImeAction()
+        await("server:http://w8r3kd.example:1234")
+        capture("server-found")
+        tap("server:http://w8r3kd.example:1234")
+        until { Seat(m).served().own.endpoint == "http://w8r3kd.example:1234" }
+    }
+
     @Test fun settingsAreKeptAndEveryPageOpens() {
         on { settings() }
         val pages = ask(screen("settings", "q" to "")).rows("pages").map { it.text("id") }
@@ -2724,6 +2739,9 @@ open class NativeTest {
         assertTrue(ui.onAllNodesWithTag("setting:AiEffort").fetchSemanticsNodes().isEmpty())
         assertEquals(before, m.stamp)
         capture("mirror-local")
+        tap("server:http://w8r3kd.example:11434")
+        until { m.minds[m.mindKey()]?.said?.obj("rows")?.obj("AiServer")?.text("value") == "http://w8r3kd.example:11434" }
+        tap("server-search")
         tap("service")
         tap("service:claude")
         until { ui.onAllNodesWithTag("setting:AiServer").fetchSemanticsNodes().isEmpty() }

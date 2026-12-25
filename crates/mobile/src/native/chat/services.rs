@@ -185,7 +185,7 @@ pub(super) fn window(v: &Values, model: &str) -> Option<u64> {
     found.and_then(|one| one.context).map(u64::from)
 }
 
-fn local_models(url: &str, key: &str, within: Duration) -> Vec<provider::CatalogModel> {
+fn local<T>(within: Duration, run: impl FnOnce(local::Probe, local::Post) -> T) -> T {
     let agent = crate::web();
     let end = Instant::now() + within;
     let left = || {
@@ -227,9 +227,44 @@ fn local_models(url: &str, key: &str, within: Duration) -> Vec<provider::Catalog
             .map_err(|e| reach::unreached(url, &e))?;
         answer.body_mut().read_json().map_err(reply::unreadable)
     };
-    let models = local::identify(&probe, url, key)
-        .and_then(|server| local::catalog(&probe, &post, &server, key));
+    run(&probe, &post)
+}
+
+fn local_models(url: &str, key: &str, within: Duration) -> Vec<provider::CatalogModel> {
+    let models = local(within, |probe, post| {
+        local::identify(probe, url, key)
+            .and_then(|server| local::catalog(probe, post, &server, key))
+    });
     models.unwrap_or_default()
+}
+
+fn hosts(pcs: &[crate::pc::Pc]) -> Vec<String> {
+    let near = pcs.iter().filter_map(|pc| {
+        let mut all = pc.addresses.iter().filter(|ip| ip.is_ipv4());
+        let far = all.clone().find(|ip| crate::link::tailnet(**ip));
+        far.or_else(|| all.next()).map(ToString::to_string)
+    });
+    std::iter::once(local::HERE.to_owned())
+        .chain(near)
+        .collect()
+}
+
+pub(in crate::native) fn servers(s: &malakt_core::Store, v: &Values) -> Result<Value> {
+    #[cfg(feature = "stage")]
+    if let Some(found) = crate::stage::servers(v) {
+        return Ok(found);
+    }
+    let url = v.get("endpoint").map(String::as_str).unwrap_or_default();
+    let key = v.get("token").map(|s| s.trim()).unwrap_or_default();
+    let hosts = hosts(&crate::pc::saved(s)?);
+    let (found, result) = local(DETAILS, |probe, post| {
+        local::find(probe, post, &hosts, url, key)
+    });
+    let used = result.as_ref().ok().map(|(server, _)| server);
+    Ok(json!({
+        "servers": local::choices(&found, used), "url": used.map(|server| &server.base),
+        "fault": result.as_ref().err().map(|why| malakt_ai::brief(why)),
+    }))
 }
 
 fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
@@ -588,6 +623,40 @@ mod tests {
             }
         });
         place
+    }
+
+    #[test]
+    fn the_search_asks_the_phone_and_each_registered_pc_once() {
+        let pc = |addresses: &[&str]| crate::pc::Pc {
+            id: "q7xk2mvp".into(),
+            name: "w8dk3r".into(),
+            port: 9,
+            addresses: addresses.iter().map(|ip| ip.parse().unwrap()).collect(),
+            added: 0,
+            agents: Vec::new(),
+        };
+        let pcs = [
+            pc(&["192.0.2.7", "fd7a:115c:a1e0::7", "100.101.7.9"]),
+            pc(&["fe80::1", "192.0.2.8"]),
+            pc(&[]),
+        ];
+        assert_eq!(hosts(&pcs), ["127.0.0.1", "100.101.7.9", "192.0.2.8"]);
+    }
+
+    #[test]
+    fn the_search_shows_the_server_of_the_address_that_was_typed() {
+        let place = local_server(Duration::ZERO);
+        let s = malakt_core::Store::open_in_memory().unwrap();
+        let v = Values::from([("endpoint".into(), format!("{place}/v1"))]);
+        let said = servers(&s, &v).unwrap();
+        assert_eq!(said["url"], place);
+        assert_eq!(said["fault"], Value::Null);
+        let rows = said["servers"].as_array().unwrap();
+        let used = rows.iter().find(|row| row["on"] == true).unwrap();
+        assert_eq!(
+            (&used["id"], &used["name"]),
+            (&json!(place), &json!("Ollama"))
+        );
     }
 
     #[test]
