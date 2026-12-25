@@ -295,11 +295,12 @@ class Terminal {
     }
 
     fun end(m: Mobile, pane: Pane) {
+        if (pane is Far) return m.run {
+            pane.finish()
+            background.remove(pane)
+        }.let {}
         background.remove(pane)
-        when (pane) {
-            is Far -> pane.end()
-            is Console -> if (pane.running.isNotEmpty()) m.github.stop(pane.running)
-        }
+        if (pane is Console && pane.running.isNotEmpty()) m.github.stop(pane.running)
     }
 
     fun open(task: String, title: String) {

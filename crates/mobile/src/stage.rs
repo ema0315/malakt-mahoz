@@ -294,6 +294,17 @@ fn offer(said: &str) -> String {
     if said.starts_with("ツールの結果") {
         let options = json!({"options": ["どこで生れたか", "見当がつかぬ"]});
         format!("名前はまだ無い。\n{}", call("ask_choice", options))
+    } else if said.contains("ニャーニャー泣いて") {
+        let change = |name: &str, args: Value| json!({"tool": name, "args": args});
+        let changes = [
+            change("set_list_view", json!({"priority": "high"})),
+            change("set_ai_settings", json!({"model": "xn3v7k"})),
+            change("open_dialog", json!({"name": "notices"})),
+        ];
+        json!({ "changes": changes }).to_string()
+    } else if said.contains("薄暗い") {
+        let args = json!({"plugin_id": "task-markdown", "enabled": true});
+        call("set_plugin_enabled", args)
     } else if said.contains("見当がつかぬ") {
         call("navigate", json!({"to": "all"}))
     } else if said.contains("吾輩は猫である。") {
