@@ -2,6 +2,7 @@ use super::hands::{held, Shared};
 use super::host;
 use crate::pc;
 use anyhow::{ensure, Context, Result};
+use malakt_ai::fence;
 use malakt_ai::tools::{RUN_SHELL, SLACK_FETCH, TERMINAL};
 use malakt_core::{bots::AiBot, chats::files_shown, lock, now_ms, AgentRun, Store};
 use malakt_screens::native::pcs::{self, choice};
@@ -101,7 +102,7 @@ pub(crate) fn watch(chat: &str, after: u64) -> Value {
                     "running": work.running || work.speaking,
                     "steps": work.steps,
                     "asks": work.asks,
-                    "text": work.written(written_words(&work.text)),
+                    "text": work.written(&written_words(&work.text)),
                     "rows": work.rows(),
                 }),
                 None => {
@@ -118,8 +119,13 @@ pub(crate) fn watch(chat: &str, after: u64) -> Value {
     }
 }
 
-fn written_words(text: &str) -> &str {
-    text.split(CALL).next().unwrap_or_default().trim()
+fn words_before_call(text: &str) -> String {
+    let words = text.split(CALL).next().unwrap_or_default();
+    fence::without_empty(words).trim().to_owned()
+}
+
+fn written_words(text: &str) -> String {
+    words_before_call(fence::settled(text))
 }
 
 impl Work {
@@ -130,7 +136,7 @@ impl Work {
     }
 
     fn next_text(&mut self) {
-        self.before = self.written(written_words(&self.text));
+        self.before = self.written(&words_before_call(&self.text));
         self.text.clear();
     }
 
@@ -139,7 +145,7 @@ impl Work {
         if let Some(steps) = self.steps.get(self.seen..).filter(|new| !new.is_empty()) {
             rows.push(json!({"kind": "steps", "steps": steps}));
         }
-        let text = self.written(written_words(&self.text));
+        let text = self.written(&written_words(&self.text));
         if !text.trim().is_empty() {
             rows.push(json!({"kind": "bot", "text": text}));
         }
@@ -686,7 +692,9 @@ mod tests {
         assert_eq!(written_words(&format!("名前は\n{CALL}\n{{")), "名前は");
         assert_eq!(written_words(CALL), "");
         assert_eq!(written_words("\n名前は"), "名前は");
-        assert_eq!(written_words("```rust"), "```rust");
+        assert_eq!(written_words("名前は\n```mal"), "名前は");
+        assert_eq!(written_words("```rust"), "");
+        assert_eq!(written_words("```rust\nls"), "```rust\nls");
     }
 
     #[test]

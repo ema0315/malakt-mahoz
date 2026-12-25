@@ -967,7 +967,7 @@ impl CliStream {
                 if event.get("subtype").and_then(Value::as_str) == Some("started") {
                     self.used_own_tools = true;
                     self.calls.push_str(&fenced_calls(&self.text));
-                    self.before = std::mem::take(&mut self.view);
+                    self.before = self.joined(&prose(&self.text));
                     self.text.clear();
                     self.look();
                 }
@@ -994,9 +994,11 @@ impl CliStream {
     }
 
     fn look(&mut self) {
-        self.view = format!("{}\n\n{}", self.before, prose(&self.text))
-            .trim()
-            .to_owned();
+        self.view = self.joined(&writing(&self.text));
+    }
+
+    fn joined(&self, now: &str) -> String {
+        format!("{}\n\n{now}", self.before).trim().to_owned()
     }
 
     pub fn shown(&self) -> &str {
@@ -1035,6 +1037,10 @@ pub(crate) fn closed(text: &str) -> usize {
     text.len()
 }
 
+pub(crate) fn writing(text: &str) -> String {
+    prose(crate::fence::settled(text))
+}
+
 pub(crate) fn prose(text: &str) -> String {
     let open = format!("```{}", crate::wire::CURSOR_FENCE);
     let mut shown = String::new();
@@ -1045,7 +1051,7 @@ pub(crate) fn prose(text: &str) -> String {
         rest = inside.find("```").map_or("", |end| &inside[end + 3..]);
     }
     shown.push_str(rest);
-    shown.trim().to_owned()
+    crate::fence::without_empty(&shown).trim().to_owned()
 }
 
 pub(crate) fn fenced_calls(text: &str) -> String {
@@ -1395,6 +1401,24 @@ mod tests {
         let result = json!({"type": "result", "subtype": "success", "result": "吾輩は猫である。", "session_id": "q7xk2mvp"});
         assert!(stream.line(&result.to_string()));
         assert_eq!(stream.result(), Some(&result));
+    }
+
+    #[test]
+    fn a_code_block_closed_right_before_cursors_own_tool_stays_closed() {
+        let mut stream = CliStream::default();
+        let delta = |text: &str| {
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]},
+                   "timestamp_ms": 1})
+            .to_string()
+        };
+        let started = json!({"type": "tool_call", "subtype": "started"}).to_string();
+        stream.line(&delta("```\nls\n```"));
+        stream.line(&started);
+        assert_eq!(stream.shown(), "```\nls\n```");
+        stream.line(&delta("```"));
+        stream.line(&started);
+        stream.line(&delta("名前は"));
+        assert_eq!(stream.shown(), "```\nls\n```\n\n名前は");
     }
 
     #[test]

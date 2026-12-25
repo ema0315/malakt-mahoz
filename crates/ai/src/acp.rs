@@ -351,20 +351,20 @@ impl Turn {
     }
 
     fn next_piece(&mut self) {
-        let whole = self.text[..crate::cursor::closed(&self.text)]
-            .trim_end()
-            .len();
+        let closed = &self.text[..crate::cursor::closed(&self.text)];
+        let whole = crate::fence::before_empty_start(closed).trim_end().len();
         self.text.truncate(whole);
         if whole > 0 {
             self.text.push_str("\n\n");
         }
         self.piece = self.text.len();
+        self.look();
     }
 
     fn look(&mut self) {
         let (before, last) = self.text.split_at(self.piece);
         let hidden = self.piece > 0 && is_json(last);
-        self.view = crate::cursor::prose(if hidden { before } else { &self.text });
+        self.view = crate::cursor::writing(if hidden { before } else { &self.text });
     }
 
     fn cancelled(&mut self) {
@@ -1353,6 +1353,52 @@ mod tests {
         assert_eq!(turn.shown(), whole);
         turn.line(&reply(2, json!({"stopReason": "end_turn"})));
         assert_eq!(turn.outcome(), Some(&Ok(whole.to_owned())));
+    }
+
+    #[test]
+    fn no_empty_code_block_is_shown_however_the_text_is_split() {
+        let call = "```malakt-tool\n{\"name\": \"list_tasks\"}\n```";
+        for (text, shown) in [
+            (call.to_owned(), ""),
+            (format!("```\n{call}\n```"), ""),
+            (format!("名前は\n{call}\n```\n```"), "名前は"),
+            (
+                "```sh\nls\n```\n名前は".to_owned(),
+                "```sh\nls\n```\n名前は",
+            ),
+        ] {
+            let mut turn = prompted();
+            let mut told = String::new();
+            for letter in text.chars() {
+                turn.line(&chunk(&letter.to_string()));
+                let now = turn.shown();
+                assert!(now.starts_with(&told), "{told:?} {now:?}");
+                assert_eq!(crate::fence::without_empty(now), now);
+                told = now.to_owned();
+            }
+            assert_eq!(told, shown);
+        }
+    }
+
+    #[test]
+    fn a_code_block_is_shown_while_it_is_written() {
+        let mut turn = prompted();
+        turn.line(&chunk("```sh\n"));
+        assert_eq!(turn.shown(), "");
+        turn.line(&chunk("ls"));
+        assert_eq!(turn.shown(), "```sh\nls");
+    }
+
+    #[test]
+    fn a_fence_left_open_before_the_agents_own_tool_does_not_hold_the_next_text() {
+        let mut turn = prompted();
+        turn.line(&chunk("```\n"));
+        turn.line(&own_tool("search"));
+        assert_eq!(turn.shown(), "");
+        turn.line(&chunk("名前は"));
+        assert_eq!(turn.shown(), "名前は");
+        turn.line(&reply(2, json!({"stopReason": "end_turn"})));
+        assert_eq!(turn.outcome(), Some(&Ok("名前は".to_owned())));
     }
 
     #[test]
