@@ -297,12 +297,15 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         try { call(ask, profile) } finally { reading-- }
     }
 
-    fun run(block: suspend () -> Unit): Job = scope.launch {
+    fun run(block: suspend () -> Unit): Job = runUncounted {
         working++
+        try { block() } finally { working-- }
+    }
+
+    fun runUncounted(block: suspend () -> Unit): Job = scope.launch {
         try { block() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { fail(failure, "操作できませんでした") }
-        finally { working-- }
     }
 
     fun attempt(block: () -> Unit) {
