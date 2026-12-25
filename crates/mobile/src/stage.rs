@@ -285,11 +285,11 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
             json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()
         }
         "offer" => {
-            let said = said["content"].as_str()?;
-            while HOLDS.load(Ordering::SeqCst) && !said.contains("ニャーニャー泣いて") {
+            let moves = said["content"].as_str()?.contains("ニャーニャー泣いて");
+            while HOLDS.load(Ordering::SeqCst) && !moves {
                 std::thread::sleep(LETTER);
             }
-            offer(said)
+            offer(said["content"].as_str()?)
         }
         _ => "吾輩は猫である。".to_owned(),
     }))
