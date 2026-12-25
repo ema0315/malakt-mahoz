@@ -689,11 +689,12 @@ fn reruns_after(annotation: &str, latest: &str) -> String {
   *annotations*) echo "$ANNOTATION" ;;
   *jobs*) echo 42 ;;
   *run_attempt*) echo 1 ;;
-  *ios.yml/runs*) echo "$LATEST" ;;
+  *workflow_id*) echo 5 ;;
+  *workflows/5/runs*branch=main*) echo "$LATEST" ;;
 esac"#,
     );
     let out = clean("sh")
-        .arg(script("ios-retry.sh"))
+        .arg(script("mac-retry.sh"))
         .current_dir(dir.path())
         .env("PATH", path_with(bin.path()))
         .env("GH_LOG", &log)
@@ -739,12 +740,28 @@ fn a_job_that_got_no_mac_runs_again() {
 }
 
 #[test]
+fn the_desktop_and_phone_runs_both_ask_for_a_job_that_got_no_mac() {
+    for name in ["ci.yml", "ios.yml"] {
+        let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
+        let (_, next) = workflow.split_once("\n  next:\n").unwrap();
+        assert!(next.contains("    if: always()"), "{name}");
+        assert!(next.contains("      actions: write\n"), "{name}");
+        assert!(
+            next.contains(
+                r#"workflows/stack.yml/dispatches" -f ref=main -f "inputs[after]=$GITHUB_RUN_ID""#
+            ),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_job_cancelled_by_a_person_does_not_run_again() {
     assert_eq!(reruns_after("The run was canceled by @q7xk2mvp.", "7"), "");
 }
 
 #[test]
-fn an_older_phone_run_does_not_run_again() {
+fn an_older_run_does_not_run_again() {
     assert_eq!(
         reruns_after(
             "The job was not acquired by Runner of type hosted even after multiple attempts",

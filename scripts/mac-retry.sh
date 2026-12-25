@@ -2,7 +2,8 @@
 set -eu
 
 run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
-latest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs?branch=main&per_page=1" --jq '.workflow_runs[0].id')
+workflow=$(gh api "$run" --jq .workflow_id)
+latest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=main&per_page=1" --jq '.workflow_runs[0].id')
 if [ "$latest" != "$RUN_ID" ]; then exit 0; fi
 attempt=$(gh api "$run" --jq .run_attempt)
 if [ "$attempt" -ge 5 ]; then exit 0; fi
