@@ -38,7 +38,11 @@ finish() {
 trap finish EXIT
 if [[ "$phase" == prepare || "$phase" == all ]]; then
   stage "Boot iOS $version"
-  defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+  if own; then
+    xcrun simctl shutdown "$device" 2>/dev/null || true
+    xcrun simctl erase "$device"
+  fi
+  software_keyboard
   xcrun simctl bootstatus "$device" -b
   stage "Install"
   xcrun simctl ui "$device" appearance light

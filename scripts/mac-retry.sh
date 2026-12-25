@@ -8,7 +8,7 @@ if [ "$latest" != "$RUN_ID" ]; then exit 0; fi
 attempt=$(gh api "$run" --jq .run_attempt)
 if [ "$attempt" -ge 5 ]; then exit 0; fi
 for job in $(gh api "$run/attempts/$attempt/jobs?per_page=50" \
-  --jq '.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "") | .id'); do
+  --jq '.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "" and (.labels | index("self-hosted") | not)) | .id'); do
   if gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" --jq '.[].message' | grep -q 'was not acquired by Runner'; then
     gh api -X POST "repos/$GITHUB_REPOSITORY/actions/jobs/$job/rerun"
     echo "Mac が割り当てられなかったジョブをやり直します。"
