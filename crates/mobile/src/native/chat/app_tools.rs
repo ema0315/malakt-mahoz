@@ -190,6 +190,7 @@ pub(super) fn state(s: &Store, name: &str, args: &Value) -> Result<Option<Value>
         }
         "set_ai_settings" => values(s, &MINDS)?,
         "set_app_icon" => face(s)?,
+        "set_columns" => columns_json(&columns::saved(s)?),
         "lock" => values(s, &screens::LOCKS)?,
         "run_plugin_command" | "set_plugin_enabled" | "set_plugin_setting" => {
             crate::plugins::stamp(s, args)?
