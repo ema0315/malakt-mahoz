@@ -43,11 +43,7 @@ const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
     ("workspace_settings", "task_defaults"),
 ];
 
-const NOT_ON_THE_PHONE_YET: &[&str] = &[
-    "forget_in_memory",
-    "mark_notices_delivered",
-    "undelivered_notices",
-];
+const NOT_ON_THE_PHONE_YET: &[&str] = &["forget_in_memory"];
 
 fn sources(dir: &Path, out: &mut String) {
     for entry in std::fs::read_dir(dir).unwrap() {

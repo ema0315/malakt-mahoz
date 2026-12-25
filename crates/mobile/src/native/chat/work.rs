@@ -787,7 +787,7 @@ impl Drop for Talking<'_> {
 pub(super) fn runs_note(values: &super::Values, before: &[Value]) -> Option<String> {
     let given = |key: &str| values.get(key).is_some_and(|text| !text.is_empty());
     let on = given("pc") && given("pcSecret");
-    on.then(|| malakt_ai::agent::talks_note(&runs_in(before), |_| None))?
+    on.then(|| malakt_ai::cli::talks_note(&runs_in(before), |_| None))?
 }
 
 pub(super) struct Runner {
@@ -985,7 +985,7 @@ impl Runner {
         });
         self.items.push(item);
         let output = done.as_ref().ok().and_then(Value::as_str);
-        let run = output.and_then(malakt_ai::agent::resume_of);
+        let run = output.and_then(malakt_ai::cli::resume_of);
         if let Some(run) = run.filter(|run| self.runs.iter().all(|had| had.id != run.id)) {
             self.items.push(json!({"k": "agent", "run": run}));
             self.runs.push(run);
