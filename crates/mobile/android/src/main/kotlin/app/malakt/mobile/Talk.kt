@@ -174,6 +174,21 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         m.askMind(m.mindKey(bot, id))
     }
 
+    fun forget() {
+        if (held || thread != null || editing != null || edits.isNotEmpty() || later.isNotEmpty() || routine.isNotEmpty()) return
+        if (form?.rows("history").isNullOrEmpty()) return
+        turn++
+        hearing?.cancel()
+        val from = shelf
+        form = null
+        rows = emptyList()
+        steps = emptyList()
+        output = ""
+        sent = ""
+        sentFiles = emptyList()
+        if (shelf != from) shelves.remove(from)?.let { put(it.toList(), true) }
+    }
+
     fun react(at: Int, emoji: String) {
         if (!m.writes) return
         val chat = id

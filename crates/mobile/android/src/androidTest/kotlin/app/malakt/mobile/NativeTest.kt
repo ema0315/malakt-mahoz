@@ -307,6 +307,134 @@ open class NativeTest {
         ui.onAllNodesWithText(CAT).onFirst().assertExists()
     }
 
+    private fun hold(tag: String) {
+        ui.onNodeWithTag(tag).performTouchInput { longClick() }
+        ui.waitForIdle()
+    }
+
+    @Test fun terminalsAreGatheredInAGroupAndClosedTogether() {
+        on { window.go(Place("terminal")) }
+        tap("pane-add")
+        tap("pane-add")
+        val terminal = m.window.terminal
+        val (first, second, third) = terminal.panes.map { it.id }
+        hold("pane:0")
+        tap("menu:新しいグループに追加")
+        name("k7vq2m")
+        assertEquals("k7vq2m", terminal.strip.groups.single().text("name"))
+        hold("pane:2")
+        tap("menu:グループに追加")
+        tap("menu:k7vq2m")
+        assertEquals(listOf(first, third, second), terminal.panes.map { it.id })
+        assertEquals(third, terminal.pane.id)
+        capture("terminal-group")
+        val group = terminal.strip.groups.single().getInt("id")
+        hold("group:$group")
+        tap("menu:色")
+        tap("menu:青緑")
+        assertEquals("teal", terminal.strip.groups.single().text("color"))
+        tap("group:$group")
+        assertEquals(second, terminal.pane.id)
+        ui.onNodeWithTag("pane:0").assertDoesNotExist()
+        ui.onNodeWithTag("group-count:$group", useUnmergedTree = true).assertExists()
+        capture("terminal-group-folded")
+        on { shortcut(keyText("次のターミナル")) }
+        assertEquals(second, terminal.pane.id)
+        tap("group:$group")
+        hold("pane:0")
+        tap("menu:グループから外す")
+        assertEquals(listOf(third), terminal.strip.groups.single().strings("tabs"))
+        hold("group:$group")
+        tap("menu:グループを閉じる")
+        assertEquals(setOf(first, second), terminal.panes.map { it.id }.toSet())
+        assertTrue(terminal.strip.groups.isEmpty())
+        hold("pane:0")
+        tap("menu:新しいグループに追加")
+        name("w3p8zd")
+        hold("group:1")
+        tap("menu:グループを解除")
+        assertTrue(terminal.strip.groups.isEmpty() && terminal.panes.size == 2)
+    }
+
+    @Test fun aClosedTerminalWaitsInTheBackground() {
+        on { window.go(Place("terminal")) }
+        ui.onNodeWithTag("pane-background").assertDoesNotExist()
+        type("terminal-input", "tasks")
+        tap("terminal-run")
+        val terminal = m.window.terminal
+        until { !terminal.console.busy }
+        val kept = terminal.pane
+        tap("pane-add")
+        tap("pane-close:0")
+        assertEquals(listOf(kept), terminal.background.toList())
+        tap("pane-background")
+        capture("terminal-background")
+        tap("background:0")
+        assertTrue(terminal.pane === kept && terminal.background.isEmpty())
+        tap("pane-close:1")
+        tap("pane-background")
+        tap("background-end:0")
+        assertTrue(terminal.background.isEmpty() && terminal.panes.size == 1)
+        ui.onNodeWithTag("pane-background").assertDoesNotExist()
+    }
+
+    @Test fun browserTabsKeepTheirGroupAfterTheAppIsOpenedAgain() {
+        on {
+            window.go(Place("browser"))
+            addWindow(Place("browser"))
+            addWindow(Place("timer"))
+        }
+        hold("tab:2")
+        ui.onNodeWithTag("menu:新しいグループに追加").assertDoesNotExist()
+        on { layers.closeMenus() }
+        hold("tab:0")
+        tap("menu:新しいグループに追加")
+        name("k7vq2m")
+        on { strip.run(json("strip" to "join", "tab" to windows[1].key, "group" to 1)) }
+        capture("browser-group")
+        ui.runOnUiThread {
+            val again = Mobile(app)
+            val group = again.strip.groups.single()
+            assertEquals("k7vq2m", group.text("name"))
+            assertEquals(again.windows.take(2).map { it.key }, group.strings("tabs"))
+        }
+        hold("group:1")
+        tap("menu:グループを閉じる")
+        assertEquals(listOf("timer"), m.windows.map { it.place.kind })
+    }
+
+    @Test fun downloadsAreListedRemovedAndCleared() {
+        on { window.go(Place("browser")) }
+        ui.onNodeWithTag("downloads").assertDoesNotExist()
+        val file = written("k92c.txt") { it.write(NAMELESS.toByteArray()) }
+        val url = "https://q7xk2mvp.example/k92c"
+        on {
+            for (name in listOf("k92c.txt", "w3p8.txt", "m4x7.txt")) {
+                val id = fetched.run(profile, "start", "url" to url, "name" to name)
+                if (name != "m4x7.txt") fetched.run(profile, "done", "id" to id, "name" to name, "size" to 2048, "place" to if (id == 1) file.toString() else "content://q7xk2mvp.example/w3p8")
+                else fetched.run(profile, "failed", "id" to id, "why" to NAMELESS)
+            }
+        }
+        tap("downloads")
+        until { ui.onAllNodesWithText("ファイルが見つかりません", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        ui.onAllNodesWithText(NAMELESS, useUnmergedTree = true).onFirst().assertIsDisplayed()
+        capture("downloads")
+        hold("download:3")
+        tap("menu:リンクをコピー")
+        ui.runOnUiThread { assertEquals(url, m.clipboard()) }
+        tap("downloads")
+        tap("download-remove:2")
+        assertEquals(listOf(3, 1), m.fetched.items(m.profile).map { it.getInt("id") })
+        assertEquals(m.fetched.items(m.profile).size, Fetched(m.prefs).items(m.profile).size)
+        tap("downloads-settings")
+        await("download-folder")
+        tap("dialog-close")
+        tap("downloads")
+        tap("downloads-clear")
+        assertTrue(m.fetched.items(m.profile).isEmpty())
+        app.contentResolver.openInputStream(file)!!.use { assertEquals(NAMELESS, it.readBytes().decodeToString()) }
+    }
+
     @Test fun theSearchFieldNarrowsTheList() {
         write(CAT)
         write(NAMELESS)
@@ -1942,6 +2070,23 @@ open class NativeTest {
         ui.onNodeWithTag("unlock").assertIsDisplayed()
         assertEquals(2, asked)
         unlock()
+    }
+
+    @Test fun theLockForgetsWhatWasReadAndTheUnlockReadsItAgain() {
+        val task = write(CAT)
+        on {
+            window.go(Place("bot", base.text("mainBotId")))
+            window.task = task
+        }
+        assertTrue(m.shell.length() > 0 && m.base.length() > 0)
+        locks(true)
+        on { lock() }
+        assertEquals(0, m.shell.length() + m.base.length() + m.minds.size)
+        unlock()
+        until { m.shell.length() > 0 && m.base.length() > 0 }
+        assertEquals(task, m.window.task)
+        assertEquals(CAT, ask(screen("task", "id" to task)).text("title"))
+        assertEquals(false, ask(edit("undo")).optBoolean("undone"))
     }
 
     @Test fun oneUnlockOpensEveryProfile() {

@@ -293,8 +293,8 @@ private fun Tabs(m: Mobile) {
         Modifier.fillMaxWidth().background(glass(C.sidebar)).bottomLine().horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        m.windows.forEachIndexed { index, window ->
-            key(window.key) {
+        StripRow(m, m.strip, 0.dp) { index ->
+            m.windows.getOrNull(index)?.let { window ->
                 val on = index == m.active
                 val spot = m.spot(window)
                 val title = window.name.ifEmpty { spot.title }
@@ -311,8 +311,8 @@ private fun Tabs(m: Mobile) {
                                 if (index > 0) Choice("左へ移動", "arrow-left") { m.moveWindow(index, index - 1) } else null,
                                 if (index < m.windows.lastIndex) Choice("右へ移動", "arrow-right") { m.moveWindow(index, index + 1) } else null,
                                 Choice(kind = "line"),
-                                Choice("閉じる", "x") { m.closeWindow(index) },
-                            ), Corner.Free)
+                            ) + (if (window.place.kind in setOf("terminal", "browser") || m.strip.group(window.key) != null) m.strip.choices(m, window.key) + Choice(kind = "line") else emptyList()) +
+                                Choice("閉じる", "x") { m.closeWindow(index) }, Corner.Free)
                         },
                     ) { m.select(index) }.height(rem(2.2f)).padding(start = s(3), end = s(1)),
                     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
