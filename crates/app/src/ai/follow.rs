@@ -235,8 +235,8 @@ impl Session {
         let chat = self.conversation.clone();
         let written = !self.items.is_empty() || self.saved_chat.0 > 0;
         if self.room.is_none() && written && self.chat_mark() != self.saved_chat {
-            let json = self.chat_json();
-            if !self.save_setting(&chat_key(&chat), &json, cx) {
+            let json = serde_json::from_str(&self.chat_json()).unwrap_or(Value::Null);
+            if !self.keep(cx, |store| chats::save(store, &chat, &json)) {
                 return None;
             }
         }
