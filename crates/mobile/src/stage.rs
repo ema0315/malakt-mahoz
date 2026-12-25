@@ -28,6 +28,7 @@ const LETTER: Duration = Duration::from_millis(60);
 const VIEW_ONLY: &str = "このスマホは閲覧のみです";
 
 static HOLDS: AtomicBool = AtomicBool::new(false);
+static LISTED_MORE: AtomicBool = AtomicBool::new(false);
 
 struct Tab {
     name: String,
@@ -327,9 +328,12 @@ fn offer(said: &str) -> String {
 }
 
 pub fn models(v: &Values) -> Option<Result<Value>> {
-    part(v)?;
-    let row = json!({"id": "xn3v7k", "name": "xn3v7k", "group": "おすすめ", "listed": true});
-    Some(Ok(json!({ "models": [row] })))
+    let row = |id: &str| json!({"id": id, "name": id, "group": "おすすめ", "listed": true});
+    let mut rows = vec![row("xn3v7k")];
+    if part(v)? == "changing" && !LISTED_MORE.fetch_xor(true, Ordering::SeqCst) {
+        rows.push(row("k92cvb"));
+    }
+    Some(Ok(json!({ "models": rows })))
 }
 
 const SERVER: &str = "http://w8r3kd.example:1234";
@@ -873,5 +877,16 @@ mod tests {
         let payload = json!({"messages": [{"role": "user", "content": format!("{said}{note}")}]});
         let v = Values::from([("endpoint".to_owned(), format!("{STILL}echo"))]);
         assert_eq!(reply(&v, &payload, &|_| ()).unwrap().unwrap(), said);
+    }
+
+    #[test]
+    fn a_changing_server_lists_other_models_each_time_it_is_asked() {
+        let v = Values::from([("endpoint".to_owned(), format!("{STILL}changing"))]);
+        let listed = || models(&v).unwrap().unwrap()["models"].clone();
+        let (first, second) = (listed(), listed());
+        assert_ne!(first, second);
+        for rows in [first, second] {
+            assert_eq!(rows[0]["id"], "xn3v7k");
+        }
     }
 }
