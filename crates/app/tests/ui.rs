@@ -3938,7 +3938,7 @@ impl DuePicker {
     }
 
     fn type_in(&self, cx: &mut TestAppContext, id: &'static str, text: &str) {
-        acts(cx, self.window, |window, cx| {
+        act(cx, self.window, |window, cx| {
             tap(window, id, cx);
             strike(window, "secondary-a", cx);
             strike(window, "backspace", cx);
@@ -12030,7 +12030,7 @@ fn task_place_sized(cx: &mut TestAppContext, spot: TaskSpot, size: Size<Pixels>)
 
 fn click_task_here(cx: &mut TestAppContext, here: &TaskHere, id: impl Into<gpui_kit::ElementId>) {
     let id = id.into();
-    acts(cx, here.window, |window, cx| match here.pane {
+    act(cx, here.window, |window, cx| match here.pane {
         Some(pane) => {
             window.render_frame(cx);
             let target = window.within(("pane", pane as usize)).find(id.clone());
@@ -12668,7 +12668,7 @@ fn type_here(
     text: &str,
 ) {
     click_task_here(cx, here, id);
-    acts(cx, here.window, |window, cx| {
+    act(cx, here.window, |window, cx| {
         strike(window, "secondary-a", cx);
         type_text(window, text, cx);
     });

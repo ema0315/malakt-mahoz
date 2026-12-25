@@ -116,7 +116,10 @@ impl World {
     }
 }
 
-const SLACK_WAIT: Duration = Duration::from_secs(5);
+thread_local! {
+    static SLACK_WAIT: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::from_secs(5)) };
+    static GRACE: std::cell::Cell<Duration> = const { std::cell::Cell::new(malakt_ai::agent::TURN_GRACE) };
+}
 
 fn start(cx: &mut TestAppContext) -> World {
     start_with(cx, Store::open_in_memory().unwrap())
@@ -363,7 +366,8 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 _ => vec![Spec::shell("exit 1")],
             }
         }),
-        slack_wait: SLACK_WAIT,
+        slack_wait: SLACK_WAIT.get(),
+        turn_grace: GRACE.get(),
         slack: Arc::new(move |link| {
             let state = slack.lock().unwrap().clone();
             let echo =
@@ -504,11 +508,7 @@ fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, 
     if cx.update(|cx| pane.read(cx).settings_open) {
         click(cx, window, "ai-settings-toggle");
     }
-    ui(cx, window, |window, cx| {
-        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
-        window.input(text, cx);
-        window.click("ai-send", cx);
-    });
+    common::say(cx, window, pane, text);
 }
 
 fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>) {
@@ -3570,6 +3570,7 @@ fn a_task_whose_slack_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn a_failed_slack_read_says_why_and_keeps_what_ran(cx: &mut TestAppContext) {
+    SLACK_WAIT.set(Duration::from_secs(1));
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
     for (state, reason, ran) in [
         ("missing", "Slack CLI が見つかりません", URL),
@@ -3674,6 +3675,7 @@ fn why_a_run_failed_is_kept_across_a_restart(
 
 #[gpui_kit::test]
 fn a_slack_cli_that_does_not_finish_is_stopped(cx: &mut TestAppContext) {
+    SLACK_WAIT.set(Duration::from_secs(1));
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     *world.slack.lock().unwrap() = "hang".into();
@@ -3691,7 +3693,7 @@ fn a_slack_cli_that_does_not_finish_is_stopped(cx: &mut TestAppContext) {
     assert!(
         message.contains(&format!(
             "Slack CLI が {} 秒たっても終わらなかったので止めました",
-            SLACK_WAIT.as_secs()
+            SLACK_WAIT.get().as_secs()
         )),
         "{message}"
     );
@@ -5891,6 +5893,7 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut TestAppContext) {
+    SLACK_WAIT.set(Duration::from_secs(1));
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
     let mut store = Store::open_in_memory().unwrap();
     let bot = store.ai_bots().unwrap().remove(0);
@@ -10717,15 +10720,18 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
 
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
+    let gate = |n: usize| dir.path().join(format!("gate{n}"));
     fake_agent(
         cx,
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\necho \"start $p\" >> '{log}'\n\
-         case \"$p\" in *'#1'*) sleep 0.3;; *'#2'*) sleep 1.5;; *) sleep 2.7;; esac\n\
+         case \"$p\" in *'#1'*) n=1;; *'#2'*) n=2;; *) n=3;; esac\n\
+         while [ ! -f '{gates}'$n ]; do sleep 0.02; done\n\
          echo \"end $p\" >> '{log}'\n\
          case \"$p\" in *失敗*) echo のを見たし; exit 3;; esac\necho \"ーニャー: $p\"\n",
-            log = log.display()
+            log = log.display(),
+            gates = dir.path().join("gate").display()
         ),
     );
     let work = dir.path().to_string_lossy().into_owned();
@@ -10799,6 +10805,16 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
             .unwrap()
     });
     assert!(visible(cx, window, ("ai-agents-count", at)));
+    wait(cx, "3 件とも始まる", |_| {
+        std::fs::read_to_string(&log).is_ok_and(|log| log.matches("start").count() == 3)
+    });
+    let told = world.sent().len();
+    for n in 1..=3 {
+        std::fs::write(gate(n), "").unwrap();
+        wait(cx, "1 件ずつ知らせる", |_| {
+            world.sent().len() == told + n
+        });
+    }
     wait(cx, "いう人間中で一番獰悪な", |s| !s.busy);
 
     let logged = std::fs::read_to_string(&log).unwrap();
@@ -11325,6 +11341,7 @@ fn ctrl_c_kills_a_running_agent(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn an_agy_that_stays_open_after_its_result_is_stopped(cx: &mut TestAppContext) {
+    GRACE.set(Duration::from_secs(1));
     let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();
     let result = r#"{"event":"result","result":{"conversation_id":"w9gu4dly","status":"INTERRUPTED","response":""}}"#;
@@ -12056,7 +12073,7 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
             pane.update(cx, |pane, cx| {
                 pane.focus_input(window, cx);
             });
-            window.input(text, cx);
+            type_text(window, text, cx);
             pane.update(cx, |pane, cx| pane.submit(window, cx));
         });
     };
@@ -12806,11 +12823,39 @@ fn each_bot_keeps_the_shell_of_its_acp_agent_across_a_restart(
 }
 
 #[cfg(unix)]
+fn choose_a_model_of_the_agent(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    names: [&'static str; 4],
+) {
+    click(cx, window, names[0]);
+    pick_menu_item(cx, window, "k3vn8rtc");
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if found(cx, window, names[3]) && !found(cx, window, names[2]) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!found(cx, window, names[2]), "標準のモデルに深さはない");
+    click(cx, window, names[1]);
+    pick_menu_item(cx, window, "Y9fz");
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if found(cx, window, names[3]) && found(cx, window, names[2]) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    click(cx, window, names[2]);
+    pick_menu_item(cx, window, "ultra");
+}
+
+#[cfg(unix)]
 #[gpui_kit::test]
-fn a_bot_and_a_routine_choose_from_the_models_of_an_agent(cx: &mut TestAppContext) {
+fn a_bot_chooses_from_the_models_of_an_agent(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("たば", "").unwrap();
-    let workspace = store.create_workspace(None, "v2kc9xhp").unwrap().id;
     let world = start_keyed(cx, store, "sk-ant-1");
     let dir = tempfile::tempdir().unwrap();
     add_acp_agent(cx, dir.path());
@@ -12818,36 +12863,13 @@ fn a_bot_and_a_routine_choose_from_the_models_of_an_agent(cx: &mut TestAppContex
     cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::Claude, cx)));
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
-    let choose = |cx: &mut TestAppContext, names: [&'static str; 4]| {
-        click(cx, window, names[0]);
-        pick_menu_item(cx, window, "k3vn8rtc");
-        for _ in 0..1500 {
-            cx.run_until_parked();
-            if found(cx, window, names[3]) && !found(cx, window, names[2]) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(!found(cx, window, names[2]), "標準のモデルに深さはない");
-        click(cx, window, names[1]);
-        pick_menu_item(cx, window, "Y9fz");
-        for _ in 0..1500 {
-            cx.run_until_parked();
-            if found(cx, window, names[3]) && found(cx, window, names[2]) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        click(cx, window, names[2]);
-        pick_menu_item(cx, window, "ultra");
-    };
-
     open_settings(cx, window, &pane);
     reveal(cx, window, "ai-chat", ("ai-bot-fold", 1usize));
     click(cx, window, ("ai-bot-fold", 1usize));
     reveal(cx, window, "ai-chat", "ai-bot-service");
-    choose(
+    choose_a_model_of_the_agent(
         cx,
+        window,
         [
             "ai-bot-service",
             "ai-bot-model",
@@ -12861,8 +12883,20 @@ fn a_bot_and_a_routine_choose_from_the_models_of_an_agent(cx: &mut TestAppContex
         ("y9fz3wqd", "ultra")
     );
     assert_eq!(read(cx, |s| s.provider), Provider::Claude);
-    click(cx, window, "ai-settings-toggle");
+    assert!(world.sent().is_empty());
+}
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_routine_chooses_from_the_models_of_an_agent(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let workspace = store.create_workspace(None, "v2kc9xhp").unwrap().id;
+    let world = start_keyed(cx, store, "sk-ant-1");
+    let dir = tempfile::tempdir().unwrap();
+    add_acp_agent(cx, dir.path());
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::Claude, cx)));
+    let (window, view) = open(cx, wide());
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.open_workspace_routines(&workspace, window, cx)
@@ -12872,8 +12906,9 @@ fn a_bot_and_a_routine_choose_from_the_models_of_an_agent(cx: &mut TestAppContex
     cx.run_until_parked();
     press(cx, window, "escape");
     click(cx, window, ("routine-fold", 0usize));
-    choose(
+    choose_a_model_of_the_agent(
         cx,
+        window,
         [
             "routine-service",
             "routine-model",
@@ -13214,12 +13249,13 @@ fn a_stopped_bots_confirmation_gives_way_to_the_next(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn many_tool_calls_in_a_row_are_not_cut(cx: &mut TestAppContext) {
     const CALLS: usize = 60;
-    let (world, window, _view, pane) = chat(cx, "k");
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     for n in 0..CALLS {
         world.tool(&format!("t{n}"), "list_tasks", json!({}));
     }
     world.reply(text_reply("聞くとそれは書。"));
-    say(cx, window, &pane, "のは時々我");
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| assert!(s.send("のは時々我", String::new(), cx))));
     wait(cx, "生れたかと", |s| !s.busy);
     assert_eq!(world.sent().len(), CALLS + 1);
     let items = read(cx, |s| s.items.clone());
@@ -14895,18 +14931,17 @@ fn schedule_shown_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool
 }
 
 #[gpui_kit::test]
-fn a_schedule_is_folded_edited_from_its_menus_and_deleted(cx: &mut TestAppContext) {
+fn a_schedule_is_folded_and_edited_from_its_menus(cx: &mut TestAppContext) {
     use malakt_core::timing::{EndBasis, StartBasis};
     start(cx);
-    let (workspace, other, person, parent) = cx.update(|cx| {
+    let (workspace, person, parent) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let w = db.store.create_workspace(None, "k3vz8qwn").unwrap();
-            let o = db.store.create_workspace(None, "x7rb2mtd").unwrap();
             let p = db.store.create_person("f5nq9cye", false).unwrap();
             let draft = TaskDraft::titled("j2wp6hsa");
             let t = db.store.create_task(Some(&w.id), &draft).unwrap();
             cx.notify();
-            (w.id, o.id, p, t)
+            (w.id, p, t)
         })
     });
     let (window, view) = open(cx, wide());
@@ -14992,6 +15027,27 @@ fn a_schedule_is_folded_edited_from_its_menus_and_deleted(cx: &mut TestAppContex
 
     click(cx, window, ("schedule-fold", 0usize));
     assert!(!schedule_shown_open(cx, window));
+}
+
+#[gpui_kit::test]
+fn schedules_are_added_and_deleted_in_the_chosen_workspace(cx: &mut TestAppContext) {
+    start(cx);
+    let (workspace, other) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let w = db.store.create_workspace(None, "k3vz8qwn").unwrap();
+            let o = db.store.create_workspace(None, "x7rb2mtd").unwrap();
+            cx.notify();
+            (w.id, o.id)
+        })
+    });
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_schedules(&workspace, window, cx)
+        })
+    });
+    click(cx, window, "schedule-add");
+    cx.run_until_parked();
 
     click(cx, window, "schedules-scope");
     pick(cx, window, "x7rb2mtd");
@@ -16756,12 +16812,10 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
     std::fs::create_dir(&bin).unwrap();
     let work = world.files.path().join("h3nd8wzr");
     std::fs::create_dir(&work).unwrap();
-    let told = "7d1f0c52-9a4e-4b6f-8c3d-2e5a6b7c8d90";
     let seen = "0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b";
     for (name, body) in [
         ("claude", "echo \"got-$1\"; echo \"id-$2-end\"".to_owned()),
         ("codex", format!("echo \"run codex resume {seen}\"")),
-        ("agy", "echo ready-agy".to_owned()),
     ] {
         let path = bin.join(name);
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -16814,6 +16868,46 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
         (found[1].cli.as_str(), found[1].id.as_str()),
         ("codex", seen)
     );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_session_told_while_reading_a_terminal_leaves_a_chip_in_its_folder(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let (world, window, _view, pane) = chat(cx, "k");
+    sh_terminals(cx);
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    let bin = world.files.path().join("q7xk2mvp");
+    std::fs::create_dir(&bin).unwrap();
+    let work = world.files.path().join("h3nd8wzr");
+    std::fs::create_dir(&work).unwrap();
+    let told = "7d1f0c52-9a4e-4b6f-8c3d-2e5a6b7c8d90";
+    let agy = bin.join("agy");
+    std::fs::write(
+        &agy,
+        "#!/bin/sh
+echo ready-agy
+",
+    )
+    .unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let runs = |cx: &mut TestAppContext| {
+        read(cx, |s| {
+            s.items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Agent(run) => Some(run.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let ask = |cx: &mut TestAppContext, call: &str, args: serde_json::Value| {
+        world.tool(call, "terminal", args);
+        world.reply(text_reply("吾輩は猫である。"));
+        say(cx, window, &pane, "名前はまだ無い");
+        wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    };
 
     let moved = work.join("w8rnp5ke");
     std::fs::create_dir(&moved).unwrap();
@@ -16822,13 +16916,13 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
         "t4",
         json!({"action": "open", "dir": work, "command": "cd w8rnp5ke"}),
     );
-    let three = terminal_tabs(cx)[2].0;
+    let three = terminal_tabs(cx)[0].0;
     ask(
         cx,
         "t4b",
-        json!({"action": "send", "id": three, "text": bin.join("agy")}),
+        json!({"action": "send", "id": three, "text": agy}),
     );
-    assert_eq!(runs(cx).len(), 2);
+    assert!(runs(cx).is_empty());
     wait_terminal(cx, three, "ready-agy");
     let last_screen =
         || serde_json::from_str::<Value>(&tool_results(&world).last().unwrap().0).unwrap();
@@ -16854,15 +16948,11 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
     assert_eq!(last_screen()["screen"], full["screen"]);
     ask(cx, "t6", json!({"action": "read", "id": three}));
     let found = runs(cx);
-    assert_eq!(found.len(), 3);
-    assert_eq!((found[2].cli.as_str(), found[2].id.as_str()), ("agy", told));
-    assert_eq!(
-        std::fs::canonicalize(&found[2].dir).unwrap(),
-        std::fs::canonicalize(&moved).unwrap()
-    );
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].cli.as_str(), found[0].id.as_str()), ("agy", told));
     assert_eq!(
         std::fs::canonicalize(&found[0].dir).unwrap(),
-        std::fs::canonicalize(&work).unwrap()
+        std::fs::canonicalize(&moved).unwrap()
     );
     let at = read(cx, |s| {
         s.items
@@ -18088,7 +18178,11 @@ fn the_model_picker_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
             at += 1;
         }
     }
-    press_keys(cx, window, &["down"; 120]);
+    act(cx, window, |window, cx| {
+        for _ in 0..120 {
+            key_down(window, "down", cx);
+        }
+    });
     assert!(drawn(cx).contains(&at), "{at}");
     press(cx, window, "enter");
     let Entry::Model { id, .. } = &rows[at] else {
