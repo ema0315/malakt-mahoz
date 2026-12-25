@@ -349,4 +349,10 @@ mod tests {
         let typed: Vec<Event> = keys("猫").into_iter().take(1).collect();
         assert_eq!(pasted(keys("猫")), typed);
     }
+
+    #[test]
+    fn a_letter_and_enter_that_arrive_at_once_stay_keys() {
+        let presses: Vec<Event> = keys("猫\n").into_iter().step_by(2).collect();
+        assert_eq!(pasted(keys("猫\n")), presses);
+    }
 }

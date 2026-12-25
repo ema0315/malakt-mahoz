@@ -588,4 +588,21 @@ mod tests {
         copy(&mut a, &mut b).unwrap();
         assert_eq!(b.artifact(&doc.id).unwrap().kind, Kind::Html);
     }
+
+    #[test]
+    fn a_rewritten_document_body_is_copied_again() {
+        let mut a = Store::open_in_memory().unwrap();
+        let mut b = Store::open_in_memory().unwrap();
+        let doc = a
+            .create_artifact(None, "q7xk2mvp", Kind::Markdown, "吾輩は猫である。")
+            .unwrap();
+        copy(&mut a, &mut b).unwrap();
+        let patch = Patch {
+            body: Some("名前はまだ無い。".into()),
+            ..Default::default()
+        };
+        a.update_artifact(&doc.id, &patch).unwrap();
+        copy(&mut a, &mut b).unwrap();
+        assert_eq!(b.artifact(&doc.id).unwrap().body, "名前はまだ無い。");
+    }
 }

@@ -99,3 +99,27 @@ pub fn remove(items: &mut Vec<Item>, id: u64) {
 pub fn clear(items: &mut Vec<Item>) {
     items.retain(Item::running);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ratio_is_the_received_part_of_the_total() {
+        let item = Item {
+            id: 1,
+            url: "https://q7xk2mvp.example/a".into(),
+            path: "w4n9zt".into(),
+            kind: Kind::File,
+            state: State::Running,
+            received: 1,
+            total: Some(4),
+            started_at: 0,
+            seen: false,
+            place: None,
+            missing: false,
+            waiting: false,
+        };
+        assert_eq!(item.ratio(), Some(0.25));
+    }
+}

@@ -7836,4 +7836,34 @@ mod tests {
             Some(Roles::of(&[Role::C]))
         );
     }
+
+    #[test]
+    fn a_description_of_just_the_brief_length_is_not_cut() {
+        use super::{listed, Listed, SKILL_BRIEF_CHARS};
+        use malakt_core::skills::AiSkill;
+        use malakt_core::Store;
+        let store = Store::open_in_memory().unwrap();
+        let row = |id: &str, description: &str| {
+            Listed::named(AiSkill {
+                id: id.into(),
+                workspace_id: None,
+                name: id.into(),
+                description: description.into(),
+                body: String::new(),
+                enabled: true,
+                position: 0,
+                created_at: 0,
+                updated_at: 0,
+                preset: None,
+            })
+        };
+        let exact = "吾輩は猫である。名前はまだ無い。どこで生れたかと";
+        assert_eq!(exact.chars().count(), SKILL_BRIEF_CHARS);
+        let long = exact.repeat(4);
+        let rows = [row("q7xk2mvp", exact), row("r4tn8wzc", &long)];
+        let kept = format!("- q7xk2mvp（ID: q7xk2mvp）: {exact}");
+        let cut = format!("- r4tn8wzc（ID: r4tn8wzc）: {exact}…");
+        let room = crate::compact::tokens_of(&kept) + crate::compact::tokens_of(&cut);
+        assert_eq!(listed(&store, &rows, room).unwrap(), [kept, cut]);
+    }
 }

@@ -71,3 +71,26 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_a_dialog_or_a_page_and_undoing_are_told_in_words() {
+        let told = |name, args| summary(name, &args);
+        assert_eq!(
+            told("open_dialog", serde_json::json!({})).as_deref(),
+            Some("ダイアログを開く")
+        );
+        let open = serde_json::json!({"action": "open", "url": "https://q7xk2mvp.example"});
+        assert_eq!(
+            told("browser", open).as_deref(),
+            Some("ブラウザで開く: https://q7xk2mvp.example")
+        );
+        assert_eq!(
+            told("undo", serde_json::json!({})).as_deref(),
+            Some("元に戻す")
+        );
+    }
+}

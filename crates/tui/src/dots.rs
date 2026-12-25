@@ -286,4 +286,40 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(lines.iter().all(|line| line.width() == 4));
     }
+
+    #[test]
+    fn a_dot_outside_the_picture_is_the_ground() {
+        let picture = Picture(image::RgbaImage::new(2, 2));
+        let ground = [9., 8., 7.];
+        assert_eq!(picture.average([1., 1.5], [0., 1.], ground), ground);
+        assert_eq!(picture.average([0., 1.], [-0.5, 0.], ground), ground);
+    }
+
+    #[test]
+    fn a_half_clear_dot_is_mixed_with_the_ground() {
+        let dot = image::Rgba([200, 100, 0, 128]);
+        let picture = Picture(image::RgbaImage::from_pixel(1, 1, dot));
+        let mixed = picture.average([0., 1.], [0., 1.], [0., 0., 0.]);
+        assert_eq!(mixed.map(f32::round), [100., 50., 0.]);
+    }
+
+    #[test]
+    fn a_trimmed_picture_is_a_square_around_what_is_seen() {
+        for (wide, high, at) in [(2, 6, (2, 0)), (6, 2, (0, 2))] {
+            let mut image = image::RgbaImage::new(10, 10);
+            for x in 1..1 + wide {
+                for y in 1..1 + high {
+                    image.put_pixel(x, y, image::Rgba([1, 2, 3, 255]));
+                }
+            }
+            let out = trimmed(&image);
+            assert_eq!(out.dimensions(), (6, 6));
+            assert_eq!(out.get_pixel(at.0, at.1).0[3], 255);
+            assert_eq!(
+                out.get_pixel(at.0.saturating_sub(1), at.1.saturating_sub(1))
+                    .0[3],
+                0
+            );
+        }
+    }
 }

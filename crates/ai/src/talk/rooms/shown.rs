@@ -275,3 +275,14 @@ fn file(saved: &Value) -> Value {
         "kind": kind, "size": saved["size"].as_u64().unwrap_or(0),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_still_running_is_shown_as_running() {
+        let step = step(&serde_json::json!({"s": "running"}), "q7xk2mvp".into());
+        assert_eq!(step.state, StepState::Running);
+    }
+}

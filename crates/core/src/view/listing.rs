@@ -345,4 +345,21 @@ mod tests {
         desk.query.q = "b2".into();
         assert_eq!(text(&desk), "条件に合うタスクはありません。");
     }
+
+    #[test]
+    fn a_person_is_named_by_id() {
+        let mut s = Store::open_in_memory().unwrap();
+        let person = s.create_person("q7xk2mvp", false).unwrap();
+        let people = s.people().unwrap();
+        assert_eq!(person_name(&people, &person.id), "q7xk2mvp");
+    }
+
+    #[test]
+    fn an_empty_sub_workspace_stays_a_folder_without_filters() {
+        let mut desk = Desk::new();
+        let top = desk.store.create_workspace(None, "k7").unwrap().id;
+        desk.store.create_workspace(Some(&top), "m3").unwrap();
+        desk.add(Some(&top), "a1");
+        assert_eq!(desk.read(Some(&top)).1, ["[m3 0]", "a1"]);
+    }
 }

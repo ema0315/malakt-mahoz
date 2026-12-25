@@ -1827,4 +1827,17 @@ mod tests {
             75.
         );
     }
+
+    #[test]
+    fn a_limit_of_zero_cents_is_no_limit() {
+        let said = r#"{"usage":{"usedCents":500,"limitCents":0,"usedPercent":10}}"#;
+        let meter = agent_usage(said, "q7xk2mvp", "").unwrap().unwrap();
+        assert_eq!(
+            meter.spend,
+            Some(Spend {
+                used: 5.,
+                limit: None
+            })
+        );
+    }
 }

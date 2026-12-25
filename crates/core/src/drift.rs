@@ -216,4 +216,20 @@ mod tests {
         assert_eq!(still.len(), 3);
         assert!(still.iter().all(Mote::is_still));
     }
+
+    #[test]
+    fn the_seeded_scatter_is_fixed() {
+        assert_eq!(unit(0, 0, 0), 14_819_496. / 16_777_216.);
+        assert_eq!(unit(1, 2, 3), 16_136_577. / 16_777_216.);
+    }
+
+    #[test]
+    fn stopped_falling_shapes_still_enter_from_the_top() {
+        let still = Tuning {
+            speed: Some(0.),
+            ..Tuning::default()
+        };
+        let fall = motes(Effect::Fall, &still, false, 0);
+        assert!(fall.iter().all(|m| m.y == 0.));
+    }
 }

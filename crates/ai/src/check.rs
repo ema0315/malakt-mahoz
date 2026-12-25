@@ -199,4 +199,11 @@ mod tests {
         let status = wait(check(&mut desk, None)).unwrap();
         assert!(status.contains("リンク 2 件中") && status.contains(NO_GH));
     }
+
+    #[test]
+    fn the_label_of_a_check_is_the_date_and_time_without_the_year() {
+        let label = label();
+        assert_eq!(label.len(), 11);
+        assert_eq!((&label[2..3], &label[5..6], &label[8..9]), ("/", " ", ":"));
+    }
 }

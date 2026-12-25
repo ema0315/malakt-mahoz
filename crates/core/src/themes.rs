@@ -305,4 +305,14 @@ mod tests {
         old["font"] = "r7qk2m".into();
         assert_eq!(Preset::from_json(&old).unwrap().look.fonts, ["r7qk2m"]);
     }
+
+    #[test]
+    fn glass_settings_do_not_tell_themes_without_a_scene_apart() {
+        let mut one = Preset::recommended().remove(0);
+        one.scene = Scene::None;
+        one.clear = 10;
+        let mut other = one.clone();
+        other.clear = 20;
+        assert!(one.same_look(&other));
+    }
 }

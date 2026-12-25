@@ -1283,4 +1283,14 @@ mod tests {
         lock::mark_open(&mut s, crate::now_ms() / 1000).unwrap();
         assert!(from_outside(&mut s, |s| Ok(task(s, "c8v2n"))).is_ok());
     }
+
+    #[test]
+    fn a_comment_that_names_a_bot_calls_it() {
+        let mut s = store();
+        let id = task(&mut s, "w4n9zt");
+        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap().id;
+        let comment = json!({"act":"comment","id":id,"body":"q7xk2mvp 吾輩は猫である"});
+        let done = act(&mut s, comment).unwrap();
+        assert_eq!(done.calls, Some(vec![bot]));
+    }
 }

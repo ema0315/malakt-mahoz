@@ -984,4 +984,20 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn servers_of_one_kind_are_told_apart_by_their_address() {
+        let server = |base: &str| Server {
+            kind: Kind::Ollama,
+            base: base.into(),
+        };
+        let found = [
+            server("http://q7xk2mvp.example:1"),
+            server("http://r4tn8wzc.example:2"),
+        ];
+        let label = Kind::Ollama.label();
+        let rows = choices(&found, None);
+        assert_eq!(rows[0]["name"], format!("{label} q7xk2mvp.example:1"));
+        assert_eq!(choices(&found[..1], None)[0]["name"], label);
+    }
 }

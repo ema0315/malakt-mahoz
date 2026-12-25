@@ -889,3 +889,37 @@ fn text(v: &Value, keys: &[&str]) -> String {
     }
     v.as_str().unwrap_or_default().to_owned()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_azure_work_item_is_read_only_from_its_edit_page() {
+        let read = |page: &str| {
+            let url = format!("https://dev.azure.com/q7xk2m/t4hz9w/_workitems/{page}/5");
+            parse_link(&url).map(|link| link.kind)
+        };
+        assert_eq!(read("edit"), Some(Kind::Issue(5)));
+        assert_eq!(read("w4n9zt"), None);
+    }
+
+    #[test]
+    fn only_the_comments_among_the_activities_of_bitbucket_server_are_read() {
+        let link = Link {
+            service: Service::BitbucketServer,
+            origin: "https://q7xk2mvp.example".into(),
+            parts: vec!["q7xk2m".into(), "t4hz9w".into()],
+            kind: Kind::Pull(7),
+        };
+        let said = |action: &str, text: &str| {
+            serde_json::json!({"action": action, "createdDate": 5,
+                "user": {"displayName": "h8mk45"}, "comment": {"text": text}})
+        };
+        let activities = serde_json::json!({"values": [said("COMMENTED", "w4n9zt"), said("DECLINED", "m5zx82")]});
+        assert_eq!(
+            link.comments(&activities),
+            [("h8mk45".to_owned(), "5".to_owned(), "w4n9zt".to_owned())]
+        );
+    }
+}

@@ -215,4 +215,16 @@ mod tests {
         };
         assert!(why.ends_with("公開の API も読めませんでした: p2syj7"));
     }
+
+    #[test]
+    fn gh_that_cannot_be_started_for_another_reason_is_not_told_as_missing() {
+        let denied = Err(ErrorKind::PermissionDenied.into());
+        assert!(matches!(read(&github(), denied).0, Err(Missed::Link(_))));
+    }
+
+    #[test]
+    fn a_service_without_a_public_api_to_ask_gives_no_bodies() {
+        let link = forge::parse_link("https://gitlab.com/h8mk45/w4n9zt/-/issues/3").unwrap();
+        assert!(wait(Here.bodies(&link, Vec::new(), None)).is_err());
+    }
 }

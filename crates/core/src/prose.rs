@@ -323,4 +323,14 @@ mod tests {
         assert_eq!(spans[1].url.as_deref(), Some(url));
         assert_eq!(spans[2], plain(" が"));
     }
+
+    #[test]
+    fn inline_html_is_shown_as_written() {
+        assert_eq!(
+            blocks("q7<kbd>k9</kbd>"),
+            [Block::Text {
+                spans: vec![plain("q7<kbd>k9</kbd>")]
+            }]
+        );
+    }
 }

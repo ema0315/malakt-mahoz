@@ -350,4 +350,10 @@ mod tests {
         assert!(named("q7xk2mvpw8、載せられてぷ", &bots, &people).is_empty());
         assert_eq!(named("@q7xk2mvpw8 と @q7xk2mvp で", &bots, &people), ["a"]);
     }
+
+    #[test]
+    fn only_the_word_for_silence_means_the_reply_is_not_for_me() {
+        assert!(super::not_for_me(" none。\n"));
+        assert!(!super::not_for_me("q7xk2mvp"));
+    }
 }

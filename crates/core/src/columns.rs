@@ -222,4 +222,22 @@ mod tests {
         let fresh: Vec<Column> = parse_columns("").into_iter().map(|c| c.column).collect();
         assert_eq!(fresh, Column::ALL);
     }
+
+    #[test]
+    fn every_column_has_its_own_heading() {
+        assert_eq!(
+            Column::ALL.map(Column::label),
+            [
+                "状態",
+                "優先度",
+                "担当",
+                "期限",
+                "更新",
+                "最後のコメント",
+                "コメント数",
+                "予想工数",
+                "所要時間",
+            ]
+        );
+    }
 }

@@ -1763,4 +1763,122 @@ mod tests {
         let waiting = app.store.repeat_ai_jobs().unwrap();
         assert!(waiting.len() == 1 && !waiting[0].failed);
     }
+
+    fn open_app() -> (tempfile::TempDir, App) {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, _inbox) = channel();
+        let app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
+        (dir, app)
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn what_went_wrong_with_an_errand_is_shown() {
+        let (_dir, mut app) = open_app();
+        app.errands.eyes.key = Arc::new(|_| false);
+        app.after_errand(Err("m8x2qk".into()));
+        assert_eq!(app.notice.as_deref(), Some("m8x2qk"));
+    }
+
+    #[test]
+    fn an_arrow_in_resize_mode_moves_the_border() {
+        let (_dir, mut app) = open_app();
+        app.act(Action::Split(Dir::Right));
+        app.resizing = true;
+        press(&mut app, KeyCode::Left);
+        assert_ne!(app.layout.borders()[0].3, 0.5);
+        assert!(app.resizing);
+    }
+
+    #[test]
+    fn down_goes_one_task_at_a_time_and_space_completes_it() {
+        let (_dir, mut app) = open_app();
+        for title in ["q7xk2m", "v8rk3t", "w4n9zt"] {
+            app.store.add_task_in(None, title).unwrap();
+        }
+        app.note(Ok(()));
+        let at = |app: &App| match app.panes.get(&app.layout.focus()) {
+            Some(Pane::Tasks(list)) => (list.at, list.chosen().map(|t| t.id.clone())),
+            _ => unreachable!(),
+        };
+        press(&mut app, KeyCode::Down);
+        assert_eq!(at(&app).0, 1);
+        press(&mut app, KeyCode::Down);
+        let (row, id) = at(&app);
+        assert_eq!(row, 2);
+        let id = id.unwrap();
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.store.task(&id).unwrap().status, Status::Completed);
+    }
+
+    #[test]
+    fn a_plain_n_is_typed_and_does_not_start_a_new_chat() {
+        let (_dir, mut app) = open_app();
+        let chat = Chat::new("c4", &app.bots[0].id);
+        app.chats.insert("c4".into(), chat);
+        app.panes.insert(
+            0,
+            Pane::Bot {
+                chat: "c4".into(),
+                editor: Editor::default(),
+                back: 0,
+                link: None,
+            },
+        );
+        press(&mut app, KeyCode::Char('n'));
+        let Some(Pane::Bot { chat, editor, .. }) = app.panes.get(&0) else {
+            unreachable!()
+        };
+        assert_eq!((chat.as_str(), editor.text().as_str()), ("c4", "n"));
+    }
+
+    #[test]
+    fn enter_on_the_first_setting_changes_the_dots_and_down_stops_at_the_last() {
+        let (_dir, mut app) = open_app();
+        app.go(Go::Settings);
+        press(&mut app, KeyCode::Enter);
+        let dots = app.store.setting("tui.dots").unwrap();
+        assert_eq!(dots.as_deref(), Some("2x2"));
+        for _ in 0..SETTINGS.len() + 2 {
+            press(&mut app, KeyCode::Down);
+        }
+        let Some(Pane::Settings { at, .. }) = app.panes.get(&0) else {
+            unreachable!()
+        };
+        assert_eq!(*at, SETTINGS.len() - 1);
+    }
+
+    #[test]
+    fn only_a_point_on_the_line_between_panes_is_a_border() {
+        let (_dir, mut app) = open_app();
+        app.act(Action::Split(Dir::Right));
+        app.area = Rect::new(0, 0, 100, 40);
+        assert_eq!(app.border_at(50, 10), Some(Vec::new()));
+        assert_eq!(app.border_at(10, 10), None);
+    }
+
+    #[test]
+    fn a_paste_goes_into_the_setting_being_written() {
+        let (_dir, mut app) = open_app();
+        app.panes.insert(
+            0,
+            Pane::Settings {
+                at: 5,
+                bot: None,
+                editor: Some(Editor::default()),
+            },
+        );
+        app.paste("m8x2");
+        let Some(Pane::Settings {
+            editor: Some(editor),
+            ..
+        }) = app.panes.get(&0)
+        else {
+            unreachable!()
+        };
+        assert_eq!(editor.text(), "m8x2");
+    }
 }

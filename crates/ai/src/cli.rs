@@ -99,3 +99,13 @@ pub fn talks_note(
         )
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_told_of_agent_talks_when_none_were_used() {
+        assert_eq!(talks_note(&[], |_| None), None);
+    }
+}

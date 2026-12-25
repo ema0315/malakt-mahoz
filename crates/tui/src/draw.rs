@@ -1243,4 +1243,145 @@ mod tests {
     fn long_wide_titles_are_cut_inside_the_width() {
         assert_eq!(cut("吾輩は猫である", 9), "吾輩は猫…");
     }
+
+    fn open_app() -> (tempfile::TempDir, App) {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, _inbox) = std::sync::mpsc::channel();
+        let app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
+        (dir, app)
+    }
+
+    fn drawn(width: u16, height: u16, draw: impl FnOnce(&mut Frame)) -> ratatui::buffer::Buffer {
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        let mut screen = ratatui::Terminal::new(backend).unwrap();
+        screen.draw(draw).unwrap();
+        screen.backend().buffer().clone()
+    }
+
+    fn line(buffer: &ratatui::buffer::Buffer, y: u16) -> String {
+        (0..buffer.area.width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect()
+    }
+
+    #[test]
+    fn the_thinking_mark_turns_with_the_time() {
+        let (_dir, mut app) = open_app();
+        let mut chat = Chat::new("c4", &app.bots[0].id);
+        chat.state = State::Thinking;
+        app.tick = 13;
+        assert_eq!(mark(&app, Some(&chat)).content, "⠸");
+    }
+
+    #[test]
+    fn a_long_name_of_a_nested_workspace_leaves_room_for_its_indent() {
+        let (_dir, mut app) = open_app();
+        let top = app.store.create_workspace(None, "k7").unwrap().id;
+        app.store
+            .create_workspace(Some(&top), &"a".repeat(30))
+            .unwrap();
+        app.workspaces = app.store.workspaces().unwrap();
+        let text = shown(&mut app);
+        assert!(text.contains(&format!("{}…", "a".repeat(17))));
+        assert!(!text.contains(&"a".repeat(18)));
+    }
+
+    #[test]
+    fn a_long_bot_name_stays_beside_the_face_inside_the_menu() {
+        let (_dir, mut app) = open_app();
+        app.bots[0].name = "v".repeat(40);
+        let buffer = drawn(100, 60, |frame| all(&mut app, frame));
+        let (spot, _) = app
+            .spots
+            .iter()
+            .find(|(_, spot)| matches!(spot, Spot::Go(Go::Bot(_))))
+            .unwrap();
+        assert_eq!(buffer[(9, spot.y)].symbol(), "v");
+        assert_eq!(buffer[(27, spot.y)].symbol(), "│");
+    }
+
+    #[test]
+    fn the_shown_tab_of_a_pane_without_focus_is_written_in_ink() {
+        let (_dir, mut app) = open_app();
+        let id = app.layout.split(malakt_core::panes::Dir::Right);
+        let query = Editor::default();
+        app.panes.insert(id, Pane::Pick { query, at: 0 });
+        app.sidebar = false;
+        let buffer = drawn(100, 40, |frame| all(&mut app, frame));
+        assert_eq!(buffer[(2, 0)].fg, INK);
+    }
+
+    #[test]
+    fn a_short_choice_list_scrolls_to_the_chosen_one() {
+        let (_dir, app) = open_app();
+        let mut rows = Vec::new();
+        drawn(40, 5, |frame| {
+            rows = pick(&app, frame, frame.area(), &Editor::default(), 3, true);
+        });
+        let shown: Vec<usize> = rows.iter().map(|(_, ix)| *ix).collect();
+        assert_eq!(shown, [2, 3]);
+    }
+
+    #[test]
+    fn a_link_on_the_second_line_is_found_where_it_is_written() {
+        let (rows, _) = linked("k3\nhttps://q7xk2mvp.example", 80, 0, None);
+        assert_eq!(rows[1].links, [(0, 24, 0)]);
+    }
+
+    #[test]
+    fn attached_files_are_named_as_such() {
+        let lines = said(&serde_json::json!({"k": "files", "t": "q7"}), 40);
+        assert_eq!(lines[0].spans[0].content, "[添付] q7");
+    }
+
+    fn talked(app: &App, chat: &Chat) -> ratatui::buffer::Buffer {
+        drawn(40, 30, |frame| {
+            let editor = Editor::default();
+            talk(app, frame, frame.area(), chat, &editor, (0, None), false);
+        })
+    }
+
+    #[test]
+    fn the_face_of_an_empty_chat_starts_one_row_down() {
+        let (_dir, app) = open_app();
+        let buffer = talked(&app, &Chat::new("c4", &app.bots[0].id));
+        assert_eq!(buffer[(14, 0)].bg, Color::Reset);
+        assert_ne!(buffer[(14, 1)].bg, Color::Reset);
+    }
+
+    #[test]
+    fn what_was_said_starts_below_the_face_in_a_tall_chat() {
+        let (_dir, app) = open_app();
+        let mut chat = Chat::new("c4", &app.bots[0].id);
+        chat.push("items", serde_json::json!({"k": "user", "t": "k3"}));
+        let buffer = talked(&app, &chat);
+        assert!(line(&buffer, 4).contains("k3"));
+    }
+
+    #[test]
+    fn a_chosen_link_shows_its_own_keys() {
+        let (_dir, mut app) = open_app();
+        app.panes.insert(
+            0,
+            Pane::Bot {
+                chat: "c4".into(),
+                editor: Editor::default(),
+                back: 0,
+                link: Some(0),
+            },
+        );
+        assert!(shown(&mut app).contains("リンクを開く"));
+    }
+
+    #[test]
+    fn only_the_prefix_label_of_the_foot_is_clickable() {
+        let (_dir, mut app) = open_app();
+        shown(&mut app);
+        let (head, _) = app
+            .spots
+            .iter()
+            .find(|(_, spot)| matches!(spot, Spot::Head))
+            .unwrap();
+        assert_eq!(head.width, 8);
+    }
 }

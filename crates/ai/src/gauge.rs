@@ -702,4 +702,36 @@ mod tests {
         assert!(Plan::ALL.iter().all(|p| Plan::named(p.name()) == Some(*p)));
         assert_eq!(billing(Provider::Local), Billing::Free);
     }
+
+    fn used(input: u64, output: u64, reported: f64) -> UsageRow {
+        UsageRow {
+            day: "2026-11-25".into(),
+            service: "q7xk2mvp".into(),
+            model: "r4tn8wzc".into(),
+            requests: 1,
+            input,
+            output,
+            cache_read: 0,
+            cache_write: 0,
+            reported,
+        }
+    }
+
+    #[test]
+    fn a_row_with_as_many_tokens_in_as_out_is_counted() {
+        assert!(counted(&used(5, 5, 0.)));
+        assert!(!counted(&used(0, 0, 0.)));
+    }
+
+    #[test]
+    fn the_costs_of_one_model_are_added_up() {
+        let rows = [used(0, 0, 2.), used(0, 0, 3.)];
+        let bill = bill(&rows, None, "2026-11-25").unwrap();
+        assert_eq!(bill.models, [("r4tn8wzc".to_owned(), Some(5.))]);
+    }
+
+    #[test]
+    fn the_time_now_is_counted_from_the_unix_epoch() {
+        assert!(now_unix() > 1_700_000_000);
+    }
 }

@@ -358,4 +358,29 @@ mod tests {
             .unwrap();
         assert_eq!(size_of(&shrink_to(&bytes, 96).unwrap()), (30, 10));
     }
+
+    fn png_of(width: u32, height: u32) -> Vec<u8> {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(width, height, image::Rgba([9, 9, 9, 255]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        png.into_inner()
+    }
+
+    #[test]
+    fn a_small_picture_keeps_its_size_as_a_badge() {
+        let badge = badge_png(&png_of(10, 10)).unwrap();
+        let badge = image::load_from_memory(&badge).unwrap();
+        assert_eq!((badge.width(), badge.height()), (10, 10));
+    }
+
+    #[test]
+    fn a_photo_wider_than_asked_is_narrowed() {
+        let path = std::env::temp_dir().join(format!("{}.png", malakt_core::new_id()));
+        std::fs::write(&path, png_of(40, 20)).unwrap();
+        let jpeg = photo(&path, 10);
+        std::fs::remove_file(&path).unwrap();
+        let small = image::load_from_memory(&jpeg.unwrap()).unwrap();
+        assert_eq!((small.width(), small.height()), (10, 5));
+    }
 }

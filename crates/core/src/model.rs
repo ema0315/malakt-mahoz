@@ -875,4 +875,9 @@ mod tests {
         assert!(!is_valid_date("2026-04-31"));
         assert!(!is_valid_date("2026-13-01"));
     }
+
+    #[test]
+    fn drawn_text_leaves_out_markup_and_link_targets() {
+        assert_eq!(drawn("[a](b) c"), [(1, 'a'), (7, 'c')]);
+    }
 }

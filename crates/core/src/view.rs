@@ -2424,4 +2424,9 @@ mod tests {
         assert_eq!(enabled_summary(3, 3, "使う"), "3 件");
         assert_eq!(enabled_summary(3, 1, "使う"), "3 件（使うのは 1 件）");
     }
+
+    #[test]
+    fn one_line_joins_words_with_single_spaces() {
+        assert_eq!(one_line("  q7 \n\t k9 "), "q7 k9");
+    }
 }

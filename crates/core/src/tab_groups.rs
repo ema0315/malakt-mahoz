@@ -244,4 +244,9 @@ mod tests {
         assert_eq!(beside(&groups, &["b2", "q7", "k9"], 1), Some("b2"));
         assert_eq!(beside(&groups, &["q7", "k9"], 1), None);
     }
+
+    #[test]
+    fn a_yellow_group_is_called_yellow() {
+        assert_eq!(color_name("yellow"), "黄");
+    }
 }
