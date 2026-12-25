@@ -1829,7 +1829,7 @@ fn the_runs_of_the_pc_are_listed_and_put_away_from_the_phone(cx: &mut TestAppCon
     let phone = Synced::joined(cx);
     assert_eq!(
         phone.info()["autos"],
-        json!({"autos": [], "apart": [], "tasks": {}})
+        json!({"autos": [], "apart": [], "tasks": {}, "answering": []})
     );
     let list = json!({"op": "screen", "view": "runs"});
     let rows = phone.ask(cx, list.clone()).unwrap()["rows"].take();
@@ -1993,6 +1993,60 @@ fn a_message_from_the_phone_is_answered_by_the_bot_of_the_pc(cx: &mut TestAppCon
         )
         .unwrap();
     assert!(shown.to_string().contains("名前はまだ無い"));
+}
+
+#[gpui_kit::test]
+fn a_comment_from_the_phone_is_answered_by_the_bot_of_the_pc_even_while_the_pc_is_locked(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let id = Arc::new(Mutex::new(String::new()));
+    let task = id.clone();
+    let answers = move |body: &Value, _: &dyn Fn(&str)| {
+        let last = body["messages"].as_array().unwrap().last().unwrap();
+        if last.to_string().contains("tool_result") {
+            return ended("ニャーニャー");
+        }
+        let input = json!({"task_id": *task.lock().unwrap(), "body": "名前はまだ無い"});
+        json!({"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "t1", "name": "add_comment", "input": input}]})
+    };
+    let (_dir, bot) = start_answering(cx, Arc::new(answers));
+    turn_on(cx);
+    make_task(cx, "吾輩は猫である");
+    *id.lock().unwrap() = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        let filter = malakt_core::TaskFilter::default();
+        store.tasks(malakt_core::Scope::All, &filter).unwrap()[0]
+            .id
+            .clone()
+    });
+    let task = id.lock().unwrap().clone();
+    let phone = Synced::joined(cx);
+    let answered = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let store = &db::shared(cx).read(cx).store;
+            let comments = store.comments(&task).unwrap();
+            let by_bot = |c: &&malakt_core::Comment| c.actor.bot_id() == Some(bot.as_str());
+            comments.iter().filter(by_bot).count()
+        })
+    };
+    let say = json!({"op": "act", "act": "comment", "id": task, "body": "@m2c7yd 吾輩は猫である"});
+    phone.ask(cx, say.clone()).unwrap();
+    until(cx, "返事が付く", |cx| answered(cx) == 1);
+    lock(cx);
+    phone.ask(cx, say).unwrap();
+    until(cx, "ロック中も返事が付く", |cx| answered(cx) == 2);
+    assert!(cx.update(|cx| db::locked(cx)));
+    phone.wait(cx, "答え終わる", |info| {
+        info["autos"]["answering"] == json!([])
+    });
+    let sheet = json!({"op": "screen", "view": "task", "id": task});
+    let shown = phone.ask(cx, sheet).unwrap();
+    let rows = shown["timeline"].as_array().unwrap().iter();
+    let bodies = rows.filter(|row| row["who"]["id"] == bot.as_str());
+    let bodies: Vec<_> = bodies.map(|row| &row["body"]).collect();
+    assert_eq!(bodies, ["名前はまだ無い"; 2]);
 }
 
 fn mind(bot: &str, chat: &str, more: Value) -> Value {

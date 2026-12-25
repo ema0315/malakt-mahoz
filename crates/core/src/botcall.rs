@@ -2,8 +2,11 @@ use crate::actor::Actor;
 use crate::bots::AiBot;
 use crate::mention::handle;
 use crate::model::{Comment, Id, Person};
+use crate::store::Store;
 
 const HONORIFICS: [&str; 6] = ["さん", "くん", "君", "ちゃん", "さま", "様"];
+
+pub const NOT_FOR_ME: &str = "NONE";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
@@ -18,12 +21,23 @@ pub struct Call {
     pub thread: Option<Id>,
 }
 
-pub fn calls(
-    comment: &Comment,
-    comments: &[Comment],
-    bots: &[AiBot],
-    people: &[Person],
-) -> Vec<Call> {
+pub fn called_by(store: &Store, comment: &Comment) -> crate::Result<Vec<Call>> {
+    Ok(calls(
+        comment,
+        &store.comments(&comment.task_id)?,
+        &store.ai_bots()?,
+        &store.people()?,
+    ))
+}
+
+pub fn not_for_me(reply: &str) -> bool {
+    reply
+        .trim()
+        .trim_matches(|c: char| c.is_ascii_punctuation() || "。．".contains(c))
+        .eq_ignore_ascii_case(NOT_FOR_ME)
+}
+
+fn calls(comment: &Comment, comments: &[Comment], bots: &[AiBot], people: &[Person]) -> Vec<Call> {
     if comment.actor != Actor::Me {
         return Vec::new();
     }
