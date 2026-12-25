@@ -4,6 +4,7 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose' version '2.1.21'
 }
 
+def appVersion = providers.gradleProperty('appVersion').getOrElse('1.0.1')
 def abi = providers.gradleProperty('abi').getOrElse('arm64-v8a')
 layout.buildDirectory.set(file('../../../target/mobile-android/build'))
 
@@ -15,8 +16,8 @@ android {
         minSdk 26
         targetSdk 35
         ndk { abiFilters.add(abi) }
-        versionCode 11
-        versionName '0.2'
+        versionCode appVersion.tokenize('.').last().toInteger()
+        versionName appVersion
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     sourceSets {

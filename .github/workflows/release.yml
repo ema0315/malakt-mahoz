@@ -1,13 +1,20 @@
 name: リリース
 
 on:
-  push:
-    branches: [main]
-    paths: [Cargo.toml]
   workflow_dispatch:
+    inputs:
+      after:
+        description: 終わるのを待つ実行
+        type: string
+
+env:
+  AUTO_RELEASE: 'off'
 
 permissions:
   contents: write
+  actions: read
+  issues: read
+  pull-requests: read
 
 concurrency:
   group: release
@@ -24,12 +31,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
+      - if: inputs.after
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.after }}
+        run: |
+          for _ in $(seq 24); do
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .status)" = completed ] && break
+            sleep 5
+          done
       - id: version
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
         run: sh scripts/release-decision.sh
 
   build:
@@ -48,7 +63,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - run: mise run test
+      - shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: sh scripts/version.sh write "$VERSION"
       - run: mise run dist
       - name: まとめる
         shell: bash

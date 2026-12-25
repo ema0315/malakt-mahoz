@@ -115,3 +115,15 @@ jobs:
       - name: 落ちたときもキャッシュを残す
         if: failure()
         run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+  release:
+    name: リリースするか確かめる
+    needs: [android-device, android]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" -f ref=main -f "inputs[after]=$GITHUB_RUN_ID"
