@@ -1,5 +1,5 @@
 use super::{invalid, Result, Store, Value, Values};
-use malakt_core::catch::{self, CatchPatch, Caught, Source};
+use malakt_core::catch::{self, CatchPatch, Caught, Hearing, Source};
 use serde_json::json;
 use std::{
     collections::HashMap,
@@ -64,15 +64,11 @@ pub(super) fn run(s: &mut Store, command: &str, values: &Values) -> Result<Value
                 body: get("body").into(),
             }
             .clean();
-            if !item.text().is_empty() {
-                if let Some(rule) = s.catch_match(&item)? {
-                    let jobs = s.catch_jobs()?;
-                    if !jobs.iter().any(|j| j.caught == item) {
-                        s.push_catch(&rule, &item)?;
-                        changed = true;
-                    }
-                } else {
-                    missed_one = miss(s, &item);
+            if !s.catch_jobs()?.iter().any(|j| j.caught == item) {
+                match s.hear_catch(&item)? {
+                    Hearing::Fits(_) => changed = true,
+                    Hearing::Missed(item) => missed_one = miss(s, &item),
+                    Hearing::Empty => {}
                 }
             }
         }

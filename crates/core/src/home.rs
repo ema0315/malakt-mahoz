@@ -2,6 +2,8 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+pub const APP_NAME: &str = "Malakt Mahoz";
+pub const APP_ID: &str = "io.github.ema0315.malakt-mahoz";
 pub const ENV: &str = "MALAKT_MAHOZ_PROFILE";
 pub const ENV_DATA: &str = "MALAKT_MAHOZ_DATA";
 pub const ENV_DB: &str = "MALAKT_MAHOZ_DB";

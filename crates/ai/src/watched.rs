@@ -62,6 +62,12 @@ pub fn last(store: &Store) -> Option<i64> {
     at.and_then(|at| at.parse().ok())
 }
 
+pub fn start(store: &mut Store, now: i64) -> malakt_core::Result<Option<i64>> {
+    let before = last(store);
+    store.set_setting(LAST, Some(&now.to_string()))?;
+    Ok(before)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Watched {
     GitHub(github::Link),

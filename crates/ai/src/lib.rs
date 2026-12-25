@@ -11,6 +11,7 @@ pub mod app_summary;
 pub mod artifact;
 #[cfg(feature = "desktop")]
 pub mod chatgpt;
+pub mod check;
 pub mod cli;
 #[cfg(feature = "files")]
 pub mod compact;

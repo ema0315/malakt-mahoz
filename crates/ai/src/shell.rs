@@ -1547,6 +1547,33 @@ fn run_via(via: &Via, spec: &Spec) -> std::io::Result<(Option<i32>, String, Stri
     }
 }
 
+const QUIET_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+pub fn quiet_stdout(spec: &Spec) -> Option<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = spawn(spec, move |event| {
+        let _ = tx.send(event);
+    })
+    .ok()?;
+    let until = std::time::Instant::now() + QUIET_LIMIT;
+    let mut stdout = String::new();
+    loop {
+        match rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+            Ok(Event::Stdout(line)) => {
+                stdout.push_str(&line);
+                stdout.push('\n');
+            }
+            Ok(Event::Stderr(_)) => {}
+            Ok(Event::Exit(Some(0))) => return Some(stdout),
+            Ok(Event::Exit(_)) => return None,
+            Err(_) => {
+                let _ = handle.kill();
+                return None;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod fake;
 

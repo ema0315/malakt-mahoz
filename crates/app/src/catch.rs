@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::*;
 use malakt_catch::{Failure, Heard, Listener, Sink};
-use malakt_core::catch::{Caught, Source};
+use malakt_core::catch::{Caught, Hearing, Source};
 use malakt_core::settings::{Switch, CATCH_BROWSER, CATCH_OS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -452,25 +452,22 @@ impl Catcher {
     }
 
     fn heard(&mut self, caught: Caught, cx: &mut Context<Self>) {
-        let caught = caught.clean();
-        if caught.title.is_empty() && caught.body.is_empty() {
-            return;
-        }
         let result = db::shared(cx).update(cx, |db, cx| {
-            let rule = db.store.catch_match(&caught)?;
-            match &rule {
-                Some(rule) => {
-                    db.store.push_catch(rule, &caught)?;
-                    cx.notify();
+            let hearing = db.store.hear_catch(&caught)?;
+            match &hearing {
+                Hearing::Fits(_) => cx.notify(),
+                Hearing::Missed(caught) => {
+                    malakt_mobile::missed_notice(&db.store, caught);
                 }
-                None => {
-                    malakt_mobile::missed_notice(&db.store, &caught);
-                }
+                Hearing::Empty => {}
             }
-            Ok::<_, malakt_core::Error>(rule)
+            Ok::<_, malakt_core::Error>(hearing)
         });
+        let caught = caught.clean();
         let rule = match result {
-            Ok(rule) => rule.map(|r| r.name),
+            Ok(Hearing::Empty) => return,
+            Ok(Hearing::Fits(rule)) => Some(rule.name),
+            Ok(Hearing::Missed(_)) => None,
             Err(e) => {
                 self.error =
                     Some(format!("「{}」の通知をルールに通せませんでした: {e}", caught.app).into());

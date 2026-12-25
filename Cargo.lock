@@ -6590,6 +6590,7 @@ dependencies = [
  "getrandom 0.3.4",
  "image",
  "malakt-ai",
+ "malakt-catch",
  "malakt-core",
  "malakt-passkey",
  "malakt-term",
