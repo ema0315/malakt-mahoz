@@ -6,6 +6,8 @@ use anyhow::{anyhow, bail, ensure, Context};
 use malakt_ai::{link::github::parse_link, pr};
 use malakt_core::{
     download, lock, now_ms,
+    pulse::{check_in_key, Pulse},
+    routine::Next,
     timing::{PrJob, PrTimes},
     view,
 };
@@ -204,11 +206,8 @@ fn daily(
 ) -> Result<Value> {
     let (day, time) = now.split_once(' ').context("時刻を取得できません")?;
     for bot in s.ai_bots()? {
-        let key = format!("ai.bot.check_in.{}", bot.id);
-        if !bot.check_in.as_deref().is_some_and(|at| at <= time)
-            || !enabled(s, &format!("mobile.daily.{}", bot.id))?
-            || s.setting(&key)?.is_some_and(|last| last.as_str() >= day)
-        {
+        let key = check_in_key(&bot.id);
+        if !enabled(s, &format!("mobile.daily.{}", bot.id))? || !s.check_in_due(&bot, day, time)? {
             continue;
         }
         as_bot(&mut v, &bot.id)?;
@@ -329,13 +328,8 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
         "settings" => Ok(jobs(s)?),
         "tick" => {
             let now = view::now();
-            let repeats = s.sweep_repeats(&now)?;
-            let schedules = s.sweep_schedules(&now)?;
-            let seconds = now_ms() / 1000;
-            let due = s.sweep_due_alerts(seconds)?.made;
-            let expired = s.expire_notices(seconds)?.deleted;
-            let made = repeats.len() + schedules.len() + due + expired;
-            Ok(json!({"changed":made > 0}))
+            let changed = Pulse::default().beat(s, &now, now_ms() / 1000)?;
+            Ok(json!({ "changed": changed }))
         }
         "icon" => {
             validate(&v)?;
@@ -365,15 +359,18 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
         }
         "routine" => {
             let now = view::now();
-            let next = s
-                .all_routines()?
-                .into_iter()
-                .filter(|r| r.enabled && r.next_at <= now && !r.prompt.trim().is_empty())
-                .min_by_key(|r| r.next_at.clone());
-            let Some(r) = next else { return Ok(json!({})) };
+            let next = lock::write_while_unlocked(s, |s| s.next_routine(&now))?;
+            let (r, asked) = match next {
+                Some(Next::Asked(r)) => (r, true),
+                Some(Next::Due(r)) => (r, false),
+                None => return Ok(json!({})),
+            };
             as_bot(&mut v, &r.bot_id)?;
             validate(&v)?;
             let draft = open(s, &r.bot_id, None, None, Some(&r.id))?;
+            if asked && !lock::write_while_unlocked(s, |s| s.take_asked_routine(&r.id))? {
+                return Ok(json!({}));
+            }
             alone(s, draft, &v, r.prompt, &agent)?;
             Ok(
                 json!({"changed":true,"message":format!("「{}」を実行しました。bot で会話を確認できます",r.name)}),
@@ -708,9 +705,14 @@ mod tests {
             )
             .unwrap();
         assert_eq!(job(&mut s, "routine", Values::new()).unwrap(), json!({}));
+        assert!(s.routine(&routine.id).unwrap().next_at > routine.next_at);
         s.update_routine(
             &routine.id,
             &RoutinePatch {
+                rule: Some(malakt_core::repeat::Rule {
+                    time: Some("00:01".into()),
+                    ..rule
+                }),
                 prompt: Some("吾輩は猫である。".into()),
                 ..Default::default()
             },
@@ -728,6 +730,32 @@ mod tests {
         ]);
         let asked = job(&mut s, "routine", own).unwrap_err();
         assert!(asked.to_string().contains("接続先を登録"), "{asked}");
+    }
+
+    #[test]
+    fn a_routine_asked_to_run_now_is_started_before_its_time() {
+        use malakt_core::routine::RoutinePatch;
+        let mut s = Store::open_in_memory().unwrap();
+        let now = view::now();
+        let routine = s
+            .create_routine(None, None, "k3vn8rtc", None, &now)
+            .unwrap();
+        let patch = RoutinePatch {
+            prompt: Some("吾輩は猫である。".into()),
+            ..Default::default()
+        };
+        s.update_routine(&routine.id, &patch, &now).unwrap();
+        s.run_routine_now(&routine.id).unwrap();
+        let values = || {
+            Values::from([
+                ("endpoint".into(), "https://127.0.0.1:9".into()),
+                ("model".into(), "j62uaz".into()),
+                ("token".into(), "c44vwx".into()),
+            ])
+        };
+        let _ = job(&mut s, "routine", values());
+        assert!(!s.take_asked_routine(&routine.id).unwrap());
+        assert_eq!(job(&mut s, "routine", values()).unwrap(), json!({}));
     }
 
     #[test]
