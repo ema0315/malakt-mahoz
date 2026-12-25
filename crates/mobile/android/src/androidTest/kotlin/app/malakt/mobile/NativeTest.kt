@@ -79,6 +79,7 @@ open class NativeTest {
         override fun before() {
             prefs.edit().putString("current", mine).putString("names", json(mine to "q8ab5n").toString()).commit()
             Main.holdHttp(true)
+            Main.offersAi = false
         }
     }
     private val ui = createAndroidComposeRule<Main>()
@@ -3430,5 +3431,33 @@ open class NativeTest {
         assertFalse(shown("calendar-sync"))
         assertEquals(1, tasks().size)
         assertEquals(1, events(resolver, calendar).size)
+    }
+
+    private fun promoted(): Boolean {
+        on { offerAi() }
+        return shown("ai-promo-open")
+    }
+
+    @Test fun theAiPromoOpensTheChatUntilItIsHidden() {
+        assertTrue(promoted())
+        capture("ai-promo")
+        tap("ai-promo-open")
+        until { m.window.place.kind == "bot" }
+        assertFalse(promoted())
+        on { window.go(Place("home")) }
+        assertTrue(promoted())
+        tap("ai-promo-never")
+        until { m.base.optBoolean("aiPromoHidden") }
+        tap("ai-promo-cancel")
+        assertFalse(promoted())
+        hidePromo(false)
+        assertTrue(promoted())
+        tap("ai-promo-local")
+        until { m.window.place.kind == "bot" && Seat(m).served().id == "local" }
+    }
+
+    private fun hidePromo(on: Boolean) {
+        change("hide_ai_promo", "on" to on)
+        until { m.base.optBoolean("aiPromoHidden") == on }
     }
 }

@@ -93,6 +93,7 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var active = 0
     var window: Window { windows[min(max(active, 0), windows.count - 1)] }
     @Published var naming = ""
+    var promoting = false
     @Published private(set) var checking = false
     private(set) var why = ""
     @Published private(set) var shortcuts: [String: String]
@@ -295,6 +296,7 @@ private let earlierKeys: [String: String] = [
             keepSeats(moved)
             for talk in talks.values where !talk.running { talk.repick() }
         }
+        promoteAi()
         if hasAlerts { try await tellNews() }
     }
 

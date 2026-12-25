@@ -46,6 +46,17 @@ fn the_shell_lists_workspaces_under_their_parents_with_the_bots() {
 }
 
 #[test]
+fn the_ai_promo_is_hidden_and_shown_again() {
+    let mut s = store();
+    let hidden = |s: &mut Store| see(s, json!({"view":"base"}))["aiPromoHidden"].clone();
+    assert_eq!(hidden(&mut s), false);
+    for on in [true, false] {
+        act(&mut s, json!({"act":"hide_ai_promo","on":on}));
+        assert_eq!(hidden(&mut s), on);
+    }
+}
+
+#[test]
 fn home_shows_the_near_due_dates_and_the_top_workspaces() {
     let mut s = store();
     let space = s.create_workspace(None, "q7xk2m").unwrap();
