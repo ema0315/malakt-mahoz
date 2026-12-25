@@ -4,9 +4,6 @@ inputs:
   cache-prefix:
     description: Rust のキャッシュのキーの頭。変えると、そのジョブは前のキャッシュを使わずにビルドし直す
     default: v0-rust
-  phone:
-    description: 手元の Mac で確かめる iPhone のツール。device か iOS のバージョン
-    default: ''
 outputs:
   cache-hit:
     description: Rust のキャッシュが完全に一致したら true
@@ -14,12 +11,6 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: 手元の Mac に要るものがそろっているか確かめる
-      if: runner.os == 'macOS' && runner.environment == 'self-hosted'
-      shell: bash
-      env:
-        PHONE: ${{ inputs.phone }}
-      run: sh scripts/mac-runner.sh "$PHONE"
     - name: Linux のライブラリを入れる
       if: runner.os == 'Linux'
       shell: bash
@@ -34,8 +25,6 @@ runs:
       shell: bash
       run: choco install unzip -y --no-progress
     - uses: jdx/mise-action@v4
-      with:
-        cache: ${{ runner.environment != 'self-hosted' }}
     - name: rustfmt と clippy を入れる
       shell: bash
       run: mise exec -- rustup component add rustfmt clippy
@@ -52,7 +41,6 @@ runs:
         git ls-tree HEAD vendor/ > target/vendor-key/rust-toolchain
     - uses: Swatinem/rust-cache@v2
       id: cache
-      if: runner.environment != 'self-hosted'
       with:
         prefix-key: ${{ inputs.cache-prefix }}
         workspaces: |
@@ -62,7 +50,6 @@ runs:
         cache-on-failure: true
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - name: 変わっていないベンダーのクレートを使い回す
-      if: runner.environment != 'self-hosted'
       shell: bash
       run: sh scripts/vendor-cache.sh
     - name: 取り消されたときはキャッシュを残さない
