@@ -11,7 +11,7 @@ extension Mobile {
         promoting = false
         do { _ = try connections.read(profile) } catch { return }
         guard !mirrored, !base.flag("aiPromoHidden"), window.place.kind != "bot", !Seat(m: self).served().ready else { return }
-        layers.dialog("AI で楽々タスク管理") { [self] layer in Promo(m: self, layer: layer) }
+        layers.dialog("あなただけのボットです") { [self] layer in Promo(m: self, layer: layer) }
     }
 }
 
