@@ -271,6 +271,11 @@ impl Db {
         self.store.holder().is_ok_and(|holder| holder.is_some())
     }
 
+    fn unsent(&self) -> bool {
+        let unsent = |s: &Store| Ok::<_, malakt_core::Error>(s.lent()? && s.unsent()?);
+        unsent(&self.store).unwrap_or_default()
+    }
+
     pub fn changed_outside(&mut self) -> bool {
         let version = self.store.data_version().unwrap_or(self.data_version);
         let changed = std::mem::replace(&mut self.data_version, version) != version;
@@ -511,7 +516,8 @@ pub fn watch(cx: &mut App) {
                     let repeated = !db.remote && db.sweep_repeats(&malakt_core::view::now());
                     let expired = db.expire_notices(unix_now());
                     let outside = db.changed_outside();
-                    if outside || new_day || alert_due || repeated || expired {
+                    let unsent = !db.remote && db.unsent();
+                    if outside || new_day || alert_due || repeated || expired || unsent {
                         cx.notify();
                     }
                     outside

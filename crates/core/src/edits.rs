@@ -648,6 +648,19 @@ mod tests {
     }
 
     #[test]
+    fn chats_of_the_phone_are_not_changed_by_the_list_the_pc_holds() {
+        let mut two = two();
+        two.phone.set_setting("ai.chats", Some("[1]")).unwrap();
+        two.sync();
+        for key in ["ai.chats", "ai.threads", "ai.chat.k92cvb"] {
+            assert!(two.pc.set_setting(key, Some("[]")).is_err());
+        }
+        two.sync();
+        let chats = two.phone.setting("ai.chats").unwrap();
+        assert_eq!(chats.as_deref(), Some("[1]"));
+    }
+
+    #[test]
     fn the_pc_changes_nothing_after_the_phone_left() {
         let mut two = two();
         two.pc.set_setting(LENT, None).unwrap();

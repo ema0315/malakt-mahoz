@@ -57,6 +57,7 @@ const OWN: [&str; 42] = [
     "app_look.changed",
     "theme.changed",
 ];
+const TALKS: [&str; 3] = ["ai.chats", "ai.chat.*", "ai.threads"];
 const OPEN: [&str; 4] = ["outbox", "phones", "settings", "task_log"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,9 +83,16 @@ fn installed(conn: &Connection) -> rusqlite::Result<bool> {
     found.exists([])
 }
 
+fn any_key(keys: &[&str], row: &str) -> String {
+    let keys: Vec<String> = keys
+        .iter()
+        .map(|key| format!("{row}.key GLOB '{key}'"))
+        .collect();
+    keys.join(" OR ")
+}
+
 fn own_keys(row: &str) -> String {
-    OWN.map(|own| format!("{row}.key GLOB '{own}'"))
-        .join(" OR ")
+    any_key(&OWN, row)
 }
 
 fn records(conn: &Connection, table: &str, own: &str) -> rusqlite::Result<[(String, String); 3]> {
@@ -158,9 +166,10 @@ fn triggers(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     }
     for (event, row) in [("INSERT", "new"), ("UPDATE", "new"), ("DELETE", "old")] {
         let own = own_keys(row);
+        let talks = any_key(&TALKS, row);
         all.push((
             format!("held_settings_{event}"),
-            format!("AFTER {event} ON main.settings WHEN NOT ({own}) AND NOT {lent} {stop}"),
+            format!("AFTER {event} ON main.settings WHEN NOT ({own}) AND (NOT {lent} OR {talks}) {stop}"),
         ));
     }
     all.extend(records(conn, "settings", &own_keys("new"))?);
