@@ -228,12 +228,21 @@ pub(crate) fn keep(s: &mut Store, owner: Owner, field: &str, path: &Path) -> Res
     Ok(())
 }
 
-pub(crate) fn sound(s: &Store, owner: Owner, field: &str) -> Result<Vec<u8>> {
-    let style = s.clock_style(owner)?;
-    let key = match field {
-        "break_sound" => style.break_sound,
-        _ => style.sound,
+pub(crate) fn sound_name(s: &Store, owner: Owner, field: &str) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let key = crate::native::end_sound(s, owner, field)?;
+    if key.is_empty() {
+        return Ok(key);
+    }
+    let path = match key == LOCAL {
+        true => s.setting(&path_key(owner, field))?.unwrap_or_default(),
+        false => String::new(),
     };
+    Ok(format!("{:x}", Sha256::digest(format!("{key}\n{path}"))))
+}
+
+pub(crate) fn sound(s: &Store, owner: Owner, field: &str) -> Result<Vec<u8>> {
+    let key = crate::native::end_sound(s, owner, field)?;
     if key == LOCAL {
         let path = s
             .setting(&path_key(owner, field))?

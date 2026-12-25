@@ -236,7 +236,7 @@ private fun ChipLook(m: Mobile, chip: JSONObject, high: Dp, look: TextStyle) {
         Txt(chip.text("text"), Modifier.weight(1f, fill = false), size, lines = 1, leading = 1.25f)
         if (face.optBoolean("main")) MainStar()
     } else Row(
-        Modifier.height(high).press("chip:${chip.text("text")}", base = C.background, corner = Round.md) { chip.optJSONObject("go")?.let(m::go) }
+        Modifier.height(high).press("chip:${chip.text("text")}", base = C.background, corner = Round.md) { chip.optJSONObject("go")?.let { m.go(it) } }
             .edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(horizontal = s(1.5f)),
         Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {

@@ -328,6 +328,7 @@ impl Remote {
             this.reload(cx);
             this.lock_changed(cx);
             this.changed(cx);
+            this.follow_autos(cx);
         })
         .detach();
         cx.observe(&term::shared(cx), |this, _, cx| this.tell_later(cx))

@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 use std::{fs::File, io::Write, path::Path};
 
 const GROUND: &str = "body{margin:0;background:var(--bg);";
-const FITS: &str = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">";
+const FITS: &str =
+    "<meta data-malakt-own name=\"viewport\" content=\"width=device-width,initial-scale=1\">";
 
 pub(super) fn open(s: &Store, id: &str, n: Option<i64>) -> Result<Value> {
     let shown = s.artifact(id)?;
@@ -32,6 +33,21 @@ pub(super) fn open(s: &Store, id: &str, n: Option<i64>) -> Result<Value> {
     }))
 }
 
+fn doctype_end(text: &str) -> usize {
+    let mut rest = text.trim_start_matches('\u{feff}').trim_start();
+    while let Some(comment) = rest.strip_prefix("<!--") {
+        let Some((_, after)) = comment.split_once("-->") else {
+            return 0;
+        };
+        rest = after.trim_start();
+    }
+    let kind = rest.get(..9).unwrap_or_default();
+    match rest.find('>') {
+        Some(end) if kind.eq_ignore_ascii_case("<!doctype") => text.len() - rest.len() + end + 1,
+        _ => 0,
+    }
+}
+
 fn fitted(html: Vec<u8>) -> Vec<u8> {
     let Ok(text) = String::from_utf8(html) else {
         return Vec::new();
@@ -41,7 +57,10 @@ fn fitted(html: Vec<u8>) -> Vec<u8> {
     }
     match text.find("<head>").map(|at| at + "<head>".len()) {
         Some(at) => format!("{}{FITS}{}", &text[..at], &text[at..]).into_bytes(),
-        None => format!("{FITS}{text}").into_bytes(),
+        None => {
+            let (kind, rest) = text.split_at(doctype_end(&text));
+            format!("{kind}{FITS}{rest}").into_bytes()
+        }
     }
 }
 
@@ -120,4 +139,24 @@ pub(super) fn link(s: &Store, url: &str) -> Value {
     let web = ["https://", "http://", "mailto:"];
     let web = web.iter().any(|start| url.starts_with(start));
     json!({"go":web.then_some("url"),"url":url})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_keeps_its_doctype_first_when_it_is_fitted_to_the_phone() {
+        let shown = |html: &str| String::from_utf8(fitted(html.into())).unwrap();
+        assert_eq!(
+            shown("<!DOCTYPE html>\n<html><body>q7xk2m</body></html>"),
+            format!("<!DOCTYPE html>{FITS}\n<html><body>q7xk2m</body></html>")
+        );
+        assert_eq!(
+            shown("<!-- t4hz9w -->\n<!doctype html><p>q7xk2m</p>"),
+            format!("<!-- t4hz9w -->\n<!doctype html>{FITS}<p>q7xk2m</p>")
+        );
+        assert_eq!(shown("<p>q7xk2m</p>"), format!("{FITS}<p>q7xk2m</p>"));
+        assert!(FITS.contains("data-malakt-own"));
+    }
 }

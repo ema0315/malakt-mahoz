@@ -127,7 +127,8 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
     var toggle = 0
     var direct = false
     private var quiet = false
-    private var draft: Record?
+    private var directKey: String { "direct:\(id)" }
+    private var left = false
     private var key: String { "artifact:\(id)" }
 
     init(_ m: Mobile, _ id: String) {
@@ -183,9 +184,18 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
         return (said, try Data(contentsOf: file))
     }
 
+    func moved(_ edits: Bool) {
+        if edits { left = false } else if editing {
+            left = true
+            m.drafts[directKey] = ""
+        }
+        if editing != edits { editing = edits }
+    }
+
     func say(_ path: String, _ text: String) async throws -> String {
-        let said = try await m.send(native("page_say", ["host": shown?.text("host"), "at": path, "text": text, "draft": draft]))
-        if said["draft"] != nil { draft = said["draft"] as? Record }
+        let kept = m.drafts[directKey]
+        let said = try await m.send(native("page_say", ["host": shown?.text("host"), "at": path, "text": text, "draft": kept.isEmpty ? nil : try parsed(kept)]))
+        if said["draft"] != nil, !left { m.drafts[directKey] = (said["draft"] as? Record).map(line) ?? "" }
         if said["copy"] != nil { m.copy(said.text("copy"), "コピーしました。") }
         if said.flag("wrote") {
             quiet = said.flag("quiet")
@@ -441,8 +451,7 @@ private let port = "window.ipc = { postMessage: (text) => window.webkit.messageH
             let path = web.url.map(encoded)
             Task { @MainActor in
                 guard let self else { return }
-                let editing = path == self.shown.text("edit")
-                if self.page.editing != editing { self.page.editing = editing }
+                if let path { self.page.moved(path == self.shown.text("edit")) }
             }
         }
     }

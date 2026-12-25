@@ -402,8 +402,28 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     suspend fun updateAlarms(enabled: Boolean) {
         val target = profile
-        val rows = if (enabled) send(native("alerts"), target).rows("alerts") else emptyList()
+        val rows = if (enabled) send(native("alerts"), target).rows("alerts").map { voiced(it, target) } else emptyList()
         withContext(Dispatchers.IO) { Alerts.apply(getApplication(), target, rows) }
+    }
+
+    private suspend fun voiced(row: JSONObject, target: String): JSONObject {
+        if (!row.has("sound")) return row.with("sound" to Alerts.USUAL)
+        val name = row.text("sound")
+        if (name.isEmpty()) return row
+        val file = File(Alerts.sounds(getApplication(), target), name)
+        if (!file.exists()) {
+            val made = File(file.parentFile, UUID.randomUUID().toString())
+            try {
+                withContext(Dispatchers.IO) { made.parentFile?.mkdirs() }
+                send(native("clock_sound", "owner" to row.text("owner"), "field" to row.text("field"), "path" to made.absolutePath), target)
+                check(made.renameTo(file))
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                made.delete()
+                return row.with("sound" to Alerts.USUAL)
+            }
+        }
+        return row.with("sound" to file.absolutePath)
     }
 
     fun schedule(enabled: Boolean) = run {

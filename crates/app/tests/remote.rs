@@ -1885,6 +1885,14 @@ fn what_the_ai_did_to_a_task_is_shown_and_undone_from_the_phone(cx: &mut TestApp
         json!({"kind": "track", "why": "API キーがありません"})
     );
     assert_eq!(tasks[&id]["tracked"], "0% → 60%");
+    for (percent, told) in [(80, Value::Null), (60, json!("0% → 60%"))] {
+        let set = json!({"op": "act", "act": "percent", "id": id, "value": percent});
+        phone.ask(cx, set).unwrap();
+        phone
+            .ask(cx, json!({"op": "screen", "view": "base"}))
+            .unwrap();
+        assert_eq!(phone.info()["autos"]["tasks"][&id]["tracked"], told);
+    }
     let undo = json!({"op": "native", "action": "handed", "command": "undo", "id": id});
     phone.ask(cx, undo).unwrap();
     let sheet = json!({"op": "screen", "view": "task", "id": id});
