@@ -16,7 +16,7 @@
 - main やスタックを取り込む（rebase、merge）コミットでは、衝突を直したときも、コミットの前の確認は走らない。
 - テストを消す・`#[ignore]` にする・確かめる中身を弱めて通す、はしない。落ちたら原因を直す。
 - push の前に、このブランチを書き始めたあとで main かスタックに入った行を消していないかも確かめる（`.githooks/main-drops`）。衝突を解くときに、先にマージされた PR の変更を自分の古い形で上書きしないため。止まったら消した行を見直し、わざと消したときだけ `MALAKT_MAIN_DROPS=ok` を付けて push する。
-- `cargo check` は、main と同じコード（docs・ワークフロー・フック・`crates/*/tests`・直下の Markdown だけの変更）と、前に通ったコードでは飛ばす。ビルドの置き場所は `target/check` で、アプリのビルドとは分ける。
+- `cargo check` は、main か 1 つ前のコミットと同じコード（docs・ワークフロー・フック・`crates/*/tests`・直下の Markdown だけの変更）と、前に通ったコードでは飛ばす。ビルドの置き場所は `target/check` で、アプリのビルドとは分ける。
 - `cfg!(windows)`・`cfg(target_os = …)` の分岐を足す・変えたときは、マージのあとに main の CI で全部の OS の結果を見る。OS で変わる既定（`extensions::Support` のような global）は、テストで両方の値を置いて確かめる。
 
 ## プルリクエストはスタックに溜める
