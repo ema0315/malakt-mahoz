@@ -205,10 +205,7 @@ impl<'a> Ctx<'a> {
     }
 
     pub fn person_name(&self, id: &str) -> String {
-        self.people
-            .iter()
-            .find(|p| p.id == id)
-            .map_or_else(|| "（不明）".into(), |p| p.name.clone())
+        view::person_name(&self.people, id).to_owned()
     }
 
     pub fn space(&self, id: &str) -> Option<&Workspace> {

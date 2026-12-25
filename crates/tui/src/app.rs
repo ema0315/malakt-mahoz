@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
@@ -15,9 +15,7 @@ use malakt_core::chats;
 use malakt_core::folders::Home;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::pulse::Pulse;
-use malakt_core::{
-    door, home, lock, search, view, Comment, Person, Scope, Status, Store, Task, Workspace,
-};
+use malakt_core::{door, home, lock, view, Comment, Person, Scope, Status, Store, Task, Workspace};
 use malakt_term::keys::{Action as Press, Button};
 use malakt_term::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -80,12 +78,28 @@ pub enum Typing {
     Comment,
 }
 
+pub enum Entry {
+    Folder {
+        id: String,
+        name: String,
+        depth: usize,
+        count: usize,
+        open: bool,
+    },
+    Task {
+        task: Arc<Task>,
+        depth: usize,
+    },
+}
+
 pub struct TaskList {
     pub place: Place,
-    pub tasks: Vec<Arc<Task>>,
+    pub rows: Vec<Entry>,
+    pub empty: &'static str,
+    folded_out: HashSet<String>,
     pub at: usize,
     pub query: view::ListQuery,
-    index: search::Index,
+    listing: view::Listing,
     pub typing: Typing,
     pub editor: Editor,
     pub open: Option<(Task, Vec<Comment>)>,
@@ -885,12 +899,12 @@ impl App {
             KeyCode::Char('c') if list.open.is_some() => list.typing = Typing::Comment,
             KeyCode::Up | KeyCode::Char('k') => list.at = list.at.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => {
-                list.at = (list.at + 1).min(list.tasks.len().saturating_sub(1));
+                list.at = (list.at + 1).min(list.rows.len().saturating_sub(1));
             }
             KeyCode::Char('a') => list.typing = Typing::Task,
             KeyCode::Char('/') => list.typing = Typing::Search,
             KeyCode::Char('o') => {
-                if let Some(task) = list.tasks.get(list.at) {
+                if let Some(task) = list.chosen() {
                     let url = malakt_core::tasklink::url(&task.id);
                     self.open_link(&url);
                 }
@@ -905,12 +919,10 @@ impl App {
                 list.at = 0;
             }
             KeyCode::Enter => {
-                if let Some(task) = list.tasks.get(list.at).cloned() {
-                    list.open = Some(((*task).clone(), Vec::new()));
-                }
+                list.enter_row();
             }
             KeyCode::Char(c @ (' ' | 's')) => {
-                let Some(task) = list.tasks.get(list.at) else {
+                let Some(task) = list.chosen() else {
                     return;
                 };
                 let status = match (c, task.status) {
@@ -1218,7 +1230,7 @@ impl App {
                         };
                     }
                     Some(Pane::Tasks(list)) => {
-                        let last = list.tasks.len().saturating_sub(1);
+                        let last = list.rows.len().saturating_sub(1);
                         list.at = if up {
                             list.at.saturating_sub(1)
                         } else {
@@ -1381,20 +1393,43 @@ impl TaskList {
     fn of(place: Place) -> Self {
         Self {
             place,
-            tasks: Vec::new(),
+            rows: Vec::new(),
+            empty: "",
+            folded_out: HashSet::new(),
             at: 0,
             query: view::ListQuery::default(),
-            index: search::Index::default(),
+            listing: view::Listing::default(),
             typing: Typing::None,
             editor: Editor::default(),
             open: None,
         }
     }
 
+    fn chosen(&self) -> Option<Arc<Task>> {
+        match self.rows.get(self.at)? {
+            Entry::Task { task, .. } => Some(task.clone()),
+            Entry::Folder { .. } => None,
+        }
+    }
+
+    fn enter_row(&mut self) {
+        match self.rows.get(self.at) {
+            Some(Entry::Folder { id, open: true, .. }) => {
+                self.folded_out.remove(id);
+            }
+            Some(Entry::Folder { id, .. }) => {
+                self.folded_out.insert(id.clone());
+            }
+            Some(Entry::Task { task, .. }) => self.open = Some(((**task).clone(), Vec::new())),
+            None => {}
+        }
+    }
+
     fn open_chosen(&mut self) {
-        if let (Some((open, _)), Some(task)) = (&mut self.open, self.tasks.get(self.at)) {
+        let chosen = self.chosen();
+        if let (Some((open, _)), Some(task)) = (&mut self.open, chosen) {
             if open.id != task.id {
-                *open = (**task).clone();
+                *open = (*task).clone();
             }
         }
     }
@@ -1407,29 +1442,48 @@ impl TaskList {
         };
         let tasks = store.listed_tasks(scope)?;
         let people = store.people()?;
-        let name = |id: &str| {
-            let person = people.iter().find(|p| p.id == id);
-            person.map_or_else(String::new, |p| p.name.clone())
-        };
-        let texts = match self.query.q.trim() {
-            "" => None,
-            _ => Some(self.index.texts(
-                &tasks,
-                &store.inner_texts()?,
-                search::people_key(&people),
-                &name,
-            )),
-        };
         let workspaces = store.workspaces()?;
-        let timing = view::Timing {
-            workspaces: &workspaces,
-            standard: store.time_basis_standard()?,
-            now: malakt_core::now_ms(),
-        };
-        let texts = texts.as_deref().map(Vec::as_slice);
-        let hits = view::apply_timed(&tasks, &self.query, me, &name, &timing, texts);
-        self.tasks = hits.into_iter().map(|i| tasks[i].clone()).collect();
-        self.at = self.at.min(self.tasks.len().saturating_sub(1));
+        let (_, outline) = self.listing.read(&view::Source {
+            tasks: &tasks,
+            inner_texts: store.searched_texts(&self.query)?.as_ref(),
+            people: &people,
+            self_id: me,
+            timing: view::Timing {
+                workspaces: &workspaces,
+                standard: store.time_basis_standard()?,
+                now: malakt_core::now_ms(),
+            },
+            query: &self.query,
+            root: match &self.place {
+                Place::Workspace(id) => Some(id),
+                _ => None,
+            },
+            open: &self.folded_out,
+        });
+        self.empty = view::empty_text(&tasks, &self.query);
+        self.rows = outline
+            .rows
+            .iter()
+            .map(|row| match *row {
+                view::ListRow::Folder {
+                    workspace,
+                    depth,
+                    count,
+                    open,
+                } => Entry::Folder {
+                    id: workspaces[workspace].id.clone(),
+                    name: workspaces[workspace].name.clone(),
+                    depth,
+                    count,
+                    open,
+                },
+                view::ListRow::Task { index, depth } => Entry::Task {
+                    task: tasks[outline.visible[index]].clone(),
+                    depth,
+                },
+            })
+            .collect();
+        self.at = self.at.min(self.rows.len().saturating_sub(1));
         if let Some((task, comments)) = &mut self.open {
             *comments = store.comments(&task.id)?;
             *task = store.task(&task.id)?;
@@ -1646,6 +1700,35 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
 mod tests {
     use super::*;
     use malakt_core::{repeat::Rule, routine::RoutinePatch, TaskDraft};
+
+    #[test]
+    fn enter_opens_and_closes_a_folder_and_opens_a_task() {
+        let mut store = Store::open_in_memory().unwrap();
+        let top = store.create_workspace(None, "k7").unwrap().id;
+        let sub = store.create_workspace(Some(&top), "m3").unwrap().id;
+        for (home, title) in [(&top, "a1"), (&sub, "b2")] {
+            let draft = TaskDraft::titled(title);
+            store.create_task(Some(home), &draft).unwrap();
+        }
+        let mut list = TaskList::of(Place::Workspace(top));
+        let read = |list: &mut TaskList| {
+            list.read(&store, None).unwrap();
+            let rows = list.rows.iter().map(|row| match row {
+                Entry::Folder { name, count, .. } => format!("{name} {count}"),
+                Entry::Task { task, depth } => format!("{depth}:{}", task.title),
+            });
+            rows.collect::<Vec<_>>()
+        };
+        assert_eq!(read(&mut list), ["m3 1", "0:a1"]);
+        assert!(list.chosen().is_none());
+        list.enter_row();
+        assert_eq!(read(&mut list), ["m3 1", "1:b2", "0:a1"]);
+        list.enter_row();
+        assert_eq!(read(&mut list), ["m3 1", "0:a1"]);
+        list.at = 1;
+        list.enter_row();
+        assert_eq!(list.open.as_ref().unwrap().0.title, "a1");
+    }
 
     #[test]
     fn work_that_may_need_commands_is_left_for_the_app() {

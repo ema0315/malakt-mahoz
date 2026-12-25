@@ -11,7 +11,9 @@ use ratatui::Frame;
 use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, Go, Pane, Place, Spot, TaskList, Typing, Unlock, OWN_SETTINGS, SETTINGS};
+use crate::app::{
+    App, Entry, Go, Pane, Place, Spot, TaskList, Typing, Unlock, OWN_SETTINGS, SETTINGS,
+};
 use crate::bot::{Chat, State};
 use crate::dots;
 use crate::editor::Editor;
@@ -544,16 +546,16 @@ fn tasks(
         Constraint::Length(bar),
     ])
     .areas(area);
-    let tab = |name: &str, chosen: bool| {
-        let style = if chosen { ink(INK) } else { ink(LINE) };
-        Span::styled(name.to_owned(), style)
+    let tab = |tab: view::Tab| {
+        let style = ink(if list.query.tab == tab { INK } else { LINE });
+        Span::styled(tab.label(), style)
     };
     let mut line = vec![
-        tab("未完了", list.query.tab == view::Tab::Open),
+        tab(view::Tab::Open),
         Span::raw("  "),
-        tab("完了", list.query.tab == view::Tab::Closed),
+        tab(view::Tab::Closed),
         Span::raw("  "),
-        tab("担当外", list.query.tab == view::Tab::Others),
+        tab(view::Tab::Others),
     ];
     if !list.query.q.is_empty() {
         line.push(Span::styled(format!("  検索: {}", list.query.q), ink(GOLD)));
@@ -577,13 +579,17 @@ fn tasks(
             return rows;
         }
     }
-    if list.tasks.is_empty() {
-        put(frame, row(body, 1), Line::styled("タスクなし", ink(MUTED)));
+    if list.rows.is_empty() {
+        put(frame, row(body, 1), Line::styled(list.empty, ink(MUTED)));
     }
     let roomy = body.width >= 60;
-    let due_width = list.tasks.iter().map(|t| due(t).width()).max().unwrap_or(0);
+    let dues = list.rows.iter().map(|row| match row {
+        Entry::Task { task, .. } => due(task).width(),
+        Entry::Folder { .. } => 0,
+    });
+    let due_width = dues.max().unwrap_or(0);
     let skip = (list.at + 2).saturating_sub(body.height as usize);
-    for (y, (ix, task)) in list.tasks.iter().enumerate().skip(skip).enumerate() {
+    for (y, (ix, entry)) in list.rows.iter().enumerate().skip(skip).enumerate() {
         let area = row(body, y as u16 + 1);
         if area.height == 0 {
             break;
@@ -593,6 +599,25 @@ fn tasks(
             let back = if on { CHOSEN } else { RAISED };
             frame.render_widget(Block::new().style(Style::new().bg(back)), area);
         }
+        let (task, depth) = match entry {
+            Entry::Task { task, depth } => (task, *depth),
+            Entry::Folder {
+                name,
+                depth,
+                count,
+                open,
+                ..
+            } => {
+                let mark = if *open { "▾" } else { "▸" };
+                let line = format!("{} {mark} {name}  {count}", "  ".repeat(*depth));
+                put(
+                    frame,
+                    area,
+                    Line::styled(cut(&line, area.width as usize), ink(MUTED)),
+                );
+                continue;
+            }
+        };
         let due = due(task);
         let pad = Span::raw(" ".repeat(if roomy { due_width - due.width() } else { 0 }));
         let mut right = vec![pad, due, Span::raw(" ")];
@@ -613,7 +638,10 @@ fn tasks(
             Constraint::Length(side),
         ])
         .areas(area);
-        let title = cut(&task.title, left.width.saturating_sub(3) as usize);
+        let title = cut(
+            &task.title,
+            (left.width as usize).saturating_sub(3 + depth * 2),
+        );
         let style = if task.status.is_open() {
             ink(INK)
         } else {
@@ -623,7 +651,7 @@ fn tasks(
             frame,
             left,
             Line::from(vec![
-                Span::raw(" "),
+                Span::raw(" ".repeat(1 + depth * 2)),
                 status_mark(task.status),
                 Span::styled(format!(" {title}"), style),
             ]),
