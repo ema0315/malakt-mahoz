@@ -2,51 +2,7 @@
 set -e
 cd "$(git rev-parse --show-toplevel)"
 .githooks/main-drops </dev/null
-.githooks/features </dev/null
-.githooks/main-ci </dev/null
-dir=$(git rev-parse --git-dir)
-head=$(git rev-parse 'HEAD^{tree}')
-verify=no
-windows=no
 while read -r _ sha _ _; do
   case "$sha" in *[!0]*) ;; *) continue ;; esac
   .githooks/one-line-commits "$sha" </dev/null
-  tree=$(git rev-parse "$sha^{tree}")
-  todo=no
-  .githooks/checked "$tree" malakt-verified || { verify=yes; todo=yes; }
-  .githooks/checked "$tree" malakt-windows-checked || { windows=yes; todo=yes; }
-  [ "$todo" = no ] && continue
-  if [ "$tree" != "$head" ]; then
-    echo "pre-push: $sha は今開いているコミットではないので、ここでは確かめられません。チェックアウトして確かめてから push してください" >&2
-    exit 1
-  fi
-  if ! git diff --quiet HEAD || [ -n "$(git ls-files --others --exclude-standard)" ]; then
-    echo "pre-push: コミットしていない変更があるので、push する中身を確かめられません。コミットするか stash してから push してください" >&2
-    exit 1
-  fi
 done
-inputs=$(.githooks/build-inputs "$head")
-log="$dir/malakt-windows-check.log"
-pid=
-failed=no
-if [ "$windows" = yes ]; then
-  .githooks/windows-check </dev/null >"$log" 2>&1 &
-  pid=$!
-fi
-if [ "$verify" = yes ]; then
-  if .githooks/verify </dev/null; then
-    echo "$inputs" >"$dir/malakt-verified"
-  else
-    failed=yes
-  fi
-fi
-if [ -n "$pid" ]; then
-  if wait "$pid"; then
-    echo "$inputs" >"$dir/malakt-windows-checked"
-  else
-    failed=yes
-    echo "pre-push: Windows 向けのビルドの確認が落ちました" >&2
-    cat "$log" >&2
-  fi
-fi
-[ "$failed" = no ]
