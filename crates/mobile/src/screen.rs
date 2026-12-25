@@ -15,7 +15,7 @@ mod space;
 mod stats;
 mod talk;
 
-pub(crate) use list::{tab_key, target_of as scope_target, Quick};
+pub(crate) use list::target_of as scope_target;
 pub(crate) use space::Saved as SavedSpace;
 
 use anyhow::Result;
