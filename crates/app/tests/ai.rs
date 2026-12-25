@@ -15374,10 +15374,6 @@ fn schedules_are_added_and_deleted_in_the_chosen_workspace(cx: &mut TestAppConte
     assert_eq!(schedules_in(cx, Some(&other)).len(), 1);
 }
 
-fn pick_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    ui(cx, window, |window, cx| click_menu_item(window, label, cx));
-}
-
 fn routine_shown_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
     let mut open = false;
     ui(cx, window, |window, _| {

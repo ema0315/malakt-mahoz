@@ -485,6 +485,10 @@ pub fn text_reply(text: &str) -> Value {
     json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]})
 }
 
+pub fn pick_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    ui(cx, window, |window, cx| click_menu_item(window, label, cx));
+}
+
 pub fn click_menu_item(window: &mut gpui_kit::Window, label: &str, cx: &mut gpui_kit::App) {
     let item = |window: &mut gpui_kit::Window| {
         let found: Vec<_> = window
