@@ -569,8 +569,9 @@ fn tasks(
         };
         field(frame, bottom, &list.editor, hint, on);
     }
-    if let Some((task, comments)) = &list.open {
-        let share = if area.width >= 80 { 55 } else { 100 };
+    let wide = area.width >= 80;
+    if let Some((task, comments)) = list.open.as_ref().filter(|_| wide || !list.on_folder()) {
+        let share = if wide { 55 } else { 100 };
         let [rest, right] =
             Split::horizontal([Constraint::Fill(1), Constraint::Percentage(share)]).areas(body);
         detail(app, frame, right, task, comments);
@@ -1201,6 +1202,41 @@ mod tests {
         let text = shown(&mut app);
         assert_eq!(text.matches("v8rk3t").count(), 1);
         assert_eq!(text.matches("考え中").count(), 1);
+    }
+
+    #[test]
+    fn a_narrow_list_shows_the_chosen_folder_and_not_the_open_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, _inbox) = std::sync::mpsc::channel();
+        let app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
+        let mut store = malakt_core::Store::open_in_memory().unwrap();
+        let task = store.add_task_in(None, "q7xk2m").unwrap();
+        let mut list = TaskList::of(crate::app::Place::All);
+        list.rows = vec![
+            Entry::Folder {
+                id: "k7".into(),
+                name: "t4hz9w".into(),
+                depth: 0,
+                count: 1,
+                open: false,
+            },
+            Entry::Task {
+                task: task.clone().into(),
+                depth: 0,
+            },
+        ];
+        list.open = Some((task, Vec::new()));
+        for (width, at, folder) in [(79, 0, true), (79, 1, false), (80, 0, true), (80, 1, true)] {
+            list.at = at;
+            let backend = ratatui::backend::TestBackend::new(width, 20);
+            let mut screen = ratatui::Terminal::new(backend).unwrap();
+            screen
+                .draw(|frame| drop(tasks(&app, frame, frame.area(), &list, true)))
+                .unwrap();
+            let cells = screen.backend().buffer().content();
+            let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+            assert_eq!(text.contains("t4hz9w"), folder, "{width} {at}");
+        }
     }
 
     #[test]
