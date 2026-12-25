@@ -32,6 +32,7 @@ pub struct Scene {
     pub context: Option<(u64, Vec<u64>)>,
     pub notes: Vec<Value>,
     pub waits: Vec<Waits>,
+    pub rewritten: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,6 +120,7 @@ impl Rooms {
                 context: room.context.clone(),
                 notes: notes.cloned().unwrap_or_default(),
                 waits: waits.collect(),
+                rewritten: !room.edits.is_empty(),
             }
         });
         Some(Look {

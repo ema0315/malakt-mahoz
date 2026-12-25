@@ -575,6 +575,20 @@ pub fn item_json(item: &Item) -> Value {
     }
 }
 
+fn answer_talk(items: &mut [Item], of: &AgentRun, asked: &str, text: &str) -> Option<Value> {
+    let own = |item: &&mut Item| match item {
+        Item::AgentTalk { run, prompt, reply } => {
+            run == of && prompt.as_ref() == asked && reply.is_empty()
+        }
+        _ => false,
+    };
+    let item = items.iter_mut().rev().find(own)?;
+    if let Item::AgentTalk { reply, .. } = item {
+        *reply = clip_tail(text, MAX_TOOL_OUTPUT_CHARS).into();
+    }
+    Some(live_json(item))
+}
+
 fn live_json(item: &Item) -> Value {
     let mut shown = item_json(item);
     if let Item::Agents(batch) = item {
@@ -4010,8 +4024,12 @@ impl Session {
             .await
             .map_err(|_| "ユーザーが、相手の bot の会話を閉じました".to_owned())??;
         this.update(cx, |s, cx| {
-            s.item_times.insert(s.items.len(), malakt_core::now_ms());
-            s.items.push(Item::Thread(result.clone()));
+            let (item, now) = (Item::Thread(result.clone()), malakt_core::now_ms());
+            let mut told = live_json(&item);
+            told["at"] = now.into();
+            s.tell_row(&result.chat, told);
+            s.item_times.insert(s.items.len(), now);
+            s.items.push(item);
             cx.notify();
         })
         .map_err(gone)?;
@@ -6353,10 +6371,8 @@ impl Session {
             let result = Self::icon_run(&this, &config, &workspace, &name, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
-                    this.items.push(Item::failure(&format!(
-                        "「{name}」のアイコンを AI が選べませんでした: {error}"
-                    )));
-                    cx.notify();
+                    let why = format!("「{name}」のアイコンを AI が選べませんでした: {error}");
+                    this.add_row(Item::failure(&why), cx);
                 }
             });
         })
@@ -9887,14 +9903,7 @@ impl Session {
                 return Ok(false);
             };
             this.update(cx, |s, cx| {
-                let talk = s.items.iter_mut().rev().find_map(|item| match item {
-                    Item::AgentTalk { run, reply, .. } if run == early => {
-                        *reply = clip_tail(&text, MAX_TOOL_OUTPUT_CHARS).into();
-                        Some(live_json(item))
-                    }
-                    _ => None,
-                });
-                if let Some(talk) = talk {
+                if let Some(talk) = answer_talk(&mut s.items, early, &plan.asked, &text) {
                     s.tell_row(&row, talk);
                 }
                 cx.notify();
@@ -10505,7 +10514,7 @@ impl Session {
             match reports.next().await {
                 Some(AgentEvent::Poke) if poked => {
                     let waiting = this
-                        .read_with(cx, |s, _| !s.queued.is_empty() || !s.edits.is_empty())
+                        .read_with(cx, |s, _| s.has_more_to_read())
                         .map_err(gone)?;
                     if waiting {
                         break None;
@@ -10520,9 +10529,13 @@ impl Session {
     }
 
     fn poke_if_waiting(&self) {
-        if !self.queued.is_empty() || !self.edits.is_empty() {
+        if self.has_more_to_read() {
             self.agent_wait.poke();
         }
+    }
+
+    fn has_more_to_read(&self) -> bool {
+        !self.queued.is_empty() || !self.edits.is_empty() || self.agent_wait.called
     }
 
     async fn wait_agents(this: &Live, cx: &mut AsyncApp) -> Result<bool, String> {

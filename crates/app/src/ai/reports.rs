@@ -101,6 +101,7 @@ impl Reports {
 pub(super) struct AgentWait {
     pub(super) reports: Arc<Reports>,
     pub(super) waiting: bool,
+    pub(super) called: bool,
     tasks: Vec<Task<()>>,
 }
 
@@ -109,6 +110,7 @@ impl AgentWait {
         Self {
             reports: Reports::new(),
             waiting: false,
+            called: false,
             tasks: Vec::new(),
         }
     }

@@ -1020,3 +1020,36 @@ fn a_look_names_the_parallel_chat_and_the_chat_it_came_from() {
     assert_eq!(rooms.origin(own).as_deref(), Some(CHAT));
     assert_eq!(rooms.origin(CHAT), None);
 }
+
+#[test]
+fn rows_the_screen_saved_beside_a_parallel_request_stay() {
+    let (rooms, mock, store) = rooms();
+    mock.with(|world| world.route = Some(Ok("NEW")));
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    waits(&rooms, id, WaitState::Parallel);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    until(&rooms, |state| {
+        state.rows.iter().any(|row| row.text == REPLY) && rooms.running().len() == 1
+    });
+    let mut chat = saved(&store, CHAT);
+    let row = json!({"k": "notice", "t": THIRD});
+    chat["items"].as_array_mut().unwrap().push(row.clone());
+    chats::save(&mut open(&store), CHAT, &chat).unwrap();
+    rooms.reread(CHAT).unwrap();
+    assert_eq!(rooms.items(CHAT).unwrap().last(), Some(&row));
+    mock.answers(SECOND, reply(REPLY, &[]));
+    let state = until(&rooms, |state| {
+        wait_of(state, id).unwrap().done == Some(true)
+    });
+    assert_eq!(state.rows.last().unwrap().text, THIRD);
+}
+
+#[test]
+fn a_weak_handle_does_not_keep_the_rooms() {
+    let (rooms, _, _) = rooms();
+    let weak = rooms.weak();
+    assert!(weak.get().is_some());
+    drop(rooms);
+    assert!(weak.get().is_none());
+}

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use malakt_core::chats::{self, ThreadInfo, ThreadOf};
@@ -220,6 +220,15 @@ struct Inner {
 
 #[derive(Clone)]
 pub struct Rooms(Arc<Inner>);
+
+#[derive(Clone)]
+pub struct WeakRooms(Weak<Inner>);
+
+impl WeakRooms {
+    pub fn get(&self) -> Option<Rooms> {
+        self.0.upgrade().map(Rooms)
+    }
+}
 
 fn take_changes(own: &mut Map<String, Value>, old: &Value, new: &Value, skip: &[&str]) {
     let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
@@ -822,6 +831,10 @@ impl Rooms {
             next: AtomicU64::new(0),
             telling: AtomicUsize::new(0),
         }))
+    }
+
+    pub fn weak(&self) -> WeakRooms {
+        WeakRooms(Arc::downgrade(&self.0))
     }
 
     pub fn say(

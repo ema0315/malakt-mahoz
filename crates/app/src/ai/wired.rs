@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use malakt_ai::permit;
 use malakt_ai::talk::{
-    self, ChatStream, Coordinator, Host, Line, Message, Read, Rooms, Setup, Start,
+    self, ChatStream, Coordinator, Host, Line, Message, Read, Rooms, Setup, Start, WeakRooms,
 };
 use malakt_ai::toolbox;
 
@@ -222,7 +222,7 @@ pub struct Desk {
     config: AiConfig,
     agents: Arc<Mutex<HashMap<String, Arc<Reports>>>>,
     whole: Arc<Mutex<HashSet<String>>>,
-    rooms: Arc<OnceLock<Rooms>>,
+    rooms: Arc<OnceLock<WeakRooms>>,
     changes: async_channel::Sender<(String, u64)>,
     heard: async_channel::Receiver<(String, u64)>,
 }
@@ -243,7 +243,7 @@ impl Desk {
     }
 
     pub fn serve(&self, rooms: &Rooms) {
-        drop(self.rooms.set(rooms.clone()));
+        drop(self.rooms.set(rooms.weak()));
     }
 
     pub fn works(&self, rooms: &Rooms) -> bool {
@@ -277,7 +277,7 @@ impl Desk {
     }
 
     pub(super) fn show(&self, chat: &str, row: &str, item: Value) {
-        if let Some(rooms) = self.rooms.get() {
+        if let Some(rooms) = self.rooms.get().and_then(WeakRooms::get) {
             rooms.show_row(chat, row, item);
         }
     }
@@ -288,7 +288,7 @@ impl Desk {
         }
         let rooms = self.rooms.clone();
         reports.ring(move || {
-            if let Some(rooms) = rooms.get() {
+            if let Some(rooms) = rooms.get().and_then(WeakRooms::get) {
                 rooms.poke();
             }
         });

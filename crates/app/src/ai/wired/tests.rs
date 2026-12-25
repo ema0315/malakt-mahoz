@@ -243,3 +243,23 @@ fn a_running_job_keeps_its_state_on_the_way_to_the_shared_room() {
         assert_eq!(item_from(&live_json(&batch)), batch);
     }
 }
+
+#[test]
+fn an_answer_of_an_agent_goes_to_the_row_that_asked_for_it() {
+    let run = AgentRun {
+        cli: "codex".into(),
+        id: "w5t2hx8b".into(),
+        shell: String::new(),
+        dir: String::new(),
+        inner: None,
+    };
+    let talk = |asked: &str, reply: &str| Item::AgentTalk {
+        run: run.clone(),
+        prompt: asked.to_owned().into(),
+        reply: reply.to_owned().into(),
+    };
+    let mut items = [talk(TITLE, ""), talk(REPLY, "")];
+    let told = answer_talk(&mut items, &run, TITLE, "m9z4q").unwrap();
+    assert_eq!(item_from(&told), talk(TITLE, "m9z4q"));
+    assert_eq!(items, [talk(TITLE, "m9z4q"), talk(REPLY, "")]);
+}

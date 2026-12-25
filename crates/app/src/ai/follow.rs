@@ -233,7 +233,8 @@ impl Session {
     ) -> Option<T> {
         let talks = talks(cx)?;
         let chat = self.conversation.clone();
-        if self.room.is_none() && !self.items.is_empty() && self.chat_mark() != self.saved_chat {
+        let written = !self.items.is_empty() || self.saved_chat.0 > 0;
+        if self.room.is_none() && written && self.chat_mark() != self.saved_chat {
             let json = self.chat_json();
             if !self.save_setting(&chat_key(&chat), &json, cx) {
                 return None;
@@ -345,6 +346,7 @@ impl Session {
         if !shown.is_empty() {
             self.leave_rows(&shown);
         }
+        self.saved_chat.0 = usize::MAX;
         for edit in edits {
             self.edit_in_room(edit.ix, &edit.new, cx);
         }
@@ -412,6 +414,15 @@ impl Session {
         if let Err(why) = read {
             self.error = Some(why.into());
         }
+    }
+
+    pub(super) fn add_row(&mut self, item: Item, cx: &mut Context<Self>) {
+        if let Some(talks) = talks(cx).filter(|_| self.room.is_some()) {
+            let row = malakt_core::new_id();
+            talks.desk.show(&self.conversation, &row, item_json(&item));
+        }
+        self.items.push(item);
+        cx.notify();
     }
 
     pub(super) fn stop_room(&mut self, cx: &mut Context<Self>) {
@@ -601,6 +612,8 @@ impl Session {
                 Wait::Parallel { .. } => {}
             }
         }
+        self.agent_wait.called = scene.rewritten;
+        self.poke_if_waiting();
     }
 
     fn queued_in_room(&mut self, waits: &Waits) -> Queued {
