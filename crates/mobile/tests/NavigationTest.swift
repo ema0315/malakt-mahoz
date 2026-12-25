@@ -1789,6 +1789,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await seek("file:b8nq3v.txt")
         await seek("ref:k92cvb")
         await capture("turns")
+        await hold("file:h7wq3z.bmp")
+        await wait("menu of a picture") { button("menu:ほかのアプリで開く") != nil }
+        await tap("menu:ほかのアプリで開く")
+        await wait("sheet that opens a picture in another app") { window.rootViewController?.presentedViewController is UIActivityViewController }
+        window.rootViewController?.dismiss(animated: false)
+        await wait("sheet closed") { window.rootViewController?.presentedViewController == nil }
         await tap("ref:k92cvb")
         await wait("deleted task named") { m.talk(bot).fault.contains("「k92cvb」は削除されています") }
         m.talk(bot).fault = ""
@@ -1850,6 +1856,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("service:local")
         await wait("server of the chosen service") { m.minds[m.mindKey()]?.said.obj("service").selfID == "local" && field("text:AiServer") != nil }
         check(button("effort:high") == nil && m.stamp == shown, "settings of the chosen service without waiting")
+        await tap("server:http://w8r3kd.example:11434")
+        await wait("server chosen from the found ones") { m.minds[m.mindKey()]?.said.obj("rows").obj("AiServer").text("value") == "http://w8r3kd.example:11434" }
+        await tap("server-search")
         await tap("service")
         await tap("service:claude")
         await wait("settings of the first service") { field("text:AiServer") == nil && button("effort:high") != nil }
@@ -2776,7 +2785,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.lock()
         await wait("locked") { m.locked && m.layers.stack.isEmpty && shows("unlock") }
         await wait("content gone behind the lock", 2) { button("メニュー") == nil && button("detail-close") == nil && field("composer") == nil }
-        check(m.shell.isEmpty && m.base.isEmpty && m.minds.isEmpty, "names forgotten behind the lock")
+        check(m.shell.isEmpty && m.base["mainBot"] == nil && m.base.obj("jobs")["waiting"] == nil && !m.base.rows("services").isEmpty && m.minds.isEmpty, "names forgotten behind the lock")
         check(!m.talks.values.contains { !$0.held && $0.thread == nil && $0.editing == nil && $0.routine.isEmpty && $0.later.isEmpty && !$0.history.isEmpty }, "still chats forgotten behind the lock")
         check(Mobile().locked, "lock of the next start")
         await capture("lock")
@@ -2784,7 +2793,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(await answers(server, open), "key allowed while locked")
         let film = Film { [self] in [button("unlock") == nil ? 0 : 1, button("メニュー") == nil ? 0 : 1] }
         m.verified()
-        await wait("unlocked") { !m.locked && m.window.task == task && typed("composer") == "k92cvb" && !m.shell.isEmpty && !m.base.isEmpty }
+        await wait("unlocked") { !m.locked && m.window.task == task && typed("composer") == "k92cvb" && !m.shell.isEmpty && m.base["mainBot"] != nil }
         await wait("lock faded away") { button("unlock") == nil }
         film.stop()
         check(film.frames.contains([1, 1]), "lock fades over the screen behind it")
@@ -2977,6 +2986,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await enter("pick-search", "q8y3pv")
         check(button("model:typed") == nil && Seat(m: m).served().model == before, "a search is not a model ID")
         await back()
+        await tap("service")
+        await tap("service:local")
+        await enter("server-url", "https://r5mt28.example/q7xk2m")
+        dismissKeyboard()
+        await tap("server:http://w8r3kd.example:1234", 20)
+        await wait("server chosen from the found ones") { Seat(m: m).served().own.endpoint == "http://w8r3kd.example:1234" }
         await rest()
     }
 

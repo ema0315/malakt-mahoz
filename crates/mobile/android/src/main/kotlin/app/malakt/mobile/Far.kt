@@ -264,9 +264,10 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
         val way = Link(m, pc)
         val holding = launch { way.follow() }
         try {
-            withTimeoutOrNull(20_000) { snapshotFlow { way.ready || way.state == "refused" }.first { it } }
-            check(way.ready) { way.error.ifEmpty { "PC に接続できませんでした" } }
-            if (way.terminals.orEmpty().any { it.optLong("id") == id }) way.ask("end", "terminal" to id)
+            withTimeoutOrNull(20_000) { snapshotFlow { way.ready && way.terminals != null || way.state == "refused" }.first { it } }
+            val rows = way.terminals.takeIf { way.ready }
+            checkNotNull(rows) { way.error.ifEmpty { "PC に接続できませんでした" } }
+            if (rows.any { it.optLong("id") == id }) way.ask("end", "terminal" to id)
         } finally { holding.cancel() }
     }
 }

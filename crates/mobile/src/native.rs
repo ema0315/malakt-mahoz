@@ -19,7 +19,7 @@ use malakt_core::{
     prefs::{NewAssignee, NewDue},
     timer,
     timing::{Basis, EndBasis, Period, StartBasis, WeekStart},
-    view, when, Error, Result, Roles, Scope, Status, Store, TaskDraft, TaskFilter,
+    view, when, Error, Id, Result, Roles, Scope, Status, Store, TaskDraft, TaskFilter,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -44,11 +44,14 @@ pub enum Action {
         #[serde(default)]
         quiet: bool,
         #[serde(default)]
-        after: Option<i64>,
+        after: Option<Told>,
         #[serde(default)]
         open: Vec<String>,
     },
     Models {
+        values: Values,
+    },
+    LocalServers {
         values: Values,
     },
     Acp {
@@ -346,10 +349,23 @@ fn optional(text: &str) -> Option<String> {
 
 const NEWS_STARTED: &str = "mobile.news";
 
-fn news(s: &mut Store, quiet: bool, after: Option<i64>, open: &[String]) -> Result<Value> {
-    let last = after.unwrap_or_else(now_ms);
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Told {
+    at: i64,
+    ids: Vec<Id>,
+}
+
+fn news(s: &mut Store, quiet: bool, after: Option<Told>, open: &[String]) -> Result<Value> {
+    let started = after.is_some();
+    let mut last = after.unwrap_or_else(|| Told {
+        at: now_ms(),
+        ids: Vec::new(),
+    });
     let (found, quiet) = if on_desktop() {
-        (s.unread_notices_after(last)?, quiet || after.is_none())
+        (
+            s.unread_notices_since(last.at, &last.ids)?,
+            quiet || !started,
+        )
     } else {
         let first = s.setting(NEWS_STARTED)?.is_none();
         if first {
@@ -357,7 +373,13 @@ fn news(s: &mut Store, quiet: bool, after: Option<i64>, open: &[String]) -> Resu
         }
         (s.take_notices()?, quiet || first)
     };
-    let last = found.iter().map(|n| n.created_at).fold(last, i64::max);
+    for notice in &found {
+        if notice.created_at > last.at {
+            last.at = notice.created_at;
+            last.ids.clear();
+        }
+        last.ids.push(notice.id.clone());
+    }
     let hidden = !on_desktop() && hides_titles(s)?;
     let rows: Vec<Value> = found
         .iter()
@@ -390,6 +412,7 @@ impl Action {
             #[cfg(target_os = "android")]
             Self::Shell { line, task } => crate::shell::run(s, &line, task.as_deref())?,
             Self::Models { values } => chat::services::models(&values)?,
+            Self::LocalServers { values } => chat::services::servers(s, &values)?,
             Self::Acp { values } => chat::agent::models(s, &values)?,
             Self::ModelParam {
                 provider,

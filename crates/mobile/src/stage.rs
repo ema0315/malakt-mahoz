@@ -284,7 +284,13 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
         "shell" => {
             json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()
         }
-        "offer" => offer(said["content"].as_str()?),
+        "offer" => {
+            let moves = said["content"].as_str()?.contains("ニャーニャー泣いて");
+            while HOLDS.load(Ordering::SeqCst) && !moves {
+                std::thread::sleep(LETTER);
+            }
+            offer(said["content"].as_str()?)
+        }
         _ => "吾輩は猫である。".to_owned(),
     }))
 }
@@ -302,6 +308,12 @@ fn offer(said: &str) -> String {
             change("open_dialog", json!({"name": "notices"})),
         ];
         json!({ "changes": changes }).to_string()
+    } else if said.contains("書生という") {
+        let changes = json!([
+            {"tool": "open_dialog", "args": {"name": "notices"}},
+            {"tool": "lock", "args": {"action": "lock_now"}},
+        ]);
+        json!({ "changes": changes }).to_string()
     } else if said.contains("薄暗い") {
         let args = json!({"plugin_id": "task-markdown", "enabled": true});
         call("set_plugin_enabled", args)
@@ -318,6 +330,23 @@ pub fn models(v: &Values) -> Option<Result<Value>> {
     part(v)?;
     let row = json!({"id": "xn3v7k", "name": "xn3v7k", "group": "おすすめ", "listed": true});
     Some(Ok(json!({ "models": [row] })))
+}
+
+const SERVER: &str = "http://w8r3kd.example:1234";
+
+fn near(used: &str) -> Value {
+    let row = |id: &str, name: &str| json!({"id": id, "name": name, "on": id == used});
+    json!([
+        row(SERVER, "LM Studio"),
+        row("http://w8r3kd.example:11434", "Ollama")
+    ])
+}
+
+pub fn servers(v: &Values) -> Option<Value> {
+    part(v)?;
+    let used = v.get("endpoint").filter(|url| !url.is_empty());
+    let used = used.map_or(SERVER, String::as_str);
+    Some(json!({"servers": near(used), "url": used, "fault": null}))
 }
 
 fn gauge() -> Value {
@@ -495,7 +524,8 @@ impl Room {
         });
         let mut rows = self.live();
         if self.local {
-            rows["AiServer"] = json!({"look": "text", "value": "http://w8r3kd.example:1234"});
+            let used = self.kept.get("AiServer").map_or(SERVER, String::as_str);
+            rows["AiServer"] = json!({"look": "server", "value": used, "servers": near(used)});
             rows["AiKey"] = json!({"text": "••••", "own": true});
         } else {
             rows["AiServer"] = Value::Null;
@@ -533,7 +563,7 @@ impl Room {
             "PaneKeys": menu("PaneKeys"),
             "AiShell": menu("AiShell"), "AiUsageShell": menu("AiUsageShell"),
             "AiAgentShell": menu("AiAgentShell"), "AiCoordinator": menu("AiCoordinator"),
-            "AiServer": {"look": "text", "value": kept("AiServer")},
+            "AiServer": {"look": "server", "value": kept("AiServer"), "servers": near(kept("AiServer"))},
             "AiAccount": {"look": "account", "text": "@w8r3kd"},
             "AiKey": {"text": if kept("AiKey").is_empty() { "" } else { "••••" }, "own": true},
             "AiChatGpt": {"text": kept("AiChatGpt")},

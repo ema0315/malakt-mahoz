@@ -202,7 +202,7 @@ private struct SentFile: View {
                     .clipShape(RoundedRectangle(cornerRadius: Round.lg, style: .circular))
                     .overlay(Frame(color: C.border, corner: Round.lg))
                     .contentShape(Rectangle())
-                    .tap("file:\(name)", label: name) { m.openFile(ask, name) }
+                    .tap("file:\(name)", label: name, hold: { m.pictureMenu($0, ask, name) }) { m.openFile(ask, name) }
             } else {
                 Sent(icon: one.text("icon"), name: name, tag: "file:\(name)") { m.openFile(ask, name) }
             }

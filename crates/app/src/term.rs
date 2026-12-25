@@ -25,6 +25,7 @@ const USAGE_SHELL_SETTING: &str = "ai.usage_shell";
 
 pub const RETRIES: u32 = 3;
 pub const RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+pub const REGISTER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 pub use malakt_ai::tools::{expand_dir, workspace_dir_key};
 
 fn wsl_env(before: &str, names: &[String]) -> String {
@@ -1269,6 +1270,7 @@ impl Terms {
         let (profile, exe, env) = (profile.clone(), exe.clone(), env.to_vec());
         let name = profile.name.clone();
         cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REGISTER_WAIT).await;
             let failed = cx
                 .background_executor()
                 .spawn(async move {

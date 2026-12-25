@@ -28,7 +28,7 @@ extension Mobile {
         let kind = served.kind
         let look = row.text("look")
         switch look {
-        case "custom" where mirrored, "plan" where mirrored, "key" where mirrored: return true
+        case "custom" where mirrored, "server" where mirrored, "plan" where mirrored, "key" where mirrored: return true
         case "catch_os": return false
         case "lock_now": return lockEnabled
         case "caught": return caught
@@ -840,7 +840,7 @@ private struct TextSetting: View {
     var body: some View {
         let id = row.selfID
         Kept(m, row) {
-            Typed(row.text("value"), hint: id == "AppName" ? "Malakt Mahoz" : id == "AiServer" ? "http://" : row.text("hint").isEmpty ? "sh -lc" : row.text("hint"), tip: row.text("name"), tag: "text:\(id)", small: false) { m.put(row, $0) }
+            Typed(row.text("value"), hint: id == "AppName" ? "Malakt Mahoz" : row.text("hint").isEmpty ? "sh -lc" : row.text("hint"), tip: row.text("name"), tag: "text:\(id)", small: false) { m.put(row, $0) }
                 .frame(maxWidth: CONTROL)
         }
     }

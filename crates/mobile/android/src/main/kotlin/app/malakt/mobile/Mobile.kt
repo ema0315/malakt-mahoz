@@ -93,6 +93,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private var clocks: Job? = null
     private var rang = 0L
     private var pressed: Pair<String, String>? = null
+    private val wishes = mutableListOf<Pair<JSONObject, Window>>()
 
     var stamp by mutableIntStateOf(0)
         private set
@@ -108,6 +109,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         private set
     var base by mutableStateOf(JSONObject())
         private set
+    private var spaces = emptySet<String>()
     var far by mutableStateOf(JSONObject())
         private set
     private var following: Job? = null
@@ -278,8 +280,9 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val nextBase = call(screen("base"), target)
         if (target != profile || locked) return
         Look.read(look)
-        val spaces = { of: JSONObject -> of.rows("workspaces").map { it.text("id") }.toSet() }
-        val gone = spaces(shell) - spaces(nextShell)
+        val nextSpaces = nextShell.rows("workspaces").map { it.text("id") }.toSet()
+        val gone = spaces - nextSpaces
+        spaces = nextSpaces
         shell = nextShell
         if (gone.isNotEmpty()) for (window in windows) window.leave(gone)
         val changed = base.text("autoLock") != nextBase.text("autoLock")
@@ -305,13 +308,28 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         openPressed()
     }
 
+    fun wish(to: JSONObject, window: Window) {
+        if (!locked) go(to, window) else if (to.text("go") != "lock") wishes.add(to to window)
+    }
+
+    private fun openWished() = run {
+        if (wishes.isEmpty() && talks.values.none { it.waits }) return@run
+        val target = profile
+        if (shell.length() == 0) load()
+        if (locked || target != profile) return@run
+        for (talk in talks.values) if (!talk.running) talk.sit()
+        val due = wishes.toList()
+        wishes.clear()
+        for ((to, window) in due) if (window in windows) wish(to, window)
+    }
+
     private fun openPressed() = run {
         val wanted = pressed ?: return@run
         if (wanted.first != profile) change(wanted.first, profiles.text(wanted.first))
         if (locked || pressed != wanted) return@run
         pressed = null
         if (shell.length() == 0) load()
-        val row = read(screen("notices")).rows("rows").firstOrNull { it.text("id") == wanted.second } ?: return@run
+        val row = read(screen("notices", "id" to wanted.second)).rows("rows").firstOrNull() ?: return@run
         layers.clear()
         act("read_notice", "id" to wanted.second)
         row.optJSONObject("go")?.let { go(it) }
@@ -495,6 +513,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         awake = true
         resetTimer()
         if (closed) open()
+        openWished()
         openPressed()
     }
 
@@ -534,9 +553,11 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         forget()
     }
 
+    private fun answerable(base: JSONObject) = base.with("jobs" to base.obj("jobs").with().also { it.remove("waiting") }).also { it.remove("mainBot") }
+
     private fun forget() {
         shell = JSONObject()
-        base = JSONObject()
+        base = answerable(base)
         minds.clear()
         for (talk in talks.values) talk.forget()
         Pictures.forget()
@@ -881,11 +902,13 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         answers.clear()
         unsaved.clear()
         minds.clear()
+        wishes.clear()
         asked = prefs.getString("service.$key", "")!!
         layers.clear()
         restoreWindows()
         base = JSONObject()
         shell = JSONObject()
+        spaces = emptySet()
         look?.let(Look::read)
         if (!locked) {
             drafts.load(key)

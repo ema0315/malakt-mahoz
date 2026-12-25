@@ -4079,6 +4079,67 @@ fn a_service_is_added_named_and_deleted_from_the_phone(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn the_servers_of_the_pc_are_searched_again_and_chosen_from_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("e6r9tb")).unwrap();
+    malakt_core::lock::enable(&mut store).unwrap();
+    let started = Arc::new(Mutex::new(false));
+    let running = started.clone();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        cx.set_global(Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])])));
+        let config = AiConfig {
+            keys: Arc::new(MemoryKeys::default()),
+            env: Arc::new(|_| None),
+            probe: Arc::new(move |url, _| {
+                let id = match url {
+                    "http://127.0.0.1:1337/v1/models" => "q7xk2mvp",
+                    "http://127.0.0.1:5001/v1/models" => "h4wq8n1z",
+                    _ => return Err("y9fz3wqd".into()),
+                };
+                match *running.lock().unwrap() {
+                    true => Ok((200, json!({"data": [{"id": id}]}).to_string())),
+                    false => Err("y9fz3wqd".into()),
+                }
+            }),
+            ..AiConfig::default()
+        };
+        malakt_mahoz::init_with(store, config, cx);
+        db::unlock(cx);
+    });
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    choose_service(&phone, cx, "local");
+    let searched = |cx: &mut TestAppContext| {
+        change(&phone, cx, "AiServer", "").unwrap();
+        for _ in 0..500 {
+            let row = setting(&phone, cx, "AiServer");
+            if row["busy"] == false {
+                return row;
+            }
+            step(cx);
+        }
+        panic!("探し終わりません");
+    };
+    let row = searched(cx);
+    assert_eq!(
+        (&row["look"], &row["servers"]),
+        (&json!("server"), &json!([]))
+    );
+    assert!(row["fault"].as_str().unwrap().starts_with("手元に AI の"));
+    *started.lock().unwrap() = true;
+    let row = searched(cx);
+    let jan = json!({"id": "http://127.0.0.1:1337", "name": "Jan", "on": true});
+    let kobold = json!({"id": "http://127.0.0.1:5001", "name": "KoboldCpp", "on": false});
+    assert_eq!(row["servers"], json!([jan, kobold]));
+    assert_eq!((&row["fault"], &row["value"]), (&Value::Null, &json!("")));
+    change(&phone, cx, "AiServer", "http://127.0.0.1:5001").unwrap();
+    let row = setting(&phone, cx, "AiServer");
+    assert_eq!(row["value"], "http://127.0.0.1:5001");
+}
+
+#[gpui_kit::test]
 fn choosing_a_service_tells_its_settings_in_the_same_answer(cx: &mut TestAppContext) {
     let _one = alone();
     let (_dir, keys, phone) = serving(cx);

@@ -1,6 +1,13 @@
 use malakt_core::{prefs::NewDue, Status, Store, TaskDraft};
 use malakt_mobile::Client;
 use serde_json::{json, Value};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+static ENTRY: Mutex<()> = Mutex::new(());
+
+fn alone() -> MutexGuard<'static, ()> {
+    ENTRY.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn call(client: &mut Client, op: &str, mut request: Value) -> Value {
     request["op"] = json!(op);
@@ -979,6 +986,7 @@ fn a_ticket_used_by_someone_else_is_told_on_the_phone() {
 
 #[test]
 fn the_lock_forgets_the_undo_history_and_keeps_the_tasks() {
+    let _one = alone();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v7mk3d");
     let path = path.to_str().unwrap();
@@ -1604,6 +1612,7 @@ fn bot_photo_round_trips_and_clearing_it_keeps_the_other_bot_and_source() {
 
 #[test]
 fn a_first_start_that_reads_and_writes_at_once_makes_one_self() {
+    let _one = alone();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("t8w2kp.sqlite3");
     let file = path.to_str().unwrap();
@@ -1625,6 +1634,7 @@ fn a_first_start_that_reads_and_writes_at_once_makes_one_self() {
 
 #[test]
 fn the_shared_entry_point_saves_a_task_description_into_the_profile_it_is_given() {
+    let _one = alone();
     let dir = tempfile::tempdir().unwrap();
     for (name, title) in [("q7xk2mvp", "吾輩は"), ("k3vn8rtc", "猫である")] {
         let path = dir.path().join(name);
@@ -2334,6 +2344,7 @@ fn a_folder_of_a_resource_pack_tells_the_files_to_copy() {
 
 #[test]
 fn romaji_after_an_at_sign_suggests_a_bot_with_a_kana_name() {
+    let _one = alone();
     let mut m = Client::open(":memory:").unwrap();
     let bot = act(&mut m, json!({"act":"new_bot"}))["id"].clone();
     act(&mut m, json!({"act":"rename_bot","id":bot,"text":"えて"}));

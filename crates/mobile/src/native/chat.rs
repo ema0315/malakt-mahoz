@@ -1021,6 +1021,13 @@ fn with_tools(
             let asked = peers.ask(s, turn, &call["args"])?;
             did.log.extend(asked.rows);
             turn.check()?;
+            if asked.worked {
+                failed.clear();
+            } else {
+                failed.push(reply.clone());
+                let again = failed.iter().filter(|one| **one == reply).count();
+                ensure!(again < SAME_FAILURES, STUCK);
+            }
             let text = asked.output.to_string();
             let text = malakt_ai::clip_tail(&text, malakt_ai::MAX_TOOL_OUTPUT_CHARS);
             let messages = payload["messages"]
@@ -1333,7 +1340,7 @@ pub(super) fn answer(
         bot,
         &v,
         Some(&talks(agent)),
-        |values, payload| complete(place.as_ref(), agent, values, payload, None),
+        |chat, values, payload| until_stopped(chat, place.as_ref(), agent, values, payload),
     )
 }
 
@@ -1345,13 +1352,14 @@ pub(super) fn alone(
     agent: &ureq::Agent,
 ) -> Result<Value> {
     let place = agent::Place::of(s, v)?;
+    let id = original["id"].as_str().unwrap_or_default().to_owned();
     answer::alone(
         s,
         original,
         v,
         message,
         Some(&talks(agent)),
-        |values, payload| complete(place.as_ref(), agent, values, payload, None),
+        |values, payload| until_stopped(&id, place.as_ref(), agent, values, payload),
     )
 }
 
@@ -1360,36 +1368,46 @@ pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent
     let id = original["id"].as_str().unwrap_or_default().to_owned();
     let talks = talks(agent);
     respond_with(s, original, v, Some(&talks), |values, payload| {
-        let turn = Turn::now(&id).context(STOPPED)?;
-        if agent::is_agent(values) {
-            return complete(place.as_ref(), agent, values, payload, Some(&turn));
-        }
-        cut::whole(payload, Some(&turn), |payload, more| {
-            let (tell, told) = mpsc::channel();
-            let job = (
-                place.clone(),
-                agent.clone(),
-                values.clone(),
-                payload.clone(),
-            );
-            let own = turn.clone();
-            std::thread::spawn(move || {
-                let (place, agent, values, payload) = job;
-                let said = sent(place.as_ref(), &agent, &values, &payload, Some(&own), more);
-                let _ = tell.send(said);
-            });
-            loop {
-                match told.recv_timeout(LOOK) {
-                    Ok(said) => {
-                        let (reply, tokens) = said?;
-                        usage::spent(place.as_ref(), values, payload, tokens);
-                        return reply;
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => turn.check()?,
-                    Err(_) => anyhow::bail!("返事を受け取れませんでした"),
+        until_stopped(&id, place.as_ref(), agent, values, payload)
+    })
+}
+
+fn until_stopped(
+    chat: &str,
+    place: Option<&agent::Place>,
+    agent: &ureq::Agent,
+    values: &Values,
+    payload: &Value,
+) -> Result<String> {
+    let turn = Turn::now(chat).context(STOPPED)?;
+    if agent::is_agent(values) {
+        return complete(place, agent, values, payload, Some(&turn));
+    }
+    cut::whole(payload, Some(&turn), |payload, more| {
+        let (tell, told) = mpsc::channel();
+        let job = (
+            place.cloned(),
+            agent.clone(),
+            values.clone(),
+            payload.clone(),
+        );
+        let own = turn.clone();
+        std::thread::spawn(move || {
+            let (place, agent, values, payload) = job;
+            let said = sent(place.as_ref(), &agent, &values, &payload, Some(&own), more);
+            let _ = tell.send(said);
+        });
+        loop {
+            match told.recv_timeout(LOOK) {
+                Ok(said) => {
+                    let (reply, tokens) = said?;
+                    usage::spent(place, values, payload, tokens);
+                    return reply;
                 }
+                Err(mpsc::RecvTimeoutError::Timeout) => turn.check()?,
+                Err(_) => anyhow::bail!("返事を受け取れませんでした"),
             }
-        })
+        }
     })
 }
 

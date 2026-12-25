@@ -2,8 +2,9 @@ use anyhow::{bail, ensure, Context, Result};
 use malakt_ai::{
     api::{self, Group},
     tools::{MAX_CHOICES, MAX_CHOICE_CHARS},
+    view_args::{arrange_columns, columns_json},
 };
-use malakt_core::{bots::BotPatch, glyph, icon, Store};
+use malakt_core::{bots::BotPatch, columns, glyph, icon, Store};
 use serde_json::{json, Value};
 
 use crate::native::{appearance_form, change_settings};
@@ -19,7 +20,7 @@ const READS: [&str; 5] = [
     "list_plugins",
     super::jobs::CHECK,
 ];
-const WRITES: [&str; 20] = [
+const WRITES: [&str; 21] = [
     "undo",
     "redo",
     "set_workspace_icon",
@@ -34,6 +35,7 @@ const WRITES: [&str; 20] = [
     "open_task",
     "close_task",
     "set_list_view",
+    "set_columns",
     "open_dialog",
     "lock",
     "set_app_icon",
@@ -130,6 +132,7 @@ pub(super) fn label(s: &Store, name: &str, args: &Value) -> String {
         "get_ai_settings" => "AI の設定を取得".into(),
         "list_plugins" => "プラグインの一覧を取得".into(),
         super::jobs::CHECK => "定期チェック".into(),
+        "set_columns" => "表の列を変更".into(),
         "gh" => format!(
             "コマンドを実行: {}",
             crate::gh::line(args).unwrap_or_default()
@@ -138,6 +141,12 @@ pub(super) fn label(s: &Store, name: &str, args: &Value) -> String {
             .unwrap_or_else(|| malakt_ai::tools::summary(name, args)),
     }
 }
+
+pub(super) const PLUGINS: [&str; 3] = [
+    "run_plugin_command",
+    "set_plugin_enabled",
+    "set_plugin_setting",
+];
 
 pub(super) fn confirms(name: &str, args: &Value) -> bool {
     name == "delete_theme" || name == "set_ai_settings" && args["auto_run"] == true
@@ -156,9 +165,7 @@ pub(super) fn target(s: &Store, name: &str, args: &Value) -> Result<String> {
             id => s.workspace(id)?.name,
         },
         "apply_theme" | "save_theme" | "rename_theme" | "delete_theme" => text("name"),
-        "run_plugin_command" | "set_plugin_enabled" | "set_plugin_setting" => {
-            crate::plugins::target(s, args)?
-        }
+        name if PLUGINS.contains(&name) => crate::plugins::target(s, args)?,
         _ => String::new(),
     })
 }
@@ -396,6 +403,12 @@ pub(super) fn write(s: &mut Store, name: &str, args: &Value) -> Result<Value> {
         }
         "close_task" => json!({"closed":true,"go":{"go":"close_task"}}),
         "set_list_view" => screens::list(s, args)?,
+        "set_columns" => {
+            let mut now = columns::saved(s)?;
+            arrange_columns(&mut now, args).map_err(anyhow::Error::msg)?;
+            columns::save(s, &now)?;
+            columns_json(&now)
+        }
         "open_dialog" => screens::dialog(s, args)?,
         "lock" => screens::lock(s, args)?,
         "set_app_icon" => {
@@ -426,6 +439,7 @@ pub(super) fn write(s: &mut Store, name: &str, args: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use malakt_core::columns::Column;
 
     #[test]
     fn every_tool_is_defined_for_the_phone_without_files_of_the_pc() {
@@ -507,6 +521,20 @@ mod tests {
             go["set"],
             json!({"q":"q7xk2m","status":"","assignee":"","priority":null,"label":null,"time":null,"role":""})
         );
+    }
+
+    #[test]
+    fn a_bot_hides_shows_and_moves_the_columns_of_the_list() {
+        let mut s = Store::open_in_memory().unwrap();
+        let asked = json!({
+            "columns": [{"column":"due","shown":false}, {"column":"estimate","shown":true}],
+            "order": ["comments", "status"],
+        });
+        let told = write(&mut s, "set_columns", &asked).unwrap();
+        assert_eq!(told[0]["column"], "comments");
+        let shown = columns::shown(&s).unwrap();
+        assert_eq!(shown[..2], [Column::Comments, Column::Status]);
+        assert!(shown.contains(&Column::Estimate) && !shown.contains(&Column::Due));
     }
 
     #[test]
