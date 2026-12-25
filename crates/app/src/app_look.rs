@@ -2,11 +2,9 @@ use std::collections::HashMap;
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::*;
+use malakt_core::settings::{APP_ICON as ICON, APP_NAME as NAME, NAME_HIDDEN};
 use malakt_core::Store;
 
-const HIDDEN: &str = "app.name_hidden";
-const NAME: &str = "app.name";
-const ICON: &str = "app.icon";
 const COLOR: &str = "app.icon_color";
 const CHANGED: &str = "app_look.changed";
 pub const HIDDEN_TITLE: &str = "-";
@@ -25,7 +23,7 @@ impl Global for AppLook {}
 impl AppLook {
     pub fn read(store: &Store) -> malakt_core::Result<Self> {
         Ok(AppLook {
-            hidden: store.setting(HIDDEN)?.is_some(),
+            hidden: NAME_HIDDEN.read(store)?,
             name: store
                 .setting(NAME)?
                 .map(|name| name.trim().to_owned())
@@ -176,7 +174,7 @@ fn follow(cx: &mut App) {
 }
 
 pub fn set_hidden(hidden: bool, cx: &mut App) -> Result<(), String> {
-    save(cx, |store| store.set_setting(HIDDEN, hidden.then_some("1")))
+    save(cx, |store| NAME_HIDDEN.write(store, hidden))
 }
 
 pub fn set_name(name: Option<&str>, cx: &mut App) -> Result<(), String> {
@@ -411,16 +409,15 @@ pub fn header_mark(cx: &App) -> Option<AnyElement> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        base_image, is_choosable, AppLook, COLOR, HIDDEN, HIDDEN_TITLE, ICON, NAME, TILE_RGB,
-    };
+    use super::{base_image, is_choosable, AppLook, COLOR, HIDDEN_TITLE, ICON, NAME, TILE_RGB};
+    use malakt_core::settings::NAME_HIDDEN;
     use malakt_core::Store;
 
     #[test]
     fn the_look_is_saved_in_the_settings_and_read_back() {
         let mut store = Store::open_in_memory().unwrap();
         assert_eq!(AppLook::read(&store).unwrap(), AppLook::default());
-        store.set_setting(HIDDEN, Some("1")).unwrap();
+        NAME_HIDDEN.write(&mut store, true).unwrap();
         store.set_setting(NAME, Some("  q7xk2mvp  ")).unwrap();
         store.set_setting(ICON, Some("rocket")).unwrap();
         store.set_setting(COLOR, Some("blue")).unwrap();
