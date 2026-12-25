@@ -22,7 +22,7 @@ use malakt_core::botcall::{not_for_me, NOT_FOR_ME};
 use malakt_core::bots::AiBot;
 use malakt_core::carried;
 use malakt_core::chats::{self, clip as clip_chars, key as chat_key, TITLE_CHARS};
-pub use malakt_core::chats::{ThreadInfo, ThreadOf};
+pub use malakt_core::chats::{Reaction, ThreadInfo, ThreadOf};
 use serde_json::Value;
 
 use crate::db::{self, Db};
@@ -190,12 +190,6 @@ fn shown_file(part: &FilePart) -> ShownFile {
         path: part.path.clone(),
         image: part.is_image(),
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Reaction {
-    pub emoji: SharedString,
-    pub by_bot: bool,
 }
 
 use crate::reactions::TOOL as REACT_TOOL;
@@ -1599,7 +1593,9 @@ pub(crate) struct Glance<'a> {
 impl<'a> Glance<'a> {
     pub fn bot_reactions(&self, ix: usize) -> Vec<SharedString> {
         let list = self.reactions.get(&ix).into_iter().flatten();
-        list.filter(|r| r.by_bot).map(|r| r.emoji.clone()).collect()
+        list.filter(|r| r.by_bot)
+            .map(|r| r.emoji.clone().into())
+            .collect()
     }
 
     fn of(session: &'a Session) -> Self {
@@ -5212,7 +5208,6 @@ impl Session {
             .enumerate()
             .map(|(ix, item)| {
                 let mut value = item_json(item);
-                let reactions = self.reactions.get(&ix).into_iter().flatten();
                 chats::Marks {
                     at: self.item_times.get(&ix).copied(),
                     span: self
@@ -5222,12 +5217,7 @@ impl Session {
                     edited: self.edited.contains(&ix),
                     unread: self.unread.contains(&ix) || waiting.contains(&ix),
                     from: self.asked.get(&ix).map(ToString::to_string),
-                    reactions: reactions
-                        .map(|r| chats::Reaction {
-                            emoji: r.emoji.to_string(),
-                            by_bot: r.by_bot,
-                        })
-                        .collect(),
+                    reactions: self.reactions.get(&ix).cloned().unwrap_or_default(),
                 }
                 .put(&mut value);
                 value
@@ -5260,11 +5250,7 @@ impl Session {
                 self.tool_spans.insert(ix, (start, Some(end)));
             }
             if !marks.reactions.is_empty() {
-                let reactions = marks.reactions.into_iter().map(|r| Reaction {
-                    emoji: r.emoji.into(),
-                    by_bot: r.by_bot,
-                });
-                self.reactions.insert(ix, reactions.collect());
+                self.reactions.insert(ix, marks.reactions);
             }
             if marks.edited {
                 self.edited.insert(ix);
@@ -5321,21 +5307,15 @@ impl Session {
             _ => return,
         };
         let list = self.reactions.entry(ix).or_default();
-        if let Some(at) = list.iter().position(|r| !r.by_bot && r.emoji == emoji) {
-            list.remove(at);
-            if list.is_empty() {
-                self.reactions.remove(&ix);
-            }
-            self.reaction_notes
-                .retain(|(n, note)| !(*n == ix && note.contains(emoji)));
-        } else {
-            list.push(Reaction {
-                emoji: emoji.to_owned().into(),
-                by_bot: false,
-            });
-            if let Some(reply) = reply {
-                self.reaction_notes
-                    .push((ix, crate::reactions::note(&reply, emoji)));
+        let added = chats::toggle_reaction(list, emoji);
+        if list.is_empty() {
+            self.reactions.remove(&ix);
+        }
+        if let Some(reply) = reply {
+            let note = (ix, crate::reactions::note(&reply, emoji));
+            self.reaction_notes.retain(|one| *one != note);
+            if added {
+                self.reaction_notes.push(note);
             }
         }
         if !self.reaction_notes.is_empty() {
@@ -5429,12 +5409,13 @@ impl Session {
     }
 
     pub fn edit_message(&mut self, ix: usize, text: &str, cx: &mut Context<Self>) -> bool {
-        let text = text.trim();
         let Some(Item::User(old)) = self.items.get(ix) else {
             return false;
         };
-        let locked = !self.db.read(cx).unlocked && !self.from_phone;
-        if text.is_empty() || old.as_ref() == text || locked {
+        let Some(text) = chats::rewritten(old, text) else {
+            return false;
+        };
+        if !self.db.read(cx).unlocked && !self.from_phone {
             return false;
         }
         if self.is_mirror() {
@@ -5528,13 +5509,7 @@ impl Session {
         let ix = self
             .last_read_user(cx)
             .ok_or("リアクションを付けるユーザーの発言がありません")?;
-        let list = self.reactions.entry(ix).or_default();
-        if !list.iter().any(|r| r.by_bot && r.emoji == emoji) {
-            list.push(Reaction {
-                emoji: emoji.to_owned().into(),
-                by_bot: true,
-            });
-        }
+        chats::react_as_bot(self.reactions.entry(ix).or_default(), emoji);
         cx.notify();
         Ok(serde_json::json!({"reacted": emoji}).to_string())
     }
@@ -9395,9 +9370,6 @@ impl Session {
             self.stop(cx);
             self.swap_conv(&mut conv);
         }
-        if !self.remove_setting(&chat_key(id), cx) {
-            return;
-        }
         if let Some(at) = self.guest_at(id, cx) {
             let guest = self.guests.remove(at);
             guest.session.update(cx, |g, cx| g.stop(cx));
@@ -9419,14 +9391,15 @@ impl Session {
                 }
             });
         }
-        let (gone, kept): (Vec<ThreadInfo>, Vec<ThreadInfo>) =
-            self.threads.iter().cloned().partition(|t| t.of.chat == id);
-        if !gone.is_empty() {
-            for thread in &gone {
-                self.remove_setting(&chat_key(&thread.id), cx);
+        let gone = match self.db.update(cx, |db, _| chats::delete(&mut db.store, id)) {
+            Ok(gone) => gone,
+            Err(e) => {
+                self.error = Some(format!("AI の会話を消せませんでした: {e}").into());
+                cx.notify();
+                return;
             }
-            self.save_threads(kept, cx);
-        }
+        };
+        self.threads.retain(|t| t.of.chat != id);
         self.chats.retain(|c| c.id != id);
         for chat in std::iter::once(id).chain(gone.iter().map(|thread| thread.id.as_str())) {
             let staged = malakt_ai::stage::folder(&self.config.staged, chat);
