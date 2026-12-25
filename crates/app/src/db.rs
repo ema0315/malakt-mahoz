@@ -620,6 +620,55 @@ mod tests {
         assert!(notified.get() > 0);
     }
 
+    #[gpui_kit::test]
+    fn a_change_waiting_for_the_phone_is_told_every_two_seconds_until_it_is_sent(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use malakt_core::held::{away_to, Holder, LENT};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t8mz4q.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        let holder = Holder {
+            key: "h3nd8w".into(),
+            name: "b3xv7t".into(),
+        };
+        let away = away_to(&holder).to_string();
+        store
+            .set_setting(malakt_core::handover::AWAY, Some(&away))
+            .unwrap();
+        store.follow_holder().unwrap();
+        store.set_setting(LENT, Some("1")).unwrap();
+        cx.update(|cx| crate::init(store, cx));
+        cx.update(super::watch);
+        cx.run_until_parked();
+        let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = notified.clone();
+        let _watch =
+            cx.update(|cx| cx.observe(&super::shared(cx), move |_, _| count.set(count.get() + 1)));
+        let passes = |cx: &mut gpui_kit::TestAppContext| {
+            notified.set(0);
+            cx.executor().advance_clock(super::WATCH_EVERY);
+            cx.run_until_parked();
+            notified.get() > 0
+        };
+        assert!(!passes(cx));
+        let outside = cx.update(|cx| {
+            super::shared(cx).update(cx, |db, _| {
+                db.store.set_setting("ai.provider", Some("k92cvb")).unwrap();
+                db.outside
+            })
+        });
+        assert!(passes(cx));
+        assert!(passes(cx));
+        cx.update(|cx| assert_eq!(super::shared(cx).read(cx).outside, outside));
+
+        let sent = malakt_core::edits::next(&path, None).unwrap().unwrap();
+        let left = malakt_core::edits::next(&path, Some(&sent.id)).unwrap();
+        assert!(left.is_none());
+        passes(cx);
+        assert!(!passes(cx));
+    }
+
     fn at(text: &str) -> i64 {
         use chrono::TimeZone;
         let t = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap();
