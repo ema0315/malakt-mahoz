@@ -1,6 +1,7 @@
 use serde_json::Value;
 
-use crate::github::{quiet_env, Kind, Link};
+use crate::link::github::{Kind, Link};
+#[cfg(feature = "desktop")]
 use crate::shell::Spec;
 
 const MAX_BODY_CHARS: usize = 800;
@@ -10,19 +11,24 @@ const ISSUE_FIELDS: &str = "title,state,closedAt,comments,url";
 const PULL_FIELDS: &str =
     "title,state,isDraft,reviewDecision,mergedAt,closedAt,comments,reviews,commits,url";
 
+#[cfg(feature = "desktop")]
 pub fn commands(link: &Link) -> Vec<Spec> {
+    let spec = |args: Vec<String>| {
+        let mut spec = Spec::direct("gh", args);
+        spec.env = crate::github::quiet_env();
+        spec
+    };
+    questions(link).into_iter().map(spec).collect()
+}
+
+pub fn questions(link: &Link) -> Vec<Vec<String>> {
     let slug = format!("{}/{}", link.owner, link.repo);
     let (view, fields, number) = match &link.kind {
         Kind::Issue(n) => ("issue", ISSUE_FIELDS, *n),
         Kind::Pull(n) => ("pr", PULL_FIELDS, *n),
         _ => return Vec::new(),
     };
-    let spec = |args: Vec<String>| {
-        let mut spec = Spec::direct("gh", args);
-        spec.env = quiet_env();
-        spec
-    };
-    let mut specs = vec![spec(vec![
+    let mut asked = vec![vec![
         view.into(),
         "view".into(),
         number.to_string(),
@@ -30,16 +36,16 @@ pub fn commands(link: &Link) -> Vec<Spec> {
         slug.clone(),
         "--json".into(),
         fields.into(),
-    ])];
+    ]];
     if matches!(link.kind, Kind::Pull(_)) {
-        specs.push(spec(vec![
+        asked.push(vec![
             "api".into(),
             format!(
                 "repos/{slug}/pulls/{number}/comments?per_page=100&sort=created&direction=desc"
             ),
-        ]));
+        ]);
     }
-    specs
+    asked
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

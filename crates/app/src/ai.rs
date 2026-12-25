@@ -30,87 +30,15 @@ pub mod mirror;
 pub use mirror::Cmd;
 
 const MAX_SHELL_LINES: usize = 4000;
-const MAX_WATCH_LINKS: usize = 50;
 const MAX_WATCH_CHARS: usize = 4000;
 pub use malakt_core::prefs::WATCH_MINUTES;
 const WATCH_TICK: std::time::Duration = std::time::Duration::from_secs(60);
-const WATCH_LAST_SETTING: &str = "ai.watch.last";
+pub use malakt_ai::watched::Watch;
+use malakt_ai::watched::{self, link_text, Round, Watched};
 
 const BROWSER_LINKS_SETTING: &str = "ai.links.browser";
 const SLACK_BROWSER_SETTING: &str = "ai.links.slack_browser";
 pub use malakt_core::prefs::WATCH_INSTRUCTION as DEFAULT_WATCH_INSTRUCTION;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Watch {
-    pub enabled: bool,
-    pub minutes: u32,
-    pub instruction: String,
-}
-
-impl Default for Watch {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            minutes: 1440,
-            instruction: DEFAULT_WATCH_INSTRUCTION.to_owned(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum Watched {
-    GitHub(Link),
-    Forge(forge::Link),
-}
-
-impl Watched {
-    fn url(&self) -> String {
-        match self {
-            Self::GitHub(link) => link.url(),
-            Self::Forge(link) => link.url(),
-        }
-    }
-}
-
-type WatchTarget = (Watched, Vec<(String, String)>);
-
-fn watch_targets(store: &malakt_core::Store) -> Result<Vec<WatchTarget>, String> {
-    let filter = malakt_core::TaskFilter {
-        open_only: true,
-        ..Default::default()
-    };
-    let mut tasks = store
-        .tasks(malakt_core::Scope::All, &filter)
-        .map_err(|e| format!("タスクを読めませんでした: {e}"))?;
-    tasks.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
-    let mut targets: Vec<WatchTarget> = Vec::new();
-    for task in tasks {
-        let text = link_text(&task);
-        let links = github::find_links(&text)
-            .into_iter()
-            .filter(|link| matches!(link.kind, github::Kind::Issue(_) | github::Kind::Pull(_)))
-            .map(Watched::GitHub)
-            .chain(
-                forge::find_links(&text)
-                    .into_iter()
-                    .filter(forge::Link::watchable)
-                    .map(Watched::Forge),
-            );
-        for link in links {
-            let entry = (task.id.clone(), task.title.clone());
-            match targets.iter().position(|(l, _)| *l == link) {
-                Some(ix) => {
-                    if !targets[ix].1.contains(&entry) {
-                        targets[ix].1.push(entry);
-                    }
-                }
-                None if targets.len() < MAX_WATCH_LINKS => targets.push((link, vec![entry])),
-                None => {}
-            }
-        }
-    }
-    Ok(targets)
-}
 
 const UI_SETTING: &str = "ai.ui";
 const UI_VERSION: u64 = 2;
@@ -839,17 +767,6 @@ impl Fetch {
             Self::Slack(link) => link.url(),
         }
     }
-}
-
-fn link_text(task: &malakt_core::Task) -> String {
-    let mut text = task.title.clone();
-    for url in &task.urls {
-        text.push('\n');
-        text.push_str(url);
-    }
-    text.push('\n');
-    text.push_str(&task.description);
-    text
 }
 
 fn find_sources(text: &str) -> Vec<Fetch> {
@@ -2498,17 +2415,7 @@ impl Session {
             track = read("ai.track").as_deref() != Some("0");
             browser_links = read(BROWSER_LINKS_SETTING).as_deref() == Some("1");
             slack_browser = read(SLACK_BROWSER_SETTING).as_deref() == Some("1");
-            let defaults = Watch::default();
-            watch = Watch {
-                enabled: read("ai.watch.enabled").as_deref() != Some("0"),
-                minutes: read("ai.watch.minutes")
-                    .and_then(|v| v.parse().ok())
-                    .filter(|m| WATCH_MINUTES.contains(m))
-                    .unwrap_or(defaults.minutes),
-                instruction: read("ai.watch.instruction")
-                    .filter(|v| !v.trim().is_empty())
-                    .unwrap_or(defaults.instruction),
-            };
+            watch = Watch::read(store, true).unwrap_or_default();
             (provider, effort, efforts, models, coordinators)
         };
         if threads_error.is_some() {
@@ -7831,22 +7738,11 @@ impl Session {
     }
 
     fn watch_last(&self, cx: &App) -> Option<i64> {
-        self.db
-            .read(cx)
-            .store
-            .setting(WATCH_LAST_SETTING)
-            .ok()
-            .flatten()
-            .and_then(|v| v.parse().ok())
+        watched::last(&self.db.read(cx).store)
     }
 
     fn watch_due(&self, cx: &App) -> bool {
-        if !self.watch.enabled {
-            return false;
-        }
-        let interval = i64::from(self.watch.minutes) * 60;
-        self.watch_last(cx)
-            .is_none_or(|last| self.watch_now(cx) - last >= interval)
+        self.watch.due(self.watch_last(cx), self.watch_now(cx))
     }
 
     pub fn check_github(&mut self, cx: &mut Context<Self>) -> bool {
@@ -7864,7 +7760,7 @@ impl Session {
     fn check_github_now(&mut self, cx: &mut Context<Self>) -> bool {
         let now = self.watch_now(cx);
         let last = self.watch_last(cx);
-        if !self.save_setting(WATCH_LAST_SETTING, &now.to_string(), cx) {
+        if !self.save_setting(watched::LAST, &now.to_string(), cx) {
             return false;
         }
         self.begin_auto(RunKind::Watch, Vec::new());
@@ -8069,114 +7965,53 @@ impl Session {
                 now_label()
             ));
         }
-        let (targets, mut seen) = this
-            .read_with(cx, |s, cx| {
-                let store = &s.db.read(cx).store;
-                let seen: HashMap<String, Value> = store
-                    .setting("ai.watch.seen")
-                    .map_err(|e| format!("前回の結果を読めませんでした: {e}"))?
-                    .and_then(|v| serde_json::from_str(&v).ok())
-                    .unwrap_or_default();
-                Ok::<_, String>((watch_targets(store)?, seen))
-            })
+        let mut round = this
+            .read_with(cx, |s, cx| Round::begin(&s.db.read(cx).store, last))
             .map_err(gone)??;
-
-        let mut changed = Vec::new();
-        let mut failed = Vec::new();
-        let mut now: HashMap<String, Value> = HashMap::new();
+        let targets = round.targets.clone();
         let only_github = targets
             .iter()
-            .all(|(watched, _)| matches!(watched, Watched::GitHub(_)));
+            .all(|(link, _)| matches!(link, Watched::GitHub(_)));
         let mut no_gh = false;
-        for (watched, tasks) in &targets {
-            let url = watched.url();
-            let read = match watched {
+        for target in &targets {
+            let read = match &target.0 {
                 Watched::GitHub(_) if no_gh => Err(WatchError::NoGh),
                 Watched::GitHub(link) => Self::watch_read(this, &config, link, cx).await,
                 Watched::Forge(link) => Self::watch_read_forge(this, &config, link, cx)
                     .await
                     .map_err(WatchError::Link),
             };
-            match read {
-                Ok(snapshot) => {
-                    let progress = match seen.get(&url).and_then(watch::Mark::from_json) {
-                        Some(mark) => snapshot.since(&mark),
-                        None => snapshot.after(last),
-                    };
-                    if let Some(progress) = progress {
-                        let github = matches!(watched, Watched::GitHub(_));
-                        changed.push((url.clone(), tasks.clone(), progress, github));
-                    }
-                    now.insert(url, snapshot.mark().to_json());
-                }
+            let read = match read {
                 Err(WatchError::NoGh) if only_github => return Err(NO_GH.into()),
-                Err(error) => {
-                    let error = match error {
-                        WatchError::NoGh => {
-                            no_gh = true;
-                            NO_GH.to_owned()
-                        }
-                        WatchError::Link(error) => error,
-                    };
-                    if let Some(old) = seen.remove(&url) {
-                        now.insert(url.clone(), old);
-                    }
-                    failed.push(format!("{url}: {error}"));
+                Err(WatchError::NoGh) => {
+                    no_gh = true;
+                    Err(NO_GH.to_owned())
                 }
-            }
+                Err(WatchError::Link(error)) => Err(error),
+                Ok(snapshot) => Ok(snapshot),
+            };
+            round.told(target, read);
         }
-        let json = serde_json::to_string(&now).map_err(|e| e.to_string())?;
         this.update(cx, |s, cx| {
-            s.db.update(cx, |db, _| {
-                db.store.set_setting("ai.watch.seen", Some(&json))
-            })
-            .map_err(|e| format!("チェック結果を保存できませんでした: {e}"))
+            s.db.update(cx, |db, _| round.keep(&mut db.store))
         })
         .map_err(gone)??;
 
-        let mut status = format!(
-            "{} にチェックしました。リンク {} 件中、進展 {} 件。",
-            now_label(),
-            targets.len(),
-            changed.len()
-        );
-        if !failed.is_empty() {
-            status.push_str(&format!(" 取得できなかったもの: {}", failed.join(" / ")));
-        }
-        if changed.is_empty() {
+        let status = round.status(&now_label());
+        let Some(message) = round.message(me.as_deref(), &instruction) else {
             return Ok(status);
-        }
-
-        let me_note = match me.as_ref().filter(|_| changed.iter().any(|c| c.3)) {
-            Some(login) => format!("「自分」はユーザー本人（GitHub の @{login}）です。\n"),
-            None => String::new(),
         };
-        let mut message = format!(
-            "（アプリの定期チェックからの自動のメッセージです）\n\
-             タスクに書かれている issue とプルリクエストのリンクに、前回のチェックから進展がありました。\n{me_note}\n指示: {instruction}\n"
-        );
-        for (url, tasks, progress, github) in &changed {
-            message.push_str(&format!("\n## {url}\n関連するタスク:\n"));
-            for (id, title) in tasks {
-                message.push_str(&format!("- {title}（id: {id}）\n"));
-            }
-            let me = me.as_deref().filter(|_| *github);
-            message.push_str(&progress.describe(me, |secs| {
-                malakt_core::view::format_datetime(secs.saturating_mul(1000))
-            }));
-        }
-        let urls: Vec<&str> = changed.iter().map(|(url, ..)| url.as_str()).collect();
         this.update(cx, |s, cx| {
             s.watch_status = Some(status.clone().into());
-            s.auto_tasks = changed
-                .iter()
-                .flat_map(|(_, tasks, ..)| tasks.iter())
-                .map(|(id, title)| (id.clone(), title.clone().into()))
+            s.auto_tasks = round
+                .tasks()
+                .into_iter()
+                .map(|(id, title)| (id, title.into()))
                 .collect();
             s.items.push(Item::Notice(
                 format!(
                     "定期チェック: {} に進展がありました。AI がタスクにコメントします。",
-                    urls.join("、")
+                    round.urls().join("、")
                 )
                 .into(),
             ));

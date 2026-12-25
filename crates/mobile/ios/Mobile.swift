@@ -495,7 +495,7 @@ private let earlierKeys: [String: String] = [
         var success = true
         let target = profile
         guard !mirrored, let jobs = base.maybe("jobs") else { return false }
-        for (command, minutes) in [("tick", 1), ("daily", 1), ("routine", 1), ("repeat", 0), ("catch", 0), ("watch", jobs.int("interval", 15)), ("pr", 5), ("release", 1440)] {
+        for (command, minutes) in [("tick", 1), ("daily", 1), ("routine", 1), ("repeat", 0), ("catch", 0), ("watch", 1), ("pr", 5), ("release", 1440)] {
             if Task.isCancelled || locked || target != profile || !sync.phase.isEmpty { return false }
             if command == "watch" && !jobs.flag("watch") { continue }
             if Self.asked.contains(command) && waiting(command) == nil { continue }
@@ -505,6 +505,11 @@ private let earlierKeys: [String: String] = [
             let wait = Double(minutes * 60)
             if now - prefs.double(forKey: key) < wait { continue }
             prefs.set(now, forKey: key)
+            if command == "watch" {
+                let fresh = try? await send(native("job", ["command": "settings", "values": Record()]), target)
+                if fresh?.flag("due") != true { continue }
+                if Task.isCancelled || locked || target != profile { return false }
+            }
             let ok = await job(command, target)
             if Task.isCancelled || locked || target != profile { return false }
             if !ok {

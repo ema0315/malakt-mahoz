@@ -227,14 +227,6 @@ pub(crate) fn place(s: &Store, v: &Values) -> Result<Option<Pc>> {
     Ok(chosen.or_else(|| usual(&pcs).filter(|_| !signed)).cloned())
 }
 
-pub(crate) fn token(v: &Values) -> Option<String> {
-    let mut hosts = hosts(v);
-    let mut users = hosts.remove(HUB)?;
-    users
-        .remove(part(v, "account"))
-        .or_else(|| users.into_values().next())
-}
-
 pub(crate) struct Told {
     pub(crate) code: i64,
     pub(crate) output: String,
@@ -323,16 +315,6 @@ fn run_on(pc: &Pc, args: &[String], input: &str, v: &Values) -> Result<Told> {
         links: serde_json::from_value(reply["links"].clone()).unwrap_or_default(),
         account: None,
     })
-}
-
-pub(crate) fn read_on(pc: &Pc, args: &[&str], v: &Values) -> Result<Value> {
-    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    let v = Values::from([("pcSecret".to_owned(), part(v, "pcSecret").to_owned())]);
-    let told = run_on(pc, &args, "", &v)?;
-    let last = told.output.lines().last().unwrap_or_default();
-    ensure!(told.code != 4, "PC の gh にログインしていません");
-    ensure!(told.code == 0, "PC の gh で GitHub を読めません。{last}");
-    serde_json::from_str(&told.output).context("PC の gh の結果を読めません")
 }
 
 fn account_on_pc(s: &Store, v: &Values) -> Result<Value> {

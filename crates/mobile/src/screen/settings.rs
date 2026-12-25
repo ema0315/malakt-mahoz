@@ -168,12 +168,8 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
             }
         }
         "AiWatchMinutes" => {
-            let chosen = native::watch_minutes(ctx.s)?;
-            let mut minutes = WATCH_MINUTES.to_vec();
-            minutes.push(chosen);
-            minutes.sort_unstable();
-            minutes.dedup();
-            line["choices"] = minutes
+            let chosen = native::watch(ctx.s)?.minutes;
+            line["choices"] = WATCH_MINUTES
                 .iter()
                 .map(|m| pair(&m.to_string(), &watch_label(*m)))
                 .collect();
