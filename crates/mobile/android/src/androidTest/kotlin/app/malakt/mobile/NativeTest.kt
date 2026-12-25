@@ -809,6 +809,24 @@ open class NativeTest {
         until { status() == before }
     }
 
+    @Test fun aPictureOfATaskOpensInAnotherApp() {
+        val task = write(CAT)
+        val picture = File(app.cacheDir, "m5r8xc.png").apply {
+            outputStream().use { Bitmap.createBitmap(320, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2A7F8E.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        val file = ask(native("attach", "id" to task, "path" to picture.path, "schedule" to false)).text("id")
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        reach("picture:$file")
+        val chooser = InstrumentationRegistry.getInstrumentation().addMonitor(IntentFilter(Intent.ACTION_CHOOSER), null, true)
+        hold("picture:$file")
+        tap("menu:ほかのアプリで開く")
+        until { chooser.hits == 1 }
+        InstrumentationRegistry.getInstrumentation().removeMonitor(chooser)
+    }
+
     @Test fun aKindThatIsAlwaysAllowedDoesNotAllowAnother() {
         answering("echo")
         val tasks = listOf(CAT, NAMELESS).map(::write)

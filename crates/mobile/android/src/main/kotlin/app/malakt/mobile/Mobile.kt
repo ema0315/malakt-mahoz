@@ -259,7 +259,11 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (!planned && planning.isEmpty()) return call(request, target).also { reply -> reply.optJSONObject("github")?.let { github.keep(it, target) } }
         val token = try { renewed(target) }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { if (planned) throw failure else return call(request, target) }
+        catch (failure: Exception) {
+            if (planned) throw failure
+            check(!locked && profile == target)
+            return call(request, target)
+        }
         check(!locked && profile == target)
         for (bot in planning) bots!!.getJSONObject(bot).put("token", token)
         var filled = if (planned) values!!.with("token" to token) else values!!
@@ -340,7 +344,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (locked || pressed != wanted) return@run
         pressed = null
         if (shell.length() == 0) load()
-        val row = read(screen("notices", "id" to wanted.second)).rows("rows").firstOrNull() ?: return@run
+        val row = read(screen("notices", "id" to wanted.second)).rows("rows").firstOrNull { it.text("id") == wanted.second } ?: return@run
         layers.clear()
         act("read_notice", "id" to wanted.second)
         row.optJSONObject("go")?.let { go(it) }

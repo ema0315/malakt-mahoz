@@ -44,7 +44,9 @@ pub enum Action {
         #[serde(default)]
         quiet: bool,
         #[serde(default)]
-        after: Option<Told>,
+        after: Option<i64>,
+        #[serde(default)]
+        told: Option<Vec<Id>>,
         #[serde(default)]
         open: Vec<String>,
     },
@@ -349,23 +351,21 @@ fn optional(text: &str) -> Option<String> {
 
 const NEWS_STARTED: &str = "mobile.news";
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Told {
-    at: i64,
-    ids: Vec<Id>,
-}
-
-fn news(s: &mut Store, quiet: bool, after: Option<Told>, open: &[String]) -> Result<Value> {
-    let started = after.is_some();
-    let mut last = after.unwrap_or_else(|| Told {
-        at: now_ms(),
-        ids: Vec::new(),
-    });
+fn news(
+    s: &mut Store,
+    quiet: bool,
+    after: Option<i64>,
+    told: Option<Vec<Id>>,
+    open: &[String],
+) -> Result<Value> {
+    let mut last = after.unwrap_or_else(now_ms);
+    let mut told = told.or_else(|| after.is_none().then(Vec::new));
     let (found, quiet) = if on_desktop() {
-        (
-            s.unread_notices_since(last.at, &last.ids)?,
-            quiet || !started,
-        )
+        let found = match &told {
+            Some(ids) => s.unread_notices_since(last, ids)?,
+            None => s.unread_notices_since(last + 1, &[])?,
+        };
+        (found, quiet || after.is_none())
     } else {
         let first = s.setting(NEWS_STARTED)?.is_none();
         if first {
@@ -374,11 +374,12 @@ fn news(s: &mut Store, quiet: bool, after: Option<Told>, open: &[String]) -> Res
         (s.take_notices()?, quiet || first)
     };
     for notice in &found {
-        if notice.created_at > last.at {
-            last.at = notice.created_at;
-            last.ids.clear();
+        let ids = told.get_or_insert_default();
+        if notice.created_at > last {
+            last = notice.created_at;
+            ids.clear();
         }
-        last.ids.push(notice.id.clone());
+        ids.push(notice.id.clone());
     }
     let hidden = !on_desktop() && hides_titles(s)?;
     let rows: Vec<Value> = found
@@ -389,7 +390,7 @@ fn news(s: &mut Store, quiet: bool, after: Option<Told>, open: &[String]) -> Res
             false => json!({"id":n.id,"title":n.headline(),"body":n.excerpt}),
         })
         .collect();
-    Ok(json!({"news":rows,"last":last}))
+    Ok(json!({"news":rows,"last":last,"told":told}))
 }
 
 impl Action {
@@ -464,7 +465,12 @@ impl Action {
                 upcoming.sort_by_key(|item| item["at"].as_i64());
                 json!({"alerts":upcoming})
             }
-            Self::News { quiet, after, open } => news(s, quiet, after, &open)?,
+            Self::News {
+                quiet,
+                after,
+                told,
+                open,
+            } => news(s, quiet, after, told, &open)?,
             Self::Home => {
                 let now = view::now();
                 if !on_desktop() {
