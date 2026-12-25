@@ -2051,9 +2051,9 @@ fn wait_here(cx: &mut TestAppContext, here: &Here, what: &str) {
 fn two_saved_chats(cx: &mut TestAppContext, world: &World) -> (String, String) {
     let shared = session(cx);
     let mut ids = Vec::new();
-    for (bot, text) in [(&world.a.id, "も思わなか"), (&world.b.id, "開発と話す")] {
+    for (bot, text) in [(&world.a.id, "も思わなか"), (&world.b.id, "薄暗いじめじめ")] {
         set_bot(cx, bot);
-        world.say_back("はい");
+        world.say_back("名前はまだ無い。");
         send(cx, text);
         wait(cx, "生れたかと", |s| !s.busy);
         ids.push(read(cx, |s| s.chat_id().to_owned()));
@@ -2433,7 +2433,11 @@ fn continues_a_saved_chat_of_another_bot_here(cx: &mut TestAppContext, spot: Spo
     });
     let rows = saved["items"].as_array().unwrap().iter();
     let texts: Vec<_> = rows.filter_map(|row| row["t"].as_str()).collect();
-    assert_eq!(texts[..2], ["開発と話す", "はい"], "{spot:?}");
+    assert_eq!(
+        texts[..2],
+        ["薄暗いじめじめ", "名前はまだ無い。"],
+        "{spot:?}"
+    );
     assert_eq!(texts.last(), Some(&"煮て食う。"), "{spot:?}");
 }
 every_place!(

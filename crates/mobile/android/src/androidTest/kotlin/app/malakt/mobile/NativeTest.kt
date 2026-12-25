@@ -2420,6 +2420,7 @@ open class NativeTest : Screens() {
         ready()
         val asked = ask(pc("join", "code" to stage("code").text("code"), "name" to "q7xk2mvp", "secret" to m.pcSecret(), "lock" to true))
         m.connections.linkKey = asked.text("secret")
+        until { stage("joining").getBoolean("joining") }
         stage("allow")
         val kept = ask(pc("joined")).obj("pc")
         on { run { joined(asked.text("profile"), kept) } }
