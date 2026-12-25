@@ -6,7 +6,7 @@ use malakt_core::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-pub const TOOL: &str = "stage_files";
+pub const TOOL: &str = crate::tools::STAGE_FILES;
 pub const IMPORT: &str = "import_staged_artifacts";
 
 const ARTIFACTS: &str = "artifacts";

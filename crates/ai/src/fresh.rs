@@ -119,7 +119,7 @@ impl Known {
             "delete_artifact" => {
                 self.bodies.remove(&asked);
             }
-            crate::stage::TOOL => {
+            crate::tools::STAGE_FILES => {
                 let Some(out) = out else { return };
                 for entry in out["artifacts"].as_array().into_iter().flatten() {
                     if let Some(id) = entry["id"].as_str() {
