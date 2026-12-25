@@ -152,7 +152,7 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
             items(rows, { it.text("kind") + it.text("id") + it.optInt("depth") }) { row ->
                 Box(Modifier.slice(false, false).then(if (cards) Modifier.padding(horizontal = s(2), vertical = s(1)) else Modifier)) {
                     if (row.text("kind") == "folder") FolderRow(m, window, scope, row, cards)
-                    else TaskRow(m, window, row, cards, if (list.optBoolean("byHand")) list.strings("visible") else emptyList())
+                    else TaskRow(m, window, scope, list, row, cards, if (list.optBoolean("byHand")) list.strings("visible") else emptyList())
                 }
             }
             if (m.edits) item("quick") { Box(Modifier.foot().slice(false, true)) { QuickAdd(m, window, scope, list) } }
@@ -357,7 +357,7 @@ private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject,
 }
 
 @Composable
-private fun TaskRow(m: Mobile, window: Window, row: JSONObject, card: Boolean, among: List<String>) {
+private fun TaskRow(m: Mobile, window: Window, scope: String, list: JSONObject, row: JSONObject, card: Boolean, among: List<String>) {
     val id = row.text("id")
     val picked = id in window.picked
     val closed = row.optBoolean("closed")
@@ -385,19 +385,43 @@ private fun TaskRow(m: Mobile, window: Window, row: JSONObject, card: Boolean, a
             }
         }
         Row(Modifier.padding(start = s(8)).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
-            Cell("status:$id", { m.menuOf(it, "status", "id" to id) }) { StatusBadge(row.obj("status")) }
-            Cell("priority:$id", { m.menuOf(it, "priority", "id" to id) }) { PriorityLabel(row.obj("priority")) }
-            Cell("due:$id", { m.pickDate(it, id, "due", row.text("dueValue")) }) { Txt(row.obj("due").text("text"), color = C.tone(row.obj("due").text("tone")), lines = 1) }
-            Cell("people:$id", { m.menuOf(it, "people", "id" to id) }) { People(row.rows("people")) }
+            for (cell in row.rows("cells")) key(cell.text("id")) {
+                ColumnCell(m, id, cell, { at -> m.setMenu(at, list.obj("columnMenus").rows(cell.text("id"))) { window.ask(scope, it) } }) {
+                    window.comment = it
+                    window.task = id
+                }
+            }
         }
     }
 }
 
 @Composable
-fun Cell(tag: String, open: (Rect) -> Unit, content: @Composable () -> Unit) {
+private fun ColumnCell(m: Mobile, id: String, cell: JSONObject, hold: (Rect) -> Unit, comment: (String) -> Unit) {
+    val text: @Composable () -> Unit = { Quiet(cell.text("text"), Modifier.widthIn(max = 240.dp), Size.SM, lines = 1) }
+    when (val column = cell.text("id")) {
+        "status" -> Cell("status:$id", { m.menuOf(it, "status", "id" to id) }, hold = hold) { StatusBadge(cell.obj("status")) }
+        "priority" -> Cell("priority:$id", { m.menuOf(it, "priority", "id" to id) }, hold = hold) { PriorityLabel(cell.obj("priority")) }
+        "assignee" -> Cell("people:$id", { m.menuOf(it, "people", "id" to id) }, hold = hold) { People(cell.rows("people")) }
+        "due" -> Cell("due:$id", { m.pickDate(it, id, "due", cell.text("value")) }, hold = hold) {
+            Txt(cell.obj("due").text("text"), color = C.tone(cell.obj("due").text("tone")), lines = 1)
+        }
+        "comments" -> Cell("comments:$id", { comment(cell.text("comment")) }, "最新のコメントを開く", hold) {
+            Line(gap = s(1)) {
+                Icon("message-square", size = rem(.875f), tint = C.mutedText)
+                text()
+            }
+        }
+        "last_comment" -> Cell("last_comment:$id", { comment(cell.text("comment")) }, hold = hold, content = text)
+        "estimate" -> Cell("estimate:$id", { m.pickEstimate(it, id, cell.text("value")) }, hold = hold, content = text)
+        else -> Cell("$column:$id", hold, hold = hold, content = text)
+    }
+}
+
+@Composable
+fun Cell(tag: String, open: (Rect) -> Unit, tip: String = "", hold: ((Rect) -> Unit)? = null, content: @Composable () -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Box(
-        Modifier.keep { bounds = it }.press(tag, active = C.pressed, corner = Round.md) { open(bounds) }.heightIn(min = rem(1.5f)).padding(horizontal = s(2), vertical = s(.5f)),
+        Modifier.keep { bounds = it }.press(tag, tip, active = C.pressed, corner = Round.md, hold = hold?.let { { it(bounds) } }) { open(bounds) }.heightIn(min = rem(1.5f)).padding(horizontal = s(2), vertical = s(.5f)),
         contentAlignment = Alignment.CenterStart,
     ) { CompositionLocalProvider(LocalLeading provides 1.25f, LocalInk provides C.secondaryText) { content() } }
 }

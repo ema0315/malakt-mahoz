@@ -148,7 +148,7 @@ private struct ListBody: View {
         let cards = Look.cards
         Group {
             if row.text("kind") == "folder" { FolderRow(m: m, window: window, scope: scope, row: row, card: cards) }
-            else { TaskRow(m: m, window: window, row: row, card: cards, among: list.flag("byHand") ? list.strings("visible") : []) }
+            else { TaskRow(m: m, window: window, list: list, scope: scope, row: row, card: cards, among: list.flag("byHand") ? list.strings("visible") : []) }
         }
         .padding(.horizontal, cards ? s(2) : 0).padding(.vertical, cards ? s(1) : 0)
     }
@@ -479,6 +479,8 @@ private struct Carded: ViewModifier {
 private struct TaskRow: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
+    let list: Record
+    let scope: String
     let row: Record
     let card: Bool
     let among: [String]
@@ -530,28 +532,60 @@ private struct TaskRow: View {
     }
 
     private var cells: some View {
-        let id = row.selfID
-        let due = row.obj("due")
-        return Side {
-            HStack(spacing: s(1)) {
-                Cell("status:\(id)", { m.menuOf($0, "status", ["id": id]) }) { StatusBadge(row.obj("status")) }
-                Cell("priority:\(id)", { m.menuOf($0, "priority", ["id": id]) }) { PriorityLabel(row.obj("priority")) }
-                Cell("due:\(id)", { m.pickDate($0, id, "due", row.text("dueValue")) }) { Txt(due.text("text"), color: C.tone(due.text("tone")), lines: 1) }
-                Cell("people:\(id)", { m.menuOf($0, "people", ["id": id]) }) { People(people: row.rows("people")) }
-            }
+        Side {
+            HStack(spacing: s(1)) { ForEach(row.rows("cells"), id: \.selfID) { cell($0) } }
         }
         .padding(.leading, s(8))
+    }
+
+    private func columnMenu(_ column: String) -> (CGRect) -> Void {
+        { rect in m.setMenu(rect, list.obj("columnMenus").rows(column)) { window.ask(scope, $0) } }
+    }
+
+    @ViewBuilder private func cell(_ cell: Record) -> some View {
+        let id = row.selfID
+        let column = cell.selfID
+        let hold = columnMenu(column)
+        switch column {
+        case "status": Cell("status:\(id)", hold: hold, { m.menuOf($0, "status", ["id": id]) }) { StatusBadge(cell.obj("status")) }
+        case "priority": Cell("priority:\(id)", hold: hold, { m.menuOf($0, "priority", ["id": id]) }) { PriorityLabel(cell.obj("priority")) }
+        case "assignee": Cell("people:\(id)", hold: hold, { m.menuOf($0, "people", ["id": id]) }) { People(people: cell.rows("people")) }
+        case "due":
+            Cell("due:\(id)", hold: hold, { m.pickDate($0, id, "due", cell.text("value")) }) {
+                Txt(cell.obj("due").text("text"), color: C.tone(cell.obj("due").text("tone")), lines: 1)
+            }
+        case "comments":
+            Cell("comments:\(id)", tip: "最新のコメントを開く", hold: hold, { _ in open(cell.text("comment")) }) {
+                HStack(spacing: s(1)) {
+                    Icon("message-square", size: rem(0.875), tint: C.mutedText)
+                    Quiet(cell.text("text"), size: Size.SM, lines: 1)
+                }
+            }
+        case "last_comment":
+            Cell("last_comment:\(id)", hold: hold, { _ in open(cell.text("comment")) }) { Limit(max: 240) { Quiet(cell.text("text"), size: Size.SM, lines: 1) } }
+        case "estimate": Cell("estimate:\(id)", hold: hold, { m.pickEstimate($0, id, cell.text("value")) }) { Quiet(cell.text("text"), size: Size.SM, lines: 1) }
+        default: Cell("\(column):\(id)", hold: hold, hold) { Quiet(cell.text("text"), size: Size.SM, lines: 1) }
+        }
+    }
+
+    private func open(_ comment: String) {
+        window.comment = comment
+        window.task = row.selfID
     }
 }
 
 struct Cell<Content: View>: View {
     private let tag: String
+    private let tip: String
+    private let hold: ((CGRect) -> Void)?
     private let open: (CGRect) -> Void
     private let content: Content
     @Environment(\.look) private var look
 
-    init(_ tag: String, _ open: @escaping (CGRect) -> Void, @ViewBuilder content: () -> Content) {
+    init(_ tag: String, tip: String = "", hold: ((CGRect) -> Void)? = nil, _ open: @escaping (CGRect) -> Void, @ViewBuilder content: () -> Content) {
         self.tag = tag
+        self.tip = tip
+        self.hold = hold
         self.open = open
         self.content = content()
     }
@@ -560,7 +594,7 @@ struct Cell<Content: View>: View {
         let _ = look
         content.ink(C.secondaryText).environment(\.leading, 1.25)
             .padding(.horizontal, s(2)).padding(.vertical, s(0.5)).frame(minHeight: rem(1.5))
-            .press(tag, active: C.pressed, corner: Round.md, at: open)
+            .press(tag, label: tip, active: C.pressed, corner: Round.md, hold: hold, at: open)
     }
 }
 

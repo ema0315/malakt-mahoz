@@ -177,18 +177,7 @@ const SAID_IN_OTHER_WORDS_ON_THE_PHONE: &[(&str, &str)] = &[
     ("解除", "絞り込みを解除"),
 ];
 
-const STILL_MISSING_ON_THE_PHONE: &[&str] = &[
-    "自動で探す",
-    "探し直す",
-    "bot を選ぶ",
-    "ワークスペースを外す",
-    "コメントを外す",
-    "ほかのアプリで開く",
-    "最新のコメントを開く",
-    "AI がコメントから更新中",
-    "AI への指示を外す",
-    "この列を隠す",
-];
+const STILL_MISSING_ON_THE_PHONE: &[&str] = &["自動で探す", "探し直す", "ほかのアプリで開く"];
 
 fn japanese(text: &str) -> bool {
     text.chars()

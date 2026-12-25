@@ -66,6 +66,12 @@ fun Mobile.go(to: JSONObject, window: Window = this.window) {
         "rules" -> automation("rule", to.text("workspace"))
         "routines" -> automation("routine", to.text("workspace"))
         "schedules" -> automation("schedule", to.text("workspace"))
+        "carry" -> {
+            window.menu = false
+            val own = if (window.place.kind == "bot") window.place.id else base.text("mainBotId")
+            if (window.place.kind != "bot") openChat(own)
+            carry(to.text("text"), own)
+        }
         "chat" -> openChat(to.text("bot"), id, to.text("workspace"))
         "bot" -> if (to.optBoolean("here")) window.swap(Place("bot", id)) else window.go(Place("bot", id))
         "read_pr" -> readPr(id)

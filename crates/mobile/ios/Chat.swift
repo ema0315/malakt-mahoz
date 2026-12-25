@@ -325,7 +325,7 @@ private struct ChatBar: View {
         }
         .padding(.leading, u(4)).padding(.trailing, Capped.words(ORB))
         .frame(height: ORB)
-        .press("bot-pill", label: bot.text("name"), active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
+        .press("bot-pill", label: "bot を選ぶ", active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
         .pane(ORB / 2, thick: .menu, inset: false)
     }
 
@@ -1326,6 +1326,7 @@ private struct Talkbox: View {
     private func put(_ next: Draft) {
         field = next
         drafts[talk.draft] = next.text
+        talk.absorb(next.text)
     }
 
     private var off: Bool { m.mirrored && m.signal == "offline" }
@@ -1375,9 +1376,9 @@ private struct Talkbox: View {
         Wrap(gap: s(1)) {
             ForEach(talk.about, id: \.linked) { task in
                 HStack(spacing: s(1)) {
-                    Icon("list-todo", size: s(3))
+                    Icon(task.text("icon"), size: s(3), tint: hue(task.text("tint"), C.foreground))
                     Limit(max: 220) { Txt(task.text("title"), size: Size.XS, lines: 1) }
-                    RemoveX("タスクを外す") { talk.about.removeAll { $0.linked == task.linked } }
+                    RemoveX(task.text("drop"), tag: "drop:\(task.text("url"))") { talk.drop(task) }
                 }
                 .padding(.leading, s(2)).padding(.trailing, s(0.5))
                 .frame(height: s(6))
