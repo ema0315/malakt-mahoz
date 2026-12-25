@@ -2288,7 +2288,9 @@ impl Session {
         this.follow_bot(cx);
         this.chat_task = this.linked_task();
         this.saved_ui = this.ui_json();
-        this.saved_chat = this.chat_mark();
+        if !this.legacy_chat {
+            this.saved_chat = this.chat_mark();
+        }
         this.restart_watch(cx);
         this.start_check_ins(cx);
         this.tasks_changed(cx);
