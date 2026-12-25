@@ -645,6 +645,8 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         }
     }
 
+    private fun home() = m.windows.firstOrNull { window -> m.talks.any { (key, talk) -> talk === this && key.startsWith("${window.key}.") } }
+
     private suspend fun settle(approve: Boolean) {
         val done = m.send(native("review_proposal", "id" to id, "bot" to bot, "expected" to pending, "approve" to approve, "values" to m.github.values() + ("id" to id)))
         output = done.text("output")
@@ -652,7 +654,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         read()
         if ("\"ticket\"" in output) history.lastOrNull { it.text("kind") == "tools" }?.let { opened.add(it.optInt("at")) }
         m.load()
-        done.optJSONObject("go")?.let(m::go)
+        done.optJSONObject("go")?.let { to -> home()?.let { m.go(to, it) } }
         for (job in done.rows("jobs")) m.arrange(job.text("id"), job.optBoolean("comment"))
     }
 }

@@ -68,7 +68,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     var steps: [(String, @MainActor () async throws -> Void)] {
         [
-            ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier), ("pages", pages), ("conditions", conditions), ("forward", forward), ("columns", columns), ("panes", panes), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("undo", undo), ("notices", notices),
+            ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier), ("pages", pages), ("conditions", conditions), ("forward", forward), ("columns", columns), ("panes", panes), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("undo", undo), ("tracked", tracked), ("whole", whole), ("notices", notices),
             ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("offering", offering), ("reacting", reacting), ("shortcut", shortcut), ("checks", checks), ("incoming", incoming),
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
@@ -959,6 +959,61 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("detail-close")
     }
 
+    private func tracked() async throws {
+        let before = try m.connections.read(key)
+        func percent() async -> Int { await sheet(late).rows("props").first { $0.text("kind") == "percent" }?.int("value") ?? -1 }
+        try await put("settings", "", "AiTrack", true)
+        _ = try answering("still")
+        try await act("comment", ["id": late, "body": first, "review": false])
+        try await m.load()
+        let old = await percent()
+        m.window.task = late
+        m.arrange(late, comment: true)
+        await seek("arrange-again", 60)
+        _ = try answering("track")
+        await tap("arrange-again")
+        await wait("progress from the comment", 60) { await percent() == 60 }
+        await seek("tracked-undo")
+        await tap("ai-log")
+        await capture("track-done")
+        await tap("tracked-undo")
+        await wait("progress before the comment") { await percent() == old && !shows("tracked-undo") }
+        await tap("detail-close")
+        try await put("settings", "", "AiTrack", false)
+        try m.connections.choose(key, m.services(), before)
+        try await m.load()
+    }
+
+    private func whole() async throws {
+        m.window.go(Place("list", space))
+        func rows() async -> [String] {
+            let shown = try? await m.read(screen("list", ["scope": space]).merged(m.window.query(space)))
+            return shown?.strings("visible") ?? []
+        }
+        let lists = m.window.lists[space]
+        m.window.ask(space, ["sort": 4])
+        await wait("rows by title") { await rows().count > 1 }
+        let up = await rows()
+        await seek("filter:sort")
+        await tap("filter:sort")
+        await tap("menu:降順")
+        await wait("rows upside down") { await rows() != up }
+        m.window.picked = [up[0]]
+        await tap("pick-all")
+        await wait("every row picked") { Set(m.window.picked) == Set(up) }
+        m.window.picked = []
+        m.window.lists[space] = lists
+        let title = await sheet(late).text("title")
+        try await act("title", ["id": late, "text": "h6zm9r"])
+        m.act("undo")
+        await wait("title before") { await sheet(late).text("title") == title }
+        m.headerMenu(.zero)
+        await tap("menu:やり直す")
+        await wait("title again") { await sheet(late).text("title") == "h6zm9r" }
+        try await act("title", ["id": late, "text": title])
+        try await m.load()
+    }
+
     private func notices() async throws {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
@@ -1001,7 +1056,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             view.__find(second, with: WKFindConfiguration()) { next.resume(returning: $0.matchFound) }
         }
         check(found, "text of the preview")
-        guard let shown = page() else { throw Failure("artifact page") }
+        guard var shown = page() else { throw Failure("artifact page") }
         _ = try await shown.evaluateJavaScript("window.kept = 'k92cvb'; 0")
         for tone in ["dark", "light"] {
             _ = try await act("theme", ["value": tone])
@@ -1032,6 +1087,20 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(ready == "true", "text to write in")
         _ = await told("{ const at = \(text); at.textContent = '\(third)'; at.dispatchEvent(new Event('input', { bubbles: true })); } ''")
         await capture("artifact-direct")
+        await wait("draft of the page") { m.drafts["direct:" + made].contains(third) }
+        m.window.go(Place())
+        await wait("left page") { page() == nil }
+        m.window.go(Place("artifact", made))
+        await wait("page again", 60) { page().map { !$0.isLoading && $0.title == first } ?? false }
+        guard let again = page() else { throw Failure("artifact page") }
+        shown = again
+        await tap("edit-artifact")
+        var back = ""
+        for _ in 0..<100 where !back.contains(third) {
+            back = await told("\(text)?.textContent ?? ''")
+            if !back.contains(third) { try await Task.sleep(nanoseconds: 100_000_000) }
+        }
+        check(back.contains(third), "draft on the page again")
         _ = await told("document.getElementById('save').click(); ''")
         var kept = ""
         for _ in 0..<100 where !kept.contains(third) {
@@ -1039,6 +1108,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             if !kept.contains(third) { try await Task.sleep(nanoseconds: 100_000_000) }
         }
         check(kept.contains(third), "text written on the page")
+        await wait("draft dropped after saving") { m.drafts["direct:" + made].isEmpty }
         let traffic = m.traffic(made)
         let origin = "http://127.0.0.1:9"
         let asked = line(["id": 9, "name": "fetch", "args": ["url": origin + "/w5hk8d"]])
@@ -1323,8 +1393,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(talk.history.map { $0.text("kind") }.suffix(4) == ["me", "tools", "bot", "choices"], "tool, answer and choices")
         await capture("offer")
         await tap("choice:見当がつかぬ")
-        await wait("page the bot moved to", 60) { m.window.place.kind != "bot" }
+        let asked = m.window
+        m.addWindow(Place("timer"))
+        await wait("page the bot moved to", 60) { asked.place == Place("list", "all") }
+        check(m.window.place == Place("timer"), "window opened after the question")
         await wait("answer after moving", 60) { !talk.running && talk.history.last?.text("kind") == "bot" }
+        m.closeWindow(m.active)
+        await wait("window of the bot") { m.window === asked }
         await capture("moved")
         try m.connections.choose(key, m.services(), before)
         try await m.load()

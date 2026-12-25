@@ -266,7 +266,7 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
         "list" => {}
         "module_path" => {
             let manifest = parse(&selected_file(Path::new(get("path")), FILE, 128 * 1024)?)?;
-            return Ok(json!({"wasm":manifest.wasm}));
+            return Ok(json!({"files":parts(&manifest)}));
         }
         "install" => {
             let root = Path::new(get("path"));

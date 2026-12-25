@@ -144,9 +144,9 @@ fun Mobile.tuning(served: Served, seat: Seat): List<Choice> {
 
 fun Mobile.tune(served: Served, id: String, value: String) {
     val list = listed(served.own) ?: return
-    val rows = list.knobs[served.model] ?: return
     run {
         send(native("model_param", "provider" to served.id, "model" to served.model, "id" to id, "value" to value))
+        val rows = list.knobs[served.model] ?: return@run
         list.knobs = list.knobs + (served.model to rows.map { if (it.text("id") == id) it.with("value" to value) else it })
     }
 }

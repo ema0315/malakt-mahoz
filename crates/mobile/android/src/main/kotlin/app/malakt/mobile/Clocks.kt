@@ -124,13 +124,12 @@ class ClockDress(row: JSONObject? = null) {
 
 object Chime {
     private var player: MediaPlayer? = null
-    private var last = ""
+    private val rung = mutableSetOf<String>()
+
+    fun first(id: String) = rung.add(id)
 
     fun heard(m: Mobile, state: JSONObject) {
-        val chime = state.optJSONObject("chime") ?: return
-        if (chime.text("id") == last) return
-        last = chime.text("id")
-        ring(m, chime)
+        for (chime in state.rows("chimes")) if (first(chime.text("id"))) ring(m, chime)
     }
 
     fun ring(m: Mobile, sound: JSONObject) = m.run {
@@ -748,7 +747,7 @@ class Ticker(private val m: Mobile, private val focus: Boolean) {
 
     suspend fun dress(ask: JSONObject) {
         val done = m.send(ask)
-        m.load()
+        m.clockChanged()
         done.optJSONObject("ring")?.let { Chime.ring(m, it) }
     }
 }

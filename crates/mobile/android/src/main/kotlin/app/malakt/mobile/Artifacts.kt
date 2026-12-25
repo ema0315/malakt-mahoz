@@ -129,7 +129,8 @@ private class Document(private val m: Mobile, private val id: String) {
     var direct = false
     val traffic = m.traffic(id)
     private var quiet = false
-    private var draft: JSONObject? = null
+    private val directKey = "direct:$id"
+    private var left = false
 
     fun choices(key: String) = form?.rows("fields")?.firstOrNull { it.text("id") == key }?.rows("choices").orEmpty()
     fun name(key: String) = choices(key).firstOrNull { it.text("id") == values[key].orEmpty() }?.text("name").orEmpty()
@@ -169,9 +170,18 @@ private class Document(private val m: Mobile, private val id: String) {
         fault = ""
     }
 
+    fun moved(edits: Boolean) {
+        if (edits) left = false
+        else if (editing) {
+            left = true
+            m.drafts[directKey] = ""
+        }
+        editing = edits
+    }
+
     suspend fun say(path: String, text: String): String {
-        val said = m.send(native("page_say", "host" to shown?.text("host"), "at" to path, "text" to text, "draft" to draft))
-        if (said.has("draft")) draft = said.optJSONObject("draft")
+        val said = m.send(native("page_say", "host" to shown?.text("host"), "at" to path, "text" to text, "draft" to m.drafts[directKey].takeIf { it.isNotEmpty() }?.let(::JSONObject)))
+        if (said.has("draft") && !left) m.drafts[directKey] = said.optJSONObject("draft")?.toString().orEmpty()
         if (said.has("copy")) m.copy(said.text("copy"), "コピーしました。")
         if (said.optBoolean("wrote")) {
             quiet = said.optBoolean("quiet")
@@ -218,7 +228,8 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
                 if (task.isNotEmpty()) Btn(page.name("task"), "list-todo", fill = Fill.Ghost, size = Big.S, tag = "artifact-task") { m.go(json("go" to "task", "id" to task)) }
             }
             Btn(icon = "pencil", fill = Fill.Ghost, size = Big.S, tip = "編集", tag = "edit-artifact", on = page.editing, enabled = m.writes) {
-                if (page.values["version"].orEmpty().isEmpty()) page.toggle++
+                if (!HEARS) m.editArtifact(id)
+                else if (page.values["version"].orEmpty().isEmpty()) page.toggle++
                 else {
                     page.direct = true
                     choose("")
@@ -344,7 +355,7 @@ private class Leaf(private val m: Mobile, private val page: Document, private va
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, again: Boolean) {
-        page.editing = url.toUri().path == shown.text("edit")
+        page.moved(url.toUri().path == shown.text("edit"))
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

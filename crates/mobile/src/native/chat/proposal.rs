@@ -39,6 +39,13 @@ pub(super) fn choices(s: &Store, basic: bool, extended: bool) -> Result<Vec<Valu
     Ok(options)
 }
 
+pub(super) const ALONE: &str =
+    "削除とプラグインと gh の操作、自動実行を有効にする操作は単独で提案してください";
+
+fn digest(value: &Value) -> Value {
+    json!(format!("{:x}", Sha256::digest(value.to_string())))
+}
+
 fn destructive(name: &str) -> bool {
     name.starts_with("delete_")
         || matches!(
@@ -49,7 +56,6 @@ fn destructive(name: &str) -> bool {
 
 fn snapshot(s: &Store, name: &str, args: &Value) -> Result<(String, Value)> {
     let id = args["id"].as_str().unwrap_or_default();
-    let digest = |value: Value| json!(format!("{:x}", Sha256::digest(value.to_string())));
     let state = match name {
         "update_workspace" | "delete_workspace" => {
             let w = s.workspace(id)?;
@@ -146,7 +152,7 @@ fn snapshot(s: &Store, name: &str, args: &Value) -> Result<(String, Value)> {
         }
         _ => return Ok((String::new(), Value::Null)),
     };
-    Ok((state.0, digest(state.1)))
+    Ok((state.0, digest(&state.1)))
 }
 
 pub(super) fn batch(s: &Store, actions: &Value) -> Result<Value> {
@@ -164,9 +170,10 @@ pub(super) fn batch(s: &Store, actions: &Value) -> Result<Value> {
         ensure!(
             (crate::data_tools::allowed(name, true) || app_tools::writes(name))
                 && !destructive(name),
-            "削除とプラグインと gh の操作は単独で提案してください"
+            "{ALONE}"
         );
         let checked = preview(s, name, &row["args"])?;
+        ensure!(checked["confirm"] != true, "{ALONE}");
         descriptions.push(format!(
             "{}. {}　{}",
             index + 1,
@@ -217,6 +224,7 @@ pub(super) fn preview(s: &Store, name: &str, args: &Value) -> Result<Value> {
         label.to_owned()
     } else if app_tools::writes(name) {
         target = app_tools::target(s, name, args)?;
+        stamp = app_tools::state(s, name, args)?.map_or(Value::Null, |now| digest(&now));
         let known = malakt_ai::api::tool(malakt_ai::api::Group::App, name);
         let known = known.context("変更案を読めませんでした。bot にもう一度頼んでください")?;
         let first = known.description.split('。').next();
@@ -519,6 +527,64 @@ mod tests {
         values.insert("message".into(), "wp5x3n".into());
         values.insert("expanded_write".into(), "true".into());
         chat::respond(s, original, values, |_, _| Ok(request.to_string())).unwrap()
+    }
+
+    #[test]
+    fn automatic_runs_are_turned_on_only_by_a_proposal_of_their_own() {
+        let s = Store::open_in_memory().unwrap();
+        let one = |args: Value| json!([{"tool":"set_ai_settings","args":args}]);
+        assert!(batch(&s, &one(json!({"arrange":true}))).is_ok());
+        let refused = batch(&s, &one(json!({"auto_run":true}))).unwrap_err();
+        assert_eq!(refused.to_string(), ALONE);
+        let alone = preview(&s, "set_ai_settings", &json!({"auto_run":true})).unwrap();
+        assert_eq!(alone["confirm"], true);
+    }
+
+    #[test]
+    fn settings_changed_elsewhere_are_kept_until_the_proposal_is_renewed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k5t8wq");
+        let mut s = Store::open(&path).unwrap();
+        let bot = s.create_ai_bot("j3v7hd", "").unwrap().id;
+        let space = s.create_workspace(None, "n6x2pb").unwrap().id;
+        let mut other = Store::open(&path).unwrap();
+        app_tools::write(&mut other, "save_theme", &json!({"name":"q7xk2m"})).unwrap();
+        for (tool, args, elsewhere) in [
+            (
+                "set_ai_settings",
+                json!({"auto_run":true}),
+                ("set_ai_settings", json!({"watch_minutes":180})),
+            ),
+            (
+                "delete_theme",
+                json!({"name":"q7xk2m"}),
+                ("set_appearance", json!({"mode":"dark"})),
+            ),
+            (
+                "set_workspace_icon",
+                json!({"id":space,"color":"teal"}),
+                ("set_workspace_icon", json!({"id":space,"color":"blue"})),
+            ),
+            (
+                "set_bot_icon",
+                json!({"id":bot,"color":"teal"}),
+                ("set_bot_icon", json!({"id":bot,"color":"blue"})),
+            ),
+        ] {
+            let change = json!({"tool":tool,"args":args});
+            let pending = extended(&mut s, &bot, change.clone());
+            let chat = pending["id"].as_str().unwrap();
+            app_tools::write(&mut other, elsewhere.0, &elsewhere.1).unwrap();
+            let refused = review(&mut s, chat, &bot, &pending["pending"], true);
+            assert!(refused.is_err(), "{tool}");
+            review(&mut s, chat, &bot, &pending["pending"], false).unwrap();
+            let renewed = extended(&mut s, &bot, change);
+            let chat = renewed["id"].as_str().unwrap();
+            review(&mut s, chat, &bot, &renewed["pending"], true).unwrap();
+        }
+        assert_eq!(s.workspace(&space).unwrap().color.as_deref(), Some("teal"));
+        let now = app_tools::read(&s, "get_ai_settings", &json!({})).unwrap();
+        assert_eq!(now["watch_minutes"], "180");
     }
 
     #[test]

@@ -358,7 +358,20 @@ private let earlierKeys: [String: String] = [
     func updateAlarms(_ enabled: Bool) async throws {
         let target = profile
         let rows = enabled ? try await send(native("alerts"), target).rows("alerts") : []
+        for row in rows where !row.text("sound").isEmpty { try? await voice(row, target) }
         try await Alerts.apply(target, rows)
+    }
+
+    private func voice(_ row: Record, _ target: String) async throws {
+        let to = try Alerts.sound(target, row.text("sound"))
+        guard !FileManager.default.fileExists(atPath: to.path) else { return }
+        let folder = try Folder.fresh()
+        defer { Folder.remove(folder) }
+        let from = folder.appendingPathComponent("file")
+        _ = try await send(native("clock_sound", ["owner": row.text("owner"), "field": row.text("field"), "path": from.path]), target)
+        let made = folder.appendingPathComponent("made.caf")
+        try Alerts.convert(from, made)
+        try FileManager.default.moveItem(at: made, to: to)
     }
 
     func schedule(_ enabled: Bool) {
