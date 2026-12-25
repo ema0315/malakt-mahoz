@@ -1184,6 +1184,43 @@ fn a_chat_asked_by_a_bot_is_told_by_whom_and_asks_on_the_chat_of_that_bot() {
 }
 
 #[test]
+fn a_chat_asked_by_a_bot_goes_on_asking_on_the_chat_of_that_bot_while_it_runs() {
+    let (rooms, mock, _) = rooms();
+    let own = "n6gx4d";
+    say(&rooms, FIRST);
+    let asked = AskedBy {
+        name: "b7m2q".into(),
+        note: "h3nq8w".into(),
+        chat: Some(CHAT.into()),
+    };
+    let sent = Message {
+        errand: Some(Errand {
+            asked: Some(asked),
+            ..Errand::default()
+        }),
+        ..message(SECOND)
+    };
+    mock.answers(SECOND, reply(REPLY, &[]));
+    rooms.say(own, BOT, sent, None).unwrap();
+    until_in(&rooms, own, |state| !state.running);
+    let delete = || reply("", &[("delete_task", json!({}))]);
+    mock.answers(SECOND, delete());
+    rooms.say(own, BOT, message(SECOND), None).unwrap();
+    let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    assert_eq!(rooms.state(own).unwrap().ask, None);
+    rooms.decide(CHAT, ask.id, Decision::Deny).unwrap();
+    mock.answers(SECOND, reply(REPLY, &[]));
+    until_in(&rooms, own, |state| !state.running);
+
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    mock.answers(SECOND, delete());
+    rooms.say(own, BOT, message(SECOND), None).unwrap();
+    until_in(&rooms, own, |state| state.ask.is_some());
+    assert_eq!(rooms.state(CHAT).unwrap().ask, None);
+}
+
+#[test]
 fn an_unlisted_errand_tells_how_it_ended_and_leaves_no_chat() {
     let (rooms, mock, store) = rooms();
     let unlisted = || {

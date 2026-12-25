@@ -438,11 +438,22 @@ fn result(room: &Room, chat: &str, ms: i64) -> Value {
 
 impl Seat {
     fn screen(&self, rooms: &All) -> Option<String> {
-        let origin = |chat: &String| {
-            let origin = rooms.get(chat)?.asker()?;
-            rooms.contains_key(origin).then(|| origin.clone())
+        let askers = open(&self.inner.askers);
+        let origin = |chat: &str| match rooms.get(chat).and_then(|room| room.branch.as_ref()) {
+            Some((origin, _)) => rooms.contains_key(origin).then(|| origin.clone()),
+            None => {
+                let asker = askers.get(chat)?;
+                rooms.get(asker)?.run.as_ref().map(|_| asker.clone())
+            }
         };
-        std::iter::successors(origin(&self.chat), origin).last()
+        let mut passed = vec![self.chat.clone()];
+        while let Some(next) = passed.last().and_then(|chat| origin(chat)) {
+            if passed.contains(&next) {
+                break;
+            }
+            passed.push(next);
+        }
+        passed.split_off(1).pop()
     }
 
     fn change<T>(&self, act: impl FnOnce(&mut Room) -> T) -> Option<T> {
