@@ -550,15 +550,15 @@ mod tests {
     #[test]
     fn files_over_the_limit_are_attached_as_zip() {
         let (mut s, task) = setup();
-        let text = "q7xk2mvp\n".repeat(MAX_ATTACHMENT_BYTES as usize / 8);
+        let text = "q7xk2mvp\n".repeat(LIMIT as usize / 8);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("k3vz9q.log");
         std::fs::write(&path, &text).unwrap();
-        let upload = Upload::from_path(&path).unwrap();
+        let upload = Upload::from_path_within(&path, LIMIT).unwrap();
         assert_eq!(upload.name, "k3vz9q.log.zip");
         let a = s.add_upload(&task.id, None, &upload).unwrap();
         assert_eq!(a.name, "k3vz9q.log.zip");
-        assert!(a.size < MAX_ATTACHMENT_BYTES / 10, "{}", a.size);
+        assert!(a.size < LIMIT / 10, "{}", a.size);
         let (name, inside) = unzipped(s.attachment_data(&a.id).unwrap());
         assert_eq!(name, "k3vz9q.log");
         assert_eq!(inside, text.as_bytes());

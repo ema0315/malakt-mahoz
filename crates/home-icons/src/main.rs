@@ -17,8 +17,8 @@ type Done<T = ()> = Result<T, Box<dyn Error>>;
 fn main() -> Done {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["ios", out] => ios(Path::new(out)),
-        ["android", out] => android(Path::new(out)),
+        ["ios", out] => ios(Path::new(out), &WORKSPACE_ICONS),
+        ["android", out] => android(Path::new(out), &WORKSPACE_ICONS),
         _ => Err("malakt-home-icons ios|android <フォルダ>".into()),
     }
 }
@@ -30,8 +30,8 @@ fn colors() -> impl Iterator<Item = (Option<&'static str>, &'static str)> {
     std::iter::once((None, STANDARD)).chain(named)
 }
 
-fn looks() -> impl Iterator<Item = (&'static str, &'static str, String)> {
-    WORKSPACE_ICONS.into_iter().flat_map(|icon| {
+fn looks<'a>(icons: &'a [&'a str]) -> impl Iterator<Item = (&'a str, &'static str, String)> + 'a {
+    icons.iter().copied().flat_map(|icon| {
         colors().filter_map(move |(name, hex)| Some((icon, hex, glyph::home_icon(icon, name)?)))
     })
 }
@@ -58,9 +58,9 @@ fn draw(icon: &str, back: Option<&str>, size: u32, part: f32) -> Done<Vec<u8>> {
     Ok(image.encode_png()?)
 }
 
-fn ios(out: &Path) -> Done {
+fn ios(out: &Path, icons: &[&str]) -> Done {
     let (mut phone, mut pad) = (Map::new(), Map::new());
-    for (icon, hex, name) in looks() {
+    for (icon, hex, name) in looks(icons) {
         for (suffix, size) in IOS_SIZES {
             let image = draw(icon, Some(hex), size, IOS_GLYPH)?;
             std::fs::write(out.join(format!("{name}_{suffix}.png")), image)?;
@@ -81,7 +81,7 @@ fn ios(out: &Path) -> Done {
     Ok(())
 }
 
-fn android(out: &Path) -> Done {
+fn android(out: &Path, icons: &[&str]) -> Done {
     let (pictures, layers) = (
         out.join("res/drawable-xxxhdpi"),
         out.join("res/drawable-anydpi-v26"),
@@ -90,7 +90,7 @@ fn android(out: &Path) -> Done {
     for folder in [&pictures, &layers, &values] {
         std::fs::create_dir_all(folder)?;
     }
-    for icon in WORKSPACE_ICONS {
+    for icon in icons {
         let file = format!("glyph_{}.png", icon.replace('-', "_"));
         std::fs::write(pictures.join(file), draw(icon, None, 432, ANDROID_GLYPH)?)?;
     }
@@ -104,7 +104,7 @@ fn android(out: &Path) -> Done {
         format!("<resources>{tones}</resources>"),
     )?;
     let mut doors = String::new();
-    for (icon, hex, name) in looks() {
+    for (icon, hex, name) in looks(icons) {
         let tone = colors()
             .find(|(_, other)| *other == hex)
             .and_then(|(name, _)| name)
@@ -134,20 +134,50 @@ fn android(out: &Path) -> Done {
 mod tests {
     use super::*;
 
+    const SOME: [&str; 2] = ["star", "plane"];
+
     #[test]
-    fn every_icon_in_every_color_has_pictures_for_iphone_and_ipad() {
+    fn every_icon_in_every_color_has_its_own_name() {
+        let names: std::collections::HashSet<String> =
+            looks(&WORKSPACE_ICONS).map(|(_, _, name)| name).collect();
+        assert_eq!(names.len(), 48 * 9);
+    }
+
+    #[test]
+    fn every_icon_is_drawn_in_white_on_its_color() {
+        for icon in WORKSPACE_ICONS {
+            let bytes = draw(icon, Some("#12a594"), 60, IOS_GLYPH).unwrap();
+            let image = tiny_skia::Pixmap::decode_png(&bytes).unwrap();
+            let corner = image.pixel(0, 0).unwrap();
+            assert_eq!(
+                [corner.red(), corner.green(), corner.blue(), corner.alpha()],
+                [0x12, 0xa5, 0x94, 255],
+                "{icon}"
+            );
+            assert!(image.pixels().iter().any(|p| p.red() > 200), "{icon}");
+        }
+    }
+
+    #[test]
+    fn icons_in_every_color_have_pictures_for_iphone_and_ipad() {
         let folder = tempfile::tempdir().unwrap();
         let out = folder.path().join("q7xk2m.app");
         std::fs::create_dir(&out).unwrap();
-        ios(&out).unwrap();
+        ios(&out, &SOME).unwrap();
         for file in ["q7xk2m.phone.json", "q7xk2m.pad.json"] {
             let text = std::fs::read_to_string(folder.path().join(file)).unwrap();
             let names: Map<String, Value> = serde_json::from_str(&text).unwrap();
-            assert_eq!(names.len(), 48 * 9);
+            assert_eq!(names.len(), SOME.len() * 9);
+        }
+        for (_, _, name) in looks(&SOME) {
+            for (suffix, size) in IOS_SIZES {
+                let bytes = std::fs::read(out.join(format!("{name}_{suffix}.png"))).unwrap();
+                let image = tiny_skia::Pixmap::decode_png(&bytes).unwrap();
+                assert_eq!((image.width(), image.height()), (size, size), "{name}");
+            }
         }
         let bytes = std::fs::read(out.join("home_star_teal_60x60@3x.png")).unwrap();
         let image = tiny_skia::Pixmap::decode_png(&bytes).unwrap();
-        assert_eq!((image.width(), image.height()), (180, 180));
         let corner = image.pixel(0, 0).unwrap();
         assert_eq!(
             [corner.red(), corner.green(), corner.blue(), corner.alpha()],
@@ -157,12 +187,12 @@ mod tests {
     }
 
     #[test]
-    fn every_icon_in_every_color_has_an_entrance_on_android() {
+    fn icons_in_every_color_have_an_entrance_on_android() {
         let folder = tempfile::tempdir().unwrap();
-        android(folder.path()).unwrap();
+        android(folder.path(), &SOME).unwrap();
         let doors = std::fs::read_to_string(folder.path().join("home.xml")).unwrap();
-        assert_eq!(doors.matches("<activity-alias").count(), 48 * 9);
-        for (icon, _, name) in looks() {
+        assert_eq!(doors.matches("<activity-alias").count(), SOME.len() * 9);
+        for (icon, _, name) in looks(&SOME) {
             let layers = folder
                 .path()
                 .join(format!("res/drawable-anydpi-v26/{name}.xml"));

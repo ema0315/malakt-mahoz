@@ -689,16 +689,17 @@ pub(crate) const MIGRATIONS: &[&str] = &[
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
-    while at(conn)? < MIGRATIONS.len() {
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let next = at(&tx)?;
-        if let Some(sql) = MIGRATIONS.get(next) {
-            tx.execute_batch(sql)?;
-            tx.pragma_update(None, "user_version", (next + 1) as i64)?;
-        }
-        tx.commit()?;
+    if at(conn)? >= MIGRATIONS.len() {
+        return Ok(());
     }
-    Ok(())
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for sql in MIGRATIONS.iter().skip(at(&tx)?) {
+        tx.execute_batch(sql)?;
+    }
+    if at(&tx)? < MIGRATIONS.len() {
+        tx.pragma_update(None, "user_version", MIGRATIONS.len() as i64)?;
+    }
+    tx.commit()
 }
 
 fn at(conn: &Connection) -> rusqlite::Result<usize> {

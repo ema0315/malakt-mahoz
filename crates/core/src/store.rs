@@ -76,8 +76,11 @@ impl Store {
         let conn = Connection::open(path)?;
         let auto_vacuum: i64 = conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
         if auto_vacuum != AUTO_VACUUM_INCREMENTAL {
+            let pages: i64 = conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
             conn.pragma_update(None, "auto_vacuum", AUTO_VACUUM_INCREMENTAL)?;
-            conn.execute_batch("VACUUM")?;
+            if pages > 0 {
+                conn.execute_batch("VACUUM")?;
+            }
         }
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -4274,11 +4277,11 @@ mod disk_tests {
         let path = dir.path().join("data.sqlite3");
         let wal = dir.path().join("data.sqlite3-wal");
         let mut s = Store::open(&path).unwrap();
-        let ids: Vec<Id> = (0..200)
+        let ids: Vec<Id> = (0..20)
             .map(|i| {
                 let draft = TaskDraft {
                     title: format!("タスク {i}"),
-                    description: "思わなか。".repeat(400),
+                    description: "思わなか。".repeat(4000),
                     ..Default::default()
                 };
                 s.create_task(None, &draft).unwrap().id
@@ -4306,11 +4309,11 @@ mod disk_tests {
         let path = dir.path().join("data.sqlite3");
         let full = {
             let mut s = Store::open(&path).unwrap();
-            let ids: Vec<Id> = (0..100)
+            let ids: Vec<Id> = (0..10)
                 .map(|i| {
                     let draft = TaskDraft {
                         title: format!("タスク {i}"),
-                        description: "思わなか。".repeat(800),
+                        description: "思わなか。".repeat(8000),
                         ..Default::default()
                     };
                     s.create_task(None, &draft).unwrap().id

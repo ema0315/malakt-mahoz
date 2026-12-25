@@ -505,14 +505,19 @@ mod tests {
     }
 
     #[test]
-    fn failures_and_usage() {
+    fn a_wrong_ticket_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("data.sqlite3");
-        drop(Store::open(&path).unwrap());
         let wrong = format!("mmct_{}", "A".repeat(43));
         let (code, out, err) = call(&path, &["redeem", &wrong, "--message", "x"]);
         assert_eq!((code, out.as_str()), (1, ""));
         assert!(err.contains("完了チケット"), "{err}");
+    }
+
+    #[test]
+    fn wrong_arguments_show_the_usage_without_opening_the_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let wrong = format!("mmct_{}", "A".repeat(43));
         let missing = dir.path().join("none").join("data.sqlite3");
         for args in [
             &["redeem", wrong.as_str()][..],
@@ -587,26 +592,41 @@ mod tests {
         let (code, out, err) = call(&path, &["task", "nope"]);
         assert_eq!((code, out.as_str()), (1, ""));
         assert!(err.contains("見つかりません"), "{err}");
+    }
 
-        {
-            let mut s = Store::open(&path).unwrap();
-            malakt_core::lock::enable(&mut s).unwrap();
-        }
+    fn locked_with_a_task(path: &std::path::Path) -> (String, String) {
+        let mut s = Store::open(path).unwrap();
+        let id = s
+            .create_task(None, &TaskDraft::titled("ここで始め"))
+            .unwrap()
+            .id;
+        malakt_core::lock::enable(&mut s).unwrap();
+        let key = s.issue_access_key("感じがあっ", true, true).unwrap().secret;
+        (id, key)
+    }
+
+    #[test]
+    fn a_locked_store_is_not_read_or_written_without_a_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let (id, _) = locked_with_a_task(&path);
         for args in [
             &["tasks"][..],
-            &["task", id],
+            &["task", &id],
             &["call", "create_task", r#"{"title":"x"}"#],
         ] {
             let (code, out, err) = call(&path, args);
             assert_eq!((code, out.as_str()), (3, ""), "{args:?}");
             assert_eq!(err.trim(), crate::mcp::LOCKED);
         }
+    }
 
-        let key = {
-            let mut s = Store::open(&path).unwrap();
-            s.issue_access_key("感じがあっ", true, true).unwrap().secret
-        };
-        let (code, out, _) = call_with_key(&path, Some(&key), &["task", id]);
+    #[test]
+    fn a_read_only_key_reads_a_locked_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let (id, key) = locked_with_a_task(&path);
+        let (code, out, _) = call_with_key(&path, Some(&key), &["task", &id]);
         assert_eq!(code, 0);
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&out).unwrap()["title"],
@@ -622,6 +642,13 @@ mod tests {
         let (code, _, err) = call_with_key(&path, Some("mmak_nope"), &["tasks"]);
         assert_eq!(code, 3);
         assert_eq!(err.trim(), crate::mcp::BAD_KEY);
+    }
+
+    #[test]
+    fn an_expired_key_is_refused_and_the_mcp_config_carries_the_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let (_, key) = locked_with_a_task(&path);
         {
             let mut s = Store::open(&path).unwrap();
             let id = s.access_keys().unwrap()[0].id.clone();
