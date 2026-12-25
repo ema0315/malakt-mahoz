@@ -501,6 +501,16 @@ impl Seats {
         self.save_efforts(store, next.efforts)
     }
 
+    pub fn put_bot(&mut self, store: &mut Store, id: &str, choice: Choice) -> Result<(), String> {
+        let mut all = self.bots.clone();
+        all.insert(id.to_owned(), choice);
+        if all != self.bots {
+            put(store, BOTS, Some(&text(&all)))?;
+            self.bots = all;
+        }
+        Ok(())
+    }
+
     pub fn bring_bots(&mut self, store: &mut Store, brought: Choices) -> Result<(), String> {
         let mut all = brought;
         all.extend(self.bots.clone());

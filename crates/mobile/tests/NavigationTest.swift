@@ -381,7 +381,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func answering(_ how: String) throws -> Connection {
         let still = Connection("https://r5mt28.example/" + how, "default", provider: "custom")
-        try m.connections.choose(key, m.services(), still)
+        try m.stand(still)
         return still
     }
 
@@ -509,7 +509,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
             ("lock", lock), ("profiles", profiles),
-            ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen),
+            ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen), ("promo of the AI", promo),
         ]
         for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
             made.append(("still dock on \(place.kind)", { [self] in try await dockStill(place.kind == "bot" ? Place("bot", bot) : place) }))
@@ -1626,6 +1626,32 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(button("model:typed") == nil && Seat(m: m).served().model == before, "a search is not a model ID")
     }
 
+    private func promoted() async -> Bool {
+        m.offerAi()
+        await settle()
+        return button("ai-promo-open") != nil
+    }
+
+    private func promo() async throws {
+        check(await promoted(), "promo without a service")
+        await capture("ai-promo")
+        await tap("ai-promo-open")
+        await wait("chat from the promo") { m.window.place.kind == "bot" && m.layers.stack.isEmpty }
+        check(await !promoted(), "promo over a chat")
+        m.window.go(Place())
+        check(await promoted(), "promo again")
+        await tap("ai-promo-never")
+        await wait("hidden promo") { m.base.flag("aiPromoHidden") }
+        await tap("ai-promo-cancel")
+        await wait("closed promo") { m.layers.stack.isEmpty }
+        check(await !promoted(), "promo hidden for good")
+        try await act("hide_ai_promo", ["on": false])
+        try await m.load()
+        check(await promoted(), "promo shown again")
+        await tap("ai-promo-local")
+        await wait("local AI from the promo") { m.window.place.kind == "bot" && Seat(m: m).served().id == "local" }
+    }
+
     private func serverChosen() async throws {
         m.settings("AiModel")
         await seek("dialog-close")
@@ -2169,6 +2195,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("model of the first chat") { talk.id == chat && talk.served().model == "xn3v7k" }
         talk.open(other)
         await wait("model of the other chat") { talk.id == other && !talk.history.isEmpty && talk.served().model == "default" }
+        let earlier = "talk.\(m.profile).\(bot).\(other)"
+        m.prefs.set(line(["model": "xn3v7k"]), forKey: earlier)
+        try await m.load()
+        await wait("model kept by an earlier version") { talk.served().model == "xn3v7k" && m.prefs.object(forKey: earlier) == nil }
     }
 
     private func selectWords() async throws {
@@ -2649,7 +2679,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("progress before the comment") { await percent() == old && !shows("tracked-undo") }
         await tap("detail-close")
         try await put("settings", "", "AiTrack", false)
-        try m.connections.choose(key, m.services(), before)
+        try m.stand(before)
         try await m.load()
     }
 
@@ -3263,7 +3293,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("menu:m2c7yd8r")
         await seek("github-read")
         await rest()
-        try m.connections.choose(key, m.services(), nil)
+        try m.stand(nil)
         talk.send(first)
         m.lock()
         await wait("failed answer") { !talk.running }
@@ -3271,7 +3301,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("message kept over the lock") { !m.locked && m.drafts[talk.draft] == first }
         m.drafts[talk.draft] = ""
         try await pcAgent(own)
-        try m.connections.choose(key, m.services(), before)
+        try m.stand(before)
         m.settings("Remote")
         await tap("pc-menu")
         await tap("menu:登録を取り消す")
@@ -3583,7 +3613,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("deleted key") { (try? m.connections.read(key))?.token == "" }
         check(try m.connections.read(key)?.model == "z8c5rt", "model kept without its key")
         await rest()
-        try m.connections.choose(key, m.services(), before)
+        try m.stand(before)
     }
 
     private func issue(_ held: Bool) async throws -> Record {
