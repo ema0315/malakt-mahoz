@@ -230,6 +230,7 @@ pub struct Budget {
 struct Spent {
     used: Duration,
     since: Option<Instant>,
+    #[cfg(feature = "compiled")]
     done: bool,
 }
 

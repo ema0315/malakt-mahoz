@@ -7,6 +7,7 @@ use malakt_caldav::{
     service::{self, Kind},
     slack, sync, Input, Outcome,
 };
+#[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
 use malakt_core::folders::Home;
 use malakt_plugins::{Plugins, ShelfChange};
 mod intake;
@@ -19,6 +20,7 @@ pub trait Ties: Send + Sync {
     fn keep(&self, account: &str, secret: Option<&str>) -> Result<(), String>;
     fn password(&self, name: &str) -> Result<Option<String>, String>;
     fn keep_password(&self, name: &str, password: Option<&str>) -> Result<(), String>;
+    #[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
     fn skill_homes(&self) -> Vec<Home> {
         Vec::new()
     }
@@ -40,6 +42,7 @@ thread_local! {
     static TIES: RefCell<Option<Arc<dyn Ties>>> = const { RefCell::new(None) };
 }
 
+#[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
 pub(crate) fn tie_this_thread(ties: Arc<dyn Ties>) {
     TIES.set(Some(ties));
 }

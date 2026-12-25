@@ -28,8 +28,10 @@ struct Fresh {
 }
 
 private extension Mobile {
+    func access(_ command: String, _ id: String = "", then: @escaping (Record) -> Void = { _ in }) { access(command, id, [:], lost: {}, then: then) }
+
     func access(
-        _ command: String, _ id: String = "", _ values: [String: String] = [:], lost: @escaping () -> Void = {}, then: @escaping (Record) -> Void = { _ in }
+        _ command: String, _ id: String, _ values: [String: String], lost: @escaping () -> Void, then: @escaping (Record) -> Void = { _ in }
     ) {
         run { [self] in
             do { then(try await send(native("access", ["command": command, "id": id, "values": values]))) } catch {

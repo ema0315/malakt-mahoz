@@ -3714,6 +3714,7 @@ every_place!(
     talks_through_an_acp_agent_here
 );
 
+#[cfg(unix)]
 fn reveal_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) {
     let cx = &mut here.cx(cx);
     let id = id.into();
@@ -10091,10 +10092,12 @@ fn continuing_the_cli_keeps_the_terminal_pane_of_the_same_window(cx: &mut TestAp
     cx.update(|cx| malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.close_all(cx)));
 }
 
+#[cfg(unix)]
 fn shows_the_terminal_pane_of_another_window_here(cx: &mut TestAppContext, spot: Spot) {
     shows_the_terminal_pane_of_another_window(cx, spot, false);
 }
 
+#[cfg(unix)]
 fn shows_the_terminal_pane_behind_a_tab_of_another_window_here(
     cx: &mut TestAppContext,
     spot: Spot,
@@ -10102,6 +10105,7 @@ fn shows_the_terminal_pane_behind_a_tab_of_another_window_here(
     shows_the_terminal_pane_of_another_window(cx, spot, true);
 }
 
+#[cfg(unix)]
 fn shows_the_terminal_pane_of_another_window(cx: &mut TestAppContext, spot: Spot, behind: bool) {
     let world = start(cx);
     let sh = profile("sh", "/bin/sh");
