@@ -44,7 +44,6 @@ final class FingerTest: XCTestCase {
         Self.met = true
         guard thing("ai-promo-never").waitForExistence(timeout: 40) else { return }
         touch("ai-promo-never")
-        touch("ai-promo-cancel")
         wait("closed promo") { !thing("ai-promo-cancel").exists }
     }
 

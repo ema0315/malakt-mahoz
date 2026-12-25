@@ -3,9 +3,6 @@ package app.malakt.mobile
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 
 fun Mobile.offerAi() {
     promoting = true
@@ -22,29 +19,24 @@ fun Mobile.promoteAi() {
 
 @Composable
 private fun Promo(m: Mobile, layer: DialogLayer) {
-    val hidden = m.base.optBoolean("aiPromoHidden")
+    val picked = Seat(m).served().id == "local"
     Line(gap = s(3)) {
         Icon("bot", size = s(8), tint = C.primary)
-        Quiet("頼むだけで、AI がタスクの追加・整理・更新をします。", Modifier.weight(1f), Size.SM)
+        Quiet("ボットがタスクの追加・管理・更新をしてくれます。", Modifier.weight(1f), Size.SM)
     }
-    Line(
-        Modifier.semantics { toggleableState = if (hidden) ToggleableState.On else ToggleableState.Off }
-            .tap(tag = "ai-promo-never", label = "今後は表示しない") { m.act("hide_ai_promo", "on" to !hidden) },
-    ) {
-        Tick(hidden)
-        Txt("今後は表示しない")
+    m.services().firstOrNull { it.text("id") == "local" }?.let { local ->
+        PickRow("ai-promo-local", m.called(local), picked, badge = local.text("badge"), mark = local.text("mark")) { Seat(m).service("local") }
     }
     Wrap(Modifier.fillMaxWidth(), end = true) {
-        Btn("キャンセル", tag = "ai-promo-cancel") { m.layers.close(layer) }
-        Btn("ローカル AI を使う", "server", tag = "ai-promo-local") {
+        Btn("二度と表示しない", tag = "ai-promo-never") {
+            m.act("hide_ai_promo", "on" to true)
             m.layers.close(layer)
-            Seat(m).service("local")
-            m.openChat("")
-            Seat(m, m.talk(m.base.text("mainBotId"))).service("local")
         }
-        Btn("bots を開く", "bot", fill = Fill.Primary, tag = "ai-promo-open") {
+        Btn("キャンセル", tag = "ai-promo-cancel") { m.layers.close(layer) }
+        Btn("botsを開く", "bot", fill = Fill.Primary, tag = "ai-promo-open") {
             m.layers.close(layer)
             m.openChat("")
+            if (picked) Seat(m, m.talk(m.base.text("mainBotId"))).service("local")
         }
     }
 }

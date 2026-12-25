@@ -8622,6 +8622,43 @@ fn an_agent_in_use_leaves_the_service_with_a_saved_key(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn an_agent_in_use_leaves_the_service_with_a_key_in_the_environment(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let mut config = world.config.clone().unwrap();
+    config.env = Arc::new(|name| (name == "ANTHROPIC_API_KEY").then(|| "q7xk2mvp".to_owned()));
+    cx.update(|cx| malakt_mahoz::ai::init(config, cx));
+    agents_here(&world, &["acp-codex"]);
+    let (_window, view) = open(cx, wide());
+    offer_ai(cx, &view);
+    assert_eq!(read(cx, |s| s.provider), Provider::Claude);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
+}
+
+#[gpui_kit::test]
+fn the_ai_promo_keeps_its_buttons_in_a_low_window_and_its_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    let agents = Provider::ALL.into_iter().filter(|p| p.is_agent());
+    let ids: Vec<&str> = agents.map(|p| p.as_str()).collect();
+    agents_here(&world, &ids);
+    let low = size(px(900.), px(420.));
+    let (window, view) = open(cx, low);
+    offer_ai(cx, &view);
+    ui(cx, window, |window, _| {
+        for id in ["ai-promo-never", "modal-cancel", "ai-promo-open"] {
+            let bounds = window.find(id).bounds();
+            assert!(bounds.bottom() < low.height, "{id} {bounds:?}");
+        }
+    });
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("ai-promo {choice:?}"));
+    }
+}
+
+#[gpui_kit::test]
 fn the_first_look_follows_the_ai_promo(cx: &mut TestAppContext) {
     let _world = start(cx);
     let (window, view) = open(cx, wide());
@@ -8682,12 +8719,7 @@ fn the_ai_promo_can_be_hidden_for_good(cx: &mut TestAppContext) {
     offer_ai(cx, &view);
     click(cx, window, "ai-promo-never");
     assert_eq!(hidden(cx).as_deref(), Some("1"));
-    click(cx, window, "ai-promo-never");
-    assert_eq!(hidden(cx), None);
-    click(cx, window, "ai-promo-never");
-    assert!(cx.update(|cx| view.read(cx).ai_promo_never));
-    click(cx, window, "modal-cancel");
-    assert_eq!(hidden(cx).as_deref(), Some("1"));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
 
     offer_ai(cx, &view);
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
@@ -9314,6 +9346,8 @@ fn the_ai_promo_can_switch_to_local_ai(cx: &mut TestAppContext) {
     offer_ai(cx, &view);
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
     click(cx, window, "ai-promo-local");
+    assert_eq!(read(cx, |s| s.provider), Provider::Local);
+    click(cx, window, "ai-promo-open");
     wait(cx, "種族であったそうだこ", |s| {
         !s.local_searching && s.local_server.is_some()
     });

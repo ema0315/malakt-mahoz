@@ -7859,19 +7859,17 @@ impl MainView {
         )
     }
 
-    fn promo_agents(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn promo_services(&self, cx: &mut Context<Self>) -> Div {
         let session = self.ai_session.read(cx);
         let (agents, current) = (session.agents_here(), session.provider);
-        if agents.is_empty() {
-            return None;
-        }
         let theme = cx.theme().clone();
         let rows: Vec<AnyElement> = agents
             .into_iter()
-            .map(|agent| {
-                let chosen = agent == current;
+            .chain([malakt_ai::Provider::Local])
+            .map(|service| {
+                let chosen = service == current;
                 row()
-                    .id(SharedString::from(format!("ai-promo-{}", agent.as_str())))
+                    .id(SharedString::from(format!("ai-promo-{}", service.as_str())))
                     .w_full()
                     .gap_2()
                     .px_2()
@@ -7889,24 +7887,18 @@ impl MainView {
                             .flex_none()
                             .when(chosen, |d| d.child(app_icon("check").size_4())),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(agent.label()),
-                    )
-                    .child(crate::ai_pick::access_badge(agent.access(), cx))
+                    .child(div().flex_1().min_w_0().truncate().child(service.label()))
+                    .child(crate::ai_pick::access_badge(service.access(), cx))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.ai_session
-                            .update(cx, |s, cx| s.pick_first_service(agent, cx));
+                            .update(cx, |s, cx| s.pick_first_service(service, cx));
                         cx.notify();
                     }))
                     .test_support()
                     .into_any_element()
             })
             .collect();
-        Some(col().gap_1().children(rows))
+        col().flex_none().gap_1().children(rows)
     }
 
     pub(crate) fn dialog(
@@ -11422,57 +11414,58 @@ impl MainView {
                 self.dialog_as("dialog", px(680.), "見た目を選びましょう", body, cx)
             }
             Modal::AiPromo => {
-                let agents = self.promo_agents(cx);
+                let about = row()
+                    .gap_3()
+                    .child(
+                        div().flex_none().text_color(theme.primary).child(
+                            app_icon("bot").size_8().timed_transform(
+                                TimedTransformation::new(std::time::Duration::from_millis(1600))
+                                    .from(Transformation::alpha(0.55))
+                                    .to(Transformation::alpha(1.))
+                                    .alternate()
+                                    .with_easing(Easing::EaseInOut),
+                            ),
+                        ),
+                    )
+                    .child(muted(
+                        "ボットがタスクの追加・管理・更新をしてくれます。".to_owned(),
+                    ));
+                let scroll = self.ai_promo_scroll.clone();
                 let body = col()
+                    .min_h_0()
                     .gap_4()
                     .child(
-                        row()
-                            .gap_3()
+                        col()
+                            .relative()
+                            .min_h_0()
                             .child(
-                                div().flex_none().text_color(theme.primary).child(
-                                    app_icon("bot").size_8().timed_transform(
-                                        TimedTransformation::new(std::time::Duration::from_millis(
-                                            1600,
-                                        ))
-                                        .from(Transformation::alpha(0.55))
-                                        .to(Transformation::alpha(1.))
-                                        .alternate()
-                                        .with_easing(Easing::EaseInOut),
-                                    ),
-                                ),
+                                col()
+                                    .id("ai-promo-scroll")
+                                    .min_h_0()
+                                    .gap_4()
+                                    .track_scroll(&scroll)
+                                    .overflow_y_scroll()
+                                    .child(about.flex_none())
+                                    .child(self.promo_services(cx)),
                             )
-                            .child(muted(
-                                "頼むだけで、AI がタスクの追加・整理・更新をします。".to_owned(),
-                            )),
-                    )
-                    .children(agents)
-                    .child(
-                        Checkbox::new("ai-promo-never")
-                            .py(px(4.))
-                            .my(px(-4.))
-                            .label("今後は表示しない")
-                            .checked(self.ai_promo_never)
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.set_ai_promo_never(*checked, cx)
-                            })),
+                            .child(crate::scroll::bar("ai-promo", &scroll)),
                     )
                     .child(
                         row()
+                            .flex_none()
                             .gap_2()
                             .justify_end()
-                            .child(cancel(cx))
                             .child(feel::gloss(
-                                button("ai-promo-local")
-                                    .icon(app_icon("server"))
-                                    .label("ローカル AI を使う")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.use_local_ai_from_promo(window, cx)
-                                    })),
+                                button("ai-promo-never")
+                                    .label("二度と表示しない")
+                                    .ghost()
+                                    .on_click(cx.listener(|this, _, _, cx| this.hide_ai_promo(cx))),
                             ))
+                            .child(cancel(cx))
                             .child(feel::gloss(
                                 button("ai-promo-open")
                                     .icon(app_icon("bot"))
-                                    .label("bots を開く")
+                                    .label("botsを開く")
                                     .primary()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_ai_from_promo(window, cx)

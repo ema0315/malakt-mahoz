@@ -711,7 +711,7 @@ pub struct MainView {
     agents_known: bool,
     agents_started: bool,
     first_look_waiting: bool,
-    pub ai_promo_never: bool,
+    pub(crate) ai_promo_scroll: ScrollHandle,
     pub(crate) dialog_focus: bool,
     pub sidebar_hidden: bool,
     pub sidebar_turns: usize,
@@ -1447,7 +1447,7 @@ impl MainView {
             agents_known: false,
             agents_started: false,
             first_look_waiting: false,
-            ai_promo_never: false,
+            ai_promo_scroll: ScrollHandle::new(),
             dialog_focus: false,
             sidebar_hidden: false,
             sidebar_turns: 0,
@@ -6290,20 +6290,18 @@ impl MainView {
         self.ai_promo_waiting = false;
         self.agents_started = false;
         if !self.ai_open {
-            self.ai_promo_never = false;
             self.modal = Modal::AiPromo;
             self.dialog_focus = true;
             cx.notify();
         }
     }
 
-    pub fn set_ai_promo_never(&mut self, never: bool, cx: &mut Context<Self>) {
-        let value = never.then_some("1");
-        let result = self
-            .db
-            .update(cx, |db, _| db.store.set_setting(AI_PROMO_SETTING, value));
+    pub fn hide_ai_promo(&mut self, cx: &mut Context<Self>) {
+        let result = self.db.update(cx, |db, _| {
+            db.store.set_setting(AI_PROMO_SETTING, Some("1"))
+        });
         match result {
-            Ok(()) => self.ai_promo_never = never,
+            Ok(()) => self.modal = Modal::None,
             Err(e) => self.error = Some(format!("設定を保存できませんでした: {e}").into()),
         }
         cx.notify();
@@ -6315,12 +6313,6 @@ impl MainView {
             self.toggle_ai(window, cx);
         }
         cx.notify();
-    }
-
-    pub fn use_local_ai_from_promo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ai_session
-            .update(cx, |s, cx| s.set_provider(malakt_ai::Provider::Local, cx));
-        self.open_ai_from_promo(window, cx);
     }
 
     pub fn ai_docked(&self, cx: &App) -> bool {
