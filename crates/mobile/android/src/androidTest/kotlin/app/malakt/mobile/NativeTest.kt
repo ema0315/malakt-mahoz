@@ -1518,6 +1518,17 @@ open class NativeTest {
         assertEquals("d5jg7r", m.signed(native("ask", "values" to plan), "d5jg7r").getJSONObject("values").text("token"))
     }
 
+    @Test fun aJobOnAnotherServiceGoesOnWithoutTheAccountOfThePlan() {
+        ready()
+        assertNull(m.connections.plan(m.profile))
+        val plan = json("provider" to "chatgpt", "endpoint" to planEndpoint, "model" to "xn3v7k", "token" to "")
+        val own = json("provider" to "openai", "endpoint" to planEndpoint, "model" to "xn3v7k", "token" to "fx52zk")
+        val bots = json("r5mt28" to plan, "k92cvb" to own).toString()
+        assertTrue(ask(native("job", "command" to "settings", "values" to own.with("bots" to bots))).has("auto"))
+        val needed = assertThrows(IllegalStateException::class.java) { ask(native("job", "command" to "settings", "values" to plan)) }
+        assertEquals("ChatGPT にサインインしていません", needed.message)
+    }
+
     @Test fun aChatShowsPartsToSelect() {
         answering("cat")
         val bot = m.base.text("mainBotId")

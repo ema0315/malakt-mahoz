@@ -1,0 +1,557 @@
+use std::cell::RefCell;
+
+use serde_json::{json, Value};
+
+use crate::api::ToolDef;
+use crate::provider::{Effort, Endpoint, Wire};
+use crate::usage::{self, Tokens};
+use crate::wire::{self, Media, Reply, Request, ToolCall, Turn};
+use crate::{reply, toolbox};
+
+mod using;
+
+pub use using::{options, ToolState, Tools, CHOICE, REACT};
+
+pub trait Line {
+    fn endpoint(&self) -> Result<Endpoint, String>;
+
+    fn send(
+        &self,
+        endpoint: &Endpoint,
+        body: &Value,
+        on_text: &dyn Fn(&str),
+    ) -> Result<Value, String>;
+
+    fn stopped(&self) -> bool {
+        false
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatStream {
+    Off,
+    Text,
+    TextAndUsage,
+}
+
+pub struct Ask<'a> {
+    pub model: &'a str,
+    pub effort: Effort,
+    pub system: &'a str,
+    pub tools: &'a [ToolDef],
+    pub media: Media,
+    pub chat_stream: ChatStream,
+    pub show_writing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    Sending,
+    Writing(String),
+    Said {
+        text: String,
+        joined: bool,
+    },
+    Notice(String),
+    Used(Tokens),
+    Tool {
+        at: usize,
+        call: ToolCall,
+        state: ToolState,
+    },
+    Choices(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    pub calls: Vec<ToolCall>,
+    pub used: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Halt {
+    Stopped,
+    Failed(String),
+}
+
+pub struct Talk {
+    pub turns: Vec<Turn>,
+    thinking_stripped: bool,
+}
+
+impl Talk {
+    pub fn new(turns: Vec<Turn>) -> Self {
+        Self {
+            turns,
+            thinking_stripped: false,
+        }
+    }
+
+    pub fn round(
+        &mut self,
+        ask: &Ask,
+        line: &dyn Line,
+        tell: &dyn Fn(Step),
+    ) -> Result<Answer, Halt> {
+        let mut joining = false;
+        loop {
+            let written = RefCell::new(String::new());
+            let sent = if line.stopped() {
+                Err(Halt::Stopped)
+            } else {
+                let sent = request(ask, &self.turns, line, tell, &written);
+                if line.stopped() {
+                    Err(Halt::Stopped)
+                } else {
+                    sent.map_err(Halt::Failed)
+                }
+            };
+            let (wire, reply) = match sent {
+                Ok(sent) => sent,
+                Err(Halt::Failed(error)) if self.sends_without_thinking(&error) => continue,
+                Err(halt) => {
+                    self.keep_written(&written.into_inner(), tell);
+                    return Err(halt);
+                }
+            };
+            let text = said(&reply, joining);
+            if !text.trim().is_empty() {
+                tell(Step::Said {
+                    text: text.to_owned(),
+                    joined: joining,
+                });
+            }
+            if let Some(notice) = reply.notice.as_ref().filter(|_| !reply.cut) {
+                tell(Step::Notice(notice.clone()));
+            }
+            joining = reply.cut_in_text && !reply.text.trim().is_empty();
+            let cut = reply.cut;
+            let answer = Answer {
+                calls: reply.calls.iter().map(toolbox::unwrap).collect(),
+                used: reply.used,
+            };
+            self.turns.push(reply.into_turn(wire));
+            if !cut {
+                return Ok(answer);
+            }
+            self.turns.push(Turn::User(wire::CONTINUE.into()));
+        }
+    }
+
+    fn sends_without_thinking(&mut self, error: &str) -> bool {
+        !self.thinking_stripped && wire::is_thinking_mismatch(error) && {
+            self.thinking_stripped = true;
+            wire::strip_thinking(&mut self.turns)
+        }
+    }
+
+    fn keep_written(&mut self, written: &str, tell: &dyn Fn(Step)) {
+        let text = written.trim();
+        if text.is_empty() {
+            return;
+        }
+        tell(Step::Said {
+            text: text.to_owned(),
+            joined: false,
+        });
+        self.turns.push(Turn::Assistant {
+            text: text.to_owned(),
+            calls: Vec::new(),
+            raw: None,
+        });
+    }
+}
+
+fn said(reply: &Reply, joining: bool) -> &str {
+    match (joining, reply.cut_in_text) {
+        (false, false) => reply.text.trim(),
+        (false, true) => reply.text.trim_start(),
+        (true, false) => reply.text.trim_end(),
+        (true, true) => &reply.text,
+    }
+}
+
+fn request(
+    ask: &Ask,
+    turns: &[Turn],
+    line: &dyn Line,
+    tell: &dyn Fn(Step),
+    written: &RefCell<String>,
+) -> Result<(Wire, Reply), String> {
+    let endpoint = line.endpoint()?;
+    let wire = endpoint.wire;
+    let send = |effort| {
+        written.borrow_mut().clear();
+        tell(Step::Sending);
+        let body = body(ask, effort, turns, &endpoint);
+        line.send(&endpoint, &body, &|text| {
+            if ask.show_writing && !text.is_empty() {
+                written.borrow_mut().push_str(text);
+                tell(Step::Writing(text.to_owned()));
+            }
+        })
+    };
+    let response = match send(ask.effort) {
+        Err(_) if line.stopped() => return Err(String::new()),
+        Err(error) if wire == Wire::Messages && wire::learn_output_cap(ask.model, &error) => {
+            send(ask.effort)?
+        }
+        Err(error)
+            if wire != Wire::Cursor
+                && ask.effort != Effort::Default
+                && reply::refuses_effort(&error) =>
+        {
+            send(Effort::Default)?
+        }
+        sent => sent?,
+    };
+    let mut reply = wire::parse(wire, &response)?;
+    let tokens = usage::tokens(wire, &response);
+    reply.used = tokens.map(|t| t.input + t.output + t.cache_read + t.cache_write);
+    if let Some(tokens) = tokens {
+        tell(Step::Used(tokens));
+    }
+    Ok((wire, reply))
+}
+
+fn body(ask: &Ask, effort: Effort, turns: &[Turn], endpoint: &Endpoint) -> Value {
+    let mut body = wire::body(
+        endpoint.wire,
+        &Request {
+            model: ask.model,
+            effort,
+            system: ask.system,
+            turns,
+            tools: ask.tools,
+            fallbacks: endpoint.fallbacks,
+            prefix_ttl: endpoint.prefix_ttl,
+            media: ask.media,
+            plan: endpoint.plan,
+        },
+    );
+    if endpoint.wire == Wire::Chat && ask.chat_stream != ChatStream::Off {
+        body["stream"] = true.into();
+        if ask.chat_stream == ChatStream::TextAndUsage {
+            body["stream_options"] = json!({"include_usage": true});
+        }
+    }
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+
+    const TEXT: &str = "吾輩は猫である。";
+    const MORE: &str = "名前はまだ無い。";
+
+    struct Mock {
+        wire: Wire,
+        answers: RefCell<VecDeque<(&'static str, Result<Value, String>)>>,
+        bodies: RefCell<Vec<Value>>,
+        stop_after: Cell<usize>,
+    }
+
+    impl Mock {
+        fn new(wire: Wire, answers: Vec<Result<Value, String>>) -> Self {
+            Self::writing(wire, answers.into_iter().map(|a| ("", a)).collect())
+        }
+
+        fn writing(wire: Wire, answers: Vec<(&'static str, Result<Value, String>)>) -> Self {
+            Self {
+                wire,
+                answers: RefCell::new(answers.into()),
+                bodies: RefCell::default(),
+                stop_after: Cell::new(usize::MAX),
+            }
+        }
+    }
+
+    impl Line for Mock {
+        fn endpoint(&self) -> Result<Endpoint, String> {
+            Ok(Endpoint {
+                wire: self.wire,
+                url: "https://q7xk2mvp.example".into(),
+                headers: Vec::new(),
+                fallbacks: false,
+                prefix_ttl: None,
+                plan: false,
+            })
+        }
+
+        fn send(
+            &self,
+            _: &Endpoint,
+            body: &Value,
+            on_text: &dyn Fn(&str),
+        ) -> Result<Value, String> {
+            self.bodies.borrow_mut().push(body.clone());
+            let (text, answer) = self.answers.borrow_mut().pop_front().unwrap();
+            on_text(text);
+            answer
+        }
+
+        fn stopped(&self) -> bool {
+            self.bodies.borrow().len() >= self.stop_after.get()
+        }
+    }
+
+    fn ask(model: &str) -> Ask<'_> {
+        Ask {
+            model,
+            effort: Effort::High,
+            system: "y9fz3wqd",
+            tools: &[],
+            media: Media::None,
+            chat_stream: ChatStream::Off,
+            show_writing: true,
+        }
+    }
+
+    fn talk() -> Talk {
+        Talk::new(vec![Turn::User("k3vn8rtc".into())])
+    }
+
+    fn chat(text: &str, finish: &str) -> Result<Value, String> {
+        Ok(json!({"choices": [{"finish_reason": finish, "message": {"content": text}}]}))
+    }
+
+    fn claude(text: &str) -> Result<Value, String> {
+        Ok(json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}))
+    }
+
+    fn run(talk: &mut Talk, ask: &Ask, mock: &Mock) -> (Result<Answer, Halt>, Vec<Step>) {
+        let steps = RefCell::default();
+        let done = talk.round(ask, mock, &|step| {
+            RefCell::<Vec<Step>>::borrow_mut(&steps).push(step)
+        });
+        assert!(mock.answers.borrow().is_empty() || done == Err(Halt::Stopped));
+        (done, steps.into_inner())
+    }
+
+    fn shown(steps: Vec<Step>) -> Vec<Step> {
+        let own = |s: &Step| !matches!(s, Step::Sending | Step::Writing(_));
+        steps.into_iter().filter(own).collect()
+    }
+
+    fn said_step(text: &str, joined: bool) -> Step {
+        Step::Said {
+            text: text.into(),
+            joined,
+        }
+    }
+
+    fn assistant(text: &str) -> Turn {
+        Turn::Assistant {
+            text: text.into(),
+            calls: Vec::new(),
+            raw: None,
+        }
+    }
+
+    #[test]
+    fn an_answer_is_shown_while_written_and_kept_in_the_chat() {
+        let mut answer = chat(TEXT, "stop").unwrap();
+        answer["usage"] = json!({"prompt_tokens": 7, "completion_tokens": 3});
+        let mock = Mock::writing(Wire::Chat, vec![(TEXT, Ok(answer))]);
+        let mut talk = talk();
+        let (done, steps) = run(&mut talk, &ask("q7xk2mvp"), &mock);
+        assert_eq!(done.unwrap().used, Some(10));
+        assert_eq!(steps[..2], [Step::Sending, Step::Writing(TEXT.into())]);
+        assert!(matches!(steps[2], Step::Used(t) if (t.input, t.output) == (7, 3)));
+        assert_eq!(steps[3..], [said_step(TEXT, false)]);
+        assert_eq!(talk.turns[1..], [assistant(TEXT)]);
+        assert_eq!(mock.bodies.borrow()[0]["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn writing_is_not_shown_when_the_run_is_not_watched() {
+        let answers = vec![(TEXT, Err("m9z4q".to_owned()))];
+        let mock = Mock::writing(Wire::Chat, answers);
+        let mut talk = talk();
+        let quiet = Ask {
+            show_writing: false,
+            ..ask("q7xk2mvp")
+        };
+        let (done, steps) = run(&mut talk, &quiet, &mock);
+        assert_eq!(done, Err(Halt::Failed("m9z4q".into())));
+        assert_eq!(steps, [Step::Sending]);
+        assert_eq!(talk.turns.len(), 1);
+    }
+
+    #[test]
+    fn chat_streaming_is_asked_as_chosen() {
+        for (stream, streams, usage) in [
+            (ChatStream::Off, Value::Null, Value::Null),
+            (ChatStream::Text, json!(true), Value::Null),
+            (ChatStream::TextAndUsage, json!(true), json!(true)),
+        ] {
+            let mock = Mock::new(Wire::Chat, vec![chat(TEXT, "stop")]);
+            let ask = Ask {
+                chat_stream: stream,
+                ..ask("q7xk2mvp")
+            };
+            run(&mut talk(), &ask, &mock).0.unwrap();
+            let body = &mock.bodies.borrow()[0];
+            assert_eq!(body["stream"], streams, "{stream:?}");
+            assert_eq!(body["stream_options"]["include_usage"], usage, "{stream:?}");
+        }
+    }
+
+    #[test]
+    fn a_cut_answer_goes_on_until_it_ends_and_reads_as_one() {
+        let answers = vec![
+            chat(" 吾輩は ", "length"),
+            chat(" 猫で", "length"),
+            chat("ある。 ", "stop"),
+        ];
+        let mock = Mock::new(Wire::Chat, answers);
+        let mut talk = talk();
+        let (done, steps) = run(&mut talk, &ask("q7xk2mvp"), &mock);
+        assert!(done.unwrap().calls.is_empty());
+        let pieces = [("吾輩は ", false), (" 猫で", true), ("ある。", true)];
+        assert_eq!(shown(steps), pieces.map(|(text, on)| said_step(text, on)));
+        let more = || Turn::User(wire::CONTINUE.into());
+        assert_eq!(talk.turns.len(), 6);
+        assert_eq!((&talk.turns[2], &talk.turns[4]), (&more(), &more()));
+        let asked = mock.bodies.borrow();
+        let last = asked[2]["messages"].as_array().unwrap().last().unwrap();
+        assert!(last.to_string().contains("長さの上限で途中で切れました"));
+    }
+
+    #[test]
+    fn an_answer_cut_inside_a_tool_call_starts_a_new_message() {
+        let call = json!({"id": "c1", "function": {"name": "list_tasks", "arguments": "{}"}});
+        let cut = json!({"choices": [{"finish_reason": "length",
+            "message": {"content": TEXT, "tool_calls": [call]}}]});
+        let whole = json!({"choices": [{"finish_reason": "tool_calls",
+            "message": {"content": MORE, "tool_calls": [call]}}]});
+        let mock = Mock::new(Wire::Chat, vec![Ok(cut), Ok(whole)]);
+        let (done, steps) = run(&mut talk(), &ask("q7xk2mvp"), &mock);
+        assert_eq!(done.unwrap().calls[0].name, "list_tasks");
+        assert_eq!(
+            shown(steps),
+            [said_step(TEXT, false), said_step(MORE, false)]
+        );
+    }
+
+    #[test]
+    fn a_tool_called_through_the_toolbox_comes_out_as_itself() {
+        let args = json!({"name": "list_tasks", "args": {"limit": 1}});
+        let call =
+            json!({"type": "tool_use", "id": "c1", "name": toolbox::USE_TOOL, "input": args});
+        let mock = Mock::new(
+            Wire::Messages,
+            vec![Ok(json!({"stop_reason": "tool_use", "content": [call]}))],
+        );
+        let mut talk = talk();
+        let (done, _) = run(&mut talk, &ask("q7xk2mvp"), &mock);
+        let calls = done.unwrap().calls;
+        assert_eq!(
+            (calls[0].name.as_str(), &calls[0].args),
+            ("list_tasks", &json!({"limit": 1}))
+        );
+        assert!(
+            matches!(&talk.turns[1], Turn::Assistant { calls, .. } if calls[0].name == toolbox::USE_TOOL)
+        );
+    }
+
+    #[test]
+    fn a_refused_depth_is_sent_again_with_the_default_one() {
+        let refused = || Err("400 reasoning_effort is not supported".to_owned());
+        let mock = Mock::new(Wire::Chat, vec![refused(), chat(TEXT, "stop")]);
+        run(&mut talk(), &ask("q7xk2mvp"), &mock).0.unwrap();
+        let bodies = mock.bodies.borrow();
+        assert_eq!(bodies[0]["reasoning_effort"], "high");
+        assert!(bodies[1].get("reasoning_effort").is_none());
+
+        let plain = Ask {
+            effort: Effort::Default,
+            ..ask("q7xk2mvp")
+        };
+        let mock = Mock::new(Wire::Chat, vec![refused()]);
+        let (done, _) = run(&mut talk(), &plain, &mock);
+        assert!(matches!(done, Err(Halt::Failed(_))));
+    }
+
+    #[test]
+    fn a_refused_length_is_sent_again_with_the_length_the_model_takes() {
+        let refused = Err("max_tokens: 128000 > 32000".to_owned());
+        let mock = Mock::new(Wire::Messages, vec![refused, claude(TEXT)]);
+        run(&mut talk(), &ask("w5t2hx8b"), &mock).0.unwrap();
+        let bodies = mock.bodies.borrow();
+        assert_eq!(bodies[0]["max_tokens"], 128_000);
+        assert_eq!(bodies[1]["max_tokens"], 32_000);
+    }
+
+    #[test]
+    fn thinking_the_service_does_not_know_is_dropped_once() {
+        let mismatch = || Err("Invalid `signature` in `thinking` block".to_owned());
+        let thought = || Turn::Assistant {
+            text: TEXT.into(),
+            calls: Vec::new(),
+            raw: Some((
+                Wire::Messages,
+                json!([{"type": "thinking", "thinking": "m9z4q"}, {"type": "text", "text": TEXT}]),
+            )),
+        };
+        let mock = Mock::new(Wire::Messages, vec![mismatch(), claude(MORE), mismatch()]);
+        let mut talk = Talk::new(vec![thought(), Turn::User("k3vn8rtc".into())]);
+        let ask = ask("q7xk2mvp");
+        assert!(talk.round(&ask, &mock, &|_| {}).is_ok());
+        assert!(mock.bodies.borrow()[0].to_string().contains("m9z4q"));
+        assert!(!mock.bodies.borrow()[1].to_string().contains("m9z4q"));
+        talk.turns.push(thought());
+        let (done, _) = run(&mut talk, &ask, &mock);
+        assert!(matches!(done, Err(Halt::Failed(_))));
+    }
+
+    #[test]
+    fn a_failed_answer_keeps_what_was_written() {
+        let mock = Mock::writing(Wire::Chat, vec![(TEXT, Err("m9z4q".into()))]);
+        let mut talk = talk();
+        let (done, steps) = run(&mut talk, &ask("q7xk2mvp"), &mock);
+        assert_eq!(done, Err(Halt::Failed("m9z4q".into())));
+        assert_eq!(shown(steps), [said_step(TEXT, false)]);
+        assert_eq!(talk.turns[1..], [assistant(TEXT)]);
+    }
+
+    #[test]
+    fn stopping_keeps_what_was_written_and_sends_nothing_more() {
+        let refused = Err("reasoning_effort".to_owned());
+        for answer in [chat(TEXT, "length"), refused] {
+            let mock = Mock::writing(Wire::Chat, vec![(TEXT, answer), ("", chat(MORE, "stop"))]);
+            mock.stop_after.set(1);
+            let mut talk = talk();
+            let (done, _) = run(&mut talk, &ask("q7xk2mvp"), &mock);
+            assert_eq!(done, Err(Halt::Stopped));
+            assert_eq!(mock.bodies.borrow().len(), 1);
+            assert_eq!(talk.turns[1..], [assistant(TEXT)]);
+        }
+    }
+
+    #[test]
+    fn a_notice_is_told_after_the_words() {
+        let refusal =
+            json!({"stop_reason": "refusal", "content": [{"type": "text", "text": TEXT}]});
+        let mock = Mock::new(Wire::Messages, vec![Ok(refusal)]);
+        let (_, steps) = run(&mut talk(), &ask("q7xk2mvp"), &mock);
+        let told = shown(steps);
+        assert_eq!(told[0], said_step(TEXT, false));
+        assert!(matches!(&told[1], Step::Notice(text) if text.contains("断りました")));
+    }
+
+    #[test]
+    fn an_agent_is_given_the_chat_as_one_text() {
+        let mock = Mock::new(Wire::Cursor, vec![Ok(json!({"result": TEXT}))]);
+        let mut talk = talk();
+        run(&mut talk, &ask("q7xk2mvp"), &mock).0.unwrap();
+        assert!(mock.bodies.borrow()[0]
+            .as_str()
+            .unwrap()
+            .contains("k3vn8rtc"));
+        assert!(matches!(&talk.turns[1], Turn::Assistant { text, .. } if text == TEXT));
+    }
+}
