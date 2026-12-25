@@ -270,6 +270,24 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor
+    func testTheEndOfALongChatIsReachedByTheFinger() {
+        continueAfterFailure = true
+        let app = self.app
+        app.launchEnvironment["MALAKT_FINGER_CHAT"] = "1"
+        app.launch()
+        guard wait("long chat", 120, { thing("list-search").exists && dock.isHittable }) else { return }
+        choose("bot")
+        wait("end of the long chat") { thing("message").exists && !thing("to-bottom").exists }
+        down()
+        wait("button away from the end") { thing("to-bottom").exists && thing("to-bottom").isHittable }
+        for _ in 0..<6 where thing("to-bottom").exists {
+            up()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        }
+        wait("no button at the end reached by the finger") { !thing("to-bottom").exists }
+    }
+
+    @MainActor
     func testTheRowOfBotsRolls() {
         continueAfterFailure = true
         launch()
