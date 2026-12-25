@@ -774,9 +774,12 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
     val kept = m.drafts[key]
     if (kept != field.text) field = TextFieldValue(kept, TextRange(kept.length))
     val put = { next: TextFieldValue ->
+        val written = next.text != field.text
         field = next
-        m.drafts[key] = next.text
-        talk.absorb(next.text)
+        if (written) {
+            m.drafts[key] = next.text
+            talk.absorb(next.text)
+        }
     }
     val files = rememberLauncherForActivityResult(OpenMultipleDocuments()) { talk.attach(it) }
     val photos = rememberLauncherForActivityResult(PickMultipleVisualMedia()) { talk.attach(it) }

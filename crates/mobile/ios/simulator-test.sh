@@ -79,7 +79,7 @@ if [[ "$phase" == launch || "$phase" == all ]]; then
 fi
 stage "Install navigation tests"
 xcrun simctl install "$device" target/ios-simulator/NavigationTests.app
-for service in calendar reminders; do xcrun simctl privacy "$device" grant "$service" "$app"; done
+for service in calendar reminders media-library; do xcrun simctl privacy "$device" grant "$service" "$app"; done
 data=$(xcrun simctl get_app_container "$device" "$app" data)
 export SIMCTL_CHILD_MALAKT_NAVIGATION_RUN="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 result="$data/tmp/navigation-result.txt"
