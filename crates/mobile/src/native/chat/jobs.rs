@@ -145,7 +145,9 @@ fn check(
         let told = read(s, &target.0);
         round.told(&target, told);
     }
-    lock::write_while_unlocked(s, |s| round.keep(s).map_err(malakt_core::Error::Invalid))?;
+    lock::write_while_unlocked(s, |s| {
+        round.keep_unhandled(s).map_err(malakt_core::Error::Invalid)
+    })?;
     let mut output = json!({ "message": round.status(&view::now()) });
     let instruction = crate::native::watch(s)?.instruction;
     if round.urls().is_empty() {
@@ -154,8 +156,10 @@ fn check(
     let me = me(s);
     if let Some(message) = round.message(me.as_deref(), &instruction) {
         let chat = ask(s, v, message)?;
+        let said = runs::ended(&chat)?;
+        lock::write_while_unlocked(s, |s| round.keep(s).map_err(malakt_core::Error::Invalid))?;
         let tasks: Vec<_> = round.tasks().into_iter().map(|(id, _)| id).collect();
-        runs::done(s, "watch", &tasks, runs::ended(&chat)?)?;
+        runs::done(s, "watch", &tasks, said)?;
         output["changed"] = json!(true);
     }
     Ok(output)
@@ -664,6 +668,14 @@ mod tests {
             .unwrap()
             .contains("1 件中"));
         assert_eq!(jobs(&s).unwrap()["due"], false);
+        let lost = check(
+            &mut s,
+            &v,
+            read("2026-11-25T03:00:00Z"),
+            |_| None,
+            |_, _, _| bail!("h8mk45"),
+        );
+        assert_eq!(lost.unwrap_err().to_string(), "h8mk45");
         for _ in 0..2 {
             let told = check(
                 &mut s,

@@ -7989,7 +7989,7 @@ impl Session {
             round.told(target, read);
         }
         this.update(cx, |s, cx| {
-            s.db.update(cx, |db, _| round.keep(&mut db.store))
+            s.db.update(cx, |db, _| round.keep_unhandled(&mut db.store))
         })
         .map_err(gone)??;
 
@@ -8022,6 +8022,10 @@ impl Session {
             cx,
         )
         .await?;
+        this.update(cx, |s, cx| {
+            s.db.update(cx, |db, _| round.keep(&mut db.store))
+        })
+        .map_err(gone)??;
         Ok(status)
     }
 
