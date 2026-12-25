@@ -68,7 +68,7 @@ AI時代のタスク管理ツール
 mise install        # Rust を入れる
 mise run dev        # 開発用に起動する
 mise run start      # リリースビルドで起動する
-mise run first-run  # 初回起動の状態で起動する（普段のデータは使わない）
+mise run first-run  # 初回起動の状態で起動する（普段のデータは使わない。データは target/first-run に残る）
 mise run tui        # ターミナル版を起動する
 mise run build      # target/release/malakt-mahoz を作る（手元で使う）
 mise run dist       # target/dist/malakt-mahoz を作る（配布する）
