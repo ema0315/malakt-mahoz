@@ -177,7 +177,9 @@ fn plan_seen(s: &Store, v: &Values, plan: Plan, how: How) -> Reading {
     let done = read(s, v, plan);
     let mut all = held(&SEEN);
     let reading = &mut all.entry(key).or_default().reading;
-    reading.took(done, Instant::now());
+    let now = Instant::now();
+    reading.took(done, now);
+    reading.put_off(now);
     reading.clone()
 }
 
@@ -207,7 +209,7 @@ fn bill(s: &Store, service: &'static str, how: How, gauge: &mut Gauge) {
         How::Now => gauge::fresh_prices(&file).map(Ok),
         _ => Some(gauge::read_prices(&file, &get)),
     };
-    gauge.loading = wanted && read.is_none();
+    gauge.loading |= wanted && read.is_none();
     let mut lists = held(&PRICES);
     let prices = lists.entry(file).or_default();
     if let Some(read) = read {
@@ -416,6 +418,24 @@ mod tests {
         let told = drawn(&s, "q7xk2m", How::Now, &v).unwrap()["usage"].take();
         assert_eq!(told["face"]["text"], "1.2K / 1M 1%");
         assert_eq!(told.get("head"), None);
+    }
+
+    #[test]
+    fn an_api_chat_whose_context_limit_is_not_read_yet_is_loading() {
+        let mut s = Store::open_in_memory().unwrap();
+        let v = values(&[
+            ("provider", "opencode"),
+            ("endpoint", "https://t4hz9w.example"),
+            ("token", "h3nd8wzr"),
+            ("model", "u29xnc"),
+        ]);
+        s.set_setting(
+            &crate::native::chat::key("q7xk2m"),
+            Some(&json!({"ctx": 1200, "ctxp": [1]}).to_string()),
+        )
+        .unwrap();
+        let told = drawn(&s, "q7xk2m", How::Now, &v).unwrap()["usage"].take();
+        assert_eq!(told["loading"], true);
     }
 
     #[test]
