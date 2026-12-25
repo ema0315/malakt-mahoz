@@ -4,7 +4,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use malakt_core::chats::{self, ThreadInfo, ThreadOf};
-use malakt_core::{new_id, now_ms, reactions, Store};
+use malakt_core::{new_id, now_ms, reactions};
 use serde_json::{json, Map, Value};
 
 use super::ChatStream;
@@ -18,9 +18,11 @@ use crate::wire::{Media, ToolCall, Turn};
 use crate::{brief, tools};
 
 mod drive;
+mod keep;
 mod shown;
 
 use drive::Stop;
+pub use keep::{Keep, Listed, ScreenStore};
 pub use shown::{
     ChatState, Pending, Row, RowStep, RowWait, Sent, SentAs, StepState, WaitState, WaitingAct,
 };
@@ -48,12 +50,19 @@ pub struct Message {
     pub mark: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Read {
+    pub words: String,
+    pub failed: Vec<String>,
+}
+
 pub struct Start<'a> {
     pub chat: &'a str,
     pub bot: &'a str,
     pub message: &'a Message,
     pub turns: &'a [Turn],
     pub parallel: bool,
+    pub context: Option<(u64, Vec<u64>)>,
 }
 
 pub struct Setup {
@@ -87,6 +96,18 @@ pub trait Host: Send + Sync + 'static {
 
     fn words(&self, _chat: &str, message: &Message) -> Result<String, String> {
         Ok(message.text.clone())
+    }
+
+    fn read(&self, chat: &str, message: &Message) -> Result<Read, String> {
+        let words = self.words(chat, message)?;
+        Ok(Read {
+            words,
+            failed: Vec::new(),
+        })
+    }
+
+    fn asker(&self, _bot: &str) -> Option<String> {
+        None
     }
 
     fn question(&self, chat: &str, call: &ToolCall) -> (String, Option<String>);
@@ -135,6 +156,7 @@ struct Run {
 
 struct Asked {
     id: u64,
+    by: Option<String>,
     tool: String,
     text: String,
     pc: Option<String>,
@@ -180,7 +202,7 @@ type All = HashMap<String, Room>;
 struct Inner {
     rooms: Mutex<All>,
     wake: Condvar,
-    store: Arc<Mutex<Store>>,
+    store: Arc<dyn Keep>,
     shelf: Shelf,
     host: Arc<dyn Host>,
     next: AtomicU64,
@@ -290,13 +312,11 @@ impl Room {
         chat
     }
 
-    fn save(&mut self, id: &str, store: &mut Store) -> malakt_core::Result<()> {
+    fn save(&mut self, id: &str, store: &dyn Keep) -> Result<(), String> {
         if self.items.is_empty() || (self.branch.is_some() && self.run.is_some()) {
             return Ok(());
         }
         let chat = self.json(id);
-        chats::save(store, id, &chat)?;
-        self.saved = Some(chat.to_string());
         let updated = now_ms();
         if let Some(of) = &self.thread {
             let said = |item: &&Value| matches!(item["k"].as_str(), Some("user" | "assistant"));
@@ -308,7 +328,8 @@ impl Room {
                 updated,
                 failed: self.failure().is_some(),
             };
-            return chats::put_thread(store, thread);
+            self.saved = Some(store.save(id, &chat, Listed::Thread(thread))?);
+            return Ok(());
         }
         let row = chats::Row {
             id: id.to_owned(),
@@ -318,11 +339,12 @@ impl Room {
             preview: chats::preview(self.items.iter()),
             ..chats::Row::default()
         };
-        chats::touch(store, row)
+        self.saved = Some(store.save(id, &chat, Listed::Row(row))?);
+        Ok(())
     }
 
-    fn keep(&mut self, id: &str, store: &Mutex<Store>) {
-        if let Err(why) = self.save(id, &mut open(store)) {
+    fn keep(&mut self, id: &str, store: &dyn Keep) {
+        if let Err(why) = self.save(id, store) {
             let why = format!("会話を保存できませんでした: {why}");
             self.items.push(json!({"k": "error", "t": why}));
         }
@@ -336,6 +358,7 @@ impl Room {
 
     fn settled(&self) -> bool {
         self.run.is_none()
+            && self.ask.is_none()
             && self.next.is_empty()
             && self.queue.waits() == 0
             && self.queue.running().next().is_none()
@@ -388,7 +411,7 @@ impl Room {
         };
         run.stopping = true;
         run.stop.ring();
-        self.ask = None;
+        self.close_own_ask();
         for edit in std::mem::take(&mut self.edits) {
             self.notes.push(format!(
                 "ユーザーが、前に送った発言「{}」を「{}」に書き直しました。",
@@ -396,6 +419,10 @@ impl Room {
                 edit.new
             ));
         }
+    }
+
+    fn close_own_ask(&mut self) {
+        self.ask.take_if(|ask| ask.by.is_none());
     }
 
     fn unsay(&mut self, id: u64, text: &str) {
@@ -498,10 +525,7 @@ impl Inner {
         bot: Option<&str>,
     ) -> Result<&'a mut Room, String> {
         if rooms.get(chat).is_none_or(Room::settled) {
-            let store = open(&self.store);
-            let saved = store
-                .setting(&chats::key(chat))
-                .map_err(|e| e.to_string())?;
+            let saved = self.store.chat(chat)?;
             let held = rooms.get(chat);
             if held.is_none_or(|room| room.saved != saved) {
                 let mut room = match (saved, bot) {
@@ -512,7 +536,7 @@ impl Inner {
                         return Err(NO_CHAT.into());
                     }
                 };
-                let threads = chats::threads(&store).map_err(|e| e.to_string())?;
+                let threads = self.store.threads()?;
                 let own = threads.into_iter().find(|thread| thread.id == chat);
                 room.thread = own.map(|thread| thread.of);
                 room.version = self.number();
@@ -534,7 +558,7 @@ impl Inner {
         });
         room.workspace.clone_from(&lead.message.workspace);
         room.place.clone_from(&lead.message.place);
-        room.keep(chat, &self.store);
+        room.keep(chat, &*self.store);
         self.touched(room);
         let (inner, chat) = (self.clone(), chat.to_owned());
         std::thread::spawn(move || drive::run(&inner, &chat, serial, stop, lead));
@@ -656,7 +680,7 @@ impl Inner {
 }
 
 impl Rooms {
-    pub fn new(store: Arc<Mutex<Store>>, shelf: Shelf, host: Arc<dyn Host>) -> Self {
+    pub fn new(store: Arc<dyn Keep>, shelf: Shelf, host: Arc<dyn Host>) -> Self {
         Self(Arc::new(Inner {
             rooms: Mutex::default(),
             wake: Condvar::new(),
@@ -782,7 +806,7 @@ impl Rooms {
             WaitingAct::Cancel => {
                 let said = room.queue.cancel(id).ok_or(ALREADY_SENT)?;
                 room.unsay(id, &said.text);
-                room.keep(chat, &self.0.store);
+                room.keep(chat, &*self.0.store);
             }
             WaitingAct::Parallel => {
                 let shift = room.queue.to_parallel(id).ok_or(ALREADY_SENT)?;
@@ -819,7 +843,7 @@ impl Rooms {
         }
         room.halt();
         if room.run.is_none() {
-            room.keep(chat, &self.0.store);
+            room.keep(chat, &*self.0.store);
         }
         self.0.touched(room);
         self.0.told(rooms, chat);
@@ -859,7 +883,7 @@ impl Rooms {
                 }
             }
         }
-        room.keep(chat, &self.0.store);
+        room.keep(chat, &*self.0.store);
         self.0.touched(room);
         self.0.told(rooms, chat);
         Ok(())
@@ -917,7 +941,7 @@ impl Rooms {
                 });
             }
         }
-        room.keep(chat, &self.0.store);
+        room.keep(chat, &*self.0.store);
         self.0.start_next(room, chat);
         self.0.touched(room);
         self.0.told(rooms, chat);
@@ -926,7 +950,7 @@ impl Rooms {
 
     pub fn delete_chat(&self, chat: &str) -> Result<(), String> {
         let mut rooms = open(&self.0.rooms);
-        let gone = chats::delete(&mut open(&self.0.store), chat).map_err(|e| e.to_string())?;
+        let gone = self.0.store.delete(chat)?;
         let mut ids: Vec<String> = gone.into_iter().map(|thread| thread.id).collect();
         ids.push(chat.to_owned());
         let branches = rooms.iter().filter(|(_, room)| {
