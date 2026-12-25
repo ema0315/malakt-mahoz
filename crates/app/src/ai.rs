@@ -1032,6 +1032,10 @@ const SLACK_TIMED_OUT: &str = "Slack の読み取りが時間切れになりま�
 const SLACK_CLI_MISSING: &str = "Slack CLI が見つかりません";
 const SHELL_COMMAND_NOT_FOUND: i32 = 127;
 
+fn not_a_slack_link(url: &str) -> String {
+    format!("Slack のメッセージへのリンクとして読めません: {url}")
+}
+
 fn slack_cli_failure(link: &slack::Link, output: &Output) -> String {
     let refused = link
         .format_response(&output.stdout, |_| String::new())
@@ -12039,7 +12043,7 @@ impl Session {
                 };
                 let resumed = match &output {
                     Ok(output) if call.name == crate::term::bot::TOOL => {
-                        crate::term::bot::resume_of(output)
+                        malakt_ai::agent::resume_of(output)
                     }
                     _ => None,
                 };
@@ -13115,9 +13119,7 @@ impl Session {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 let Some(link) = slack::parse_link(url) else {
-                    return failed(format!(
-                        "Slack のメッセージへのリンクとして読めません: {url}"
-                    ));
+                    return failed(not_a_slack_link(url));
                 };
                 match Self::fetch_slack(this, config, &link, cx).await {
                     Ok(content) => Ok(Ok(content)),
@@ -13300,6 +13302,27 @@ impl Session {
                 malakt_ai::brief(&e),
                 format!("{failed}\nアプリ内ブラウザでも読めませんでした: {e}"),
             )
+        })
+    }
+
+    pub(crate) fn read_slack(
+        &mut self,
+        url: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<String, String>> {
+        let Some(link) = slack::parse_link(url) else {
+            return Task::ready(Err(not_a_slack_link(url)));
+        };
+        let reader = self.new_worker(None, cx);
+        let down = self.slack_cli_down.clone();
+        reader.update(cx, |reader, _| reader.slack_cli_down = down);
+        let config = self.config.clone();
+        cx.spawn(async move |this, cx| {
+            let live = Live::front(reader.downgrade());
+            let read = Self::fetch_slack(&live, &config, &link, cx).await;
+            let down = reader.read_with(cx, |reader, _| reader.slack_cli_down.clone());
+            let _ = this.update(cx, |s, _| s.slack_cli_down = down);
+            read
         })
     }
 
