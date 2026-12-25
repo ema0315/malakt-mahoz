@@ -963,3 +963,28 @@ fn an_answer_is_halted_before_the_one_that_takes_its_place_begins() {
     ended(&rooms);
     assert_eq!(mock.with(|world| world.began.clone()), [0, 1]);
 }
+
+#[test]
+fn a_row_shown_by_a_tool_changes_in_place_and_ends_when_the_answer_is_stopped() {
+    let (rooms, _, store) = rooms();
+    let row = |state: &str| {
+        json!({"k": "agents", "id": "w5t2hx8b", "jobs": [
+            {"t": SECOND, "s": state, "d": null, "span": [1, null]},
+        ]})
+    };
+    rooms.show_row(CHAT, "w5t2hx8b", row("waiting"));
+    thinking(&rooms);
+    rooms.show_row(CHAT, "w5t2hx8b", row("waiting"));
+    rooms.show_row(CHAT, "w5t2hx8b", row("running"));
+    assert_eq!(rooms.items(CHAT).unwrap()[1..], [row("running")]);
+    rooms.stop(CHAT);
+    ended(&rooms);
+    let shown = rooms.items(CHAT).unwrap();
+    let job = &shown[1]["jobs"][0];
+    assert_eq!(
+        (&job["s"], &job["d"]),
+        (&json!("failed"), &json!("中止しました"))
+    );
+    assert!(job["span"][1].is_i64());
+    assert_eq!(saved(&store, CHAT)["items"][1], shown[1]);
+}

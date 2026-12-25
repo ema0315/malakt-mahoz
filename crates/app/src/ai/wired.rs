@@ -192,6 +192,12 @@ impl Desk {
             })
     }
 
+    pub(super) fn show(&self, chat: &str, row: &str, item: Value) {
+        if let Some(rooms) = self.rooms.get() {
+            rooms.show_row(chat, row, item);
+        }
+    }
+
     fn keep_agents(&self, chat: &str, reports: Arc<Reports>) {
         if reports.left() == 0 {
             return;
@@ -214,6 +220,7 @@ impl Host for Desk {
     fn begin(&self, start: &Start) -> Result<Setup, String> {
         let ticket = self.bridge.ticket(start.chat);
         let said = start.message.text.clone();
+        let desk = self.clone();
         let (live, config) = (self.live(start.chat), self.config.clone());
         let (turns, context) = (start.turns.to_vec(), start.context.clone());
         let (seat, bot, notes, all, window) = self.bridge.ask(&ticket, async move |cx| {
@@ -234,6 +241,7 @@ impl Host for Desk {
                     if said != REACTION_TURN {
                         s.turn_user = vec![said];
                     }
+                    s.desk = Some(desk);
                     let plan = chatgpt::Account::from_secret(&key).is_some();
                     let window = s.context_window(provider, &model, plan);
                     let size = context.map(|(used, parts)| {
