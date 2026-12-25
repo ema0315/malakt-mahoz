@@ -144,6 +144,7 @@ struct CalendarPair: Codable, Equatable {
     }
 
     private func items(_ calendar: EKCalendar, _ links: [String: String]) async -> [String: EKCalendarItem] {
+        let store = store
         var made: [String: EKCalendarItem] = [:]
         if reminders {
             let found: [EKReminder] = await withCheckedContinuation { done in
@@ -152,7 +153,6 @@ struct CalendarPair: Codable, Equatable {
             for item in found { made[item.linkKey] = item }
             return made
         }
-        let store = store
         let today = Calendar.current.startOfDay(for: Date())
         let last = Calendar.current.date(byAdding: .year, value: 4, to: today) ?? today
         let old = links.keys.filter { $0.hasPrefix("occurrence.") }.compactMap { TimeInterval($0.split(separator: ".")[1]) }.min()
