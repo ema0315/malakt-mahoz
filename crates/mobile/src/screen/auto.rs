@@ -127,7 +127,7 @@ fn rule(r: &AiSkill) -> Value {
         "state":switch(&put, r.enabled, "無効"),
         "fields":[
             put.text("description", "", &r.description, "使うとき"),
-            put.area("body", "", &r.body, "")
+            put.area("body", "", &r.body, "例: PR のタスクは優先度を高にする")
         ]
     })
 }
@@ -182,7 +182,12 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
     picker["face"] = json!(bot.map(|b| ctx.bot_face(b)));
     let mut fields = vec![picker];
     fields.push(when(&put, &r.rule, r.enabled.then_some(r.next_at.as_str())));
-    fields.push(put.area("prompt", "指示", &r.prompt, ""));
+    fields.push(put.area(
+        "prompt",
+        "指示",
+        &r.prompt,
+        "例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする",
+    ));
     Ok(json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":"ルーティンの名前",
         "note":format!("{name}・{}", r.rule.label()),
@@ -475,7 +480,12 @@ fn schedule(ctx: &Ctx<'_>, v: &Schedule) -> Result<Value> {
             json!({"id":f.id,"text":f.name,"size":view::format_bytes(f.size)})
         }).collect::<Vec<_>>()
     }));
-    fields.push(put.area("ai", "AI への指示", &v.ai, ""));
+    fields.push(put.area(
+        "ai",
+        "AI への指示",
+        &v.ai,
+        "例: 先週完了したタスクから、定例の報告を下書きする",
+    ));
     Ok(json!({
         "id":v.id,"name":v.title,"enabled":v.enabled,"tip":"定時タスクのタイトル",
         "note":v.rule.label(),"state":state(&put, v.enabled),"fields":fields
@@ -571,7 +581,7 @@ fn caught_rules(ctx: &Ctx<'_>) -> Result<Vec<Value>> {
                     put.text("app", "通知元", &r.app, "すべて"),
                     put.text("text", "一致", &r.text, "すべて"),
                     put.text("skip", "除外", &r.skip, "なし"),
-                    put.area("prompt", "指示", &r.prompt, "")
+                    put.area("prompt", "指示", &r.prompt, malakt_core::catch::DEFAULT_PROMPT)
                 ]
             })
         })
