@@ -2612,6 +2612,16 @@ open class NativeTest : Screens() {
         until { owners.all { Chime.players[it]?.isPlaying == true } }
     }
 
+    @Test fun aSoundGoesOnAfterItsOperationIsDone() {
+        ask(edit("clock_style", "owner" to "timer", "set" to json("sound" to "plugin:studio/bell")))
+        ui.runOnUiThread { Chime.ring(m, json("owner" to "timer", "field" to "sound")) }
+        until { Chime.players["timer"]?.isPlaying == true }
+        ui.runOnUiThread {
+            assertEquals(0, m.working)
+            assertTrue(Chime.players.getValue("timer").isPlaying)
+        }
+    }
+
     private fun pressMusic(patience: Long, then: () -> Unit = {}) {
         on { window.go(Place("pomodoro")) }
         val press = reach("music-toggle").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!

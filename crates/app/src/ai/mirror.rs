@@ -806,12 +806,13 @@ impl ipc::Shared for Session {
                 .into_iter()
                 .filter_map(|g| {
                     let (session, aliases) = Self::resolve(&g.keys, cx)?;
+                    let watch = cx.observe(&session, |_, _, cx| cx.notify());
                     Some(Guest {
                         session,
                         views: g.views,
                         saved: (0, 0, String::new(), None),
                         aliases,
-                        _watch: Subscription::new(|| {}),
+                        _watch: watch,
                     })
                 })
                 .collect();
@@ -827,6 +828,7 @@ impl ipc::Shared for Session {
                 .into_iter()
                 .filter_map(|p| {
                     let (session, _) = Self::resolve(&p.keys, cx)?;
+                    let watch = cx.observe(&session, |_, _, cx| cx.notify());
                     let after = match (p.routine, p.check_in, p.comment) {
                         (Some((bot, name, workspace)), _, _) => Some(After::Routine {
                             bot,
@@ -852,7 +854,7 @@ impl ipc::Shared for Session {
                         asking: Vec::new(),
                         asking_watch: Vec::new(),
                         asked_by: p.asked_by,
-                        _watch: Subscription::new(|| {}),
+                        _watch: watch,
                     })
                 })
                 .collect();
