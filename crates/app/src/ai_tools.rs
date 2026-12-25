@@ -3,7 +3,8 @@ use malakt_ai::api::{self, Group};
 use malakt_ai::permit::export_path;
 pub use malakt_ai::permit::{app_question as confirmation_text, asks as needs_confirmation};
 use malakt_ai::view_args::{
-    self, bool_arg, key_of, names, parse_in, str_arg, PRIORITIES, SORTS, TIME_FILTERS,
+    self, arrange_columns, bool_arg, columns_json, key_of, names, parse_in, str_arg, width_arg,
+    PRIORITIES, SORTS, TIME_FILTERS,
 };
 use malakt_ai::wire::ToolDef;
 use malakt_core::view::{AssigneeFilter, DueFormat, Tab};
@@ -12,7 +13,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use crate::ai::{Session, WATCH_MINUTES};
-use crate::state::{Column, MainView, Modal, Nav, TableColumn};
+use crate::state::{MainView, Modal, Nav};
 use crate::theme::{self, Choice, Density, Feel, Layout, Preset, Scene, Slot};
 
 fn mark(name: &str, pick: fn(&api::Tool) -> bool) -> bool {
@@ -34,18 +35,6 @@ pub fn is_app_tool(name: &str) -> bool {
         || name == crate::term::bot::TOOL
         || name == crate::plugins::RUN_TOOL
 }
-
-const COLUMNS: [(&str, Column); 9] = [
-    ("status", Column::Status),
-    ("priority", Column::Priority),
-    ("assignee", Column::Assignee),
-    ("due", Column::Due),
-    ("updated", Column::Updated),
-    ("last_comment", Column::LastComment),
-    ("comments", Column::Comments),
-    ("estimate", Column::Estimate),
-    ("elapsed", Column::Elapsed),
-];
 
 const MODES: [(&str, Choice); 3] = [
     ("system", Choice::System),
@@ -152,71 +141,6 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
         "set_plugin_setting" => format!("プラグインの設定を変更: {}", arg("setting_id")),
         _ => return None,
     })
-}
-
-fn width_arg(args: &Value, key: &str, min: f32, max: f32) -> Result<Option<Option<f32>>, String> {
-    match args.get(key) {
-        None => Ok(None),
-        Some(Value::Null) => Ok(Some(None)),
-        Some(v) => {
-            let n = v
-                .as_f64()
-                .ok_or_else(|| format!("{key} が正しくありません: {v}"))?
-                as f32;
-            if !(min..=max).contains(&n) {
-                return Err(format!("{key} は {min}〜{max} です: {n}"));
-            }
-            Ok(Some(Some(n.round())))
-        }
-    }
-}
-
-fn arrange_columns(columns: &mut [TableColumn], args: &Value) -> Result<(), String> {
-    if let Some(list) = args.get("columns") {
-        let list = list.as_array().ok_or("columns が正しくありません")?;
-        for item in list {
-            let key = item
-                .get("column")
-                .and_then(Value::as_str)
-                .ok_or("column が必要です")?;
-            let column = parse_in(&COLUMNS, key, "column")?;
-            let width = width_arg(
-                item,
-                "width",
-                crate::state::COLUMN_MIN,
-                crate::state::COLUMN_MAX,
-            )?;
-            let shown = bool_arg(item, "shown")?;
-            let c = columns
-                .iter_mut()
-                .find(|c| c.column == column)
-                .ok_or_else(|| format!("列がありません: {key}"))?;
-            if let Some(shown) = shown {
-                c.hidden = !shown;
-            }
-            if let Some(width) = width {
-                c.width = width.unwrap_or_else(|| column.default_width());
-            }
-        }
-    }
-    if let Some(order) = args.get("order") {
-        let order = order.as_array().ok_or("order が正しくありません")?;
-        let mut wanted = Vec::new();
-        for key in order {
-            let key = key.as_str().ok_or("order が正しくありません")?;
-            let column = parse_in(&COLUMNS, key, "order")?;
-            if !wanted.contains(&column) {
-                wanted.push(column);
-            }
-        }
-        columns.sort_by_key(|c| {
-            wanted
-                .iter()
-                .position(|w| *w == c.column)
-                .unwrap_or(wanted.len())
-        });
-    }
-    Ok(())
 }
 
 fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -837,7 +761,7 @@ impl MainView {
             }
             "set_columns" => {
                 self.ai_set_columns(args, cx)?;
-                self.columns_json()
+                columns_json(&self.columns)
             }
             other => return Err(format!("{other} というツールはありません")),
         };
@@ -870,20 +794,6 @@ impl MainView {
         })
     }
 
-    fn columns_json(&self) -> Value {
-        self.columns
-            .iter()
-            .map(|c| {
-                json!({
-                    "column": key_of(&COLUMNS, c.column),
-                    "label": c.column.label(),
-                    "shown": !c.hidden,
-                    "width": c.width,
-                })
-            })
-            .collect()
-    }
-
     fn screen_json(&self, cx: &App) -> Value {
         let pane = self.ai_pane_view();
         let (nav, panel, list, columns) = match &pane {
@@ -893,14 +803,14 @@ impl MainView {
                     c.nav.clone(),
                     c.panel.clone(),
                     c.list_json(),
-                    c.columns_json(),
+                    columns_json(&c.columns),
                 )
             }
             None => (
                 self.nav.clone(),
                 self.panel.clone(),
                 self.list_json(),
-                self.columns_json(),
+                columns_json(&self.columns),
             ),
         };
         let session = self.ai_session.read(cx);
@@ -1873,10 +1783,11 @@ impl Session {
 mod tests {
     use super::{
         confirmation_text, definitions, is_app_tool, key_of, needs_confirmation, parse_in, summary,
-        Choice, Column, Density, DueFormat, Feel, Scene, COLUMNS, DENSITIES, DUE_FORMATS, FEELS,
-        MODES, SCENES, SORTS,
+        Choice, Density, DueFormat, Feel, Scene, DENSITIES, DUE_FORMATS, FEELS, MODES, SCENES,
+        SORTS,
     };
-    use malakt_core::view::Sort;
+    use malakt_ai::view_args::COLUMNS;
+    use malakt_core::{columns::Column, view::Sort};
     use serde_json::json;
 
     #[test]
