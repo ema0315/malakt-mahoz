@@ -52,8 +52,10 @@ impl Desk {
 
 impl Drop for Desk {
     fn drop(&mut self) {
-        self.run(&["stop"]);
-        std::thread::sleep(Duration::from_millis(500));
+        let start = Instant::now();
+        while self.run(&["stop"]) && start.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -69,7 +71,7 @@ fn wait(terminal: &Terminal, what: &str, ready: impl Fn(&str) -> bool) {
             "{what}\n{}",
             screen(terminal)
         );
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -113,7 +115,7 @@ fn closes(terminal: &Terminal) {
     let start = Instant::now();
     while !terminal.exited() {
         assert!(start.elapsed() < Duration::from_secs(20), "画面が閉じる");
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -156,7 +158,7 @@ fn panes_and_shells_stay_after_the_screen_is_closed_and_opened_again() {
     let start = Instant::now();
     while !again.exited() || desk.run(&["stop"]) {
         assert!(start.elapsed() < Duration::from_secs(20), "本体が終わる");
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
