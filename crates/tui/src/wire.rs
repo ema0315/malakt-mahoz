@@ -110,11 +110,19 @@ fn serving_exe() -> std::io::Result<PathBuf> {
     if !cfg!(windows) || !exe.components().any(|c| c.as_os_str() == "target") {
         return Ok(exe);
     }
-    let copy = exe.with_file_name("malakt-serve.exe");
-    match std::fs::copy(&exe, &copy) {
-        Err(error) if !copy.exists() => Err(error),
-        _ => Ok(copy),
+    replaced_whole(&exe, exe.with_file_name("malakt-serve.exe"))
+}
+
+fn replaced_whole(exe: &Path, copy: PathBuf) -> std::io::Result<PathBuf> {
+    let fresh = copy.with_extension(format!("{}.exe", std::process::id()));
+    let placed = std::fs::copy(exe, &fresh).and_then(|_| std::fs::rename(&fresh, &copy));
+    if let Err(error) = placed {
+        let _ = std::fs::remove_file(&fresh);
+        if !copy.exists() {
+            return Err(error);
+        }
     }
+    Ok(copy)
 }
 
 fn start(db: &Path) -> Result<(TcpStream, Door), String> {
@@ -298,6 +306,19 @@ pub fn attach(db: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use crossterm::event::KeyEvent;
+
+    #[test]
+    fn the_copy_that_serves_is_replaced_in_one_step_and_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("k3vd.exe");
+        let copy = dir.path().join("w8pz.exe");
+        for text in ["q7xk2mvp", "zr8w3n"] {
+            std::fs::write(&exe, text).unwrap();
+            assert_eq!(replaced_whole(&exe, copy.clone()).unwrap(), copy);
+            assert_eq!(std::fs::read_to_string(&copy).unwrap(), text);
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
 
     fn keys(text: &str) -> Vec<Event> {
         let key = |c, kind| {
