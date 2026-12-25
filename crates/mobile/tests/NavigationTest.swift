@@ -581,7 +581,7 @@ private let turnLimit = 120
             ("message sent now", heldNow), ("new chat while thinking", heldBehind), ("message in its own thread", heldApart), ("menu to attach", attachMenu), ("attached files", attachedFiles),
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
             ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
-            ("end of a long chat", longChat), ("thread", threaded), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
+            ("end of a long chat", longChat), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
             ("words to select", selectWords), ("group of services", serviceGroup), ("service without a key", serviceUnset), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
@@ -2344,6 +2344,23 @@ private let turnLimit = 120
         await tap("thread-close")
         await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(of.at)") != nil }
         await capture("thread-mark")
+    }
+
+    private func threadDraft() async throws {
+        let talk = try await talking("cat")
+        await answered(talk)
+        guard let row = talk.history.last(where: { $0.text("kind") == "bot" }) else { return check(false, "message of the thread") }
+        let of = talk.of(row)
+        check(!of.seat.isEmpty, "seat of the message")
+        m.drafts["chat:\(of.chat)/\(of.at)"] = "k92cvb"
+        try m.drafts.save()
+        try m.drafts.load(key)
+        talk.load()
+        await wait("draft moved to its message") { m.drafts["chat:\(of.key)"] == "k92cvb" && m.drafts["chat:\(of.chat)/\(of.at)"].isEmpty }
+        await hold("said-bot")
+        await tap("menu:スレッド")
+        await wait("draft in the thread") { shows("thread-close") && talk.branch.map { m.drafts[m.thread(talk, $0, m.window).draft] } == "k92cvb" }
+        await tap("thread-close")
     }
 
     private func firstMessage() async throws {

@@ -207,6 +207,11 @@ struct Branch: Equatable {
             let now = next.obj("thread")
             thread = Branch(chat: old.chat, at: now.int("at", old.at), seat: old.seat.isEmpty ? now.text("seat") : old.seat)
             moveDraft(typed)
+        } else {
+            for row in next.rows("rows") where ["me", "bot"].contains(row.text("kind")) && !row.text("seat").isEmpty {
+                let of = Branch(chat: next.selfID, at: row.int("at", -1), seat: row.text("seat"))
+                m.drafts.move("chat:\(of.chat)/\(of.at)", "chat:\(of.key)")
+            }
         }
         id = next.selfID
         form = next
@@ -229,17 +234,7 @@ struct Branch: Equatable {
         carryFiles(from)
     }
 
-    private func moveDraft(_ from: String) {
-        let links = m.drafts.about(from)
-        let text = m.drafts[from]
-        guard draft != from, !text.isEmpty || !links.isEmpty else { return }
-        m.drafts[from] = ""
-        m.drafts.hold(from, [])
-        let own = about
-        about = links
-        hold(about: own)
-        m.drafts[draft] = [text, m.drafts[draft]].filter { !$0.isEmpty }.joined(separator: "\n")
-    }
+    private func moveDraft(_ from: String) { m.drafts.move(from, draft) }
 
     private func carryFiles(_ from: String) {
         guard shelf != from, let moved = shelves.removeValue(forKey: from) else { return }

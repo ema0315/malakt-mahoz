@@ -178,23 +178,18 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         val from = shelf
         val typed = draft
         thread = thread?.let { old -> next.obj("thread").let { Branch(old.chat, it.optInt("at", old.at), old.seat.ifEmpty { it.text("seat") }) } }
-        if (thread != null) moveDraft(typed)
+        if (thread != null) m.drafts.move(typed, draft)
+        else for (row in next.rows("rows")) {
+            if (row.text("kind") !in listOf("me", "bot") || row.text("seat").isEmpty()) continue
+            val of = Branch(next.text("id"), row.optInt("at", -1), row.text("seat"))
+            m.drafts.move("chat:${of.chat}/${of.at}", "chat:${of.key}")
+        }
         id = next.text("id")
         form = next
         if (shelf != from) shelves.remove(from)?.let { put(it.toList(), true) }
         edits.forEach(::rewritten)
         if (!running) pick = picked()
         m.askMind(m.mindKey(bot, id))
-    }
-
-    private fun moveDraft(from: String) {
-        val text = m.drafts[from]
-        val links = m.drafts.about(from)
-        if (draft == from || (text.isEmpty() && links.isEmpty())) return
-        m.drafts[from] = ""
-        m.drafts.hold(from, emptyList())
-        about = (links + about).distinctBy { it.text("url") }
-        m.drafts[draft] = listOf(text, m.drafts[draft]).filter { it.isNotEmpty() }.joinToString("\n")
     }
 
     fun forget() {

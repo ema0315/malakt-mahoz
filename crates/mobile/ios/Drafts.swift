@@ -18,6 +18,16 @@ import SwiftUI
 
     func hold(_ key: String, _ about: [Record]) { self["about:" + key] = about.isEmpty ? "" : line(["about": about]) }
 
+    func move(_ from: String, _ to: String) {
+        let text = self[from]
+        let links = about(from)
+        guard from != to, !text.isEmpty || !links.isEmpty else { return }
+        self[from] = ""
+        hold(from, [])
+        hold(to, links + about(to).filter { one in !links.contains { $0.text("url") == one.text("url") } })
+        self[to] = [text, self[to]].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
     static func folder() throws -> URL {
         var folder = Folder.support.appendingPathComponent("Drafts", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
