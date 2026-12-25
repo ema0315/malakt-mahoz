@@ -3,7 +3,7 @@ use std::borrow::Borrow;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::{Error, Result, Store};
+use crate::{reactions, Error, Result, Store};
 
 pub const INDEX: &str = "ai.chats";
 pub const THREADS: &str = "ai.threads";
@@ -148,7 +148,7 @@ pub fn put_thread(store: &mut Store, thread: ThreadInfo) -> Result<()> {
     save_threads(store, &all)
 }
 
-pub fn delete(store: &mut Store, id: &str) -> Result<()> {
+pub fn delete(store: &mut Store, id: &str) -> Result<Vec<ThreadInfo>> {
     let mut all = index(store)?;
     let (gone, kept): (Vec<_>, Vec<_>) = threads(store)?.into_iter().partition(|t| t.of.chat == id);
     for thread in &gone {
@@ -162,7 +162,93 @@ pub fn delete(store: &mut Store, id: &str) -> Result<()> {
     if all.current.as_deref() == Some(id) {
         all.current = None;
     }
-    save_index(store, &all)
+    save_index(store, &all)?;
+    Ok(gone)
+}
+
+pub fn toggle_reaction(list: &mut Vec<Reaction>, emoji: &str) -> bool {
+    let mine = Reaction {
+        emoji: emoji.to_owned(),
+        by_bot: false,
+    };
+    match list.iter().position(|one| *one == mine) {
+        Some(at) => {
+            list.remove(at);
+            false
+        }
+        None => {
+            list.push(mine);
+            true
+        }
+    }
+}
+
+pub fn react_as_bot(list: &mut Vec<Reaction>, emoji: &str) {
+    let own = Reaction {
+        emoji: emoji.to_owned(),
+        by_bot: true,
+    };
+    if !list.contains(&own) {
+        list.push(own);
+    }
+}
+
+pub fn rewritten<'a>(old: &str, text: &'a str) -> Option<&'a str> {
+    let text = text.trim();
+    (!text.is_empty() && text != old).then_some(text)
+}
+
+fn changed() -> Error {
+    Error::Invalid("会話が変わりました。開き直してください".into())
+}
+
+pub fn with_reactions<T>(item: &mut Value, change: impl FnOnce(&mut Vec<Reaction>) -> T) -> T {
+    let mut marks = Marks::of(item);
+    let done = change(&mut marks.reactions);
+    if let Some(item) = item.as_object_mut() {
+        item.remove("r");
+    }
+    marks.put(item);
+    done
+}
+
+pub fn react(store: &mut Store, id: &str, at: usize, emoji: &str) -> Result<()> {
+    if !reactions::is_reaction(emoji) {
+        return Err(Error::Invalid(reactions::unknown(emoji)));
+    }
+    let mut chat = load(store, id)?.ok_or_else(changed)?;
+    let item = chat["items"].get_mut(at).ok_or_else(changed)?;
+    let reply = item["k"] == "assistant";
+    if !reply && item["k"] != "user" {
+        return Err(changed());
+    }
+    let added = with_reactions(item, |list| toggle_reaction(list, emoji));
+    if reply {
+        let mut notes = chat["notes"].as_array().cloned().unwrap_or_default();
+        let note = json!({"at": at, "emoji": emoji});
+        notes.retain(|one| *one != note);
+        if added {
+            notes.push(note);
+        }
+        chat["notes"] = notes.into();
+    }
+    save(store, id, &chat)
+}
+
+pub fn rewrite(store: &mut Store, id: &str, at: usize, text: &str) -> Result<Option<String>> {
+    let mut chat = load(store, id)?.ok_or_else(changed)?;
+    let item = chat["items"].get_mut(at).ok_or_else(changed)?;
+    if item["k"] != "user" || item["from"].is_string() {
+        return Err(changed());
+    }
+    let old = item["t"].as_str().unwrap_or_default().to_owned();
+    let Some(text) = rewritten(&old, text) else {
+        return Ok(None);
+    };
+    item["t"] = text.into();
+    item["ed"] = true.into();
+    save(store, id, &chat)?;
+    Ok(Some(old))
 }
 
 pub fn clip(text: &str, max: usize) -> String {
@@ -206,7 +292,7 @@ pub fn preview<T: Borrow<Value>>(items: impl DoubleEndedIterator<Item = T>) -> S
     items.rev().find_map(line).unwrap_or_default()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reaction {
     pub emoji: String,
     pub by_bot: bool,
@@ -322,4 +408,100 @@ pub fn turns(chat: &Value) -> impl Iterator<Item = Turn> + '_ {
 pub fn from_first_ask(turns: &[Turn]) -> &[Turn] {
     let asked = |turn: &Turn| matches!(turn, Turn::User { .. } | Turn::Files { .. });
     &turns[turns.iter().position(asked).unwrap_or(turns.len())..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> Store {
+        let mut store = Store::open_in_memory().unwrap();
+        let chat = json!({"id": "q7xk2m", "ctx": 7, "items": [
+            {"k": "user", "t": "吾輩は猫である。", "at": 1},
+            {"k": "assistant", "t": "名前はまだ無い。", "at": 2},
+            {"k": "tool", "t": "b8nq3v"},
+            {"k": "user", "t": "どこで生れたか", "from": "t4hz9w"},
+        ]});
+        save(&mut store, "q7xk2m", &chat).unwrap();
+        store
+    }
+
+    fn saved(store: &Store) -> Value {
+        load(store, "q7xk2m").unwrap().unwrap()
+    }
+
+    #[test]
+    fn the_same_reaction_again_takes_off_only_the_one_of_the_user() {
+        let mut list = Vec::new();
+        react_as_bot(&mut list, "👍");
+        react_as_bot(&mut list, "👍");
+        assert!(toggle_reaction(&mut list, "👍"));
+        assert_eq!(
+            list.iter().map(|r| r.by_bot).collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert!(!toggle_reaction(&mut list, "👍"));
+        assert_eq!(list.iter().map(|r| r.by_bot).collect::<Vec<_>>(), [true]);
+    }
+
+    #[test]
+    fn a_reaction_to_a_reply_is_saved_with_a_note_and_taken_off_with_it() {
+        let mut store = store();
+        let before = saved(&store);
+        react(&mut store, "q7xk2m", 1, "🤔").unwrap();
+        let chat = saved(&store);
+        assert_eq!(chat["items"][1]["r"], json!([{"e": "🤔", "bot": false}]));
+        assert_eq!(chat["notes"], json!([{"at": 1, "emoji": "🤔"}]));
+        react(&mut store, "q7xk2m", 1, "🤔").unwrap();
+        let chat = saved(&store);
+        assert_eq!(chat["items"], before["items"]);
+        assert_eq!(chat["notes"], json!([]));
+    }
+
+    #[test]
+    fn a_reaction_to_what_the_user_said_leaves_no_note() {
+        let mut store = store();
+        react(&mut store, "q7xk2m", 0, "🎉").unwrap();
+        let chat = saved(&store);
+        assert_eq!(chat["items"][0]["r"], json!([{"e": "🎉", "bot": false}]));
+        assert_eq!(chat.get("notes"), None);
+    }
+
+    #[test]
+    fn only_what_was_said_takes_a_reaction_from_the_list() {
+        let mut store = store();
+        let before = saved(&store);
+        assert!(react(&mut store, "q7xk2m", 2, "👍").is_err());
+        assert!(react(&mut store, "q7xk2m", 4, "👍").is_err());
+        assert!(react(&mut store, "q7xk2m", 1, "k3vn8r").is_err());
+        assert_eq!(saved(&store), before);
+    }
+
+    #[test]
+    fn a_rewritten_message_is_marked_and_tells_the_old_words() {
+        let mut store = store();
+        let old = rewrite(&mut store, "q7xk2m", 0, " 名前はまだ無い。\n").unwrap();
+        assert_eq!(old.as_deref(), Some("吾輩は猫である。"));
+        let chat = saved(&store);
+        let item = json!({"k": "user", "t": "名前はまだ無い。", "at": 1, "ed": true});
+        assert_eq!((&chat["items"][0], &chat["ctx"]), (&item, &json!(7)));
+    }
+
+    #[test]
+    fn the_same_or_no_words_change_nothing() {
+        let mut store = store();
+        let before = saved(&store);
+        for text in ["吾輩は猫である。 ", " "] {
+            assert_eq!(rewrite(&mut store, "q7xk2m", 0, text).unwrap(), None);
+        }
+        assert_eq!(saved(&store), before);
+    }
+
+    #[test]
+    fn only_the_own_words_of_the_user_are_rewritten() {
+        let mut store = store();
+        for at in [1, 3] {
+            assert!(rewrite(&mut store, "q7xk2m", at, "とんと見当がつかぬ").is_err());
+        }
+    }
 }

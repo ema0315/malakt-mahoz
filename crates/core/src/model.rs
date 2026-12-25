@@ -18,10 +18,24 @@ pub fn new_id() -> Id {
 }
 
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
+    let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+        .unwrap_or(0);
+    #[cfg(test)]
+    let now = now + later::PASSED.get();
+    now
+}
+
+#[cfg(test)]
+pub(crate) mod later {
+    thread_local! {
+        pub(super) static PASSED: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    }
+
+    pub(crate) fn pass_ms(ms: i64) {
+        PASSED.set(PASSED.get() + ms);
+    }
 }
 
 pub const WORKSPACE_COLORS: [&str; 8] = [

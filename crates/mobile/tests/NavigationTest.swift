@@ -3021,6 +3021,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(sent.text("token") == "fx52zk" && line(bots.obj("k92cvb")) == line(own), "other connections of the job")
         check(bots.obj("r5mt28").text("token") == "d5jg7r", "account of the bot on the plan")
         check(m.signed(native("ask", ["values": lacking]), "d5jg7r").obj("values").text("token") == "d5jg7r", "account of the talk")
+        check(try store.plan(m.profile) == nil, "no account of the plan")
+        let going = job.with(["command": "settings"])
+        check(try await m.send(going)["auto"] is Bool, "a job on another service goes on without the plan")
+        do {
+            _ = try await m.send(native("job", ["command": "settings", "values": lacking]))
+            flaw("a job on the plan went on without an account")
+        } catch { check(error.localizedDescription == "ChatGPT にサインインしていません", "a job on the plan needs the account") }
         try store.write(key, nil)
         m.settings("AiModel")
         await seek("dialog-close")

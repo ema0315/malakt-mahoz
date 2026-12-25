@@ -30,11 +30,18 @@ impl Target {
     }
 
     fn passes(&self) -> bool {
+        self.checked(&["--run".into(), self.path("marks")])
+    }
+
+    fn passes_among_all(&self) -> bool {
+        self.checked(&["--run-always".into()])
+    }
+
+    fn checked(&self, mode: &[PathBuf]) -> bool {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
         Command::new("node")
             .arg(here.join("../../scripts/unit.mjs"))
-            .arg("--run")
-            .arg(self.path("marks"))
+            .args(mode)
             .arg(self.path("q7xk2mvp"))
             .current_dir(here)
             .output()
@@ -85,5 +92,17 @@ fn a_test_slowed_only_by_its_neighbours_passes() {
         "case \"$*\" in *'--exact zr8w3n'*) exit 0 ;; esac; {SLOW}"
     ));
     assert!(target.passes());
+    assert_eq!(target.runs(), 2);
+}
+
+#[test]
+fn all_tests_run_every_time_and_fail_over_the_same_limit() {
+    let limit = r#"[ "$RUST_TEST_TIME_UNIT $RUST_TEST_TIME_INTEGRATION" = "3000,3000 3000,3000" ]"#;
+    let target = Target::new(&format!("{limit} || exit 1; exit 0"));
+    assert!(target.passes_among_all());
+    assert!(target.passes_among_all());
+    assert_eq!(target.runs(), 2);
+    let target = Target::new(SLOW);
+    assert!(!target.passes_among_all());
     assert_eq!(target.runs(), 2);
 }

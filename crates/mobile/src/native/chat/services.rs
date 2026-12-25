@@ -185,6 +185,8 @@ pub(super) fn window(v: &Values, model: &str) -> Option<u64> {
     found.and_then(|one| one.context).map(u64::from)
 }
 
+type Session<'a> = &'a dyn Fn(&mut dyn FnMut(local::Probe, local::Post));
+
 fn local<T>(within: Duration, run: impl FnOnce(local::Probe, local::Post) -> T) -> T {
     let agent = crate::web();
     let end = Instant::now() + within;
@@ -257,18 +259,23 @@ pub(in crate::native) fn servers(s: &malakt_core::Store, v: &Values) -> Result<V
     if let Some(found) = crate::stage::servers(v) {
         return Ok(found);
     }
-    Ok(look(&computers(&crate::pc::saved(s)?), v, DETAILS))
+    Ok(look(&computers(&crate::pc::saved(s)?), v, &|run| {
+        local(DETAILS, run)
+    }))
 }
 
-fn look(computers: &[Vec<String>], v: &Values, within: Duration) -> Value {
+fn look(computers: &[Vec<String>], v: &Values, session: Session) -> Value {
     let url = v.get("endpoint").map(String::as_str).unwrap_or_default();
     let key = v.get("token").map(|s| s.trim()).unwrap_or_default();
-    let (found, server) = local(within, |probe, _| local::search(probe, computers, url, key));
-    let result = server.and_then(|server| {
-        local(within, |probe, post| {
-            local::listing(probe, post, server, url, key)
-        })
-    });
+    let (mut found, mut result) = (Vec::new(), Err(String::new()));
+    let mut server = Err(String::new());
+    session(&mut |probe, _| (found, server) = local::search(probe, computers, url, key));
+    match server {
+        Ok(server) => session(&mut |probe, post| {
+            result = local::listing(probe, post, server.clone(), url, key);
+        }),
+        Err(why) => result = Err(why),
+    }
     let used = result.as_ref().ok().map(|(server, _)| server);
     json!({
         "servers": local::choices(&found, used), "url": used.map(|server| &server.base),
@@ -661,31 +668,20 @@ mod tests {
 
     #[test]
     fn a_search_that_took_all_its_time_still_lists_the_models_of_the_server() {
-        use std::io::{BufRead, BufReader, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let place = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            let mut silent = Vec::new();
-            for stream in listener.incoming() {
-                let stream = stream.unwrap();
-                let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
-                let first = lines.next().unwrap_or_default();
-                lines.find(String::is_empty);
-                if first.contains(" /v1/models ") {
-                    let body = json!({"data": [{"id": "q7xk2mvp"}]}).to_string();
-                    let size = body.len();
-                    write!(
-                        &stream,
-                        "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{body}"
-                    )
-                    .unwrap();
-                } else {
-                    silent.push(stream);
+        let place = "http://127.0.0.1:9".to_owned();
+        let session = |run: &mut dyn FnMut(local::Probe, local::Post)| {
+            let time_left = std::sync::atomic::AtomicBool::new(true);
+            let probe = |url: &str, _: &[(&str, String)]| {
+                let answers = url.ends_with("/v1/models") && !url.contains("/api/");
+                if answers && time_left.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    return Ok((200, json!({"data": [{"id": "q7xk2mvp"}]}).to_string()));
                 }
-            }
-        });
+                Err("w8dk3r".to_owned())
+            };
+            run(&probe, &|_, _, _| Err("w8dk3r".to_owned()));
+        };
         let v = Values::from([("endpoint".into(), place.clone())]);
-        let said = look(&[], &v, Duration::from_millis(500));
+        let said = look(&[], &v, &session);
         assert_eq!(
             (&said["url"], &said["fault"]),
             (&json!(place), &Value::Null)

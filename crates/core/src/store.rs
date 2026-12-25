@@ -3048,7 +3048,7 @@ mod tests {
             .comments_changed_since(a.updated_at + 1)
             .unwrap()
             .is_empty());
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        crate::model::later::pass_ms(2);
         let edited = s.update_comment(&a.id, "憶している").unwrap();
         assert_eq!(
             s.comments_changed_since(a.updated_at + 1).unwrap(),
@@ -4108,7 +4108,7 @@ mod comment_tests {
                 .unwrap(),
             c
         );
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        crate::model::later::pass_ms(2);
         let edited = s.update_comment(&c.id, "@mjqq5dfm そうだこの書").unwrap();
         assert_eq!(edited.body, "@mjqq5dfm そうだこの書");
         assert_eq!(edited.mentions, [g6lrz0o8.id.clone()]);
@@ -4738,7 +4738,7 @@ mod actor_tests {
             (&b.id, "めじめした所で"),
         ] {
             s.create_task(Some(ws), &draft(title)).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            crate::model::later::pass_ms(2);
         }
         s.create_task(None, &draft("いう話である")).unwrap();
         let recent = s.recent_titles_by_workspace(2).unwrap();
@@ -4801,7 +4801,7 @@ mod actor_tests {
         let first = s
             .add_comment(&task.id, None, "聞くとそれは書生とい")
             .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        crate::model::later::pass_ms(2);
         let second = s.add_comment(&task.id, None, "でも薄暗いじめ").unwrap();
         assert_eq!(
             s.latest_comment_written(i64::MAX).unwrap(),

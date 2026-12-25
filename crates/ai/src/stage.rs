@@ -1473,8 +1473,14 @@ mod tests {
             .join(page["id"].as_str().unwrap())
             .join("index.html");
         let stamp = |path: &Path| std::fs::metadata(path).unwrap().modified().unwrap();
+        let before = stamp(&index) - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&index)
+            .unwrap()
+            .set_modified(before)
+            .unwrap();
         let before = stamp(&index);
-        std::thread::sleep(std::time::Duration::from_millis(20));
 
         let again = run(&mut store, &dir, &[], &args).unwrap();
         assert_eq!(
