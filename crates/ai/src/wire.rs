@@ -217,6 +217,12 @@ pub fn body(wire: Wire, request: &Request) -> Value {
     }
 }
 
+impl Wire {
+    pub fn reads(self, answer: &Value) -> bool {
+        parse(self, answer).is_ok()
+    }
+}
+
 pub fn parse(wire: Wire, response: &Value) -> Result<Reply, String> {
     match wire {
         Wire::Messages => messages_parse(response),

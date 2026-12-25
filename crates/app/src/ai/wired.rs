@@ -623,7 +623,7 @@ impl Line for Wired {
             }
             on_text(text);
         })?;
-        if self.provider == Provider::Local || wire::parse(endpoint.wire, &response).is_err() {
+        if self.provider == Provider::Local || !endpoint.wire.reads(&response) {
             return Ok(response);
         }
         let (provider, model, wire) = (self.provider, self.model.clone(), endpoint.wire);
