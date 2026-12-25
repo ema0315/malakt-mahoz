@@ -3156,8 +3156,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("agent refused to a phone that only views", 60) { talk.fault == "このスマホは閲覧のみです" }
         _ = try await stage("edit")
         m.drafts[talk.draft] = ""
-        try await put("settings", "", "AiEffort", "")
-        try await m.load()
+        Seat(m: m).effort("default")
+        await wait("usual depth") { Seat(m: m).served().effort == "default" }
     }
 
     private func steady(_ talk: Talk) async {

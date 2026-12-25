@@ -923,7 +923,8 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     assert_eq!(layers.len(), 2);
     assert_eq!(layers[1]["kind"], "sparkle");
     assert_eq!(talk["bubbles"]["light"]["bot"]["fill"], "#123456ff");
-    assert_eq!(talk["botModel"], "j4gq1i");
+    let base = view(&mut reopened, json!({"view":"base"}));
+    assert_eq!(base["seats"]["bots"][&bot]["model"], "j4gq1i");
     let daily = format!("mobile.daily.{bot}");
     let check_in = |pc: &Store| pc.ai_bot(&bot).unwrap().check_in;
     assert_eq!(check_in(&pc).as_deref(), Some("09:05"));
@@ -1075,7 +1076,6 @@ fn named_colors_can_be_saved_and_reapplied_after_reopening() {
     for (key, value) in [
         ("Accent", "#127369"),
         ("theme", "dark"),
-        ("AiEffort", "xhigh"),
         ("presetName", "mb2wn8"),
         ("Accent", "#997799"),
         ("theme", "light"),
@@ -1084,7 +1084,6 @@ fn named_colors_can_be_saved_and_reapplied_after_reopening() {
     }
     drop(m);
     let mut m = Client::open(&path).unwrap();
-    assert_eq!(setting(&mut m, "AiEffort")["value"], "xhigh");
     let themes = setting(&mut m, "Themes");
     let preset = themes["choices"].as_array().unwrap().last().unwrap();
     assert_eq!(preset["name"], "mb2wn8");

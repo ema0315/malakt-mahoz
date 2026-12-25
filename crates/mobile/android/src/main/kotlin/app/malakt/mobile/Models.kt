@@ -281,6 +281,39 @@ fun Mobile.dropKey(served: Served) {
     }
 }
 
+fun Mobile.depth(service: String, model: String): String {
+    val seats = base.obj("seats")
+    return seats.obj("efforts").text("$service:$model").ifEmpty { seats.text("earlier") }
+}
+
+fun Mobile.botSeat(bot: String): Pair<String, String>? {
+    val own = base.obj("seats").obj("bots").optJSONObject(bot) ?: return null
+    val service = own.text("service")
+    if (service.isEmpty()) return "" to own.text("model")
+    val row = services().firstOrNull { it.text("id") == service } ?: return null
+    return if (ready(row, connection(row))) service to own.text("model") else null
+}
+
+private fun Mobile.knownSeats(standard: Served): List<JSONObject> {
+    val picks = prefs.all.filterKeys { it.startsWith("talk.$profile.") }.values.mapNotNull { saved -> runCatching { JSONObject(saved as String) }.getOrNull() }
+    val picked = picks.filter { it.text("model").isNotEmpty() }.map { json("service" to it.text("service").ifEmpty { standard.id }, "model" to it.text("model")) }
+    return services().map { json("service" to it.text("id"), "model" to connection(it).model) } + picked
+}
+
+fun Mobile.seatAsk(picked: JSONObject? = null): JSONObject {
+    val standard = Seat(this).served()
+    return native("seat", "standard" to if (standard.ready) standard.id else "", "known" to knownSeats(standard), "picked" to picked)
+}
+
+suspend fun Mobile.seatsMoved(target: String): JSONObject? {
+    if (mirrored || !base.obj("seats").optBoolean("moves") || !Seat(this).served().ready) return null
+    return try {
+        send(seatAsk(), target)
+        send(screen("base"), target)
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { null }
+}
+
 fun Mobile.usable(config: Connection) = services().firstOrNull { it.text("id") == config.selection(services()) }?.let { ready(it, config) } ?: true
 
 fun Mobile.ownChoices() = JSONObject().also { own ->
@@ -292,7 +325,7 @@ fun Mobile.ownChoices() = JSONObject().also { own ->
     }
 }
 
-class Seat(private val m: Mobile, private val talk: Talk? = null, private val kept: String = "", private val mind: String? = null) {
+class Seat(private val m: Mobile, private val talk: Talk? = null, private val mind: String? = null) {
     private val place get() = mind ?: talk?.let { m.mindKey(it.bot, it.id) } ?: m.mindKey()
 
     fun served(): Served {
@@ -301,11 +334,11 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val ke
         val saved = runCatching { m.connections.read(m.profile) }.getOrNull()
         val chosen = talk?.pick?.text("service").orEmpty()
         val standard = m.wanted.ifEmpty { saved?.selection(services).orEmpty() }.ifEmpty { FIRST }
-        val row = services.firstOrNull { it.text("id") == chosen.ifEmpty { standard } } ?: services.firstOrNull() ?: JSONObject()
+        val bot = if (chosen.isEmpty()) talk?.let { m.botSeat(it.bot) } else null
+        val row = services.firstOrNull { it.text("id") == chosen.ifEmpty { bot?.first.orEmpty() }.ifEmpty { standard } } ?: services.firstOrNull() ?: JSONObject()
         val own = m.connection(row)
-        val bot = if (chosen.isEmpty()) talk?.form?.text("botModel") ?: kept else ""
-        val model = talk?.pick?.text("model").orEmpty().ifEmpty { bot }.ifEmpty { own.model }
-        val effort = talk?.pick?.text("effort").orEmpty().ifEmpty { m.base.text("effort") }.ifEmpty { "default" }
+        val model = talk?.pick?.text("model").orEmpty().ifEmpty { bot?.second.orEmpty() }.ifEmpty { own.model }
+        val effort = talk?.pick?.text("effort").orEmpty().ifEmpty { m.depth(row.text("id"), model) }.ifEmpty { "default" }
         val offered = m.levels(row, own, model)?.any { it.first == effort } ?: true
         return Served(row, own, m.ready(row, own), model, if (offered) effort else "default")
     }
@@ -332,7 +365,13 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val ke
     fun effort(id: String) {
         if (m.mirrored) return m.askMind(place, "effort" to id)
         if (talk != null) talk.choose("effort" to id)
-        else m.act("put", "kind" to "settings", "id" to "", "key" to "AiEffort", "value" to id.takeUnless { it == "default" }.orEmpty())
+        else {
+            val served = served()
+            m.run {
+                m.send(m.seatAsk(json("service" to served.id, "model" to served.model, "effort" to id)))
+                m.load()
+            }
+        }
     }
 
     fun param(id: String, value: String) {

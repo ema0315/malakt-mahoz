@@ -153,7 +153,7 @@ private struct BotBody: View {
                     let sides = bot.rows("bubbles")
                     ForEach(Array(sides.indices), id: \.self) { Balloons(m: m, side: sides[$0]) }
                 }
-                Titled("AI") { Mind(m: m, talk: m.talk(id), kept: bot.text("model")) }
+                Titled("AI") { Mind(m: m, talk: m.talk(id)) }
                 Titled("毎日の声かけ") {
                     let row = bot.obj("checkIn")
                     Central(row.text("text"), tag: "bot-check-in", tip: "\(row.text("name")):") { m.setMenu($0, row.rows("menu")) { _ in } }
@@ -364,10 +364,9 @@ private struct Balloons: View {
 private struct Mind: View {
     @ObservedObject var m: Mobile
     @ObservedObject var talk: Talk
-    let kept: String
 
     var body: some View {
-        let seat = Seat(m: m, talk: talk, kept: kept, mind: m.mindKey(talk.bot))
+        let seat = Seat(m: m, talk: talk, mind: m.mindKey(talk.bot))
         let served = seat.served()
         let list = m.listed(served.own)
         let agentic = served.own.agent
