@@ -51,9 +51,13 @@ crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 8 か所だけ�
 - 元は、部品をはじめに測った幅のまま描き、狭いペインでは部品が行の外へ出ていました。
 - 行より広い部品は、高さを保ったまま行の幅で組み直します。中の名前を `text_ellipsis` で切る部品は、行の幅に収まります。
 
+入力欄のカーソルの点滅は、フォーカスの通知が届いてから始めます（`caret-blink.patch`）。
+
+- 元は、`focus` を呼んだだけで点滅を始めていました。裏のウィンドウや、描く前に別の欄へ移ったときは、フォーカスが外れた通知が届かず、見えない点滅が続いて、そのペインを 0.5 秒ごとに描き直していました。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-base` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch`・`caret-edges.patch`・`drop-text.patch`・`narrow-objects.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch`・`caret-edges.patch`・`drop-text.patch`・`narrow-objects.patch`・`caret-blink.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分でそれぞれのパッチを作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。
