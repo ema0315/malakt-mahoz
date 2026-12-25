@@ -3542,7 +3542,7 @@ impl AiPane {
                         chip.1 = true;
                     }
                 }
-                None => chips.push((r.emoji.clone(), !r.by_bot, r.by_bot)),
+                None => chips.push((r.emoji.clone().into(), !r.by_bot, r.by_bot)),
             }
         }
         let row_of_chips = (!chips.is_empty()).then(|| {

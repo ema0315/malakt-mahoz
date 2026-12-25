@@ -88,9 +88,11 @@ pub(super) fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result
         {
             return Err(invalid());
         }
-        chats::threads(s).map_err(|_| invalid())?;
-        chats::delete(s, id)?;
-        s.set_setting(&format!("mobile.acp.chat.{id}"), None)
+        let gone = chats::delete(s, id)?;
+        for id in std::iter::once(id).chain(gone.iter().map(|thread| &*thread.id)) {
+            s.set_setting(&format!("mobile.acp.chat.{id}"), None)?;
+        }
+        Ok(())
     })?;
     Ok(())
 }
@@ -192,18 +194,6 @@ fn unmarked(items: &[Value]) -> Vec<Value> {
     items
 }
 
-fn mark(item: &mut Value, emoji: &str, bot: bool) {
-    if !item["r"].is_array() {
-        item["r"] = json!([]);
-    }
-    if let Some(list) = item["r"].as_array_mut() {
-        let one = json!({"e":emoji,"bot":bot});
-        if !list.contains(&one) {
-            list.push(one);
-        }
-    }
-}
-
 fn heard(chat: &Value, items: &[Value]) -> String {
     let notes = chat["notes"].as_array().into_iter().flatten();
     let notes = notes.filter_map(|note| {
@@ -224,72 +214,24 @@ fn saved_chat(s: &Store, id: &str) -> Result<Value> {
 }
 
 pub(super) fn react(s: &mut Store, id: &str, bot: &str, at: usize, emoji: &str) -> Result<()> {
-    ensure!(reactions::is_reaction(emoji), reactions::unknown(emoji));
     lock::write_while_unlocked(s, |s| {
-        let invalid = || super::invalid("会話が変わりました。開き直してください");
-        let mut items = history(s, id, bot).map_err(|_| invalid())?;
-        let mut chat = saved_chat(s, id).map_err(|_| invalid())?;
-        let item = items.get_mut(at).ok_or_else(invalid)?;
-        let reply = item["k"] == "assistant";
-        if !reply && item["k"] != "user" {
-            return Err(invalid());
-        }
-        let mine = json!({"e":emoji,"bot":false});
-        let list = item["r"].as_array_mut();
-        let had = list.and_then(|list| {
-            let found = list.iter().position(|r| *r == mine)?;
-            list.remove(found);
-            Some(list.is_empty())
-        });
-        match (had, item.as_object_mut()) {
-            (None, _) => mark(item, emoji, false),
-            (Some(true), Some(item)) => drop(item.remove("r")),
-            _ => {}
-        }
-        if reply {
-            let mut notes = chat["notes"].as_array().cloned().unwrap_or_default();
-            let note = json!({"at":at,"emoji":emoji});
-            notes.retain(|one| *one != note);
-            if had.is_none() {
-                notes.push(note);
-            }
-            chat["notes"] = json!(notes);
-        }
-        chat["items"] = json!(items);
-        chats::save(s, id, &chat)
+        history(s, id, bot).map_err(|_| super::invalid(CHANGED))?;
+        chats::react(s, id, at, emoji)
     })?;
     Ok(())
 }
 
-fn rewrite(
-    s: &mut Store,
-    original: &Value,
-    id: &str,
-    bot: &str,
-) -> Result<Option<(Vec<Value>, String)>> {
-    let Some(at) = original["edit"]["at"].as_u64() else {
-        return Ok(None);
-    };
-    let text = original["edit"]["text"].as_str().unwrap_or_default().trim();
-    let done = lock::write_while_unlocked(s, |s| {
-        let invalid = || super::invalid("会話が変わりました。開き直してください");
-        let mut items = history(s, id, bot).map_err(|_| invalid())?;
-        let mut chat = saved_chat(s, id).map_err(|_| invalid())?;
-        let item = items.get_mut(at as usize).ok_or_else(invalid)?;
-        if item["k"] != "user" || item["from"].is_string() || text.is_empty() {
-            return Err(invalid());
-        }
-        let old = item["t"].as_str().unwrap_or_default().to_owned();
-        item["t"] = json!(text);
-        item["ed"] = json!(true);
-        chat["items"] = json!(items);
-        chats::save(s, id, &chat)?;
-        let note = tools::rewritten_note(&old);
-        Ok((items, format!("{text}{note}")))
+fn rewrite(s: &mut Store, edit: &Value, id: &str, bot: &str) -> Result<Option<String>> {
+    let at = edit["at"].as_u64().context(CHANGED)? as usize;
+    let text = edit["text"].as_str().unwrap_or_default().trim();
+    let old = lock::write_while_unlocked(s, |s| {
+        history(s, id, bot).map_err(|_| super::invalid(CHANGED))?;
+        chats::rewrite(s, id, at, text)
     })?;
-    Ok(Some(done))
+    Ok(old.map(|old| format!("{text}{}", tools::rewritten_note(&old))))
 }
 
+const CHANGED: &str = "会話が変わりました。開き直してください";
 const DONE: &str =
     "変更を実行しました。続きがあれば進め、終わっていれば、ユーザーへの答えだけを書いてください。";
 const REFUSED: &str =
@@ -1503,9 +1445,14 @@ fn respond_with(
     if hears {
         v.insert("message".into(), reactions::TURN.into());
     }
-    let edit = rewrite(s, &original, id, bot)?;
-    if let Some((_, asked)) = &edit {
+    let mut edit = None;
+    if original["edit"].is_object() {
+        let Some(asked) = rewrite(s, &original["edit"], id, bot)? else {
+            let workspace = original["workspace"].as_str();
+            return open(s, bot, Some(id.to_owned()), workspace, None);
+        };
         v.insert("message".into(), asked.clone());
+        edit = Some(asked);
     }
     let files = attached::chosen(&original["files"]);
     let turn = Turn::begin(id);
@@ -1532,12 +1479,10 @@ fn respond_with(
         "前の変更案を実行するか取り消してください"
     );
     let actor = s.ai_bot(bot)?;
-    let shown = match &edit {
-        Some((items, _)) => Some(unmarked(items)),
-        None => original["history"].as_array().map(|items| unmarked(items)),
-    };
+    let shown = original["history"].as_array().map(|items| unmarked(items));
     ensure!(
-        shown == Some(unmarked(&before)) && original["instructions"] == actor.instructions,
+        (edit.is_some() || shown == Some(unmarked(&before)))
+            && original["instructions"] == actor.instructions,
         "内容が変わりました。開き直してください"
     );
     let workspace = original["workspace"].as_str();
@@ -1763,7 +1708,7 @@ fn respond_with(
         Some(saved) => serde_json::from_str(&saved)?,
         None => json!({"id":id,"bot":bot,"turns":[]}),
     };
-    let rewritten = edit.map(|(_, asked)| json!({"k":"user","t":asked}));
+    let rewritten = edit.map(|asked| json!({"k":"user","t":asked}));
     chat["turns"]
         .as_array_mut()
         .context("会話を開けません")?
@@ -1789,7 +1734,7 @@ fn respond_with(
             .find(|item| item["k"] == "user" && item["apart"] != true);
         if let Some(asked) = asked {
             for emoji in &did.reacted {
-                mark(asked, emoji, true);
+                chats::with_reactions(asked, |list| chats::react_as_bot(list, emoji));
             }
         }
         let since = saved_chat(s, id).map_err(|_| invalid())?["notes"].take();
@@ -3478,6 +3423,21 @@ mod tests {
         let read = turns[2]["t"].as_str().unwrap();
         assert!(read.starts_with("どこで生れたか"), "{read}");
         assert!(read.contains(&format!("前の発言: 「{old}」")), "{read}");
+    }
+
+    #[test]
+    fn a_message_rewritten_to_the_same_words_is_not_answered_again() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("m4t7zq", "").unwrap().id;
+        let said = |_: &Values, _: &Value| Ok("名前はまだ無い。".to_owned());
+        let id = says(&mut s, &bot, None, Value::Null, said).unwrap()["id"].clone();
+        let mut chat = open(&s, &bot, Some(id.as_str().unwrap().into()), None, None).unwrap();
+        let before = chat["history"].clone();
+        chat["edit"] = json!({"at": 0, "text": before[0]["t"]});
+        let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+        values.insert("model".into(), "c35dzq".into());
+        let done = respond(&mut s, chat, values, |_, _| panic!()).unwrap();
+        assert_eq!(done["history"], before);
     }
 
     #[test]
