@@ -983,6 +983,10 @@ pub fn comment_follows(prev: &Comment, next: &Comment) -> bool {
         && (0..COMMENT_FOLLOW_MS).contains(&(next.created_at - prev.created_at))
 }
 
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub fn format_relative(at_ms: i64, now_ms: i64) -> String {
     let secs = (now_ms - at_ms).max(0) / 1000;
     match secs {

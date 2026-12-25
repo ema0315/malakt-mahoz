@@ -443,6 +443,67 @@ open class NativeTest {
         assertEquals(ask(screen("list", "scope" to "all")).strings("visible").toSet(), m.window.picked.toSet())
     }
 
+    @Test fun aColumnIsHiddenFromItsCellAndTheNewestCommentOpensFromTheList() {
+        val task = write(CAT)
+        val comment = change("comment", "id" to task, "body" to NAMELESS).text("id")
+        on { window.go(Place("list", "all")) }
+        reach("due:$task").performTouchInput { longClick() }
+        await("menu:この列を隠す")
+        capture("column-menu")
+        tap("menu:この列を隠す")
+        until { !shown("due:$task") }
+        assertTrue(shown("status:$task"))
+        ui.onNodeWithTag("comments:$task").assertContentDescriptionEquals("最新のコメントを開く")
+        tap("comments:$task")
+        until { m.window.task == task && m.window.comment == comment }
+        ui.onAllNodesWithText(NAMELESS).onFirst().assertExists()
+        tap("detail-close")
+        if (!shown("filter:sort")) tap("filters")
+        tap("filter:sort")
+        tap("menu:列")
+        tap("menu:期限")
+        until { shown("due:$task") }
+    }
+
+    @Test fun theOrderToTheAiOfARepeatedTaskIsRemoved() {
+        val task = write(CAT)
+        change("date", "id" to task, "field" to "due", "value" to "2030-01-07")
+        val menu = ask(screen("menu", "of" to "repeat", "id" to task)).rows("items")
+        val rule = menu.first { it.has("act") && !it.optBoolean("checked") }.obj("act")
+        change("repeat", "id" to task, "rule" to rule.obj("rule"))
+        change("repeat_ai", "id" to task, "text" to NAMELESS)
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        reach("p-repeat_ai-remove").assertContentDescriptionEquals("AI への指示を外す")
+        capture("repeat-ai")
+        tap("p-repeat_ai-remove")
+        until { ask(screen("task", "id" to task)).rows("props").first { it.text("id") == "repeat_ai" }.text("text").isEmpty() }
+        until { !shown("p-repeat_ai-remove") }
+    }
+
+    @Test fun aWorkspaceAndACommentAreAttachedToAMessageAndRemoved() {
+        val space = change("new_workspace").text("id")
+        val task = write(CAT)
+        val comment = "malakt-mahoz://comment/" + change("comment", "id" to task, "body" to NAMELESS).text("id")
+        val place = "malakt-mahoz://workspace/$space"
+        val menu = ask(screen("menu", "of" to "workspace", "id" to space)).rows("items")
+        on { go(menu.first { it.text("name") == "AI bot に添える" }.obj("go")) }
+        await("drop:$place")
+        type("message", "q7xk2m $comment")
+        await("drop:$comment")
+        val talk = m.talk(m.base.text("mainBotId"))
+        assertEquals("q7xk2m", m.drafts[talk.draft])
+        capture("attached")
+        ui.onNodeWithTag("drop:$place").assertContentDescriptionEquals("ワークスペースを外す")
+        ui.onNodeWithTag("drop:$comment").assertContentDescriptionEquals("コメントを外す")
+        tap("drop:$place")
+        tap("drop:$comment")
+        until { talk.about.isEmpty() }
+        ui.onNodeWithTag("bot-pill").assertContentDescriptionEquals("bot を選ぶ")
+    }
+
     @Test fun whatWasUndoneIsDoneAgainFromTheMenu() {
         val task = write(CAT)
         fun title() = ask(screen("task", "id" to task)).text("title")

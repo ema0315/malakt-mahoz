@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use malakt_core::{
-    search,
+    columns::{self, Column},
+    estimate::elapsed_label,
+    search, timing,
     view::{self, AssigneeFilter, ListQuery, ListRow, Priority, Sort, Tab, TimeFilter, Timing},
     Id, Role, Scope, Status, Task, TaskDraft, Workspace,
 };
@@ -216,7 +218,87 @@ impl Query {
     }
 }
 
-fn sorts(query: &Query) -> Value {
+fn toggles(columns: &[columns::TableColumn]) -> Vec<Entry> {
+    let rows = columns.iter();
+    rows.map(|c| {
+        item(c.column.label())
+            .checked(!c.hidden)
+            .act(json!({"act":"column","id":c.column.key(),"hidden":!c.hidden}))
+    })
+    .collect()
+}
+
+fn column_menu(
+    ctx: &Ctx<'_>,
+    query: &Query,
+    columns: &[columns::TableColumn],
+    column: Column,
+) -> Vec<Entry> {
+    let sort = column.sort();
+    let flip = sort.starts_from_the_largest();
+    let current = Sort::ALL.get(query.sort).copied().unwrap_or_default();
+    let at = Sort::ALL.iter().position(|s| *s == sort);
+    let mut menu: Vec<Entry> = [("昇順で並べ替え", false), ("降順で並べ替え", true)]
+        .map(|(name, down)| {
+            item(name)
+                .checked(current == sort && (query.descending != flip) == down)
+                .set(json!({"sort":at,"descending":down != flip}))
+        })
+        .into();
+    menu.push(line());
+    if column == Column::Due {
+        menu.extend(view::DueFormat::ALL.map(|format| {
+            item(match format {
+                view::DueFormat::Date => "日付で表示",
+                view::DueFormat::Relative => "相対で表示",
+            })
+            .checked(ctx.format == format)
+            .act(json!({"act":"due_format","value":format.key()}))
+        }));
+        menu.push(line());
+    }
+    menu.push(item("この列を隠す").act(json!({"act":"column","id":column.key(),"hidden":true})));
+    menu.push(line());
+    menu.extend(toggles(columns));
+    menu
+}
+
+fn cell(ctx: &Ctx<'_>, task: &Task, column: Column) -> Option<Value> {
+    let named = |text: String| json!({"text":format!("{} {text}", column.label())});
+    let mut cell = match column {
+        Column::Status => json!({"status":status_look(task.status)}),
+        Column::Priority => json!({"priority":priority_look(task.priority)}),
+        Column::Assignee => json!({"people":ctx.people_of(&task.assignee_ids)}),
+        Column::Due => json!({"due":ctx.due(task),"value":task.due}),
+        Column::Updated => named(view::format_relative(
+            task.updated_at,
+            malakt_core::now_ms(),
+        )),
+        Column::Estimate => {
+            let estimate = task.estimate.map(|e| e.label());
+            let mut cell = named(estimate.clone().unwrap_or_else(|| "—".into()));
+            cell["value"] = json!(estimate);
+            cell
+        }
+        Column::Elapsed => {
+            let basis = timing::basis_of(task, &ctx.workspaces, ctx.standard);
+            let span = timing::span(task, basis, ctx.me(), malakt_core::now_ms())?;
+            named(elapsed_label(span.ms()))
+        }
+        Column::LastComment => {
+            let last = task.comments.last.as_ref()?;
+            json!({"text":view::one_line(&last.body),"comment":last.id})
+        }
+        Column::Comments => {
+            let last = task.comments.last.as_ref()?;
+            json!({"text":task.comments.count.to_string(),"comment":last.id})
+        }
+    };
+    cell["id"] = json!(column.key());
+    Some(cell)
+}
+
+fn sorts(query: &Query, columns: &[columns::TableColumn]) -> Value {
     let sort = Sort::ALL.get(query.sort).copied().unwrap_or_default();
     let falls = query.descending != sort.starts_from_the_largest();
     let mut menu: Vec<Entry> = Sort::ALL
@@ -228,6 +310,8 @@ fn sorts(query: &Query) -> Value {
                 .set(json!({"sort":i,"descending":false}))
         })
         .collect();
+    menu.push(line());
+    menu.push(item("列").menu(toggles(columns)));
     menu.push(line());
     menu.extend([("昇順", false), ("降順", true)].map(|(name, down)| {
         item(name)
@@ -265,7 +349,12 @@ fn select(key: &str, name: &str, current: &Value, options: Vec<(String, Value)>)
     })
 }
 
-fn selects(ctx: &Ctx<'_>, query: &Query, labels: Vec<String>) -> Vec<Value> {
+fn selects(
+    ctx: &Ctx<'_>,
+    query: &Query,
+    labels: Vec<String>,
+    columns: &[columns::TableColumn],
+) -> Vec<Value> {
     let every = |none: Value| vec![("すべて".to_owned(), none)];
     let mut status = every(json!(""));
     status.extend(
@@ -315,7 +404,7 @@ fn selects(ctx: &Ctx<'_>, query: &Query, labels: Vec<String>) -> Vec<Value> {
         select("priority", "優先度", &json!(query.priority), priority),
         select("label", "ラベル", &json!(query.label), category),
         select("time", "予想工数", &json!(query.time), time),
-        sorts(query),
+        sorts(query, columns),
     ]
 }
 
@@ -365,10 +454,24 @@ pub fn list(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
         ),
         None => view::Outline::flat(hits),
     };
+    let columns = columns::saved(ctx.s)?;
+    let shown: Vec<Column> = columns
+        .iter()
+        .filter(|c| !c.hidden)
+        .map(|c| c.column)
+        .collect();
+    let menus: serde_json::Map<String, Value> = shown
+        .iter()
+        .map(|c| {
+            let menu = column_menu(ctx, &query, &columns, *c);
+            (c.key().to_owned(), json!(menu))
+        })
+        .collect();
     let marks = Marks {
         locked: ctx.s.read_only_task_ids()?,
         repeating: ctx.s.repeating_task_ids()?,
         homes: matches!(scope_of(&query.scope), Scope::All),
+        shown,
     };
     let rows: Vec<Value> = outline
         .rows
@@ -443,7 +546,7 @@ pub fn list(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
         "date":place
             .and_then(|w| w.date.as_deref())
             .map(|date| view::format_date(date, ctx.today())),
-        "tabs":tabs,"filters":selects(ctx, &query, labels),"filtered":active,
+        "tabs":tabs,"filters":selects(ctx, &query, labels, &columns),"filtered":active,
         "rows":rows,"more":outline.rows.len() > query.limit,
         "visible":outline.visible.iter().map(|&i| &tasks[i].id).collect::<Vec<_>>(),
         "byHand":Sort::ALL.get(query.sort) == Some(&Sort::Manual) && !query.descending,
@@ -454,7 +557,7 @@ pub fn list(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
             .filter(|task| !task.linked_workspace_ids.is_empty())
             .map(|task| &task.id)
             .collect::<Vec<_>>(),
-        "empty":empty,"quick":quick(ctx, &query)?,
+        "empty":empty,"columnMenus":menus,"quick":quick(ctx, &query)?,
         "bulk":{
             "status":Status::ALL.map(|s| json!({"name":s.label(),"value":s.as_str()})),
             "priority":Priority::ALL.map(|p| json!({"name":p.label(),"value":p.value()}))
@@ -466,6 +569,7 @@ struct Marks {
     locked: HashSet<Id>,
     repeating: HashSet<Id>,
     homes: bool,
+    shown: Vec<Column>,
 }
 
 fn task_row(ctx: &Ctx<'_>, task: &Arc<Task>, depth: usize, marks: &Marks) -> Value {
@@ -479,8 +583,7 @@ fn task_row(ctx: &Ctx<'_>, task: &Arc<Task>, depth: usize, marks: &Marks) -> Val
             0 => 0,
             n => n + 1,
         },
-        "status":status_look(task.status),"priority":priority_look(task.priority),
-        "due":ctx.due(task),"dueValue":task.due,"people":ctx.people_of(&task.assignee_ids)
+        "cells":marks.shown.iter().filter_map(|c| cell(ctx, task, *c)).collect::<Vec<_>>()
     });
     if marks.homes {
         row["home"] = json!(ctx.home_of(task));

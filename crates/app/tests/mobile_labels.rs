@@ -181,9 +181,6 @@ const SAID_IN_OTHER_WORDS_ON_THE_PHONE: &[(&str, &str)] = &[
 const STILL_MISSING_ON_THE_PHONE: &[&str] = &[
     "自動で探す",
     "探し直す",
-    "bot を選ぶ",
-    "ワークスペースを外す",
-    "コメントを外す",
     "バックグラウンド",
     "新しいグループに追加",
     "グループに追加",
@@ -194,10 +191,6 @@ const STILL_MISSING_ON_THE_PHONE: &[&str] = &[
     "一覧を消去",
     "ダウンロードの設定",
     "ほかのアプリで開く",
-    "最新のコメントを開く",
-    "AI がコメントから更新中",
-    "AI への指示を外す",
-    "この列を隠す",
 ];
 
 fn japanese(text: &str) -> bool {

@@ -136,6 +136,85 @@ fn a_status_change_tells_what_happened_and_can_be_taken_back() {
 }
 
 #[test]
+fn a_list_shows_the_chosen_columns_and_opens_the_newest_comment() {
+    let mut s = store();
+    let task = s.add_task_in(None, "吾輩は猫である。").unwrap();
+    let cells = |s: &mut Store| see(s, json!({"view":"list"}))["rows"][0]["cells"].clone();
+    let first = ["status", "priority", "assignee", "due", "updated"];
+    assert_eq!(texts(&cells(&mut s), "id"), first);
+    act(
+        &mut s,
+        json!({"act":"comment","id":task.id,"body":"名前は\nまだ無い。"}),
+    );
+    let newest = s.comments(&task.id).unwrap()[0].id.clone();
+    let shown = cells(&mut s);
+    assert_eq!(shown[5]["id"], "comments");
+    assert_eq!(shown[5]["text"], "1");
+    assert_eq!(shown[5]["comment"], json!(newest));
+    let list = see(&mut s, json!({"view":"list"}));
+    let menu = list["columnMenus"]["due"].as_array().unwrap().clone();
+    let pick = |name: &str| menu.iter().find(|row| row["name"] == name).unwrap().clone();
+    assert_eq!(pick("期限")["checked"], true);
+    assert_eq!(pick("昇順で並べ替え")["set"]["descending"], false);
+    act(&mut s, pick("相対で表示")["act"].clone());
+    act(&mut s, pick("この列を隠す")["act"].clone());
+    act(&mut s, pick("最後のコメント")["act"].clone());
+    let shown = cells(&mut s);
+    assert_eq!(
+        texts(&shown, "id"),
+        [
+            "status",
+            "priority",
+            "assignee",
+            "updated",
+            "last_comment",
+            "comments"
+        ]
+    );
+    assert_eq!(shown[4]["text"], "名前は まだ無い。");
+    let list = see(&mut s, json!({"view":"list"}));
+    let sort = list["filters"].as_array().unwrap().last().unwrap().clone();
+    let rows = sort["menu"].as_array().unwrap();
+    let columns = rows.iter().find(|row| row["name"] == "列").unwrap();
+    let due = columns["menu"].as_array().unwrap().iter();
+    let due = due.clone().find(|row| row["name"] == "期限").unwrap();
+    assert_eq!(due["checked"], false);
+    act(&mut s, due["act"].clone());
+    let list = see(&mut s, json!({"view":"list"}));
+    assert_eq!(list["rows"][0]["cells"][3]["id"], "due");
+    let formats = list["columnMenus"]["due"].as_array().unwrap();
+    let relative = formats.iter().find(|row| row["name"] == "相対で表示");
+    assert_eq!(relative.unwrap()["checked"], true);
+}
+
+#[test]
+fn links_in_a_message_are_carried_with_their_names() {
+    let mut s = store();
+    let space = s.create_workspace(None, "q7xk2m").unwrap();
+    let task = s.add_task_in(Some(&space.id), "吾輩は猫である。").unwrap();
+    let comment = act(
+        &mut s,
+        json!({"act":"comment","id":task.id,"body":"名前はまだ無い。"}),
+    );
+    let menu = see(
+        &mut s,
+        json!({"view":"menu","of":"workspace","id":space.id}),
+    );
+    let rows = menu["items"].as_array().unwrap();
+    let carry = rows.iter().find(|row| row["name"] == "AI bot に添える");
+    let link = carry.unwrap()["go"]["text"].as_str().unwrap();
+    let comment = malakt_core::commentlink::url(comment["id"].as_str().unwrap());
+    let text = format!("どこで生れたか {link} {comment}");
+    let said = see(&mut s, json!({"view":"carried","text":text}));
+    assert_eq!(
+        texts(&said["about"], "title"),
+        ["q7xk2m", "名前はまだ無い。"]
+    );
+    assert_eq!(texts(&said["about"], "url"), [link, &comment]);
+    assert_eq!(said["rest"], "どこで生れたか");
+}
+
+#[test]
 fn a_list_is_turned_upside_down_from_its_sort_menu() {
     let mut s = store();
     for title in ["b8nq3v", "c5drx9"] {
