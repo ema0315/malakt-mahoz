@@ -5341,10 +5341,11 @@ impl AiPane {
         }
         let context = session.context_meter();
         let agent = provider.is_agent().then(|| crate::usage::AgentShell {
-            label: crate::term::profile_label(agent_profile.as_deref(), cx),
+            label: crate::term::agent_shell_label(agent_profile.as_deref(), cx),
             profile: agent_profile.clone(),
         });
-        if let Some(usage) = crate::usage::pill(provider, &usage_key, context, agent, cx) {
+        let talk = self.session.downgrade();
+        if let Some(usage) = crate::usage::pill(provider, &usage_key, context, agent, talk, cx) {
             pills.push(usage);
         }
         pills

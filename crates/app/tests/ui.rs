@@ -8872,6 +8872,14 @@ fn the_ai_shell_is_chosen_in_customize(cx: &mut TestAppContext) {
         tap(window, "shell-choice", cx)
     });
     assert!(found(cx, window, "popup-menu"));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    ui(cx, window, |window, cx| tap(window, "acp-shell-choice", cx));
+    pick_menu_item(cx, window, "dash");
+    let kept = cx.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        (terms.ai_profile.clone(), terms.acp_profile.clone())
+    });
+    assert_eq!(kept, (None, Some("dash".into())));
 }
 
 #[gpui_kit::test]

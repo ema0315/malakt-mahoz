@@ -243,7 +243,7 @@ pub fn look_up(
         known.asked.insert(at.clone(), now);
         known.news.asking.push(at.clone());
     }
-    let shell = crate::term::profile_shell(target.shell.as_deref(), cx);
+    let shell = crate::term::agent_shell(target.shell.as_deref(), cx);
     let ask = cx.default_global::<Agents>().0.borrow().ask.0.clone();
     share_soon(target.clone(), cx);
     cx.spawn(async move |cx| {
@@ -280,6 +280,19 @@ pub fn look_up(
         });
     })
     .detach();
+}
+
+pub fn standard_shell_moved(cx: &mut App) {
+    let mut known = cx.default_global::<Agents>().0.borrow_mut();
+    known.fresh.retain(|key, _| !key.ends_with('|'));
+    known.asked.retain(|(key, _), _| !key.ends_with('|'));
+    known.news.faults.retain(|key, _| !key.ends_with('|'));
+    drop(known);
+    cx.defer(|cx| {
+        if cx.has_global::<SharedSession>() {
+            shared(cx).update(cx, |s, cx| s.standard_shell_moved(cx));
+        }
+    });
 }
 
 pub fn learn(target: &Target, listed: Vec<CatalogModel>, cx: &mut App) {

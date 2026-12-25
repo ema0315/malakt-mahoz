@@ -198,7 +198,7 @@ impl Remote {
         let shell = shell
             .map(str::to_owned)
             .or_else(|| ai::shared(cx).read(cx).agent_profile.clone());
-        let label = crate::term::profile_label(shell.as_deref(), cx);
+        let label = crate::term::agent_shell_label(shell.as_deref(), cx);
         let email = ask["email"].as_str().map(str::to_owned);
         let usage = crate::usage::shared(cx);
         let reading = usage.read(cx).read_apart(plan, shell.as_deref(), email, cx);
@@ -225,7 +225,7 @@ impl Remote {
         cursor_key: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let shell = crate::term::profile_shell(target.shell.as_deref(), cx);
+        let shell = crate::term::agent_shell(target.shell.as_deref(), cx);
         let launch = start(compat, &shell, cursor_key);
         let done = launch.and_then(|launch| match ask["prompt"].as_str() {
             Some(prompt) => {
@@ -239,7 +239,7 @@ impl Remote {
                     effort.wire(),
                     settings(&ask["settings"]),
                 );
-                self.replies(key, target, compat, launch.spec, turn, cx)
+                self.replies(key, target, compat, launch, turn, cx)
             }
             None => {
                 let fresh = ask["fresh"] == true;
@@ -290,18 +290,22 @@ impl Remote {
         key: &Key,
         target: agents::Target,
         compat: &'static Compat,
-        mut spec: shell::Spec,
+        launch: acp::Launch,
         mut turn: acp::Turn,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let acp::Launch {
+            mut spec, missing, ..
+        } = launch;
         spec.stdin = Some(turn.opening());
         let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
         let handle = shell::spawn_paced(&spec, move |batch| tx.send_blocking(batch).is_ok())
-            .map_err(|e| acp::start_failure(compat.name, &spec.program, &e))?;
+            .map_err(|e| acp::start_failure(compat.name, &missing, &e))?;
         self.runs(key, handle.clone());
         let (said, says) = async_channel::unbounded::<String>();
         let following = cx.background_executor().spawn(async move {
             let mut errors = Vec::new();
+            let mut code = None;
             while let (Ok(events), false) = (rx.recv().await, turn.done()) {
                 let before = turn.shown().len();
                 for event in events {
@@ -315,6 +319,7 @@ impl Remote {
                             }
                         }
                         shell::Event::Stderr(line) => errors.push(line),
+                        shell::Event::Exit(ended) => code = ended,
                         _ => {}
                     }
                 }
@@ -330,7 +335,7 @@ impl Remote {
             }
             let done = turn.outcome().cloned().unwrap_or_else(|| {
                 let tail = malakt_ai::clip_tail(errors.join("\n").trim(), 2000);
-                Err(acp::ended_early(compat.name, &tail))
+                Err(acp::ended_early(compat.name, &missing, code, &tail))
             });
             Ok((done, turn.listed().to_vec()))
         });

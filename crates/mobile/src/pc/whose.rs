@@ -36,7 +36,7 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         | "AlertHour" | "DoneOn" | "DoneWhen" | "DoneRoles" | "DonePeople" | "DoneWorkspaces"
         | "People" | "McpKeys" | "McpKeyless" | "CalDav" | "McpHttp" | "Plugins" => Whose::Pc,
         "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey" | "AiAgentShell" | "AiCoordinator"
-        | "AiShell" | "AiAccount" | "AiUsageShell" | "PaneKeys" => Whose::Live,
+        | "AiShell" | "AiAcpShell" | "AiAccount" | "AiUsageShell" | "PaneKeys" => Whose::Live,
         _ if TWINS.iter().any(|(_, twin)| *twin == id) => Whose::Live,
         _ => return None,
     })

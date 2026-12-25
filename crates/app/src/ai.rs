@@ -6958,6 +6958,12 @@ impl Session {
         self.agents_news.fault(&self.agent_target()?)
     }
 
+    pub fn standard_shell_moved(&mut self, cx: &mut Context<Self>) {
+        if self.agent_profile.is_none() {
+            self.look_up_agent(false, cx);
+        }
+    }
+
     fn look_up_agent(&mut self, again: bool, cx: &mut Context<Self>) {
         if let Some(target) = self.agent_target() {
             let asker = cx.weak_entity();
@@ -7300,6 +7306,9 @@ impl Session {
             return;
         }
         self.agent_profile = id.map(str::to_owned);
+        if let Some(target) = self.agent_target() {
+            agents::ask_again(&target, cx);
+        }
         self.restore_listed(cx);
         self.look_up_agent(false, cx);
         self.remember(cx);
@@ -7307,7 +7316,7 @@ impl Session {
     }
 
     pub fn agent_shell(&self, cx: &App) -> malakt_ai::shell::Shell {
-        crate::term::profile_shell(self.agent_profile.as_deref(), cx)
+        crate::term::agent_shell(self.agent_profile.as_deref(), cx)
     }
 
     pub fn set_effort(&mut self, effort: Effort, cx: &mut Context<Self>) {
@@ -10242,7 +10251,7 @@ impl Session {
             .update(cx, |s, cx| {
                 (
                     s.agent_shell(cx),
-                    crate::term::profile_label(s.agent_profile.as_deref(), cx),
+                    crate::term::agent_shell_label(s.agent_profile.as_deref(), cx),
                     agents::Target {
                         provider,
                         shell: s.agent_profile.clone(),
@@ -10264,10 +10273,10 @@ impl Session {
         let mut spec = launch.spec;
         spec.stdin = Some(turn.opening());
         spec.display = format!("{} （{shown}、会話 {chars} 文字）", compat.base);
-        let program = spec.program.clone();
+        let missing = launch.missing;
         let output = Self::run_command_following(this, spec, None, Some((&mut turn, writing)), cx)
             .await
-            .map_err(|e| malakt_ai::acp::start_failure(compat.name, &program, &e))?;
+            .map_err(|e| malakt_ai::acp::start_failure(compat.name, &missing, &e))?;
         if !turn.listed().is_empty() {
             let listed = turn.listed().to_vec();
             cx.update(|cx| agents::learn(&target, listed, cx));
@@ -10278,6 +10287,8 @@ impl Session {
             None => {
                 return Err(malakt_ai::acp::ended_early(
                     compat.name,
+                    &missing,
+                    output.code,
                     &clip_tail(output.all.trim(), 2000),
                 ))
             }
