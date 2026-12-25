@@ -768,14 +768,23 @@ pub fn list_models(
     model: &str,
     wait: Duration,
 ) -> Result<Vec<CatalogModel>, String> {
+    list_models_via(&shell::Via::default(), name, launch, model, wait)
+}
+
+fn list_models_via(
+    via: &shell::Via,
+    name: &str,
+    launch: &Launch,
+    model: &str,
+    wait: Duration,
+) -> Result<Vec<CatalogModel>, String> {
     let mut turn = Turn::models(name, &launch.dir, model);
     let mut spec = launch.spec.clone();
     spec.stdin = Some(turn.opening());
     let (tx, rx) = std::sync::mpsc::channel::<Event>();
-    let handle = shell::spawn(&spec, move |event| {
-        let _ = tx.send(event);
-    })
-    .map_err(|e| start_failure(name, &spec.program, &e))?;
+    let sink = move |event| drop(tx.send(event));
+    let handle = shell::spawn_via(via, &spec, sink, &shell::WSL_RETRY_WAITS)
+        .map_err(|e| start_failure(name, &spec.program, &e))?;
     let until = Instant::now() + wait;
     let mut said: Vec<String> = Vec::new();
     let ended = loop {
@@ -1441,45 +1450,69 @@ mod tests {
         assert_eq!(asked["params"]["cwd"], "/mnt/c/h3nd8wzr/malakt-mahoz-acp");
     }
 
-    #[cfg(unix)]
     #[test]
-    fn models_are_listed_by_starting_the_agent() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("q7xk2mvp-acp");
+    fn models_are_listed_from_the_answers_of_the_agent() {
+        use crate::shell::fake::Fake;
         let init = reply(0, json!({"protocolVersion": 1}));
         let new = reply(
             1,
             json!({"sessionId": "h3nd8wzr", "configOptions": options()}),
         );
-        std::fs::write(
-            &program,
-            format!("#!/bin/sh\nread a\necho '{init}'\nread b\necho '{new}'\nsleep 60\n"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let agent = Fake::new(move |mut io| {
+            for (asked, answer) in [("initialize", &init), ("session/new", &new)] {
+                let line: Value = serde_json::from_str(&io.read()).unwrap();
+                assert_eq!(line["method"], asked);
+                io.say(answer);
+            }
+            io.wait_for_a_stop();
+            None
+        });
         let here = Shell::Unix {
             program: "sh".into(),
         };
-        let found = launch(
-            "k3vn8rtc",
-            &program.display().to_string(),
-            dir.path(),
-            &here,
-        )
-        .unwrap();
-        let started = Instant::now();
-        let listed = list_models("k3vn8rtc", &found, "", Duration::from_secs(20)).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(20));
+        let found = launch("k3vn8rtc", "q7xk2mvp-acp", &cwd(), &here).unwrap();
+        let wait = Duration::from_secs(2);
+        let listed = list_models_via(&agent.via(), "k3vn8rtc", &found, "", wait).unwrap();
         assert_eq!(
             listed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
             ["default", "y9fz3wqd"]
         );
-        let missing =
-            super::launch("k3vn8rtc", "y9fz3wqd-p2wd7ksn-absent", dir.path(), &here).unwrap();
+        assert_eq!(agent.ended(), [1]);
+    }
+
+    #[test]
+    fn an_agent_that_ends_or_stays_silent_lists_no_models() {
+        use crate::shell::fake::Fake;
+        let here = Shell::Unix {
+            program: "sh".into(),
+        };
+        let found = launch("k3vn8rtc", "q7xk2mvp-acp", &cwd(), &here).unwrap();
+        let ended = Fake::new(|mut io| {
+            io.read();
+            io.warn("h3nd8wzr");
+            Some(1)
+        });
         assert_eq!(
-            list_models("k3vn8rtc", &missing, "", Duration::from_secs(5)).unwrap_err(),
-            "k3vn8rtc のコマンド y9fz3wqd-p2wd7ksn-absent が見つかりません。入れてから送り直してください"
+            list_models_via(&ended.via(), "k3vn8rtc", &found, "", Duration::from_secs(2)),
+            Err(ended_early("k3vn8rtc", "h3nd8wzr"))
+        );
+        let silent = Fake::new(|io| {
+            io.wait_for_a_stop();
+            None
+        });
+        assert_eq!(
+            list_models_via(&silent.via(), "k3vn8rtc", &found, "", Duration::ZERO),
+            Err("k3vn8rtc がモデルの一覧を 0 秒以内に返しませんでした".to_owned())
+        );
+        assert_eq!(silent.ended(), [1]);
+    }
+
+    #[test]
+    fn a_missing_agent_is_told_by_its_command() {
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert_eq!(
+            start_failure("k3vn8rtc", "y9fz3wqd", &missing),
+            "k3vn8rtc のコマンド y9fz3wqd が見つかりません。入れてから送り直してください"
         );
     }
 }
