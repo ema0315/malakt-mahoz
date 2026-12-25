@@ -5,7 +5,6 @@ plugins {
 }
 
 def appVersion = providers.gradleProperty('appVersion').getOrElse('1.0.1')
-def abi = providers.gradleProperty('abi').getOrElse('arm64-v8a')
 layout.buildDirectory.set(file('../../../target/mobile-android/build'))
 
 android {
@@ -15,7 +14,7 @@ android {
         applicationId 'app.malakt.mobile'
         minSdk 26
         targetSdk 35
-        ndk { abiFilters.add(abi) }
+        ndk { abiFilters.add(providers.gradleProperty('abi').getOrElse('arm64-v8a')) }
         versionCode appVersion.tokenize('.').last().toInteger()
         versionName appVersion
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
@@ -29,8 +28,6 @@ android {
             res.srcDirs = ['res', '../../../target/mobile-android/res']
         }
     }
-    buildTypes { debug { debuggable abi != 'x86_64' } }
-    lint { checkReleaseBuilds false }
     buildTypes.configureEach { type ->
         sourceSets.getByName(type.name).manifest.srcFile '../../../target/mobile-android/home.xml'
     }
