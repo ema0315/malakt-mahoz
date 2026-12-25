@@ -308,6 +308,7 @@ fn decide(
         };
         let mut outputs = vec![];
         let mut jobs = vec![];
+        let mut goes = vec![];
         let actor = s.ai_bot(bot)?;
         for row in rows {
             let op = row["tool"]
@@ -322,7 +323,7 @@ fn decide(
                     |s| app_tools::write(s, op, params),
                 )?;
                 if made["go"].is_object() {
-                    result["go"] = made["go"].clone();
+                    goes.push(made["go"].clone());
                 }
                 made
             } else if crate::data_tools::allowed(op, true) {
@@ -347,6 +348,7 @@ fn decide(
             outputs.push(output);
         }
         result["jobs"] = json!(jobs);
+        result["goes"] = json!(goes);
         result["output"] = json!(if name == "batch" {
             json!(outputs).to_string()
         } else {

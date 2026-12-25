@@ -269,7 +269,7 @@ private let earlierKeys: [String: String] = [
         stage?.windowScene?.title = locked || name.isEmpty ? nil : name
     }
 
-    private func wear() {
+    func wear() {
         let app = UIApplication.shared
         wantedIcon = Look.data.text("homeIcon")
         guard !wearing, app.applicationState == .active, app.supportsAlternateIcons, (app.alternateIconName ?? "") != wantedIcon else { return }

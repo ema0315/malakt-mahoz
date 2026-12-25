@@ -27,6 +27,7 @@ struct Place: Hashable {
     }
     @Published var comment = ""
     @Published var menu = false
+    @Published var mine = false
     @Published private var titles: [Place: String] = [:]
     @Published var name = ""
     private static let local: Set<String> = ["open", "limit", "quick"]
@@ -105,6 +106,14 @@ struct Place: Hashable {
     func query(_ scope: String) -> Record { lists[scope] ?? [:] }
 
     func ask(_ scope: String, _ set: Record) { lists[scope] = query(scope).merged(set) }
+
+    func arrange(_ set: Record, _ mine: Bool?) {
+        if let mine { self.mine = mine }
+        guard !set.isEmpty else { return go(Place("home")) }
+        if place.kind != "list" { go(back.last { $0.kind == "list" } ?? Place("list", "all")) }
+        task = ""
+        ask(place.id, set)
+    }
 
     func record() -> Record {
         json([

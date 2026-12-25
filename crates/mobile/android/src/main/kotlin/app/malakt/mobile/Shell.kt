@@ -51,6 +51,12 @@ fun App(m: Mobile) {
         Box(Modifier.fillMaxSize().background(colorResource(R.color.paper)))
         return
     }
+    val activity = context as Main
+    LaunchedEffect(m.switching) {
+        val on = m.switching ?: return@LaunchedEffect
+        m.switching = null
+        activity.authenticate(on)
+    }
     Host(m.layers) {
         BackHandler(m.layers.open || !m.locked && (m.window.menu || m.window.task.isNotEmpty() || m.window.back.isNotEmpty())) { m.back() }
         Box(Modifier.fillMaxSize().background(C.background)) {
