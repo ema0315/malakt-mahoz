@@ -379,7 +379,7 @@ extension Mobile {
         let chosen = talk?.pick.text("service") ?? ""
         let current = saved?.selection(services) ?? ""
         let standard = !m.wanted.isEmpty ? m.wanted : current.isEmpty ? FIRST : current
-        let bot = chosen.isEmpty ? talk.flatMap { m.botSeat($0.bot) } : nil
+        let bot = chosen.isEmpty && talk?.pick.text("model").isEmpty == true ? talk.flatMap { m.botSeat($0.bot) } : nil
         let wanted = chosen.isEmpty ? (bot?.service ?? "").isEmpty ? standard : bot?.service ?? standard : chosen
         let row = services.first { $0.selfID == wanted } ?? services.first ?? [:]
         let own = m.connection(row)

@@ -66,13 +66,13 @@ pub(super) fn model(s: &Store, bot: &str, v: &Values) -> Result<String> {
     if v.get("selectedModel").is_some_and(|on| on == "true") {
         return Ok(given);
     }
-    let earlier = s.setting(&earlier_model(bot))?;
-    if let Some(model) = earlier.filter(|model| !model.trim().is_empty()) {
-        return Ok(model.trim().to_owned());
+    if let Some(own) = Seats::load(s).seats.bots.remove(bot) {
+        let same = own.provider == service(v);
+        return Ok(if same { own.model } else { given });
     }
-    let own = Seats::load(s).seats.bots.remove(bot);
-    let own = own.filter(|own| own.provider == service(v));
-    Ok(own.map_or(given, |own| own.model))
+    let earlier = s.setting(&earlier_model(bot))?;
+    let earlier = earlier.map(|model| model.trim().to_owned());
+    Ok(earlier.filter(|model| !model.is_empty()).unwrap_or(given))
 }
 
 pub(super) fn shown(s: &Store) -> Result<Value> {
@@ -85,7 +85,8 @@ pub(super) fn shown(s: &Store) -> Result<Value> {
     let effort = earlier_effort(s)?;
     let moves = effort.is_some() || !earlier.is_empty();
     for (id, model) in earlier {
-        bots.insert(id, json!({"service": "", "model": model}));
+        bots.entry(id)
+            .or_insert_with(|| json!({"service": "", "model": model}));
     }
     Ok(json!({
         "bots": bots,
@@ -220,6 +221,30 @@ mod tests {
         assert_eq!(s.setting(&earlier_model(&bot)).unwrap(), None);
         let seats = Seats::load(&s).seats;
         assert_eq!(seats.bot(&bot).effort, Effort::High);
+    }
+
+    #[test]
+    fn a_choice_already_kept_for_a_bot_wins_over_the_model_of_an_earlier_version() {
+        let (mut s, bot) = earlier();
+        let own = Choice {
+            provider: "claude".into(),
+            model: "m4rt8zkc".into(),
+            effort: Effort::Low,
+            shell: None,
+        };
+        let mut seats = Seats::load(&s).seats;
+        seats.set_bot(&mut s, &bot, own.clone()).unwrap();
+        let v = values(&[("provider", "claude"), ("model", "y9fz3wqd")]);
+        let used = |s: &Store| {
+            let told = shown(s).unwrap()["bots"][&bot].clone();
+            (model(s, &bot, &v).unwrap(), told)
+        };
+        let kept = json!({"service":"claude","model":"m4rt8zkc"});
+        assert_eq!(used(&s), ("m4rt8zkc".into(), kept));
+        let before = used(&s);
+        save(&mut s, "openai", Vec::new(), None).unwrap();
+        assert_eq!(used(&s), before);
+        assert_eq!(Seats::load(&s).seats.bots[&bot], own);
     }
 
     #[test]
