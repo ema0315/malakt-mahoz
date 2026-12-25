@@ -1,21 +1,23 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::prelude::{Engine, BASE64_STANDARD};
 use gpui_kit::*;
-use malakt_core::held::FED;
+use malakt_core::held::{FED, LENT};
 use malakt_core::view::format_chat_time;
-use malakt_core::{feed, now_ms};
+use malakt_core::{edits, feed, now_ms};
 use malakt_link::host::Line;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{Cmd, Note, Remote};
+use super::{held, Cmd, Note, Remote};
 
 const LASTS: Duration = Duration::from_millis(600);
 const CHECK: Duration = Duration::from_secs(3);
 const NOT_HELD: &str = "このスマホは持ち主ではありません";
+const PIECE: usize = 1024 * 1024;
 const AGAIN: &str = "はじめから送り直してください";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +33,7 @@ pub enum Signal {
 pub struct Shown {
     pub signal: Signal,
     pub at: Option<i64>,
+    pub edits: bool,
 }
 
 impl Shown {
@@ -44,7 +47,8 @@ impl Shown {
         let at = self
             .at
             .map(|at| format!(" · 最終同期 {}", format_chat_time(at, now)));
-        format!("{name}{} · 閲覧のみ", at.unwrap_or_default())
+        let only = if self.edits { "" } else { " · 閲覧のみ" };
+        format!("{name}{}{only}", at.unwrap_or_default())
     }
 }
 
@@ -52,6 +56,7 @@ impl Shown {
 pub(super) struct Feed {
     line: Option<u64>,
     pieces: HashMap<u64, Vec<u8>>,
+    batch: Arc<Mutex<Vec<u8>>>,
     moving: bool,
     signal: Option<Signal>,
     turn: u64,
@@ -68,8 +73,12 @@ impl Remote {
 
     pub(super) fn follow_feed(&mut self, cx: &mut Context<Self>) {
         let store = &self.db.read(cx).store;
-        let held = store.holder().is_ok_and(|holder| holder.is_some());
-        let shown = held.then(|| Shown {
+        let away = store.holder().is_ok_and(|holder| holder.is_some());
+        let line = self.feed.line.and_then(|line| self.lines.get(&line));
+        if let Some(line) = line.filter(|_| store.unsent().unwrap_or_default()) {
+            line.say(&json!({"event": "edited"}));
+        }
+        let shown = away.then(|| Shown {
             signal: match self.feed.line {
                 None => Signal::Offline,
                 Some(_) => self.feed.signal.unwrap_or(Signal::Online),
@@ -79,6 +88,7 @@ impl Remote {
                 .ok()
                 .flatten()
                 .and_then(|at| at.parse().ok()),
+            edits: store.lent().unwrap_or_default(),
         });
         if self.door.feed != shown {
             self.door.feed = shown;
@@ -144,12 +154,23 @@ impl Remote {
         );
     }
 
+    pub(super) fn lend(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.db.read(cx).store.lent().unwrap_or_default() != on {
+            self.write(
+                "編集できる状態を切り替えられ",
+                |s| s.set_setting(LENT, on.then_some("1")),
+                cx,
+            );
+        }
+    }
+
     pub(super) fn feed_left(&mut self, line: u64, cx: &mut Context<Self>) {
         self.feed.pieces.remove(&line);
         if self.feed.line != Some(line) {
             return;
         }
         self.feed.line = None;
+        self.lend(false, cx);
         if !std::mem::take(&mut self.feed.moving) {
             self.keep_fed_at(cx);
         }
@@ -194,10 +215,39 @@ impl Remote {
                 self.feed.line = Some(line.id);
                 self.feed.pieces.remove(&line.id);
                 self.feed_moves(cx);
+                self.lend(ask["edits"] == true, cx);
                 std::thread::spawn(move || {
                     let have = feed::have(&path).map_err(|e| e.to_string());
-                    line.answer(&ask, have.map(|have| json!({"have": have})));
+                    line.answer(&ask, have.map(|have| json!({"have": have, "edits": true})));
                 });
+            }
+            "edits" => {
+                self.feed_moves(cx);
+                if let Some(why) = ask["refused"].as_str() {
+                    self.fail(format!("スマホに保存できませんでした: {why}"), cx);
+                }
+                let batch = self.feed.batch.clone();
+                std::thread::spawn(move || {
+                    let next = edits::next(&path, ask["heard"].as_str());
+                    let said = next.map_err(|e| e.to_string()).map(|next| match next {
+                        Some(next) => {
+                            let size = next.packed.len();
+                            *held(&batch) = next.packed;
+                            json!({"batch": next.id, "size": size})
+                        }
+                        None => {
+                            held(&batch).clear();
+                            json!({})
+                        }
+                    });
+                    line.answer(&ask, said);
+                });
+            }
+            "edit" => {
+                let at = ask["at"].as_u64().unwrap_or_default() as usize;
+                let batch = held(&self.feed.batch);
+                let piece = batch.get(at..batch.len().min(at + PIECE)).ok_or(AGAIN)?;
+                line.answer(&ask, Ok(json!({"data": BASE64_STANDARD.encode(piece)})));
             }
             "piece" => {
                 self.feed_moves(cx);
@@ -235,18 +285,15 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_arrow_tells_the_state_and_when_it_was_last_in_sync() {
-        let shown = |signal, at| Shown { signal, at };
+        let shown = |signal, at, edits| Shown { signal, at, edits };
         let now = now_ms();
         assert_eq!(
-            shown(Signal::Offline, None).told(now),
+            shown(Signal::Offline, None, false).told(now),
             "オフライン · 閲覧のみ"
         );
         assert_eq!(
-            shown(Signal::Synced, Some(now)).told(now),
-            format!(
-                "同期完了 · 最終同期 {} · 閲覧のみ",
-                format_chat_time(now, now)
-            )
+            shown(Signal::Synced, Some(now), true).told(now),
+            format!("同期完了 · 最終同期 {}", format_chat_time(now, now))
         );
     }
 }

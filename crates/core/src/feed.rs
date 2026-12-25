@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,21 +12,23 @@ use crate::handover::{
     file_keys, name_of, place_of, setting, sound_keys, source_of, with_files, FILES,
 };
 use crate::held::own;
+use crate::settings::{PRESETS, SCENE};
 use crate::snapshot::{
     bytes, cell, columns, listed, pack, quoted, take_part, unpack, Held, Part, Rows, Snapshot,
 };
 use crate::{Error, Result, Store};
 
-const LEFT_OUT: [&str; 6] = [
+const LEFT_OUT: [&str; 7] = [
     "access_keys",
     "client_certs",
     "import_keys",
+    "outbox",
     "phones",
     "task_log",
     "tickets",
 ];
 const HEAVY: [&str; 2] = ["blobs", "artifact_objects"];
-const DATA: &str = "data";
+pub(crate) const DATA: &str = "data";
 const BATCH: usize = 8 * 1024 * 1024;
 
 pub type Have = HashMap<String, Rows>;
@@ -36,10 +38,14 @@ pub struct Fed {
     pub more: bool,
 }
 
-struct Shape {
-    all: Vec<String>,
+pub(crate) struct Shape {
+    pub all: Vec<String>,
     light: Vec<String>,
-    key: Vec<String>,
+    pub key: Vec<String>,
+}
+
+pub(crate) fn private(table: &str) -> bool {
+    LEFT_OUT.contains(&table)
 }
 
 fn tables(conn: &Connection) -> rusqlite::Result<Vec<String>> {
@@ -47,11 +53,11 @@ fn tables(conn: &Connection) -> rusqlite::Result<Vec<String>> {
         .prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' ORDER BY name")?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    names.retain(|name| !name.starts_with("sqlite_") && !LEFT_OUT.contains(&name.as_str()));
+    names.retain(|name| !name.starts_with("sqlite_") && !private(name));
     Ok(names)
 }
 
-fn shape(conn: &Connection, table: &str) -> rusqlite::Result<Shape> {
+pub(crate) fn shape(conn: &Connection, table: &str) -> rusqlite::Result<Shape> {
     let (all, key) = columns(conn, table)?;
     let heavy = HEAVY.contains(&table);
     let mut light = all.clone();
@@ -101,6 +107,11 @@ fn each(
 fn setting_of(id: &str) -> String {
     let id: Vec<String> = serde_json::from_str(id).unwrap_or_default();
     id.into_iter().next().unwrap_or_default()
+}
+
+pub(crate) fn only_there(key: &str, value: &str) -> bool {
+    ([SCENE, PRESETS].contains(&key) && value.contains("file:"))
+        || sound_keys().any(|sound| sound == key)
 }
 
 fn stays(key: &str) -> bool {
@@ -273,6 +284,24 @@ pub fn have(path: &Path) -> Result<Have> {
     Ok(all)
 }
 
+fn leave(part: &mut Part, waiting: &HashSet<String>) -> Result<()> {
+    part.gone.retain(|id| !waiting.contains(id));
+    let at: Vec<usize> = part
+        .key
+        .iter()
+        .filter_map(|name| part.columns.iter().position(|column| column == name))
+        .collect();
+    let mut rows = Vec::with_capacity(part.rows.len());
+    for row in part.rows.drain(..) {
+        let id: Vec<&Value> = at.iter().map(|n| &row[*n]).collect();
+        if !waiting.contains(&serde_json::to_string(&id)?) {
+            rows.push(row);
+        }
+    }
+    part.rows = rows;
+    Ok(())
+}
+
 pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
     let mut snapshot: Snapshot = unpack(packed)?;
     for part in snapshot.tables.iter().filter(|part| part.name == FILES) {
@@ -285,6 +314,7 @@ pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
     crate::cache::log_changes(&conn)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let known = tables(&tx)?;
+    let waiting = crate::edits::waiting(&tx)?;
     for part in &mut snapshot.tables {
         if !known.contains(&part.name) {
             continue;
@@ -305,6 +335,9 @@ pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
         }
         if part.name == "notices" {
             keep_read(&tx, part)?;
+        }
+        if let Some(waiting) = waiting.get(&part.name) {
+            leave(part, waiting)?;
         }
         take_part(&tx, part)?;
     }
@@ -361,7 +394,6 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{PRESETS, SCENE};
     use crate::{Scope, TaskDraft, TaskFilter};
     use std::path::PathBuf;
 

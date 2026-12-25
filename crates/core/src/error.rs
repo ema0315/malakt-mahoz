@@ -34,3 +34,15 @@ impl From<rusqlite::Error> for Error {
         }
     }
 }
+
+impl Error {
+    pub fn busy(&self) -> bool {
+        let Self::Db(error) = self else {
+            return false;
+        };
+        matches!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        )
+    }
+}

@@ -7,12 +7,13 @@ use std::path::Path;
 use base64::Engine;
 use rusqlite::types::{ToSql, ToSqlOutput, Value as Cell, ValueRef};
 use rusqlite::{params_from_iter, Connection};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{Error, Result, Store};
 
-const LEFT_OUT: [&str; 10] = [
+const LEFT_OUT: [&str; 11] = [
     "access_keys",
     "artifact_files",
     "artifact_objects",
@@ -20,6 +21,7 @@ const LEFT_OUT: [&str; 10] = [
     "blobs",
     "client_certs",
     "import_keys",
+    "outbox",
     "phones",
     "task_log",
     "tickets",
@@ -216,8 +218,12 @@ pub(crate) fn take_part(conn: &Connection, part: &Part) -> Result<()> {
 }
 
 pub(crate) fn pack(snapshot: &Snapshot) -> Result<Vec<u8>> {
+    zipped(snapshot)
+}
+
+pub(crate) fn zipped<T: Serialize>(sent: &T) -> Result<Vec<u8>> {
     let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    serde_json::to_vec(snapshot)
+    serde_json::to_vec(sent)
         .map_err(std::io::Error::from)
         .and_then(|text| packed.write_all(&text))
         .and_then(|()| packed.finish())
@@ -225,6 +231,10 @@ pub(crate) fn pack(snapshot: &Snapshot) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn unpack(packed: &[u8]) -> Result<Snapshot> {
+    unzipped(packed)
+}
+
+pub(crate) fn unzipped<T: DeserializeOwned>(packed: &[u8]) -> Result<T> {
     let mut text = Vec::new();
     flate2::read::ZlibDecoder::new(packed)
         .read_to_end(&mut text)
