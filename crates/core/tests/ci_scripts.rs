@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -305,7 +303,6 @@ esac"#,
         );
         stack.git(".", &["init", "-q", "--bare", "-b", "main", "origin"]);
         stack.git(".", &["clone", "-q", "origin", "work"]);
-        stack.git("work", &["checkout", "-q", "-b", "main"]);
         stack.commit("Cargo.toml", "[workspace.package]\nversion = \"0.1.0\"\n");
         stack.git(
             "work",
@@ -408,7 +405,7 @@ esac"#,
 #[test]
 fn everything_on_the_stack_lands_on_main_at_once_and_starts_the_ci() {
     let stack = Stack::new();
-    stack.put_on_the_stack("crates/app/k3vd", "k3vd");
+    stack.commit("crates/app/k3vd", "k3vd");
     stack.put_on_the_stack("crates/app/w8pz", "w8pz");
     assert_eq!(stack.started_by_landing(), ["ci.yml"]);
     assert_eq!(stack.tip("main"), stack.git("work", &["rev-parse", "HEAD"]));
@@ -445,7 +442,6 @@ fn landing_replaces_a_stack_without_an_id() {
 #[test]
 fn landing_again_takes_in_a_stack_that_was_left_behind() {
     let stack = Stack::new();
-    stack.git("work", &["push", "-q", "origin", "main:stack-4e5f6a7b"]);
     stack.put_on_the_stack("crates/app/k3vd", "k3vd");
     stack.git("work", &["checkout", "-q", "-b", "other", "HEAD~1"]);
     stack.commit("crates/app/w8pz", "w8pz");

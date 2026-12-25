@@ -1345,6 +1345,7 @@ pub struct Session {
     held_turns: Vec<Turn>,
     auto_kind: RunKind,
     auto_tasks: Vec<(String, SharedString)>,
+    auto_shown: upkeep::Shown,
     auto_error: Option<SharedString>,
     auto_log: VecDeque<SharedString>,
     pub runs: Vec<Run>,
@@ -1485,6 +1486,7 @@ struct Conv {
     held_turns: Vec<Turn>,
     auto_kind: RunKind,
     auto_tasks: Vec<(String, SharedString)>,
+    auto_shown: upkeep::Shown,
     auto_error: Option<SharedString>,
     auto_log: VecDeque<SharedString>,
     arranging: Vec<String>,
@@ -1540,6 +1542,7 @@ impl Conv {
             held_turns: Vec::new(),
             auto_kind: RunKind::Arrange,
             auto_tasks: Vec::new(),
+            auto_shown: upkeep::Shown::default(),
             auto_error: None,
             auto_log: VecDeque::new(),
             arranging: Vec::new(),
@@ -2222,6 +2225,7 @@ impl Session {
             held_turns: Vec::new(),
             auto_kind: RunKind::Arrange,
             auto_tasks: Vec::new(),
+            auto_shown: upkeep::Shown::default(),
             auto_error: None,
             auto_log: VecDeque::new(),
             runs,
@@ -5376,6 +5380,7 @@ impl Session {
                 .collect(),
         );
         self.arranging = tasks.iter().map(|task| task.id.clone()).collect();
+        self.auto_shown = upkeep::Shown::of(tasks.iter().map(|task| &**task));
         if let Some(known) = &mut self.known {
             for task in &tasks {
                 known.insert(
@@ -5922,6 +5927,7 @@ impl Session {
                 .collect(),
         );
         self.tracking = tasks.iter().map(|(task, _)| task.id.clone()).collect();
+        self.auto_shown = upkeep::Shown::of(tasks.iter().map(|(task, _)| task));
         for id in &self.tracking {
             self.track_notes.remove(id);
         }
@@ -6590,6 +6596,7 @@ impl Session {
         self.own_command = false;
         self.arranging.clear();
         self.tracking.clear();
+        self.auto_shown = upkeep::Shown::default();
         self.auto = false;
         let kept = |p: &Pending| p.from_parallel && p.waited();
         if !self.pending.as_ref().is_some_and(kept) {
@@ -8153,6 +8160,7 @@ impl Session {
             held_turns,
             auto_kind,
             auto_tasks,
+            auto_shown,
             auto_error,
             auto_log,
             arranging,
@@ -10766,9 +10774,14 @@ impl Session {
                                             malakt_ai::stage::apply(store, edits, args)
                                         })
                                         .map(|v| v.to_string()),
-                                    (None, None) => {
-                                        tools::execute(store, author.as_deref(), name, args)
-                                    }
+                                    (None, None) => s
+                                        .auto_shown
+                                        .write(store, name, args, |store| {
+                                            let author = author.as_deref();
+                                            Ok(tools::execute(store, author, name, args))
+                                        })
+                                        .map_err(|e: malakt_core::Error| e.to_string())
+                                        .flatten(),
                                 })
                             });
                             if write {
