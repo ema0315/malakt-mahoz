@@ -717,7 +717,7 @@ private let earlierKeys: [String: String] = [
         do {
             let asks = ["watch", "routine", "repeat", "catch", "icon", "daily", "pr"].contains(command)
             var values: Record = [:]
-            if asks, let saved = try connections.read(target), usable(saved) { values = saved.json }
+            if asks, let saved = try standing(), usable(saved) { values = saved.json }
             if asks, command != "icon" { values["bots"] = line(ownChoices()) }
             values["id"] = id
             if command == "icon" && !values.has("endpoint") { return false }

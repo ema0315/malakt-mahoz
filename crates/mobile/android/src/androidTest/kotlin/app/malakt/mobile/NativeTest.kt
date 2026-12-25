@@ -3248,7 +3248,7 @@ open class NativeTest {
         }
         on { layers.clear() }
         on {
-            connections.choose(mine, services(), null)
+            stand(null)
             talk.send(CAT)
             lock()
         }

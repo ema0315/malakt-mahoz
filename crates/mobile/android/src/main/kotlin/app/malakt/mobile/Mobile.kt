@@ -706,7 +706,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (command == "watch" && !mirrored) autos[command] = json("title" to "定期チェック")
         try {
             val asks = command in ASKED + setOf("watch", "routine", "icon", "daily", "pr")
-            val values = if (asks) connections.read(target)?.takeIf(::usable)?.json() ?: JSONObject() else JSONObject()
+            val values = if (asks) standing()?.takeIf(::usable)?.json() ?: JSONObject() else JSONObject()
             if (asks && command != "icon") values.put("bots", ownChoices().toString())
             values.put("id", id)
             if (command == "icon" && !values.has("endpoint")) return false
