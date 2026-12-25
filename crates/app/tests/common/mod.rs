@@ -459,6 +459,20 @@ pub fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
     panic!("輩は猫である名前はまだ無: {what}");
 }
 
+pub fn keep_looking(time: Duration, mut look: impl FnMut()) {
+    let started = std::time::Instant::now();
+    while started.elapsed() < time {
+        look();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+pub fn sleep_and_measure(time: Duration) -> Duration {
+    let started = std::time::Instant::now();
+    std::thread::sleep(time);
+    started.elapsed()
+}
+
 pub fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, text: &str) {
     act(cx, window, |window, cx| {
         pane.update(cx, |pane, cx| pane.focus_input(window, cx));
