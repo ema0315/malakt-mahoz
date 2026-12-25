@@ -133,6 +133,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val lists = mutableStateMapOf<String, Listed>()
     val unsaved = mutableStateMapOf<String, Connection>()
     val minds = mutableStateMapOf<String, Mindset>()
+    var picking: Job? = null
     private var asked by mutableStateOf(prefs.getString("service.$profile", "")!!)
     var wanted
         get() = asked
@@ -317,9 +318,17 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (changed) resetTimer()
         stamp++
         awaitClock()
-        seatsMoved(target)?.let { if (target == profile && !locked) base = it }
+        seatsMoved(target)?.let {
+            if (target != profile || locked) return@let
+            keepSeats(it)
+            for (talk in talks.values) if (!talk.running) talk.repick()
+        }
         promoteAi()
         if (hasAlerts) tellNews()
+    }
+
+    fun keepSeats(seats: JSONObject) {
+        base = base.with("seats" to seats)
     }
 
     private suspend fun tellNews(quiet: Boolean = false) {

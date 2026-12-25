@@ -269,9 +269,10 @@ pub(super) fn open(
         Some(items) => items,
         None => history(s, &id, bot)?,
     };
-    let noted = !heard(&saved_chat(s, &id)?, &items).is_empty();
+    let saved = saved_chat(s, &id)?;
+    let noted = !heard(&saved, &items).is_empty();
     Ok(json!({"id":id,"bot":bot,"look":layers::render(s,&actor),
-        "routine":routine,"shown":shown,"due":due,"workspace":workspace,"history":items,"noted":noted,"live":going,
+        "routine":routine,"shown":shown,"due":due,"workspace":workspace,"history":items,"noted":noted,"live":going,"ai":seat::of_chat(&saved),
         "values":{"pc":on.pc,"pcShell":on.shell,"endpoint":"","model":"","token":"","policy":"false","include":"false","message":message.unwrap_or_default()}}))
 }
 
@@ -799,6 +800,7 @@ fn respond_with(
     let mut talk = Talk::new(turns.clone());
     talk.squeezed = kept["sq"].as_u64().unwrap_or_default() as usize;
     let due = original["due"].as_str();
+    let chosen = seat::sent(&v);
     let seat = hands::Seat {
         bot: actor,
         values: v,
@@ -964,6 +966,7 @@ fn respond_with(
         chats::save(s, id, &chat)?;
         chats::save_index(s, &all)
     })?;
+    seat::settle(s, id, chosen)?;
     let mut chat = open(s, bot, Some(id.to_owned()), workspace, None)?;
     if why.is_some() {
         chat["failed"] = json!(why);

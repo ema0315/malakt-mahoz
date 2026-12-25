@@ -992,6 +992,10 @@ open class NativeTest {
         on { talk(bot).open(second) }
         until { m.talk(bot).id == second && m.talk(bot).history.isNotEmpty() }
         assertEquals("default", m.talk(bot).served().model)
+        val earlier = "talk.$mine.$bot.$second"
+        prefs.edit().putString(earlier, json("model" to "xn3v7k").toString()).commit()
+        on { m.run { m.load() } }
+        until { m.talk(bot).served().model == "xn3v7k" && !prefs.contains(earlier) }
     }
 
     @Test fun theChatOpenedLastStaysWhenAnEarlierOneIsReadLate() {

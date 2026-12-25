@@ -286,30 +286,52 @@ fun Mobile.depth(service: String, model: String): String {
     return seats.obj("efforts").text("$service:$model").ifEmpty { seats.text("earlier") }
 }
 
-fun Mobile.botSeat(bot: String): Pair<String, String>? {
-    val own = base.obj("seats").obj("bots").optJSONObject(bot) ?: return null
-    val service = own.text("service")
-    if (service.isEmpty()) return "" to own.text("model")
-    val row = services().firstOrNull { it.text("id") == service } ?: return null
-    return if (ready(row, connection(row))) service to own.text("model") else null
-}
+fun Mobile.ready(service: String) = services().firstOrNull { it.text("id") == service }?.let { ready(it, connection(it)) } ?: false
 
-private fun Mobile.knownSeats(standard: Served): List<JSONObject> {
-    val picks = prefs.all.filterKeys { it.startsWith("talk.$profile.") }.values.mapNotNull { saved -> runCatching { JSONObject(saved as String) }.getOrNull() }
-    val picked = picks.filter { it.text("model").isNotEmpty() }.map { json("service" to it.text("service").ifEmpty { standard.id }, "model" to it.text("model")) }
-    return services().map { json("service" to it.text("id"), "model" to connection(it).model) } + picked
-}
+fun Mobile.botPick(bot: String) = base.obj("seats").obj("bots").obj(bot)
 
-fun Mobile.seatAsk(picked: JSONObject? = null): JSONObject {
+fun Mobile.seatAsk(vararg entries: Pair<String, Any?>): JSONObject {
     val standard = Seat(this).served()
-    return native("seat", "standard" to if (standard.ready) standard.id else "", "known" to knownSeats(standard), "picked" to picked)
+    val known = services().map { json("service" to it.text("id"), "model" to connection(it).model) }
+    return native("seat", "standard" to if (standard.ready) standard.id else "", "service" to standard.id, "known" to known, *entries)
+}
+
+fun Mobile.choosePick(bot: String, chat: String, pick: JSONObject) {
+    val ask = seatAsk("chosen" to pick.with("bot" to bot, "chat" to chat))
+    val seats = base.obj("seats")
+    keepSeats(seats.with("bots" to seats.obj("bots").with(bot to pick)))
+    val target = profile
+    val before = picking
+    picking = run {
+        before?.join()
+        try {
+            val kept = send(ask, target)
+            if (target == profile) keepSeats(kept)
+        } catch (failure: Exception) {
+            if (target == profile && failure !is CancellationException) load()
+            throw failure
+        }
+    }
 }
 
 suspend fun Mobile.seatsMoved(target: String): JSONObject? {
-    if (mirrored || !base.obj("seats").optBoolean("moves") || !Seat(this).served().ready) return null
+    if (mirrored) return null
+    val head = "talk.$target."
+    val picks = JSONObject()
+    for ((name, saved) in prefs.all) {
+        if (!name.startsWith(head)) continue
+        val kept = runCatching { JSONObject(saved as String) }.getOrNull() ?: continue
+        val pick = JSONObject()
+        for (key in listOf("service", "model", "effort")) if (!kept.isNull(key)) pick.put(key, kept.text(key))
+        picks.put(name.removePrefix(head), pick)
+    }
+    if (picks.length() == 0 && !(base.obj("seats").optBoolean("moves") && Seat(this).served().ready)) return null
     return try {
-        send(seatAsk(), target)
-        send(screen("base"), target)
+        val seats = send(seatAsk("picks" to picks), target)
+        val editor = prefs.edit()
+        for (name in picks.keys()) editor.remove(head + name)
+        editor.apply()
+        seats
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { null }
 }
@@ -332,13 +354,12 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val mi
         if (m.mirrored) return m.servedByPc(place)
         val services = m.services()
         val saved = runCatching { m.connections.read(m.profile) }.getOrNull()
-        val chosen = talk?.pick?.text("service").orEmpty()
+        val chosen = talk?.asked?.text("service").orEmpty()
         val standard = m.wanted.ifEmpty { saved?.selection(services).orEmpty() }.ifEmpty { FIRST }
-        val bot = if (chosen.isEmpty() && talk?.pick?.text("model").isNullOrEmpty()) talk?.let { m.botSeat(it.bot) } else null
-        val row = services.firstOrNull { it.text("id") == chosen.ifEmpty { bot?.first.orEmpty() }.ifEmpty { standard } } ?: services.firstOrNull() ?: JSONObject()
+        val row = services.firstOrNull { it.text("id") == chosen.ifEmpty { standard } } ?: services.firstOrNull() ?: JSONObject()
         val own = m.connection(row)
-        val model = talk?.pick?.text("model").orEmpty().ifEmpty { bot?.second.orEmpty() }.ifEmpty { own.model }
-        val effort = talk?.pick?.text("effort").orEmpty().ifEmpty { m.depth(row.text("id"), model) }.ifEmpty { "default" }
+        val model = talk?.asked?.text("model").orEmpty().ifEmpty { own.model }
+        val effort = talk?.asked?.text("effort").orEmpty().ifEmpty { m.depth(row.text("id"), model) }.ifEmpty { "default" }
         val offered = m.levels(row, own, model)?.any { it.first == effort } ?: true
         return Served(row, own, m.ready(row, own), model, if (offered) effort else "default")
     }
@@ -357,7 +378,7 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val mi
     fun model(id: String) {
         if (m.mirrored) return m.askMind(place, "model" to id)
         val served = served()
-        if (talk != null) talk.choose("model" to id)
+        if (talk != null) talk.choose("model" to id, "effort" to null)
         if (talk == null || served.own.model.isEmpty()) m.keep(served.row, served.own.copy(model = id))
         else if (served.own.agent) m.listModels(served.own.copy(model = id))
     }
@@ -368,7 +389,7 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val mi
         else {
             val served = served()
             m.run {
-                m.send(m.seatAsk(json("service" to served.id, "model" to served.model, "effort" to id)))
+                m.send(m.seatAsk("picked" to json("service" to served.id, "model" to served.model, "effort" to id)))
                 m.load()
             }
         }

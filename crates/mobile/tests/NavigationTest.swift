@@ -2195,6 +2195,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("model of the first chat") { talk.id == chat && talk.served().model == "xn3v7k" }
         talk.open(other)
         await wait("model of the other chat") { talk.id == other && !talk.history.isEmpty && talk.served().model == "default" }
+        let earlier = "talk.\(m.profile).\(bot).\(other)"
+        m.prefs.set(line(["model": "xn3v7k"]), forKey: earlier)
+        try await m.load()
+        await wait("model kept by an earlier version") { talk.served().model == "xn3v7k" && m.prefs.object(forKey: earlier) == nil }
     }
 
     private func selectWords() async throws {
