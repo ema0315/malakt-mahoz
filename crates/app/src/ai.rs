@@ -1101,13 +1101,13 @@ pub struct Pending {
     pub shell: bool,
     pub tool: String,
     answer: async_channel::Sender<Decision>,
-    from_parallel: bool,
+    pub from_parallel: bool,
     ask: Option<u64>,
     _keep: Option<async_channel::Receiver<Decision>>,
 }
 
 impl Pending {
-    fn waited(&self) -> bool {
+    pub fn waited(&self) -> bool {
         !self.answer.is_closed()
     }
 }
