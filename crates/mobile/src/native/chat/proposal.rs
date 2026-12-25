@@ -1,6 +1,7 @@
 use super::{app_tools, history, key, Values};
 use crate::gh;
 use anyhow::{ensure, Context, Result};
+use malakt_core::chats;
 use malakt_core::{lock, Actor, Store};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -385,14 +386,11 @@ fn decide(
     }
     chat["pending"] = Value::Null;
     chat["items"] = json!(items);
-    s.set_setting(&key(id), Some(&chat.to_string()))?;
-    let mut index = super::index(s)?;
-    if let Some(entry) = index["chats"]
-        .as_array_mut()
-        .and_then(|entries| entries.iter_mut().find(|v| v["id"] == id))
-    {
-        entry["preview"] = chat["items"][at]["t"].clone();
-        s.set_setting(super::INDEX, Some(&index.to_string()))?;
+    chats::save(s, id, &chat)?;
+    let mut index = chats::index(s)?;
+    if let Some(row) = index.chats.iter_mut().find(|row| row.id == id) {
+        row.preview = chats::preview([&chat["items"][at]].into_iter());
+        chats::save_index(s, &index)?;
     }
     result["status"] = chat["items"][at]["t"].clone();
     result["history"] = chat["items"].clone();

@@ -300,18 +300,6 @@ pub fn ai_note(runs: &[malakt_core::AgentRun], cx: &App) -> Option<String> {
         .filter(|tab| tab.bot.is_some() || tab.lent)
         .map(|tab| format!("{}「{}」", tab.id, tab.label()))
         .collect();
-    let mut seen = std::collections::HashSet::new();
-    let talks: Vec<String> = runs
-        .iter()
-        .filter(|run| seen.insert(run.id.as_str()))
-        .map(|run| {
-            let state = match open_in(&run.id, cx) {
-                Some(tab) => format!("ターミナル {tab} で開いている"),
-                None => "閉じている".to_owned(),
-            };
-            format!("{} の {}（{}、{state}）", run.cli, run.id, run.dir)
-        })
-        .collect();
     let mut lines = Vec::new();
     if !rows.is_empty() {
         lines.push(format!(
@@ -319,12 +307,12 @@ pub fn ai_note(runs: &[malakt_core::AgentRun], cx: &App) -> Option<String> {
             rows.join("、")
         ));
     }
-    if !talks.is_empty() {
-        lines.push(format!(
-            "この会話で使ったエージェントの CLI の会話（CLI、会話の ID、フォルダー、状態）: {}",
-            talks.join("、")
-        ));
-    }
+    lines.extend(malakt_ai::agent::talks_note(runs, |session| {
+        Some(match open_in(session, cx) {
+            Some(tab) => format!("ターミナル {tab} で開いている"),
+            None => "閉じている".to_owned(),
+        })
+    }));
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -343,7 +331,7 @@ fn tab_json(tab: &Tab, gate: Gate) -> Value {
     }
     if let Some(run) = &tab.resume {
         row["resume"] = json!({"agent": run.cli, "session": run.id});
-        row[RUN] = json!(run);
+        row[malakt_ai::agent::RUN_KEY] = json!(run);
     }
     row
 }
@@ -446,13 +434,6 @@ fn find(id: u64, gate: Gate, cx: &mut AsyncApp) -> Result<Arc<Terminal>, String>
                 format!("ターミナル {id} はありません。list で開いているターミナルを調べてください")
             })
     })
-}
-
-const RUN: &str = "agent_run";
-
-pub fn resume_of(output: &str) -> Option<malakt_core::AgentRun> {
-    let value: Value = serde_json::from_str(output).ok()?;
-    serde_json::from_value(value.get(RUN)?.clone()).ok()
 }
 
 fn launched(id: u64, line: &str, relaunch: bool, cx: &mut AsyncApp) -> String {

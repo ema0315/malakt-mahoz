@@ -11,8 +11,11 @@ pub(crate) mod page_net;
 pub(crate) mod pages;
 pub(crate) mod runs;
 mod settings;
+use malakt_ai::watched::Watch;
 use malakt_core::{
-    alert, estimate, lock, now_ms, pomodoro,
+    alert, estimate, lock,
+    notice::HIDDEN_NOTICE,
+    now_ms, pomodoro,
     prefs::{NewAssignee, NewDue},
     timer,
     timing::{Basis, EndBasis, Period, StartBasis, WeekStart},
@@ -37,6 +40,14 @@ const CHIME_MS: i64 = 5000;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Alerts,
+    News {
+        #[serde(default)]
+        quiet: bool,
+        #[serde(default)]
+        after: Option<i64>,
+        #[serde(default)]
+        open: Vec<String>,
+    },
     Models {
         values: Values,
     },
@@ -224,7 +235,7 @@ pub enum Action {
     },
     PageOpen {
         id: String,
-        n: Option<i64>,
+        n: Option<documents::Version>,
     },
     PageBody {
         host: String,
@@ -257,7 +268,7 @@ pub enum Action {
     },
     Restore {
         id: String,
-        n: i64,
+        n: documents::Version,
         stamp: String,
     },
     Arrange {
@@ -333,6 +344,32 @@ fn optional(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+const NEWS_STARTED: &str = "mobile.news";
+
+fn news(s: &mut Store, quiet: bool, after: Option<i64>, open: &[String]) -> Result<Value> {
+    let last = after.unwrap_or_else(now_ms);
+    let (found, quiet) = if on_desktop() {
+        (s.unread_notices_after(last)?, quiet || after.is_none())
+    } else {
+        let first = s.setting(NEWS_STARTED)?.is_none();
+        if first {
+            s.set_setting(NEWS_STARTED, Some("1"))?;
+        }
+        (s.take_notices()?, quiet || first)
+    };
+    let last = found.iter().map(|n| n.created_at).fold(last, i64::max);
+    let hidden = !on_desktop() && hides_titles(s)?;
+    let rows: Vec<Value> = found
+        .iter()
+        .filter(|n| !quiet && !n.kind.rings_by_itself() && !n.is_read_in(open))
+        .map(|n| match hidden {
+            true => json!({"id":n.id,"title":HIDDEN_NOTICE,"body":""}),
+            false => json!({"id":n.id,"title":n.headline(),"body":n.excerpt}),
+        })
+        .collect();
+    Ok(json!({"news":rows,"last":last}))
+}
+
 impl Action {
     pub fn run(self, s: &mut Store) -> anyhow::Result<Value> {
         let done = self.act(s);
@@ -404,6 +441,7 @@ impl Action {
                 upcoming.sort_by_key(|item| item["at"].as_i64());
                 json!({"alerts":upcoming})
             }
+            Self::News { quiet, after, open } => news(s, quiet, after, &open)?,
             Self::Home => {
                 let now = view::now();
                 if !on_desktop() {
@@ -594,7 +632,7 @@ impl Action {
                     cache.as_deref().map(std::path::Path::new),
                 )
             }
-            Self::PageOpen { id, n } => return pages::open(s, &id, n),
+            Self::PageOpen { id, n } => return pages::open(s, &id, n.as_ref()),
             Self::PageBody { host, at, path } => {
                 return pages::body(s, &host, &at, std::path::Path::new(&path))
             }
@@ -614,7 +652,8 @@ impl Action {
             Self::AddAsset { id, path, stamp } => return documents::add(s, &id, &path, &stamp),
             Self::Restore { id, n, stamp } => lock::write_while_unlocked(s, |s| {
                 documents::check(s, &id, &stamp)?;
-                s.restore_artifact(&id, n)?;
+                let (part, n) = n.of(&id)?;
+                s.restore_artifact(part, n)?;
                 Ok(json!({}))
             })?,
             Self::Arrange {
@@ -641,11 +680,8 @@ pub(crate) fn settings_fields(s: &Store) -> Result<(Values, Vec<Value>)> {
     Ok((form.values, form.fields))
 }
 
-pub(crate) fn watch_minutes(s: &Store) -> Result<u32> {
-    let chosen = s
-        .setting("ai.watch.minutes")?
-        .and_then(|minutes| minutes.parse().ok());
-    Ok(chosen.filter(|minutes| *minutes > 0).unwrap_or(1440))
+pub(crate) fn watch(s: &Store) -> malakt_core::Result<Watch> {
+    Watch::read(s, on_desktop())
 }
 
 pub(crate) fn bot_model(id: &str) -> String {
@@ -1217,6 +1253,9 @@ fn clock(
         units
     };
     let rounds = s.pomodoro_settings()?.rounds;
+    let midnight = pomodoro::day_start(&malakt_core::view::today()).unwrap_or(0);
+    let (worked, spent) = s.work_total_since(midnight)?;
+    let worked = format!("今日 {worked} 回・{}", pomodoro::duration_label(spent));
     let look =
         |owner: Owner| crate::studio::look(s, owner).map_err(|why| Error::Invalid(why.to_string()));
     Ok(
@@ -1226,7 +1265,7 @@ fn clock(
         "kanji":glyphs(seconds),"focusKanji":glyphs(focus_seconds),"status":status,"run":timer.run().as_str(),
         "length":timer.length,"style":look(Owner::Timer)?,"focusStyle":look(Owner::Pomodoro)?,
         "chimes":chimes(s, &timer, &pomo, at)?,
-        "rounds":rounds,"done":pomo.done,"focusRun":pomo.run().as_str(),
+        "rounds":rounds,"worked":worked,"done":pomo.done,"focusRun":pomo.run().as_str(),
         "phase":pomo.phase.label(),"task":pomo.task_id,"focus":pomodoro::clock_label(pomo.remaining_ms(at)),
         "active":pomo.running(),"timer":timer.label(at),"running":timer.running(),"mode":timer.mode.as_str()}),
     )

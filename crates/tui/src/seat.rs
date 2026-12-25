@@ -1,10 +1,7 @@
-use malakt_ai::provider::{Compat, Shape};
+use malakt_ai::seat::{Choice, Seats};
 use malakt_ai::{Effort, Provider};
-use malakt_core::bots::AiBot;
-use malakt_core::Store;
-use serde_json::{json, Value};
-
-const BOT_AI: &str = "ai.bot.ai";
+use malakt_core::{Error, Store};
+use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seat {
@@ -13,134 +10,79 @@ pub struct Seat {
     pub effort: Effort,
 }
 
-fn setting(store: &Store, key: &str) -> Option<String> {
-    store.setting(key).ok().flatten()
-}
-
-fn table(store: &Store, key: &str) -> Value {
-    let saved = setting(store, key).and_then(|v| serde_json::from_str(&v).ok());
-    saved.unwrap_or_default()
-}
-
-fn model_key(provider: Provider) -> String {
-    format!("ai.model.{}", provider.as_str())
-}
-
-fn named(store: &Store, name: &str) -> Option<Provider> {
-    if let Some(known) = Provider::parse(name) {
-        return Some(known);
-    }
-    let number: u32 = name.strip_prefix(Compat::CUSTOM)?.parse().ok()?;
-    let all = table(store, "ai.custom");
-    let own = all.as_array()?.iter().find(|v| v["n"] == number)?;
-    let text = |key: &str| own[key].as_str().unwrap_or_default();
-    let shape = Shape::parse(text("api")).unwrap_or(Shape::OpenAi);
-    let compat = Compat::custom_cached(number, text("name"), text("url"), shape);
-    Some(Provider::Compat(compat))
-}
-
 impl Seat {
-    fn read(store: &Store, saved: &Value) -> Option<Self> {
-        let provider = named(store, saved["provider"].as_str()?)?;
-        let effort = saved["effort"]
-            .as_str()
-            .filter(|_| provider.supports_effort());
+    fn from(seats: &Seats, choice: Choice) -> Option<Self> {
+        let provider = seats.provider_named(&choice.provider)?;
+        let effort = provider.supports_effort().then_some(choice.effort);
         Some(Self {
             provider,
-            model: saved["model"].as_str()?.to_owned(),
-            effort: effort.map_or(Effort::Default, Effort::read),
+            model: choice.model,
+            effort: effort.unwrap_or(Effort::Default),
         })
     }
 
-    fn json(&self) -> Value {
-        json!({"provider": self.provider.as_str(), "model": self.model, "effort": self.effort})
-    }
-
-    fn with(store: &Store, provider: Provider, model: Option<String>) -> Self {
-        let model = model.unwrap_or_else(|| provider.default_model().to_owned());
-        let efforts = table(store, "ai.efforts");
-        let effort = efforts[format!("{}:{model}", provider.as_str())]
-            .as_str()
-            .filter(|_| provider.supports_effort());
-        Self {
-            provider,
-            effort: effort.map_or(Effort::Default, Effort::read),
-            model,
-        }
-    }
-
-    fn last(store: &Store) -> Self {
-        let provider = setting(store, "ai.provider")
-            .and_then(|name| named(store, &name))
-            .unwrap_or(Provider::Claude);
-        Self::with(store, provider, setting(store, &model_key(provider)))
-    }
-
     pub fn of_bot(store: &Store, bot: &str) -> Self {
-        Self::read(store, &table(store, BOT_AI)[bot]).unwrap_or_else(|| Self::last(store))
+        Self::of_chat(store, bot, &Value::Null)
     }
 
     pub fn of_chat(store: &Store, bot: &str, chat: &Value) -> Self {
-        Self::read(store, &chat["ai"]).unwrap_or_else(|| Self::of_bot(store, bot))
+        let seats = Seats::load(store).seats;
+        Choice::read(&chat["ai"])
+            .and_then(|choice| Self::from(&seats, choice))
+            .or_else(|| Self::from(&seats, seats.bot(bot)))
+            .expect("bot の AI は、あるサービスから選ばれる")
     }
 }
 
 pub fn choose_provider(
     store: &mut Store,
-    bots: &[AiBot],
     bot: &str,
     provider: Provider,
 ) -> malakt_core::Result<()> {
-    let model = setting(store, &model_key(provider));
-    choose(store, bots, bot, provider, model)
+    choose(store, bot, |_, _, _| Ok(provider))
 }
 
-pub fn choose_model(
-    store: &mut Store,
-    bots: &[AiBot],
-    bot: &str,
-    model: Option<&str>,
-) -> malakt_core::Result<()> {
-    let provider = Seat::of_bot(store, bot).provider;
-    choose(store, bots, bot, provider, model.map(str::to_owned))
+pub fn choose_model(store: &mut Store, bot: &str, model: Option<&str>) -> malakt_core::Result<()> {
+    choose(store, bot, |seats, store, provider| {
+        match model {
+            Some(model) => seats.save_model(store, provider, model)?,
+            None => seats.forget_model(store, provider)?,
+        }
+        Ok(provider)
+    })
 }
 
 fn choose(
     store: &mut Store,
-    bots: &[AiBot],
     bot: &str,
-    provider: Provider,
-    model: Option<String>,
+    pick: impl FnOnce(&mut Seats, &mut Store, Provider) -> Result<Provider, String>,
 ) -> malakt_core::Result<()> {
-    let last = Seat::last(store).json();
-    let mut chosen = Seat::with(store, provider, model.clone()).json();
-    store.change_setting(BOT_AI, |now| {
-        let mut all: Value = match &now {
-            Some(text) => match serde_json::from_str(text) {
-                Ok(all) => all,
-                Err(_) => return now,
-            },
-            None => json!({}),
-        };
-        for other in bots {
-            if all[&other.id].is_null() {
-                all[&other.id] = last.clone();
-            }
+    let loaded = Seats::load(store);
+    if let Some(e) = loaded.error {
+        return Err(Error::Invalid(e));
+    }
+    let mut seats = loaded.seats;
+    let own = seats.bot(bot);
+    let now = seats
+        .provider_named(&own.provider)
+        .unwrap_or(Provider::Claude);
+    let change = || {
+        let provider = pick(&mut seats, store, now)?;
+        Seats::save_provider(store, provider)?;
+        let mut chosen = seats.choice_of(provider, None);
+        if own.provider == chosen.provider {
+            chosen.shell = own.shell;
         }
-        let own = &all[bot];
-        if own["provider"] == chosen["provider"] && own["shell"].is_string() {
-            chosen["shell"] = own["shell"].clone();
-        }
-        all[bot] = chosen;
-        Some(all.to_string())
-    })?;
-    store.set_setting("ai.provider", Some(provider.as_str()))?;
-    store.set_setting(&model_key(provider), model.as_deref())
+        seats.pick_for_bot(store, bot, chosen)
+    };
+    change().map_err(Error::Invalid).map(|_| ())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use malakt_ai::seat::BOTS;
+    use serde_json::json;
 
     fn store() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();
@@ -168,7 +110,7 @@ mod tests {
         set(&mut store, "ai.model.openai", json!("m8x2"));
         set(&mut store, "ai.efforts", json!({"openai:m8x2": "low"}));
         let own = json!({"b2": {"provider": "claude", "model": "k3v8", "effort": "high"}});
-        set(&mut store, BOT_AI, own);
+        set(&mut store, BOTS, own);
         assert_eq!(
             Seat::of_bot(&store, "b2"),
             seat(Provider::Claude, "k3v8", Effort::High)
@@ -200,7 +142,7 @@ mod tests {
         let added = json!([{"n": 3, "name": "w5t2", "url": url, "api": "openai"}]);
         set(&mut store, "ai.custom", added);
         let own = json!({"b2": {"provider": "custom-3", "model": "k3v8", "effort": "default"}});
-        set(&mut store, BOT_AI, own);
+        set(&mut store, BOTS, own);
         let found = Seat::of_bot(&store, "b2");
         assert_eq!((found.provider.label(), &*found.model), ("w5t2", "k3v8"));
     }
@@ -210,9 +152,10 @@ mod tests {
         let (_dir, mut store) = store();
         let own = json!({"b2": {"provider": "claude", "model": "k3v8", "effort": "default",
             "shell": "w5t2"}});
-        set(&mut store, BOT_AI, own);
-        choose_model(&mut store, &[], "b2", Some("m8x2")).unwrap();
-        let saved = &table(&store, BOT_AI)["b2"];
+        set(&mut store, BOTS, own);
+        choose_model(&mut store, "b2", Some("m8x2")).unwrap();
+        let saved: Value = serde_json::from_str(&store.setting(BOTS).unwrap().unwrap()).unwrap();
+        let saved = &saved["b2"];
         assert_eq!(
             (&saved["model"], &saved["shell"]),
             (&json!("m8x2"), &json!("w5t2"))
@@ -222,18 +165,29 @@ mod tests {
     #[test]
     fn choosing_for_one_bot_leaves_the_others_and_is_still_there_after_reopening() {
         let (dir, mut store) = store();
-        let first = store.ai_bots().unwrap().remove(0);
-        let mut second = first.clone();
-        second.id = "b5".into();
-        let bots = [first, second];
-        let before = Seat::of_bot(&store, "b5");
-        choose_provider(&mut store, &bots, &bots[0].id, Provider::OpenAi).unwrap();
-        choose_model(&mut store, &bots, &bots[0].id, Some("m8x2")).unwrap();
+        let first = store.ai_bots().unwrap().remove(0).id;
+        let second = store.create_ai_bot("k3v8", "").unwrap().id;
+        let before = Seat::of_bot(&store, &second);
+        choose_provider(&mut store, &first, Provider::OpenAi).unwrap();
+        choose_model(&mut store, &first, Some("m8x2")).unwrap();
         drop(store);
         let store = Store::open(dir.path().join("q7.sqlite3")).unwrap();
-        let chosen = Seat::of_bot(&store, &bots[0].id);
+        let chosen = Seat::of_bot(&store, &first);
         assert_eq!(chosen, seat(Provider::OpenAi, "m8x2", Effort::Default));
-        assert_eq!(Seat::of_bot(&store, "b5"), before);
+        assert_eq!(Seat::of_bot(&store, &second), before);
         assert_eq!(Seat::of_bot(&store, "z9"), chosen);
+    }
+
+    #[test]
+    fn a_model_left_empty_goes_back_to_the_default_of_the_service() {
+        let (_dir, mut store) = store();
+        let bot = store.ai_bots().unwrap().remove(0).id;
+        choose_model(&mut store, &bot, Some("m8x2")).unwrap();
+        choose_model(&mut store, &bot, None).unwrap();
+        let model = Provider::Claude.default_model();
+        assert_eq!(
+            Seat::of_bot(&store, &bot),
+            seat(Provider::Claude, model, Effort::Default)
+        );
     }
 }

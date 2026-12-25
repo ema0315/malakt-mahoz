@@ -392,11 +392,7 @@ macro_rules! plain_fields {
             provider,
             effort,
             agent_profile,
-            efforts,
-            cursor_params,
-            bot_ai,
-            routine_ai,
-            last,
+            seats,
             key,
             chatgpt_error,
             github,
@@ -473,7 +469,6 @@ macro_rules! plain_fields {
             reactions,
             edited,
             unread,
-            customs,
             routing,
             rerouted,
             results,
@@ -653,10 +648,6 @@ impl ipc::Shared for Session {
         if only.is_some() {
             return map;
         }
-        let mut models: Vec<(Provider, String)> =
-            self.models.iter().map(|(p, m)| (*p, m.clone())).collect();
-        models.sort_by_key(|(p, _)| p.as_str().to_owned());
-        put(&mut map, "models", &models);
         let mut coordinators: Vec<(Provider, String)> = self
             .coordinators
             .iter()
@@ -781,9 +772,6 @@ impl ipc::Shared for Session {
             self.shell = shell.lines;
             self.shell_dropped = shell.dropped;
             self.shell_rev += 1;
-        }
-        if let Some(models) = ipc::field::<Vec<(Provider, String)>>(&fields, "models") {
-            self.models = models.into_iter().collect();
         }
         if let Some(list) = ipc::field::<Vec<(Provider, String)>>(&fields, "coordinators") {
             self.coordinators = list.into_iter().collect();

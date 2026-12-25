@@ -1,8 +1,16 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 
 @main
-final class Launch: UIResponder, UIApplicationDelegate {}
+final class Launch: UIResponder, UIApplicationDelegate {
+    private let bell = Bell()
+
+    func application(_ app: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        UNUserNotificationCenter.current().delegate = bell
+        return true
+    }
+}
 
 final class Stage: UIHostingController<App> {
     override var preferredStatusBarStyle: UIStatusBarStyle { Look.ready ? (C.deep ? .lightContent : .darkContent) : .default }

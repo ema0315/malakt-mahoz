@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-pub use crate::cli::Cli;
+pub use crate::cli::{resume_of, talks_note, Cli, RUN_KEY};
 use crate::shell::{Shell, Spec};
 pub use crate::tools::{RUN_AGENT, RUN_AGENTS};
 

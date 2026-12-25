@@ -539,11 +539,11 @@ fn a_model_being_typed_goes_to_the_bot_it_was_opened_for() {
     });
     click(&terminal, place(&terminal, "ターミナル版"));
     press(&terminal, &["\r"]);
-    let shown = format!("k3v8x1m9z4q · {}", first.name);
-    wait(&terminal, "開いたときの bot に入る", |s| {
-        s.contains(&shown)
+    wait(&terminal, "閉じると最後の bot に替わる", |s| {
+        s.contains("h3vz8n · w5t2n6")
     });
     let saved = store.setting("ai.bot.ai").unwrap().unwrap();
     let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved[&first.id]["model"], "k3v8x1m9z4q");
     assert_eq!(saved[&second.id], own[&second.id]);
 }

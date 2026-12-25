@@ -92,6 +92,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private var timer: Job? = null
     private var clocks: Job? = null
     private var rang = 0L
+    private var pressed: Pair<String, String>? = null
 
     var stamp by mutableIntStateOf(0)
         private set
@@ -284,6 +285,34 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (changed) resetTimer()
         stamp++
         awaitClock()
+        if (hasAlerts) tellNews()
+    }
+
+    private suspend fun tellNews(quiet: Boolean = false) {
+        val target = profile
+        val place = window.place
+        val chat = if (place.kind == "bot") talks["${window.key}.${bot(place.id)?.text("id") ?: place.id}"]?.id.orEmpty() else ""
+        val open = if (shown) listOf(window.task, chat).filter { it.isNotEmpty() } else emptyList()
+        val rows = send(native("news", "quiet" to quiet, "open" to open), target).rows("news")
+        withContext(Dispatchers.IO) { Alerts.tell(getApplication(), target, rows) }
+    }
+
+    fun opens(profile: String, id: String) {
+        if (!profiles.has(profile)) return
+        pressed = profile to id
+        openPressed()
+    }
+
+    private fun openPressed() = run {
+        val wanted = pressed ?: return@run
+        if (wanted.first != profile) change(wanted.first, profiles.text(wanted.first))
+        if (locked || pressed != wanted) return@run
+        pressed = null
+        if (shell.length() == 0) load()
+        val row = read(screen("notices")).rows("rows").firstOrNull { it.text("id") == wanted.second } ?: return@run
+        layers.clear()
+        act("read_notice", "id" to wanted.second)
+        row.optJSONObject("go")?.let { go(it) }
     }
 
     suspend fun clockChanged() {
@@ -429,6 +458,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     fun schedule(enabled: Boolean) = run {
         updateAlarms(enabled)
+        if (enabled) tellNews(true)
         prefs.edit().putBoolean("alerts.$profile", enabled).apply()
         hasAlerts = enabled
     }
@@ -463,6 +493,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         awake = true
         resetTimer()
         if (closed) open()
+        openPressed()
     }
 
     fun resumed() {
@@ -550,7 +581,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         var success = true
         val target = profile
         val jobs = base.optJSONObject("jobs")?.takeIf { !mirrored } ?: return false
-        for ((command, minutes) in listOf("tick" to 1, "daily" to 1, "routine" to 1, "repeat" to 0, "catch" to 0, "watch" to jobs.optInt("interval", 15), "pr" to 5, "release" to 1440)) {
+        for ((command, minutes) in listOf("tick" to 1, "daily" to 1, "routine" to 1, "repeat" to 0, "catch" to 0, "watch" to 1, "pr" to 5, "release" to 1440)) {
             if (!currentCoroutineContext().isActive || locked || target != profile || sync.phase.isNotEmpty()) return false
             if (command == "watch" && !jobs.optBoolean("watch")) continue
             if (command in ASKED && waiting(command) == null) continue
@@ -559,6 +590,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             val now = System.currentTimeMillis()
             if (now - prefs.getLong(key, 0) < minutes * 60_000L) continue
             prefs.edit().putLong(key, now).apply()
+            if (command == "watch" && !due(target)) continue
             val ok = job(command, target)
             currentCoroutineContext().ensureActive()
             if (locked || target != profile) return false
@@ -569,6 +601,11 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
         return success
     }
+
+    private suspend fun due(target: String) = try {
+        send(native("job", "command" to "settings", "values" to JSONObject()), target).optBoolean("due")
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (failure: Exception) { false }
 
     fun check(loud: Boolean = false) {
         val target = profile

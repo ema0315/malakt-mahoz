@@ -31,6 +31,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 
+private fun version(id: String?): Any? = id?.ifEmpty { null }?.let { it.toLongOrNull() ?: it }
+
 @Composable
 private fun downloads(m: Mobile): (String) -> Unit {
     var wanted by remember { mutableStateOf<JSONObject?>(null) }
@@ -161,7 +163,7 @@ private class Document(private val m: Mobile, private val id: String) {
     }
 
     suspend fun draw() {
-        val next = m.send(native("page_open", "id" to id, "n" to values["version"]?.toLongOrNull()))
+        val next = m.send(native("page_open", "id" to id, "n" to version(values["version"])))
         if (shown?.text("mark") != next.text("mark")) {
             if (!quiet && !(editing && shown?.text("host") == next.text("host"))) turn++
             shown = next
@@ -249,7 +251,7 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
             Quiet(page.name("version"), Modifier.weight(1f), lines = 1)
             Btn("この版に戻す", "rotate-ccw", fill = Fill.Ghost, size = Big.S, tag = "restore-version") {
                 m.run {
-                    m.send(native("restore", "id" to id, "n" to page.values["version"]?.toLongOrNull(), "stamp" to page.values["stamp"]))
+                    m.send(native("restore", "id" to id, "n" to version(page.values["version"]), "stamp" to page.values["stamp"]))
                     m.load()
                 }
             }
