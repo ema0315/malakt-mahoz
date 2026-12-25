@@ -242,6 +242,23 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private fun unpaid(values: JSONObject) =
         values.text("provider") == "chatgpt" && values.text("endpoint") == planEndpoint && values.text("token").isEmpty()
 
+    private fun plans(request: JSONObject) =
+        request.text("action") in setOf("answer", "ask", "route", "arrange", "job", "models", "usage") && request.optJSONObject("values")?.let(::unpaid) == true
+
+    private fun bots(request: JSONObject) =
+        if (request.text("action") == "job") JSONObject(request.optJSONObject("values")?.text("bots").orEmpty().ifEmpty { "{}" }) else JSONObject()
+
+    private fun planning(request: JSONObject) = bots(request).let { bots -> bots.keys().asSequence().filter { unpaid(bots.getJSONObject(it)) }.toList() }
+
+    fun signed(request: JSONObject, token: String): JSONObject {
+        val (bots, planning) = bots(request) to planning(request)
+        for (bot in planning) bots.getJSONObject(bot).put("token", token)
+        var filled = request.getJSONObject("values")
+        if (plans(request)) filled = filled.with("token" to token)
+        if (planning.isNotEmpty()) filled = filled.with("bots" to bots.toString())
+        return request.with("values" to filled)
+    }
+
     private suspend fun renewed(target: String): String = renewal.withLock {
         check(!locked && profile == target)
         val saved = connections.plan(target) ?: error("ChatGPT にサインインしていません")
@@ -252,11 +269,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun send(request: JSONObject, target: String = profile): JSONObject {
-        val values = request.optJSONObject("values")
-        val planned = request.text("action") in setOf("answer", "ask", "route", "arrange", "job", "models", "usage") && values != null && unpaid(values)
-        val bots = if (request.text("action") == "job") values?.text("bots").orEmpty().ifEmpty { null }?.let(::JSONObject) else null
-        val planning = bots?.keys()?.asSequence()?.filter { unpaid(bots.getJSONObject(it)) }?.toList().orEmpty()
-        if (!planned && planning.isEmpty()) return call(request, target).also { reply -> reply.optJSONObject("github")?.let { github.keep(it, target) } }
+        val planned = plans(request)
+        if (!planned && planning(request).isEmpty()) return call(request, target).also { reply -> reply.optJSONObject("github")?.let { github.keep(it, target) } }
         val token = try { renewed(target) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
@@ -265,10 +279,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             return call(request, target)
         }
         check(!locked && profile == target)
-        for (bot in planning) bots!!.getJSONObject(bot).put("token", token)
-        var filled = if (planned) values!!.with("token" to token) else values!!
-        if (planning.isNotEmpty()) filled = filled.with("bots" to bots.toString())
-        return call(request.with("values" to filled), target)
+        return call(signed(request, token), target)
     }
 
     suspend fun read(ask: JSONObject): JSONObject = withContext(Dispatchers.Main.immediate) {
