@@ -485,7 +485,7 @@ mod tests {
         (fs::read(out).unwrap(), packed.slip)
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn a_cut_transfer_goes_on_from_where_it_stopped() {
         let (phone, pc) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (data, slip) = packed(phone.path());
@@ -501,7 +501,7 @@ mod tests {
         assert_eq!(fs::read(folder.join(BUNDLE)).unwrap(), data);
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn a_profile_that_arrived_whole_is_made_apart_and_joins_the_list_once() {
         let (from, pc) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (data, slip) = packed(from.path());
@@ -541,7 +541,7 @@ mod tests {
         );
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn a_name_already_on_the_pc_gets_the_name_of_the_phone() {
         let pc = tempfile::tempdir().unwrap();
         profiles::add(pc.path(), "k92cvb").unwrap();
