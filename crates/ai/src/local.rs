@@ -161,12 +161,19 @@ pub fn identify(probe: Probe, base: &str, key: &str) -> Result<Server, String> {
     })
 }
 
-pub fn detect(probe: Probe, key: &str) -> Vec<Server> {
+pub const HERE: &str = "127.0.0.1";
+
+pub type Found = (Vec<Server>, Result<(Server, Vec<CatalogModel>), String>);
+
+pub fn detect(probe: Probe, hosts: &[String], key: &str) -> Vec<Server> {
     let found: Vec<Option<Server>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = CANDIDATES
+        let places = hosts
             .iter()
-            .map(|(port, _)| {
-                scope.spawn(move || identify(probe, &format!("http://127.0.0.1:{port}"), key))
+            .flat_map(|host| CANDIDATES.iter().map(move |(port, _)| (host, port)));
+        let handles: Vec<_> = places
+            .map(|(host, port)| {
+                let key = if host == HERE { key } else { "" };
+                scope.spawn(move || identify(probe, &format!("http://{host}:{port}"), key))
             })
             .collect();
         handles
@@ -175,6 +182,58 @@ pub fn detect(probe: Probe, key: &str) -> Vec<Server> {
             .collect()
     });
     found.into_iter().flatten().collect()
+}
+
+pub fn find(probe: Probe, post: Post, hosts: &[String], url: &str, key: &str) -> Found {
+    let url = normalize(url);
+    let (found, chosen) = std::thread::scope(|scope| {
+        let chosen = (!url.is_empty()).then(|| scope.spawn(|| identify(probe, &url, key)));
+        let found = detect(probe, hosts, key);
+        (found, chosen.map(|asked| asked.join()))
+    });
+    let server = match chosen {
+        Some(Ok(server)) => server,
+        Some(Err(_)) => Err(format!("{url} に問い合わせできませんでした")),
+        None => found.first().cloned().ok_or_else(|| {
+            "手元に AI のサーバーが見つかりません。Ollama や LM Studio などを起動するか、サーバーの URL を入れてください".to_owned()
+        }),
+    };
+    let result = server.and_then(|server| {
+        let models = catalog(probe, post, &server, key).map_err(|e| {
+            format!(
+                "{} のモデルの一覧を読めませんでした: {e}",
+                server.kind.label()
+            )
+        })?;
+        if models.is_empty() {
+            return Err(format!(
+                "{}（{}）に、チャットに使えるモデルが入っていません",
+                server.kind.label(),
+                server.address()
+            ));
+        }
+        Ok((server, models))
+    });
+    (found, result)
+}
+
+pub fn offered(found: &[Server], used: Option<&Server>) -> Vec<Server> {
+    let mut servers = found.to_vec();
+    servers.extend(used.filter(|used| !found.contains(used)).cloned());
+    servers
+}
+
+pub fn choices(found: &[Server], used: Option<&Server>) -> Value {
+    let servers = offered(found, used);
+    let rows = servers.iter().map(|server| {
+        let alike = servers.iter().filter(|one| one.kind == server.kind).count();
+        let name = match alike {
+            1 => server.kind.label().to_owned(),
+            _ => format!("{} {}", server.kind.label(), server.address()),
+        };
+        json!({"id": server.base, "name": name, "on": used == Some(server)})
+    });
+    rows.collect()
 }
 
 fn get_json(probe: Probe, url: &str, key: &str) -> Result<Value, String> {
@@ -491,7 +550,7 @@ mod tests {
             ("http://127.0.0.1:5000/api/version", 404, json!({})),
             ("http://127.0.0.1:5000/v1/models", 404, json!({})),
         ]);
-        let kinds: Vec<(Kind, String)> = detect(&probe, "")
+        let kinds: Vec<(Kind, String)> = detect(&probe, &[HERE.into()], "")
             .into_iter()
             .map(|s| (s.kind, s.address().to_owned()))
             .collect();
@@ -506,6 +565,52 @@ mod tests {
             ]
         );
         assert!(identify(&probe, "http://127.0.0.1:9", "").is_err());
+    }
+
+    #[test]
+    fn servers_are_found_on_every_given_host_and_the_key_stays_here() {
+        let probe = |url: &str, headers: &[(&str, String)]| {
+            assert_eq!(!headers.is_empty(), url.starts_with("http://127.0.0.1:"));
+            match url {
+                "http://127.0.0.1:1337/v1/models" => {
+                    Ok((200, json!({"data": [{"id": "q7xk2mvp"}]}).to_string()))
+                }
+                "http://192.0.2.7:8000/v1/models" => Ok((
+                    200,
+                    json!({"data": [{"id": "h4wq8n1z", "owned_by": "vllm"}]}).to_string(),
+                )),
+                _ => Err("y9fz3wqd".into()),
+            }
+        };
+        let post = |_: &str, _: &[(&'static str, String)], _: &Value| Err("y9fz3wqd".to_owned());
+        let hosts = [HERE.to_owned(), "192.0.2.7".to_owned()];
+        let (found, result) = find(&probe, &post, &hosts, "", "t4hz9wqm");
+        let (used, models) = result.unwrap();
+        assert_eq!(used, found[0]);
+        assert_eq!(models[0].id, "q7xk2mvp");
+        assert_eq!(
+            choices(&found, Some(&used)),
+            json!([
+                {"id": "http://127.0.0.1:1337", "name": "Jan", "on": true},
+                {"id": "http://192.0.2.7:8000", "name": "vLLM", "on": false},
+            ])
+        );
+        let other = Server {
+            base: "http://192.0.2.8:8000".into(),
+            ..found[1].clone()
+        };
+        assert_eq!(
+            choices(&[found[1].clone(), other], None),
+            json!([
+                {"id": "http://192.0.2.7:8000", "name": "vLLM 192.0.2.7:8000", "on": false},
+                {"id": "http://192.0.2.8:8000", "name": "vLLM 192.0.2.8:8000", "on": false},
+            ])
+        );
+        assert_eq!(offered(&found[1..], Some(&used)).len(), 2);
+        let (_, none) = find(&probe, &post, &[], "", "");
+        assert!(none
+            .unwrap_err()
+            .starts_with("手元に AI のサーバーが見つかりません"));
     }
 
     #[test]
