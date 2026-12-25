@@ -43,7 +43,7 @@ extension Mobile {
         rows.map { row in
             Choice(
                 row.text("name"), row.text("icon"), row.has("checked") ? row.flag("checked") : nil, kind: row.text("kind"),
-                danger: row.text("name") == "削除", menu: row.has("menu") ? choices(row.rows("menu"), set) : nil
+                tint: row.text("tint").isEmpty ? nil : hex(row.text("tint")), danger: row.text("name") == "削除", menu: row.has("menu") ? choices(row.rows("menu"), set) : nil
             ) { [self] in
                 if let next = row.maybe("act") { act(next) { [self] done in made(next.text("act"), done) } }
                 if let next = row.maybe("go") { go(next) }

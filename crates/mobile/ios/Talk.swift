@@ -178,6 +178,20 @@ struct Branch: Equatable {
         m.askMind(m.mindKey(bot, id))
     }
 
+    func forget() {
+        guard !held, !busy, thread == nil, editing == nil, edits.isEmpty, later.isEmpty, routine.isEmpty, !(form?.rows("history").isEmpty ?? true) else { return }
+        turn += 1
+        hearing?.cancel()
+        let from = shelf
+        form = nil
+        rows = []
+        steps = []
+        output = ""
+        sent = ""
+        sentFiles = []
+        carryFiles(from)
+    }
+
     private func carryFiles(_ from: String) {
         guard shelf != from, let moved = shelves.removeValue(forKey: from) else { return }
         files = moved + files

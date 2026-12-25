@@ -138,6 +138,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             prefs.edit().putString("service.$profile", next).apply()
         }
 
+    val fetched by lazy { Fetched(prefs) }
+    val strip = Strip({ windows.map { it.key } }, { window.key }, ::settle)
     val windows = mutableStateListOf(Window())
     var active by mutableIntStateOf(0)
         private set
@@ -411,8 +413,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val name = defaultKeys.keys.firstOrNull { keyText(it) == key } ?: return false
         when (name) {
             "新しいタブ" -> pickPane()
-            "前のタブ" -> select((active + windows.size - 1) % windows.size)
-            "次のタブ" -> select((active + 1) % windows.size)
+            "前のタブ" -> select(strip.step(active, -1))
+            "次のタブ" -> select(strip.step(active, 1))
             "タブを複製" -> copyWindow(active)
             "タブを閉じる" -> closeWindow(active)
             "設定" -> settings()
@@ -528,6 +530,21 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         awake = false
         remote.rest(false)
         sync.cancel()
+        forget()
+    }
+
+    private fun forget() {
+        shell = JSONObject()
+        base = JSONObject()
+        minds.clear()
+        for (talk in talks.values) talk.forget()
+        Pictures.forget()
+        val held = path
+        thread {
+            File(cache, "open").deleteRecursively()
+            val said = JSONObject(Main.call(held, json("forget" to held).toString()))
+            if (said.has("error")) scope.launch { fail(said.text("error")) }
+        }
     }
 
     private fun keep() {
@@ -770,7 +787,26 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveWindows() {
-        val record = json("active" to active, "windows" to windows.map { it.record() })
+        if (strip.groups.isEmpty()) storeWindows() else strip.tidy()
+    }
+
+    private fun settle(order: List<String>, chosen: String, closed: List<String>) {
+        if (closed.isNotEmpty() && closed.size == windows.size) windows.add(Window())
+        val at = windows.indexOfFirst { it.key == chosen }.coerceAtLeast(0)
+        val before = windows.take(at).count { it.key !in closed }
+        val next = windows.filter { it.key !in closed }.sortedBy { window -> order.indexOf(window.key).let { if (it < 0) order.size else it } }
+        if (next != windows.toList()) {
+            windows.clear()
+            windows.addAll(next)
+        }
+        active = next.indexOfFirst { it.key == chosen }.takeIf { it >= 0 } ?: before.coerceAtMost(next.lastIndex)
+        storeWindows()
+    }
+
+    private fun storeWindows() {
+        val keys = windows.map { it.key }
+        val groups = strip.groups.map { group -> group.with("tabs" to group.strings("tabs").map(keys::indexOf).filter { it >= 0 }.map(Int::toString)) }
+        val record = json("active" to active, "windows" to windows.map { it.record() }, "groups" to groups)
         prefs.edit().putString("windows.$profile", record.toString()).apply()
     }
 
@@ -780,6 +816,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         windows.clear()
         windows.addAll(restored)
         active = saved.optInt("active").coerceIn(windows.indices)
+        strip.restore(saved.rows("groups").map { group ->
+            group.with("tabs" to group.strings("tabs").mapNotNull { windows.getOrNull(it.toInt())?.key })
+        })
+        fetched.wake(profile)
     }
 
     fun nameProfile(key: String, name: String) {
@@ -790,7 +830,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     fun forgetProfile(key: String) {
         profiles = JSONObject(profiles.toString()).also { it.remove(key) }
-        prefs.edit().putString("names", profiles.toString()).remove("lock.$key").apply()
+        prefs.edit().putString("names", profiles.toString()).remove("lock.$key").remove("fetched.$key").apply()
     }
 
     suspend fun joined(key: String, pc: JSONObject) {

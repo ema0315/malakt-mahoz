@@ -140,6 +140,7 @@ abstract class Pane {
     abstract val title: String
     abstract val busy: Boolean
     abstract fun more(): Pane
+    abstract val lasts: Boolean
 }
 
 class Console(val task: String = "", override val title: String = "") : Pane() {
@@ -159,6 +160,8 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
     override fun more() = Console()
 
     val empty get() = lines.isEmpty()
+    val unused get() = task.isEmpty() && empty && !busy && input.text.isEmpty()
+    override val lasts get() = !unused
     val output get() = lines.joinToString("\n") { (if (it.kind == Kind.Prompt) "$ " else "") + it.text.text }
 
     private fun put(kind: Kind, text: String) {
@@ -267,36 +270,70 @@ class Terminal {
     var index by mutableIntStateOf(0)
     var split by mutableStateOf(false)
     val pane get() = panes[index]
+    val background = mutableStateListOf<Pane>()
+    val strip = Strip({ panes.map { it.id } }, { pane.id }, ::settle)
+
+    private fun settle(order: List<String>, active: String, closed: List<String>) {
+        if (closed.isNotEmpty() && closed.size == panes.size) add(Console())
+        val sorted = panes.sortedBy { pane -> order.indexOf(pane.id).let { if (it < 0) order.size else it } }
+        if (sorted != panes.toList()) {
+            panes.clear()
+            panes.addAll(sorted)
+        }
+        index = sorted.indexOfFirst { it.id == active }.coerceAtLeast(0)
+        for (id in closed) close(panes.indexOfFirst { it.id == id })
+    }
+
+    fun select(at: Int) {
+        index = at
+        strip.tidy()
+    }
+
+    fun bring(pane: Pane) {
+        background.remove(pane)
+        add(pane)
+    }
+
+    fun end(m: Mobile, pane: Pane) {
+        background.remove(pane)
+        when (pane) {
+            is Far -> pane.end()
+            is Console -> if (pane.running.isNotEmpty()) m.github.stop(pane.running)
+        }
+    }
 
     fun open(task: String, title: String) {
         val only = panes.singleOrNull() as? Console
-        if (only != null && only.task.isEmpty() && only.empty && !only.busy && only.input.text.isEmpty()) panes[0] = Console(task, title)
+        if (only?.unused == true) panes[0] = Console(task, title)
         else add(Console(task, title))
     }
 
     fun add(pane: Pane) {
         panes += pane
-        index = panes.lastIndex
+        select(panes.lastIndex)
     }
 
     fun show(m: Mobile, pc: String, terminal: Long, name: String) {
-        val at = panes.indexOfFirst { it is Far && it.pc == pc && it.terminal == terminal }
-        if (at < 0) add(Far(m, pc, terminal, name)) else index = at
+        val same = { pane: Pane -> pane is Far && pane.pc == pc && pane.terminal == terminal }
+        val at = panes.indexOfFirst(same)
+        if (at >= 0) select(at) else background.firstOrNull(same)?.let(::bring) ?: add(Far(m, pc, terminal, name))
     }
 
     fun close(at: Int) {
         if (panes.size < 2 || at !in panes.indices) return
         val next = if (index > at || index == panes.lastIndex) index - 1 else index
         index = next.coerceAtLeast(0)
-        panes.removeAt(at)
+        val gone = panes.removeAt(at)
+        if (gone.lasts) background += gone
         if (panes.size == 1) split = false
+        strip.tidy()
     }
 
     fun act(name: String) {
         when (name) {
             "ターミナルを追加" -> add(pane.more())
-            "前のターミナル" -> index = (index + panes.size - 1) % panes.size
-            "次のターミナル" -> index = (index + 1) % panes.size
+            "前のターミナル" -> select(strip.step(index, -1))
+            "次のターミナル" -> select(strip.step(index, 1))
             "ターミナルを分割" -> if (panes.size > 1) split = !split
             "ターミナルを閉じる" -> close(index)
         }
@@ -311,13 +348,16 @@ fun TerminalPage(m: Mobile, window: Window) {
     Column(Modifier.fillMaxSize().imePadding().testTag("terminal-page")) {
         Line(Modifier.fillMaxWidth().height(u(30)).bottomLine().padding(horizontal = s(2)), s(1)) {
             Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
-                terminal.panes.forEachIndexed { index, pane -> key(pane.id) { PaneTab(terminal, pane, index) } }
+                StripRow(m, terminal.strip, s(1)) { index -> terminal.panes.getOrNull(index)?.let { PaneTab(m, terminal, it, index) } }
                 Box(Modifier.height(u(26)), Alignment.Center) {
                     Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "ペインを追加", tag = "pane-add", place = { at ->
                         if (m.remote.pcs.isEmpty()) terminal.add(Console()) else m.layers.popup(at) { Places(m, terminal) }
                     }) {}
                 }
             }
+            if (terminal.background.isNotEmpty()) Btn(icon = "layers", fill = Fill.Ghost, size = Big.XS, tip = "バックグラウンド", tag = "pane-background", place = { at ->
+                m.layers.popup(at, Corner.TopRight) { Behind(m, terminal) }
+            }) {}
             if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = "分割", tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
             if (choices(m, terminal.pane).isNotEmpty()) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "操作", tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, terminal.pane), Corner.TopRight) }) {}
         }
@@ -375,6 +415,28 @@ private fun PcPlaces(m: Mobile, terminal: Terminal, pc: String, name: String) {
 }
 
 @Composable
+private fun Behind(m: Mobile, terminal: Terminal) = Popover(Modifier.width(u(260)), corner = Round.md) {
+    terminal.background.forEachIndexed { index, pane ->
+        key(pane.id) {
+            val name = pane.title.ifEmpty { "ペイン ${index + 1}" }
+            Line(gap = 0.dp) {
+                Box(Modifier.weight(1f)) {
+                    PlaceLine(pane.icon, name, "background:$index") {
+                        m.layers.closeMenus()
+                        terminal.bring(pane)
+                    }
+                }
+                Btn(icon = "power", fill = Fill.Ghost, size = Big.S, tip = "終了", tag = "background-end:$index") {
+                    m.layers.closeMenus()
+                    if (pane is Far) m.layers.confirm("ターミナルを終了", "PC の「$name」を終了します。動いているコマンドも止まります。", "終了する") { terminal.end(m, pane) }
+                    else terminal.end(m, pane)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PlaceLine(icon: String, text: String, tag: String, more: Boolean = false, run: (Rect) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Line(Modifier.fillMaxWidth().keep { bounds = it }.press(tag, active = C.accent, corner = Round.md) { run(bounds) }.heightIn(min = s(9)).padding(horizontal = s(2)), s(2.5f)) {
@@ -406,7 +468,8 @@ private fun choices(m: Mobile, pane: Console): List<Choice> = if (pane.empty) em
 )
 
 @Composable
-private fun PaneTab(terminal: Terminal, pane: Pane, index: Int) {
+private fun PaneTab(m: Mobile, terminal: Terminal, pane: Pane, index: Int) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     val on = index == terminal.index
     val tint = if (on) C.foreground else C.mutedText
     val many = terminal.panes.size > 1
@@ -416,7 +479,7 @@ private fun PaneTab(terminal: Terminal, pane: Pane, index: Int) {
     Line(
         Modifier.height(if (many) u(26) else u(30) - 1.dp).then(if (lit) Modifier.sheetEdge(C.border, corner) else Modifier)
             .clip(RoundedCornerShape(topStart = corner, topEnd = corner))
-            .semantics { selected = on }.press("pane:$index", name, base = if (lit) C.accent else Color.Transparent, active = C.pressed) { terminal.index = index }
+            .keep { bounds = it }.semantics { selected = on }.press("pane:$index", name, base = if (lit) C.accent else Color.Transparent, active = C.pressed, hold = { m.layers.menu(bounds, terminal.strip.choices(m, pane.id), Corner.Free) }) { terminal.select(index) }
             .then(if (lit) Modifier.sheetMark(C.primary) else Modifier)
             .padding(start = if (many) s(2) else s(1), end = s(1)),
         s(1),
