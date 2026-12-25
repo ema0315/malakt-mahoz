@@ -4,7 +4,9 @@ on:
     branches: [main]
     paths:
       - crates/mobile/**
+      - crates/ai/**
       - crates/core/**
+      - crates/link/**
       - crates/home-icons/**
       - Cargo.lock
       - .github/workflows/ios.yml

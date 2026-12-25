@@ -1722,8 +1722,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func shortcutProposal() async throws {
         try await errands("echo")
         let proposal = "{\"tool\":\"delete_task\",\"args\":\(line(["id": task]))}"
-        let proposed = await fault { try await m.errand(bot, proposal) { _ in } }
-        check(proposed == "bot の変更案が承認を待っています。アプリの会話で確認してください", "change that waits: \(proposed)")
+        let proposed = await fault { try await m.errand(bot, proposal, within: 5) { _ in throw Failure("x9d3") } }
+        check(proposed == "bot が許可を待っています。アプリで確認してください", "change that waits: \(proposed)")
+        for talk in m.talks.values where talk.asks != nil { talk.decide("deny") }
         check(!(await sheet(task)).isEmpty, "task kept behind a shortcut")
     }
 
@@ -1955,7 +1956,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func propose(_ talk: Talk, _ tool: String, _ id: String) async {
         talk.send("{\"tool\":\"\(tool)\",\"args\":\(line(["id": id]))}")
-        await wait("proposal", 120) { !talk.running }
+        await wait("question or answer", 120) { talk.asks != nil || !talk.running }
     }
 
     private func left(_ id: String) async -> Bool { (try? await m.read(screen("list", ["scope": "all"])).rows("rows").contains { $0.selfID == id }) == true }
@@ -1970,25 +1971,25 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let talk = try await talking("echo")
         await propose(talk, "delete_task", made)
         check(await left(made), "task kept until it is allowed")
-        await tap("このチャットでは常に許可")
+        await tap("pc-always")
         await wait("task deleted after it was allowed") { let kept = await left(made); return !talk.running && !kept }
         settledAnswer(talk, "the change")
         await propose(talk, "delete_task", next)
-        await wait("task deleted without asking again") { await !left(next) }
+        await wait("task deleted without asking again") { let kept = await left(next); return !talk.running && !kept }
         settledAnswer(talk, "the change without asking")
         await propose(talk, "delete_ai_bot", m.base.text("mainBotId"))
-        await seek("このチャットでは常に許可")
+        await seek("pc-always")
     }
 
     private func refused() async throws {
         let other = try await act("new_bot").selfID
         let talk = try await talking("echo")
         await propose(talk, "delete_ai_bot", other)
-        await seek("このチャットでは常に許可")
+        await seek("pc-always")
         await capture("confirm")
         check(m.shell.rows("bots").contains { $0.selfID == other }, "another kind is asked again")
-        await tap("拒否")
-        await wait("refused") { !talk.running && talk.pending == nil }
+        await tap("pc-deny")
+        await wait("refused") { !talk.running && talk.asks == nil }
         settledAnswer(talk, "the refusal")
         check(m.shell.rows("bots").contains { $0.selfID == other }, "bot kept after the refusal")
     }
@@ -2013,7 +2014,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.addWindow(Place("timer"))
         await wait("page the bot moved to", 60) { asked.place == Place("list", "all") }
         check(m.window.place == Place("timer"), "window opened after the question")
-        await wait("answer after moving", 60) { !talk.running && talk.history.last?.text("kind") == "bot" }
+        await wait("answer after moving", 60) { !talk.running && talk.history.last?.text("kind") == "choices" }
         m.closeWindow(m.active)
         await wait("window of the bot") { m.window === asked }
         await capture("moved")
@@ -3155,8 +3156,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("agent refused to a phone that only views", 60) { talk.fault == "このスマホは閲覧のみです" }
         _ = try await stage("edit")
         m.drafts[talk.draft] = ""
-        try await put("settings", "", "AiEffort", "")
-        try await m.load()
+        Seat(m: m).effort("default")
+        await wait("usual depth") { Seat(m: m).served().effort == "default" }
     }
 
     private func steady(_ talk: Talk) async {

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use gpui_kit::*;
-use malakt_mobile::link::host::Line;
+use malakt_link::host::Line;
 use serde_json::{json, Value};
 
 use super::Remote;

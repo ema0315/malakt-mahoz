@@ -7,15 +7,15 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_ai::api::{self, Group};
 use malakt_ai::tools;
-use malakt_core::{Actor, Id, Store};
+use malakt_core::{Id, Store};
 pub use malakt_plugins::shelf::{
     load, read_settings, save_approved, save_dirs, values, SETTING_APPROVED, SETTING_DEFAULT,
     SETTING_DIRS,
 };
 use malakt_plugins::{
-    run_export, Folder, Found, OfferedTool, Outcome, Permission, Place, Request, Source, ENV_DIRS,
+    permit, run::start, run::Asked, Folder, OfferedTool, Outcome, Permission, Place, Request,
+    Source, ENV_DIRS,
 };
 pub use malakt_plugins::{Approval, Plugins, State};
 use serde_json::{json, Value};
@@ -77,8 +77,7 @@ pub fn mcp_call(
         Ok(hash) => hash,
         Err(error) => return failed(error),
     };
-    let permissions = found.manifest.permissions.clone();
-    if read_only && permissions.contains(&Permission::Write) {
+    if read_only && found.manifest.allows(Permission::Write) {
         return Some(Err(McpRefused::ReadOnly));
     }
     let settings = match values(store, found) {
@@ -88,7 +87,7 @@ pub fn mcp_call(
     let input = json!({"tool": tool, "args": args, "settings": settings});
     let run = |store: &mut Store| {
         let tool = malakt_plugins::EXPORT_TOOL;
-        let text = run_in(store, found, &approved, tool, &input, &permissions)?;
+        let text = permit::run_in(store, found, &approved, tool, &input)?;
         malakt_plugins::tool_result(&text)
     };
     let result = if read_only {
@@ -102,74 +101,7 @@ pub fn mcp_call(
     Some(result.map_err(McpRefused::Failed))
 }
 
-pub(crate) fn run_in(
-    store: &mut Store,
-    found: &Found,
-    approved: &str,
-    export: &'static str,
-    input: &Value,
-    permissions: &[Permission],
-) -> Result<String, String> {
-    let people = store.people().map_err(|e| e.to_string())?;
-    let author = people.into_iter().find(|p| p.is_self).map(|p| p.id);
-    let actor = Actor::plugin(&found.manifest.name);
-    malakt_plugins::run_here(found, approved, export, input, |tool, args| {
-        allowed_call(tool, args, permissions)?;
-        let write = tools::writes(tool);
-        if write {
-            store.undo_mark().map_err(|e| e.to_string())?;
-        }
-        let result = store.acting(actor.clone(), |store| {
-            tools::execute(store, author.as_deref(), tool, args)
-        });
-        if write {
-            store.undo_mark().map_err(|e| e.to_string())?;
-        }
-        result
-    })
-}
-
-fn allowed_call(tool: &str, args: &Value, permissions: &[Permission]) -> Result<(), String> {
-    allowed(tool, permissions)?;
-    if tools::reads_image_file(tool, args) {
-        return Err(format!(
-            "{tool} で画像ファイルを読むことは、プラグインからはできません"
-        ));
-    }
-    Ok(())
-}
-
-pub fn allowed(tool: &str, permissions: &[Permission]) -> Result<(), String> {
-    let Some(def) = api::tool(Group::Data, tool) else {
-        return Err(format!("{tool} というツールはありません"));
-    };
-    if def.in_app_only || def.local_files {
-        return Err(format!("{tool} はプラグインからは使えません"));
-    }
-    let need = if crate::mcp::reads(tool) {
-        Permission::Read
-    } else {
-        Permission::Write
-    };
-    if !permissions.contains(&need) {
-        return Err(format!(
-            "{tool} を使うには、plugin.toml の permissions に \"{}\" が要ります",
-            need.code()
-        ));
-    }
-    Ok(())
-}
-
 const POLL: std::time::Duration = std::time::Duration::from_millis(5);
-
-enum Msg {
-    Call(
-        String,
-        Value,
-        std::sync::mpsc::Sender<Result<String, String>>,
-    ),
-    Done(Result<String, String>),
-}
 
 #[derive(Debug, Clone)]
 pub enum Target {
@@ -379,7 +311,6 @@ impl MainView {
         plugin_id: &str,
         export: &'static str,
         input: Value,
-        read_only: bool,
         cx: &mut Context<Self>,
     ) -> Result<async_channel::Receiver<Result<String, String>>, String> {
         if !self.unlocked(cx) {
@@ -392,28 +323,8 @@ impl MainView {
             .clone();
         let name = plugin.manifest.name.clone();
         let approved = plugins.approved_hash(&plugin)?;
-        let mut permissions = plugin.manifest.permissions.clone();
-        if read_only {
-            permissions.retain(|p| *p == Permission::Read);
-        }
-        let (tx, rx) = std::sync::mpsc::channel::<Msg>();
-        let calls = tx.clone();
-        std::thread::Builder::new()
-            .name(format!("plugin {plugin_id}"))
-            .spawn(move || {
-                let call: malakt_plugins::CallTool = Box::new(move |name, args| {
-                    let (reply, answer) = std::sync::mpsc::channel();
-                    calls
-                        .send(Msg::Call(name.to_owned(), args.clone(), reply))
-                        .map_err(|_| "アプリのウィンドウが閉じられました".to_owned())?;
-                    answer
-                        .recv()
-                        .map_err(|_| "アプリのウィンドウが閉じられました".to_owned())?
-                });
-                let result = run_export(&plugin, &approved, export, &input, call);
-                let _ = tx.send(Msg::Done(result));
-            })
-            .map_err(|e| format!("プラグインを動かすスレッドを作れませんでした: {e}"))?;
+        let permissions = permit::granted(&plugin, export);
+        let rx = start(&plugin, &approved, export, &input)?;
         let (answer, answered) = async_channel::bounded(1);
         cx.spawn(async move |this, cx| {
             let mut done = None;
@@ -427,7 +338,7 @@ impl MainView {
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
                 };
                 match msg {
-                    Msg::Call(tool, args, reply) => {
+                    Asked::Call(tool, args, reply) => {
                         let result = this
                             .update(cx, |this, cx| {
                                 this.plugin_tool(&name, &permissions, &tool, &args, cx)
@@ -435,13 +346,13 @@ impl MainView {
                             .unwrap_or_else(|_| Err("アプリのウィンドウが閉じられました".into()));
                         let _ = reply.send(result);
                     }
-                    Msg::Done(result) => {
+                    Asked::Done(result) => {
                         done = Some(result);
                         break;
                     }
                 }
             }
-            let result = done.unwrap_or_else(|| Err("プラグインが途中で止まりました".into()));
+            let result = done.unwrap_or_else(|| Err(malakt_plugins::run::STOPPED.into()));
             let _ = answer.send(result).await;
         })
         .detach();
@@ -503,13 +414,13 @@ impl MainView {
             }
         };
         let input = serde_json::to_value(&request).map_err(|e| e.to_string())?;
-        let ran = self.launch_plugin(plugin_id, malakt_plugins::EXPORT, input, false, cx)?;
+        let ran = self.launch_plugin(plugin_id, malakt_plugins::EXPORT, input, cx)?;
         let (answer, answered) = async_channel::bounded(1);
         let title = command.title.clone();
         cx.spawn(async move |this, cx| {
             let result = match ran.recv().await {
                 Ok(result) => result.and_then(|text| malakt_plugins::run::outcome(&text)),
-                Err(_) => Err("プラグインが途中で止まりました".into()),
+                Err(_) => Err(malakt_plugins::run::STOPPED.into()),
             };
             let shown = this.update(cx, |this, cx| {
                 match &result {
@@ -567,29 +478,12 @@ impl MainView {
         if !self.unlocked(cx) {
             return Err("アプリがロックされています".into());
         }
-        allowed_call(tool, args, permissions)?;
-        let actor = Actor::plugin(plugin);
         self.db.update(cx, |db, cx| {
-            let author = db
-                .store
-                .people()
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .find(|p| p.is_self)
-                .map(|p| p.id);
-            let write = tools::writes(tool);
-            if write {
-                db.store.undo_mark().map_err(|e| e.to_string())?;
-            }
-            let result = db.store.acting(actor, |store| {
-                tools::execute(store, author.as_deref(), tool, args)
-            });
-            if write {
-                let marked = db.store.undo_mark();
+            let done = permit::call(&mut db.store, plugin, permissions, tool, args);
+            if tools::writes(tool) {
                 cx.notify();
-                marked.map_err(|e| e.to_string())?;
             }
-            result
+            done
         })
     }
 
@@ -1183,7 +1077,7 @@ pub fn run_tool_from_ai(
             view.update(cx, |this, cx| {
                 let settings = this.plugin_settings_of(&plugin, cx)?;
                 let input = json!({"tool": tool, "args": args, "settings": settings});
-                this.launch_plugin(&plugin, malakt_plugins::EXPORT_TOOL, input, false, cx)
+                this.launch_plugin(&plugin, malakt_plugins::EXPORT_TOOL, input, cx)
             })
         })
         .map_err(|_| "タスクのウィンドウが閉じられました".to_owned())?
@@ -1191,53 +1085,4 @@ pub fn run_tool_from_ai(
 
 pub fn outcome_json(outcome: &Outcome) -> String {
     json!({"notice": outcome.notice, "copied": outcome.copy}).to_string()
-}
-
-#[cfg(test)]
-mod tests {
-    use malakt_plugins::Permission;
-
-    use super::{allowed, allowed_call};
-
-    #[test]
-    fn plugins_call_only_the_tools_their_permissions_allow() {
-        let read = [Permission::Read];
-        let both = [Permission::Read, Permission::Write];
-        assert!(allowed("get_task", &read).is_ok());
-        assert!(allowed("list_tasks", &read).is_ok());
-        assert!(allowed("update_task", &read)
-            .unwrap_err()
-            .contains("\"write\""));
-        assert!(allowed("update_task", &both).is_ok());
-        assert!(allowed("pomodoro", &read).is_err());
-        assert!(allowed("get_task", &[Permission::Write]).is_err());
-        for tool in [
-            "add_attachment",
-            "add_schedule_attachment",
-            "run_shell",
-            "github_fetch",
-            "repo_fetch",
-        ] {
-            assert!(
-                allowed(tool, &both).unwrap_err().contains("使えません"),
-                "{tool}"
-            );
-        }
-        assert!(allowed("set_panels", &both)
-            .unwrap_err()
-            .contains("ありません"));
-        let dir = tempfile::tempdir().unwrap();
-        let image = dir.path().join("q7xk2mvp.svg");
-        std::fs::write(&image, "<svg/>").unwrap();
-        let bot =
-            |background: String| serde_json::json!({"id": "k3wz7pqd", "background": background});
-        assert!(allowed_call("update_ai_bot", &bot("tint".into()), &both).is_ok());
-        assert!(allowed_call(
-            "update_ai_bot",
-            &bot(format!("image:{}", image.display())),
-            &both
-        )
-        .unwrap_err()
-        .contains("プラグインからはできません"));
-    }
 }

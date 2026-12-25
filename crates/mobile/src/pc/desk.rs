@@ -1,5 +1,5 @@
-use crate::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
-use crate::link::{key_text, Key, Keys};
+use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
+use malakt_link::{key_text, Key, Keys};
 use serde_json::{json, Value};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};

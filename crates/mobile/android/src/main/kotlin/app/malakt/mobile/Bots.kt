@@ -97,7 +97,7 @@ private fun BotBody(m: Mobile, id: String) {
             Shades(m, bot.grid("shadows"))
         }
         Titled("吹き出し") { for (side in bot.rows("bubbles")) Balloons(m, side) }
-        Titled("AI") { Mind(m, m.talk(id), bot.text("model")) }
+        Titled("AI") { Mind(m, m.talk(id)) }
         Titled("毎日の声かけ") {
             val row = bot.obj("checkIn")
             Central(row.text("text"), tag = "bot-check-in", tip = "${row.text("name")}: ${row.text("text")}") { m.setMenu(it, row.rows("menu")) {} }
@@ -236,8 +236,8 @@ private fun Balloon(row: JSONObject, me: Boolean) {
 }
 
 @Composable
-private fun Mind(m: Mobile, talk: Talk, kept: String) {
-    val seat = Seat(m, talk, kept, m.mindKey(talk.bot))
+private fun Mind(m: Mobile, talk: Talk) {
+    val seat = Seat(m, talk, m.mindKey(talk.bot))
     val served = seat.served()
     val list = m.listed(served.own)
     val tuned = m.tuned(served)

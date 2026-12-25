@@ -9,43 +9,37 @@ repository.workspace = true
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [features]
-stage = ["dep:polling"]
+stage = ["malakt-link/host"]
 
 [dependencies]
 malakt-caldav.workspace = true
 malakt-ai = { path = "../ai", default-features = false, features = ["reach", "files"] }
 malakt-plugins = { path = "../plugins", default-features = false }
 url = "2"
-wasmi = {version = "0.46",default-features = false,features = ["std"]}
-wasmi_wasi = "0.46"
 shlex = "2"
 vt100 = "0.18.1"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 malakt-core.workspace = true
+malakt-link.workspace = true
+getrandom = "0.3"
 serde.workspace = true
 serde_json.workspace = true
 snow = "0.10.2"
-getrandom = "0.3"
 httparse = "1"
 if-addrs = "0.14"
 anyhow = "1"
 ureq = { version = "3", features = ["json"] }
 base64 = "0.22"
-polling = { version = "3", optional = true }
-p12-keystore = "0.4.2"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-
-[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
-polling = "3"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 
 [dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+p12-keystore = "0.4.2"
 image = { version = "0.25", default-features = false, features = ["png"] }
-regex = "1"
 serde_json = { workspace = true, features = ["preserve_order"] }
 wat = "1"
 tempfile = "3"

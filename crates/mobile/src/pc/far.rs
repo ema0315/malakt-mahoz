@@ -1,7 +1,6 @@
 use super::live::{Link, Live, Move};
 use super::whose::{self, Whose};
 use super::{connect, held, Pc, LIVE};
-use crate::link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
 use crate::native::{self, as_desktop, chat::work::Answer, console};
 use crate::screen::look::{home, CHECK, OWN_SCENE, SETTLE};
 use crate::screen::pick::for_home;
@@ -10,6 +9,7 @@ use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_core::notice::HIDDEN_NOTICE;
 use malakt_core::{new_id, now_ms, snapshot, Store};
+use malakt_link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -1119,7 +1119,7 @@ mod tests {
             "usage",
             "waiting",
         ];
-        let done_by_the_pc_itself = ["answer", "arrange", "review_proposal", "run_failed"];
+        let done_by_the_pc_itself = ["answer", "arrange", "run_failed"];
         let on_another_profile = ["import"];
         let sorted_by_the_pc_itself = ["route"];
         let drafts_of_an_old_version = ["resume"];

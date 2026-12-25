@@ -11,17 +11,18 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::compact::{short_count, ContextSize, Part};
 pub use malakt_ai::gauge::{
-    bill, billing, left_text, money, month_start, part_label, today, Bill, Billing, Gauge, Plan,
+    billing, left_text, money, month_start, part_label, today, Bill, Billing, Gauge, Plan,
     CONTEXT_LABEL, SHELL_LABEL,
 };
 use malakt_ai::gauge::{
-    counted, now_unix, read_prices, reset_label, spend_text, PRICES_FILE, SERVICES,
+    now_unix, read_prices, reset_label, spend_text, PriceList, PRICES_FILE, SERVICES,
 };
 use malakt_ai::keys::{self, Source};
 pub use malakt_ai::usage::asks_usage;
-use malakt_ai::usage::{self as meter, Meter, Prices, TalkFn, Tokens};
+use malakt_ai::usage::{self as meter, How, Meter, Reading, TalkFn, Tokens};
+pub use malakt_ai::usage::{GAP, SETTLE};
 use malakt_ai::Provider;
-use malakt_core::ai_usage::{Spent, UsageRow};
+use malakt_core::ai_usage::UsageRow;
 
 use crate::ai::{AiConfig, KeyState};
 use crate::fonts::MonoFont;
@@ -32,8 +33,6 @@ const fn px(value: f32) -> Pixels {
     gpui_kit::px(value * crate::UI_SCALE)
 }
 
-pub const GAP: Duration = Duration::from_secs(60);
-pub const SETTLE: Duration = Duration::from_secs(3);
 pub const RETRY_SHOWN: Duration = Duration::from_millis(600);
 
 const RECORDED_NOTE: &str = "usage.recorded";
@@ -45,13 +44,8 @@ const ASK_OPENED: &str = "opened";
 
 #[derive(Default)]
 struct Fetch {
-    meter: Option<Meter>,
-    error: Option<SharedString>,
-    note: Option<SharedString>,
-    at: Option<Instant>,
-    loading: bool,
-    again: bool,
-    later: Option<(Instant, Task<()>)>,
+    reading: Reading,
+    later: Option<Task<()>>,
 }
 
 pub struct Usage {
@@ -59,9 +53,7 @@ pub struct Usage {
     talk: Arc<TalkFn>,
     meters: HashMap<Plan, Fetch>,
     rows: HashMap<&'static str, Result<Vec<UsageRow>, SharedString>>,
-    prices: Option<Arc<Prices>>,
-    prices_loading: bool,
-    prices_error: Option<SharedString>,
+    prices: PriceList,
     codex_profile: Option<String>,
     _codex_watch: Option<Subscription>,
     agent_profiles: HashMap<Plan, Option<String>>,
@@ -90,9 +82,7 @@ pub fn init(config: AiConfig, cx: &mut App) {
         talk: Arc::new(meter::talk),
         meters: HashMap::new(),
         rows: HashMap::new(),
-        prices: None,
-        prices_loading: false,
-        prices_error: None,
+        prices: PriceList::default(),
         codex_profile: None,
         agent_profiles: HashMap::new(),
         credentials: Arc::new(|sign_in: &meter::SignIn, shell: &malakt_ai::shell::Shell| {
@@ -113,7 +103,7 @@ pub fn init(config: AiConfig, cx: &mut App) {
             };
             shared(cx).update(cx, |usage, cx| {
                 if usage.rows.contains_key(service) {
-                    usage.reload(service, cx);
+                    usage.reload(service, How::See, cx);
                     cx.notify();
                 }
             });
@@ -230,30 +220,21 @@ pub fn set_talk(talk: Arc<TalkFn>, cx: &mut App) {
 }
 
 pub fn record(service: &'static str, model: &str, tokens: Tokens, cx: &mut App) {
-    let spent = Spent {
-        input: tokens.input,
-        output: tokens.output,
-        cache_read: tokens.cache_read,
-        cache_write: tokens.cache_write,
-        reported: tokens.cost,
-    };
     let Some(usage) = present(cx) else {
         return;
     };
-    let written =
-        crate::db::shared(cx)
-            .read(cx)
-            .store
-            .add_ai_usage(&today(), service, model, &spent);
+    let written = meter::record(
+        &crate::db::shared(cx).read(cx).store,
+        service,
+        model,
+        &tokens,
+    );
     let recorded = written.is_ok();
     usage.update(cx, |usage, cx| {
         match written {
-            Ok(()) => usage.reload(service, cx),
+            Ok(()) => usage.reload(service, How::See, cx),
             Err(e) => {
-                usage.rows.insert(
-                    service,
-                    Err(format!("API 料金を記録できませんでした: {e}").into()),
-                );
+                usage.rows.insert(service, Err(e.into()));
             }
         }
         cx.notify();
@@ -280,31 +261,32 @@ impl Usage {
     }
 
     pub fn meter(&self, plan: Plan) -> Option<&Meter> {
-        self.meters.get(&plan).and_then(|f| f.meter.as_ref())
+        self.meters
+            .get(&plan)
+            .and_then(|f| f.reading.meter.as_ref())
     }
 
     pub fn meter_error(&self, plan: Plan) -> Option<SharedString> {
-        self.meters.get(&plan).and_then(|f| f.error.clone())
+        let reading = &self.meters.get(&plan)?.reading;
+        reading.fault.clone().map(Into::into)
     }
 
     pub fn meter_error_note(&self, plan: Plan) -> Option<SharedString> {
-        self.meters.get(&plan).and_then(|f| f.note.clone())
+        let reading = &self.meters.get(&plan)?.reading;
+        reading.note.clone().map(Into::into)
     }
 
     pub fn meter_loading(&self, plan: Plan) -> bool {
-        self.meters.get(&plan).is_some_and(|f| f.loading)
+        self.meters.get(&plan).is_some_and(|f| f.reading.loading)
     }
 
-    fn reload(&mut self, service: &'static str, cx: &mut Context<Self>) {
-        let rows = crate::db::shared(cx)
-            .read(cx)
-            .store
-            .ai_usage_since(service, &month_start())
-            .map_err(|e| format!("API 料金の記録を読めませんでした: {e}").into());
-        let unpriced = rows.as_ref().is_ok_and(|rows| rows.iter().any(counted));
+    fn reload(&mut self, service: &'static str, how: How, cx: &mut Context<Self>) {
+        let rows = meter::recorded(&crate::db::shared(cx).read(cx).store, service);
+        let rows = rows.map_err(SharedString::from);
+        let counted = rows.as_deref().unwrap_or_default();
+        let unpriced = self.prices.wants(counted, how);
         self.rows.insert(service, rows);
-        if unpriced && self.prices.is_none() && !self.prices_loading && self.prices_error.is_none()
-        {
+        if unpriced {
             self.load_prices(cx);
         }
     }
@@ -313,30 +295,25 @@ impl Usage {
         match self.rows.get(service) {
             None => Ok(None),
             Some(Err(e)) => Err(e.clone()),
-            Some(Ok(rows)) => match bill(rows, self.prices.as_deref(), &today()) {
-                Some(bill) => Ok(Some(bill)),
-                None => match &self.prices_error {
-                    Some(e) => Err(e.clone()),
-                    None => Ok(None),
-                },
-            },
+            Some(Ok(rows)) => self.prices.bill(rows, &today()).map_err(Into::into),
         }
+    }
+
+    fn wants(&self, plan: Plan, how: How) -> bool {
+        let reading = self.meters.get(&plan).map(|f| &f.reading);
+        reading.is_none_or(|reading| reading.wants(how, Instant::now()))
     }
 
     fn ensure(&mut self, billing: Billing, cx: &mut Context<Self>) {
         match billing {
             Billing::Plan(plan) => {
-                if self
-                    .meters
-                    .get(&plan)
-                    .is_none_or(|f| f.at.is_none() && !f.loading)
-                {
+                if self.wants(plan, How::See) {
                     self.read(plan, ASK_OPENED, Duration::ZERO, cx);
                 }
             }
             Billing::Api(service) => {
                 if !self.rows.contains_key(service) {
-                    self.reload(service, cx);
+                    self.reload(service, How::See, cx);
                     cx.notify();
                 }
             }
@@ -347,19 +324,12 @@ impl Usage {
     pub fn opened(&mut self, billing: Billing, cx: &mut Context<Self>) {
         match billing {
             Billing::Plan(plan) => {
-                let fresh = self
-                    .meters
-                    .get(&plan)
-                    .is_some_and(|f| f.loading || f.at.is_some_and(|at| at.elapsed() < GAP));
-                if !fresh {
+                if self.wants(plan, How::Open) {
                     self.read(plan, ASK_OPENED, Duration::ZERO, cx);
                 }
             }
             Billing::Api(service) => {
-                if self.prices.is_none() && !self.prices_loading {
-                    self.prices_error = None;
-                }
-                self.reload(service, cx);
+                self.reload(service, How::Open, cx);
                 cx.notify();
             }
             Billing::Free => {}
@@ -370,8 +340,7 @@ impl Usage {
         match billing {
             Billing::Plan(plan) => self.read(plan, ASK_RETRY, RETRY_SHOWN, cx),
             Billing::Api(service) => {
-                self.prices_error = None;
-                self.reload(service, cx);
+                self.reload(service, How::Retry, cx);
                 cx.notify();
             }
             Billing::Free => {}
@@ -394,7 +363,7 @@ impl Usage {
 
     fn read(&mut self, plan: Plan, ask: &str, shown: Duration, cx: &mut Context<Self>) {
         if self.asks(plan, ask, cx) {
-            self.meters.entry(plan).or_default().loading = true;
+            self.meters.entry(plan).or_default().reading.loading = true;
             cx.notify();
         } else {
             self.fetch(plan, shown, cx);
@@ -402,13 +371,13 @@ impl Usage {
     }
 
     fn tell(&self, plan: Plan, to: Option<u64>, cx: &mut Context<Self>) {
-        let Some(entry) = self.meters.get(&plan) else {
+        let Some(Fetch { reading, .. }) = self.meters.get(&plan) else {
             return;
         };
-        let told = match (&entry.error, &entry.meter) {
+        let told = match (&reading.fault, &reading.meter) {
             (Some(error), _) => serde_json::json!({
                 "plan": plan.name(),
-                "error": malakt_ai::fault(error, entry.note.as_deref().unwrap_or_default()),
+                "error": malakt_ai::fault(error, reading.note.as_deref().unwrap_or_default()),
             }),
             (None, meter) => serde_json::json!({ "plan": plan.name(), "meter": meter }),
         };
@@ -436,20 +405,12 @@ impl Usage {
     }
 
     fn took(&mut self, plan: Plan, read: Result<Meter, String>) {
+        let read = read.map_err(|e| {
+            let note = malakt_ai::shell::wsl_refusal_note_in(&e);
+            (malakt_ai::brief(&e).to_owned(), note.map(|n| n.to_owned()))
+        });
         let entry = self.meters.entry(plan).or_default();
-        entry.at = Some(Instant::now());
-        entry.loading = false;
-        match read {
-            Ok(meter) => {
-                entry.meter = Some(meter);
-                entry.error = None;
-                entry.note = None;
-            }
-            Err(e) => {
-                entry.error = Some(malakt_ai::brief(&e).to_owned().into());
-                entry.note = malakt_ai::shell::wsl_refusal_note_in(&e).map(|n| n.to_owned().into());
-            }
-        }
+        entry.reading.took(read, Instant::now());
     }
 
     fn soon(&mut self, plan: Plan, cx: &mut Context<Self>) {
@@ -457,31 +418,26 @@ impl Usage {
             return;
         }
         let entry = self.meters.entry(plan).or_default();
-        if entry.later.is_some() {
+        let Some(wait) = entry.reading.used(Instant::now()) else {
             return;
-        }
-        let wait = entry
-            .at
-            .map_or(SETTLE, |at| GAP.saturating_sub(at.elapsed()).max(SETTLE));
+        };
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |usage, cx| {
                 if let Some(entry) = usage.meters.get_mut(&plan) {
+                    entry.reading.due = None;
                     entry.later = None;
                 }
                 usage.fetch(plan, Duration::ZERO, cx);
             });
         });
-        entry.later = Some((Instant::now() + wait, task));
+        entry.later = Some(task);
     }
 
     fn fetch(&mut self, plan: Plan, shown: Duration, cx: &mut Context<Self>) {
-        let entry = self.meters.entry(plan).or_default();
-        if entry.loading {
-            entry.again = true;
+        if !self.meters.entry(plan).or_default().reading.begin() {
             return;
         }
-        entry.loading = true;
         cx.notify();
         let (config, talk) = (self.config.clone(), self.talk.clone());
         let credentials = self.credentials.clone();
@@ -505,7 +461,7 @@ impl Usage {
                 usage.took(plan, read);
                 usage.tell(plan, None, cx);
                 let entry = usage.meters.entry(plan).or_default();
-                if std::mem::take(&mut entry.again) {
+                if std::mem::take(&mut entry.reading.again) {
                     usage.fetch(plan, Duration::ZERO, cx);
                 }
                 cx.notify();
@@ -538,7 +494,7 @@ impl Usage {
     }
 
     fn load_prices(&mut self, cx: &mut Context<Self>) {
-        self.prices_loading = true;
+        self.prices.begin();
         let path = self.prices_path();
         let get = self.config.get.clone();
         cx.spawn(async move |this, cx| {
@@ -547,14 +503,7 @@ impl Usage {
                 .spawn(async move { read_prices(&path, &*get) })
                 .await;
             let _ = this.update(cx, |usage, cx| {
-                usage.prices_loading = false;
-                match loaded {
-                    Ok(prices) => {
-                        usage.prices = Some(Arc::new(prices));
-                        usage.prices_error = None;
-                    }
-                    Err(e) => usage.prices_error = Some(e.into()),
-                }
+                usage.prices.took(loaded);
                 cx.notify();
             });
         })
@@ -846,14 +795,7 @@ impl Watched {
                     gauge.loading = true;
                     return gauge;
                 };
-                gauge.meter = fetch.meter.clone();
-                gauge.fault = fetch.error.as_ref().map(ToString::to_string);
-                gauge.note = fetch.note.as_ref().map(ToString::to_string);
-                gauge.loading = fetch.loading || fetch.at.is_none();
-                gauge.again = fetch
-                    .later
-                    .as_ref()
-                    .map(|(at, _)| at.saturating_duration_since(Instant::now()).as_secs() + 1);
+                fetch.reading.show(&mut gauge, Instant::now());
             }
             Billing::Api(service) => {
                 match usage.bill(service) {
@@ -1049,7 +991,7 @@ impl Usage {
             Billing::Plan(plan) => self
                 .meters
                 .get(&plan)
-                .is_some_and(|f| f.at.is_some() || f.loading),
+                .is_some_and(|f| f.reading.at.is_some() || f.reading.loading),
             Billing::Api(service) => self.rows.contains_key(service),
             Billing::Free => true,
         }
@@ -1229,7 +1171,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
     match billing {
         Billing::Plan(plan) => {
             let fetch = usage.meters.get(&plan);
-            let loading = fetch.is_some_and(|f| f.loading);
+            let loading = fetch.is_some_and(|f| f.reading.loading);
             let Some(meter) = usage.meter(plan) else {
                 let body = body.child(head(provider.label().into(), None, None, cx));
                 return match usage.meter_error(plan) {

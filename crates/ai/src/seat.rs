@@ -20,7 +20,11 @@ pub fn model_key(provider: Provider) -> String {
 }
 
 pub fn effort_key(provider: Provider, model: &str) -> String {
-    format!("{}:{model}", provider.as_str())
+    level_key(provider.as_str(), model)
+}
+
+fn level_key(service: &str, model: &str) -> String {
+    format!("{service}:{model}")
 }
 
 pub fn listed_key(provider: Provider) -> String {
@@ -305,11 +309,15 @@ impl Seats {
     }
 
     pub fn effort_of(&self, provider: Provider, model: &str) -> Effort {
-        self.efforts
-            .get(&effort_key(provider, model))
-            .copied()
-            .filter(|_| provider.supports_effort())
-            .unwrap_or(Effort::Default)
+        match provider.supports_effort() {
+            true => self.level(provider.as_str(), model),
+            false => Effort::Default,
+        }
+    }
+
+    pub fn level(&self, service: &str, model: &str) -> Effort {
+        let kept = self.efforts.get(&level_key(service, model));
+        kept.copied().unwrap_or(Effort::Default)
     }
 
     pub fn choice_of(&self, provider: Provider, model: Option<&str>) -> Choice {
@@ -444,7 +452,11 @@ impl Seats {
     }
 
     pub fn keep_effort(&mut self, provider: Provider, model: &str, effort: Effort) {
-        let key = effort_key(provider, model);
+        self.keep_level(provider.as_str(), model, effort);
+    }
+
+    fn keep_level(&mut self, service: &str, model: &str, effort: Effort) {
+        let key = level_key(service, model);
         if effort == Effort::Default {
             self.efforts.remove(&key);
         } else {
@@ -459,9 +471,42 @@ impl Seats {
         model: &str,
         effort: Effort,
     ) -> Result<bool, String> {
+        self.save_level(store, provider.as_str(), model, effort)
+    }
+
+    pub fn save_level(
+        &mut self,
+        store: &mut Store,
+        service: &str,
+        model: &str,
+        effort: Effort,
+    ) -> Result<bool, String> {
         let mut next = self.clone();
-        next.keep_effort(provider, model, effort);
+        next.keep_level(service, model, effort);
         self.save_efforts(store, next.efforts)
+    }
+
+    pub fn bring_level(
+        &mut self,
+        store: &mut Store,
+        models: &[(String, String)],
+        effort: Effort,
+    ) -> Result<bool, String> {
+        let mut next = self.clone();
+        for (service, model) in models {
+            if !next.efforts.contains_key(&level_key(service, model)) {
+                next.keep_level(service, model, effort);
+            }
+        }
+        self.save_efforts(store, next.efforts)
+    }
+
+    pub fn bring_bots(&mut self, store: &mut Store, brought: Choices) -> Result<(), String> {
+        let mut all = self.bots.clone();
+        all.extend(brought);
+        put(store, BOTS, Some(&text(&all)))?;
+        self.bots = all;
+        Ok(())
     }
 
     fn save_efforts(
@@ -732,6 +777,25 @@ mod tests {
         let loaded = Seats::load(&store);
         assert!(!loaded.legacy_effort);
         assert_eq!(loaded.seats.last.effort, Effort::High);
+    }
+
+    #[test]
+    fn one_effort_brought_to_many_models_leaves_the_ones_already_chosen() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut seats = reopened(&store);
+        let place = |service: &str, model: &str| (service.to_owned(), model.to_owned());
+        seats
+            .save_level(&mut store, "custom", "q7xk2mvp", Effort::Low)
+            .unwrap();
+        let models = [place("custom", "q7xk2mvp"), place("claude", "y9fz3wqd")];
+        assert_eq!(
+            seats.bring_level(&mut store, &models, Effort::High),
+            Ok(true)
+        );
+        let again = reopened(&store);
+        assert_eq!(again.level("custom", "q7xk2mvp"), Effort::Low);
+        assert_eq!(again.effort_of(Provider::Claude, "y9fz3wqd"), Effort::High);
+        assert_eq!(again.level("claude", "m4rt8zkc"), Effort::Default);
     }
 
     #[test]

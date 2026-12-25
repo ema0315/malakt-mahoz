@@ -1,16 +1,14 @@
 mod channel;
 mod code;
 mod guest;
-#[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(any(feature = "host", not(any(target_os = "ios", target_os = "android"))))]
 pub mod host;
 pub mod knock;
-#[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
-pub mod serve;
 pub mod typed;
 
-pub(crate) use channel::UNKNOWN;
+pub use channel::UNKNOWN;
 pub use code::Code;
-pub(crate) use code::HEAD;
+pub use code::HEAD;
 pub use guest::{join, join_typed, Guest, Join, Joined, Said};
 
 use anyhow::{Context, Result};
@@ -120,7 +118,7 @@ fn near_of(found: &[(String, IpAddr)]) -> Vec<IpAddr> {
     out
 }
 
-pub(crate) fn neighbours() -> Vec<IpAddr> {
+pub fn neighbours() -> Vec<IpAddr> {
     around(&near_of(&interfaces()))
 }
 

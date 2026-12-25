@@ -836,15 +836,13 @@ open class NativeTest {
         fun ask(tool: String, id: String) {
             type("message", json("tool" to tool, "args" to json("id" to id)).toString())
             tap("送信")
-            until { !talk.running }
-            assertEquals("", talk.fault)
         }
         fun left() = ask(screen("list", "scope" to "all")).rows("rows").map { it.text("id") }
         ask("delete_task", tasks[0])
-        await("confirm-run")
+        await("pc-ask")
         assertTrue(tasks[0] in left())
         capture("confirm")
-        tap("このチャットでは常に許可")
+        tap("pc-always")
         until { !talk.running && tasks[0] !in left() }
         fun answered() {
             assertEquals("", talk.fault)
@@ -852,13 +850,13 @@ open class NativeTest {
         }
         answered()
         ask("delete_task", tasks[1])
-        until { tasks[1] !in left() }
+        until { !talk.running && tasks[1] !in left() }
         answered()
         ask("delete_ai_bot", other)
-        await("confirm-run")
+        await("pc-ask")
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
-        tap("拒否")
-        until { !talk.running && talk.pending == null }
+        tap("pc-deny")
+        until { !talk.running && talk.asks == null }
         answered()
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
     }
@@ -1554,7 +1552,7 @@ open class NativeTest {
         tap("choice:見当がつかぬ")
         until { m.window.place.kind != "bot" }
         capture("moved")
-        until { !talk.running && talk.history.last().text("kind") == "bot" }
+        until { !talk.running && talk.history.last().text("kind") == "choices" }
         assertEquals("", talk.fault)
         on { openChat(bot) }
         await("message")
@@ -2272,7 +2270,7 @@ open class NativeTest {
         on { lock() }
         assertTrue(m.base.obj("jobs").optBoolean("auto") && m.base.rows("services").isNotEmpty())
         stage("go")
-        until { !talk.running && talk.history.map { it.text("kind") } == listOf("time", "me", "bot", "tools", "bot") }
+        until { !talk.running && talk.history.map { it.text("kind") } == listOf("time", "me", "tools", "bot", "choices") }
         assertEquals("", talk.fault)
         assertTrue(m.locked)
         unlock()

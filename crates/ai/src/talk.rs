@@ -59,6 +59,8 @@ pub trait Line {
         Vec::new()
     }
 
+    fn checkpoint(&self, _turns: &[Turn], _squeezed: usize) {}
+
     fn awaits(&self) -> bool {
         false
     }

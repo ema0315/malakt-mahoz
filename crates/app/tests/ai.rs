@@ -4302,16 +4302,16 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
 
 struct AgentPc;
 
-impl malakt_mobile::link::host::Desk for AgentPc {
-    fn device(&self, _: &malakt_mobile::link::Key) -> Option<String> {
+impl malakt_link::host::Desk for AgentPc {
+    fn device(&self, _: &malakt_link::Key) -> Option<String> {
         Some("h3n07f".into())
     }
 
-    fn joining(&self, _: malakt_mobile::link::host::Joining) {}
+    fn joining(&self, _: malakt_link::host::Joining) {}
 
-    fn opened(&self, _: &malakt_mobile::link::host::Line) {}
+    fn opened(&self, _: &malakt_link::host::Line) {}
 
-    fn asked(&self, line: &malakt_mobile::link::host::Line, ask: Value) {
+    fn asked(&self, line: &malakt_link::host::Line, ask: Value) {
         let answer = match ask["do"].as_str() {
             Some("agent") => json!({"text": "吾輩は猫である。"}),
             _ => Value::Null,
@@ -4319,13 +4319,13 @@ impl malakt_mobile::link::host::Desk for AgentPc {
         line.answer(&ask, Ok(answer));
     }
 
-    fn closed(&self, _: &malakt_mobile::link::host::Line) {}
+    fn closed(&self, _: &malakt_link::host::Line) {}
 
     fn changed(&self) {}
 }
 
-fn agent_pc() -> (malakt_mobile::link::host::Host, Value) {
-    use malakt_mobile::link::{host, key_text, Keys};
+fn agent_pc() -> (malakt_link::host::Host, Value) {
+    use malakt_link::{host, key_text, Keys};
     let here = || vec![std::net::IpAddr::from([127, 0, 0, 1])];
     let keys = Keys::generate().unwrap();
     let port = host::free_port(host::port_for("dg2v5u"), here).unwrap();
@@ -4373,7 +4373,7 @@ fn a_chat_goes_on_between_the_desktop_and_the_phone(
     store
         .set_setting("mobile.pcs", Some(&json!([row]).to_string()))
         .unwrap();
-    let secret = malakt_mobile::link::Keys::generate().unwrap().text();
+    let secret = malakt_link::Keys::generate().unwrap().text();
     let ask = |bot: &Value, id: &Value, message: &str| {
         let chat = talk(bot, id);
         let mut values = chat["values"].clone();

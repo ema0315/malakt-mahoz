@@ -6,7 +6,7 @@ use malakt_ai::cursor::{self, Control};
 use malakt_ai::provider::{CatalogModel, Compat};
 use malakt_ai::shell::{self, Follow};
 use malakt_ai::{acp, keys, Effort, Provider};
-use malakt_mobile::link::host::Line;
+use malakt_link::host::Line;
 use serde_json::{json, Value};
 
 use super::tool::Key;

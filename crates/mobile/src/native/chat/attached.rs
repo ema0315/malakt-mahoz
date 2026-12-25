@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use malakt_ai::files::{self, FilePart, Shelf};
+use malakt_ai::wire::Turn;
 use malakt_core::{now_ms, Store};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -125,4 +126,19 @@ pub(super) fn carried(part: &FilePart) -> Option<Value> {
     let data = std::fs::read(&part.path).ok()?;
     let path = part.path.to_string_lossy();
     Some(json!({"name": part.name, "path": path, "data": files::base64(&data)}))
+}
+
+pub(super) fn turns(s: &Store, text: &str, files: &[Value]) -> Vec<Turn> {
+    let files = parts(&asked(s, "", files));
+    let files = (!files.is_empty()).then_some(Turn::Files(files));
+    files
+        .into_iter()
+        .chain([Turn::User(text.to_owned())])
+        .collect()
+}
+
+pub(super) fn restored(s: &Store, chat: &Value) -> Vec<Turn> {
+    malakt_core::chats::turns(chat)
+        .filter_map(|turn| Turn::restored(turn, |files| Some(parts(&asked(s, "", &files)))))
+        .collect()
 }

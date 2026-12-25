@@ -1,6 +1,6 @@
 use super::documents::Version;
-use crate::page::{self, direct, Draft, Wrote};
 use anyhow::{ensure, Context, Result};
+use malakt_ai::artifact::{self as page, direct, Draft, Wrote};
 use malakt_core::{artifact, commentlink, lock, tasklink, wslink, Store};
 use serde_json::{json, Value};
 use std::{fs::File, io::Write, path::Path};

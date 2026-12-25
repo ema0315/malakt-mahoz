@@ -1,7 +1,7 @@
 use super::{held, host_key, stops, Agent, Pc, STOPS};
-use crate::link::{neighbours, Guest, Keys, Said, PC_NEEDS_LOCK, UNKNOWN};
 use crate::screen::look::{CHECK, SETTLE};
 use anyhow::{ensure, Context, Result};
+use malakt_link::{neighbours, Guest, Keys, Said, PC_NEEDS_LOCK, UNKNOWN};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::IpAddr;

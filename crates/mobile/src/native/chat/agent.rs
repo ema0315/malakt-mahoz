@@ -244,9 +244,9 @@ pub(super) fn reply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::link::Keys;
     use crate::native::chat::{arrange, ask as say, job, open, stop};
     use crate::pc::desk::{alone, until, Far};
+    use malakt_link::Keys;
     use std::sync::atomic::Ordering;
     use std::sync::MutexGuard;
 

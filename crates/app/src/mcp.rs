@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use malakt_ai::tools;
 use malakt_core::access::{self, Denied};
 use malakt_core::Store;
+pub use malakt_plugins::permit::reads;
 use serde_json::{json, Value};
 
 pub const NAME: &str = "malakt-mahoz";
@@ -43,10 +44,6 @@ impl Refused {
             Refused::Denied(text) | Refused::Failed(text) => text,
         }
     }
-}
-
-pub fn reads(name: &str) -> bool {
-    name.starts_with("list_") || name.starts_with("get_")
 }
 
 const INSTRUCTIONS_HEAD: &str = "\

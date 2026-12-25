@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use gpui_kit::Global;
-use malakt_mobile::link::tailnet;
+use malakt_link::tailnet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

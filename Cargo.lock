@@ -6322,6 +6322,8 @@ dependencies = [
  "libc",
  "malakt-core",
  "malakt-term",
+ "p12-keystore",
+ "regex",
  "resvg 0.45.1",
  "roxmltree 0.20.0",
  "rustls",
@@ -6412,6 +6414,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "malakt-link"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "if-addrs",
+ "polling",
+ "serde_json",
+ "sha2 0.10.9",
+ "snow",
+]
+
+[[package]]
 name = "malakt-mahoz"
 version = "0.1.0"
 dependencies = [
@@ -6436,6 +6452,7 @@ dependencies = [
  "malakt-catch",
  "malakt-core",
  "malakt-guard",
+ "malakt-link",
  "malakt-media",
  "malakt-mobile",
  "malakt-passkey",
@@ -6492,10 +6509,9 @@ dependencies = [
  "malakt-ai",
  "malakt-caldav",
  "malakt-core",
+ "malakt-link",
  "malakt-plugins",
  "p12-keystore",
- "polling",
- "regex",
  "rustix 1.1.6",
  "rustls",
  "serde",
@@ -6508,8 +6524,6 @@ dependencies = [
  "ureq",
  "url",
  "vt100",
- "wasmi",
- "wasmi_wasi",
  "wat",
  "zip",
 ]
@@ -6532,13 +6546,17 @@ version = "0.1.0"
 dependencies = [
  "dirs 5.0.1",
  "extism",
+ "malakt-ai",
  "malakt-core",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "toml 0.8.23",
+ "wasmi",
+ "wasmi_wasi",
  "wasmtime",
+ "wat",
 ]
 
 [[package]]

@@ -7,7 +7,7 @@ use malakt_ai::keys::{self, KeyStore, Source};
 use malakt_ai::local;
 use malakt_ai::provider::Shape;
 use malakt_ai::Provider;
-use malakt_mobile::link::host::Line;
+use malakt_link::host::Line;
 use serde_json::{json, Map, Value};
 
 use super::{own, Remote};

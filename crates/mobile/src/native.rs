@@ -10,6 +10,7 @@ pub(crate) mod incoming;
 pub(crate) mod page_net;
 pub(crate) mod pages;
 pub(crate) mod runs;
+mod seat;
 mod settings;
 use malakt_ai::watched::Watch;
 use malakt_core::settings as saved;
@@ -60,6 +61,13 @@ pub enum Action {
     },
     Acp {
         values: Values,
+    },
+    Seat {
+        #[serde(default)]
+        standard: String,
+        #[serde(default)]
+        known: Vec<seat::Place>,
+        picked: Option<seat::Picked>,
     },
     ModelParam {
         provider: String,
@@ -194,14 +202,6 @@ pub enum Action {
         bot: String,
         updated: i64,
     },
-    ReviewProposal {
-        id: String,
-        bot: String,
-        expected: Value,
-        approve: bool,
-        #[serde(default)]
-        values: Values,
-    },
     Ask {
         original: Value,
         values: Values,
@@ -211,7 +211,6 @@ pub enum Action {
     },
     Steer {
         id: String,
-        bot: String,
         text: String,
         #[serde(default)]
         mark: String,
@@ -417,6 +416,14 @@ impl Action {
             Self::Models { values } => chat::services::models(&values)?,
             Self::LocalServers { values } => chat::services::servers(s, &values)?,
             Self::Acp { values } => chat::agent::models(s, &values)?,
+            Self::Seat {
+                standard,
+                known,
+                picked,
+            } => {
+                seat::save(s, &standard, known, picked)?;
+                json!({})
+            }
             Self::ModelParam {
                 provider,
                 model,
@@ -626,13 +633,6 @@ impl Action {
                 chat::react(s, &id, &bot, at, &emoji)?;
                 json!({})
             }
-            Self::ReviewProposal {
-                id,
-                bot,
-                expected,
-                approve,
-                values,
-            } => return chat::proposal::settle(s, &id, &bot, &expected, approve, &values),
             Self::Ask { original, values } => return chat::ask(s, original, values, &crate::web()),
             Self::Answer {
                 comment,
@@ -645,12 +645,11 @@ impl Action {
             }
             Self::Steer {
                 id,
-                bot,
                 text,
                 mark,
                 files,
                 routes,
-            } => return chat::steer(s, &id, &bot, &mark, &text, &files, routes),
+            } => return chat::steer(&id, &mark, &text, &files, routes),
             Self::Route { id, mark, values } => {
                 return chat::route(s, &id, &mark, &values, &crate::web())
             }
@@ -715,9 +714,7 @@ pub(crate) fn watch(s: &Store) -> malakt_core::Result<Watch> {
     Watch::read(s, on_desktop())
 }
 
-pub(crate) fn bot_model(id: &str) -> String {
-    format!("mobile.model.{id}")
-}
+pub(crate) use seat::earlier_model as bot_model;
 
 pub(crate) fn bot_daily(id: &str) -> String {
     format!("mobile.daily.{id}")
@@ -784,7 +781,7 @@ pub(crate) fn base(s: &Store) -> Result<Value> {
     Ok(json!({
         "clockAt":ends,
         "services":chat::services::listed(s).map_err(|e| invalid(&format!("{e:#}")))?,"agentAt":chat::agent::at(s).map_err(|e| invalid(&format!("{e:#}")))?,"jobs":chat::jobs(s)?,"autoLock":lock::phone_auto_after(s)?,
-        "effort":s.setting("mobile.ai.effort")?.unwrap_or_default(),
+        "seats":seat::shown(s)?,
         "arrange":switched(s, saved::ARRANGE)?,"track":switched(s, saved::TRACK)?,"mainBot":main.name,"mainBotId":main.id
     }))
 }

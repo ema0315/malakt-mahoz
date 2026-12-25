@@ -45,8 +45,6 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     var sent by mutableStateOf("")
         private set
     var fault by mutableStateOf("")
-    var output by mutableStateOf("")
-        private set
     var writing by mutableStateOf("")
     var steps by mutableStateOf(emptyList<JSONObject>())
         private set
@@ -74,9 +72,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     private var workspace = ""
     var routine = ""
         private set
-    private var always = emptySet<String>()
     private var fresh = false
-    private var made = emptyList<String>()
     private var job: Job? = null
     private var hearing: Job? = null
     private var round = 0
@@ -92,7 +88,6 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     val draft get() = if (thread != null) "chat:${thread.chat}/${thread.at}" else if (form?.rows("history").isNullOrEmpty()) "chat:$bot" else "chat:$id"
     val stamp get() = form?.text("stamp").orEmpty()
     val history get() = form?.rows("rows").orEmpty()
-    val pending get() = form?.optJSONObject("pending")
 
     private fun kept(name: String) = JSONObject(m.prefs.getString(name, null) ?: "{}")
 
@@ -136,10 +131,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         workspace = space
         routine = ""
         fresh = chat.isEmpty()
-        made = emptyList()
-        always = emptySet()
         fault = ""
-        output = ""
         opened.clear()
         editing = null
         edits.clear()
@@ -186,7 +178,6 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         form = null
         rows = emptyList()
         steps = emptyList()
-        output = ""
         sent = ""
         sentFiles = emptyList()
         if (shelf != from) shelves.remove(from)?.let { put(it.toList(), true) }
@@ -239,7 +230,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         val edit = Rewrite(at, said)
         edits.add(edit)
         rewritten(edit)
-        if (!running && pending == null) sendEdit()
+        if (!running) sendEdit()
     }
 
     private fun rewritten(edit: Rewrite) {
@@ -265,7 +256,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         val target = m.profile
         hearing = m.scope.launch {
             delay(2000)
-            if (chat == id && target == m.profile && !m.locked && !running && pending == null && served().config != null) start(hears = true) { "" }
+            if (chat == id && target == m.profile && !m.locked && !running && served().config != null) start(hears = true) { "" }
         }
     }
 
@@ -276,7 +267,6 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         this.workspace = workspace
         this.routine = routine
         pick = kept(key)
-        always = emptySet()
         fault = ""
         form = null
         start { form!!.obj("values").text("message") }
@@ -333,7 +323,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         val message = listOf(links, text.trim()).filter { it.isNotEmpty() }.joinToString("\n")
         if (message.isEmpty() && parts.isEmpty()) return
         m.drafts[draft] = ""
-        if (running || pending != null) {
+        if (running) {
             about = emptyList()
             later.add(Later(message, parts))
             offer()
@@ -356,7 +346,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     }
 
     fun pick(option: String) {
-        if (running || pending != null) return
+        if (running) return
         sent = option
         start { option }
     }
@@ -387,13 +377,12 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
                 while (target == m.profile) {
                     val next = later.firstOrNull { !it.taken } ?: break
                     try {
-                        val said = m.send(native("steer", "id" to id, "bot" to bot, "text" to next.text, "mark" to next.mark, "files" to next.files, "routes" to routes()), target)
+                        val said = m.send(native("steer", "id" to id, "text" to next.text, "mark" to next.mark, "files" to next.files, "routes" to routes()), target)
                         if (!said.optBoolean("taken")) break
                         next.taken = true
-                        if (said.optBoolean("kept") && target == m.profile) read()
                         moved(said)
                         if (said.optBoolean("routing")) route(next.mark, target)
-                        if (said.optBoolean("kept") || !said.optBoolean("shown", true)) later.remove(next)
+                        if (!said.optBoolean("shown", true)) later.remove(next)
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (failure: Exception) {
                         if (target == m.profile && !m.locked && later.remove(next)) {
@@ -430,7 +419,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         if (fault.isNotEmpty() || target != m.profile || m.locked) giveBack(target) else if (missed.isNotEmpty()) {
             catchUp()
             settled(target)
-        } else if (pending != null) offer() else if (edits.isNotEmpty()) sendEdit() else sendNext()
+        } else if (edits.isNotEmpty()) sendEdit() else sendNext()
     }
 
     private fun carry(from: String) {
@@ -509,8 +498,6 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         running = true
         since = System.currentTimeMillis()
         fault = ""
-        output = ""
-        made = emptyList()
         steps = emptyList()
         asks = null
         reacted = emptyList()
@@ -526,7 +513,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
                     if (hears) it.with("hears" to true) else if (edit != null) it.with("edit" to json("at" to edit.at, "text" to edit.text)) else it
                 }.with("files" to files)
                 watcher = m.scope.launch { watch(id) }
-                ask(original, target)
+                val news = ask(original, target)
                 watcher.cancel()
                 done = true
                 edits.remove(edit)
@@ -541,11 +528,8 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
                 reacted = emptyList()
                 writing = ""
                 rows = emptyList()
-                if (granted) {
-                    settle(true)
-                    follow(target)
-                }
                 m.load()
+                took(news)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 if (turn != round) return@launch
@@ -571,40 +555,19 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         }
     }
 
-    private val granted: Boolean
-        get() {
-            val asked = pending
-            return !m.mirrored && asked != null && (!asked.optBoolean("confirm") || asked.text("name") in always || m.base.obj("jobs").optBoolean("auto"))
-        }
-
     private fun asking(): Map<String, String> {
         val served = served()
         return fields(served, served.config ?: error("${served.name} の接続を設定してください"))
     }
 
-    private suspend fun ask(original: JSONObject, target: String) {
+    private suspend fun ask(original: JSONObject, target: String): JSONObject {
         val own = if (m.mirrored) emptyMap() else {
-            asking() + listOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy").associateWith { "true" } + ("bots" to m.ownChoices().toString())
+            asking() + listOf("include", "policy").associateWith { "true" } + ("bots" to m.ownChoices().toString())
         }
         val values = original.map("values") + own + ("message" to (original.optJSONObject("edit")?.text("text") ?: sent)) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
-        m.send(native("ask", "original" to original, "values" to values), target)
-    }
-
-    private suspend fun follow(target: String) {
-        while (!m.mirrored && target == m.profile) {
-            val original = checkNotNull(form).with("follow" to made)
-            val watcher = m.scope.launch { watch(id) }
-            try { ask(original, target) } finally { watcher.cancel() }
-            if (target != m.profile) return
-            read()
-            settlePick()
-            steps = emptyList()
-            asks = null
-            writing = ""
-            rows = emptyList()
-            if (!granted) return
-            settle(true)
-        }
+        val news = m.send(native("ask", "original" to original, "values" to values), target)
+        if (!m.mirrored) news.optJSONObject("github")?.let { m.github.keep(it, target) }
+        return news
     }
 
     private suspend fun watch(chat: String) {
@@ -668,50 +631,13 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         giveBack(m.profile)
     }
 
-    fun answer(approve: Boolean, keep: Boolean = false) {
-        if (running) return
-        if (keep) pending?.let { always = always + it.text("name") }
-        val target = m.profile
-        val turn = ++round
-        running = true
-        since = System.currentTimeMillis()
-        fault = ""
-        rows = emptyList()
-        job = m.scope.launch {
-            try {
-                settle(approve)
-                follow(target)
-                m.load()
-            }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { if (turn == round) fault = m.why(failure) }
-            finally {
-                m.remote.ease()
-                if (turn == round) {
-                    steps = emptyList()
-                    asks = null
-                    writing = ""
-                    rows = emptyList()
-                    running = false
-                    settled(target)
-                }
-            }
-        }
-    }
-
     private fun home() = m.windows.firstOrNull { window -> m.talks.any { (key, talk) -> talk === this && key.startsWith("${window.key}.") } }
 
-    private suspend fun settle(approve: Boolean) {
-        val done = m.send(native("review_proposal", "id" to id, "bot" to bot, "expected" to pending, "approve" to approve, "values" to m.github.values() + ("id" to id)))
-        output = done.text("output")
-        made = made + output
-        read()
-        if ("\"ticket\"" in output) history.lastOrNull { it.text("kind") == "tools" }?.let { opened.add(it.optInt("at")) }
-        m.load()
-        for (to in done.rows("goes")) {
+    private fun took(news: JSONObject) {
+        for (to in news.rows("goes")) {
             if (to.text("go") == "mind") minds = minds + to else home()?.let { m.wish(to, it) }
         }
-        for (job in done.rows("jobs")) m.arrange(job.text("id"), job.optBoolean("comment"))
+        for (job in news.rows("jobs")) m.arrange(job.text("id"), job.optBoolean("comment"))
     }
 }
 

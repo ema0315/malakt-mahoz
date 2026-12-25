@@ -70,7 +70,9 @@ pub fn judge(run: Run, call: Call) -> Verdict {
     if call.borrows && (nobody || call.relayed) {
         return Verdict::Refuse("ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください");
     }
-    let asks = asks(name, args) || call.borrows || (run.strict && removes(name));
+    let asks = (asks(name, args) && call.plugin_reads != Some(true))
+        || call.borrows
+        || (run.strict && removes(name));
     if !asks {
         return Verdict::Run;
     }

@@ -1,13 +1,15 @@
-mod runtime;
 use crate::manifest::{self, Manifest, Permission, FILE};
 use crate::native::ties;
 use anyhow::{bail, ensure, Context, Error, Result};
 use malakt_core::{Scope, Store, TaskFilter};
 use malakt_plugins::discover::Assets;
+use malakt_plugins::run::outcome;
 use malakt_plugins::shelf::{self, values, values_key, CHANGED};
-use malakt_plugins::{Found, OfferedTool, Plugins, ShelfChange, State};
+use malakt_plugins::{
+    column_values, field_markdown, permit, tool_result, Found, OfferedTool, Plugins, ShelfChange,
+    State, EXPORT_COLUMN, EXPORT_FIELD, EXPORT_TOOL,
+};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -18,20 +20,27 @@ type Values = BTreeMap<String, String>;
 type Files = Vec<(String, Vec<u8>)>;
 const MAX: u64 = 12 * 1024 * 1024;
 
-fn run(s: &mut Store, plugin: &Found, export: &str, input: Value, chat: bool) -> Result<Value> {
-    let Some(ties) = ties() else {
-        let wasm = plugin.code(&plugin.hash).map_err(Error::msg)?;
-        return runtime::run(s, &plugin.manifest, &wasm, export, input, chat);
+fn run(s: &mut Store, plugin: &Found, export: &str, input: Value) -> Result<Value> {
+    let text = match ties() {
+        Some(ties) => ties.run_plugin(s, &plugin.hash, export, &input),
+        None => permit::run_in(s, plugin, &plugin.hash, export, &input),
     };
-    let text = ties.run_plugin(s, &plugin.hash, export, &input);
     let text = text.map_err(Error::msg)?;
-    if text.trim().is_empty() {
-        return Ok(json!({}));
-    }
-    match serde_json::from_str(&text) {
-        Err(_) if export == "tool" => Ok(Value::String(text)),
-        said => Ok(said?),
-    }
+    let said = match export {
+        EXPORT_FIELD => {
+            field_markdown(&text).map(|markdown| json!({"markdown": markdown.unwrap_or_default()}))
+        }
+        EXPORT_COLUMN => column_values(&text).map(|values| json!({"values": values})),
+        EXPORT_TOOL => tool_result(&text)
+            .map(|text| serde_json::from_str(&text).unwrap_or(Value::String(text))),
+        _ => outcome(&text).map(|done| {
+            let parts = [("notice", done.notice), ("copy", done.copy)].into_iter();
+            parts
+                .filter_map(|(key, text)| Some((key.to_owned(), Value::String(text?))))
+                .collect()
+        }),
+    };
+    said.map_err(Error::msg)
 }
 
 fn read(mut file: impl Read, max: u64) -> Result<Vec<u8>> {
@@ -181,7 +190,12 @@ fn unpack(s: &mut Store, path: &Path) -> Result<()> {
             .id
             .clone()
     } else {
-        let (manifest, files) = package(&read(fs::File::open(path)?, MAX)?)?;
+        let data = read(fs::File::open(path)?, MAX)?;
+        ensure!(
+            malakt_core::attachment::hash_of(&data) == old,
+            "入れたあとに中身が変わっています"
+        );
+        let (manifest, files) = package(&data)?;
         let id = manifest.id;
         if plugins(s)?.plugin(&id).is_none() {
             let id = id.clone();
@@ -350,7 +364,7 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                         serde_json::from_str(get("args"))?
                     };
                 }
-                let run = |s: &mut Store| run(s, plugin, export, input, false);
+                let run = |s: &mut Store| run(s, plugin, export, input);
                 result = if m.allows(Permission::Write) && matches!(export, "command" | "tool") {
                     run(s)?
                 } else {
@@ -460,13 +474,9 @@ fn cells(
     let mut cells = BTreeMap::new();
     for batch in ids.chunks(48) {
         let input = json!({"column":column,"task_ids":batch,"settings":settings});
-        let out = s.read_only(|s| run(s, plugin, "column", input, false))??;
+        let out = s.read_only(|s| run(s, plugin, EXPORT_COLUMN, input))??;
         for id in batch.iter().filter_map(Value::as_str) {
             if let Some(cell) = out["values"][id].as_str().filter(|c| !c.is_empty()) {
-                ensure!(
-                    cell.chars().count() <= 200,
-                    "列の文字数が上限を超えています"
-                );
                 cells.insert(id.to_owned(), cell.to_owned());
             }
         }
@@ -476,13 +486,8 @@ fn cells(
 
 fn field(s: &mut Store, plugin: &Found, field: &str, id: &str, settings: &Value) -> Result<String> {
     let input = json!({"field":field,"task_id":id,"settings":settings});
-    let out = s.read_only(|s| run(s, plugin, "field", input, false))??;
-    let markdown = out["markdown"].as_str().unwrap_or_default();
-    ensure!(
-        markdown.chars().count() <= 100_000,
-        "フィールドの文字数が上限を超えています"
-    );
-    Ok(markdown.to_owned())
+    let out = s.read_only(|s| run(s, plugin, EXPORT_FIELD, input))??;
+    Ok(out["markdown"].as_str().unwrap_or_default().to_owned())
 }
 
 pub(super) fn details(s: &mut Store, kind: &str, id: &str) -> Result<Value> {
@@ -545,7 +550,7 @@ pub(super) fn invoke(s: &mut Store, name: &str, args: &Value, read_only: bool) -
     ensure!(!read_only || !write, "読み取り専用です");
     let settings = values(s, plugin).map_err(Error::msg)?;
     let input = json!({"tool":tool,"args":args,"settings":settings});
-    let run = |s: &mut Store| run(s, plugin, "tool", input, read_only);
+    let run = |s: &mut Store| run(s, plugin, EXPORT_TOOL, input);
     if write {
         run(s)
     } else {
@@ -557,44 +562,11 @@ pub(super) fn tool_label(s: &Store, name: &str) -> Option<String> {
     plugins(s).ok()?.tool_label(name)
 }
 
-pub(super) fn write_identity(s: &Store, name: &str) -> Result<(String, String)> {
-    let now = plugins(s)?;
-    let (plugin, _) = now
-        .tool(name)
-        .filter(|(p, _)| p.manifest.allows(Permission::Write))
-        .context("有効なプラグインがありません")?;
-    let hash = now.approved_hash(plugin).map_err(Error::msg)?;
-    let settings = values(s, plugin).map_err(Error::msg)?;
-    let digest = Sha256::digest(json!([hash, settings]).to_string());
-    Ok((plugin.manifest.name.clone(), format!("{digest:x}")))
-}
-
 fn chosen<'a>(plugins: &'a Plugins, args: &Value) -> Result<&'a Found> {
     let id = args["plugin_id"].as_str().context("plugin_id が必要です")?;
     plugins
         .plugin(id)
         .with_context(|| format!("プラグイン {id} が見つかりません"))
-}
-
-pub(super) fn target(s: &Store, args: &Value) -> Result<String> {
-    let now = plugins(s)?;
-    let name = chosen(&now, args)?.manifest.name.clone();
-    let part = |key: &str| args[key].as_str().map(str::to_owned);
-    let switch = args["enabled"]
-        .as_bool()
-        .map(|on| if on { "有効" } else { "無効" }.to_owned());
-    let part = part("command_id").or_else(|| part("setting_id")).or(switch);
-    Ok(part.map_or(name.clone(), |part| format!("{name}: {part}")))
-}
-
-pub(super) fn stamp(s: &Store, args: &Value) -> Result<Value> {
-    let now = plugins(s)?;
-    let plugin = chosen(&now, args)?;
-    Ok(json!([
-        plugin.hash,
-        now.state(plugin) == State::On,
-        values(s, plugin).map_err(Error::msg)?
-    ]))
 }
 
 pub(super) fn listed(s: &Store) -> Result<Value> {
@@ -687,8 +659,10 @@ mod folder_tests {
         let mut s = Store::open(dir.path().join("k3vn8rtc")).unwrap();
         let shelf = folder(&s).unwrap();
         fs::create_dir(&shelf).unwrap();
-        fs::write(shelf.join("h3nd8wzr.zip"), from_folder(&made).unwrap()).unwrap();
-        for name in ["h3nd8wzr", "bundled"] {
+        let data = from_folder(&made).unwrap();
+        let own = malakt_core::attachment::hash_of(&data);
+        fs::write(shelf.join(format!("{own}.zip")), data).unwrap();
+        for name in [own.as_str(), "bundled"] {
             fs::write(shelf.join(format!("{name}.enabled")), []).unwrap();
             let key = format!("mobile.plugin.{name}");
             s.set_setting(&key, Some(r#"{"due":false}"#)).unwrap();

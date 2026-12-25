@@ -944,7 +944,6 @@ fn settings_show_the_desktop_pages_and_keep_what_is_chosen() {
         ("TextZoom", "125"),
         ("DueFormat", "relative"),
         ("Download2", "yyyy/mm"),
-        ("AiEffort", "high"),
     ] {
         let key = row(&mut s, id)["field"].clone();
         act(

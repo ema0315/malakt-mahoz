@@ -1,7 +1,7 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use malakt_mobile::link::host::Line;
+use malakt_link::host::Line;
 use malakt_term::{style, Caret, Cell, Feed, Snapshot, Terminal};
 use serde_json::{json, Value};
 

@@ -372,6 +372,38 @@ fn a_chat_changed_elsewhere_is_read_again_before_the_next_message() {
 }
 
 #[test]
+fn a_reaction_put_elsewhere_during_an_answer_stays() {
+    let (rooms, mock, store) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    say(&rooms, SECOND);
+    until(&rooms, |state| state.writing == "m9z4q");
+    chats::react(&mut open(&store), CHAT, 1, "🎉").unwrap();
+    mock.answers(SECOND, reply(REPLY, &[]));
+    assert_eq!(ended(&rooms).rows[1].reactions, ["🎉"]);
+    let kept = saved(&store, CHAT);
+    assert_eq!(kept["notes"], json!([{"at": 1, "emoji": "🎉"}]));
+    assert_eq!(kept["items"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn the_same_reaction_put_here_and_elsewhere_during_an_answer_is_told_once() {
+    let (rooms, mock, store) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    say(&rooms, SECOND);
+    until(&rooms, |state| state.writing == "m9z4q");
+    chats::react(&mut open(&store), CHAT, 1, "🎉").unwrap();
+    rooms.react(CHAT, 1, "🎉").unwrap();
+    mock.answers(SECOND, reply(REPLY, &[]));
+    assert_eq!(ended(&rooms).rows[1].reactions, ["🎉"]);
+    let kept = saved(&store, CHAT);
+    assert_eq!(kept["notes"], json!([{"at": 1, "emoji": "🎉"}]));
+}
+
+#[test]
 fn a_follow_up_is_read_right_after_the_tools() {
     let (rooms, mock, _) = rooms();
     thinking(&rooms);
@@ -519,6 +551,51 @@ fn another_request_runs_in_parallel_as_a_thread_and_does_not_wait() {
 }
 
 #[test]
+fn every_message_to_a_parallel_chat_is_shown() {
+    let (rooms, mock, _) = rooms();
+    thinking(&rooms);
+    follow(&rooms, SECOND);
+    let id = follow(&rooms, THIRD);
+    rooms.waiting(CHAT, id, WaitingAct::Parallel).unwrap();
+    let state = waits(&rooms, id, WaitState::Parallel);
+    let branch = wait_of(&state, id).unwrap().chat.clone().unwrap();
+    until_in(&rooms, &branch, |state| state.writing == "m9z4q");
+    for text in ["薄暗いじめじめした所", "記憶している"] {
+        let sent = rooms.say(&branch, BOT, message(text), None).unwrap();
+        until_in(&rooms, &branch, |state| {
+            wait_of(state, sent.id.unwrap()).is_some_and(|own| own.state == WaitState::Queued)
+        });
+    }
+    let state = rooms.state(&branch).unwrap();
+    let said = [THIRD, "薄暗いじめじめした所", "記憶している"];
+    assert_eq!(texts(&state), said.map(|text| ("user", text)));
+    mock.answers(FIRST, reply(REPLY, &[]));
+}
+
+#[test]
+fn deleting_a_chat_ends_the_parallel_requests_of_its_threads() {
+    let (rooms, mock, _) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    let of = ThreadOf {
+        chat: CHAT.into(),
+        at: 1,
+    };
+    let thread = "t4hz9w";
+    rooms.say(thread, BOT, message(SECOND), Some(of)).unwrap();
+    until_in(&rooms, thread, |state| !state.writing.is_empty());
+    mock.with(|world| world.route = Some(Ok("NEW")));
+    let id = rooms.say(thread, BOT, message(THIRD), None).unwrap().id;
+    until_in(&rooms, thread, |state| {
+        wait_of(state, id.unwrap()).is_some_and(|own| own.state == WaitState::Parallel)
+    });
+    assert_eq!(rooms.running().len(), 2);
+    rooms.delete_chat(CHAT).unwrap();
+    assert!(rooms.running().is_empty());
+}
+
+#[test]
 fn a_parallel_request_of_a_thread_tells_its_result_to_the_thread() {
     let (rooms, mock, _) = rooms();
     say(&rooms, FIRST);
@@ -608,6 +685,22 @@ fn a_tool_waits_for_the_answer_and_always_is_not_asked_again() {
     let steps: Vec<_> = state.rows[1].steps.iter().map(|step| step.state).collect();
     assert_eq!(steps, [StepState::Denied, StepState::Done, StepState::Done]);
     assert_eq!(mock.with(|world| world.ran.len()), 2);
+}
+
+#[test]
+fn what_was_said_and_done_is_saved_while_the_answer_goes_on() {
+    let (rooms, mock, store) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(SECOND, &[("list_tasks", json!({}))]));
+    until(&rooms, |state| {
+        state.running && state.rows.len() == 3 && state.writing == "m9z4q"
+    });
+    let kept = saved(&store, CHAT);
+    assert_eq!(kept["items"][1]["t"], SECOND);
+    assert_eq!(kept["items"][2]["s"], "done");
+    assert_eq!(kept["turns"].as_array().unwrap().len(), 3);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
 }
 
 #[test]
@@ -740,6 +833,25 @@ fn a_rewritten_message_is_answered_again() {
     assert_eq!(texts(&state), rows);
     assert!(mock.sent()[1].contains("書き直したものです"));
     assert_eq!(saved(&store, CHAT)["items"][0]["ed"], true);
+}
+
+#[test]
+fn two_messages_rewritten_during_an_answer_are_both_told() {
+    let (rooms, mock, _) = rooms();
+    for text in [FIRST, SECOND] {
+        say(&rooms, text);
+        mock.answers(text, reply(REPLY, &[]));
+        ended(&rooms);
+    }
+    say(&rooms, THIRD);
+    until(&rooms, |state| state.writing == "m9z4q");
+    rooms.edit(CHAT, 0, SECOND).unwrap();
+    rooms.edit(CHAT, 2, "薄暗いじめじめした所").unwrap();
+    mock.answers(THIRD, reply(REPLY, &[]));
+    mock.answers(SECOND, reply(REPLY, &[]));
+    mock.answers("薄暗いじめじめした所", reply(REPLY, &[]));
+    ended(&rooms);
+    assert_eq!(mock.sent().len(), 5);
 }
 
 #[test]

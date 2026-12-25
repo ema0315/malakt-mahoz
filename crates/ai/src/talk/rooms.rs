@@ -33,6 +33,8 @@ const ALREADY_SENT: &str = "もう送った発言です";
 const ASK_OVER: &str = "もう終わった確認です";
 const CHANGED: &str = "会話が変わりました。開き直してください";
 const INTERRUPTED: &str = "中断しました";
+const OWN_KEYS: [&str; 7] = ["id", "bot", "items", "turns", "sq", "ctx", "ctxp"];
+const NOTES: &str = "notes";
 const MAX_EDIT_OLD_CHARS: usize = 400;
 const MAX_CANCELLED_CHARS: usize = 20;
 const MAX_RESULT_NOTE_CHARS: usize = 2000;
@@ -164,6 +166,7 @@ struct Asked {
 }
 
 struct Edit {
+    at: usize,
     old: String,
     new: String,
     place: String,
@@ -210,6 +213,22 @@ struct Inner {
 
 #[derive(Clone)]
 pub struct Rooms(Arc<Inner>);
+
+fn take_changes(own: &mut Map<String, Value>, old: &Value, new: &Value, skip: &[&str]) {
+    let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
+        return;
+    };
+    for key in old.keys().chain(new.keys()) {
+        let (was, now) = (old.get(key), new.get(key));
+        if was == now || own.get(key) != was || skip.contains(&key.as_str()) {
+            continue;
+        }
+        match now {
+            Some(now) => own.insert(key.clone(), now.clone()),
+            None => own.remove(key),
+        };
+    }
+}
 
 fn open<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
@@ -270,7 +289,7 @@ impl Room {
             }
         }
         if let Value::Object(mut rest) = chat {
-            for key in ["id", "bot", "items", "turns", "sq", "ctx", "ctxp"] {
+            for key in OWN_KEYS {
                 rest.remove(key);
             }
             room.rest = rest;
@@ -312,10 +331,50 @@ impl Room {
         chat
     }
 
+    fn take_changes_elsewhere(&mut self, id: &str, store: &dyn Keep) {
+        let (Some(old), Ok(Some(new))) = (&self.saved, store.chat(id)) else {
+            return;
+        };
+        if *old == new {
+            return;
+        }
+        let read = |chat: &str| serde_json::from_str::<Value>(chat);
+        let (Ok(old), Ok(new)) = (read(old), read(&new)) else {
+            return;
+        };
+        let items = |chat: &Value| chat["items"].as_array().cloned().unwrap_or_default();
+        let changes = items(&old).into_iter().zip(items(&new));
+        for (own, (old, new)) in self.items.iter_mut().zip(changes) {
+            if let Some(own) = own.as_object_mut() {
+                take_changes(own, &old, &new, &["un"]);
+            }
+        }
+        let skip = [&OWN_KEYS[..], &[NOTES]].concat();
+        take_changes(&mut self.rest, &old, &new, &skip);
+        let notes = |chat: &Value| chat[NOTES].as_array().cloned().unwrap_or_default();
+        let mut told = notes(&old);
+        told.extend(
+            self.rest
+                .get(NOTES)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        let more = notes(&new).into_iter().filter(|note| !told.contains(note));
+        let more: Vec<Value> = more.collect();
+        if !more.is_empty() {
+            let own = self.rest.entry(NOTES).or_insert_with(|| json!([]));
+            own.as_array_mut()
+                .into_iter()
+                .for_each(|own| own.extend(more.clone()));
+        }
+    }
+
     fn save(&mut self, id: &str, store: &dyn Keep) -> Result<(), String> {
         if self.items.is_empty() || (self.branch.is_some() && self.run.is_some()) {
             return Ok(());
         }
+        self.take_changes_elsewhere(id, store);
         let chat = self.json(id);
         let updated = now_ms();
         if let Some(of) = &self.thread {
@@ -447,7 +506,7 @@ impl Room {
     fn hears_later(&mut self) -> Vec<String> {
         let mut notes = std::mem::take(&mut self.notes);
         notes.extend(self.queue.take_notes());
-        let reacted = self.rest.remove("notes").unwrap_or_default();
+        let reacted = self.rest.remove(NOTES).unwrap_or_default();
         for one in reacted.as_array().into_iter().flatten() {
             let at = one["at"].as_u64().unwrap_or(u64::MAX) as usize;
             if let Some((reply, emoji)) = self.items.get(at).zip(one["emoji"].as_str()) {
@@ -604,7 +663,7 @@ impl Inner {
                 let own = new_id();
                 let mut branch = Room::new(&origin.bot);
                 branch.rest = origin.rest.clone();
-                branch.rest.remove("notes");
+                branch.rest.remove(NOTES);
                 branch.thread = origin
                     .shown
                     .get(&id)
@@ -615,6 +674,7 @@ impl Inner {
                     });
                 branch.branch = Some((chat.to_owned(), id));
                 origin.branches.insert(id, own.clone());
+                let said = branch.queue.renumber(said);
                 self.start_said(&mut branch, &own, said);
                 rooms.insert(own, branch);
                 None
@@ -875,7 +935,7 @@ impl Rooms {
         let added = chats::with_reactions(item, |list| chats::toggle_reaction(list, emoji));
         if reply {
             let note = json!({"at": at, "emoji": emoji});
-            let notes = room.rest.entry("notes").or_insert_with(|| json!([]));
+            let notes = room.rest.entry(NOTES).or_insert_with(|| json!([]));
             if let Some(notes) = notes.as_array_mut() {
                 notes.retain(|one| *one != note);
                 if added {
@@ -892,7 +952,7 @@ impl Rooms {
     pub fn answer_reactions(&self, chat: &str, place: &str) -> Result<bool, String> {
         let mut rooms = open(&self.0.rooms);
         let room = self.0.room(&mut rooms, chat, None)?;
-        let notes = room.rest.get("notes").and_then(Value::as_array);
+        let notes = room.rest.get(NOTES).and_then(Value::as_array);
         if room.run.is_some() || notes.is_none_or(Vec::is_empty) {
             return Ok(false);
         }
@@ -931,10 +991,11 @@ impl Rooms {
         if let Some(ahead) = ahead {
             text.clone_into(&mut ahead.text);
         } else if !said.is_some_and(|id| room.queue.edit(id, text)) {
-            let before = room.edits.iter().position(|edit| edit.new == old);
-            let old = before.map_or(old, |at| room.edits.remove(at).old);
+            let before = room.edits.iter().position(|edit| edit.at == at);
+            let old = before.map_or(old, |first| room.edits.remove(first).old);
             if old != text {
                 room.edits.push(Edit {
+                    at,
                     old,
                     new: text.to_owned(),
                     place: room.place.clone(),
@@ -953,11 +1014,16 @@ impl Rooms {
         let gone = self.0.store.delete(chat)?;
         let mut ids: Vec<String> = gone.into_iter().map(|thread| thread.id).collect();
         ids.push(chat.to_owned());
-        let branches = rooms.iter().filter(|(_, room)| {
-            let branch = room.branch.as_ref();
-            branch.is_some_and(|(origin, _)| origin == chat)
-        });
-        ids.extend(branches.map(|(id, _)| id.clone()));
+        let mut at = 0;
+        while let Some(gone) = ids.get(at).cloned() {
+            let branches = rooms.iter().filter(|(id, room)| {
+                let branch = room.branch.as_ref();
+                branch.is_some_and(|(origin, _)| *origin == gone) && !ids.contains(id)
+            });
+            let branches: Vec<String> = branches.map(|(id, _)| id.clone()).collect();
+            ids.extend(branches);
+            at += 1;
+        }
         ids.retain(|id| match rooms.remove(id) {
             Some(mut room) => {
                 room.halt();

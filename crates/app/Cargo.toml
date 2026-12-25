@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 malakt-core.workspace = true
+malakt-link.workspace = true
 malakt-mobile = { path = "../mobile" }
 gpui-kit = "0.11.0"
 rodio = { version = "0.21", default-features = false, features = ["playback", "wav", "mp3", "vorbis", "flac"] }
