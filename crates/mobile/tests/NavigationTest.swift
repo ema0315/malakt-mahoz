@@ -2101,10 +2101,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("setting for notices of pages") { m.base.obj("jobs").text("notices").contains("const ON = true;") }
         check(button("switch:AiCatchOs") == nil, "notices of other apps")
         try await ring("q5m38g.example", true)
+        await wait("notice without a rule") { (try? await m.read(screen("caught")).rows("rows").first?.text("title")) == first }
         try await ring("q7xk2mvp.example", true)
-        await wait("caught notice") { (try? await m.read(screen("caught")).rows("rows").first?.text("title")) == first }
-        check(try await m.read(screen("caught")).rows("rows").count == 1, "notice of a frame in the page")
-        guard let caught = try await m.read(screen("caught")).rows("rows").first?.selfID else { throw Failure("caught") }
+        await wait("caught notice") { (try? await m.read(screen("caught")).rows("rows").contains { $0.flag("held") && $0.text("title") == first }) == true }
+        check(try await m.read(screen("caught")).rows("rows").count == 2, "notice of a frame in the page")
+        guard let caught = try await m.read(screen("caught")).rows("rows").first(where: { $0.flag("held") })?.selfID else { throw Failure("caught") }
         await tap("caught:" + caught)
         let draft = Talk.draftKey(m.base.text("mainBotId"), "")
         await wait("answer to the notice") { m.window.place.kind == "bot" && m.drafts[draft].contains(first) }
