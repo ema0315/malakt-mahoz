@@ -535,7 +535,7 @@ open class NativeTest : Screens() {
         await("drop:$place")
         type("message", "q7xk2m $comment")
         await("drop:$comment")
-        val talk = m.talk(m.base.text("mainBotId"))
+        val talk = m.talk(mainBot())
         assertEquals("q7xk2m", m.drafts[talk.draft])
         capture("attached")
         on {
@@ -811,7 +811,7 @@ open class NativeTest : Screens() {
 
     private fun echoing(): Talk {
         answering("echo")
-        return chatOf(m.base.text("mainBotId"))
+        return chatOf(mainBot())
     }
 
     private fun askFor(tool: String, id: String) {
@@ -871,7 +871,7 @@ open class NativeTest : Screens() {
 
     @Test fun aMessageIsRewrittenInItsBubbleAndTheReadingPlaceIsKept() {
         answering("react")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         await("message")
         for (text in listOf("q7xk2m", "k92cvb")) say(bot, List(24) { text }.joinToString("\n"))
@@ -909,7 +909,7 @@ open class NativeTest : Screens() {
 
     @Test fun aMessageHasItsOwnThreadBesideTheChat() {
         answering("cat")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         await("message")
         say(bot, "q7xk2m")
@@ -941,7 +941,7 @@ open class NativeTest : Screens() {
 
     @Test fun aSentMessageLeavesTheFieldThoughTheKeyboardStillMovesTheCaret() {
         answering("cat")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         type("message", "q7xk2m")
         val field = ui.onNodeWithTag("message").fetchSemanticsNode().config
@@ -986,7 +986,7 @@ open class NativeTest : Screens() {
 
     @Test fun aModelIsChosenForOneChatAndGoesToTheJobsOfItsBot() {
         answering("cat")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         say(bot, NAMELESS)
         val first = m.talk(bot).id
@@ -1012,7 +1012,7 @@ open class NativeTest : Screens() {
 
     @Test fun theChatOpenedLastStaysWhenAnEarlierOneIsReadLate() {
         answering("cat")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         say(bot, NAMELESS)
         val first = m.talk(bot).id
@@ -1153,7 +1153,7 @@ open class NativeTest : Screens() {
     }
 
     @Test fun theIconAndTheColorOfABotAreMarkedAndSavedWhenPicked() {
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         fun saved() = ask(screen("bot", "id" to bot)).let { it.text("icon") to it.text("color") }
         on { settings("AiBots", bot) }
         tap("bot-icon")
@@ -1346,7 +1346,7 @@ open class NativeTest : Screens() {
 
     @Test fun onlyTheServiceTheModelAndTheEffortAreBelowTheMessage() {
         answering("cat")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         ui.onNodeWithTag("service").assertIsDisplayed()
         ui.onNodeWithTag("model").assertIsDisplayed()
@@ -1366,7 +1366,7 @@ open class NativeTest : Screens() {
         ready()
         stage("hold")
         answering("hold")
-        val talk = chatOf(m.base.text("mainBotId"))
+        val talk = chatOf(mainBot())
         type("message", CAT)
         tap("送信")
         until { talk.writing == "名前は" }
@@ -1457,7 +1457,7 @@ open class NativeTest : Screens() {
     }
 
     @Test fun thePlacesToAttachFromAreShown() {
-        chatOf(m.base.text("mainBotId"))
+        chatOf(mainBot())
         tap("ファイルを添付")
         await("menu:写真")
         capture("attach-menu")
@@ -1465,7 +1465,7 @@ open class NativeTest : Screens() {
     }
 
     @Test fun anAttachedFileIsTakenOff() {
-        val talk = chatOf(m.base.text("mainBotId"))
+        val talk = chatOf(mainBot())
         attach(talk, aPicture(), aText(), written("p4r7wd.txt") { it.write("とんと見当がつかぬ".toByteArray()) })
         ui.onAllNodesWithTag("ファイルを外す").onLast().performClick()
         until { talk.files.size == 2 }
@@ -1476,7 +1476,7 @@ open class NativeTest : Screens() {
 
     @Test fun attachedFilesStayWithTheirChat() {
         answering("cat")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         val talk = chatOf(bot)
         say(bot, CAT)
         val kept = talk.id
@@ -1496,7 +1496,7 @@ open class NativeTest : Screens() {
 
     @Test fun picturesAndFilesAreSentWithAMessage() {
         answering("cat")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         val talk = chatOf(bot)
         attach(talk, aPicture(), aText())
         say(bot, CAT)
@@ -1555,7 +1555,7 @@ open class NativeTest : Screens() {
 
     @Test fun anAnswerIsShownWhileItIsWritten() {
         ready()
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         val talk = m.talk(bot)
         until { talk.form != null }
@@ -1610,7 +1610,7 @@ open class NativeTest : Screens() {
 
     @Test fun aChatShowsPartsToSelect() {
         answering("cat")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         say(bot, NAMELESS)
         ui.onAllNodesWithTag("said-bot").onFirst().performTouchInput { longClick(centerLeft + Offset(8f, 0f)) }
@@ -1623,7 +1623,7 @@ open class NativeTest : Screens() {
 
     @Test fun aBotOffersChoicesAndMovesTheScreen() {
         answering("offer")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         say(bot, CAT)
         val talk = m.talk(bot)
@@ -1642,7 +1642,7 @@ open class NativeTest : Screens() {
 
     @Test fun aBotNarrowsTheListOpensADialogAndChangesItsModel() {
         answering("offer")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         val talk = m.talk(bot)
         say(bot, "ニャーニャー泣いて")
@@ -1657,7 +1657,7 @@ open class NativeTest : Screens() {
 
     @Test fun aModelTheBotChoseStaysWhenTheAnswerIsStopped() {
         answering("offer")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         val talk = m.talk(bot)
         stage("hold")
@@ -1674,7 +1674,7 @@ open class NativeTest : Screens() {
 
     @Test fun aDialogTheBotOpensWithALockWaitsForTheOwner() {
         answering("offer")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on {
             authentication = mine to true
             verified(true)
@@ -1689,7 +1689,7 @@ open class NativeTest : Screens() {
 
     @Test fun aPluginTheBotTurnsOnWaitsForTheUser() {
         answering("offer")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         say(bot, "薄暗い")
         await("plugin-approve")
@@ -1701,7 +1701,7 @@ open class NativeTest : Screens() {
 
     @Test fun aBotMovesOnlyTheWindowItWasAskedIn() {
         answering("offer")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         say(bot, CAT)
         val talk = m.talk(bot)
@@ -1730,7 +1730,7 @@ open class NativeTest : Screens() {
 
     @Test fun reactionsOfTheBotAndTheUserAreShownAndKept() {
         answering("react")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         say(bot, CAT)
         val talk = m.talk(bot)
@@ -1772,7 +1772,7 @@ open class NativeTest : Screens() {
     }
 
     @Test fun servicesAreFoundByTheirGroup() {
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         tap("service")
         val (group, rows) = services().groupBy { it.text("group") }.entries.first { (name, rows) -> rows.none { name in it.text("name") } }
@@ -2433,7 +2433,7 @@ open class NativeTest : Screens() {
         until { m.base.obj("jobs").optBoolean("auto") }
         stage("hold")
         answering("offer")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         on { openChat(bot) }
         val talk = m.talk(bot)
         until { talk.form != null }
@@ -2591,7 +2591,7 @@ open class NativeTest : Screens() {
 
     @Test fun backgroundsReachTheBottomOfTheScreen() {
         for ((place, tag) in listOf(
-            Place("bot", m.base.text("mainBotId")) to "bot-page", Place("terminal") to "terminal-page", Place("timer") to "timer-page",
+            Place("bot", mainBot()) to "bot-page", Place("terminal") to "terminal-page", Place("timer") to "timer-page",
             Place("pomodoro") to "pomodoro-page",
         )) {
             on { window.go(place) }
@@ -2933,7 +2933,7 @@ open class NativeTest : Screens() {
     private fun aChatOfThePc(): Talk {
         havePc()
         val chat = stage("turns").text("chat")
-        val bot = m.base.text("mainBotId")
+        val bot = mainBot()
         until { ask(screen("chats", "q" to "")).rows("rows").any { it.text("id") == chat } }
         on { openChat(bot, chat) }
         await("choices")
