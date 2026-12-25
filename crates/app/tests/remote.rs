@@ -5093,12 +5093,18 @@ fn a_profile_of_the_pc_moves_to_the_phone_and_the_pc_keeps_its_data(cx: &mut Tes
         return;
     }
     let leaving = Leaving::new(cx);
+    let plugins = tempfile::tempdir().unwrap();
+    std::fs::create_dir(plugins.path().join("w5hk8d")).unwrap();
+    std::fs::write(plugins.path().join("w5hk8d/plugin.toml"), "k92cvb").unwrap();
+    std::env::set_var(malakt_plugins::ENV_DIRS, plugins.path());
     let turn = leaving.offered(cx);
     assert_eq!(leaving.away(), None);
     let said = leaving.take(cx, turn).unwrap();
     let profile = said["profile"].as_str().unwrap();
     let at = std::path::Path::new(&leaving.phone.path);
     let own = Store::open(at.with_file_name(format!("{profile}.sqlite3"))).unwrap();
+    let plugin = at.with_file_name(format!("{profile}.plugins/w5hk8d/plugin.toml"));
+    assert_eq!(std::fs::read_to_string(plugin).unwrap(), "k92cvb");
     let titles = |s: &Store| {
         let all = s
             .tasks(malakt_core::Scope::All, &malakt_core::TaskFilter::default())

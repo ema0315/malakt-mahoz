@@ -543,7 +543,7 @@ private let turnLimit = 120
             ("switch of a PC", mirrorSwitch), ("plugin on a PC", mirrorPlugin), ("messages of a PC", turnsShown), ("picture of a PC", turnsPicture), ("deleted task of a PC", turnsDeleted),
             ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
-            ("dropped PC", mirrorDropped), ("drafts beside a PC", mirrorDrafts),
+            ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
             ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
             ("Ctrl on a PC", pcCtrl), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
@@ -3244,6 +3244,62 @@ private let turnLimit = 120
         await wait("synced") { m.signal == "synced" }
         await capture("mirror-synced")
         await wait("online again") { m.signal == "online" }
+    }
+
+    private func takeOffered() async throws -> String {
+        let far = try await mirroredTasks()
+        _ = try await stage("offer")
+        await seek("take-yes")
+        return far
+    }
+
+    private func taken(_ far: String) async throws {
+        await wait("profile of the PC on the phone", 30) {
+            !m.mirrored && !m.locked && m.profiles[m.profile] == "g6r1nxkd" && m.layers.stack.isEmpty && !m.taker.busy
+        }
+        let own = m.profile
+        check(await titles().contains(first), "tasks taken from the PC")
+        check(try m.connections.read("option.claude.\(own)")?.token == "r5vbn8qk", "key taken from the PC")
+        check(m.profiles[far] == nil, "copy of the PC gone")
+        try await m.change(key, m.profiles[key] ?? "")
+        m.forgetProfile(own)
+    }
+
+    private func leftOnThePc(_ far: String) async {
+        await wait("answer on the PC") { (try? await stage("refused").flag("refused")) == true }
+        await wait("closed question") { m.layers.stack.isEmpty && !m.taker.busy }
+        check(m.mirrored && m.profile == far, "profile still on the PC")
+    }
+
+    private func takeDone() async throws {
+        let far = try await takeOffered()
+        await capture("take")
+        await tap("take-yes")
+        try await taken(far)
+    }
+
+    private func takeRefused() async throws {
+        let far = try await takeOffered()
+        await tap("take-no")
+        await leftOnThePc(far)
+    }
+
+    private func takeStopped() async throws {
+        let far = try await takeOffered()
+        _ = try await stage("hold")
+        await tap("take-yes")
+        await seek("take-stop")
+        await capture("take-running")
+        await tap("take-stop")
+        await leftOnThePc(far)
+        _ = try await stage("go")
+    }
+
+    private func takeAgain() async throws {
+        let far = try await takeOffered()
+        _ = try await stage("drop")
+        await tap("take-yes")
+        try await taken(far)
     }
 
     private func mirrorView() async throws {

@@ -118,7 +118,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     var finishing = ""
     val taker = Taker(this)
     var offered = 0
-    var finishedTaking = false
+    var triedTaking = 0
     val drafts = Drafts(app.noBackupFilesDir)
     val talks = mutableStateMapOf<String, Talk>()
     val shownMoves = mutableMapOf<String, Long>()
@@ -186,7 +186,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (fresh) {
             far = JSONObject()
             offered = 0
-            finishedTaking = false
+            triedTaking = 0
         }
         if (!mirrored || locked) return
         val target = profile

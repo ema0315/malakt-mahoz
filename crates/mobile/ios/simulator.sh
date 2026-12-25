@@ -1,25 +1,27 @@
 #!/bin/bash
 app=app.malakt.mobile
 version=$1
+least=$(cat "$(dirname "${BASH_SOURCE[0]}")/least")
+parts='def parts: split(".") | map(tonumber); def fits: (split(".") | .[0:1]) == [$version] and parts >= ($least | parts);
+  def held: .devices | to_entries[] | select(.key | contains(".iOS-")) | select(.key | split(".iOS-")[1] | gsub("-"; ".") | fits) | .value[];'
 own() {
   [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]
 }
 if own; then
   name=malakt-ci-$version
-  device=$(xcrun simctl list devices available -j | jq -r --arg name "$name" '[.devices[][] | select(.name == $name) | .udid][0] // empty')
+  device=$(xcrun simctl list devices available -j | jq -r --arg version "$version" --arg least "$least" --arg name "$name" "$parts"'
+    [held | select(.name == $name) | .udid][0] // empty')
   if [ -z "$device" ]; then
-    read -r runtime kind < <(xcrun simctl list runtimes available -j | jq -er --arg version "$version" '
-      [.runtimes[] | select(.platform == "iOS" and (.version | split(".")[0]) == $version)] | last
+    read -r runtime kind < <(xcrun simctl list runtimes available -j | jq -er --arg version "$version" --arg least "$least" "$parts"'
+      [.runtimes[] | select(.platform == "iOS" and (.version | fits))] | max_by(.version | parts)
         | .identifier + " " + ([.supportedDeviceTypes[] | select(.productFamily == "iPhone")] | reverse
           | sort_by(if .name | test(" [0-9]+e$") then 0 elif .name | test("Pro|Max|Plus|Air|SE|mini") then 2 else 1 end)
           | .[0].identifier)')
     device=$(xcrun simctl create "$name" "$kind" "$runtime")
   fi
 else
-  device=$(xcrun simctl list devices available -j | jq -er --argjson version "$version" '
-  [.devices | to_entries[] | select(.key | contains(".iOS-"))
-    | select((.key | split(".iOS-")[1] | split("-")[0] | tonumber) == $version)
-    | .value[] | select(.name | startswith("iPhone"))]
+  device=$(xcrun simctl list devices available -j | jq -er --arg version "$version" --arg least "$least" "$parts"'
+  [held | select(.name | startswith("iPhone"))]
     | sort_by(if .name | test(" [0-9]+e$") then 0 elif .name | test("Pro|Max|Plus|Air") then 2 else 1 end)
     | .[0].udid')
 fi

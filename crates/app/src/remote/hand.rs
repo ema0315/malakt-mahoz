@@ -486,7 +486,7 @@ impl Remote {
                     offer.line = Some(line.id);
                 }
                 let settings = malakt_plugins::shelf::read_settings(&self.db.read(cx).store)?;
-                let roots = malakt_plugins::folders(settings.use_default, &settings.dirs, None);
+                let roots = malakt_plugins::shelf::roots(&settings);
                 let roots: Vec<PathBuf> = roots.into_iter().map(|one| one.path).collect();
                 let kept = self.hand.packed.clone();
                 cx.background_executor()
