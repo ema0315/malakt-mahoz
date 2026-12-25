@@ -672,6 +672,22 @@ fn a_tool_waits_for_the_answer_and_always_is_not_asked_again() {
 }
 
 #[test]
+fn what_was_said_and_done_is_saved_while_the_answer_goes_on() {
+    let (rooms, mock, store) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(SECOND, &[("list_tasks", json!({}))]));
+    until(&rooms, |state| {
+        state.running && state.rows.len() == 3 && state.writing == "m9z4q"
+    });
+    let kept = saved(&store, CHAT);
+    assert_eq!(kept["items"][1]["t"], SECOND);
+    assert_eq!(kept["items"][2]["s"], "done");
+    assert_eq!(kept["turns"].as_array().unwrap().len(), 3);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+}
+
+#[test]
 fn a_parallel_request_asks_on_the_chat_it_came_from() {
     let (rooms, mock, _) = rooms();
     mock.with(|world| world.route = Some(Ok("NEW")));

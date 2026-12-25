@@ -115,7 +115,10 @@ impl Talk {
                 self.turns.push(Turn::User(CHOICES_NEED_REPLY.into()));
                 continue;
             }
+            let read = self.turns.len() - 1;
+            line.checkpoint(&self.turns[..read], self.squeezed);
             let used = self.use_tools(&calls, line, tools, &tell, &show, &mut choices)?;
+            line.checkpoint(&self.turns, self.squeezed);
             let ends = match used {
                 Used::Asked => true,
                 Used::Reacted | Used::Tools => {
