@@ -16,6 +16,7 @@ use std::path::Path;
 pub use app::Msg;
 use malakt_core::act::{self, Act};
 use malakt_core::{home, Store};
+pub use wire::replaced_whole;
 
 const USAGE: &str = "\
 使い方:

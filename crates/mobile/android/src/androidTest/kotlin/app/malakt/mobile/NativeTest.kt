@@ -1,13 +1,17 @@
 package app.malakt.mobile
 
 import android.Manifest
+import android.app.Instrumentation
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.util.Base64
@@ -779,6 +783,30 @@ open class NativeTest : Screens() {
         tap("menu:ほかのアプリで開く")
         until { chooser.hits == 1 }
         InstrumentationRegistry.getInstrumentation().removeMonitor(chooser)
+    }
+
+    @Test fun aLinkToAnAttachedFileOpensTheFile() {
+        val task = write(CAT)
+        val note = File(app.cacheDir, "g3k4v.txt").apply { writeText(NAMELESS) }
+        val file = ask(native("attach", "id" to task, "path" to note.path, "schedule" to false)).text("id")
+        change("comment", "id" to task, "body" to "[g3k4v.txt](malakt-mahoz://attachment/$file)", "review" to false)
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        val opened = AtomicReference<Intent>()
+        val viewer = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent) = Instrumentation.ActivityResult(0, null).also { opened.set(intent) }
+        }
+        runner.addMonitor(viewer)
+        try {
+            tap("chip:g3k4v.txt")
+            until { opened.get() != null }
+        } finally {
+            runner.removeMonitor(viewer)
+        }
+        assertEquals(Intent.ACTION_VIEW, opened.get().action)
+        assertEquals(NAMELESS, app.contentResolver.openInputStream(opened.get().data!!)!!.use { it.readBytes().decodeToString() })
     }
 
     private fun echoing(): Talk {
@@ -2556,6 +2584,38 @@ open class NativeTest : Screens() {
         for (owner in owners) ask(edit("clock_style", "owner" to owner, "set" to json("sound" to "plugin:studio/bell")))
         ui.runOnUiThread { for (owner in owners) Chime.ring(m, json("owner" to owner, "field" to "sound")) }
         until { owners.all { Chime.players[it]?.isPlaying == true } }
+    }
+
+    private fun pressMusic(patience: Long, then: () -> Unit = {}) {
+        on { window.go(Place("pomodoro")) }
+        val press = reach("music-toggle").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        val audio = app.getSystemService(AudioManager::class.java)
+        until { !audio.isMusicActive }
+        val usual = musicPatience
+        musicPatience = patience
+        ui.runOnUiThread {
+            m.layers.hush()
+            press()
+            musicPatience = usual
+            then()
+        }
+    }
+
+    @Test fun aMusicButtonTellsThatNoMusicIsPlaying() {
+        pressMusic(200)
+        until { m.layers.notice?.text == "再生中の音楽がありません" }
+    }
+
+    @Test fun aMusicButtonThatStartsMusicTellsNothing() {
+        val tone = ToneGenerator(AudioManager.STREAM_MUSIC, ToneGenerator.MIN_VOLUME)
+        try {
+            pressMusic(1_000) { assertTrue(tone.startTone(ToneGenerator.TONE_DTMF_0)) }
+            SystemClock.sleep(1_200)
+            ui.waitForIdle()
+            assertNull(m.layers.notice)
+        } finally {
+            tone.release()
+        }
     }
 
     @Test fun aTimerThatEndsOnAnotherPageLeavesItsNotice() {
