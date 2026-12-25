@@ -57,7 +57,7 @@ impl Keep for Mutex<Store> {
 }
 
 enum Write {
-    Save(String, String, Listed),
+    Save(String, String, Box<Listed>),
     Delete(String),
 }
 
@@ -127,7 +127,7 @@ impl Keep for ScreenStore {
             held.threads.push(thread.clone());
         }
         held.chats.insert(id.to_owned(), Some(chat.clone()));
-        let write = Write::Save(id.to_owned(), chat.clone(), listed);
+        let write = Write::Save(id.to_owned(), chat.clone(), Box::new(listed));
         held.writes.push_back(write);
         Ok(chat)
     }

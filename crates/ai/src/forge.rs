@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use crate::shell::Spec;
+use crate::usage::GetDyn;
 
 pub use crate::link::forge::*;
 
@@ -50,7 +51,7 @@ impl Link {
         &self,
         urls: &[String],
         credential: Option<(String, String)>,
-        get: &dyn Fn(&str, &[(&'static str, String)]) -> Result<String, String>,
+        get: &GetDyn<'_>,
     ) -> Result<Vec<String>, String> {
         if urls.is_empty() {
             return Err(format!("{} は API を直接読めません", self.service.name()));
