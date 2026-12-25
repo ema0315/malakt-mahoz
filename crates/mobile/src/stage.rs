@@ -700,6 +700,7 @@ impl serve::Ties for Safe {
                 hash: "k92cvb".into(),
                 toml: toml.into(),
                 enabled: self.0.load(Ordering::SeqCst),
+                changed: false,
                 settings: Value::Null,
             }],
             folders: json!([

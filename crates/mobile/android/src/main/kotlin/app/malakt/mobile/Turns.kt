@@ -137,7 +137,8 @@ private fun SentFile(m: Mobile, talk: Talk, at: Int?, one: JSONObject, size: Dp 
 
 @Composable
 fun Continue(m: Mobile, window: Window, row: JSONObject, size: Big = Big.M, done: () -> Unit = {}) {
-    if (m.mirrored && m.writes) Btn("${row.text("name")} で続ける", "terminal", size = size, tag = "continue-run") {
+    val copy = { at: Rect -> m.layers.menu(at, listOf(Choice("再開のコマンドをコピー", "copy") { m.copy(row.text("command"), "コピーしました") }), Corner.Free) }
+    if (m.mirrored && m.writes) Btn("${row.text("name")} で続ける", "terminal", size = size, tag = "continue-run", hold = copy) {
         m.run {
             val made = m.send(native("continue_run", "run" to row.obj("run")))
             done()

@@ -117,7 +117,8 @@ fn bubble(ctx: &Ctx<'_>, c: &Comment, grouped: bool) -> Value {
         "prose":prose::blocks(ctx, &tasklink::strip(&c.body)),"cards":cards,
         "agent":c.agent_run.as_ref().map(|run| {
             let run = json!(run);
-            json!({"name":super::chat::cli_name(&run),"run":run})
+            let command = super::chat::resume_command(&run);
+            json!({"name":super::chat::cli_name(&run),"run":run,"command":command})
         })
     })
 }

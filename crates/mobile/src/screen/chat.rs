@@ -7,7 +7,7 @@ use malakt_core::{
     view::{
         chat_elapsed_label, chat_time_break, file_icon, format_chat_time, thread_replies_label,
     },
-    Id, Store,
+    AgentRun, Id, Store,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -113,6 +113,9 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
         })));
         if mine {
             row["from"] = turn["from"].clone();
+            if turn["un"] == true {
+                row["wait"] = json!({"icon":"circle-alert","text":"未送信","acts":[]});
+            }
             row["edited"] = json!(turn["ed"] == true);
         } else {
             row["model"] = turn["model"].clone();
@@ -140,6 +143,8 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
         String::new()
     });
     out["rows"] = json!(rows);
+    let id = out["id"].as_str().unwrap_or_default();
+    out["unread"] = json!(ctx.s.unread_chat_notices(id)?);
     Ok(out)
 }
 
@@ -270,6 +275,11 @@ pub(super) fn cli_name(run: &Value) -> &str {
     malakt_ai::cli::Cli::from_key(key).map_or(key, |cli| cli.label())
 }
 
+pub(super) fn resume_command(run: &Value) -> Option<String> {
+    let run: AgentRun = serde_json::from_value(run.clone()).ok()?;
+    crate::native::ties()?.resume_command(&run)
+}
+
 fn agents(ctx: &Ctx<'_>, at: usize, jobs: &[Value]) -> Value {
     let failed = jobs.iter().filter(|job| job["s"] != "done").count();
     let rows: Vec<Value> = jobs
@@ -309,13 +319,14 @@ fn beyond_words(ctx: &Ctx<'_>, at: usize, turn: &Value) -> Option<Value> {
             json!({"kind":"files","at":at,"rows":files.collect::<Vec<_>>()})
         }
         Some("agent") => {
-            json!({"kind":"agent","at":at,"name":cli_name(&turn["run"]),"run":turn["run"]})
+            json!({"kind":"agent","at":at,"name":cli_name(&turn["run"]),"run":turn["run"],
+                "command":resume_command(&turn["run"])})
         }
         Some("talk") => {
             let (name, reply) = (cli_name(&turn["run"]), text(&turn["r"]));
             json!({
                 "kind":"talk","at":at,"name":name,"title":format!("{name} の返事"),
-                "run":turn["run"],"asked":turn["p"],"prose":prose::blocks(ctx, &reply),"text":reply
+                "run":turn["run"],"command":resume_command(&turn["run"]),"asked":turn["p"],"prose":prose::blocks(ctx, &reply),"text":reply
             })
         }
         Some("agents") => agents(ctx, at, list(turn, "jobs")),

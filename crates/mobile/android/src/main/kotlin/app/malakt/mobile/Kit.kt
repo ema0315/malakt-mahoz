@@ -287,6 +287,7 @@ fun Btn(
     place: ((Rect) -> Unit)? = null,
     start: Boolean = false,
     wraps: Boolean = false,
+    hold: ((Rect) -> Unit)? = null,
     run: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
@@ -310,7 +311,7 @@ fun Btn(
             .clip(RoundedCornerShape(corner))
             .background(pressed(down, back, coat.active))
             .then(coat.line?.let { Modifier.border(1.dp, it, RoundedCornerShape(corner)) } ?: Modifier)
-            .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { layers.tip(tip, bounds) }) { place?.invoke(bounds); run() }
+            .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { hold?.invoke(bounds) ?: layers.tip(tip, bounds) }) { place?.invoke(bounds); run() }
             .then(if (label.isEmpty() && !more) Modifier else Modifier.padding(horizontal = rem(size.side) + edge, vertical = if (wraps) s(1) + edge else if (size == Big.XS) 1.dp else 2.dp)),
         contentAlignment = if (start) Alignment.CenterStart else Alignment.Center,
     ) {

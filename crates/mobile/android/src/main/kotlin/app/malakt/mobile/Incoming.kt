@@ -114,7 +114,7 @@ private fun CaughtRow(m: Mobile, row: JSONObject, first: Boolean) {
     val words = listOf(row.text("title"), row.text("body")).filter { it.isNotEmpty() }.joinToString(" ").replace('\n', ' ')
     Row(
         Modifier.fillMaxWidth().then(if (first) Modifier else Modifier.topLine())
-            .press("caught:$id", "${row.text("app")} ${row.text("title")}", active = C.muted) { m.answerNotice(id) }
+            .press("caught:$id", "${row.text("app")} ${row.text("title")}", row.optBoolean("held"), active = C.muted) { m.answerNotice(id) }
             .padding(start = s(3), end = s(1)).padding(vertical = s(1.5f)),
         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
     ) {
@@ -124,10 +124,11 @@ private fun CaughtRow(m: Mobile, row: JSONObject, first: Boolean) {
                 Txt(row.text("time"), size = Size.XS, color = C.mutedText, mono = true, lines = 1)
             }
             Quiet(words, lines = 1)
-            Box(Modifier.widthIn(max = u(160)).clip(CircleShape).background(tone.copy(alpha = .15f)).padding(horizontal = s(2))) {
+            if (row.text("rule").isNotEmpty()) Box(Modifier.widthIn(max = u(160)).clip(CircleShape).background(tone.copy(alpha = .15f)).padding(horizontal = s(2))) {
                 Txt(row.text("rule"), size = Size.XS, color = tone, lines = 1)
             }
         }
-        RemoveX("一覧から消す", "caught-remove:$id") { m.incoming("dismiss", id) }
+        if (row.optBoolean("held")) RemoveX("一覧から消す", "caught-remove:$id") { m.incoming("dismiss", id) }
+        else if (row.text("rule").isEmpty()) Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "この通知元でルールを追加", tag = "caught-rule:$id") { m.incoming("rule", id) }
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -153,6 +154,11 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
         Icon("puzzle", size = rem(1), tint = C.mutedText)
         Txt(name, Modifier.weight(1f, false), lines = 1)
         Quiet(row.text("version"), size = Size.SM, lines = 1)
+        if (row.text("changed").isNotEmpty()) {
+            var bounds by remember { mutableStateOf(Rect.Zero) }
+            val tell = { m.layers.tip(row.text("changed"), bounds) }
+            Txt("変更あり", Modifier.keep { bounds = it }.tap(tag = "plugin-changed:$id", hold = tell, run = tell), Size.SM, C.danger, lines = 1)
+        }
     }) {
         Line(gap = s(2)) {
             if (row.rows("fields").isNotEmpty()) Btn(icon = "sliders-horizontal", fill = Fill.Ghost, size = Big.XS, tip = "$name の設定", tag = "plugin-settings:$id") {

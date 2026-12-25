@@ -31,6 +31,8 @@ private struct Sheeting: View {
                 })
         }
         .bar(.top) { bar }
+        .task(id: task.selfID) { if task.flag("unread") { m.act("read_task", ["id": task.selfID, "all": true]) } }
+        .onChange(of: task.flag("answered")) { if $0 { m.act("read_task", ["id": task.selfID]) } }
     }
 
     private var bar: some View {

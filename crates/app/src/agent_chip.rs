@@ -73,12 +73,17 @@ fn build(
 }
 
 pub(crate) fn resume_command(run: &AgentRun, cx: &App) -> Option<(Cli, SharedString)> {
-    let cli = Cli::from_key(&run.cli)?;
     let program = crate::ai::shared(cx).read(cx).agent_program.clone();
-    let program = program.as_deref().unwrap_or(cli.program());
+    let (cli, line) = resume_line(run, program.as_deref())?;
+    Some((cli, line.into()))
+}
+
+pub(crate) fn resume_line(run: &AgentRun, program: Option<&str>) -> Option<(Cli, String)> {
+    let cli = Cli::from_key(&run.cli)?;
+    let program = program.unwrap_or(cli.program());
     let shell = term::shell_of_id(&run.shell);
     let line = agent::resume_line(&shell, cli, program, &run.id, run.inner.as_deref());
-    Some((cli, line.into()))
+    Some((cli, line))
 }
 
 pub(crate) fn continue_run(
