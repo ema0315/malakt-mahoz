@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use malakt_ai::permit;
 use malakt_ai::talk::{
-    self, ChatStream, Coordinator, Host, Line, Message, Read, Rooms, Setup, Start,
+    self, ChatStream, Coordinator, Host, Line, Message, Read, Rooms, Setup, Start, WeakRooms,
 };
 use malakt_ai::toolbox;
 
@@ -31,9 +31,30 @@ enum Order {
 struct Ticket {
     chat: String,
     turn: u64,
+    by: String,
 }
 
 type Turns = Arc<Mutex<HashMap<String, u64>>>;
+
+#[derive(Default)]
+struct Moves {
+    asking: HashMap<String, usize>,
+    sent: u64,
+    heard: u64,
+    texts: usize,
+}
+
+type Asking = Arc<Mutex<Moves>>;
+
+struct Asked(Asking, String);
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        if let Some(count) = open(&self.0).asking.get_mut(&self.1) {
+            *count -= 1;
+        }
+    }
+}
 
 fn open<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
@@ -41,6 +62,10 @@ fn open<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn turn_of(turns: &HashMap<String, u64>, chat: &str) -> u64 {
     turns.get(chat).copied().unwrap_or_default()
+}
+
+fn route_of(chat: &str) -> String {
+    format!("route:{chat}")
 }
 
 enum Heard<T> {
@@ -52,6 +77,7 @@ enum Heard<T> {
 pub struct Bridge {
     orders: async_channel::Sender<Order>,
     turns: Turns,
+    asking: Asking,
 }
 
 impl Bridge {
@@ -59,17 +85,20 @@ impl Bridge {
         let (orders, inbox) = async_channel::unbounded();
         let turns = Turns::default();
         let now = turns.clone();
+        let asking = Asking::default();
+        let moves = asking.clone();
         cx.spawn(async move |cx| {
             let held: Rc<RefCell<HashMap<String, HashMap<u64, Task<()>>>>> = Rc::default();
             let mut last = 0;
             while let Ok(order) = inbox.recv().await {
+                open(&moves).heard += 1;
                 match order {
                     Order::Halt(chat, clean) => {
                         let gone = held.borrow_mut().remove(&chat);
                         drop(gone);
                         clean(cx);
                     }
-                    Order::Do(Ticket { chat, turn }, job) => {
+                    Order::Do(Ticket { chat, turn, .. }, job) => {
                         if turn != turn_of(&open(&now), &chat) {
                             continue;
                         }
@@ -95,13 +124,19 @@ impl Bridge {
             }
         })
         .detach();
-        Self { orders, turns }
+        Self {
+            orders,
+            turns,
+            asking,
+        }
     }
 
     pub fn halt(&self, chat: &str, clean: impl FnOnce(&mut AsyncApp) + Send + 'static) {
         let mut turns = open(&self.turns);
         *turns.entry(chat.to_owned()).or_default() += 1;
         let halt = Order::Halt(chat.to_owned(), Box::new(clean));
+        let mut moves = open(&self.asking);
+        moves.sent += 1;
         drop(self.orders.send_blocking(halt));
     }
 
@@ -109,6 +144,7 @@ impl Bridge {
         Ticket {
             chat: chat.to_owned(),
             turn: turn_of(&open(&self.turns), chat),
+            by: chat.to_owned(),
         }
     }
 
@@ -126,23 +162,56 @@ impl Bridge {
         F: AsyncFnOnce(Box<dyn Fn(&str)>, &mut AsyncApp) -> Result<T, String> + Send + 'static,
     {
         let (tell, heard) = mpsc::channel();
+        let asked = Asked(self.asking.clone(), ticket.by.clone());
+        let texts = self.asking.clone();
         let job: Job = Box::new(move |mut cx| {
             Box::pin(async move {
+                let asked = asked;
                 let writes = tell.clone();
-                let write = move |text: &str| drop(writes.send(Heard::Text(text.to_owned())));
+                let write = move |text: &str| {
+                    open(&texts).texts += 1;
+                    drop(writes.send(Heard::Text(text.to_owned())));
+                };
                 let done = work(Box::new(write), &mut cx).await;
+                drop(asked);
                 drop(tell.send(Heard::Done(done)));
             })
         });
-        self.orders
-            .send_blocking(Order::Do(ticket.clone(), job))
-            .map_err(|_| CLOSED)?;
+        self.order(ticket, job);
         loop {
-            match heard.recv().map_err(|_| CLOSED)? {
-                Heard::Text(text) => on_text(&text),
-                Heard::Done(done) => return done,
+            match heard.recv() {
+                Ok(Heard::Text(text)) => {
+                    on_text(&text);
+                    open(&self.asking).texts -= 1;
+                }
+                Ok(Heard::Done(done)) => break done,
+                Err(_) => break Err(CLOSED.to_owned()),
             }
         }
+    }
+
+    fn order(&self, ticket: &Ticket, job: Job) {
+        let order = Order::Do(ticket.clone(), job);
+        let left = {
+            let mut moves = open(&self.asking);
+            *moves.asking.entry(ticket.by.clone()).or_default() += 1;
+            moves.sent += 1;
+            self.orders.send_blocking(order)
+        };
+        drop(left);
+    }
+
+    fn asks(&self, by: &str) -> usize {
+        open(&self.asking)
+            .asking
+            .get(by)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn moves(&self) -> bool {
+        let moves = open(&self.asking);
+        moves.sent != moves.heard || moves.texts > 0
     }
 }
 
@@ -153,7 +222,7 @@ pub struct Desk {
     config: AiConfig,
     agents: Arc<Mutex<HashMap<String, Arc<Reports>>>>,
     whole: Arc<Mutex<HashSet<String>>>,
-    rooms: Arc<OnceLock<Rooms>>,
+    rooms: Arc<OnceLock<WeakRooms>>,
     changes: async_channel::Sender<(String, u64)>,
     heard: async_channel::Receiver<(String, u64)>,
 }
@@ -174,7 +243,22 @@ impl Desk {
     }
 
     pub fn serve(&self, rooms: &Rooms) {
-        drop(self.rooms.set(rooms.clone()));
+        drop(self.rooms.set(rooms.weak()));
+    }
+
+    pub fn works(&self, rooms: &Rooms) -> bool {
+        rooms.working(&|chat| self.bridge.asks(chat) > 0, &|chat| {
+            self.bridge.asks(&route_of(chat))
+        }) || self.bridge.moves()
+            || !self.changes.is_empty()
+    }
+
+    pub fn runs_cli(&self, chat: &str, cli: bool) {
+        let mut whole = open(&self.whole);
+        match cli {
+            true => whole.insert(chat.to_owned()),
+            false => whole.remove(chat),
+        };
     }
 
     pub fn changes(&self) -> async_channel::Receiver<(String, u64)> {
@@ -193,7 +277,7 @@ impl Desk {
     }
 
     pub(super) fn show(&self, chat: &str, row: &str, item: Value) {
-        if let Some(rooms) = self.rooms.get() {
+        if let Some(rooms) = self.rooms.get().and_then(WeakRooms::get) {
             rooms.show_row(chat, row, item);
         }
     }
@@ -204,7 +288,7 @@ impl Desk {
         }
         let rooms = self.rooms.clone();
         reports.ring(move || {
-            if let Some(rooms) = rooms.get() {
+            if let Some(rooms) = rooms.get().and_then(WeakRooms::get) {
                 rooms.poke();
             }
         });
@@ -259,10 +343,7 @@ impl Host for Desk {
         })?;
         let (provider, model, effort, key) = seat;
         let (all, plugins) = all;
-        match provider.runs_cli() {
-            true => open(&self.whole).insert(start.chat.to_owned()),
-            false => open(&self.whole).remove(start.chat),
-        };
+        self.runs_cli(start.chat, provider.runs_cli());
         let wired = Arc::new(Wired {
             desk: self.clone(),
             live: self.live(start.chat),
@@ -298,7 +379,8 @@ impl Host for Desk {
 
     fn coordinator(&self, chat: &str, bot: &str) -> Result<Coordinator, String> {
         let own = malakt_core::new_id();
-        let ticket = self.bridge.ticket(&own);
+        let mut ticket = self.bridge.ticket(&own);
+        ticket.by = route_of(chat);
         let (live, config) = (self.live(chat), self.config.clone());
         let (provider, model, key) = self.bridge.ask(&ticket, async move |cx| {
             let (provider, model) = live

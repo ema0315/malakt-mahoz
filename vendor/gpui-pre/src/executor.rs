@@ -230,8 +230,14 @@ impl BackgroundExecutor {
     /// make progress), we advance the clock to the next timer when no runnable tasks remain.
     #[cfg(any(test, feature = "test-support"))]
     pub fn run_until_parked(&self) {
-        let scheduler = self.dispatcher.as_test().unwrap().scheduler();
-        scheduler.run();
+        let dispatcher = self.dispatcher.as_test().unwrap();
+        dispatcher.with_outside(|| dispatcher.scheduler().run());
+    }
+
+    /// In tests, makes `run_until_parked` also wait while threads outside of the scheduler work.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_outside(&self, works: impl Fn() -> bool + Send + Sync + 'static) {
+        self.dispatcher.as_test().unwrap().wait_outside(works);
     }
 
     /// In tests, prevents `run_until_parked` from panicking if there are outstanding tasks.

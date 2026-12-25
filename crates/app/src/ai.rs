@@ -16,6 +16,7 @@ use malakt_ai::provider::{self, CatalogModel, Compat, Endpoint, Shape};
 use malakt_ai::seat::{self, listed_key, Seats};
 use malakt_ai::shell::{self, Shell, Spec};
 use malakt_ai::slack;
+use malakt_ai::talk::WaitingAct;
 use malakt_ai::upkeep::{self, find_links, links_of, Linked};
 use malakt_ai::watch;
 use malakt_ai::wire::{self, Media, Reply, ToolCall, Turn, Wire};
@@ -74,7 +75,6 @@ pub use malakt_core::pulse::{CHECK_IN_PROMPT, CHECK_IN_TITLE};
 
 use malakt_ai::queue::{unread_note, STOPPED_NOTE};
 pub use malakt_ai::route::{is_stop, reroute, Moved};
-use malakt_ai::route::{Route, PROMPT as ROUTE_PROMPT};
 
 fn coordinator_key(provider: Provider) -> String {
     format!("ai.coordinator.{}", provider.as_str())
@@ -573,6 +573,20 @@ pub fn item_json(item: &Item) -> Value {
             serde_json::json!({"k": "tool", "t": summary, "s": state, "d": detail})
         }
     }
+}
+
+fn answer_talk(items: &mut [Item], of: &AgentRun, asked: &str, text: &str) -> Option<Value> {
+    let own = |item: &&mut Item| match item {
+        Item::AgentTalk { run, prompt, reply } => {
+            run == of && prompt.as_ref() == asked && reply.is_empty()
+        }
+        _ => false,
+    };
+    let item = items.iter_mut().rev().find(own)?;
+    if let Item::AgentTalk { reply, .. } = item {
+        *reply = clip_tail(text, MAX_TOOL_OUTPUT_CHARS).into();
+    }
+    Some(live_json(item))
 }
 
 fn live_json(item: &Item) -> Value {
@@ -1332,6 +1346,8 @@ pub struct Session {
     picked: bool,
     chat_ai: Option<Choice>,
     room: Option<u64>,
+    branch: bool,
+    dismissed: Vec<String>,
     cursor_picked: std::collections::BTreeMap<String, String>,
     custom_added: bool,
     read_only: bool,
@@ -1816,7 +1832,10 @@ pub fn init(config: AiConfig, cx: &mut App) {
     }
     mirror::share(&session, mirror::ROOT.to_owned(), cx);
     mirror::forget_child_windows(&session, cx);
-    cx.set_global(SharedSession(session));
+    cx.set_global(SharedSession(session.clone()));
+    if !crate::ipc::is_child(cx) {
+        follow::serve(&session, cx);
+    }
     let was = std::cell::Cell::new(db.read(cx).unlocked);
     cx.observe(&db, move |db, cx| {
         let unlocked = db.read(cx).unlocked;
@@ -2203,6 +2222,8 @@ impl Session {
             picked: false,
             chat_ai: None,
             room: None,
+            branch: false,
+            dismissed: Vec::new(),
             cursor_picked: Default::default(),
             custom_added: false,
             read_only: false,
@@ -2410,7 +2431,7 @@ impl Session {
             }
         }
         let mark = self.chat_mark();
-        if !self.busy && mark != self.saved_chat && self.save_chat(cx) {
+        if !self.busy && self.room.is_none() && mark != self.saved_chat && self.save_chat(cx) {
             self.saved_chat = mark;
         }
         if self.runs_dirty {
@@ -2491,6 +2512,7 @@ impl Session {
         if !self.save_setting(&chat_key(&id), &chat, cx) {
             return false;
         }
+        self.reread_room(&id, cx);
         let title = self.chat_title();
         let comment = self.comment_of(&id);
         self.chats.retain(|c| c.id != id);
@@ -2549,96 +2571,6 @@ impl Session {
         cx.notify();
     }
 
-    fn route(&mut self, mut queued: Queued, cx: &mut Context<Self>) {
-        let text: SharedString = queued.text.clone().into();
-        self.routing.push(text.clone());
-        self.routing_seq.push(queued.seq);
-        self.routing_items.push(queued.shown.map(|(_, last)| last));
-        let mut waiting = self.waiting_lasts();
-        waiting.extend(queued.shown.map(|(_, last)| last));
-        waiting.extend(self.unread.iter().copied());
-        let mut recent: Vec<String> = self
-            .shown_items()
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(ix, _)| !waiting.contains(ix))
-            .filter_map(|(_, item)| match item {
-                Item::User(t) => Some(format!("ユーザー: {}", clip_chars(t, 300))),
-                Item::Assistant(t) => Some(format!("AI: {}", clip_chars(t, 300))),
-                _ => None,
-            })
-            .take(6)
-            .collect();
-        recent.reverse();
-        let mut waiting: Vec<String> = Vec::new();
-        for (text, seq) in self.routing.iter().zip(&self.routing_seq) {
-            if *seq != queued.seq {
-                waiting.push(format!("[{seq}] 振り分け中: {}", clip_chars(text, 300)));
-            }
-        }
-        for q in &self.queued {
-            waiting.push(format!(
-                "[{}] 今の会話の続き: {}",
-                q.seq,
-                clip_chars(&q.text, 300)
-            ));
-        }
-        for (_, seq, title) in self.movable_parallels(cx) {
-            waiting.push(format!("[{seq}] 別の会話: {}", clip_chars(&title, 300)));
-        }
-        let asked = malakt_ai::route::question(&recent, &waiting, &queued.text);
-        let (provider, model, config) =
-            (self.provider, self.coordinator_model(), self.config.clone());
-        let conv = self.conversation.clone();
-        cx.spawn(async move |this, cx| {
-            let this = Live::at(this, conv);
-            let result = Self::route_run(&this, &config, provider, &model, asked, cx).await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(at) = this.routing.iter().position(|t| *t == text) {
-                    this.routing.remove(at);
-                    this.routing_seq.remove(at);
-                    this.routing_items.remove(at);
-                }
-                if let Some(Item::User(text)) =
-                    queued.shown.and_then(|(_, last)| this.items.get(last))
-                {
-                    queued.text = text.to_string();
-                }
-                let chosen = this
-                    .rerouted
-                    .iter()
-                    .position(|(t, _)| *t == text)
-                    .map(|at| this.rerouted.remove(at).1);
-                let result = match chosen {
-                    Some(Moved::Parallel) => Ok(Route::New),
-                    Some(Moved::Continue) => Ok(Route::Continue),
-                    None => result,
-                };
-                match result {
-                    Ok(Route::New) => {
-                        this.start_parallel(queued, cx);
-                    }
-                    Ok(Route::Move(to, target)) => {
-                        if !this.move_last(to, target, cx) {
-                            this.queued.push(queued);
-                        }
-                    }
-                    Ok(_) => this.queued.push(queued),
-                    Err(error) => {
-                        this.error = Some(
-                            format!("振り分けられなかったので、続きとして送ります: {error}").into(),
-                        );
-                        this.queued.push(queued);
-                    }
-                }
-                this.agent_wait.poke();
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     async fn coordinator_key(
         config: &AiConfig,
         provider: Provider,
@@ -2653,48 +2585,12 @@ impl Session {
         Ok(key)
     }
 
-    async fn route_run(
-        this: &Live,
-        config: &AiConfig,
-        provider: Provider,
-        model: &str,
-        asked: String,
-        cx: &mut AsyncApp,
-    ) -> Result<Route, String> {
-        let key = Self::coordinator_key(config, provider, cx).await?;
-        let turns = [Turn::User(asked)];
-        let request = wire::Request {
-            model,
-            effort: Effort::Default,
-            system: ROUTE_PROMPT,
-            turns: &turns,
-            tools: &[],
-            fallbacks: false,
-            prefix_ttl: None,
-            media: Media::All,
-            plan: false,
-        };
-        let conversation = malakt_core::new_id();
-        let (_, reply) = Self::request(
-            this,
-            config,
-            provider,
-            &key,
-            &conversation,
-            request,
-            false,
-            cx,
-        )
-        .await?;
-        if let Some(notice) = reply.notice {
-            return Err(notice);
-        }
-        Ok(Route::read(&reply.text))
-    }
-
     fn send_next_queued(&mut self, cx: &mut Context<Self>) -> bool {
         if self.busy || self.room.is_some() || self.queued.is_empty() {
             return false;
+        }
+        if self.uses_room(cx) {
+            return self.carry_into_room(cx);
         }
         let next = self.queued.remove(0);
         let composer = (
@@ -2746,71 +2642,6 @@ impl Session {
         self.parallel.iter().filter(|p| !p.done).count()
     }
 
-    fn start_parallel(&mut self, queued: Queued, cx: &mut Context<Self>) -> bool {
-        let bot = self.bot.clone();
-        let origin = self.conversation.clone();
-        let branch = (self.thread.is_none())
-            .then_some(queued.shown)
-            .flatten()
-            .map(|(_, at)| ThreadOf {
-                chat: origin.clone(),
-                at,
-            });
-        let mark = |root: &mut Self, cx: &mut Context<Self>| {
-            let (Some(of), Some(p)) = (branch, root.parallel.last()) else {
-                return;
-            };
-            p.session.update(cx, |w, _| w.thread = Some(of));
-        };
-        if !self.guest {
-            let started = self.start_parallel_as(queued, bot, None, None, None, cx);
-            if started {
-                mark(self, cx);
-            }
-            return started;
-        }
-        let (started, why) = shared(cx).update(cx, |root, cx| {
-            let before = root.error.take();
-            let started = root.start_parallel_as(queued, bot, None, None, None, cx);
-            if started {
-                if let Some(p) = root.parallel.last_mut() {
-                    p.origin = origin;
-                }
-                mark(root, cx);
-            }
-            (started, std::mem::replace(&mut root.error, before))
-        });
-        if !started {
-            self.error = why;
-        }
-        started
-    }
-
-    fn movable_parallels(&self, cx: &App) -> Vec<(usize, u64, SharedString)> {
-        let find = |list: &[Parallel]| -> Vec<(usize, u64, SharedString)> {
-            list.iter()
-                .enumerate()
-                .filter(|(_, p)| p.movable() && p.origin == self.conversation)
-                .filter_map(|(ix, p)| p.queued.as_ref().map(|q| (ix, q.seq, p.title.clone())))
-                .collect()
-        };
-        if self.guest {
-            find(&shared(cx).read(cx).parallel)
-        } else {
-            find(&self.parallel)
-        }
-    }
-
-    fn reclaim_parallel(&mut self, ix: usize, cx: &mut Context<Self>) -> Option<Queued> {
-        if !self.parallel.get(ix).is_some_and(Parallel::movable) {
-            return None;
-        }
-        let p = self.parallel.remove(ix);
-        p.session.update(cx, |s, cx| s.stop(cx));
-        cx.notify();
-        p.queued
-    }
-
     pub fn can_parallel(&self) -> bool {
         !self.provider.runs_cli() && (!self.worker || self.guest)
     }
@@ -2826,43 +2657,15 @@ impl Session {
         if ix >= self.queued.len() || !self.can_parallel() {
             return;
         }
-        let queued = self.queued.remove(ix);
-        if !self.start_parallel(queued.clone(), cx) {
-            self.queued.insert(ix, queued);
-        }
-        cx.notify();
+        let id = self.queued[ix].seq;
+        self.wait_in_room(id, WaitingAct::Parallel, cx);
     }
 
     pub fn parallel_to_queued(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::ParallelToQueued { ix }) {
             return;
         }
-        let Some(origin) = self.parallel.get(ix).map(|p| p.origin.clone()) else {
-            return;
-        };
-        let Some(queued) = self.reclaim_parallel(ix, cx) else {
-            return;
-        };
-        match self.guest_at(&origin, cx) {
-            Some(at) => {
-                let guest = self.guests[at].session.clone();
-                guest.update(cx, |g, cx| {
-                    g.queued.push(queued);
-                    g.agent_wait.poke();
-                    cx.notify();
-                });
-                cx.defer(move |cx| {
-                    guest.update(cx, |g, cx| {
-                        g.send_next_queued(cx);
-                    });
-                });
-            }
-            None => {
-                self.queued.push(queued);
-                self.agent_wait.poke();
-            }
-        }
-        cx.notify();
+        self.branch_back(ix, cx);
     }
 
     fn parallel_back(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -2870,46 +2673,7 @@ impl Session {
             self.parallel_to_queued(ix, cx);
             return;
         }
-        let queued = shared(cx).update(cx, |root, cx| root.reclaim_parallel(ix, cx));
-        if let Some(queued) = queued {
-            self.queued.push(queued);
-            self.agent_wait.poke();
-            cx.notify();
-        }
-    }
-
-    fn move_last(&mut self, to: Moved, target: Option<u64>, cx: &mut Context<Self>) -> bool {
-        if !self.can_parallel() {
-            return false;
-        }
-        let parallels = self.movable_parallels(cx);
-        let waiting: Vec<u64> = self
-            .routing_seq
-            .iter()
-            .copied()
-            .chain(self.queued.iter().map(|q| q.seq))
-            .chain(parallels.iter().map(|(_, seq, _)| *seq))
-            .collect();
-        let Some(last) = target
-            .filter(|seq| waiting.contains(seq))
-            .or_else(|| waiting.iter().copied().max())
-        else {
-            return false;
-        };
-        if let Some(at) = self.routing_seq.iter().position(|seq| *seq == last) {
-            let text = self.routing[at].clone();
-            self.rerouted.retain(|(t, _)| *t != text);
-            self.rerouted.push((text, to));
-        } else if let Some(ix) = self.queued.iter().position(|q| q.seq == last) {
-            if to == Moved::Parallel {
-                self.queued_to_parallel(ix, cx);
-            }
-        } else if to == Moved::Continue {
-            if let Some((ix, _, _)) = parallels.iter().find(|(_, seq, _)| *seq == last) {
-                self.parallel_back(*ix, cx);
-            }
-        }
-        true
+        shared(cx).update(cx, |root, cx| root.branch_back(ix, cx));
     }
 
     fn start_parallel_as(
@@ -3553,7 +3317,9 @@ impl Session {
             cx.notify();
             return;
         }
-        if session.update(cx, |g, cx| g.answer_edits(cx) || g.send_next_queued(cx)) {
+        if session.update(cx, |g, cx| g.answer_edits(cx) || g.send_next_queued(cx))
+            || session.read(cx).room.is_some()
+        {
             return;
         }
         let g = session.read(cx);
@@ -4254,8 +4020,12 @@ impl Session {
             .await
             .map_err(|_| "ユーザーが、相手の bot の会話を閉じました".to_owned())??;
         this.update(cx, |s, cx| {
-            s.item_times.insert(s.items.len(), malakt_core::now_ms());
-            s.items.push(Item::Thread(result.clone()));
+            let (item, now) = (Item::Thread(result.clone()), malakt_core::now_ms());
+            let mut told = live_json(&item);
+            told["at"] = now.into();
+            s.tell_row(&result.chat, told);
+            s.item_times.insert(s.items.len(), now);
+            s.items.push(item);
             cx.notify();
         })
         .map_err(gone)?;
@@ -4284,7 +4054,7 @@ impl Session {
             let chat = result.chat.clone();
             let item = Item::Thread(result.clone());
             let push = |s: &mut Self, _: &mut Context<Self>| {
-                if s.auto_mark.is_some() {
+                if s.auto_mark.is_some() || s.room.is_some() {
                     return false;
                 }
                 s.item_times.insert(s.items.len(), malakt_core::now_ms());
@@ -4566,6 +4336,10 @@ impl Session {
         }
         if ix < self.parallel.len() {
             let p = self.parallel.remove(ix);
+            if p.in_room {
+                let chat = p.session.read(cx).conversation.clone();
+                self.dismissed.push(chat);
+            }
             if !p.done {
                 p.session.update(cx, |s, cx| s.stop(cx));
             }
@@ -4578,6 +4352,11 @@ impl Session {
             return;
         }
         if ix >= self.queued.len() {
+            return;
+        }
+        if self.room.is_some() {
+            let id = self.queued[ix].seq;
+            self.wait_in_room(id, WaitingAct::Cancel, cx);
             return;
         }
         let queued = self.queued.remove(ix);
@@ -4710,6 +4489,11 @@ impl Session {
             return;
         }
         if let Some(Waiting::Queued(at)) = self.waiting_at(ix, cx) {
+            if self.room.is_some() {
+                let id = self.queued[at].seq;
+                self.wait_in_room(id, WaitingAct::Now, cx);
+                return;
+            }
             let chosen = self.queued.remove(at);
             self.queued.insert(0, chosen);
             let kept = std::mem::take(&mut self.queued);
@@ -4752,6 +4536,9 @@ impl Session {
         }
         if self.refuses(text, cx).is_some() {
             return false;
+        }
+        if self.room.is_some() {
+            return self.say_in_room(text, place, true, cx);
         }
         let kept = std::mem::take(&mut self.queued);
         self.stop(cx);
@@ -5210,6 +4997,11 @@ impl Session {
             Item::User(_) => false,
             _ => return,
         };
+        if self.uses_room(cx) {
+            self.react_in_room(ix, emoji, cx);
+            self.wait_to_tell_reactions(cx);
+            return;
+        }
         let list = self.reactions.entry(ix).or_default();
         let added = chats::toggle_reaction(list, emoji);
         if list.is_empty() {
@@ -5225,14 +5017,18 @@ impl Session {
                 self.heard_later.push(note);
             }
         }
+        self.wait_to_tell_reactions(cx);
+        self.save_chat(cx);
+        cx.notify();
+    }
+
+    fn wait_to_tell_reactions(&mut self, cx: &mut Context<Self>) {
         if !self.heard_later.is_empty() {
             self.reaction_wait = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(REACTION_DELAY).await;
                 let _ = this.update(cx, |this, cx| this.answer_reactions(cx));
             }));
         }
-        self.save_chat(cx);
-        cx.notify();
     }
 
     pub(crate) fn edit_from_phone(
@@ -5308,23 +5104,9 @@ impl Session {
         } else {
             self.place.clone()
         };
-        self.busy = true;
-        self.busy_since = Some(malakt_core::now_ms());
-        self.error = None;
-        let conv = self.conversation.clone();
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let this = Live::at(this, conv);
-            let text = REACTION_TURN.to_owned();
-            let result = Self::run(&this, text, String::new(), Vec::new(), place, cx).await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = result {
-                    this.items.push(Item::failure(&error));
-                }
-                this.finish();
-                cx.notify();
-            });
-        }));
-        cx.notify();
+        if self.uses_room(cx) {
+            self.tell_reactions(&place, cx);
+        }
     }
 
     pub fn edit_message(&mut self, ix: usize, text: &str, cx: &mut Context<Self>) -> bool {
@@ -5350,6 +5132,9 @@ impl Session {
         let waiting = self.waiting_at(ix, cx);
         if matches!(waiting, Some(Waiting::Parallel { .. })) {
             return false;
+        }
+        if self.uses_room(cx) {
+            return self.edit_in_room(ix, text, cx);
         }
         self.items[ix] = Item::User(text.to_owned().into());
         self.edited.insert(ix);
@@ -5377,9 +5162,6 @@ impl Session {
             self.agent_wait.poke();
         }
         self.error = None;
-        if !self.auto {
-            self.save_chat(cx);
-        }
         self.answer_edits(cx);
         cx.notify();
         true
@@ -5389,6 +5171,9 @@ impl Session {
         let unlocked = self.db.read(cx).unlocked;
         if self.busy || !self.edits.first().is_some_and(|e| unlocked || e.phone) {
             return false;
+        }
+        if self.uses_room(cx) {
+            return self.carry_into_room(cx);
         }
         let edit = self.edits.remove(0);
         let place = if self.place.is_empty() {
@@ -6582,10 +6367,8 @@ impl Session {
             let result = Self::icon_run(&this, &config, &workspace, &name, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
-                    this.items.push(Item::failure(&format!(
-                        "「{name}」のアイコンを AI が選べませんでした: {error}"
-                    )));
-                    cx.notify();
+                    let why = format!("「{name}」のアイコンを AI が選べませんでした: {error}");
+                    this.add_row(Item::failure(&why), cx);
                 }
             });
         })
@@ -8744,7 +8527,11 @@ impl Session {
     }
 
     fn conv_live(&self) -> bool {
-        self.busy || !self.queued.is_empty() || !self.routing.is_empty() || !self.edits.is_empty()
+        self.busy
+            || self.room.is_some()
+            || !self.queued.is_empty()
+            || !self.routing.is_empty()
+            || !self.edits.is_empty()
     }
 
     fn tracks(&self) -> bool {
@@ -8824,7 +8611,7 @@ impl Session {
             self.reset_chat();
             return;
         }
-        if !self.auto && !self.worker {
+        if !self.auto && !self.worker && self.room.is_none() {
             let mark = self.chat_mark();
             if mark != self.saved_chat && self.save_chat(cx) {
                 self.saved_chat = mark;
@@ -8871,30 +8658,7 @@ impl Session {
         let mut done = false;
         if settle {
             self.answer_edits(cx);
-            if !self.busy && self.room.is_none() && !self.queued.is_empty() {
-                let next = self.queued.remove(0);
-                self.attached = next.attached;
-                self.attached_workspaces = next.attached_workspaces;
-                self.attached_comments = next.attached_comments;
-                self.files = next.files;
-                let before = self.error.take();
-                let by_phone = std::mem::replace(&mut self.from_phone, next.phone);
-                let sent = self.send_shown(&next.text, next.place, next.shown, cx);
-                self.from_phone = by_phone;
-                if !sent {
-                    let why = self.error.take();
-                    self.error = Some(
-                        format!(
-                            "裏で動いている会話の「{}」を送れませんでした{}",
-                            clip_chars(&next.text, 20),
-                            why.map(|e| format!(": {e}")).unwrap_or_default()
-                        )
-                        .into(),
-                    );
-                } else if self.error.is_none() {
-                    self.error = before;
-                }
-            }
+            self.send_next_queued(cx);
             if !self.conv_live() {
                 let mark = self.chat_mark();
                 done = mark == self.saved_chat || self.save_chat(cx);
@@ -9019,7 +8783,7 @@ impl Session {
                 }
             });
         }
-        let gone = match self.db.update(cx, |db, _| chats::delete(&mut db.store, id)) {
+        let gone = match self.delete_room(id, cx) {
             Ok(gone) => gone,
             Err(e) => {
                 self.error = Some(format!("AI の会話を消せませんでした: {e}").into());
@@ -9029,7 +8793,7 @@ impl Session {
         };
         self.threads.retain(|t| t.of.chat != id);
         self.chats.retain(|c| c.id != id);
-        for chat in std::iter::once(id).chain(gone.iter().map(|thread| thread.id.as_str())) {
+        for chat in std::iter::once(id).chain(gone.iter().map(String::as_str)) {
             let staged = malakt_ai::stage::folder(&self.config.staged, chat);
             if let Err(error) = malakt_ai::stage::clear(&staged) {
                 self.error = Some(error.into());
@@ -9465,6 +9229,9 @@ impl Session {
         if self.refuses(&text, cx).is_some() {
             return false;
         }
+        if self.uses_room(cx) {
+            return self.say_in_room(&text, place, false, cx);
+        }
         if self.busy && self.files.is_empty() && is_stop(&text) {
             let at = self.items.len();
             self.items.push(Item::User(text.into()));
@@ -9472,48 +9239,6 @@ impl Session {
             self.stop(cx);
             if !matches!(self.items.last(), Some(Item::Notice(_))) {
                 self.items.push(Item::Notice("中止しました。".into()));
-            }
-            cx.notify();
-            return true;
-        }
-        if self.busy && self.routes_sends() {
-            if self.files.is_empty() {
-                if let Some(to) = reroute(&text) {
-                    if self.move_last(to, None, cx) {
-                        cx.notify();
-                        return true;
-                    }
-                }
-            }
-            let shown = match shown {
-                Some(shown) => Some(shown),
-                None => match self.show_waiting(&text, cx) {
-                    Ok(shown) => shown,
-                    Err(error) => {
-                        self.error = Some(error.into());
-                        cx.notify();
-                        return false;
-                    }
-                },
-            };
-            self.sent_seq += 1;
-            let queued = Queued {
-                seq: self.sent_seq,
-                text,
-                place,
-                attached: std::mem::take(&mut self.attached),
-                attached_workspaces: std::mem::take(&mut self.attached_workspaces),
-                attached_comments: std::mem::take(&mut self.attached_comments),
-                files: std::mem::take(&mut self.files),
-                shown,
-                phone: self.from_phone,
-            };
-            if self.agent_wait.waiting || self.auto || self.own_command || self.provider.runs_cli()
-            {
-                self.queued.push(queued);
-                self.agent_wait.poke();
-            } else {
-                self.route(queued, cx);
             }
             cx.notify();
             return true;
@@ -9591,6 +9316,10 @@ impl Session {
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::Stop) {
+            return;
+        }
+        if self.room.is_some() {
+            self.stop_room(cx);
             return;
         }
         if !self.busy {
@@ -10159,14 +9888,7 @@ impl Session {
                 return Ok(false);
             };
             this.update(cx, |s, cx| {
-                let talk = s.items.iter_mut().rev().find_map(|item| match item {
-                    Item::AgentTalk { run, reply, .. } if run == early => {
-                        *reply = clip_tail(&text, MAX_TOOL_OUTPUT_CHARS).into();
-                        Some(live_json(item))
-                    }
-                    _ => None,
-                });
-                if let Some(talk) = talk {
+                if let Some(talk) = answer_talk(&mut s.items, early, &plan.asked, &text) {
                     s.tell_row(&row, talk);
                 }
                 cx.notify();
@@ -10777,7 +10499,7 @@ impl Session {
             match reports.next().await {
                 Some(AgentEvent::Poke) if poked => {
                     let waiting = this
-                        .read_with(cx, |s, _| !s.queued.is_empty() || !s.edits.is_empty())
+                        .read_with(cx, |s, _| s.has_more_to_read())
                         .map_err(gone)?;
                     if waiting {
                         break None;
@@ -10792,9 +10514,13 @@ impl Session {
     }
 
     fn poke_if_waiting(&self) {
-        if !self.queued.is_empty() || !self.edits.is_empty() {
+        if self.has_more_to_read() {
             self.agent_wait.poke();
         }
+    }
+
+    fn has_more_to_read(&self) -> bool {
+        !self.queued.is_empty() || !self.edits.is_empty() || self.agent_wait.called
     }
 
     async fn wait_agents(this: &Live, cx: &mut AsyncApp) -> Result<bool, String> {

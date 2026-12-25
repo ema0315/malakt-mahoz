@@ -45,7 +45,10 @@ fn start(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>, String)
         ..Default::default()
     };
     cx.executor().allow_parking();
-    cx.update(|cx| malakt_mahoz::init_with(store, config, cx));
+    cx.update(|cx| {
+        malakt_mahoz::init_with(store, config, cx);
+        wait_for_rooms(cx);
+    });
     let (window, view) = open(cx, phone());
     (window, view, task)
 }

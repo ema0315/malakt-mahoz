@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use malakt_core::chats::{self, ThreadInfo, ThreadOf};
@@ -215,10 +215,20 @@ struct Inner {
     shelf: Shelf,
     host: Arc<dyn Host>,
     next: AtomicU64,
+    telling: AtomicUsize,
 }
 
 #[derive(Clone)]
 pub struct Rooms(Arc<Inner>);
+
+#[derive(Clone)]
+pub struct WeakRooms(Weak<Inner>);
+
+impl WeakRooms {
+    pub fn get(&self) -> Option<Rooms> {
+        self.0.upgrade().map(Rooms)
+    }
+}
 
 fn take_changes(own: &mut Map<String, Value>, old: &Value, new: &Value, skip: &[&str]) {
     let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
@@ -377,6 +387,28 @@ impl Room {
                 .into_iter()
                 .for_each(|own| own.extend(more.clone()));
         }
+    }
+
+    fn take_saved(&mut self, saved: String, shelf: &Shelf) -> Result<(), String> {
+        let old = self.saved.take().unwrap_or_default();
+        let old: Value = serde_json::from_str(&old).unwrap_or_default();
+        let had = old["items"].as_array().map_or(0, Vec::len);
+        let new = Self::read(saved, shelf)?;
+        let result = |item: &Value| (item["k"] == "thread").then(|| item["chat"].clone());
+        let known: Vec<Value> = new.items.iter().filter_map(result).collect();
+        let since = self.items.split_off(had.min(self.items.len()));
+        self.items = new.items;
+        self.items.extend(
+            since
+                .into_iter()
+                .filter(|item| result(item).is_some_and(|chat| !known.contains(&chat))),
+        );
+        self.turns = new.turns;
+        self.squeezed = new.squeezed;
+        self.context = new.context;
+        self.rest = new.rest;
+        self.saved = new.saved;
+        Ok(())
     }
 
     fn save(&mut self, id: &str, store: &dyn Keep) -> Result<(), String> {
@@ -607,11 +639,22 @@ impl Inner {
     }
 
     fn told(&self, rooms: MutexGuard<'_, All>, chat: &str) {
-        let version = rooms.get(chat).map(|room| room.version);
-        drop(rooms);
-        if let Some(version) = version {
-            self.host.changed(chat, version);
+        self.told_both(rooms, [chat, chat]);
+    }
+
+    fn told_both(&self, rooms: MutexGuard<'_, All>, [chat, origin]: [&str; 2]) {
+        let mut versions = vec![(chat, rooms.get(chat).map(|room| room.version))];
+        if chat != origin {
+            versions.push((origin, rooms.get(origin).map(|room| room.version)));
         }
+        self.telling.fetch_add(1, Ordering::SeqCst);
+        drop(rooms);
+        for (id, version) in versions {
+            if let Some(version) = version {
+                self.host.changed(id, version);
+            }
+        }
+        self.telling.fetch_sub(1, Ordering::SeqCst);
     }
 
     fn room<'a>(
@@ -786,7 +829,12 @@ impl Rooms {
             shelf,
             host,
             next: AtomicU64::new(0),
+            telling: AtomicUsize::new(0),
         }))
+    }
+
+    pub fn weak(&self) -> WeakRooms {
+        WeakRooms(Arc::downgrade(&self.0))
     }
 
     pub fn say(
@@ -1017,9 +1065,7 @@ impl Rooms {
 
     pub fn rests(&self, chat: &str) -> bool {
         let rooms = open(&self.0.rooms);
-        rooms.get(chat).is_none_or(|room| {
-            room.run.is_none() && room.next.is_empty() && room.queue.waits() == 0
-        })
+        rooms.get(chat).is_none_or(Room::rests)
     }
 
     pub fn branch(&self, chat: &str, at: usize) -> Option<String> {
@@ -1151,6 +1197,27 @@ impl Rooms {
             self.0.host.halted(&id);
         }
         self.0.wake.notify_all();
+        Ok(())
+    }
+
+    pub fn reread(&self, chat: &str) -> Result<(), String> {
+        let mut rooms = open(&self.0.rooms);
+        let Some(room) = rooms.get_mut(chat) else {
+            return Ok(());
+        };
+        if room.settled() || !room.rests() {
+            return Ok(());
+        }
+        let Some(saved) = self.0.store.chat(chat)? else {
+            return Ok(());
+        };
+        if room.saved.as_ref() == Some(&saved) {
+            return Ok(());
+        }
+        room.take_saved(saved, &self.0.shelf)?;
+        room.keep(chat, &*self.0.store);
+        self.0.touched(room);
+        self.0.told(rooms, chat);
         Ok(())
     }
 
