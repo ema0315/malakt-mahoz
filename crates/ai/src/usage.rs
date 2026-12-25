@@ -30,6 +30,14 @@ pub type PostDyn<'a> =
     dyn Fn(&str, &[(&'static str, String)], &Value) -> Result<Value, String> + 'a;
 pub type GetDyn<'a> = dyn Fn(&str, &[(&'static str, String)]) -> Result<String, String> + 'a;
 
+pub fn asks_usage(provider: Provider) -> bool {
+    match provider {
+        Provider::OpenCode => true,
+        Provider::Compat(compat) => !compat.is_custom() && compat.id != "mistral",
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Tokens {
     pub input: u64,

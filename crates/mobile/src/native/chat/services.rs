@@ -383,13 +383,20 @@ pub(in crate::native) fn models(v: &Values) -> Result<Value> {
     })
 }
 
-pub(super) fn destination(v: &Values, payload: &Value) -> Result<Option<Endpoint>> {
+pub(super) fn destination(v: &Values, model: &str, effort: Effort) -> Result<Endpoint> {
     let id = v.get("provider").map(String::as_str).unwrap_or_default();
     let url = v["endpoint"].trim();
     let key = v["token"].trim();
-    let model = payload["model"]
-        .as_str()
-        .context("モデルを選択してください")?;
+    if url == super::agent::PC {
+        return Ok(Endpoint {
+            wire: Wire::Cursor,
+            url: url.to_owned(),
+            headers: Vec::new(),
+            fallbacks: false,
+            prefix_ttl: None,
+            plan: false,
+        });
+    }
     let p = Provider::parse(id);
     if let Some(p) = p.filter(|p| *p != Provider::Local) {
         ensure!(
@@ -397,14 +404,10 @@ pub(super) fn destination(v: &Values, payload: &Value) -> Result<Option<Endpoint
             "サービスの接続先が変わりました。サービスを選び直してください"
         );
         if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
-            let level = payload["reasoning_effort"]
-                .as_str()
-                .and_then(Effort::parse)
-                .unwrap_or(Effort::Default);
             let target = provider::opencode_endpoint(
                 &opencode(p)?,
                 model,
-                level,
+                effort,
                 key,
                 &malakt_core::new_id(),
             )
@@ -414,16 +417,14 @@ pub(super) fn destination(v: &Values, payload: &Value) -> Result<Option<Endpoint
                 address.origin() == url::Url::parse(url)?.origin(),
                 "サービスのモデルの接続先を確認できません"
             );
-            return Ok(Some(target));
+            return Ok(target);
         }
         if p != Provider::ChatGpt {
-            return provider::endpoint(p, model, key)
-                .map(Some)
-                .map_err(anyhow::Error::msg);
+            return provider::endpoint(p, model, key).map_err(anyhow::Error::msg);
         }
     }
     if !matches!(id, "custom" | "custom-claude" | "custom-gemini" | "local") {
-        return Ok(None);
+        return given(url, key);
     }
     let base = base(id, url)?;
     let (wire, url, headers) = match id {
@@ -459,54 +460,43 @@ pub(super) fn destination(v: &Values, payload: &Value) -> Result<Option<Endpoint
             },
         ),
     };
-    Ok(Some(Endpoint {
+    Ok(Endpoint {
         wire,
         url,
         headers,
         fallbacks: false,
         prefix_ttl: None,
         plan: false,
-    }))
+    })
 }
 
-pub(super) fn gemini(payload: &Value) -> Value {
-    let mut contents = vec![];
-    let mut instructions = vec![];
-    for row in payload["messages"].as_array().into_iter().flatten() {
-        let part = json!({"text":row["content"]});
-        if row["role"] == "system" {
-            instructions.push(part);
-        } else {
-            let role = if row["role"] == "assistant" {
-                "model"
-            } else {
-                "user"
-            };
-            let parts = match row["content"].is_array() {
-                true => row["content"].clone(),
-                false => json!([part]),
-            };
-            contents.push(json!({"role":role,"parts":parts}));
-        }
-    }
-    let mut body = json!({"contents":contents});
-    if !instructions.is_empty() {
-        body["systemInstruction"] = json!({"parts":instructions});
-    }
-    body
-}
-
-pub(super) fn gemini_answer(reply: &Value) -> Result<String> {
-    let text = reply["candidates"][0]["content"]["parts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|part| part["thought"] != true)
-        .filter_map(|part| part["text"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    ensure!(!text.trim().is_empty(), super::NO_TEXT);
-    Ok(text)
+fn given(url: &str, key: &str) -> Result<Endpoint> {
+    let plan = url == crate::account::RESPONSES_URL;
+    ensure!(
+        !plan || !key.is_empty(),
+        "ChatGPT アカウントでサインインしてください"
+    );
+    let bearer = || vec![("authorization", format!("Bearer {key}"))];
+    let (wire, headers) = match url {
+        CLAUDE => (
+            Wire::Messages,
+            vec![
+                ("anthropic-version", "2023-06-01".to_owned()),
+                ("x-api-key", key.to_owned()),
+            ],
+        ),
+        _ if plan => (Wire::Responses, bearer()),
+        _ if key.is_empty() => (Wire::Chat, vec![]),
+        _ => (Wire::Chat, bearer()),
+    };
+    Ok(Endpoint {
+        wire,
+        url: url.to_owned(),
+        headers,
+        fallbacks: false,
+        prefix_ttl: None,
+        plan,
+    })
 }
 
 #[cfg(test)]
@@ -535,40 +525,34 @@ mod tests {
         assert_eq!(result["models"].as_array().unwrap().len(), 1);
         assert_eq!(result["models"][0]["id"], "zq7e2t");
         assert_eq!(result["models"][0]["name"], "g3pt2h");
-        let input = json!({"model":"zq7e2t"});
-        assert!(destination(&v, &input).unwrap().is_none());
+        let to = |v: &Values| destination(v, "zq7e2t", Effort::Default);
+        let plan = to(&v).unwrap();
+        assert!(plan.plan);
+        assert_eq!(plan.wire, Wire::Responses);
         v.insert("endpoint".into(), endpoint(Provider::OpenAi));
         assert!(list(&v, &|_, _| unreachable!()).is_err());
-        assert!(destination(&v, &input).is_err());
+        assert!(to(&v).is_err());
         v.insert("provider".into(), Provider::OpenAi.as_str().into());
-        let api = destination(&v, &input).unwrap().unwrap();
+        let api = to(&v).unwrap();
         assert!(!api.plan);
         assert_eq!(api.wire, Wire::Responses);
         assert_eq!(api.headers, [("authorization", "Bearer cw6k38".to_owned())]);
     }
 
     #[test]
-    fn custom_model_path_and_gemini_parts_are_kept_separate() {
+    fn a_model_name_that_leaves_its_path_is_refused() {
         let v = Values::from([
             ("provider".into(), "custom-gemini".into()),
             ("endpoint".into(), "https://t5ck83.example/v1".into()),
             ("token".into(), "c5zd2v".into()),
         ]);
-        assert!(destination(&v, &json!({"model":"../c7hx36"})).is_err());
-        let payload = json!({"model":"j5br3x","messages":[
-            {"role":"system","content":"kd87rm"},{"role":"assistant","content":"xw97q2"},{"role":"user","content":"w3z7g6"}]});
-        let target = destination(&v, &payload).unwrap().unwrap();
+        assert!(destination(&v, "../c7hx36", Effort::Default).is_err());
+        let target = destination(&v, "j5br3x", Effort::Default).unwrap();
         assert_eq!(
             target.url,
             "https://t5ck83.example/v1/models/j5br3x:generateContent"
         );
         assert_eq!(target.headers, [("x-goog-api-key", "c5zd2v".to_owned())]);
-        let body = gemini(&payload);
-        assert_eq!(body["systemInstruction"]["parts"][0]["text"], "kd87rm");
-        assert_eq!(body["contents"][0]["role"], "model");
-        assert_eq!(body["contents"][1]["parts"][0]["text"], "w3z7g6");
-        let reply = json!({"candidates":[{"content":{"parts":[{"text":"q6mn8c","thought":true},{"text":"p9r7fs"}]}}]});
-        assert_eq!(gemini_answer(&reply).unwrap(), "p9r7fs");
     }
 
     #[test]

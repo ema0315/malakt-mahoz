@@ -1,6 +1,5 @@
 use anyhow::{Context, Result};
-use malakt_ai::files::{self, FilePart, Message, Shelf};
-use malakt_ai::provider::Wire;
+use malakt_ai::files::{self, FilePart, Shelf};
 use malakt_core::{now_ms, Store};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -117,60 +116,13 @@ fn load(file: &Value) -> FilePart {
     part
 }
 
-fn parts(payload: &Value) -> Vec<Vec<FilePart>> {
-    let messages = payload["messages"].as_array().into_iter().flatten();
-    messages
-        .map(|message| {
-            let files = message["files"].as_array().into_iter().flatten();
-            files.map(load).collect()
-        })
-        .collect()
+pub(super) fn parts(message: &Value) -> Vec<FilePart> {
+    let files = message["files"].as_array().into_iter().flatten();
+    files.map(load).collect()
 }
 
-fn fill(payload: &Value, content: impl Fn(&Message) -> Value) -> Value {
-    let mut payload = payload.clone();
-    let parts = parts(&payload);
-    let flags = files::inline_flags(parts.iter().map(Vec::as_slice));
-    let messages = payload["messages"].as_array_mut().into_iter().flatten();
-    for ((message, files), inline) in messages.zip(&parts).zip(&flags) {
-        if files.is_empty() {
-            continue;
-        }
-        let text = message["content"].as_str().unwrap_or_default().to_owned();
-        message["content"] = content(&Message {
-            files,
-            inline,
-            text: &text,
-        });
-        if let Some(message) = message.as_object_mut() {
-            message.remove("files");
-        }
-    }
-    payload
-}
-
-pub(super) fn sent(payload: &Value, wire: Wire) -> Value {
-    fill(payload, |message| match wire {
-        Wire::Messages => files::messages_user(message),
-        Wire::Responses => files::responses_user(message),
-        Wire::Gemini => json!(files::gemini_user(message)),
-        _ => files::chat_user(message),
-    })
-}
-
-pub(super) fn told(payload: &Value) -> (Value, Vec<Value>) {
-    let parts = parts(payload);
-    let all = parts.iter().flatten();
-    let carried = all.filter_map(|part| {
-        let data = std::fs::read(&part.path).ok()?;
-        let path = part.path.to_string_lossy();
-        Some(json!({"name": part.name, "path": path, "data": files::base64(&data)}))
-    });
-    let carried = carried.collect();
-    let none = |message: &Message| {
-        let inline = vec![false; message.files.len()];
-        let note = files::describe(message.files, &inline, true);
-        json!(format!("{note}\n{}", message.text))
-    };
-    (fill(payload, none), carried)
+pub(super) fn carried(part: &FilePart) -> Option<Value> {
+    let data = std::fs::read(&part.path).ok()?;
+    let path = part.path.to_string_lossy();
+    Some(json!({"name": part.name, "path": path, "data": files::base64(&data)}))
 }

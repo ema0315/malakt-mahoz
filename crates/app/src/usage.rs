@@ -18,6 +18,7 @@ use malakt_ai::gauge::{
     counted, now_unix, read_prices, reset_label, spend_text, PRICES_FILE, SERVICES,
 };
 use malakt_ai::keys::{self, Source};
+pub use malakt_ai::usage::asks_usage;
 use malakt_ai::usage::{self as meter, Meter, Prices, TalkFn, Tokens};
 use malakt_ai::Provider;
 use malakt_core::ai_usage::{Spent, UsageRow};
@@ -41,14 +42,6 @@ const ASK_NOTE: &str = "usage.ask";
 const ASK_USED: &str = "used";
 const ASK_RETRY: &str = "retry";
 const ASK_OPENED: &str = "opened";
-
-pub fn asks_usage(provider: Provider) -> bool {
-    match provider {
-        Provider::OpenCode => true,
-        Provider::Compat(compat) => !compat.is_custom() && compat.id != "mistral",
-        _ => false,
-    }
-}
 
 #[derive(Default)]
 struct Fetch {
