@@ -1353,7 +1353,7 @@ impl App {
 }
 
 impl TaskList {
-    fn of(place: Place) -> Self {
+    pub fn of(place: Place) -> Self {
         Self {
             place,
             rows: Vec::new(),
@@ -1366,6 +1366,10 @@ impl TaskList {
             editor: Editor::default(),
             open: None,
         }
+    }
+
+    pub fn on_folder(&self) -> bool {
+        matches!(self.rows.get(self.at), Some(Entry::Folder { .. }))
     }
 
     fn chosen(&self) -> Option<Arc<Task>> {
