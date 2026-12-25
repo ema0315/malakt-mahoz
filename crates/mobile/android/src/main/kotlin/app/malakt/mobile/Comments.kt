@@ -88,6 +88,8 @@ private fun ThreadBox(m: Mobile, window: Window, task: JSONObject, row: JSONObje
     val resolved = row.optBoolean("resolved")
     val id = row.text("id")
     var open by remember(id, resolved) { mutableStateOf(!resolved) }
+    val sought = window.comment.isNotEmpty() && (listOf(row.obj("comment")) + row.rows("replies")).any { it.text("id") == window.comment }
+    LaunchedEffect(sought, window.comment) { if (sought) open = true }
     Stack(Modifier.fillMaxWidth().edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(2)), s(1)) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
             Quiet((if (resolved) "レビュー（解決済み）" else "レビュー") + if (open) "" else "　" + row.text("first"), Modifier.weight(1f), lines = 1)

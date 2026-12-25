@@ -14,6 +14,10 @@ import SwiftUI
         }
     }
 
+    func about(_ key: String) -> [Record] { (try? parsed(self["about:" + key]))?.rows("about") ?? [] }
+
+    func hold(_ key: String, _ about: [Record]) { self["about:" + key] = about.isEmpty ? "" : line(["about": about]) }
+
     static func folder() throws -> URL {
         var folder = Folder.support.appendingPathComponent("Drafts", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
