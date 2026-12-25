@@ -1198,6 +1198,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("clock-toggle")
             await wait("paused \(name)") { await !clock().flag(flag) }
         }
+        let owners = ["timer", "pomodoro"]
+        for owner in owners { try await act("clock_style", ["owner": owner, "set": ["sound": "plugin:studio/bell"]]) }
+        for owner in owners { Chime.ring(m, ["owner": owner, "field": "sound"]) }
+        await wait("sounds of both clocks at once") { owners.allSatisfy { Chime.players[$0]?.isPlaying == true } }
+        for owner in owners { try await act("clock_style", ["owner": owner, "set": ["sound": ""]]) }
     }
 
     private func chat() async throws {
@@ -1827,9 +1832,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("confirm")
         await wait("removed profile") { m.profile == "data" && m.profiles[far] == nil }
         check(!FileManager.default.fileExists(atPath: Folder.documents.appendingPathComponent(far + ".sqlite3").path), "files of the removed profile")
+        let left = "direct:w6jt3p"
+        try m.keepDraft(key, left, first)
+        check(m.drafts[left].isEmpty, "draft of another profile")
         try await m.change(key, m.profiles[key] ?? "")
         m.verified()
         await wait("own profile", 30) { m.profile == key && !m.locked && m.shell.rows("workspaces").first?.selfID == space }
+        check(m.drafts[left] == first, "draft in the profile it was written in")
+        m.drafts[left] = ""
     }
 
     private func pcs() async throws {
