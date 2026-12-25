@@ -269,7 +269,7 @@ private let earlierKeys: [String: String] = [
             guard !locked, pressed?.id == wanted.id else { return }
             pressed = nil
             if shell.isEmpty { try await load() }
-            guard let row = try await read(screen("notices")).rows("rows").first(where: { $0.selfID == wanted.id }) else { return }
+            guard let row = try await read(screen("notices", ["id": wanted.id])).rows("rows").first else { return }
             layers.clear()
             act("read_notice", ["id": wanted.id])
             if let next = row.maybe("go") { go(next) }
@@ -303,7 +303,7 @@ private let earlierKeys: [String: String] = [
         stage?.windowScene?.title = locked || name.isEmpty ? nil : name
     }
 
-    private func wear() {
+    func wear() {
         let app = UIApplication.shared
         wantedIcon = Look.data.text("homeIcon")
         guard !wearing, app.applicationState == .active, app.supportsAlternateIcons, (app.alternateIconName ?? "") != wantedIcon else { return }

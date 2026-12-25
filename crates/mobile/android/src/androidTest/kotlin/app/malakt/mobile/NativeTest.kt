@@ -594,6 +594,11 @@ open class NativeTest {
         tap("menu:列")
         tap("menu:期限")
         until { shown("due:$task") }
+        val review = change("comment", "id" to task, "body" to "q7xk2m", "review" to true).text("id")
+        change("resolve_comment", "id" to review, "on" to true)
+        tap("comments:$task")
+        until { m.window.comment == review && ui.onAllNodesWithText("q7xk2m").fetchSemanticsNodes().isNotEmpty() }
+        await("reply:$review")
     }
 
     @Test fun theOrderToTheAiOfARepeatedTaskIsRemoved() {
@@ -627,6 +632,12 @@ open class NativeTest {
         val talk = m.talk(m.base.text("mainBotId"))
         assertEquals("q7xk2m", m.drafts[talk.draft])
         capture("attached")
+        on {
+            drafts.save()
+            drafts.load(profile)
+        }
+        assertEquals(listOf(place, comment), talk.about.map { it.text("url") })
+        assertEquals("q7xk2m", m.drafts[talk.draft])
         ui.onNodeWithTag("drop:$place").assertContentDescriptionEquals("ワークスペースを外す")
         ui.onNodeWithTag("drop:$comment").assertContentDescriptionEquals("コメントを外す")
         tap("drop:$place")
@@ -1506,6 +1517,33 @@ open class NativeTest {
         on { openChat(bot) }
         await("message")
         capture("offer-after")
+    }
+
+    @Test fun aBotNarrowsTheListOpensADialogAndChangesItsModel() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        say(bot, "ニャーニャー泣いて")
+        until { m.layers.open && !talk.running }
+        assertEquals("", talk.fault)
+        assertEquals(Place("list", "all"), m.window.place)
+        assertEquals(1, m.window.query("all").getInt("priority"))
+        assertEquals("xn3v7k", talk.served().model)
+        capture("bot-dialog")
+        on { layers.clear() }
+    }
+
+    @Test fun aPluginTheBotTurnsOnWaitsForTheUser() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, "薄暗い")
+        await("plugin-approve")
+        val on = { ask(native("plugin", "command" to "list", "values" to json())).rows("packages").first { it.text("id") == "bundled" }.optBoolean("enabled") }
+        assertFalse(on())
+        tap("plugin-approve")
+        until { on() }
     }
 
     @Test fun aBotMovesOnlyTheWindowItWasAskedIn() {
@@ -2976,6 +3014,22 @@ open class NativeTest {
         until { pane.gone }
         tap("pc-new")
         until { pane.terminal != null && "$" in pane.sheet.text() }
+        val left = checkNotNull(pane.terminal)
+        val terminal = m.window.terminal
+        tap("pane-close:${terminal.index}")
+        assertEquals(listOf(pane), terminal.background.toList())
+        until { ask(pc("list")).rows("pcs").single().text("state") == "closed" }
+        tap("pane-background")
+        tap("background-end:0")
+        tap("confirm")
+        until { terminal.background.isEmpty() }
+        assertNull(m.layers.notice)
+        tap("pane-add")
+        await("pc-new")
+        val heard = ask(link("wait", "id" to pane.pc))
+        assertEquals("open", heard.text("state"))
+        assertFalse(heard.rows("terminals").any { it.getLong("id") == left })
+        ui.onNodeWithTag("pc-terminal:$left").assertDoesNotExist()
         open("Remote", "pcs")
         tap("pc-menu")
         tap("menu:登録を取り消す")

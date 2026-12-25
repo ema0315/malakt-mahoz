@@ -2,8 +2,11 @@ use gpui_kit::*;
 use malakt_ai::api::{self, Group};
 use malakt_ai::permit::export_path;
 pub use malakt_ai::permit::{app_question as confirmation_text, asks as needs_confirmation};
+use malakt_ai::view_args::{
+    self, bool_arg, key_of, names, parse_in, str_arg, PRIORITIES, SORTS, TIME_FILTERS,
+};
 use malakt_ai::wire::ToolDef;
-use malakt_core::view::{AssigneeFilter, DueFormat, Priority, Sort, Tab};
+use malakt_core::view::{AssigneeFilter, DueFormat, Tab};
 use malakt_core::{archive, Status};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -31,27 +34,6 @@ pub fn is_app_tool(name: &str) -> bool {
         || name == crate::term::bot::TOOL
         || name == crate::plugins::RUN_TOOL
 }
-
-const SORTS: [(&str, Sort); 12] = [
-    ("due", Sort::Due),
-    ("priority", Sort::Priority),
-    ("updated", Sort::Updated),
-    ("created", Sort::Created),
-    ("title", Sort::Title),
-    ("status", Sort::Status),
-    ("assignee", Sort::Assignee),
-    ("estimate", Sort::Estimate),
-    ("elapsed", Sort::Elapsed),
-    ("last_comment", Sort::LastComment),
-    ("comments", Sort::Comments),
-    ("manual", Sort::Manual),
-];
-
-const TIME_FILTERS: [(&str, malakt_core::view::TimeFilter); 3] = [
-    ("estimated", malakt_core::view::TimeFilter::Estimated),
-    ("not_estimated", malakt_core::view::TimeFilter::NotEstimated),
-    ("over", malakt_core::view::TimeFilter::Over),
-];
 
 const COLUMNS: [(&str, Column); 9] = [
     ("status", Column::Status),
@@ -93,35 +75,6 @@ const SCENES: [(&str, Scene); 4] = [
     ("forest", Scene::Forest),
     ("dusk", Scene::Dusk),
 ];
-
-const PRIORITIES: [(&str, Priority); 4] = [
-    ("none", Priority::None),
-    ("high", Priority::High),
-    ("mid", Priority::Mid),
-    ("low", Priority::Low),
-];
-
-fn key_of<T: PartialEq + Copy>(table: &[(&'static str, T)], value: T) -> &'static str {
-    table
-        .iter()
-        .find(|(_, v)| *v == value)
-        .map_or("", |(k, _)| k)
-}
-
-fn parse_in<T: Clone>(table: &[(&'static str, T)], key: &str, what: &str) -> Result<T, String> {
-    table
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, v)| v.clone())
-        .ok_or_else(|| {
-            let keys: Vec<_> = table.iter().map(|(k, _)| *k).collect();
-            format!("{what} は {} のどれかです: {key}", keys.join(" / "))
-        })
-}
-
-fn names<T>(table: &[(&'static str, T)]) -> Vec<&'static str> {
-    table.iter().map(|(k, _)| *k).collect()
-}
 
 pub fn definitions() -> Vec<ToolDef> {
     api::definitions(Group::App)
@@ -199,18 +152,6 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
         "set_plugin_setting" => format!("プラグインの設定を変更: {}", arg("setting_id")),
         _ => return None,
     })
-}
-
-fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
-    args.get(key).and_then(Value::as_str)
-}
-
-fn bool_arg(args: &Value, key: &str) -> Result<Option<bool>, String> {
-    match args.get(key) {
-        None => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(other) => Err(format!("{key} が正しくありません: {other}")),
-    }
 }
 
 fn width_arg(args: &Value, key: &str, min: f32, max: f32) -> Result<Option<Option<f32>>, String> {
@@ -1017,85 +958,8 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let mut q = self.query.clone();
-        if bool_arg(args, "clear_filters")? == Some(true) {
-            q.clear_filters();
-        }
-        if let Some(tab) = str_arg(args, "tab") {
-            q.tab = match tab {
-                "open" => Tab::Open,
-                "closed" => Tab::Closed,
-                "others" => Tab::Others,
-                other => {
-                    return Err(format!(
-                        "tab は open / closed / others のどれかです: {other}"
-                    ))
-                }
-            };
-        }
-        if let Some(text) = str_arg(args, "query") {
-            q.q = text.to_owned();
-        }
-        match args.get("status") {
-            None => {}
-            Some(Value::Null) => q.status = None,
-            Some(Value::String(s)) => {
-                q.status = Some(
-                    Status::parse(s).ok_or_else(|| format!("status が正しくありません: {s}"))?,
-                )
-            }
-            Some(other) => return Err(format!("status が正しくありません: {other}")),
-        }
-        match args.get("assignee") {
-            None => {}
-            Some(Value::Null) => q.assignee = AssigneeFilter::All,
-            Some(Value::String(s)) => {
-                q.assignee = match s.as_str() {
-                    "" | "all" => AssigneeFilter::All,
-                    "me" => AssigneeFilter::Me,
-                    "unassigned" => AssigneeFilter::Unassigned,
-                    id => {
-                        if !self.people.iter().any(|p| p.id == id) {
-                            return Err(format!("担当者が見つかりません: {id}"));
-                        }
-                        AssigneeFilter::Person(id.to_owned())
-                    }
-                }
-            }
-            Some(other) => return Err(format!("assignee が正しくありません: {other}")),
-        }
-        match args.get("priority") {
-            None => {}
-            Some(Value::Null) => q.priority = None,
-            Some(Value::String(s)) => q.priority = Some(parse_in(&PRIORITIES, s, "priority")?),
-            Some(other) => return Err(format!("priority が正しくありません: {other}")),
-        }
-        match args.get("category") {
-            None => {}
-            Some(Value::Null) => q.category = None,
-            Some(Value::String(s)) if s.is_empty() => q.category = None,
-            Some(Value::String(s)) => {
-                if !self.categories.contains(s) {
-                    return Err(format!(
-                        "この画面のタスクにないラベルです: {s}（ある: {}）",
-                        self.categories.join("、")
-                    ));
-                }
-                q.category = Some(s.clone());
-            }
-            Some(other) => return Err(format!("category が正しくありません: {other}")),
-        }
-        match args.get("time") {
-            None => {}
-            Some(Value::Null) => q.time = None,
-            Some(Value::String(s)) => q.time = Some(parse_in(&TIME_FILTERS, s, "time")?),
-            Some(other) => return Err(format!("time が正しくありません: {other}")),
-        }
-        if let Some(sort) = str_arg(args, "sort") {
-            q.sort = parse_in(&SORTS, sort, "sort")?;
-        }
-        if let Some(desc) = bool_arg(args, "descending")? {
-            q.descending = desc;
-        }
+        let people: Vec<_> = self.people.iter().map(|p| p.id.as_str()).collect();
+        view_args::arrange_list(&mut q, args, &people, &self.categories)?;
         let mine = bool_arg(args, "home_mine_only")?;
         if q.q != self.query.q {
             let text = q.q.clone();
@@ -2009,9 +1873,10 @@ impl Session {
 mod tests {
     use super::{
         confirmation_text, definitions, is_app_tool, key_of, needs_confirmation, parse_in, summary,
-        Choice, Column, Density, DueFormat, Feel, Scene, Sort, COLUMNS, DENSITIES, DUE_FORMATS,
-        FEELS, MODES, SCENES, SORTS,
+        Choice, Column, Density, DueFormat, Feel, Scene, COLUMNS, DENSITIES, DUE_FORMATS, FEELS,
+        MODES, SCENES, SORTS,
     };
+    use malakt_core::view::Sort;
     use serde_json::json;
 
     #[test]

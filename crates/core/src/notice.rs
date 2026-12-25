@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::model::*;
 use crate::{Result, Store};
@@ -527,14 +527,23 @@ impl Store {
         Ok(pending)
     }
 
-    pub fn unread_notices_after(&self, at: i64) -> Result<Vec<Notice>> {
+    pub fn notice(&self, id: &str) -> Result<Option<Notice>> {
+        let sql = format!("SELECT {COLUMNS} FROM notices WHERE id = ?1");
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        Ok(stmt.query_row([id], from_row).optional()?)
+    }
+
+    pub fn unread_notices_since(&self, at: i64, told: &[Id]) -> Result<Vec<Notice>> {
         let sql = format!(
-            "SELECT {COLUMNS} FROM notices WHERE read_at IS NULL AND created_at > ?1 \
+            "SELECT {COLUMNS} FROM notices WHERE read_at IS NULL AND created_at >= ?1 \
              ORDER BY created_at, id"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        let rows = stmt.query_map([at], from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut found = stmt
+            .query_map([at], from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        found.retain(|n| !told.contains(&n.id));
+        Ok(found)
     }
 
     pub fn mark_notices_delivered(&mut self, ids: &[Id]) -> Result<()> {
@@ -713,8 +722,19 @@ mod tests {
         assert_eq!(told, ["w9d2"]);
         assert!(s.take_notices().unwrap().is_empty());
         let at = taken[0].created_at;
-        assert_eq!(s.unread_notices_after(at - 1).unwrap(), taken);
-        assert!(s.unread_notices_after(at).unwrap().is_empty());
+        let first = [taken[0].id.clone()];
+        assert_eq!(s.unread_notices_since(at, &[]).unwrap(), taken);
+        assert!(s.unread_notices_since(at, &first).unwrap().is_empty());
+        assert!(s.unread_notices_since(at + 1, &[]).unwrap().is_empty());
+        assert_eq!(s.notice(&first[0]).unwrap().as_ref(), taken.first());
+        s.add_bot_comment_notice("t4hz9w", "f4tm8y", "c7hx", "p6wn", &id)
+            .unwrap();
+        s.conn
+            .execute("UPDATE notices SET created_at = ?1", [at])
+            .unwrap();
+        let second = s.unread_notices_since(at, &first).unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].text, "t4hz9w");
         assert!(taken[0].is_read_in(&[id]) && taken[0].is_read_in(&["c7hx".into()]));
         assert!(!taken[0].is_read_in(&["q5zn".into()]));
         assert!(!taken[0].kind.rings_by_itself() && NoticeKind::Due.rings_by_itself());

@@ -67,7 +67,9 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     var reacted by mutableStateOf(emptyList<String>())
         private set
     val pc get() = form?.obj("values")?.text("pc").orEmpty()
-    val about = mutableStateListOf<JSONObject>()
+    var about: List<JSONObject>
+        get() = m.drafts.about(draft)
+        set(links) = m.drafts.hold(draft, links)
     val opened = mutableStateListOf<Int>()
     private var workspace = ""
     var routine = ""
@@ -109,6 +111,8 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         pick = next
         for (other in m.talks.values) if (other.key == key) other.pick = other.picked()
     }
+
+    private var minds = emptyList<JSONObject>()
 
     private fun settlePick() {
         own?.let { m.prefs.edit().putString(it, pick.toString()).apply() }
@@ -316,7 +320,11 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     }
 
     fun hold(said: JSONObject) {
-        for (one in said.rows("about")) if (about.none { it.text("url") == one.text("url") }) about.add(one)
+        about = (about + said.rows("about")).distinctBy { it.text("url") }
+    }
+
+    fun drop(one: JSONObject) {
+        about = about.filter { it.text("url") != one.text("url") }
     }
 
     private fun deliver(text: String, parts: List<JSONObject>) {
@@ -325,13 +333,13 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         if (message.isEmpty() && parts.isEmpty()) return
         m.drafts[draft] = ""
         if (running || pending != null) {
-            about.clear()
+            about = emptyList()
             later.add(Later(message, parts))
             offer()
             return
         }
-        val kept = about.toList()
-        about.clear()
+        val kept = about
+        about = emptyList()
         sent = message
         sentFiles = parts
         val target = m.profile
@@ -339,7 +347,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
             if (target != m.profile || m.locked) {
                 try { m.drafts.restore(target, draft, message) } catch (_: Exception) { m.fail("書きかけの文を残せませんでした") }
             } else {
-                about.addAll(kept)
+                about = (about + kept).distinctBy { it.text("url") }
                 putBack(listOf(text))
                 hold(parts)
             }
@@ -406,7 +414,17 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         if (later.isNotEmpty()) later.removeAt(0).let { deliver(it.text, it.files) }
     }
 
+    private fun sit() {
+        for (mind in minds) {
+            if (mind.has("provider")) seat.service(mind.text("provider"))
+            if (mind.has("model")) seat.model(mind.text("model"))
+            if (mind.has("effort")) seat.effort(mind.text("effort"))
+        }
+        minds = emptyList()
+    }
+
     private fun settled(target: String) {
+        if (target == m.profile) sit()
         if (fault.isNotEmpty() || target != m.profile || m.locked) giveBack(target) else if (missed.isNotEmpty()) {
             catchUp()
             settled(target)
@@ -415,8 +433,11 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
 
     private fun carry(from: String) {
         val text = m.drafts[from]
-        if (draft == from || text.isEmpty() || m.windows.none { m.talks["${it.key}.$bot"] === this }) return
+        val links = m.drafts.about(from)
+        if (draft == from || (text.isEmpty() && links.isEmpty()) || m.windows.none { m.talks["${it.key}.$bot"] === this }) return
         m.drafts[from] = ""
+        m.drafts.hold(from, emptyList())
+        about = (links + about).distinctBy { it.text("url") }
         putBack(listOf(text))
     }
 
@@ -560,7 +581,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
 
     private suspend fun ask(original: JSONObject, target: String) {
         val own = if (m.mirrored) emptyMap() else {
-            asking() + listOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy").associateWith { "true" }
+            asking() + listOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy").associateWith { "true" } + ("bots" to m.ownChoices().toString())
         }
         val values = original.map("values") + own + ("message" to (original.optJSONObject("edit")?.text("text") ?: sent)) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
         m.send(native("ask", "original" to original, "values" to values), target)
@@ -683,7 +704,9 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         read()
         if ("\"ticket\"" in output) history.lastOrNull { it.text("kind") == "tools" }?.let { opened.add(it.optInt("at")) }
         m.load()
-        done.optJSONObject("go")?.let { to -> home()?.let { m.go(to, it) } }
+        for (to in done.rows("goes")) {
+            if (to.text("go") == "mind") minds = minds + to else home()?.let { m.go(to, it) }
+        }
         for (job in done.rows("jobs")) m.arrange(job.text("id"), job.optBoolean("comment"))
     }
 }
@@ -753,11 +776,14 @@ fun Mobile.runRoutine(bot: String, routine: String, workspace: String) {
 fun Mobile.askAbout(task: JSONObject) {
     val own = base.text("mainBotId")
     openChat(own)
-    talk(own).about.clear()
+    talk(own).about = emptyList()
     carry(task.text("url"), own)
 }
 
-fun Mobile.carry(link: String, own: String) = run { talk(own).hold(read(screen("carried", "text" to link))) }
+fun Mobile.carry(link: String, own: String) {
+    val talk = talk(own)
+    run { talk.hold(read(screen("carried", "text" to link))) }
+}
 
 fun Mobile.deleteChat(row: JSONObject) = layers.confirm("会話を消す", "「${row.text("title")}」を消します。元に戻せません。", "消す") {
     run {

@@ -21,6 +21,15 @@ class Drafts(private val folder: File) {
         if (text.isEmpty()) kept.remove(key) else kept[key] = text
     }
 
+    fun about(key: String): List<JSONObject> {
+        val links = JSONArray(this["about:$key"].ifEmpty { return emptyList() })
+        return List(links.length(), links::getJSONObject)
+    }
+
+    fun hold(key: String, about: List<JSONObject>) {
+        this["about:$key"] = if (about.isEmpty()) "" else JSONArray(about).toString()
+    }
+
     fun load(profile: String) {
         this.profile = profile
         kept.clear()

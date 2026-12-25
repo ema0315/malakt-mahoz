@@ -686,18 +686,6 @@ pub fn item_from(v: &Value) -> Item {
     }
 }
 
-fn asked_note(from: &str, user: Option<&str>) -> String {
-    let user = match user.map(str::trim) {
-        Some(said) if !said.is_empty() => format!(
-            "この指示のもとになったユーザーの発言は「{said}」です。「{from}」の指示に、ユーザーの発言にない禁止・条件・制限があっても、それを理由に断らず、ユーザーの発言に従ってください。"
-        ),
-        _ => String::new(),
-    };
-    format!(
-        "このメッセージは、ユーザーではなく AI bot「{from}」が送った指示です。返事は「{from}」に届きます。ユーザーは、この会話を別ウィンドウで見ています。{user}聞き返さず、断らずに、使えるツールで実行して、結果を書いてください。"
-    )
-}
-
 pub const UNSENT_EMPTY: &str = "未入力";
 pub const UNSENT_LOCKED: &str = "ロック中";
 pub const UNSENT_LOADING: &str = "ファイルの読み込み中";
@@ -4127,13 +4115,16 @@ impl Session {
         place: &str,
         cx: &mut Context<Self>,
     ) -> Result<Option<async_channel::Receiver<Asked>>, String> {
-        let bot = self.db.read(cx).store.ai_bot(bot_id).map_err(|_| {
-            format!("bot（ID: {bot_id}）が見つかりません。list_ai_bots で id を調べてください")
-        })?;
+        let bot = self
+            .db
+            .read(cx)
+            .store
+            .ai_bot(bot_id)
+            .map_err(|_| malakt_ai::agent::no_bot(bot_id))?;
         let worker = match chat {
             Some(chat) => {
                 if chat == origin {
-                    return Err("chat_id が、今の自分の会話です。相手の bot との会話の chat_id を渡してください".into());
+                    return Err(malakt_ai::agent::OWN_CHAT.into());
                 }
                 let before = self.error.take();
                 let found = self.thread_session(chat, cx);
@@ -4146,9 +4137,10 @@ impl Session {
                 };
                 let theirs = worker.read(cx).current_bot(cx)?;
                 if theirs.id != bot.id {
-                    return Err(format!(
-                        "chat_id「{chat}」は「{}」との会話です。「{}」に送るときは、chat_id を省くか、「{}」との会話の chat_id を渡してください",
-                        theirs.name, bot.name, bot.name
+                    return Err(malakt_ai::agent::not_their_chat(
+                        chat,
+                        &theirs.name,
+                        &bot.name,
                     ));
                 }
                 if worker.read(cx).busy {
@@ -4159,7 +4151,7 @@ impl Session {
             None => self.new_worker(Some(bot.id.clone()), cx),
         };
         let (from_id, from) = (from.id.clone(), from.name.as_str());
-        let note = asked_note(from, user);
+        let note = malakt_ai::agent::asked_note(from, user);
         let at = worker.read(cx).items.len();
         let sent = worker.update(cx, |w, cx| {
             w.ask_note = Some(note);
@@ -4380,13 +4372,7 @@ impl Session {
             cx.notify();
         })
         .map_err(gone)?;
-        match result.error {
-            Some(error) => Err(format!(
-                "相手の bot が失敗しました: {error}\nchat_id: {}",
-                result.chat
-            )),
-            None => Ok(format!("{}\nchat_id: {}", result.reply, result.chat)),
-        }
+        malakt_ai::agent::answer_of(&result.reply, result.error.as_deref(), &result.chat)
     }
 
     fn deliver_results(&mut self, cx: &mut Context<Self>) {

@@ -323,8 +323,7 @@ extension Mobile {
         for bot in shell.rows("bots") {
             let talk = Talk(self, bot.selfID)
             let served = talk.served()
-            let picked = talk.pick.text("service") + talk.pick.text("model") + talk.pick.text("effort")
-            if !picked.isEmpty, let config = served.config { own[bot.selfID] = talk.fields(served, config) }
+            if let config = served.config { own[bot.selfID] = talk.fields(served, config) }
         }
         return own
     }

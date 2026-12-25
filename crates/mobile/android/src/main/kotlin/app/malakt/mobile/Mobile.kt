@@ -81,6 +81,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     var sensitive by mutableStateOf(false)
     var authentication: Pair<String, Boolean?>? = null
+    var switching by mutableStateOf<Boolean?>(null)
     var proven: (() -> Unit)? = null
     var asks by mutableStateOf(shut.value)
     var opened = false
@@ -310,7 +311,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (locked || pressed != wanted) return@run
         pressed = null
         if (shell.length() == 0) load()
-        val row = read(screen("notices")).rows("rows").firstOrNull { it.text("id") == wanted.second } ?: return@run
+        val row = read(screen("notices", "id" to wanted.second)).rows("rows").firstOrNull() ?: return@run
         layers.clear()
         act("read_notice", "id" to wanted.second)
         row.optJSONObject("go")?.let { go(it) }
@@ -335,7 +336,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun wear() {
+    fun wear() {
         val app = getApplication<Application>()
         val doors = app.packageManager
         val front = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)

@@ -3,6 +3,36 @@ import UniformTypeIdentifiers
 
 private func encoded(_ value: Record) throws -> String { String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self) }
 
+extension Mobile {
+    fileprivate func approvePlugin(_ row: Record, enable: @escaping () -> Void) {
+        layers.dialog("\(row.text("name")) \(row.text("version"))") { [self] layer in
+            VStack(alignment: .leading, spacing: s(4)) {
+                PluginAbout(row: row)
+                Foot {
+                    Btn("キャンセル", fill: .ghost, tag: "plugin-approve-cancel") { self.layers.close(layer) }
+                    Btn("有効にする", "puzzle", fill: .primary, tag: "plugin-approve") {
+                        self.layers.close(layer)
+                        enable()
+                    }
+                }
+            }
+        }
+    }
+
+    func askPlugin(_ id: String) {
+        run { [self] in
+            let shown = try await send(native("plugin", ["command": "list", "values": Record()]))
+            guard let row = shown.rows("packages").first(where: { $0.selfID == id }) else { throw Failure("プラグインが見つかりません") }
+            approvePlugin(row) { [self] in
+                run { [self] in
+                    _ = try await send(native("plugin", ["command": "enable", "values": ["id": id]]))
+                    try await load()
+                }
+            }
+        }
+    }
+}
+
 struct Plugins: View {
     @ObservedObject var m: Mobile
     @State private var catalog: Record?
@@ -52,7 +82,7 @@ struct Plugins: View {
                 Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "\(name) の操作", tag: "plugin-menu:\(row.selfID)", place: { m.layers.menu($0, choices(row)) })
             }
             OnOff(row.flag("enabled"), tip: name, tag: "plugin-switch:\(row.selfID)", enabled: !busy) { on in
-                if on { approve(row) } else { work("disable", ["id": row.selfID]) }
+                if on { m.approvePlugin(row) { work("enable", ["id": row.selfID]) } } else { work("disable", ["id": row.selfID]) }
             }
         }
         .padding(.horizontal, s(2))
@@ -77,21 +107,6 @@ struct Plugins: View {
             })
         }
         return made
-    }
-
-    private func approve(_ row: Record) {
-        m.layers.dialog("\(row.text("name")) \(row.text("version"))") { layer in
-            VStack(alignment: .leading, spacing: s(4)) {
-                PluginAbout(row: row)
-                Foot {
-                    Btn("キャンセル", fill: .ghost, tag: "plugin-approve-cancel") { m.layers.close(layer) }
-                    Btn("有効にする", "puzzle", fill: .primary, tag: "plugin-approve") {
-                        m.layers.close(layer)
-                        work("enable", ["id": row.selfID])
-                    }
-                }
-            }
-        }
     }
 
     private func settings(_ row: Record) {
