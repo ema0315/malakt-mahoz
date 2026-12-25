@@ -1,7 +1,7 @@
 use super::{agent, services, work, Values};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use malakt_ai::context::{known_window, tokens_of, ContextSize, Part};
-use malakt_ai::gauge::{self, Billing, Gauge, Plan};
+use malakt_ai::gauge::{self, Billing, Gauge, Plan, PriceList};
 use malakt_ai::provider::Provider;
 use malakt_ai::reply;
 pub use malakt_ai::usage::How;
@@ -41,6 +41,7 @@ struct Seen {
 static SEEN: LazyLock<Mutex<HashMap<Key, Seen>>> = LazyLock::new(Mutex::default);
 static UNKEPT: LazyLock<Mutex<HashMap<(PathBuf, &'static str), String>>> =
     LazyLock::new(Mutex::default);
+static PRICES: LazyLock<Mutex<HashMap<PathBuf, PriceList>>> = LazyLock::new(Mutex::default);
 type Windows = HashMap<(String, String), Option<u64>>;
 
 static WINDOWS: LazyLock<Mutex<Windows>> = LazyLock::new(Mutex::default);
@@ -240,22 +241,25 @@ fn bill(s: &Store, service: &'static str, how: How, gauge: &mut Gauge) {
         }
     };
     let file = at.0.with_file_name(gauge::PRICES_FILE);
-    let prices = match (rows.iter().any(gauge::counted), how) {
-        (false, _) => None,
-        (true, How::Now) => {
-            let kept = gauge::fresh_prices(&file);
-            gauge.loading = kept.is_none();
-            kept
-        }
-        (true, _) => match gauge::read_prices(&file, &get) {
-            Ok(prices) => Some(prices),
-            Err(why) => {
-                gauge.fault = Some(why);
-                return;
-            }
-        },
+    let wanted = held(&PRICES)
+        .entry(file.clone())
+        .or_default()
+        .wants(&rows, how);
+    let read = match how {
+        _ if !wanted => None,
+        How::Now => gauge::fresh_prices(&file).map(Ok),
+        _ => Some(gauge::read_prices(&file, &get)),
     };
-    gauge.bill = gauge::bill(&rows, prices.as_ref(), &gauge::today());
+    gauge.loading = wanted && read.is_none();
+    let mut lists = held(&PRICES);
+    let prices = lists.entry(file).or_default();
+    if let Some(read) = read {
+        prices.took(read);
+    }
+    match prices.bill(&rows, &gauge::today()) {
+        Ok(bill) => gauge.bill = bill,
+        Err(why) => gauge.fault = Some(why),
+    }
 }
 
 fn window(v: &Values, how: How) -> Result<Option<u64>, ()> {
