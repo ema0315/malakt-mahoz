@@ -1,5 +1,6 @@
 pub use crate::reply::error_message;
 use crate::script::{self, Script};
+use malakt_core::chats;
 use serde_json::{json, Map, Value};
 
 use crate::files::{
@@ -48,6 +49,76 @@ pub enum Turn {
         output: String,
         is_error: bool,
     },
+}
+
+impl Turn {
+    pub fn saved(&self) -> chats::Turn {
+        match self {
+            Turn::User(text) => chats::Turn::User { text: text.clone() },
+            Turn::Files(parts) => chats::Turn::Files {
+                files: parts.iter().map(FilePart::to_json).collect(),
+            },
+            Turn::Assistant { text, calls, raw } => chats::Turn::Assistant {
+                text: text.clone(),
+                calls: calls
+                    .iter()
+                    .map(|c| chats::Call {
+                        id: c.id.clone(),
+                        name: c.name.clone(),
+                        args: c.args.clone(),
+                    })
+                    .collect(),
+                raw: raw.as_ref().map(|(wire, raw)| chats::Raw {
+                    wire: json!(wire),
+                    v: raw.clone(),
+                }),
+            },
+            Turn::Tool {
+                id,
+                name,
+                output,
+                is_error,
+            } => chats::Turn::Tool {
+                id: id.clone(),
+                name: name.clone(),
+                output: output.clone(),
+                is_error: *is_error,
+            },
+        }
+    }
+
+    pub fn restored(
+        saved: chats::Turn,
+        files: impl Fn(Vec<Value>) -> Option<Vec<FilePart>>,
+    ) -> Option<Self> {
+        Some(match saved {
+            chats::Turn::User { text } => Turn::User(text),
+            chats::Turn::Files { files: saved } => Turn::Files(files(saved)?),
+            chats::Turn::Assistant { text, calls, raw } => Turn::Assistant {
+                text,
+                calls: calls
+                    .into_iter()
+                    .map(|c| ToolCall {
+                        id: c.id,
+                        name: c.name,
+                        args: c.args,
+                    })
+                    .collect(),
+                raw: raw.and_then(|raw| Some((serde_json::from_value(raw.wire).ok()?, raw.v))),
+            },
+            chats::Turn::Tool {
+                id,
+                name,
+                output,
+                is_error,
+            } => Turn::Tool {
+                id,
+                name,
+                output,
+                is_error,
+            },
+        })
+    }
 }
 
 pub use crate::api::ToolDef;
