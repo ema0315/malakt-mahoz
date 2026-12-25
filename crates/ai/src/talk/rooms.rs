@@ -980,6 +980,14 @@ impl Rooms {
         room.branches.get(said).cloned()
     }
 
+    pub fn tell(&self, chat: &str) {
+        let mut rooms = open(&self.0.rooms);
+        if let Some(room) = rooms.get_mut(chat) {
+            self.0.touched(room);
+            self.0.told(rooms, chat);
+        }
+    }
+
     pub fn react(&self, chat: &str, at: usize, emoji: &str) -> Result<(), String> {
         if !reactions::is_reaction(emoji) {
             return Err(reactions::unknown(emoji));

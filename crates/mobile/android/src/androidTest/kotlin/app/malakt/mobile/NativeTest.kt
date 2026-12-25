@@ -1462,7 +1462,9 @@ open class NativeTest {
         on { talk.waiting(moved, "back") }
         until { m.talks.values.count { it.thread?.chat == talk.id && it.running } == 1 }
         tap("waiting-thread")
-        await("thread-root")
+        await("thread")
+        until { ui.onAllNodes(hasText("ニャーニャー泣いて") and hasAnyAncestor(hasTestTag("thread"))).fetchSemanticsNodes().size == 1 }
+        assertFalse(shown("thread-root"))
         capture("chat-parallel-thread")
         stage("go")
         until { !thread.running && !talk.running }

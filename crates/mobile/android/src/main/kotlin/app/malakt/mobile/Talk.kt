@@ -542,6 +542,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
             asks = news.optJSONObject("asks")
             reacted = news.strings("reacted")
             writing = news.text("text")
+            if (home == m.profile) move(news.rows("goes"))
             offer()
         }
     }
@@ -591,10 +592,19 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
 
     private fun home() = m.windows.firstOrNull { window -> m.talks.any { (key, talk) -> talk === this && key.startsWith("${window.key}.") } }
 
-    private fun took(news: JSONObject) {
-        for (to in news.rows("goes")) {
+    private fun move(goes: List<JSONObject>) {
+        for (to in goes) {
+            val turn = to.optLong("n")
+            if (turn > 0) {
+                if (turn <= (m.shownMoves[id] ?: 0)) continue
+                m.shownMoves[id] = turn
+            }
             if (to.text("go") == "mind") minds = minds + to else home()?.let { m.wish(to, it) }
         }
+    }
+
+    private fun took(news: JSONObject) {
+        move(news.rows("goes"))
         for (job in news.rows("jobs")) m.arrange(job.text("id"), job.optBoolean("comment"))
     }
 }
