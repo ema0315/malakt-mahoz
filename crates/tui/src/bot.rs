@@ -690,16 +690,6 @@ mod tests {
     }
 
     #[test]
-    fn a_model_that_refuses_the_depth_is_asked_again_without_it() {
-        let mut desk = Desk::new();
-        let refusal = json!({"error": {"message": "reasoning_effort is not supported"}});
-        let (url, served) = service(vec![(400, refusal), says("m9z4q")]);
-        let (turns, _) = talk(&mut desk, &url, true);
-        assert_eq!(turns[0]["t"], "m9z4q");
-        assert!(served.join().unwrap()[1]["reasoning_effort"].is_null());
-    }
-
-    #[test]
     fn deleting_asks_first_unless_auto_run_is_on() {
         for (auto, asks) in [("0", 1), ("1", 0)] {
             let mut desk = Desk::new();

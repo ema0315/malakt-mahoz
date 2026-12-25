@@ -113,7 +113,7 @@ fn choose(
     model: Option<String>,
 ) -> malakt_core::Result<()> {
     let last = Seat::last(store).json();
-    let chosen = Seat::with(store, provider, model.clone()).json();
+    let mut chosen = Seat::with(store, provider, model.clone()).json();
     store.change_setting(BOT_AI, |now| {
         let mut all: Value = match &now {
             Some(text) => match serde_json::from_str(text) {
@@ -126,6 +126,10 @@ fn choose(
             if all[&other.id].is_null() {
                 all[&other.id] = last.clone();
             }
+        }
+        let own = &all[bot];
+        if own["provider"] == chosen["provider"] && own["shell"].is_string() {
+            chosen["shell"] = own["shell"].clone();
         }
         all[bot] = chosen;
         Some(all.to_string())
@@ -199,6 +203,20 @@ mod tests {
         set(&mut store, BOT_AI, own);
         let found = Seat::of_bot(&store, "b2");
         assert_eq!((found.provider.label(), &*found.model), ("w5t2", "k3v8"));
+    }
+
+    #[test]
+    fn a_new_model_keeps_the_shell_the_bot_runs_in() {
+        let (_dir, mut store) = store();
+        let own = json!({"b2": {"provider": "claude", "model": "k3v8", "effort": "default",
+            "shell": "w5t2"}});
+        set(&mut store, BOT_AI, own);
+        choose_model(&mut store, &[], "b2", Some("m8x2")).unwrap();
+        let saved = &table(&store, BOT_AI)["b2"];
+        assert_eq!(
+            (&saved["model"], &saved["shell"]),
+            (&json!("m8x2"), &json!("w5t2"))
+        );
     }
 
     #[test]
