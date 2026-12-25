@@ -1640,6 +1640,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(await !promoted(), "promo over a chat")
         m.window.go(Place())
         check(await promoted(), "promo again")
+        await tap("ai-promo-cancel")
+        await wait("cancelled promo") { m.layers.stack.isEmpty }
+        check(!m.base.flag("aiPromoHidden"), "a cancelled promo keeps the setting")
+        check(await promoted(), "promo after a cancel")
+        try await act("hide_ai_promo", ["on": true])
+        await tap("ai-promo-cancel")
+        await wait("closed promo") { m.layers.stack.isEmpty }
+        try await m.load()
+        check(m.base.flag("aiPromoHidden"), "a setting changed elsewhere stays")
+        try await act("hide_ai_promo", ["on": false])
+        try await m.load()
+        check(await promoted(), "promo once more")
         await tap("ai-promo-never")
         await wait("hidden promo") { m.base.flag("aiPromoHidden") }
         await tap("ai-promo-cancel")
@@ -1650,6 +1662,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(await promoted(), "promo shown again")
         await tap("ai-promo-local")
         await wait("local AI from the promo") { m.window.place.kind == "bot" && Seat(m: m).served().id == "local" }
+        check(m.talk(m.base.text("mainBotId")).served().id == "local", "local AI in the chat from the promo")
     }
 
     private func serverChosen() async throws {

@@ -14,8 +14,32 @@ const FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 
 type Models = Arc<Vec<CatalogModel>>;
 
+pub type AskFn = dyn Fn(
+        &malakt_ai::provider::Compat,
+        &malakt_ai::shell::Shell,
+        &str,
+    ) -> Result<Vec<CatalogModel>, String>
+    + Send
+    + Sync;
+
+struct Ask(Arc<AskFn>);
+
+impl Default for Ask {
+    fn default() -> Self {
+        Self(Arc::new(|compat, shell, model| {
+            let launch = acp::launch(compat.name, compat.base, &acp_dir()?, shell)?;
+            acp::list_models(compat.name, &launch, model, acp::MODELS_WAIT)
+        }))
+    }
+}
+
+pub fn set_ask(ask: Arc<AskFn>, cx: &mut App) {
+    cx.default_global::<Agents>().0.borrow_mut().ask = Ask(ask);
+}
+
 #[derive(Default)]
 struct Known {
+    ask: Ask,
     read: Option<u64>,
     models: HashMap<String, Models>,
     fresh: HashMap<String, Instant>,
@@ -220,15 +244,13 @@ pub fn look_up(
         known.news.asking.push(at.clone());
     }
     let shell = crate::term::profile_shell(target.shell.as_deref(), cx);
+    let ask = cx.default_global::<Agents>().0.borrow().ask.0.clone();
     share_soon(target.clone(), cx);
     cx.spawn(async move |cx| {
         let model = target.model.clone();
         let result = cx
             .background_executor()
-            .spawn(async move {
-                let launch = acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
-                acp::list_models(compat.name, &launch, &model, acp::MODELS_WAIT)
-            })
+            .spawn(async move { ask(compat, &shell, &model) })
             .await;
         cx.update(|cx| {
             {

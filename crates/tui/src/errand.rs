@@ -17,6 +17,8 @@ use crate::app::Msg;
 use crate::bot::{self, Chat, Minds, State};
 use crate::seat::Seat;
 
+const KEY_WAIT_SECS: i64 = 60;
+
 pub type End = Result<Vec<Value>, String>;
 
 pub enum Told {
@@ -30,6 +32,7 @@ pub enum Told {
 pub struct Eyes {
     pub read: Arc<dyn Fn(&Watched) -> Result<Snapshot, Missed> + Send + Sync>,
     pub me: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    pub key: Arc<dyn Fn(&Seat) -> bool + Send + Sync>,
 }
 
 impl Default for Eyes {
@@ -37,6 +40,7 @@ impl Default for Eyes {
         Self {
             read: Arc::new(check::read_here),
             me: Arc::new(check::me_here),
+            key: Arc::new(has_key),
         }
     }
 }
@@ -55,19 +59,13 @@ enum Ear {
     Failed,
 }
 
-struct Past {
-    kind: &'static str,
-    tasks: Vec<Value>,
-    end: End,
-}
-
 #[derive(Default)]
 pub struct Errands {
     pub eyes: Eyes,
     running: HashMap<String, (Chat, Errand)>,
     checking: bool,
     ear: Ear,
-    past: Vec<Past>,
+    no_key: Option<i64>,
     pub trouble: Option<String>,
 }
 
@@ -146,18 +144,19 @@ impl Errands {
         let Some(_closed) = home::while_app_closed(db)? else {
             return Ok(());
         };
-        for past in std::mem::take(&mut self.past) {
-            runs::record(store, past.kind, &past.tasks, past.end)?;
-        }
+        runs::release(store)?;
         self.listen(store, out)?;
         let bot = store.main_ai_bot()?.id;
         if !bot::runs_here(store, &bot, None) {
             return Ok(());
         }
         let now = now_ms() / 1000;
-        if !self.checking && Watch::read(store, true)?.due(watched::last(store), now) {
-            let last = watched::start(store, now)?;
-            if has_key(&Seat::of_bot(store, &bot)) {
+        let looked = self.no_key.is_some_and(|at| now - at < KEY_WAIT_SECS);
+        if !self.checking && !looked && Watch::read(store, true)?.due(watched::last(store), now) {
+            let has_key = (self.eyes.key)(&Seat::of_bot(store, &bot));
+            self.no_key = (!has_key).then_some(now);
+            if has_key {
+                let last = watched::start(store, now)?;
                 self.checking = true;
                 let (db, eyes, out) = (db.to_owned(), self.eyes.clone(), out.clone());
                 std::thread::spawn(move || {
@@ -244,11 +243,7 @@ impl Errands {
                 self.checking = false;
                 let why = end.as_ref().err();
                 let why = why.map(|why| format!("定期チェック: {}", malakt_ai::brief(why)));
-                self.past.push(Past {
-                    kind: "watch",
-                    tasks,
-                    end,
-                });
+                runs::hold(store, "watch", &tasks, end).map_err(text)?;
                 why.map_or(Ok(()), Err)
             }
             Told::Ear(Ok(ear)) => {
@@ -315,11 +310,7 @@ impl Errands {
                     if let Err(why) = &end {
                         self.trouble = Some(malakt_ai::brief(why).to_owned());
                     }
-                    self.past.push(Past {
-                        kind: "catch",
-                        tasks: Vec::new(),
-                        end,
-                    });
+                    runs::hold(store, "catch", &[], end)?;
                 }
             }
         }
@@ -372,6 +363,7 @@ mod tests {
                 eyes: Eyes {
                     read: Arc::new(read),
                     me: Arc::new(|| None),
+                    key: Arc::new(|_| true),
                 },
                 ..Default::default()
             };
@@ -386,7 +378,7 @@ mod tests {
         }
 
         fn begin(&mut self) {
-            let (store, db) = (&mut self.room.store, self.room.db());
+            let (db, store) = (self.room.db(), &mut self.room.store);
             let begun = self.errands.begin(store, &self.minds, &db, &self.out);
             begun.unwrap();
         }
@@ -449,6 +441,40 @@ mod tests {
         assert_eq!(kept[0]["kind"], "watch");
         assert_eq!(kept[0]["tasks"][0]["title"], "w4n9zt");
         assert_eq!(kept[0]["items"][0]["t"], "k5");
+    }
+
+    #[test]
+    fn a_check_waits_for_the_key_of_the_main_bot() {
+        let mut table = Table::new("http://q7xk2mvp.example/v1");
+        table.errands.eyes.key = Arc::new(|_| false);
+        table.finish();
+        assert_eq!(watched::last(&table.room.store), None);
+        table.errands.eyes.key = Arc::new(|_| true);
+        table.finish();
+        assert_eq!(watched::last(&table.room.store), None);
+        table.errands.no_key = Some(now_ms() / 1000 - KEY_WAIT_SECS);
+        table.finish();
+        assert!(watched::last(&table.room.store).is_some());
+    }
+
+    #[test]
+    fn what_ended_while_the_app_was_open_is_kept_in_the_runs_after_it_closes() {
+        let mut table = Table::new("http://q7xk2mvp.example/v1");
+        table.room.store.set_setting(WATCH.key, Some("0")).unwrap();
+        let app = table.room.open_app();
+        let tasks = vec![json!({"id": "x6r82k", "title": "w4n9zt"})];
+        let told = Told::Checked(tasks, Ok(vec![json!({"k": "assistant", "t": "k5"})]));
+        let (db, store) = (table.room.db(), &mut table.room.store);
+        table.errands.told(told, store, &table.minds, &db).unwrap();
+        table.begin();
+        assert!(runs::all(&table.room.store).unwrap().is_empty());
+        drop(app);
+        table.errands = Errands::default();
+        table.begin();
+        table.begin();
+        let kept = runs::all(&table.room.store).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0]["tasks"][0]["title"], "w4n9zt");
     }
 
     #[test]

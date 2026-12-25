@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use malakt_core::Store;
 
 use super::*;
+use crate::local::Lack;
 use crate::permit;
 use crate::provider::{Endpoint, Wire};
 use crate::talk::{Line, Tools, REACT};
@@ -22,6 +23,7 @@ struct World {
     halted: Vec<String>,
     began: Vec<usize>,
     awaits: bool,
+    lacks: Option<Vec<Lack>>,
     report: Option<String>,
     route: Option<Result<&'static str, String>>,
     unread_link: Option<String>,
@@ -94,6 +96,18 @@ impl Line for Mock {
 
     fn fresh_artifacts(&self, _: &[Turn]) -> Option<String> {
         None
+    }
+
+    fn lacks(&self) -> Vec<Lack> {
+        self.with(|world| world.lacks.clone().unwrap_or_default())
+    }
+
+    fn learn(&self, lack: Lack) -> bool {
+        self.with(|world| world.lacks.as_mut().map(|lacks| lacks.push(lack)).is_some())
+    }
+
+    fn lack_notice(&self, _: Lack) -> Option<String> {
+        Some(THIRD.into())
     }
 }
 
@@ -327,6 +341,19 @@ fn an_answer_is_watched_while_written_and_saved_when_it_ends() {
         ),
         (FIRST, REPLY)
     );
+}
+
+#[test]
+fn a_model_without_tools_is_asked_again_and_its_limit_is_told_in_the_room() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.lacks = Some(Vec::new()));
+    mock.fails(FIRST, "k3v8 does not support tools");
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    let state = ended(&rooms);
+    assert_eq!(state.rows.last().unwrap().text, REPLY);
+    assert_eq!(mock.sent().len(), 2);
+    assert_eq!(mock.lacks(), [Lack::Tools]);
 }
 
 #[test]

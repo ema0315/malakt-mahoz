@@ -702,12 +702,13 @@ impl talk::Tools for Wired {
                 .map(|(_, _, reads)| reads);
             let borrows = name == crate::term::bot::TOOL
                 && cx.update(|cx| crate::term::bot::foreign(&asked.args, cx).is_some());
-            let auto_run = live.read_with(cx, |s, _| s.auto_run).map_err(gone)?;
-            Ok((reads, borrows, auto_run))
+            let held = live.read_with(cx, |s, _| (s.auto_run, s.read_only));
+            Ok((reads, borrows, held.map_err(gone)?))
         });
-        let (plugin_reads, borrows, auto_run) = known.unwrap_or_default();
+        let (plugin_reads, borrows, (auto_run, read_only)) = known.unwrap_or_default();
         let run = permit::Run {
             auto_run,
+            read_only,
             ..permit::Run::default()
         };
         let call = permit::Call {

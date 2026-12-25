@@ -846,10 +846,6 @@ pub type ProbeFn = dyn Fn(&str, &[(&str, String)]) -> Result<(u16, String), Stri
 
 const LOCAL_URL_SETTING: &str = "ai.local.url";
 
-const ICON_PROMPT: &str = "ワークスペース（タスクをまとめるフォルダ）の名前を受け取り、その名前に合うアイコンを探すための英単語を答えます。\n\
-- 具体的な物や生き物を表す、小文字の英語の名詞を 5 つまで、合う順にコンマで区切って書く（例: cat, plane, book, wrench, house）。\n\
-- 英単語のほかには何も書かない。";
-
 pub type ProgressFn = dyn Fn(&Link) -> Vec<Spec> + Send + Sync;
 
 pub type ForgeFn = dyn Fn(&forge::Link, Option<&str>) -> Vec<Spec> + Send + Sync;
@@ -6398,11 +6394,11 @@ impl Session {
         let Some((key, _)) = found else {
             return Ok(());
         };
-        let turns = [Turn::User(format!("ワークスペースの名前: {name}"))];
+        let turns = [Turn::User(upkeep::icon_asked(name))];
         let request = wire::Request {
             model: &model,
             effort: Effort::Default,
-            system: ICON_PROMPT,
+            system: upkeep::ICON_PROMPT,
             turns: &turns,
             tools: &[],
             fallbacks: false,
@@ -6425,18 +6421,7 @@ impl Session {
         if let Some(notice) = reply.notice {
             return Err(notice);
         }
-        let words: Vec<&str> = reply
-            .text
-            .split([',', '、', '\n'])
-            .map(str::trim)
-            .filter(|word| !word.is_empty())
-            .collect();
-        let Some(icon) = crate::icons::pick(&words) else {
-            return Err(format!(
-                "AI の答え「{}」に合うアイコンがありません",
-                reply.text.trim()
-            ));
-        };
+        let icon = upkeep::icon_from(&reply.text)?;
         this.update(cx, |s, cx| {
             s.db.update(cx, |db, cx| {
                 let Ok(current) = db.store.workspace(workspace) else {

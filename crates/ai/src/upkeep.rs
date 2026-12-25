@@ -1,4 +1,4 @@
-use malakt_core::{view, Comment, Task};
+use malakt_core::{glyph, view, Comment, Task};
 
 use crate::link::{forge, github, slack};
 use crate::watched::link_text;
@@ -30,6 +30,10 @@ const TRACK: &str = "（アプリからの自動のメッセージです）\n\
     - 読み取れることがなければ、何も変えない。推測で変えない。\n\
     - タイトルと説明は変えない。コメントを書かない。タスクを作らない。消さない。\n\
     - ユーザーに聞き返さない。\n";
+
+pub const ICON_PROMPT: &str = "ワークスペース（タスクをまとめるフォルダ）の名前を受け取り、その名前に合うアイコンを探すための英単語を答えます。\n\
+- 具体的な物や生き物を表す、小文字の英語の名詞を 5 つまで、合う順にコンマで区切って書く（例: cat, plane, book, wrench, house）。\n\
+- 英単語のほかには何も書かない。";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Linked {
@@ -159,6 +163,22 @@ pub fn tracking<'a>(tasks: impl IntoIterator<Item = (&'a Task, &'a [Comment])>) 
     message
 }
 
+pub fn icon_asked(name: &str) -> String {
+    format!("ワークスペースの名前: {name}")
+}
+
+pub fn icon_from(reply: &str) -> Result<&'static str, String> {
+    let words: Vec<&str> = reply
+        .split([',', '、', '\n'])
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .collect();
+    glyph::pick(&words).ok_or_else(|| {
+        let said = reply.trim();
+        format!("AI の答え「{said}」に合うアイコンがありません")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +255,12 @@ mod tests {
         assert!(at(1) < at(12));
         assert!(message.contains("説明: （なし）"));
         assert!(message.contains("cancelled") && message.contains("start"));
+    }
+
+    #[test]
+    fn the_first_word_that_has_an_icon_is_chosen_from_all_of_them() {
+        assert_eq!(icon_from("q7xk2mvp, wrench、book").unwrap(), "wrench");
+        let none = icon_from("q7xk2mvp").unwrap_err();
+        assert!(none.contains("q7xk2mvp"));
     }
 }

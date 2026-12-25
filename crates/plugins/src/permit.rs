@@ -41,6 +41,12 @@ pub fn allowed(tool: &str, args: &Value, permissions: &[Permission]) -> Result<(
             "{tool} で画像ファイルを読むことは、プラグインからはできません"
         ));
     }
+    let names_folder = |key: &str| args[key].as_str().is_some_and(|p| !p.trim().is_empty());
+    if ["folder", "terminal_dir"].into_iter().any(names_folder) {
+        return Err(format!(
+            "{tool} でフォルダーを指定することは、プラグインからはできません"
+        ));
+    }
     Ok(())
 }
 
@@ -129,6 +135,21 @@ mod tests {
         assert!(allowed("update_ai_bot", &image, &both)
             .unwrap_err()
             .contains("プラグインからはできません"));
+    }
+
+    #[test]
+    fn plugins_do_not_name_folders() {
+        let both = [Permission::Read, Permission::Write];
+        for tool in ["create_artifact", "update_artifact"] {
+            let told = |folder: &str| allowed(tool, &json!({ "folder": folder }), &both);
+            assert!(told("").is_ok());
+            assert!(told("/q7xk2mvp")
+                .unwrap_err()
+                .contains("プラグインからはできません"));
+        }
+        let told = |dir: &str| allowed("update_workspace", &json!({ "terminal_dir": dir }), &both);
+        assert!(told("").is_ok());
+        assert!(told("/q7xk2mvp").is_err());
     }
 
     #[test]

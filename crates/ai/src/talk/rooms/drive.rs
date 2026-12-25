@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use super::{brief, SharedLine, SharedTools};
 use super::{open, All, Asked, Decision, Inner, Lead, Message, Read, Room, Setup, Start};
 use crate::api::ToolDef;
+use crate::local::Lack;
 use crate::provider::{Effort, Endpoint};
 use crate::route::{Route, PROMPT};
 use crate::talk::{Ask, ChatStream, Halt, Line, Step, Talk, ToolState, Tools, REACT};
@@ -626,6 +627,18 @@ impl Line for Seat {
 
     fn fresh_artifacts(&self, turns: &[Turn]) -> Option<String> {
         self.line.fresh_artifacts(turns)
+    }
+
+    fn lacks(&self) -> Vec<Lack> {
+        self.line.lacks()
+    }
+
+    fn learn(&self, lack: Lack) -> bool {
+        self.line.learn(lack)
+    }
+
+    fn lack_notice(&self, lack: Lack) -> Option<String> {
+        self.line.lack_notice(lack)
     }
 
     fn stopped(&self) -> bool {

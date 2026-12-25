@@ -12,9 +12,10 @@ use malakt_ai::talk::{
     ChatState, Coordinator, Decision, Host, Line, Message, Rooms, Row, SentAs, Setup, Start,
     WaitState, WaitingAct,
 };
+use malakt_ai::tools::THREAD_NOTE;
 use malakt_ai::usage::Tokens;
 use malakt_ai::wire::{Media, ToolCall, Turn as Said};
-use malakt_core::chats::ThreadOf;
+use malakt_core::chats::{self, ThreadOf};
 use malakt_core::{lock, now_ms, Store};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -46,6 +47,7 @@ struct Desk {
 struct Live {
     desk: &'static Desk,
     base: usize,
+    workspace: Option<String>,
     files: Vec<FilePart>,
     hands: Vec<Arc<Own>>,
     goes: Vec<Value>,
@@ -109,6 +111,21 @@ impl Desk {
         let desk = Self::build(Phone::new(path.to_owned(), web.clone())?)?;
         desks.insert(path.to_owned(), desk);
         Ok(desk)
+    }
+}
+
+impl Desk {
+    fn leave(&self, chat: &str) {
+        let branches = self.rooms.running().into_iter();
+        let branches = branches.filter(|id| self.rooms.origin(id).as_deref() == Some(chat));
+        let branches: Vec<String> = branches.collect();
+        let mut seats = held(&self.phone.seats);
+        let Some(seat) = seats.remove(chat) else {
+            return;
+        };
+        for id in branches {
+            seats.entry(id).or_insert_with(|| seat.clone());
+        }
     }
 }
 
@@ -186,7 +203,7 @@ pub(super) fn steer(chat: &str, mark: &str, text: &str, files: &[Value]) -> Opti
     let mut message = message(&held(desk.phone.store), text, files);
     message.mark = Some(mark.to_owned());
     let lives = held(&LIVE);
-    lives.get(chat)?;
+    message.workspace.clone_from(&lives.get(chat)?.workspace);
     let sent = desk.rooms.state(chat).and_then(|state| {
         let sent = desk.rooms.say(chat, &state.bot, message, None)?;
         Ok(json!({"taken": true, "shown": sent.state != SentAs::Moved}))
@@ -353,6 +370,7 @@ fn put(desk: &'static Desk, original: &Value, v: &Values) -> Result<()> {
     lives.entry(id.to_owned()).or_insert(Live {
         desk,
         base: kept + if anew { own } else { 0 },
+        workspace: message.workspace.clone(),
         files: Vec::new(),
         hands: Vec::new(),
         goes: Vec::new(),
@@ -379,7 +397,7 @@ fn ended(chat: &str) -> Option<Live> {
             let mut lives = held(&LIVE);
             let desk = lives.get(chat)?.desk;
             if desk.rooms.rests(chat) {
-                held(&desk.phone.seats).remove(chat);
+                desk.leave(chat);
                 return lives.remove(chat);
             }
             desk
@@ -442,6 +460,16 @@ pub(super) fn played(
     phone.play = Some(Arc::new(play));
     let desk = Desk::build(phone).unwrap();
     held(&DESKS).insert(path.to_owned(), desk);
+}
+
+fn untold(s: &Store, start: &Start) -> Result<Option<ThreadOf>> {
+    let noted = |turn: &Said| matches!(turn, Said::User(text) if text.contains(THREAD_NOTE));
+    let answered = |turn: &Said| matches!(turn, Said::Assistant { .. });
+    if start.turns.iter().any(noted) || !start.turns.iter().any(answered) {
+        return Ok(None);
+    }
+    let own = chats::threads(s)?.into_iter().find(|t| t.id == start.chat);
+    Ok(own.map(|thread| thread.of))
 }
 
 struct Voice {
@@ -578,6 +606,7 @@ impl Phone {
             held(&LIVE).entry(chat.to_owned()).or_insert(Live {
                 desk,
                 base,
+                workspace: start.message.workspace.clone(),
                 files: Vec::new(),
                 hands: Vec::new(),
                 goes: Vec::new(),
@@ -595,7 +624,8 @@ impl Phone {
             let before = history(&s, chat, start.bot)?;
             let workspace = start.message.workspace.as_deref();
             let pc = work::Runner::new(&s, &turn, &bot, v, &before)?;
-            let system = system(&s, v, &bot, &json!({"workspace": workspace}), pc.as_ref())?;
+            let around = json!({"workspace": workspace, "thread": untold(&s, start)?});
+            let system = system(&s, v, &bot, &around, pc.as_ref())?;
             let peers = peers::Peers {
                 talks: talks(&self.web),
                 bot: bot.clone(),
