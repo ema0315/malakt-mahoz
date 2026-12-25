@@ -175,7 +175,7 @@ mod tests {
         let told = s.notices(10).unwrap();
         assert_eq!(told[0].text, "q7xk2mvp が「w4n9zt」のコメントに答えました");
         assert_eq!(told[0].task_id.as_deref(), Some(task.id.as_str()));
-        let chats = crate::native::chat::list(&s).unwrap();
+        let chats = malakt_screens::native::talk::list(&s).unwrap();
         assert_eq!(chats.len(), 1);
         assert_eq!(chats[0]["title"], "「w4n9zt」のコメント");
     }

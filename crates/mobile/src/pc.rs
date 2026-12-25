@@ -11,7 +11,8 @@ use live::Live;
 use malakt_core::{lock, now_ms, Store};
 use malakt_link::knock::Ear;
 use malakt_link::{self as link, join, key_of, key_text, Code, Join, Keys};
-use serde::{Deserialize, Serialize};
+pub(crate) use malakt_screens::native::pcs::{saved, Agent, Pc, SAVED};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Shutdown, TcpStream};
@@ -19,7 +20,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-const SAVED: &str = "mobile.pcs";
 const OPENING: Duration = Duration::from_secs(12);
 const STEP: Duration = Duration::from_millis(150);
 const RETURN: Duration = Duration::from_secs(600);
@@ -28,23 +28,6 @@ const UNSTOPPED: &str = "PC につながらないので、次につながった�
 const ALLOWED: [&str; 10] = [
     "open", "view", "leave", "fit", "type", "paste", "press", "scroll", "restart", "end",
 ];
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Pc {
-    pub id: String,
-    pub name: String,
-    pub port: u16,
-    pub addresses: Vec<IpAddr>,
-    pub added: i64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub agents: Vec<Agent>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Agent {
-    pub id: String,
-    pub name: String,
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
@@ -139,17 +122,6 @@ pub fn show_progress_faster(times: u32) {
 
 fn held<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
     it.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-pub(crate) fn saved(s: &Store) -> Result<Vec<Pc>> {
-    Ok(match s.setting(SAVED)? {
-        Some(text) => serde_json::from_str(&text).context("登録した PC を読めません")?,
-        None => Vec::new(),
-    })
-}
-
-pub(crate) fn registered(s: &Store, id: &str) -> bool {
-    saved(s).map_or(true, |pcs| pcs.iter().any(|pc| pc.id == id))
 }
 
 fn change<T>(s: &mut Store, change: impl FnOnce(&mut Vec<Pc>) -> Result<T>) -> Result<T> {
@@ -350,6 +322,7 @@ impl Command {
 }
 
 pub(crate) fn connect(pc: Pc, secret: &str) -> Result<()> {
+    crate::native::answer_as_a_phone();
     let keys = Keys::parse(secret)?;
     let mut all = held(&LIVE);
     match all.get(&pc.id).filter(|live| live.uses(&keys)) {

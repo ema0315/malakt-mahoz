@@ -8,11 +8,10 @@ use malakt_ai::{
     wire::Media,
 };
 use malakt_core::chats::{self, key};
-use malakt_core::{lock, new_id, now_ms, reactions, track::Tracked, Store};
+use malakt_core::{lock, now_ms, reactions, Store};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, MutexGuard, PoisonError,
@@ -25,130 +24,18 @@ pub(crate) mod answer;
 pub(super) mod attached;
 mod hands;
 pub(crate) mod host;
-pub(crate) mod layers;
 mod peers;
 pub(super) mod usage;
 pub(crate) mod work;
 
+use malakt_screens::native::talk::{
+    heard, history, open, remember, saved_chat, thread_note, CHANGED,
+};
+
 const PLACE: &str = "スマホ";
 const AT: &str = "jobPlace";
 
-pub(super) fn commands(s: &Store) -> Result<bool> {
-    Ok(!work::choice(s)?.pc.is_empty())
-}
 const NO_TEXT: &str = "bot から返事が届きませんでした。もう一度送ってください";
-
-pub(crate) fn threads(s: &Store) -> Result<Vec<Value>> {
-    Ok(chats::threads(s)?.iter().map(|t| json!(t)).collect())
-}
-
-fn thread_items(s: &Store, of: &Value, bot: &str) -> Result<Vec<Value>> {
-    let chat = of["chat"].as_str().unwrap_or_default();
-    let mut items = match host::items(chat) {
-        Some(items) => items,
-        None => history(s, chat, bot)?,
-    };
-    let at = of["at"].as_u64().unwrap_or_default() as usize;
-    items.truncate(at + 1);
-    Ok(items)
-}
-
-pub(crate) fn thread_root(s: &Store, chat: &str, bot: &str, at: usize) -> Result<String> {
-    let items = thread_items(s, &json!({"chat": chat, "at": at}), bot)?;
-    let root = items.last().and_then(|item| item["t"].as_str());
-    Ok(root.unwrap_or_default().to_owned())
-}
-
-fn thread_note(s: &Store, of: &Value, bot: &str) -> Result<String> {
-    let items = thread_items(s, of, bot)?;
-    let said = |item: &Value| {
-        let text = item["t"].as_str().unwrap_or_default().to_owned();
-        match item["k"].as_str() {
-            Some("user") => Some((true, text)),
-            Some("assistant") => Some((false, text)),
-            _ => None,
-        }
-    };
-    let (root, before) = items
-        .split_last()
-        .context("スレッドの元の発言を読めませんでした")?;
-    let before: Vec<_> = before.iter().filter_map(said).collect();
-    Ok(tools::thread_note(&before, said(root)))
-}
-
-fn owner(s: &Store, chat: &Value) -> malakt_core::Result<String> {
-    Ok(s.ai_bot_or_main(chat["bot"].as_str())?.id)
-}
-
-pub(crate) fn list(s: &Store) -> Result<Vec<Value>> {
-    let rows = chats::index(s)?.chats.into_iter();
-    rows.map(|c| Ok(json!({"id":c.id,"bot":s.ai_bot_or_main(c.bot.as_deref())?.id,"title":c.title,"preview":c.preview,"updated":c.updated,"model":c.rest.get("model"),"elapsed":c.rest.get("elapsed")})))
-        .collect()
-}
-
-pub(super) fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result<()> {
-    lock::write_while_unlocked(s, |s| {
-        let invalid = || super::invalid("会話が変更されました。履歴を開き直してください");
-        let all = chats::index(s).map_err(|_| invalid())?;
-        let mut rows = all.chats.iter();
-        let row = rows
-            .find(|c| c.id == id && c.updated == updated)
-            .ok_or_else(invalid)?;
-        if s.ai_bot_or_main(row.bot.as_deref())?.id != bot
-            || history(s, id, bot).map_err(|_| invalid())?.is_empty()
-        {
-            return Err(invalid());
-        }
-        let gone = chats::delete(s, id)?;
-        for id in std::iter::once(id).chain(gone.iter().map(|thread| &*thread.id)) {
-            s.set_setting(&format!("mobile.acp.chat.{id}"), None)?;
-        }
-        Ok(())
-    })?;
-    host::delete(id)
-}
-
-fn history(s: &Store, id: &str, bot: &str) -> Result<Vec<Value>> {
-    ensure!(
-        id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()),
-        "会話を開けません"
-    );
-    let Some(text) = s.setting(&key(id))? else {
-        return Ok(Vec::new());
-    };
-    let data: Value = serde_json::from_str(&text)?;
-    ensure!(
-        data["id"] == id && owner(s, &data)? == bot,
-        "会話を開けません"
-    );
-    let items = data["items"].as_array().context("会話を開けません")?;
-    Ok(items.clone())
-}
-
-pub(super) fn copy_file(
-    s: &Store,
-    id: &str,
-    bot: &str,
-    (at, n): (Option<usize>, usize),
-    shelf: &str,
-    to: &Path,
-) -> Result<()> {
-    let from = match at {
-        None => attached::on_shelf(s, shelf)?,
-        Some(at) => {
-            let items = history(s, id, bot)?;
-            let file = items.get(at).map(|item| &item["f"][n]);
-            let file = file.context("会話が変わりました。開き直してください")?;
-            let name = file["name"].as_str().unwrap_or_default();
-            let from = attached::find(s, file);
-            ensure!(from.is_file(), "「{name}」のファイルが見つかりません");
-            from
-        }
-    };
-    let mut from = std::fs::File::open(from)?;
-    std::io::copy(&mut from, &mut std::fs::File::create_new(to)?)?;
-    Ok(())
-}
 
 fn spoken(items: &[Value]) -> Vec<&Value> {
     items
@@ -165,33 +52,6 @@ fn unmarked(items: &[Value]) -> Vec<Value> {
     items
 }
 
-fn heard(chat: &Value, items: &[Value]) -> String {
-    let notes = chat["notes"].as_array().into_iter().flatten();
-    let notes = notes.filter_map(|note| {
-        let at = note["at"].as_u64()? as usize;
-        let reply = items.get(at)?["t"].as_str()?;
-        Some(reactions::note(reply, note["emoji"].as_str()?))
-    });
-    notes.collect::<Vec<_>>().join("\n")
-}
-
-pub(crate) fn bot_of(s: &Store, chat: &str) -> Result<Option<String>> {
-    let saved = saved_chat(s, chat)?;
-    Ok((!saved.is_null()).then(|| owner(s, &saved)).transpose()?)
-}
-
-fn saved_chat(s: &Store, id: &str) -> Result<Value> {
-    Ok(chats::load(s, id)?.unwrap_or_default())
-}
-
-pub(super) fn react(s: &mut Store, id: &str, bot: &str, at: usize, emoji: &str) -> Result<()> {
-    lock::write_while_unlocked(s, |s| {
-        history(s, id, bot).map_err(|_| super::invalid(CHANGED))?;
-        chats::react(s, id, at, emoji)
-    })?;
-    Ok(())
-}
-
 fn rewrite(s: &mut Store, edit: &Value, id: &str, bot: &str) -> Result<Option<String>> {
     let at = edit["at"].as_u64().context(CHANGED)? as usize;
     let text = edit["text"].as_str().unwrap_or_default().trim();
@@ -202,7 +62,6 @@ fn rewrite(s: &mut Store, edit: &Value, id: &str, bot: &str) -> Result<Option<St
     Ok(old.map(|old| format!("{text}{}", tools::rewritten_note(&old))))
 }
 
-const CHANGED: &str = "会話が変わりました。開き直してください";
 const STOPPED: &str = "止めました";
 const CUT: &str = "中止しました。";
 const LOOK: Duration = Duration::from_millis(50);
@@ -221,83 +80,6 @@ fn skills(s: &Store, workspace: Option<&str>) -> Result<String> {
         true => String::new(),
         false => format!("{}\n{}", malakt_ai::tools::SKILLS_HEAD, lines.join("\n")),
     })
-}
-
-pub(super) fn open(
-    s: &Store,
-    bot: &str,
-    id: Option<String>,
-    workspace: Option<&str>,
-    routine: Option<&str>,
-) -> Result<Value> {
-    let run = routine.map(|key| s.routine(key)).transpose()?;
-    if let Some(run) = &run {
-        ensure!(
-            run.bot_id == bot && id.is_none(),
-            "ルーティンを開き直してください"
-        );
-    }
-    let workspace = match &run {
-        Some(r) => r.workspace_id.as_deref(),
-        None => workspace.filter(|v| !v.is_empty() && *v != "unfiled"),
-    };
-    let on = work::choice(s)?;
-    let message = run.as_ref().map(|r| r.message(!on.pc.is_empty()));
-    let shown = run.as_ref().map(|r| r.title());
-    let due = run.as_ref().filter(|r| r.enabled);
-    let due = due.map(|r| r.next_at.as_str());
-    let id = id.unwrap_or_else(new_id);
-    let actor = s.ai_bot(bot)?;
-    let live = host::before(&id);
-    let going = live.is_some();
-    let items = match live {
-        Some(items) => items,
-        None => history(s, &id, bot)?,
-    };
-    let saved = saved_chat(s, &id)?;
-    let noted = !heard(&saved, &items).is_empty();
-    Ok(json!({"id":id,"bot":bot,"look":layers::render(s,&actor),
-        "routine":routine,"shown":shown,"due":due,"workspace":workspace,"history":items,"noted":noted,"live":going,"ai":seat::of_chat(&saved),
-        "values":{"pc":on.pc,"pcShell":on.shell,"endpoint":"","model":"","token":"","policy":"false","include":"false","message":message.unwrap_or_default()}}))
-}
-
-type Place = (Option<PathBuf>, String);
-
-static TRACKED: Mutex<BTreeMap<Place, Tracked>> = Mutex::new(BTreeMap::new());
-
-fn place(s: &Store, id: &str) -> Place {
-    (s.path().map(Into::into), id.to_owned())
-}
-
-fn tracked() -> MutexGuard<'static, BTreeMap<Place, Tracked>> {
-    TRACKED.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn remember(s: &Store, before: malakt_core::Task, after: malakt_core::Task) {
-    let mut all = tracked();
-    let before = match all.remove(&place(s, &before.id)) {
-        Some(old) if old.after.updated_at == before.updated_at => old.before,
-        _ => before,
-    };
-    all.insert(place(s, &after.id), Tracked { before, after });
-}
-
-pub(crate) fn tracked_label(s: &Store, task: &malakt_core::Task) -> Option<String> {
-    tracked().get(&place(s, &task.id))?.label(task)
-}
-
-pub(super) fn handed(s: &mut Store, id: &str, command: &str) -> Result<()> {
-    ensure!(command == "undo", "操作を選んでください");
-    let kept = tracked().get(&place(s, id)).cloned();
-    let Some(kept) = kept else {
-        return Ok(());
-    };
-    lock::write_while_unlocked(s, |s| {
-        let draft = kept.undone(&s.task(id)?);
-        s.update_task(id, &draft)
-    })?;
-    tracked().remove(&place(s, id));
-    Ok(())
 }
 
 fn effort(s: &Store, v: &Values, payload: &mut Value) -> Result<()> {
@@ -824,7 +606,7 @@ fn respond_with(
 }
 
 mod jobs;
-pub(super) use jobs::{job, jobs};
+pub(super) use jobs::job;
 mod upkeep;
 pub(super) use upkeep::arrange;
 
@@ -832,6 +614,10 @@ pub(super) use upkeep::arrange;
 mod tests {
     use super::*;
     use malakt_ai::provider::Effort;
+    use malakt_core::new_id;
+    use malakt_screens::native::talk::{
+        copy_file, delete, handed, list, react, thread_root, threads, tracked_label,
+    };
 
     fn answered(chat: &str, answer: work::Answer) -> std::thread::JoinHandle<Value> {
         let chat = chat.to_owned();
@@ -1221,7 +1007,7 @@ mod tests {
         ] {
             let path = dir.path().join(name);
             std::fs::write(&path, data).unwrap();
-            kept.push(attached::put(&s, &path).unwrap());
+            kept.push(malakt_screens::native::talk::attached::put(&s, &path).unwrap());
         }
         chat["files"] = json!(kept);
         let id = chat["id"].as_str().unwrap().to_owned();

@@ -1,0 +1,33 @@
+[package]
+name = "malakt-screens"
+description = "スマホの画面に出す中身と操作（UI 非依存）。スマホ単体でも、スマホの代わりに動かす PC でも使う"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+serve = ["malakt-link/host"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+malakt-ai = { path = "../ai", default-features = false, features = ["reach", "files"] }
+malakt-caldav.workspace = true
+malakt-core.workspace = true
+malakt-link.workspace = true
+malakt-plugins = { path = "../plugins", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+shlex = "2"
+ureq = { version = "3", features = ["json"] }
+url = "2"
+vt100 = "0.18.1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
+tempfile = "3"
+wat = "1"

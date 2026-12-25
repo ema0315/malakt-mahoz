@@ -248,10 +248,10 @@ fn the_chosen_place_decides_whose_sign_in_is_used() {
     signed_too.extend(signed());
     assert_eq!(at(&on, &on.v), id);
     assert_eq!(at(&on, &signed_too), None);
-    on.s.set_setting(PLACE, id.as_deref()).unwrap();
+    on.s.set_setting(GH, id.as_deref()).unwrap();
     assert_eq!(at(&on, &signed_too), id);
     assert!(connected(&on.s, &on.v).unwrap());
-    on.s.set_setting(PLACE, Some(PHONE)).unwrap();
+    on.s.set_setting(GH, Some(PHONE)).unwrap();
     assert_eq!(at(&on, &on.v), None);
     assert!(!connected(&on.s, &on.v).unwrap());
     assert!(connected(&on.s, &signed_too).unwrap());
@@ -263,7 +263,7 @@ fn the_chosen_place_decides_whose_sign_in_is_used() {
 fn a_command_runs_on_the_pc_without_the_sign_in_of_the_phone() {
     let mut on = with_pc();
     let id = on.far.id.clone();
-    on.s.set_setting(PLACE, Some(&id)).unwrap();
+    on.s.set_setting(GH, Some(&id)).unwrap();
     let mut v = signed();
     v.extend(on.v.clone());
     v.insert("columns".into(), "44".into());
@@ -307,4 +307,33 @@ fn a_command_on_the_pc_is_stopped_from_the_phone() {
     stopper.join().unwrap();
     assert_eq!(failed.to_string(), "止めました");
     assert_eq!(on.far.front.stops.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn gh_runs_with_the_columns_of_the_screen_and_plain_before_a_filter() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Store::open(dir.path().join("t8k3vq")).unwrap();
+    act(|ask| {
+        let said = format!("{} {}\n{}", ask["columns"], ask["args"][2], ask["input"]);
+        let changed = ask["args"][0] == "auth";
+        let secrets = json!({"github.com":{"q7xk2mvp":"z4w9tn6c"}});
+        json!({"code":0,"output":said,"links":["https://github.com/h3nd8wzr"],"user":"q7xk2mvp","secrets":secrets,"changed":changed})
+    });
+    let values = Values::from([("columns".into(), "44".into())]);
+    let list = "gh issue list '吾輩は 猫である。'";
+    let wide = crate::native::console::run(&mut s, list, &values, &run).unwrap();
+    assert_eq!(wide["output"], "44 \"吾輩は 猫である。\"\n\"\"");
+    assert_eq!(wide["links"], json!(["https://github.com/h3nd8wzr"]));
+    assert_eq!(wide["github"], Value::Null);
+    let piped =
+        crate::native::console::run(&mut s, &format!("{list} | head 1"), &values, &run).unwrap();
+    assert_eq!(piped["output"], "0 \"吾輩は 猫である。\"");
+    let given = crate::native::console::run(&mut s, "echo 名前 | gh issue create -", &values, &run)
+        .unwrap();
+    assert_eq!(given["output"], "44 \"-\"\n\"名前\"");
+    let signed = crate::native::console::run(&mut s, "gh auth login", &values, &run).unwrap();
+    assert_eq!(
+        signed["github"],
+        json!({"account":"q7xk2mvp","secret":"z4w9tn6c"})
+    );
 }

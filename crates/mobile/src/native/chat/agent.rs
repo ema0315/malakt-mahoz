@@ -1,9 +1,13 @@
 use super::{work, Result, Store, Turn, Values};
-use crate::pc::{self, Caller, Pc};
+use crate::pc::{self, Caller};
 use anyhow::{bail, ensure, Context};
 use malakt_ai::provider::Effort;
 use malakt_ai::tools::SLACK_FETCH;
 use malakt_ai::wire;
+use malakt_screens::native::{
+    pcs::{self, on as chosen, Pc},
+    services::PC,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -11,7 +15,6 @@ use std::path::PathBuf;
 const PARAMS: &str = "ai.cursor_params";
 const INLINE: usize = 16 * 1024 * 1024;
 const PIECE: usize = 4 * 1024 * 1024;
-pub(super) const PC: &str = "acp://pc";
 pub(super) const NEEDS_PC: &str = "設定の「シェル」で PC を選んでください";
 
 #[derive(Clone)]
@@ -29,21 +32,6 @@ pub(super) fn is_agent(v: &Values) -> bool {
 pub(super) fn meter(s: &Store, v: &Values, plan: &str, email: Option<String>) -> Result<Value> {
     let more = json!({"usage": plan, "email": email});
     Place::find(s, v)?.ask(v, "", more, &|| true, &|_| {})
-}
-
-fn chosen(s: &Store) -> Result<Option<(Pc, String)>> {
-    let on = work::choice(s)?;
-    let found = pc::saved(s)?.into_iter().find(|pc| pc.id == on.pc);
-    Ok(found.map(|pc| (pc, on.shell)))
-}
-
-pub(in crate::native) fn at(s: &Store) -> Result<String> {
-    let on = work::choice(s)?;
-    Ok(format!("{}/{}", on.pc, on.shell))
-}
-
-pub(super) fn added(s: &Store) -> Result<Vec<pc::Agent>> {
-    Ok(chosen(s)?.map(|(pc, _)| pc.agents).unwrap_or_default())
 }
 
 impl Place {
@@ -141,7 +129,7 @@ impl Place {
             runs: &[],
         };
         let s = Store::open(&self.profile)?;
-        let known = || pc::registered(&s, &self.pc.id);
+        let known = || pcs::registered(&s, &self.pc.id);
         ensure!(known(), work::REMOVED);
         let done = pc::done(&caller, ask, &|| going() && known(), says);
         if !known() {
@@ -262,6 +250,7 @@ pub(super) fn reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use malakt_screens::native::pcs::added;
 
     #[test]
     fn an_agent_needs_a_pc_and_the_agents_added_on_it_are_listed() {
@@ -275,7 +264,7 @@ mod tests {
             agents.into_iter().map(|agent| agent.name).collect()
         };
         assert_eq!(names(&s), ["k3vn8rtc"]);
-        s.set_setting(work::SHELL, Some("off")).unwrap();
+        s.set_setting(pcs::SHELL, Some("off")).unwrap();
         assert!(names(&s).is_empty());
         let refused = models(&s, &Values::new()).unwrap_err();
         assert_eq!(refused.to_string(), NEEDS_PC);

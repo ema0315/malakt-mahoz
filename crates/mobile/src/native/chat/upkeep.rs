@@ -113,9 +113,10 @@ fn edit_task(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{handed, line::played, list, tracked_label};
+    use super::super::line::played;
     use super::*;
     use malakt_core::Status;
+    use malakt_screens::native::talk::{handed, list, tracked_label};
 
     const URL: &str = "https://github.com/q7xk2m/t4hz9w/pull/7";
 

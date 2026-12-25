@@ -16,43 +16,19 @@ use malakt_ai::{
     watched::{self, Round, Watched},
 };
 use malakt_core::{
-    download, lock, now_ms,
+    lock, now_ms,
     pulse::{check_in_notice, Pulse, CHECK_IN_PROMPT, CHECK_IN_TITLE, REPEAT_PLACE},
     routine::Next,
     timing::{PrJob, PrTimes},
     view,
 };
+use malakt_screens::native::jobs;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
-
-fn dated(s: &Store) -> malakt_core::Result<Option<String>> {
-    Ok(s.setting("mobile.download.pattern")?
-        .and_then(|pattern| download::subfolder(&pattern, download::today()).ok())
-        .map(|path| {
-            let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
-            parts.join("/")
-        }))
-}
-
-pub(in crate::native) fn jobs(s: &Store) -> malakt_core::Result<Value> {
-    let yes =
-        |key: &str| -> malakt_core::Result<bool> { Ok(s.setting(key)?.as_deref() == Some("1")) };
-    use malakt_core::settings;
-    let watch = crate::native::watch(s)?;
-    let due = watch.due(watched::last(s), now_ms() / 1000);
-    Ok(
-        json!({"icon":s.workspace_prefs()?.ai_icon && yes("mobile.icon.enabled")?,"auto":settings::AUTO_RUN.read(s)?,
-        "os":settings::CATCH_OS.read(s)?,"notices":malakt_core::catch::page_script(settings::CATCH_BROWSER.read(s)?),
-        "ask":s.setting("mobile.download.ask")?.as_deref()!=Some("0"),
-        "folder":dated(s)?,
-         "waiting":runs::waiting(s)?,"watch":watch.enabled,"due":due,"refresh":yes("mobile.update")?,
-        "version":env!("CARGO_PKG_VERSION")}),
-    )
-}
 
 fn github(path: &str) -> Result<Value> {
     let request = crate::web()

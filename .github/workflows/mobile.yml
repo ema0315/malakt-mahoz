@@ -7,6 +7,7 @@ on:
       - crates/ai/**
       - crates/core/**
       - crates/link/**
+      - crates/screens/**
       - crates/home-icons/**
       - Cargo.lock
       - .github/workflows/mobile.yml

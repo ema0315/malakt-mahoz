@@ -10,7 +10,7 @@ use malakt_core::{
 };
 use serde_json::{json, Value};
 
-use crate::native::chat::services;
+use malakt_screens::native::services;
 
 pub(super) const STOCK_ICON: &str = "folder";
 pub(super) const LOCKS: [(&str, &str); 2] = [
