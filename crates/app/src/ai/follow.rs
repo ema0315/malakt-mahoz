@@ -221,23 +221,27 @@ impl Session {
         };
         let rested = look.rests && changed;
         let own = holder == cx.entity();
-        self.in_holder(&holder, chat, cx, |s, cx| {
-            s.follow_own(&talks, cx);
-            if rested && own {
+        let settled = self.in_holder(&holder, chat, cx, |s, cx| {
+            let settled = s.follow_own(&talks, cx);
+            if own && (rested || settled) {
+                s.write_rooms(&talks, cx);
                 s.room_rested(&cx.entity(), chat, cx);
             }
+            settled
         });
-        if rested && !own {
+        if !own && (rested || settled == Some(true)) {
+            self.write_rooms(&talks, cx);
             self.room_rested(&holder, chat, cx);
         }
         self.time_parallel(&holder, !look.rests, cx);
         true
     }
 
-    fn follow_own(&mut self, talks: &Talks, cx: &mut Context<Self>) {
+    fn follow_own(&mut self, talks: &Talks, cx: &mut Context<Self>) -> bool {
         let Some(look) = talks.rooms.look(&self.conversation, self.room) else {
-            return;
+            return false;
         };
+        let settled = look.rests && self.room.is_some();
         let changed = look.scene.is_some();
         self.busy = look.since.is_some();
         self.busy_since = look.since;
@@ -255,6 +259,7 @@ impl Session {
             true => cx.notify(),
             false => cx.emit(TextChanged),
         }
+        settled
     }
 
     fn room_talks(&self, cx: &App) -> Option<Talks> {
@@ -774,7 +779,12 @@ impl Session {
         let stopped = self.parallel.iter().filter(|p| gone(p, cx));
         let stopped: Vec<_> = stopped.map(|p| p.session.clone()).collect();
         for session in stopped {
-            session.update(cx, |s, _| s.kill_command() | s.kill_agents());
+            session.update(cx, |s, cx| {
+                s.kill_command();
+                s.kill_agents();
+                s.busy = false;
+                cx.notify();
+            });
         }
         let shown = self.parallel.len();
         self.parallel.retain(|p| !gone(p, cx));

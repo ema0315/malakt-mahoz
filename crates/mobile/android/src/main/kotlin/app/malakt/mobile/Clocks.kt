@@ -913,7 +913,7 @@ fun PomodoroPage(m: Mobile) {
     }
 }
 
-private const val MUSIC_STARTS = 3_000L
+internal var musicPatience = 3_000L
 
 @Composable
 private fun Music(m: Mobile) {
@@ -922,7 +922,7 @@ private fun Music(m: Mobile) {
         val played = audio.isMusicActive
         listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { audio.dispatchMediaKeyEvent(KeyEvent(it, code)) }
         if (!played) m.scope.launch {
-            val started = withTimeoutOrNull(MUSIC_STARTS) { while (!audio.isMusicActive) delay(100) }
+            val started = withTimeoutOrNull(musicPatience) { while (!audio.isMusicActive) delay(100) }
             if (started == null) m.fail("再生中の音楽がありません")
         }
     }

@@ -19,7 +19,6 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 use sum_tree::Bias;
-use unicode_segmentation::*;
 
 use super::{
     DiagnosticSet, DisplayMap, FoldPlaceholderRenderer, InputContextMenuCapabilities,
@@ -1767,7 +1766,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_handle.focus(window, cx);
         self.blink_cursor.update(cx, |cursor, cx| {
-            cursor.start(cx);
+            cursor.pause(cx);
         });
     }
 

@@ -54,10 +54,18 @@ index 0217b71..23577ad 100644
              (1, 20, Some("test")),
              (2, 5, Some("[")),
 diff --git a/src/input/base/state.rs b/src/input/base/state.rs
-index 08c6da6..c5bbcf2 100644
+index a6840f7..b1bd672 100644
 --- a/src/input/base/state.rs
 +++ b/src/input/base/state.rs
-@@ -47,6 +47,7 @@ use crate::input::{
+@@ -19,7 +19,6 @@ use std::cell::Cell;
+ use std::ops::Range;
+ use std::rc::Rc;
+ use sum_tree::Bias;
+-use unicode_segmentation::*;
+ 
+ use super::{
+     DiagnosticSet, DisplayMap, FoldPlaceholderRenderer, InputContextMenuCapabilities,
+@@ -47,6 +46,7 @@ use crate::input::{
      element::RIGHT_MARGIN, layout::LastLayout,
  };
  use crate::overscroll::Overscroll;
@@ -65,7 +73,7 @@ index 08c6da6..c5bbcf2 100644
  use crate::{AutoScroll, StepAction, TestSupportExt as _};
  
  pub(super) const EDITOR_ELEMENT_ID: &str = "input-state";
-@@ -1966,12 +1967,15 @@ impl<M: InputModeKind> InputBaseState<M> {
+@@ -1966,12 +1966,15 @@ impl<M: InputModeKind> InputBaseState<M> {
          }
  
          let offset = self.offset_from_utf16(self.offset_to_utf16(offset));
@@ -87,7 +95,7 @@ index 08c6da6..c5bbcf2 100644
              .unwrap_or(0);
          self.token_boundary(target, Bias::Left)
      }
-@@ -1984,11 +1988,13 @@ impl<M: InputModeKind> InputBaseState<M> {
+@@ -1984,11 +1987,13 @@ impl<M: InputModeKind> InputBaseState<M> {
          }
  
          let offset = self.offset_from_utf16(self.offset_to_utf16(offset));
