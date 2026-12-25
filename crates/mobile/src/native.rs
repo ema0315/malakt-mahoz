@@ -37,7 +37,6 @@ pub(crate) use caldav::ties;
 #[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
 pub use caldav::Ties;
 pub(crate) use chat::work::chosen as chosen_shell;
-pub(crate) use chat::work::shown as files_shown;
 pub(crate) use chat::{thread_root, threads, tracked_label};
 pub(crate) use settings::{key as settings_key, switched, STOCK_MONO};
 

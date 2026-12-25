@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 use anyhow::{ensure, Context, Result};
 use base64::Engine;
@@ -10,10 +9,13 @@ use malakt_core::{
 };
 use serde_json::{json, Value};
 
-use crate::manifest::{Manifest, Resource};
 use crate::plugins;
 use crate::screen::menus::{heading, item, line, Entry};
-use malakt_plugins::discover::Assets;
+use malakt_plugins::{
+    discover::Assets,
+    manifest::{Manifest, Resource},
+    studio::{clip, PACK},
+};
 
 const DRAWING_PX: u32 = 2048;
 const SOUND_MOST: u64 = 32 * 1024 * 1024;
@@ -37,27 +39,6 @@ const ACCENTS: [(&str, &str); 9] = [
     ("#249561", "若葉"),
     ("#8494AA", "銀鼠"),
 ];
-
-pub static PACK: LazyLock<Manifest> = LazyLock::new(|| {
-    Manifest::parse(include_str!("../../app/plugins/studio/plugin.toml")).expect("標準の素材")
-});
-
-macro_rules! clips {
-    ($($name:literal)*) => {
-        pub fn clip(file: &str) -> Option<&'static [u8]> {
-            Some(match file {
-                $($name => include_bytes!(concat!("../../app/plugins/studio/", $name)),)*
-                _ => return None,
-            })
-        }
-    };
-}
-
-clips! {
-    "beep.wav" "bell.wav" "bird.wav" "bubble.wav" "camera.wav" "coin.wav" "cork.wav" "drop.wav"
-    "glass.wav" "gong.wav" "keys.wav" "knock.wav" "page.wav" "pop.wav" "porcelain.wav" "rain.wav"
-    "shimmer.wav" "sweep.wav" "triangle.wav" "wood.wav"
-}
 
 fn packs(s: &Store) -> Result<Vec<(Manifest, Option<Assets>)>> {
     let active = plugins::packs(s)?;

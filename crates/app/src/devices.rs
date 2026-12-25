@@ -11,7 +11,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::peer::{Packet, Review, Selection};
-use malakt_mobile::pair::{self, Event, Pair};
+use malakt_link::pair::{self, Event, Pair};
 use std::time::Duration;
 
 fn review_value(field: &str, value: &str) -> String {

@@ -4,9 +4,9 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, AppContext, ElementId, Entity, TestAppContext, WindowOptions};
 use malakt_core::peer::Selection;
 use malakt_core::Store;
+use malakt_link::pair::{Event, Pair};
 use malakt_mahoz::db;
 use malakt_mahoz::devices::Devices;
-use malakt_mobile::pair::{Event, Pair};
 
 mod common;
 use common::{click, look, pick, store};

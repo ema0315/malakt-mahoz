@@ -26,9 +26,7 @@ malakt-link.workspace = true
 getrandom = "0.3"
 serde.workspace = true
 serde_json.workspace = true
-snow = "0.10.2"
 httparse = "1"
-if-addrs = "0.14"
 anyhow = "1"
 ureq = { version = "3", features = ["json"] }
 base64 = "0.22"

@@ -444,7 +444,7 @@ pub enum RunKind {
 impl RunKind {
     pub fn titled(self, tasks: &[(String, SharedString)]) -> String {
         let titles: Vec<&str> = tasks.iter().map(|(_, title)| title.as_ref()).collect();
-        malakt_mobile::run_title(self.as_str(), &titles)
+        malakt_ai::runs::title(self.as_str(), &titles)
     }
 
     fn as_str(self) -> &'static str {
@@ -1101,13 +1101,13 @@ pub struct Pending {
     pub shell: bool,
     pub tool: String,
     answer: async_channel::Sender<Decision>,
-    from_parallel: bool,
+    pub from_parallel: bool,
     ask: Option<u64>,
     _keep: Option<async_channel::Receiver<Decision>>,
 }
 
 impl Pending {
-    fn waited(&self) -> bool {
+    pub fn waited(&self) -> bool {
         !self.answer.is_closed()
     }
 }

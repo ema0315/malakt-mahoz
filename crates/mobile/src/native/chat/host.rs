@@ -158,6 +158,12 @@ pub(crate) fn branch(chat: &str, at: usize) -> Option<String> {
     speaks(&found).then_some(found)
 }
 
+pub(super) fn asks_on(chat: &str, asker: &str) {
+    if let Some(desk) = live(asker) {
+        desk.rooms.asks_on(chat, Some(asker));
+    }
+}
+
 pub(super) fn confirm(chat: &str, turn: &Turn, asked: (&str, &str, Option<&str>)) -> Option<bool> {
     let desk = live(chat)?;
     let going = || turn.going();
@@ -298,7 +304,7 @@ fn row_of(row: &Row) -> Value {
                 })
                 .collect();
             json!({"kind": "me", "text": row.text, "mark": row.mark.as_deref().unwrap_or_default(),
-                "files": work::shown(&files), "wait": wait(row)})
+                "files": chats::files_shown(&files), "wait": wait(row)})
         }
         "steps" => json!({"kind": "steps", "steps": steps(row).collect::<Vec<_>>()}),
         "bot" => json!({"kind": "bot", "text": row.text}),

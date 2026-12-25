@@ -1,4 +1,5 @@
 #[cfg(test)]
+#[path = "../tests/common/far.rs"]
 pub(crate) mod desk;
 pub mod far;
 mod live;

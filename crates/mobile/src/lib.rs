@@ -7,7 +7,6 @@ pub mod studio;
 
 pub mod mcp;
 mod native;
-pub mod pair;
 pub mod pc;
 pub mod plugins;
 pub use malakt_plugins::manifest;
@@ -34,22 +33,10 @@ use malakt_core::{
     peer::{Packet, Review, Selection},
     Store,
 };
-use pair::{Event, Pair};
+use malakt_link::pair::{self, Event, Pair};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
-
-pub fn missed_notice(s: &Store, caught: &malakt_core::catch::Caught) -> bool {
-    native::incoming::miss(s, caught)
-}
-
-pub fn run_title(kind: &str, tasks: &[&str]) -> String {
-    native::runs::title(kind, tasks)
-}
-
-pub fn files_shown(files: &Value) -> Vec<Value> {
-    native::files_shown(files.as_array().map_or(&[][..], Vec::as_slice))
-}
 
 pub fn conversation(s: &Store, bot: &str, id: Option<&str>) -> Result<Value> {
     native::conversation(s, bot, id.map(str::to_owned), None, None)
@@ -62,6 +49,10 @@ pub fn ask(
     agent: &ureq::Agent,
 ) -> Result<Value> {
     native::chat::ask(s, original, values, agent)
+}
+
+pub fn busy() -> bool {
+    native::chat::work::busy()
 }
 
 pub fn server_models(url: &str, within: std::time::Duration) -> Vec<String> {
