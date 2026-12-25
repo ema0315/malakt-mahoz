@@ -1230,7 +1230,7 @@ fn respond_with(
     let mut messages = Vec::new();
     let mut asked = with_carried(s, &v["message"])?;
     if v["include"] == "true" {
-        let app = tools::app_prompt_with(crate::data_tools::known);
+        let app = tools::app_prompt_with(malakt_ai::api::is_data_only);
         let told = format!("{app}{}", tools::bot_prompt(&actor));
         messages.push(json!({"role":"system","content":told}));
         let memory = tools::bot_memory_note(&actor);
@@ -2807,7 +2807,9 @@ mod tests {
                 && value.trim() == "Bearer f8m4pk"));
         assert_eq!(
             payload,
-            json!({"model":"rsv9ct","messages":[{"role":"user","content":"吾輩は猫である。"}]})
+            json!({"model":"rsv9ct","stream":true,"messages":[
+                {"role":"system","content":""},{"role":"user","content":"吾輩は猫である。"}
+            ]})
         );
         assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
         drop(s);
@@ -3592,7 +3594,8 @@ mod tests {
         assert_eq!(
             payload,
             json!({"model":"rsv9ct","input":[{"role":"user","content":"吾輩は猫である。"}],
-                "store":false,"stream":true,"reasoning":{"effort":"high"}})
+                "instructions":"","tools":[],"store":false,"stream":true,
+                "reasoning":{"effort":"high"}})
         );
         assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
         let after = work::watch(answered["id"].as_str().unwrap(), 0);
