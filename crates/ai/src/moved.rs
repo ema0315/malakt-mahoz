@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use malakt_core::Store;
+use malakt_core::{chats, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -53,6 +53,16 @@ fn rename(store: &mut Store, from: &str, to: &str) -> Result<(), String> {
         }
         let text = seats.to_string();
         store.set_setting(table, Some(&text)).map_err(fault)?;
+    }
+    for key in store.setting_keys(&chats::key("*")).map_err(fault)? {
+        let Some(mut chat) = table_of(store, &key)? else {
+            continue;
+        };
+        if chat["ai"]["provider"] == from {
+            chat["ai"]["provider"] = json!(to);
+            let text = chat.to_string();
+            store.set_setting(&key, Some(&text)).map_err(fault)?;
+        }
     }
     if let Some(Value::Object(efforts)) = table_of(store, EFFORTS)? {
         let head = format!("{from}:");
@@ -260,6 +270,26 @@ mod tests {
         assert_eq!(seats.bots["b3xv7t"].provider, "custom-2");
         assert!(seats.efforts.contains_key("custom-2:q7xk2mvp"));
         assert_eq!(s.setting(PROVIDER).unwrap().as_deref(), Some("custom-2"));
+    }
+
+    #[test]
+    fn a_chat_keeps_the_service_and_model_it_was_using() {
+        for from in ["custom", "custom-claude", "custom-gemini"] {
+            let mut s = Store::open_in_memory().unwrap();
+            let chat = |service: &str| {
+                let own = json!({"provider": service, "model": "q7xk2mvp", "effort": "low"});
+                json!({"id": "c5drx9", "items": [{"text": "吾輩は猫である"}], "ai": own})
+            };
+            let plain = json!({"id": "m5zx82", "items": []});
+            chats::save(&mut s, "c5drx9", &chat(from)).unwrap();
+            chats::save(&mut s, "r7dp4x", &chat("claude")).unwrap();
+            chats::save(&mut s, "m5zx82", &plain).unwrap();
+            settle(&mut s, &[login(from, "https://n4rj9w.example/v1", "")]).unwrap();
+            let kept = |id: &str| chats::load(&s, id).unwrap().unwrap();
+            assert_eq!(kept("c5drx9"), chat("custom-1"));
+            assert_eq!(kept("r7dp4x"), chat("claude"));
+            assert_eq!(kept("m5zx82"), plain);
+        }
     }
 
     #[test]

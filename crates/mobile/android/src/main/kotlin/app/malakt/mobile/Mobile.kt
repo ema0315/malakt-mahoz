@@ -115,7 +115,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     var far by mutableStateOf(JSONObject())
         private set
     private var following: Job? = null
-    private var finishing = ""
+    var finishing = ""
     val taker = Taker(this)
     var offered = 0
     var finishedTaking = false
@@ -246,8 +246,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     private fun reply(request: JSONObject, target: String): JSONObject {
         val answer = JSONObject(Main.call(path(target), request.toString()))
-        if (answer.optBoolean("away")) throw Away(answer.text("error"))
-        if (answer.has("error")) error(answer.text("error"))
+        if (answer.has("error")) {
+            val why = answer.text("error")
+            if (answer.optBoolean("away")) throw Away(why) else error(why)
+        }
         return answer
     }
 
@@ -321,6 +323,12 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         try { block() } catch (failure: Exception) { fail(failure, "操作できませんでした") }
     }
 
+    fun feed() {
+        if (!base.optBoolean("feeds") || mirrored || locked) return
+        val target = profile
+        scope.launch { runCatching { send(json("feed" to "open", "secret" to pcSecret(), "lock" to lockEnabled), target) } }
+    }
+
     suspend fun load() {
         val target = profile
         val look = call(screen("look"), target)
@@ -337,6 +345,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         base = nextBase
         if (changed) resetTimer()
         stamp++
+        feed()
         if (nextBase.optBoolean("away") && finishing != target) {
             finishing = target
             finishHand()

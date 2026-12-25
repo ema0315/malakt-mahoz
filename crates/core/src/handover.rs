@@ -22,13 +22,14 @@ pub const BROKEN: &str = "届いたデータが元のデータと一致しませ
 const FILE: &str = "file:";
 const PLUGIN: &str = "plugin.toml";
 const SOUNDS: [&str; 2] = ["sound", "break_sound"];
-const PRIVATE: [&str; 6] = [
+const PRIVATE: [&str; 7] = [
     "lock.*",
     "phones.*",
     "mobile.pcs",
     "mobile.news.*",
     AWAY,
     PC,
+    crate::held::FED,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,7 +115,7 @@ fn file_name(path: &Path) -> String {
     name.to_owned()
 }
 
-fn sound_keys() -> impl Iterator<Item = String> {
+pub(crate) fn sound_keys() -> impl Iterator<Item = String> {
     [Owner::Timer, Owner::Pomodoro]
         .into_iter()
         .flat_map(|owner| SOUNDS.map(|field| format!("{}.{field}.path", owner.key())))

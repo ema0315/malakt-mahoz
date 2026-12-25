@@ -1,5 +1,6 @@
 mod agent;
 mod autos;
+pub mod feed;
 mod hand;
 mod live;
 mod mind;
@@ -70,6 +71,7 @@ pub struct Door {
     pub asking: Option<String>,
     pub handing: Option<Handing>,
     pub giving: Option<Giving>,
+    pub feed: Option<feed::Shown>,
 }
 
 impl Default for Door {
@@ -93,6 +95,7 @@ impl Default for Door {
             asking: None,
             handing: None,
             giving: None,
+            feed: None,
         }
     }
 }
@@ -123,6 +126,7 @@ pub enum Cmd {
     Refuse,
     Give { id: String },
     StopGiving,
+    Feed,
 }
 
 enum Note {
@@ -221,6 +225,7 @@ pub struct Remote {
     screens: HashMap<(u64, u64), Screen>,
     jobs: tool::Jobs,
     hand: hand::Hand,
+    feed: feed::Feed,
     desks: HashMap<String, Serve>,
     program: ties::Program,
     talks: Vec<talk::Talking>,
@@ -320,6 +325,7 @@ impl Remote {
             screens: HashMap::new(),
             jobs: Default::default(),
             hand: Default::default(),
+            feed: Default::default(),
             desks: HashMap::new(),
             program: ties::Program::default(),
             talks: Vec::new(),
@@ -338,8 +344,10 @@ impl Remote {
             return this;
         }
         this.reload(cx);
+        this.follow_feed(cx);
         cx.observe(&db, |this, _, cx| {
             this.reload(cx);
+            this.follow_feed(cx);
             this.lock_changed(cx);
             this.changed(cx);
             this.follow_autos(cx);
@@ -993,6 +1001,7 @@ impl Remote {
 
     fn drop_met(&mut self, line: u64, cx: &mut Context<Self>) {
         self.hand_left(line);
+        self.feed_left(line, cx);
         self.met.remove(&line);
         self.screens.retain(|(at, _), _| *at != line);
         self.pieces.retain(|(at, _), _| *at != line);
@@ -1118,6 +1127,7 @@ impl Remote {
             "call" if live::takes(&ask["ask"]) && self.edits(&line) => {
                 self.turn(line, ask, cx);
             }
+            "feed" => self.feed(line, ask, cx),
             _ if serve::takes(what) => self.at_desk(line, ask, cx),
             "mind" if self.edits(&line) || !mind::chooses(&ask) => self.mind(line, ask, cx),
             _ if !self.edits(&line) => line.answer(&ask, Err(VIEW_ONLY.into())),
@@ -1441,6 +1451,7 @@ impl crate::ipc::Shared for Remote {
             Cmd::Refuse => self.refuse_profile(cx),
             Cmd::Give { id } => self.give_profile(&id, cx),
             Cmd::StopGiving => self.stop_giving(cx),
+            Cmd::Feed => self.sync_feed(cx),
         }
     }
 }

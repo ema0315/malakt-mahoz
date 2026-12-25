@@ -2,6 +2,7 @@
 #[path = "../tests/common/far.rs"]
 pub(crate) mod desk;
 pub mod far;
+pub(crate) mod feed;
 pub(crate) mod hand;
 mod live;
 pub(crate) mod take;

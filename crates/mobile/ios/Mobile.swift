@@ -74,7 +74,7 @@ private let earlierKeys: [String: String] = [
     }
     private(set) lazy var accounts = Accounts(self)
     private var following: Task<Void, Never>?
-    private var finishing = ""
+    var finishing = ""
     private(set) lazy var taker = Taker(self)
     var offered = 0
     var finishedTaking = false
@@ -321,10 +321,17 @@ private let earlierKeys: [String: String] = [
         }
         promoteAi()
         if hasAlerts { try await tellNews() }
+        feed()
         if nextBase.flag("away"), finishing != target {
             finishing = target
             finishHand()
         }
+    }
+
+    func feed() {
+        guard base.flag("feeds"), !mirrored, !locked else { return }
+        let target = profile
+        Task { _ = try? await send(json(["feed": "open", "secret": pcSecret(), "lock": lockEnabled]), target) }
     }
 
     func keepSeats(_ seats: Record) { base["seats"] = seats }

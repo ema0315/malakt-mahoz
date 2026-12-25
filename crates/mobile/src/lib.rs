@@ -304,6 +304,12 @@ pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
             .unwrap_or_else(|e| json!({"error":told(&e)}))
             .to_string();
     }
+    if let Ok(feed) = serde_json::from_str::<pc::feed::Command>(input) {
+        return feed
+            .run(Path::new(path))
+            .unwrap_or_else(|e| json!({"error":told(&e)}))
+            .to_string();
+    }
     if let Ok(now) = serde_json::from_str::<pc::Now>(input) {
         return match now.run() {
             Ok(value) => value.to_string(),

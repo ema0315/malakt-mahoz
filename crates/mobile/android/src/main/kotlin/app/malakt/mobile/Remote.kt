@@ -154,7 +154,11 @@ class Remote(private val m: Mobile) {
     }
 
     fun ease() {
-        if (users == 0 || !m.awake) rest(false)
+        if (users != 0 && m.awake) return
+        m.scope.launch {
+            rest(false).join()
+            if (m.awake) m.feed()
+        }
     }
 
     fun rest(now: Boolean) = m.scope.launch { m.send(link("rest", "now" to now)) }
