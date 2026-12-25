@@ -1240,10 +1240,6 @@ fn priority_label(priority: Prio, cx: &App) -> Div {
         .child(priority.label())
 }
 
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 const COMMENT_FACE: Pixels = px(24.);
 const MENTION_FACE: Pixels = px(18.);
 const COMMENT_BUBBLE: Pixels = px(14.);
@@ -4068,7 +4064,7 @@ impl MainView {
             return div().into_any_element();
         };
         let theme = cx.theme();
-        let line = one_line(&last.body);
+        let line = view::one_line(&last.body);
         let by_bot = last.actor.bot_id().is_some();
         let author = if by_bot {
             self.actor_name(&last.actor).unwrap_or_default()

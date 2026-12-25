@@ -1466,6 +1466,9 @@ fn respond(
     let routine = original["routine"].as_str();
     let mut messages = Vec::new();
     let mut asked = v["message"].clone();
+    for one in malakt_core::carried::find(s, &v["message"]) {
+        asked.push_str(&tools::carried_context(s, &one).map_err(anyhow::Error::msg)?);
+    }
     if v["include"] == "true" {
         let app = tools::app_prompt_with(crate::data_tools::known);
         let told = format!("{app}{}", tools::bot_prompt(&actor));

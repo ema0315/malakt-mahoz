@@ -78,6 +78,11 @@ extension Mobile {
         case "rules": automation("rule", to.text("workspace"))
         case "routines": automation("routine", to.text("workspace"))
         case "schedules": automation("schedule", to.text("workspace"))
+        case "carry":
+            window.menu = false
+            let own = window.place.kind == "bot" ? window.place.id : base.text("mainBotId")
+            if window.place.kind != "bot" { openChat(own) }
+            carry(to.text("text"), own)
         case "chat": openChat(to.text("bot"), id, to.text("workspace"))
         case "bot": if to.flag("here") { window.swap(Place("bot", id)) } else { window.go(Place("bot", id)) }
         case "bot_settings":

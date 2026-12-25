@@ -547,6 +547,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("list")
         await seek("task:" + task)
         if let page = longest { slide(page) { top, _ in top } }
+        await tap("comments:" + task)
+        await wait("newest comment from the list") { m.window.task == task && !m.window.comment.isEmpty }
+        await tap("detail-close")
+        await hold("due:" + task)
+        await tap("menu:この列を隠す")
+        await wait("hidden column") { !shows("due:" + task) && shows("status:" + task) }
+        try await act("column", ["id": "due", "hidden": false])
+        await seek("due:" + task)
         await enter("list-search", "生れた")
         await wait("typed search") { m.window.query(space).text("q") == "生れた" && typed("list-search") == "生れた" }
         await seek("task:" + part)
