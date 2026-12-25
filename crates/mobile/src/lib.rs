@@ -352,6 +352,10 @@ mod ios {
     }
 }
 
+pub fn bot_tools(s: &Store) -> Result<Vec<Value>> {
+    native::chat::every_tool(s)
+}
+
 pub fn ai_services() -> Value {
     native::chat::services::catalog(&[])
 }

@@ -60,7 +60,11 @@ fun Mobile.hear(items: List<JSONObject>) {
     if (locked || items.isEmpty()) return
     val target = profile
     run {
-        val caught = items.count { item -> !locked && profile == target && send(native("incoming", "command" to "capture", "values" to item), target).optBoolean("changed") }
+        val caught = items.count { item ->
+            if (locked || profile != target) return@count false
+            val told = send(native("incoming", "command" to "capture", "values" to item), target)
+            told.optBoolean("changed") || told.optBoolean("missed")
+        }
         if (caught > 0) load()
     }
 }

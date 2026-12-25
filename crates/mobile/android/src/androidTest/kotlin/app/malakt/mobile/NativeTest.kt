@@ -1938,6 +1938,15 @@ open class NativeTest {
         assertEquals(1, asked)
     }
 
+    @Test fun aDraftStaysInTheProfileItWasWrittenIn() {
+        on { addProfile() }
+        val left = "direct:w6jt3p"
+        on { keepDraft(mine, left, CAT) }
+        assertEquals("", m.drafts[left])
+        on { selectProfile(mine) }
+        until { m.profile == mine && m.drafts[left] == CAT }
+    }
+
     @Test fun dueTasksHaveAlarmsWhileTheyAreOn() {
         val alarms = app.getSharedPreferences("alerts", 0)
         val task = write(CAT)
@@ -2036,6 +2045,13 @@ open class NativeTest {
         tap("表示テーマ")
         tap("menu:装飾を標準に戻す")
         until { ask(native("clock")).obj("style").text("back").isEmpty() }
+    }
+
+    @Test fun clocksThatEndTogetherSoundTogether() {
+        val owners = listOf("timer", "pomodoro")
+        for (owner in owners) ask(edit("clock_style", "owner" to owner, "set" to json("sound" to "plugin:studio/bell")))
+        ui.runOnUiThread { for (owner in owners) Chime.ring(m, json("owner" to owner, "field" to "sound")) }
+        until { owners.all { Chime.players[it]?.isPlaying == true } }
     }
 
     @Test fun aTimerThatEndsOnAnotherPageLeavesItsNotice() {
