@@ -642,7 +642,7 @@ private struct MenuPage: View {
                 if !m.drafts.left.isEmpty { NavLink("書きかけ", "pen", count: m.drafts.left.count, hold: pinning(.drafts)) { m.unfinished() } }
                 NavLink("すべてのタスク", "list-todo", place == Place("list", "all"), hold: pinning(.place(Place("list", "all")))) { window.go(Place("list", "all")) }
                 NavLink("未所属", "inbox", place == Place("list", "unfiled"), hold: pinning(.place(Place("list", "unfiled")))) { window.go(Place("list", "unfiled")) }
-                Heading(name: "ワークスペース", icon: "layers", add: "ワークスペースを追加") { m.act("new_workspace") { m.naming = $0.selfID } }
+                Heading(name: "ワークスペース", icon: "layers", add: "ワークスペースを追加", run: { m.act("new_workspace") { m.naming = $0.selfID } })
                 let spaces = open
                 if !spaces.isEmpty {
                     branch { ForEach(spaces, id: \.selfID) { space in

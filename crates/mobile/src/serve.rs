@@ -8,16 +8,30 @@ use serde_json::{json, Value};
 
 use crate::native::page_net::sends;
 pub use crate::native::Ties;
-use crate::native::{as_desktop, tie_this_thread};
+use crate::native::{as_desktop, tie_this_thread, ties};
 use crate::pc::far::{carry, kind, Carry, Kind};
 use crate::screen::look::OWN_SCENE;
 use crate::Client;
 use malakt_link::host::Line;
 
+const FOLDERS_FRESH: std::time::Duration = std::time::Duration::from_secs(2);
 const SCENE_WIDTH: u32 = 960;
 const PIECE: usize = 4 * 1024 * 1024;
 const VIEW_ONLY: &str = "このプロファイルは閲覧のみです";
 const NOT_HERE: &str = "この操作は PC にありません";
+
+impl Client {
+    fn read_skill_folders(&mut self) {
+        let fresh = |at: std::time::Instant| at.elapsed() < FOLDERS_FRESH;
+        if self.folders_read.is_some_and(fresh) {
+            return;
+        }
+        let homes = ties().map_or_else(Vec::new, |ties| ties.skill_homes());
+        self.store
+            .put_folder_skills(malakt_core::folders::read(&homes));
+        self.folders_read = Some(std::time::Instant::now());
+    }
+}
 const LOST: &str = "ファイルをもう一度選んでください";
 
 const COPIED: &str = "copied-";
