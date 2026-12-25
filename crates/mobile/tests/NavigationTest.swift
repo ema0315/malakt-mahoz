@@ -2466,6 +2466,16 @@ private let turnLimit = 120
         await tap("service:gemini")
         await wait("settings from the bot") { m.fitting == "gemini" && field("key") != nil }
         check(Seat(m: m).served().id == usual && talk.served().id == own, "the bot keeps its service")
+        let before = try m.connections.read(key)
+        try m.stand(nil)
+        let kept = Seat(m: m).served().id
+        await enter("key", "h4q9xw")
+        await tap("key-save")
+        await wait("service with its key") { !m.unset("gemini") }
+        check(m.standard.isEmpty && Seat(m: m).served().id == kept, "saving a key does not choose the service")
+        await tap("key-delete")
+        await wait("service without its key") { m.unset("gemini") }
+        try m.stand(before)
     }
 
     private func twoPanes() -> Terminal {

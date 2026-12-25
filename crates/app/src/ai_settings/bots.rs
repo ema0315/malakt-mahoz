@@ -13,7 +13,7 @@ use malakt_core::bots::{
 
 use malakt_core::Store;
 
-use super::{col, delete_button, fold_mark, newer, px, row, AiSettings};
+use super::{col, delete_button, fold_mark, newer, px, row, AiSettings, Whose};
 use crate::bot_look;
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
@@ -624,7 +624,7 @@ impl AiSettings {
             &self.session,
             Some(session.bot_choice(&bot.id)),
             None,
-            (pick_ai, self.set_up_from_menu(cx)),
+            (pick_ai, self.set_up_from_menu(Whose::Bot(id.clone()), cx)),
             cx,
         );
 

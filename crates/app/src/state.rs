@@ -928,7 +928,7 @@ impl MainView {
                     if this.modal != Modal::Appearance || this.sub_modal.is_some() {
                         this.keep_own_typed(window, cx);
                         this.open_appearance(window, cx);
-                        settings.update(cx, |s, cx| s.fit(event.0, cx));
+                        settings.update(cx, |s, cx| s.set_up(event.clone(), cx));
                     }
                     this.show_appearance_section(CustomizeSection::AiModel, window, cx);
                 },

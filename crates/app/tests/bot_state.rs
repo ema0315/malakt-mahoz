@@ -13090,3 +13090,246 @@ fn an_unset_service_picked_for_a_bot_opens_its_settings_and_keeps_the_bot(cx: &m
     });
     assert!(asks_key);
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Key,
+    Plan,
+    Agent,
+    Local,
+    Own,
+}
+
+const WSL_PLACE: &str = "wsl:h3nd8wzr";
+
+fn agents_only_in_wsl(cx: &mut TestAppContext, world: &World, agents: &'static [&'static str]) {
+    let mut config = world.config.clone();
+    config.agents = Arc::new(move |shell| match shell.is_wsl() {
+        true => agents.iter().map(|id| (*id).to_owned()).collect(),
+        false => Vec::new(),
+    });
+    cx.update(|cx| {
+        ai::init(config, cx);
+        agents_do_not_start(cx);
+        let profile = malakt_term::Profile {
+            id: WSL_PLACE.into(),
+            name: "h3nd8wzr".into(),
+            kind: malakt_term::profile::Kind::Wsl,
+            program: "wsl.exe".into(),
+            args: vec!["-d".into(), "h3nd8wzr".into()],
+        };
+        malakt_mahoz::term::shared(cx).update(cx, |t, cx| t.set_profiles(vec![profile], cx));
+    });
+}
+
+fn until_shared(cx: &mut TestAppContext, what: &str, done: impl Fn(&Session) -> bool) {
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if read(cx, &done) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("{what}");
+}
+
+fn a_service_is_set_up_from_the_menu_of_a_bot(cx: &mut TestAppContext, kind: Kind) {
+    let world = start(cx);
+    agents_only_in_wsl(cx, &world, &["acp-codex"]);
+    let shared = session(cx);
+    let url = "http://p7ycm3xs.example:1337";
+    let models = vec!["y9fz3wqd".to_owned()];
+    let mut lists = world.model_lists.lock().unwrap();
+    lists.insert(format!("{url}/v1/models"), models);
+    drop(lists);
+    let id = match kind {
+        Kind::Key => "openai".to_owned(),
+        Kind::Plan => "chatgpt".to_owned(),
+        Kind::Agent => "acp-codex".to_owned(),
+        Kind::Local => "local".to_owned(),
+        Kind::Own => cx.update(|cx| {
+            shared.update(cx, |s, cx| {
+                let added = s.add_custom(cx).unwrap();
+                s.set_provider(Provider::Claude, cx);
+                added.as_str().to_owned()
+            })
+        }),
+    };
+    let named = |s: &Session| s.provider_named(&id).unwrap();
+    cx.update(|cx| shared.update(cx, |s, cx| s.want_saved_models(cx)));
+    until_shared(cx, "未設定になる", |s| !s.is_set(named(s)));
+
+    let (window, view) = open(cx);
+    open_place(cx, window, &view, Place::Customize);
+    press_row(cx, window, &view, Place::Customize, 1);
+    let before = read(cx, |s| s.bot_choice(&world.a.id));
+    let pick = |cx: &mut TestAppContext| {
+        let label = read(cx, |s| named(s).full_label());
+        reveal_settings(cx, window, "ai-bot-service", -120.);
+        click(cx, window, "ai-bot-service");
+        pick_menu_item(cx, window, &label);
+        cx.run_until_parked();
+    };
+    pick(cx);
+    assert_eq!(read(cx, |s| s.bot_choice(&world.a.id)), before);
+
+    let settings = settings_of(cx, &view, Place::Customize);
+    match kind {
+        Kind::Key => {
+            reveal_settings(cx, window, "ai-key-input", -120.);
+            click(cx, window, "ai-key-input");
+            input(cx, window, "sk-proj-q7xk2mvp");
+            click(cx, window, "ai-key-save");
+        }
+        Kind::Plan => {
+            ui(cx, window, |window, _| {
+                assert!(window.try_find("ai-chatgpt-sign-in").is_some())
+            });
+            sign_in_to_openai(&world);
+            let picked = cx.update(|cx| settings.read(cx).picked().clone());
+            cx.update(|cx| picked.update(cx, |s, cx| s.refresh_key(cx)));
+        }
+        Kind::Agent => {
+            reveal_settings(cx, window, "agent-shell-choice", -120.);
+            click(cx, window, "agent-shell-choice");
+            pick_menu_item(cx, window, "h3nd8wzr");
+        }
+        Kind::Local => {
+            reveal_settings(cx, window, "ai-local-url", -120.);
+            retype(cx, window, "ai-local-url", url);
+            press(cx, window, "enter");
+        }
+        Kind::Own => {
+            reveal_settings(cx, window, "ai-custom-url", -120.);
+            retype(cx, window, "ai-custom-url", url);
+            press(cx, window, "enter");
+        }
+    }
+    until_shared(cx, "設定が済む", |s| s.is_set(named(s)));
+    assert_eq!(read(cx, |s| s.bot_choice(&world.a.id)), before);
+    assert_eq!(read(cx, |s| s.provider), Provider::Claude);
+
+    ui(cx, window, |window, cx| {
+        settings.update(cx, |s, cx| s.stop_fitting(cx));
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(CustomizeSection::AiBots, window, cx)
+        });
+    });
+    pick(cx);
+    let after = read(cx, |s| s.bot_choice(&world.a.id));
+    assert_eq!(after.provider, id);
+    let shell = matches!(kind, Kind::Agent).then_some(WSL_PLACE);
+    assert_eq!(after.shell.as_deref(), shell);
+}
+each_case!(every_kind_of_service_is_set_up_from_the_menu_of_a_bot, a_service_is_set_up_from_the_menu_of_a_bot, {
+    a_service_with_a_key => (Kind::Key),
+    a_subscription => (Kind::Plan),
+    an_agent => (Kind::Agent),
+    a_local_server => (Kind::Local),
+    an_own_service => (Kind::Own),
+});
+
+fn an_unset_agent_is_set_up_in_the_shell_of_the_talk_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    agents_only_in_wsl(cx, &world, &["acp-codex"]);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let named = |id: &str| {
+        let found = Provider::ALL.into_iter().find(|p| p.as_str() == id);
+        found.unwrap()
+    };
+    let shown = here.cx(cx).update(|cx| {
+        let talk = here.chat.read(cx).session().clone();
+        talk.update(cx, |s, cx| {
+            s.set_provider(named("acp-codex"), cx);
+            s.set_agent_profile(Some(WSL_PLACE), cx);
+        });
+        here.chat.read(cx).settings.clone()
+    });
+    let settle = |cx: &mut TestAppContext| {
+        for _ in 0..200 {
+            cx.run_until_parked();
+            let mut on = here.cx(cx);
+            on.run_until_parked();
+            let told = on.update(|cx| {
+                let talk = here.chat.read(cx).session().read(cx);
+                talk.agent_profile.as_deref() == Some(WSL_PLACE)
+            });
+            if told {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("{spot:?}");
+    };
+    settle(cx);
+    here.cx(cx).update(|cx| {
+        let talk = here.chat.read(cx).session().clone();
+        shown.update(cx, |s, cx| {
+            s.follow(talk, cx);
+            s.fit(named("acp-claude"), cx)
+        })
+    });
+    settle(cx);
+    here.cx(cx).update(|cx| {
+        let picked = shown.read(cx).picked().read(cx);
+        assert_eq!(picked.provider.as_str(), "acp-claude", "{spot:?}");
+        assert_eq!(picked.agent_profile.as_deref(), Some(WSL_PLACE), "{spot:?}");
+        let talk = here.chat.read(cx).session().read(cx);
+        assert_eq!(talk.provider.as_str(), "acp-codex", "{spot:?}");
+    });
+}
+every_place!(
+    every_place_sets_up_an_agent_in_the_shell_of_its_talk,
+    an_unset_agent_is_set_up_in_the_shell_of_the_talk_here
+);
+
+#[gpui_kit::test]
+fn the_model_and_depth_chosen_while_setting_up_the_shared_service_are_kept(
+    cx: &mut TestAppContext,
+) {
+    use malakt_ai::Effort;
+    let world = start(cx);
+    let here = place(cx, &world, Spot::MainPane, &world.a.id.clone());
+    let shared = session(cx);
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    assert!(talk != shared);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| talk.read(cx).provider), Provider::Claude);
+    let settings = cx.update(|cx| here.chat.read(cx).settings.clone());
+    let fit = |cx: &mut TestAppContext| {
+        let talk = talk.clone();
+        cx.update(|cx| {
+            settings.update(cx, |s, cx| {
+                s.follow(talk, cx);
+                s.fit(Provider::OpenAi, cx)
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| settings.read(cx).picked().clone())
+    };
+    let picked = fit(cx);
+    assert!(picked != talk);
+    cx.update(|cx| {
+        picked.update(cx, |s, cx| {
+            s.set_model("y9fz3wqd", cx);
+            s.set_effort(Effort::High, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| settings.update(cx, |s, cx| s.stop_fitting(cx)));
+    cx.run_until_parked();
+    let again = fit(cx);
+    let choice = cx.update(|cx| again.read(cx).choice());
+    assert_eq!(
+        (choice.model.as_str(), choice.effort),
+        ("y9fz3wqd", Effort::High)
+    );
+    let kept = store(cx, |s| malakt_ai::seat::Seats::load(s).seats);
+    let kept = kept.choice_of(Provider::OpenAi, None);
+    assert_eq!(
+        (kept.model.as_str(), kept.effort),
+        ("y9fz3wqd", Effort::High)
+    );
+    assert_eq!(cx.update(|cx| talk.read(cx).provider), Provider::Claude);
+}

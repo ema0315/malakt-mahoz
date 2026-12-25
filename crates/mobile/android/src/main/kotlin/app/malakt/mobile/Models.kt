@@ -349,7 +349,7 @@ fun Mobile.keep(row: JSONObject, next: Connection) = attempt {
         if (next.model.isNotEmpty()) remember(null, json(id to next.model))
         listModels(next)
     } else {
-        if (standard.isEmpty() || wanted == id || standard == id) {
+        if (standard.isEmpty() && fitting != id || wanted == id || standard == id) {
             stand(next)
             wanted = ""
         } else {

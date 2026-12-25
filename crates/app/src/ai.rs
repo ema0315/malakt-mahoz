@@ -2817,19 +2817,32 @@ impl Session {
         self.add_guest(guest, cx)
     }
 
-    pub fn new_fitting(&mut self, provider: Provider, cx: &mut Context<Self>) -> Entity<Session> {
+    pub fn new_fitting(
+        &mut self,
+        provider: Provider,
+        shell: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Entity<Session> {
         if self.is_mirror() {
-            let mirror =
-                self.mirror_guest(None, None, |key| Cmd::FittingGuest { provider, key }, cx);
-            mirror.update(cx, |m, _| m.provider = provider);
+            let asked = shell.clone();
+            let ask = |key| Cmd::FittingGuest {
+                provider,
+                shell: asked,
+                key,
+            };
+            let mirror = self.mirror_guest(None, None, ask, cx);
+            mirror.update(cx, |m, _| (m.provider, m.agent_profile) = (provider, shell));
             return mirror;
         }
         let guest = self.new_worker(None, cx);
-        let shell = self.agent_profile.clone();
         guest.update(cx, |g, cx| {
             g.fitting = true;
-            g.agent_profile = shell;
-            g.set_provider(provider, cx);
+            if g.provider == provider {
+                g.set_agent_profile(shell.as_deref(), cx);
+            } else {
+                g.agent_profile = shell;
+                g.set_provider(provider, cx);
+            }
             g.picked = false;
         });
         self.add_guest(guest, cx)
@@ -3293,11 +3306,11 @@ impl Session {
             });
             if session.read(cx).fitting {
                 self.keep_fitted(&choice, cx);
-                return;
-            }
-            self.keep_effort(&choice, cx);
-            if let Ok(bot) = session.read(cx).current_bot(cx) {
-                self.set_bot_choice(&bot.id, choice, cx);
+            } else {
+                self.keep_effort(&choice, cx);
+                if let Ok(bot) = session.read(cx).current_bot(cx) {
+                    self.set_bot_choice(&bot.id, choice, cx);
+                }
             }
         }
         let picked = session.update(cx, |g, _| std::mem::take(&mut g.cursor_picked));
@@ -3307,17 +3320,20 @@ impl Session {
     }
 
     fn keep_fitted(&mut self, choice: &Choice, cx: &mut Context<Self>) {
-        let Some(provider) = self
-            .provider_named(&choice.provider)
-            .filter(|p| *p != self.provider)
-        else {
+        let Some(provider) = self.provider_named(&choice.provider) else {
             return;
         };
-        let kept = self.with_seats(cx, |seats, store| {
-            seats.save_model(store, provider, &choice.model)
-        });
-        if self.kept(kept, cx).is_none() {
-            return;
+        if provider == self.provider {
+            self.set_model(&choice.model, cx);
+            self.set_effort(choice.effort, cx);
+        } else {
+            let kept = self.with_seats(cx, |seats, store| {
+                seats.save_model(store, provider, &choice.model)
+            });
+            if self.kept(kept, cx).is_none() {
+                return;
+            }
+            self.keep_effort(choice, cx);
         }
         for guest in self.guests.iter().map(|g| g.session.clone()) {
             guest.update(cx, |g, _| {
@@ -3326,7 +3342,6 @@ impl Session {
                 }
             });
         }
-        self.keep_effort(choice, cx);
     }
 
     fn keep_effort(&mut self, choice: &Choice, cx: &mut Context<Self>) {
@@ -3344,6 +3359,14 @@ impl Session {
             return;
         };
         self.take_picks(session, cx);
+        let g = session.read(cx);
+        if g.fitting
+            && g.provider == self.provider
+            && matches!(g.key, KeyState::Present { .. })
+            && self.key == KeyState::Missing
+        {
+            self.refresh_key(cx);
+        }
         if session.read(cx).busy {
             if self.guests[at].views == 0 && session.read(cx).pending.is_some() {
                 session.update(cx, |g, cx| g.answer(Decision::Deny, cx));
@@ -5154,13 +5177,17 @@ impl Session {
 
     pub fn choice_beside(&self, provider: Provider, now: Option<&Choice>) -> Choice {
         let mut choice = self.choice_of(provider, None);
-        if let Some(shell) = now
-            .and_then(|now| now.shell.clone())
-            .filter(|_| provider.is_agent())
-        {
-            choice.shell = Some(shell);
+        if provider.is_agent() {
+            let agent = now.filter(|now| self.on_agent(now));
+            choice.shell =
+                agent.map_or_else(|| self.agent_profile.clone(), |now| now.shell.clone());
         }
         choice
+    }
+
+    pub fn on_agent(&self, choice: &Choice) -> bool {
+        self.provider_named(&choice.provider)
+            .is_some_and(|p| p.is_agent())
     }
 
     pub fn set_bot_choice(&mut self, id: &str, choice: Choice, cx: &mut Context<Self>) {
@@ -7582,6 +7609,9 @@ impl Session {
         }
         self.restore_listed(cx);
         self.look_up_agent(false, cx);
+        if self.fitting {
+            self.look_in(self.agent_profile.clone(), cx);
+        }
         self.remember(cx);
         cx.notify();
     }

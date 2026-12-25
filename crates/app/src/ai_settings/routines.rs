@@ -12,7 +12,9 @@ use malakt_core::routine::{Routine, RoutinePatch};
 use malakt_core::Store;
 
 use super::skills::workspace_tree;
-use super::{col, fold_mark, name_input, name_label, newer, px, row, AiSettings, CONTROL_WIDTH};
+use super::{
+    col, fold_mark, name_input, name_label, newer, px, row, AiSettings, Whose, CONTROL_WIDTH,
+};
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
 use crate::repeat_view::{repeat_menu, Pick};
@@ -620,7 +622,10 @@ impl AiSettings {
             &self.session,
             session.routine_choice(&r.id),
             Some("bot の AI"),
-            (pick_ai, self.set_up_from_menu(cx)),
+            (
+                pick_ai,
+                self.set_up_from_menu(Whose::Routine(id.clone()), cx),
+            ),
             cx,
         );
 

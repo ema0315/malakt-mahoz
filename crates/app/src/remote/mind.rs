@@ -165,7 +165,8 @@ impl Remote {
         let session = shared.update(cx, |shared, cx| {
             if let Some(service) = fitted(ask) {
                 let provider = shared.provider_named(service).ok_or(UNKNOWN)?;
-                return Ok(shared.new_fitting(provider, cx));
+                let shell = shared.agent_profile.clone();
+                return Ok(shared.new_fitting(provider, shell, cx));
             }
             if shared.chat_known(chat, cx) {
                 return shared.guest_chat(chat, cx);

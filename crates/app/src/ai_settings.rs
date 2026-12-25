@@ -362,10 +362,6 @@ impl AiRow {
         )
     }
 
-    pub fn shown(self, cx: &App) -> bool {
-        self.shown_for(ai::shared(cx).read(cx), cx)
-    }
-
     pub fn follows_place(self) -> bool {
         matches!(
             self,
@@ -398,7 +394,19 @@ impl AiRow {
     }
 }
 
-pub struct SetUp(pub Provider);
+#[derive(Clone, PartialEq, Eq)]
+pub enum Whose {
+    Talk,
+    Bot(String),
+    Routine(String),
+}
+
+#[derive(Clone)]
+pub struct SetUp {
+    provider: Provider,
+    shell: Option<String>,
+    whose: Whose,
+}
 
 impl EventEmitter<SetUp> for AiSettings {}
 
@@ -408,6 +416,7 @@ pub struct AiSettings {
     home: Entity<Session>,
     pick: Entity<Session>,
     fitting: Option<Entity<Session>>,
+    fitting_for: Whose,
     pick_watch: Option<Subscription>,
     key_input: Entity<InputState>,
     local_input: Entity<InputState>,
@@ -725,6 +734,7 @@ impl AiSettings {
             home: session.clone(),
             pick: session.clone(),
             fitting: None,
+            fitting_for: Whose::Talk,
             pick_watch: None,
             session,
             key_input,
@@ -801,17 +811,40 @@ impl AiSettings {
     }
 
     pub fn fit(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        let shell = self.home.read(cx).agent_profile.clone();
+        let whose = Whose::Talk;
+        self.set_up(
+            SetUp {
+                provider,
+                shell,
+                whose,
+            },
+            cx,
+        );
+    }
+
+    pub fn picked(&self) -> &Entity<Session> {
+        &self.pick
+    }
+
+    pub fn set_up(&mut self, ask: SetUp, cx: &mut Context<Self>) {
+        let SetUp {
+            provider,
+            shell,
+            whose,
+        } = ask;
         self.stop_fitting(cx);
-        if provider == self.home.read(cx).provider {
+        if whose == Whose::Talk && provider == self.home.read(cx).provider {
             return;
         }
         let fitting = self.session.update(cx, |s, cx| {
             if provider == Provider::Local && !s.local_searching {
                 s.search_local(cx);
             }
-            s.new_fitting(provider, cx)
+            s.new_fitting(provider, shell, cx)
         });
         self.fitting = Some(fitting.clone());
+        self.fitting_for = whose;
         self.show_pick(fitting, cx);
     }
 
@@ -825,14 +858,47 @@ impl AiSettings {
         true
     }
 
-    fn set_up_from_menu(&self, cx: &mut Context<Self>) -> choice::SetUp {
+    fn set_up_from_menu(&self, whose: Whose, cx: &mut Context<Self>) -> choice::SetUp {
         let settings = cx.entity().downgrade();
-        Rc::new(move |provider, _, cx| {
+        Rc::new(move |provider, shell, cx| {
+            let ask = SetUp {
+                provider,
+                shell,
+                whose: whose.clone(),
+            };
             let _ = settings.update(cx, |this, cx| {
-                this.fit(provider, cx);
-                cx.emit(SetUp(provider));
+                this.set_up(ask.clone(), cx);
+                cx.emit(ask);
             });
         })
+    }
+
+    fn set_agent_shell(&mut self, shell: Option<&str>, cx: &mut Context<Self>) {
+        self.pick.update(cx, |s, cx| s.set_agent_profile(shell, cx));
+        if self.fitting.is_none() {
+            return;
+        }
+        let whose = self.fitting_for.clone();
+        let kept = self.session.update(cx, |s, cx| {
+            let now = match &whose {
+                Whose::Talk => None,
+                Whose::Bot(id) => Some(s.bot_choice(id)),
+                Whose::Routine(id) => s.routine_choice(id),
+            };
+            let Some(mut now) = now.filter(|now| s.on_agent(now)) else {
+                return false;
+            };
+            now.shell = shell.map(str::to_owned);
+            match &whose {
+                Whose::Talk => {}
+                Whose::Bot(id) => s.set_bot_choice(id, now, cx),
+                Whose::Routine(id) => s.set_routine_choice(id, Some(now), cx),
+            }
+            true
+        });
+        if !kept {
+            self.home.update(cx, |s, cx| s.set_agent_profile(shell, cx));
+        }
     }
 
     fn sync_pick(&mut self, cx: &mut Context<Self>) {
@@ -2016,10 +2082,7 @@ impl AiSettings {
             Some(_) => crate::term::agent_shell_label(chosen.as_deref(), cx),
             None => follow.clone(),
         };
-        let places = match self.fitting {
-            Some(_) => vec![self.pick.downgrade(), self.home.downgrade()],
-            None => vec![self.pick.downgrade()],
-        };
+        let settings = cx.entity().downgrade();
         profile_choice(
             "agent-shell-choice",
             chosen,
@@ -2027,9 +2090,7 @@ impl AiSettings {
             shown,
             "標準に戻す",
             Rc::new(move |id, cx| {
-                for place in &places {
-                    let _ = place.update(cx, |s, cx| s.set_agent_profile(id, cx));
-                }
+                let _ = settings.update(cx, |this, cx| this.set_agent_shell(id, cx));
             }),
             cx,
         )
