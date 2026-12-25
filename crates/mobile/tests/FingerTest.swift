@@ -7,10 +7,7 @@ final class FingerTest: XCTestCase {
 
     @MainActor private var tasks: XCUIElementQuery { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'task:'")) }
 
-    @MainActor private func stop(_ name: String) -> XCUIElement {
-        if #available(iOS 26.0, *) { return app.tabBars.firstMatch.buttons[name] }
-        return thing(["タスク": "dock:tasks", "bot": "dock:bots", "その他": "dock:more"][name] ?? "")
-    }
+    @MainActor private func stop(_ name: String) -> XCUIElement { app.tabBars.firstMatch.buttons[name] }
 
     @MainActor private var dock: XCUIElement { stop("タスク") }
 
@@ -208,7 +205,7 @@ final class FingerTest: XCTestCase {
         down()
         wait("keyboard put away again") { !keyboard.exists && dock.isHittable }
 
-        if #available(iOS 26.0, *) { stop("bot").press(forDuration: 0.2, thenDragTo: stop("タスク")) } else { choose("タスク") }
+        stop("bot").press(forDuration: 0.2, thenDragTo: stop("タスク"))
         wait("page of the tasks") { !thing("message").exists }
 
         touch("設定")

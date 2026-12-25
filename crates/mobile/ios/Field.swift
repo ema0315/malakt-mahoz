@@ -303,7 +303,6 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
 
 extension UIScrollView {
     func keepWhole() {
-        guard #available(iOS 26.0, *) else { return }
         for effect in [topEdgeEffect, leftEdgeEffect, bottomEdgeEffect, rightEdgeEffect] { effect.isHidden = true }
     }
 }
