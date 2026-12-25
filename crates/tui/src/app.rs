@@ -39,6 +39,7 @@ pub enum Msg {
     Unlock(u64, Result<(), Refusal>),
     Shell,
     Bot(String),
+    Fault(String),
     Desk(Value),
     DeskGone,
     Stop,
@@ -1640,6 +1641,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 }
                 Msg::Shell => {}
                 Msg::Bot(id) => app.heard(&id),
+                Msg::Fault(why) => app.notice = Some(why),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Stop => {

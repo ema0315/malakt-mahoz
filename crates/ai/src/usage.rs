@@ -316,6 +316,18 @@ pub fn record(store: &Store, service: &str, model: &str, tokens: &Tokens) -> Res
         .map_err(|e| format!("API 料金を記録できませんでした: {e}"))
 }
 
+pub fn charge(
+    store: &Store,
+    provider: Provider,
+    model: &str,
+    tokens: &Tokens,
+) -> Result<(), String> {
+    match crate::gauge::billing(provider) {
+        crate::gauge::Billing::Api(service) => record(store, service, model, tokens),
+        _ => Ok(()),
+    }
+}
+
 pub fn recorded(store: &Store, service: &str) -> Result<Vec<UsageRow>, String> {
     store
         .ai_usage_since(service, &crate::gauge::month_start())
