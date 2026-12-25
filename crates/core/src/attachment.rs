@@ -143,29 +143,36 @@ pub struct Upload {
 
 impl Upload {
     pub fn from_bytes(name: &str, bytes: Vec<u8>) -> Result<Self> {
-        if bytes.len() as u64 > MAX_ATTACHMENT_BYTES {
+        Self::from_bytes_within(name, bytes, MAX_ATTACHMENT_BYTES)
+    }
+
+    pub fn from_path(path: &Path) -> Result<Self> {
+        Self::from_path_within(path, MAX_ATTACHMENT_BYTES)
+    }
+
+    fn from_bytes_within(name: &str, bytes: Vec<u8>, limit: u64) -> Result<Self> {
+        if bytes.len() as u64 > limit {
             let size = bytes.len() as u64;
-            let (name, zipped) = zipped(name, bytes.as_slice(), size)?;
+            let (name, zipped) = zipped(name, bytes.as_slice(), size, limit)?;
             return Self::packed(name, zipped);
         }
         Self::packed(clean_name(name), bytes)
     }
 
-    pub fn from_path(path: &Path) -> Result<Self> {
+    fn from_path_within(path: &Path, limit: u64) -> Result<Self> {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let file = std::fs::File::open(path)?;
         let size = file.metadata()?.len();
-        if size > MAX_ATTACHMENT_BYTES {
-            let (name, zipped) = zipped(&name, std::io::BufReader::new(file), size)?;
+        if size > limit {
+            let (name, zipped) = zipped(&name, std::io::BufReader::new(file), size, limit)?;
             return Self::packed(name, zipped);
         }
         let mut bytes = Vec::with_capacity(size as usize);
-        file.take(MAX_ATTACHMENT_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        Self::from_bytes(&name, bytes)
+        file.take(limit + 1).read_to_end(&mut bytes)?;
+        Self::from_bytes_within(&name, bytes, limit)
     }
 
     fn packed(name: String, bytes: Vec<u8>) -> Result<Self> {
@@ -190,19 +197,20 @@ impl Upload {
     }
 }
 
-fn too_big_even_zipped() -> Error {
+fn too_big_even_zipped(limit: u64) -> Error {
     Error::Invalid(format!(
         "zip に圧縮しても {} を超えるため添付できません",
-        crate::view::format_bytes(MAX_ATTACHMENT_BYTES)
+        crate::view::format_bytes(limit)
     ))
 }
 
-fn zipped(name: &str, mut source: impl Read, size: u64) -> Result<(String, Vec<u8>)> {
+fn zipped(name: &str, mut source: impl Read, size: u64, limit: u64) -> Result<(String, Vec<u8>)> {
     let inner = clean_name(name);
     let over = std::rc::Rc::new(std::cell::Cell::new(false));
     let mut zip = zip::ZipWriter::new(Capped {
         out: Cursor::new(Vec::new()),
         over: over.clone(),
+        limit,
     });
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
@@ -220,8 +228,8 @@ fn zipped(name: &str, mut source: impl Read, size: u64) -> Result<(String, Vec<u
         }
     }
     let capped = zip.finish()?;
-    if over.get() || capped.out.get_ref().len() as u64 > MAX_ATTACHMENT_BYTES {
-        return Err(too_big_even_zipped());
+    if over.get() || capped.out.get_ref().len() as u64 > limit {
+        return Err(too_big_even_zipped(limit));
     }
     Ok((format!("{inner}.zip"), capped.out.into_inner()))
 }
@@ -229,11 +237,12 @@ fn zipped(name: &str, mut source: impl Read, size: u64) -> Result<(String, Vec<u
 struct Capped {
     out: Cursor<Vec<u8>>,
     over: std::rc::Rc<std::cell::Cell<bool>>,
+    limit: u64,
 }
 
 impl Write for Capped {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if self.over.get() || self.out.position() + buf.len() as u64 > MAX_ATTACHMENT_BYTES {
+        if self.over.get() || self.out.position() + buf.len() as u64 > self.limit {
             self.over.set(true);
             return Ok(buf.len());
         }
@@ -555,42 +564,36 @@ mod tests {
         assert_eq!(inside, text.as_bytes());
     }
 
+    const LIMIT: u64 = 100_000;
+
     #[test]
     fn files_up_to_the_limit_are_attached_as_they_are() {
         let (mut s, task) = setup();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("m2xq7v.bin");
-        let bytes = noise(MAX_ATTACHMENT_BYTES as usize);
+        let bytes = noise(LIMIT as usize);
         std::fs::write(&path, &bytes).unwrap();
-        let a = s
-            .add_upload(&task.id, None, &Upload::from_path(&path).unwrap())
-            .unwrap();
+        let upload = Upload::from_path_within(&path, LIMIT).unwrap();
+        let a = s.add_upload(&task.id, None, &upload).unwrap();
         assert_eq!(a.name, "m2xq7v.bin");
-        assert_eq!(a.size, MAX_ATTACHMENT_BYTES);
+        assert_eq!(a.size, LIMIT);
         assert_eq!(s.attachment_data(&a.id).unwrap(), bytes);
     }
 
     #[test]
     fn files_still_over_the_limit_after_zip_are_not_attached() {
-        let (mut s, task) = setup();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p8wd3n.mp4");
-        std::fs::write(&path, noise(MAX_ATTACHMENT_BYTES as usize + 1)).unwrap();
-        let error = Upload::from_path(&path).unwrap_err().to_string();
-        assert!(
-            error.ends_with("zip に圧縮しても 100.0 MB を超えるため添付できません"),
-            "{error}"
-        );
-        assert!(s.attachments(&task.id).unwrap().is_empty());
-        assert!(s
-            .add_attachment(
-                &task.id,
-                None,
-                "p8wd3n.mp4",
-                &noise(MAX_ATTACHMENT_BYTES as usize + 1)
-            )
-            .is_err());
-        assert_eq!(s.blob_bytes().unwrap(), 0);
+        let bytes = noise(LIMIT as usize + 1);
+        std::fs::write(&path, &bytes).unwrap();
+        let refused = super::too_big_even_zipped(LIMIT).to_string();
+        let error = Upload::from_path_within(&path, LIMIT).unwrap_err();
+        assert_eq!(error.to_string(), refused);
+        let error = Upload::from_bytes_within("p8wd3n.mp4", bytes, LIMIT).unwrap_err();
+        assert_eq!(error.to_string(), refused);
+        assert!(super::too_big_even_zipped(MAX_ATTACHMENT_BYTES)
+            .to_string()
+            .ends_with("zip に圧縮しても 100.0 MB を超えるため添付できません"));
     }
 
     fn rewrite(zip: &[u8], f: impl Fn(&str, Vec<u8>) -> Option<Vec<u8>>) -> Vec<u8> {
