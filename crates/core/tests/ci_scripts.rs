@@ -449,6 +449,48 @@ fn stacking_takes_in_the_stack_and_squashes_the_pull_request_into_it() {
 }
 
 #[test]
+fn stacking_does_not_run_the_checks_before_a_push() {
+    let stack = Stack::new();
+    stack.git("work", &["checkout", "-q", "-b", "q7xk2mvp"]);
+    stack.commit("crates/app/w8pz", "w8pz");
+    let hooks = tempfile::tempdir().unwrap();
+    fake_command(hooks.path(), "pre-push", "exit 1");
+    stack.git(
+        "work",
+        &["config", "core.hooksPath", hooks.path().to_str().unwrap()],
+    );
+    let calls = stack.run("stack.sh", &["7"]);
+    assert_eq!(
+        stack.tip("q7xk2mvp"),
+        stack.git("work", &["rev-parse", "HEAD"])
+    );
+    assert!(calls.iter().any(|call| call.contains("pulls/7/merge")));
+}
+
+#[test]
+fn only_a_commit_that_takes_in_another_branch_skips_the_checks() {
+    let stack = Stack::new();
+    stack.commit(".githooks/checked", "#!/bin/sh\nexit 1\n");
+    stack.commit(".githooks/verify", "#!/bin/sh\nexit 1\n");
+    stack.git("work", &["checkout", "-q", "-b", "other"]);
+    stack.commit("k3vd", "k3vd");
+    stack.git("work", &["checkout", "-q", "main"]);
+    stack.commit("m4tr", "m4tr");
+    let passes = || {
+        clean("sh")
+            .arg(script("../.githooks/pre-commit"))
+            .current_dir(stack.root.path().join("work"))
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(!passes());
+    stack.git("work", &["merge", "-q", "--no-ff", "--no-commit", "other"]);
+    assert!(passes());
+}
+
+#[test]
 fn builds_for_a_real_phone_are_optimized() {
     let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let bin = tempfile::tempdir().unwrap();
