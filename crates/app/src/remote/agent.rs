@@ -139,12 +139,12 @@ impl Remote {
         let at = ask["at"].as_u64().unwrap_or_default() as usize;
         let held = self.pieces.entry(key.clone()).or_default();
         if held.len() < at {
-            return Err(lost());
+            return Ok(json!({"held": held.len()}));
         }
         held.truncate(at);
         held.push_str(text("data"));
         if ask["last"] != true {
-            return Ok(json!({}));
+            return Ok(json!({"held": held.len()}));
         }
         let data = self.pieces.remove(&key).unwrap_or_default();
         let data = BASE64_STANDARD.decode(data).map_err(|_| lost())?;

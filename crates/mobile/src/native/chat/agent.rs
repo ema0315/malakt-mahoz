@@ -76,7 +76,8 @@ impl Place {
         let id = malakt_core::new_id();
         let data = file["data"].as_str().unwrap_or_default().as_bytes();
         let mut at = 0;
-        for piece in data.chunks(PIECE) {
+        while at < data.len() {
+            let piece = &data[at..data.len().min(at + PIECE)];
             let last = at + piece.len() == data.len();
             let more = json!({
                 "do": "agent_file", "file": id, "at": at, "last": last,
@@ -86,7 +87,9 @@ impl Place {
             if let Some(path) = said["path"].as_str() {
                 return Ok(path.to_owned());
             }
-            at += piece.len();
+            at = said["held"]
+                .as_u64()
+                .map_or(data.len(), |held| held as usize);
         }
         bail!(
             "「{}」を PC に渡せませんでした",
@@ -535,10 +538,13 @@ mod tests {
         }
         let mut chat = open(&room.s, &room.bot, None, None, None).unwrap();
         chat["files"] = json!(files);
+        room.far.front.forgets.store(true, Ordering::SeqCst);
         let web = ureq::Agent::new_with_defaults();
         say(&mut room.s, chat, room.v.clone(), &web).unwrap();
         let mut ran = room.far.ran();
         let asked = ran.pop().unwrap();
+        let starts = ran.iter().filter(|one| one["at"] == 0).count();
+        assert_eq!(starts, 2);
         assert_eq!(asked["files"].as_array().unwrap().len(), 1);
         assert_eq!(asked["files"][0]["name"], "m5hq2z.txt");
         assert!(asked["prompt"]
