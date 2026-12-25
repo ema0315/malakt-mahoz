@@ -41,12 +41,14 @@ inherits = "release"
 lto = "thin"
 codegen-units = 1
 incremental = false
+trim-paths = "object"
 
 [profile.phone]
 inherits = "release"
 panic = "unwind"
 strip = false
 incremental = false
+trim-paths = "object"
 
 [profile.dev]
 debug = "line-tables-only"
