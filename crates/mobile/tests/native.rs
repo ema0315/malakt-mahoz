@@ -208,6 +208,10 @@ fn bot_memory_and_clocks_survive_reopening_the_profile() {
     assert_eq!(t["faces"].as_array().unwrap().len(), 10);
     assert_eq!(t["focusFaces"].as_array().unwrap().len(), 10);
     assert_eq!(
+        t["worked"],
+        format!("今日 0 回・{}", malakt_core::pomodoro::duration_label(0))
+    );
+    assert_eq!(
         send(&mut m, json!({"action":"clock","command":"add"}))["length"],
         185
     );
@@ -727,6 +731,31 @@ fn edit_preview_compose_restore_and_export_artifacts_offline() {
         .as_str()
         .unwrap()
         .contains("吾輩は猫である。"));
+    let fields = form["fields"].as_array().unwrap();
+    let versions = fields.iter().find(|f| f["id"] == "version").unwrap()["choices"]
+        .as_array()
+        .unwrap();
+    let old = versions
+        .iter()
+        .find(|v| v["id"] == format!("{id}:1"))
+        .unwrap();
+    let name = old["name"].as_str().unwrap();
+    assert!(name.contains("第 1 版") && name.contains("自分") && name.contains("4mf9ba"));
+    let shown = send(
+        &mut m,
+        json!({"action":"page_open","id":parent,"n":old["id"]}),
+    );
+    let now = send(&mut m, json!({"action":"page_open","id":parent}));
+    assert_ne!(shown["host"], now["host"]);
+    for (n, body) in [(3, "<b>名前はまだ無い。</b>"), (2, "# 吾輩は猫である。")] {
+        send(
+            &mut m,
+            json!({
+                "action":"restore","id":parent,"n":format!("{id}:{n}"),"stamp":form["values"]["stamp"]
+            }),
+        );
+        assert_eq!(edit(&mut m)["body"], body);
+    }
     let zip = root.path().join("rpa4w7.zip");
     send(
         &mut m,
@@ -2214,4 +2243,41 @@ fn a_folder_of_a_resource_pack_tells_the_files_to_copy() {
     .unwrap();
     let ask = json!({"action":"plugin","command":"module_path","values":{"path":pack}});
     assert_eq!(send(&mut m, ask), json!({"files":["n4rj9w.wav"]}));
+}
+
+#[test]
+fn romaji_after_an_at_sign_suggests_a_bot_with_a_kana_name() {
+    let mut m = Client::open(":memory:").unwrap();
+    let bot = act(&mut m, json!({"act":"new_bot"}))["id"].clone();
+    act(&mut m, json!({"act":"rename_bot","id":bot,"text":"えて"}));
+    let made = json!({"act":"add_task","scope":"unfiled","title":"吾輩は猫である。"});
+    let task = act(&mut m, made)["id"].clone();
+    let faces = view(&mut m, json!({"view":"task","id":task}))["mentions"].clone();
+    let suggest = |before: &str| {
+        let ask = json!({"suggest":"mentions","before":before,"faces":faces});
+        let said: Value =
+            serde_json::from_str(&malakt_mobile::request("", &ask.to_string())).unwrap();
+        said["found"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| {
+                let name = faces[hit["at"].as_u64().unwrap() as usize]["name"].clone();
+                (name, hit["before"].clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    for typed in ["@e", "＠e", "@え", "@エ"] {
+        assert_eq!(
+            suggest(typed),
+            [(json!("えて"), json!("@えて "))],
+            "{typed}"
+        );
+    }
+    let all: Vec<Value> = suggest("名前は @")
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(all, ["自分", "AI bot", "えて"]);
+    assert!(suggest("えて").is_empty());
 }

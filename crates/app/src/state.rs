@@ -497,6 +497,13 @@ impl MentionPick {
             MentionPick::Bot(b) => &b.name,
         }
     }
+
+    fn named(&self) -> mention::Named<'_> {
+        match self {
+            MentionPick::Person(p) => mention::Named::Person(&p.name),
+            MentionPick::Bot(b) => mention::Named::Bot(&b.name),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -3073,46 +3080,32 @@ impl MainView {
         if self.mention_closed.as_ref() == Some(&text) {
             return Vec::new();
         }
-        match mention::pending(&text) {
-            Some(query) => {
-                let workspace = self
-                    .detail
-                    .as_ref()
-                    .and_then(|d| d.task.workspace_id.as_deref());
-                let people: Vec<Person> = self.people_in(workspace).into_iter().cloned().collect();
-                let mut picks: Vec<MentionPick> = mention::candidates(query, &people)
-                    .into_iter()
-                    .cloned()
-                    .map(MentionPick::Person)
-                    .chain(
-                        self.bots
-                            .iter()
-                            .filter(|b| mention::matches(query, &b.name))
-                            .cloned()
-                            .map(MentionPick::Bot),
-                    )
-                    .collect();
-                picks.truncate(8);
-                picks
-            }
-            None => Vec::new(),
-        }
+        let picks = self.mention_picks();
+        let names: Vec<mention::Named<'_>> = picks.iter().map(MentionPick::named).collect();
+        mention::candidates(&text, &names)
+            .into_iter()
+            .take(8)
+            .map(|ix| picks[ix].clone())
+            .collect()
     }
 
-    pub fn mention_spans(&self, text: &str) -> Vec<(std::ops::Range<usize>, MentionPick)> {
+    fn mention_picks(&self) -> Vec<MentionPick> {
         let workspace = self
             .detail
             .as_ref()
             .and_then(|d| d.task.workspace_id.as_deref());
-        let picks: Vec<MentionPick> = self
-            .people_in(workspace)
+        self.people_in(workspace)
             .into_iter()
             .cloned()
             .map(MentionPick::Person)
             .chain(self.bots.iter().cloned().map(MentionPick::Bot))
-            .collect();
+            .collect()
+    }
+
+    pub fn mention_spans(&self, text: &str) -> Vec<(std::ops::Range<usize>, MentionPick)> {
+        let picks = self.mention_picks();
         let names: Vec<&str> = picks.iter().map(MentionPick::name).collect();
-        let typing = mention::pending(text).and_then(|_| text.rfind('@'));
+        let typing = mention::pending(text).map(|(at, _)| at);
         mention::spans(text, &names)
             .into_iter()
             .filter(|(range, _)| Some(range.start) != typing)
@@ -3172,7 +3165,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let text = self.inputs.comment.read(cx).value().to_string();
-        let next = mention::complete_name(&text, pick.name());
+        let next = mention::complete(&text, pick.name());
         self.previewing.remove(&Compose::Comment);
         self.inputs.comment.update(cx, |s, cx| {
             let end = next.len();

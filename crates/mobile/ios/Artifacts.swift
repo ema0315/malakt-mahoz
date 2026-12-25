@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 import WebKit
 
+private func version(_ id: String) -> Any? { id.isEmpty ? nil : Int(id).map { $0 as Any } ?? id }
+
 extension Mobile {
     func artifacts() {
         layers.dialog("アーティファクト", width: u(560)) { [self] layer in Shelf(m: self, layer: layer) }
@@ -168,7 +170,7 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
     }
 
     func draw() async throws {
-        let next = try await m.send(native("page_open", ["id": id, "n": Int(values["version"] ?? "")]))
+        let next = try await m.send(native("page_open", ["id": id, "n": values["version"].flatMap { version($0) }]))
         if shown?.text("mark") != next.text("mark") {
             if !quiet, !(editing && shown?.text("host") == next.text("host")) { turn += 1 }
             shown = next
@@ -193,9 +195,10 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
     }
 
     func say(_ path: String, _ text: String) async throws -> String {
+        let home = m.profile
         let kept = m.drafts[directKey]
-        let said = try await m.send(native("page_say", ["host": shown?.text("host"), "at": path, "text": text, "draft": kept.isEmpty ? nil : try parsed(kept)]))
-        if said["draft"] != nil, !left { m.drafts[directKey] = (said["draft"] as? Record).map(line) ?? "" }
+        let said = try await m.send(native("page_say", ["host": shown?.text("host"), "at": path, "text": text, "draft": kept.isEmpty ? nil : try parsed(kept)]), home)
+        if said["draft"] != nil, !left { try m.keepDraft(home, directKey, (said["draft"] as? Record).map(line) ?? "") }
         if said["copy"] != nil { m.copy(said.text("copy"), "コピーしました。") }
         if said.flag("wrote") {
             quiet = said.flag("quiet")
@@ -345,7 +348,7 @@ struct ArtifactPage: View {
 
     private func restore() {
         m.run {
-            _ = try await m.send(native("restore", ["id": id, "n": Int(page.values["version"] ?? "") ?? 0, "stamp": page.values["stamp"]]))
+            _ = try await m.send(native("restore", ["id": id, "n": page.values["version"].flatMap { version($0) }, "stamp": page.values["stamp"]]))
             try await m.load()
         }
     }

@@ -6,7 +6,11 @@ import org.json.JSONObject
 
 data class Answer(val task: String, val comment: String, val bot: String)
 
-fun Mobile.answering(id: String): List<JSONObject> = answers.filter { it.task == id }.mapNotNull { bot(it.bot) }
+fun Mobile.answering(id: String): List<JSONObject> {
+    val own = answers.filter { it.task == id }.map { it.bot }
+    val there = if (mirrored) far.obj("autos").rows("answering").filter { it.text("task") == id }.map { it.text("bot") } else emptyList()
+    return (own + there).mapNotNull { bot(it) }
+}
 
 fun Mobile.said(id: String, done: JSONObject) {
     arrange(id, true)

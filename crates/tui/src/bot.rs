@@ -1,14 +1,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
-use malakt_ai::{http, keys, local, provider, tools, wire, Provider, Turn, Wire};
+use malakt_ai::{
+    clip_tail, http, keys, local, provider, reply, tools, wire, Effort, Provider, Turn,
+    MAX_TOOL_OUTPUT_CHARS,
+};
 use malakt_core::actor::Actor;
 use malakt_core::bots::AiBot;
+use malakt_core::chats;
 use malakt_core::folders::{self, Home};
 use malakt_core::{home, Store};
 use serde_json::{json, Value};
 
 use crate::app::Msg;
+use crate::seat::Seat;
 
 pub enum Step {
     Text(String),
@@ -150,13 +155,7 @@ impl Chat {
     }
 
     pub fn title(&self) -> String {
-        self.items()
-            .iter()
-            .find(|i| i["k"] == "user")
-            .and_then(|i| i["t"].as_str()?.lines().next())
-            .map_or("新しいチャット".into(), |t| {
-                t.chars().take(40).collect()
-            })
+        chats::title(self.items())
     }
 
     fn id(&self) -> &str {
@@ -193,7 +192,7 @@ impl Chat {
 
     fn write(&mut self, store: &mut Store) -> malakt_core::Result<()> {
         let waiting = waiting_key(self.id());
-        if let Some(mut now) = stored(store, self.id())? {
+        if let Some(mut now) = chats::load(store, self.id())? {
             let list = |v: &Value| v["turns"].as_array().cloned().unwrap_or_default();
             if list(&self.saved).starts_with(&list(&now)) {
                 for key in ["items", "turns"] {
@@ -205,36 +204,18 @@ impl Chat {
             }
         }
         let id = self.id().to_owned();
-        store.set_setting(&chat_key(&id), Some(&self.saved.to_string()))?;
-        let preview = self
-            .items()
-            .iter()
-            .rev()
-            .find(|i| i["k"] == "assistant")
-            .and_then(|i| i["t"].as_str())
-            .unwrap_or_default();
-        let new = json!({
-            "id": id, "title": self.title(), "bot": self.bot,
-            "updated": malakt_core::now_ms(),
-            "preview": preview.chars().take(80).collect::<String>(),
-        });
-        store.change_setting("ai.chats", move |now| {
-            let mut index: Value = now
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_else(|| json!({"current": id, "chats": []}));
-            let chats = index["chats"].as_array_mut()?;
-            let row = match chats.iter().position(|c| c["id"] == new["id"]) {
-                Some(at) => {
-                    let mut row = chats.remove(at);
-                    row["updated"] = new["updated"].clone();
-                    row["preview"] = new["preview"].clone();
-                    row
-                }
-                None => new,
-            };
-            chats.insert(0, row);
-            Some(index.to_string())
-        })?;
+        chats::save(store, &id, &self.saved)?;
+        chats::touch(
+            store,
+            chats::Row {
+                id,
+                title: self.title(),
+                bot: Some(self.bot.clone()),
+                updated: malakt_core::now_ms(),
+                preview: chats::preview(self.items().iter()),
+                ..Default::default()
+            },
+        )?;
         if self.waiting {
             store.set_setting(&waiting, None)?;
             self.waiting = false;
@@ -246,7 +227,7 @@ impl Chat {
         if self.busy() || self.waiting || self.items().is_empty() {
             return Ok(());
         }
-        match stored(store, self.id())? {
+        match chats::load(store, self.id())? {
             Some(saved) if saved != self.saved => {
                 let grown = saved["items"].as_array().map_or(0, Vec::len) > self.items().len();
                 if !self.writing.is_empty() && !grown {
@@ -265,70 +246,35 @@ impl Chat {
     }
 }
 
-fn chat_key(id: &str) -> String {
-    format!("ai.chat.{id}")
-}
-
 fn waiting_key(id: &str) -> String {
     format!("tui.chat.{id}")
 }
 
-fn stored(store: &Store, id: &str) -> malakt_core::Result<Option<Value>> {
-    let saved = store.setting(&chat_key(id))?;
-    Ok(saved.and_then(|v| serde_json::from_str(&v).ok()))
-}
-
 fn turns_of(saved: &Value) -> Vec<Turn> {
-    let text = |v: &Value| v["t"].as_str().unwrap_or_default().to_owned();
-    let word = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-    saved["turns"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| {
-            Some(match v["k"].as_str()? {
-                "user" => Turn::User(text(v)),
-                "assistant" => Turn::Assistant {
-                    text: text(v),
-                    calls: v["calls"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|c| wire::ToolCall {
-                            id: word(&c["id"]),
-                            name: word(&c["name"]),
-                            args: c["args"].clone(),
-                        })
-                        .collect(),
-                    raw: serde_json::from_value::<Wire>(v["raw"]["wire"].clone())
-                        .ok()
-                        .map(|wire| (wire, v["raw"]["v"].clone())),
-                },
-                "tool" => Turn::Tool {
-                    id: word(&v["id"]),
-                    name: word(&v["name"]),
-                    output: text(v),
-                    is_error: v["e"] == true,
-                },
-                _ => return None,
-            })
-        })
+    chats::turns(saved)
+        .filter_map(|turn| Turn::restored(turn, |_| None))
         .collect()
 }
 
-pub fn service(store: &Store) -> (Provider, String) {
-    let setting = |key: &str| store.setting(key).ok().flatten();
-    let provider = setting("ai.provider")
-        .and_then(|p| Provider::parse(&p))
-        .unwrap_or(Provider::Claude);
-    let model = setting(&format!("ai.model.{}", provider.as_str()))
-        .unwrap_or_else(|| provider.default_model().to_owned());
-    (provider, model)
+fn only_in_app(provider: Provider) -> bool {
+    use Provider::{ChatGpt, Cursor, OpenCode, OpenCodeGo};
+    provider.is_agent() || matches!(provider, ChatGpt | Cursor | OpenCode | OpenCodeGo)
+}
+
+fn auto_run(store: &Store) -> bool {
+    matches!(store.setting("ai.auto_run"), Ok(Some(on)) if on == "1")
 }
 
 fn endpoint(store: &Store, provider: Provider, model: &str) -> Result<provider::Endpoint, String> {
+    if only_in_app(provider) {
+        return Err(format!(
+            "{} は、アプリを開いている間に使えます",
+            provider.label()
+        ));
+    }
     let key = keys::lookup(&keys::Keychain, provider, |name| std::env::var(name).ok())?
         .map(|(key, _)| key)
+        .or_else(|| (!provider.needs_key()).then(String::new))
         .ok_or_else(|| format!("{} の API キーがありません", provider.label()))?;
     if provider != Provider::Local {
         return provider::endpoint(provider, model, &key);
@@ -364,7 +310,11 @@ fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
     let core = |e: malakt_core::Error| e.to_string();
     let mut store = Store::open(&work.db).map_err(core)?;
     store.put_folder_skills(folders::read(&work.homes));
-    let (provider, model) = service(&store);
+    let Seat {
+        provider,
+        model,
+        mut effort,
+    } = Seat::of_chat(&store, &work.bot.id, &work.saved);
     let endpoint = endpoint(&store, provider, &model)?;
     let rules = tools::global_skills(&store, tools::skills_room(None)).map_err(core)?;
     let system = tools::system_prompt_as(Some(&work.bot), &rules);
@@ -379,7 +329,7 @@ fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
             endpoint.wire,
             &wire::Request {
                 model: &model,
-                effort: malakt_ai::Effort::Default,
+                effort,
                 system: &system,
                 turns: &turns,
                 tools: &tool_list,
@@ -389,9 +339,16 @@ fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
                 plan: endpoint.plan,
             },
         );
-        let response = http::post_json_with(&endpoint.url, &endpoint.headers, &body, &|text| {
+        let sent = http::post_json_with(&endpoint.url, &endpoint.headers, &body, &|text| {
             tell(Step::Text(text.to_owned()));
-        })?;
+        });
+        let response = match sent {
+            Err(error) if effort != Effort::Default && reply::refuses_effort(&error) => {
+                effort = Effort::Default;
+                continue;
+            }
+            sent => sent?,
+        };
         let reply = wire::parse(endpoint.wire, &response)?;
         let calls = reply.calls.clone();
         let mut turn = json!({
@@ -411,7 +368,7 @@ fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
             return Ok(());
         }
         for call in calls {
-            let allowed = !tools::needs_confirmation(&call.name) || {
+            let allowed = !tools::needs_confirmation(&call.name) || auto_run(&store) || {
                 let (answer, wait) = std::sync::mpsc::channel();
                 tell(Step::Ask {
                     question: tools::confirmation_text(&store, &call.name, &call.args, &shell),
@@ -444,6 +401,7 @@ fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
             let output = result.unwrap_or_else(|e| e);
             let held = malakt_ai::compact::skills_in(&turns);
             let output = malakt_ai::compact::skills_once(&held, &call.name, output);
+            let output = clip_tail(&output, MAX_TOOL_OUTPUT_CHARS);
             tell(Step::Said {
                 item: json!({
                     "k": "tool", "t": tools::summary(&call.name, &call.args), "s": state,
@@ -505,7 +463,7 @@ mod tests {
             rows.iter()
                 .map(|row| {
                     let id = row["id"].as_str().unwrap();
-                    let chat = stored(&self.store, id).unwrap().unwrap();
+                    let chat = chats::load(&self.store, id).unwrap().unwrap();
                     (id.to_owned(), chat["turns"].as_array().unwrap().len())
                 })
                 .collect()
@@ -541,7 +499,7 @@ mod tests {
             {"k": "user", "t": "k3"}, {"k": "user", "t": "m8"}, {"k": "user", "t": "m9"},
         ]});
         desk.store
-            .set_setting(&chat_key("c4"), Some(&in_app.to_string()))
+            .set_setting(&chats::key("c4"), Some(&in_app.to_string()))
             .unwrap();
         drop(app);
         let db = desk.db();
@@ -551,7 +509,7 @@ mod tests {
         assert_ne!(chats[0].0, "c4");
         assert_eq!(chats[0].1, 2);
         assert_eq!(chats[1], ("c4".to_owned(), 3));
-        assert_eq!(stored(&desk.store, "c4").unwrap(), Some(in_app));
+        assert_eq!(chats::load(&desk.store, "c4").unwrap(), Some(in_app));
     }
 
     #[test]
@@ -563,9 +521,132 @@ mod tests {
         desk.say(&mut other, "m8");
         chat.reread(&desk.store).unwrap();
         assert_eq!(chat.saved, other.saved);
-        desk.store.set_setting(&chat_key("c4"), None).unwrap();
+        desk.store.set_setting(&chats::key("c4"), None).unwrap();
         chat.reread(&desk.store).unwrap();
         assert!(chat.items().is_empty());
         assert_ne!(chat.id(), "c4");
+    }
+
+    fn service(answers: Vec<(u16, Value)>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", door.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for (status, answer) in answers {
+                let (stream, _) = door.accept().unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut size = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let line = line.trim().to_lowercase();
+                    if let Some(length) = line.strip_prefix("content-length:") {
+                        size = length.trim().parse().unwrap();
+                    }
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                let mut body = vec![0; size];
+                reader.read_exact(&mut body).unwrap();
+                asked.push(serde_json::from_slice(&body).unwrap());
+                let text = answer.to_string();
+                let head = format!(
+                    "HTTP/1.1 {status} q7\r\ncontent-type: application/json\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n",
+                    text.len()
+                );
+                let mut stream = reader.into_inner();
+                stream.write_all((head + &text).as_bytes()).unwrap();
+            }
+            asked
+        });
+        (url, served)
+    }
+
+    fn says(text: &str) -> (u16, Value) {
+        (200, json!({"choices": [{"message": {"content": text}}]}))
+    }
+
+    fn calls(name: &str, args: Value) -> (u16, Value) {
+        let call = json!({"id": "c1", "type": "function",
+            "function": {"name": name, "arguments": args.to_string()}});
+        let message = json!({"content": null, "tool_calls": [call]});
+        (200, json!({"choices": [{"message": message}]}))
+    }
+
+    fn talk(desk: &mut Desk, url: &str, allow: bool) -> (Vec<Value>, usize) {
+        let bot = desk.store.ai_bots().unwrap().remove(0);
+        let custom = json!([{"n": 3, "name": "w5t2", "url": url, "api": "openai"}]);
+        let own = json!({&bot.id: {"provider": "custom-3", "model": "k3v8", "effort": "high"}});
+        for (key, value) in [("ai.custom", custom), ("ai.bot.ai", own)] {
+            let done = desk.store.set_setting(key, Some(&value.to_string()));
+            done.unwrap();
+        }
+        let work = Work {
+            db: desk.db(),
+            chat: "c4".into(),
+            bot,
+            saved: json!({"turns": [{"k": "user", "t": "k3"}]}),
+            homes: Vec::new(),
+        };
+        let turns = std::cell::RefCell::new(Vec::new());
+        let asked = std::cell::Cell::new(0);
+        think(&work, &|step| match step {
+            Step::Said { turn, .. } => turns.borrow_mut().extend(turn),
+            Step::Ask { answer, .. } => {
+                asked.set(asked.get() + 1);
+                answer.send(allow).unwrap();
+            }
+            _ => {}
+        })
+        .unwrap();
+        (turns.into_inner(), asked.get())
+    }
+
+    fn add_task(desk: &mut Desk, description: String) -> String {
+        let draft = malakt_core::TaskDraft {
+            title: "m9z4q".into(),
+            description,
+            ..Default::default()
+        };
+        desk.store.create_task(None, &draft).unwrap().id
+    }
+
+    #[test]
+    fn a_bot_is_asked_with_its_own_model_and_depth() {
+        let mut desk = Desk::new();
+        let (url, served) = service(vec![says("m9z4q")]);
+        let (turns, _) = talk(&mut desk, &url, true);
+        assert_eq!(turns[0]["t"], "m9z4q");
+        let asked = served.join().unwrap();
+        assert_eq!(asked[0]["model"], "k3v8");
+        assert_eq!(asked[0]["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn deleting_asks_first_unless_auto_run_is_on() {
+        for (auto, asks) in [("0", 1), ("1", 0)] {
+            let mut desk = Desk::new();
+            let id = add_task(&mut desk, String::new());
+            desk.store.set_setting("ai.auto_run", Some(auto)).unwrap();
+            let (url, _) = service(vec![calls("delete_task", json!({"id": id})), says("k5")]);
+            let (turns, asked) = talk(&mut desk, &url, false);
+            assert_eq!(asked, asks);
+            assert_eq!(turns[1]["e"], auto == "0");
+            assert_eq!(desk.store.task(&id).is_ok(), auto == "0");
+        }
+    }
+
+    #[test]
+    fn a_long_tool_output_keeps_only_its_end() {
+        let mut desk = Desk::new();
+        let id = add_task(&mut desk, "k".repeat(MAX_TOOL_OUTPUT_CHARS + 50));
+        let (url, _) = service(vec![calls("get_task", json!({"id": id})), says("k5")]);
+        let (turns, _) = talk(&mut desk, &url, true);
+        let output = turns[1]["t"].as_str().unwrap();
+        assert!(output.starts_with("（長いので先頭の"), "{output}");
+        assert!(output.chars().count() < MAX_TOOL_OUTPUT_CHARS + 50);
     }
 }

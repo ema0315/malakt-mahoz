@@ -787,6 +787,63 @@ fn acts_as_gh(dir: &std::path::Path, script: &str) -> Paths {
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn a_bot_on_the_phone_reads_a_slack_link_with_the_cli_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    cx.executor().allow_parking();
+    let said = json!({"ok": true, "messages": [
+        {"user": "U7K2X", "ts": "1738261904.573826", "text": "吾輩は猫である"}]});
+    cx.update(|cx| {
+        cx.set_global(Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])])));
+        let config = AiConfig {
+            keys: Arc::new(MemoryKeys::default()),
+            slack: Arc::new(move |_| {
+                let args = vec!["-c".to_owned(), format!("echo '{said}'")];
+                vec![malakt_ai::shell::Spec::direct("sh", args)]
+            }),
+            ..AiConfig::default()
+        };
+        let mut store = Store::open_in_memory().unwrap();
+        malakt_core::lock::enable(&mut store).unwrap();
+        malakt_mahoz::init_with(store, config, cx);
+        db::unlock(cx);
+    });
+    cx.run_until_parked();
+    turn_on(cx);
+    let bot = Bot::joined(cx);
+    let url = "https://q7xk2mvp.slack.com/archives/C8K3VQ7XWD/p1738261904573826";
+    let read = bot.calls(cx, "c1", "slack_fetch", json!({ "url": url }));
+    let read = read.unwrap().as_str().unwrap().to_owned();
+    assert!(read.starts_with("U7K2X ") && read.ends_with("吾輩は猫である"));
+    let other = json!({"url": "https://q7xk2mvp.example/w4n9zt"});
+    assert!(bot.calls(cx, "c2", "slack_fetch", other).is_err());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_bot_on_the_phone_opens_a_closed_talk_of_an_ai_cli_again(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("k7vh9p"), "echo \"m5zx82 $*\"\n").unwrap();
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some("sh ./k7vh9p".into())));
+    let bot = Bot::joined(cx);
+    let run = json!({"cli": "claude", "id": "q7xk2mvp", "shell": "sh", "dir": dir.path()});
+    let mut ask = tool(
+        "c1",
+        "terminal",
+        json!({"action": "open", "resume": "q7xk2mvp"}),
+    );
+    ask["runs"] = json!([run]);
+    let opened = during(cx, || bot.guest.ask(ask, WAIT)).unwrap();
+    let opened: Value = serde_json::from_str(opened.as_str().unwrap()).unwrap();
+    assert_eq!(opened["agent_run"]["id"], "q7xk2mvp");
+    let shown = opened["screen"].as_str().unwrap();
+    assert!(shown.contains("m5zx82 --resume q7xk2mvp"), "{shown}");
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn a_phone_uses_the_gh_of_the_pc(cx: &mut TestAppContext) {
     let _one = alone();
     start(cx);
@@ -1829,7 +1886,7 @@ fn the_runs_of_the_pc_are_listed_and_put_away_from_the_phone(cx: &mut TestAppCon
     let phone = Synced::joined(cx);
     assert_eq!(
         phone.info()["autos"],
-        json!({"autos": [], "apart": [], "tasks": {}})
+        json!({"autos": [], "apart": [], "tasks": {}, "answering": []})
     );
     let list = json!({"op": "screen", "view": "runs"});
     let rows = phone.ask(cx, list.clone()).unwrap()["rows"].take();
@@ -1993,6 +2050,60 @@ fn a_message_from_the_phone_is_answered_by_the_bot_of_the_pc(cx: &mut TestAppCon
         )
         .unwrap();
     assert!(shown.to_string().contains("名前はまだ無い"));
+}
+
+#[gpui_kit::test]
+fn a_comment_from_the_phone_is_answered_by_the_bot_of_the_pc_even_while_the_pc_is_locked(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let id = Arc::new(Mutex::new(String::new()));
+    let task = id.clone();
+    let answers = move |body: &Value, _: &dyn Fn(&str)| {
+        let last = body["messages"].as_array().unwrap().last().unwrap();
+        if last.to_string().contains("tool_result") {
+            return ended("ニャーニャー");
+        }
+        let input = json!({"task_id": *task.lock().unwrap(), "body": "名前はまだ無い"});
+        json!({"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "t1", "name": "add_comment", "input": input}]})
+    };
+    let (_dir, bot) = start_answering(cx, Arc::new(answers));
+    turn_on(cx);
+    make_task(cx, "吾輩は猫である");
+    *id.lock().unwrap() = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        let filter = malakt_core::TaskFilter::default();
+        store.tasks(malakt_core::Scope::All, &filter).unwrap()[0]
+            .id
+            .clone()
+    });
+    let task = id.lock().unwrap().clone();
+    let phone = Synced::joined(cx);
+    let answered = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let store = &db::shared(cx).read(cx).store;
+            let comments = store.comments(&task).unwrap();
+            let by_bot = |c: &&malakt_core::Comment| c.actor.bot_id() == Some(bot.as_str());
+            comments.iter().filter(by_bot).count()
+        })
+    };
+    let say = json!({"op": "act", "act": "comment", "id": task, "body": "@m2c7yd 吾輩は猫である"});
+    phone.ask(cx, say.clone()).unwrap();
+    until(cx, "返事が付く", |cx| answered(cx) == 1);
+    lock(cx);
+    phone.ask(cx, say).unwrap();
+    until(cx, "ロック中も返事が付く", |cx| answered(cx) == 2);
+    assert!(cx.update(|cx| db::locked(cx)));
+    phone.wait(cx, "答え終わる", |info| {
+        info["autos"]["answering"] == json!([])
+    });
+    let sheet = json!({"op": "screen", "view": "task", "id": task});
+    let shown = phone.ask(cx, sheet).unwrap();
+    let rows = shown["timeline"].as_array().unwrap().iter();
+    let bodies = rows.filter(|row| row["who"]["id"] == bot.as_str());
+    let bodies: Vec<_> = bodies.map(|row| &row["body"]).collect();
+    assert_eq!(bodies, ["名前はまだ無い"; 2]);
 }
 
 fn mind(bot: &str, chat: &str, more: Value) -> Value {

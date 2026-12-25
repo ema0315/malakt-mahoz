@@ -1,3 +1,4 @@
+use super::documents::Version;
 use crate::page::{self, direct, Draft, Wrote};
 use anyhow::{ensure, Context, Result};
 use malakt_core::{artifact, commentlink, lock, tasklink, wslink, Store};
@@ -8,10 +9,13 @@ const GROUND: &str = "body{margin:0;background:var(--bg);";
 const FITS: &str =
     "<meta data-malakt-own name=\"viewport\" content=\"width=device-width,initial-scale=1\">";
 
-pub(super) fn open(s: &Store, id: &str, n: Option<i64>) -> Result<Value> {
+pub(super) fn open(s: &Store, id: &str, n: Option<&Version>) -> Result<Value> {
     let shown = s.artifact(id)?;
     let url = match n {
-        Some(n) => page::version_url(id, &shown.id, n),
+        Some(n) => {
+            let (part, n) = n.of(&shown.id)?;
+            page::version_url(id, part, n)
+        }
         None => page::page_url(id),
     };
     let host = page::host(&url).context("アーティファクトが見つかりません")?;

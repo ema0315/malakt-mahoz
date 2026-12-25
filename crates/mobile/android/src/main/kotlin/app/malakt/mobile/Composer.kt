@@ -44,31 +44,27 @@ fun TextFieldValue.line(line: String): TextFieldValue {
     return insert(lead + line + trail)
 }
 
-private val asking = Regex("(^|[\\s（(、。])[@＠]([^\\s@＠]*)$")
-
-fun TextFieldValue.asked(): String? = asking.find(text.take(selection.min))?.groupValues?.get(2)
-
-fun TextFieldValue.mention(name: String): TextFieldValue {
-    val head = text.take(selection.min)
-    val from = head.length - asked().orEmpty().length - 1
-    val put = "@$name "
-    return TextFieldValue(head.take(from) + put + text.drop(selection.max), TextRange(from + put.length))
-}
+private fun suggested(before: String, faces: List<JSONObject>): List<JSONObject> =
+    JSONObject(Main.call("", json("suggest" to "mentions", "before" to before, "faces" to faces).toString())).rows("found")
 
 @Composable
 fun Mentions(field: TextFieldValue, people: List<JSONObject>, pick: (TextFieldValue) -> Unit) {
-    val asked = field.asked() ?: return
-    val found = people.filter { it.text("name").contains(asked, true) }
+    val before = field.text.take(field.selection.min)
+    val found = remember(before, people) { suggested(before, people) }
     if (found.isEmpty()) return
     Wrap(gap = s(1)) {
-        for (person in found) Row(
-            Modifier.press("mention:${person.text("name")}", active = C.pressed, corner = Round.md) { pick(field.mention(person.text("name"))) }
-                .edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(start = s(1), end = s(2)).padding(vertical = s(.5f)),
-            Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
-        ) {
-            Speaker(person.with("main" to false), u(18))
-            Txt("@" + person.text("name"), lines = 1)
-            if (person.optBoolean("main")) MainStar()
+        for (hit in found) {
+            val person = people[hit.getInt("at")]
+            val head = hit.text("before")
+            Row(
+                Modifier.press("mention:${person.text("name")}", active = C.pressed, corner = Round.md) { pick(TextFieldValue(head + field.text.drop(field.selection.max), TextRange(head.length))) }
+                    .edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(start = s(1), end = s(2)).padding(vertical = s(.5f)),
+                Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
+            ) {
+                Speaker(person.with("main" to false), u(18))
+                Txt("@" + person.text("name"), lines = 1)
+                if (person.optBoolean("main")) MainStar()
+            }
         }
     }
 }

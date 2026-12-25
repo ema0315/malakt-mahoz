@@ -1,12 +1,12 @@
-use super::{index, open, proposal, respond, Values, DONE};
+use super::{open, proposal, respond, Values, DONE};
 use anyhow::{Context, Result};
+use malakt_core::chats;
 use malakt_core::{
-    botcall::{self, Call, Reach},
+    botcall::{called_by, not_for_me, Reach, NOT_FOR_ME},
     Actor, Comment, NewComment, Store, Task,
 };
 use serde_json::{json, Value};
 
-const SILENT: &str = "NONE";
 const REFUSED: &str =
     "この操作は使えません。ほかの方法で進めるか、ユーザーへの答えだけを書いてください。";
 const TOOLS: [&str; 7] = [
@@ -18,15 +18,6 @@ const TOOLS: [&str; 7] = [
     "include",
     "policy",
 ];
-
-pub(crate) fn calls(s: &Store, comment: &Comment) -> malakt_core::Result<Vec<Call>> {
-    Ok(botcall::calls(
-        comment,
-        &s.comments(&comment.task_id)?,
-        &s.ai_bots()?,
-        &s.people()?,
-    ))
-}
 
 fn prompt(s: &Store, task: &Task, said: &Comment, named: bool) -> Result<String> {
     let people = s.people()?;
@@ -52,17 +43,10 @@ fn prompt(s: &Store, task: &Task, said: &Comment, named: bool) -> Result<String>
     if !named {
         text.push_str(&format!(
             "\n\nこのコメントは、あなたがこのタスクに書いたコメントのすぐあとに書かれましたが、あなたへの返事や指示とは限りません。\
-             あなたに向けたものでなければ、{SILENT} とだけ答えてください。"
+             あなたに向けたものでなければ、{NOT_FOR_ME} とだけ答えてください。"
         ));
     }
     Ok(text)
-}
-
-fn silent(reply: &str) -> bool {
-    reply
-        .trim()
-        .trim_matches(|c: char| c.is_ascii_punctuation() || "。．".contains(c))
-        .eq_ignore_ascii_case(SILENT)
 }
 
 pub(super) fn alone(
@@ -109,19 +93,16 @@ pub(in crate::native) fn answer(
     let said = s.comment(comment)?;
     let task = s.task(&said.task_id)?;
     let actor = s.ai_bot(bot)?;
-    let call = calls(s, &said)?
+    let call = called_by(s, &said)?
         .into_iter()
         .find(|c| c.bot == bot)
         .context("この bot に向けたコメントではありません")?;
     let named = call.reach == Reach::Named;
     let title = format!("「{}」のコメント", task.title);
-    let chat = index(s)?["chats"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|c| c["comment"] == json!(task.id) && c["bot"] == bot)
-        .and_then(|c| c["id"].as_str())
-        .map(str::to_owned);
+    let mut rows = chats::index(s)?.chats.into_iter();
+    let chat = rows
+        .find(|c| c.comment.as_ref() == Some(&task.id) && c.bot.as_deref() == Some(bot))
+        .map(|c| c.id);
     let message = prompt(s, &task, &said, named)?;
     let mut original = open(s, bot, chat, task.workspace_id.as_deref(), None)?;
     original["comment"] = json!(task.id);
@@ -133,7 +114,7 @@ pub(in crate::native) fn answer(
         .context("会話に bot の返事がありません。会話を開き直してください")?
         .to_owned();
     let failed = last.is_some_and(|row| row["k"] == "error");
-    if !named && silent(&reply) {
+    if !named && not_for_me(&reply) {
         return Ok(json!({"bot":actor.name}));
     }
     let told = if failed {
@@ -187,7 +168,7 @@ mod tests {
         let said = s
             .add_comment(&task.id, None, "@q7xk2mvp 薄暗いじめじめ")
             .unwrap();
-        assert_eq!(calls(&s, &said).unwrap()[0].bot, bot.id);
+        assert_eq!(called_by(&s, &said).unwrap()[0].bot, bot.id);
         let values: Values = [("endpoint", "h5"), ("model", "c35dzq"), ("token", "")]
             .map(|(k, v)| (k.into(), v.into()))
             .into();
