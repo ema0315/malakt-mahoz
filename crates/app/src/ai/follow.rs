@@ -284,8 +284,8 @@ impl Session {
         let chat = self.conversation.clone();
         let written = !self.items.is_empty() || self.saved_chat.0 > 0;
         if self.room.is_none() && written && self.chat_mark() != self.saved_chat {
-            let json = serde_json::from_str(&self.chat_json()).unwrap_or(Value::Null);
-            if !self.keep(cx, |store| chats::save(store, &chat, &json)) {
+            let json = self.chat_json();
+            if !self.save_talk(&chat, &json, cx) {
                 return None;
             }
         }
@@ -581,6 +581,7 @@ impl Session {
             Ok((index, threads)) => {
                 self.chats = index.chats.into_iter().map(ChatInfo::from).collect();
                 self.threads = threads;
+                self.know_lists(cx);
             }
             Err(why) => {
                 self.error = Some(format!("会話を保存できませんでした: {why}").into());
@@ -591,6 +592,10 @@ impl Session {
 
     fn room_rested(&mut self, holder: &Entity<Session>, chat: &str, cx: &mut Context<Self>) {
         let own = *holder == cx.entity();
+        match own {
+            true => self.read_again(cx),
+            false => holder.update(cx, |holder, cx| holder.read_again(cx)),
+        };
         let read = |s: &Session| {
             let choice = match s.front.is_some() {
                 true => s.chat_ai.clone(),

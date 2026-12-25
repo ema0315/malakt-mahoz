@@ -1,0 +1,385 @@
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+use serde_json::{json, Value};
+
+use crate::chats::{INDEX, THREADS};
+use crate::handover::PC;
+use crate::{Result, Store};
+
+const CHAT: &str = "ai.chat.";
+const MARKS: [&str; 3] = ["r", "un", "ed"];
+const WOVEN: [&str; 3] = ["items", "turns", "notes"];
+
+pub type Moved = HashMap<String, Vec<usize>>;
+
+#[derive(Debug, Default)]
+pub struct Merged {
+    pub text: Option<String>,
+    pub moved: Vec<usize>,
+}
+
+struct Woven {
+    rows: Vec<Value>,
+    now: Vec<usize>,
+    mine: Vec<usize>,
+}
+
+pub fn is_talk(key: &str) -> bool {
+    key == INDEX || key == THREADS || key.starts_with(CHAT)
+}
+
+fn read(text: Option<&str>) -> Option<Value> {
+    match text {
+        Some(text) => serde_json::from_str(text).ok(),
+        None => Some(Value::Null),
+    }
+}
+
+fn rows(of: &Value) -> &[Value] {
+    of.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn pick(was: Option<&Value>, now: Option<&Value>, mine: Option<&Value>) -> Option<Value> {
+    if mine == was { now } else { mine }.cloned()
+}
+
+fn fields(was: &Value, now: &Value, mine: &Value, skip: &[&str]) -> Value {
+    let of = |value: &Value| value.as_object().cloned().unwrap_or_default();
+    let (was, now, mine) = (of(was), of(now), of(mine));
+    let mut all = now.clone();
+    for key in was.keys().chain(mine.keys()) {
+        if skip.contains(&key.as_str()) {
+            continue;
+        }
+        match pick(was.get(key), now.get(key), mine.get(key)) {
+            Some(value) => all.insert(key.clone(), value),
+            None => all.remove(key),
+        };
+    }
+    Value::Object(all)
+}
+
+fn listed(was: &Value, now: &Value, mine: &Value) -> Vec<Value> {
+    let find = |all: &Value, id: &Value| rows(all).iter().find(|row| row["id"] == *id).cloned();
+    let mut ids: Vec<&Value> = Vec::new();
+    for row in rows(now).iter().chain(rows(mine)) {
+        if !ids.contains(&&row["id"]) {
+            ids.push(&row["id"]);
+        }
+    }
+    let one = |id: &Value| {
+        let (was, now, mine) = (find(was, id), find(now, id), find(mine, id));
+        if now == was || mine == was {
+            return pick(was.as_ref(), now.as_ref(), mine.as_ref());
+        }
+        let updated = |row: &Value| row["updated"].as_i64();
+        match (now, mine) {
+            (Some(now), Some(mine)) if updated(&now) > updated(&mine) => Some(now),
+            (now, mine) => mine.or(now),
+        }
+    };
+    ids.into_iter().filter_map(one).collect()
+}
+
+pub fn same_item(item: &Value) -> String {
+    if item["k"] == "user" && item["at"].is_i64() {
+        return format!("user {}", item["at"]);
+    }
+    let mut item = item.clone();
+    if let Some(item) = item.as_object_mut() {
+        for mark in MARKS {
+            item.remove(mark);
+        }
+    }
+    item.to_string()
+}
+
+fn begins(row: Option<&Value>) -> bool {
+    row.is_some_and(|row| matches!(row["k"].as_str(), Some("user" | "files" | "refs")))
+}
+
+fn seats(was: &[String], side: &[String]) -> Vec<Option<usize>> {
+    let mut next = 0;
+    was.iter()
+        .map(|id| {
+            let at = next + side[next..].iter().position(|one| one == id)?;
+            next = at + 1;
+            Some(at)
+        })
+        .collect()
+}
+
+fn weave(was: &[Value], now: &[Value], mine: &[Value], same: fn(&Value) -> String) -> Woven {
+    let ids = |side: &[Value]| side.iter().map(same).collect::<Vec<_>>();
+    let old = ids(was);
+    let (in_now, in_mine) = (seats(&old, &ids(now)), seats(&old, &ids(mine)));
+    let mut all = Woven {
+        rows: Vec::new(),
+        now: vec![0; now.len()],
+        mine: vec![0; mine.len()],
+    };
+    let (mut now_at, mut mine_at) = (0, 0);
+    for at in 0..=was.len() {
+        let until = |seats: &[Option<usize>], from: usize, len: usize| match seats.get(at) {
+            Some(Some(seat)) => *seat,
+            Some(None) => from,
+            None => len,
+        };
+        let new_now = now_at..until(&in_now, now_at, now.len());
+        let new_mine = mine_at..until(&in_mine, mine_at, mine.len());
+        (now_at, mine_at) = (new_now.end, new_mine.end);
+        let mine_goes_on =
+            !begins(mine.get(new_mine.start)) && begins(now.get(new_now.start)) && at == was.len();
+        for own in [mine_goes_on, !mine_goes_on] {
+            let (side, new) = match own {
+                true => (mine, new_mine.clone()),
+                false => (now, new_now.clone()),
+            };
+            for from in new {
+                let to = all.rows.len();
+                match own {
+                    true => all.mine[from] = to,
+                    false => all.now[from] = to,
+                }
+                all.rows.push(side[from].clone());
+            }
+        }
+        let Some(old) = was.get(at) else {
+            break;
+        };
+        let to = all.rows.len();
+        if let Some(seat) = in_now[at] {
+            (all.now[seat], now_at) = (to, seat + 1);
+        }
+        if let Some(seat) = in_mine[at] {
+            (all.mine[seat], mine_at) = (to, seat + 1);
+        }
+        if let (Some(a), Some(b)) = (in_now[at], in_mine[at]) {
+            all.rows.push(fields(old, &now[a], &mine[b], &[]));
+        }
+    }
+    all
+}
+
+fn notes(was: &Value, now: &Value, mine: &Value, items: &Woven) -> Vec<Value> {
+    let (was, now, mine) = (rows(was), rows(now), rows(mine));
+    let place = |note: &Value, to: &[usize]| {
+        let mut note = note.clone();
+        let at = note["at"].as_u64().and_then(|at| to.get(at as usize));
+        if let Some(at) = at {
+            note["at"] = json!(at);
+        }
+        note
+    };
+    let stays = |note: &&Value, other: &[Value]| !was.contains(note) || other.contains(note);
+    let mut all: Vec<Value> = Vec::new();
+    let from_now = now.iter().filter(|note| stays(note, mine));
+    let from_mine = mine.iter().filter(|note| stays(note, now));
+    let from_now = from_now.map(|note| place(note, &items.now));
+    for note in from_now.chain(from_mine.map(|note| place(note, &items.mine))) {
+        if !all.contains(&note) {
+            all.push(note);
+        }
+    }
+    all
+}
+
+fn chat(was: &Value, now: &Value, mine: &Value) -> (Value, Vec<usize>) {
+    let mut all = fields(was, now, mine, &WOVEN);
+    let of = |key: &str| (rows(&was[key]), rows(&now[key]), rows(&mine[key]));
+    let (a, b, c) = of("items");
+    let items = weave(a, b, c, same_item);
+    let (a, b, c) = of("turns");
+    let turns = weave(a, b, c, Value::to_string);
+    let notes = notes(&was["notes"], &now["notes"], &mine["notes"], &items);
+    all["items"] = items.rows.into();
+    all["turns"] = turns.rows.into();
+    if let Some(all) = all.as_object_mut() {
+        all.remove("notes");
+        if !notes.is_empty() {
+            all.insert("notes".into(), notes.into());
+        }
+    }
+    (all, items.mine)
+}
+
+pub fn merged(key: &str, was: Option<&str>, now: Option<&str>, mine: Option<&str>) -> Merged {
+    let only = |text: Option<&str>| Merged {
+        text: text.map(str::to_owned),
+        moved: Vec::new(),
+    };
+    if now == was || now == mine || now.is_none() {
+        return only(mine);
+    }
+    if mine == was || mine.is_none() {
+        return only(now);
+    }
+    let (Some(was), Some(now), Some(mine)) = (read(was), read(now), read(mine)) else {
+        return only(mine);
+    };
+    let (all, moved) = match key {
+        THREADS => (listed(&was, &now, &mine).into(), Vec::new()),
+        INDEX => {
+            let mut rows = listed(&was["chats"], &now["chats"], &mine["chats"]);
+            rows.sort_by_key(|row| Reverse(row["updated"].as_i64()));
+            (
+                json!({"current": now["current"], "chats": rows}),
+                Vec::new(),
+            )
+        }
+        _ => chat(&was, &now, &mine),
+    };
+    Merged {
+        text: Some(all.to_string()),
+        moved,
+    }
+}
+
+pub(crate) fn follow_rows(threads: &str, moved: &Moved) -> Result<String> {
+    let mut all: Vec<Value> = serde_json::from_str(threads)?;
+    for thread in &mut all {
+        let of = &mut thread["of"];
+        let rows = of["chat"].as_str().and_then(|chat| moved.get(chat));
+        let at = of["at"].as_u64().unwrap_or_default() as usize;
+        if let Some(to) = rows.and_then(|rows| rows.get(at)) {
+            of["at"] = json!(to);
+        }
+    }
+    Ok(serde_json::to_string(&all)?)
+}
+
+pub(crate) fn chat_of(key: &str) -> Option<&str> {
+    key.strip_prefix(CHAT)
+}
+
+pub(crate) fn without_current(index: &str) -> Result<String> {
+    let mut index: Value = serde_json::from_str(index)?;
+    if let Some(index) = index.as_object_mut() {
+        index.remove("current");
+    }
+    Ok(index.to_string())
+}
+
+pub(crate) fn with_current(index: &str, before: Option<&str>) -> Result<String> {
+    let before = read(before).unwrap_or_default();
+    let mut index: Value = serde_json::from_str(index)?;
+    if index.is_object() {
+        index["current"] = before["current"].clone();
+    }
+    Ok(index.to_string())
+}
+
+pub fn keep(store: &mut Store, key: &str, was: Option<&str>, mine: &str) -> Result<String> {
+    if store.holder()?.is_none() && store.setting(PC)?.is_none() {
+        store.set_setting(key, Some(mine))?;
+        return Ok(mine.to_owned());
+    }
+    let mut kept = mine.to_owned();
+    store.change_setting(key, |now| {
+        if let Some(text) = merged(key, was, now.as_deref(), Some(mine)).text {
+            kept = text;
+        }
+        Some(kept.clone())
+    })?;
+    Ok(kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(at: i64, ask: &str, reply: &str) -> [Value; 2] {
+        [
+            json!({"k": "user", "t": ask, "at": at}),
+            json!({"k": "assistant", "t": reply}),
+        ]
+    }
+
+    fn talk(said: &[[Value; 2]]) -> Value {
+        let rows: Vec<&Value> = said.iter().flatten().collect();
+        json!({"id": "k92cvb", "items": rows, "turns": rows})
+    }
+
+    fn merge(key: &str, was: &Value, now: &Value, mine: &Value) -> (Value, Vec<usize>) {
+        let [was, now, mine] = [was, now, mine].map(Value::to_string);
+        let all = merged(key, Some(&was), Some(&now), Some(&mine));
+        (serde_json::from_str(&all.text.unwrap()).unwrap(), all.moved)
+    }
+
+    #[test]
+    fn a_chat_continued_on_both_keeps_every_message() {
+        let first = said(1, "q7xk2mvp", "h3nd8w");
+        let phone = said(2, "b3xv7t", "m5zx82");
+        let pc = said(3, "n4rj9w", "w5hk8d");
+        let (all, moved) = merge(
+            "ai.chat.k92cvb",
+            &talk(std::slice::from_ref(&first)),
+            &talk(&[first.clone(), phone.clone()]),
+            &talk(&[first.clone(), pc.clone()]),
+        );
+        assert_eq!(all, talk(&[first, phone, pc]));
+        assert_eq!(moved, [0, 1, 4, 5]);
+    }
+
+    #[test]
+    fn a_reply_that_was_still_being_written_stays_next_to_its_question() {
+        let [ask, reply] = said(1, "q7xk2mvp", "h3nd8w");
+        let other = said(2, "b3xv7t", "m5zx82");
+        let of = |rows: &[&Value]| json!({"items": rows, "turns": rows});
+        let (all, _) = merge(
+            "ai.chat.k92cvb",
+            &of(&[&ask]),
+            &of(&[&ask, &other[0], &other[1]]),
+            &of(&[&ask, &reply]),
+        );
+        assert_eq!(all["items"], json!([ask, reply, other[0], other[1]]));
+    }
+
+    #[test]
+    fn a_reaction_and_a_new_message_are_both_kept() {
+        let first = said(1, "q7xk2mvp", "h3nd8w");
+        let was = talk(std::slice::from_ref(&first));
+        let mut mine = was.clone();
+        mine["items"][1]["r"] = json!([{"e": "👍", "bot": false}]);
+        mine["notes"] = json!([{"at": 1, "emoji": "👍"}]);
+        let now = talk(&[first, said(2, "b3xv7t", "m5zx82")]);
+        let (all, _) = merge("ai.chat.k92cvb", &was, &now, &mine);
+        assert_eq!(all["items"].as_array().unwrap().len(), 4);
+        assert_eq!(all["items"][1]["r"], mine["items"][1]["r"]);
+        assert_eq!(all["notes"], mine["notes"]);
+    }
+
+    #[test]
+    fn chats_added_on_both_are_listed_and_a_removed_one_is_not() {
+        let row = |id: &str, updated: i64| json!({"id": id, "updated": updated});
+        let index = |current: &str, rows: &[Value]| json!({"current": current, "chats": rows});
+        let (old, gone) = (row("q7xk2mvp", 1), row("h3nd8w", 2));
+        let (phone, pc) = (row("b3xv7t", 3), row("n4rj9w", 4));
+        let (all, _) = merge(
+            INDEX,
+            &index("q7xk2mvp", &[gone.clone(), old.clone()]),
+            &index("b3xv7t", &[phone.clone(), gone, old.clone()]),
+            &index("n4rj9w", &[pc.clone(), old.clone()]),
+        );
+        assert_eq!(all, index("b3xv7t", &[pc, phone, old]));
+    }
+
+    #[test]
+    fn a_chat_removed_on_one_side_and_continued_on_the_other_stays() {
+        let was = talk(&[said(1, "q7xk2mvp", "h3nd8w")]).to_string();
+        let more = talk(&[said(1, "q7xk2mvp", "h3nd8w"), said(2, "b3xv7t", "m5zx82")]).to_string();
+        for (now, mine) in [(None, Some(&*more)), (Some(&*more), None)] {
+            let all = merged("ai.chat.k92cvb", Some(&was), now, mine);
+            assert_eq!(all.text.as_deref(), Some(&*more));
+        }
+    }
+
+    #[test]
+    fn a_thread_follows_the_message_it_was_made_from() {
+        let threads = json!([{"id": "t8mz4q", "of": {"chat": "k92cvb", "at": 2}}]).to_string();
+        let moved = Moved::from([("k92cvb".to_owned(), vec![0, 1, 4, 5])]);
+        let all: Value = serde_json::from_str(&follow_rows(&threads, &moved).unwrap()).unwrap();
+        assert_eq!(all[0]["of"]["at"], 4);
+    }
+}

@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 use malakt_core::chats::{self, Row, ThreadInfo};
-use malakt_core::Store;
+use malakt_core::{talks, Store};
 use serde_json::Value;
 
 use super::open;
@@ -20,7 +20,13 @@ pub trait Keep: Send + Sync + 'static {
 
     fn threads(&self) -> Result<Vec<ThreadInfo>, String>;
 
-    fn save(&self, id: &str, chat: &Value, listed: Listed) -> Result<String, String>;
+    fn save(
+        &self,
+        id: &str,
+        was: Option<&str>,
+        chat: &Value,
+        listed: Listed,
+    ) -> Result<String, String>;
 
     fn delete(&self, id: &str) -> Result<Vec<ThreadInfo>, String>;
 }
@@ -44,11 +50,18 @@ impl Keep for Mutex<Store> {
         chats::threads(&open(self)).map_err(|e| e.to_string())
     }
 
-    fn save(&self, id: &str, chat: &Value, listed: Listed) -> Result<String, String> {
+    fn save(
+        &self,
+        id: &str,
+        was: Option<&str>,
+        chat: &Value,
+        listed: Listed,
+    ) -> Result<String, String> {
         let mut store = open(self);
-        chats::save(&mut store, id, chat).map_err(|e| e.to_string())?;
+        let chat = chat.to_string();
+        talks::keep(&mut store, &chats::key(id), was, &chat).map_err(|e| e.to_string())?;
         listed.put(&mut store).map_err(|e| e.to_string())?;
-        Ok(chat.to_string())
+        Ok(chat)
     }
 
     fn delete(&self, id: &str) -> Result<Vec<ThreadInfo>, String> {
@@ -57,7 +70,7 @@ impl Keep for Mutex<Store> {
 }
 
 enum Write {
-    Save(String, String, Box<Listed>),
+    Save(String, Option<String>, String, Box<Listed>),
     Delete(String),
 }
 
@@ -72,9 +85,10 @@ impl Held {
     fn write(&mut self, store: &mut Store) -> Result<(), String> {
         while let Some(write) = self.writes.front() {
             let done = match write {
-                Write::Save(id, chat, listed) => store
-                    .set_setting(&chats::key(id), Some(chat))
-                    .and_then(|()| listed.clone().put(store)),
+                Write::Save(id, was, chat, listed) => {
+                    talks::keep(store, &chats::key(id), was.as_deref(), chat)
+                        .and_then(|_| listed.clone().put(store))
+                }
                 Write::Delete(id) => chats::delete(store, id).map(drop),
             };
             done.map_err(|e| e.to_string())?;
@@ -119,7 +133,13 @@ impl Keep for ScreenStore {
         Ok(open(&self.0).threads.clone())
     }
 
-    fn save(&self, id: &str, chat: &Value, listed: Listed) -> Result<String, String> {
+    fn save(
+        &self,
+        id: &str,
+        was: Option<&str>,
+        chat: &Value,
+        listed: Listed,
+    ) -> Result<String, String> {
         let mut held = open(&self.0);
         let chat = chat.to_string();
         if let Listed::Thread(thread) = &listed {
@@ -127,7 +147,8 @@ impl Keep for ScreenStore {
             held.threads.push(thread.clone());
         }
         held.chats.insert(id.to_owned(), Some(chat.clone()));
-        let write = Write::Save(id.to_owned(), chat.clone(), Box::new(listed));
+        let was = was.map(str::to_owned);
+        let write = Write::Save(id.to_owned(), was, chat.clone(), Box::new(listed));
         held.writes.push_back(write);
         Ok(chat)
     }
@@ -188,9 +209,14 @@ mod tests {
         let keep = ScreenStore::default();
         keep.read(&mut store, &[CHAT]).unwrap();
         assert_eq!(keep.chat(CHAT), Ok(None));
-        let text = keep.save(CHAT, &json!({"id": CHAT}), row()).unwrap();
-        keep.save(THREAD, &json!({"id": THREAD}), Listed::Thread(thread()))
-            .unwrap();
+        let text = keep.save(CHAT, None, &json!({"id": CHAT}), row()).unwrap();
+        keep.save(
+            THREAD,
+            None,
+            &json!({"id": THREAD}),
+            Listed::Thread(thread()),
+        )
+        .unwrap();
         assert_eq!(keep.chat(CHAT), Ok(Some(text.clone())));
         assert_eq!(keep.threads(), Ok(vec![thread()]));
         assert_eq!(saved(&store, CHAT), None);
@@ -206,7 +232,7 @@ mod tests {
     fn reading_brings_what_the_screen_changed_after_the_waiting_saves() {
         let mut store = Store::open_in_memory().unwrap();
         let keep = ScreenStore::default();
-        keep.save(CHAT, &json!({"id": CHAT}), row()).unwrap();
+        keep.save(CHAT, None, &json!({"id": CHAT}), row()).unwrap();
         keep.write(&mut store).unwrap();
         chats::save(&mut store, CHAT, &json!({"id": CHAT, "sq": 2})).unwrap();
         keep.read(&mut store, &[CHAT]).unwrap();
@@ -222,9 +248,14 @@ mod tests {
     fn deleting_a_chat_takes_its_threads_with_it() {
         let mut store = Store::open_in_memory().unwrap();
         let keep = ScreenStore::default();
-        keep.save(CHAT, &json!({"id": CHAT}), row()).unwrap();
-        keep.save(THREAD, &json!({"id": THREAD}), Listed::Thread(thread()))
-            .unwrap();
+        keep.save(CHAT, None, &json!({"id": CHAT}), row()).unwrap();
+        keep.save(
+            THREAD,
+            None,
+            &json!({"id": THREAD}),
+            Listed::Thread(thread()),
+        )
+        .unwrap();
         assert_eq!(keep.delete(CHAT), Ok(vec![thread()]));
         assert_eq!(keep.chat(THREAD), Ok(None));
         keep.write(&mut store).unwrap();

@@ -8,14 +8,15 @@ use rusqlite::types::ValueRef;
 use rusqlite::{params_from_iter, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 
+use crate::chats::INDEX;
 use crate::handover::{
     file_keys, name_of, place_of, setting, sound_keys, source_of, with_files, FILES,
 };
 use crate::held::own;
-use crate::settings::{PRESETS, SCENE};
 use crate::snapshot::{
     bytes, cell, columns, listed, pack, quoted, take_part, unpack, Held, Part, Rows, Snapshot,
 };
+use crate::talks::{with_current, without_current};
 use crate::{Error, Result, Store};
 
 const LEFT_OUT: [&str; 7] = [
@@ -94,6 +95,9 @@ fn each(
         if table == "settings" {
             if let [Value::String(key), Value::String(value)] = cells.as_mut_slice() {
                 *value = with_files(key, value, &mut name_of)?;
+                if key == INDEX {
+                    *value = without_current(value)?;
+                }
             }
         }
         let mut hasher = DefaultHasher::new();
@@ -109,13 +113,21 @@ fn setting_of(id: &str) -> String {
     id.into_iter().next().unwrap_or_default()
 }
 
-pub(crate) fn only_there(key: &str, value: &str) -> bool {
-    ([SCENE, PRESETS].contains(&key) && value.contains("file:"))
-        || sound_keys().any(|sound| sound == key)
-}
-
 fn stays(key: &str) -> bool {
     own(key) || sound_keys().any(|sound| sound == key)
+}
+
+fn here(path: &Path, key: &str, before: Option<&str>) -> Result<HashMap<String, String>> {
+    let mut all = HashMap::new();
+    if let Some(before) = before {
+        with_files(key, before, &mut |kind, file| {
+            if source_of(path, kind, file).is_file() {
+                all.extend(name_of(kind, file).map(|name| (name, file.to_owned())));
+            }
+            None
+        })?;
+    }
+    Ok(all)
 }
 
 fn files(conn: &Connection, path: &Path) -> Result<Vec<(String, PathBuf)>> {
@@ -159,8 +171,8 @@ fn new_files(conn: &Connection, path: &Path, had: &mut Rows, room: &mut usize) -
     })
 }
 
-fn keep_files(path: &Path, part: &Part) -> Result<()> {
-    for row in &part.rows {
+pub(crate) fn keep_files(path: &Path, rows: &[Vec<Value>]) -> Result<()> {
+    for row in rows {
         let [name, data] = row.as_slice() else {
             continue;
         };
@@ -305,7 +317,7 @@ fn leave(part: &mut Part, waiting: &HashSet<String>) -> Result<()> {
 pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
     let mut snapshot: Snapshot = unpack(packed)?;
     for part in snapshot.tables.iter().filter(|part| part.name == FILES) {
-        keep_files(path, part)?;
+        keep_files(path, &part.rows)?;
     }
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
@@ -327,9 +339,16 @@ pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
             part.gone.retain(|id| !stays(&setting_of(id)));
             for row in &mut part.rows {
                 if let [Value::String(key), Value::String(value)] = row.as_mut_slice() {
+                    let here = here(path, key, setting(&tx, key)?.as_deref())?;
                     *value = with_files(key, value, &mut |_, name| {
+                        if let Some(file) = here.get(name) {
+                            return Some(file.clone());
+                        }
                         Some(place_of(path, name)?.to_string_lossy().into_owned())
                     })?;
+                    if key == INDEX {
+                        *value = with_current(value, setting(&tx, INDEX)?.as_deref())?;
+                    }
                 }
             }
         }
@@ -394,6 +413,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::{PRESETS, SCENE};
     use crate::{Scope, TaskDraft, TaskFilter};
     use std::path::PathBuf;
 
