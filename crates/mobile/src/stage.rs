@@ -1,7 +1,8 @@
 use crate::native::Values;
 use anyhow::{bail, Context, Result};
+use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_caldav::http::{Discovery, Found};
-use malakt_core::Store;
+use malakt_core::{handover, Store};
 use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
 use malakt_link::knock::knock;
 use malakt_link::{key_text, Key, Keys, PC_NEEDS_LOCK};
@@ -11,7 +12,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -80,6 +81,9 @@ struct Practice {
     serve: Mutex<Option<Serve>>,
     views: AtomicBool,
     bare: AtomicBool,
+    offer: Mutex<Value>,
+    refused: AtomicBool,
+    cuts: AtomicUsize,
 }
 
 struct Open {
@@ -231,6 +235,24 @@ pub fn run(what: &str) -> Result<Value> {
         desk.views.store(what == "view", Ordering::SeqCst);
         host.tell(&json!({"event": "access", "edit": what == "edit"}));
         return Ok(json!({}));
+    }
+    match what {
+        "offer" => {
+            *held(&desk.offer) = json!({"turn": malakt_core::now_ms(), "name": PROFILE});
+            desk.refused.store(false, Ordering::SeqCst);
+            host.tell(&json!({"event": "offer", "offer": *held(&desk.offer)}));
+            return Ok(json!({}));
+        }
+        "refused" => return Ok(json!({"refused": desk.refused.load(Ordering::SeqCst)})),
+        "drop" => {
+            desk.cuts.store(2, Ordering::SeqCst);
+            return Ok(json!({}));
+        }
+        "reset" => {
+            *held(&desk.offer) = Value::Null;
+            desk.cuts.store(0, Ordering::SeqCst);
+        }
+        _ => {}
     }
     let mut room = held(&desk.room);
     match what {
@@ -840,7 +862,55 @@ impl Practice {
             "edit": !self.views.load(Ordering::SeqCst),
             "addresses": loopback(),
             "profile": {"name": PROFILE, "icon": "briefcase", "tint": null},
+            "offer": *held(&self.offer),
         })
+    }
+
+    fn hand(&self, line: &Line, ask: Value) {
+        let out = self.path.with_file_name("given");
+        let step = ask["step"].as_str().unwrap_or_default();
+        match step {
+            "take" => {
+                let packed = handover::pack(&self.path, &out, PROFILE, &[]);
+                let said = packed.map(|packed| json!({"slip": packed.slip}));
+                return line.answer(&ask, said.map_err(|e| e.to_string()));
+            }
+            "give" => {
+                let line = line.clone();
+                std::thread::spawn(move || {
+                    while HOLDS.load(Ordering::SeqCst) {
+                        std::thread::sleep(LETTER);
+                    }
+                    let at = ask["at"].as_u64().unwrap_or_default() as usize;
+                    let said = std::fs::read(out)
+                        .map(|data| json!({"data": BASE64_STANDARD.encode(&data[at..])}));
+                    line.answer(&ask, said.map_err(|e| e.to_string()));
+                });
+                return;
+            }
+            "pause" => return line.answer(&ask, Ok(json!({}))),
+            _ => {}
+        }
+        *held(&self.offer) = Value::Null;
+        let left = |cuts: usize| cuts.checked_sub(1);
+        let cuts = &self.cuts;
+        if step == "seal"
+            && cuts
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, left)
+                .is_ok()
+        {
+            let device = line.device.clone();
+            std::thread::spawn(move || {
+                if let Some(host) = held(&OPEN).as_ref().and_then(|open| open.host.as_ref()) {
+                    host.cut(&device);
+                }
+            });
+            return;
+        }
+        self.refused.store(step == "refuse", Ordering::SeqCst);
+        let logins = json!([{"service": "claude", "key": "r5vbn8qk"}]);
+        line.answer(&ask, Ok(json!({"keys": {"logins": logins}})));
+        line.say(&json!({"event": "offer", "offer": null}));
     }
 
     fn serve(&self, line: &Line, ask: Value) {
@@ -886,6 +956,7 @@ impl Desk for Practice {
                 line.answer(&ask, Err(PC_NEEDS_LOCK.into()));
             }
             "hello" => line.answer(&ask, Ok(self.hello())),
+            "hand" => self.hand(line, ask),
             "call"
                 if held(&self.room).live()[ask["ask"]["key"].as_str().unwrap_or("")]
                     .is_object() =>

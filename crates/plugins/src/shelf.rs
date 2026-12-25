@@ -265,11 +265,12 @@ pub fn read_settings(store: &Store) -> Result<Settings, String> {
 }
 
 pub fn load(store: &Store) -> Plugins {
+    with_settings(read_settings(store), Vec::new(), roots)
+}
+
+pub fn roots(settings: &Settings) -> Vec<Folder> {
     let env = std::env::var_os(ENV_DIRS);
-    let settings = read_settings(store);
-    with_settings(settings, Vec::new(), |settings| {
-        folders(settings.use_default, &settings.dirs, env.as_deref())
-    })
+    folders(settings.use_default, &settings.dirs, env.as_deref())
 }
 
 pub fn load_own(store: &Store, dir: Option<PathBuf>, bundled: Vec<Found>) -> Plugins {

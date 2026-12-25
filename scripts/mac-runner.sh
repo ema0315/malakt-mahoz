@@ -4,6 +4,7 @@ set -eu
 phone=${1:-}
 kept=${RUNNER_TOOL_CACHE:?}/malakt
 cd "${GITHUB_WORKSPACE:?}"
+least=$(cat crates/mobile/ios/least)
 
 missing=0
 need() {
@@ -12,7 +13,8 @@ need() {
 }
 simulators() {
   xcrun simctl list runtimes available -j 2>/dev/null |
-    jq -e --arg version "$1" 'any(.runtimes[]; .platform == "iOS" and (.version | split(".")[0]) == $version)' >/dev/null
+    jq -e --arg version "$1" --arg least "$least" 'def parts: split(".") | map(tonumber);
+      any(.runtimes[]; .platform == "iOS" and (.version | split(".")[0]) == $version and (.version | parts) >= ($least | parts))' >/dev/null
 }
 
 if [ "$(uname -m)" != arm64 ]; then need "Apple シリコンの Mac ではありません。"; fi
@@ -40,7 +42,7 @@ else
   '' | device) ;;
   *)
     if ! simulators "$phone"; then
-      need "iOS $phone のシミュレーターがありません。Xcode の設定の Components から入れてください。"
+      need "iOS $least 以降の iOS $phone のシミュレーターがありません。Xcode の設定の Components から入れてください。"
     fi
     ;;
   esac

@@ -948,7 +948,7 @@ fn phone_failures_show_only_the_app_in_the_simulator_of_the_ci() {
     fake_command(
         bin.path(),
         "xcrun",
-        r#"echo '{"devices":{"k3vd.iOS-27-0":[{"name":"iPhone 17e","udid":"Q7XK-2MVP"}]}}'"#,
+        r#"echo '{"devices":{"k3vd.iOS-27-3":[{"name":"iPhone 17e","udid":"Q7XK-2MVP"}]}}'"#,
     );
     fake_command(
         bin.path(),
@@ -972,6 +972,96 @@ END"#,
         String::from_utf8(ran.stdout).unwrap(),
         format!("31\n{}\n", kept.display())
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_simulator_older_than_the_app_supports_is_not_used() {
+    let bin = tempfile::tempdir().unwrap();
+    let phone = |name: &str, udid: &str| format!(r#"[{{"name":"{name}","udid":"{udid}"}}]"#);
+    let runtime = |version: &str| {
+        format!(
+            r#"{{"platform":"iOS","version":"{version}","identifier":"k3vd-{version}","supportedDeviceTypes":[{{"productFamily":"iPhone","name":"iPhone 17e","identifier":"m4tr"}}]}}"#
+        )
+    };
+    let runtimes = ["27.10", "27.3", "27.2", "28.0"].map(runtime).join(",");
+    let picked = |name: &str, own: &str, devices: String| {
+        fake_command(
+            bin.path(),
+            "xcrun",
+            &format!(
+                r#"case "$*" in
+  *"list devices"*) echo '{{"devices":{{{devices}}}}}' ;;
+  *"list runtimes"*) echo '{{"runtimes":[{runtimes}]}}' ;;
+  *create*) shift; echo "$*" ;;
+esac"#
+            ),
+        );
+        let ran = clean("bash")
+            .args(["-euo", "pipefail", "-c", r#". "$0"; echo "$device""#])
+            .arg(script("../crates/mobile/ios/simulator.sh"))
+            .arg("27")
+            .env("PATH", path_with(bin.path()))
+            .env("RUNNER_ENVIRONMENT", own)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{name}: {ran:?}");
+        String::from_utf8(ran.stdout).unwrap().trim().to_owned()
+    };
+    let both = |name: &str| {
+        let (old, new) = (phone(name, "Q7XK-2MVP"), phone(name, "W8PZ-5HKD"));
+        format!(r#""q.iOS-27-2":{old},"q.iOS-27-3":{new}"#)
+    };
+    let own = "malakt-ci-27";
+    assert_eq!(picked("own", "self-hosted", both(own)), "W8PZ-5HKD");
+    assert_eq!(picked("hosted", "", both("iPhone 17e")), "W8PZ-5HKD");
+    let old = format!(r#""q.iOS-27-2":{}"#, phone(own, "Q7XK-2MVP"));
+    assert_eq!(
+        picked("old", "self-hosted", old),
+        "create malakt-ci-27 m4tr k3vd-27.10"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_own_mac_needs_a_simulator_the_app_supports() {
+    let bin = tempfile::tempdir().unwrap();
+    let room = tempfile::tempdir().unwrap();
+    let ios = room.path().join("crates/mobile/ios");
+    std::fs::create_dir_all(&ios).unwrap();
+    std::fs::copy(script("../crates/mobile/ios/least"), ios.join("least")).unwrap();
+    for (name, body) in [
+        ("uname", "echo q7xk2m"),
+        ("launchctl", "echo Aqua"),
+        ("xcode-select", "echo /k3vd"),
+        ("xcodebuild", "echo Xcode 27.3"),
+        ("df", r"printf 'k3vd\n1 2 3 90\n'"),
+    ] {
+        fake_command(bin.path(), name, body);
+    }
+    for (version, missing) in [("27.2", true), ("27.3", false)] {
+        fake_command(
+            bin.path(),
+            "xcrun",
+            &format!(r#"echo '{{"runtimes":[{{"platform":"iOS","version":"{version}"}}]}}'"#),
+        );
+        let ran = clean("sh")
+            .arg(script("mac-runner.sh"))
+            .arg("27")
+            .env("PATH", path_with(bin.path()))
+            .env("RUNNER_TOOL_CACHE", room.path())
+            .env("GITHUB_WORKSPACE", room.path())
+            .output()
+            .unwrap();
+        assert!(!ran.status.success());
+        let told = String::from_utf8(ran.stdout).unwrap();
+        assert!(told.contains("Apple シリコン"), "{told}");
+        assert_eq!(
+            told.contains("シミュレーターがありません"),
+            missing,
+            "{told}"
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -1000,7 +1090,7 @@ fn phone_screens_after_one_that_ended_the_app_are_still_tested() {
     let ios = room.path().join("crates/mobile/ios");
     std::fs::create_dir_all(&ios).unwrap();
     std::fs::create_dir_all(room.path().join("data/tmp")).unwrap();
-    for name in ["simulator.sh", "simulator-test.sh"] {
+    for name in ["simulator.sh", "simulator-test.sh", "least"] {
         std::fs::copy(script("../crates/mobile/ios").join(name), ios.join(name)).unwrap();
     }
     fake_command(
@@ -1016,7 +1106,7 @@ printf 'Test w5hk8d\nTook 0.10 w5hk8d\nNavigation times: %s\n' "$SIMCTL_CHILD_MA
         bin.path(),
         "xcrun",
         r#"case "$*" in
-  *"list devices"*) echo '{"devices":{"x.iOS-27-0":[{"name":"iPhone","udid":"m5zx82"}]}}' ;;
+  *"list devices"*) echo '{"devices":{"x.iOS-27-3":[{"name":"iPhone","udid":"m5zx82"}]}}' ;;
   *get_app_container*) echo "$PWD/data" ;;
   *"simctl launch"*) app > navigation.log 2> navigation-errors.log & echo "app: $!" ;;
 esac"#,

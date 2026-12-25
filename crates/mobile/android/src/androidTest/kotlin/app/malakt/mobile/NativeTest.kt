@@ -3121,6 +3121,63 @@ open class NativeTest : Screens() {
         until { ask(native("plugin", "command" to "list")).rows("packages").first().optBoolean("enabled") }
     }
 
+    private fun takeOffered(): String {
+        havePc()
+        stage("offer")
+        await("take-yes")
+        return m.profile
+    }
+
+    private fun taken(far: String) {
+        until { !m.mirrored && !m.locked && m.profiles.text(m.profile) == "g6r1nxkd" && m.layers.stack.isEmpty() && !m.taker.busy }
+        val own = m.profile
+        assertTrue(CAT in ask(screen("list", "scope" to "all")).toString())
+        assertEquals("r5vbn8qk", m.connections.read("option.claude.$own")?.token)
+        assertFalse(m.profiles.has(far))
+        on { selectProfile(mine) }
+        until { m.profile == mine && !m.locked }
+        on { forgetProfile(own) }
+    }
+
+    private fun leftOnThePc(far: String) {
+        until { stage("refused").getBoolean("refused") }
+        until { m.layers.stack.isEmpty() && !m.taker.busy }
+        assertTrue(m.mirrored)
+        assertEquals(far, m.profile)
+    }
+
+    @Test fun aProfileOfThePcIsTakenByThePhone() {
+        val far = takeOffered()
+        capture("take")
+        tap("take-yes")
+        taken(far)
+    }
+
+    @Test fun aRefusedProfileStaysOnThePc() {
+        val far = takeOffered()
+        tap("take-no")
+        leftOnThePc(far)
+    }
+
+    @Test fun aProfileStoppedOnItsWayStaysOnThePc() {
+        val far = takeOffered()
+        stage("hold")
+        try {
+            tap("take-yes")
+            await("take-stop")
+            capture("take-running")
+            tap("take-stop")
+            leftOnThePc(far)
+        } finally { stage("go") }
+    }
+
+    @Test fun aProfileIsTakenAfterTheConnectionIsLost() {
+        val far = takeOffered()
+        stage("drop")
+        tap("take-yes")
+        taken(far)
+    }
+
     @Test fun aPhoneThatOnlyReadsHasNothingToWriteWith() {
         havePc()
         on { window.go(Place("list", "all")) }
