@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 struct Rule {
     name: &'static str,
+    places: &'static [&'static str],
     goes_to: &'static str,
     words: &'static [&'static str],
     allowed: &'static [(&'static str, usize)],
@@ -21,6 +22,7 @@ const TYPES_ONLY: [&str; 2] = ["wry::http::", "malakt_caldav::http::Discovery"];
 
 const NETWORK: Rule = Rule {
     name: "通信",
+    places: &SCREENS,
     goes_to: "crates/ai か crates/core",
     words: &[
         "ureq::",
@@ -56,6 +58,7 @@ const NETWORK: Rule = Rule {
 
 const CHATS: Rule = Rule {
     name: "会話の保存",
+    places: &SCREENS,
     goes_to: "crates/core",
     words: &[
         "\"ai.chat\"",
@@ -70,8 +73,79 @@ const CHATS: Rule = Rule {
     allowed: &[("crates/app/src/ai.rs", 18)],
 };
 
+const SAVES: Rule = Rule {
+    name: "タスクとワークスペースの直接の保存",
+    places: &[
+        "crates/app/src",
+        "crates/tui/src",
+        "crates/mobile/src",
+        "crates/mobile/ios",
+        "crates/mobile/android/src/main",
+    ],
+    goes_to: "crates/core/src/act.rs の Act",
+    words: &[
+        ".add_comment(",
+        ".add_comment_with(",
+        ".add_task_in(",
+        ".bulk_apply(",
+        ".comment_with_status(",
+        ".create_local_person(",
+        ".create_person(",
+        ".create_task(",
+        ".create_task_shown(",
+        ".create_workspace(",
+        ".delete_comment(",
+        ".delete_person(",
+        ".delete_task(",
+        ".delete_workspace(",
+        ".import_batch(",
+        ".link_task(",
+        ".move_task(",
+        ".move_workspace(",
+        ".place_workspace(",
+        ".remember_quick(",
+        ".rename_workspace(",
+        ".save_workspace_settings(",
+        ".set_assignee_done(",
+        ".set_assignee_roles(",
+        ".set_comment_pinned(",
+        ".set_comment_resolved(",
+        ".set_person_workspaces(",
+        ".set_primary_workspace(",
+        ".set_repeat(",
+        ".set_repeat_ai(",
+        ".set_status_as(",
+        ".set_task_alerts(",
+        ".set_task_defaults(",
+        ".set_task_order(",
+        ".set_task_pr(",
+        ".set_task_status(",
+        ".set_workspace_date(",
+        ".set_workspace_icon(",
+        ".set_workspace_time_basis(",
+        ".share_person(",
+        ".unlink_task(",
+        ".update_comment(",
+        ".update_person(",
+        ".update_task(",
+    ],
+    allowed: &[
+        ("crates/app/src/ai.rs", 2),
+        ("crates/app/src/ai_tools.rs", 1),
+        ("crates/app/src/pr_times.rs", 1),
+        ("crates/app/src/reminders.rs", 1),
+        ("crates/mobile/src/native/chat.rs", 2),
+        ("crates/mobile/src/native/chat/answer.rs", 1),
+        ("crates/mobile/src/native/chat/app_tools.rs", 1),
+        ("crates/mobile/src/native/chat/jobs.rs", 2),
+        ("crates/mobile/src/native/earlier.rs", 1),
+        ("crates/mobile/src/stage.rs", 2),
+    ],
+};
+
 const PHONE: Rule = Rule {
     name: "スマホの crate の利用",
+    places: &SCREENS,
     goes_to: "crates/core か crates/ai",
     words: &["malakt_mobile::"],
     allowed: &[
@@ -106,6 +180,10 @@ fn count(text: &str, word: &str) -> usize {
             !word.starts_with(joins) || !text[..*at].chars().next_back().is_some_and(joins)
         })
         .count()
+}
+
+fn of_the_store(text: &str) -> String {
+    text.replace("this.", "").replace("self.", "")
 }
 
 fn without_tests(text: &str) -> String {
@@ -143,7 +221,7 @@ fn sources(at: &Path, found: &mut Vec<PathBuf>) {
 
 fn uses(rule: &Rule) -> BTreeMap<String, usize> {
     let mut files = Vec::new();
-    for screen in SCREENS {
+    for screen in rule.places {
         let at = root().join(screen);
         assert!(at.exists(), "{screen} がありません");
         sources(&at, &mut files);
@@ -155,6 +233,7 @@ fn uses(rule: &Rule) -> BTreeMap<String, usize> {
             for types in TYPES_ONLY {
                 text = text.replace(types, "");
             }
+            text = of_the_store(&text);
             let n = rule.words.iter().map(|word| count(&text, word)).sum();
             let name = file.strip_prefix(root()).unwrap().to_string_lossy();
             (n > 0).then(|| (name.replace('\\', "/"), n))
@@ -233,6 +312,11 @@ fn screens_do_not_gain_chat_storage_code() {
 }
 
 #[test]
+fn screens_do_not_gain_direct_saves_of_tasks_and_workspaces() {
+    check(&SAVES);
+}
+
+#[test]
 fn desktop_and_terminal_do_not_gain_uses_of_the_phone_crate() {
     check(&PHONE);
 }
@@ -278,6 +362,8 @@ fn shared_crates_do_not_depend_on_screens() {
 fn the_check_counts_words_outside_tests() {
     let code = "use malakt_ai::http::get;\nfn a() {\n    mcp_http::start();\n    http::get();\n}\n\n#[cfg(test)]\nmod tests {\n    fn b() {\n        http::get();\n    }\n}\n\nfn c() {\n    http::get();\n}\n";
     assert_eq!(count(&without_tests(code), "http::"), 3);
+    let saves = "this.rename_workspace(id, cx);\nself.store.rename_workspace(id, name);\n";
+    assert_eq!(count(&of_the_store(saves), ".rename_workspace("), 1);
     assert_eq!(count("format!(\"ai.chat.{id}\")", "\"ai.chat."), 1);
     assert_eq!(count("OLD_CHAT_SETTING, CHAT_SETTING", "CHAT_SETTING"), 1);
 }

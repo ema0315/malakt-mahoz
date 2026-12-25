@@ -1,5 +1,5 @@
 use gpui_kit::*;
-use malakt_core::{Id, TaskDraft};
+use malakt_core::{act::Act, Id};
 
 use crate::panes::PaneOverlay;
 use malakt_core::view::ListRow;
@@ -607,19 +607,8 @@ impl MainView {
         if ids.is_empty() {
             return false;
         }
-        let made = self.write(cx, |store| {
-            let mut last = None;
-            for id in &ids {
-                let task = store.task(id)?;
-                let mut draft = TaskDraft::from(&task);
-                draft.title = format!("{} のコピー", task.title);
-                last = Some(store.create_task(task.workspace_id.as_deref(), &draft)?.id);
-            }
-            Ok(last)
-        });
-        if let Some(last) = made {
-            self.show_notice(format!("{} 件のタスクを複製しました。", ids.len()).into());
-            self.cursor = last;
+        if let Some(done) = self.act_and_tell(Act::Duplicate { ids }, cx) {
+            self.cursor = done.id;
             self.reveal_cursor(cx);
         }
         true
@@ -687,36 +676,13 @@ impl MainView {
             cx.notify();
             return true;
         }
-        let workspace = self.add_target(cx);
-        let self_today = self.today.clone();
-        let made = self.write(cx, |store| {
-            let mut drafts = Vec::new();
-            for line in &lines {
-                let linked = match line.strip_prefix(malakt_core::tasklink::PREFIX) {
-                    Some(id) => store.task(id).ok(),
-                    None => None,
-                };
-                drafts.push(match linked {
-                    Some(task) => {
-                        let mut draft = TaskDraft::from(&task);
-                        draft.parent_id = None;
-                        draft
-                    }
-                    None => store.new_task_draft(workspace.as_deref(), line, &self_today)?,
-                });
-            }
-            let mut last = None;
-            for draft in &drafts {
-                last = Some(store.create_task_shown(workspace.as_deref(), draft)?);
-            }
-            Ok((drafts.len(), last))
-        });
-        if let Some((count, last)) = made {
-            self.show_notice(format!("{count} 件のタスクを追加しました。").into());
-            self.query.tab = last.as_ref().map_or(malakt_core::view::Tab::Open, |t| {
-                malakt_core::view::tab_of(t, self.self_id.as_deref())
-            });
-            self.cursor = last.map(|t| t.id);
+        let act = Act::Paste {
+            scope: self.add_scope(),
+            lines: lines.into_iter().map(str::to_owned).collect(),
+        };
+        if let Some(done) = self.act_and_tell(act, cx) {
+            self.query.tab = done.tab.unwrap_or(malakt_core::view::Tab::Open);
+            self.cursor = done.id;
             self.reveal_cursor(cx);
         }
         true

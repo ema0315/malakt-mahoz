@@ -657,20 +657,8 @@ impl CalDavSettings {
         let target = self.import_to.clone();
         self.db.update(cx, |db, cx| {
             let store = &mut db.store;
-            let result = store.undo_mark().and_then(|()| match &target {
-                Some(w) => store.import_batch(Some(w), batch),
-                None => {
-                    let w = store.create_workspace(None, provider.name())?;
-                    match store.import_batch(Some(&w.id), batch) {
-                        Ok(report) => Ok(report),
-                        Err(e) => match store.delete_workspace(&w.id) {
-                            Ok(()) => Err(e),
-                            Err(more) => Err(malakt_core::Error::Invalid(format!(
-                                "{e}（作ったワークスペースも消せませんでした。{more}）"
-                            ))),
-                        },
-                    }
-                }
+            let result = store.undo_mark().and_then(|()| {
+                malakt_core::act::import(store, target.as_deref(), provider.name(), batch)
             });
             let marked = store.undo_mark();
             cx.notify();
