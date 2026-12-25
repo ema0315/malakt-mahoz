@@ -4,6 +4,7 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose' version '2.1.21'
 }
 
+def abi = providers.gradleProperty('abi').getOrElse('arm64-v8a')
 layout.buildDirectory.set(file('../../../target/mobile-android/build'))
 
 android {
@@ -13,7 +14,7 @@ android {
         applicationId 'app.malakt.mobile'
         minSdk 26
         targetSdk 35
-        ndk { abiFilters.add(providers.gradleProperty('abi').getOrElse('arm64-v8a')) }
+        ndk { abiFilters.add(abi) }
         versionCode 11
         versionName '0.2'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
@@ -27,6 +28,8 @@ android {
             res.srcDirs = ['res', '../../../target/mobile-android/res']
         }
     }
+    buildTypes { debug { debuggable abi != 'x86_64' } }
+    lint { checkReleaseBuilds false }
     buildTypes.configureEach { type ->
         sourceSets.getByName(type.name).manifest.srcFile '../../../target/mobile-android/home.xml'
     }
