@@ -5,7 +5,7 @@
 ## GitHub Actions は main とスタックだけで動かす
 
 - プルリクエストと、main とスタック以外のブランチでは、ワークフローを起動しない。`on:` に `pull_request` やほかのブランチを足さず、ジョブの `if` で飛ばす形にもしない。ビルドとリントと単体テストは手元のフックで確かめる。
-- `stack-<ID>` に変更が入るたびに、Linux のビルドと単体テストが 1 回走る（`.github/workflows/stack-ci.yml`）。次の変更が入ったら、古い実行は取り消す。リントと OS ごとの確認は main で走る。
+- `stack-<ID>` に変更が入るたびに、Linux のビルドと単体テストが 1 回走る（`.github/workflows/stack-ci.yml`）。`crates/*/tests` はビルドだけを確かめる。次の変更が入ったら、古い実行は取り消す。リントと OS ごとの確認は main で走る。
 - main に入ると、リントと、全部の OS のテストと、Android の画面のテストが走る。次のマージが入ったら、走っている途中の実行も取り消し、最新の main だけを走らせる。落ちたら、次のプルリクエストで直す。
 - iPhone のビルドとテスト（`.github/workflows/ios.yml`）は、iPhone 版か共通部分を変えたマージで走る。実行中のものは取り消さず、待ちは最新の 1 件だけ残る。Mac が割り当てられずに打ち切られたジョブは、`.github/workflows/stack.yml` がやり直す。
 - コミットの前と push の前に、書式・clippy・API の定義・単体テストの確認（`.githooks/verify`。`mise run verify` と同じ）がフックで走る。

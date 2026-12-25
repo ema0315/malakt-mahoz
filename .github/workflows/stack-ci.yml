@@ -21,4 +21,5 @@ jobs:
       - uses: ./.github/actions/setup
       - run: cargo build --workspace --locked
       - run: cargo check -p malakt-mobile --locked
+      - run: cargo test --workspace --locked --no-run
       - run: cargo test --workspace --locked --no-fail-fast --lib --bins
