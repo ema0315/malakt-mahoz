@@ -11,6 +11,7 @@ use malakt_ai::talk::{
     ChatStream, Coordinator, Decision, Host, Message, Rooms, Service, Setup, Start, Tools,
     WaitState, COMPACT,
 };
+use malakt_ai::usage::{self, Tokens};
 use malakt_ai::wire::Media;
 use malakt_ai::{permit, toolbox, tools, Provider, ToolCall};
 use malakt_core::actor::Actor;
@@ -347,6 +348,7 @@ struct Mind {
     homes: Vec<Home>,
     rooms: Arc<Mutex<Store>>,
     jobs: Mutex<HashMap<String, String>>,
+    seats: Mutex<HashMap<String, (Provider, String)>>,
     told: Mutex<HashSet<String>>,
     out: Sender<Msg>,
 }
@@ -374,6 +376,8 @@ impl Host for Mind {
                 seat.provider.label()
             ));
         }
+        let paid = (seat.provider, seat.model.clone());
+        open(&self.seats).insert(start.chat.to_owned(), paid);
         let rules = tools::global_skills(&store, tools::skills_room(None)).map_err(core)?;
         let system = tools::system_prompt_as(Some(&bot), &rules);
         let store = Arc::new(Mutex::new(store));
@@ -424,6 +428,17 @@ impl Host for Mind {
             Err(_) => permit::app_question(&call.name, &call.args),
         };
         (text, None)
+    }
+
+    fn used(&self, chat: &str, tokens: Tokens) {
+        let Some((provider, model)) = open(&self.seats).get(chat).cloned() else {
+            return;
+        };
+        let store = self.store();
+        let kept = store.and_then(|store| usage::charge(&store, provider, &model, &tokens));
+        if let Err(why) = kept {
+            let _ = self.out.send(Msg::Fault(why));
+        }
     }
 
     fn changed(&self, chat: &str, _: u64) {
@@ -507,6 +522,7 @@ impl Minds {
             homes,
             rooms: store.clone(),
             jobs: Mutex::default(),
+            seats: Mutex::default(),
             told: Mutex::default(),
             out,
         });
@@ -847,6 +863,29 @@ mod tests {
         assert_eq!(told.len(), 1);
         assert_eq!(told[0].text, "q7xk2mvp から");
         assert_eq!(told[0].excerpt, "名前は まだ無い。");
+    }
+
+    #[test]
+    fn a_reply_paid_by_an_api_key_is_recorded_and_a_plan_is_not() {
+        let desk = Desk::new();
+        let (out, inbox) = channel();
+        let minds = Minds::new(&desk.db(), Vec::new(), out).unwrap();
+        let tokens = Tokens {
+            input: 30,
+            output: 10,
+            ..Tokens::default()
+        };
+        for (chat, provider) in [("c4", Provider::Claude), ("c5", Provider::OpenCodeGo)] {
+            open(&minds.mind.seats).insert(chat.into(), (provider, "k3v8".into()));
+            minds.mind.used(chat, tokens);
+            minds.mind.used(chat, tokens);
+        }
+        let rows = usage::recorded(&desk.store, "anthropic").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].model.as_str(), rows[0].requests), ("k3v8", 2));
+        assert_eq!((rows[0].input, rows[0].output), (60, 20));
+        assert!(usage::recorded(&desk.store, "opencode").unwrap().is_empty());
+        assert!(inbox.try_recv().is_err());
     }
 
     #[test]
