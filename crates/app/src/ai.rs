@@ -11888,186 +11888,32 @@ impl Session {
             return Self::request_local(this, config, key, request, show, cx).await;
         }
 
-        if let Some(compat) = provider.compat().filter(|c| c.is_agent()) {
+        if let Some(cli) = Cli::of(provider) {
             let Value::String(prompt) = wire::body(Wire::Cursor, &request) else {
-                return Err(format!("{} に渡す文章を作れませんでした", compat.name));
+                return Err(cli.no_prompt());
             };
-            let chars = prompt.chars().count();
-            let (shell, shown, target, chosen) = this
-                .update(cx, |s, cx| {
-                    (
-                        s.agent_shell(cx),
-                        crate::term::profile_label(s.agent_profile.as_deref(), cx),
-                        agents::Target {
-                            provider,
-                            shell: s.agent_profile.clone(),
-                            model: model.to_owned(),
-                        },
-                        s.agent_chosen(model).into_iter().collect::<Vec<_>>(),
-                    )
-                })
-                .map_err(gone)?;
-            let launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
-            let mut turn = malakt_ai::acp::Turn::reply(
-                compat.name,
-                &launch.dir,
-                prompt,
+            let writing = if show { Writing::Screen } else { Writing::Off };
+            let ask = CliAsk {
+                key,
                 model,
-                effort.wire(),
-                chosen,
-            );
-            let mut spec = launch.spec;
-            spec.stdin = Some(turn.opening());
-            spec.display = format!("{} （{shown}、会話 {chars} 文字）", compat.base);
-            if show {
-                this.reach(cx, false, |s, cx| {
-                    if s.streaming.take().is_some() {
-                        cx.notify();
-                    }
-                })
-                .map_err(gone)?;
-            }
-            let program = spec.program.clone();
-            let output = Self::run_command_following(this, spec, None, Some((&mut turn, show)), cx)
-                .await
-                .map_err(|e| malakt_ai::acp::start_failure(compat.name, &program, &e))?;
-            if !turn.listed().is_empty() {
-                let listed = turn.listed().to_vec();
-                cx.update(|cx| agents::learn(&target, listed, cx));
-            }
-            let text = match turn.outcome() {
-                Some(Ok(text)) => text.clone(),
-                Some(Err(error)) => return Err(error.clone()),
-                None => {
-                    return Err(malakt_ai::acp::ended_early(
-                        compat.name,
-                        &clip_tail(output.all.trim(), 2000),
-                    ))
-                }
+                effort,
+                prompt,
+                writing,
             };
-            let reply = wire::parse(Wire::Cursor, &serde_json::json!({ "result": text }))?;
-            if let crate::usage::Billing::Plan(plan) = crate::usage::billing(provider) {
-                cx.update(|cx| crate::usage::used(plan, cx));
-            }
-            return Ok((Wire::Cursor, reply));
+            let value = Self::ask_cli(this, config, cli, ask, cx).await?;
+            return Ok((Wire::Cursor, wire::parse(Wire::Cursor, &value)?));
         }
 
-        if provider == Provider::Cursor {
-            let Value::String(prompt) = wire::body(Wire::Cursor, &request) else {
-                return Err("Cursor に渡す文章を作れませんでした".into());
-            };
-            let loaded = this
-                .update(cx, |s, _| matches!(&s.catalog, Some((Provider::Cursor, _))))
-                .map_err(gone)?;
-            if !loaded {
-                let (config, key) = (config.clone(), key.to_owned());
-                let catalog = cx
-                    .background_executor()
-                    .spawn(async move { malakt_ai::cursor::catalog(&key, &*config.get) })
-                    .await
-                    .map_err(|e| format!("Cursor のモデルの一覧を取得できませんでした。{e}"))?;
-                let catalog = Arc::new(
-                    catalog
-                        .into_iter()
-                        .map(malakt_ai::cursor::catalog_model)
-                        .collect::<Vec<_>>(),
-                );
-                this.update(cx, |s, _| s.catalog = Some((Provider::Cursor, catalog)))
-                    .map_err(gone)?;
-            }
-            let model = this
-                .update(cx, |s, _| s.cursor_cli_model(model))
-                .map_err(gone)?;
-            let program = cx
-                .background_executor()
-                .spawn(async {
-                    let windows = cfg!(windows);
-                    let versions = malakt_ai::cursor::cli_versions_dir(windows, |name| {
-                        std::env::var(name).ok()
-                    });
-                    malakt_ai::cursor::cli_program(
-                        shell::installed,
-                        versions.as_deref(),
-                        malakt_ai::cursor::cli_launcher(windows),
-                    )
-                })
-                .await;
-            if show {
-                this.reach(cx, false, |s, cx| {
-                    if s.streaming.take().is_some() {
-                        cx.notify();
-                    }
-                })
-                .map_err(gone)?;
-            }
-            let mut stream = malakt_ai::cursor::CliStream::default();
-            let spec = cursor_spec(&program, &model, key, prompt)?;
-            let output = Self::run_command_following(this, spec, None, Some((&mut stream, show)), cx)
-                .await
-                .map_err(|e| {
-                    if e.kind() == std::io::ErrorKind::NotFound {
-                        "Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください".to_owned()
-                    } else {
-                        malakt_ai::fault("Cursor の CLI を起動できませんでした。", e)
-                    }
-                })?;
-            if output.code != Some(0) {
-                return Err(malakt_ai::cursor::cli_failure(
-                    output.code,
-                    &clip_tail(output.all.trim(), 2000),
-                ));
-            }
-            let found = stream
-                .result()
-                .cloned()
-                .or_else(|| malakt_ai::cursor::cli_result(&output.stdout));
-            let Some(value) = found else {
-                return Err(malakt_ai::fault(
-                    "Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。",
-                    clip_tail(output.all.trim(), 2000),
-                ));
-            };
-            let reply = wire::parse(Wire::Cursor, &value)?;
-            cx.update(|cx| crate::usage::used(crate::usage::Plan::Cursor, cx));
-            return Ok((Wire::Cursor, reply));
-        }
-
-        let endpoint: Endpoint = match provider.catalog_url() {
-            Some(url) => {
-                let cached = this
-                    .read_with(cx, |s, _| {
-                        s.catalog
-                            .as_ref()
-                            .filter(|(p, _)| *p == provider)
-                            .map(|(_, c)| c.clone())
-                    })
-                    .map_err(gone)?;
-                let catalog = match cached {
-                    Some(catalog) => catalog,
-                    None => {
-                        let config = config.clone();
-                        let catalog = Arc::new(
-                            cx.background_executor()
-                                .spawn(async move { fetch_catalog(&config, url) })
-                                .await?,
-                        );
-                        this.update(cx, |s, _| s.catalog = Some((provider, catalog.clone())))
-                            .map_err(gone)?;
-                        catalog
-                    }
-                };
-                provider::opencode_endpoint(&catalog, model, effort, key, conversation)?
-            }
-            None if chatgpt::Account::from_secret(key).is_some() => {
-                let config = config.clone();
-                let token = cx
-                    .background_executor()
-                    .spawn(async move { chatgpt::access_token(&*config.keys, &*config.form) })
-                    .await?;
-                chatgpt::endpoint(&token)
-            }
-            None => provider::endpoint(provider, model, key)?,
-        };
+        let endpoint = Self::service_endpoint(
+            this,
+            config,
+            provider,
+            key,
+            (model, effort),
+            conversation,
+            cx,
+        )
+        .await?;
         request.fallbacks = endpoint.fallbacks;
         request.prefix_ttl = endpoint.prefix_ttl;
         request.plan = endpoint.plan;
@@ -12111,18 +11957,221 @@ impl Session {
         let mut reply = wire::parse(wire, &response)?;
         reply.used = malakt_ai::usage::tokens(wire, &response)
             .map(|t| t.input + t.output + t.cache_read + t.cache_write);
-        match crate::usage::billing(provider) {
-            crate::usage::Billing::Api(service) => {
-                if let Some(tokens) = malakt_ai::usage::tokens(wire, &response) {
-                    cx.update(|cx| crate::usage::record(service, model, tokens, cx));
-                }
-            }
-            crate::usage::Billing::Plan(plan) => {
-                cx.update(|cx| crate::usage::used(plan, cx));
-            }
-            crate::usage::Billing::Free => {}
-        }
+        cx.update(|cx| count_use(provider, model, wire, &response, cx));
         Ok((wire, reply))
+    }
+
+    async fn ask_cli(
+        this: &Live,
+        config: &AiConfig,
+        cli: Cli,
+        ask: CliAsk<'_>,
+        cx: &mut AsyncApp,
+    ) -> Result<Value, String> {
+        let (provider, value) = match cli {
+            Cli::Acp(provider, compat) => (
+                provider,
+                Self::ask_acp(this, provider, compat, ask, cx).await?,
+            ),
+            Cli::Cursor => (
+                Provider::Cursor,
+                Self::ask_cursor(this, config, ask, cx).await?,
+            ),
+        };
+        wire::parse(Wire::Cursor, &value)?;
+        if let crate::usage::Billing::Plan(plan) = crate::usage::billing(provider) {
+            cx.update(|cx| crate::usage::used(plan, cx));
+        }
+        Ok(value)
+    }
+
+    async fn ask_acp(
+        this: &Live,
+        provider: Provider,
+        compat: &'static Compat,
+        ask: CliAsk<'_>,
+        cx: &mut AsyncApp,
+    ) -> Result<Value, String> {
+        let CliAsk {
+            model,
+            effort,
+            prompt,
+            writing,
+            ..
+        } = ask;
+        let chars = prompt.chars().count();
+        let (shell, shown, target, chosen) = this
+            .update(cx, |s, cx| {
+                (
+                    s.agent_shell(cx),
+                    crate::term::profile_label(s.agent_profile.as_deref(), cx),
+                    agents::Target {
+                        provider,
+                        shell: s.agent_profile.clone(),
+                        model: model.to_owned(),
+                    },
+                    s.agent_chosen(model).into_iter().collect::<Vec<_>>(),
+                )
+            })
+            .map_err(gone)?;
+        let launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
+        let mut turn = malakt_ai::acp::Turn::reply(
+            compat.name,
+            &launch.dir,
+            prompt,
+            model,
+            effort.wire(),
+            chosen,
+        );
+        let mut spec = launch.spec;
+        spec.stdin = Some(turn.opening());
+        spec.display = format!("{} （{shown}、会話 {chars} 文字）", compat.base);
+        writing.clear(this, cx)?;
+        let program = spec.program.clone();
+        let output = Self::run_command_following(this, spec, None, Some((&mut turn, writing)), cx)
+            .await
+            .map_err(|e| malakt_ai::acp::start_failure(compat.name, &program, &e))?;
+        if !turn.listed().is_empty() {
+            let listed = turn.listed().to_vec();
+            cx.update(|cx| agents::learn(&target, listed, cx));
+        }
+        let text = match turn.outcome() {
+            Some(Ok(text)) => text.clone(),
+            Some(Err(error)) => return Err(error.clone()),
+            None => {
+                return Err(malakt_ai::acp::ended_early(
+                    compat.name,
+                    &clip_tail(output.all.trim(), 2000),
+                ))
+            }
+        };
+        Ok(serde_json::json!({ "result": text }))
+    }
+
+    async fn ask_cursor(
+        this: &Live,
+        config: &AiConfig,
+        ask: CliAsk<'_>,
+        cx: &mut AsyncApp,
+    ) -> Result<Value, String> {
+        let CliAsk {
+            key,
+            model,
+            prompt,
+            writing,
+            ..
+        } = ask;
+        let loaded = this
+            .update(cx, |s, _| matches!(&s.catalog, Some((Provider::Cursor, _))))
+            .map_err(gone)?;
+        if !loaded {
+            let (config, key) = (config.clone(), key.to_owned());
+            let catalog = cx
+                .background_executor()
+                .spawn(async move { malakt_ai::cursor::catalog(&key, &*config.get) })
+                .await
+                .map_err(|e| format!("Cursor のモデルの一覧を取得できませんでした。{e}"))?;
+            let catalog = Arc::new(
+                catalog
+                    .into_iter()
+                    .map(malakt_ai::cursor::catalog_model)
+                    .collect::<Vec<_>>(),
+            );
+            this.update(cx, |s, _| s.catalog = Some((Provider::Cursor, catalog)))
+                .map_err(gone)?;
+        }
+        let model = this
+            .update(cx, |s, _| s.cursor_cli_model(model))
+            .map_err(gone)?;
+        let program = cx
+            .background_executor()
+            .spawn(async {
+                let windows = cfg!(windows);
+                let versions =
+                    malakt_ai::cursor::cli_versions_dir(windows, |name| std::env::var(name).ok());
+                malakt_ai::cursor::cli_program(
+                    shell::installed,
+                    versions.as_deref(),
+                    malakt_ai::cursor::cli_launcher(windows),
+                )
+            })
+            .await;
+        writing.clear(this, cx)?;
+        let mut stream = malakt_ai::cursor::CliStream::default();
+        let spec = cursor_spec(&program, &model, key, prompt)?;
+        let output = Self::run_command_following(this, spec, None, Some((&mut stream, writing)), cx)
+            .await
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    "Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください".to_owned()
+                } else {
+                    malakt_ai::fault("Cursor の CLI を起動できませんでした。", e)
+                }
+            })?;
+        if output.code != Some(0) {
+            return Err(malakt_ai::cursor::cli_failure(
+                output.code,
+                &clip_tail(output.all.trim(), 2000),
+            ));
+        }
+        let found = stream
+            .result()
+            .cloned()
+            .or_else(|| malakt_ai::cursor::cli_result(&output.stdout));
+        let Some(value) = found else {
+            return Err(malakt_ai::fault(
+                "Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。",
+                clip_tail(output.all.trim(), 2000),
+            ));
+        };
+        Ok(value)
+    }
+
+    async fn service_endpoint(
+        this: &Live,
+        config: &AiConfig,
+        provider: Provider,
+        key: &str,
+        (model, effort): (&str, Effort),
+        conversation: &str,
+        cx: &mut AsyncApp,
+    ) -> Result<Endpoint, String> {
+        Ok(match provider.catalog_url() {
+            Some(url) => {
+                let cached = this
+                    .read_with(cx, |s, _| {
+                        s.catalog
+                            .as_ref()
+                            .filter(|(p, _)| *p == provider)
+                            .map(|(_, c)| c.clone())
+                    })
+                    .map_err(gone)?;
+                let catalog = match cached {
+                    Some(catalog) => catalog,
+                    None => {
+                        let config = config.clone();
+                        let catalog = Arc::new(
+                            cx.background_executor()
+                                .spawn(async move { fetch_catalog(&config, url) })
+                                .await?,
+                        );
+                        this.update(cx, |s, _| s.catalog = Some((provider, catalog.clone())))
+                            .map_err(gone)?;
+                        catalog
+                    }
+                };
+                provider::opencode_endpoint(&catalog, model, effort, key, conversation)?
+            }
+            None if chatgpt::Account::from_secret(key).is_some() => {
+                let config = config.clone();
+                let token = cx
+                    .background_executor()
+                    .spawn(async move { chatgpt::access_token(&*config.keys, &*config.form) })
+                    .await?;
+                chatgpt::endpoint(&token)
+            }
+            None => provider::endpoint(provider, model, key)?,
+        })
     }
 
     async fn request_local(
@@ -12274,6 +12323,18 @@ impl Session {
         }
     }
 
+    fn confirmation_text(&self, call: &ToolCall, cx: &App) -> String {
+        let name = call.name.as_str();
+        if name == crate::term::bot::TOOL {
+            return crate::term::bot::confirmation_text(&call.args, cx);
+        }
+        if crate::ai_tools::is_app_tool(name) {
+            return crate::ai_tools::confirmation_text(name, &call.args);
+        }
+        let store = &self.db.read(cx).store;
+        tools::confirmation_text(store, name, &call.args, &self.turn_shell)
+    }
+
     async fn call_tool(
         this: &Live,
         config: &AiConfig,
@@ -12361,18 +12422,7 @@ impl Session {
         if let Some(conv) = relay.filter(|_| confirm) {
             let text = this
                 .read_with(cx, |s, cx| {
-                    let text = if name == crate::term::bot::TOOL {
-                        crate::term::bot::confirmation_text(&call.args, cx)
-                    } else if app_tool {
-                        crate::ai_tools::confirmation_text(name, &call.args)
-                    } else {
-                        tools::confirmation_text(
-                            &s.db.read(cx).store,
-                            name,
-                            &call.args,
-                            &s.turn_shell,
-                        )
-                    };
+                    let text = s.confirmation_text(call, cx);
                     Ok::<_, String>(format!("{}: {text}", s.current_bot(cx)?.name))
                 })
                 .map_err(gone)?;
@@ -12414,20 +12464,8 @@ impl Session {
                     if s.pending.as_ref().is_some_and(Pending::waited) {
                         return None;
                     }
-                    let text = if name == crate::term::bot::TOOL {
-                        crate::term::bot::confirmation_text(&call.args, cx)
-                    } else if app_tool {
-                        crate::ai_tools::confirmation_text(name, &call.args)
-                    } else {
-                        tools::confirmation_text(
-                            &s.db.read(cx).store,
-                            name,
-                            &call.args,
-                            &s.turn_shell,
-                        )
-                    };
                     s.pending = Some(Pending {
-                        text: text.into(),
+                        text: s.confirmation_text(call, cx).into(),
                         shell: name == tools::RUN_SHELL,
                         tool: name.to_owned(),
                         answer: tx,
@@ -12453,6 +12491,17 @@ impl Session {
             let id = *id;
             cx.update(|cx| crate::term::shared(cx).update(cx, |terms, cx| terms.lend(id, cx)));
         }
+        Self::run_tool(this, config, call, instructed, cx).await
+    }
+
+    async fn run_tool(
+        this: &Live,
+        config: &AiConfig,
+        call: &ToolCall,
+        instructed: bool,
+        cx: &mut AsyncApp,
+    ) -> Result<Result<String, ToolError>, String> {
+        let name = call.name.as_str();
         let failed = |e: String| Ok(Err(ToolError::Failed(e)));
         let tracking = this
             .read_with(cx, |s, _| {
@@ -12503,7 +12552,7 @@ impl Session {
                 Err(e) => failed(e),
             };
         }
-        if plugin_reads.is_some() {
+        if cx.update(|cx| crate::plugins::plugin_tool(name, cx).is_some()) {
             let started = cx.update(|cx| crate::plugins::run_tool_from_ai(name, &call.args, cx));
             return match started {
                 Ok(answer) => match answer.recv().await {
@@ -13179,7 +13228,7 @@ impl Session {
         this: &Live,
         spec: Spec,
         limit: Option<std::time::Duration>,
-        mut follow: Option<(&mut dyn malakt_ai::shell::Follow, bool)>,
+        mut follow: Option<(&mut dyn malakt_ai::shell::Follow, Writing)>,
         cx: &mut AsyncApp,
     ) -> std::io::Result<Output> {
         let dropped = || std::io::Error::other("チャットが閉じられました");
@@ -13245,13 +13294,11 @@ impl Session {
                     match event {
                         shell::Event::Stdout(line) => {
                             let logged = match follow.as_mut() {
-                                Some((stream, show)) => {
+                                Some((stream, writing)) => {
                                     let before = stream.shown().len();
                                     let logged = stream.line(&line);
-                                    if *show && stream.shown().len() != before {
-                                        s.streaming = Some(stream.shown().to_owned())
-                                            .filter(|text| !text.is_empty());
-                                        shown = true;
+                                    if stream.shown().len() != before {
+                                        shown |= writing.show(stream.shown(), s);
                                     }
                                     for write in stream.take_writes() {
                                         if let Err(e) = handle.write_line(&write) {
@@ -13317,6 +13364,79 @@ impl Session {
             ));
         }
         Ok(output.finish())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Cli {
+    Acp(Provider, &'static Compat),
+    Cursor,
+}
+
+impl Cli {
+    fn of(provider: Provider) -> Option<Self> {
+        match provider.compat().filter(|c| c.is_agent()) {
+            Some(compat) => Some(Self::Acp(provider, compat)),
+            None => (provider == Provider::Cursor).then_some(Self::Cursor),
+        }
+    }
+
+    fn no_prompt(self) -> String {
+        let name = match self {
+            Self::Acp(_, compat) => compat.name,
+            Self::Cursor => "Cursor",
+        };
+        format!("{name} に渡す文章を作れませんでした")
+    }
+}
+
+struct CliAsk<'a> {
+    key: &'a str,
+    model: &'a str,
+    effort: Effort,
+    prompt: String,
+    writing: Writing,
+}
+
+enum Writing {
+    Off,
+    Screen,
+}
+
+impl Writing {
+    fn clear(&self, this: &Live, cx: &mut AsyncApp) -> Result<(), String> {
+        if matches!(self, Self::Off) {
+            return Ok(());
+        }
+        this.reach(cx, false, |s, cx| {
+            if s.streaming.take().is_some() {
+                cx.notify();
+            }
+        })
+        .map_err(gone)
+    }
+
+    fn show(&mut self, text: &str, session: &mut Session) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Screen => {
+                session.streaming = Some(text.to_owned()).filter(|text| !text.is_empty());
+                true
+            }
+        }
+    }
+}
+
+fn count_use(provider: Provider, model: &str, wire: Wire, response: &Value, cx: &mut App) {
+    use crate::usage::{self, Billing};
+    match usage::billing(provider) {
+        Billing::Api(service) => {
+            if let Some(tokens) = malakt_ai::usage::tokens(wire, response) {
+                usage::record(service, model, tokens, cx);
+            }
+        }
+        Billing::Plan(plan) => usage::used(plan, cx),
+        Billing::Free => {}
     }
 }
 
