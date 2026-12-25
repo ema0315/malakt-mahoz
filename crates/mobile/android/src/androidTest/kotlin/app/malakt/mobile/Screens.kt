@@ -162,7 +162,7 @@ abstract class Screens {
         done()
     }
 
-    protected fun ready() {
+    protected fun ready() = took.count("ready") {
         until { m.locked || m.working == 0 && m.reading == 0 && m.stamp > 0 && m.layers.stack.none { it.leaving } }
         ui.waitForIdle()
     }
