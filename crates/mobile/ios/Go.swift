@@ -57,7 +57,8 @@ extension Mobile {
         if done.has("readPr"), !mirrored { readPr(done.text("readPr")) }
     }
 
-    func go(_ to: Record) {
+    func go(_ to: Record, _ at: Window? = nil) {
+        let window = at ?? self.window
         let id = to.selfID
         switch to.text("go") {
         case "task":
@@ -81,7 +82,7 @@ extension Mobile {
         case "bot": if to.flag("here") { window.swap(Place("bot", id)) } else { window.go(Place("bot", id)) }
         case "bot_settings":
             window.go(Place("bot", id))
-            talk(id).page = "settings"
+            talk(id, window).page = "settings"
         case "home": window.go(Place("home"))
         case "close_task": window.task = ""
         case "list": window.go(Place("list", to.text("scope")))

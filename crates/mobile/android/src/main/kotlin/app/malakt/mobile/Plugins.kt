@@ -47,13 +47,14 @@ private suspend fun <T> Mobile.stagedPlugin(context: Context, tree: Uri, use: su
     val root = File(cache, UUID.randomUUID().toString()).canonicalFile
     suspend fun copy(name: String) = withContext(Dispatchers.IO) {
         val to = File(root, name).canonicalFile
-        require(to.path.startsWith(root.path + "/")) { "plugin.toml の Wasm の場所を開けません" }
+        require(to.path.startsWith(root.path + "/")) { "plugin.toml にあるファイルの場所を開けません" }
         to.parentFile?.mkdirs()
         checkNotNull(context.contentResolver.openInputStream(treeFile(context, tree, name))).use { from -> to.outputStream().use { from.copyTo(it) } }
     }
     try {
         copy("plugin.toml")
-        copy(send(native("plugin", "command" to "module_path", "values" to json("path" to root.absolutePath))).text("wasm").removePrefix("./"))
+        val files = send(native("plugin", "command" to "module_path", "values" to json("path" to root.absolutePath))).strings("files")
+        for (file in files) copy(file.removePrefix("./"))
         return use(root)
     } finally { root.deleteRecursively() }
 }

@@ -1288,6 +1288,35 @@ open class NativeTest {
         capture("offer-after")
     }
 
+    @Test fun aBotMovesOnlyTheWindowItWasAskedIn() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, CAT)
+        val talk = m.talk(bot)
+        tap("choice:見当がつかぬ")
+        on { addWindow(Place("timer")) }
+        until { m.windows.first().place == Place("list", "all") }
+        until { !talk.running }
+        assertEquals(Place("timer"), m.window.place)
+    }
+
+    @Test fun twoSettingsOfAModelChangedTogetherBothStay() {
+        answering("cat")
+        lateinit var served: Served
+        on {
+            served = Seat(this).served()
+            listModels(served.own, true)
+        }
+        until { m.listed(served.own)?.busy == false }
+        val knobs = listOf("q7xk2m", "t4hz9w").map { json("id" to it, "value" to "b8nq3v") }
+        on {
+            listed(served.own)!!.knobs = mapOf(served.model to knobs)
+            for (knob in knobs) tune(served, knob.text("id"), "c5drx9")
+        }
+        until { m.knobs(served).all { it.text("value") == "c5drx9" } }
+    }
+
     @Test fun reactionsOfTheBotAndTheUserAreShownAndKept() {
         answering("react")
         val bot = m.base.text("mainBotId")
@@ -1673,10 +1702,19 @@ open class NativeTest {
         val text = "document.getElementById('page')?.contentDocument?.querySelector('[data-md]')"
         until { told("location.pathname") == "\"/.edit/\"" && told("!!$text?.closest('[contenteditable=true]')") == "true" }
         capture("artifact-direct")
+        told("{ const at = $text; at.textContent = 't8mz4q'; at.dispatchEvent(new Event('input', { bubbles: true })) } ''")
+        until { "t8mz4q" in m.drafts["direct:$id"] }
+        on { window.go(Place()) }
+        ui.activityRule.scenario.recreate()
+        on { window.go(Place("artifact", id)) }
+        expectPage(CAT)
+        tap("edit-artifact")
+        until { "t8mz4q" in told("$text?.textContent") }
         told("{ const at = $text; at.textContent = 'k92cvb'; at.dispatchEvent(new Event('input', { bubbles: true })) } ''")
         told("document.getElementById('save').click()")
         until { "k92cvb" in ask(native("edit", "kind" to "artifact", "id" to id)).obj("values").text("body") }
         expectPage("k92cvb")
+        until { m.drafts["direct:$id"].isEmpty() }
     }
 
     @Test fun aPageSendsOnlyWhereItIsAllowed() {

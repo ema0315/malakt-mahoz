@@ -668,6 +668,8 @@ struct Branch: Equatable {
         }
     }
 
+    private var home: Window? { m.windows.first { window in m.talks.contains { $0.value === self && $0.key.hasPrefix("\(window.key).") } } }
+
     private func settle(_ approve: Bool) async throws {
         let github = try m.github.values()
         let done = try await m.send(native("review_proposal", ["id": id, "bot": bot, "expected": pending, "approve": approve, "values": github.merging(["id": id]) { _, next in next }]))
@@ -676,7 +678,7 @@ struct Branch: Equatable {
         try await read()
         if output.contains("\"ticket\""), let last = history.last(where: { $0.text("kind") == "tools" }) { opened.append(last.int("at")) }
         try await m.load()
-        if let next = done.maybe("go") { m.go(next) }
+        if let next = done.maybe("go"), let home { m.go(next, home) }
         for job in done.rows("jobs") { m.arrange(job.selfID, comment: job.flag("comment")) }
     }
 }

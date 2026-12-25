@@ -383,10 +383,18 @@ impl Action {
                         }
                     }
                 }
-                for (title, at) in clock_ends(s)? {
+                for ClockEnd {
+                    owner,
+                    title,
+                    field,
+                    at,
+                } in clock_ends(s)?
+                {
                     if at > now_ms() {
                         upcoming.push(json!({
-                            "id":format!("clock-{at}"),"title":title,"at":(at + 999) / 1000
+                            "id":format!("clock-{at}"),"title":title,"at":(at + 999) / 1000,
+                            "chime":chime_id(owner, at),"owner":owner,"field":field,
+                            "sound":crate::studio::sound_name(s, owner, field)?
                         }));
                     }
                 }
@@ -698,7 +706,7 @@ fn save_settings(s: &mut Store, mut values: Values, before: &Values) -> Result<(
 pub(crate) fn base(s: &Store) -> Result<Value> {
     let main = s.main_ai_bot()?;
     let on = |key: &str| -> Result<bool> { Ok(s.setting(key)?.as_deref() == Some("1")) };
-    let ends = clock_ends(s)?.into_iter().map(|(_, at)| at).min();
+    let ends = clock_ends(s)?.into_iter().map(|end| end.at).min();
     Ok(json!({
         "clockAt":ends,
         "services":chat::services::listed(s).map_err(|e| invalid(&format!("{e:#}")))?,"agentAt":chat::agent::at(s).map_err(|e| invalid(&format!("{e:#}")))?,"jobs":chat::jobs(s)?,"autoLock":lock::phone_auto_after(s)?,
@@ -1050,39 +1058,76 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
     Ok(id.unwrap_or_default().into())
 }
 
-fn clock_ends(s: &Store) -> Result<Vec<(String, i64)>> {
+struct ClockEnd {
+    owner: malakt_core::face::Owner,
+    title: String,
+    field: &'static str,
+    at: i64,
+}
+
+fn clock_ends(s: &Store) -> Result<Vec<ClockEnd>> {
+    use malakt_core::face::Owner;
     let (timer, pomo) = (s.timer_state()?, s.pomodoro_timer()?);
     let countdown = timer.mode == timer::Mode::Countdown;
     let timer = timer.ends_at().filter(|_| countdown);
     let ends = [
-        ("タイマー".to_owned(), timer),
-        (pomo.phase.label().to_owned(), pomo.ends_at()),
+        (Owner::Timer, "タイマー", "sound", timer),
+        (
+            Owner::Pomodoro,
+            pomo.phase.label(),
+            end_field(pomo.phase.is_break()),
+            pomo.ends_at(),
+        ),
     ];
-    let running = ends.into_iter().filter_map(|(name, at)| Some((name, at?)));
-    Ok(running
-        .map(|(name, at)| (format!("{name}が終わりました"), at))
-        .collect())
+    let running = ends.into_iter().filter_map(|(owner, name, field, at)| {
+        Some(ClockEnd {
+            owner,
+            title: format!("{name}が終わりました"),
+            field,
+            at: at?,
+        })
+    });
+    Ok(running.collect())
 }
 
-fn chime(s: &Store, timer: &timer::Timer, pomo: &pomodoro::Timer, now: i64) -> Result<Value> {
+fn chimes(s: &Store, timer: &timer::Timer, pomo: &pomodoro::Timer, now: i64) -> Result<Vec<Value>> {
     use malakt_core::face::Owner;
     let rested = pomo.last_ended.is_some_and(pomodoro::Phase::is_break);
-    let field = if rested { "break_sound" } else { "sound" };
     let ends = [
         (Owner::Timer, "sound", timer.ended_at),
-        (Owner::Pomodoro, field, pomo.ended_at),
+        (Owner::Pomodoro, end_field(rested), pomo.ended_at),
     ];
+    let mut made = Vec::new();
     for (owner, field, at) in ends {
-        let style = s.clock_style(owner)?;
-        let key = match field {
-            "sound" => style.sound,
-            _ => style.break_sound,
+        let Some(at) = at.filter(|at| now - at < CHIME_MS) else {
+            continue;
         };
-        if let Some(at) = at.filter(|at| now - at < CHIME_MS && !key.is_empty()) {
-            return Ok(json!({"id":format!("{}:{at}", owner.key()),"owner":owner,"field":field}));
+        if !end_sound(s, owner, field)?.is_empty() {
+            made.push(json!({
+                "id":chime_id(owner, at),"owner":owner,"field":field
+            }));
         }
     }
-    Ok(Value::Null)
+    Ok(made)
+}
+
+fn chime_id(owner: malakt_core::face::Owner, at: i64) -> String {
+    format!("{}:{at}", owner.key())
+}
+
+fn end_field(rest: bool) -> &'static str {
+    match rest {
+        true => "break_sound",
+        false => "sound",
+    }
+}
+
+pub(crate) fn end_sound(s: &Store, owner: malakt_core::face::Owner, field: &str) -> Result<String> {
+    let style = s.clock_style(owner)?;
+    Ok(match field {
+        "break_sound" => style.break_sound,
+        _ => style.sound,
+    })
 }
 
 fn clock(
@@ -1172,7 +1217,7 @@ fn clock(
         "seconds":seconds,"progress":timer.progress(at),"focusProgress":pomo.progress(at),"focusSeconds":focus_seconds,
         "kanji":glyphs(seconds),"focusKanji":glyphs(focus_seconds),"status":status,"run":timer.run().as_str(),
         "length":timer.length,"style":look(Owner::Timer)?,"focusStyle":look(Owner::Pomodoro)?,
-        "chime":chime(s, &timer, &pomo, at)?,
+        "chimes":chimes(s, &timer, &pomo, at)?,
         "rounds":rounds,"done":pomo.done,"focusRun":pomo.run().as_str(),
         "phase":pomo.phase.label(),"task":pomo.task_id,"focus":pomodoro::clock_label(pomo.remaining_ms(at)),
         "active":pomo.running(),"timer":timer.label(at),"running":timer.running(),"mode":timer.mode.as_str()}),

@@ -587,10 +587,9 @@ pub(super) fn heard(turn: &super::Turn, reply: Option<&str>, note: Option<&str>)
         if work.turn != turn.number() {
             return None;
         }
-        let told: Vec<Later> = work
-            .later
-            .extract_if(.., |one| one.wait == Wait::Told)
-            .collect();
+        let ready = work.later.iter().take_while(|one| one.wait == Wait::Told);
+        let ready = ready.count();
+        let told: Vec<Later> = work.later.drain(..ready).collect();
         if told.is_empty() {
             work.open &= reply.is_none();
             return None;
