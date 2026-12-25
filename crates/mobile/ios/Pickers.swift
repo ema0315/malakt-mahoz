@@ -1192,10 +1192,10 @@ private struct ChangeStatus: View {
 
     private func send() {
         let key = "status:\(id)"
-        m.act("status", ["id": id, "status": next, "body": m.drafts[key]]) { _ in
+        m.act("status", ["id": id, "status": next, "body": m.drafts[key]]) { done in
             m.drafts[key] = ""
             m.layers.close(layer)
-            m.arrange(id, comment: true)
+            m.said(id, done)
         }
     }
 }

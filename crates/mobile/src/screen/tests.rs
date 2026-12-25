@@ -350,6 +350,24 @@ fn comments_are_written_pinned_and_resolved_on_the_task() {
 }
 
 #[test]
+fn a_comment_that_names_a_bot_calls_it_with_or_without_a_change_of_the_status() {
+    let mut s = store();
+    let bot = s.create_ai_bot("m2c7yd", "").unwrap().id;
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    let body = "@m2c7yd 名前はまだ無い。";
+    for ask in [
+        json!({"act":"comment","id":id,"body":body}),
+        json!({"act":"comment","id":id,"body":body,"status":"completed"}),
+        json!({"act":"status","id":id,"body":body,"status":"needs_action"}),
+    ] {
+        let said = act(&mut s, ask);
+        assert_eq!(said["calls"], json!([bot]));
+        let made = s.comment(said["id"].as_str().unwrap()).unwrap();
+        assert_eq!((made.body.as_str(), made.task_id), (body, id.clone()));
+    }
+}
+
+#[test]
 fn a_task_moves_between_workspaces_and_shows_in_the_linked_one() {
     let mut s = store();
     let from = s.create_workspace(None, "q7xk2m").unwrap().id;
