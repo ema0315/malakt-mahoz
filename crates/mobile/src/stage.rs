@@ -94,6 +94,7 @@ struct Open {
 }
 
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
+static OFFERS: AtomicUsize = AtomicUsize::new(1);
 
 fn held<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
     it.lock().unwrap_or_else(PoisonError::into_inner)
@@ -238,7 +239,8 @@ pub fn run(what: &str) -> Result<Value> {
     }
     match what {
         "offer" => {
-            *held(&desk.offer) = json!({"turn": malakt_core::now_ms(), "name": PROFILE});
+            *held(&desk.offer) =
+                json!({"turn": OFFERS.fetch_add(1, Ordering::SeqCst), "name": PROFILE});
             desk.refused.store(false, Ordering::SeqCst);
             host.tell(&json!({"event": "offer", "offer": *held(&desk.offer)}));
             return Ok(json!({}));
