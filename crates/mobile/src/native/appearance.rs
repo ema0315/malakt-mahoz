@@ -156,7 +156,7 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
             "theme":t.mode.unwrap_or("system"),"density":if t.compact { "compact" } else { "standard" },
             "Scene":t.scene.unwrap_or_default(),"Clear":t.clear.to_string(),"Blur":t.blur.to_string(),
             "Accent":t.accent.unwrap_or_default(),"Light":t.light.unwrap_or_default(),"Dark":t.dark.unwrap_or_default(),
-            "Float":t.scene.is_some().to_string(),"Feel":t.feel.unwrap_or_default(),"Cards":"false",
+            "Font":"","Float":t.scene.is_some().to_string(),"Feel":t.feel.unwrap_or_default(),"Cards":"false",
             "Layouts":if t.scene.is_some(){"float"}else{"overlay"}
             }
         }));
@@ -264,8 +264,6 @@ pub(super) fn save_presets(s: &mut Store, v: &mut Values, old: &Values) -> Resul
             .iter()
             .enumerate()
             .any(|(i, p)| i != index && &p.name == name)
-            || name == "カスタム"
-            || THEMES.iter().any(|t| t.name == name)
         {
             return Err(invalid(
                 "同じ名前のテーマがあります。別の名前で保存してください",

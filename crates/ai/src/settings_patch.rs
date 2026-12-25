@@ -4,7 +4,7 @@ use malakt_core::settings::{
     WATCH_ASK, WATCH_EVERY,
 };
 use malakt_core::Store;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::view_args::{bool_arg, str_arg};
 use crate::watched::Watch;
@@ -54,6 +54,22 @@ impl SettingsPatch {
             patch.instruction = Some(text.to_owned());
         }
         Ok(patch)
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut args = json!({});
+        for (switch, on) in &self.switches {
+            if let Some((arg, _)) = SWITCHES.iter().find(|(_, row)| row == switch) {
+                args[*arg] = json!(on);
+            }
+        }
+        if let Some(minutes) = self.minutes {
+            args["watch_minutes"] = json!(minutes);
+        }
+        if let Some(text) = &self.instruction {
+            args["watch_instruction"] = json!(text);
+        }
+        args
     }
 
     pub fn has_row(id: &str) -> bool {
@@ -111,8 +127,6 @@ impl SettingsPatch {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]
@@ -139,6 +153,15 @@ mod tests {
             Some(tool)
         );
         assert!(!SettingsPatch::has_row("AiShell"));
+    }
+
+    #[test]
+    fn settings_are_told_with_the_types_the_tool_takes() {
+        let mut args = json!({"watch_minutes": 60, "watch_instruction": "吾輩"});
+        for (at, (arg, _)) in SWITCHES.into_iter().enumerate() {
+            args[arg] = json!(at % 2 == 0);
+        }
+        assert_eq!(SettingsPatch::from_args(&args).unwrap().to_json(), args);
     }
 
     #[test]
