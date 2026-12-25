@@ -9,6 +9,7 @@ use std::time::Duration;
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use malakt_core::act::{self, Act, Done};
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::folders::Home;
@@ -31,7 +32,7 @@ use crate::editor::Editor;
 use crate::head::{self, Head};
 use crate::seat::{self, Seat};
 use crate::wire::{self, Refusal, Sent};
-use crate::{draw, link, shell, tasks};
+use crate::{draw, link, shell};
 
 pub enum Msg {
     Join(u64, TcpStream, (u16, u16), f32),
@@ -939,11 +940,12 @@ impl App {
                     ('s', Status::NeedsAction) => Status::InProcess,
                     _ => Status::NeedsAction,
                 };
-                let me = self.me();
-                let id = task.id.clone();
-                let done = self
-                    .write(|s| s.set_status_as(&id, status, me.as_deref()))
-                    .map(|_| ());
+                let act = Act::Status {
+                    id: task.id.clone(),
+                    status,
+                    body: String::new(),
+                };
+                let done = self.change_task(act).map(|_| ());
                 self.note(done);
             }
             _ => {}
@@ -959,7 +961,11 @@ impl App {
         &mut self,
         write: impl FnOnce(&mut Store) -> malakt_core::Result<T>,
     ) -> malakt_core::Result<T> {
-        tasks::write(&mut self.store, write)
+        act::from_outside(&mut self.store, write)
+    }
+
+    fn change_task(&mut self, act: Act) -> malakt_core::Result<Done> {
+        self.write(|s| act.run(s))
     }
 
     fn enter(&mut self, list: &mut TaskList) {
@@ -974,18 +980,30 @@ impl App {
                 let Some(id) = list.open.as_ref().map(|(t, _)| t.id.clone()) else {
                     return;
                 };
-                self.write(|s| s.add_comment(&id, me.as_deref(), &text))
-                    .map(|_| ())
+                let act = Act::Comment {
+                    id,
+                    body: text.clone(),
+                    review: false,
+                    reply: None,
+                    status: None,
+                    quote: None,
+                    anchor: None,
+                };
+                self.change_task(act).map(|_| ())
             }
             _ => {
-                let place = match &list.place {
-                    Place::Workspace(id) => Ok(Some(id.clone())),
-                    Place::Unfiled => Ok(None),
-                    Place::All => self.store.task_prefs().map(|p| p.workspace_id),
+                let scope = match &list.place {
+                    Place::Workspace(id) => id.clone(),
+                    Place::Unfiled => act::UNFILED.into(),
+                    Place::All => act::ALL.into(),
                 };
-                place
-                    .and_then(|place| self.write(|s| tasks::add(s, place.as_deref(), text.trim())))
-                    .map(|task| list.query.tab = view::tab_of(&task, me.as_deref()))
+                let act = Act::AddTask {
+                    scope,
+                    title: text.clone(),
+                    quick: None,
+                };
+                self.change_task(act)
+                    .map(|done| list.query.tab = done.tab.unwrap_or_default())
             }
         };
         if done.is_err() {

@@ -5,6 +5,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_core::act::Act;
 use malakt_core::estimate::elapsed_label;
 use malakt_core::timing::{self, Basis, EndBasis, Period, Span, StartBasis, Stats};
 use malakt_core::{view, Id, Scope, Task};
@@ -174,7 +175,11 @@ impl MainView {
         let standard = self.workspace_or_standard(task.workspace_id.as_deref());
         let view = cx.entity().downgrade();
         let on: OnBasis = std::rc::Rc::new(move |this, basis, cx| {
-            this.edit_task_by_id(&id, cx, |d| d.time_basis = basis);
+            let act = Act::TaskBasis {
+                id: id.clone(),
+                value: basis.map(|b| b.code()),
+            };
+            this.act(act, cx);
             let uses_pr = this
                 .db
                 .read(cx)

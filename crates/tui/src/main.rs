@@ -8,11 +8,11 @@ mod head;
 mod link;
 mod seat;
 mod shell;
-mod tasks;
 mod wire;
 
 use std::path::Path;
 
+use malakt_core::act::{self, Act};
 use malakt_core::{home, Store};
 
 const USAGE: &str = "\
@@ -40,22 +40,26 @@ fn add(db: &Path, words: &[String]) -> Result<(), String> {
     }
     let text = |e: malakt_core::Error| e.to_string();
     let mut store = Store::open(db).map_err(text)?;
-    let place = match place {
-        Some(name) => Some(
+    let scope = match place {
+        Some(name) => {
             store
                 .workspaces()
                 .map_err(text)?
                 .into_iter()
                 .find(|w| w.id == name || w.name == name)
                 .ok_or(format!("ワークスペース「{name}」がありません"))?
-                .id,
-        ),
-        None => store.task_prefs().map_err(text)?.workspace_id,
+                .id
+        }
+        None => act::ALL.into(),
     };
     store.ensure_self().map_err(text)?;
-    let title = title.join(" ");
-    let task =
-        tasks::write(&mut store, |s| tasks::add(s, place.as_deref(), &title)).map_err(text)?;
+    let act = Act::AddTask {
+        scope,
+        title: title.join(" "),
+        quick: None,
+    };
+    let done = act::from_outside(&mut store, |s| act.run(s)).map_err(text)?;
+    let task = store.task(&done.id.unwrap_or_default()).map_err(text)?;
     println!("{}  {}", task.id, task.title);
     Ok(())
 }
@@ -65,7 +69,7 @@ fn prefix(db: &Path, name: Option<&String>) -> Result<(), String> {
     let mut store = Store::open(db).map_err(text)?;
     if let Some(name) = name {
         let head = head::Head::named(name)?;
-        tasks::write(&mut store, |s| {
+        act::from_outside(&mut store, |s| {
             s.set_setting(head::SETTING, Some(&head.code()))
         })
         .map_err(text)?;

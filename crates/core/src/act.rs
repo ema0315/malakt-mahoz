@@ -731,7 +731,8 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
-    use crate::prefs::TaskPref;
+    use crate::prefs::{NewAssignee, TaskPref};
+    use crate::{DueRule, TaskDefaults};
 
     fn store() -> Store {
         let mut s = Store::open_in_memory().unwrap();
@@ -765,6 +766,49 @@ mod tests {
             assert_eq!(task.title, NEW_TASK);
             assert_eq!(made.tab, Some(Tab::Open));
         }
+    }
+
+    #[test]
+    fn a_new_task_takes_the_defaults_and_links_of_its_workspace() {
+        let mut s = store();
+        let near = s.create_workspace(None, "v8k2m").unwrap().id;
+        let far = s.create_workspace(None, "r4t9x").unwrap().id;
+        let who = s.create_person("b7n3q", false).unwrap().id;
+        s.set_task_defaults(&TaskDefaults {
+            workspace_id: near.clone(),
+            assignee_ids: vec![who.clone()],
+            due: DueRule::Fixed {
+                date: "2027-01-03".into(),
+            },
+            priority: Some(1),
+            link_workspace_ids: vec![far.clone()],
+            ..TaskDefaults::default()
+        })
+        .unwrap();
+        let made = act(
+            &mut s,
+            json!({"act":"add_task","scope":near,"title":"h2w6z"}),
+        )
+        .unwrap();
+        let task = s.task(&made.id.unwrap()).unwrap();
+        assert_eq!(task.assignee_ids, [who]);
+        assert_eq!(task.priority, 1);
+        assert_eq!(task.due.as_deref(), Some("2027-01-03"));
+        assert_eq!(task.linked_workspace_ids, [far]);
+    }
+
+    #[test]
+    fn a_new_task_follows_the_standard_of_the_settings() {
+        let mut s = store();
+        let mine = task(&mut s, "j5c8p");
+        assert_eq!(s.task(&mine).unwrap().assignee_ids.len(), 1);
+        s.set_task_pref(&TaskPref::Assignee(NewAssignee::Nobody))
+            .unwrap();
+        s.set_task_pref(&TaskPref::Priority(5)).unwrap();
+        let id = task(&mut s, "m3d7f");
+        let task = s.task(&id).unwrap();
+        assert!(task.assignee_ids.is_empty());
+        assert_eq!(task.priority, 5);
     }
 
     #[test]

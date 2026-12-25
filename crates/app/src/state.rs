@@ -10,6 +10,7 @@ use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::WindowExt;
 use gpui_kit::*;
+use malakt_core::act::{self, Act, Done, Quick};
 use malakt_core::alert;
 use malakt_core::attachment::Upload;
 use malakt_core::bulk::{self, BulkOp, ListMode};
@@ -20,8 +21,8 @@ use malakt_core::ticket::IssuedTicket;
 use malakt_core::view::{self, ListQuery, ListRow};
 use malakt_core::when;
 use malakt_core::{
-    archive, lock, mention, Anchor, Attachment, Change, Comment, DueRule, Id, NewComment, Person,
-    Scope, Status, Store, Task as Todo, TaskDefaults, TaskDraft, Workspace,
+    archive, lock, mention, Anchor, Attachment, Change, Comment, DueRule, Id, Person, Scope,
+    Status, Store, Task as Todo, TaskDefaults, TaskDraft, Workspace,
 };
 
 use crate::ai::{self, KeyState, Session, ShellPlace};
@@ -71,11 +72,11 @@ pub struct WorkspaceNaming {
     pub created: bool,
 }
 
-pub const NEW_TASK_TITLE: &str = "新規タスク";
+pub use malakt_core::act::NEW_TASK as NEW_TASK_TITLE;
 
-pub const NEW_PERSON_NAME: &str = "新規担当者";
+pub use malakt_core::act::NEW_PERSON as NEW_PERSON_NAME;
 
-pub const NEW_WORKSPACE_NAME: &str = "新規ワークスペース";
+pub use malakt_core::act::NEW_WORKSPACE as NEW_WORKSPACE_NAME;
 
 pub const NEW_PRESET_NAME: &str = "マイテーマ";
 
@@ -2018,6 +2019,29 @@ impl MainView {
         }
     }
 
+    pub fn act(&mut self, act: Act, cx: &mut Context<Self>) -> Option<Done> {
+        self.write(cx, |s| act.run(s))
+    }
+
+    fn act_and_tell(&mut self, act: Act, cx: &mut Context<Self>) -> Option<Done> {
+        let done = self.act(act, cx)?;
+        if let Some(text) = &done.notice {
+            self.show_notice(text.clone().into());
+        }
+        Some(done)
+    }
+
+    pub(crate) fn act_on_open(
+        &mut self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(Id) -> Act,
+    ) -> bool {
+        let Some(id) = self.detail.as_ref().map(|d| d.task.id.clone()) else {
+            return false;
+        };
+        self.act(act(id), cx).is_some()
+    }
+
     pub fn set_workspace_icon(
         &mut self,
         id: &str,
@@ -2025,7 +2049,12 @@ impl MainView {
         color: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        self.write(cx, |s| s.set_workspace_icon(id, icon, color));
+        let act = Act::WorkspaceIcon {
+            id: id.to_owned(),
+            icon: icon.map(str::to_owned),
+            color: color.map(str::to_owned),
+        };
+        self.act(act, cx);
     }
 
     pub fn add_icon_image(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
@@ -2240,18 +2269,28 @@ impl MainView {
         self.quick_touched = false;
     }
 
+    fn add_scope(&self) -> String {
+        match &self.nav {
+            Nav::Workspace(id) => id.clone(),
+            Nav::Unfiled => act::UNFILED.into(),
+            Nav::Home | Nav::All => act::ALL.into(),
+        }
+    }
+
     pub fn submit_quick_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.inputs.quick_add.read(cx).value().to_string();
         if title.trim().is_empty() {
             return;
         }
-        let workspace = self.add_target(cx);
-        let mut draft = self.quick.clone();
-        draft.title = title.trim().to_owned();
-        if let Some(task) = self.write(cx, |s| s.create_task_shown(workspace.as_deref(), &draft)) {
+        let act = Act::AddTask {
+            scope: self.add_scope(),
+            title,
+            quick: Some(Quick::of(&self.quick)),
+        };
+        if let Some(done) = self.act(act, cx) {
             Self::take(&self.inputs.quick_add.clone(), window, cx);
             self.reset_quick(cx);
-            self.query.tab = view::tab_of(&task, self.self_id.as_deref());
+            self.query.tab = done.tab.unwrap_or_default();
             self.refilter();
             cx.notify();
         }
@@ -2301,40 +2340,6 @@ impl MainView {
         self.comment_mode = CommentMode::New;
         self.pending_anchor = None;
         cx.notify();
-    }
-
-    pub fn edit_task(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut TaskDraft)) {
-        self.change_open_task(cx, f);
-    }
-
-    pub fn edit_task_by_id(
-        &mut self,
-        id: &str,
-        cx: &mut Context<Self>,
-        f: impl FnOnce(&mut TaskDraft),
-    ) {
-        self.change_task(id, cx, f);
-    }
-
-    fn change_open_task(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut TaskDraft)) -> bool {
-        let Some(id) = self.detail.as_ref().map(|d| d.task.id.clone()) else {
-            return false;
-        };
-        self.change_task(&id, cx, f)
-    }
-
-    fn change_task(
-        &mut self,
-        id: &str,
-        cx: &mut Context<Self>,
-        f: impl FnOnce(&mut TaskDraft),
-    ) -> bool {
-        self.write(cx, |s| {
-            let mut draft = TaskDraft::from(&s.task(id)?);
-            f(&mut draft);
-            s.update_task(id, &draft)
-        })
-        .is_some()
     }
 
     pub fn start_editing(&mut self, what: Editing, window: &mut Window, cx: &mut Context<Self>) {
@@ -2431,21 +2436,18 @@ impl MainView {
 
     fn store_title(&mut self, cx: &mut Context<Self>) -> bool {
         let title = self.inputs.title.read(cx).value().to_string();
-        title == self.opened.title || self.change_open_task(cx, |d| d.title = title)
+        title == self.opened.title || self.act_on_open(cx, |id| Act::Title { id, text: title })
     }
 
     fn store_description(&mut self, cx: &mut Context<Self>) -> bool {
         let text = self.inputs.description.read(cx).value().to_string();
-        text == self.opened.description || self.change_open_task(cx, |d| d.description = text)
+        text == self.opened.description || self.act_on_open(cx, |id| Act::Description { id, text })
     }
 
     fn store_url(&mut self, cx: &mut Context<Self>) -> bool {
         let text = self.inputs.url.read(cx).value().to_string();
-        let urls: Vec<String> = malakt_core::weblink::split(&text)
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        urls.is_empty() || self.change_open_task(cx, |d| d.urls.extend(urls))
+        malakt_core::weblink::split(&text).is_empty()
+            || self.act_on_open(cx, |id| Act::AddUrl { id, text })
     }
 
     fn store_repeat_ai(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2453,10 +2455,7 @@ impl MainView {
             return false;
         };
         let text = self.inputs.repeat_ai.read(cx).value().to_string();
-        text == self.opened.repeat_ai
-            || self
-                .write(cx, |s| s.set_repeat_ai(&id, &text, &view::now()))
-                .is_some()
+        text == self.opened.repeat_ai || self.act(Act::RepeatAi { id, text }, cx).is_some()
     }
 
     fn store_comment_edit(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2466,7 +2465,7 @@ impl MainView {
         let body = self.inputs.comment_edit.read(cx).value().to_string();
         !body.trim().is_empty()
             && (body == self.opened.comment
-                || self.write(cx, |s| s.update_comment(&id, &body)).is_some())
+                || self.act(Act::EditComment { id, text: body }, cx).is_some())
     }
 
     pub(crate) fn leave_task_edits(&mut self, cx: &mut Context<Self>) {
@@ -2550,13 +2549,8 @@ impl MainView {
     }
 
     pub fn toggle_assignee(&mut self, person_id: &str, cx: &mut Context<Self>) {
-        self.edit_task(cx, |d| {
-            if let Some(i) = d.assignee_ids.iter().position(|a| a == person_id) {
-                d.assignee_ids.remove(i);
-            } else {
-                d.assignee_ids.push(person_id.to_owned());
-            }
-        });
+        let person = person_id.to_owned();
+        self.act_on_open(cx, |id| Act::Person { id, person });
     }
 
     pub fn toggle_role(
@@ -2569,25 +2563,19 @@ impl MainView {
         let Some(current) = detail.task.roles_of(person_id) else {
             return;
         };
-        let next = if current.contains(role) {
-            current.without(role)
-        } else {
-            current.with(role)
-        };
-        if next.is_empty() {
+        if current.contains(role) && current.without(role).is_empty() {
             self.error = Some("役は 1 つ以上必要です。別の役を付けてから外してください。".into());
             cx.notify();
             return;
         }
-        let id = detail.task.id.clone();
-        self.write(cx, |s| s.set_assignee_roles(&id, person_id, next));
+        let person = person_id.to_owned();
+        let role = role.code().to_owned();
+        self.act_on_open(cx, |id| Act::Role { id, person, role });
     }
 
     pub fn toggle_assignee_done(&mut self, person_id: &str, cx: &mut Context<Self>) {
-        let Some(detail) = &self.detail else { return };
-        let id = detail.task.id.clone();
-        let done = !detail.task.is_done_by(person_id);
-        self.write(cx, |s| s.set_assignee_done(&id, person_id, done));
+        let person = person_id.to_owned();
+        self.act_on_open(cx, |id| Act::Share { id, person });
     }
 
     pub fn save_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2605,8 +2593,7 @@ impl MainView {
 
     pub fn set_repeat(&mut self, rule: Option<malakt_core::repeat::Rule>, cx: &mut Context<Self>) {
         let Some(id) = self.panel.clone() else { return };
-        let now = view::now();
-        self.write(cx, |s| s.set_repeat(&id, rule.as_ref(), &now));
+        self.act(Act::Repeat { id, rule }, cx);
     }
 
     pub fn repeat_base(&self) -> Option<malakt_core::repeat::Rule> {
@@ -2642,38 +2629,31 @@ impl MainView {
 
     pub fn clear_repeat_ai(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.panel.clone() else { return };
-        self.write(cx, |s| s.set_repeat_ai(&id, "", &view::now()));
+        let text = String::new();
+        self.act(Act::RepeatAi { id, text }, cx);
     }
 
     pub fn remove_url(&mut self, url: &str, cx: &mut Context<Self>) {
-        self.edit_task(cx, |d| d.urls.retain(|u| u != url));
+        let text = url.to_owned();
+        self.act_on_open(cx, |id| Act::RemoveUrl { id, text });
     }
 
     pub fn submit_category(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = Self::take(&self.inputs.category.clone(), window, cx);
-        self.edit_task(cx, |d| d.categories.push(value));
+        let text = Self::take(&self.inputs.category.clone(), window, cx);
+        self.act_on_open(cx, |id| Act::AddLabel { id, text });
     }
 
     pub fn remove_category(&mut self, category: &str, cx: &mut Context<Self>) {
-        self.edit_task(cx, |d| d.categories.retain(|c| c != category));
+        let text = category.to_owned();
+        self.act_on_open(cx, |id| Act::RemoveLabel { id, text });
     }
 
     pub fn submit_subtask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(detail) = &self.detail else { return };
-        let title = self.inputs.subtask.read(cx).value().to_string();
-        if title.trim().is_empty() {
+        let text = self.inputs.subtask.read(cx).value().to_string();
+        if text.trim().is_empty() {
             return;
         }
-        let workspace = detail.task.workspace_id.clone();
-        let draft = TaskDraft {
-            title,
-            parent_id: Some(detail.task.id.clone()),
-            ..Default::default()
-        };
-        if self
-            .write(cx, |s| s.create_task_shown(workspace.as_deref(), &draft))
-            .is_some()
-        {
+        if self.act_on_open(cx, |id| Act::Subtask { id, text }) {
             Self::take(&self.inputs.subtask.clone(), window, cx);
         }
     }
@@ -2692,30 +2672,22 @@ impl MainView {
         if body.trim().is_empty() {
             return;
         }
-        let author = self.self_id.clone();
-        let mode = self.comment_mode.clone();
-        let anchor = self.pending_anchor.clone();
-        let done = self.write(cx, |s| match mode {
-            CommentMode::Reply(root) => s.add_comment_with(
-                &id,
-                author.as_deref(),
-                &NewComment {
-                    body,
-                    reply_to: Some(root),
-                    ..Default::default()
-                },
-            ),
-            CommentMode::New | CommentMode::Report => s.add_comment_with(
-                &id,
-                author.as_deref(),
-                &NewComment {
-                    body,
-                    review,
-                    anchor,
-                    ..Default::default()
-                },
-            ),
-        });
+        let act = Act::Comment {
+            id,
+            body,
+            review,
+            reply: match &self.comment_mode {
+                CommentMode::Reply(root) => Some(root.clone()),
+                CommentMode::New | CommentMode::Report => None,
+            },
+            status: None,
+            quote: None,
+            anchor: self
+                .pending_anchor
+                .clone()
+                .filter(|_| !matches!(self.comment_mode, CommentMode::Reply(_))),
+        };
+        let done = self.act(act, cx);
         if done.is_some() {
             Self::take_area(&self.inputs.comment.clone(), window, cx);
             self.previewing.remove(&Compose::Comment);
@@ -2730,7 +2702,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(before) = self.detail.as_ref().map(|d| d.task.clone()) else {
+        let Some(id) = self.detail.as_ref().map(|d| d.task.id.clone()) else {
             return;
         };
         let body = self.inputs.comment.read(cx).value().to_string();
@@ -2738,18 +2710,15 @@ impl MainView {
         if empty && self.comment_mode == CommentMode::Report {
             return;
         }
-        let author = self.self_id.clone();
-        let Some(after) = self.write(cx, |s| {
-            s.comment_with_status(&before.id, author.as_deref(), &body, status)
-        }) else {
+        if self
+            .act_and_tell(Act::Status { id, status, body }, cx)
+            .is_none()
+        {
             return;
-        };
+        }
         Self::take_area(&self.inputs.comment.clone(), window, cx);
         self.previewing.remove(&Compose::Comment);
         self.leave_report(window, cx);
-        if let Some(text) = status_notice(&before, &after, status, !empty) {
-            self.show_notice(text);
-        }
     }
 
     pub fn comment_actions(&self, cx: &App) -> Vec<(Status, &'static str)> {
@@ -3065,7 +3034,11 @@ impl MainView {
 
     pub fn set_thread_resolved(&mut self, id: &str, resolved: bool, cx: &mut Context<Self>) {
         self.expanded_threads.remove(id);
-        self.write(cx, |s| s.set_comment_resolved(id, resolved));
+        let act = Act::ResolveComment {
+            id: id.to_owned(),
+            on: resolved,
+        };
+        self.act(act, cx);
     }
 
     pub fn toggle_thread(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -3232,15 +3205,13 @@ impl MainView {
     }
 
     pub fn set_status(&mut self, id: &str, status: Status, cx: &mut Context<Self>) {
-        let me = self.self_id.clone();
-        let Some(before) = self.write(cx, |s| s.task(id)) else {
-            return;
+        let act = Act::Status {
+            id: id.to_owned(),
+            status,
+            body: String::new(),
         };
-        if let Some(after) = self.write(cx, |s| s.set_status_as(id, status, me.as_deref())) {
-            if let Some(text) = status_notice(&before, &after, status, false) {
-                self.show_notice(text);
-                self.notice_undo = self.notice.clone();
-            }
+        if self.act_and_tell(act, cx).is_some_and(|done| done.undo) {
+            self.notice_undo = self.notice.clone();
         }
     }
 
@@ -3249,20 +3220,13 @@ impl MainView {
             return;
         };
         let body = self.inputs.status_comment.read(cx).value().to_string();
-        let author = self.self_id.clone();
-        let Some(before) = self.write(cx, |s| s.task(&id)) else {
-            return;
-        };
-        let done = self.write(cx, |s| {
-            s.comment_with_status(&id, author.as_deref(), &body, status)
-        });
-        if let Some(after) = done {
+        if self
+            .act_and_tell(Act::Status { id, status, body }, cx)
+            .is_some()
+        {
             Self::take_area(&self.inputs.status_comment.clone(), window, cx);
             self.previewing.remove(&Compose::Status);
             self.modal = Modal::None;
-            if let Some(text) = status_notice(&before, &after, status, !body.trim().is_empty()) {
-                self.show_notice(text);
-            }
         }
     }
 
@@ -3270,16 +3234,9 @@ impl MainView {
         let Modal::DeleteTasks(ids) = self.modal.clone() else {
             return;
         };
-        let done = self.write(cx, |s| {
-            for id in &ids {
-                s.delete_task(id)?;
-            }
-            Ok(())
-        });
-        if done.is_some() {
+        if self.act_and_tell(Act::DeleteTasks { ids }, cx).is_some() {
             self.modal = Modal::None;
             self.selected.clear();
-            self.show_notice(format!("{} 件のタスクを削除しました。", ids.len()).into());
         }
     }
 
@@ -3319,32 +3276,30 @@ impl MainView {
         let Modal::LinkTask(id) = self.modal.clone() else {
             return;
         };
-        if self.write(cx, |s| s.link_task(&id, workspace)).is_some() {
+        let workspace = workspace.to_owned();
+        if self.act_and_tell(Act::Link { id, workspace }, cx).is_some() {
             self.modal = Modal::None;
-            let name = self.workspace_name(Some(workspace));
-            self.show_notice(format!("「{name}」と同期しました。").into());
         }
     }
 
     pub fn unlink_task_from(&mut self, id: &str, workspace: &str, cx: &mut Context<Self>) {
-        self.write(cx, |s| s.unlink_task(id, workspace));
+        let act = Act::Unlink {
+            id: id.to_owned(),
+            workspace: workspace.to_owned(),
+        };
+        self.act(act, cx);
     }
 
     pub fn move_tasks_to(&mut self, workspace: Option<Id>, cx: &mut Context<Self>) {
         let Modal::MoveTasks(ids) = self.modal.clone() else {
             return;
         };
-        let done = self.write(cx, |s| {
-            for id in &ids {
-                s.move_task(id, workspace.as_deref())?;
-            }
-            Ok(())
-        });
-        if done.is_some() {
+        if self
+            .act_and_tell(Act::Move { ids, workspace }, cx)
+            .is_some()
+        {
             self.modal = Modal::None;
             self.selected.clear();
-            let name = self.workspace_name(workspace.as_deref());
-            self.show_notice(format!("{} 件を「{name}」に移しました。", ids.len()).into());
         }
     }
 
@@ -3596,7 +3551,11 @@ impl MainView {
                 if old.workspace_id == workspace {
                     return;
                 }
-                let done = self.write(cx, |s| s.move_task(id, workspace.as_deref()));
+                let act = Act::Move {
+                    ids: vec![id.to_owned()],
+                    workspace: workspace.clone(),
+                };
+                let done = self.act(act, cx);
                 if done.is_some() {
                     let name = self.workspace_name(workspace.as_deref());
                     self.show_notice(format!("「{title}」を「{name}」に移しました。").into());
@@ -3631,10 +3590,11 @@ impl MainView {
                     }
                 };
                 let done = self.write(cx, |s| {
-                    if let Some(workspace) = &target {
-                        s.move_task(id, workspace.as_deref())?;
+                    if let Some(workspace) = target.clone() {
+                        let ids = vec![id.to_owned()];
+                        Act::Move { ids, workspace }.run(s)?;
                     }
-                    s.set_task_order(&order)
+                    Act::TaskOrder { ids: order }.run(s)
                 });
                 if done.is_some() {
                     if let Some(workspace) = target.filter(|_| from.is_none()) {
@@ -3685,22 +3645,11 @@ impl MainView {
     }
 
     pub fn bulk_apply(&mut self, op: &BulkOp, cx: &mut Context<Self>) -> bool {
-        let ids = self.selected_ids();
-        match self.write(cx, |s| s.bulk_apply(&ids, op)) {
-            Some(changed) => {
-                self.show_notice(if changed == ids.len() {
-                    format!("{changed} 件のタスクを変更しました。").into()
-                } else {
-                    format!(
-                        "{changed} 件のタスクを変更しました（{} 件は、もともと同じでした）。",
-                        ids.len() - changed
-                    )
-                    .into()
-                });
-                true
-            }
-            None => false,
-        }
+        let act = Act::Bulk {
+            ids: self.selected_ids(),
+            to: op.clone(),
+        };
+        self.act_and_tell(act, cx).is_some()
     }
 
     pub fn open_bulk(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
@@ -3779,41 +3728,25 @@ impl MainView {
     }
 
     pub fn add_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let workspace = self.add_target(cx);
         let typed = self.inputs.quick_add.read(cx).value().trim().to_owned();
-        let title = if typed.is_empty() {
-            NEW_TASK_TITLE
-        } else {
-            typed.as_str()
+        let act = Act::AddTask {
+            scope: self.add_scope(),
+            title: typed.clone(),
+            quick: None,
         };
-        let draft =
-            match self
-                .db
-                .read(cx)
-                .store
-                .new_task_draft(workspace.as_deref(), title, &self.today)
-            {
-                Ok(draft) => draft,
-                Err(error) => {
-                    self.error = Some(error.to_string().into());
-                    cx.notify();
-                    return;
-                }
-            };
-        let Some(task) = self.write(cx, |s| s.create_task_shown(workspace.as_deref(), &draft))
-        else {
+        let Some((id, tab)) = self.act(act, cx).and_then(|done| done.id.zip(done.tab)) else {
             return;
         };
         Self::take(&self.inputs.quick_add.clone(), window, cx);
-        self.query.tab = view::tab_of(&task, self.self_id.as_deref());
+        self.query.tab = tab;
         if typed.is_empty() {
-            let id = task.id.clone();
+            let id = id.clone();
             self.ai_session
                 .update(cx, |session, cx| session.hold(id, cx));
         }
-        self.open_panel(&task.id, window, cx);
+        self.open_panel(&id, window, cx);
         if typed.is_empty() {
-            self.naming_task = Some(task.id);
+            self.naming_task = Some(id);
             self.start_editing(Editing::Title, window, cx);
             self.inputs
                 .title
@@ -3838,9 +3771,10 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(workspace) = self.write(cx, |s| {
-            s.create_workspace(parent.as_deref(), NEW_WORKSPACE_NAME)
-        }) else {
+        let act = Act::NewWorkspace {
+            parent: parent.clone(),
+        };
+        let Some(id) = self.act(act, cx).and_then(|done| done.id) else {
             return;
         };
         if let Some(parent) = &parent {
@@ -3848,8 +3782,8 @@ impl MainView {
         }
         self.show_sidebar();
         self.sidebar_open = true;
-        self.go(Nav::Workspace(workspace.id.clone()), cx);
-        self.name_workspace(workspace.id, true, window, cx);
+        self.go(Nav::Workspace(id.clone()), cx);
+        self.name_workspace(id, true, window, cx);
     }
 
     pub fn show_sidebar(&mut self) {
@@ -3902,10 +3836,11 @@ impl MainView {
             .trim()
             .to_owned();
         if !name.is_empty() && name != self.opened.workspace.trim() {
-            if self
-                .write(cx, |s| s.rename_workspace(&naming.id, &name))
-                .is_none()
-            {
+            let act = Act::RenameWorkspace {
+                id: naming.id.clone(),
+                text: name.clone(),
+            };
+            if self.act(act, cx).is_none() {
                 return;
             }
             let ai_icon = self
@@ -4039,41 +3974,23 @@ impl MainView {
     }
 
     pub fn add_assignee_person(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(detail) = &self.detail else { return };
-        let (task, workspace) = (detail.task.id.clone(), detail.task.workspace_id.clone());
-        let Some(person) = self.write(cx, |s| {
-            let person = match &workspace {
-                Some(w) => s.create_local_person(NEW_PERSON_NAME, w)?,
-                None => s.create_person(NEW_PERSON_NAME, false)?,
-            };
-            let mut draft = TaskDraft::from(&s.task(&task)?);
-            draft.assignee_ids.push(person.id.clone());
-            s.update_task(&task, &draft)?;
-            Ok(person)
-        }) else {
+        let Some(task) = self.detail.as_ref().map(|d| d.task.id.clone()) else {
+            return;
+        };
+        let made = self.act(Act::NewPerson { id: task }, cx);
+        let Some(person) = made.and_then(|done| done.id) else {
             return;
         };
         self.reload(cx);
         self.assignee_picker = true;
         cx.defer_in(window, move |this, window, cx| {
-            this.rename_person(person.id.clone(), window, cx)
+            this.rename_person(person.clone(), window, cx)
         });
     }
 
     pub fn register_assignee(&mut self, person: &str, cx: &mut Context<Self>) {
-        let Some(detail) = &self.detail else { return };
-        let (task, workspace) = (detail.task.id.clone(), detail.task.workspace_id.clone());
-        let done = self.write(cx, |s| {
-            if let Some(w) = &workspace {
-                s.share_person(person, w)?;
-            }
-            let mut draft = TaskDraft::from(&s.task(&task)?);
-            if !draft.assignee_ids.iter().any(|a| a == person) {
-                draft.assignee_ids.push(person.to_owned());
-            }
-            s.update_task(&task, &draft)
-        });
-        if done.is_some() {
+        let person = person.to_owned();
+        if self.act_on_open(cx, |id| Act::RegisterPerson { id, person }) {
             self.reload(cx);
         }
     }
@@ -4131,11 +4048,7 @@ impl MainView {
         };
         let name = self.inputs.name.read(cx).value().trim().to_owned();
         if !name.is_empty() && name != self.opened.person.trim() {
-            let renamed = self.write(cx, |s| {
-                let people = s.people()?;
-                let note = people.iter().find(|p| p.id == id).map(|p| p.note.as_str());
-                s.update_person(&id, &name, note.unwrap_or_default())
-            });
+            let renamed = self.act(Act::RenamePerson { id, text: name }, cx);
             if renamed.is_none() {
                 return;
             }
@@ -4149,7 +4062,7 @@ impl MainView {
         let Modal::DeleteWorkspace(id) = self.modal.clone() else {
             return;
         };
-        if self.write(cx, |s| s.delete_workspace(&id)).is_some() {
+        if self.act(Act::DeleteWorkspace { id }, cx).is_some() {
             self.modal = Modal::None;
         }
     }
@@ -5244,15 +5157,7 @@ impl MainView {
         value: u32,
         cx: &mut Context<Self>,
     ) -> bool {
-        let standard = self.due_alert_standard(cx);
-        let mut own = self.task_alerts(task_id, cx);
-        let slot = if timed { &mut own.timed } else { &mut own.date };
-        let mut values = slot
-            .take()
-            .unwrap_or(if timed { standard.timed } else { standard.date });
-        toggle_value(&mut values, value);
-        *slot = Some(values);
-        self.set_task_alerts(&own, cx)
+        self.set_task_alert(task_id, timed, Some(value), cx)
     }
 
     pub fn reset_task_alerts(
@@ -5261,17 +5166,22 @@ impl MainView {
         timed: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let mut own = self.task_alerts(task_id, cx);
-        if timed {
-            own.timed = None;
-        } else {
-            own.date = None;
-        }
-        self.set_task_alerts(&own, cx)
+        self.set_task_alert(task_id, timed, None, cx)
     }
 
-    pub fn set_task_alerts(&mut self, alerts: &alert::TaskAlerts, cx: &mut Context<Self>) -> bool {
-        let saved = self.write(cx, |s| s.set_task_alerts(alerts)).is_some();
+    fn set_task_alert(
+        &mut self,
+        task_id: &str,
+        timed: bool,
+        value: Option<u32>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let act = Act::Alert {
+            id: task_id.to_owned(),
+            timed,
+            value,
+        };
+        let saved = self.act(act, cx).is_some();
         cx.notify();
         saved
     }
@@ -5558,29 +5468,17 @@ impl MainView {
     }
 
     pub fn check_notice(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(task_id) = self
+        let known = self
             .notices
             .iter()
             .find(|n| n.id == id)
-            .and_then(|n| n.task_id.clone())
-        else {
+            .and_then(|n| n.task_id.as_ref())
+            .is_some_and(|task| self.notice_tasks.contains_key(task));
+        if !known {
             return;
-        };
-        let Some(old) = self.notice_tasks.get(&task_id).copied() else {
-            return;
-        };
-        let status = if old.is_open() {
-            Status::Completed
-        } else {
-            Status::NeedsAction
-        };
-        let me = self.self_id.clone();
-        let done = self.write(cx, |s| {
-            s.set_status_as(&task_id, status, me.as_deref())?;
-            s.mark_notice_read(id)
-        });
-        if done.is_some() {
-            self.show_notice(format!("状態を「{}」にしました。", status.label()).into());
+        }
+        let act = Act::CheckNotice { id: id.to_owned() };
+        if self.act_and_tell(act, cx).is_some() {
             self.notice_undo = self.notice.clone();
         }
     }
@@ -5960,7 +5858,8 @@ impl MainView {
         };
         let urls = malakt_core::weblink::found(text);
         if !urls.is_empty() {
-            self.edit_task_by_id(&id, cx, |d| d.urls.extend(urls));
+            let text = urls.join("\n");
+            self.act(Act::AddUrl { id, text }, cx);
         }
     }
 
@@ -7199,10 +7098,6 @@ fn toggle_value(values: &mut Vec<u32>, value: u32) {
 }
 
 pub use malakt_core::view::REPORT_HINT;
-
-fn status_notice(before: &Todo, after: &Todo, status: Status, wrote: bool) -> Option<SharedString> {
-    view::status_notice(before, after, status, wrote).map(Into::into)
-}
 
 pub fn read_files(paths: &[std::path::PathBuf]) -> Vec<(String, malakt_core::Result<Upload>)> {
     paths
