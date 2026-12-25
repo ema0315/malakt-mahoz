@@ -16,6 +16,7 @@ struct Host {
     input: Vec<u8>,
     heap: Vec<u8>,
     vars: BTreeMap<String, Vec<u8>>,
+    kept: usize,
     spans: BTreeMap<u64, u64>,
     rooms: BTreeMap<u64, u64>,
     output: Vec<u8>,
@@ -26,6 +27,7 @@ type Run<'a> = Caller<'a, Host>;
 type Done<T> = Result<T, wasmi::Error>;
 const ENV: &str = "extism:host/env";
 const MAX: usize = MEMORY_PAGES as usize * 64 * 1024;
+const FULL: &str = "メモリの上限を超えました";
 const STEP: u64 = 10_000_000;
 
 fn range(buf: &[u8], offset: u64, len: u64) -> Done<std::ops::Range<usize>> {
@@ -46,10 +48,10 @@ impl Host {
             }
             None => {
                 let p = self.heap.len();
-                if size > (MAX - p) as u64 {
-                    return Err(wasmi::Error::new("メモリの上限を超えました"));
-                }
                 let room = size.max(1);
+                if room > MAX.saturating_sub(p + self.kept) as u64 {
+                    return Err(wasmi::Error::new(FULL));
+                }
                 self.heap.resize(p + room as usize, 0);
                 self.rooms.insert(p as u64, room);
                 p as u64
@@ -74,6 +76,20 @@ impl Host {
             .remove(&p)
             .ok_or_else(|| wasmi::Error::new("参照できないメモリです"))?;
         Ok(self.heap[range(&self.heap, p, size)?].to_vec())
+    }
+    fn keep(&mut self, key: String, value: Option<Vec<u8>>) -> Done<()> {
+        let size = |value: &Vec<u8>| key.len() + value.len();
+        let before = self.vars.get(&key).map_or(0, size);
+        let kept = self.kept - before + value.as_ref().map_or(0, size);
+        if self.heap.len() + kept > MAX {
+            return Err(wasmi::Error::new(FULL));
+        }
+        self.kept = kept;
+        match value {
+            Some(value) => self.vars.insert(key, value),
+            None => self.vars.remove(&key),
+        };
+        Ok(())
     }
     fn key(&mut self, p: u64) -> Done<String> {
         String::from_utf8(self.take(p)?).map_err(|_| wasmi::Error::new("変数名を確認してください"))
@@ -142,13 +158,8 @@ fn link(linker: &mut Linker<Host>) -> Done<()> {
         |mut s: Run, key: u64, value: u64| -> Done<()> {
             let h = s.data_mut();
             let key = h.key(key)?;
-            if value == 0 {
-                h.vars.remove(&key);
-            } else {
-                let bytes = h.take(value)?;
-                h.vars.insert(key, bytes);
-            }
-            Ok(())
+            let value = (value != 0).then(|| h.take(value)).transpose()?;
+            h.keep(key, value)
         },
     )?;
     linker.func_wrap(ENV, "var_get", |mut s: Run, key: u64| -> Done<u64> {
@@ -258,6 +269,7 @@ pub fn call(
         input: input.as_bytes().to_vec(),
         heap: vec![0; 8],
         vars: BTreeMap::new(),
+        kept: 0,
         spans: BTreeMap::new(),
         rooms: BTreeMap::new(),
         output: Vec::new(),
@@ -379,5 +391,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(run(&bytes, "tool", "{}", none()).unwrap(), "7");
+    }
+
+    #[test]
+    fn stored_variables_count_toward_the_memory_a_plugin_may_use() {
+        let mebibyte = 1024 * 1024;
+        let keeps = |count: usize| {
+            let wasm = wat::parse_str(format!(
+                r#"(module
+                (import "extism:host/env" "alloc" (func $alloc (param i64) (result i64)))
+                (import "extism:host/env" "store_u8" (func $store (param i64 i32)))
+                (import "extism:host/env" "var_set" (func $set (param i64 i64)))
+                (func (export "tool") (result i32) (local $n i32) (local $key i64)
+                    (loop $next
+                        (local.set $key (call $alloc (i64.const 1)))
+                        (call $store (local.get $key) (local.get $n))
+                        (call $set (local.get $key) (call $alloc (i64.const {mebibyte})))
+                        (local.set $n (i32.add (local.get $n) (i32.const 1)))
+                        (br_if $next (i32.lt_u (local.get $n) (i32.const {count}))))
+                    (i32.const 0)))"#
+            ));
+            run(&wasm.unwrap(), "tool", "{}", none())
+        };
+        let fits = MAX / mebibyte - 2;
+        assert_eq!(keeps(fits).unwrap(), "");
+        assert_eq!(keeps(fits + 1).unwrap_err(), FULL);
     }
 }

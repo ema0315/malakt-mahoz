@@ -40,6 +40,7 @@ private fun Promo(m: Mobile, layer: DialogLayer) {
             m.layers.close(layer)
             Seat(m).service("local")
             m.openChat("")
+            Seat(m, m.talk(m.base.text("mainBotId"))).service("local")
         }
         Btn("bots を開く", "bot", fill = Fill.Primary, tag = "ai-promo-open") {
             m.layers.close(layer)

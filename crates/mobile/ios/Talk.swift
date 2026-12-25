@@ -106,8 +106,9 @@ struct Branch: Equatable {
 
     func choose(_ entries: [String: Any?]) {
         m.objectWillChange.send()
+        let before = chosen
         insists = true
-        pick = chosen.with(entries)
+        pick = before.with(entries)
         let served = served()
         pick = pick.with(["service": served.id, "model": served.model, "effort": pick.text("effort")])
         if owns { form = form?.with(["ai": pick]) }
@@ -609,7 +610,7 @@ struct Branch: Equatable {
             asks = news.maybe("asks")
             reacted = news.strings("reacted")
             writing = news.text("text")
-            if home == m.profile { move(news.rows("goes")) }
+            if home == m.profile { await show(news.rows("goes")) }
             offer()
         }
     }
@@ -651,6 +652,12 @@ struct Branch: Equatable {
     }
 
     private var holder: Window? { m.windows.first { window in m.talks.contains { $0.value === self && $0.key.hasPrefix("\(window.key).") } } }
+
+    private func show(_ goes: [Record]) async {
+        guard goes.contains(where: { $0.int("n") > m.shownMoves[id] ?? 0 }) else { return }
+        try? await m.load()
+        if home == m.profile, !Task.isCancelled { move(goes) }
+    }
 
     private func move(_ goes: [Record]) {
         for next in goes {
