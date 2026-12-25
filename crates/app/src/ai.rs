@@ -13590,7 +13590,7 @@ pub(crate) fn acp_dir() -> Result<std::path::PathBuf, String> {
     Ok(dir)
 }
 
-fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Result<Spec, String> {
+pub fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Result<Spec, String> {
     let dir = std::env::temp_dir().join("malakt-mahoz-cursor");
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("{} を作れませんでした: {e}", dir.display()))?;
@@ -13717,39 +13717,6 @@ mod tests {
             spec.display.contains("会話 320000 文字"),
             "{}",
             spec.display
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_long_conversation_starts_the_cursor_cli() {
-        use std::os::unix::fs::PermissionsExt;
-        let prompt = "k3vn8rtc吾輩は猫である。".repeat(20_000);
-        let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("agent");
-        std::fs::write(&program, "#!/bin/sh\nwc -c\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut spec = cursor_spec("cursor-agent", "y9fz3wqd", "q7xk2mvp", prompt.clone()).unwrap();
-        spec.program = program.display().to_string();
-        let (tx, rx) = std::sync::mpsc::channel();
-        super::shell::spawn(&spec, move |event| {
-            let _ = tx.send(event);
-        })
-        .unwrap();
-        let mut out = Vec::new();
-        loop {
-            match rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap() {
-                super::shell::Event::Exit(code) => {
-                    assert_eq!(code, Some(0), "{out:?}");
-                    break;
-                }
-                super::shell::Event::Stdout(line) => out.push(line),
-                super::shell::Event::Stderr(_) => {}
-            }
-        }
-        assert_eq!(
-            out.last().map(|l| l.trim().to_owned()),
-            Some(prompt.len().to_string())
         );
     }
 }
