@@ -212,6 +212,7 @@ pub struct Remote {
     jobs: tool::Jobs,
     desks: HashMap<String, Serve>,
     talks: Vec<talk::Talking>,
+    pieces: HashMap<(u64, String), String>,
     version: (i64, u64),
     profile: Value,
     ties: Value,
@@ -308,6 +309,7 @@ impl Remote {
             jobs: Default::default(),
             desks: HashMap::new(),
             talks: Vec::new(),
+            pieces: HashMap::new(),
             version: (0, 0),
             profile: Value::Null,
             ties: Value::Null,
@@ -973,6 +975,7 @@ impl Remote {
     fn drop_met(&mut self, line: u64, cx: &mut Context<Self>) {
         self.met.remove(&line);
         self.screens.retain(|(at, _), _| *at != line);
+        self.pieces.retain(|(at, _), _| *at != line);
         self.leave_talks(line, cx);
     }
 
@@ -1111,6 +1114,10 @@ impl Remote {
             }
             "tool" => self.tool(&line, ask, cx),
             "agent" => self.agent(&line, ask, cx),
+            "agent_file" => {
+                let answer = self.agent_file(&line, &ask);
+                line.answer(&ask, answer);
+            }
             _ => {
                 let answer = self.terminal(&line, what, &ask, cx);
                 line.answer(&ask, answer);

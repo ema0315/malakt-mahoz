@@ -54,6 +54,13 @@ impl Desk for Front {
                     _ => json!("{\"id\":4}"),
                 }
             }
+            Some("agent_file") => {
+                self.ran.lock().unwrap().push(ask.clone());
+                match ask["last"] == true {
+                    true => json!({"path": "q7xk2m/w8dk3r.pdf"}),
+                    false => json!({}),
+                }
+            }
             Some("agent") => {
                 self.ran.lock().unwrap().push(ask.clone());
                 if self.hold.load(Ordering::SeqCst) {

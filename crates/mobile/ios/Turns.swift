@@ -56,7 +56,7 @@ struct Turned: View {
                 if last { Continue(m: m, row: row) }
             }
         case "thread":
-            Replied(m: m, row: row, icon: row.flag("failed") ? "circle-x" : "circle-check", end: "", copies: "結果をコピー", open: { m.openChat(talk.bot, row.text("chat")) }) { EmptyView() }
+            Replied(m: m, row: row, icon: row.flag("failed") ? "circle-x" : "circle-check", end: "", copies: "結果をコピー", open: { m.openChat(row.text("bot").isEmpty ? talk.bot : row.text("bot"), row.text("chat")) }) { EmptyView() }
         default: Batch(m: m, talk: talk, row: row)
         }
     }
@@ -218,12 +218,14 @@ struct Continue: View {
     @ObservedObject var m: Mobile
     let row: Record
     var size = Big.m
+    var done: () -> Void = {}
 
     var body: some View {
         if m.mirrored && m.writes {
             Btn("\(row.text("name")) で続ける", "terminal", size: size, tag: "continue-run") {
                 m.run { [m] in
                     let made = try await m.send(native("continue_run", ["run": row.obj("run")]))
+                    done()
                     m.window.terminal.show(m, made.text("pc"), made.int("terminal"), row.text("name"))
                     m.window.go(Place("terminal"))
                 }
@@ -310,7 +312,7 @@ private struct Batch: View {
 private extension Mobile {
     func exchange(_ talk: Talk, _ bot: Record, _ row: Record) {
         let said = talk.history.filter { $0.text("kind") == "talk" && $0.runID == row.runID }
-        layers.dialog("\(bot.text("name")) ⇄ \(row.text("name"))") { [self] _ in
+        layers.dialog("\(bot.text("name")) ⇄ \(row.text("name"))") { [self] layer in
             ForEach(Array(said.indices), id: \.self) { at in
                 Quiet(bot.text("name"))
                 Txt(said[at].text("asked"))
@@ -322,7 +324,7 @@ private extension Mobile {
                     .padding(.horizontal, s(4)).padding(.vertical, s(3))
                     .overlay(Frame(color: C.border, corner: u(18)))
             }
-            Continue(m: self, row: row)
+            Continue(m: self, row: row) { [layers] in layers.close(layer) }
         }
     }
 }

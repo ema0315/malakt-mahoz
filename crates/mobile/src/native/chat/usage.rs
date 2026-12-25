@@ -41,7 +41,7 @@ thread_local! {
     static PAID: RefCell<Vec<Paid>> = const { RefCell::new(Vec::new()) };
 }
 
-type Key = (PathBuf, &'static str, String);
+type Key = (PathBuf, &'static str, String, String);
 
 #[derive(Default, Clone)]
 struct Seen {
@@ -92,12 +92,21 @@ fn home(s: &Store) -> PathBuf {
     s.path().map(PathBuf::from).unwrap_or_default()
 }
 
-fn seat(s: &Store, plan: Plan) -> Key {
+fn account(plan: Plan, v: &Values) -> String {
+    let token = v.get("token").map(|key| key.trim()).unwrap_or_default();
+    match plan {
+        Plan::Go => malakt_core::attachment::hash_of(token.as_bytes()),
+        Plan::ChatGpt => email(token).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn seat(s: &Store, v: &Values, plan: Plan) -> Key {
     let place = match plan {
         Plan::Go => String::new(),
         _ => agent::at(s).unwrap_or_default(),
     };
-    (home(s), plan.name(), place)
+    (home(s), plan.name(), place, account(plan, v))
 }
 
 pub(super) fn begin() {
@@ -163,8 +172,9 @@ pub(super) fn spent(
         }
         (Billing::Plan(plan), _) => {
             let now = Instant::now();
-            for ((_, name, at), seen) in held(&SEEN).iter_mut() {
-                let here = place.is_none_or(|place| place.at() == *at);
+            let own = account(plan, v);
+            for ((_, name, at, who), seen) in held(&SEEN).iter_mut() {
+                let here = *who == own && place.is_none_or(|place| place.at() == *at);
                 if *name == plan.name() && here && seen.used.is_none() {
                     seen.used = Some(now);
                 }
@@ -233,7 +243,7 @@ fn read(s: &Store, v: &Values, plan: Plan) -> Read {
 }
 
 fn plan_seen(s: &Store, v: &Values, plan: Plan, how: How) -> Seen {
-    let key = seat(s, plan);
+    let key = seat(s, v, plan);
     let find = || held(&SEEN).entry(key.clone()).or_default().clone();
     let before = find();
     if !before.wants(how) {
@@ -304,9 +314,9 @@ fn window(v: &Values, how: How) -> Result<Option<u64>, ()> {
         let key = (format!("{id} {}", v["endpoint"]), model.to_owned());
         let kept = held(&WINDOWS).get(&key).copied();
         let found = match (kept, how) {
-            (Some(found), _) => found,
+            (Some(found), How::Now | How::See) | (Some(found @ Some(_)), _) => found,
             (None, How::Now) => return Err(()),
-            (None, _) => {
+            _ => {
                 let found = services::window(v, model);
                 held(&WINDOWS).insert(key, found);
                 found
@@ -480,5 +490,13 @@ mod tests {
         let told = drawn(&s, "q7xk2m", How::Now, &v).unwrap()["usage"].take();
         assert_eq!(told["face"]["text"], "1.2K / 1M 1%");
         assert_eq!(told.get("head"), None);
+    }
+
+    #[test]
+    fn each_key_of_a_plan_has_its_own_meter() {
+        let s = Store::open_in_memory().unwrap();
+        let of = |token: &str| seat(&s, &values(&[("token", token)]), Plan::Go);
+        assert!(of("h3nd8wzr") != of("n4rj9w"));
+        assert!(of("h3nd8wzr") == of(" h3nd8wzr "));
     }
 }
