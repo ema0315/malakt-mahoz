@@ -45,24 +45,23 @@ impl Profile {
     }
 }
 
-pub fn parse_wsl_list(bytes: &[u8]) -> Vec<String> {
-    let text = if bytes.contains(&0) {
-        let units: Vec<u16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| u16::from_le_bytes(*pair))
-            .collect();
-        String::from_utf16_lossy(&units)
-    } else {
-        String::from_utf8_lossy(bytes).into_owned()
-    };
-    text.lines()
-        .map(|line| line.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}'))
-        .filter(|line| !line.is_empty() && !line.contains(char::is_whitespace))
-        .filter(|line| !line.starts_with("docker-desktop"))
-        .map(str::to_owned)
-        .collect()
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Distro {
+    pub key: String,
+    pub name: String,
+    pub state: Option<u32>,
+}
+
+const DISTRO_READY: u32 = 1;
+
+pub fn usable_distros(mut found: Vec<Distro>, default: Option<&str>) -> Vec<String> {
+    found.retain(|distro| {
+        distro.state.is_none_or(|state| state == DISTRO_READY)
+            && !distro.name.is_empty()
+            && !distro.name.starts_with("docker-desktop")
+    });
+    found.sort_by_key(|distro| Some(distro.key.as_str()) != default);
+    found.into_iter().map(|distro| distro.name).collect()
 }
 
 pub fn windows_profiles(distros: &[String], has: impl Fn(&str) -> bool) -> Vec<Profile> {
@@ -127,22 +126,24 @@ fn on_path(name: &str) -> bool {
 
 #[cfg(windows)]
 fn wsl_distros() -> Vec<String> {
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    use crate::env_path::registry::{number, read, sub_keys, HKEY_CURRENT_USER};
+    const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
     if !on_path("wsl.exe") {
         return Vec::new();
     }
-    let output = Command::new("wsl.exe")
-        .args(["-l", "-q"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    match output {
-        Ok(output) if output.status.success() => parse_wsl_list(&output.stdout),
-        _ => Vec::new(),
-    }
+    let found = sub_keys(HKEY_CURRENT_USER, LXSS)
+        .into_iter()
+        .filter_map(|key| {
+            let place = format!(r"{LXSS}\{key}");
+            Some(Distro {
+                name: read(HKEY_CURRENT_USER, &place, "DistributionName")?,
+                state: number(HKEY_CURRENT_USER, &place, "State"),
+                key,
+            })
+        })
+        .collect();
+    let default = read(HKEY_CURRENT_USER, LXSS, "DefaultDistribution");
+    usable_distros(found, default.as_deref())
 }
 
 pub fn detect() -> Vec<Profile> {
@@ -177,19 +178,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wsl_list_is_read_from_utf16_and_utf8() {
-        let utf16: Vec<u8> =
-            "\u{feff}Ubuntu\r\nDebian\r\ndocker-desktop\r\ndocker-desktop-data\r\n"
-                .encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .collect();
-        assert_eq!(parse_wsl_list(&utf16), ["Ubuntu", "Debian"]);
-        assert_eq!(parse_wsl_list(b"Ubuntu-24.04\n\n"), ["Ubuntu-24.04"]);
-        let help: Vec<u8> = "Windows Subsystem for Linux has no installed distributions.\r\n"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        assert!(parse_wsl_list(&help).is_empty());
+    fn installed_distros_are_listed_with_the_default_first() {
+        let distro = |key: &str, name: &str, state: Option<u32>| Distro {
+            key: key.into(),
+            name: name.into(),
+            state,
+        };
+        let found = vec![
+            distro("{r4kz}", "q7xk2mvp", Some(1)),
+            distro("{w8dz}", "docker-desktop", Some(1)),
+            distro("{y9fz}", "h3nd8wzr", Some(1)),
+            distro("{p5ke}", "m2vt6cjb", Some(3)),
+            distro("{t6ub}", "c4rj9sxe", None),
+        ];
+        assert_eq!(
+            usable_distros(found.clone(), Some("{y9fz}")),
+            ["h3nd8wzr", "q7xk2mvp", "c4rj9sxe"]
+        );
+        assert_eq!(
+            usable_distros(found, None),
+            ["q7xk2mvp", "h3nd8wzr", "c4rj9sxe"]
+        );
+        assert!(usable_distros(Vec::new(), None).is_empty());
     }
 
     #[test]

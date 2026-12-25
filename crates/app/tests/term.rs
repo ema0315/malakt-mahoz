@@ -1075,6 +1075,44 @@ fn a_shell_that_fails_to_start_is_started_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn agents_are_registered_after_the_shell_has_had_time_to_open(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("runs");
+    let script = format!(
+        "case \"$*\" in *command*) echo run >> '{}'; exit 1;; esac; exec /bin/sh",
+        log.display()
+    );
+    let logged = Profile {
+        args: vec!["-c".into(), "exec /bin/sh".into()],
+        ..profile("logged", &shell_script(dir.path(), &script))
+    };
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.register_mcp = true;
+            terms.set_profiles(vec![logged], cx);
+        })
+    });
+    open_shell(cx, window);
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    cx.executor()
+        .advance_clock(term::REGISTER_WAIT - Duration::from_millis(100));
+    cx.run_until_parked();
+    assert!(!log.exists());
+    cx.executor().advance_clock(Duration::from_millis(100));
+    wait(cx, "書生という", |_| log.exists());
+}
+
+fn shell_script(dir: &std::path::Path, script: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.join("q7xk2mvp");
+    std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+#[gpui_kit::test]
 fn a_closed_tab_is_not_started_again(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
     let dir = tempfile::tempdir().unwrap();
