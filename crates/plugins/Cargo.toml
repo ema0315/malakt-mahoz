@@ -12,7 +12,7 @@ compiled = ["dep:extism", "dep:wasmtime"]
 
 [dependencies]
 extism = { version = "1.41.0", default-features = false, optional = true }
-malakt-ai = { path = "../ai", default-features = false }
+malakt-ai = { path = "../ai", default-features = false, features = ["files"] }
 malakt-core.workspace = true
 dirs = "5"
 serde.workspace = true
