@@ -512,6 +512,25 @@ fn stopping_ends_a_silent_answer_and_the_next_message_tells_what_was_not_read() 
 }
 
 #[test]
+fn a_stop_and_a_rewrite_are_told_after_the_screen_saves_the_chat() {
+    let (rooms, mock, store) = rooms();
+    thinking(&rooms);
+    rooms.edit(CHAT, 0, SECOND).unwrap();
+    rooms.stop(CHAT);
+    ended(&rooms);
+    let mut chat = saved(&store, CHAT);
+    chat["ai"] = "k4wq8zn2".into();
+    chats::save(&mut open(&store), CHAT, &chat).unwrap();
+    mock.answers(THIRD, reply(REPLY, &[]));
+    say(&rooms, THIRD);
+    ended(&rooms);
+    let last = mock.sent().pop().unwrap();
+    assert!(last.contains("途中で止めました"));
+    assert!(last.contains(&format!("「{FIRST}」を「{SECOND}」に書き直しました")));
+    assert_eq!(saved(&store, CHAT)["ai"], "k4wq8zn2");
+}
+
+#[test]
 fn a_stop_word_stops_and_stays_in_the_chat() {
     let (rooms, _, _) = rooms();
     thinking(&rooms);

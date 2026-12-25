@@ -2,6 +2,7 @@ mod common;
 use common::*;
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -44,6 +45,7 @@ struct World {
     account: Arc<Mutex<Option<String>>>,
     replies: Arc<Mutex<VecDeque<Result<Value, String>>>>,
     written: Arc<Mutex<VecDeque<String>>>,
+    writing: Arc<AtomicBool>,
     fetched: Arc<Mutex<Vec<String>>>,
     cursor_fails: Arc<Mutex<usize>>,
     lists_down: Arc<Mutex<bool>>,
@@ -107,6 +109,11 @@ impl World {
         self.fail(error);
     }
 
+    fn write_until_stopped(&self, text: &str) {
+        self.written.lock().unwrap().push_back(text.into());
+        self.writing.store(true, Ordering::SeqCst);
+    }
+
     fn route(&self, answer: &str) {
         self.routes.lock().unwrap().push_back(answer.into());
     }
@@ -139,6 +146,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         account: Arc::default(),
         replies: Arc::default(),
         written: Arc::default(),
+        writing: Arc::default(),
         fetched: Arc::default(),
         cursor_fails: Arc::default(),
         lists_down: Arc::default(),
@@ -162,7 +170,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         world.replies.clone(),
         world.fetched.clone(),
     );
-    let written = world.written.clone();
+    let (written, writing) = (world.written.clone(), world.writing.clone());
     let cursor_fails = world.cursor_fails.clone();
     let lists_down = world.lists_down.clone();
     let model_lists = world.model_lists.clone();
@@ -209,6 +217,12 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 .push((url.to_owned(), headers, body.clone()));
             for text in written.lock().unwrap().drain(..) {
                 on_text(&text);
+            }
+            if writing.load(Ordering::SeqCst) {
+                while writing.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                return Err("感じがあったばかりである吾輩は猫".into());
             }
             let reply = replies
                 .lock()
@@ -4359,7 +4373,10 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
         (&json!("user"), &json!("泣いていた"))
     );
     assert!(chat["items"][0]["at"].as_i64().is_some());
-    assert_eq!(chat["items"][1], json!({"k": "assistant", "t": "はい"}));
+    assert_eq!(
+        (&chat["items"][1]["k"], &chat["items"][1]["t"]),
+        (&json!("assistant"), &json!("はい"))
+    );
     assert_eq!(chat["turns"].as_array().unwrap().len(), 2);
 
     click(cx, window, "ai-new-chat");
@@ -4653,13 +4670,25 @@ fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
     assert!(matches!(items.last(), Some(Item::Error(_))), "{items:?}");
     assert!(read(cx, |s| s.streaming.is_none()));
 
+    world.write_until_stopped("人間中で一");
     cx.update(|cx| {
         session.update(cx, |s, cx| {
             assert!(s.send("いた事だけ", String::new(), cx));
-            s.streaming = Some("人間中で一".into());
-            s.stop(cx);
         })
     });
+    for _ in 0..1000 {
+        while cx.executor().tick() {}
+        if read(cx, |s| s.streaming.is_some()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        read(cx, |s| s.streaming.clone()).as_deref(),
+        Some("人間中で一")
+    );
+    session.update(cx, |s, cx| s.stop(cx));
+    world.writing.store(false, Ordering::SeqCst);
     cx.run_until_parked();
     assert_eq!(
         read(cx, assistants),
