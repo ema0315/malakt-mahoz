@@ -1,8 +1,0 @@
-#!/bin/sh
-set -e
-inputs=$(.githooks/build-inputs "$1")
-for base in HEAD "$(git merge-base "${MALAKT_MAIN:-origin/main}" HEAD 2>/dev/null || true)"; do
-  [ -n "$base" ] && [ "$inputs" = "$(.githooks/build-inputs "$base")" ] && exit 0
-done
-mark="$(git rev-parse --git-dir)/$2"
-[ -f "$mark" ] && [ "$(cat "$mark")" = "$inputs" ]

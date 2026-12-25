@@ -929,3 +929,53 @@ fn stacking_takes_in_changes_that_went_straight_to_main() {
     );
     assert!(calls.iter().any(|call| call.contains("merge_method=merge")));
 }
+
+fn pictures_taken_after(refused_roots: &str) -> (String, Option<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    fake_command(bin.path(), "sleep", "");
+    fake_command(bin.path(), "timeout", "shift\n\"$@\"");
+    fake_command(
+        bin.path(),
+        "adb",
+        r#"case "$*" in
+  root)
+    echo x >> roots
+    [ "$(grep -c x roots)" -gt "$REFUSED" ] || { echo "unable to connect for root: closed" >&2; exit 1; } ;;
+  "shell id -u") echo 0 ;;
+  "exec-out ls "*) echo screen-q7xk2mvp.jpg; echo zr8w3n.db ;;
+  "exec-out cat "*/screen-q7xk2mvp.jpg) echo k92cvb ;;
+esac"#,
+    );
+    let out = clean("sh")
+        .arg(script("../crates/mobile/android/pictures.sh"))
+        .current_dir(dir.path())
+        .env("PATH", path_with(bin.path()))
+        .env("REFUSED", refused_roots)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (
+        String::from_utf8(out.stdout).unwrap(),
+        std::fs::read_to_string(dir.path().join("android-q7xk2mvp.jpg")).ok(),
+    )
+}
+
+#[test]
+fn phone_pictures_are_taken_after_a_refused_connection_is_tried_again() {
+    assert_eq!(
+        pictures_taken_after("1"),
+        (String::new(), Some("k92cvb\n".to_owned()))
+    );
+}
+
+#[test]
+fn phone_pictures_that_cannot_be_taken_leave_a_warning_and_do_not_fail_the_run() {
+    let (said, picture) = pictures_taken_after("5");
+    assert!(said.starts_with("::warning::"), "{said}");
+    assert_eq!(picture, None);
+}
