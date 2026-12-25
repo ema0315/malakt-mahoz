@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 pub(super) const BEGUN: &str = "begun";
 pub(super) const TRACKS: &str = "tracks";
+pub(super) const SHOWN: &str = "shown";
 
 fn read(s: &Store, link: &Linked, v: &Values) -> Result<String, String> {
     match link {
@@ -92,6 +93,7 @@ fn edit_task(
         let mut asked = v.clone();
         asked.remove("github");
         asked.insert(BEGUN.into(), begun.into());
+        asked.insert(SHOWN.into(), serde_json::to_string(&task)?);
         if comment {
             asked.insert(TRACKS.into(), "true".into());
         }
