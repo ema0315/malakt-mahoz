@@ -1720,18 +1720,11 @@ mod tests {
     #[test]
     fn a_bot_without_github_is_not_told_about_it() {
         let s = Store::open_in_memory().unwrap();
-        for (allowed, secret, told) in [
-            ("true", "", false),
-            ("false", "z4w9tn6c", false),
-            ("true", "z4w9tn6c", true),
-        ] {
-            let values = Values::from([
-                ("gh".into(), allowed.into()),
-                ("github".into(), secret.into()),
-            ]);
+        for (secret, told) in [("", false), ("z4w9tn6c", true)] {
+            let values = Values::from([("github".into(), secret.into())]);
             let given = hands::Given::of(&s, &values, false, false, false).unwrap();
             let has = given.all.iter().any(|tool| tool.name == "gh");
-            assert_eq!(has, told, "{allowed} {secret}");
+            assert_eq!(has, told, "{secret}");
         }
     }
 

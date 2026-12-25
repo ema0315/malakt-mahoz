@@ -388,6 +388,22 @@ fn a_reaction_put_elsewhere_during_an_answer_stays() {
 }
 
 #[test]
+fn the_same_reaction_put_here_and_elsewhere_during_an_answer_is_told_once() {
+    let (rooms, mock, store) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    say(&rooms, SECOND);
+    until(&rooms, |state| state.writing == "m9z4q");
+    chats::react(&mut open(&store), CHAT, 1, "🎉").unwrap();
+    rooms.react(CHAT, 1, "🎉").unwrap();
+    mock.answers(SECOND, reply(REPLY, &[]));
+    assert_eq!(ended(&rooms).rows[1].reactions, ["🎉"]);
+    let kept = saved(&store, CHAT);
+    assert_eq!(kept["notes"], json!([{"at": 1, "emoji": "🎉"}]));
+}
+
+#[test]
 fn a_follow_up_is_read_right_after_the_tools() {
     let (rooms, mock, _) = rooms();
     thinking(&rooms);
