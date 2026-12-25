@@ -69,7 +69,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     var steps: [(String, @MainActor () async throws -> Void)] {
         [
             ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier), ("pages", pages), ("conditions", conditions), ("forward", forward), ("columns", columns), ("panes", panes), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("undo", undo), ("tracked", tracked), ("whole", whole), ("notices", notices),
-            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("offering", offering), ("reacting", reacting), ("shortcut", shortcut), ("checks", checks), ("incoming", incoming),
+            ("artifacts", artifacts), ("history", history), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("offering", offering), ("reacting", reacting), ("shortcut", shortcut), ("checks", checks), ("incoming", incoming),
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
@@ -1291,6 +1291,26 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.layers.closeMenus()
     }
 
+    private func history() async throws {
+        func values(_ id: String?) async throws -> Record { try await m.send(native("edit", ["kind": "artifact", "id": id])).obj("values") }
+        func keep(_ id: String?, _ entries: [String: Any?]) async throws -> String {
+            let before = try await values(id)
+            return try await m.send(native("save", ["kind": "artifact", "id": id, "original": before, "values": before.with(entries)])).text("id")
+        }
+        let part = try await keep(nil, ["title": "w3p8zt", "body": first])
+        _ = try await keep(part, ["body": second])
+        let whole = try await keep(nil, ["title": "t6ub4x", "format": "composed", "parts": part])
+        let form = try await m.send(native("edit", ["kind": "artifact", "id": whole]))
+        let choices = form.rows("fields").first { $0.selfID == "version" }?.rows("choices") ?? []
+        guard let old = choices.first(where: { $0.selfID == "\(part):1" })?.text("name") else { throw Failure("version of the part") }
+        m.window.go(Place("artifact", whole))
+        await tap("版の履歴")
+        await tap("menu:" + old)
+        await tap("restore-version")
+        await wait("restored part") { (try? await values(part))?.text("body") == first }
+        check(try await values(whole).text("body").contains(part), "whole after its part came back")
+    }
+
     private func clocks() async throws {
         for (kind, name, flag) in [("timer", "timer", "running"), ("pomodoro", "pomodoro", "active")] {
             m.window.go(Place(kind))
@@ -1301,6 +1321,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("clock-toggle")
             await wait("paused \(name)") { await !clock().flag(flag) }
         }
+        let worked = await clock().text("worked")
+        await tap("rounds")
+        check(m.layers.tip?.text == worked, "work of today after a tap")
+        await wait("closed tip") { m.layers.tip == nil }
+        await hold("rounds")
+        check(m.layers.tip?.text == worked, "work of today after a long press")
         let owners = ["timer", "pomodoro"]
         for owner in owners { try await act("clock_style", ["owner": owner, "set": ["sound": "plugin:studio/bell"]]) }
         for owner in owners { Chime.ring(m, ["owner": owner, "field": "sound"]) }
