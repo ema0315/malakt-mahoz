@@ -2724,6 +2724,30 @@ every_place!(
     searches_reactions_by_name_here
 );
 
+fn tells_a_reaction_once_after_the_chat_is_opened_again_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    answer_here(cx, &world, &here, "吾輩は猫");
+    click_here(cx, &here, ("ai-react-add", 1usize));
+    click_here(cx, &here, "ai-react-pick-👍");
+    let (chat, _) = shown_here(cx, &here);
+    click_here(cx, &here, "ai-new-chat");
+    show_chats_here(cx, &here);
+    click_here(cx, &here, ("ai-chat-row", 0usize));
+    assert_eq!(shown_here(cx, &here).0, chat, "{spot:?}");
+    assert_eq!(world.sent_count(), 1, "{spot:?}");
+    for said in ["名前はまだ無い", "どこで生れたか"] {
+        answer_here(cx, &world, &here, said);
+        let sent = world.sent.lock().unwrap().last().unwrap()["messages"].to_string();
+        let told = sent.matches("👍 のリアクションを付けました").count();
+        assert_eq!(told, 1, "{spot:?} {said}");
+    }
+}
+every_place!(
+    every_place_tells_a_reaction_once_after_the_chat_is_opened_again_here,
+    tells_a_reaction_once_after_the_chat_is_opened_again_here
+);
+
 fn labeled_here(cx: &mut TestAppContext, here: &Here, label: &str, scoped: bool) -> bool {
     let cx = &mut here.cx(cx);
     let mut found = false;

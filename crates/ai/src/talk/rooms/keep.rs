@@ -68,13 +68,9 @@ struct Held {
     writes: VecDeque<Write>,
 }
 
-#[derive(Default)]
-pub struct ScreenStore(Mutex<Held>);
-
-impl ScreenStore {
-    pub fn write(&self, store: &mut Store) -> Result<(), String> {
-        let mut held = open(&self.0);
-        while let Some(write) = held.writes.front() {
+impl Held {
+    fn write(&mut self, store: &mut Store) -> Result<(), String> {
+        while let Some(write) = self.writes.front() {
             let done = match write {
                 Write::Save(id, chat, listed) => store
                     .set_setting(&chats::key(id), Some(chat))
@@ -82,15 +78,24 @@ impl ScreenStore {
                 Write::Delete(id) => chats::delete(store, id).map(drop),
             };
             done.map_err(|e| e.to_string())?;
-            held.writes.pop_front();
+            self.writes.pop_front();
         }
         Ok(())
     }
+}
+
+#[derive(Default)]
+pub struct ScreenStore(Mutex<Held>);
+
+impl ScreenStore {
+    pub fn write(&self, store: &mut Store) -> Result<(), String> {
+        open(&self.0).write(store)
+    }
 
     pub fn read(&self, store: &mut Store, ids: &[&str]) -> Result<(), String> {
-        self.write(store)?;
-        let threads = chats::threads(store).map_err(|e| e.to_string())?;
         let mut held = open(&self.0);
+        held.write(store)?;
+        let threads = chats::threads(store).map_err(|e| e.to_string())?;
         held.threads = threads;
         for id in ids {
             let saved = store.setting(&chats::key(id)).map_err(|e| e.to_string())?;
