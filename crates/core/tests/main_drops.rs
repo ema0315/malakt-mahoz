@@ -76,6 +76,7 @@ impl Repo {
             .arg(script())
             .current_dir(self.dir.path())
             .env("MALAKT_MAIN", "main")
+            .env("MALAKT_STACK", "")
             .env_remove("MALAKT_MAIN_DROPS")
             .envs(envs.iter().copied())
             .output()
@@ -143,4 +144,21 @@ fn changing_lines_added_by_main_after_the_branch_is_up_to_date_is_allowed() {
 fn a_branch_without_its_own_commits_passes() {
     let repo = branch_after_main_moved();
     assert_eq!(repo.check(&[]), None);
+}
+
+#[test]
+fn a_branch_that_drops_a_line_the_stack_added_after_it_started_is_stopped() {
+    let repo = branch_after_main_moved();
+    let stacked = "let added_on_the_stack = other_feature();";
+    repo.git(&["checkout", "-q", "-b", "stack-0a1b2c3d"], 3000);
+    repo.write("c.rs", &["fn c() {", stacked, "}"]);
+    repo.commit(5000);
+    repo.git(&["checkout", "-q", "-b", "later"], 5000);
+    repo.write("c.rs", &["fn c() {", "}"]);
+    repo.commit(4000);
+    assert_eq!(repo.check(&[]), None);
+    let err = repo
+        .check(&[("MALAKT_STACK", "stack-0a1b2c3d")])
+        .expect("吾輩は猫である");
+    assert!(err.contains(stacked), "{err}");
 }
