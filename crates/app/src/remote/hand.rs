@@ -40,7 +40,9 @@ pub struct Handing {
     pub got: Option<u8>,
 }
 
-pub struct Rings(pub Arc<dyn Fn(&str) -> Arc<dyn KeyStore> + Send + Sync>);
+pub type Ring = Arc<dyn Fn(&str) -> Arc<dyn KeyStore> + Send + Sync>;
+
+pub struct Rings(pub Ring);
 
 impl Global for Rings {}
 
@@ -68,7 +70,7 @@ struct Desk {
     phone: Phone,
     outside: bool,
     addresses: Vec<IpAddr>,
-    ring: Arc<dyn Fn(&str) -> Arc<dyn KeyStore> + Send + Sync>,
+    ring: Ring,
 }
 
 #[derive(Default, Deserialize)]
