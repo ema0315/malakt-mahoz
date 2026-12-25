@@ -329,6 +329,14 @@ fn window(v: &Values, how: How) -> Result<Option<u64>, ()> {
     Ok(known_window(model, provider == Some(Provider::ChatGpt)))
 }
 
+pub(super) fn seen_window(v: &Values, model: &str) -> Option<u64> {
+    let key = (
+        format!("{} {}", provider(v)?.as_str(), v.get("endpoint")?),
+        model.to_owned(),
+    );
+    held(&WINDOWS).get(&key).copied().flatten()
+}
+
 fn context(s: &Store, chat: &str, window: Option<u64>) -> super::Result<Option<ContextSize>> {
     let Some(saved) = s.setting(&super::key(chat))? else {
         return Ok(None);

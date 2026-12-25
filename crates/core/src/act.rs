@@ -350,7 +350,7 @@ fn undoable(text: String) -> Result<Done> {
     })
 }
 
-fn made(id: Id, name: String) -> Result<Done> {
+pub(crate) fn made(id: Id, name: String) -> Result<Done> {
     Ok(Done {
         id: Some(id),
         name: Some(name),
@@ -364,7 +364,7 @@ fn edit(s: &mut Store, id: &str, change: impl FnOnce(&mut TaskDraft)) -> Result<
     s.update_task(id, &draft)
 }
 
-fn toggle<T: PartialEq>(list: &mut Vec<T>, value: T) {
+pub(crate) fn toggle<T: PartialEq>(list: &mut Vec<T>, value: T) {
     match list.iter().position(|v| *v == value) {
         Some(at) => {
             list.remove(at);

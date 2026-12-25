@@ -1502,7 +1502,7 @@ pub struct Session {
     pub busy_since: Option<i64>,
     pub streaming: Option<String>,
     pub reactions: HashMap<usize, Vec<Reaction>>,
-    reaction_notes: Vec<(usize, String)>,
+    heard_later: Vec<HeardLater>,
     pub edited: HashSet<usize>,
     unread: HashSet<usize>,
     edits: Vec<Edit>,
@@ -1646,7 +1646,7 @@ struct Conv {
     item_times: HashMap<usize, i64>,
     tool_spans: HashMap<usize, (i64, Option<i64>)>,
     reactions: HashMap<usize, Vec<Reaction>>,
-    reaction_notes: Vec<(usize, String)>,
+    heard_later: Vec<HeardLater>,
     edited: HashSet<usize>,
     unread: HashSet<usize>,
     edits: Vec<Edit>,
@@ -1699,7 +1699,7 @@ impl Conv {
             item_times: HashMap::new(),
             tool_spans: HashMap::new(),
             reactions: HashMap::new(),
-            reaction_notes: Vec::new(),
+            heard_later: Vec::new(),
             edited: HashSet::new(),
             unread: HashSet::new(),
             edits: Vec::new(),
@@ -1740,6 +1740,12 @@ impl Conv {
             chat_ai: None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum HeardLater {
+    Reaction { at: usize, emoji: String },
+    Note(String),
 }
 
 #[derive(Debug)]
@@ -2347,7 +2353,7 @@ impl Session {
             busy_since: None,
             streaming: None,
             reactions: HashMap::new(),
-            reaction_notes: Vec::new(),
+            heard_later: Vec::new(),
             edited: HashSet::new(),
             unread: HashSet::new(),
             edits: Vec::new(),
@@ -5219,6 +5225,16 @@ impl Session {
         if let Some(choice) = self.own_choice() {
             chat["ai"] = choice.json();
         }
+        let reacted = self.heard_later.iter().filter_map(|one| match one {
+            HeardLater::Reaction { at, emoji } => {
+                Some(serde_json::json!({"at": at, "emoji": emoji}))
+            }
+            HeardLater::Note(_) => None,
+        });
+        let reacted: Vec<Value> = reacted.collect();
+        if !reacted.is_empty() {
+            chat["notes"] = reacted.into();
+        }
         chat.to_string()
     }
 
@@ -5267,6 +5283,13 @@ impl Session {
         if let Some(choice) = Choice::read(&chat["ai"]) {
             self.chat_ai = Some(choice);
         }
+        let reacted = chat["notes"].as_array().into_iter().flatten();
+        self.heard_later.extend(reacted.filter_map(|one| {
+            Some(HeardLater::Reaction {
+                at: one["at"].as_u64()? as usize,
+                emoji: one["emoji"].as_str()?.to_owned(),
+            })
+        }));
     }
 
     pub fn toggle_reaction(&mut self, ix: usize, emoji: &str, cx: &mut Context<Self>) {
@@ -5285,8 +5308,8 @@ impl Session {
             return;
         };
         let reply = match item {
-            Item::Assistant(text) => Some(text.to_string()),
-            Item::User(_) => None,
+            Item::Assistant(_) => true,
+            Item::User(_) => false,
             _ => return,
         };
         let list = self.reactions.entry(ix).or_default();
@@ -5294,14 +5317,17 @@ impl Session {
         if list.is_empty() {
             self.reactions.remove(&ix);
         }
-        if let Some(reply) = reply {
-            let note = (ix, crate::reactions::note(&reply, emoji));
-            self.reaction_notes.retain(|one| *one != note);
+        if reply {
+            let note = HeardLater::Reaction {
+                at: ix,
+                emoji: emoji.to_owned(),
+            };
+            self.heard_later.retain(|one| *one != note);
             if added {
-                self.reaction_notes.push(note);
+                self.heard_later.push(note);
             }
         }
-        if !self.reaction_notes.is_empty() {
+        if !self.heard_later.is_empty() {
             self.reaction_wait = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(REACTION_DELAY).await;
                 let _ = this.update(cx, |this, cx| this.answer_reactions(cx));
@@ -5354,13 +5380,25 @@ impl Session {
         Ok(())
     }
 
+    fn take_heard_later(&mut self) -> Vec<String> {
+        let later = std::mem::take(&mut self.heard_later);
+        let told = later.into_iter().filter_map(|one| match one {
+            HeardLater::Note(note) => Some(note),
+            HeardLater::Reaction { at, emoji } => match self.items.get(at) {
+                Some(Item::Assistant(reply)) => Some(crate::reactions::note(reply, &emoji)),
+                _ => None,
+            },
+        });
+        told.collect()
+    }
+
     pub(crate) fn hears_reactions(&self) -> bool {
         self.busy || self.reaction_wait.is_some()
     }
 
     fn answer_reactions(&mut self, cx: &mut Context<Self>) {
         self.reaction_wait = None;
-        if self.reaction_notes.is_empty()
+        if self.heard_later.is_empty()
             || self.busy
             || (self.worker && !self.guest)
             || !self.db.read(cx).unlocked
@@ -8923,7 +8961,7 @@ impl Session {
         self.item_times.clear();
         self.tool_spans.clear();
         self.reactions.clear();
-        self.reaction_notes.clear();
+        self.heard_later.clear();
         self.edited.clear();
         self.unread.clear();
         self.edits.clear();
@@ -9101,7 +9139,7 @@ impl Session {
             item_times,
             tool_spans,
             reactions,
-            reaction_notes,
+            heard_later,
             edited,
             unread,
             edits,
@@ -9947,18 +9985,16 @@ impl Session {
         }
         let edits = std::mem::take(&mut self.edits);
         for edit in edits {
-            self.reaction_notes.push((
-                usize::MAX,
-                format!(
-                    "ユーザーが、前に送った発言「{}」を「{}」に書き直しました。",
-                    clip_chars(&edit.old, MAX_EDIT_OLD_CHARS),
-                    edit.new
-                ),
-            ));
+            self.heard_later.push(HeardLater::Note(format!(
+                "ユーザーが、前に送った発言「{}」を「{}」に書き直しました。",
+                clip_chars(&edit.old, MAX_EDIT_OLD_CHARS),
+                edit.new
+            )));
         }
         self.task = None;
-        if !self.auto && !self.reaction_notes.iter().any(|(_, n)| n == STOPPED_NOTE) {
-            self.reaction_notes.push((usize::MAX, STOPPED_NOTE.into()));
+        let stopped = HeardLater::Note(STOPPED_NOTE.into());
+        if !self.auto && !self.heard_later.contains(&stopped) {
+            self.heard_later.push(stopped);
         }
         if self.auto {
             self.auto_error = Some("中止しました".into());
@@ -11260,12 +11296,11 @@ impl Session {
                 unread.sort_unstable();
                 for ix in unread {
                     if let Some(what) = s.items.get(ix).and_then(sent_words) {
-                        s.reaction_notes.push((usize::MAX, unread_note(&what)));
+                        s.heard_later.push(HeardLater::Note(unread_note(&what)));
                     }
                 }
-                if !s.reaction_notes.is_empty() {
-                    let notes: Vec<String> =
-                        s.reaction_notes.drain(..).map(|(_, note)| note).collect();
+                let notes = s.take_heard_later();
+                if !notes.is_empty() {
                     extra = format!("{}\n{extra}", notes.join("\n"));
                 }
                 if s.routes_sends() && !s.auto {

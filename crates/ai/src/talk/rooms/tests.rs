@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use malakt_core::Store;
+
 use super::*;
 use crate::permit;
 use crate::provider::{Endpoint, Wire};
@@ -21,6 +23,8 @@ struct World {
     awaits: bool,
     report: Option<String>,
     route: Option<Result<&'static str, String>>,
+    unread_link: Option<String>,
+    contexts: Vec<Option<(u64, Vec<u64>)>>,
 }
 
 #[derive(Default, Clone)]
@@ -140,7 +144,8 @@ impl Tools for Mock {
 }
 
 impl Host for Mock {
-    fn begin(&self, _: &Start) -> Result<Setup, String> {
+    fn begin(&self, start: &Start) -> Result<Setup, String> {
+        self.with(|world| world.contexts.push(start.context.clone()));
         Ok(Setup {
             model: "q7xk2mvp".into(),
             effort: Effort::Default,
@@ -163,6 +168,20 @@ impl Host for Mock {
             model: "k3vn8rtc".into(),
             line: Arc::new(Router(route.unwrap_or(Ok("CONTINUE")))),
         })
+    }
+
+    fn read(&self, _: &str, message: &Message) -> Result<Read, String> {
+        Ok(Read {
+            words: message.text.clone(),
+            failed: self
+                .with(|world| world.unread_link.take())
+                .into_iter()
+                .collect(),
+        })
+    }
+
+    fn asker(&self, bot: &str) -> Option<String> {
+        Some(format!("{bot}-name"))
     }
 
     fn question(&self, _: &str, call: &ToolCall) -> (String, Option<String>) {
@@ -589,6 +608,73 @@ fn a_tool_waits_for_the_answer_and_always_is_not_asked_again() {
     let steps: Vec<_> = state.rows[1].steps.iter().map(|step| step.state).collect();
     assert_eq!(steps, [StepState::Denied, StepState::Done, StepState::Done]);
     assert_eq!(mock.with(|world| world.ran.len()), 2);
+}
+
+#[test]
+fn a_parallel_request_asks_on_the_chat_it_came_from() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.route = Some(Ok("NEW")));
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    let state = waits(&rooms, id, WaitState::Parallel);
+    let branch = wait_of(&state, id).unwrap().chat.clone().unwrap();
+    let delete = || reply("", &[("delete_task", json!({"id": "x5"}))]);
+    mock.answers(SECOND, delete());
+    let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    assert_eq!(ask.text, "b7m2q-name: delete_task");
+    assert_eq!(rooms.state(&branch).unwrap().ask, None);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    let state = until(&rooms, |state| !state.running);
+    assert_eq!(state.ask.unwrap().id, ask.id);
+    rooms.decide(CHAT, ask.id, Decision::Always).unwrap();
+    mock.answers(SECOND, delete());
+    mock.answers(SECOND, reply(REPLY, &[]));
+    let state = until(&rooms, |state| {
+        wait_of(state, id).unwrap().done == Some(true)
+    });
+    assert_eq!(state.ask, None);
+    assert_eq!(mock.with(|world| world.ran.len()), 2);
+}
+
+#[test]
+fn a_parallel_request_put_back_takes_away_its_question() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.route = Some(Ok("NEW")));
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    waits(&rooms, id, WaitState::Parallel);
+    mock.answers(SECOND, reply("", &[("delete_task", json!({"id": "x5"}))]));
+    until(&rooms, |state| state.ask.is_some());
+    rooms.waiting(CHAT, id, WaitingAct::Back).unwrap();
+    until(&rooms, |state| state.ask.is_none());
+    assert!(mock.with(|world| world.ran.is_empty()));
+    rooms.stop(CHAT);
+}
+
+#[test]
+fn a_link_that_could_not_be_read_is_shown_and_the_answer_goes_on() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.unread_link = Some("z8c1r".into()));
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    assert_eq!(
+        texts(&ended(&rooms)),
+        [("user", FIRST), ("error", "z8c1r"), ("bot", REPLY)]
+    );
+}
+
+#[test]
+fn the_next_answer_begins_with_the_size_of_the_context() {
+    let (rooms, mock, _) = rooms();
+    for text in [FIRST, SECOND] {
+        mock.answers(text, reply(REPLY, &[]));
+        say(&rooms, text);
+        ended(&rooms);
+    }
+    let used = rooms.0.rooms.lock().unwrap()[CHAT].context.clone();
+    let begun = mock.with(|world| world.contexts.clone());
+    assert_eq!(begun[0], None);
+    assert!(begun[1].is_some() && used.is_some());
 }
 
 #[test]

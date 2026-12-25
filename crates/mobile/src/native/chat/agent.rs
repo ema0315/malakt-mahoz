@@ -1,7 +1,8 @@
 use super::{work, Result, Store, Turn, Values};
 use crate::pc::{self, Caller, Pc};
 use anyhow::{bail, ensure, Context};
-use malakt_ai::script::{Script, ASSISTANT, USER};
+use malakt_ai::provider::Effort;
+use malakt_ai::wire;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -196,43 +197,29 @@ pub(in crate::native) fn choose(
     Ok(())
 }
 
-fn script(messages: &[Value]) -> String {
-    let text = |message: &Value| message["content"].as_str().unwrap_or_default().to_owned();
-    let (system, talk): (Vec<&Value>, Vec<&Value>) = messages
-        .iter()
-        .partition(|message| message["role"] == "system");
-    let system: Vec<String> = system.into_iter().map(text).collect();
-    let mut script = Script::new(&system.join("\n\n"));
-    script.talk();
-    for message in talk {
-        let who = match message["role"] == "assistant" {
-            true => ASSISTANT,
-            false => USER,
-        };
-        script.says(who, &text(message));
-    }
-    script.finish()
+pub(super) struct Asked<'a> {
+    pub prompt: &'a str,
+    pub model: &'a str,
+    pub effort: Effort,
+    pub turns: &'a [wire::Turn],
 }
 
 pub(super) fn reply(
     place: Option<&Place>,
     v: &Values,
-    payload: &Value,
+    asked: &Asked,
     turn: Option<&Turn>,
 ) -> Result<String> {
-    let messages = payload["messages"]
-        .as_array()
-        .context("会話を読めませんでした。会話を開き直してください")?;
-    ensure!(!messages.is_empty(), "メッセージを入力してください");
-    let (filled, files) = super::attached::told(payload);
-    let mut prompt = script(filled["messages"].as_array().unwrap_or(messages));
-    let model = payload["model"]
-        .as_str()
-        .context("モデルを選択してください")?;
+    let mut prompt = asked.prompt.to_owned();
     let place = place.context(NEEDS_PC)?;
     let going = || turn.is_none_or(Turn::going);
     let mut room = INLINE;
-    let (files, large): (Vec<Value>, Vec<Value>) = files.into_iter().partition(|file| {
+    let files = asked.turns.iter().flat_map(|turn| match turn {
+        wire::Turn::Files(parts) => parts.as_slice(),
+        _ => &[],
+    });
+    let files = files.filter_map(super::attached::carried);
+    let (files, large): (Vec<Value>, Vec<Value>) = files.partition(|file| {
         let size = file["data"].as_str().map_or(0, str::len);
         let fits = size <= room;
         room -= if fits { size } else { 0 };
@@ -242,18 +229,16 @@ pub(super) fn reply(
         let path = place.hand(v, file, &going)?;
         prompt = prompt.replace(file["path"].as_str().unwrap_or_default(), &path);
     }
-    let more = json!({"prompt": prompt, "effort": payload["reasoning_effort"], "files": files,
-        "settings": place.settings(v, model)?});
+    let more = json!({"prompt": prompt, "effort": asked.effort.wire(), "files": files,
+        "settings": place.settings(v, asked.model)?});
     let talking = turn.map(work::Talking::begin);
     let says = |text: &str| {
         if let Some(talking) = &talking {
             talking.says(text);
         }
     };
-    let done = place.ask(v, model, more, &going, &says)?;
-    let text = done["text"].as_str().unwrap_or_default();
-    ensure!(!text.trim().is_empty(), super::NO_TEXT);
-    Ok(text.to_owned())
+    let done = place.ask(v, asked.model, more, &going, &says)?;
+    Ok(done["text"].as_str().unwrap_or_default().to_owned())
 }
 
 #[cfg(test)]

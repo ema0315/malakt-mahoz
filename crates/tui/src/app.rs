@@ -23,7 +23,7 @@ use ratatui::layout::Rect;
 use ratatui::{TerminalOptions, Viewport};
 use serde_json::{json, Value};
 
-use crate::bot::{self, Chat, State, Step, Work};
+use crate::bot::{self, Chat, Minds, State};
 use crate::desk::Desk;
 use crate::dots::{Album, Grain};
 use crate::editor::Editor;
@@ -38,7 +38,7 @@ pub enum Msg {
     Input(u64, Event),
     Unlock(u64, Result<(), Refusal>),
     Shell,
-    Bot(String, Step),
+    Bot(String),
     Desk(Value),
     DeskGone,
     Stop,
@@ -161,7 +161,7 @@ pub const SETTINGS: [(&str, &str); 7] = [
 pub struct App {
     pub store: Store,
     db: PathBuf,
-    homes: Vec<Home>,
+    minds: Minds,
     out: Sender<Msg>,
     pub locked: bool,
     pub unlock: Unlock,
@@ -205,14 +205,14 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(db: &Path, out: Sender<Msg>) -> malakt_core::Result<Self> {
+    pub fn new(db: &Path, homes: Vec<Home>, out: Sender<Msg>) -> malakt_core::Result<Self> {
         let mut store = Store::open(db)?;
         store.ensure_self()?;
         let keys = Keys::from_code(&store.setting("panes.keys")?.unwrap_or_default());
         let mut app = Self {
             store,
             db: db.to_owned(),
-            homes: Vec::new(),
+            minds: Minds::new(db, homes, out.clone())?,
             out,
             locked: true,
             unlock: Unlock::Closed(None),
@@ -563,9 +563,9 @@ impl App {
         let Some(chat) = self.chats.get_mut(id) else {
             return Some(text);
         };
-        let Some(bot) = self.bots.iter().find(|b| b.id == chat.bot) else {
+        if !self.bots.iter().any(|b| b.id == chat.bot) {
             return Some(text);
-        };
+        }
         let closed = match home::while_app_closed(&self.db) {
             Ok(closed) => closed,
             Err(error) => {
@@ -574,7 +574,7 @@ impl App {
             }
         };
         self.app_open = closed.is_none();
-        if self.app_open && !chat.waiting {
+        if self.app_open && !chat.waiting && !chat.busy() {
             let ask = json!({"do": "say", "bot": chat.bot, "chat": id, "text": text});
             chat.say_in_app(&text);
             let (db, out) = (&self.db, &self.out);
@@ -582,27 +582,17 @@ impl App {
             self.sent.insert(desk.ask(ask), (id.to_owned(), text));
             return None;
         }
-        chat.writing.clear();
-        if let Err(error) = chat.reread(&self.store) {
-            self.notice = Some(format!("会話を読めませんでした。{error}"));
+        if !chat.busy() {
+            chat.writing.clear();
+            if let Err(error) = chat.reread(&self.store) {
+                self.notice = Some(format!("会話を読めませんでした。{error}"));
+                return Some(text);
+            }
+        }
+        if let Err(error) = self.minds.say(id, chat, &text) {
+            self.notice = Some(format!("送れませんでした。{error}"));
             return Some(text);
         }
-        let now = malakt_core::now_ms();
-        chat.push("items", json!({"k": "user", "t": text, "at": now}));
-        chat.push("turns", bot::asked(&text, ""));
-        chat.state = State::Thinking;
-        chat.since = now;
-        let work = Work {
-            db: self.db.clone(),
-            chat: id.to_owned(),
-            bot: bot.clone(),
-            saved: chat.saved.clone(),
-            homes: self.homes.clone(),
-            run: None,
-        };
-        let saved = chat.save(&mut self.store, &self.db);
-        bot::start(work, self.out.clone());
-        self.saved(saved);
         None
     }
 
@@ -626,20 +616,12 @@ impl App {
         while let Some(job) = self.store.begin_job(now, bot::runs_here)? {
             let place = job.place(&self.store)?;
             let id = malakt_core::new_id();
-            let bot = job.bot.clone();
-            let mut chat = Chat::begin(&id, job, &place);
-            let saved = chat.save(&mut self.store, &self.db);
-            let work = Work {
-                db: self.db.clone(),
-                chat: id.clone(),
-                bot,
-                saved: chat.saved.clone(),
-                homes: self.homes.clone(),
-                run: Some(bot::checks_in()),
-            };
+            let (mut chat, sent) = self.minds.begin(&id, job, place);
+            if let Err(error) = sent {
+                chat.state = State::Failed(error);
+                chat.end_job(&mut self.store)?;
+            }
             self.chats.insert(id, chat);
-            bot::start(work, self.out.clone());
-            self.saved(saved);
         }
         Ok(())
     }
@@ -700,33 +682,14 @@ impl App {
         }
     }
 
-    fn step(&mut self, id: &str, step: Step) {
+    fn heard(&mut self, id: &str) {
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
-        match step {
-            Step::Text(text) if text.is_empty() => chat.writing.clear(),
-            Step::Text(text) => chat.writing.push_str(&text),
-            Step::Said { item, turn } => {
-                chat.writing.clear();
-                if item["k"] != "assistant" || item["t"] != "" {
-                    chat.push("items", item);
-                }
-                if let Some(turn) = turn {
-                    chat.push("turns", turn);
-                }
-                let saved = chat.save(&mut self.store, &self.db);
-                self.saved(saved);
-            }
-            Step::Ask { question, answer } => {
-                chat.state = State::Asking(question);
-                chat.answer = Some(answer);
-            }
-            Step::Done(Ok(())) => chat.state = State::Idle,
-            Step::Done(Err(error)) => {
-                chat.writing.clear();
-                chat.state = State::Failed(malakt_ai::brief(&error).to_owned());
-            }
+        let (store, db) = (&mut self.store, &self.db);
+        let done = self.minds.hear(id, chat, |chat| chat.save(store, db));
+        if done != Ok(false) {
+            self.saved(done.map(|_| ()));
         }
         let ended = self.chats.get_mut(id).filter(|c| c.job.is_some());
         if let Some(chat) = ended.filter(|c| !c.busy()) {
@@ -1018,8 +981,8 @@ impl App {
             if let (Some(answer), Some(desk)) = (chat.app_answer(allow), &mut self.desk) {
                 desk.ask(answer);
             }
-            if let Some(answer) = chat.answer.take() {
-                let _ = answer.send(allow);
+            if let Err(error) = self.minds.decide(id, chat, allow) {
+                self.notice = Some(error);
             }
             return;
         }
@@ -1032,7 +995,7 @@ impl App {
             KeyCode::PageUp => *back += 10,
             KeyCode::PageDown => *back = back.saturating_sub(10),
             KeyCode::Enter if !newline(key) => {
-                if chat.busy() || editor.text().trim().is_empty() {
+                if chat.in_app() || editor.text().trim().is_empty() {
                     return;
                 }
                 *back = 0;
@@ -1577,8 +1540,8 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
 
 pub fn serve(db: &Path) -> Result<(), String> {
     let (out, inbox) = channel();
-    let mut app = App::new(db, out.clone()).map_err(|e| e.to_string())?;
-    app.homes = malakt_ai::tools::skill_home().into_iter().collect();
+    let homes = malakt_ai::tools::skill_home().into_iter().collect();
+    let mut app = App::new(db, homes, out.clone()).map_err(|e| e.to_string())?;
     let (listener, token) = wire::listen(db)?;
     std::thread::spawn(move || {
         for (id, stream) in (1..).zip(listener.incoming()) {
@@ -1672,7 +1635,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                     }
                 }
                 Msg::Shell => {}
-                Msg::Bot(id, step) => app.step(&id, step),
+                Msg::Bot(id) => app.heard(&id),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Stop => {
@@ -1734,7 +1697,7 @@ mod tests {
     fn work_that_may_need_commands_is_left_for_the_app() {
         let dir = tempfile::tempdir().unwrap();
         let (out, _inbox) = channel();
-        let mut app = App::new(&dir.path().join("q7.sqlite3"), out).unwrap();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
         let start = "2026-07-10 08:00";
         let now = "2026-07-11 09:00";
         let rule = Rule {
