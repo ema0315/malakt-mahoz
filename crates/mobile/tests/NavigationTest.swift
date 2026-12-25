@@ -3280,9 +3280,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.runRoutine(own, routine, "")
         let turn = m.talk(own)
         check(turn !== talk, "routine beside a waiting answer")
-        await wait("question of the routine", 120) { turn.asks != nil }
-        await pause(1)
-        await seek("pc-allow")
+        await wait("command of the routine", 120) { turn.steps.contains { $0.text("s") == "done" } }
+        check(turn.asks == nil, "question of the routine")
         await tap("停止")
         await wait("stopped routine", 60) { !turn.running }
         m.openChat(own, talk.id)
