@@ -190,7 +190,12 @@ fn unpack(s: &mut Store, path: &Path) -> Result<()> {
             .id
             .clone()
     } else {
-        let (manifest, files) = package(&read(fs::File::open(path)?, MAX)?)?;
+        let data = read(fs::File::open(path)?, MAX)?;
+        ensure!(
+            malakt_core::attachment::hash_of(&data) == old,
+            "入れたあとに中身が変わっています"
+        );
+        let (manifest, files) = package(&data)?;
         let id = manifest.id;
         if plugins(s)?.plugin(&id).is_none() {
             let id = id.clone();
@@ -654,8 +659,10 @@ mod folder_tests {
         let mut s = Store::open(dir.path().join("k3vn8rtc")).unwrap();
         let shelf = folder(&s).unwrap();
         fs::create_dir(&shelf).unwrap();
-        fs::write(shelf.join("h3nd8wzr.zip"), from_folder(&made).unwrap()).unwrap();
-        for name in ["h3nd8wzr", "bundled"] {
+        let data = from_folder(&made).unwrap();
+        let own = malakt_core::attachment::hash_of(&data);
+        fs::write(shelf.join(format!("{own}.zip")), data).unwrap();
+        for name in [own.as_str(), "bundled"] {
             fs::write(shelf.join(format!("{name}.enabled")), []).unwrap();
             let key = format!("mobile.plugin.{name}");
             s.set_setting(&key, Some(r#"{"due":false}"#)).unwrap();

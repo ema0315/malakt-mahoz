@@ -293,6 +293,10 @@ impl Reading {
         }
     }
 
+    pub fn put_off(&mut self, now: Instant) {
+        self.due = self.due.map(|due| due.max(now + GAP));
+    }
+
     pub fn show(&self, gauge: &mut crate::gauge::Gauge, now: Instant) {
         gauge.meter = self.meter.clone();
         gauge.fault = self.fault.clone();
@@ -1051,6 +1055,18 @@ mod tests {
         ] {
             assert_eq!(read_at(at).used(at + after), Some(wait));
         }
+    }
+
+    #[test]
+    fn a_reply_that_ends_during_a_reading_is_followed_a_gap_after_it() {
+        let at = Instant::now();
+        let mut read = read_at(at);
+        read.used(at + GAP);
+        let took = at + GAP + TICK;
+        read.took(Ok(empty()), took);
+        read.put_off(took);
+        assert!(!read.wants(How::See, took + GAP - TICK));
+        assert!(read.wants(How::See, took + GAP));
     }
 
     #[test]

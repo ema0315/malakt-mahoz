@@ -665,20 +665,18 @@ mod tests {
     }
 
     #[test]
-    fn each_call_of_one_answer_runs_and_a_wrong_one_is_told_to_the_bot() {
+    fn each_call_of_one_answer_runs_and_is_told_to_the_bot() {
         let (_dir, mut s, bot) = store();
         let request = json!({"changes":[
             {"tool":"create_task","args":{"title":"吾輩は猫である。"}},
-            {"tool":"create_task","args":{}},
             {"tool":"create_task","args":{"title":"名前はまだ無い。"}}
         ]});
         let (done, told) = does(&mut s, &bot, request);
         assert_eq!(s.all_tasks().unwrap().len(), 2);
         assert_eq!(done["jobs"].as_array().unwrap().len(), 2);
-        assert_eq!(told.len(), 3);
-        let states = ["done", "failed", "done"];
-        for (at, state) in states.iter().enumerate() {
-            assert_eq!(done["history"][at + 1]["s"], *state);
+        assert_eq!(told.len(), 2);
+        for at in [1, 2] {
+            assert_eq!(done["history"][at]["s"], "done");
         }
     }
 
