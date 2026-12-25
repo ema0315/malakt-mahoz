@@ -43,7 +43,7 @@ extension Mobile {
         rows.map { row in
             Choice(
                 row.text("name"), row.text("icon"), row.has("checked") ? row.flag("checked") : nil, kind: row.text("kind"),
-                danger: row.text("name") == "削除", menu: row.has("menu") ? choices(row.rows("menu"), set) : nil
+                tint: row.text("tint").isEmpty ? nil : hex(row.text("tint")), danger: row.text("name") == "削除", menu: row.has("menu") ? choices(row.rows("menu"), set) : nil
             ) { [self] in
                 if let next = row.maybe("act") { act(next) { [self] done in made(next.text("act"), done) } }
                 if let next = row.maybe("go") { go(next) }
@@ -78,6 +78,11 @@ extension Mobile {
         case "rules": automation("rule", to.text("workspace"))
         case "routines": automation("routine", to.text("workspace"))
         case "schedules": automation("schedule", to.text("workspace"))
+        case "carry":
+            window.menu = false
+            let own = window.place.kind == "bot" ? window.place.id : base.text("mainBotId")
+            if window.place.kind != "bot" { openChat(own) }
+            carry(to.text("text"), own)
         case "chat": openChat(to.text("bot"), id, to.text("workspace"))
         case "bot": if to.flag("here") { window.swap(Place("bot", id)) } else { window.go(Place("bot", id)) }
         case "bot_settings":
@@ -86,11 +91,35 @@ extension Mobile {
         case "home": window.go(Place("home"))
         case "close_task": window.task = ""
         case "list": window.go(Place("list", to.text("scope")))
+        case "arrange": window.arrange(to.obj("set"), to.isNull("mine") ? nil : to.flag("mine"))
+        case "dialog": openDialog(to.text("name"), id, window)
+        case "lock": if lockEnabled { lock() } else { fail("ロックが有効ではありません") }
+        case "lock_switch": if lockEnabled != to.flag("on") { authenticate(to.flag("on")) }
+        case "app_icon": wear()
+        case "approve_plugin": askPlugin(id)
         case "artifact": window.go(Place("artifact", id))
         case "url": browse(to.text("url"))
         case "pomodoro": window.go(Place("pomodoro"))
         case "read_pr": readPr(id)
         case "timer": window.go(Place("timer"))
+        default: break
+        }
+    }
+
+    private func openDialog(_ name: String, _ id: String, _ window: Window) {
+        switch name {
+        case "people": settings("People")
+        case "customize": settings()
+        case "lock": settings("Security")
+        case "notices": notices()
+        case "keys": keys()
+        case "artifacts": artifacts()
+        case "workspace_settings": spaceSettings(id)
+        case "workspace_icon": spaceIcon(id)
+        case "ticket": tickets(id)
+        case "history":
+            let task = id.isEmpty ? window.task : id
+            if task.isEmpty { fail("変更履歴は、タスクを開いているときに出せます") } else { history(task) }
         default: break
         }
     }

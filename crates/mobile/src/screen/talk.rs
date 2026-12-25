@@ -280,7 +280,7 @@ fn target(n: &Notice, tab: impl Fn(&str) -> &'static str) -> Option<Value> {
     }
 }
 
-pub fn notices(ctx: &Ctx<'_>) -> Result<Value> {
+pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
     let now = malakt_core::now_ms();
     let statuses = ctx.s.notice_task_statuses(NOTICES)?;
     let tab = |id: &str| {
@@ -288,7 +288,10 @@ pub fn notices(ctx: &Ctx<'_>) -> Result<Value> {
             super::list::tab_key(view::tab_of(&task, ctx.me()))
         })
     };
-    let notices = ctx.s.notices(NOTICES)?;
+    let notices = match id {
+        Some(id) => ctx.s.notice(id)?.into_iter().collect(),
+        None => ctx.s.notices(NOTICES)?,
+    };
     let reports = notices
         .iter()
         .any(|n| n.is_unread() && n.kind == NoticeKind::BotCheckIn);

@@ -138,6 +138,7 @@ struct Printed: UIViewRepresentable {
     var title: String { "" }
     var working: Bool { busy }
     var operable: Bool { false }
+    var lasts: Bool { false }
     func more() -> Pane { Console() }
 }
 
@@ -167,6 +168,8 @@ struct Printed: UIViewRepresentable {
 
     override var title: String { name }
     override var operable: Bool { !parts.isEmpty }
+
+    override var lasts: Bool { !unused }
 
     var unused: Bool { task.isEmpty && parts.isEmpty && !busy && input.isEmpty }
     var output: String { parts.map { ($0.kind == .prompt ? "$ " : "") + plainText($0.text) }.joined(separator: "\n") }
@@ -240,12 +243,52 @@ struct Printed: UIViewRepresentable {
     @Published private(set) var panes: [Pane] = [Console()]
     @Published var index = 0
     @Published var split = false
+    @Published private(set) var background: [Pane] = []
+    let strip = Strip()
+
+    init() {
+        strip.order = { [unowned self] in self.panes.map(\.id) }
+        strip.active = { [unowned self] in self.pane.id }
+        strip.settle = { [unowned self] in self.settle($0, $1, $2) }
+    }
 
     var pane: Pane { panes[index] }
 
+    private func settle(_ order: [String], _ active: String, _ closed: [String]) {
+        if !closed.isEmpty && closed.count == panes.count { add(Console()) }
+        let rank = { (pane: Pane) in order.firstIndex(of: pane.id) ?? order.count }
+        let sorted = panes.sorted { rank($0) < rank($1) }
+        index = 0
+        panes = sorted
+        index = sorted.firstIndex { $0.id == active } ?? 0
+        for id in closed { if let at = panes.firstIndex(where: { $0.id == id }) { close(at) } }
+    }
+
+    func select(_ at: Int) {
+        index = at
+        strip.tidy()
+    }
+
+    func bring(_ pane: Pane) {
+        background.removeAll { $0 === pane }
+        add(pane)
+    }
+
+    func end(_ m: Mobile, _ pane: Pane) {
+        guard let far = pane as? Far else {
+            background.removeAll { $0 === pane }
+            (pane as? Console)?.stop(m)
+            return
+        }
+        m.run { [self] in
+            try await far.finish()
+            background.removeAll { $0 === pane }
+        }
+    }
+
     func add(_ pane: Pane) {
         panes.append(pane)
-        index = panes.count - 1
+        select(panes.count - 1)
     }
 
     func open(_ task: String, _ title: String) {
@@ -254,22 +297,26 @@ struct Printed: UIViewRepresentable {
     }
 
     func show(_ m: Mobile, _ pc: String, _ terminal: Int, _ name: String) {
-        let kept = panes.firstIndex { pane in (pane as? Far).map { $0.pc == pc && $0.terminal == terminal } ?? false }
-        if let kept { index = kept } else { add(Far(m, pc, terminal, name: name)) }
+        let same = { (pane: Pane) in (pane as? Far).map { $0.pc == pc && $0.terminal == terminal } ?? false }
+        if let kept = panes.firstIndex(where: same) { select(kept) } else if let kept = background.first(where: same) { bring(kept) } else { add(Far(m, pc, terminal, name: name)) }
     }
 
     func close(_ at: Int) {
         guard panes.count > 1, panes.indices.contains(at) else { return }
+        let gone = panes[at]
+        let last = at == panes.count - 1
+        if index > at || (index == at && last) { index -= 1 }
         panes.remove(at: at)
-        if index > at || index == panes.count { index -= 1 }
+        if gone.lasts { background.append(gone) }
         if panes.count == 1 { split = false }
+        strip.tidy()
     }
 
     func act(_ name: String) {
         switch name {
         case "ターミナルを追加": add(pane.more())
-        case "前のターミナル": index = (index + panes.count - 1) % panes.count
-        case "次のターミナル": index = (index + 1) % panes.count
+        case "前のターミナル": select(strip.step(index, -1))
+        case "次のターミナル": select(strip.step(index, 1))
         case "ターミナルを分割": if panes.count > 1 { split.toggle() }
         case "ターミナルを閉じる": close(index)
         default: return
@@ -326,12 +373,19 @@ private struct Consoles: View {
         HStack(spacing: s(1)) {
             Side {
                 HStack(spacing: s(1)) {
-                    ForEach(Array(terminal.panes.enumerated()), id: \.element.id) { index, pane in PaneTab(terminal: terminal, pane: pane, index: index) }
+                    StripRow(m: m, strip: terminal.strip, gap: s(1)) { index in
+                        if terminal.panes.indices.contains(index) { PaneTab(m: m, terminal: terminal, pane: terminal.panes[index], index: index) }
+                    }
                     Btn(icon: "plus", fill: .ghost, size: .xs, tip: "ペインを追加", tag: "pane-add", place: add).frame(height: u(26))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            if !terminal.background.isEmpty {
+                Btn(icon: "layers", fill: .ghost, size: .xs, tip: "バックグラウンド", tag: "pane-background", place: { rect in
+                    m.layers.popup(rect, .topRight) { _ in Behind(m: m, terminal: terminal) }
+                })
+            }
             if terminal.panes.count > 1 {
                 Btn(icon: "rows-2", fill: .ghost, size: .xs, tip: "分割", tag: "pane-split", on: terminal.split) { terminal.split.toggle() }
             }
@@ -441,6 +495,32 @@ private struct PcPlaces: View {
     }
 }
 
+private struct Behind: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var terminal: Terminal
+
+    var body: some View {
+        Popover(width: u(260)) {
+            ForEach(Array(terminal.background.enumerated()), id: \.element.id) { index, pane in
+                let name = pane.title.isEmpty ? "ペイン \(index + 1)" : pane.title
+                HStack(spacing: 0) {
+                    PlaceLine(icon: pane.icon, text: name, tag: "background:\(index)") { _ in
+                        m.layers.closeMenus()
+                        terminal.bring(pane)
+                    }
+                    Btn(icon: "power", fill: .ghost, size: .s, tip: "終了", tag: "background-end:\(index)") { end(pane, name) }
+                }
+            }
+        }
+    }
+
+    private func end(_ pane: Pane, _ name: String) {
+        m.layers.closeMenus()
+        guard pane is Far else { return terminal.end(m, pane) }
+        m.layers.confirm("ターミナルを終了", "PC の「\(name)」を終了します。動いているコマンドも止まります。", "終了する") { terminal.end(m, pane) }
+    }
+}
+
 private struct PlaceLine: View {
     let icon: String
     let text: String
@@ -471,6 +551,7 @@ private struct PlaceLine: View {
 }
 
 private struct PaneTab: View {
+    let m: Mobile
     @ObservedObject var terminal: Terminal
     @ObservedObject var pane: Pane
     let index: Int
@@ -487,7 +568,7 @@ private struct PaneTab: View {
         }
         .padding(.leading, many ? s(2) : s(1)).padding(.trailing, s(1))
         .frame(height: 30)
-        .press("pane:\(index)", label: name, base: lit ? C.accent : .clear, active: C.pressed, corner: 15, on: on) { terminal.index = index }
+        .press("pane:\(index)", label: name, base: lit ? C.accent : .clear, active: C.pressed, corner: 15, on: on, hold: { m.layers.menu($0, terminal.strip.choices(m, tab: pane.id), .free) }) { terminal.select(index) }
     }
 }
 

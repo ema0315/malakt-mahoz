@@ -138,12 +138,17 @@ private struct ThreadBox: View {
         _open = State(initialValue: !row.flag("resolved"))
     }
 
+    private var sought: String {
+        ([row.obj("comment")] + row.rows("replies")).contains { $0.selfID == window.comment } ? window.comment : ""
+    }
+
     var body: some View {
         let _ = look
         VStack(alignment: .leading, spacing: s(1)) {
             head
             if open { inside }
         }
+        .task(id: sought) { if !sought.isEmpty { open = true } }
         .wide()
         .padding(s(2) + 1)
         .overlay(Frame(color: C.border, corner: Round.md))

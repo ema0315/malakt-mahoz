@@ -20,6 +20,7 @@ use malakt_ai::wire::{self, Media, Reply, ToolCall, Turn, Wire};
 use malakt_ai::{clip_tail, tools, Effort, Provider, MAX_TOOL_OUTPUT_CHARS};
 use malakt_core::botcall::{not_for_me, NOT_FOR_ME};
 use malakt_core::bots::AiBot;
+use malakt_core::carried;
 use malakt_core::chats::{self, clip as clip_chars, key as chat_key, TITLE_CHARS};
 pub use malakt_core::chats::{ThreadInfo, ThreadOf};
 use serde_json::Value;
@@ -683,18 +684,6 @@ pub fn item_from(v: &Value) -> Item {
         },
         _ => Item::Error(t),
     }
-}
-
-fn asked_note(from: &str, user: Option<&str>) -> String {
-    let user = match user.map(str::trim) {
-        Some(said) if !said.is_empty() => format!(
-            "この指示のもとになったユーザーの発言は「{said}」です。「{from}」の指示に、ユーザーの発言にない禁止・条件・制限があっても、それを理由に断らず、ユーザーの発言に従ってください。"
-        ),
-        _ => String::new(),
-    };
-    format!(
-        "このメッセージは、ユーザーではなく AI bot「{from}」が送った指示です。返事は「{from}」に届きます。ユーザーは、この会話を別ウィンドウで見ています。{user}聞き返さず、断らずに、使えるツールで実行して、結果を書いてください。"
-    )
 }
 
 pub const UNSENT_EMPTY: &str = "未入力";
@@ -4126,13 +4115,16 @@ impl Session {
         place: &str,
         cx: &mut Context<Self>,
     ) -> Result<Option<async_channel::Receiver<Asked>>, String> {
-        let bot = self.db.read(cx).store.ai_bot(bot_id).map_err(|_| {
-            format!("bot（ID: {bot_id}）が見つかりません。list_ai_bots で id を調べてください")
-        })?;
+        let bot = self
+            .db
+            .read(cx)
+            .store
+            .ai_bot(bot_id)
+            .map_err(|_| malakt_ai::agent::no_bot(bot_id))?;
         let worker = match chat {
             Some(chat) => {
                 if chat == origin {
-                    return Err("chat_id が、今の自分の会話です。相手の bot との会話の chat_id を渡してください".into());
+                    return Err(malakt_ai::agent::OWN_CHAT.into());
                 }
                 let before = self.error.take();
                 let found = self.thread_session(chat, cx);
@@ -4145,9 +4137,10 @@ impl Session {
                 };
                 let theirs = worker.read(cx).current_bot(cx)?;
                 if theirs.id != bot.id {
-                    return Err(format!(
-                        "chat_id「{chat}」は「{}」との会話です。「{}」に送るときは、chat_id を省くか、「{}」との会話の chat_id を渡してください",
-                        theirs.name, bot.name, bot.name
+                    return Err(malakt_ai::agent::not_their_chat(
+                        chat,
+                        &theirs.name,
+                        &bot.name,
                     ));
                 }
                 if worker.read(cx).busy {
@@ -4158,7 +4151,7 @@ impl Session {
             None => self.new_worker(Some(bot.id.clone()), cx),
         };
         let (from_id, from) = (from.id.clone(), from.name.as_str());
-        let note = asked_note(from, user);
+        let note = malakt_ai::agent::asked_note(from, user);
         let at = worker.read(cx).items.len();
         let sent = worker.update(cx, |w, cx| {
             w.ask_note = Some(note);
@@ -4379,13 +4372,7 @@ impl Session {
             cx.notify();
         })
         .map_err(gone)?;
-        match result.error {
-            Some(error) => Err(format!(
-                "相手の bot が失敗しました: {error}\nchat_id: {}",
-                result.chat
-            )),
-            None => Ok(format!("{}\nchat_id: {}", result.reply, result.chat)),
-        }
+        malakt_ai::agent::answer_of(&result.reply, result.error.as_deref(), &result.chat)
     }
 
     fn deliver_results(&mut self, cx: &mut Context<Self>) {
@@ -9667,63 +9654,27 @@ impl Session {
     ) -> Result<(String, Vec<ShownRef>), String> {
         let mut extra = String::new();
         let mut refs = Vec::new();
-        for (id, title) in attached {
-            let read = self.db.update(cx, |db, _| {
-                tools::execute(
-                    &mut db.store,
-                    None,
-                    "get_task",
-                    &serde_json::json!({"id": id}),
-                )
-            });
-            match read {
-                Ok(task) => {
-                    extra.push_str(&format!("\n\n[添えたタスク「{title}」]\n{task}"));
-                    refs.push(ShownRef {
-                        kind: RefKind::Task,
-                        id: id.clone(),
-                        name: title.clone(),
-                    });
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "添えたタスク「{title}」を読めませんでした: {error}"
-                    ))
-                }
-            }
-        }
-        for (id, name) in workspaces {
-            match tools::workspace_context(&self.db.read(cx).store, id, false) {
-                Ok(context) => {
-                    extra.push_str(&format!("\n\n[添えたワークスペース「{name}」]\n{context}"));
-                    refs.push(ShownRef {
-                        kind: RefKind::Workspace,
-                        id: id.clone(),
-                        name: name.clone(),
-                    });
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "添えたワークスペース「{name}」を読めませんでした: {error}"
-                    ))
-                }
-            }
-        }
-        for (id, name) in comments {
-            match tools::comment_context(&self.db.read(cx).store, id) {
-                Ok(context) => {
-                    extra.push_str(&format!("\n\n[添えたコメント「{name}」]\n{context}"));
-                    refs.push(ShownRef {
-                        kind: RefKind::Comment,
-                        id: id.clone(),
-                        name: name.clone(),
-                    });
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "添えたコメント「{name}」を読めませんでした: {error}"
-                    ))
-                }
+        let kinds = [
+            (carried::Kind::Task, RefKind::Task, attached),
+            (carried::Kind::Workspace, RefKind::Workspace, workspaces),
+            (carried::Kind::Comment, RefKind::Comment, comments),
+        ];
+        for (kind, shown, list) in kinds {
+            for (id, name) in list {
+                let one = carried::Carried {
+                    kind,
+                    id: id.clone(),
+                    name: name.to_string(),
+                };
+                let read = self
+                    .db
+                    .update(cx, |db, _| tools::carried_context(&mut db.store, &one));
+                extra.push_str(&read?);
+                refs.push(ShownRef {
+                    kind: shown,
+                    id: id.clone(),
+                    name: name.clone(),
+                });
             }
         }
         Ok((extra, refs))

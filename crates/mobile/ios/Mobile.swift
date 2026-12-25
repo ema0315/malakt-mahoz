@@ -84,6 +84,8 @@ private let earlierKeys: [String: String] = [
     @Published var sorting = false
     @Published var wanted: String { didSet { prefs.set(wanted, forKey: "service.\(profile)") } }
 
+    let strip = Strip()
+    let fetched = Fetched()
     @Published private(set) var windows = [Window()]
     @Published private(set) var active = 0
     var window: Window { windows[min(max(active, 0), windows.count - 1)] }
@@ -110,6 +112,9 @@ private let earlierKeys: [String: String] = [
         shortcuts = Mobile.keysKept(prefs.dictionary(forKey: "shortcuts") as? [String: String] ?? [:])
         dock = dockKept()
         connections.changed = { [weak self] in self?.objectWillChange.send() }
+        strip.order = { [unowned self] in self.windows.map(\.key) }
+        strip.active = { [unowned self] in self.window.key }
+        strip.settle = { [unowned self] in self.settle($0, $1, $2) }
         restoreWindows()
         Look.path = path
         asks = locked
@@ -264,7 +269,7 @@ private let earlierKeys: [String: String] = [
             guard !locked, pressed?.id == wanted.id else { return }
             pressed = nil
             if shell.isEmpty { try await load() }
-            guard let row = try await read(screen("notices")).rows("rows").first(where: { $0.selfID == wanted.id }) else { return }
+            guard let row = try await read(screen("notices", ["id": wanted.id])).rows("rows").first else { return }
             layers.clear()
             act("read_notice", ["id": wanted.id])
             if let next = row.maybe("go") { go(next) }
@@ -298,7 +303,7 @@ private let earlierKeys: [String: String] = [
         stage?.windowScene?.title = locked || name.isEmpty ? nil : name
     }
 
-    private func wear() {
+    func wear() {
         let app = UIApplication.shared
         wantedIcon = Look.data.text("homeIcon")
         guard !wearing, app.applicationState == .active, app.supportsAlternateIcons, (app.alternateIconName ?? "") != wantedIcon else { return }
@@ -364,8 +369,8 @@ private let earlierKeys: [String: String] = [
         guard !locked, layers.quiet else { return false }
         switch name {
         case "新しいタブ": pickPane()
-        case "前のタブ": select((active + windows.count - 1) % windows.count)
-        case "次のタブ": select((active + 1) % windows.count)
+        case "前のタブ": select(strip.step(active, -1))
+        case "次のタブ": select(strip.step(active, 1))
         case "タブを複製": copyWindow(active)
         case "タブを閉じる": closeWindow(active)
         case "設定": settings()
@@ -487,6 +492,17 @@ private let earlierKeys: [String: String] = [
         remote.rest(false)
         sync.cancel()
         dismissKeyboard()
+        forget()
+    }
+
+    private func forget() {
+        shell = [:]
+        base = [:]
+        minds = [:]
+        for talk in talks.values { talk.forget() }
+        Pictures.forget()
+        let held = path
+        run { _ = try await Rust.later(held, ["forget": held]) }
     }
 
     func keep() {
@@ -734,13 +750,37 @@ private let earlierKeys: [String: String] = [
     }
 
     func saveWindows() {
-        prefs.set(line(["active": active, "windows": windows.map { $0.record() }] as Record), forKey: "windows.\(profile)")
+        if strip.groups.isEmpty { storeWindows() } else { strip.tidy() }
+    }
+
+    private func settle(_ order: [String], _ active: String, _ closed: [String]) {
+        if !closed.isEmpty && closed.count == windows.count { windows.append(Window()) }
+        let gone = windows.filter { closed.contains($0.key) }.map(\.key)
+        let rank = { (window: Window) in order.firstIndex(of: window.key) ?? order.count }
+        let next = windows.filter { !gone.contains($0.key) }.sorted { rank($0) < rank($1) }
+        let at = windows.firstIndex { $0.key == active } ?? 0
+        let before = windows[..<at].filter { !gone.contains($0.key) }.count
+        windows = next
+        self.active = next.firstIndex { $0.key == active } ?? min(before, next.count - 1)
+        talks = talks.filter { talk in talk.value.held || !gone.contains { talk.key.hasPrefix($0) } }
+        storeWindows()
+    }
+
+    private func storeWindows() {
+        let keys = windows.map(\.key)
+        let groups = strip.groups.map { group in group.with(["tabs": group.strings("tabs").compactMap { keys.firstIndex(of: $0) }.map(String.init)]) }
+        prefs.set(line(["active": active, "windows": windows.map { $0.record() }, "groups": groups] as Record), forKey: "windows.\(profile)")
     }
 
     private func restoreWindows() {
         let made = kept()
         windows = made.0.isEmpty ? [Window()] : made.0
         active = min(max(made.1, 0), windows.count - 1)
+        fetched.wake(profile)
+        let saved = prefs.string(forKey: "windows.\(profile)").flatMap { try? parsed($0) }
+        strip.restore((saved?.rows("groups") ?? []).map { group in
+            group.with(["tabs": group.strings("tabs").compactMap(Int.init).filter(windows.indices.contains).map { windows[$0].key }])
+        })
     }
 
     private func kept() -> ([Window], Int) {
@@ -768,6 +808,7 @@ private let earlierKeys: [String: String] = [
         profiles[key] = nil
         prefs.set(profiles, forKey: "profiles")
         prefs.removeObject(forKey: "lock.\(key)")
+        prefs.removeObject(forKey: "fetched.\(key)")
     }
 
     var orderedProfiles: [String] {

@@ -349,7 +349,11 @@ private struct Prop: View {
                 Select(prop.text("text"), tag: tag, tip: prop.text("name"), icon: prop.text("icon"), small: true, open: menu).spill(s(3))
                 if !prop.isNull("note") { Quiet(prop.text("note")) }
             }
-        case "words": Inline(prop.text("text"), "未設定", tag) { m.act("repeat_ai", ["id": id, "text": $0]) }
+        case "words":
+            HStack(alignment: .top, spacing: s(1)) {
+                Inline(prop.text("text"), "未設定", tag) { m.act("repeat_ai", ["id": id, "text": $0]) }
+                if !prop.text("text").isEmpty { RemoveX("AI への指示を外す", tag: "\(tag)-remove") { m.act("repeat_ai", ["id": id, "text": ""]) } }
+            }
         case "estimate": Cell("p-estimate", { m.pickEstimate($0, id, prop.text("text")) }) { told }
         default: rest
         }
@@ -391,7 +395,12 @@ private struct Parts: View {
             ForEach(choices, id: \.self) { choice in
                 Chip("\(choice)%", choice == value, tag: "p-percent:\(choice)") { m.act("percent", ["id": id, "value": choice]) }
             }
-            if state.flag("busy") && state.text("kind") == "track" { Spinner(rem(0.875)) }
+            if state.flag("busy") && state.text("kind") == "track" {
+                HStack(spacing: s(2)) {
+                    Spinner(rem(0.875))
+                    Shimmer("AI がコメントから更新中")
+                }
+            }
             else if !tracked.isEmpty { Btn(icon: "undo-2", fill: .ghost, size: .s, tip: "AI の更新（\(tracked)）を元に戻す", tag: "tracked-undo") { m.hand("undo", id) } }
         }
     }

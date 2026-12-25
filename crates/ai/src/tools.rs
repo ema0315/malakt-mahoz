@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use malakt_core::bots::{AiBot, BotPatch};
+use malakt_core::carried::{self, Carried};
 #[cfg(not(feature = "desktop"))]
 use malakt_core::folders::{self, FolderSkill};
 #[cfg(feature = "desktop")]
@@ -27,7 +28,7 @@ pub const STAGE_FILES: &str = "stage_files";
 #[cfg(feature = "desktop")]
 pub const IMPORT_STAGED: &str = crate::stage::IMPORT;
 #[cfg(feature = "desktop")]
-pub use crate::agent::ASK_BOT;
+pub use crate::peers::ASK_BOT;
 pub const RUN_AGENT: &str = "run_agent";
 pub const RUN_AGENTS: &str = "run_agents";
 pub const AGENT_RUN_ARG: &str = "agent_run";
@@ -1218,6 +1219,23 @@ fn clip(text: &str, max: usize) -> String {
         let mut out: String = text.chars().take(max).collect();
         out.push('…');
         out
+    }
+}
+
+pub fn carried_context(store: &mut Store, one: &Carried) -> Result<String, String> {
+    let (label, name) = (one.kind.label(), &one.name);
+    let read = match one.kind {
+        carried::Kind::Task => execute(store, None, "get_task", &json!({"id": one.id})),
+        carried::Kind::Workspace => {
+            workspace_context(store, &one.id, false).map(|context| context.to_string())
+        }
+        carried::Kind::Comment => comment_context(store, &one.id).map(|it| it.to_string()),
+    };
+    match read {
+        Ok(context) => Ok(format!("\n\n[添えた{label}「{name}」]\n{context}")),
+        Err(error) => Err(format!(
+            "添えた{label}「{name}」を読めませんでした: {error}"
+        )),
     }
 }
 

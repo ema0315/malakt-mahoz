@@ -39,6 +39,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -204,6 +205,7 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
     val exited get() = row?.optBoolean("exited") == true
 
     override fun more() = Far(m, pc, shell = shell)
+    override val lasts get() = terminal != null
 
     suspend fun follow() {
         val id = terminal
@@ -256,6 +258,18 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
     fun restart() = push("restart")
 
     fun end() = push("end")
+
+    suspend fun finish() = coroutineScope {
+        val id = terminal ?: return@coroutineScope
+        val way = Link(m, pc)
+        val holding = launch { way.follow() }
+        try {
+            withTimeoutOrNull(20_000) { snapshotFlow { way.ready && way.terminals != null || way.state == "refused" }.first { it } }
+            val rows = way.terminals.takeIf { way.ready }
+            checkNotNull(rows) { way.error.ifEmpty { "PC に接続できませんでした" } }
+            if (rows.any { it.optLong("id") == id }) way.ask("end", "terminal" to id)
+        } finally { holding.cancel() }
+    }
 }
 
 private fun named(event: KeyEvent): String? = when (event.keyCode) {

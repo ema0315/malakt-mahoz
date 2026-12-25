@@ -12,80 +12,7 @@ const SETTING: &str = "browser.downloads";
 const POLL: Duration = Duration::from_millis(400);
 const MAX_NAME_CHARS: usize = 120;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    File,
-    Pdf,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum State {
-    Running,
-    Done,
-    Failed { reason: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Item {
-    pub id: u64,
-    pub url: String,
-    pub path: PathBuf,
-    pub kind: Kind,
-    #[serde(flatten)]
-    pub state: State,
-    #[serde(default)]
-    pub received: u64,
-    #[serde(default)]
-    pub total: Option<u64>,
-    pub started_at: i64,
-    #[serde(default)]
-    pub seen: bool,
-    #[serde(skip)]
-    pub missing: bool,
-    #[serde(skip)]
-    pub waiting: bool,
-}
-
-impl Item {
-    pub fn name(&self) -> String {
-        self.path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.path.to_string_lossy().into_owned())
-    }
-
-    pub fn running(&self) -> bool {
-        self.state == State::Running
-    }
-
-    pub fn ratio(&self) -> Option<f32> {
-        let total = self.total.filter(|total| *total > 0)?;
-        Some((self.received as f64 / total as f64).clamp(0., 1.) as f32)
-    }
-
-    pub fn detail(&self, now_ms: i64) -> String {
-        use malakt_core::view::{format_bytes, format_relative};
-        match &self.state {
-            State::Running if self.waiting => "保存先の確認待ち".to_owned(),
-            State::Running => match (self.kind, self.total) {
-                (Kind::Pdf, _) => "PDF を作成中".to_owned(),
-                (Kind::File, Some(total)) => {
-                    format!("{} / {}", format_bytes(self.received), format_bytes(total))
-                }
-                (Kind::File, None) => format_bytes(self.received),
-            },
-            State::Done if self.missing => "ファイルが見つかりません".to_owned(),
-            State::Done => format!(
-                "{} · {}",
-                format_bytes(self.received),
-                format_relative(self.started_at, now_ms)
-            ),
-            State::Failed { reason } => reason.clone(),
-        }
-    }
-}
+pub use malakt_core::downloads::{self as kept, Item, Kind, State};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Note {
@@ -340,7 +267,7 @@ impl Downloads {
         };
         match serde_json::from_str::<Vec<Item>>(&saved) {
             Ok(items) => {
-                self.items = restored(items);
+                self.items = kept::restored(items);
                 self.next = self
                     .items
                     .iter()
@@ -435,6 +362,7 @@ impl Downloads {
                 total: None,
                 started_at: malakt_core::now_ms(),
                 seen: false,
+                place: None,
                 missing: false,
                 waiting: false,
             },
@@ -694,6 +622,7 @@ impl Downloads {
                 total: size,
                 started_at: malakt_core::now_ms(),
                 seen: false,
+                place: None,
                 missing: false,
                 waiting: false,
             },
@@ -723,7 +652,7 @@ impl Downloads {
             return;
         }
         let before = self.items.len();
-        self.items.retain(|i| i.id != id || i.running());
+        kept::remove(&mut self.items, id);
         if self.items.len() != before {
             self.save(cx);
             cx.notify();
@@ -735,7 +664,7 @@ impl Downloads {
             return;
         }
         let before = self.items.len();
-        self.items.retain(|i| i.running());
+        kept::clear(&mut self.items);
         if self.items.len() != before {
             self.save(cx);
             cx.notify();
@@ -833,20 +762,6 @@ impl Downloads {
             }
         }));
     }
-}
-
-fn restored(items: Vec<Item>) -> Vec<Item> {
-    items
-        .into_iter()
-        .map(|mut item| {
-            if item.running() {
-                item.state = State::Failed {
-                    reason: "途中でアプリを終了しました".to_owned(),
-                };
-            }
-            item
-        })
-        .collect()
 }
 
 fn finished_at(items: &[Item], url: &str, path: Option<&Path>) -> Option<usize> {
@@ -1153,6 +1068,7 @@ mod tests {
             total: None,
             started_at: 0,
             seen: false,
+            place: None,
             missing: false,
             waiting: false,
         }
@@ -1273,7 +1189,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn a_download_cut_off_by_quitting_is_shown_as_failed() {
-        let items = restored(vec![
+        let items = kept::restored(vec![
             item(2, "https://x/a", "/d/a.zip", State::Running),
             item(1, "https://x/b", "/d/b.zip", State::Done),
         ]);
@@ -1286,7 +1202,7 @@ mod tests {
         let saved: Vec<Item> = (0..80)
             .map(|n| item(n, "https://q7xk2mvp.example/a", "/d/a.zip", State::Done))
             .collect();
-        let items = restored(saved);
+        let items = kept::restored(saved);
         assert_eq!(items.len(), 80);
         assert_eq!(items[79].id, 79);
     }
@@ -1409,7 +1325,7 @@ mod tests {
             item(0, "https://x/a", "/d/a.zip", State::Done),
             item(1, "https://x/b", "/d/b.zip", State::Running),
         ];
-        let kept = restored(items);
+        let kept = kept::restored(items);
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[0].state, State::Done);
         assert_eq!(

@@ -55,7 +55,9 @@ pub enum View {
     History {
         id: Id,
     },
-    Notices,
+    Notices {
+        id: Option<Id>,
+    },
     Chats {
         #[serde(default)]
         q: String,
@@ -86,6 +88,9 @@ pub enum View {
     },
     Menu(menus::Of),
     Prose {
+        text: String,
+    },
+    Carried {
         text: String,
     },
     Settings {
@@ -133,7 +138,7 @@ impl View {
                 sheet
             }
             View::History { id } => talk::history(&Ctx::new(s)?, &id)?,
-            View::Notices => talk::notices(&Ctx::new(s)?)?,
+            View::Notices { id } => talk::notices(&Ctx::new(s)?, id.as_deref())?,
             View::Chats { q } => talk::chats(&Ctx::new(s)?, &q)?,
             View::Stats(query) => stats::stats(&Ctx::new(s)?, query)?,
             View::Days(days) => pick::days(s, days)?,
@@ -144,6 +149,7 @@ impl View {
             View::Linkable { id } => list::linkable(&Ctx::new(s)?, &id)?,
             View::Space { id } => space::space(&Ctx::new(s)?, &id)?,
             View::Tickets { id } => space::tickets(&Ctx::new(s)?, &id)?,
+            View::Carried { text } => chat::carried(&Ctx::new(s)?, &text),
             View::Menu(of) => json!({"items":menus::menu(&Ctx::new(s)?, of)?}),
             View::Prose { text } => json!({"blocks":prose::blocks(&Ctx::new(s)?, &text)}),
             View::Settings { q } => settings::settings(&Ctx::new(s)?, &q)?,
