@@ -34,10 +34,12 @@ pub mod agents;
 pub mod follow;
 pub mod mirror;
 mod reports;
+mod turn_said;
 pub mod wired;
 pub use malakt_ai::seat::Choice;
 pub use mirror::Cmd;
 use reports::{AgentDone, AgentEvent, AgentWait, JobResult};
+use turn_said::TurnSaid;
 
 const MAX_SHELL_LINES: usize = 4000;
 pub use malakt_core::prefs::WATCH_MINUTES;
@@ -1306,7 +1308,7 @@ pub struct Session {
     phone_workspace: Option<Option<String>>,
     pub asked: HashMap<usize, SharedString>,
     asked_user: Option<String>,
-    turn_user: Vec<String>,
+    turn_user: TurnSaid,
     pub thread: Option<ThreadOf>,
     pub threads: Vec<ThreadInfo>,
     ask_unattended: bool,
@@ -1465,7 +1467,7 @@ struct Conv {
     unread: HashSet<usize>,
     edits: Vec<Edit>,
     asked: HashMap<usize, SharedString>,
-    turn_user: Vec<String>,
+    turn_user: TurnSaid,
     allowed: Vec<String>,
     lack_noticed: HashSet<Lack>,
     conversation: String,
@@ -1521,7 +1523,7 @@ impl Conv {
             unread: HashSet::new(),
             edits: Vec::new(),
             asked: HashMap::new(),
-            turn_user: Vec::new(),
+            turn_user: TurnSaid::default(),
             allowed: Vec::new(),
             lack_noticed: HashSet::new(),
             conversation: malakt_core::new_id(),
@@ -2186,7 +2188,7 @@ impl Session {
             phone_workspace: None,
             asked: HashMap::new(),
             asked_user: None,
-            turn_user: Vec::new(),
+            turn_user: TurnSaid::default(),
             thread: None,
             threads,
             ask_unattended: false,
@@ -3684,7 +3686,7 @@ impl Session {
                     s.current_bot(cx)?,
                     s.conversation.clone(),
                     s.place.clone(),
-                    (!s.turn_user.is_empty()).then(|| s.turn_user.join("\n")),
+                    (!s.turn_user.is_empty()).then(|| s.turn_user.text()),
                 ))
             })
             .map_err(gone)??;

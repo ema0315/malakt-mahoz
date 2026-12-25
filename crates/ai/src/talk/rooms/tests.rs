@@ -27,6 +27,7 @@ struct World {
     report: Option<String>,
     route: Option<Result<&'static str, String>>,
     unread_link: Option<String>,
+    read: Vec<(Option<usize>, String)>,
     ended: Vec<Result<(), String>>,
     contexts: Vec<Option<(u64, Vec<u64>)>>,
 }
@@ -190,6 +191,7 @@ impl Host for Mock {
     }
 
     fn read(&self, _: &str, message: &Message) -> Result<Read, String> {
+        self.with(|world| world.read.push((message.row, message.text.clone())));
         Ok(Read {
             words: message.text.clone(),
             failed: self
@@ -528,6 +530,61 @@ fn a_stop_and_a_rewrite_are_told_after_the_screen_saves_the_chat() {
     assert!(last.contains("途中で止めました"));
     assert!(last.contains(&format!("「{FIRST}」を「{SECOND}」に書き直しました")));
     assert_eq!(saved(&store, CHAT)["ai"], "k4wq8zn2");
+}
+
+#[test]
+fn an_unread_message_saved_elsewhere_is_told_with_the_next_message() {
+    let (rooms, mock, store) = rooms();
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    ended(&rooms);
+    let mut chat = saved(&store, CHAT);
+    let items = chat["items"].as_array_mut().unwrap();
+    items.push(json!({"k": "user", "t": SECOND, "un": true}));
+    let at = items.len() - 1;
+    chats::save(&mut open(&store), CHAT, &chat).unwrap();
+    rooms.react(CHAT, 0, "👍").unwrap();
+    assert_eq!(saved(&store, CHAT)["items"][at]["un"], true);
+    mock.answers(THIRD, reply(REPLY, &[]));
+    say(&rooms, THIRD);
+    ended(&rooms);
+    let last = mock.sent().pop().unwrap();
+    assert!(last.contains(&queue::unread_note(SECOND)));
+    assert!(saved(&store, CHAT)["items"][at]["un"].is_null());
+}
+
+#[test]
+fn an_unread_message_told_elsewhere_is_not_told_again() {
+    let (rooms, mock, store) = rooms();
+    thinking(&rooms);
+    follow(&rooms, SECOND);
+    rooms.stop(CHAT);
+    ended(&rooms);
+    let mut chat = saved(&store, CHAT);
+    chat["items"][1].as_object_mut().unwrap().remove("un");
+    chats::save(&mut open(&store), CHAT, &chat).unwrap();
+    mock.answers(THIRD, reply(REPLY, &[]));
+    say(&rooms, THIRD);
+    ended(&rooms);
+    let last = mock.sent().pop().unwrap();
+    assert!(!last.contains(&queue::unread_note(SECOND)));
+}
+
+#[test]
+fn a_rewrite_is_read_with_the_row_of_its_message_among_equal_messages() {
+    let (rooms, mock, _) = rooms();
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    ended(&rooms);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    ended(&rooms);
+    mock.answers(THIRD, reply(REPLY, &[]));
+    rooms.edit(CHAT, 2, THIRD).unwrap();
+    ended(&rooms);
+    let read = mock.with(|world| world.read.clone());
+    let rows = [(0, FIRST), (2, FIRST), (2, THIRD)];
+    assert_eq!(read, rows.map(|(row, text)| (Some(row), text.to_owned())));
 }
 
 #[test]
