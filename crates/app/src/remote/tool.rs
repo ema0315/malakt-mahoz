@@ -189,6 +189,18 @@ impl Remote {
                 self.wait(&key, line, ask);
                 self.run_gh(key, &args, cx);
             }
+            Some(malakt_ai::tools::SLACK_FETCH) => {
+                self.jobs.all.insert(key.clone(), Job::default());
+                self.wait(&key, line, ask);
+                let url = args["url"].as_str().unwrap_or_default().to_owned();
+                let read = crate::ai::shared(cx).update(cx, |s, cx| s.read_slack(&url, cx));
+                let at = key.clone();
+                let reading = cx.spawn(async move |this, cx| {
+                    let done = read.await;
+                    let _ = this.update(cx, |this, _| this.finish(&at, done.map(Value::from)));
+                });
+                self.waits_for(&key, reading);
+            }
             Some(bot::TOOL) => {
                 let tag = self.launch;
                 if args["action"] == "open" && args["shell"].is_null() {
@@ -207,11 +219,13 @@ impl Remote {
                     return;
                 }
                 let speaker = speaker(&ask);
+                let runs: Vec<malakt_core::AgentRun> =
+                    serde_json::from_value(ask["runs"].clone()).unwrap_or_default();
                 self.jobs.all.insert(key.clone(), Job::default());
                 self.wait(&key, line, ask);
                 let at = key.clone();
                 let typing = cx.spawn(async move |this, cx| {
-                    let done = bot::run(&args, &speaker, &[], Gate::Open { tag }, cx).await;
+                    let done = bot::run(&args, &speaker, &runs, Gate::Open { tag }, cx).await;
                     let _ = this.update(cx, |this, _| this.finish(&at, done.map(Value::from)));
                 });
                 self.waits_for(&key, typing);
