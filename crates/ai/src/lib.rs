@@ -7,6 +7,8 @@ pub mod agent;
 pub mod ansi;
 pub mod api;
 pub mod app_summary;
+#[cfg(all(feature = "reach", feature = "files"))]
+pub mod artifact;
 #[cfg(feature = "desktop")]
 pub mod chatgpt;
 pub mod cli;

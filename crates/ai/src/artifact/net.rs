@@ -275,7 +275,7 @@ pub fn send(asked: &Asked, cert: Option<ClientCert>, roots: RootCerts) -> Result
         format!(
             "{} に送れませんでした: {}",
             asked.url,
-            malakt_ai::reach::why(&e)
+            crate::reach::why(&e)
         )
     };
     let response = match &asked.body {

@@ -153,7 +153,6 @@ const PHONE: Rule = Rule {
         ("crates/app/src/catch.rs", 1),
         ("crates/app/src/devices.rs", 1),
         ("crates/app/src/here.rs", 1),
-        ("crates/app/src/lib.rs", 2),
         ("crates/app/src/remote.rs", 5),
         ("crates/app/src/remote/agent.rs", 1),
         ("crates/app/src/remote/live.rs", 1),
