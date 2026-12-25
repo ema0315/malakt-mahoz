@@ -1,17 +1,20 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::config::DbConfig;
-use rusqlite::{params_from_iter, Connection, TransactionBehavior};
+use rusqlite::types::ValueRef;
+use rusqlite::{params_from_iter, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 
-use crate::handover::sound_keys;
+use crate::handover::{
+    file_keys, name_of, place_of, setting, sound_keys, source_of, with_files, FILES,
+};
 use crate::held::own;
 use crate::settings::{PRESETS, SCENE};
 use crate::snapshot::{
-    cell, columns, listed, pack, quoted, take_part, unpack, Held, Part, Rows, Snapshot,
+    bytes, cell, columns, listed, pack, quoted, take_part, unpack, Held, Part, Rows, Snapshot,
 };
 use crate::{Error, Result, Store};
 
@@ -88,6 +91,11 @@ fn each(
         for n in 0..shape.light.len() {
             cells.push(cell(next.get_ref(n)?));
         }
+        if table == "settings" {
+            if let [Value::String(key), Value::String(value)] = cells.as_mut_slice() {
+                *value = with_files(key, value, &mut name_of)?;
+            }
+        }
         let mut hasher = DefaultHasher::new();
         hasher.write(&serde_json::to_vec(&cells)?);
         let id: Vec<&Value> = at.iter().map(|n| &cells[*n]).collect();
@@ -106,6 +114,80 @@ pub(crate) fn only_there(key: &str, value: &str) -> bool {
         || sound_keys().any(|sound| sound == key)
 }
 
+fn stays(key: &str) -> bool {
+    own(key) || sound_keys().any(|sound| sound == key)
+}
+
+fn files(conn: &Connection, path: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let mut found = Vec::new();
+    for key in file_keys() {
+        if let Some(value) = setting(conn, &key)? {
+            with_files(&key, &value, &mut |kind, file| {
+                let from = source_of(path, kind, file);
+                if from.is_file() {
+                    found.extend(name_of(kind, file).map(|name| (name, from)));
+                }
+                None
+            })?;
+        }
+    }
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
+fn new_files(conn: &Connection, path: &Path, had: &mut Rows, room: &mut usize) -> Result<Part> {
+    let mut rows = Vec::new();
+    for (name, from) in files(conn, path)? {
+        if *room == 0 {
+            break;
+        }
+        if had.contains_key(&name) {
+            continue;
+        }
+        let data = std::fs::read(from)?;
+        *room = room.saturating_sub(data.len().max(1));
+        rows.push(vec![name.clone().into(), cell(ValueRef::Blob(&data))]);
+        had.insert(name, 0);
+    }
+    Ok(Part {
+        name: FILES.to_owned(),
+        columns: ["name", DATA].map(str::to_owned).to_vec(),
+        key: vec!["name".to_owned()],
+        gone: Vec::new(),
+        rows,
+    })
+}
+
+fn keep_files(path: &Path, part: &Part) -> Result<()> {
+    for row in &part.rows {
+        let [name, data] = row.as_slice() else {
+            continue;
+        };
+        let Some(at) = name.as_str().and_then(|name| place_of(path, name)) else {
+            continue;
+        };
+        if let Some(folder) = at.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        std::fs::write(at, bytes(data)?)?;
+    }
+    Ok(())
+}
+
+fn keep_read(conn: &Connection, part: &mut Part) -> Result<()> {
+    let at = |name: &str| part.columns.iter().position(|column| column == name);
+    let (Some(id), Some(read)) = (at("id"), at("read_at")) else {
+        return Ok(());
+    };
+    let mut kept = conn.prepare("SELECT read_at FROM main.notices WHERE id = ?1")?;
+    for row in part.rows.iter_mut().filter(|row| row[read].is_null()) {
+        let before = kept.query_row([Held(&row[id])], |row| row.get::<_, Option<i64>>(0));
+        row[read] = before.optional()?.flatten().into();
+    }
+    Ok(())
+}
+
 fn part(conn: &Connection, table: &str, before: &Rows) -> Result<(Part, Rows)> {
     let shape = shape(conn, table)?;
     let settings = table == "settings";
@@ -113,14 +195,7 @@ fn part(conn: &Connection, table: &str, before: &Rows) -> Result<(Part, Rows)> {
     let mut rows = Vec::new();
     each(conn, table, &shape, |id, hash, cells| {
         if settings {
-            let [key, value] = [0, 1].map(|n| cells[n].as_str().unwrap_or_default());
-            if own(key) {
-                return Ok(());
-            }
-            if only_there(key, value) {
-                if let Some(kept) = before.get(&id) {
-                    now.insert(id, *kept);
-                }
+            if own(cells[0].as_str().unwrap_or_default()) {
                 return Ok(());
             }
         }
@@ -135,7 +210,7 @@ fn part(conn: &Connection, table: &str, before: &Rows) -> Result<(Part, Rows)> {
         .filter(|id| !now.contains_key(*id))
         .cloned()
         .collect();
-    gone.retain(|id| !settings || !own(&setting_of(id)));
+    gone.retain(|id| !settings || !stays(&setting_of(id)));
     let part = Part {
         name: table.to_owned(),
         columns: shape.light,
@@ -204,6 +279,8 @@ pub fn have(path: &Path) -> Result<Have> {
         })?;
         all.insert(table, rows);
     }
+    let files = files(&read, path)?.into_iter().map(|(name, _)| (name, 0));
+    all.insert(FILES.to_owned(), files.collect());
     Ok(all)
 }
 
@@ -227,6 +304,9 @@ fn leave(part: &mut Part, waiting: &HashSet<String>) -> Result<()> {
 
 pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
     let mut snapshot: Snapshot = unpack(packed)?;
+    for part in snapshot.tables.iter().filter(|part| part.name == FILES) {
+        keep_files(path, part)?;
+    }
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.pragma_update(None, "foreign_keys", "OFF")?;
@@ -244,7 +324,17 @@ pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
             let at = at.ok_or_else(|| Error::Invalid("設定の形が違います".into()))?;
             part.rows
                 .retain(|row| row[at].as_str().is_some_and(|key| !own(key)));
-            part.gone.retain(|id| !own(&setting_of(id)));
+            part.gone.retain(|id| !stays(&setting_of(id)));
+            for row in &mut part.rows {
+                if let [Value::String(key), Value::String(value)] = row.as_mut_slice() {
+                    *value = with_files(key, value, &mut |_, name| {
+                        Some(place_of(path, name)?.to_string_lossy().into_owned())
+                    })?;
+                }
+            }
+        }
+        if part.name == "notices" {
+            keep_read(&tx, part)?;
         }
         if let Some(waiting) = waiting.get(&part.name) {
             leave(part, waiting)?;
@@ -266,6 +356,13 @@ impl Store {
         for table in HEAVY {
             let had = had.entry(table.to_owned()).or_default();
             let part = heavy(&read, table, had, &mut room)?;
+            if !part.rows.is_empty() {
+                sent.tables.push(part);
+            }
+        }
+        if let Some(path) = self.path() {
+            let had = had.entry(FILES.to_owned()).or_default();
+            let part = new_files(&read, path, had, &mut room)?;
             if !part.rows.is_empty() {
                 sent.tables.push(part);
             }
@@ -439,17 +536,80 @@ mod tests {
         assert_eq!(pc.holder().unwrap(), Some(holder));
     }
 
+    fn put(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
     #[test]
-    fn a_background_photo_of_the_phone_keeps_the_one_on_the_pc() {
+    fn background_photos_and_sounds_of_the_phone_arrive_once() {
         let mut two = two();
+        let sound = &format!("{}.sound.path", crate::face::Owner::Timer.key());
+        let phone = two.phone.path().unwrap().to_owned();
+        put(
+            &phone.with_file_name("scenes/h3nd8w/b3xv7t.jpg"),
+            "q7xk2mvp",
+        );
+        put(
+            &phone.with_file_name("scenes/m5zx82/n4rj9w.jpg"),
+            "r5vbn8qk",
+        );
+        put(
+            &phone.with_extension("sounds").join("k92cvb/z6qp3n.wav"),
+            "j2k4ng",
+        );
+        let presets = r#"[{"name":"c5drx9","scene":"file:scenes/m5zx82/n4rj9w.jpg"}]"#;
+        for (key, value) in [
+            (SCENE, "file:scenes/h3nd8w/b3xv7t.jpg"),
+            (PRESETS, presets),
+            (sound.as_str(), "k92cvb/z6qp3n.wav"),
+        ] {
+            two.phone.set_setting(key, Some(value)).unwrap();
+        }
+        let pc_folder = two._dir.path().join("p5kw78");
+        std::fs::create_dir(&pc_folder).unwrap();
+        two.pc = pc_folder.join("k92cvb.sqlite3");
+        let pc = Store::open(&two.pc).unwrap();
+        let mut had = have(&two.pc).unwrap();
+        assert_eq!(two.send(&mut had, BATCH), [true, false]);
+
+        let read = |file: &str| {
+            assert!(Path::new(file).starts_with(&pc_folder));
+            std::fs::read_to_string(file).unwrap()
+        };
+        let scene = pc.setting(SCENE).unwrap().unwrap();
+        assert_eq!(read(scene.strip_prefix("file:").unwrap()), "q7xk2mvp");
+        let presets: Value = serde_json::from_str(&pc.setting(PRESETS).unwrap().unwrap()).unwrap();
+        let scene = presets[0]["scene"].as_str().unwrap();
+        assert_eq!(read(scene.strip_prefix("file:").unwrap()), "r5vbn8qk");
+        assert_eq!(read(&pc.setting(sound).unwrap().unwrap()), "j2k4ng");
+        assert!(two.send(&mut have(&two.pc).unwrap(), BATCH).is_empty());
+    }
+
+    #[test]
+    fn a_sound_of_the_pc_stays_when_the_phone_has_none() {
+        let two = two();
         let mut pc = Store::open(&two.pc).unwrap();
-        pc.set_setting(SCENE, Some("file:/m5zx82/b3xv7t.jpg"))
-            .unwrap();
+        let sound = &format!("{}.sound.path", crate::face::Owner::Timer.key());
+        pc.set_setting(sound, Some("/m5zx82/b3xv7t.wav")).unwrap();
+        pc.set_setting("theme", Some("dark")).unwrap();
+        two.sync();
+        let kept = pc.setting(sound).unwrap();
+        assert_eq!(kept.as_deref(), Some("/m5zx82/b3xv7t.wav"));
+        assert_eq!(pc.setting("theme").unwrap(), None);
+    }
+
+    #[test]
+    fn a_notice_read_on_the_pc_stays_read() {
+        let mut two = two();
         two.phone
-            .set_setting(SCENE, Some("file:scenes/h3nd8w/b3xv7t.jpg"))
+            .add_bot_check_in_notice("q7xk2mvp", "吾輩は猫である", "h3nd8w", "b3xv7t")
             .unwrap();
         two.sync();
-        let scene = pc.setting(SCENE).unwrap();
-        assert_eq!(scene.as_deref(), Some("file:/m5zx82/b3xv7t.jpg"));
+        let mut pc = Store::open(&two.pc).unwrap();
+        assert_eq!(pc.unread_notice_count().unwrap(), 1);
+        pc.mark_all_notices_read().unwrap();
+        two.sync();
+        assert_eq!(pc.unread_notice_count().unwrap(), 0);
     }
 }

@@ -53,11 +53,6 @@ xcrun simctl uninstall "$device" "$app" || true
 xcrun simctl install "$device" target/ios-simulator/Malakt.app
 calm 90
 stage "Move the fingers"
-film=
-if [ "$version" -lt 27 ]; then
-  xcrun simctl io "$device" recordVideo --codec h264 --force fingers.mp4 &
-  film=$!
-fi
 passed=0
 : > fingers.log
 move "-skip-testing:$long_chat"
@@ -65,10 +60,6 @@ stage "Move the fingers over a long chat"
 xcrun simctl uninstall "$device" "$app"
 xcrun simctl install "$device" target/ios-simulator/NavigationTests.app
 move "-only-testing:$long_chat"
-if [ -n "$film" ]; then
-  kill -INT "$film" 2>/dev/null || true
-  wait "$film" || true
-fi
 grep -E 'error:|FINGER|Test Case|\*\* TEST' fingers.log || tail -60 fingers.log
 xcrun simctl uninstall "$device" "$app"
 exit "$passed"

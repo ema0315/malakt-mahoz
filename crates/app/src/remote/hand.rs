@@ -11,6 +11,7 @@ use malakt_ai::artifact::net::{password_name, PASSWORD_WHAT};
 use malakt_ai::keys::{KeyStore, KeychainOf};
 use malakt_ai::moved::{gather, settle, Login};
 use malakt_core::handover::{self, Packed, Place, Slip};
+use malakt_core::held::{away_to, Holder};
 use malakt_core::home::{database_in, dir_in, key_service_of, valid_id};
 use malakt_core::phones::Phone;
 use malakt_core::{lock, Store};
@@ -51,7 +52,9 @@ pub struct Giving {
     pub got: Option<u8>,
 }
 
-pub struct Rings(pub Arc<dyn Fn(&str) -> Arc<dyn KeyStore> + Send + Sync>);
+pub type Ring = Arc<dyn Fn(&str) -> Arc<dyn KeyStore> + Send + Sync>;
+
+pub struct Rings(pub Ring);
 
 impl Global for Rings {}
 
@@ -93,7 +96,7 @@ struct Desk {
     phone: Phone,
     outside: bool,
     addresses: Vec<IpAddr>,
-    ring: Arc<dyn Fn(&str) -> Arc<dyn KeyStore> + Send + Sync>,
+    ring: Ring,
 }
 
 #[derive(Default, Deserialize)]
@@ -295,10 +298,12 @@ fn seal(
         return Ok(json!({"again": true}));
     };
     let keys = vault.open(&store)?;
-    let to = json!({
-        "phone": {"key": phone.public_key, "name": phone.name},
-        "hash": packed.slip.hash, "profile": packed.slip.id,
+    let mut to = away_to(&Holder {
+        key: phone.public_key.clone(),
+        name: phone.name.clone(),
     });
+    to["hash"] = json!(packed.slip.hash);
+    to["profile"] = json!(packed.slip.id);
     Ok(match packed.seal(&to).map_err(said)? {
         true => json!({"keys": keys}),
         false => json!({"again": true}),

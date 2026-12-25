@@ -69,11 +69,7 @@ impl ToSql for Held<'_> {
                 None => Cell::Real(n.as_f64().ok_or_else(bad)?),
             }),
             Value::String(text) => ToSqlOutput::Borrowed(ValueRef::Text(text.as_bytes())),
-            other => {
-                let data = other["b"].as_str().ok_or_else(bad)?;
-                let data = base64::prelude::BASE64_STANDARD.decode(data);
-                ToSqlOutput::Owned(Cell::Blob(data.map_err(|_| bad())?))
-            }
+            other => ToSqlOutput::Owned(Cell::Blob(bytes(other).map_err(|_| bad())?)),
         })
     }
 }
@@ -88,6 +84,13 @@ pub(crate) fn cell(value: ValueRef<'_>) -> Value {
             json!({"b": base64::prelude::BASE64_STANDARD.encode(data)})
         }
     }
+}
+
+pub(crate) fn bytes(cell: &Value) -> Result<Vec<u8>> {
+    let data = cell["b"].as_str().unwrap_or_default();
+    base64::prelude::BASE64_STANDARD
+        .decode(data)
+        .map_err(|_| Error::Invalid("届いたファイルを読めません".into()))
 }
 
 pub(crate) fn quoted(name: &str) -> String {
