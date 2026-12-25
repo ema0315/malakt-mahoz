@@ -215,6 +215,11 @@ impl Bridge {
     }
 }
 
+struct Lent {
+    conv: String,
+    ended: async_channel::Sender<Result<(), String>>,
+}
+
 #[derive(Clone)]
 pub struct Desk {
     bridge: Bridge,
@@ -222,6 +227,7 @@ pub struct Desk {
     config: AiConfig,
     agents: Arc<Mutex<HashMap<String, Arc<Reports>>>>,
     whole: Arc<Mutex<HashSet<String>>>,
+    apart: Arc<Mutex<HashMap<String, Lent>>>,
     rooms: Arc<OnceLock<WeakRooms>>,
     changes: async_channel::Sender<(String, u64)>,
     heard: async_channel::Receiver<(String, u64)>,
@@ -236,6 +242,7 @@ impl Desk {
             config: session.read(cx).config.clone(),
             agents: Arc::default(),
             whole: Arc::default(),
+            apart: Arc::default(),
             rooms: Arc::default(),
             changes,
             heard,
@@ -295,8 +302,29 @@ impl Desk {
         open(&self.agents).insert(chat.to_owned(), reports);
     }
 
+    pub(super) fn lend(
+        &self,
+        chat: &str,
+        conv: &str,
+        ended: async_channel::Sender<Result<(), String>>,
+    ) {
+        let conv = conv.to_owned();
+        open(&self.apart).insert(chat.to_owned(), Lent { conv, ended });
+    }
+
+    pub(super) fn give_back(&self, chat: &str) {
+        open(&self.apart).remove(chat);
+        open(&self.agents).remove(chat);
+    }
+
+    fn apart(&self, chat: &str) -> bool {
+        open(&self.apart).contains_key(chat)
+    }
+
     fn live(&self, chat: &str) -> Live {
-        Live::anywhere(self.session.clone(), chat.to_owned())
+        let apart = open(&self.apart);
+        let conv = apart.get(chat).map_or(chat, |lent| lent.conv.as_str());
+        Live::anywhere(self.session.clone(), conv.to_owned())
     }
 }
 
@@ -306,6 +334,7 @@ impl Host for Desk {
         let said = start.message.text.clone();
         let errand = start.message.errand.as_ref();
         let by_bot = errand.is_some_and(|errand| errand.asked.is_some());
+        let apart = self.apart(start.chat);
         let (root, chat) = (self.session.clone(), start.chat.to_owned());
         let desk = self.clone();
         let (live, config) = (self.live(start.chat), self.config.clone());
@@ -317,18 +346,13 @@ impl Host for Desk {
                 }
                 root.update(cx, |root, cx| root.follow_room(&chat, cx))
                     .map_err(gone)?;
-                let (provider, model, effort) = live
-                    .read_with(cx, |s, _| {
-                        let (provider, model) = (s.provider, s.model().to_owned());
-                        let effort = s.sent_effort(provider, &model, s.effort);
-                        (provider, model, effort)
-                    })
-                    .map_err(gone)?;
+                let (provider, model, effort) =
+                    live.read_with(cx, |s, cx| s.seat(cx)).map_err(gone)?;
                 let key = Session::service_key(&config, provider, cx).await?;
                 let all = cx.update(Session::all_tools);
                 let (room, bot, notes) = live
                     .update(cx, |s, cx| {
-                        if said != REACTION_TURN {
+                        if said != REACTION_TURN && !apart {
                             s.turn_user = match by_bot {
                                 true => s.asked_user.clone().into_iter().collect(),
                                 false => vec![said],
@@ -377,7 +401,7 @@ impl Host for Desk {
                 (false, true) => ChatStream::TextAndUsage,
                 (false, false) => ChatStream::Text,
             },
-            show_writing: true,
+            show_writing: !apart,
             line: wired.clone(),
             uses: wired,
         })
@@ -415,6 +439,12 @@ impl Host for Desk {
     }
 
     fn read(&self, chat: &str, message: &Message) -> Result<Read, String> {
+        if self.apart(chat) {
+            return Ok(Read {
+                words: message.text.clone(),
+                failed: Vec::new(),
+            });
+        }
         let (live, config, text) = (self.live(chat), self.config.clone(), message.text.clone());
         let carried = super::follow::carried_in(&message.refs);
         let (root, own) = (self.session.clone(), chat.to_owned());
@@ -515,6 +545,12 @@ impl Host for Desk {
     fn changed(&self, chat: &str, version: u64) {
         drop(self.changes.try_send((chat.to_owned(), version)));
     }
+
+    fn ended(&self, chat: &str, done: Result<(), String>) {
+        if let Some(lent) = open(&self.apart).get(chat) {
+            drop(lent.ended.try_send(done));
+        }
+    }
 }
 
 struct Wired {
@@ -610,6 +646,16 @@ impl Line for Wired {
         if let Some(cli) = Cli::of(self.provider) {
             return self.ask_cli(cli, body, on_text);
         }
+        if self.lacks().contains(&Lack::Tools) && self.desk.apart(&self.chat) {
+            let model = self.model.clone();
+            let label = self.ask(async move |live, _, cx| {
+                live.read_with(cx, |s, _| s.model_label(&model))
+                    .map_err(gone)
+            })?;
+            return Err(format!(
+                "{label} はツールを使えないモデルなので、タスクを読み書きできません。ツールを使えるモデルを「設定」で選んでください"
+            ));
+        }
         let ticket = match crate::warm::key(&endpoint.url, body) {
             Some(key) => self.ask(async move |_, config, cx| {
                 Ok(Session::wait_warm(&config.warming, key, cx).await)
@@ -677,6 +723,9 @@ impl Line for Wired {
     }
 
     fn lack_notice(&self, lack: Lack) -> Option<String> {
+        if self.desk.apart(&self.chat) {
+            return None;
+        }
         let model = self.model.clone();
         let notice = self.ask(async move |live, _, cx| {
             live.update(cx, |s, _| {
@@ -710,6 +759,8 @@ impl talk::Tools for Wired {
                 && cx.update(|cx| crate::term::bot::foreign(&asked.args, cx).is_some());
             let held = live.read_with(cx, |s, _| {
                 let run = permit::Run {
+                    automatic: s.auto,
+                    caught: s.auto && s.auto_kind == RunKind::Catch,
                     instructed: s.unattended(),
                     parallel: s.alone && !s.read_only && !s.routine && !s.bot_talk(),
                     read_only: s.read_only,

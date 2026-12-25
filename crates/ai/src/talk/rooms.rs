@@ -71,6 +71,7 @@ pub struct Errand {
     pub title: String,
     pub task: Option<String>,
     pub may_pass: bool,
+    pub unlisted: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -163,6 +164,8 @@ pub trait Host: Send + Sync + 'static {
     fn warn(&self, _chat: &str, _why: &str) {}
 
     fn changed(&self, _chat: &str, _version: u64) {}
+
+    fn ended(&self, _chat: &str, _done: Result<(), String>) {}
 }
 
 struct Lead {
@@ -435,8 +438,10 @@ impl Room {
         if self.items.is_empty() || (self.branch.is_some() && self.run.is_some()) {
             return Ok(());
         }
-        if self.errand.is_some() && (!self.rests() || self.passed()) {
-            return Ok(());
+        if let Some(errand) = &self.errand {
+            if errand.unlisted || !self.rests() || self.passed() {
+                return Ok(());
+            }
         }
         self.take_changes_elsewhere(id, store);
         let chat = self.json(id);

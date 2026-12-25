@@ -400,6 +400,7 @@ impl After {
             title: title.to_owned(),
             task: call.map(|call| call.task.clone()),
             may_pass: call.is_some_and(|call| !call.named),
+            unlisted: false,
         }
     }
 
@@ -1388,6 +1389,7 @@ pub struct Session {
     picked: bool,
     chat_ai: Option<Choice>,
     room: Option<u64>,
+    apart: Option<follow::Apart>,
     roomed: bool,
     alone: bool,
     errand: Option<malakt_ai::talk::Errand>,
@@ -1595,6 +1597,7 @@ struct Conv {
     turn_shell: Shell,
     chat_ai: Option<Choice>,
     room: Option<u64>,
+    apart: Option<follow::Apart>,
 }
 
 impl Conv {
@@ -1649,6 +1652,7 @@ impl Conv {
             turn_shell,
             chat_ai: None,
             room: None,
+            apart: None,
         }
     }
 }
@@ -2266,6 +2270,7 @@ impl Session {
             picked: false,
             chat_ai: None,
             room: None,
+            apart: None,
             roomed: false,
             alone: false,
             errand: None,
@@ -5849,20 +5854,14 @@ impl Session {
         this.update(cx, |s, cx| {
             let shown = notes.iter().map(|(_, note, _)| Item::Error(note.clone()));
             s.items.extend(shown);
-            s.turns.extend(made.message.clone().map(Turn::User));
             cx.notify();
         })
         .map_err(gone)?;
-        if made.message.is_none() {
+        let Some(message) = made.message else {
             return Ok(notes);
-        }
-        Self::converse(
-            this,
-            &config,
-            &format!("{}。{place}", upkeep::ARRANGE_PLACE),
-            cx,
-        )
-        .await?;
+        };
+        let place = format!("{}。{place}", upkeep::ARRANGE_PLACE);
+        Self::talk_apart(this, message, place, cx).await?;
         Ok(notes)
     }
 
@@ -6369,9 +6368,7 @@ impl Session {
         tasks: Vec<(malakt_core::Task, Vec<malakt_core::Comment>)>,
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
-        let (config, place) = this
-            .read_with(cx, |s, _| (s.config.clone(), s.place.clone()))
-            .map_err(gone)?;
+        let place = this.read_with(cx, |s, _| s.place.clone()).map_err(gone)?;
         let titles: Vec<String> = tasks
             .iter()
             .map(|(t, _)| format!("「{}」", t.title))
@@ -6386,17 +6383,11 @@ impl Session {
                 )
                 .into(),
             ));
-            s.turns.push(Turn::User(message));
             cx.notify();
         })
         .map_err(gone)?;
-        Self::converse(
-            this,
-            &config,
-            &format!("{}。{place}", upkeep::TRACK_PLACE),
-            cx,
-        )
-        .await
+        let place = format!("{}。{place}", upkeep::TRACK_PLACE);
+        Self::talk_apart(this, message, place, cx).await
     }
 
     pub fn suggest_icon(&mut self, workspace: String, name: String, cx: &mut Context<Self>) {
@@ -6588,7 +6579,6 @@ impl Session {
         job: &malakt_core::catch::CatchJob,
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
-        let config = this.read_with(cx, |s, _| s.config.clone()).map_err(gone)?;
         let message = malakt_core::catch::prompt(job);
         this.update(cx, |s, cx| {
             s.items.push(Item::Notice(
@@ -6598,11 +6588,10 @@ impl Session {
                 )
                 .into(),
             ));
-            s.turns.push(Turn::User(message));
             cx.notify();
         })
         .map_err(gone)?;
-        Self::converse(this, &config, malakt_core::catch::PLACE, cx).await
+        Self::talk_apart(this, message, malakt_core::catch::PLACE.to_owned(), cx).await
     }
 
     fn repeat_jobs(&mut self, cx: &mut Context<Self>) {
@@ -6708,7 +6697,6 @@ impl Session {
         job: &malakt_core::repeat::AiJob,
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
-        let config = this.read_with(cx, |s, _| s.config.clone()).map_err(gone)?;
         let message = job.message(true);
         this.update(cx, |s, cx| {
             s.items.push(Item::Notice(
@@ -6718,11 +6706,10 @@ impl Session {
                 )
                 .into(),
             ));
-            s.turns.push(Turn::User(message));
             cx.notify();
         })
         .map_err(gone)?;
-        Self::converse(this, &config, pulse::REPEAT_PLACE, cx).await
+        Self::talk_apart(this, message, pulse::REPEAT_PLACE.to_owned(), cx).await
     }
 
     pub fn set_watch(&mut self, watch: Watch, cx: &mut Context<Self>) {
@@ -7035,6 +7022,7 @@ impl Session {
 
     fn finish(&mut self) {
         self.sending_files.clear();
+        self.end_apart(false);
         self.end_auto();
         self.settle();
         self.busy = false;
@@ -8620,6 +8608,7 @@ impl Session {
             turn_shell,
             chat_ai,
             room,
+            apart,
         );
     }
 
@@ -9875,7 +9864,7 @@ impl Session {
 
     fn tell_row(&self, row: &str, item: Value) {
         if let Some(desk) = &self.desk {
-            desk.show(&self.conversation, row, item);
+            desk.show(self.room_chat(), row, item);
         }
     }
 
@@ -10661,6 +10650,24 @@ impl Session {
         })
     }
 
+    fn seat(&self, cx: &App) -> (Provider, String, Effort) {
+        let main = self
+            .auto
+            .then(|| self.main_bot(cx).ok())
+            .flatten()
+            .map(|bot| self.bot_choice(&bot.id))
+            .and_then(|c| Some((self.provider_named(&c.provider)?, c.model, c.effort)));
+        let (provider, model, effort) = match main {
+            Some((provider, model, effort)) if provider.supports_effort() => {
+                (provider, model, effort)
+            }
+            Some((provider, model, _)) => (provider, model, Effort::Default),
+            None => (self.provider, self.model().to_owned(), self.effort),
+        };
+        let effort = self.sent_effort(provider, &model, effort);
+        (provider, model, effort)
+    }
+
     async fn converse(
         this: &Live,
         config: &AiConfig,
@@ -10669,20 +10676,7 @@ impl Session {
     ) -> Result<(), String> {
         let (provider, model, effort, conversation) = this
             .read_with(cx, |s, cx| {
-                let main = s
-                    .auto
-                    .then(|| s.main_bot(cx).ok())
-                    .flatten()
-                    .map(|bot| s.bot_choice(&bot.id))
-                    .and_then(|c| Some((s.provider_named(&c.provider)?, c.model, c.effort)));
-                let (provider, model, effort) = match main {
-                    Some((provider, model, effort)) if provider.supports_effort() => {
-                        (provider, model, effort)
-                    }
-                    Some((provider, model, _)) => (provider, model, Effort::Default),
-                    None => (s.provider, s.model().to_owned(), s.effort),
-                };
-                let effort = s.sent_effort(provider, &model, effort);
+                let (provider, model, effort) = s.seat(cx);
                 (provider, model, effort, s.conversation.clone())
             })
             .map_err(gone)?;
@@ -10711,7 +10705,7 @@ impl Session {
                 if !notes.is_empty() {
                     extra = format!("{}\n{extra}", notes.join("\n"));
                 }
-                if s.routes_sends() && !s.auto {
+                if s.routes_sends() {
                     for item in &mut s.items {
                         if let Item::Thread(result) = item {
                             if !std::mem::replace(&mut result.told, true) {
@@ -11020,12 +11014,11 @@ impl Session {
     ) -> Result<(Wire, Reply), String> {
         use malakt_ai::compact;
         let plan = chatgpt::Account::from_secret(key).is_some();
-        let (turns, auto, window, squeezed) = this
+        let (turns, window, squeezed) = this
             .update(cx, |s, _| {
                 s.pool_rules = system.to_owned();
                 (
                     s.turns.clone(),
-                    s.auto,
                     s.context_window(provider, model, plan),
                     s.squeezed,
                 )
@@ -11077,17 +11070,8 @@ impl Session {
                 media: Media::All,
                 plan: false,
             };
-            let result = Self::request(
-                this,
-                config,
-                provider,
-                key,
-                conversation,
-                request,
-                !auto,
-                cx,
-            )
-            .await;
+            let result =
+                Self::request(this, config, provider, key, conversation, request, true, cx).await;
             match result {
                 Err(error) if compact::is_overflow(&error) => {
                     if !compact::retries_left(attempt) {
@@ -11741,16 +11725,13 @@ impl Session {
         } else {
             tools::needs_confirmation(name)
         };
-        let (nobody, from_app, read_only, instructed, relay, parallel, caught) = this
+        let (read_only, instructed, relay, parallel) = this
             .read_with(cx, |s, _| {
                 (
-                    s.auto || s.unattended(),
-                    s.auto,
                     s.read_only,
                     s.unattended(),
                     (s.worker && !s.guest).then(|| s.conversation.clone()),
-                    s.worker && !s.guest && !s.auto && !s.read_only && !s.routine && !s.bot_talk(),
-                    s.auto && s.auto_kind == RunKind::Catch,
+                    s.worker && !s.guest && !s.read_only && !s.routine && !s.bot_talk(),
                 )
             })
             .map_err(gone)?;
@@ -11760,11 +11741,6 @@ impl Session {
         if read_only && !crate::mcp::reads(name) && plugin_reads != Some(true) {
             return Ok(Err(ToolError::Failed(
                 "毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください".into(),
-            )));
-        }
-        if from_app && app_tool && !instructed {
-            return Ok(Err(ToolError::Failed(
-                "アプリが自動で始めた実行からは、画面と設定は変えられません".into(),
             )));
         }
         if name == tools::RUN_SHELL {
@@ -11784,7 +11760,7 @@ impl Session {
         } else {
             None
         };
-        if lend.is_some() && (nobody || relay.is_some()) {
+        if lend.is_some() && (instructed || relay.is_some()) {
             return Ok(Err(ToolError::Failed(
                 "ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください".into(),
             )));
@@ -11795,16 +11771,9 @@ impl Session {
             tools::RUN_SHELL | tools::RUN_AGENT | tools::RUN_AGENTS
         ) || name == crate::term::bot::TOOL;
         let unattended = (instructed || parallel) && runs && lend.is_none();
-        if nobody && confirm && !unattended {
+        if instructed && confirm && !unattended {
             return Ok(Err(ToolError::Failed(
-                if instructed {
-                    "定期実行とルーティンからは、削除と取り込みはできません"
-                } else if caught {
-                    "外部通知からの実行では、削除とコマンドの実行はできません"
-                } else {
-                    "定期チェックからは、タスクの削除とコマンドの実行はできません"
-                }
-                .into(),
+                "定期実行とルーティンからは、削除と取り込みはできません".into(),
             )));
         }
         let mut confirm = confirm && !unattended;
@@ -12899,11 +12868,10 @@ impl check::Desk for Checking<'_> {
                     )
                     .into(),
                 ));
-                s.turns.push(Turn::User(message));
                 cx.notify();
             })
             .map_err(gone)?;
-        Session::converse(self.this, self.config, check::PLACE, self.cx).await
+        Session::talk_apart(self.this, message, check::PLACE.to_owned(), self.cx).await
     }
 }
 
