@@ -115,11 +115,11 @@ private fun SentFile(m: Mobile, talk: Talk, at: Int?, one: JSONObject, size: Dp 
     val shelf = if (at == null) one.text("path") else ""
     val key = if (at == null) "${m.profile}.$shelf" else "${m.profile}.${talk.id}.$at.${one.optInt("n")}"
     val ask = native("chat_file", "id" to talk.id, "bot" to talk.bot, "at" to at, "n" to one.optInt("n"), "shelf" to shelf)
-    val open: () -> Unit = {
+    val open = { choose: Boolean ->
         m.run {
             val file = File(File(File(m.cache, "open").apply { mkdirs() }, UUID.randomUUID().toString()).apply { mkdir() }, name.substringAfterLast('/').ifEmpty { "file" })
             m.send(ask.with("path" to file.absolutePath))
-            Files.open(m.getApplication(), file)
+            Files.open(m.getApplication(), file, choose)
         }
     }
     var image by remember(key) { mutableStateOf(Pictures.ready(key)) }
@@ -128,9 +128,10 @@ private fun SentFile(m: Mobile, talk: Talk, at: Int?, one: JSONObject, size: Dp 
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { }
     }
-    val shown = image ?: return Chip(one.text("icon"), name, "file:$name") { open() }
+    val shown = image ?: return Chip(one.text("icon"), name, "file:$name") { open(false) }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     val shape = RoundedCornerShape(Round.lg)
-    Box(Modifier.size(size).clip(shape).edge(1.dp, C.border, shape).tap(tag = "file:$name", label = name) { open() }) {
+    Box(Modifier.size(size).keep { bounds = it }.clip(shape).edge(1.dp, C.border, shape).tap(tag = "file:$name", label = name, hold = { m.pictureMenu(bounds) { open(true) } }) { open(false) }) {
         Image(shown, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
 }

@@ -804,7 +804,7 @@ struct Picture: View {
                     Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
                         .frame(maxWidth: image.size.width)
                         .allowsHitTesting(false)
-                        .press("picture:\(id)", label: alt, active: C.pressed, corner: Round.md) { m.openFile(id, alt) }
+                        .press("picture:\(id)", label: alt, active: C.pressed, corner: Round.md, hold: { m.pictureMenu($0, native("copy_file", ["id": id]), alt) }) { m.openFile(id, alt) }
                 } else { Color.clear.frame(width: 1, height: 1) }
             }
             .task(id: id) {
@@ -819,13 +819,17 @@ struct Picture: View {
 extension Mobile {
     func openFile(_ id: String, _ name: String) { openFile(native("copy_file", ["id": id]), name) }
 
-    func openFile(_ ask: Record, _ name: String) {
+    func pictureMenu(_ at: CGRect, _ ask: Record, _ name: String) {
+        layers.menu(at, [Choice("ほかのアプリで開く", "external-link") { [self] in openFile(ask, name, share: true) }], .free)
+    }
+
+    func openFile(_ ask: Record, _ name: String, share: Bool = false) {
         run { [self] in
             let folder = try Folder.fresh()
             let file = folder.appendingPathComponent(safeName(name))
             do {
                 _ = try await send(ask.with(["path": file.path]))
-                Files.open(self, file) { Folder.remove(folder) }
+                if share { Share.open(self, file) { _ in Folder.remove(folder) } } else { Files.open(self, file) { Folder.remove(folder) } }
             } catch {
                 Folder.remove(folder)
                 throw error
