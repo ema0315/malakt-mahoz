@@ -317,7 +317,7 @@ fn only_in_app(provider: Provider) -> bool {
 }
 
 fn auto_run(store: &Store) -> bool {
-    matches!(store.setting("ai.auto_run"), Ok(Some(on)) if on == "1")
+    malakt_core::settings::AUTO_RUN.read(store).unwrap_or(false)
 }
 
 fn endpoint(store: &Store, provider: Provider, model: &str) -> Result<provider::Endpoint, String> {

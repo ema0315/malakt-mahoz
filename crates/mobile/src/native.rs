@@ -12,6 +12,7 @@ pub(crate) mod pages;
 pub(crate) mod runs;
 mod settings;
 use malakt_ai::watched::Watch;
+use malakt_core::settings as saved;
 use malakt_core::{
     act::{self, Act, Quick, When},
     alert, estimate, lock,
@@ -33,7 +34,7 @@ pub(crate) use caldav::{tie_this_thread, ties};
 pub(crate) use chat::work::chosen as chosen_shell;
 pub(crate) use chat::work::shown as files_shown;
 pub(crate) use chat::{thread_root, threads, tracked_label};
-pub(crate) use settings::{key as settings_key, mono_fonts, STOCK_MONO};
+pub(crate) use settings::{key as settings_key, switched, STOCK_MONO};
 
 const CHIME_MS: i64 = 5000;
 
@@ -779,13 +780,12 @@ fn save_settings(s: &mut Store, mut values: Values, before: &Values) -> Result<(
 
 pub(crate) fn base(s: &Store) -> Result<Value> {
     let main = s.main_ai_bot()?;
-    let on = |key: &str| -> Result<bool> { Ok(s.setting(key)?.as_deref() == Some("1")) };
     let ends = clock_ends(s)?.into_iter().map(|end| end.at).min();
     Ok(json!({
         "clockAt":ends,
         "services":chat::services::listed(s).map_err(|e| invalid(&format!("{e:#}")))?,"agentAt":chat::agent::at(s).map_err(|e| invalid(&format!("{e:#}")))?,"jobs":chat::jobs(s)?,"autoLock":lock::phone_auto_after(s)?,
         "effort":s.setting("mobile.ai.effort")?.unwrap_or_default(),
-        "arrange":on("ai.arrange")?,"track":on("ai.track")?,"mainBot":main.name,"mainBotId":main.id
+        "arrange":switched(s, saved::ARRANGE)?,"track":switched(s, saved::TRACK)?,"mainBot":main.name,"mainBotId":main.id
     }))
 }
 
@@ -899,21 +899,19 @@ fn settings_form(s: &Store) -> Result<Form> {
     settings::fields(s, &mut f)?;
     f.choice(
         "theme",
-        s.setting("theme")?.unwrap_or_else(|| "system".into()),
-        vec![
-            option("system", "システムに合わせる"),
-            option("light", "ライト"),
-            option("dark", "ダーク"),
-        ],
+        saved::Mode::from_key(&s.setting(saved::MODE)?.unwrap_or_default()).key(),
+        saved::Mode::ALL
+            .map(|mode| option(mode.key(), mode.label()))
+            .into(),
     );
     f.choice(
         "density",
-        s.setting("density")?.unwrap_or_else(|| "standard".into()),
-        vec![
-            option("roomy", "ゆったり"),
-            option("standard", "標準"),
-            option("compact", "詰める"),
-        ],
+        saved::Density::from_key(s.setting(saved::DENSITY)?.as_deref())
+            .key()
+            .unwrap_or("standard"),
+        saved::Density::ALL
+            .map(|row| option(row.key().unwrap_or("standard"), row.label()))
+            .into(),
     );
     f.choice(
         "status",

@@ -97,7 +97,7 @@ pub(super) fn alone(
             let turn = Turn::now(&id).context(STOPPED)?;
             let said = deed(s, &next["pending"]);
             let tool = next["pending"]["name"].as_str().unwrap_or_default();
-            safe = s.setting("ai.auto_run")?.as_deref() == Some("1")
+            safe = malakt_core::settings::AUTO_RUN.read(s)?
                 || attended && work::permitted(&turn, asker, ("", PLACE), tool, &said);
             turn.check()?;
         }

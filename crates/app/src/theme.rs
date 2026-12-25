@@ -5,31 +5,23 @@ use std::sync::Arc;
 use crate::page_tone::Tone;
 use gpui_kit::component::{Theme, ThemeMode, ThemeSet};
 use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, Window, WindowAppearance};
-use malakt_core::appearance::{fonts_text, parse_fonts, FONT, FONTS};
+use malakt_core::appearance::{fonts_text, FONT, FONTS};
 pub use malakt_core::appearance::{tidy_fonts, STOCK_FONT as DEFAULT_FONT};
 pub use malakt_core::palette::{Color, Colors};
+use malakt_core::settings::{
+    self, Switch, BLUR, CARDS, CLEAR, DENSITY, DUE_FORMAT, FEEL, FLOAT, MODE, OVERLAY, PRESETS,
+    SCENE, TEXT_ZOOM,
+};
+pub use malakt_core::settings::{Density, Feel, Mode as Choice, TextZoom};
 
 use crate::db;
 
-const SETTING: &str = "theme";
-const MONO: &str = "font.mono";
 pub const SYMBOL_FONT: &str = "JetBrainsMono Nerd Font Mono";
 
-const SCENE: &str = "scene";
-const SCENE_CLEAR: &str = "scene.clear";
-const SCENE_BLUR: &str = "scene.blur";
-const CARDS: &str = "list.cards";
-const FLOAT: &str = "panels.float";
-const PRESETS: &str = "presets";
-const OVERLAY: &str = "panel.overlay";
-const DENSITY: &str = "density";
-const FEEL: &str = "feel";
-const DUE_FORMAT: &str = "due.format";
-const TEXT_ZOOM: &str = "text.zoom";
 const MONO_SIZE: f32 = 13.;
-pub const DEFAULT_CLEAR: u8 = 40;
-pub const DEFAULT_BLUR: u8 = 30;
-pub const MAX_CLEAR: u8 = 70;
+pub const DEFAULT_CLEAR: u8 = CLEAR.standard;
+pub const DEFAULT_BLUR: u8 = BLUR.standard;
+pub const MAX_CLEAR: u8 = CLEAR.max;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Scene {
@@ -104,17 +96,17 @@ pub struct Backdrop {
 }
 
 const LOOK: [&str; 14] = [
-    SETTING,
-    malakt_core::appearance::FONT,
-    malakt_core::appearance::FONTS,
-    MONO,
+    MODE,
+    FONT,
+    FONTS,
+    settings::MONO_FONTS,
     SCENE,
-    SCENE_CLEAR,
-    SCENE_BLUR,
-    CARDS,
-    FLOAT,
+    CLEAR.key,
+    BLUR.key,
+    CARDS.key,
+    FLOAT.key,
     PRESETS,
-    OVERLAY,
+    OVERLAY.key,
     DENSITY,
     FEEL,
     TEXT_ZOOM,
@@ -150,11 +142,7 @@ impl Slot {
     }
 
     fn key(self) -> &'static str {
-        match self {
-            Slot::Accent => "color.accent",
-            Slot::Light => "color.background.light",
-            Slot::Dark => "color.background.dark",
-        }
+        settings::COLORS[self as usize].1
     }
 }
 
@@ -184,109 +172,6 @@ impl Look {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Density {
-    Roomy,
-    #[default]
-    Standard,
-    Compact,
-}
-
-impl Density {
-    pub const ALL: [Density; 3] = [Density::Roomy, Density::Standard, Density::Compact];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Density::Roomy => "ゆったり",
-            Density::Standard => "標準",
-            Density::Compact => "詰める",
-        }
-    }
-
-    fn key(self) -> Option<&'static str> {
-        match self {
-            Density::Roomy => Some("roomy"),
-            Density::Standard => None,
-            Density::Compact => Some("compact"),
-        }
-    }
-
-    fn from_key(key: Option<&str>) -> Self {
-        match key {
-            Some("roomy") => Density::Roomy,
-            Some("compact") => Density::Compact,
-            _ => Density::Standard,
-        }
-    }
-
-    pub fn rows(self) -> f32 {
-        match self {
-            Density::Roomy => 1.2,
-            Density::Standard => 1.,
-            Density::Compact => 0.75,
-        }
-    }
-
-    pub fn cards(self) -> f32 {
-        match self {
-            Density::Roomy => 1.15,
-            Density::Standard => 1.,
-            Density::Compact => 0.85,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextZoom(u16);
-
-impl Default for TextZoom {
-    fn default() -> Self {
-        TextZoom(100)
-    }
-}
-
-impl TextZoom {
-    pub const LEVELS: [u16; 11] = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
-    pub const MIN: u16 = 50;
-    pub const MAX: u16 = 200;
-
-    pub fn new(percent: u16) -> Self {
-        TextZoom(percent.clamp(Self::MIN, Self::MAX))
-    }
-
-    pub fn percent(self) -> u16 {
-        self.0
-    }
-
-    pub fn factor(self) -> f32 {
-        f32::from(self.0) / 100.
-    }
-
-    pub fn label(self) -> String {
-        format!("{}%", self.0)
-    }
-
-    pub fn larger(self) -> Self {
-        let next = Self::LEVELS.into_iter().find(|level| *level > self.0);
-        TextZoom(next.unwrap_or(Self::MAX))
-    }
-
-    pub fn smaller(self) -> Self {
-        let next = Self::LEVELS.into_iter().rev().find(|level| *level < self.0);
-        TextZoom(next.unwrap_or(Self::MIN))
-    }
-
-    fn key(self) -> Option<String> {
-        (self != TextZoom::default()).then(|| self.0.to_string())
-    }
-
-    fn from_key(key: Option<&str>) -> Self {
-        key.and_then(|key| key.parse().ok())
-            .map(TextZoom::new)
-            .unwrap_or_default()
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rows {
     pub density: Density,
@@ -307,46 +192,6 @@ pub fn rows(cx: &App) -> Rows {
     Rows {
         density: density(cx),
         zoom: ZOOM_NOW.get(),
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Feel {
-    #[default]
-    Standard,
-    Glass,
-    Crisp,
-    Tint,
-}
-
-impl Feel {
-    pub const ALL: [Feel; 4] = [Feel::Standard, Feel::Glass, Feel::Crisp, Feel::Tint];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Feel::Standard => "標準",
-            Feel::Glass => "ガラス",
-            Feel::Crisp => "くっきり",
-            Feel::Tint => "色づく",
-        }
-    }
-
-    fn key(self) -> Option<&'static str> {
-        match self {
-            Feel::Standard => None,
-            Feel::Glass => Some("glass"),
-            Feel::Crisp => Some("crisp"),
-            Feel::Tint => Some("tint"),
-        }
-    }
-
-    fn from_key(key: Option<&str>) -> Self {
-        match key {
-            Some("glass") => Feel::Glass,
-            Some("crisp") => Feel::Crisp,
-            Some("tint") => Feel::Tint,
-            _ => Feel::Standard,
-        }
     }
 }
 
@@ -629,32 +474,20 @@ impl Layout {
 }
 
 pub fn overlay(cx: &App) -> bool {
-    let store = &db::shared(cx).read(cx).store;
-    store.setting(OVERLAY).ok().flatten().as_deref() != Some("0")
-}
-
-fn overlay_value(on: bool) -> Option<&'static str> {
-    (!on).then_some("0")
+    switched(OVERLAY, cx)
 }
 
 pub fn set_overlay(on: bool, cx: &mut App) -> malakt_core::Result<()> {
-    db::shared(cx).update(cx, |db, _| db.store.set_setting(OVERLAY, overlay_value(on)))?;
+    db::shared(cx).update(cx, |db, _| OVERLAY.write(&mut db.store, on))?;
     cx.refresh_windows();
     tell_others(cx);
     Ok(())
 }
 
 pub fn apply_layout(layout: &Layout, cx: &mut App) -> malakt_core::Result<()> {
-    let flag = |on: bool| on.then_some("1");
-    let values = [
-        (OVERLAY, overlay_value(layout.overlay)),
-        (CARDS, flag(layout.cards)),
-        (FLOAT, flag(layout.floating)),
-    ];
     let saved = db::shared(cx).update(cx, |db, _| {
-        values
-            .iter()
-            .try_for_each(|(key, value)| db.store.set_setting(key, *value))
+        db.store
+            .set_layout(layout.overlay, layout.cards, layout.floating)
     });
     cx.refresh_windows();
     tell_others(cx);
@@ -671,46 +504,11 @@ pub fn hsla_of(color: Color) -> Hsla {
     Rgba { r, g, b, a: 1. }.into()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Choice {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-
-impl Choice {
-    pub const ALL: [Choice; 3] = [Choice::System, Choice::Light, Choice::Dark];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Choice::System => "システムに合わせる",
-            Choice::Light => "ライト",
-            Choice::Dark => "ダーク",
-        }
-    }
-
-    fn key(self) -> &'static str {
-        match self {
-            Choice::System => "system",
-            Choice::Light => "light",
-            Choice::Dark => "dark",
-        }
-    }
-
-    fn from_key(key: &str) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|c| c.key() == key)
-            .unwrap_or_default()
-    }
-}
-
 pub fn choice(cx: &App) -> Choice {
     db::shared(cx)
         .read(cx)
         .store
-        .setting(SETTING)
+        .setting(MODE)
         .ok()
         .flatten()
         .map(|key| Choice::from_key(&key))
@@ -729,15 +527,9 @@ pub fn look(cx: &App) -> Look {
     }
 }
 
-fn number(cx: &App, key: &str, default: u8, max: u8) -> u8 {
-    db::shared(cx)
-        .read(cx)
-        .store
-        .setting(key)
-        .ok()
-        .flatten()
-        .and_then(|value| value.parse::<u8>().ok())
-        .map_or(default, |value| value.min(max))
+fn switched(switch: Switch, cx: &App) -> bool {
+    let store = &db::shared(cx).read(cx).store;
+    switch.read(store).unwrap_or(switch.standard)
 }
 
 pub fn scene(cx: &App) -> Scene {
@@ -746,25 +538,25 @@ pub fn scene(cx: &App) -> Scene {
 }
 
 pub fn clear(cx: &App) -> u8 {
-    number(cx, SCENE_CLEAR, DEFAULT_CLEAR, MAX_CLEAR)
+    let store = &db::shared(cx).read(cx).store;
+    CLEAR.read(store).unwrap_or(DEFAULT_CLEAR)
 }
 
 pub fn blur(cx: &App) -> u8 {
-    number(cx, SCENE_BLUR, DEFAULT_BLUR, 100)
+    let store = &db::shared(cx).read(cx).store;
+    BLUR.read(store).unwrap_or(DEFAULT_BLUR)
 }
 
 pub fn cards(cx: &App) -> bool {
-    let store = &db::shared(cx).read(cx).store;
-    store.setting(CARDS).ok().flatten().as_deref() == Some("1")
+    switched(CARDS, cx)
 }
 
 pub fn floating(cx: &App) -> bool {
-    let store = &db::shared(cx).read(cx).store;
-    store.setting(FLOAT).ok().flatten().as_deref() == Some("1")
+    switched(FLOAT, cx)
 }
 
 pub fn set_floating(on: bool, cx: &mut App) -> malakt_core::Result<()> {
-    db::shared(cx).update(cx, |db, _| db.store.set_setting(FLOAT, on.then_some("1")))?;
+    db::shared(cx).update(cx, |db, _| FLOAT.write(&mut db.store, on))?;
     let mode = Theme::global(cx).mode;
     repaint(mode, cx);
     cx.refresh_windows();
@@ -815,20 +607,20 @@ pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Resul
     render(&preset.scene, false, 0)
         .map_err(|error| format!("テーマ「{}」を使えませんでした。{error}", preset.name))?;
     let hex = |color: Option<Color>| color.map(Color::hex);
-    let flag = |on: bool| on.then(|| "1".to_owned());
+    let flag = |row: Switch, on: bool| (row.key, row.saved(on).map(str::to_owned));
     let look = &preset.look;
     let values = [
-        (SETTING, Some(mode.key().to_owned())),
+        (MODE, Some(mode.key().to_owned())),
         (SCENE, preset.scene.key()),
         (FONTS, fonts_text(&look.fonts, DEFAULT_FONT)),
         (FONT, None),
         (Slot::Accent.key(), hex(look.accent)),
         (Slot::Light.key(), hex(look.light)),
         (Slot::Dark.key(), hex(look.dark)),
-        (SCENE_CLEAR, Some(preset.clear.min(MAX_CLEAR).to_string())),
-        (SCENE_BLUR, Some(preset.blur.min(100).to_string())),
-        (CARDS, flag(preset.cards)),
-        (FLOAT, flag(preset.floating)),
+        (CLEAR.key, Some(preset.clear.min(MAX_CLEAR).to_string())),
+        (BLUR.key, Some(preset.blur.min(100).to_string())),
+        flag(CARDS, preset.cards),
+        flag(FLOAT, preset.floating),
         (DENSITY, preset.density.key().map(str::to_owned)),
         (FEEL, preset.feel.key().map(str::to_owned)),
     ];
@@ -877,9 +669,7 @@ pub fn set_scene(scene: Scene, cx: &mut App) -> Result<(), String> {
 
 pub fn set_clear(value: u8, cx: &mut App) -> malakt_core::Result<()> {
     let value = value.min(MAX_CLEAR);
-    db::shared(cx).update(cx, |db, _| {
-        db.store.set_setting(SCENE_CLEAR, Some(&value.to_string()))
-    })?;
+    db::shared(cx).update(cx, |db, _| CLEAR.write(&mut db.store, value))?;
     if let Some(backdrop) = cx.global_mut::<Shown>().backdrop.as_mut() {
         backdrop.alpha = 1. - f32::from(value) / 100.;
     }
@@ -891,9 +681,7 @@ pub fn set_clear(value: u8, cx: &mut App) -> malakt_core::Result<()> {
 pub fn set_blur(value: u8, cx: &mut App) -> Result<(), String> {
     let value = value.min(100);
     db::shared(cx)
-        .update(cx, |db, _| {
-            db.store.set_setting(SCENE_BLUR, Some(&value.to_string()))
-        })
+        .update(cx, |db, _| BLUR.write(&mut db.store, value))
         .map_err(|error| format!("ぼかしを保存できませんでした。{error}"))?;
     sync_backdrop(cx)?;
     cx.refresh_windows();
@@ -902,7 +690,7 @@ pub fn set_blur(value: u8, cx: &mut App) -> Result<(), String> {
 }
 
 pub fn set_cards(on: bool, cx: &mut App) -> malakt_core::Result<()> {
-    db::shared(cx).update(cx, |db, _| db.store.set_setting(CARDS, on.then_some("1")))?;
+    db::shared(cx).update(cx, |db, _| CARDS.write(&mut db.store, on))?;
     cx.refresh_windows();
     tell_others(cx);
     Ok(())
@@ -1040,9 +828,7 @@ pub fn cursor_blink() -> gpui_kit::component::input::CursorBlink {
 
 pub fn set(choice: Choice, window: &mut Window, cx: &mut App) -> malakt_core::Result<()> {
     apply(choice, Some(window), cx);
-    let saved = db::shared(cx).update(cx, |db, _| {
-        db.store.set_setting(SETTING, Some(choice.key()))
-    });
+    let saved = db::shared(cx).update(cx, |db, _| db.store.set_setting(MODE, Some(choice.key())));
     tell_others(cx);
     saved
 }
@@ -1054,14 +840,13 @@ pub fn set_fonts(fonts: &[String], cx: &mut App) -> malakt_core::Result<()> {
 }
 
 pub fn mono_fonts(cx: &App) -> Option<Vec<String>> {
-    let saved = db::shared(cx).read(cx).store.setting(MONO).ok().flatten()?;
-    Some(parse_fonts(&saved)).filter(|fonts| !fonts.is_empty())
+    let fonts = db::shared(cx).read(cx).store.mono_fonts().ok()?;
+    Some(fonts).filter(|fonts| !fonts.is_empty())
 }
 
 pub fn set_mono_fonts(fonts: Option<&[String]>, cx: &mut App) -> malakt_core::Result<()> {
-    let fonts = fonts.map(tidy_fonts).filter(|fonts| !fonts.is_empty());
-    let text = fonts.map(|fonts| serde_json::Value::from(fonts).to_string());
-    db::shared(cx).update(cx, |db, _| db.store.set_setting(MONO, text.as_deref()))?;
+    let fonts = fonts.unwrap_or_default();
+    db::shared(cx).update(cx, |db, _| db.store.set_mono_fonts(fonts))?;
     reload(cx);
     Ok(())
 }
