@@ -89,6 +89,7 @@ fun Mobile.go(to: JSONObject, window: Window = this.window) {
         "app_icon" -> wear()
         "approve_plugin" -> askPlugin(id)
         "artifact" -> window.go(Place("artifact", id))
+        "file" -> openFile(id, to.text("name"))
         "url" -> browse(to.text("url"))
         "pomodoro" -> window.go(Place("pomodoro"))
         "timer" -> window.go(Place("timer"))

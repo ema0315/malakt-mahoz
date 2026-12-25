@@ -95,6 +95,12 @@ fn chip(ctx: &Ctx<'_>, url: &str, text: &str) -> Option<Value> {
             "text":title,"icon":"panels-top-left","go":{"go":"artifact","id":id}
         }));
     }
+    if let Some(id) = attachmentlink::id_of(url) {
+        let name = ctx.s.attachment(id).ok()?.name;
+        return Some(json!({
+            "text":name,"icon":"paperclip","go":{"go":"file","id":id,"name":name}
+        }));
+    }
     let shown = malakt_ai::link::shown(url);
     (text == url && shown.icon != "link")
         .then(|| json!({"text":shown.label,"icon":shown.icon,"go":{"go":"url","url":url}}))
