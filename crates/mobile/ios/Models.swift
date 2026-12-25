@@ -393,6 +393,8 @@ extension Mobile {
                 unsaved[key] = next
                 if !next.model.isEmpty { remember(nil, [id: next.model]) }
                 listModels(next)
+                let saved = try connections.option(profile, id, services())
+                if !next.token.isEmpty || saved.map({ !ready(row, $0) }) ?? false { try connections.hold(profile, id, services(), next) }
                 return
             }
             if standard.isEmpty && fitting != id || wanted == id || standard == id {
@@ -423,8 +425,8 @@ extension Mobile {
         bare.token = ""
         guard served.kind == "api" else { return keep(served.row, bare) }
         attempt {
-            if let current = try? connections.read(profile), current.selection(services()) == served.id { try connections.write(profile, bare) }
-            try connections.write("option.\(served.id).\(profile)", bare)
+            if let current = try? connections.read(profile), current.selection(services()) == served.id { try connections.write(profile, bare, unfinished: true) }
+            try connections.write("option.\(served.id).\(profile)", bare, unfinished: true)
             unsaved["\(served.id).\(profile)"] = nil
         }
     }

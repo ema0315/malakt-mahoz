@@ -582,7 +582,7 @@ private let turnLimit = 120
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
             ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
             ("end of a long chat", longChat), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
-            ("words to select", selectWords), ("group of services", serviceGroup), ("service without a key", serviceUnset), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
+            ("words to select", selectWords), ("group of services", serviceGroup), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
@@ -2476,6 +2476,22 @@ private let turnLimit = 120
         await tap("key-delete")
         await wait("service without its key") { m.unset("gemini") }
         try m.stand(before)
+    }
+
+    private func keyWithoutModels() async throws {
+        guard let service = m.services().first(where: { $0.selfID == "gemini" }) else { throw Failure("service") }
+        var entered = Connection.make(service)
+        (entered.endpoint, entered.token) = ("https://q7xk2mvp.example", "h4q9xw")
+        check(entered.model.isEmpty, "service without a model")
+        m.keep(service, entered)
+        check(try Connections().option(key, "gemini", m.services()) == entered, "key kept before the models load")
+        await wait("models that fail to load") { m.listed(entered)?.fault.isEmpty == false }
+        check(try Connections().option(key, "gemini", m.services()) == entered, "key kept after the models fail to load")
+        m.unsaved = [:]
+        check(m.connection(service) == entered && !m.unset("gemini"), "key read again")
+        m.dropKey(Seat(m: m, fit: "gemini").served())
+        check(try Connections().option(key, "gemini", m.services())?.token == "" && m.unset("gemini"), "deleted key")
+        m.forget(service)
     }
 
     private func twoPanes() -> Terminal {

@@ -156,9 +156,14 @@ struct Connection: Equatable {
         try write(profile, next)
     }
 
-    func write(_ name: String, _ config: Connection?) throws {
+    func hold(_ profile: String, _ id: String, _ options: [Record], _ next: Connection) throws {
+        let chosen = try read(profile)?.selection(options) == id
+        try write(chosen ? profile : "option.\(id).\(profile)", next, unfinished: true)
+    }
+
+    func write(_ name: String, _ config: Connection?, unfinished: Bool = false) throws {
         if let config {
-            try config.validate()
+            if !unfinished { try config.validate() }
             var row = config.json.with(["service": config.selection([]), "nickname": config.nickname])
             if config.nickname == nil { row["nickname"] = nil }
             try store(name, line(row))

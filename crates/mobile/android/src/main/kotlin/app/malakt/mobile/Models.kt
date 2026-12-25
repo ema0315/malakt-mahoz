@@ -348,6 +348,8 @@ fun Mobile.keep(row: JSONObject, next: Connection) = attempt {
         unsaved[key] = next
         if (next.model.isNotEmpty()) remember(null, json(id to next.model))
         listModels(next)
+        val saved = connections.option(profile, id, services())
+        if (next.token.isNotEmpty() || saved != null && !ready(row, saved)) connections.hold(profile, id, services(), next)
     } else {
         if (standard.isEmpty() && fitting != id || wanted == id || standard == id) {
             stand(next)
@@ -374,8 +376,8 @@ fun Mobile.dropKey(served: Served) {
     val bare = served.own.copy(token = "")
     if (served.kind != "api") return keep(served.row, bare)
     attempt {
-        if (runCatching { connections.read(profile) }.getOrNull()?.selection(services()) == served.id) connections.write(profile, bare)
-        connections.write("option.${served.id}.$profile", bare)
+        if (runCatching { connections.read(profile) }.getOrNull()?.selection(services()) == served.id) connections.write(profile, bare, unfinished = true)
+        connections.write("option.${served.id}.$profile", bare, unfinished = true)
         unsaved.remove("${served.id}.$profile")
     }
 }
