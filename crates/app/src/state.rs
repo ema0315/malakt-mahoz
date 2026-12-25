@@ -706,6 +706,9 @@ pub struct MainView {
     pub ai_session: Entity<Session>,
     pub ai_promo_waiting: bool,
     ai_promo_asked: bool,
+    agents_sought: Option<Task<()>>,
+    agents_known: bool,
+    agents_started: bool,
     pub ai_promo_never: bool,
     pub(crate) ai_promo_focus: bool,
     pub sidebar_hidden: bool,
@@ -1437,6 +1440,9 @@ impl MainView {
             ai_session,
             ai_promo_waiting: false,
             ai_promo_asked: false,
+            agents_sought: None,
+            agents_known: false,
+            agents_started: false,
             ai_promo_never: false,
             ai_promo_focus: false,
             sidebar_hidden: false,
@@ -6199,8 +6205,28 @@ impl MainView {
         self.check_ai_promo(cx);
     }
 
+    fn seek_agents(&mut self, cx: &mut Context<Self>) {
+        if self.agents_sought.is_some() {
+            return;
+        }
+        let session = self.ai_session.clone();
+        self.agents_sought = Some(cx.spawn(async move |this, cx| {
+            let search = session.update(cx, |s, cx| s.find_agents(cx));
+            let started = search.await;
+            let _ = this.update(cx, |this, cx| {
+                this.agents_known = true;
+                this.agents_started = started;
+                this.check_ai_promo(cx);
+            });
+        }));
+    }
+
     fn check_ai_promo(&mut self, cx: &mut Context<Self>) {
         if !self.ai_promo_waiting || !self.unlocked(cx) {
+            return;
+        }
+        if !self.agents_known {
+            self.seek_agents(cx);
             return;
         }
         let hidden = match self.db.read(cx).store.setting(AI_PROMO_SETTING) {
@@ -6216,6 +6242,10 @@ impl MainView {
             self.ai_promo_waiting = false;
             return;
         }
+        if self.agents_started {
+            self.show_ai_promo(cx);
+            return;
+        }
         let key = self.ai_session.read(cx).key.clone();
         match key {
             KeyState::Unknown => {
@@ -6223,19 +6253,22 @@ impl MainView {
                     self.ai_session.update(cx, |s, cx| s.refresh_key(cx));
                 }
             }
-            KeyState::Missing => {
-                if self.modal != Modal::None {
-                    return;
-                }
-                self.ai_promo_waiting = false;
-                if !self.ai_open {
-                    self.ai_promo_never = false;
-                    self.modal = Modal::AiPromo;
-                    self.ai_promo_focus = true;
-                    cx.notify();
-                }
-            }
+            KeyState::Missing => self.show_ai_promo(cx),
             KeyState::Present { .. } | KeyState::Failed(_) => self.ai_promo_waiting = false,
+        }
+    }
+
+    fn show_ai_promo(&mut self, cx: &mut Context<Self>) {
+        if self.modal != Modal::None {
+            return;
+        }
+        self.ai_promo_waiting = false;
+        self.agents_started = false;
+        if !self.ai_open {
+            self.ai_promo_never = false;
+            self.modal = Modal::AiPromo;
+            self.ai_promo_focus = true;
+            cx.notify();
         }
     }
 

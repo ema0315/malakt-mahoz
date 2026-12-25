@@ -194,6 +194,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
             move |_| Spec::shell(&gh.lock().unwrap())
         }),
         slack: Arc::new(|_| Vec::new()),
+        agents: Arc::new(|_| Vec::new()),
         whoami: Arc::new(|_| vec![Spec::shell("exit 1")]),
         gh_progress: Arc::new(|_| vec![Spec::shell("exit 1")]),
         forge: Arc::new(|_, _| vec![Spec::shell("exit 1")]),
@@ -662,6 +663,135 @@ fn open_settings_neither_restore_nor_empty_instructions(cx: &mut TestAppContext)
         assert_eq!(bot(cx, &world.first.id), emptied, "{place:?}");
     }
 }
+
+fn acp_shell_saved(cx: &mut TestAppContext) -> Option<String> {
+    store(cx, |s| s.setting("ai.acp_shell").unwrap())
+}
+
+fn open_acp_shell(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    place: Place,
+) {
+    match place {
+        Place::Customize => open_section(cx, window, view, CustomizeSection::AiBehavior),
+        Place::Pane => open_place(cx, window, view, place),
+    }
+    reveal_settings(cx, window, "acp-shell-choice", -120.);
+}
+
+fn shell_shown(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    name: &'static str,
+) -> Vec<String> {
+    let mut shown = Vec::new();
+    ui(cx, window, |window, _| {
+        shown = window
+            .elements()
+            .iter()
+            .filter(|e| e.visible() && e.path().contains(&name.into()))
+            .filter_map(|e| e.label().map(str::to_owned))
+            .collect();
+    });
+    shown
+}
+
+fn acp_shell_shown(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+    shell_shown(cx, window, "acp-shell-choice-name")
+}
+
+fn start_with_shells(cx: &mut TestAppContext) -> World {
+    let world = start(cx);
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(
+                vec![
+                    profile("q7xk2mvp", "/bin/sh"),
+                    profile("h3nd8wzr", "/bin/sh"),
+                ],
+                cx,
+            )
+        })
+    });
+    world
+}
+
+fn choose_acp_shell_elsewhere(cx: &mut TestAppContext, id: &str) {
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_acp_profile(Some(id), cx))
+    });
+    cx.run_until_parked();
+}
+
+fn settings_opened_and_closed_keep_the_acp_shell(cx: &mut TestAppContext, place: Place) {
+    let _world = start_with_shells(cx);
+    let (window, view) = open(cx);
+    open_acp_shell(cx, window, &view, place);
+    close_place(cx, window, &view, place);
+    assert_eq!(acp_shell_saved(cx), None, "{place:?}");
+    choose_acp_shell_elsewhere(cx, "q7xk2mvp");
+    open_acp_shell(cx, window, &view, place);
+    assert_eq!(acp_shell_shown(cx, window), ["q7xk2mvp"], "{place:?}");
+    close_place(cx, window, &view, place);
+    assert_eq!(
+        acp_shell_saved(cx).as_deref(),
+        Some("q7xk2mvp"),
+        "{place:?}"
+    );
+}
+each_case!(opening_and_closing_settings_keeps_the_acp_shell, settings_opened_and_closed_keep_the_acp_shell, {
+    customize => (Place::Customize),
+    pane => (Place::Pane),
+});
+
+fn open_settings_keep_an_acp_shell_chosen_elsewhere(cx: &mut TestAppContext, place: Place) {
+    let _world = start_with_shells(cx);
+    choose_acp_shell_elsewhere(cx, "q7xk2mvp");
+    let (window, view) = open(cx);
+    open_acp_shell(cx, window, &view, place);
+    assert_eq!(acp_shell_shown(cx, window), ["q7xk2mvp"], "{place:?}");
+    choose_acp_shell_elsewhere(cx, "h3nd8wzr");
+    assert_eq!(acp_shell_shown(cx, window), ["h3nd8wzr"], "{place:?}");
+    close_place(cx, window, &view, place);
+    assert_eq!(
+        acp_shell_saved(cx).as_deref(),
+        Some("h3nd8wzr"),
+        "{place:?}"
+    );
+    open_acp_shell(cx, window, &view, place);
+    assert_eq!(acp_shell_shown(cx, window), ["h3nd8wzr"], "{place:?}");
+    assert_eq!(
+        acp_shell_saved(cx).as_deref(),
+        Some("h3nd8wzr"),
+        "{place:?}"
+    );
+}
+each_case!(open_settings_do_not_overwrite_an_acp_shell_chosen_elsewhere, open_settings_keep_an_acp_shell_chosen_elsewhere, {
+    customize => (Place::Customize),
+    pane => (Place::Pane),
+});
+
+fn settings_show_the_name_of_the_ai_shell(cx: &mut TestAppContext, place: Place) {
+    let _world = start_with_shells(cx);
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .update(cx, |terms, cx| terms.set_ai_profile(Some("q7xk2mvp"), cx))
+    });
+    let (window, view) = open(cx);
+    open_acp_shell(cx, window, &view, place);
+    reveal_settings(cx, window, "shell-choice", -120.);
+    assert_eq!(
+        shell_shown(cx, window, "shell-choice-name"),
+        ["q7xk2mvp"],
+        "{place:?}"
+    );
+}
+each_case!(settings_show_the_chosen_ai_shell_by_its_name, settings_show_the_name_of_the_ai_shell, {
+    customize => (Place::Customize),
+    pane => (Place::Pane),
+});
 
 #[gpui_kit::test]
 fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
@@ -3632,7 +3762,13 @@ fn runs_an_acp_agent_in_the_shell_chosen_beside_the_model_here(
     let agent = add_acp_agent(cx, dir.path());
     cx.update(|cx| {
         malakt_mahoz::term::shared(cx).update(cx, |terms, cx| {
-            terms.set_profiles(vec![profile("q7xk2mvp", "/bin/sh")], cx)
+            terms.set_profiles(
+                vec![
+                    profile("q7xk2mvp", "/bin/sh"),
+                    profile("h3nd8wzr", "/bin/sh"),
+                ],
+                cx,
+            )
         })
     });
     let here = place(cx, &world, spot, &world.a.id.clone());
@@ -3668,6 +3804,13 @@ fn runs_an_acp_agent_in_the_shell_chosen_beside_the_model_here(
     );
     click_here(cx, &here, "ai-context");
     assert!(found_here(cx, &here, "ai-context-shell"), "{spot:?}");
+    click_here(cx, &here, "ai-context-shell-pick");
+    pick_menu_item_here(cx, &here, "h3nd8wzr");
+    here.cx(cx).run_until_parked();
+    let chosen = here.cx(cx).update(|cx| talk.read(cx).choice());
+    assert_eq!(chosen.shell.as_deref(), Some("h3nd8wzr"), "{spot:?}");
+    let bot = cx.update(|cx| ai::shared(cx).read(cx).bot_choice(&world.a.id));
+    assert_eq!(bot.shell.as_deref(), Some("h3nd8wzr"), "{spot:?}");
     assert_eq!(
         here.cx(cx).update(|cx| talk.read(cx).items.last().cloned()),
         Some(Item::Assistant("名前はまだ無い。".into())),
@@ -7249,10 +7392,6 @@ fn a_pane_in_another_process_shows_the_picked_bot_before_the_owner_answers(
     child.run_until_parked();
     assert_eq!(shown_here(cx, &right).1.as_deref(), Some(first.as_str()));
     assert_eq!(shown_here(cx, &left).1, Some(world.a.id.clone()));
-}
-
-fn pick_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    ui(cx, window, |window, cx| click_menu_item(window, label, cx));
 }
 
 fn hover(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpui_kit::ElementId>) {

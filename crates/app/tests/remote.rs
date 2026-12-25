@@ -4502,6 +4502,9 @@ fn the_shells_and_the_server_of_the_pc_are_chosen_from_the_phone(cx: &mut TestAp
     assert_eq!(setting(&phone, cx, "AiShell")["value"], "r8");
     change(&phone, cx, "AiShell", "").unwrap();
     assert_eq!(terms(cx, |t| t.ai_profile.clone()), None);
+    change(&phone, cx, "AiAcpShell", "r8").unwrap();
+    assert_eq!(terms(cx, |t| t.acp_profile.clone()).as_deref(), Some("r8"));
+    assert_eq!(setting(&phone, cx, "AiAcpShell")["value"], "r8");
     let dir = tempfile::tempdir().unwrap();
     let agent = add_acp_agent(cx, dir.path());
     choose_service(&phone, cx, agent.as_str());

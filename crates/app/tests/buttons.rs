@@ -110,6 +110,7 @@ const MUST: &[&str] = &[
     "due-format",
     "feel",
     "shell-choice",
+    "acp-shell-choice",
     "lock-none",
     "lock-passkey",
     "auto-lock",

@@ -237,6 +237,15 @@ abstract class Screens {
         ready()
     }
 
+    protected fun theList() = ui.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasTestTag("list")))
+
+    protected fun writeATask(title: String) {
+        ready()
+        await("list")
+        theList().performScrollToNode(hasTestTag("quick-add"))
+        type("quick-add", title)
+    }
+
     protected fun name(text: String) {
         type("name", text)
         ui.onNodeWithTag("name").performImeAction()

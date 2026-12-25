@@ -83,6 +83,7 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
         slack_wait: std::time::Duration::from_secs(20),
         turn_grace: malakt_ai::agent::TURN_GRACE,
         slack: Arc::new(|_| Vec::new()),
+        agents: Arc::new(|_| Vec::new()),
         whoami: Arc::new(|_| vec![Spec::shell("exit 1")]),
         gh_progress: Arc::new(|_| vec![Spec::shell("exit 1")]),
         files: std::env::temp_dir().join(format!("malakt-ai-files-{}", std::process::id())),

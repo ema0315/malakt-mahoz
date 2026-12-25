@@ -723,6 +723,68 @@ pub fn window(command: &str) -> Option<u64> {
 pub struct Launch {
     pub spec: Spec,
     pub dir: PathBuf,
+    pub missing: String,
+}
+
+const SAME_AGENTS: [(&str, &[&str]); 2] = [
+    ("cursor-agent", &["cursor-agent", "agent", "agent-host"]),
+    (
+        "npx -y @xai-official/grok@latest",
+        &["agent-host", "npx -y @xai-official/grok@latest"],
+    ),
+];
+
+fn ways(command: &str) -> Vec<String> {
+    let command = command.trim();
+    SAME_AGENTS
+        .iter()
+        .find_map(|(usual, programs)| {
+            let rest = command.strip_prefix(usual)?;
+            (rest.is_empty() || rest.starts_with(' ')).then(|| {
+                programs
+                    .iter()
+                    .map(|program| format!("{program}{rest}"))
+                    .collect()
+            })
+        })
+        .unwrap_or_else(|| vec![command.to_owned()])
+}
+
+fn program(way: &str) -> String {
+    command_words(way).into_iter().next().unwrap_or_default()
+}
+
+pub fn programs(command: &str) -> Vec<String> {
+    ways(command).iter().map(|way| program(way)).collect()
+}
+
+fn agent_spec(command: &str, shell: &Shell, installed: impl Fn(&str) -> bool) -> Spec {
+    let ways = ways(command);
+    if shell.is_wsl() {
+        let tries: String = match ways.as_slice() {
+            [_] => String::new(),
+            ways => ways
+                .iter()
+                .map(|way| {
+                    format!(
+                        "command -v {} >/dev/null 2>&1 && exec {way}; ",
+                        program(way)
+                    )
+                })
+                .collect(),
+        };
+        return shell.program_spec(&format!("{tries}{}", command.trim()), &[]);
+    }
+    let way = ways
+        .iter()
+        .find(|way| installed(&program(way)))
+        .map_or(command, String::as_str);
+    let mut words = command_words(way).into_iter();
+    Spec::direct(&words.next().unwrap_or_default(), words.collect())
+}
+
+pub fn spec(command: &str, shell: &Shell) -> Spec {
+    agent_spec(command, shell, shell::installed)
 }
 
 pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<Launch, String> {
@@ -732,33 +794,36 @@ pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<La
             "{name} のコマンドが入っていません。「設定」の「名前と接続先」に入れてください"
         ));
     };
-    let (mut spec, agent_dir) = if shell.is_wsl() {
-        let text = dir.display().to_string();
-        (
-            shell.program_spec(command.trim(), &[]),
-            PathBuf::from(malakt_term::drop::wsl_path(&text)),
-        )
+    let missing = format!(
+        "{name} のコマンド {program} が {} に見つかりません。入れるか、シェルを変えてください",
+        shell.name()
+    );
+    let mut spec = spec(command, shell);
+    let agent_dir = if shell.is_wsl() {
+        PathBuf::from(malakt_term::drop::wsl_path(&dir.display().to_string()))
     } else {
-        (Spec::direct(&program, words.collect()), dir.to_path_buf())
+        dir.to_path_buf()
     };
     spec.keep_stdin = true;
     spec.cwd = Some(dir.to_path_buf());
     Ok(Launch {
         spec,
         dir: agent_dir,
+        missing,
     })
 }
 
-pub fn start_failure(name: &str, program: &str, error: &std::io::Error) -> String {
+pub fn start_failure(name: &str, missing: &str, error: &std::io::Error) -> String {
     if error.kind() == std::io::ErrorKind::NotFound {
-        return format!(
-            "{name} のコマンド {program} が見つかりません。入れてから送り直してください"
-        );
+        return missing.to_owned();
     }
     crate::fault(&format!("{name} を起動できませんでした。"), error)
 }
 
-pub fn ended_early(name: &str, output: &str) -> String {
+pub fn ended_early(name: &str, missing: &str, code: Option<i32>, output: &str) -> String {
+    if code == Some(shell::NOT_FOUND_CODE) {
+        return missing.to_owned();
+    }
     crate::fault(&format!("{name} が返事の途中で終わりました。"), output)
 }
 
@@ -784,7 +849,7 @@ fn list_models_via(
     let (tx, rx) = std::sync::mpsc::channel::<Event>();
     let sink = move |event| drop(tx.send(event));
     let handle = shell::spawn_via(via, &spec, sink, &shell::WSL_RETRY_WAITS)
-        .map_err(|e| start_failure(name, &spec.program, &e))?;
+        .map_err(|e| start_failure(name, &launch.missing, &e))?;
     let until = Instant::now() + wait;
     let mut said: Vec<String> = Vec::new();
     let ended = loop {
@@ -797,15 +862,20 @@ fn list_models_via(
                     .iter()
                     .find_map(|write| handle.write_line(write).err());
                 if let Some(e) = unsent {
-                    break Some(start_failure(name, &spec.program, &e));
+                    break Some(start_failure(name, &launch.missing, &e));
                 }
                 if turn.done() {
                     break None;
                 }
             }
             Ok(Event::Stderr(line)) => said.push(line),
-            Ok(Event::Exit(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                break Some(ended_early(name, &crate::clip_tail(&said.join("\n"), 2000)));
+            Ok(Event::Exit(code)) => {
+                let tail = crate::clip_tail(&said.join("\n"), 2000);
+                break Some(ended_early(name, &launch.missing, code, &tail));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                let tail = crate::clip_tail(&said.join("\n"), 2000);
+                break Some(ended_early(name, &launch.missing, None, &tail));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 break Some(format!(
@@ -1422,6 +1492,42 @@ mod tests {
         assert_eq!(launch.spec.cwd, Some(cwd()));
         assert_eq!(launch.dir, cwd());
         assert!(super::launch("k3vn8rtc", "  ", &cwd(), &here).is_err());
+    }
+
+    #[test]
+    fn cursor_and_grok_build_start_with_the_program_that_is_installed() {
+        let here = Shell::Unix {
+            program: "sh".into(),
+        };
+        let started = |command: &str, installed: &[&str]| {
+            let spec = agent_spec(command, &here, |program| installed.contains(&program));
+            std::iter::once(spec.program)
+                .chain(spec.args)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let cursor = "cursor-agent acp";
+        assert_eq!(started(cursor, &["cursor-agent", "agent"]), cursor);
+        assert_eq!(started(cursor, &["agent", "agent-host"]), "agent acp");
+        assert_eq!(started(cursor, &["agent-host"]), "agent-host acp");
+        assert_eq!(started(cursor, &[]), cursor);
+        let grok = "npx -y @xai-official/grok@latest agent stdio";
+        assert_eq!(
+            started(grok, &["agent-host", "npx"]),
+            "agent-host agent stdio"
+        );
+        assert_eq!(started(grok, &["npx"]), grok);
+        assert_eq!(started("k3vn8rtc acp", &["agent"]), "k3vn8rtc acp");
+        let wsl = Shell::Wsl {
+            distro: "q7xk2mvp".into(),
+        };
+        assert_eq!(
+            agent_spec(grok, &wsl, |_| false).env[0].1,
+            format!(
+                "command -v agent-host >/dev/null 2>&1 && exec agent-host agent stdio; \
+                 command -v npx >/dev/null 2>&1 && exec {grok}; {grok}"
+            )
+        );
     }
 
     #[test]

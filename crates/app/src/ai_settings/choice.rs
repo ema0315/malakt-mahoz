@@ -161,7 +161,7 @@ pub fn buttons(
     out = out.child(model);
 
     if provider.is_agent() {
-        let shown = crate::term::profile_label(choice.shell.as_deref(), cx);
+        let shown = crate::term::agent_shell_label(choice.shell.as_deref(), cx);
         let shell = button(names[3])
             .accessibility_label(format!("シェル: {shown}"))
             .label(shown)
@@ -172,7 +172,7 @@ pub fn buttons(
             .pop_menu({
                 let (pick, chosen) = (pick.clone(), choice.clone());
                 move |mut menu, _, cx| {
-                    for (label, id) in crate::term::shell_choices(cx) {
+                    for (label, id) in crate::term::agent_shell_choices(cx) {
                         let pick = pick.clone();
                         let checked = id == chosen.shell;
                         let to = Choice {

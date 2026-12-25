@@ -12,10 +12,17 @@ told() {
   if [ "$lines" -gt "$printed" ]; then sed -n "$((printed + 1)),${lines}p" navigation.log; fi
   printed=$lines
 }
+begun() { cat navigation-before.log navigation.log 2>/dev/null | grep -c '^Test ' || true; }
 finish() {
   code=$?
   test -z "$data" || cp "$data"/tmp/screen-*.png . || true
   if [ -f navigation.log ]; then told || true; fi
+  for log in navigation navigation-errors; do
+    if [ -f "$log-before.log" ]; then
+      cat "$log.log" >> "$log-before.log" || true
+      mv "$log-before.log" "$log.log"
+    fi
+  done
   if [ "$code" != 0 ] && kill -0 "${pid:-}" 2>/dev/null; then within 30 sample "$pid" 2 -mayDie 2>/dev/null | grep -A70 'com.apple.main-thread' || true; fi
   if [ "$code" != 0 ]; then
     crashes | while IFS= read -r report; do head -c 9000 "$report"; echo; done
@@ -78,18 +85,49 @@ if [[ "$phase" == launch || "$phase" == all ]]; then
     exit 0
   fi
 fi
-stage "Install navigation tests"
-xcrun simctl install "$device" target/ios-simulator/NavigationTests.app
-for service in calendar reminders media-library; do xcrun simctl privacy "$device" grant "$service" "$app"; done
-data=$(xcrun simctl get_app_container "$device" "$app" data)
 export SIMCTL_CHILD_MALAKT_NAVIGATION_RUN="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-result="$data/tmp/navigation-result.txt"
-stage "Launch navigation tests"
-pid=$(xcrun simctl launch --stdout="$PWD/navigation.log" --stderr="$PWD/navigation-errors.log" "$device" "$app" | awk 'END{print $NF}')
-[[ "$pid" =~ ^[0-9]+$ ]]
+start() {
+  export SIMCTL_CHILD_MALAKT_NAVIGATION_FROM=$1
+  stage "Install navigation tests"
+  within 120 xcrun simctl install "$device" target/ios-simulator/NavigationTests.app
+  for service in calendar reminders media-library; do within 60 xcrun simctl privacy "$device" grant "$service" "$app"; done
+  data=$(within 60 xcrun simctl get_app_container "$device" "$app" data)
+  result="$data/tmp/navigation-result.txt"
+  stage "Launch navigation tests"
+  pid=$(within 120 xcrun simctl launch --stdout="$PWD/navigation.log" --stderr="$PWD/navigation-errors.log" "$device" "$app" | awk 'END{print $NF}')
+  [[ "$pid" =~ ^[0-9]+$ ]]
+  moved=$SECONDS
+}
+again() {
+  if [ $((SECONDS - began)) -gt 1440 ]; then return 1; fi
+  reached=$(begun)
+  if [ "$reached" -le "$from" ] || grep -q '^Navigation times' navigation.log; then return 1; fi
+  from=$reached
+  within 30 xcrun simctl terminate "$device" "$app" 2>/dev/null || true
+  told || true
+  echo "Navigation test flaw: $(grep '^Test ' navigation.log | tail -1 | cut -c6-): $1" | tee -a navigation.log
+  cp "$data"/tmp/screen-*.png . || true
+  for screen in screen-flaw-[0-9]*.png; do
+    if [ -f "$screen" ]; then mv "$screen" "screen-flaw-before-$from-${screen#screen-flaw-}"; fi
+  done
+  cat navigation.log >> navigation-before.log
+  cat navigation-errors.log >> navigation-errors-before.log
+  : > navigation.log
+  printed=0
+  whole=
+  within 60 xcrun simctl uninstall "$device" "$app"
+  start "$from"
+}
+from=0
+whole=yes
+rm -f navigation-before.log navigation-errors-before.log
+start 0
 began=$SECONDS
 until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"; do
-  if ! kill -0 "$pid" 2>/dev/null; then break; fi
+  if ! kill -0 "$pid" 2>/dev/null; then
+    if again "the app ended"; then continue; fi
+    break
+  fi
   sleep 1
   if [ $((SECONDS - began)) -gt 1740 ]; then
     stage "Out of time"
@@ -102,6 +140,7 @@ until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$
   elif [ $((SECONDS - moved)) -gt 180 ]; then
     stage "Stuck"
     within 30 xcrun simctl io "$device" screenshot screen-stuck.png || true
+    if again "stuck"; then continue; fi
     break
   fi
   if [ $((SECONDS / 5)) != "${heard:-}" ]; then
@@ -109,6 +148,7 @@ until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$
     told || true
   fi
 done
+test -n "$whole"
 grep -Fx "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"
 for screen in home menu list detail detail-2 comments status date notices stats history chat chats checked bot artifacts artifact terminal browser \
     timer pomodoro sync scene tabs lock home-dark detail-dark chat-dark settings-appearance-dark \

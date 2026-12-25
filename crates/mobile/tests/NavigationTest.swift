@@ -16,17 +16,18 @@ enum NavigationTest {
         await hand.opened()
         var tests: [(String, @MainActor () async throws -> Void)] = []
         do { tests = try await hand.tests() } catch { hand.flaw("tests: \(error.localizedDescription)") }
-        for (name, test) in tests {
+        let done = ProcessInfo.processInfo.environment["MALAKT_NAVIGATION_FROM"].flatMap { Int($0) } ?? 0
+        for (name, test) in tests.dropFirst(done) {
             hand.say("Test \(name)")
             let began = Date()
-            var ready = began
-            do {
+            let turn = Turn()
+            await hand.limited(name, turn) {
                 try await hand.fresh()
-                ready = Date()
+                turn.ready = Date()
                 try await test()
-            } catch { hand.flaw("\(name): \(error.localizedDescription)") }
+            }
             await hand.rest()
-            hand.say(String(format: "New profile %.2f", ready.timeIntervalSince(began)))
+            hand.say(String(format: "New profile %.2f", turn.ready.timeIntervalSince(began)))
             hand.timed(name, Date().timeIntervalSince(began))
         }
         hand.finish()
@@ -49,6 +50,13 @@ private extension Terminal {
 }
 
 private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days * 86_400) }
+
+@MainActor private final class Turn {
+    var ready = Date()
+    var over = false
+}
+
+private let turnLimit = 120
 
 @MainActor private final class Film: NSObject {
     private(set) var frames: [[CGFloat]] = []
@@ -97,7 +105,24 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         fflush(stdout)
     }
 
+    func limited(_ name: String, _ turn: Turn, _ work: @escaping @MainActor () async throws -> Void) async {
+        let job = Task { @MainActor in
+            do { try await work() } catch { flaw("\(name): \(error.localizedDescription)") }
+            turn.over = true
+        }
+        let end = Date(timeIntervalSinceNow: Double(turnLimit))
+        while !turn.over, Date() < end { await pause(0.016) }
+        guard !turn.over else { return }
+        job.cancel()
+        flaw("\(name): stopped after \(turnLimit) seconds")
+    }
+
+    private func leaveIfStopped() async {
+        if Task.isCancelled { await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in } }
+    }
+
     func flaw(_ text: String) {
+        guard !Task.isCancelled else { return }
         flaws.append(text)
         say("Navigation test flaw: \(text)" + (UIApplication.shared.applicationState == .active ? "" : ", not in front"))
         for page in views(window).compactMap({ $0 as? UIScrollView }) where page.contentSize.height > page.bounds.height {
@@ -137,6 +162,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     @discardableResult
     private func wait(_ label: String, _ seconds: Int = 10, _ passed: () async -> Bool) async -> Bool {
+        await leaveIfStopped()
         let end = Date(timeIntervalSinceNow: Double(flaws.count - earlierFlaws > 8 ? min(seconds, 2) : seconds))
         repeat {
             if await passed() { return true }
@@ -146,7 +172,23 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return false
     }
 
-    private func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+    private func pause(_ seconds: Double) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        await leaveIfStopped()
+    }
+
+    private func reply<Value>(or missing: Value, _ ask: (@escaping (Value) -> Void) -> Void) async -> Value {
+        await withCheckedContinuation { (next: CheckedContinuation<Value, Never>) in
+            var waiting = true
+            let finish: (Value) -> Void = { value in
+                guard waiting else { return }
+                waiting = false
+                next.resume(returning: value)
+            }
+            ask(finish)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { finish(missing) }
+        }
+    }
 
     private func outline() -> Int {
         var made = Hasher()
@@ -512,7 +554,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
             ("Ctrl on a PC", pcCtrl), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
-            ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("message over the lock", keptOverLock),
+            ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
             ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft),
             ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
@@ -1271,7 +1313,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.settings("AccessKeys")
         await tap("key-add")
         await wait("name to write") { field("key-name-input")?.isFirstResponder == true }
+        guard let page = longest else { return flaw("page of the key") }
+        let left = page.contentOffset.y
         for _ in 0..<5 where field("key-name-input") != nil { await scroll(0) }
+        slide(page) { _, _ in left - page.bounds.height * 2 }
         await seek("key-back", 30)
         await wait("name still to write") { field("key-name-input")?.isFirstResponder == true }
         await enter("key-name-input", "x4jm8w", done: true)
@@ -2841,8 +2886,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func artifactLoaded(_ label: String) async throws -> WKWebView {
-        await wait(label, 60) { artifactView.map { !$0.isLoading && $0.title == first } ?? false }
-        guard let view = artifactView else { throw Failure("artifact page") }
+        guard await wait(label, 60, { artifactView.map { !$0.isLoading && $0.title == first } ?? false }), let view = artifactView else { throw Failure("artifact page") }
         return view
     }
 
@@ -2852,12 +2896,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return (made, try await artifactLoaded("preview"))
     }
 
-    private func told(_ view: WKWebView, _ script: String) async -> String { (try? await view.evaluateJavaScript(script)) as? String ?? "" }
+    private func told(_ view: WKWebView, _ script: String) async -> String {
+        await reply(or: "") { finish in view.evaluateJavaScript(script) { value, _ in finish(value as? String ?? "") } }
+    }
 
     private func found(_ text: String, _ view: WKWebView) async -> Bool {
-        await withCheckedContinuation { (next: CheckedContinuation<Bool, Never>) in
-            view.__find(text, with: WKFindConfiguration()) { next.resume(returning: $0.matchFound) }
-        }
+        await reply(or: false) { finish in view.__find(text, with: WKFindConfiguration()) { finish($0.matchFound) } }
     }
 
     private let pageText = "document.getElementById('page')?.contentDocument?.querySelector('[data-md]')"
@@ -3729,6 +3773,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await seek("github-read")
     }
 
+    private func pageLeft() async throws {
+        let page = UIViewController()
+        m.present(page)
+        await wait("page being opened") { page.isBeingPresented }
+        m.dismiss(page)
+        await wait("page closed after it opened") { window.rootViewController?.presentedViewController == nil }
+    }
+
     private func keptOverLock() async throws {
         m.verified(true)
         let own = m.base.text("mainBotId")
@@ -3817,9 +3869,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         Drawn.counts = [:]
         for text in [first, first + second, first + second + third] {
             talk.writing = text
-            await pause(0.2)
+            await wait("answer being written") { Drawn.counts[text] != nil || Drawn.counts["prose:" + text] != nil }
         }
-        check(Drawn.counts[first] != nil, "answer being written")
         let again = Drawn.counts.filter { $0.key.hasPrefix("\(ObjectIdentifier(talk))") }
         check(m.stamp != stamp || again.isEmpty, "earlier messages drawn again: \(again)")
         talk.writing = ""
@@ -3925,7 +3976,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("page watched") { web.web.window === window && web.web.configuration.userContentController.userScripts.contains { $0.source.contains("const ON = \(on);") } }
         web.web.loadHTMLString(html, baseURL: URL(string: "https://\(host)/"))
         await wait("page of \(host)", 90) { web.host == host && web.title == "m5zx82" && !web.loading }
-        _ = try? await web.web.evaluateJavaScript("ring(); 0")
+        _ = await told(web.web, "ring(); ''")
         await wait("notice of \(host)") { web.title == "q5m38g" }
     }
 

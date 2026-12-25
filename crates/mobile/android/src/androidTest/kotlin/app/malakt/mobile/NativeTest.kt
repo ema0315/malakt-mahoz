@@ -57,7 +57,7 @@ open class NativeTest : Screens() {
         val space = m.shell.rows("workspaces").single { it.text("name") == "t9xw4d" }.text("id")
         capture("menu")
         tap("space:$space")
-        type("quick-add", CAT)
+        writeATask(CAT)
         tap("quick-submit")
         ui.onAllNodesWithText(CAT, useUnmergedTree = true).onFirst().performClick()
         ready()
@@ -1258,7 +1258,7 @@ open class NativeTest : Screens() {
 
     @Test fun aPullThatIsLetGoChangesNothing() {
         on { window.go(Place("list", "all")) }
-        type("quick-add", CAT)
+        writeATask(CAT)
         tap("quick-submit")
         ready()
         on { window.restore(json("place" to Place("list", "all").json(), "back" to listOf(Place("list", "unfiled").json(), Place("artifact", "q7xk2mvp").json(), Place("list", "m5zx82").json()))) }
@@ -2339,7 +2339,7 @@ open class NativeTest : Screens() {
     @Test fun aLockedProfileShowsNothingUntilItIsUnlocked() {
         write(CAT)
         on { window.go(Place("list", "all")) }
-        type("quick-add", NAMELESS)
+        writeATask(NAMELESS)
         on {
             authentication = mine to true
             verified(true)
@@ -3020,9 +3020,8 @@ open class NativeTest : Screens() {
         until { ui.onAllNodesWithText(CAT).fetchSemanticsNodes().isNotEmpty() }
         await("fab")
         val before = System.currentTimeMillis()
-        val list = ui.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasTestTag("list")))
-        list.performScrollToNode(hasTestTag("quick-add"))
-        type("quick-add", "w8dk3r")
+        val list = theList()
+        writeATask("w8dk3r")
         tap("quick-submit")
         until { "w8dk3r" in ask(screen("list", "scope" to "all")).toString() }
         until { runCatching { list.performScrollToNode(hasText("w8dk3r")) }.isSuccess }
@@ -3501,6 +3500,25 @@ open class NativeTest : Screens() {
             capture(tag)
         }
         on { layers.clear() }
+    }
+
+    @Test fun waitingToSignInToGithubAndCancellingLeaveNothingWorking() {
+        open("AiGithub", "github-in")
+        ui.runOnUiThread {
+            m.github.signIn()
+            assertEquals(0, m.working)
+        }
+        await("github-waiting")
+        ui.runOnUiThread {
+            assertTrue(m.github.waiting)
+            assertEquals(0, m.working)
+        }
+        tap("github-cancel")
+        await("github-in")
+        ui.runOnUiThread {
+            assertFalse(m.github.waiting)
+            assertEquals(0, m.working)
+        }
     }
 
     @Test fun aMessageSentAsTheScreenLocksIsKept() {

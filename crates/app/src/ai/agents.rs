@@ -45,6 +45,14 @@ struct Known {
     fresh: HashMap<String, Instant>,
     asked: HashMap<(String, String), Instant>,
     news: News,
+    standard_moves: u64,
+    running: Vec<Running>,
+}
+
+#[derive(Clone)]
+struct Running {
+    target: Target,
+    asker: Option<WeakEntity<Session>>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,9 +60,20 @@ pub struct News {
     changes: u64,
     asking: Vec<(String, String)>,
     faults: std::collections::BTreeMap<String, SharedString>,
+    #[serde(default)]
+    found: Vec<String>,
 }
 
 impl News {
+    pub fn is_here(&self, provider: Provider) -> bool {
+        self.found.iter().any(|id| id == provider.as_str())
+    }
+
+    pub fn place(&self, provider: Provider) -> usize {
+        let place = self.found.iter().position(|id| id == provider.as_str());
+        place.unwrap_or(self.found.len())
+    }
+
     pub fn busy(&self, target: &Target) -> bool {
         let key = target.key();
         self.asking.iter().any(|(asking, _)| *asking == key)
@@ -208,6 +227,10 @@ pub fn news(cx: &App) -> News {
         .unwrap_or_default()
 }
 
+pub fn found_here(found: Vec<String>, cx: &mut App) {
+    cx.default_global::<Agents>().0.borrow_mut().news.found = found;
+}
+
 pub fn ask_again(target: &Target, cx: &mut App) {
     let key = target.key();
     let mut known = cx.default_global::<Agents>().0.borrow_mut();
@@ -232,7 +255,7 @@ pub fn look_up(
     let listed = models(session, &target, cx);
     let at = (target.key(), target.model.clone());
     let now = cx.background_executor().now();
-    {
+    let standard_moves = {
         let mut known = cx.default_global::<Agents>().0.borrow_mut();
         let recent = |when: Option<&Instant>| when.is_some_and(|when| now - *when < FRESH_FOR);
         let told = recent(known.fresh.get(&at.0))
@@ -242,8 +265,13 @@ pub fn look_up(
         }
         known.asked.insert(at.clone(), now);
         known.news.asking.push(at.clone());
-    }
-    let shell = crate::term::profile_shell(target.shell.as_deref(), cx);
+        known.running.push(Running {
+            target: target.clone(),
+            asker: asker.clone(),
+        });
+        known.standard_moves
+    };
+    let shell = crate::term::agent_shell(target.shell.as_deref(), cx);
     let ask = cx.default_global::<Agents>().0.borrow().ask.0.clone();
     share_soon(target.clone(), cx);
     cx.spawn(async move |cx| {
@@ -255,7 +283,11 @@ pub fn look_up(
         cx.update(|cx| {
             {
                 let mut known = cx.default_global::<Agents>().0.borrow_mut();
+                if target.shell.is_none() && known.standard_moves != standard_moves {
+                    return;
+                }
                 known.news.asking.retain(|asking| *asking != at);
+                known.running.retain(|running| running.target != target);
             }
             match result {
                 Ok(listed) => learn(&target, listed, cx),
@@ -280,6 +312,30 @@ pub fn look_up(
         });
     })
     .detach();
+}
+
+pub fn standard_shell_moved(cx: &mut App) {
+    let mut known = cx.default_global::<Agents>().0.borrow_mut();
+    known.fresh.retain(|key, _| !key.ends_with('|'));
+    known.asked.retain(|(key, _), _| !key.ends_with('|'));
+    known.news.faults.retain(|key, _| !key.ends_with('|'));
+    known.news.asking.retain(|(key, _)| !key.ends_with('|'));
+    known.standard_moves += 1;
+    let (outdated, running) = std::mem::take(&mut known.running)
+        .into_iter()
+        .partition::<Vec<_>, _>(|running| running.target.shell.is_none());
+    known.running = running;
+    drop(known);
+    cx.defer(move |cx| {
+        if cx.has_global::<SharedSession>() {
+            shared(cx).update(cx, |s, cx| {
+                for Running { target, asker } in outdated {
+                    look_up(s, target, false, asker, cx);
+                }
+                s.standard_shell_moved(cx);
+            });
+        }
+    });
 }
 
 pub fn learn(target: &Target, listed: Vec<CatalogModel>, cx: &mut App) {

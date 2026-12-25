@@ -992,6 +992,50 @@ fn a_job_waiting_for_the_own_mac_does_not_run_again() {
     assert_eq!(String::from_utf8(picked.stdout).unwrap(), "7\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn phone_screens_after_one_that_ended_the_app_are_still_tested() {
+    let room = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let ios = room.path().join("crates/mobile/ios");
+    std::fs::create_dir_all(&ios).unwrap();
+    std::fs::create_dir_all(room.path().join("data/tmp")).unwrap();
+    for name in ["simulator.sh", "simulator-test.sh"] {
+        std::fs::copy(script("../crates/mobile/ios").join(name), ios.join(name)).unwrap();
+    }
+    fake_command(
+        bin.path(),
+        "app",
+        r#"if [ "$SIMCTL_CHILD_MALAKT_NAVIGATION_FROM" = 0 ]; then
+  printf 'Test q7xk2m\nTook 0.10 q7xk2m\nTest k92cvb\n'
+  exit 5
+fi
+printf 'Test w5hk8d\nTook 0.10 w5hk8d\nNavigation times: %s\n' "$SIMCTL_CHILD_MALAKT_NAVIGATION_FROM""#,
+    );
+    fake_command(
+        bin.path(),
+        "xcrun",
+        r#"case "$*" in
+  *"list devices"*) echo '{"devices":{"x.iOS-27-0":[{"name":"iPhone","udid":"m5zx82"}]}}' ;;
+  *get_app_container*) echo "$PWD/data" ;;
+  *"simctl launch"*) app > navigation.log 2> navigation-errors.log & echo "app: $!" ;;
+esac"#,
+    );
+    let ran = clean("bash")
+        .args(["crates/mobile/ios/simulator-test.sh", "27", "navigation"])
+        .current_dir(room.path())
+        .env("PATH", path_with(bin.path()))
+        .env("GITHUB_RUN_ID", "1")
+        .env("GITHUB_RUN_ATTEMPT", "1")
+        .output()
+        .unwrap();
+    assert!(!ran.status.success());
+    assert_eq!(
+        checked_out(room.path().join("navigation.log")),
+        "Test q7xk2m\nTook 0.10 q7xk2m\nTest k92cvb\nNavigation test flaw: k92cvb: the app ended\nTest w5hk8d\nTook 0.10 w5hk8d\nNavigation times: 2\n"
+    );
+}
+
 #[test]
 fn a_job_that_got_no_mac_runs_again() {
     assert_eq!(

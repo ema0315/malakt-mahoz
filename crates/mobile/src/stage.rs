@@ -8,7 +8,7 @@ use malakt_link::{key_text, Key, Keys, PC_NEEDS_LOCK};
 use malakt_plugins::{Approval, Folder, Found as Plugin, Plugins, ShelfChange, Source};
 use malakt_screens::serve::{self, Serve};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +29,7 @@ const VIEW_ONLY: &str = "このスマホは閲覧のみです";
 
 static HOLDS: AtomicBool = AtomicBool::new(false);
 static LISTED_MORE: AtomicBool = AtomicBool::new(false);
+static LEFT: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 struct Tab {
     name: String,
@@ -267,6 +268,23 @@ pub fn run(what: &str) -> Result<Value> {
         _ => bail!("この操作はありません"),
     }
     Ok(json!({}))
+}
+
+pub fn leave_sign_in(id: &str) {
+    held(&LEFT).insert(id.to_owned());
+}
+
+pub fn sign_in(ask: &Value) -> Option<Value> {
+    if ask["args"] != json!(["auth", "login", "--web"]) {
+        return None;
+    }
+    let id = ask["id"].as_str()?;
+    while !held(&LEFT).contains(id) {
+        std::thread::sleep(LETTER);
+    }
+    Some(
+        json!({"code": 2, "output": "", "links": [], "user": "", "secrets": ask["secrets"], "changed": false}),
+    )
 }
 
 fn part(v: &Values) -> Option<&str> {
@@ -589,7 +607,7 @@ impl Room {
             "PcDownload0": {"look": "text", "value": "/n4rj9w/w5hk8d", "hint": "~/"},
             "PcBrowserData": {"look": "wipe", "text": "8 MB"},
             "PaneKeys": menu("PaneKeys"),
-            "AiShell": menu("AiShell"), "AiUsageShell": menu("AiUsageShell"),
+            "AiShell": menu("AiShell"), "AiAcpShell": menu("AiAcpShell"), "AiUsageShell": menu("AiUsageShell"),
             "AiAgentShell": menu("AiAgentShell"), "AiCoordinator": menu("AiCoordinator"),
             "AiServer": {"look": "server", "value": kept("AiServer"), "servers": near(kept("AiServer"))},
             "AiAccount": {"look": "account", "text": "@w8r3kd"},
@@ -894,6 +912,21 @@ impl Desk for Practice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_ends_without_an_account_when_it_is_left() {
+        let ask = json!({"id": "h3nd8wzr", "args": ["auth", "login", "--web"], "secrets": {}});
+        leave_sign_in("h3nd8wzr");
+        let told = sign_in(&ask).unwrap();
+        assert_eq!(
+            (&told["code"], &told["changed"]),
+            (&json!(2), &json!(false))
+        );
+        assert_eq!(
+            sign_in(&json!({"id": "h3nd8wzr", "args": ["status"]})),
+            None
+        );
+    }
 
     #[test]
     fn echo_answers_with_only_what_the_user_said() {

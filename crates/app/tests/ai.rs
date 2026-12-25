@@ -57,6 +57,7 @@ struct World {
     shows: Arc<Mutex<std::collections::HashMap<String, Value>>>,
     probed: Arc<Mutex<Vec<String>>>,
     config: Option<AiConfig>,
+    agents: Arc<Mutex<Vec<String>>>,
 }
 
 impl World {
@@ -158,6 +159,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         shows: Arc::default(),
         probed: Arc::default(),
         config: None,
+        agents: Arc::default(),
     };
     let (local, shows, probed) = (
         world.local.clone(),
@@ -188,6 +190,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         printer.clone(),
         printer,
     );
+    let agents = world.agents.clone();
     let config = AiConfig {
         keys: world.keys.clone(),
         env: Arc::new(|_| None),
@@ -420,6 +423,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 ],
             }
         }),
+        agents: Arc::new(move |_| agents.lock().unwrap().clone()),
         whoami: Arc::new(move |_| match &*account.lock().unwrap() {
             Some(login) => vec![fails(), whoami.print(login, Spec::default())],
             None => vec![fails()],
@@ -7413,8 +7417,13 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
         );
         malakt_mahoz::usage::set_shell_run(
             Arc::new(move |command: &str, shell: &malakt_ai::shell::Shell| {
-                assert_eq!(command, "agy usage --json");
                 ran.lock().unwrap().push(shell.name());
+                if command == "cursor-agent usage --json" {
+                    return Ok(json!({"status": "planUsage", "period": "monthly",
+                        "usedPercent": 55})
+                    .to_string());
+                }
+                assert_eq!(command, "agy usage --json");
                 Ok(json!({"groups": [{"name": "Gemini Pro", "buckets": [
                     {"window": "weekly", "remaining_fraction": 0.6}]}]})
                 .to_string())
@@ -7474,6 +7483,10 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
         ("Antigravity".into(), None, 40.)
     );
     assert_eq!(ran_in.lock().unwrap().clone(), ["h3nd8wzr"]);
+
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent("acp-cursor"), cx)));
+    assert_eq!(meter(cx, Plan::CursorAgent), ("Cursor".into(), None, 55.));
+    assert_eq!(ran_in.lock().unwrap().clone(), ["h3nd8wzr", "h3nd8wzr"]);
     click(cx, window, "ai-usage");
     assert!(found(cx, window, "ai-context-shell"));
 }
@@ -8548,6 +8561,64 @@ fn the_ai_promo_opens_the_chat_without_a_key(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| pane.read(cx).settings_open));
     assert!(world.sent().is_empty());
     assert!(world.fetched.lock().unwrap().is_empty());
+}
+
+fn agents_here(world: &World, ids: &[&str]) {
+    *world.agents.lock().unwrap() = ids.iter().map(|id| (*id).to_owned()).collect();
+}
+
+#[gpui_kit::test]
+fn the_first_start_takes_the_agent_in_use_and_lists_it_first(cx: &mut TestAppContext) {
+    let world = start(cx);
+    agents_here(&world, &["acp-codex", "acp-claude"]);
+    let (window, view) = open(cx, wide());
+    offer_ai(cx, &view);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-promo-acp-codex").visible());
+        assert!(window.find("ai-promo-acp-claude").visible());
+    });
+    assert_eq!(read(cx, |s| s.provider.as_str()), "acp-codex");
+    let saved = store(cx, |s| s.setting("ai.provider").unwrap());
+    assert_eq!(saved.as_deref(), Some("acp-codex"));
+    let listed = read(cx, |s| s.providers());
+    let first: Vec<&str> = listed.iter().take(3).map(|p| p.as_str()).collect();
+    assert_eq!(first, ["acp-codex", "acp-claude", "claude"]);
+    assert_eq!(listed.len(), Provider::ALL.len());
+    assert!(!read(cx, |s| s.models_loading()));
+    assert!(world.sent().is_empty());
+
+    click(cx, window, "ai-promo-acp-claude");
+    assert_eq!(read(cx, |s| s.provider.as_str()), "acp-claude");
+    let saved = store(cx, |s| s.setting("ai.provider").unwrap());
+    assert_eq!(saved.as_deref(), Some("acp-claude"));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
+}
+
+#[gpui_kit::test]
+fn an_agent_in_use_leaves_the_service_already_chosen(cx: &mut TestAppContext) {
+    let mut saved = Store::open_in_memory().unwrap();
+    saved.set_setting("ai.provider", Some("openai")).unwrap();
+    let world = start_with(cx, saved);
+    agents_here(&world, &["acp-codex"]);
+    let (_window, view) = open(cx, wide());
+    offer_ai(cx, &view);
+    assert_eq!(read(cx, |s| s.provider), Provider::OpenAi);
+    assert_eq!(read(cx, |s| s.providers()[0].as_str()), "acp-codex");
+}
+
+#[gpui_kit::test]
+fn an_agent_in_use_leaves_the_service_with_a_saved_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world
+        .keys
+        .set(Provider::Claude, "sk-ant-test-12345678")
+        .unwrap();
+    agents_here(&world, &["acp-codex"]);
+    let (_window, view) = open(cx, wide());
+    offer_ai(cx, &view);
+    assert_eq!(read(cx, |s| s.provider), Provider::Claude);
+    assert_eq!(store(cx, |s| s.setting("ai.provider").unwrap()), None);
 }
 
 #[gpui_kit::test]
@@ -13032,6 +13103,116 @@ fn the_shell_of_an_acp_agent_is_chosen_in_the_model_settings(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn acp_agents_start_outside_wsl_until_a_shell_is_chosen_for_them(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::term;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_with(a, Store::open(&path).unwrap());
+    let names = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            (
+                term::ai_shell(cx).name(),
+                term::agent_shell(None, cx).name(),
+                term::agent_shell(Some("wsl:h3nd8wzr"), cx).name(),
+            )
+        })
+    };
+    let standard = malakt_ai::shell::Shell::standard().name();
+    a.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx);
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx);
+        })
+    });
+    assert_eq!(names(a), ("q7xk2mvp".into(), standard, "h3nd8wzr".into()));
+    a.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_acp_profile(Some("wsl:q7xk2mvp"), cx)
+        })
+    });
+    assert_eq!(names(a).1, "q7xk2mvp");
+    start_with(b, Store::open(&path).unwrap());
+    assert_eq!(names(b).1, "q7xk2mvp");
+}
+
+#[gpui_kit::test]
+fn models_asked_in_the_previous_standard_shell_are_asked_again_in_the_new_one(
+    cx: &mut TestAppContext,
+) {
+    use malakt_ai::provider::CatalogModel;
+    use malakt_mahoz::ai::agents::{self, Target};
+    use malakt_mahoz::ai::Choice;
+    use malakt_mahoz::term;
+    let _world = start(cx);
+    cx.update(|cx| {
+        agents::set_ask(
+            Arc::new(
+                |_: &malakt_ai::provider::Compat, shell: &malakt_ai::shell::Shell, _: &str| {
+                    Ok(vec![CatalogModel {
+                        id: shell.name(),
+                        name: None,
+                        api: None,
+                        efforts: Vec::new(),
+                        tools: None,
+                        vision: None,
+                        context: None,
+                        cursor: None,
+                        agent: None,
+                    }])
+                },
+            ),
+            cx,
+        );
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx);
+            terms.set_acp_profile(Some("wsl:q7xk2mvp"), cx);
+        });
+    });
+    cx.run_until_parked();
+    let shared = session(cx);
+    let targets = ["acp-codex", "acp-claude"].map(|id| Target {
+        provider: *Provider::ALL.iter().find(|p| p.as_str() == id).unwrap(),
+        shell: None,
+        model: String::new(),
+    });
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            for target in &targets {
+                let choice = Choice {
+                    provider: target.provider.as_str().into(),
+                    model: String::new(),
+                    effort: Effort::Default,
+                    shell: None,
+                };
+                s.want_choice_models(&choice, false, cx);
+            }
+        });
+        for target in &targets {
+            assert!(agents::news(cx).busy(target), "{target:?}");
+        }
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_acp_profile(Some("wsl:h3nd8wzr"), cx)
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        for target in &targets {
+            let ids: Vec<String> = agents::models(shared.read(cx), target, cx)
+                .unwrap()
+                .iter()
+                .map(|m| m.id.clone())
+                .collect();
+            assert_eq!(ids, ["h3nd8wzr"], "{target:?}");
+            assert!(agents::is_fresh(target, cx), "{target:?}");
+            assert!(!agents::news(cx).busy(target), "{target:?}");
+        }
+    });
+}
+
+#[gpui_kit::test]
 fn each_bot_keeps_the_shell_of_its_acp_agent_across_a_restart(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
@@ -15336,10 +15517,6 @@ fn schedules_are_added_and_deleted_in_the_chosen_workspace(cx: &mut TestAppConte
     click(cx, window, ("schedule-delete", 0usize));
     assert!(schedules_in(cx, Some(&workspace)).is_empty());
     assert_eq!(schedules_in(cx, Some(&other)).len(), 1);
-}
-
-fn pick_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    ui(cx, window, |window, cx| click_menu_item(window, label, cx));
 }
 
 fn routine_shown_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {

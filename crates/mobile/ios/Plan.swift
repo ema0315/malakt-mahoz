@@ -76,7 +76,7 @@ extension Connections {
 
     private func finish() {
         waiting = false
-        browser?.dismiss(animated: true)
+        m.dismiss(browser)
         browser = nil
     }
 
