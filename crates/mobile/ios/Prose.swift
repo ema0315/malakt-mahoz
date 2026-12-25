@@ -260,7 +260,7 @@ struct Spans: View {
 
     var body: some View {
         let script = Script(spans, size: size, bold: bold, leading: leading, color: color ?? ink ?? C.foreground, align: align, key: look)
-        if selects { Chosen(script: script, open: open) } else { Drawn(script: script, tapped: tapped, open: open) }
+        if selects { Chosen(script: script, open: open) } else { PlainProse(script: script, tapped: tapped, open: open) }
     }
 
     private func open(_ at: Int) {
@@ -578,7 +578,7 @@ final class ProseView: TouchView {
     }
 }
 
-private struct Drawn: UIViewRepresentable {
+private struct PlainProse: UIViewRepresentable {
     let script: Script
     let tapped: Tapped?
     let open: (Int) -> Void

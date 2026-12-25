@@ -81,6 +81,7 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
         forge_login: Arc::new(|_| None),
         forge_progress: Arc::new(|_, _| Vec::new()),
         slack_wait: std::time::Duration::from_secs(20),
+        turn_grace: malakt_ai::agent::TURN_GRACE,
         slack: Arc::new(|_| Vec::new()),
         whoami: Arc::new(|_| vec![Spec::shell("exit 1")]),
         gh_progress: Arc::new(|_| vec![Spec::shell("exit 1")]),
@@ -210,8 +211,7 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(theme::own_presets(cx).unwrap().is_empty()));
 }
 
-#[gpui_kit::test]
-fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
+fn two_workspaces_of_tasks() -> (Store, String) {
     let mut store = Store::open_in_memory().unwrap();
     let ws = store.create_workspace(None, "族であったそ").unwrap();
     for title in ["b 会場", "a こで", "c 輩はこ"] {
@@ -233,13 +233,19 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
         ..Default::default()
     };
     store.create_task(Some(&other.id), &draft).unwrap();
+    (store, ws.id)
+}
+
+#[gpui_kit::test]
+fn the_ai_moves_to_a_workspace_and_filters_its_list(cx: &mut TestAppContext) {
+    let (store, ws) = two_workspaces_of_tasks();
     let world = start(cx, store);
     let (window, view) = open(cx);
     let pane = open_chat(cx, window, &view);
 
-    world.call("navigate", json!({"to": ws.id}), "とそれは書。");
+    world.call("navigate", json!({"to": ws}), "とそれは書。");
     say(cx, window, &pane, "族であったそうだこの");
-    cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.id.clone())));
+    cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.clone())));
 
     world.call(
         "set_list_view",
@@ -301,6 +307,18 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
     world.call("set_list_view", json!({"tab": "open"}), "獰悪な種族。");
     say(cx, window, &pane, "というのは時々");
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 3));
+}
+
+#[gpui_kit::test]
+fn the_ai_opens_a_task_and_changes_the_columns_and_panels(cx: &mut TestAppContext) {
+    let (store, ws) = two_workspaces_of_tasks();
+    let world = start(cx, store);
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+
+    world.call("navigate", json!({"to": ws}), "とそれは書。");
+    say(cx, window, &pane, "族であったそうだこの");
+    cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.clone())));
 
     let task = tasks(cx).into_iter().find(|t| t.title == "a こで").unwrap();
     world.call("open_task", json!({"id": task.id}), "とそれは書。");
@@ -338,7 +356,7 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
     say(cx, window, &pane, "々を捕？");
     let (result, _) = world.last_result();
     let screen: Value = serde_json::from_str(&result).unwrap();
-    assert_eq!(screen["shown"]["workspace_id"], ws.id.as_str());
+    assert_eq!(screen["shown"]["workspace_id"], ws.as_str());
     assert_eq!(screen["open_task_id"], task.id.as_str());
     assert_eq!(screen["sidebar"], false);
 
@@ -569,10 +587,8 @@ fn the_ai_edits_workspaces_people_and_exports(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_ai_uses_saved_layouts_and_image_icons(cx: &mut TestAppContext) {
-    let mut store = Store::open_in_memory().unwrap();
-    let ws = store.create_workspace(None, "仕事").unwrap();
-    let world = start(cx, store);
+fn the_ai_uses_saved_layouts(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
     let pane = open_chat(cx, window, &view);
     let panes = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).layout.panes().len());
@@ -644,6 +660,15 @@ fn the_ai_uses_saved_layouts_and_image_icons(cx: &mut TestAppContext) {
     say(cx, window, &pane, "のは時々");
     let (result, error) = world.last_result();
     assert!(error && result.contains("配置 1"), "{result}");
+}
+
+#[gpui_kit::test]
+fn the_ai_puts_an_image_on_a_workspace(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let ws = store.create_workspace(None, "仕事").unwrap();
+    let world = start(cx, store);
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("logo.svg");

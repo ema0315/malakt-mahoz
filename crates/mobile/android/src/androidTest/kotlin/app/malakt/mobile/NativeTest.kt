@@ -1505,6 +1505,19 @@ open class NativeTest {
         }
     }
 
+    @Test fun aJobSignsInOnlyTheBotsOnThePlan() {
+        ready()
+        val plan = json("provider" to "chatgpt", "endpoint" to planEndpoint, "model" to "xn3v7k", "token" to "")
+        val own = json("provider" to "openai", "endpoint" to planEndpoint, "model" to "xn3v7k", "token" to "fx52zk")
+        val job = native("job", "values" to own.with("bots" to json("r5mt28" to plan, "k92cvb" to own).toString()))
+        val sent = m.signed(job, "d5jg7r").getJSONObject("values")
+        val bots = JSONObject(sent.text("bots"))
+        assertEquals("fx52zk", sent.text("token"))
+        assertEquals("d5jg7r", bots.getJSONObject("r5mt28").text("token"))
+        assertEquals(own.toString(), bots.getJSONObject("k92cvb").toString())
+        assertEquals("d5jg7r", m.signed(native("ask", "values" to plan), "d5jg7r").getJSONObject("values").text("token"))
+    }
+
     @Test fun aChatShowsPartsToSelect() {
         answering("cat")
         val bot = m.base.text("mainBotId")

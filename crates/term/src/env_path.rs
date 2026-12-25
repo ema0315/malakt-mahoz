@@ -63,7 +63,7 @@ pub fn has(name: &str) -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) mod registry {
+pub mod registry {
     use std::ffi::c_void;
 
     pub const HKEY_LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
@@ -237,25 +237,5 @@ mod tests {
         );
         assert_eq!(merge("", "", ""), "");
         assert_eq!(merge(";;", " ", "a"), "a");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn the_registry_lists_the_keys_and_numbers_under_a_key() {
-        let windows = r"SOFTWARE\Microsoft\Windows NT";
-        let keys = registry::sub_keys(registry::HKEY_LOCAL_MACHINE, windows);
-        assert!(keys.iter().any(|key| key == "CurrentVersion"), "{keys:?}");
-        let current = format!(r"{windows}\CurrentVersion");
-        let major = "CurrentMajorVersionNumber";
-        let number = registry::number(registry::HKEY_LOCAL_MACHINE, &current, major);
-        assert!(number.is_some_and(|major| major >= 10), "{number:?}");
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn other_systems_keep_the_path_of_the_app() {
-        assert_eq!(fresh(), None);
-        assert!(has("sh"));
-        assert!(!has("malakt-mahoz-no-such-program"));
     }
 }

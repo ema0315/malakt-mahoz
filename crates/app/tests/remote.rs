@@ -5,7 +5,7 @@ use common::*;
 
 use std::net::IpAddr;
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
@@ -32,9 +32,24 @@ use serde_json::{json, Value};
 
 const WAIT: Duration = Duration::from_secs(20);
 
-fn alone() -> MutexGuard<'static, ()> {
-    static ONE: Mutex<()> = Mutex::new(());
-    ONE.lock().unwrap_or_else(|e| e.into_inner())
+const OWN_PROCESS: &str = "MALAKT_REMOTE_TEST";
+
+fn ran_in_its_own_process() -> bool {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or("main");
+    if name == "main" || std::env::var_os(OWN_PROCESS).is_some() {
+        return false;
+    }
+    let ran = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--include-ignored", "--test-threads=1"])
+        .env(OWN_PROCESS, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let warned = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}{warned}");
+    assert!(said.contains("1 passed"), "{said}");
+    true
 }
 
 fn start(cx: &mut TestAppContext) -> Arc<MemoryKeys> {
@@ -63,6 +78,7 @@ fn start_unlocked(cx: &mut TestAppContext, store: Store, keys: Arc<dyn KeyStore>
         cx.set_global(reach);
         let config = AiConfig {
             keys,
+            probe: Arc::new(|_, _| Err("w8r3kd".into())),
             ..AiConfig::default()
         };
         malakt_mahoz::init_with(store, config, cx);
@@ -243,7 +259,9 @@ fn shown(seen: &Value) -> String {
 
 #[gpui_kit::test]
 fn a_phone_joins_after_yes_on_the_pc_and_types_in_a_terminal(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     assert_eq!(door(cx), Door::default());
     turn_on(cx);
@@ -293,7 +311,9 @@ fn a_phone_joins_after_yes_on_the_pc_and_types_in_a_terminal(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn only_what_changed_is_read_again_and_the_history_scrolls(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let phone = Handset::joined(cx);
@@ -357,7 +377,9 @@ fn only_what_changed_is_read_again_and_the_history_scrolls(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn a_removed_phone_is_cut_and_cannot_come_back(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let phone = Handset::joined(cx);
@@ -379,7 +401,9 @@ fn a_removed_phone_is_cut_and_cannot_come_back(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_denied_phone_is_not_saved(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let phone = Handset::new();
@@ -403,7 +427,9 @@ fn a_denied_phone_is_not_saved(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn yes_lets_in_only_the_phone_whose_name_was_shown(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let text = code(cx);
@@ -420,7 +446,9 @@ fn yes_lets_in_only_the_phone_whose_name_was_shown(cx: &mut TestAppContext) {
 fn a_terminal_closed_on_the_pc_leaves_the_list_of_a_phone_that_connected_again(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let phone = Handset::joined(cx);
@@ -453,7 +481,9 @@ fn a_terminal_closed_on_the_pc_leaves_the_list_of_a_phone_that_connected_again(
 
 #[gpui_kit::test]
 fn a_terminal_restarted_from_the_phone_keeps_the_size_of_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.set_place((90, 30), cx)));
@@ -496,7 +526,9 @@ fn a_terminal_restarted_from_the_phone_keeps_the_size_of_the_phone(cx: &mut Test
 
 #[gpui_kit::test]
 fn a_terminal_shown_beside_a_bot_on_the_pc_keeps_its_size(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     cx.update(|cx| {
@@ -548,7 +580,9 @@ fn a_port_used_by_something_else_is_shown_and_tried_again(
     cx: &mut TestAppContext,
     again: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("e6r9tb");
     let keys = Arc::new(MemoryKeys::default());
@@ -582,7 +616,9 @@ fn the_door_opens_again_with_the_same_key_and_port_after_a_restart(
     cx: &mut TestAppContext,
     again: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("b93ap4");
     let keys = Arc::new(MemoryKeys::default());
@@ -739,7 +775,9 @@ fn tool(call: &str, name: &str, args: Value) -> Value {
 
 #[gpui_kit::test]
 fn a_bot_on_the_phone_runs_a_command_once_even_if_it_asks_twice(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let bot = Bot::joined(cx);
@@ -788,7 +826,9 @@ fn acts_as_gh(dir: &std::path::Path, script: &str) -> Paths {
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_bot_on_the_phone_reads_a_slack_link_with_the_cli_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     cx.executor().allow_parking();
     let said = json!({"ok": true, "messages": [
         {"user": "U7K2X", "ts": "1738261904.573826", "text": "吾輩は猫である"}]});
@@ -819,7 +859,9 @@ fn a_bot_on_the_phone_reads_a_slack_link_with_the_cli_of_the_pc(cx: &mut TestApp
 #[cfg(target_os = "linux")]
 #[gpui_kit::test]
 fn a_stopped_slack_read_ends_the_cli(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let pid = dir.path().join("k7vh9p");
@@ -863,7 +905,9 @@ fn a_stopped_slack_read_ends_the_cli(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_bot_on_the_phone_opens_a_closed_talk_of_an_ai_cli_again(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let dir = tempfile::tempdir().unwrap();
@@ -887,7 +931,9 @@ fn a_bot_on_the_phone_opens_a_closed_talk_of_an_ai_cli_again(cx: &mut TestAppCon
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_phone_uses_the_gh_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let bot = Bot::joined(cx);
@@ -906,7 +952,9 @@ fn a_phone_uses_the_gh_of_the_pc(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui_kit::test]
 fn the_terminal_of_a_synced_profile_uses_the_gh_of_its_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -920,7 +968,9 @@ fn the_terminal_of_a_synced_profile_uses_the_gh_of_its_pc(cx: &mut TestAppContex
 #[cfg(unix)]
 #[gpui_kit::test]
 fn the_phone_reads_what_gh_says_before_it_ends_and_stops_it(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let mut bot = Bot::joined(cx);
@@ -947,7 +997,9 @@ fn the_phone_reads_what_gh_says_before_it_ends_and_stops_it(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn a_stopped_command_ends(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let bot = Bot::joined(cx);
@@ -965,7 +1017,9 @@ fn a_stopped_command_ends(cx: &mut TestAppContext) {
 fn a_command_goes_on_when_the_phone_connects_again_and_ends_when_its_app_starts_again(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let mut bot = Bot::joined(cx);
@@ -978,7 +1032,9 @@ fn a_command_goes_on_when_the_phone_connects_again_and_ends_when_its_app_starts_
 
 #[gpui_kit::test]
 fn a_command_asked_again_is_not_started_by_a_pc_that_does_not_know_it(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let mut bot = Bot::joined(cx);
@@ -1001,7 +1057,9 @@ fn a_command_asked_again_is_not_started_by_a_pc_that_does_not_know_it(cx: &mut T
 
 #[gpui_kit::test]
 fn a_stopped_terminal_command_is_not_entered(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let bot = Bot::joined(cx);
@@ -1031,7 +1089,9 @@ fn agent(call: &str, provider: malakt_ai::Provider, more: Value) -> Value {
 
 #[gpui_kit::test]
 fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let dir = tempfile::tempdir().unwrap();
@@ -1105,7 +1165,9 @@ fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_phone_is_answered_by_an_agent_that_looks_things_up(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let dir = tempfile::tempdir().unwrap();
@@ -1119,7 +1181,9 @@ fn a_phone_is_answered_by_an_agent_that_looks_things_up(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn a_phone_that_chose_cursor_is_answered_by_the_cursor_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let dir = tempfile::tempdir().unwrap();
@@ -1140,7 +1204,9 @@ fn a_phone_that_chose_cursor_is_answered_by_the_cursor_of_the_pc(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn an_agent_stopped_from_the_phone_ends_on_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let dir = tempfile::tempdir().unwrap();
@@ -1173,7 +1239,9 @@ fn an_agent_stopped_from_the_phone_ends_on_the_pc(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_bot_on_the_phone_opens_its_own_terminal_but_not_the_users(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let mine = cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.open(None, None, cx)));
@@ -1212,7 +1280,9 @@ fn another_process_window_shows_and_works_the_same_door(
     cx: &mut TestAppContext,
     child: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("y49h72");
     let keys = Arc::new(MemoryKeys::default());
@@ -1391,7 +1461,9 @@ fn make_task(cx: &mut TestAppContext, title: &str) {
 fn the_phone_works_on_the_profile_of_the_pc_and_reads_the_copy_while_it_is_cut(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     make_task(cx, "吾輩は猫である");
     let phone = Synced::joined(cx);
@@ -1424,9 +1496,12 @@ fn the_phone_works_on_the_profile_of_the_pc_and_reads_the_copy_while_it_is_cut(
 
 #[gpui_kit::test]
 fn pressing_the_sync_of_the_phone_copies_at_once_and_connects_again(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let phone = Synced::joined(cx);
+    malakt_mobile::pc::show_progress_faster(4);
     let press = json!({"far": "sync", "secret": phone.secret});
     let name = |info: &Value| {
         let told = info["told"].as_str().unwrap().to_owned();
@@ -1454,7 +1529,9 @@ fn pressing_the_sync_of_the_phone_copies_at_once_and_connects_again(cx: &mut Tes
 
 #[gpui_kit::test]
 fn a_change_while_the_phone_is_cut_says_so_apart_from_other_errors(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let phone = Synced::joined(cx);
     phone.cut(cx);
@@ -1467,7 +1544,9 @@ fn a_change_while_the_phone_is_cut_says_so_apart_from_other_errors(cx: &mut Test
 
 #[gpui_kit::test]
 fn every_screen_opens_from_the_copy_while_a_synced_workspace_is_cut(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let bot = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -1546,7 +1625,9 @@ fn near(a: [u8; 3], b: [u8; 3]) -> bool {
 fn each_profile_on_the_phone_has_its_own_look_and_a_synced_one_has_the_look_of_the_pc(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     save_on_pc(cx, "theme", Some("dark"));
     save_on_pc(cx, "color.accent", Some("#123456"));
@@ -1588,7 +1669,9 @@ fn each_profile_on_the_phone_has_its_own_look_and_a_synced_one_has_the_look_of_t
 
 #[gpui_kit::test]
 fn the_backdrop_picture_goes_both_ways_and_stays_while_the_phone_is_cut(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let dir = start_on_disk(cx);
     let on_pc = dir.path().join("k92cvb.png");
     picture(&on_pc, [200, 40, 40]);
@@ -1625,7 +1708,9 @@ fn the_backdrop_picture_goes_both_ways_and_stays_while_the_phone_is_cut(cx: &mut
 fn the_settings_of_a_synced_profile_show_the_look_of_the_pc_and_the_lock_of_the_phone(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     save_on_pc(cx, "text.zoom", Some("125"));
     let phone = Synced::joined(cx);
@@ -1653,7 +1738,9 @@ fn the_settings_of_a_synced_profile_show_the_look_of_the_pc_and_the_lock_of_the_
 fn an_icon_chosen_on_a_synced_profile_is_the_one_for_the_home_screen_of_the_phone(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let phone = Synced::joined(cx);
     for (icon, color, home) in [
@@ -1672,7 +1759,9 @@ fn an_icon_chosen_on_a_synced_profile_is_the_one_for_the_home_screen_of_the_phon
 
 #[gpui_kit::test]
 fn a_view_only_phone_reads_but_the_pc_refuses_its_changes(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     make_task(cx, "吾輩は猫である");
     with(cx, |remote, cx| remote.set_edit(false, cx));
@@ -1709,7 +1798,9 @@ fn a_view_only_phone_reads_but_the_pc_refuses_its_changes(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn a_new_notice_on_the_pc_is_told_once_on_a_synced_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let phone = Synced::joined(cx);
     let report = |cx: &mut TestAppContext, text: &str| {
@@ -1743,7 +1834,9 @@ fn a_new_notice_on_the_pc_is_told_once_on_a_synced_phone(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn reports_read_on_a_synced_phone_are_read_on_the_pc_unless_it_only_views(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     with(cx, |remote, cx| remote.set_edit(false, cx));
     cx.update(|cx| {
@@ -1776,7 +1869,9 @@ fn reports_read_on_a_synced_phone_are_read_on_the_pc_unless_it_only_views(cx: &m
 
 #[gpui_kit::test]
 fn a_phone_without_its_lock_sees_neither_the_pc_nor_the_copy(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     make_task(cx, "吾輩は猫である");
     let unlocked = Handset::new();
@@ -1803,7 +1898,9 @@ fn a_phone_without_its_lock_sees_neither_the_pc_nor_the_copy(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn turning_the_lock_of_the_pc_off_stops_the_sync_and_on_starts_it_again(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     make_task(cx, "吾輩は猫である");
     let phone = Synced::joined(cx);
@@ -1835,7 +1932,9 @@ fn turning_the_lock_of_the_pc_off_stops_the_sync_and_on_starts_it_again(cx: &mut
 
 #[gpui_kit::test]
 fn a_profile_has_a_name_on_the_phone_that_can_follow_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let base = tempfile::tempdir().unwrap();
     let rename = |cx: &mut TestAppContext, name: &str| {
@@ -1920,7 +2019,9 @@ fn ended(text: &str) -> Value {
 
 #[gpui_kit::test]
 fn a_message_from_the_phone_is_answered_by_the_acp_agent_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, said) = start_with_bot(cx);
     turn_on(cx);
     let dir = tempfile::tempdir().unwrap();
@@ -1945,7 +2046,9 @@ fn a_message_from_the_phone_is_answered_by_the_acp_agent_of_the_pc(cx: &mut Test
 
 #[gpui_kit::test]
 fn the_runs_of_the_pc_are_listed_and_put_away_from_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let run = |id: &str, error: Value| {
         json!({"id": id, "kind": "track", "tasks": [{"id": "h2m9xw", "title": "w4n9zt"}], "at": 1,
             "error": error, "detail": "", "seen": error.is_null(),
@@ -1985,7 +2088,9 @@ fn the_runs_of_the_pc_are_listed_and_put_away_from_the_phone(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn what_the_ai_did_to_a_task_is_shown_and_undone_from_the_phone(cx: &mut TestAppContext) {
     use malakt_core::{track, TaskDraft};
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, _, _) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -2043,7 +2148,9 @@ fn what_the_ai_did_to_a_task_is_shown_and_undone_from_the_phone(cx: &mut TestApp
 #[gpui_kit::test]
 fn the_phone_asks_the_pc_to_read_the_times_of_a_pull_request_again(cx: &mut TestAppContext) {
     use malakt_core::{timing, TaskDraft};
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, _, _) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -2076,7 +2183,9 @@ fn the_phone_asks_the_pc_to_read_the_times_of_a_pull_request_again(cx: &mut Test
 
 #[gpui_kit::test]
 fn files_sent_from_the_phone_reach_the_bot_of_the_pc_and_stay_in_the_chat(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, said) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -2106,7 +2215,9 @@ fn files_sent_from_the_phone_reach_the_bot_of_the_pc_and_stay_in_the_chat(cx: &m
 
 #[gpui_kit::test]
 fn a_message_from_the_phone_is_answered_by_the_bot_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, said) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -2132,7 +2243,9 @@ fn a_message_from_the_phone_is_answered_by_the_bot_of_the_pc(cx: &mut TestAppCon
 fn a_comment_from_the_phone_is_answered_by_the_bot_of_the_pc_even_while_the_pc_is_locked(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let id = Arc::new(Mutex::new(String::new()));
     let task = id.clone();
     let answers = move |body: &Value, _: &dyn Fn(&str)| {
@@ -2192,7 +2305,9 @@ fn mind(bot: &str, chat: &str, more: Value) -> Value {
 
 #[gpui_kit::test]
 fn the_phone_shows_and_chooses_the_model_of_a_bot_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let used = Arc::new(Mutex::new(Vec::new()));
     let log = used.clone();
     let answers = move |body: &Value, on_text: &dyn Fn(&str)| {
@@ -2230,7 +2345,9 @@ fn the_phone_shows_and_chooses_the_model_of_a_bot_of_the_pc(cx: &mut TestAppCont
 #[cfg(unix)]
 #[gpui_kit::test]
 fn the_phone_turns_a_setting_of_the_model_of_the_pc_on(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_store, bot, _) = start_with_bot(cx);
     let dir = tempfile::tempdir().unwrap();
     let agent = add_acp_agent(cx, dir.path());
@@ -2261,7 +2378,9 @@ fn usage(bot: &str, chat: &str, how: &str) -> Value {
 
 #[gpui_kit::test]
 fn the_phone_shows_the_context_and_the_bill_of_a_chat_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let answers = |_: &Value, _: &dyn Fn(&str)| {
         let mut said = ended("名前はまだ無い");
         said["usage"] = json!({"input_tokens": 30_000, "output_tokens": 10_000});
@@ -2305,7 +2424,9 @@ fn talked(cx: &mut TestAppContext, bot: &str, items: Value) -> String {
 
 #[gpui_kit::test]
 fn the_phone_opens_a_file_of_a_chat_that_is_on_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (dir, bot, _) = start_with_bot(cx);
     turn_on(cx);
     let (kept, out) = (dir.path().join("q7xk2mvp"), dir.path().join("w4n9zt"));
@@ -2325,7 +2446,9 @@ fn the_phone_opens_a_file_of_a_chat_that_is_on_the_pc(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_phone_copies_the_resume_command_that_the_pc_runs(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, _) = start_with_bot(cx);
     turn_on(cx);
     let run = json!({"cli": "claude", "id": "q7xk2mvp", "shell": "/bin/sh", "dir": ""});
@@ -2350,7 +2473,9 @@ fn the_phone_copies_the_resume_command_that_the_pc_runs(cx: &mut TestAppContext)
 #[cfg(unix)]
 #[gpui_kit::test]
 fn the_phone_continues_an_agent_in_a_terminal_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (dir, _, _) = start_with_bot(cx);
     turn_on(cx);
     std::fs::write(dir.path().join("k7vh9p"), "echo \"m5zx82 $*\"\n").unwrap();
@@ -2381,7 +2506,9 @@ fn the_phone_continues_an_agent_in_a_terminal_of_the_pc(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn the_phone_shows_what_is_left_of_the_plan_of_an_agent_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, _) = start_with_bot(cx);
     turn_on(cx);
     let left = Arc::new(Mutex::new(0.6));
@@ -2413,7 +2540,9 @@ fn the_phone_shows_what_is_left_of_the_plan_of_an_agent_of_the_pc(cx: &mut TestA
 
 #[gpui_kit::test]
 fn a_phone_on_its_own_reads_the_plan_of_an_agent_from_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     cx.update(|cx| {
@@ -2432,7 +2561,9 @@ fn a_phone_on_its_own_reads_the_plan_of_an_agent_from_the_pc(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn the_phone_shows_why_the_pc_cannot_reach_a_local_server(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path().join("e6r9tb")).unwrap();
     malakt_core::lock::enable(&mut store).unwrap();
@@ -2504,7 +2635,9 @@ fn the_phone_shows_why_the_pc_cannot_reach_a_local_server(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn a_phone_that_only_looks_sees_the_model_and_leaves_it(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, _) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -2524,7 +2657,9 @@ fn a_phone_that_only_looks_sees_the_model_and_leaves_it(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn reading_the_model_does_not_tell_the_phone_to_read_again(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, _) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -2576,7 +2711,9 @@ fn says(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) -> bool {
 
 #[gpui_kit::test]
 fn the_window_adds_names_and_removes_a_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     passkey(cx);
     let window = sync(cx);
@@ -2620,7 +2757,9 @@ fn the_window_adds_names_and_removes_a_phone(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_door_stays_open_without_the_window_while_a_phone_is_registered(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     passkey(cx);
     assert!(!door(cx).on);
@@ -2653,7 +2792,9 @@ fn the_door_stays_open_without_the_window_while_a_phone_is_registered(cx: &mut T
 
 #[gpui_kit::test]
 fn no_keeps_the_phone_out_and_closing_the_window_takes_back_the_code(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let window = sync(cx);
@@ -2676,7 +2817,9 @@ fn no_keeps_the_phone_out_and_closing_the_window_takes_back_the_code(cx: &mut Te
 
 #[gpui_kit::test]
 fn a_pc_without_the_lock_turns_it_on_first_and_goes_on_to_the_code(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let reach = Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])]));
     start_unlocked(
         cx,
@@ -2696,7 +2839,9 @@ fn a_pc_without_the_lock_turns_it_on_first_and_goes_on_to_the_code(cx: &mut Test
 
 #[gpui_kit::test]
 fn a_locked_pc_neither_opens_the_window_nor_says_yes(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     passkey(cx);
     turn_on(cx);
@@ -2726,7 +2871,9 @@ fn a_locked_pc_neither_opens_the_window_nor_says_yes(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_window_says_when_there_is_no_network_and_looks_again(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let here = Arc::new(Mutex::new(Vec::<IpAddr>::new()));
     let seen = here.clone();
     start_on(
@@ -2765,7 +2912,9 @@ impl KeyStore for ClosedKeys {
 
 #[gpui_kit::test]
 fn the_window_says_in_one_line_why_the_phone_cannot_connect(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let reach = Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])]));
     let store = Store::open_in_memory().unwrap();
     start_on(cx, store, Arc::new(ClosedKeys), reach);
@@ -2778,7 +2927,9 @@ fn the_window_says_in_one_line_why_the_phone_cannot_connect(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn tailscale_is_not_shown_where_it_is_not_there(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let window = sync(cx);
@@ -2787,7 +2938,9 @@ fn tailscale_is_not_shown_where_it_is_not_there(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn tailscale_starts_off_and_one_switch_tells_its_address_to_every_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     with_tailscale(cx);
     turn_on(cx);
     let window = sync(cx);
@@ -2812,7 +2965,9 @@ fn tailscale_starts_off_and_one_switch_tells_its_address_to_every_phone(cx: &mut
 
 #[gpui_kit::test]
 fn a_locked_pc_goes_on_working_for_the_phones_and_stays_locked(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     make_task(cx, "吾輩は猫である");
     let phone = Synced::joined(cx);
@@ -2841,7 +2996,9 @@ fn a_locked_pc_goes_on_working_for_the_phones_and_stays_locked(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn a_command_of_the_phone_goes_on_while_the_pc_is_locked(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let bot = Bot::joined(cx);
@@ -2859,7 +3016,9 @@ fn a_command_of_the_phone_goes_on_while_the_pc_is_locked(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn a_phone_joins_with_the_sixteen_letters_typed_in(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     code(cx);
@@ -2885,7 +3044,9 @@ fn a_phone_joins_with_the_sixteen_letters_typed_in(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn wrong_letters_typed_again_and_again_make_a_new_code(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     code(cx);
@@ -2908,7 +3069,9 @@ fn wrong_letters_typed_again_and_again_make_a_new_code(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn the_window_opens_from_the_settings_and_from_a_profile(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     let base = tempfile::tempdir().unwrap();
     let work = profiles::add(base.path(), "w5hk8d").unwrap();
@@ -2955,7 +3118,9 @@ fn the_window_opens_from_the_settings_and_from_a_profile(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn the_sync_window_stays_inside_its_round_corners(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     turn_on(cx);
     let window = sync(cx);
@@ -3003,7 +3168,9 @@ fn asked_on_the_phone(cx: &mut TestAppContext, ear: &Ear) -> Code {
 
 #[gpui_kit::test]
 fn a_phone_chosen_from_the_list_of_tailscale_joins_after_yes_on_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     with_tailscale(cx);
     own_phone(cx);
     turn_on(cx);
@@ -3101,7 +3268,9 @@ impl Here {
 
 #[gpui_kit::test]
 fn a_terminal_on_the_same_pc_works_without_the_door_and_follows_the_lock(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     make_task(cx, "吾輩は猫である。");
     let mut here = Here::opened(cx);
@@ -3127,7 +3296,9 @@ fn a_terminal_on_the_same_pc_works_without_the_door_and_follows_the_lock(cx: &mu
 
 #[gpui_kit::test]
 fn a_connected_phone_is_shown_the_skills_in_the_folders_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join(".claude/skills/q7xk2m");
@@ -3148,7 +3319,9 @@ fn a_connected_phone_is_shown_the_skills_in_the_folders_of_the_pc(cx: &mut TestA
 
 #[gpui_kit::test]
 fn a_message_from_a_terminal_on_the_same_pc_is_answered_by_the_bot(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, said) = start_with_bot(cx);
     let mut here = Here::opened(cx);
     let chat = malakt_core::new_id();
@@ -3197,7 +3370,9 @@ fn said_in(cx: &mut TestAppContext, chat: &str) -> Vec<(String, String)> {
 fn a_message_sent_from_the_phone_while_the_bot_thinks_joins_the_running_answer(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_store, dir, bot, mut here) = start_waiting(cx);
     let (asked, gate) = (dir.path().join("asked"), dir.path().join("gate"));
     let front = cx.update(|cx| ai::shared(cx).read(cx).chat_id().to_owned());
@@ -3242,7 +3417,9 @@ fn a_message_sent_from_the_phone_while_the_bot_thinks_joins_the_running_answer(
 
 #[gpui_kit::test]
 fn a_file_sent_alone_while_the_bot_thinks_waits_in_a_row_of_its_own(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_store, _dir, bot, mut here) = start_waiting(cx);
     let chat = malakt_core::new_id();
     let mut say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
@@ -3283,7 +3460,9 @@ fn a_file_sent_alone_while_the_bot_thinks_waits_in_a_row_of_its_own(cx: &mut Tes
 
 #[gpui_kit::test]
 fn a_waiting_message_is_sent_now_or_taken_back_from_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_store, _dir, bot, mut here) = start_waiting(cx);
     let chat = malakt_core::new_id();
     let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
@@ -3325,7 +3504,9 @@ fn a_waiting_message_is_sent_now_or_taken_back_from_the_phone(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn a_bot_that_only_reacts_is_seen_on_the_phone_at_once(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let answers = |_: &Value, _: &dyn Fn(&str)| {
         json!({"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "r1",
             "name": "react_to_message", "input": {"emoji": "👍"}}]})
@@ -3353,7 +3534,9 @@ fn a_bot_that_only_reacts_is_seen_on_the_phone_at_once(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn a_reaction_from_the_phone_is_kept_by_the_pc_and_heard_by_the_bot(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, said) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -3392,7 +3575,9 @@ fn a_reaction_from_the_phone_is_kept_by_the_pc_and_heard_by_the_bot(cx: &mut Tes
 fn a_message_rewritten_on_the_phone_is_answered_again_by_the_bot_of_the_pc(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, said) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -3425,7 +3610,9 @@ fn a_message_rewritten_on_the_phone_is_answered_again_by_the_bot_of_the_pc(
 
 #[gpui_kit::test]
 fn a_thread_started_on_the_phone_is_kept_and_continued_by_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, said) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -3469,7 +3656,9 @@ fn a_thread_started_on_the_phone_is_kept_and_continued_by_the_pc(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn a_message_from_the_phone_follows_the_rules_of_its_workspace(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, said) = start_with_bot(cx);
     let space = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -3514,7 +3703,9 @@ fn a_message_from_the_phone_follows_the_rules_of_its_workspace(cx: &mut TestAppC
 fn a_message_from_the_phone_reaches_the_bot_with_the_same_words_as_one_from_the_pc(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, _, said) = start_with_bot(cx);
     let bot = cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap().id);
     let mut here = Here::opened(cx);
@@ -3549,7 +3740,9 @@ fn a_message_from_the_phone_reaches_the_bot_with_the_same_words_as_one_from_the_
 
 #[gpui_kit::test]
 fn a_chat_deleted_on_the_phone_does_not_come_back_on_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, bot, _said) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -3593,7 +3786,9 @@ fn a_chat_deleted_on_the_phone_does_not_come_back_on_the_pc(cx: &mut TestAppCont
 fn a_locked_pc_keeps_the_result_of_a_command_from_a_terminal_until_it_is_unlocked(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let dir = start_on_disk(cx);
     let go = dir.path().join("n4rj9w");
     let mut here = Here::opened(cx);
@@ -3628,7 +3823,9 @@ fn a_locked_pc_keeps_the_result_of_a_command_from_a_terminal_until_it_is_unlocke
 
 #[gpui_kit::test]
 fn closing_the_app_ends_the_commands_of_a_terminal(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let here = Here::opened(cx);
     let mut run = tool("c5", "run_shell", json!({"command": "sleep 60"}));
@@ -3643,7 +3840,9 @@ fn closing_the_app_ends_the_commands_of_a_terminal(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_terminal_reaches_the_app_through_the_door_with_its_token(cx: &mut TestAppContext) {
     use malakt_core::door;
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let dir = start_on_disk(cx);
     make_task(cx, "吾輩は猫である。");
     let db = dir.path().join("q7xk2mvp");
@@ -3681,7 +3880,9 @@ fn a_terminal_reaches_the_app_through_the_door_with_its_token(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn a_terminal_hears_the_confirmation_and_the_text_while_the_bot_answers(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let task = Arc::new(Mutex::new(String::new()));
     let doomed = task.clone();
     let answers = move |_: &Value, _: &dyn Fn(&str)| {
@@ -3765,29 +3966,55 @@ fn another(row: &Value) -> Option<String> {
 }
 
 #[gpui_kit::test]
-fn every_setting_shown_on_the_phone_for_the_pc_changes_and_stays_changed(cx: &mut TestAppContext) {
-    let _one = alone();
+fn every_odd_setting_shown_on_the_phone_for_the_pc_changes_and_stays_changed(
+    cx: &mut TestAppContext,
+) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    settings_shown_on_the_phone_change_and_stay_changed(cx, 0);
+}
+
+#[gpui_kit::test]
+fn every_even_setting_shown_on_the_phone_for_the_pc_changes_and_stays_changed(
+    cx: &mut TestAppContext,
+) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    settings_shown_on_the_phone_change_and_stay_changed(cx, 1);
+}
+
+fn settings_shown_on_the_phone_change_and_stay_changed(cx: &mut TestAppContext, from: usize) {
     let _dir = start_on_disk(cx);
     let phone = Synced::joined(cx);
     let home = std::path::Path::new(&phone.path).with_file_name("data.sqlite3");
     let own = Store::open(&home).unwrap();
     let locks_after = malakt_core::lock::phone_auto_after(&own).unwrap();
     drop(own);
+    let named = |rows: &[Value], id: &str| rows.iter().find(|row| row["id"] == id).cloned();
     let before = settings(&phone, cx);
+    let mut now = before.clone();
     let mut tried = Vec::new();
-    for row in &before {
-        let id = row["id"].as_str().unwrap();
-        let shown = setting(&phone, cx, id);
+    let here: Vec<&str> = before
+        .iter()
+        .skip(from)
+        .step_by(2)
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    for &id in &here {
+        let shown = named(&now, id).unwrap_or_else(|| panic!("{id} が出ていません"));
         let Some(next) = another(&shown).filter(|_| id != "AiCatchOs" && id != "DoneOn") else {
             continue;
         };
         put(&phone, cx, &shown, &next).unwrap_or_else(|e| panic!("{id}: {e}"));
-        let after = settings(&phone, cx);
-        if let Some(after) = after.iter().find(|row| row["id"] == id) {
+        now = settings(&phone, cx);
+        if let Some(after) = named(&now, id) {
             assert_eq!(after["value"], json!(next), "{id}");
         }
         if ["AppNameShown", "AiWatch"].contains(&id) {
             put(&phone, cx, &shown, shown["value"].as_str().unwrap()).unwrap();
+            now = settings(&phone, cx);
         }
         tried.push(id.to_owned());
     }
@@ -3809,28 +4036,41 @@ fn every_setting_shown_on_the_phone_for_the_pc_changes_and_stays_changed(cx: &mu
         "Density",
         "AutoLock",
     ] {
-        assert!(tried.contains(&id.to_owned()), "{id} を試していません");
+        assert!(before.iter().any(|row| row["id"] == id), "{id}");
+        assert_eq!(tried.contains(&id.to_owned()), here.contains(&id), "{id}");
     }
     cx.update(|cx| {
         let shared = ai::shared(cx);
         let ai = shared.read(cx);
-        assert!(ai.auto_run && ai.browser_links && ai.slack_browser);
-        assert!(!ai.arrange && !ai.track);
-        assert_eq!(ai.watch.instruction, "吾輩は猫である");
         let store = &db::shared(cx).read(cx).store;
-        assert!(store.setting("density").unwrap().is_some());
-        assert!(store.workspace_prefs().unwrap().new_first);
+        for (id, now) in [
+            ("AiAutoRun", ai.auto_run),
+            ("AiBrowserLinks", ai.browser_links),
+            ("AiSlackBrowser", ai.slack_browser),
+            ("AiArrange", !ai.arrange),
+            ("AiTrack", !ai.track),
+            (
+                "AiWatchInstruction",
+                ai.watch.instruction == "吾輩は猫である",
+            ),
+            ("Density", store.setting("density").unwrap().is_some()),
+            ("WorkspaceFirst", store.workspace_prefs().unwrap().new_first),
+        ] {
+            assert_eq!(now, here.contains(&id), "{id}");
+        }
     });
     let own = Store::open(&home).unwrap();
     assert_eq!(own.setting("density").unwrap(), None);
     let after = malakt_core::lock::phone_auto_after(&own).unwrap();
-    assert_ne!(after, locks_after);
+    assert_eq!(after != locks_after, here.contains(&"AutoLock"));
     assert_eq!(own.setting("ai.auto_run").unwrap(), None);
 }
 
 #[gpui_kit::test]
 fn the_phone_shows_the_settings_of_the_pc_with_the_defaults_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let phone = Synced::joined(cx);
     let (on, words) = cx.update(|cx| {
@@ -3865,7 +4105,9 @@ fn the_phone_shows_the_settings_of_the_pc_with_the_defaults_of_the_pc(cx: &mut T
 
 #[gpui_kit::test]
 fn files_go_between_the_phone_and_the_pc_in_both_directions(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     make_task(cx, "吾輩は猫である");
     let phone = Synced::joined(cx);
@@ -3902,7 +4144,9 @@ fn files_go_between_the_phone_and_the_pc_in_both_directions(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn an_icon_added_on_the_pc_becomes_the_icon_of_the_app_on_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let phone = Synced::joined(cx);
     let drawn = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path d="M0 0h2v2H0z"/></svg>"#;
@@ -3921,7 +4165,9 @@ fn an_icon_added_on_the_pc_becomes_the_icon_of_the_app_on_the_phone(cx: &mut Tes
 
 #[gpui_kit::test]
 fn the_terminal_the_tickets_and_the_notices_of_the_phone_reach_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     make_task(cx, "吾輩は猫である");
     let phone = Synced::joined(cx);
@@ -3971,7 +4217,9 @@ fn the_terminal_the_tickets_and_the_notices_of_the_phone_reach_the_pc(cx: &mut T
 
 #[gpui_kit::test]
 fn the_check_of_github_asked_on_the_phone_runs_on_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let phone = Synced::joined(cx);
     let read = |cx: &mut TestAppContext| {
@@ -3990,7 +4238,9 @@ fn the_check_of_github_asked_on_the_phone_runs_on_the_pc(cx: &mut TestAppContext
 fn a_phone_that_may_edit_reaches_every_setting_and_one_that_may_only_look_does_not(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let phone = Synced::joined(cx);
     let ids = |rows: Vec<Value>| -> Vec<String> {
@@ -4061,7 +4311,9 @@ fn serving(cx: &mut TestAppContext) -> (tempfile::TempDir, Arc<MemoryKeys>, Sync
 
 #[gpui_kit::test]
 fn a_key_is_shown_changed_and_deleted_from_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, keys, phone) = serving(cx);
     let claude = malakt_ai::Provider::Claude;
     choose_service(&phone, cx, "claude");
@@ -4076,7 +4328,9 @@ fn a_key_is_shown_changed_and_deleted_from_the_phone(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_sign_in_made_on_the_phone_is_used_by_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, keys, phone) = serving(cx);
     choose_service(&phone, cx, "chatgpt");
     assert!(!settings(&phone, cx).iter().any(|row| row["id"] == "AiKey"));
@@ -4101,7 +4355,9 @@ fn a_sign_in_made_on_the_phone_is_used_by_the_pc(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_service_is_added_named_and_deleted_from_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, _keys, phone) = serving(cx);
     choose_service(&phone, cx, "add");
     let row = setting(&phone, cx, "AiCustom");
@@ -4122,7 +4378,9 @@ fn a_service_is_added_named_and_deleted_from_the_phone(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn the_servers_of_the_pc_are_searched_again_and_chosen_from_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path().join("e6r9tb")).unwrap();
     malakt_core::lock::enable(&mut store).unwrap();
@@ -4183,7 +4441,9 @@ fn the_servers_of_the_pc_are_searched_again_and_chosen_from_the_phone(cx: &mut T
 
 #[gpui_kit::test]
 fn choosing_a_service_tells_its_settings_in_the_same_answer(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, keys, phone) = serving(cx);
     keys.set(malakt_ai::Provider::Local, "t4hz9wqm").unwrap();
     choose_service(&phone, cx, "local");
@@ -4207,7 +4467,9 @@ fn choosing_a_service_tells_its_settings_in_the_same_answer(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn a_key_is_kept_for_the_service_of_the_chat_that_shows_it(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, keys, phone) = serving(cx);
     let bot = cx.update(|cx| {
         let main = ai::shared(cx).update(cx, |s, cx| s.main_bot(cx).unwrap());
@@ -4225,7 +4487,9 @@ fn a_key_is_kept_for_the_service_of_the_chat_that_shows_it(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn the_shells_and_the_server_of_the_pc_are_chosen_from_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, _keys, phone) = serving(cx);
     let row = setting(&phone, cx, "AiShell");
     assert_eq!(row["value"], "");
@@ -4235,7 +4499,9 @@ fn the_shells_and_the_server_of_the_pc_are_chosen_from_the_phone(cx: &mut TestAp
     assert_eq!(setting(&phone, cx, "AiShell")["value"], "r8");
     change(&phone, cx, "AiShell", "").unwrap();
     assert_eq!(terms(cx, |t| t.ai_profile.clone()), None);
-    choose_service(&phone, cx, "acp-claude");
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_acp_agent(cx, dir.path());
+    choose_service(&phone, cx, agent.as_str());
     assert_eq!(setting(&phone, cx, "AiAgentShell")["value"], "");
     change(&phone, cx, "AiAgentShell", "r8").unwrap();
     assert_eq!(setting(&phone, cx, "AiAgentShell")["value"], "r8");
@@ -4248,7 +4514,9 @@ fn the_shells_and_the_server_of_the_pc_are_chosen_from_the_phone(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn the_settings_of_the_app_on_the_pc_are_changed_from_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (dir, _keys, phone) = serving(cx);
     let rules = |cx: &mut TestAppContext| {
         cx.update(|cx| malakt_mahoz::downloads::shared(cx).read(cx).rules.clone())
@@ -4282,7 +4550,9 @@ fn the_settings_of_the_app_on_the_pc_are_changed_from_the_phone(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn a_synced_profile_shows_every_setting_a_profile_of_the_phone_shows(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, _keys, phone) = serving(cx);
     let ids = |rows: Vec<Value>| {
         let ids = rows.iter().filter_map(|row| row["id"].as_str());
@@ -4318,7 +4588,9 @@ fn plugin(command: &str, values: Value) -> Value {
 
 #[gpui_kit::test]
 fn the_plugins_of_the_pc_are_used_and_managed_from_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let shelf = dir.path().join("w8r3kd");
     let other = dir.path().join("k92cvb");
@@ -4461,7 +4733,9 @@ fn with_calendars(cx: &mut TestAppContext) -> Arc<MemorySecrets> {
 
 #[gpui_kit::test]
 fn the_phone_hears_when_an_account_of_a_workspace_cannot_sync(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, _bot, _) = start_with_bot(cx);
     with_calendars(cx);
     turn_on(cx);
@@ -4487,7 +4761,9 @@ fn the_phone_hears_when_an_account_of_a_workspace_cannot_sync(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn an_account_of_a_calendar_is_added_changed_and_removed_from_the_phone(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, _bot, _) = start_with_bot(cx);
     let secrets = with_calendars(cx);
     turn_on(cx);
@@ -4523,7 +4799,9 @@ fn an_account_of_a_calendar_is_added_changed_and_removed_from_the_phone(cx: &mut
 
 #[gpui_kit::test]
 fn the_phone_starts_and_stops_the_http_door_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let (_dir, _bot, _) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
@@ -4547,7 +4825,9 @@ fn the_phone_starts_and_stops_the_http_door_of_the_pc(cx: &mut TestAppContext) {
 fn a_page_of_a_synced_profile_sends_from_the_pc_with_the_certificates_there(
     cx: &mut TestAppContext,
 ) {
-    let _one = alone();
+    if ran_in_its_own_process() {
+        return;
+    }
     let _dir = start_on_disk(cx);
     let phone = Synced::joined(cx);
     let made = json!({"op": "act", "act": "new_artifact", "task": null, "kind": "markdown",
