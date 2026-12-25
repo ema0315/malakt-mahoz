@@ -10,8 +10,25 @@ enum NavigationTest {
         let hand = Hand(window, m)
         for (name, step) in hand.steps {
             hand.say("Step \(name)")
+            let began = Date()
             do { try await step() } catch { hand.flaw("\(name): \(error.localizedDescription)") }
             await hand.rest()
+            hand.timed(name, Date().timeIntervalSince(began))
+        }
+        var tests: [(String, @MainActor () async throws -> Void)] = []
+        do { tests = try await hand.tests() } catch { hand.flaw("tests: \(error.localizedDescription)") }
+        for (name, test) in tests {
+            hand.say("Test \(name)")
+            let began = Date()
+            var ready = began
+            do {
+                try await hand.fresh()
+                ready = Date()
+                try await test()
+            } catch { hand.flaw("\(name): \(error.localizedDescription)") }
+            await hand.rest()
+            hand.say(String(format: "New profile %.2f", ready.timeIntervalSince(began)))
+            hand.timed(name, Date().timeIntervalSince(began))
         }
         hand.finish()
     }
@@ -19,6 +36,7 @@ enum NavigationTest {
 
 @MainActor enum Drawn {
     static var counts: [String: Int] = [:]
+    static var calls = 0
 
     static func count(_ name: String) { counts[name, default: 0] += 1 }
 }
@@ -54,12 +72,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private let window: UIWindow
     private let m: Mobile
     private var flaws: [String] = []
+    private var times: [(name: String, seconds: Double)] = []
     private var key = ""
     private var space = ""
     private var bot = ""
     private var task = ""
     private var late = ""
     private var part = ""
+    private var pressed: Set<String> = []
 
     init(_ window: UIWindow, _ m: Mobile) {
         self.window = window
@@ -68,19 +88,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     var steps: [(String, @MainActor () async throws -> Void)] {
         [
-            ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier), ("pages", pages), ("conditions", conditions), ("forward", forward), ("columns", columns), ("panes", panes), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("undo", undo), ("tracked", tracked), ("whole", whole), ("notices", notices),
-            ("artifacts", artifacts), ("history", history), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("offering", offering), ("reacting", reacting), ("shortcut", shortcut), ("checks", checks), ("incoming", incoming),
+            ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier),
+            ("artifacts", artifacts), ("service", serve), ("checks", checks), ("incoming", incoming),
             ("pcs", pcs), ("pc-bot", pcBot),
-            ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
-            ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
-            ("lock", lock), ("form", form), ("leaving", leaving), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("faults", faults), ("answers", answers),
+            ("calendar", calendar),
         ]
     }
 
     private func hold(_ tag: String) async {
         await seek(tag)
         button(tag)?.fireHold()
-        await pause(0.3)
+        await settle()
     }
 
     func say(_ text: String) {
@@ -97,7 +115,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         save(shot(), "flaw-\(flaws.count)")
     }
 
+    func timed(_ name: String, _ seconds: Double) {
+        times.append((name, seconds))
+        say(String(format: "Took %.2f %@", seconds, name))
+    }
+
     func finish() -> Never {
+        let long = times.filter { $0.seconds >= 3 }.sorted { $0.seconds > $1.seconds }
+        say("Navigation times: \(times.count) steps, \(long.count) of 3 seconds or more")
+        for (name, seconds) in long { say(String(format: "  %.2f %@", seconds, name)) }
         guard flaws.isEmpty else {
             say("Navigation test failed: \(flaws.joined(separator: " / "))")
             exit(1)
@@ -119,15 +145,43 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     @discardableResult
     private func wait(_ label: String, _ seconds: Int = 10, _ passed: () async -> Bool) async -> Bool {
-        for _ in 0..<((flaws.count > 8 ? min(seconds, 2) : seconds) * 10) {
+        let end = Date(timeIntervalSinceNow: Double(flaws.count > 8 ? min(seconds, 2) : seconds))
+        repeat {
             if await passed() { return true }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
+            await pause(0.016)
+        } while Date() < end
         flaw(label)
         return false
     }
 
     private func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+
+    private func outline() -> Int {
+        var made = Hasher()
+        func add(_ layer: CALayer) {
+            made.combine(layer.position.x)
+            made.combine(layer.position.y)
+            made.combine(layer.bounds.origin.x)
+            made.combine(layer.bounds.origin.y)
+            made.combine(layer.bounds.width)
+            made.combine(layer.bounds.height)
+            made.combine(layer.opacity)
+            for part in layer.sublayers ?? [] { add(part) }
+        }
+        add(window.layer.presentation() ?? window.layer)
+        return made.finalize()
+    }
+
+    private func settle(_ limit: Double = 0.3) async {
+        let end = Date(timeIntervalSinceNow: limit)
+        var (seen, calm) = (outline(), 0)
+        while calm < 4, Date() < end {
+            await pause(0.016)
+            let now = outline()
+            calm = now == seen && Drawn.calls == 0 ? calm + 1 : 0
+            seen = now
+        }
+    }
 
     private func views(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap { views($0) } }
 
@@ -184,11 +238,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func seek(_ tag: String, _ seconds: Int = 10) async {
-        var tries = 0
+        var next = Date(timeIntervalSinceNow: 0.4)
         let found = await wait("touch \(tag)", seconds) {
-            tries += 1
             guard let view = button(tag) else {
-                if tries % 5 == 0 { hunt() }
+                if Date() >= next {
+                    hunt()
+                    next = Date(timeIntervalSinceNow: 0.2)
+                }
                 return false
             }
             if !reachable(view) { reveal(view) }
@@ -212,27 +268,27 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func tap(_ tag: String, _ seconds: Int = 10) async {
         await seek(tag, seconds)
         button(tag)?.fire()
-        await pause(0.3)
+        await settle()
     }
 
     private func enter(_ tag: String, _ text: String, done: Bool = false) async {
         guard await wait("type into \(tag)", 10, { field(tag) != nil }) else { return }
         if let view = field(tag), !reachable(view) {
             reveal(view)
-            await pause(0.3)
+            await settle()
         }
         field(tag)?.becomeFirstResponder()
-        await pause(0.3)
+        await settle()
         if let view = field(tag) as? UITextField {
             view.text = text
             view.sendActions(for: .editingChanged)
-            await pause(0.2)
+            await settle(0.2)
             if done { _ = view.delegate?.textFieldShouldReturn?(view) }
         } else if let view = field(tag) as? UITextView {
             view.text = text
             view.delegate?.textViewDidChange?(view)
         }
-        await pause(0.3)
+        await settle()
     }
 
     private func compose(_ tag: String, _ text: String) async {
@@ -240,7 +296,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         guard let view = field(tag) as? UITextView else { return flaw("type into \(tag)") }
         view.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0))
         view.delegate?.textViewDidChange?(view)
-        await pause(0.3)
+        await settle()
         check(view.markedTextRange != nil && view.text == text, "words being converted in \(tag)")
     }
 
@@ -266,9 +322,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func capture(_ name: String) async {
+        let wrote = UIResponder.writing != nil
         dismissKeyboard()
         m.layers.hush()
-        await pause(0.9)
+        if wrote { await pause(0.5) }
+        await settle(wrote ? 0.4 : 0.9)
         ends(name)
         let folder = FileManager.default.temporaryDirectory
         let made = folder.appendingPathComponent("screen-\(name).png")
@@ -291,12 +349,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func scroll(_ part: CGFloat) async {
         guard let page = longest else { return flaw("page to scroll") }
         slide(page) { _, end in end * part }
-        await pause(0.4)
+        await settle(0.4)
     }
 
     private func back() async {
         m.layers.back()
-        await pause(0.4)
+        await settle(0.4)
     }
 
     @discardableResult
@@ -356,6 +414,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("task title") { await sheet(m.window.task).text("title") == first }
         task = m.window.task
         guard !task.isEmpty else { throw Failure("task") }
+        try await furnish()
+        await enter("composer", first)
+        await tap("comment-send")
+        await wait("comment") { line(await sheet(task).rows("timeline")).contains(first) }
+        let shown = await sheet(task)
+        check(shown.text("title") == first && shown.obj("status").selfID == "in_process", "edited task")
+    }
+
+    private func furnish() async throws {
         try await act("description", ["id": task, "text": "## \(second)\n\n- \(first)\n- \(third)\n\n`r7a5s4`"])
         try await act("status", ["id": task, "status": "in_process"])
         try await act("priority", ["id": task, "value": 1])
@@ -377,11 +444,1904 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let review = try await act("comment", ["id": task, "body": third, "review": true]).selfID
         try await act("comment", ["id": task, "body": second, "reply": review])
         try await m.load()
-        await enter("composer", first)
-        await tap("comment-send")
-        await wait("comment") { line(await sheet(task).rows("timeline")).contains(first) }
-        let shown = await sheet(task)
-        check(shown.text("title") == first && shown.obj("status").selfID == "in_process", "edited task")
+    }
+
+    func fresh() async throws {
+        let left = key
+        m.layers.hush()
+        m.sorting = false
+        key = UUID().uuidString
+        try await m.change(key, "k6cs3n")
+        m.forgetProfile(left)
+        try await act("theme", ["value": "light"])
+        space = try await act("new_workspace").selfID
+        try await act("rename_workspace", ["id": space, "text": "m5zx82"])
+        bot = try await act("new_bot").selfID
+        try await act("rename_bot", ["id": bot, "text": "5bep7f"])
+        task = try await act("add_task", ["scope": space, "title": first]).selfID
+        try await furnish()
+        m.window.go(Place("list", space))
+        await wait("list of the new profile") { m.profile == key && window.traitCollection.userInterfaceStyle == .light && button("task:" + task) != nil }
+    }
+
+    func tests() async throws -> [(String, @MainActor () async throws -> Void)] {
+        var made: [(String, @MainActor () async throws -> Void)] = [
+            ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
+            ("hidden column", hiddenColumn), ("resolved review", resolvedReview), ("list search", listSearch), ("stats", statsPage),
+            ("pane in this window", paneHere), ("pane of the chats", paneChats),
+            ("dock without typing", dockUntyped), ("dock stops", dockStops), ("dock menu", dockMenu), ("dock sync", dockSync), ("dock task", dockTask), ("dock keyboard", dockKeyboard),
+            ("dock terminal", dockTerminal), ("sort stops", sortStops), ("sort new bot", sortBot), ("sort names", sortNames), ("sort by moving", sortMoves), ("sort beside", sortBeside),
+            ("sort page", sortPage), ("earlier pins", earlierPins), ("every stop", everyStop), ("dock window", dockWindow), ("dock choices", dockChoices), ("dock home off", dockHomeOff),
+            ("pinned rows", pinnedRows), ("pin taken off", pinOff), ("bots all pinned", pinnedAll),
+            ("detail top", detailTop), ("detail middle", detailMiddle), ("detail end", detailEnd), ("detail status", detailStatus), ("detail due", detailDue), ("detail history", detailHistory),
+            ("undo bot", undoBot), ("undo file", undoFile), ("open picture", openPicture), ("undo by the menu", { [self] in try await undoStatus { m.headerMenu(.zero) } }),
+            ("undo by the key", { [self] in try await undoStatus { m.shortcut("元に戻す") } }), ("rows upside down", rowsTurned), ("pick every row", pickAll), ("redo", redo),
+            ("notice page", noticePage), ("notice row", noticeRow), ("pressed notification", noticePressed), ("notification behind the lock", noticeLocked),
+            ("timer", { [self] in try await clockPage("timer", "running") }), ("pomodoro", { [self] in try await clockPage("pomodoro", "active") }), ("worked time", clockTip), ("clock sounds", clockSounds),
+            ("settings pages", settingsPages), ("settings scroll", settingsScroll), ("settings search", settingsSearch),
+            ("saved theme", themeSaved), ("scene", scenePage), ("text zoom", textZoom),
+            ("smaller text", { [self] in try await zoomStep("縮小", "110") }), ("fonts", fonts), ("larger text", { [self] in try await zoomStep("拡大", "125") }),
+            ("key name", keyName), ("key hours", keyHours), ("key expiry", keyExpiry), ("key days", keyDays), ("key revoked", keyRevoked), ("keyless rule", keylessRule),
+            ("changed key", keyChanged), ("keys to go", keyGoes),
+            ("tab choices", tabChoices), ("new tab", tabNew), ("menu pull", tabPulls), ("tab name", tabNames), ("restored tabs", tabsRestored),
+            ("short pull of a picked list", pullPicked), ("short pull", pullShort), ("pull back", pullBack), ("flick forward", pullFlick), ("flick cancels", pullCancelled),
+            ("short pull of a dialog", dialogShort), ("dialog pull", dialogPull),
+            ("window in the menu", menuWindow), ("window chosen", menuWindowChosen), ("window closed", menuWindowClosed), ("window from the menu", menuWindowNew),
+            ("star", starred), ("light glass", lightGlass), ("dark theme", darkTheme), ("dark home", darkHome), ("dark detail", darkDetail), ("dark chat", darkChat), ("dark settings", darkSettings),
+            ("form behind the lock", form), ("short leave", leaveShort), ("long leave", leaveLong), ("lock by hand", leaveByHand), ("lock of another profile", leaveProfile),
+            ("key of a service", bare), ("automatic update", autoUpdate), ("work in the app", pulseOnce),
+            ("conditions", conditions), ("forward", forward), ("columns", columns), ("glass", glass), ("quote", quote), ("tracked", tracked), ("history", history),
+            ("sync", sync), ("calendars", calendars), ("faults", faults),
+            ("model of a bot", chatModel), ("answer", chatAnswer), ("chats", chatList), ("steady chat", chatSteady), ("converted words", chatConverted),
+            ("mark of running alone", chatAuto), ("settings of a bot", chatSettings), ("routine", chatRoutine), ("buttons while thinking", heldButtons), ("message taken back", heldTakenBack),
+            ("message sent now", heldNow), ("new chat while thinking", heldBehind), ("message in its own thread", heldApart), ("menu to attach", attachMenu), ("attached files", attachedFiles),
+            ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
+            ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
+            ("end of a long chat", longChat), ("thread", threaded), ("first message", firstMessage), ("answer being written", writing), ("models of chats", modelsOfChats),
+            ("words to select", selectWords), ("group of services", serviceGroup), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
+            ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
+            ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
+            ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
+            ("lock", lock), ("profiles", profiles),
+            ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen),
+        ]
+        for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
+            made.append(("still dock on \(place.kind)", { [self] in try await dockStill(place.kind == "bot" ? Place("bot", bot) : place) }))
+        }
+        for row in dockRows().map(\.0) { made.append(("dock row \(row)", { [self] in try await dockRow(row) })) }
+        for count in 1...3 { made.append(("pinned bot \(count)", { [self] in try await pinnedBot(count) })) }
+        for name in pageNames { made.append(("settings \(name)", { [self] in try await settingsPage(name) })) }
+        for (section, control) in [("AiBots", "bot-add"), ("People", "person-add"), ("Sync", "peer-scope"), ("Lock", "lock:on"), ("Plugins", "plugins-reload")] {
+            made.append(("settings at \(section)", { [self] in
+                m.settings(section)
+                await seek(control)
+            }))
+        }
+        for (x, y) in [(CGFloat(22), CGFloat(0)), (0, 18), (0, -18)] { made.append(("bin pressed at \(x), \(y)", { [self] in try await binPressed(x, y) })) }
+        for section in try await m.read(screen("settings", ["q": ""])).rows("pages").flatMap({ $0.rows("sections") }).map(\.selfID) {
+            made.append(("press \(section)", { [self] in try await press(section) }))
+        }
+        return made + [("pressed settings", pressedEnough), ("basis of the stats", statsBasis)]
+    }
+
+    private func menuPage() async throws {
+        await tap("メニュー")
+        await wait("menu") { m.window.menu }
+        await capture("menu")
+    }
+
+    private func menuEnd() async throws {
+        await tap("メニュー")
+        await wait("menu") { m.window.menu }
+        let root = window.rootViewController
+        root?.additionalSafeAreaInsets.top = 420
+        await settle(0.7)
+        await tap("bot:" + bot)
+        await wait("last row of the menu") { m.window.place.kind == "bot" }
+        root?.additionalSafeAreaInsets.top = 0
+    }
+
+    private func homePage() async throws {
+        await tap("メニュー")
+        await tap("ホーム")
+        await wait("home") { m.window.place == Place() }
+        await seek("card:" + space)
+        let card = button("card:" + space).map { $0.convert($0.bounds, to: window) } ?? .zero
+        check(card.width > 0 && abs(card.minX - (window.bounds.width - card.maxX)) < 1.5, "room beside the card \(card)")
+        await capture("home")
+        plain("one colour behind the home page")
+        shaded(card, "shadow under the card")
+        await seek("due:" + task)
+    }
+
+    private func listPage() async throws {
+        m.window.go(Place())
+        await tap("card:" + space)
+        await wait("list") { m.window.place == Place("list", space) }
+        await capture("list")
+        await seek("task:" + task)
+    }
+
+    private func newestComment() async throws {
+        await tap("comments:" + task)
+        await wait("newest comment from the list") { m.window.task == task && !m.window.comment.isEmpty }
+        await tap("detail-close")
+        await wait("closed task") { m.window.task.isEmpty }
+    }
+
+    private func hiddenColumn() async throws {
+        await hold("due:" + task)
+        await tap("menu:この列を隠す")
+        await wait("hidden column") { !shows("due:" + task) && shows("status:" + task) }
+        try await act("column", ["id": "due", "hidden": false])
+        try await m.load()
+        await seek("due:" + task)
+    }
+
+    private func resolvedReview() async throws {
+        let review = try await act("comment", ["id": task, "body": "q7xk2m", "review": true]).selfID
+        try await act("resolve_comment", ["id": review, "on": true])
+        try await m.load()
+        await tap("comments:" + task)
+        await wait("newest comment in a resolved review") { m.window.comment == review && button("reply:" + review) != nil }
+    }
+
+    private func listSearch() async throws {
+        await enter("list-search", "生れた")
+        await wait("typed search") { m.window.query(space).text("q") == "生れた" && typed("list-search") == "生れた" }
+        await seek("task:" + part)
+        await wait("search") { !shows("task:" + task) }
+        await enter("list-search", "")
+        await seek("task:" + task)
+    }
+
+    private func statsPage() async throws {
+        await tap("統計")
+        await capture("stats")
+    }
+
+    private func paneHere() async throws {
+        m.pickPane()
+        await enter("pane-search", "タイマー")
+        await hold("menu:タイマー")
+        await tap("menu:今のウィンドウで開く")
+        await wait("pane in this window") { m.windows.count == 1 && m.window.place == Place("timer") }
+    }
+
+    private func paneChats() async throws {
+        m.pickPane()
+        await enter("pane-search", "会話の一覧")
+        await capture("pane-chats")
+        await hold("menu:会話の一覧")
+        await tap("menu:今のウィンドウで開く")
+        await wait("pane of the chats") { m.window.place == Place("chats") }
+        await capture("chats-pane")
+    }
+
+    private func dockUntyped() async throws {
+        if await !wait("stop of the list", 10, { docked == .tasks }) { say("Dock \(views(window).filter { $0.accessibilityIdentifier == "dock" }.map { $0.convert($0.bounds, to: window) }), writing \(String(describing: UIResponder.writing))") }
+        let gone = CGRect(x: 0, y: window.bounds.maxY, width: window.bounds.width, height: 0)
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil, userInfo: [
+            UIResponder.keyboardAnimationDurationUserInfoKey: 0.1, UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: gone),
+        ])
+        await pause(1.5)
+        await wait("dock back when nothing is being typed") { docked == .tasks }
+        if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "その他"], "names of the stops") }
+    }
+
+    private func spots() async -> [CGRect] {
+        await wait("stop of the list") { docked == .tasks }
+        await settle(0.4)
+        return places
+    }
+
+    private func dockStill(_ place: Place) async throws {
+        let seen = await spots()
+        m.window.go(place)
+        await still(place.kind, seen)
+    }
+
+    private func dockStops() async throws {
+        await choose(.bots)
+        await wait("bot from the dock") { m.window.place.kind == "bot" && docked == .bots }
+        await choose(.tasks)
+        await wait("back to the same list") { m.window.place == Place("list", space) }
+    }
+
+    private func dockMenu() async throws {
+        let seen = await spots()
+        await choose(.more)
+        await wait("menu from the dock") { m.window.menu && docked == .more }
+        await still("menu", seen)
+        await choose(.more)
+        await wait("closed menu") { !m.window.menu && docked == .tasks }
+    }
+
+    private func dockSync() async throws {
+        await tap("プロファイル")
+        await tap("profile-sync")
+        await wait("sync from the profiles") { !m.layers.stack.isEmpty && !shows("profile-sync") }
+        await rest()
+        await wait("stop after the settings") { docked == .tasks }
+    }
+
+    private func dockTask() async throws {
+        let seen = await spots()
+        await tap("task:" + task)
+        await still("task", seen)
+        await choose(.tasks)
+        await wait("task closed from the dock") { m.window.task.isEmpty && m.window.place == Place("list", space) }
+        await pause(0.4)
+        settled("glass of the dock")
+        if let page = longest {
+            check(page.adjustedContentInset.bottom >= Dock.height && page.convert(page.bounds, to: window).maxY == window.bounds.maxY, "list under the dock")
+        }
+    }
+
+    private func dockKeyboard() async throws {
+        await wait("search of the list") { field("list-search") != nil }
+        field("list-search")?.becomeFirstResponder()
+        await wait("dock hidden by the keyboard") { docked == nil }
+        dismissKeyboard()
+        await wait("dock after the keyboard") { docked != nil }
+        await pause(0.4)
+        settled("dock back in place after the keyboard")
+    }
+
+    private func dockTerminal() async throws {
+        m.window.go(Place("terminal"))
+        await wait("no dock on the terminal") { docked == nil }
+        m.window.go(Place())
+        await wait("dock again") { docked != nil }
+        await pause(0.4)
+        settled("dock back in place after the terminal")
+        await choose(.tasks)
+        check(m.window.place == Place(), "home from the dock")
+        m.window.go(Place("list", space))
+        await wait("list after the dock") { m.window.place == Place("list", space) }
+    }
+
+    private func sortStops() async throws {
+        let place = m.window.place
+        m.sorting = true
+        await wait("stops to sort") { shows("dock-off:dock:tasks") && shows("dock-off:dock:bots") && shows("dock-done") }
+        check(button("dock-off:dock:more") == nil && button("fab") == nil, "the menu stays on the dock")
+        await capture("dock-sorting")
+        await tap("dock-off:dock:tasks")
+        await wait("tasks off the dock") { m.dock == [.bots, .more] && m.dockKept() == m.dock }
+        await tap("dock-done")
+        await wait("sorted") { !m.sorting && button("dock-add") == nil && m.window.place == place }
+    }
+
+    private func sortBot() async throws {
+        m.dock = [.bots, .more]
+        m.sorting = true
+        await tap("dock-add")
+        await capture("dock-add")
+        await tap("menu:タスク")
+        await wait("tasks after the others") { m.dock == [.bots, .tasks, .more] }
+        await tap("dock-add")
+        await tap("menu:5bep7f")
+        await wait("new bot on the dock") { m.dock == [.bots, .tasks, .bot(bot), .more] }
+        m.sorting = false
+    }
+
+    private func sortNames() async throws {
+        m.dock = [.bots, .tasks, .more]
+        if #available(iOS 26.0, *) { await wait("names in the new order") { stops?.items?.map(\.title) == ["bot", "タスク", "その他"] } }
+    }
+
+    private func sortMoves() async throws {
+        m.dock = [.bots, .tasks, .bot(bot), .more]
+        m.moveStop(.more, to: 0)
+        check(m.dock == [.more, .bots, .tasks, .bot(bot)] && m.dockKept() == m.dock, "moved stop")
+        m.dock = [.bot("q7xk2m"), .tasks, .bots, .more]
+        m.moveStop(.tasks, to: 1)
+        check(m.dock == [.bot("q7xk2m"), .bots, .tasks, .more], "a bot out of sight keeps its place")
+    }
+
+    private func sortBeside() async throws {
+        let place = m.window.place
+        m.sorting = true
+        await tap("dock-rest")
+        await wait("sorted by a press beside the dock") { !m.sorting && m.window.place == place }
+    }
+
+    private func sortPage() async throws {
+        m.sorting = true
+        await settle()
+        m.window.go(Place())
+        await wait("sorted when the page changes") { !m.sorting }
+        await wait("home after the sorting") { docked == .tasks }
+    }
+
+    private func earlierPins() async throws {
+        UserDefaults.standard.set(["q7xk2m"], forKey: "pins." + key)
+        UserDefaults.standard.removeObject(forKey: "dock." + key)
+        check(m.dockKept() == [.tasks, .bots, .bot("q7xk2m"), .more], "stops from the earlier version")
+        UserDefaults.standard.removeObject(forKey: "pins." + key)
+    }
+
+    private func dockRows() -> [(String, Stop)] {
+        [
+            ("window-new", .opener), ("ホーム", .place(Place())), ("通知", .notices), ("アーティファクト", .artifacts),
+            ("すべてのタスク", .place(Place("list", "all"))), ("未所属", .place(Place("list", "unfiled"))), ("space:", .place(Place("list", space))),
+        ]
+    }
+
+    private func dockRow(_ name: String) async throws {
+        guard let stop = dockRows().first(where: { $0.0 == name })?.1 else { throw Failure(name) }
+        let tag = name == "space:" ? name + space : name
+        m.window.go(Place("timer"))
+        await choose(.more)
+        await hold(tag)
+        await tap("menu:下のタブに表示")
+        await wait("\(tag) on the dock") { m.dock == [.tasks, .bots, stop, .more] && m.dockKept() == m.dock }
+        await choose(stop)
+        if case let .place(place) = stop {
+            await wait("page of \(tag)") { m.window.place == place && docked == stop && !m.window.menu }
+        } else {
+            await wait("\(tag) from the dock") { !m.layers.stack.isEmpty }
+        }
+    }
+
+    private func everyStop() async throws {
+        m.window.menu = true
+        let all: [Stop] = [.tasks, .bots] + dockRows().map(\.1) + [.more]
+        m.dock = all
+        check(m.dockKept() == all && m.stops.count == all.count && m.rolls, "every stop drawn")
+        await capture("dock-menu-rows")
+    }
+
+    private func dockHomeOff() async throws {
+        m.dock = [.tasks, .bots, .place(Place()), .more]
+        await choose(.more)
+        await hold("ホーム")
+        await tap("menu:下のタブに表示")
+        await wait("home off the dock") { !m.dock.contains(.place(Place())) }
+    }
+
+    private func dockWindow() async throws {
+        m.window.go(Place("timer"))
+        m.window.menu = true
+        await hold("window:\(m.active)")
+        await tap("menu:下のタブに表示")
+        await wait("window on the dock") { m.dock.contains(.place(Place("timer"))) }
+        m.dock = [.place(Place("timer")), .tasks, .more]
+        m.window.go(Place("list", space))
+        await choose(.place(Place("timer")))
+        await wait("timer from the dock") { m.window.place == Place("timer") && docked == .place(Place("timer")) }
+    }
+
+    private func dockChoices() async throws {
+        m.dock = [.more]
+        m.sorting = true
+        await tap("dock-add")
+        for name in ["bot", "通知", "アーティファクト", "ホーム", "すべてのタスク", "未所属", "m5zx82", "5bep7f"] { await seek("menu:" + name) }
+        await tap("menu:ホーム")
+        await wait("home from the menu to add") { m.dock.contains(.place(Place())) }
+        m.sorting = false
+    }
+
+    private func bots(_ count: Int) async throws -> [String] {
+        var made: [String] = []
+        for name in ["q7xk2m", "w8dk3r", "n4vz7p"].prefix(count) {
+            let id = try await act("new_bot").selfID
+            try await act("rename_bot", ["id": id, "text": name])
+            made.append(id)
+        }
+        try await m.load()
+        await wait("bots to pin") { made.allSatisfy { id in m.shell.rows("bots").contains { $0.selfID == id } } }
+        return made
+    }
+
+    private func pinnedBot(_ count: Int) async throws {
+        let main = m.base.text("mainBotId")
+        let made = try await bots(count)
+        let id = made[count - 1]
+        m.dock = Mobile.usual(Array(made.dropLast()))
+        await choose(.more)
+        await tap("bot-menu:" + id)
+        await tap("menu:下のタブに表示")
+        await wait("pinned bot \(count)") { m.pins == made && m.dockKept() == m.dock }
+        await choose(.bot(id))
+        await wait("chat of the pinned bot \(count)") { m.window.place == Place("bot", id) && docked == .bot(id) }
+        if count == 2 {
+            if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "q7xk2m", "w8dk3r", "その他"], "names of the pinned bots") }
+            settled("glass of the dock with two bots")
+        }
+        await capture("dock-bots-\(count)")
+        if m.rolls { check(inRow(.bot(id)), "selected bot in sight") }
+        check(m.base.text("mainBotId") == main, "same main bot")
+    }
+
+    private func pinnedRows() async throws {
+        let made = try await bots(3)
+        m.dock = Mobile.usual(made)
+        check(m.rolls, "row of the bots that rolls")
+        await choose(.bot(made[0]))
+        await wait("first pinned bot") { m.window.place == Place("bot", made[0]) && docked == .bot(made[0]) }
+        await choose(.bots)
+        await wait("bot without a stop") { m.window.place.kind == "bot" && docked == .bots && !made.contains(m.window.place.id) }
+    }
+
+    private func pinOff() async throws {
+        let made = try await bots(3)
+        m.dock = Mobile.usual(made)
+        await choose(.bot(made[2]))
+        await tap("bot-pill")
+        await tap("menu:下のタブに表示")
+        await wait("bot taken off the dock") { m.pins == Array(made.prefix(2)) && docked == .bots }
+        await pause(0.4)
+        settled("glass of the dock after the row")
+    }
+
+    private func pinnedAll() async throws {
+        m.dock = Mobile.usual(m.shell.rows("bots").map(\.selfID))
+        await choose(.bots)
+        await wait("chats when every bot has a stop") { m.window.place.kind == "chats" && docked == .bots }
+    }
+
+    private func openTask(_ id: String) async {
+        m.window.task = id
+        await wait("task page") { shows("detail-close") }
+        await settle()
+    }
+
+    private func detailTop() async throws {
+        await tap("task:" + task)
+        await wait("task page") { shows("detail-close") }
+        await capture("detail")
+        await tap("detail-close")
+        await wait("closed task") { m.window.task.isEmpty }
+    }
+
+    private func detailMiddle() async throws {
+        await openTask(task)
+        await scroll(0.5)
+        await capture("detail-2")
+    }
+
+    private func detailEnd() async throws {
+        await openTask(task)
+        await scroll(1)
+        await capture("comments")
+    }
+
+    private func detailStatus() async throws {
+        await openTask(task)
+        await tap("コメントを付けて状態を変更")
+        await capture("status")
+    }
+
+    private func detailDue() async throws {
+        await openTask(task)
+        await tap("p-due")
+        await capture("date")
+        let day = today(daysAhead(2))
+        await tap("day:" + day)
+        await wait("picked day") { await sheet(task).rows("props").first { $0.selfID == "due" }?.text("value").hasPrefix(day) == true }
+    }
+
+    private func detailHistory() async throws {
+        await openTask(task)
+        m.history(task)
+        await capture("history")
+    }
+
+    private func undoBot() async throws {
+        func kept() -> Bool { m.shell.rows("bots").contains { $0.selfID == bot } }
+        m.act("delete_bot", ["id": bot])
+        await wait("deleted bot") { !kept() && m.layers.notice?.undo != nil }
+        await tap("undo")
+        await wait("bot that came back") { kept() }
+    }
+
+    private func attach(_ data: Data, _ name: String) async throws -> String {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try data.write(to: file)
+        let made = try await m.send(native("attach", ["id": late, "path": file.path, "schedule": false])).selfID
+        try await m.load()
+        return made
+    }
+
+    private func undoFile() async throws {
+        let file = try await attach(Data(second.utf8), "g3k4v.txt")
+        await openTask(late)
+        await tap("file-delete:g3k4v.txt")
+        await wait("deleted file") { await sheet(late).rows("files").isEmpty }
+        await tap("undo")
+        await wait("file that came back") { await sheet(late).rows("files").map(\.selfID) == [file] }
+    }
+
+    private func openPicture() async throws {
+        let file = try await attach(Data(second.utf8), "g3k4v.txt")
+        let drawn = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 200)).pngData { UIColor.systemTeal.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 320, height: 200)) }
+        let picture = try await attach(drawn, "m5r8xc.png")
+        await openTask(late)
+        await hold("picture:\(picture)")
+        await tap("menu:ほかのアプリで開く")
+        await wait("sheet that opens a picture of a task in another app") { window.rootViewController?.presentedViewController is UIActivityViewController }
+        window.rootViewController?.dismiss(animated: false)
+        await wait("sheet of the picture closed") { window.rootViewController?.presentedViewController == nil }
+        await tap("file-delete:m5r8xc.png")
+        await wait("deleted picture") { await sheet(late).rows("files").map(\.selfID) == [file] }
+    }
+
+    private func undoStatus(_ again: () -> Void) async throws {
+        let before = await sheet(late).obj("status").selfID
+        m.act("status", ["id": late, "status": "in_process"])
+        await wait("changed status") { await sheet(late).obj("status").selfID == "in_process" && m.layers.notice?.undo != nil }
+        again()
+        if !m.layers.stack.isEmpty { await tap("menu:元に戻す") }
+        await wait("status that came back") { await sheet(late).obj("status").selfID == before }
+    }
+
+    private func visible() async -> [String] {
+        let shown = try? await m.read(screen("list", ["scope": space]).merged(m.window.query(space)))
+        return shown?.strings("visible") ?? []
+    }
+
+    private func rowsTurned() async throws {
+        m.window.ask(space, ["sort": 4])
+        await wait("rows by title") { await visible().count > 1 }
+        let up = await visible()
+        await tap("filter:sort")
+        await tap("menu:降順")
+        await wait("rows upside down") { await visible() != up }
+    }
+
+    private func pickAll() async throws {
+        let all = await visible()
+        m.window.picked = [all.first ?? ""]
+        await tap("pick-all")
+        await wait("every row picked") { all.count > 1 && Set(m.window.picked) == Set(all) }
+    }
+
+    private func redo() async throws {
+        let title = await sheet(late).text("title")
+        try await act("title", ["id": late, "text": "h6zm9r"])
+        m.act("undo")
+        await wait("title before") { await sheet(late).text("title") == title }
+        m.headerMenu(.zero)
+        await tap("menu:やり直す")
+        await wait("title again") { await sheet(late).text("title") == "h6zm9r" }
+    }
+
+    private func noticed() async throws -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH:mm"
+        try await act("date", ["id": late, "field": "due", "value": format.string(from: Date())])
+        m.refresh()
+        await wait("due notice") { m.shell.int("unread") > 0 }
+        guard let notice = try await m.read(screen("notices")).rows("rows").first?.selfID else { throw Failure("notice") }
+        return notice
+    }
+
+    private func noticePage() async throws {
+        let notice = try await noticed()
+        await tap("通知")
+        await seek("notice:" + notice)
+        await capture("notices")
+    }
+
+    private func noticeRow() async throws {
+        let notice = try await noticed()
+        await tap("通知")
+        await tap("notice:" + notice)
+        await wait("task of the notice") { m.window.task == late && m.shell.int("unread") == 0 }
+        check(Alerts.presents("news.\(key).\(notice)").contains(.banner) && Alerts.presents("alert.\(key).clock-1").isEmpty, "banners in front")
+    }
+
+    private func told() async throws -> (profile: String, id: String) {
+        let notice = try await noticed()
+        guard let told = Alerts.told("news.\(key).\(notice)") else { throw Failure("told notice") }
+        return (told.profile, told.id)
+    }
+
+    private func noticePressed() async throws {
+        let sent = try await told()
+        m.opens(sent.profile, sent.id)
+        await wait("task of the pressed notification") { m.window.task == late }
+    }
+
+    private func noticeLocked() async throws {
+        let sent = try await told()
+        m.verified(true)
+        m.lock()
+        m.opens(sent.profile, sent.id)
+        await pause(0.5)
+        check(m.locked && m.window.task.isEmpty, "pressed notification behind the lock")
+        m.verified()
+        await wait("task of the notification after the lock") { !m.locked && m.window.task == late }
+        m.verified(false)
+    }
+
+    private func clockPage(_ name: String, _ flag: String) async throws {
+        m.window.go(Place(name))
+        await seek("clock-toggle")
+        await capture(name)
+        await tap("clock-toggle")
+        await wait("running \(name)") { await clock().flag(flag) }
+        await tap("clock-toggle")
+        await wait("paused \(name)") { await !clock().flag(flag) }
+    }
+
+    private func clockTip() async throws {
+        m.window.go(Place("pomodoro"))
+        let worked = await clock().text("worked")
+        await tap("rounds")
+        check(m.layers.tip?.text == worked, "work of today after a tap")
+        await wait("closed tip") { m.layers.tip == nil }
+        await hold("rounds")
+        check(m.layers.tip?.text == worked, "work of today after a long press")
+    }
+
+    private func clockSounds() async throws {
+        let owners = ["timer", "pomodoro"]
+        for owner in owners { try await act("clock_style", ["owner": owner, "set": ["sound": "plugin:studio/bell"]]) }
+        for owner in owners { Chime.ring(m, ["owner": owner, "field": "sound"]) }
+        await wait("sounds of both clocks at once") { owners.allSatisfy { Chime.players[$0]?.isPlaying == true } }
+    }
+
+    private let pageNames = ["appearance", "general", "tasks", "workspaces", "ai", "notices", "people", "sync", "security", "keys", "plugins"]
+
+    private func pageIDs() async throws -> [String] { try await m.read(screen("settings", ["q": ""])).rows("pages").map(\.selfID) }
+
+    private func settingsPages() async throws { check(try await pageIDs().map { $0.lowercased() } == pageNames, "pages of the settings") }
+
+    private func settingsPage(_ name: String) async throws {
+        guard let page = try await pageIDs().first(where: { $0.lowercased() == name }) else { throw Failure(name) }
+        await tap("設定")
+        await tap("page-nav:" + page)
+        await capture("settings-" + name)
+    }
+
+    private func settingsScroll() async throws {
+        let top = "page-nav:" + (try await pageIDs().first ?? "")
+        await tap("設定")
+        await wait("first page of the settings") { button(top)?.accessibilityTraits == .selected }
+        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) else { return flaw("page of the settings") }
+        Drawn.counts = [:]
+        let stamp = m.stamp
+        for _ in 0..<400 where button("page-nav:General")?.accessibilityTraits != .selected {
+            page.contentOffset.y += 30
+            await pause(0.016)
+        }
+        check(button("page-nav:General")?.accessibilityTraits == .selected, "next page of the settings while scrolling")
+        check(m.stamp != stamp || Drawn.counts["settings"] == nil, "all settings drawn again while scrolling: \(Drawn.counts)")
+    }
+
+    private func settingsSearch() async throws {
+        await tap("設定")
+        await enter("設定を検索", "ロック")
+        await wait("settings search") { button("page-nav:Security") != nil && button("page-nav:Appearance") == nil }
+    }
+
+    private func binPressed(_ x: CGFloat, _ y: CGFloat) async throws {
+        m.settings("AiBots")
+        await tap("bot-row:" + bot)
+        await seek("bot-delete:" + bot)
+        guard let bin = button("bot-delete:" + bot) else { return }
+        let at = bin.convert(bin.bounds, to: window)
+        (window.hitTest(CGPoint(x: at.midX + x, y: at.midY + y), with: nil) as? TouchView)?.fire()
+        await wait("bot removed by a press at \(x), \(y) from its bin") { !m.shell.rows("bots").contains { $0.selfID == bot } }
+    }
+
+    private func themeSaved() async throws {
+        m.settings("Theme")
+        await tap("theme-save")
+        await enter("name", "q8g4vh", done: true)
+        await wait("saved theme") { (try? await setting("Themes").rows("choices").last { $0.flag("own") }?.text("name")) == "q8g4vh" }
+        guard let own = try await setting("Themes").rows("choices").last(where: { $0.flag("own") })?.selfID else { throw Failure("theme") }
+        await settle(1)
+        await tap("theme-remove:" + own)
+        await tap("confirm")
+        await wait("removed theme") { (try? await setting("Themes").rows("choices").contains { $0.flag("own") }) == false }
+    }
+
+    private func scenePage() async throws {
+        m.settings("Theme")
+        await tap("theme:sky")
+        await wait("scene") { Look.scene == "sky" && UIImage(named: "sky-light.jpg") != nil }
+        await rest()
+        m.window.go(Place())
+        await capture("scene")
+    }
+
+    private func textZoom() async throws {
+        check(UIFont(name: "LINESeedJP-Regular", size: 12) != nil && UIFont(name: "JetBrainsMonoNFM-Regular", size: 12) != nil, "bundled fonts")
+        let size = Look.rem
+        try await put("settings", "", "TextZoom", "120")
+        try await m.load()
+        check(abs(Look.rem / size - 1.2) < 0.01, "text zoom")
+    }
+
+    private func zoomStep(_ button: String, _ size: String) async throws {
+        try await put("settings", "", "TextZoom", "115")
+        try await m.load()
+        m.settings("Display")
+        await tap(button)
+        await wait("text zoom from between the steps") { (try? await setting("TextZoom").text("value")) == size }
+    }
+
+    private func access(_ kind: String) async -> [Record] { ((try? await m.send(native("access", ["command": "list"]))) ?? [:]).rows(kind) }
+
+    private func openKey() async throws {
+        let made = try await m.send(native("access", ["command": "issue"])).text("made")
+        m.settings("AccessKeys")
+        await tap("key:" + made)
+    }
+
+    private func keyName() async throws {
+        m.settings("AccessKeys")
+        await tap("key-add")
+        await wait("name to write") { field("key-name-input")?.isFirstResponder == true }
+        for _ in 0..<5 where field("key-name-input") != nil { await scroll(0) }
+        await seek("key-back", 30)
+        await wait("name still to write") { field("key-name-input")?.isFirstResponder == true }
+        await enter("key-name-input", "x4jm8w", done: true)
+        await wait("name of the key") { await access("keys").first?.text("name") == "x4jm8w" }
+    }
+
+    private func keyHours() async throws {
+        try await openKey()
+        await tap("key-hours:weekdays")
+        await wait("hours of the key") { await access("keys").first?.text("hours") == "weekdays" }
+        await tap("key-from:all", 40)
+        await tap("menu:10:00")
+        await wait("start of the hours") { await access("keys").first?.grid("days").filter { $0.first?.int("from") == 600 }.count == 5 }
+    }
+
+    private func keyExpiry() async throws {
+        try await openKey()
+        await tap("key-presets", 40)
+        await tap("menu:7 日")
+        let week = today(daysAhead(7))
+        await wait("expiry of the key") { await access("keys").first?.text("expires").hasPrefix(week) == true }
+        await capture("key")
+    }
+
+    private func keyDays() async throws {
+        try await openKey()
+        await tap("key-hours:weekdays")
+        await wait("hours of the key") { await access("keys").first?.text("hours") == "weekdays" }
+        await tap("key-hours:per_day")
+        await tap("key-day:6")
+        await wait("hours of each day") { await access("keys").first?.grid("days").filter { !$0.isEmpty }.count == 6 }
+        await capture("key-days")
+    }
+
+    private func keyRevoked() async throws {
+        try await openKey()
+        await tap("key-back")
+        guard let key = await access("keys").first?.selfID else { throw Failure("key") }
+        await tap("key:" + key)
+        await tap("key-revoke")
+        await tap("menu:このキーを失効させる（元に戻せません）")
+        await wait("revoked key") { await access("keys").isEmpty && !shows("key:" + key) }
+        await rest()
+        m.settings("AccessKeys")
+        await seek("key-add")
+    }
+
+    private func keylessRule() async throws {
+        let rules = await access("rules").map(\.selfID)
+        m.settings("McpConnection")
+        await tap("keyless-add")
+        await tap("key-read:true")
+        await wait("new rule") { await access("rules").contains { !rules.contains($0.selfID) && $0.flag("read_only") } }
+        await tap("keyless-remove")
+        await wait("removed rule") { await access("rules").map(\.selfID) == rules }
+    }
+
+    private func keyChanged() async throws {
+        m.keys()
+        await tap("shortcut:ホーム")
+        await tap("menu:⌘ 9")
+        check(m.keyText("ホーム") == "9", "changed key")
+        await tap("shortcut-reset")
+        check(m.keyText("ホーム") == "0", "standard key")
+    }
+
+    private func keyGoes() async throws {
+        m.window.go(Place())
+        m.shortcut("すべてのタスク")
+        check(m.window.place == Place("list", "all"), "key of the list")
+        m.shortcut("戻る")
+        check(m.window.place == Place(), "key to go back")
+        m.shortcut("進む")
+        check(m.window.place == Place("list", "all"), "key to go forward")
+    }
+
+    private func tabChoices() async throws {
+        m.window.terminal.console.input = "tasks"
+        m.shortcut("新しいタブ")
+        await enter("pane-search", "タイマー")
+        await wait("only the timer") { shows("menu:タイマー") && !shows("menu:ホーム") }
+        await tap("dialog-close")
+        await rest()
+        check(m.windows.count == 1 && m.window.terminal.console.input == "tasks", "closed the choices without changing the tab")
+    }
+
+    private func tabNew() async throws {
+        m.window.terminal.console.input = "tasks"
+        await tap("タブを追加")
+        await enter("pane-search", "すべてのタスク")
+        await capture("pane-picker")
+        await tap("menu:すべてのタスク")
+        await wait("new tab") { m.windows.count == 2 && m.active == 1 && m.window.place == Place("list", "all") }
+        check(m.window.terminal.console.input.isEmpty, "terminal of the new tab")
+    }
+
+    private func tabPulls() async throws {
+        m.addWindow(Place("list", "all"))
+        try await pull(.right, 24)
+        check(!m.window.menu, "cancelled the gesture")
+        try await pull(.right, 95)
+        await wait("open the menu at the start of history") { m.window.menu }
+        try await pull(.left, -95)
+        await wait("close the menu by pulling it back") { !m.window.menu }
+        m.window.go(Place("timer"))
+        try await pull(.right, 30, speed: 600)
+        await wait("return to the previous page before opening the menu") { !m.window.menu && m.window.place == Place("list", "all") }
+    }
+
+    private func tabNames() async throws {
+        m.addWindow(Place("list", "all"))
+        for name in ["k92cvb", "", "m5zx82"] {
+            m.naming = m.window.key
+            await enter("name", name, done: true)
+            await wait("name of the tab") { m.naming.isEmpty && m.window.name == name }
+        }
+    }
+
+    private func tabsRestored() async throws {
+        m.window.terminal.console.input = "tasks"
+        m.addWindow(Place("list", "all"))
+        m.window.name = "m5zx82"
+        m.window.ask("all", ["q": "名前"])
+        m.copyWindow(1)
+        m.window.ask("all", ["q": "吾輩"])
+        m.moveWindow(2, 0)
+        await capture("tabs")
+        let again = Mobile()
+        check(again.windows.count == 3 && again.active == 0 && again.window.query("all").text("q") == "吾輩", "restored tabs")
+        check(again.windows.last?.name == "m5zx82" && again.windows.last?.query("all").text("q") == "名前", "restored search")
+        await tap("tab:1")
+        check(m.active == 1 && m.window.terminal.console.input == "tasks", "first tab")
+        while m.windows.count > 1 { m.closeWindow(m.active == 0 ? 1 : 0) }
+        check(Mobile().windows.count == 1, "closed tabs")
+    }
+
+    private func pullPicked() async throws {
+        m.window.go(Place("list", "all"))
+        await wait("task to pick") { button("task:" + task) != nil }
+        m.window.picked = [task]
+        try await pull(.right, 40)
+        check(m.window.picked == [task], "picked task after a short pull")
+        m.window.picked = []
+    }
+
+    private func beforeTimer() {
+        m.window.go(Place("list", "all"))
+        m.window.go(Place("timer"))
+    }
+
+    private func pullShort() async throws {
+        beforeTimer()
+        try await pull(.right, 40)
+        check(m.window.place == Place("timer"), "page comes back after a short pull")
+    }
+
+    private func pullBack() async throws {
+        beforeTimer()
+        try await pull(.right, 200) { [self] in
+            check(m.window.place == Place("timer"), "page stays until the finger leaves")
+            await wait("previous page beside the finger") { field("list-search") != nil }
+            await capture("pull-back")
+        }
+        await wait("previous page after the pull") { m.window.place == Place("list", "all") }
+    }
+
+    private func pullFlick() async throws {
+        beforeTimer()
+        m.back()
+        await wait("page before") { m.window.place == Place("list", "all") }
+        try await pull(.left, -30, speed: -900)
+        await wait("next page after a flick") { m.window.place == Place("timer") }
+    }
+
+    private func pullCancelled() async throws {
+        beforeTimer()
+        try await pull(.right, 200, speed: -900)
+        check(m.window.place == Place("timer"), "flick back cancels the pull")
+    }
+
+    private func dialogShort() async throws {
+        m.settings()
+        await wait("settings") { shows("dialog-close") }
+        try await pull(.down, 40)
+        check(!m.layers.quiet, "dialog comes back after a short pull")
+    }
+
+    private func dialogPull() async throws {
+        m.settings()
+        await wait("settings") { shows("dialog-close") }
+        try await pull(.down, 200) { [self] in await capture("pull-down") }
+        await wait("dialog closed by the pull") { m.layers.quiet && m.layers.stack.isEmpty }
+    }
+
+    private func menuWindow() async throws {
+        m.addWindow(Place("list", "all"))
+        m.window.ask("all", ["q": "吾輩"])
+        m.window.name = "k92cvb"
+        m.window.menu = true
+        await wait("window in the menu") { shows("window:1") }
+        check(m.whereabouts(m.window) == "すべてのタスク · 吾輩", "window with its place and words")
+        await capture("menu-windows")
+    }
+
+    private func menuWindowChosen() async throws {
+        m.addWindow(Place("list", "all"))
+        m.window.menu = true
+        await tap("window:0")
+        await wait("another window") { m.active == 0 && !m.window.menu }
+    }
+
+    private func menuWindowClosed() async throws {
+        m.addWindow(Place("list", "all"))
+        m.select(0)
+        m.window.menu = true
+        await tap("window-close:1")
+        await wait("closed window") { m.windows.count == 1 && m.window.menu }
+    }
+
+    private func menuWindowNew() async throws {
+        m.window.menu = true
+        await tap("window-new")
+        await enter("pane-search", "タイマー")
+        await tap("menu:タイマー")
+        await wait("window from the menu") { m.windows.count == 2 && m.window.place == Place("timer") }
+    }
+
+    private func lightGlass() async throws {
+        await wait("icons in front of the glass") { inked("fab") && inked("設定") }
+        if let menu = button("メニュー"), let end = button("設定") {
+            let (left, right) = (menu.convert(menu.bounds, to: window), end.convert(end.bounds, to: window))
+            check(left.minX >= 16 && window.bounds.maxX - right.maxX >= 16, "room at the ends of the header")
+        }
+        await wait("light glass on the open page") { colour(glassy).reduce(0, +) > 600 }
+    }
+
+    private func darkTheme() async throws {
+        await tap("配色")
+        await tap("menu:ダーク")
+        await wait("dark theme") { window.traitCollection.userInterfaceStyle == .dark }
+        await wait("dark glass on the open page") { colour(glassy).reduce(0, +) < 180 }
+        say("Dark glass \(colour(glassy))")
+        check(window.rootViewController?.preferredStatusBarStyle == .lightContent, "light clock on the dark page")
+        check(m.window.browser.web.traitCollection.userInterfaceStyle == deviceStyle, "web page in the tone of the device")
+        await tap("配色")
+        await tap("menu:ライト")
+        await wait("light theme") { window.traitCollection.userInterfaceStyle == .light }
+    }
+
+    private func darken() async throws {
+        try await act("theme", ["value": "dark"])
+        try await m.load()
+        await wait("dark theme") { window.traitCollection.userInterfaceStyle == .dark }
+    }
+
+    private func darkHome() async throws {
+        try await darken()
+        m.window.go(Place())
+        await capture("home-dark")
+    }
+
+    private func darkDetail() async throws {
+        try await darken()
+        await tap("task:" + task)
+        await capture("detail-dark")
+    }
+
+    private func darkChat() async throws {
+        try await put("bot", bot, "background", "fade:#182134,#31234a,alpha=0.35 sparkle:#ffeedd,shape=star,count=18")
+        _ = try answering("cat")
+        try await darken()
+        m.window.go(Place("bot", bot))
+        let talk = m.talk(bot)
+        await wait("bot page") { talk.form != nil }
+        talk.send(second)
+        await wait("answer", 60) { !talk.running && talk.history.last?.text("text") == first }
+        await capture("chat-dark")
+    }
+
+    private func darkSettings() async throws {
+        try await darken()
+        await tap("設定")
+        await tap("page-nav:Appearance")
+        await capture("settings-appearance-dark")
+    }
+
+    private func away(_ work: (_ now: @escaping (Double) -> Void, _ asked: @escaping () -> Int) async throws -> Void) async throws {
+        var (asked, now) = (0, 0.0)
+        let (owner, clock) = (m.owner, m.clock)
+        defer { (m.owner, m.clock) = (owner, clock) }
+        m.owner = { _ in
+            asked += 1
+            return true
+        }
+        m.clock = { now }
+        m.verified(true)
+        try await put("settings", "", "AutoLock", "5")
+        try await m.load()
+        await wait("minutes until the lock") { m.base.text("autoLock") == "5" }
+        m.resetTimer()
+        m.background()
+        try await work({ now = $0 }, { asked })
+        m.verified()
+        m.verified(false)
+    }
+
+    private func leaveShort() async throws {
+        try await away { now, asked in
+            now(299)
+            m.lockIfIdle()
+            m.resumed()
+            check(!m.locked && asked() == 0, "open after a short time in another app")
+        }
+    }
+
+    private func leaveLong() async throws {
+        try await away { now, asked in
+            now(300)
+            m.lockIfIdle()
+            check(m.locked, "locked after the minutes in another app")
+            m.resumed()
+            await wait("owner asked without a button") { !m.locked && asked() == 1 }
+        }
+    }
+
+    private func leaveByHand() async throws {
+        try await away { _, asked in
+            m.resumed()
+            m.lock()
+            m.resumed()
+            await pause(1)
+            check(m.locked && asked() == 0, "locked by hand")
+        }
+    }
+
+    private func leaveProfile() async throws {
+        try await away { _, asked in
+            m.resumed()
+            m.prefs.set(true, forKey: "lock.data")
+            m.selectProfile("data")
+            await wait("another profile without asking") { m.profile == "data" && m.lockEnabled && !m.locked && asked() == 0 }
+            m.lock()
+            m.selectProfile(key)
+            await wait("owner asked for the chosen profile") { m.profile == key && !m.locked && asked() == 1 }
+            m.prefs.removeObject(forKey: "lock.data")
+        }
+    }
+
+    private func autoUpdate() async throws {
+        m.settings("Update")
+        await tap("switch:AutoUpdate")
+        await wait("automatic update") { m.base.obj("jobs").flag("refresh") }
+        await capture("version")
+        await tap("switch:AutoUpdate")
+        await wait("no automatic update") { !m.base.obj("jobs").flag("refresh") }
+    }
+
+    private func pulseOnce() async throws {
+        m.prefs.removeObject(forKey: "last.\(key).tick")
+        check(Checks.begin(key), "free profile")
+        check(await !m.pulse(), "one run at a time")
+        Checks.finish(key)
+        check(await m.pulse(), "work while the app is open")
+        check(m.prefs.double(forKey: "last.\(key).tick") > 0, "time of the work")
+    }
+
+    private func connectionSaved() async throws {
+        let store = m.connections
+        let remote = Connection("https://vg53xk.example/p4yn8c", "default", token: "fx52zk", provider: "custom")
+        try store.write("t4hb9x", remote)
+        check(try Connections().read("t4hb9x") == remote, "saved connection")
+        try store.write("t4hb9x", nil)
+        check(try Connections().read("t4hb9x") == nil, "removed connection")
+    }
+
+    private var plan: Record? { m.services().first { $0.selfID == "chatgpt" } }
+
+    private func accountPlan() async throws {
+        let store = m.connections
+        let services = m.services()
+        guard let plan, let paid = services.first(where: { $0.selfID == "openai" }) else { throw Failure("services") }
+        var api = Connection.make(paid)
+        api.token = "r5mt28"
+        try store.choose("q9st7b", services, api)
+        let account = Connection.make(plan)
+        check(account.plan && account.model == plan.text("model") && !account.model.isEmpty, "connection of the plan")
+        check(m.models(account).first?.text("group") == "おすすめ", "models of the plan")
+        do {
+            try store.choose("q9st7b", services, account)
+            flaw("plan without an account")
+        } catch { check(error.localizedDescription == "ChatGPT アカウントでサインインしてください", "account is needed") }
+        try store.savePlan("q9st7b", ["secret": "d5jg7r"])
+        try store.choose("q9st7b", services, account)
+        check(try store.read("q9st7b") == account && store.read("plan.q9st7b")?.token == "d5jg7r", "chosen plan")
+        check(try store.option("q9st7b", "openai", services) == api, "kept key of the other service")
+        check(try store.plan("q9st7b") != nil, "signed in to the plan")
+        try store.savePlan("q9st7b", ["secret": "{\"client_id\":\"k5w9rd\",\"refresh_token\":null}"])
+        check(try store.plan("q9st7b") == nil && store.read("plan.q9st7b") != nil, "signed out of the plan")
+        for name in ["q9st7b", "plan.q9st7b", "option.openai.q9st7b"] { try store.write(name, nil) }
+    }
+
+    private func accountJob() async throws {
+        let own: Record = ["provider": "openai", "endpoint": planEndpoint, "model": "xn3v7k", "token": "fx52zk"]
+        let lacking = own.with(["provider": "chatgpt", "token": ""])
+        let job = native("job", ["values": own.with(["bots": line(["r5mt28": lacking, "k92cvb": own] as Record)])])
+        let sent = m.signed(job, "d5jg7r").obj("values")
+        let bots = try parsed(sent.text("bots"))
+        check(sent.text("token") == "fx52zk" && line(bots.obj("k92cvb")) == line(own), "other connections of the job")
+        check(bots.obj("r5mt28").text("token") == "d5jg7r", "account of the bot on the plan")
+        check(m.signed(native("ask", ["values": lacking]), "d5jg7r").obj("values").text("token") == "d5jg7r", "account of the talk")
+    }
+
+    private func jobWithoutPlan() async throws {
+        let own: Record = ["provider": "openai", "endpoint": planEndpoint, "model": "xn3v7k", "token": "fx52zk"]
+        let lacking = own.with(["provider": "chatgpt", "token": ""])
+        let job = native("job", ["values": own.with(["bots": line(["r5mt28": lacking, "k92cvb": own] as Record)])])
+        check(try m.connections.plan(m.profile) == nil, "no account of the plan")
+        let going = job.with(["command": "settings"])
+        check(try await m.send(going)["auto"] is Bool, "a job on another service goes on without the plan")
+        do {
+            _ = try await m.send(native("job", ["command": "settings", "values": lacking]))
+            flaw("a job on the plan went on without an account")
+        } catch { check(error.localizedDescription == "ChatGPT にサインインしていません", "a job on the plan needs the account") }
+    }
+
+    private func modelSearch() async throws {
+        m.settings("AiModel")
+        await seek("dialog-close")
+        await tap("service")
+        await tap("service:openai")
+        check(Seat(m: m).served().id == "openai", "chosen service")
+        let before = Seat(m: m).served().model
+        await tap("model")
+        await enter("pick-search", "q8y3pv")
+        check(button("model:typed") == nil && Seat(m: m).served().model == before, "a search is not a model ID")
+    }
+
+    private func serverChosen() async throws {
+        m.settings("AiModel")
+        await seek("dialog-close")
+        await tap("service")
+        await tap("service:local")
+        await enter("server-url", "https://r5mt28.example/q7xk2m")
+        dismissKeyboard()
+        await tap("server:http://w8r3kd.example:1234", 20)
+        await wait("server chosen from the found ones") { Seat(m: m).served().own.endpoint == "http://w8r3kd.example:1234" }
+    }
+
+    private func press(_ section: String) async throws {
+        let leaving: Set<String> = ["lock-now", "lock:on"]
+        let below = Set(controls().compactMap(\.accessibilityIdentifier))
+        func inside() -> [String] { controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) } }
+        m.settings(section)
+        if section == "Keys" { await settle(1) } else { await wait("nothing to press in \(section)", 30) { !inside().isEmpty } }
+        await settle(1)
+        await uncover()
+        let here = inside()
+        say("Pressing \(section) \(here.count)")
+        for tag in here where !leaving.contains(tag) && pressed.insert(sort(tag)).inserted {
+            await uncover()
+            if m.layers.stack.count != 1 {
+                await rest()
+                m.settings(section)
+                await settle(0.6)
+            }
+            m.layers.hush()
+            guard let view = controls().last(where: { $0.accessibilityIdentifier == tag }) else { continue }
+            let before = await sight()
+            say("Press \(tag)")
+            view.fire()
+            await wait("answer of \(tag) in \(section)", 2) { await sight() != before }
+            await settle()
+            await uncover()
+        }
+        await rest()
+        await uncover()
+    }
+
+    private func pressedEnough() async throws { check(pressed.count > 60, "settings to press, \(pressed.count)") }
+
+    private func statsBasis() async throws {
+        m.stats("all")
+        await tap("stats-basis")
+        await wait("menu of the basis") { m.layers.stack.count == 2 }
+    }
+
+    private func chats() async throws -> [Record] { try await m.read(screen("chats", ["q": ""])).rows("rows") }
+
+    private func fault(_ work: () async throws -> String) async -> String {
+        do { return "answered " + (try await work()) } catch { return error.localizedDescription }
+    }
+
+    private func errands(_ how: String) async throws {
+        _ = try answering(how)
+        try await m.load()
+        m.window.go(Place())
+    }
+
+    private func shortcutAnswer() async throws {
+        try await errands("cat")
+        check(try await m.choices().contains { $0.id == bot && $0.name == "5bep7f" }, "bots to choose in a shortcut")
+        let draft = Talk.draftKey(bot, "")
+        m.drafts[draft] = "k92cvb"
+        var called: [String] = []
+        let earlier = try await chats().map(\.selfID)
+        let reply = try await m.errand(bot, second) { called.append($0) }
+        check(reply == first && called.isEmpty, "answer to a shortcut")
+        guard let made = try await chats().first(where: { !earlier.contains($0.selfID) }) else { throw Failure("chat of the shortcut") }
+        let rows = try await m.read(screen("talk", ["bot": bot, "id": made.selfID])).rows("rows")
+        check(rows.contains { $0.text("kind") == "me" && $0.text("text") == second } && rows.contains { $0.text("kind") == "bot" && $0.text("text") == first }, "words of the shortcut in its chat")
+        check(m.drafts[draft] == "k92cvb", "draft beside a shortcut")
+    }
+
+    private func shortcutLong() async throws {
+        try await errands("cat")
+        var called: [String] = []
+        let late = try await m.errand(bot, second, within: 0) { called.append($0) }
+        check(late == first && called.count == 1 && m.window.place == Place("bot", bot), "long answer goes on in the app")
+    }
+
+    private func shortcutBehind() async throws {
+        try await errands("cat")
+        let draft = Talk.draftKey(bot, "")
+        let count = try await chats().count
+        m.drafts[draft] = third
+        let left = await fault { try await m.errand(bot, third, within: 0) { _ in throw Failure("x9d3") } }
+        check(left == "返事に時間がかかっています。アプリの会話で確認してください", "long answer behind other apps: \(left)")
+        await wait("late answer in its chat") { (try? await chats().count) == count + 1 && m.drafts[draft] == third }
+    }
+
+    private func shortcutProposal() async throws {
+        try await errands("echo")
+        let proposal = "{\"tool\":\"delete_task\",\"args\":\(line(["id": task]))}"
+        let proposed = await fault { try await m.errand(bot, proposal) { _ in } }
+        check(proposed == "bot の変更案が承認を待っています。アプリの会話で確認してください", "change that waits: \(proposed)")
+        check(!(await sheet(task)).isEmpty, "task kept behind a shortcut")
+    }
+
+    private func shortcutLocked() async throws {
+        try await errands("cat")
+        m.verified(true)
+        m.lock()
+        let locked = await fault { try await m.errand(bot, second) { _ in throw Failure("x9d3") } }
+        check(locked == "ロック中です。Malakt Mahoz を開いてロックを解除してください", "shortcut behind the lock: \(locked)")
+        check((try? await m.choices()) == nil, "names behind the lock")
+        let opened = try await m.errand(bot, second) { _ in m.verified() }
+        check(opened == first && !m.locked, "shortcut after the lock")
+        m.verified(false)
+    }
+
+    private func serve() async throws {
+        try await put("bot", bot, "instructions", first)
+        try await put("bot", bot, "model", "xn3v7k")
+        _ = try answering("cat")
+        try await m.load()
+    }
+
+    private func talking(_ how: String, _ id: String = "") async throws -> Talk {
+        _ = try answering(how)
+        try await m.load()
+        let own = id.isEmpty ? bot : id
+        m.window.go(Place("bot", own))
+        await wait("bot page") { m.talk(own).form != nil }
+        return m.talk(own)
+    }
+
+    private func answered(_ talk: Talk) async {
+        talk.send(second)
+        await wait("answer", 60) { !talk.running && talk.history.last?.text("text") == first }
+        check(talk.fault.isEmpty, "answer: \(talk.fault)")
+    }
+
+    private func write(_ text: String) async {
+        await enter("message", text)
+        await tap("送信")
+    }
+
+    private func chatModel() async throws {
+        try await put("bot", bot, "instructions", first)
+        try await put("bot", bot, "checkIn", "09:05")
+        try await put("bot", bot, "model", "xn3v7k")
+        try await m.load()
+        let still = try answering("cat")
+        check(try Connections().read(key) == still, "saved service")
+        check(try await m.send(native("models", ["values": still.json])).rows("models").map(\.selfID) == ["xn3v7k"], "models of the service")
+        await tap("メニュー")
+        await tap("bot:" + bot)
+        await wait("bot page") { m.window.place == Place("bot", bot) && m.talk(bot).form != nil }
+        await seek("model")
+        check(!shows("allow") && !shows("pc"), "buttons below the message")
+    }
+
+    private func chatAnswer() async throws {
+        let talk = try await talking("cat")
+        await write(second)
+        await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
+        check(talk.fault.isEmpty, "answer: \(talk.fault)")
+        await capture("chat")
+    }
+
+    private func chatList() async throws {
+        let talk = try await talking("cat")
+        await answered(talk)
+        let kept = talk.id
+        await tap("新しいチャット")
+        await wait("new chat") { talk.form != nil && talk.history.isEmpty }
+        await tap("会話の一覧")
+        await wait("list of chats") { shows("chat:" + kept) }
+        await capture("chats")
+        await tap("chat:" + kept)
+        await wait("opened chat") { talk.id == kept && talk.history.last?.text("text") == first }
+    }
+
+    private func chatSteady() async throws {
+        try await put("bot", bot, "background", "fade:#182134,#31234a,alpha=0.35 sparkle:#ffeedd,shape=star,count=18")
+        let talk = try await talking("cat")
+        await answered(talk)
+        await steady(talk)
+    }
+
+    private func chatConverted() async throws {
+        let talk = try await talking("cat")
+        await compose("message", third)
+        await tap("送信")
+        await wait("message box emptied of the words being converted") { typed("message") == "" && (field("message") as? UITextView)?.markedTextRange == nil }
+        await wait("answer to the words being converted", 120) { !talk.running && talk.history.last?.text("text") == first }
+        check(talk.history.contains { $0.text("text") == third }, "sent words that were being converted")
+    }
+
+    private func chatAuto() async throws {
+        try await put("settings", "", "AiAutoRun", true)
+        _ = try await talking("cat")
+        await seek("auto")
+        apart(["会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"])
+        await capture("chat-auto")
+        try await put("settings", "", "AiAutoRun", false)
+        try await m.load()
+        await wait("bar without the mark of running alone") { button("auto") == nil }
+    }
+
+    private func chatSettings() async throws {
+        _ = try await talking("cat")
+        await tap("chat-menu")
+        await tap("menu:設定")
+        await capture("bot")
+        await tap("チャットに戻る")
+        await wait("message box again") { field("message") != nil }
+    }
+
+    private func chatRoutine() async throws {
+        let talk = try await talking("cat")
+        await answered(talk)
+        let kept = talk.id
+        let routine = try await act("make", ["kind": "routine", "workspace": nil]).selfID
+        for (key, value) in [("bot", bot), ("prompt", second), ("enabled", false)] as [(String, Any)] { try await put("routine", routine, key, value) }
+        try await m.load()
+        m.automation("routine", "")
+        await tap("routine-run:" + routine)
+        await wait("answer to the routine", 120) { !talk.running && talk.id != kept && talk.history.last?.text("text") == first }
+        check(talk.fault.isEmpty, "routine: \(talk.fault)")
+    }
+
+    @discardableResult
+    private func held(_ work: (Talk) async throws -> Void) async throws -> Talk {
+        _ = try await stage("hold")
+        let talk = try await talking("hold")
+        talk.send(first)
+        await wait("answer being written") { talk.writing == "名前は" }
+        try await work(talk)
+        _ = try await stage("go")
+        await wait("answer to every message", 120) { !m.talks.values.contains { $0.running } }
+        check(talk.fault.isEmpty, "end of the answer: \(talk.fault)")
+        return talk
+    }
+
+    private func waits(_ talk: Talk, _ text: String) async {
+        await write(text)
+        await wait("message waiting for its turn") { talk.later.isEmpty && talk.rows.contains { $0.text("text") == text && $0.maybe("wait")?.rows("acts").isEmpty == false } }
+    }
+
+    private func heldButtons() async throws {
+        try await held { talk in
+            await wait("stop button while the message box is empty") { shows("停止") && !shows("送信") }
+            await enter("message", third)
+            await wait("send button while the bot thinks") { shows("送信") && !shows("停止") }
+            await tap("送信")
+            await wait("message waiting for its turn") { talk.later.isEmpty && talk.rows.contains { $0.text("text") == third && $0.maybe("wait") != nil } }
+        }
+    }
+
+    private func heldTakenBack() async throws {
+        try await held { talk in
+            await waits(talk, "どこで生れたか")
+            await waits(talk, third)
+            check(talk.fault.isEmpty, "sent while the bot thinks: \(talk.fault)")
+            await capture("chat-waiting")
+            if let last = talk.rows.last(where: { $0.text("kind") == "me" }) { talk.waiting(last, "cancel") }
+            await wait("message taken back") { !talk.rows.contains { $0.text("text") == third } }
+        }
+    }
+
+    private func heldNow() async throws {
+        let talk = try await held { talk in
+            await waits(talk, "どこで生れたか")
+            await tap("waiting-now")
+            await wait("message sent now") { talk.running && talk.rows.last?.text("kind") == "bot" && talk.rows.contains { $0.text("text") == "どこで生れたか" && $0.maybe("wait") == nil } }
+            await write(third)
+            await wait("another message waiting") { talk.rows.contains { $0.maybe("wait") != nil } }
+        }
+        check(talk.later.isEmpty && talk.rows.isEmpty, "nothing left to answer")
+        check(talk.history.filter { $0.text("kind") == "me" }.map { $0.text("text") } == [first, "どこで生れたか", third], "messages in their order")
+        check(talk.history.contains { $0.text("text") == "中止しました。" }, "mark of the answer that was stopped")
+    }
+
+    private func heldBehind() async throws {
+        try await held { talk in
+            await tap("新しいチャット")
+            await wait("new chat while the bot thinks") { m.talk(bot) !== talk && m.talk(bot).form != nil }
+            check(talk.running, "answer goes on behind the new chat")
+            m.openChat(bot, talk.id)
+            check(m.talk(bot) === talk, "chat of the running answer")
+        }
+    }
+
+    private func heldApart() async throws {
+        let apart = "ニャーニャー泣いて"
+        try await held { talk in
+            await write(apart)
+            await wait("message in its own thread") { button("waiting-thread") != nil }
+            await wait("row of the thread over the message box") { m.talks.values.contains { $0.thread != nil && $0.running && button("apart:" + $0.id) != nil } }
+            await capture("chat-parallel")
+            await tap("waiting-thread")
+            await wait("thread of the message") { shows("thread-close") }
+        }
+        await tap("thread-close")
+        await wait("mark of the answered thread") { m.talk(bot).history.contains { $0.text("text") == apart && $0.maybe("thread") != nil } }
+    }
+
+    private func attachMenu() async throws {
+        _ = try await talking("cat")
+        await tap("ファイルを添付")
+        await wait("menu of what to attach") { shows("menu:写真") && shows("menu:ファイル") }
+        await capture("attach-menu")
+    }
+
+    private func attachedFiles() async throws {
+        let talk = try await talking("cat")
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 200)).image { page in
+            UIColor(red: 0.16, green: 0.5, blue: 0.56, alpha: 1).setFill()
+            page.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
+        }
+        guard let data = picture.pngData() else { throw Failure("画像") }
+        talk.attach(data, "q7xk2m.png")
+        talk.attach(Data("名前はまだ無い。".utf8), "w8dk3r.txt")
+        await wait("files kept for the message") { talk.files.count == 2 && talk.files.allSatisfy { $0.part != nil } }
+        await capture("attached")
+        await write(first)
+        await wait("answer to the files", 120) { !talk.running && talk.history.last?.text("text") == first }
+        check(talk.fault.isEmpty && talk.files.isEmpty, "files of a message: \(talk.fault)")
+        let sent = talk.history.last { $0.text("kind") == "files" }
+        check(sent?.rows("rows").map { $0.text("name") } == ["q7xk2m.png", "w8dk3r.txt"], "files in the chat")
+        await capture("attached-sent")
+    }
+
+    private func propose(_ talk: Talk, _ tool: String, _ id: String) async {
+        talk.send("{\"tool\":\"\(tool)\",\"args\":\(line(["id": id]))}")
+        await wait("proposal", 120) { !talk.running }
+    }
+
+    private func left(_ id: String) async -> Bool { (try? await m.read(screen("list", ["scope": "all"])).rows("rows").contains { $0.selfID == id }) == true }
+
+    private func settledAnswer(_ talk: Talk, _ what: String) {
+        check(talk.fault.isEmpty && talk.history.last?.text("kind") == "bot", "answer after \(what): \(talk.fault)")
+    }
+
+    private func allowed() async throws {
+        let made = try await act("add_task", ["scope": "unfiled", "title": first]).selfID
+        let next = try await act("add_task", ["scope": "unfiled", "title": second]).selfID
+        let talk = try await talking("echo")
+        await propose(talk, "delete_task", made)
+        check(await left(made), "task kept until it is allowed")
+        await tap("このチャットでは常に許可")
+        await wait("task deleted after it was allowed") { let kept = await left(made); return !talk.running && !kept }
+        settledAnswer(talk, "the change")
+        await propose(talk, "delete_task", next)
+        await wait("task deleted without asking again") { await !left(next) }
+        settledAnswer(talk, "the change without asking")
+        await propose(talk, "delete_ai_bot", m.base.text("mainBotId"))
+        await seek("このチャットでは常に許可")
+    }
+
+    private func refused() async throws {
+        let other = try await act("new_bot").selfID
+        let talk = try await talking("echo")
+        await propose(talk, "delete_ai_bot", other)
+        await seek("このチャットでは常に許可")
+        await capture("confirm")
+        check(m.shell.rows("bots").contains { $0.selfID == other }, "another kind is asked again")
+        await tap("拒否")
+        await wait("refused") { !talk.running && talk.pending == nil }
+        settledAnswer(talk, "the refusal")
+        check(m.shell.rows("bots").contains { $0.selfID == other }, "bot kept after the refusal")
+    }
+
+    private func offered() async throws -> Talk {
+        let talk = try await talking("offer")
+        talk.send(first)
+        await wait("choices of the bot", 60) { !talk.running && button("choice:見当がつかぬ") != nil }
+        return talk
+    }
+
+    private func offer() async throws {
+        let talk = try await offered()
+        check(talk.history.map { $0.text("kind") }.suffix(4) == ["me", "tools", "bot", "choices"], "tool, answer and choices")
+        await capture("offer")
+    }
+
+    private func offerChosen() async throws {
+        let talk = try await offered()
+        await tap("choice:見当がつかぬ")
+        let asked = m.window
+        m.addWindow(Place("timer"))
+        await wait("page the bot moved to", 60) { asked.place == Place("list", "all") }
+        check(m.window.place == Place("timer"), "window opened after the question")
+        await wait("answer after moving", 60) { !talk.running && talk.history.last?.text("kind") == "bot" }
+        m.closeWindow(m.active)
+        await wait("window of the bot") { m.window === asked }
+        await capture("moved")
+    }
+
+    private func arranged() async throws {
+        let talk = try await talking("offer")
+        talk.send("ニャーニャー泣いて")
+        await wait("dialog the bot opened", 60) { !talk.running && !m.layers.stack.isEmpty }
+        check(m.window.place.kind == "list" && m.window.query(m.window.place.id).int("priority") == 1, "list the bot narrowed")
+        check(talk.served().model == "xn3v7k", "model the bot chose")
+    }
+
+    private func said(_ talk: Talk, _ kind: String) -> [Record] { talk.history.filter { $0.text("kind") == kind } }
+
+    private func reacted() async throws -> Talk {
+        let talk = try await talking("react")
+        talk.send(first)
+        await wait("reaction of the bot", 60) { !talk.running && button("reaction:👍") != nil }
+        return talk
+    }
+
+    private func reaction() async throws {
+        let talk = try await reacted()
+        check(said(talk, "me").count == 1 && said(talk, "bot").isEmpty, "answer with only a reaction")
+        await capture("reaction")
+        let chat = talk.id
+        await tap("新しいチャット")
+        await wait("chat without reactions") { talk.history.isEmpty }
+        talk.open(chat)
+        await wait("reaction after opening again") { talk.id == chat && button("reaction:👍") != nil }
+    }
+
+    private func reactionChosen() async throws {
+        let talk = try await reacted()
+        _ = try answering("cat")
+        try await m.load()
+        await hold("said-me")
+        await tap("menu:リアクションを付ける")
+        await wait("list of reactions") { button("react:👍") != nil }
+        await capture("reactions")
+        await enter("pick-search", "いいね")
+        await wait("reactions by name") { button("react:🎉") == nil }
+        await tap("react:👍")
+        await wait("reaction of both") { said(talk, "me").first?.rows("reactions").first?.flag("both") == true }
+        await capture("reaction-both")
+        await tap("reaction:👍")
+        await wait("reaction taken off") { said(talk, "me").first?.rows("reactions").first?.flag("both") == false }
+    }
+
+    private func answerUnderReaction() async throws {
+        let talk = try await reacted()
+        _ = try answering("cat")
+        try await m.load()
+        await write(second)
+        await wait("answer under the reaction", 60) { !talk.running && said(talk, "bot").count == 1 }
+    }
+
+    private func reactionHeard() async throws {
+        let talk = try await talking("cat")
+        await answered(talk)
+        await hold("said-bot")
+        await tap("menu:リアクションを付ける")
+        await tap("react:🎉")
+        await wait("answer to the reaction", 60) { !talk.running && said(talk, "bot").count == 2 && button("reaction:🎉") != nil }
+        await capture("reaction-heard")
+    }
+
+    private func rewritten() async throws {
+        let talk = try await talking("cat")
+        await answered(talk)
+        await hold("said-me")
+        await tap("menu:編集")
+        await enter("rewrite", third)
+        await capture("rewrite")
+        await tap("rewrite-done")
+        await wait("answer to the rewritten message", 60) { !talk.running && said(talk, "me").first?.text("text") == third && said(talk, "bot").count >= 1 }
+        check(said(talk, "me").first?.flag("edited") == true, "mark of the rewritten message")
+    }
+
+    private func longChat() async throws {
+        let talk = try await talking("cat")
+        for count in 1...3 {
+            talk.send(Array(repeating: first, count: 12).joined(separator: "\n"))
+            await wait("long chat", 60) { !talk.running && talk.fault.isEmpty && said(talk, "bot").count == count }
+        }
+        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "history" }) else { return check(false, "page of the chat") }
+        page.contentOffset.y = max(0, page.contentOffset.y - 300)
+        await wait("button to the end of the chat") { shows("to-bottom") }
+        await capture("to-bottom")
+        await tap("to-bottom")
+        await wait("end of the chat") { button("to-bottom") == nil }
+    }
+
+    private func threaded() async throws {
+        let talk = try await talking("cat")
+        await answered(talk)
+        await hold("said-bot")
+        await tap("menu:スレッド")
+        await wait("thread") { shows("thread-close") }
+        guard let at = talk.branch else { return check(false, "message of the thread") }
+        let thread = m.thread(talk, at, m.window)
+        await wait("start of the thread") { thread.form?.text("root").isEmpty == false }
+        await capture("thread-new")
+        thread.send(second)
+        await wait("answer in the thread", 60) { !thread.running && thread.history.contains { $0.text("kind") == "bot" } }
+        await capture("thread")
+        await tap("thread-close")
+        await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(at)") != nil }
+        await capture("thread-mark")
+    }
+
+    private func firstMessage() async throws {
+        let talk = try await talking("cat")
+        await single()
+        await enter("message", second)
+        await wait("keyboard over the empty chat") { field("message")?.isFirstResponder == true }
+        await pause(0.6)
+        await still("first message") {
+            await tap("送信")
+            await wait("answer to the first message", 120) { !talk.running && talk.history.last?.text("text") == first }
+            await pause(0.5)
+        }
+    }
+
+    private func writing() async throws {
+        let talk = try await talking("cat")
+        func answers() -> Int { views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-bot" }.count }
+        await answered(talk)
+        await seek("said-bot")
+        let earlier = answers()
+        talk.writing = "\(first)\(first)"
+        await wait("answer while it is written") { answers() > earlier }
+        await capture("writing")
+        talk.writing = ""
+    }
+
+    private func modelsOfChats() async throws {
+        let talk = try await talking("cat")
+        await answered(talk)
+        let chat = talk.id
+        talk.choose(["model": "xn3v7k"])
+        check(m.ownChoices().map(bot)["model"] == "xn3v7k", "model for the jobs of the bot")
+        await tap("新しいチャット")
+        if !(await wait("another chat") { talk.form != nil && talk.history.isEmpty }) {
+            say("Chat \(talk.id) after \(chat), running \(talk.running), kept \(m.talk(bot) === talk), history \(talk.history.count), fault \(talk.fault)")
+        }
+        talk.choose(["model": "default"])
+        await answered(talk)
+        let other = talk.id
+        talk.open(chat)
+        await wait("model of the first chat") { talk.id == chat && talk.served().model == "xn3v7k" }
+        talk.open(other)
+        await wait("model of the other chat") { talk.id == other && !talk.history.isEmpty && talk.served().model == "default" }
+    }
+
+    private func selectWords() async throws {
+        let talk = try await talking("cat")
+        await answered(talk)
+        func selectable() -> Int { views(window).compactMap { $0 as? UITextView }.filter { !$0.isEditable && $0.isSelectable && $0.text.contains(first) }.count }
+        await seek("said-bot")
+        let shown = selectable()
+        await hold("said-bot")
+        await tap("menu:一部を選択")
+        await wait("words to select") { selectable() > shown }
+        await capture("select")
+    }
+
+    private func serviceGroup() async throws {
+        _ = try await talking("cat")
+        await tap("service")
+        let groups = Dictionary(grouping: m.services()) { $0.text("group") }
+        guard let group = groups.first(where: { entry in !entry.key.isEmpty && !entry.value.contains { m.called($0).contains(entry.key) } }) else { throw Failure("group") }
+        await enter("pick-search", group.key)
+        for row in group.value { await seek("service:" + row.selfID) }
+    }
+
+    private func twoPanes() -> Terminal {
+        m.window.go(Place("terminal"))
+        let shell = m.window.terminal
+        shell.add(Console())
+        return shell
+    }
+
+    private func terminalOfTask() async throws {
+        await tap("task:" + task)
+        await tap("task-terminal")
+        let shell = m.window.terminal
+        check(m.window.place == Place("terminal") && shell.panes.count == 1 && shell.pane.title == first, "terminal of the task")
+        await enter("terminal-input", "tasks", done: true)
+        await wait("task list") { !shell.pane.busy && shell.console.output.contains(third) }
+    }
+
+    private func terminalGh() async throws {
+        m.window.go(Place("terminal"))
+        let shell = m.window.terminal
+        await enter("terminal-input", "gh --version", done: true)
+        await wait("gh") { !shell.pane.busy && shell.console.output.contains("gh version") }
+        await tap("terminal-menu")
+        await tap("menu:画面を消す")
+        await wait("cleared terminal") { shell.console.parts.isEmpty && button("terminal-menu") == nil }
+    }
+
+    private func terminalPanes() async throws {
+        m.window.go(Place("terminal"))
+        let shell = m.window.terminal
+        await tap("pane-add")
+        await enter("terminal-input", "k92cvb")
+        await tap("pane:0")
+        check(shell.panes.map { ($0 as? Console)?.input } == ["", "k92cvb"], "input of each pane")
+        await capture("terminal")
+    }
+
+    private func grouped() async throws -> (shell: Terminal, group: Int) {
+        let shell = twoPanes()
+        await hold("pane:1")
+        await tap("menu:新しいグループに追加")
+        m.naming = ""
+        guard let group = shell.strip.groups.first?.int("id") else { throw Failure("group of terminals") }
+        return (shell, group)
+    }
+
+    private func groupFilled() async throws {
+        let (shell, _) = try await grouped()
+        await hold("pane:0")
+        await tap("menu:グループに追加")
+        await tap("menu:グループ 1")
+        check(shell.strip.groups.first?.strings("tabs").count == 2, "terminals in a group")
+        await capture("terminal-group")
+        await hold("pane:0")
+        await tap("menu:グループから外す")
+        check(shell.strip.groups.first?.strings("tabs").count == 1, "terminal out of the group")
+    }
+
+    private func groupFolded() async throws {
+        let (shell, group) = try await grouped()
+        let inside = shell.strip.groups.first?.strings("tabs") ?? []
+        await tap("group:\(group)")
+        check(!inside.contains(shell.pane.id) && shell.strip.hides(inside.first ?? ""), "folded group")
+        await tap("group:\(group)")
+        await hold("group:\(group)")
+        await tap("menu:グループを解除")
+        check(shell.strip.groups.isEmpty && shell.panes.count == 2, "group let go")
+    }
+
+    private func groupClosed() async throws {
+        let (shell, group) = try await grouped()
+        guard let waiting = shell.panes.first(where: { shell.strip.groups.first?.strings("tabs").contains($0.id) == true }) else { throw Failure("terminal in the group") }
+        await hold("group:\(group)")
+        await tap("menu:グループを閉じる")
+        check(shell.panes.count == 1 && shell.background.contains { $0 === waiting }, "closed terminal in the background")
+        await tap("pane-background")
+        await capture("terminal-background")
+        await tap("background:0")
+        check(shell.pane === waiting && shell.background.isEmpty, "terminal back from the background")
+    }
+
+    private func terminalEnded() async throws {
+        let shell = twoPanes()
+        shell.console.input = "k92cvb"
+        shell.close(shell.index)
+        await tap("pane-background")
+        await tap("background-end:0")
+        check(shell.background.isEmpty && shell.panes.count == 1, "ended terminal")
+    }
+
+    private func webPage() async -> Browsing {
+        m.window.go(Place("browser"))
+        let web = m.window.browser
+        await wait("place of the first page") { web.web.window === window }
+        web.web.loadHTMLString(
+            "<title>m5zx82</title><body style='font:17px sans-serif;padding:24px'><h1>\(first)</h1><p>\(second)</p></body>", baseURL: URL(string: "https://a7k4bv.invalid/")
+        )
+        await wait("page", 90) { web.host == "a7k4bv.invalid" && web.title == "m5zx82" && !web.loading }
+        return web
+    }
+
+    private func browserPage() async throws {
+        let web = await webPage()
+        await capture("browser")
+        let top = views(window).first { $0.accessibilityIdentifier == "browser-reload" }.map { $0.convert($0.bounds, to: window).maxY } ?? 0
+        check(Look.foot == window.safeAreaInsets.bottom, "dock measured from the bottom of the screen")
+        let paper = web.web.convert(web.web.bounds, to: window)
+        if #available(iOS 26.0, *) {
+            check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
+            check(paper == window.bounds && web.web.scrollView.contentInset.bottom >= Dock.height, "end of the page above the dock")
+        } else {
+            check(top > 0 && paper.minY >= top && paper.maxY <= window.bounds.maxY - Dock.height, "page between the bars")
+        }
+    }
+
+    private func browserLinks() async throws {
+        let web = await webPage()
+        web.hold(URL(string: "https://a7k4bv.invalid:443/a"))
+        await wait("same site") { shows("download-signed") }
+        for other in ["https://a7k4bv.invalid:9443/a", "https://q5m38g.invalid/a"] {
+            web.hold(URL(string: other))
+            await wait("another site") { shows("download-save") && button("download-signed") == nil }
+        }
+        await tap("download-close")
+    }
+
+    private func browserFind() async throws {
+        let web = await webPage()
+        await tap("browser-menu")
+        await tap("menu:ページ内を検索")
+        await enter("browser-find", "k92cvb")
+        await wait("missing words") { web.missing }
+        await enter("browser-find", "名前")
+        await wait("found words") { !web.missing }
+        await tap("browser-find-close")
+    }
+
+    private func fetchTwo() {
+        m.window.go(Place("browser"))
+        for name in ["k92c.bin", "w3p8.bin"] {
+            let id = m.fetched.run(m.profile, ["fetched": "start", "url": "https://q7xk2mvp.example/k92c", "name": name])
+            m.fetched.run(m.profile, ["fetched": "done", "id": id, "name": name, "size": 2048, "place": ""])
+        }
+    }
+
+    private func downloads() async throws {
+        fetchTwo()
+        await tap("downloads")
+        await capture("downloads")
+        await tap("download-remove:1")
+        check(m.fetched.shown(m.profile).rows("rows").map { $0.text("name") } == ["w3p8.bin"], "removed download")
+    }
+
+    private func downloadsCleared() async throws {
+        fetchTwo()
+        await tap("downloads")
+        await tap("downloads-settings")
+        await seek("download-folder")
+        await tap("dialog-close")
+        await tap("downloads")
+        await tap("downloads-clear")
+        check(!m.fetched.has(m.profile), "cleared downloads")
     }
 
     private func drafts() async throws {
@@ -511,73 +2471,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await rest()
     }
 
-    private func panes() async throws {
-        m.window.go(Place())
-        m.pickPane()
-        await enter("pane-search", "タイマー")
-        await hold("menu:タイマー")
-        await tap("menu:今のウィンドウで開く")
-        await wait("pane in this window") { m.windows.count == 1 && m.window.place == Place("timer") }
-        await rest()
-        m.pickPane()
-        await enter("pane-search", "会話の一覧")
-        await capture("pane-chats")
-        await hold("menu:会話の一覧")
-        await tap("menu:今のウィンドウで開く")
-        await wait("pane of the chats") { m.window.place == Place("chats") }
-        await capture("chats-pane")
-    }
-
-    private func pages() async throws {
-        await tap("メニュー")
-        await wait("menu") { m.window.menu }
-        await capture("menu")
-        let root = window.rootViewController
-        root?.additionalSafeAreaInsets.top = 420
-        await pause(0.7)
-        await tap("bot:" + bot)
-        await wait("last row of the menu") { m.window.place.kind == "bot" }
-        root?.additionalSafeAreaInsets.top = 0
-        await tap("メニュー")
-        await tap("ホーム")
-        await wait("home") { m.window.place == Place() }
-        await seek("card:" + space)
-        let card = button("card:" + space).map { $0.convert($0.bounds, to: window) } ?? .zero
-        check(card.width > 0 && abs(card.minX - (window.bounds.width - card.maxX)) < 1.5, "room beside the card \(card)")
-        await capture("home")
-        plain("one colour behind the home page")
-        shaded(card, "shadow under the card")
-        await seek("due:" + task)
-        await tap("card:" + space)
-        await wait("list") { m.window.place == Place("list", space) }
-        await capture("list")
-        await seek("task:" + task)
-        if let page = longest { slide(page) { top, _ in top } }
-        await tap("comments:" + task)
-        await wait("newest comment from the list") { m.window.task == task && !m.window.comment.isEmpty }
-        await tap("detail-close")
-        await hold("due:" + task)
-        await tap("menu:この列を隠す")
-        await wait("hidden column") { !shows("due:" + task) && shows("status:" + task) }
-        try await act("column", ["id": "due", "hidden": false])
-        await seek("due:" + task)
-        let review = try await act("comment", ["id": task, "body": "q7xk2m", "review": true]).selfID
-        try await act("resolve_comment", ["id": review, "on": true])
-        try await m.load()
-        await tap("comments:" + task)
-        await wait("newest comment in a resolved review") { m.window.comment == review && button("reply:" + review) != nil }
-        await tap("detail-close")
-        await enter("list-search", "生れた")
-        await wait("typed search") { m.window.query(space).text("q") == "生れた" && typed("list-search") == "生れた" }
-        await seek("task:" + part)
-        await wait("search") { !shows("task:" + task) }
-        await enter("list-search", "")
-        await seek("task:" + task)
-        await tap("統計")
-        await capture("stats")
-        await back()
-    }
-
     private var stops: UITabBar? { views(window).compactMap { $0 as? UITabBar }.last { $0.accessibilityIdentifier == "dock" && raised($0.superview) } }
 
     private func raised(_ view: UIView?) -> Bool { view.map { !$0.bounds.isEmpty && $0.convert($0.bounds, to: window).midY < window.bounds.maxY } ?? false }
@@ -593,7 +2486,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         guard let bar = stops, let item = bar.items?.first(where: { $0.accessibilityIdentifier == stop.tag }) else { return flaw("stop \(stop.tag)") }
         bar.selectedItem = item
         bar.delegate?.tabBar?(bar, didSelect: item)
-        await pause(0.3)
+        await settle()
     }
 
     private func settled(_ label: String) {
@@ -620,219 +2513,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         }
     }
 
-    private func dock() async throws {
-        m.window.go(Place("list", space))
-        if await !wait("stop of the list", 10, { docked == .tasks }) { say("Dock \(views(window).filter { $0.accessibilityIdentifier == "dock" }.map { $0.convert($0.bounds, to: window) }), writing \(String(describing: UIResponder.writing))") }
-        let gone = CGRect(x: 0, y: window.bounds.maxY, width: window.bounds.width, height: 0)
-        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil, userInfo: [
-            UIResponder.keyboardAnimationDurationUserInfoKey: 0.1, UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: gone),
-        ])
-        await pause(1.5)
-        await wait("dock back when nothing is being typed") { docked == .tasks }
-        if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "その他"], "names of the stops") }
-        let spots = places
-        for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
-            m.window.go(place)
-            await still(place.kind, spots)
-        }
-        m.window.go(Place("list", space))
-        await choose(.bots)
-        await wait("bot from the dock") { m.window.place.kind == "bot" && docked == .bots }
-        await choose(.tasks)
-        await wait("back to the same list") { m.window.place == Place("list", space) }
-        await choose(.more)
-        await wait("menu from the dock") { m.window.menu && docked == .more }
-        await still("menu", spots)
-        await choose(.more)
-        await wait("closed menu") { !m.window.menu && docked == .tasks }
-        await tap("プロファイル")
-        await tap("profile-sync")
-        await wait("sync from the profiles") { !m.layers.stack.isEmpty && !shows("profile-sync") }
-        await rest()
-        await wait("stop after the settings") { docked == .tasks }
-        await tap("task:" + task)
-        await still("task", spots)
-        await choose(.tasks)
-        await wait("task closed from the dock") { m.window.task.isEmpty && m.window.place == Place("list", space) }
-        await pause(0.4)
-        settled("glass of the dock")
-        if let page = longest {
-            check(page.adjustedContentInset.bottom >= Dock.height && page.convert(page.bounds, to: window).maxY == window.bounds.maxY, "list under the dock")
-        }
-        field("list-search")?.becomeFirstResponder()
-        await wait("dock hidden by the keyboard") { docked == nil }
-        dismissKeyboard()
-        await wait("dock after the keyboard") { docked != nil }
-        await pause(0.4)
-        settled("dock back in place after the keyboard")
-        m.window.go(Place("terminal"))
-        await wait("no dock on the terminal") { docked == nil }
-        await choose(first: Place())
-        try await sorted()
-        try await pinned()
-    }
-
-    private func sorted() async throws {
-        let made = try await act("new_bot").selfID
-        try await m.load()
-        await wait("bot to put on the dock") { m.shell.rows("bots").contains { $0.selfID == made } }
-        let place = m.window.place
-        m.sorting = true
-        await wait("stops to sort") { shows("dock-off:dock:tasks") && shows("dock-off:dock:bots") && shows("dock-done") }
-        check(button("dock-off:dock:more") == nil && button("fab") == nil, "the menu stays on the dock")
-        await capture("dock-sorting")
-        await tap("dock-off:dock:tasks")
-        await wait("tasks off the dock") { m.dock == [.bots, .more] && m.dockKept() == m.dock }
-        await tap("dock-add")
-        await capture("dock-add")
-        await tap("menu:タスク")
-        await wait("tasks after the others") { m.dock == [.bots, .tasks, .more] }
-        await tap("dock-add")
-        await tap("menu:" + (m.shell.rows("bots").first { $0.selfID == made }?.text("name") ?? ""))
-        await wait("new bot on the dock") { m.dock == [.bots, .tasks, .bot(made), .more] }
-        m.moveStop(.more, to: 0)
-        check(m.dock == [.more, .bots, .tasks, .bot(made)] && m.dockKept() == m.dock, "moved stop")
-        m.dock = [.bot("q7xk2m"), .tasks, .bots, .more]
-        m.moveStop(.tasks, to: 1)
-        check(m.dock == [.bot("q7xk2m"), .bots, .tasks, .more], "a bot out of sight keeps its place")
-        await tap("dock-done")
-        await wait("sorted") { !m.sorting && button("dock-add") == nil && m.window.place == place }
-        if #available(iOS 26.0, *) { await wait("names in the new order") { stops?.items?.map(\.title) == ["bot", "タスク", "その他"] } }
-        try await everywhere()
-        m.sorting = true
-        await tap("dock-rest")
-        await wait("sorted by a press beside the dock") { !m.sorting && m.window.place == place }
-        m.sorting = true
-        await pause(0.3)
-        m.window.go(Place("list", space))
-        await wait("sorted when the page changes") { !m.sorting }
-        UserDefaults.standard.set(["q7xk2m"], forKey: "pins." + key)
-        UserDefaults.standard.removeObject(forKey: "dock." + key)
-        check(m.dockKept() == [.tasks, .bots, .bot("q7xk2m"), .more], "stops from the earlier version")
-        UserDefaults.standard.removeObject(forKey: "pins." + key)
-        m.dock = Mobile.usual([])
-        _ = try await act("delete_bot", ["id": made])
-        try await m.load()
-        m.window.go(Place())
-        await wait("home after the sorting") { docked == .tasks }
-    }
-
-    private func everywhere() async throws {
-        m.dock = Mobile.usual([])
-        await choose(.more)
-        let rows: [(String, Stop)] = [
-            ("window-new", .opener), ("ホーム", .place(Place())), ("通知", .notices), ("アーティファクト", .artifacts),
-            ("すべてのタスク", .place(Place("list", "all"))), ("未所属", .place(Place("list", "unfiled"))), ("space:" + space, .place(Place("list", space))),
-        ]
-        for (tag, stop) in rows {
-            await hold(tag)
-            await tap("menu:下のタブに表示")
-            await wait("\(tag) on the dock") { m.dock.contains(stop) }
-        }
-        check(m.dock == [.tasks, .bots] + rows.map(\.1) + [.more] && m.dockKept() == m.dock, "every row of the menu on the dock")
-        check(m.stops.count == m.dock.count && m.rolls, "every stop drawn")
-        await capture("dock-menu-rows")
-        for (label, stop) in rows where ["ホーム", "すべてのタスク", "未所属", "space:" + space].contains(label) {
-            guard case let .place(place) = stop else { continue }
-            await choose(stop)
-            await wait("page of \(label)") { m.window.place == place && docked == stop && !m.window.menu }
-        }
-        await choose(.notices)
-        await wait("notices from the dock") { !m.layers.stack.isEmpty }
-        await rest()
-        await choose(.artifacts)
-        await wait("artifacts from the dock") { !m.layers.stack.isEmpty }
-        await rest()
-        await choose(.opener)
-        await wait("new window from the dock") { !m.layers.stack.isEmpty }
-        await rest()
-        await choose(.more)
-        await hold("ホーム")
-        await tap("menu:下のタブに表示")
-        await wait("home off the dock") { !m.dock.contains(.place(Place())) }
-        m.window.go(Place("timer"))
-        m.window.menu = true
-        await hold("window:\(m.active)")
-        await tap("menu:下のタブに表示")
-        await wait("window on the dock") { m.dock.contains(.place(Place("timer"))) }
-        m.dock = [.place(Place("timer")), .tasks, .more]
-        m.window.go(Place("list", space))
-        await choose(.place(Place("timer")))
-        await wait("timer from the dock") { m.window.place == Place("timer") && docked == .place(Place("timer")) }
-        m.sorting = true
-        await tap("dock-add")
-        for name in ["bot", "通知", "アーティファクト", "ホーム", "すべてのタスク", "未所属", "m5zx82", "5bep7f"] { await seek("menu:" + name) }
-        await tap("menu:ホーム")
-        await wait("home from the menu to add") { m.dock.contains(.place(Place())) }
-        m.sorting = false
-        m.dock = Mobile.usual([])
-        m.window.go(Place())
-    }
-
     private func inRow(_ stop: Stop) -> Bool {
         guard let left = button("dock:tasks"), let at = button(stop.tag), let right = button("dock:more") else { return false }
         let (from, spot, to) = (left.convert(left.bounds, to: nil), at.convert(at.bounds, to: nil), right.convert(right.bounds, to: nil))
         return spot.minX >= from.maxX - 1 && spot.maxX <= to.minX + 1
-    }
-
-    private func pinned() async throws {
-        let main = m.base.text("mainBotId")
-        var made: [String] = []
-        for name in ["q7xk2m", "w8dk3r", "n4vz7p"] {
-            let id = try await act("new_bot").selfID
-            _ = try await act("rename_bot", ["id": id, "text": name])
-            made.append(id)
-        }
-        try await m.load()
-        await wait("bots to pin") { made.allSatisfy { id in m.shell.rows("bots").contains { $0.selfID == id } } }
-        await choose(.more)
-        for (count, id) in made.enumerated() {
-            await tap("bot-menu:" + id)
-            await tap("menu:下のタブに表示")
-            await wait("pinned bot \(count + 1)") { m.pins == Array(made.prefix(count + 1)) && m.dockKept() == m.dock }
-            guard count > 0 else { continue }
-            await choose(.bot(id))
-            await wait("chat of the pinned bot \(count + 1)") { m.window.place == Place("bot", id) && docked == .bot(id) }
-            if count == 1 {
-                if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "q7xk2m", "w8dk3r", "その他"], "names of the pinned bots") }
-                settled("glass of the dock with two bots")
-            }
-            await capture("dock-bots-\(count + 1)")
-            if m.rolls { check(inRow(.bot(id)), "selected bot in sight") }
-            await choose(.more)
-        }
-        check(m.rolls, "row of the bots that rolls")
-        await choose(.bot(made[0]))
-        await wait("first pinned bot") { m.window.place == Place("bot", made[0]) && docked == .bot(made[0]) }
-        await choose(.bots)
-        await wait("bot without a stop") { m.window.place.kind == "bot" && docked == .bots && !made.contains(m.window.place.id) }
-        await choose(.bot(made[2]))
-        await tap("bot-pill")
-        await tap("menu:下のタブに表示")
-        await wait("bot taken off the dock") { m.pins == Array(made.prefix(2)) && docked == .bots }
-        await pause(0.4)
-        settled("glass of the dock after the row")
-        m.dock = Mobile.usual(m.shell.rows("bots").map(\.selfID))
-        await choose(.bots)
-        await wait("chats when every bot has a stop") { m.window.place.kind == "chats" && docked == .bots }
-        m.dock = Mobile.usual([])
-        for id in made { _ = try await act("delete_bot", ["id": id]) }
-        try await m.load()
-        await wait("only the bots from before") { !m.shell.rows("bots").contains { made.contains($0.selfID) } }
-        check(m.base.text("mainBotId") == main, "same main bot")
-        m.window.go(Place("list", space))
-        await wait("list after the bots") { docked == .tasks }
-    }
-
-    private func choose(first place: Place) async {
-        m.window.go(place)
-        await wait("dock again") { docked != nil }
-        await pause(0.4)
-        settled("dock back in place after the terminal")
-        await choose(.tasks)
-        check(m.window.place == Place(), "home from the dock")
-        m.window.go(Place("list", space))
-        await wait("list after the dock") { m.window.place == Place("list", space) }
     }
 
     private func plain(_ label: String) {
@@ -919,30 +2603,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check([full.raised, full.inner, full.muted, full.secondary, full.primaryFill, full.veil].allSatisfy { depth($0) == 1 }, "faces without transparency")
     }
 
-    private func detail() async throws {
-        await tap("task:" + task)
-        await wait("task page") { shows("detail-close") }
-        await capture("detail")
-        await scroll(0.5)
-        await capture("detail-2")
-        await scroll(1)
-        await capture("comments")
-        await scroll(0)
-        await tap("コメントを付けて状態を変更")
-        await capture("status")
-        await back()
-        await tap("p-due")
-        await capture("date")
-        let day = today(daysAhead(2))
-        await tap("day:" + day)
-        await wait("picked day") { await sheet(task).rows("props").first { $0.selfID == "due" }?.text("value").hasPrefix(day) == true }
-        await rest()
-        m.history(task)
-        await capture("history")
-        await back()
-        await tap("detail-close")
-    }
-
     private func quote() async throws {
         await tap("task:" + task)
         await seek("description-quote")
@@ -954,48 +2614,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await enter("composer", third)
         await tap("comment-send")
         await wait("comment about the words") { line(await sheet(task).rows("timeline")).contains("\"text\":\"名前\"") }
-        await tap("detail-close")
-    }
-
-    private func undo() async throws {
-        let bot = try await act("new_bot").selfID
-        try await act("rename_bot", ["id": bot, "text": "h6zm9r"])
-        try await m.load()
-        func kept() -> Bool { m.shell.rows("bots").contains { $0.selfID == bot } }
-        m.act("delete_bot", ["id": bot])
-        await wait("deleted bot") { !kept() && m.layers.notice?.undo != nil }
-        await tap("undo")
-        await wait("bot that came back") { kept() }
-        try await act("delete_bot", ["id": bot])
-        let note = FileManager.default.temporaryDirectory.appendingPathComponent("g3k4v.txt")
-        try second.write(to: note, atomically: true, encoding: .utf8)
-        let file = try await m.send(native("attach", ["id": late, "path": note.path, "schedule": false])).selfID
-        try await m.load()
-        m.window.task = late
-        await tap("file-delete:g3k4v.txt")
-        await wait("deleted file") { await sheet(late).rows("files").isEmpty }
-        await tap("undo")
-        await wait("file that came back") { await sheet(late).rows("files").map(\.selfID) == [file] }
-        let drawn = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 200)).pngData { UIColor.systemTeal.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 320, height: 200)) }
-        let photo = FileManager.default.temporaryDirectory.appendingPathComponent("m5r8xc.png")
-        try drawn.write(to: photo)
-        let picture = try await m.send(native("attach", ["id": late, "path": photo.path, "schedule": false])).selfID
-        try await m.load()
-        await hold("picture:\(picture)")
-        await tap("menu:ほかのアプリで開く")
-        await wait("sheet that opens a picture of a task in another app") { window.rootViewController?.presentedViewController is UIActivityViewController }
-        window.rootViewController?.dismiss(animated: false)
-        await wait("sheet of the picture closed") { window.rootViewController?.presentedViewController == nil }
-        await tap("file-delete:m5r8xc.png")
-        await wait("deleted picture") { await sheet(late).rows("files").map(\.selfID) == [file] }
-        let before = await sheet(late).obj("status").selfID
-        for again in [{ [m] in m.headerMenu(.zero) }, { [m] in m.shortcut("元に戻す") }] as [() -> Void] {
-            m.act("status", ["id": late, "status": "in_process"])
-            await wait("changed status") { await sheet(late).obj("status").selfID == "in_process" && m.layers.notice?.undo != nil }
-            again()
-            if !m.layers.stack.isEmpty { await tap("menu:元に戻す") }
-            await wait("status that came back") { await sheet(late).obj("status").selfID == before }
-        }
         await tap("detail-close")
     }
 
@@ -1022,65 +2640,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await put("settings", "", "AiTrack", false)
         try m.connections.choose(key, m.services(), before)
         try await m.load()
-    }
-
-    private func whole() async throws {
-        m.window.go(Place("list", space))
-        func rows() async -> [String] {
-            let shown = try? await m.read(screen("list", ["scope": space]).merged(m.window.query(space)))
-            return shown?.strings("visible") ?? []
-        }
-        let lists = m.window.lists[space]
-        m.window.ask(space, ["sort": 4])
-        await wait("rows by title") { await rows().count > 1 }
-        let up = await rows()
-        await seek("filter:sort")
-        await tap("filter:sort")
-        await tap("menu:降順")
-        await wait("rows upside down") { await rows() != up }
-        m.window.picked = [up[0]]
-        await tap("pick-all")
-        await wait("every row picked") { Set(m.window.picked) == Set(up) }
-        m.window.picked = []
-        m.window.lists[space] = lists
-        let title = await sheet(late).text("title")
-        try await act("title", ["id": late, "text": "h6zm9r"])
-        m.act("undo")
-        await wait("title before") { await sheet(late).text("title") == title }
-        m.headerMenu(.zero)
-        await tap("menu:やり直す")
-        await wait("title again") { await sheet(late).text("title") == "h6zm9r" }
-        try await act("title", ["id": late, "text": title])
-        try await m.load()
-    }
-
-    private func notices() async throws {
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.dateFormat = "yyyy-MM-dd HH:mm"
-        try await act("date", ["id": late, "field": "due", "value": format.string(from: Date())])
-        m.refresh()
-        await wait("due notice") { m.shell.int("unread") > 0 }
-        await tap("通知")
-        await capture("notices")
-        guard let notice = try await m.read(screen("notices")).rows("rows").first?.selfID else { throw Failure("notice") }
-        await tap("notice:" + notice)
-        await wait("task of the notice") { m.window.task == late && m.shell.int("unread") == 0 }
-        await tap("detail-close")
-        check(Alerts.presents("news.\(key).\(notice)").contains(.banner) && Alerts.presents("alert.\(key).clock-1").isEmpty, "banners in front")
-        guard let told = Alerts.told("news.\(key).\(notice)") else { throw Failure("told notice") }
-        m.opens(told.profile, told.id)
-        await wait("task of the pressed notification") { m.window.task == late }
-        await tap("detail-close")
-        m.verified(true)
-        m.lock()
-        m.opens(told.profile, told.id)
-        await pause(0.5)
-        check(m.locked && m.window.task.isEmpty, "pressed notification behind the lock")
-        m.verified()
-        await wait("task of the notification after the lock") { !m.locked && m.window.task == late }
-        m.verified(false)
-        await tap("detail-close")
     }
 
     private func artifacts() async throws {
@@ -1187,110 +2746,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.layers.clear()
     }
 
-    private func terminal() async throws {
-        m.window.go(Place("list", space))
-        await tap("task:" + task)
-        await tap("task-terminal")
-        let shell = m.window.terminal
-        check(m.window.place == Place("terminal") && shell.panes.count == 1 && shell.pane.title == first, "terminal of the task")
-        await enter("terminal-input", "tasks", done: true)
-        await wait("task list") { !shell.pane.busy && shell.console.output.contains(third) }
-        await enter("terminal-input", "gh --version", done: true)
-        await wait("gh") { !shell.pane.busy && shell.console.output.contains("gh version") }
-        await tap("pane-add")
-        await enter("terminal-input", "k92cvb")
-        await tap("pane:0")
-        check(shell.panes.map { ($0 as? Console)?.input } == ["", "k92cvb"], "input of each pane")
-        await capture("terminal")
-        await hold("pane:1")
-        await tap("menu:新しいグループに追加")
-        m.naming = ""
-        guard let group = shell.strip.groups.first?.int("id") else { throw Failure("group of terminals") }
-        await hold("pane:0")
-        await tap("menu:グループに追加")
-        await tap("menu:グループ 1")
-        check(shell.strip.groups.first?.strings("tabs").count == 2, "terminals in a group")
-        await capture("terminal-group")
-        await hold("pane:0")
-        await tap("menu:グループから外す")
-        check(shell.strip.groups.first?.strings("tabs").count == 1, "terminal out of the group")
-        let inside = shell.strip.groups.first?.strings("tabs") ?? []
-        await tap("group:\(group)")
-        check(!inside.contains(shell.pane.id) && shell.strip.hides(inside.first ?? ""), "folded group")
-        await tap("group:\(group)")
-        await hold("group:\(group)")
-        await tap("menu:グループを解除")
-        check(shell.strip.groups.isEmpty && shell.panes.count == 2, "group let go")
-        let typed = shell.panes.firstIndex { ($0 as? Console)?.input == "k92cvb" } ?? 1
-        let waiting = shell.panes[typed]
-        await hold("pane:\(typed)")
-        await tap("menu:新しいグループに追加")
-        m.naming = ""
-        await hold("group:\(shell.strip.groups.first?.int("id") ?? 0)")
-        await tap("menu:グループを閉じる")
-        check(shell.panes.count == 1 && shell.background.contains { $0 === waiting }, "closed terminal in the background")
-        await tap("pane-background")
-        await capture("terminal-background")
-        await tap("background:0")
-        check(shell.pane === waiting && shell.background.isEmpty, "terminal back from the background")
-        shell.close(shell.index)
-        await tap("pane-background")
-        await tap("background-end:0")
-        check(shell.background.isEmpty && shell.panes.count == 1, "ended terminal")
-        await tap("terminal-menu")
-        await tap("menu:画面を消す")
-        await wait("cleared terminal") { shell.console.parts.isEmpty && button("terminal-menu") == nil }
-    }
-
-    private func browser() async throws {
-        m.window.go(Place("browser"))
-        let web = m.window.browser
-        await wait("place of the first page") { web.web.window === window }
-        web.web.loadHTMLString(
-            "<title>m5zx82</title><body style='font:17px sans-serif;padding:24px'><h1>\(first)</h1><p>\(second)</p></body>", baseURL: URL(string: "https://a7k4bv.invalid/")
-        )
-        await wait("page", 90) { web.host == "a7k4bv.invalid" && web.title == "m5zx82" && !web.loading }
-        await capture("browser")
-        let top = views(window).first { $0.accessibilityIdentifier == "browser-reload" }.map { $0.convert($0.bounds, to: window).maxY } ?? 0
-        check(Look.foot == window.safeAreaInsets.bottom, "dock measured from the bottom of the screen")
-        let paper = web.web.convert(web.web.bounds, to: window)
-        if #available(iOS 26.0, *) {
-            check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
-            check(paper == window.bounds && web.web.scrollView.contentInset.bottom >= Dock.height, "end of the page above the dock")
-        } else {
-            check(top > 0 && paper.minY >= top && paper.maxY <= window.bounds.maxY - Dock.height, "page between the bars")
-        }
-        web.hold(URL(string: "https://a7k4bv.invalid:443/a"))
-        await wait("same site") { shows("download-signed") }
-        for other in ["https://a7k4bv.invalid:9443/a", "https://q5m38g.invalid/a"] {
-            web.hold(URL(string: other))
-            await wait("another site") { shows("download-save") && button("download-signed") == nil }
-        }
-        await tap("download-close")
-        await tap("browser-menu")
-        await tap("menu:ページ内を検索")
-        await enter("browser-find", "k92cvb")
-        await wait("missing words") { web.missing }
-        await enter("browser-find", "名前")
-        await wait("found words") { !web.missing }
-        await tap("browser-find-close")
-        for name in ["k92c.bin", "w3p8.bin"] {
-            let id = m.fetched.run(m.profile, ["fetched": "start", "url": "https://q7xk2mvp.example/k92c", "name": name])
-            m.fetched.run(m.profile, ["fetched": "done", "id": id, "name": name, "size": 2048, "place": ""])
-        }
-        await tap("downloads")
-        await capture("downloads")
-        await tap("download-remove:1")
-        check(m.fetched.shown(m.profile).rows("rows").map { $0.text("name") } == ["w3p8.bin"], "removed download")
-        await tap("downloads-settings")
-        await seek("download-folder")
-        await tap("dialog-close")
-        await tap("downloads")
-        await tap("downloads-clear")
-        check(!m.fetched.has(m.profile), "cleared downloads")
-        m.layers.closeMenus()
-    }
-
     private func history() async throws {
         func values(_ id: String?) async throws -> Record { try await m.send(native("edit", ["kind": "artifact", "id": id])).obj("values") }
         func keep(_ id: String?, _ entries: [String: Any?]) async throws -> String {
@@ -1309,391 +2764,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("restore-version")
         await wait("restored part") { (try? await values(part))?.text("body") == first }
         check(try await values(whole).text("body").contains(part), "whole after its part came back")
-    }
-
-    private func clocks() async throws {
-        for (kind, name, flag) in [("timer", "timer", "running"), ("pomodoro", "pomodoro", "active")] {
-            m.window.go(Place(kind))
-            await seek("clock-toggle")
-            await capture(name)
-            await tap("clock-toggle")
-            await wait("running \(name)") { await clock().flag(flag) }
-            await tap("clock-toggle")
-            await wait("paused \(name)") { await !clock().flag(flag) }
-        }
-        let worked = await clock().text("worked")
-        await tap("rounds")
-        check(m.layers.tip?.text == worked, "work of today after a tap")
-        await wait("closed tip") { m.layers.tip == nil }
-        await hold("rounds")
-        check(m.layers.tip?.text == worked, "work of today after a long press")
-        let owners = ["timer", "pomodoro"]
-        for owner in owners { try await act("clock_style", ["owner": owner, "set": ["sound": "plugin:studio/bell"]]) }
-        for owner in owners { Chime.ring(m, ["owner": owner, "field": "sound"]) }
-        await wait("sounds of both clocks at once") { owners.allSatisfy { Chime.players[$0]?.isPlaying == true } }
-        for owner in owners { try await act("clock_style", ["owner": owner, "set": ["sound": ""]]) }
-    }
-
-    private func chat() async throws {
-        try await put("bot", bot, "instructions", first)
-        try await put("bot", bot, "background", "fade:#182134,#31234a,alpha=0.35 sparkle:#ffeedd,shape=star,count=18")
-        try await put("bot", bot, "checkIn", "09:05")
-        try await put("bot", bot, "model", "xn3v7k")
-        try await m.load()
-        let still = try answering("cat")
-        check(try Connections().read(key) == still, "saved service")
-        check(try await m.send(native("models", ["values": still.json])).rows("models").map(\.selfID) == ["xn3v7k"], "models of the service")
-        await tap("メニュー")
-        await tap("bot:" + bot)
-        await wait("bot page") { m.window.place == Place("bot", bot) && m.talk(bot).form != nil }
-        let talk = m.talk(bot)
-        await seek("model")
-        check(!shows("allow") && !shows("pc"), "buttons below the message")
-        await enter("message", second)
-        await tap("送信")
-        await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
-        check(talk.fault.isEmpty, "answer: \(talk.fault)")
-        await capture("chat")
-        let kept = talk.id
-        await tap("新しいチャット")
-        await wait("new chat") { talk.form != nil && talk.history.isEmpty }
-        await tap("会話の一覧")
-        await wait("list of chats") { shows("chat:" + kept) }
-        await capture("chats")
-        await tap("chat:" + kept)
-        await wait("opened chat") { talk.id == kept && talk.history.last?.text("text") == first }
-        await steady(talk)
-        await compose("message", third)
-        await tap("送信")
-        await wait("message box emptied of the words being converted") { typed("message") == "" && (field("message") as? UITextView)?.markedTextRange == nil }
-        await wait("answer to the words being converted", 120) { !talk.running && talk.history.last?.text("text") == first }
-        check(talk.history.contains { $0.text("text") == third }, "sent words that were being converted")
-        try await put("settings", "", "AiAutoRun", true)
-        try await m.load()
-        await seek("auto")
-        apart(["会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"])
-        await capture("chat-auto")
-        try await put("settings", "", "AiAutoRun", false)
-        try await m.load()
-        await wait("bar without the mark of running alone") { button("auto") == nil }
-        await tap("chat-menu")
-        await tap("menu:設定")
-        await capture("bot")
-        await tap("チャットに戻る")
-        let routine = try await act("make", ["kind": "routine", "workspace": nil]).selfID
-        for (key, value) in [("bot", bot), ("prompt", second), ("enabled", false)] as [(String, Any)] { try await put("routine", routine, key, value) }
-        try await m.load()
-        m.automation("routine", "")
-        await tap("routine-run:" + routine)
-        await wait("answer to the routine", 120) { !talk.running && talk.id != kept && talk.history.last?.text("text") == first }
-        check(talk.fault.isEmpty, "routine: \(talk.fault)")
-        try await steered()
-    }
-
-    private func steered() async throws {
-        _ = try await stage("hold")
-        _ = try answering("hold")
-        let own = m.base.text("mainBotId")
-        m.openChat(own)
-        let talk = m.talk(own)
-        await wait("empty chat") { talk.form != nil && talk.history.isEmpty }
-        await enter("message", first)
-        await tap("送信")
-        await wait("answer being written") { talk.writing == "名前は" }
-        await wait("stop button while the message box is empty") { shows("停止") && !shows("送信") }
-        for text in ["どこで生れたか", third] {
-            await enter("message", text)
-            await wait("send button while the bot thinks") { shows("送信") && !shows("停止") }
-            await tap("送信")
-            await wait("message waiting for its turn") { talk.later.isEmpty && talk.rows.contains { $0.text("text") == text && $0.maybe("wait")?.rows("acts").isEmpty == false } }
-        }
-        check(talk.fault.isEmpty, "sent while the bot thinks: \(talk.fault)")
-        await capture("chat-waiting")
-        if let last = talk.rows.last(where: { $0.text("kind") == "me" }) { talk.waiting(last, "cancel") }
-        await wait("message taken back") { !talk.rows.contains { $0.text("text") == third } }
-        await tap("waiting-now")
-        await wait("message sent now") { talk.running && talk.rows.last?.text("kind") == "bot" && talk.rows.contains { $0.text("text") == "どこで生れたか" && $0.maybe("wait") == nil } }
-        await tap("新しいチャット")
-        await wait("new chat while the bot thinks") { m.talk(own) !== talk && m.talk(own).form != nil }
-        check(talk.running, "answer goes on behind the new chat")
-        m.openChat(own, talk.id)
-        check(m.talk(own) === talk, "chat of the running answer")
-        await enter("message", third)
-        await tap("送信")
-        await wait("another message waiting") { talk.rows.contains { $0.maybe("wait") != nil } }
-        _ = try await stage("go")
-        await wait("answer to every message", 120) { !talk.running }
-        check(talk.fault.isEmpty && talk.later.isEmpty && talk.rows.isEmpty, "end of the answer: \(talk.fault)")
-        check(talk.history.filter { $0.text("kind") == "me" }.map { $0.text("text") } == [first, "どこで生れたか", third], "messages in their order")
-        check(talk.history.contains { $0.text("text") == "中止しました。" }, "mark of the answer that was stopped")
-        _ = try await stage("hold")
-        await enter("message", first)
-        await tap("送信")
-        await wait("next answer being written") { talk.writing == "名前は" }
-        let apart = "ニャーニャー泣いて"
-        await enter("message", apart)
-        await tap("送信")
-        await wait("message in its own thread") { button("waiting-thread") != nil }
-        await wait("row of the thread over the message box") { m.talks.values.contains { $0.thread != nil && $0.running && button("apart:" + $0.id) != nil } }
-        await capture("chat-parallel")
-        await tap("waiting-thread")
-        await wait("thread of the message") { shows("thread-close") }
-        _ = try await stage("go")
-        await wait("answers of the chat and its thread", 120) { !m.talks.values.contains { $0.running } }
-        await tap("thread-close")
-        await wait("mark of the answered thread") { talk.history.contains { $0.text("text") == apart && $0.maybe("thread") != nil } }
-        check(talk.fault.isEmpty, "message in its own thread: \(talk.fault)")
-        _ = try answering("cat")
-        try await attached(own)
-    }
-
-    private func attached(_ own: String) async throws {
-        m.openChat(own, "")
-        let talk = m.talk(own)
-        await wait("chat for the files") { talk.form != nil && !talk.running }
-        await tap("ファイルを添付")
-        await wait("menu of what to attach") { shows("menu:写真") && shows("menu:ファイル") }
-        await capture("attach-menu")
-        m.layers.clear()
-        let picture = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 200)).image { page in
-            UIColor(red: 0.16, green: 0.5, blue: 0.56, alpha: 1).setFill()
-            page.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
-        }
-        guard let data = picture.pngData() else { throw Failure("画像") }
-        talk.attach(data, "q7xk2m.png")
-        talk.attach(Data("名前はまだ無い。".utf8), "w8dk3r.txt")
-        await wait("files kept for the message") { talk.files.count == 2 && talk.files.allSatisfy { $0.part != nil } }
-        await capture("attached")
-        await enter("message", first)
-        await tap("送信")
-        await wait("answer to the files", 120) { !talk.running && talk.history.last?.text("text") == first }
-        check(talk.fault.isEmpty && talk.files.isEmpty, "files of a message: \(talk.fault)")
-        let sent = talk.history.last { $0.text("kind") == "files" }
-        check(sent?.rows("rows").map { $0.text("name") } == ["q7xk2m.png", "w8dk3r.txt"], "files in the chat")
-        await capture("attached-sent")
-    }
-
-    private func consent() async throws {
-        let before = try m.connections.read(key)
-        _ = try answering("echo")
-        let own = m.base.text("mainBotId")
-        let other = try await act("new_bot").selfID
-        var made: [String] = []
-        for title in [first, second] { made.append(try await act("add_task", ["scope": "unfiled", "title": title]).selfID) }
-        try await m.load()
-        m.window.go(Place("bot", own))
-        await wait("bot page") { m.talk(own).form != nil }
-        let talk = m.talk(own)
-        func propose(_ tool: String, _ id: String) async {
-            await enter("message", "{\"tool\":\"\(tool)\",\"args\":\(line(["id": id]))}")
-            await tap("送信")
-            await wait("proposal", 120) { !talk.running }
-        }
-        func left(_ id: String) async -> Bool { (try? await m.read(screen("list", ["scope": "all"])).rows("rows").contains { $0.selfID == id }) == true }
-        await propose("delete_task", made[0])
-        check(await left(made[0]), "task kept until it is allowed")
-        await tap("このチャットでは常に許可")
-        await wait("task deleted after it was allowed") { let kept = await left(made[0]); return !talk.running && !kept }
-        func answered(_ what: String) { check(talk.fault.isEmpty && talk.history.last?.text("kind") == "bot", "answer after \(what): \(talk.fault)") }
-        answered("the change")
-        await propose("delete_task", made[1])
-        await wait("task deleted without asking again") { await !left(made[1]) }
-        answered("the change without asking")
-        await propose("delete_ai_bot", other)
-        await seek("このチャットでは常に許可")
-        await capture("confirm")
-        check(m.shell.rows("bots").contains { $0.selfID == other }, "another kind is asked again")
-        await tap("拒否")
-        await wait("refused") { !talk.running && talk.pending == nil }
-        answered("the refusal")
-        check(m.shell.rows("bots").contains { $0.selfID == other }, "bot kept after the refusal")
-        try await act("delete_bot", ["id": other])
-        try m.connections.choose(key, m.services(), before)
-    }
-
-    private func offering() async throws {
-        let before = try m.connections.read(key)
-        _ = try answering("offer")
-        try await m.load()
-        m.window.go(Place("bot", bot))
-        let talk = m.talk(bot)
-        await wait("bot page for choices") { talk.form != nil }
-        await pause(1)
-        await tap("新しいチャット")
-        await wait("new chat for choices") { talk.form != nil && talk.history.isEmpty }
-        await enter("message", first)
-        await tap("送信")
-        await wait("choices of the bot", 60) { !talk.running && button("choice:見当がつかぬ") != nil }
-        check(talk.history.map { $0.text("kind") }.suffix(4) == ["me", "tools", "bot", "choices"], "tool, answer and choices")
-        await capture("offer")
-        await tap("choice:見当がつかぬ")
-        let asked = m.window
-        m.addWindow(Place("timer"))
-        await wait("page the bot moved to", 60) { asked.place == Place("list", "all") }
-        check(m.window.place == Place("timer"), "window opened after the question")
-        await wait("answer after moving", 60) { !talk.running && talk.history.last?.text("kind") == "bot" }
-        m.closeWindow(m.active)
-        await wait("window of the bot") { m.window === asked }
-        await capture("moved")
-        try await arranging()
-        try m.connections.choose(key, m.services(), before)
-        try await m.load()
-    }
-
-    private func arranging() async throws {
-        m.window.go(Place("bot", bot))
-        let talk = m.talk(bot)
-        await wait("bot page for a narrowed list") { talk.form != nil }
-        await pause(1)
-        await tap("新しいチャット")
-        await wait("new chat for a narrowed list") { talk.form != nil && talk.history.isEmpty }
-        await enter("message", "ニャーニャー泣いて")
-        await tap("送信")
-        await wait("dialog the bot opened", 60) { !talk.running && !m.layers.stack.isEmpty }
-        check(m.window.place.kind == "list" && m.window.query(m.window.place.id).int("priority") == 1, "list the bot narrowed")
-        check(talk.served().model == "xn3v7k", "model the bot chose")
-        talk.choose(["service": nil, "model": nil, "effort": nil])
-        m.layers.clear()
-    }
-
-    private func reacting() async throws {
-        let before = try m.connections.read(key)
-        _ = try answering("react")
-        try await m.load()
-        m.window.go(Place("bot", bot))
-        let talk = m.talk(bot)
-        await wait("bot page for reactions") { talk.form != nil }
-        await pause(1)
-        await tap("新しいチャット")
-        await wait("new chat for reactions") { talk.form != nil && talk.history.isEmpty }
-        await enter("message", first)
-        await tap("送信")
-        await wait("reaction of the bot", 60) { !talk.running && button("reaction:👍") != nil }
-        func said(_ kind: String) -> [Record] { talk.history.filter { $0.text("kind") == kind } }
-        check(said("me").count == 1 && said("bot").isEmpty, "answer with only a reaction")
-        await capture("reaction")
-        _ = try answering("cat")
-        try await m.load()
-        await hold("said-me")
-        await tap("menu:リアクションを付ける")
-        await wait("list of reactions") { button("react:👍") != nil }
-        await capture("reactions")
-        await enter("pick-search", "いいね")
-        await wait("reactions by name") { button("react:🎉") == nil }
-        await tap("react:👍")
-        await wait("reaction of both") { said("me").first?.rows("reactions").first?.flag("both") == true }
-        await capture("reaction-both")
-        await tap("reaction:👍")
-        await wait("reaction taken off") { said("me").first?.rows("reactions").first?.flag("both") == false }
-        await enter("message", second)
-        await tap("送信")
-        await wait("answer under the reaction", 60) { !talk.running && said("bot").count == 1 }
-        await hold("said-bot")
-        await tap("menu:リアクションを付ける")
-        await tap("react:🎉")
-        await wait("answer to the reaction", 60) { !talk.running && said("bot").count == 2 && button("reaction:🎉") != nil }
-        await capture("reaction-heard")
-        let chat = talk.id
-        await tap("新しいチャット")
-        await wait("chat without reactions") { talk.history.isEmpty }
-        talk.open(chat)
-        await wait("reaction after opening again") { talk.id == chat && button("reaction:👍") != nil }
-        await hold("said-me")
-        await tap("menu:編集")
-        await enter("rewrite", second)
-        await capture("rewrite")
-        await tap("rewrite-done")
-        await wait("answer to the rewritten message", 60) { !talk.running && said("me").first?.text("text") == second && said("bot").count == 3 }
-        check(said("me").first?.flag("edited") == true, "mark of the rewritten message")
-        for _ in 0..<3 {
-            await enter("message", Array(repeating: first, count: 12).joined(separator: "\n"))
-            await tap("送信")
-            await wait("long chat", 60) { !talk.running && talk.fault.isEmpty }
-        }
-        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "history" || $0.contentSize.height > $0.bounds.height * 1.5 && $0.window != nil }) else { return check(false, "page of the chat") }
-        page.contentOffset.y = max(0, page.contentOffset.y - 300)
-        await wait("button to the end of the chat") { shows("to-bottom") }
-        await capture("to-bottom")
-        await tap("to-bottom")
-        await wait("end of the chat") { button("to-bottom") == nil }
-        await hold("said-bot")
-        await tap("menu:スレッド")
-        await wait("thread") { shows("thread-close") }
-        if let at = talk.branch {
-            let thread = m.thread(talk, at, m.window)
-            await wait("start of the thread") { thread.form?.text("root").isEmpty == false }
-            await capture("thread-new")
-            thread.send(second)
-            await wait("answer in the thread", 60) { !thread.running && thread.history.contains { $0.text("kind") == "bot" } }
-            await capture("thread")
-            await tap("thread-close")
-            await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(at)") != nil }
-            await capture("thread-mark")
-        } else { check(false, "message of the thread") }
-        await rest()
-        try m.connections.choose(key, m.services(), before)
-        try await m.load()
-    }
-
-    private func asking() async throws {
-        let before = try m.connections.read(key)
-        _ = try answering("cat")
-        try await m.load()
-        m.window.go(Place("bot", bot))
-        let talk = m.talk(bot)
-        await wait("bot page") { talk.form != nil }
-        await pause(1)
-        await tap("新しいチャット")
-        await wait("new chat") { talk.form != nil && talk.history.isEmpty }
-        func ask() async {
-            await enter("message", second)
-            await tap("送信")
-            await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
-        }
-        await single()
-        await enter("message", second)
-        await wait("keyboard over the empty chat") { field("message")?.isFirstResponder == true }
-        await pause(0.6)
-        await still("first message") {
-            await tap("送信")
-            await wait("answer to the first message", 120) { !talk.running && talk.history.last?.text("text") == first }
-            await pause(0.5)
-        }
-        func answers() -> Int { views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-bot" }.count }
-        let earlier = answers()
-        talk.writing = "\(first)\(first)"
-        await wait("answer while it is written") { answers() > earlier }
-        await capture("writing")
-        talk.writing = ""
-        let chat = talk.id
-        talk.choose(["model": "xn3v7k"])
-        check(m.ownChoices().map(bot)["model"] == "xn3v7k", "model for the jobs of the bot")
-        await tap("新しいチャット")
-        if !(await wait("another chat") { talk.form != nil && talk.history.isEmpty }) {
-            say("Chat \(talk.id) after \(chat), running \(talk.running), kept \(m.talk(bot) === talk), history \(talk.history.count), fault \(talk.fault)")
-        }
-        talk.choose(["model": "default"])
-        await ask()
-        let other = talk.id
-        talk.open(chat)
-        await wait("model of the first chat") { talk.id == chat && talk.served().model == "xn3v7k" }
-        talk.open(other)
-        await wait("model of the other chat") { talk.id == other && !talk.history.isEmpty && talk.served().model == "default" }
-        func selectable() -> Int { views(window).compactMap { $0 as? UITextView }.filter { !$0.isEditable && $0.isSelectable && $0.text.contains(first) }.count }
-        let shown = selectable()
-        await hold("said-bot")
-        await tap("menu:一部を選択")
-        await wait("words to select") { selectable() > shown }
-        await capture("select")
-        await rest()
-        m.window.go(Place("bot", bot))
-        await tap("service")
-        let groups = Dictionary(grouping: m.services()) { $0.text("group") }
-        guard let group = groups.first(where: { entry in !entry.key.isEmpty && !entry.value.contains { m.called($0).contains(entry.key) } }) else { throw Failure("group") }
-        await enter("pick-search", group.key)
-        for row in group.value { await seek("service:" + row.selfID) }
-        await rest()
-        try m.connections.choose(key, m.services(), before)
     }
 
     private func still(_ label: String, _ work: () async -> Void) async {
@@ -1718,56 +2788,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             let ink = colour(CGPoint(x: at.maxX + step, y: at.midY))
             check(!(ink.count == 3 && ink[0] > 200 && ink[2] < 110), "no star between the menu and the face, \(ink) at \(step)")
         }
-    }
-
-    private func shortcut() async throws {
-        let before = try m.connections.read(key)
-        _ = try answering("cat")
-        try await m.load()
-        m.window.go(Place())
-        check(try await m.choices().contains { $0.id == bot && $0.name == "5bep7f" }, "bots to choose in a shortcut")
-        func chats() async throws -> [Record] { try await m.read(screen("chats", ["q": ""])).rows("rows") }
-        func fault(_ work: () async throws -> String) async -> String {
-            do { return "answered " + (try await work()) } catch { return error.localizedDescription }
-        }
-        let draft = Talk.draftKey(bot, "")
-        m.drafts[draft] = "k92cvb"
-        var called: [String] = []
-        let earlier = try await chats().map(\.selfID)
-        let reply = try await m.errand(bot, second) { called.append($0) }
-        check(reply == first && called.isEmpty, "answer to a shortcut")
-        guard let made = try await chats().first(where: { !earlier.contains($0.selfID) }) else { throw Failure("chat of the shortcut") }
-        let rows = try await m.read(screen("talk", ["bot": bot, "id": made.selfID])).rows("rows")
-        check(rows.contains { $0.text("kind") == "me" && $0.text("text") == second } && rows.contains { $0.text("kind") == "bot" && $0.text("text") == first }, "words of the shortcut in its chat")
-        check(m.drafts[draft] == "k92cvb", "draft beside a shortcut")
-
-        let late = try await m.errand(bot, second, within: 0) { called.append($0) }
-        check(late == first && called.count == 1 && m.window.place == Place("bot", bot), "long answer goes on in the app")
-        m.window.go(Place())
-
-        let count = try await chats().count
-        m.drafts[draft] = third
-        let left = await fault { try await m.errand(bot, third, within: 0) { _ in throw Failure("x9d3") } }
-        check(left == "返事に時間がかかっています。アプリの会話で確認してください", "long answer behind other apps: \(left)")
-        await wait("late answer in its chat") { (try? await chats().count) == count + 1 && m.drafts[draft] == third }
-
-        _ = try answering("echo")
-        let proposal = "{\"tool\":\"delete_task\",\"args\":\(line(["id": task]))}"
-        let proposed = await fault { try await m.errand(bot, proposal) { called.append($0) } }
-        check(proposed == "bot の変更案が承認を待っています。アプリの会話で確認してください", "change that waits: \(proposed)")
-        check(!(await sheet(task)).isEmpty, "task kept behind a shortcut")
-        _ = try answering("cat")
-
-        m.verified(true)
-        m.lock()
-        let locked = await fault { try await m.errand(bot, second) { _ in throw Failure("x9d3") } }
-        check(locked == "ロック中です。Malakt Mahoz を開いてロックを解除してください", "shortcut behind the lock: \(locked)")
-        check((try? await m.choices()) == nil, "names behind the lock")
-        let opened = try await m.errand(bot, second) { _ in m.verified() }
-        check(opened == first && !m.locked, "shortcut after the lock")
-        m.verified(false)
-        m.drafts[draft] = ""
-        try m.connections.choose(key, m.services(), before)
     }
 
     private func stage(_ what: String) async throws -> Record { try await m.send(linked("stage", ["do": what])) }
@@ -2327,140 +3347,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         }
     }
 
-    private func answers() async throws {
-        let leaving: Set<String> = ["lock-now", "lock:on"]
-        var known: Set<String> = []
-        for page in try await m.read(screen("settings", ["q": ""])).rows("pages") {
-            for section in page.rows("sections") {
-                await rest()
-                await uncover()
-                await wait("closed settings") { !controls().contains { ($0.accessibilityIdentifier ?? "").hasPrefix("page-nav:") } }
-                let below = Set(controls().compactMap(\.accessibilityIdentifier))
-                m.settings(section.selfID)
-                await pause(0.8)
-                func inside() -> [String] { controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) } }
-                var here: [String] = []
-                for _ in 0..<60 where here.isEmpty {
-                    await uncover()
-                    await pause(0.5)
-                    if inside().isEmpty && section.selfID != "Keys" { continue }
-                    await pause(0.4)
-                    here = inside()
-                    if section.selfID == "Keys" { break }
-                }
-                check(!here.isEmpty || section.selfID == "Keys", "nothing to press in \(section.selfID)")
-                say("Pressing \(section.selfID) \(here.count)")
-                for tag in here where !leaving.contains(tag) && known.insert(sort(tag)).inserted {
-                    await uncover()
-                    if m.layers.stack.count != 1 {
-                        await rest()
-                        m.settings(section.selfID)
-                        await pause(0.6)
-                    }
-                    m.layers.hush()
-                    guard let view = controls().last(where: { $0.accessibilityIdentifier == tag }) else { continue }
-                    let before = await sight()
-                    say("Press \(tag)")
-                    view.fire()
-                    var changed = false
-                    for _ in 0..<20 where !changed {
-                        try? await Task.sleep(nanoseconds: 100_000_000)
-                        changed = await sight() != before
-                    }
-                    check(changed, "answer of \(tag) in \(section.selfID)")
-                    await uncover()
-                }
-            }
-        }
-        check(known.count > 60, "settings to press, \(known.count)")
-        await rest()
-        await uncover()
-        m.stats("all")
-        await tap("stats-basis")
-        await wait("menu of the basis") { m.layers.stack.count == 2 }
-    }
-
-    private func settings() async throws {
-        let pages = try await m.read(screen("settings", ["q": ""])).rows("pages")
-        await tap("設定")
-        for page in pages {
-            await tap("page-nav:" + page.selfID)
-            await capture("settings-" + page.selfID.lowercased())
-        }
-        await tap("page-nav:" + (pages.first?.selfID ?? ""))
-        await pause(3.5)
-        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) else { return flaw("page of the settings") }
-        page.contentOffset.y = 0
-        await wait("first page of the settings") { button("page-nav:" + (pages.first?.selfID ?? ""))?.accessibilityTraits == .selected }
-        Drawn.counts = [:]
-        let stamp = m.stamp
-        for _ in 0..<400 where button("page-nav:General")?.accessibilityTraits != .selected {
-            page.contentOffset.y += 30
-            await pause(0.02)
-        }
-        check(button("page-nav:General")?.accessibilityTraits == .selected, "next page of the settings while scrolling")
-        check(m.stamp != stamp || Drawn.counts["settings"] == nil, "all settings drawn again while scrolling: \(Drawn.counts)")
-        await enter("設定を検索", "ロック")
-        await wait("settings search") { button("page-nav:Security") != nil && button("page-nav:Appearance") == nil }
-        await rest()
-        for (section, control) in [("AiBots", "bot-add"), ("People", "person-add"), ("Sync", "peer-scope"), ("Lock", "lock:on"), ("Plugins", "plugins-reload")] {
-            m.settings(section)
-            await seek(control)
-            await rest()
-        }
-        try await removal()
-    }
-
-    private func removal() async throws {
-        for (x, y) in [(CGFloat(22), CGFloat(0)), (0, 18), (0, -18)] {
-            let extra = try await act("new_bot").selfID
-            try await m.load()
-            m.settings("AiBots")
-            await tap("bot-row:" + extra)
-            await seek("bot-delete:" + extra)
-            guard let bin = button("bot-delete:" + extra) else { return }
-            let at = bin.convert(bin.bounds, to: window)
-            (window.hitTest(CGPoint(x: at.midX + x, y: at.midY + y), with: nil) as? TouchView)?.fire()
-            await wait("bot removed by a press at \(x), \(y) from its bin") { !m.shell.rows("bots").contains { $0.selfID == extra } }
-            await rest()
-        }
-    }
-
-    private func look() async throws {
-        check(UIFont(name: "LINESeedJP-Regular", size: 12) != nil && UIFont(name: "JetBrainsMonoNFM-Regular", size: 12) != nil, "bundled fonts")
-        m.settings("Theme")
-        await tap("theme-save")
-        await enter("name", "q8g4vh", done: true)
-        await wait("saved theme") { (try? await setting("Themes").rows("choices").last { $0.flag("own") }?.text("name")) == "q8g4vh" }
-        guard let own = try await setting("Themes").rows("choices").last(where: { $0.flag("own") })?.selfID else { throw Failure("theme") }
-        await pause(1)
-        await tap("theme-remove:" + own)
-        await tap("confirm")
-        await wait("removed theme") { (try? await setting("Themes").rows("choices").contains { $0.flag("own") }) == false }
-        await tap("theme:sky")
-        await wait("scene") { Look.scene == "sky" && UIImage(named: "sky-light.jpg") != nil }
-        await rest()
-        m.window.go(Place())
-        await capture("scene")
-        try await put("settings", "", "preset", "standard")
-        try await act("theme", ["value": "light"])
-        try await m.load()
-        let size = Look.rem
-        try await put("settings", "", "TextZoom", "120")
-        try await m.load()
-        check(abs(Look.rem / size - 1.2) < 0.01, "text zoom")
-        for (button, size) in [("縮小", "110"), ("拡大", "125")] {
-            try await put("settings", "", "TextZoom", "115")
-            try await m.load()
-            m.settings("Display")
-            await tap(button)
-            await wait("text zoom from between the steps") { (try? await setting("TextZoom").text("value")) == size }
-            await rest()
-        }
-        try await put("settings", "", "TextZoom", "100")
-        try await m.load()
-    }
-
     private func fonts() async throws {
         let (stock, mono) = (try await setting("Font").text("stock"), try await setting("MonoFont").text("stock"))
         func kept() async -> [String] { (try? await setting("Font").strings("fonts")) ?? [] }
@@ -2475,49 +3361,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("fonts")
         await tap("font-remove:0")
         await wait("standard font") { (try? await setting("Font").flag("changed")) == false && Look.face(12).fontName.hasPrefix("LINESeedJP") }
-    }
-
-    private func access() async throws {
-        func kept(_ kind: String) async -> [Record] { ((try? await m.send(native("access", ["command": "list"]))) ?? [:]).rows(kind) }
-        m.settings("AccessKeys")
-        await tap("key-add")
-        await wait("name to write") { field("key-name-input")?.isFirstResponder == true }
-        for _ in 0..<5 where field("key-name-input") != nil { await scroll(0) }
-        await seek("key-back", 30)
-        await wait("name still to write") { field("key-name-input")?.isFirstResponder == true }
-        await enter("key-name-input", "x4jm8w", done: true)
-        await wait("name of the key") { await kept("keys").first?.text("name") == "x4jm8w" }
-        await tap("key-hours:weekdays")
-        await wait("hours of the key") { await kept("keys").first?.text("hours") == "weekdays" }
-        await tap("key-from:all", 40)
-        await tap("menu:10:00")
-        await wait("start of the hours") { await kept("keys").first?.grid("days").filter { $0.first?.int("from") == 600 }.count == 5 }
-        await tap("key-presets", 40)
-        await tap("menu:7 日")
-        let week = today(daysAhead(7))
-        await wait("expiry of the key") { await kept("keys").first?.text("expires").hasPrefix(week) == true }
-        await capture("key")
-        await tap("key-hours:per_day")
-        await tap("key-day:6")
-        await wait("hours of each day") { await kept("keys").first?.grid("days").filter { !$0.isEmpty }.count == 6 }
-        await capture("key-days")
-        await tap("key-back")
-        guard let key = await kept("keys").first?.selfID else { throw Failure("key") }
-        await tap("key:" + key)
-        await tap("key-revoke")
-        await tap("menu:このキーを失効させる（元に戻せません）")
-        await wait("revoked key") { await kept("keys").isEmpty && !shows("key:" + key) }
-        await rest()
-        m.settings("AccessKeys")
-        await seek("key-add")
-        await rest()
-        let rules = await kept("rules").map(\.selfID)
-        m.settings("McpConnection")
-        await tap("keyless-add")
-        await tap("key-read:true")
-        await wait("new rule") { await kept("rules").contains { !rules.contains($0.selfID) && $0.flag("read_only") } }
-        await tap("keyless-remove")
-        await wait("removed rule") { await kept("rules").map(\.selfID) == rules }
     }
 
     private func sync() async throws {
@@ -2625,23 +3468,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("removed account") { await kept("c7ge82").isEmpty }
     }
 
-    private func keys() async throws {
-        m.keys()
-        await tap("shortcut:ホーム")
-        await tap("menu:⌘ 9")
-        check(m.keyText("ホーム") == "9", "changed key")
-        await tap("shortcut-reset")
-        check(m.keyText("ホーム") == "0", "standard key")
-        await rest()
-        m.window.go(Place())
-        m.shortcut("すべてのタスク")
-        check(m.window.place == Place("list", "all"), "key of the list")
-        m.shortcut("戻る")
-        check(m.window.place == Place(), "key to go back")
-        m.shortcut("進む")
-        check(m.window.place == Place("list", "all"), "key to go forward")
-    }
-
     private func pull(_ way: Way, _ far: CGFloat, speed: CGFloat = 0, edge: Bool = false, held: (() async throws -> Void)? = nil) async throws {
         if way != .down { await rest() }
         let views = window.gestureRecognizers?.compactMap { ($0 as? UIPanGestureRecognizer)?.delegate as? PullView } ?? []
@@ -2656,105 +3482,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         pull.release(far, speed)
         try await Task.sleep(nanoseconds: 260_000_000)
         if way != .down { await rest() }
-    }
-
-    private func pulls() async throws {
-        m.window.go(Place("list", space))
-        m.window.go(Place("list", "all"))
-        await wait("task to pick") { views(window).contains { ($0.accessibilityIdentifier ?? "").hasPrefix("task:") } }
-        let task = views(window).compactMap(\.accessibilityIdentifier).first { $0.hasPrefix("task:") }.map { String($0.dropFirst(5)) } ?? ""
-        m.window.picked = [task]
-        try await pull(.right, 40)
-        check(m.window.picked == [task], "picked task after a short pull")
-        m.window.picked = []
-        m.window.go(Place("timer"))
-        try await pull(.right, 40)
-        check(m.window.place == Place("timer"), "page comes back after a short pull")
-        try await pull(.right, 200) { [self] in
-            check(m.window.place == Place("timer"), "page stays until the finger leaves")
-            await wait("previous page beside the finger") { field("list-search") != nil }
-            await capture("pull-back")
-        }
-        await wait("previous page after the pull") { m.window.place == Place("list", "all") }
-        try await pull(.left, -30, speed: -900)
-        await wait("next page after a flick") { m.window.place == Place("timer") }
-        try await pull(.right, 200, speed: -900)
-        check(m.window.place == Place("timer"), "flick back cancels the pull")
-
-        m.settings()
-        await wait("settings") { shows("dialog-close") }
-        try await pull(.down, 40)
-        check(!m.layers.quiet, "dialog comes back after a short pull")
-        try await pull(.down, 200) { [self] in await capture("pull-down") }
-        await wait("dialog closed by the pull") { m.layers.quiet && m.layers.stack.isEmpty }
-    }
-
-    private func listed() async throws {
-        let first = m.windows.count
-        m.addWindow(Place("list", "all"))
-        m.window.ask("all", ["q": "吾輩"])
-        m.window.name = "k92cvb"
-        m.window.menu = true
-        await rest()
-        await wait("window in the menu") { shows("window:\(first)") }
-        check(m.whereabouts(m.window) == "すべてのタスク · 吾輩", "window with its place and words")
-        await capture("menu-windows")
-        await tap("window:0")
-        await wait("another window") { m.active == 0 && !m.window.menu }
-        m.window.menu = true
-        await tap("window-close:\(first)")
-        await wait("closed window") { m.windows.count == first && m.window.menu }
-        await tap("window-new")
-        await enter("pane-search", "タイマー")
-        await tap("menu:タイマー")
-        await wait("window from the menu") { m.windows.count == first + 1 && m.window.place == Place("timer") }
-        m.closeWindow(first)
-        m.window.menu = false
-        await rest()
-    }
-
-    private func tabs() async throws {
-        m.window.terminal.console.input = "tasks"
-        m.shortcut("新しいタブ")
-        await enter("pane-search", "タイマー")
-        await wait("only the timer") { shows("menu:タイマー") && !shows("menu:ホーム") }
-        await tap("dialog-close")
-        await rest()
-        check(m.windows.count == 1 && m.window.terminal.console.input == "tasks", "closed the choices without changing the tab")
-        await tap("タブを追加")
-        await enter("pane-search", "すべてのタスク")
-        await capture("pane-picker")
-        await tap("menu:すべてのタスク")
-        await wait("new tab") { m.windows.count == 2 && m.active == 1 && m.window.place == Place("list", "all") }
-        check(m.window.terminal.console.input.isEmpty, "terminal of the new tab")
-        await rest()
-        try await pull(.right, 24)
-        check(!m.window.menu, "cancelled the gesture")
-        try await pull(.right, 95)
-        await wait("open the menu at the start of history") { m.window.menu }
-        try await pull(.left, -95)
-        await wait("close the menu by pulling it back") { !m.window.menu }
-        m.window.go(Place("timer"))
-        try await pull(.right, 30, speed: 600)
-        await wait("return to the previous page before opening the menu") { !m.window.menu && m.window.place == Place("list", "all") }
-        for (typed, kept) in [("k92cvb", "k92cvb"), ("", ""), ("m5zx82", "m5zx82")] {
-            m.naming = m.window.key
-            await enter("name", typed, done: true)
-            await wait("name of the tab") { m.naming.isEmpty && m.window.name == kept }
-        }
-        m.window.ask("all", ["q": "名前"])
-        m.copyWindow(1)
-        m.window.ask("all", ["q": "吾輩"])
-        m.moveWindow(2, 0)
-        await capture("tabs")
-        let again = Mobile()
-        check(again.windows.count == 3 && again.active == 0 && again.window.query("all").text("q") == "吾輩", "restored tabs")
-        check(again.windows.last?.name == "m5zx82" && again.windows.last?.query("all").text("q") == "名前", "restored search")
-        await tap("tab:1")
-        check(m.active == 1 && m.window.terminal.console.input == "tasks", "first tab")
-        while m.windows.count > 1 { m.closeWindow(m.active == 0 ? 1 : 0) }
-        check(Mobile().windows.count == 1, "closed tabs")
-        m.window.terminal.console.input = ""
     }
 
     private var glassy: CGPoint {
@@ -2778,38 +3505,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             }
         }
         await capture("main-bot")
-    }
-
-    private func dark() async throws {
-        await starred()
-        m.window.go(Place("list", space))
-        await wait("icons in front of the glass") { inked("fab") && inked("設定") }
-        if let menu = button("メニュー"), let end = button("設定") {
-            let (left, right) = (menu.convert(menu.bounds, to: window), end.convert(end.bounds, to: window))
-            check(left.minX >= 16 && window.bounds.maxX - right.maxX >= 16, "room at the ends of the header")
-        }
-        await wait("light glass on the open page") { colour(glassy).reduce(0, +) > 600 }
-        await tap("配色")
-        await tap("menu:ダーク")
-        await wait("dark theme") { window.traitCollection.userInterfaceStyle == .dark }
-        await wait("dark glass on the open page") { colour(glassy).reduce(0, +) < 180 }
-        say("Dark glass \(colour(glassy))")
-        check(window.rootViewController?.preferredStatusBarStyle == .lightContent, "light clock on the dark page")
-        check(m.window.browser.web.traitCollection.userInterfaceStyle == deviceStyle, "web page in the tone of the device")
-        m.window.go(Place())
-        await capture("home-dark")
-        m.window.go(Place("list", space))
-        await tap("task:" + task)
-        await capture("detail-dark")
-        m.window.go(Place("bot", bot))
-        await capture("chat-dark")
-        await tap("設定")
-        await tap("page-nav:Appearance")
-        await capture("settings-appearance-dark")
-        await rest()
-        await tap("配色")
-        await tap("menu:ライト")
-        await wait("light theme") { window.traitCollection.userInterfaceStyle == .light }
     }
 
     private func lock() async throws {
@@ -2857,49 +3552,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.verified(false)
     }
 
-    private func leaving() async throws {
-        var (asked, now) = (0, 0.0)
-        let (owner, clock) = (m.owner, m.clock)
-        m.owner = { _ in
-            asked += 1
-            return true
-        }
-        m.clock = { now }
-        m.verified(true)
-        try await put("settings", "", "AutoLock", "5")
-        try await m.load()
-        await wait("minutes until the lock") { m.base.text("autoLock") == "5" }
-        m.resetTimer()
-        m.background()
-        now = 299
-        m.lockIfIdle()
-        m.resumed()
-        check(!m.locked && asked == 0, "open after a short time in another app")
-        m.background()
-        now = 300
-        m.lockIfIdle()
-        check(m.locked, "locked after the minutes in another app")
-        m.resumed()
-        await wait("owner asked without a button") { !m.locked && asked == 1 }
-        m.lock()
-        m.resumed()
-        await pause(1)
-        check(m.locked && asked == 1, "locked by hand")
-        m.verified()
-        m.prefs.set(true, forKey: "lock.data")
-        m.selectProfile("data")
-        await wait("another profile without asking") { m.profile == "data" && m.lockEnabled && !m.locked && asked == 1 }
-        m.lock()
-        m.selectProfile(key)
-        await wait("owner asked for the chosen profile") { m.profile == key && !m.locked && asked == 2 }
-        m.prefs.removeObject(forKey: "lock.data")
-        (m.owner, m.clock) = (owner, clock)
-        try await put("settings", "", "AutoLock", "")
-        try await m.load()
-        await wait("no minutes until the lock") { m.base.text("autoLock").isEmpty }
-        m.verified(false)
-    }
-
     private func bare() async throws {
         let before = try m.connections.read(key)
         guard let service = m.services().first(where: { $0.selfID == "openai" }) else { throw Failure("service") }
@@ -2913,22 +3565,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(try m.connections.read(key)?.model == "z8c5rt", "model kept without its key")
         await rest()
         try m.connections.choose(key, m.services(), before)
-    }
-
-    private func jobs() async throws {
-        m.settings("Update")
-        await tap("switch:AutoUpdate")
-        await wait("automatic update") { m.base.obj("jobs").flag("refresh") }
-        await capture("version")
-        await tap("switch:AutoUpdate")
-        await wait("no automatic update") { !m.base.obj("jobs").flag("refresh") }
-        await rest()
-        m.prefs.removeObject(forKey: "last.\(key).tick")
-        check(Checks.begin(key), "free profile")
-        check(await !m.pulse(), "one run at a time")
-        Checks.finish(key)
-        check(await m.pulse(), "work while the app is open")
-        check(m.prefs.double(forKey: "last.\(key).tick") > 0, "time of the work")
     }
 
     private func issue(_ held: Bool) async throws -> Record {
@@ -2984,68 +3620,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(m.dock == [.more, .bot("r5mt28"), .tasks, .bot("k92cvb")], "stops of the first profile in order")
         m.dock = Mobile.usual([])
         try FileManager.default.removeItem(at: file)
-    }
-
-    private func accounts() async throws {
-        let store = m.connections
-        let remote = Connection("https://vg53xk.example/p4yn8c", "default", token: "fx52zk", provider: "custom")
-        try store.write("t4hb9x", remote)
-        check(try Connections().read("t4hb9x") == remote, "saved connection")
-        try store.write("t4hb9x", nil)
-        check(try Connections().read("t4hb9x") == nil, "removed connection")
-        let services = m.services()
-        guard let plan = services.first(where: { $0.selfID == "chatgpt" }), let paid = services.first(where: { $0.selfID == "openai" }) else { throw Failure("services") }
-        var api = Connection.make(paid)
-        api.token = "r5mt28"
-        try store.choose("q9st7b", services, api)
-        let account = Connection.make(plan)
-        check(account.plan && account.model == plan.text("model") && !account.model.isEmpty, "connection of the plan")
-        check(m.models(account).first?.text("group") == "おすすめ", "models of the plan")
-        do {
-            try store.choose("q9st7b", services, account)
-            flaw("plan without an account")
-        } catch { check(error.localizedDescription == "ChatGPT アカウントでサインインしてください", "account is needed") }
-        try store.savePlan("q9st7b", ["secret": "d5jg7r"])
-        try store.choose("q9st7b", services, account)
-        check(try store.read("q9st7b") == account && store.read("plan.q9st7b")?.token == "d5jg7r", "chosen plan")
-        check(try store.option("q9st7b", "openai", services) == api, "kept key of the other service")
-        check(try store.plan("q9st7b") != nil, "signed in to the plan")
-        try store.savePlan("q9st7b", ["secret": "{\"client_id\":\"k5w9rd\",\"refresh_token\":null}"])
-        check(try store.plan("q9st7b") == nil && store.read("plan.q9st7b") != nil, "signed out of the plan")
-        for name in ["q9st7b", "plan.q9st7b", "option.openai.q9st7b"] { try store.write(name, nil) }
-        let own: Record = ["provider": "openai", "endpoint": planEndpoint, "model": "xn3v7k", "token": "fx52zk"]
-        let lacking = own.with(["provider": "chatgpt", "token": ""])
-        let job = native("job", ["values": own.with(["bots": line(["r5mt28": lacking, "k92cvb": own] as Record)])])
-        let sent = m.signed(job, "d5jg7r").obj("values")
-        let bots = try parsed(sent.text("bots"))
-        check(sent.text("token") == "fx52zk" && line(bots.obj("k92cvb")) == line(own), "other connections of the job")
-        check(bots.obj("r5mt28").text("token") == "d5jg7r", "account of the bot on the plan")
-        check(m.signed(native("ask", ["values": lacking]), "d5jg7r").obj("values").text("token") == "d5jg7r", "account of the talk")
-        check(try store.plan(m.profile) == nil, "no account of the plan")
-        let going = job.with(["command": "settings"])
-        check(try await m.send(going)["auto"] is Bool, "a job on another service goes on without the plan")
-        do {
-            _ = try await m.send(native("job", ["command": "settings", "values": lacking]))
-            flaw("a job on the plan went on without an account")
-        } catch { check(error.localizedDescription == "ChatGPT にサインインしていません", "a job on the plan needs the account") }
-        try store.write(key, nil)
-        m.settings("AiModel")
-        await seek("dialog-close")
-        await tap("service")
-        await tap("service:openai")
-        check(Seat(m: m).served().id == "openai", "chosen service")
-        let before = Seat(m: m).served().model
-        await tap("model")
-        await enter("pick-search", "q8y3pv")
-        check(button("model:typed") == nil && Seat(m: m).served().model == before, "a search is not a model ID")
-        await back()
-        await tap("service")
-        await tap("service:local")
-        await enter("server-url", "https://r5mt28.example/q7xk2m")
-        dismissKeyboard()
-        await tap("server:http://w8r3kd.example:1234", 20)
-        await wait("server chosen from the found ones") { Seat(m: m).served().own.endpoint == "http://w8r3kd.example:1234" }
-        await rest()
     }
 
     private func faults() async throws {
