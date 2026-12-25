@@ -6,8 +6,13 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["run"]
+run = ["dep:extism", "dep:wasmtime"]
+
 [dependencies]
-extism = { version = "1.41.0", default-features = false }
+extism = { version = "1.41.0", default-features = false, optional = true }
+malakt-core.workspace = true
 dirs = "5"
 serde.workspace = true
 serde_json.workspace = true
@@ -15,7 +20,7 @@ sha2 = "0.10"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-wasmtime = { version = "49", default-features = false }
+wasmtime = { version = "49", default-features = false, optional = true }
 
 [dev-dependencies]
 tempfile = "3"

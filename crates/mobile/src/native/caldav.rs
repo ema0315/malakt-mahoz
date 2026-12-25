@@ -1,5 +1,4 @@
 use super::{Store, Value, Values};
-use crate::plugins::{Shelf, ShelfChange};
 use anyhow::{ensure, Context, Result};
 use malakt_caldav::{
     backlog, clickup,
@@ -9,6 +8,7 @@ use malakt_caldav::{
     slack, sync, Input, Outcome,
 };
 use malakt_core::folders::Home;
+use malakt_plugins::{Plugins, ShelfChange};
 mod intake;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -25,7 +25,7 @@ pub trait Ties: Send + Sync {
     fn resume_command(&self, _run: &malakt_core::AgentRun) -> Option<String> {
         None
     }
-    fn shelf(&self, store: &Store) -> Result<Shelf, String>;
+    fn shelf(&self, store: &Store) -> Result<Plugins, String>;
     fn change_shelf(&self, store: &mut Store, change: ShelfChange) -> Result<(), String>;
     fn run_plugin(
         &self,
