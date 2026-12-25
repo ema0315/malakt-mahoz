@@ -51,6 +51,24 @@ pub fn files_shown(files: &Value) -> Vec<Value> {
     native::files_shown(files.as_array().map_or(&[][..], Vec::as_slice))
 }
 
+pub fn conversation(s: &Store, bot: &str, id: Option<&str>) -> Result<Value> {
+    native::conversation(s, bot, id.map(str::to_owned), None, None)
+}
+
+pub fn ask(
+    s: &mut Store,
+    original: Value,
+    values: std::collections::BTreeMap<String, String>,
+    agent: &ureq::Agent,
+) -> Result<Value> {
+    native::chat::ask(s, original, values, agent)
+}
+
+pub fn server_models(url: &str, within: std::time::Duration) -> Vec<String> {
+    let models = native::chat::services::local_models(url, "", within);
+    models.into_iter().map(|model| model.id).collect()
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
