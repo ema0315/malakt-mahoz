@@ -3,20 +3,19 @@ import SwiftUI
 struct HomePage: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
-    @State private var mine = false
 
     var body: some View {
-        Reading(m, screen("home", ["mine": mine])) { home in
+        Reading(m, screen("home", ["mine": window.mine])) { home in
             Scroll(fill: true) {
                 VStack(alignment: .leading, spacing: s(3)) {
                     HStack(spacing: s(3)) {
                         Txt("期限が近いタスク", size: Size.LG, bold: true, lines: 1).wide()
                         HStack(spacing: s(2)) {
-                            Tick(mine)
+                            Tick(window.mine)
                             Txt("自分の担当だけ", lines: 1)
                         }
                         .frame(minHeight: 32)
-                        .press("due-mine", corner: Round.md, on: mine) { mine.toggle() }
+                        .press("due-mine", corner: Round.md, on: window.mine) { window.mine.toggle() }
                     }
                     due(home)
                     Txt("ワークスペース", size: Size.LG, bold: true).padding(.top, s(6))

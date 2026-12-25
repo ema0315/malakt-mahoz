@@ -110,6 +110,8 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         for (other in m.talks.values) if (other.key == key) other.pick = other.picked()
     }
 
+    private var minds = emptyList<JSONObject>()
+
     private fun settlePick() {
         own?.let { m.prefs.edit().putString(it, pick.toString()).apply() }
     }
@@ -406,7 +408,17 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         if (later.isNotEmpty()) later.removeAt(0).let { deliver(it.text, it.files) }
     }
 
+    private fun sit() {
+        for (mind in minds) {
+            if (mind.has("provider")) seat.service(mind.text("provider"))
+            if (mind.has("model")) seat.model(mind.text("model"))
+            if (mind.has("effort")) seat.effort(mind.text("effort"))
+        }
+        minds = emptyList()
+    }
+
     private fun settled(target: String) {
+        if (target == m.profile) sit()
         if (fault.isNotEmpty() || target != m.profile || m.locked) giveBack(target) else if (missed.isNotEmpty()) {
             catchUp()
             settled(target)
@@ -683,7 +695,9 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         read()
         if ("\"ticket\"" in output) history.lastOrNull { it.text("kind") == "tools" }?.let { opened.add(it.optInt("at")) }
         m.load()
-        done.optJSONObject("go")?.let { to -> home()?.let { m.go(to, it) } }
+        for (to in done.rows("goes")) {
+            if (to.text("go") == "mind") minds = minds + to else home()?.let { m.go(to, it) }
+        }
         for (job in done.rows("jobs")) m.arrange(job.text("id"), job.optBoolean("comment"))
     }
 }

@@ -82,10 +82,31 @@ fun Mobile.go(to: JSONObject, window: Window = this.window) {
         "home" -> window.go(Place("home"))
         "close_task" -> window.task = ""
         "list" -> window.go(Place("list", to.text("scope")))
+        "arrange" -> window.arrange(to.obj("set"), if (to.isNull("mine")) null else to.optBoolean("mine"))
+        "dialog" -> openDialog(to.text("name"), id, window)
+        "lock" -> if (lockEnabled) lock() else fail("ロックが有効ではありません")
+        "lock_switch" -> if (lockEnabled != to.optBoolean("on")) switching = to.optBoolean("on")
+        "app_icon" -> wear()
+        "approve_plugin" -> askPlugin(id)
         "artifact" -> window.go(Place("artifact", id))
         "url" -> browse(to.text("url"))
         "pomodoro" -> window.go(Place("pomodoro"))
         "timer" -> window.go(Place("timer"))
+    }
+}
+
+private fun Mobile.openDialog(name: String, id: String, window: Window) {
+    when (name) {
+        "people" -> settings("People")
+        "customize" -> settings()
+        "lock" -> settings("Security")
+        "notices" -> notices()
+        "keys" -> keys()
+        "artifacts" -> artifacts()
+        "workspace_settings" -> spaceSettings(id)
+        "workspace_icon" -> spaceIcon(id)
+        "ticket" -> tickets(id)
+        "history" -> id.ifEmpty { window.task }.let { if (it.isEmpty()) fail("変更履歴は、タスクを開いているときに出せます") else history(it) }
     }
 }
 

@@ -1129,7 +1129,13 @@ impl Given<'_> {
         } else if crate::manifest::split_tool_name(name).is_some() {
             crate::plugins::invoke(s, name, &args, true)?
         } else if app_tools::reads(name) {
-            app_tools::read(s, name, &args)?
+            let mut now = app_tools::read(s, name, &args)?;
+            if name == "get_ai_settings" {
+                for key in ["provider", "model", "effort"] {
+                    now[key] = json!(self.values.get(key));
+                }
+            }
+            now
         } else {
             s.read_only(|s| crate::data_tools::execute(s, name, &args))??
         }))
