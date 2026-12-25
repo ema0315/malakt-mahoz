@@ -29,6 +29,7 @@ use serde_json::Value;
 use crate::db::{self, Db};
 
 pub mod agents;
+pub mod follow;
 pub mod mirror;
 mod reports;
 pub mod wired;
@@ -269,6 +270,7 @@ pub struct Parallel {
     pub ended: Option<i64>,
     after: Option<After>,
     queued: Option<Queued>,
+    in_room: bool,
     asking: Vec<async_channel::Sender<Asked>>,
     asking_watch: Vec<Task<()>>,
     asked_by: Option<String>,
@@ -1173,6 +1175,7 @@ pub struct Pending {
     pub tool: String,
     answer: async_channel::Sender<Decision>,
     from_parallel: bool,
+    ask: Option<u64>,
     _keep: Option<async_channel::Receiver<Decision>>,
 }
 
@@ -1364,6 +1367,7 @@ pub struct Session {
     unsaved: bool,
     picked: bool,
     chat_ai: Option<Choice>,
+    room: Option<u64>,
     cursor_picked: std::collections::BTreeMap<String, String>,
     custom_added: bool,
     read_only: bool,
@@ -1566,6 +1570,7 @@ struct Conv {
     saved_chat: ChatMark,
     turn_shell: Shell,
     chat_ai: Option<Choice>,
+    room: Option<u64>,
 }
 
 impl Conv {
@@ -1619,6 +1624,7 @@ impl Conv {
             saved_chat: (0, 0, String::new(), None),
             turn_shell,
             chat_ai: None,
+            room: None,
         }
     }
 }
@@ -1646,6 +1652,7 @@ impl Drop for EndsWhenDropped {
 struct Live {
     session: WeakEntity<Session>,
     conv: Option<String>,
+    anywhere: bool,
 }
 
 impl Live {
@@ -1653,6 +1660,14 @@ impl Live {
         Self {
             session,
             conv: Some(conv),
+            anywhere: false,
+        }
+    }
+
+    fn anywhere(root: WeakEntity<Session>, conv: String) -> Self {
+        Self {
+            anywhere: true,
+            ..Self::at(root, conv)
         }
     }
 
@@ -1660,6 +1675,7 @@ impl Live {
         Self {
             session,
             conv: None,
+            anywhere: false,
         }
     }
 
@@ -1669,7 +1685,13 @@ impl Live {
         settle: bool,
         f: impl FnOnce(&mut Session, &mut Context<Session>) -> R,
     ) -> Result<R, Gone> {
-        let found = self.session.update(cx, |s, cx| match &self.conv {
+        let held = match &self.conv {
+            Some(id) if self.anywhere => self.session.update(cx, |s, cx| s.holder(id, cx)),
+            _ => Ok(None),
+        };
+        let held = held.ok().flatten().map(|held| held.downgrade());
+        let session = held.as_ref().unwrap_or(&self.session);
+        let found = session.update(cx, |s, cx| match &self.conv {
             Some(id) => s.in_conv(id, settle, cx, f),
             None => Some(f(s, cx)),
         });
@@ -2216,6 +2238,7 @@ impl Session {
             unsaved: false,
             picked: false,
             chat_ai: None,
+            room: None,
             cursor_picked: Default::default(),
             custom_added: false,
             read_only: false,
@@ -2706,7 +2729,7 @@ impl Session {
     }
 
     fn send_next_queued(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.busy || self.queued.is_empty() {
+        if self.busy || self.room.is_some() || self.queued.is_empty() {
             return false;
         }
         let next = self.queued.remove(0);
@@ -3005,6 +3028,7 @@ impl Session {
             ended: None,
             queued: after.is_none().then_some(queued),
             after,
+            in_room: false,
             asking: Vec::new(),
             asking_watch: Vec::new(),
             asked_by: None,
@@ -3684,6 +3708,7 @@ impl Session {
             ended: Some(info.updated),
             after: None,
             queued: None,
+            in_room: false,
             asking: Vec::new(),
             asking_watch: Vec::new(),
             asked_by: None,
@@ -3718,6 +3743,9 @@ impl Session {
             return;
         };
         self.take_picks(worker, cx);
+        if self.parallel[ix].in_room {
+            return;
+        }
         if worker.read(cx).busy {
             let p = &mut self.parallel[ix];
             if p.done {
@@ -3952,6 +3980,7 @@ impl Session {
                 tool: tool.to_owned(),
                 answer,
                 from_parallel: by_user,
+                ask: None,
                 _keep: None,
             });
             cx.notify();
@@ -4105,6 +4134,7 @@ impl Session {
                     ended: None,
                     after: None,
                     queued: None,
+                    in_room: false,
                     asking: vec![tx],
                     asking_watch: vec![watch],
                     asked_by: Some(from_id),
@@ -5134,11 +5164,11 @@ impl Session {
         chat.to_string()
     }
 
-    fn load_chat(&mut self, chat: &Value) {
-        let shelf = Shelf::new(self.config.files.clone());
-        for v in chat["items"].as_array().into_iter().flatten() {
+    fn take_items(&mut self, items: &[Value]) {
+        for v in items {
             let (ix, marks) = (self.items.len(), chats::Marks::of(v));
-            if let Some(at) = marks.at {
+            let item = item_from(v);
+            if let Some(at) = marks.at.filter(|_| !matches!(item, Item::Assistant(_))) {
                 self.item_times.insert(ix, at);
             }
             if let Some((start, end)) = marks.span {
@@ -5156,8 +5186,22 @@ impl Session {
             if let Some(from) = marks.from {
                 self.asked.insert(ix, from.into());
             }
-            self.items.push(item_from(v));
+            self.items.push(item);
         }
+    }
+
+    fn take_reactions(&mut self, notes: &[Value]) {
+        self.heard_later.extend(notes.iter().filter_map(|one| {
+            Some(HeardLater::Reaction {
+                at: one["at"].as_u64()? as usize,
+                emoji: one["emoji"].as_str()?.to_owned(),
+            })
+        }));
+    }
+
+    fn load_chat(&mut self, chat: &Value) {
+        let shelf = Shelf::new(self.config.files.clone());
+        self.take_items(chat["items"].as_array().map_or(&[], Vec::as_slice));
         let turns = chats::turns(chat).filter_map(|turn| {
             Turn::restored(turn, |f| Some(f.iter().map(|f| shelf.load(f)).collect()))
         });
@@ -5179,13 +5223,7 @@ impl Session {
         if let Some(choice) = Choice::read(&chat["ai"]) {
             self.chat_ai = Some(choice);
         }
-        let reacted = chat["notes"].as_array().into_iter().flatten();
-        self.heard_later.extend(reacted.filter_map(|one| {
-            Some(HeardLater::Reaction {
-                at: one["at"].as_u64()? as usize,
-                emoji: one["emoji"].as_str()?.to_owned(),
-            })
-        }));
+        self.take_reactions(chat["notes"].as_array().map_or(&[], Vec::as_slice));
     }
 
     pub fn toggle_reaction(&mut self, ix: usize, emoji: &str, cx: &mut Context<Self>) {
@@ -8690,6 +8728,7 @@ impl Session {
         self.conversation = malakt_core::new_id();
         self.chat_task = None;
         self.chat_ai = None;
+        self.room = None;
         self.error = None;
         self.lack_noticed.clear();
     }
@@ -8891,6 +8930,7 @@ impl Session {
             saved_chat,
             turn_shell,
             chat_ai,
+            room,
         );
     }
 
@@ -8947,7 +8987,7 @@ impl Session {
         let mut done = false;
         if settle {
             self.answer_edits(cx);
-            if !self.busy && !self.queued.is_empty() {
+            if !self.busy && self.room.is_none() && !self.queued.is_empty() {
                 let next = self.queued.remove(0);
                 self.attached = next.attached;
                 self.attached_workspaces = next.attached_workspaces;
@@ -9909,7 +9949,10 @@ impl Session {
         if decision == Decision::AllowAlways && !self.allowed.contains(&pending.tool) {
             self.allowed.push(pending.tool.clone());
         }
-        let _ = pending.answer.try_send(decision);
+        match pending.ask {
+            Some(ask) => self.decide_in_room(ask, decision, cx),
+            None => drop(pending.answer.try_send(decision)),
+        }
         cx.notify();
     }
 
@@ -12188,6 +12231,7 @@ impl Session {
                         tool: name.to_owned(),
                         answer: tx,
                         from_parallel: false,
+                        ask: None,
                         _keep: None,
                     });
                     cx.notify();

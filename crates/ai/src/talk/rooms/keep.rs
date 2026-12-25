@@ -88,6 +88,10 @@ impl Held {
 pub struct ScreenStore(Mutex<Held>);
 
 impl ScreenStore {
+    pub fn unwritten(&self) -> bool {
+        !open(&self.0).writes.is_empty()
+    }
+
     pub fn write(&self, store: &mut Store) -> Result<(), String> {
         open(&self.0).write(store)
     }
@@ -190,7 +194,9 @@ mod tests {
         assert_eq!(keep.chat(CHAT), Ok(Some(text.clone())));
         assert_eq!(keep.threads(), Ok(vec![thread()]));
         assert_eq!(saved(&store, CHAT), None);
+        assert!(keep.unwritten());
         keep.write(&mut store).unwrap();
+        assert!(!keep.unwritten());
         assert_eq!(saved(&store, CHAT), Some(text));
         assert_eq!(chats::index(&store).unwrap().chats[0].id, CHAT);
         assert_eq!(chats::threads(&store).unwrap(), [thread()]);

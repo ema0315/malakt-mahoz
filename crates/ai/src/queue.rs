@@ -379,6 +379,15 @@ impl<P> Queue<P> {
         Some(Wait::Parallel { done: one.done })
     }
 
+    pub fn waiting(&self) -> impl Iterator<Item = (&Said<P>, Wait)> {
+        let routing = self.routing.iter().map(|one| (&one.said, Wait::Routing));
+        let queued = self.queued.iter().map(|said| (said, Wait::Queued));
+        let parallel = self.parallel.iter();
+        let parallel = parallel.map(|one| (&one.said, Wait::Parallel { done: one.done }));
+        let unread = self.unread.iter().map(|said| (said, Wait::Unread));
+        routing.chain(queued).chain(parallel).chain(unread)
+    }
+
     pub fn waits(&self) -> usize {
         self.routing.len() + self.queued.len()
     }
