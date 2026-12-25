@@ -17,13 +17,20 @@ struct Served {
 
 struct Listed {
     var rows: [Record] = []
-    var efforts: [String: [String]] = [:]
+    var depths: [String: [Record]] = [:]
     var knobs: [String: [Record]] = [:]
     var asked: Set<String> = []
     var next: Connection?
     var busy = false
     var fault = ""
     var current = ""
+
+    mutating func take(_ reply: Record) {
+        rows = reply.rows("rows")
+        depths = reply.obj("depths").compactMapValues { $0 as? [Record] }
+        knobs = reply.obj("knobs").compactMapValues { $0 as? [Record] }
+        current = reply.text("current")
+    }
 }
 
 struct Mindset {
@@ -290,20 +297,8 @@ extension Mobile {
             let values = config.json.with(["provider": row.selfID])
             if row.text("kind") == "agent" {
                 let reply = try await send(native("acp", ["values": values.with(["pcSecret": pcSecret(), "fresh": "\(again)"])]), target)
-                let models = reply.rows("models")
-                next.efforts = ["default": reply.strings("efforts")]
-                for model in models where model.has("efforts") && model.selfID != "default" { next.efforts[model.selfID] = model.strings("efforts") }
-                next.knobs = ["default": reply.rows("controls")]
-                for model in models where model.has("controls") && model.selfID != "default" { next.knobs[model.selfID] = model.rows("controls") }
-                next.current = reply.text("current")
-                var rows: [Record] = [["id": "default", "name": "標準のモデル", "group": "おすすめ"]]
-                for model in models where model.selfID != "default" { rows.append(["id": model.selfID, "name": model.text("name"), "group": "利用可能なモデル"]) }
-                next.rows = rows
-            } else {
-                next.rows = try await send(native("models", ["values": values]), target).rows("models")
-                next.efforts = [:]
-                for model in next.rows where model.has("efforts") { next.efforts[model.selfID] = model.strings("efforts") }
-            }
+                next.take(reply)
+            } else { next.take(try await send(native("models", ["values": values]), target)) }
         } catch {
             next.fault = error.localizedDescription
             next.asked.remove(config.model)
@@ -453,7 +448,7 @@ extension Mobile {
         let own = m.connection(row)
         let model = [talk?.chosen.text("model") ?? "", own.model].first { !$0.isEmpty } ?? ""
         let effort = [talk?.chosen.text("effort") ?? "", m.depth(row.selfID, model), "default"].first { !$0.isEmpty } ?? ""
-        let offered = m.levels(row, own, model)?.contains { $0.0 == effort } ?? true
+        let offered = m.offers(row, own, model, effort)
         return Served(row: row, own: own, ready: m.ready(row, own), model: model, effort: offered ? effort : "default")
     }
 
