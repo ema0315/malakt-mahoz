@@ -308,13 +308,16 @@ impl Remote {
         session.update(cx, |s, _| s.error = None);
         match key {
             "AiCustom" => return custom(session.read(cx).provider, value, cx),
-            "AiAgentShell" => match fitting {
-                true => &root,
-                false => session,
+            "AiAgentShell" => {
+                for one in [Some(session), fitting.then_some(&root)]
+                    .into_iter()
+                    .flatten()
+                {
+                    one.update(cx, |s, cx| {
+                        s.set_agent_profile((!value.is_empty()).then_some(value), cx)
+                    });
+                }
             }
-            .update(cx, |s, cx| {
-                s.set_agent_profile((!value.is_empty()).then_some(value), cx)
-            }),
             "AiChatGpt" if !value.is_empty() => {
                 chatgpt::adopt(&*session.read(cx).key_config().0, value)?;
                 root.update(cx, |s, cx| s.refresh_key(cx));

@@ -1212,6 +1212,11 @@ pub enum Whose {
     Routine(String),
 }
 
+struct Fitting {
+    whose: Whose,
+    opened: Choice,
+}
+
 pub struct Session {
     db: Entity<Db>,
     config: AiConfig,
@@ -1332,7 +1337,7 @@ pub struct Session {
     dismissed: Vec<String>,
     cursor_picked: std::collections::BTreeMap<String, String>,
     custom_added: bool,
-    fitting: Option<Whose>,
+    fitting: Option<Fitting>,
     read_only: bool,
     routine: bool,
     from_phone: bool,
@@ -2849,8 +2854,13 @@ impl Session {
         let start = own.unwrap_or_else(|| self.choice_of(provider, None));
         let guest = self.new_worker(None, cx);
         guest.update(cx, |g, cx| {
-            g.fitting = Some(whose);
+            g.fitting = Some(Fitting {
+                whose,
+                opened: start.clone(),
+            });
             g.seats.choose_model(provider, &start.model);
+            let first = (provider.as_str().to_owned(), shell.clone());
+            g.seats.start_shells.extend([first]);
             if g.provider == provider {
                 g.set_agent_profile(shell.as_deref(), cx);
             } else {
@@ -2860,6 +2870,7 @@ impl Session {
             g.effort = start.effort;
             g.look_up_agent(false, cx);
             g.picked = false;
+            g.reopen_fitting();
         });
         self.add_guest(guest, cx)
     }
@@ -3265,14 +3276,41 @@ impl Session {
             (g.browser_links, g.slack_browser) = links;
         });
         if let Some(choice) = want {
-            session.update(cx, |g, cx| g.apply(&choice, cx));
+            session.update(cx, |g, cx| {
+                g.apply(&choice, cx);
+                if !g.picked {
+                    g.reopen_fitting();
+                }
+            });
         }
+    }
+
+    fn reopen_fitting(&mut self) -> Option<Choice> {
+        let now = self.choice();
+        let fitting = self.fitting.as_mut()?;
+        Some(std::mem::replace(&mut fitting.opened, now))
+    }
+
+    fn fitting_choice(&self, whose: &Whose, g: &Session) -> Choice {
+        let now = g.choice();
+        if g.picked || self.provider_named(&now.provider).is_none() {
+            return now;
+        }
+        let own = self.choice_for(whose);
+        if let Some(own) = own.as_ref().filter(|own| own.provider == now.provider) {
+            return own.clone();
+        }
+        let mut latest = self.choice_beside(g.provider, own.as_ref());
+        if *whose == Whose::Talk {
+            latest.shell = now.shell;
+        }
+        latest
     }
 
     fn guest_choice(&self, session: &Entity<Session>, cx: &App) -> Option<Choice> {
         let g = session.read(cx);
-        if g.fitting.is_some() {
-            return Some(g.choice());
+        if let Some(fitting) = &g.fitting {
+            return Some(self.fitting_choice(&fitting.whose, g));
         }
         if let Some(own) = g.own_choice() {
             return Some(own);
@@ -3294,6 +3332,7 @@ impl Session {
                         || (g.provider == self.provider && g.key != self.key)
                         || g.seats.customs != self.seats.customs
                         || g.seats.params != self.seats.params
+                        || (g.fitting.is_some() && g.seats.efforts != self.seats.efforts)
                         || g.local_url != self.local_url
                         || g.coordinators != self.coordinators
                         || g.browser_links != self.browser_links
@@ -3320,8 +3359,10 @@ impl Session {
                 g.picked = false;
                 g.choice()
             });
-            if let Some(whose) = session.read(cx).fitting.clone() {
-                self.keep_fitted(&choice, &whose, cx);
+            let whose = session.read(cx).fitting.as_ref().map(|f| f.whose.clone());
+            let opened = session.update(cx, |g, _| g.reopen_fitting());
+            if let Some((whose, opened)) = whose.zip(opened) {
+                self.keep_fitted(&opened, &choice, &whose, cx);
             } else {
                 self.keep_effort(&choice, cx);
                 if let Ok(bot) = session.read(cx).current_bot(cx) {
@@ -3351,26 +3392,38 @@ impl Session {
         }
     }
 
-    fn keep_fitted(&mut self, choice: &Choice, whose: &Whose, cx: &mut Context<Self>) {
+    fn keep_fitted(
+        &mut self,
+        opened: &Choice,
+        choice: &Choice,
+        whose: &Whose,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify();
         let own = self.choice_for(whose);
-        if own.as_ref().is_some_and(|o| o.provider == choice.provider) {
-            return self.set_choice_for(whose, choice.clone(), cx);
+        if let Some(own) = own.as_ref().filter(|o| o.provider == choice.provider) {
+            return self.set_choice_for(whose, choice.changed_over(opened, own), cx);
         }
-        let kept = self.with_seats(cx, |seats, store| seats.save_start(store, choice));
+        let Some(provider) = self.provider_named(&choice.provider) else {
+            return;
+        };
+        let wanted = choice.changed_over(opened, &self.choice_of(provider, None));
+        let kept = self.with_seats(cx, |seats, store| seats.save_start(store, &wanted));
         if self.kept(kept, cx).is_none() {
             return;
         }
-        if self.on_agent(choice) {
-            match own.filter(|own| self.on_agent(own)) {
-                Some(mut own) => {
-                    own.shell = choice.shell.clone();
-                    self.set_choice_for(whose, own, cx);
+        if provider.is_agent() && choice.shell != opened.shell {
+            let shell = choice.shell.clone();
+            if let Some(mut own) = own.filter(|own| self.on_agent(own)) {
+                own.shell = shell;
+                self.set_choice_for(whose, own, cx);
+            } else {
+                let kept = self.with_seats(cx, |seats, store| {
+                    seats.save_start_shell(store, provider, shell)
+                });
+                if self.kept(kept, cx).is_none() {
+                    return;
                 }
-                None if *whose != Whose::Talk => {
-                    let shell = (choice.provider.clone(), choice.shell.clone());
-                    self.seats.start_shells.extend([shell]);
-                }
-                None => {}
             }
         }
         let seats = &self.seats;
@@ -5224,6 +5277,13 @@ impl Session {
         choice
     }
 
+    pub fn shell_beside(&self, provider: Provider) -> Option<String> {
+        match provider.is_agent() {
+            true => self.choice_beside(provider, Some(&self.choice())).shell,
+            false => self.agent_profile.clone(),
+        }
+    }
+
     pub fn on_agent(&self, choice: &Choice) -> bool {
         self.provider_named(&choice.provider)
             .is_some_and(|p| p.is_agent())
@@ -6987,7 +7047,7 @@ impl Session {
     }
 
     pub fn is_set(&self, provider: Provider) -> bool {
-        self.is_set_in(provider, self.agent_profile.as_deref())
+        self.is_set_in(provider, self.shell_beside(provider).as_deref())
     }
 
     pub fn is_set_in(&self, provider: Provider, shell: Option<&str>) -> bool {
@@ -7435,6 +7495,7 @@ impl Session {
                 return;
             }
         }
+        self.agent_profile = self.shell_beside(provider);
         self.provider = provider;
         self.seats.start(provider);
         if let Some(target) = self.agent_target() {

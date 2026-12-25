@@ -13,6 +13,7 @@ pub const EFFORTS: &str = "ai.efforts";
 pub const PARAMS: &str = "ai.cursor_params";
 pub const BOTS: &str = "ai.bot.ai";
 pub const ROUTINES: &str = "ai.routine.ai";
+pub const START_SHELLS: &str = "ai.start_shells";
 const LEGACY_EFFORT: &str = "ai.effort";
 
 pub fn model_key(provider: Provider) -> String {
@@ -60,6 +61,24 @@ impl Choice {
 
     pub fn json(&self) -> Value {
         json!(self)
+    }
+
+    pub fn changed_over(&self, opened: &Self, latest: &Self) -> Self {
+        if [opened, latest].iter().any(|c| c.provider != self.provider) {
+            return self.clone();
+        }
+        let mut merged = latest.clone();
+        if self.model != opened.model {
+            merged.model.clone_from(&self.model);
+            merged.effort = self.effort;
+        }
+        if self.effort != opened.effort {
+            merged.effort = self.effort;
+        }
+        if self.shell != opened.shell {
+            merged.shell.clone_from(&self.shell);
+        }
+        merged
     }
 }
 
@@ -304,8 +323,17 @@ impl Seats {
                 None
             })
         };
-        let saved = [EFFORTS, PARAMS, CUSTOM, LISTED, BOTS, ROUTINES].map(&mut read);
-        let [efforts, params, customs, listed, bots, routines] = saved;
+        let tables = [
+            EFFORTS,
+            PARAMS,
+            CUSTOM,
+            LISTED,
+            BOTS,
+            ROUTINES,
+            START_SHELLS,
+        ];
+        let [efforts, params, customs, listed, bots, routines, start_shells] =
+            tables.map(&mut read);
         let provider = read(PROVIDER);
         let legacy = match efforts {
             Some(_) => None,
@@ -337,6 +365,7 @@ impl Seats {
         let lists: Lists = table(listed, plain, |e| fail("保存したモデルの一覧", e));
         let bots = table(bots, choices_from, |e| fail("botごとの AI ", e));
         let routines = table(routines, choices_from, |e| fail("ルーティンごとの AI ", e));
+        let start_shells = table(start_shells, plain, |e| fail("サービスごとのシェル", e));
         let mut seats = Self {
             customs,
             models: BTreeMap::new(),
@@ -351,7 +380,7 @@ impl Seats {
                 shell: None,
             },
             starts: BTreeMap::new(),
-            start_shells: BTreeMap::new(),
+            start_shells,
         };
         for p in seats.providers() {
             if let Some(model) = read(&model_key(p)).or_else(|| lists.newest(p)) {
@@ -528,7 +557,8 @@ impl Seats {
             && self.efforts.is_empty()
             && self.params.is_empty()
             && self.bots.is_empty()
-            && self.routines.is_empty())
+            && self.routines.is_empty()
+            && self.start_shells.is_empty())
     }
 
     pub fn start_with(&mut self, store: &mut Store, provider: Provider) -> Result<(), String> {
@@ -562,6 +592,10 @@ impl Seats {
         let provider = self
             .provider_named(&choice.provider)
             .ok_or_else(|| format!("サービス {} がありません", choice.provider))?;
+        let now = self.choice_of(provider, None);
+        if (&now.model, now.effort) == (&choice.model, choice.effort) {
+            return Ok(());
+        }
         if self.last.provider == choice.provider {
             let all = self.every_bot(store)?;
             if all != self.bots {
@@ -569,10 +603,37 @@ impl Seats {
                 self.bots = all;
             }
         }
-        put(store, &model_key(provider), Some(&choice.model))?;
-        self.starts
-            .insert(choice.provider.clone(), choice.model.clone());
+        let reopened = Self::load(store).seats;
+        if [now.model.as_str(), reopened.model_of(provider)] != [choice.model.as_str(); 2] {
+            put(store, &model_key(provider), Some(&choice.model))?;
+            self.starts
+                .insert(choice.provider.clone(), choice.model.clone());
+        }
         self.save_effort(store, provider, &choice.model, choice.effort)?;
+        Ok(())
+    }
+
+    pub fn save_start_shell(
+        &mut self,
+        store: &mut Store,
+        provider: Provider,
+        shell: Option<String>,
+    ) -> Result<(), String> {
+        let mut next = self.start_shells.clone();
+        next.insert(provider.as_str().to_owned(), shell);
+        self.save_start_shells(store, next)
+    }
+
+    fn save_start_shells(
+        &mut self,
+        store: &mut Store,
+        next: BTreeMap<String, Option<String>>,
+    ) -> Result<(), String> {
+        if next != self.start_shells {
+            let saved = (!next.is_empty()).then(|| text(&next));
+            put(store, START_SHELLS, saved.as_deref())?;
+            self.start_shells = next;
+        }
         Ok(())
     }
 
@@ -591,8 +652,9 @@ impl Seats {
         put(store, &model_key(provider), None)?;
         self.models.remove(provider.as_str());
         self.starts.remove(provider.as_str());
-        self.start_shells.remove(provider.as_str());
-        Ok(())
+        let mut shells = self.start_shells.clone();
+        shells.remove(provider.as_str());
+        self.save_start_shells(store, shells)
     }
 
     pub fn keep_effort(&mut self, provider: Provider, model: &str, effort: Effort) {
@@ -900,6 +962,62 @@ mod tests {
             seats.save_start(&mut store, &wanted).unwrap();
             seats.save_model(&mut store, service, "m4rt8zkc").unwrap();
             assert_eq!(seats.choice_of(service, None).model, "m4rt8zkc");
+        }
+    }
+
+    #[test]
+    fn a_depth_chosen_for_a_service_leaves_its_unchosen_model_to_the_list() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut seats = reopened(&store);
+        let mut wanted = seats.choice_of(Provider::OpenAi, None);
+        wanted.effort = Effort::High;
+        seats.save_start(&mut store, &wanted).unwrap();
+        assert_eq!(reopened(&store).choice_of(Provider::OpenAi, None), wanted);
+        assert_eq!(store.setting(&model_key(Provider::OpenAi)).unwrap(), None);
+    }
+
+    #[test]
+    fn the_shell_a_service_starts_with_comes_back_until_the_service_is_forgotten() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut seats = reopened(&store);
+        let agent = Provider::parse("acp-codex").unwrap();
+        for shell in [Some("q7xk2mvp".to_owned()), None] {
+            seats
+                .save_start_shell(&mut store, agent, shell.clone())
+                .unwrap();
+            let again = reopened(&store);
+            assert_eq!(again.start_shells.get("acp-codex"), Some(&shell));
+            assert_eq!(again.untouched(&store), Ok(false));
+        }
+        seats.forget_model(&mut store, agent).unwrap();
+        assert!(reopened(&store).start_shells.is_empty());
+    }
+
+    #[test]
+    fn only_the_changed_fields_replace_the_latest_choice() {
+        let of = |model: &str, effort, shell: &str| Choice {
+            shell: Some(shell.to_owned()),
+            ..choice(Provider::Claude, model, effort)
+        };
+        let opened = of("q7xk2mvp", Effort::Low, "m4rt8zkc");
+        let latest = of("y9fz3wqd", Effort::High, "h3nd8wzr");
+        let (low, medium, high) = (Effort::Low, Effort::Medium, Effort::High);
+        for (now, merged) in [
+            (opened.clone(), latest.clone()),
+            (
+                of("k3vn8rtc", low, "m4rt8zkc"),
+                of("k3vn8rtc", low, "h3nd8wzr"),
+            ),
+            (
+                of("q7xk2mvp", medium, "m4rt8zkc"),
+                of("y9fz3wqd", medium, "h3nd8wzr"),
+            ),
+            (
+                of("q7xk2mvp", low, "b3xv7tkw"),
+                of("y9fz3wqd", high, "b3xv7tkw"),
+            ),
+        ] {
+            assert_eq!(now.changed_over(&opened, &latest), merged);
         }
     }
 

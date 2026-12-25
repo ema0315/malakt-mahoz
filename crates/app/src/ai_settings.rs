@@ -804,7 +804,7 @@ impl AiSettings {
     }
 
     pub fn fit(&mut self, provider: Provider, cx: &mut Context<Self>) {
-        let shell = self.home.read(cx).agent_profile.clone();
+        let shell = self.home.read(cx).shell_beside(provider);
         let whose = Whose::Talk;
         self.set_up(
             SetUp {
