@@ -204,6 +204,7 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
     val exited get() = row?.optBoolean("exited") == true
 
     override fun more() = Far(m, pc, shell = shell)
+    override val lasts get() = terminal != null
 
     suspend fun follow() {
         val id = terminal

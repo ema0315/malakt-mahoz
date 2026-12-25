@@ -30,7 +30,7 @@ fun Mobile.choices(rows: List<JSONObject>, set: (JSONObject) -> Unit = {}): List
     Choice(
         row.text("name"), row.text("icon"),
         checked = if (row.has("checked")) row.optBoolean("checked") else null,
-        kind = row.text("kind"), danger = deletes,
+        kind = row.text("kind"), tint = row.text("tint").ifEmpty { null }?.let(::hex), danger = deletes,
         menu = if (row.has("menu")) choices(row.rows("menu"), set) else null,
     ) {
         row.optJSONObject("act")?.let { act(it) { done -> made(it.text("act"), done) } }
