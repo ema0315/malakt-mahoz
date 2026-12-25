@@ -292,7 +292,8 @@ struct Branch: Equatable {
         id = ""
         self.workspace = workspace
         self.routine = routine
-        pick = Talk.kept(m, key)
+        insists = false
+        pick = m.botPick(bot)
         fault = ""
         form = nil
         start { [self] in form?.obj("values").text("message") ?? "" }

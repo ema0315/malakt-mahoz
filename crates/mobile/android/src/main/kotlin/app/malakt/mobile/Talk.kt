@@ -275,7 +275,8 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         id = ""
         this.workspace = workspace
         this.routine = routine
-        pick = kept(key)
+        insists = false
+        pick = m.botPick(bot)
         fault = ""
         form = null
         start { form!!.obj("values").text("message") }
