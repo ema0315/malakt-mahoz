@@ -1,5 +1,6 @@
 pub use crate::reply::error_message;
 use crate::script::{self, Script};
+use malakt_core::chats;
 use serde_json::{json, Map, Value};
 
 use crate::files::{
@@ -50,6 +51,76 @@ pub enum Turn {
     },
 }
 
+impl Turn {
+    pub fn saved(&self) -> chats::Turn {
+        match self {
+            Turn::User(text) => chats::Turn::User { text: text.clone() },
+            Turn::Files(parts) => chats::Turn::Files {
+                files: parts.iter().map(FilePart::to_json).collect(),
+            },
+            Turn::Assistant { text, calls, raw } => chats::Turn::Assistant {
+                text: text.clone(),
+                calls: calls
+                    .iter()
+                    .map(|c| chats::Call {
+                        id: c.id.clone(),
+                        name: c.name.clone(),
+                        args: c.args.clone(),
+                    })
+                    .collect(),
+                raw: raw.as_ref().map(|(wire, raw)| chats::Raw {
+                    wire: json!(wire),
+                    v: raw.clone(),
+                }),
+            },
+            Turn::Tool {
+                id,
+                name,
+                output,
+                is_error,
+            } => chats::Turn::Tool {
+                id: id.clone(),
+                name: name.clone(),
+                output: output.clone(),
+                is_error: *is_error,
+            },
+        }
+    }
+
+    pub fn restored(
+        saved: chats::Turn,
+        files: impl Fn(Vec<Value>) -> Option<Vec<FilePart>>,
+    ) -> Option<Self> {
+        Some(match saved {
+            chats::Turn::User { text } => Turn::User(text),
+            chats::Turn::Files { files: saved } => Turn::Files(files(saved)?),
+            chats::Turn::Assistant { text, calls, raw } => Turn::Assistant {
+                text,
+                calls: calls
+                    .into_iter()
+                    .map(|c| ToolCall {
+                        id: c.id,
+                        name: c.name,
+                        args: c.args,
+                    })
+                    .collect(),
+                raw: raw.and_then(|raw| Some((serde_json::from_value(raw.wire).ok()?, raw.v))),
+            },
+            chats::Turn::Tool {
+                id,
+                name,
+                output,
+                is_error,
+            } => Turn::Tool {
+                id,
+                name,
+                output,
+                is_error,
+            },
+        })
+    }
+}
+
 pub use crate::api::ToolDef;
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -96,7 +167,7 @@ pub const CONTINUE: &str = "（アプリから: 今の返事は、1 回の返事
 static OUTPUT_CAPS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
     std::sync::LazyLock::new(Default::default);
 
-fn output_cap(model: &str) -> u64 {
+pub fn output_cap(model: &str) -> u64 {
     let caps = OUTPUT_CAPS.lock().unwrap_or_else(|e| e.into_inner());
     caps.get(model).copied().unwrap_or(MAX_TOKENS)
 }

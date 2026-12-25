@@ -551,7 +551,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         var success = true
         val target = profile
         val jobs = base.optJSONObject("jobs")?.takeIf { !mirrored } ?: return false
-        for ((command, minutes) in listOf("tick" to 1, "daily" to 1, "routine" to 1, "repeat" to 0, "catch" to 0, "watch" to jobs.optInt("interval", 15), "pr" to 5, "release" to 1440)) {
+        for ((command, minutes) in listOf("tick" to 1, "daily" to 1, "routine" to 1, "repeat" to 0, "catch" to 0, "watch" to 1, "pr" to 5, "release" to 1440)) {
             if (!currentCoroutineContext().isActive || locked || target != profile || sync.phase.isNotEmpty()) return false
             if (command == "watch" && !jobs.optBoolean("watch")) continue
             if (command in ASKED && waiting(command) == null) continue
@@ -560,6 +560,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             val now = System.currentTimeMillis()
             if (now - prefs.getLong(key, 0) < minutes * 60_000L) continue
             prefs.edit().putLong(key, now).apply()
+            if (command == "watch" && !due(target)) continue
             val ok = job(command, target)
             currentCoroutineContext().ensureActive()
             if (locked || target != profile) return false
@@ -570,6 +571,11 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
         return success
     }
+
+    private suspend fun due(target: String) = try {
+        send(native("job", "command" to "settings", "values" to JSONObject()), target).optBoolean("due")
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (failure: Exception) { false }
 
     fun check(loud: Boolean = false) {
         val target = profile

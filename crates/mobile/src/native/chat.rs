@@ -1,7 +1,8 @@
 use super::Values;
 use crate::gh;
 use anyhow::{ensure, Context, Result};
-use malakt_ai::{reply, route, tools};
+use malakt_ai::{reply, route, tools, wire};
+use malakt_core::chats::{self, key};
 use malakt_core::{lock, new_id, now_ms, reactions, track::Tracked, Store};
 use serde_json::{json, Value};
 use std::{
@@ -22,22 +23,10 @@ pub(super) mod usage;
 pub(crate) mod work;
 
 const PLACE: &str = "スマホ";
-const INDEX: &str = "ai.chats";
 const NO_TEXT: &str = "bot から返事が届きませんでした。もう一度送ってください";
-const THREADS: &str = "ai.threads";
-
-fn index(s: &Store) -> Result<Value> {
-    let Some(value) = s.setting(INDEX)? else {
-        return Ok(json!({"current":null,"chats":[]}));
-    };
-    let data: Value = serde_json::from_str(&value)?;
-    ensure!(data["chats"].is_array(), "会話一覧を開けません");
-    Ok(data)
-}
 
 pub(crate) fn threads(s: &Store) -> Result<Vec<Value>> {
-    let saved = s.setting(THREADS)?;
-    Ok(serde_json::from_str(saved.as_deref().unwrap_or("[]"))?)
+    Ok(chats::threads(s)?.iter().map(|t| json!(t)).collect())
 }
 
 fn thread_items(s: &Store, of: &Value, bot: &str) -> Result<Vec<Value>> {
@@ -80,51 +69,29 @@ fn owner(s: &Store, chat: &Value) -> malakt_core::Result<String> {
 }
 
 pub(crate) fn list(s: &Store) -> Result<Vec<Value>> {
-    index(s)?["chats"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|c| Ok(json!({"id":c["id"],"bot":owner(s,c)?,"title":c["title"],"preview":c["preview"],"updated":c["updated"],"model":c["model"],"elapsed":c["elapsed"]})))
+    let rows = chats::index(s)?.chats.into_iter();
+    rows.map(|c| Ok(json!({"id":c.id,"bot":s.ai_bot_or_main(c.bot.as_deref())?.id,"title":c.title,"preview":c.preview,"updated":c.updated,"model":c.rest.get("model"),"elapsed":c.rest.get("elapsed")})))
         .collect()
 }
 
 pub(super) fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result<()> {
     lock::write_while_unlocked(s, |s| {
         let invalid = || super::invalid("会話が変更されました。履歴を開き直してください");
-        let mut all = index(s).map_err(|_| invalid())?;
-        let entries = all["chats"].as_array_mut().ok_or_else(invalid)?;
-        let i = entries
-            .iter()
-            .position(|c| c["id"] == id && c["updated"] == updated)
+        let all = chats::index(s).map_err(|_| invalid())?;
+        let mut rows = all.chats.iter();
+        let row = rows
+            .find(|c| c.id == id && c.updated == updated)
             .ok_or_else(invalid)?;
-        if owner(s, &entries[i])? != bot || history(s, id, bot).map_err(|_| invalid())?.is_empty() {
+        if s.ai_bot_or_main(row.bot.as_deref())?.id != bot
+            || history(s, id, bot).map_err(|_| invalid())?.is_empty()
+        {
             return Err(invalid());
         }
-        entries.remove(i);
-        if all["current"] == id {
-            all["current"] = Value::Null;
-        }
-        let saved = s.setting(THREADS)?.unwrap_or_else(|| "[]".into());
-        let threads: Vec<Value> = serde_json::from_str(&saved).map_err(|_| invalid())?;
-        let (gone, kept): (Vec<Value>, Vec<Value>) =
-            threads.into_iter().partition(|t| t["of"]["chat"] == id);
-        for thread in &gone {
-            if let Some(thread) = thread["id"].as_str() {
-                s.set_setting(&key(thread), None)?;
-            }
-        }
-        if !gone.is_empty() {
-            s.set_setting(THREADS, Some(&json!(kept).to_string()))?;
-        }
-        s.set_setting(&key(id), None)?;
-        s.set_setting(&format!("mobile.acp.chat.{id}"), None)?;
-        s.set_setting(INDEX, Some(&all.to_string()))
+        chats::threads(s).map_err(|_| invalid())?;
+        chats::delete(s, id)?;
+        s.set_setting(&format!("mobile.acp.chat.{id}"), None)
     })?;
     Ok(())
-}
-
-fn key(id: &str) -> String {
-    format!("ai.chat.{id}")
 }
 
 fn history(s: &Store, id: &str, bot: &str) -> Result<Vec<Value>> {
@@ -252,10 +219,7 @@ pub(crate) fn bot_of(s: &Store, chat: &str) -> Result<Option<String>> {
 }
 
 fn saved_chat(s: &Store, id: &str) -> Result<Value> {
-    Ok(match s.setting(&key(id))? {
-        Some(saved) => serde_json::from_str(&saved)?,
-        None => Value::Null,
-    })
+    Ok(chats::load(s, id)?.unwrap_or_default())
 }
 
 pub(super) fn react(s: &mut Store, id: &str, bot: &str, at: usize, emoji: &str) -> Result<()> {
@@ -291,7 +255,7 @@ pub(super) fn react(s: &mut Store, id: &str, bot: &str, at: usize, emoji: &str) 
             chat["notes"] = json!(notes);
         }
         chat["items"] = json!(items);
-        s.set_setting(&key(id), Some(&chat.to_string()))
+        chats::save(s, id, &chat)
     })?;
     Ok(())
 }
@@ -318,7 +282,7 @@ fn rewrite(
         item["t"] = json!(text);
         item["ed"] = json!(true);
         chat["items"] = json!(items);
-        s.set_setting(&key(id), Some(&chat.to_string()))?;
+        chats::save(s, id, &chat)?;
         let note = tools::rewritten_note(&old);
         Ok((items, format!("{text}{note}")))
     })?;
@@ -637,7 +601,9 @@ fn messages_request(payload: &Value) -> Value {
             messages.push(message);
         }
     }
-    let mut body = json!({"messages":messages,"model":payload["model"],"max_tokens":4096});
+    let cap = wire::output_cap(payload["model"].as_str().unwrap_or_default());
+    let mut body =
+        json!({"messages":messages,"model":payload["model"],"max_tokens":cap,"stream":true});
     if let Some(value) = payload["reasoning_effort"].as_str() {
         body["output_config"] = json!({"effort":value});
     }
@@ -669,6 +635,7 @@ fn assistant_text(reply: &Value, claude: bool) -> Result<String> {
 
 const CONNECT: Duration = Duration::from_secs(30);
 const WHOLE: Duration = Duration::from_secs(15 * 60);
+const STREAMED: Duration = Duration::from_secs(60 * 60);
 const LIMIT: u64 = 16 * 1024 * 1024;
 
 fn short(why: &str) -> anyhow::Error {
@@ -711,12 +678,14 @@ fn complete(
     payload: &Value,
     turn: Option<&Turn>,
 ) -> Result<String> {
-    let (reply, tokens) = sent(place, agent, v, payload, turn)?;
-    usage::spent(place, v, payload, tokens);
-    reply
+    cut::whole(payload, turn, |payload, more| {
+        let (reply, tokens) = sent(place, agent, v, payload, turn, more)?;
+        usage::spent(place, v, payload, tokens);
+        reply
+    })
 }
 
-type Sent = (Result<String>, Option<malakt_ai::usage::Tokens>);
+type Sent = (Result<cut::Part>, Option<malakt_ai::usage::Tokens>);
 
 fn sent(
     place: Option<&agent::Place>,
@@ -724,6 +693,7 @@ fn sent(
     v: &Values,
     payload: &Value,
     turn: Option<&Turn>,
+    more: bool,
 ) -> Result<Sent> {
     #[cfg(feature = "stage")]
     if let Some(reply) = crate::stage::reply(v, payload, &|text| {
@@ -731,11 +701,12 @@ fn sent(
             work::write(turn, Some(text));
         }
     }) {
-        return Ok((Ok(reply?), None));
+        return Ok((Ok(cut::Part::Whole(reply?)), None));
     }
     let url = v["endpoint"].trim();
     if agent::is_agent(v) {
-        return Ok((Ok(agent::reply(place, v, payload, turn)?), None));
+        let reply = agent::reply(place, v, payload, turn)?;
+        return Ok((Ok(cut::Part::Whole(reply)), None));
     }
     use malakt_ai::provider::Wire;
     let destination = services::destination(v, payload)?;
@@ -749,6 +720,8 @@ fn sent(
         |d| d.wire,
     );
     let plan = destination.is_none() && wire == Wire::Responses;
+    let streamed = plan || wire == Wire::Messages;
+    let asked = payload;
     let payload = &attached::sent(payload, wire);
     let open = v.get("provider").is_some_and(|id| services::plain(id));
     let uri = url
@@ -767,7 +740,7 @@ fn sent(
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_connect(Some(CONNECT))
-        .timeout_global(Some(WHOLE))
+        .timeout_global(Some(if streamed { STREAMED } else { WHOLE }))
         .build();
     if let Some(dest) = &destination {
         for (name, value) in &dest.headers {
@@ -798,7 +771,7 @@ fn sent(
         }
         _ => payload,
     };
-    if let Some(turn) = turn {
+    if let Some(turn) = turn.filter(|_| !more) {
         work::write(turn, None);
     }
     let mut response = request.send_json(payload).map_err(unsent)?;
@@ -814,27 +787,44 @@ fn sent(
         } else {
             reply::describe(status, &body)
         };
+        let model = asked["model"].as_str().unwrap_or_default();
+        if wire == Wire::Messages && wire::learn_output_cap(model, &why) {
+            return sent(place, agent, v, asked, turn, more);
+        }
         return Err(short(&why));
     }
-    let body = response.body_mut().with_config().limit(LIMIT).reader();
-    let reply: Value = if plan {
+    let events = response
+        .headers()
+        .get("content-type")
+        .and_then(|kind| kind.to_str().ok())
+        .is_some_and(|kind| kind.starts_with("text/event-stream"));
+    let events = plan || streamed && events;
+    let told = |part: &str| {
+        if let Some(turn) = turn {
+            work::write(turn, Some(part));
+        }
+    };
+    let reply: Value = if events {
+        let body = response.body_mut().as_reader();
         let body = std::io::BufReader::new(Heard { body, turn });
-        let told = |part: &str| {
-            if let Some(turn) = turn {
-                work::write(turn, Some(part));
-            }
-        };
         reply::read_events(body, &told).map_err(|why| short(&why))?
     } else {
+        let body = response.body_mut().with_config().limit(LIMIT).reader();
         serde_json::from_reader(body).map_err(|e| short(&reply::unreadable(e)))?
     };
     let tokens = malakt_ai::usage::tokens(wire, &reply);
+    if let Some(part) = wire::parse(wire, &reply).ok().filter(|reply| reply.cut) {
+        if !events {
+            told(&part.text);
+        }
+        return Ok((Ok(cut::Part::Cut(part.text)), tokens));
+    }
     let text = match wire {
         Wire::Responses => crate::account::answer(&reply),
         Wire::Gemini => services::gemini_answer(&reply),
         _ => assistant_text(&reply, wire == Wire::Messages),
     };
-    Ok((text, tokens))
+    Ok((text.map(cut::Part::Whole), tokens))
 }
 
 fn styled_reply(raw: String) -> (String, Option<malakt_core::bots::BotPatch>) {
@@ -871,6 +861,7 @@ fn styled_reply(raw: String) -> (String, Option<malakt_core::bots::BotPatch>) {
 }
 
 mod app_tools;
+mod cut;
 pub(super) mod proposal;
 
 fn pending(s: &Store, id: &str) -> Result<Value> {
@@ -1208,7 +1199,7 @@ pub(super) fn steer(
             let list = chat[list].as_array_mut().ok_or_else(invalid)?;
             list.extend(added);
         }
-        s.set_setting(&key(id), Some(&chat.to_string()))?;
+        chats::save(s, id, &chat)?;
         Ok(true)
     })?;
     Ok(json!({"taken": kept, "kept": kept}))
@@ -1335,30 +1326,32 @@ pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent
         if agent::is_agent(values) {
             return complete(place.as_ref(), agent, values, payload, Some(&turn));
         }
-        let (tell, told) = mpsc::channel();
-        let job = (
-            place.clone(),
-            agent.clone(),
-            values.clone(),
-            payload.clone(),
-        );
-        let own = turn.clone();
-        std::thread::spawn(move || {
-            let (place, agent, values, payload) = job;
-            let said = sent(place.as_ref(), &agent, &values, &payload, Some(&own));
-            let _ = tell.send(said);
-        });
-        loop {
-            match told.recv_timeout(LOOK) {
-                Ok(said) => {
-                    let (reply, tokens) = said?;
-                    usage::spent(place.as_ref(), values, payload, tokens);
-                    return reply;
+        cut::whole(payload, Some(&turn), |payload, more| {
+            let (tell, told) = mpsc::channel();
+            let job = (
+                place.clone(),
+                agent.clone(),
+                values.clone(),
+                payload.clone(),
+            );
+            let own = turn.clone();
+            std::thread::spawn(move || {
+                let (place, agent, values, payload) = job;
+                let said = sent(place.as_ref(), &agent, &values, &payload, Some(&own), more);
+                let _ = tell.send(said);
+            });
+            loop {
+                match told.recv_timeout(LOOK) {
+                    Ok(said) => {
+                        let (reply, tokens) = said?;
+                        usage::spent(place.as_ref(), values, payload, tokens);
+                        return reply;
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => turn.check()?,
+                    Err(_) => anyhow::bail!("返事を受け取れませんでした"),
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => turn.check()?,
-                Err(_) => anyhow::bail!("返事を受け取れませんでした"),
             }
-        }
+        })
     })
 }
 
@@ -1508,6 +1501,10 @@ fn respond(
         asked.push_str("\n\n");
         asked.push_str(&notes);
     }
+    if let Some(runs) = work::runs_note(&v, &before) {
+        asked.push_str("\n\n");
+        asked.push_str(&runs);
+    }
     messages.push(attached::asked(s, &asked, &files));
     let start = now_ms();
     let model = s
@@ -1526,7 +1523,7 @@ fn respond(
     let using_tools = ["tools", "expanded_read", "propose", "expanded_write", "gh"]
         .iter()
         .any(|key| v.get(*key).is_some_and(|x| x == "true"));
-    let mut pc = work::Runner::new(s, &turn, &actor, &v)?;
+    let mut pc = work::Runner::new(s, &turn, &actor, &v, &before)?;
     if let (Some(pc), Some(id), Some(due)) = (&mut pc, routine, original["due"].as_str()) {
         pc.routine = Some((id.to_owned(), due.to_owned()));
     }
@@ -1655,19 +1652,8 @@ fn respond(
     for (at, item) in work::parts(&turn) {
         added.insert(at.saturating_sub(before.len()).min(added.len()), item);
     }
-    let first = before.iter().chain(&added);
-    let title = first
-        .filter_map(|first| {
-            let name = first["f"][0]["name"].as_str();
-            first["said"].as_str().or(first["t"].as_str()).or(name)
-        })
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .take(48)
-        .collect::<String>();
-    let preview = if silent { &v["message"] } else { &reply };
-    let preview = preview.chars().take(120).collect::<String>();
+    let title = chats::title(before.iter().chain(&added));
+    let preview = chats::preview(before.iter().chain(&added));
     if change.is_object() {
         change["at"] = json!(end);
     }
@@ -1722,37 +1708,38 @@ fn respond(
             }
         }
         if let Some(of) = branch {
-            let mut all = threads(s).map_err(|_| invalid())?;
-            all.retain(|thread| thread["id"] != id);
-            all.push(json!({
-                "id": id, "of": {"chat": of["chat"], "at": of["at"]}, "bot": bot,
-                "replies": spoken(&items).len(), "updated": end, "failed": failed,
-            }));
-            work::parted(
-                of["chat"].as_str().unwrap_or_default(),
-                of["at"].as_u64().unwrap_or_default() as usize,
-            );
-            s.set_setting(&key(id), Some(&chat.to_string()))?;
-            return s.set_setting(THREADS, Some(&json!(all).to_string()));
+            let thread = chats::ThreadInfo {
+                id: id.to_owned(),
+                of: chats::ThreadOf {
+                    chat: of["chat"].as_str().unwrap_or_default().to_owned(),
+                    at: of["at"].as_u64().unwrap_or_default() as usize,
+                },
+                bot: Some(bot.to_owned()),
+                replies: spoken(&items).len(),
+                updated: end,
+                failed,
+            };
+            work::parted(&thread.of.chat, thread.of.at);
+            chats::save(s, id, &chat)?;
+            return chats::put_thread(s, thread).map_err(|_| invalid());
         }
-        let mut all = index(s).map_err(|_| invalid())?;
-        let chats = all["chats"].as_array_mut().ok_or_else(invalid)?;
-        let mut entry = match chats.iter().position(|entry| entry["id"] == id) {
-            Some(at) => chats.remove(at),
-            None => {
-                json!({"id":id,"bot":bot,"title":title,"task":null,"comment":original["comment"]})
-            }
+        let mut all = chats::index(s).map_err(|_| invalid())?;
+        let mut row = chats::Row {
+            id: id.to_owned(),
+            title,
+            bot: Some(bot.to_owned()),
+            comment: original["comment"].as_str().map(str::to_owned),
+            updated: end,
+            preview,
+            ..Default::default()
         };
-        if !(hears && silent) {
-            entry["preview"] = json!(preview);
-        }
-        entry["updated"] = json!(end);
-        entry["model"] = payload["model"].clone();
-        entry["elapsed"] = json!((end - start).max(0));
-        chats.insert(0, entry);
-        all["current"] = json!(id);
-        s.set_setting(&key(id), Some(&chat.to_string()))?;
-        s.set_setting(INDEX, Some(&all.to_string()))
+        row.rest.insert("model".into(), payload["model"].clone());
+        row.rest
+            .insert("elapsed".into(), json!((end - start).max(0)));
+        all.touch(row);
+        all.current = Some(id.to_owned());
+        chats::save(s, id, &chat)?;
+        chats::save_index(s, &all)
     })?;
     let mut chat = open(s, bot, Some(id.to_owned()), workspace, None)?;
     if broke.is_some() {
@@ -1767,6 +1754,10 @@ pub(super) use jobs::{job, jobs};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn index(s: &Store) -> Result<Value> {
+        Ok(serde_json::from_str(&s.setting(chats::INDEX)?.unwrap())?)
+    }
 
     #[test]
     fn what_a_bot_read_and_offered_stays_in_the_conversation() {
@@ -2826,7 +2817,7 @@ mod tests {
             json!([])
         );
         assert!(!s.setting(&key(id)).unwrap().unwrap().contains("c734yd"));
-        assert!(!s.setting(INDEX).unwrap().unwrap().contains("c734yd"));
+        assert!(!s.setting(chats::INDEX).unwrap().unwrap().contains("c734yd"));
     }
 
     #[test]
@@ -3022,7 +3013,7 @@ mod tests {
             "id":entry["id"],"title":entry["title"],"task":entry["task"],"bot":entry["bot"],
             "comment":entry["comment"],"updated":entry["updated"],"preview":entry["preview"]
         });
-        s.set_setting(INDEX, Some(&all.to_string())).unwrap();
+        s.set_setting(chats::INDEX, Some(&all.to_string())).unwrap();
         let body =
             json!({"id":old["id"],"bot":old["bot"],"items":old["items"],"turns":old["turns"]});
         s.set_setting(&key(&id), Some(&body.to_string())).unwrap();
@@ -3067,7 +3058,7 @@ mod tests {
         let all = json!({"current":id,"chats":[{
             "id":id,"title":"m5zg7q","task":"xf84kn","bot":null,"comment":"b2m6tc","updated":3,"preview":"名前はまだ無い。"
         }]});
-        s.set_setting(INDEX, Some(&all.to_string())).unwrap();
+        s.set_setting(chats::INDEX, Some(&all.to_string())).unwrap();
 
         let row = &list(&s).unwrap()[0];
         assert_eq!(row["bot"], json!(bot.id));
@@ -3105,9 +3096,10 @@ mod tests {
         let chat = open(&s, &bot.id, None, None, None).unwrap();
         let chat = say(&mut s, chat, "吾輩は猫である。", "名前はまだ無い。");
         let id = chat["id"].as_str().unwrap().to_owned();
-        let thread = |id: &str, of: &str| json!({"id":id,"of":{"chat":of,"at":0},"bot":bot.id,"replies":1,"updated":1});
+        let thread = |id: &str, of: &str| json!({"id":id,"of":{"chat":of,"at":0},"bot":bot.id,"replies":1,"updated":1,"failed":false});
         let threads = json!([thread("q7xk2m", &id), thread("t4hz9w", "b8nq3v")]);
-        s.set_setting(THREADS, Some(&threads.to_string())).unwrap();
+        s.set_setting(chats::THREADS, Some(&threads.to_string()))
+            .unwrap();
         for thread in ["q7xk2m", "t4hz9w"] {
             s.set_setting(&key(thread), Some("{}")).unwrap();
         }
@@ -3115,7 +3107,8 @@ mod tests {
         delete(&mut s, &id, &bot.id, updated).unwrap();
         assert!(s.setting(&key("q7xk2m")).unwrap().is_none());
         assert!(s.setting(&key("t4hz9w")).unwrap().is_some());
-        let kept: Value = serde_json::from_str(&s.setting(THREADS).unwrap().unwrap()).unwrap();
+        let kept: Value =
+            serde_json::from_str(&s.setting(chats::THREADS).unwrap().unwrap()).unwrap();
         assert_eq!(kept, json!([thread("t4hz9w", "b8nq3v")]));
     }
 
@@ -3826,6 +3819,65 @@ mod tests {
         assert_eq!(last["k"], "error");
         let why = last["t"].as_str().unwrap();
         assert!(why.starts_with("返事が途中で切れました") && !why.contains('\n'));
+    }
+
+    fn claude_part(text: &str, stop: &str) -> Vec<String> {
+        vec![
+            event(json!({"type":"message_start","message":{"content":[]}})),
+            event(
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            ),
+            event(
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}),
+            ),
+            event(json!({"type":"message_delta","delta":{"stop_reason":stop}})),
+            event(json!({"type":"message_stop"})),
+        ]
+    }
+
+    #[test]
+    fn a_long_claude_answer_goes_on_where_it_was_cut_and_stays_one_message() {
+        let stream = "text/event-stream";
+        let (first, agent, begun) = https_reply(
+            false,
+            "200 OK",
+            stream,
+            claude_part("名前は", "max_tokens"),
+            None,
+        );
+        let (second, _, ended) = https_reply(
+            false,
+            "200 OK",
+            stream,
+            claude_part("まだ無い。", "end_turn"),
+            None,
+        );
+        let payload =
+            json!({"model":"rsv9ct","messages":[{"role":"user","content":"吾輩は猫である。"}]});
+        let turn = Turn::begin("k3vn8rtc");
+        let _speaking = work::Speaking::begin(&turn);
+        let text = cut::whole(&payload, Some(&turn), |payload, more| {
+            let address = if more { second } else { first };
+            let values = Values::from([
+                ("provider".into(), "custom-claude".into()),
+                ("endpoint".into(), format!("https://{address}/y64ncr")),
+                ("token".into(), "f8m4pk".into()),
+            ]);
+            sent(None, &agent, &values, payload, Some(&turn), more)?.0
+        })
+        .unwrap();
+        assert_eq!(text, "名前はまだ無い。");
+        assert_eq!(work::written(&turn), "名前はまだ無い。");
+        let (_, asked) = begun.join().unwrap();
+        assert_eq!(asked["max_tokens"], 128_000);
+        assert_eq!(asked["stream"], true);
+        let (_, again) = ended.join().unwrap();
+        let messages = again["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[1]["role"], "assistant");
+        assert!(messages[1].to_string().contains("名前は"));
+        assert_eq!(messages[2]["role"], "user");
+        assert!(messages[2].to_string().contains(wire::CONTINUE));
     }
 
     #[test]
