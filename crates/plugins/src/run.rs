@@ -5,8 +5,7 @@ use extism::{CurrentPlugin, Function, Manifest as Wasms, PluginBuilder, UserData
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::discover::{self, Found};
-use crate::manifest;
+use crate::discover::Found;
 
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 pub const MEMORY_PAGES: u32 = 1024;
@@ -197,17 +196,7 @@ pub fn run_export(
     input: &Value,
     call: CallTool,
 ) -> Result<String, String> {
-    if found.manifest.is_pack() {
-        return Err("素材のプラグインは実行できません".into());
-    }
-    let toml = std::fs::read(found.dir.join(manifest::FILE))
-        .map_err(|e| format!("{} を読めませんでした: {e}", manifest::FILE))?;
-    let wasm = std::fs::read(found.wasm_path())
-        .map_err(|e| format!("{} を読めませんでした: {e}", found.manifest.wasm))?;
-    if discover::hash(&toml, &wasm) != approved {
-        return Err("有効にしたあとで、プラグインのファイルが変わりました。設定の「プラグイン」でもう一度有効にしてください".into());
-    }
-    call_wasm(wasm, export, input, call, TIMEOUT)
+    call_wasm(found.code(approved)?, export, input, call, TIMEOUT)
 }
 
 pub fn call_wasm(

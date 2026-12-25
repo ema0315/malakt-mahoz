@@ -1230,7 +1230,7 @@ fn respond_with(
     let mut messages = Vec::new();
     let mut asked = with_carried(s, &v["message"])?;
     if v["include"] == "true" {
-        let app = tools::app_prompt_with(crate::data_tools::known);
+        let app = tools::app_prompt_with(malakt_ai::api::is_data_only);
         let told = format!("{app}{}", tools::bot_prompt(&actor));
         messages.push(json!({"role":"system","content":told}));
         let memory = tools::bot_memory_note(&actor);

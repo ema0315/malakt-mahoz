@@ -122,9 +122,9 @@ use gpui_kit::*;
 pub use ai::AiConfig;
 pub use ai_view::{AiPane, PaneMode};
 pub use db::{Db, Shared};
+pub use malakt_ai::artifact;
+pub use malakt_ai::artifact::direct as artifact_direct;
 pub use malakt_core::home::{database_path, move_database};
-pub use malakt_mobile::page as artifact;
-pub use malakt_mobile::page::direct as artifact_direct;
 pub use state::{
     Assets, CommentMode, Compose, Incoming, MainView, Modal, Nav, NOTICE_FADE, NOTICE_LIFE,
 };

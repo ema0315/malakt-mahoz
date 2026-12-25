@@ -3,10 +3,10 @@ use crate::link::knock::knock;
 use crate::link::serve::{self, Serve};
 use crate::link::{key_text, Key, Keys, PC_NEEDS_LOCK};
 use crate::native::Values;
-use crate::plugins::{Shelf, ShelfChange, Shelved};
 use anyhow::{bail, Context, Result};
 use malakt_caldav::http::{Discovery, Found};
 use malakt_core::Store;
+use malakt_plugins::{Approval, Folder, Found as Plugin, Plugins, ShelfChange, Source};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -741,23 +741,24 @@ impl serve::Ties for Safe {
         Ok(())
     }
 
-    fn shelf(&self, _: &Store) -> Result<Shelf, String> {
+    fn shelf(&self, _: &Store) -> Result<Plugins, String> {
         let toml = include_str!("../../../examples/plugins/task-markdown/plugin.toml");
-        Ok(Shelf {
-            plugins: vec![Shelved {
-                assets: Default::default(),
-                hash: "k92cvb".into(),
-                toml: toml.into(),
-                enabled: self.0.load(Ordering::SeqCst),
-                changed: false,
-                settings: Value::Null,
-            }],
-            folders: json!([
-                {"path": "/n4rj9w/plugins", "from": "default", "on": true},
-                {"path": "/n4rj9w/t8mz4q", "from": "setting", "on": true},
-            ]),
-            problems: Vec::new(),
-        })
+        let mut plugin = Plugin::bundled(toml, b"")?;
+        plugin.hash = "k92cvb".into();
+        let mut plugins = Plugins::default();
+        if self.0.load(Ordering::SeqCst) {
+            let id = plugin.manifest.id.clone();
+            plugins.approved.insert(id, Approval::of(&plugin));
+        }
+        plugins.found.plugins.push(plugin);
+        for (path, from) in [
+            ("/n4rj9w/plugins", Source::Default),
+            ("/n4rj9w/t8mz4q", Source::Setting),
+        ] {
+            let path = path.into();
+            plugins.folders.push(Folder { path, from });
+        }
+        Ok(plugins)
     }
 
     fn change_shelf(&self, _: &mut Store, change: ShelfChange) -> Result<(), String> {

@@ -7,8 +7,8 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::{Id, Store};
-use malakt_plugins::{Found, SettingKind};
+use malakt_core::Id;
+use malakt_plugins::SettingKind;
 use serde_json::{json, Value};
 
 use crate::plugins::{get, State};
@@ -18,43 +18,7 @@ use crate::state::{MainView, Nav, SubModal};
 
 pub const COLUMN_WIDTH: f32 = 110.;
 
-pub fn values_key(id: &str) -> String {
-    format!("plugins.values.{id}")
-}
-
-pub fn saved_values(store: &Store, id: &str) -> Result<Value, String> {
-    match store.setting(&values_key(id)).map_err(|e| e.to_string())? {
-        None => Ok(json!({})),
-        Some(text) => serde_json::from_str::<Value>(&text)
-            .ok()
-            .filter(Value::is_object)
-            .ok_or_else(|| format!("プラグイン {id} の設定の値を読めませんでした")),
-    }
-}
-
-pub fn values(store: &Store, plugin: &Found) -> Result<Value, String> {
-    Ok(plugin
-        .manifest
-        .values(&saved_values(store, &plugin.manifest.id)?))
-}
-
-pub fn set_value(store: &mut Store, plugin: &Found, key: &str, value: Value) -> Result<(), String> {
-    let m = &plugin.manifest;
-    let setting = m
-        .settings
-        .iter()
-        .find(|s| s.id == key)
-        .ok_or_else(|| format!("プラグイン「{}」に設定 {key} はありません", m.name))?;
-    setting.check(&value)?;
-    let mut saved = saved_values(store, &m.id)?;
-    if saved.get(key) == Some(&value) {
-        return Ok(());
-    }
-    saved[key] = value;
-    store
-        .set_setting(&values_key(&m.id), Some(&saved.to_string()))
-        .map_err(|e| e.to_string())
-}
+pub use malakt_plugins::shelf::{saved_values, set_value, values, values_key};
 
 #[derive(Default)]
 struct FieldShown {

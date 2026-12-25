@@ -1156,6 +1156,10 @@ fn installed_wasm_reads_real_mobile_tasks_and_runs_all_four_exports() {
     );
     let pkg = send(&mut m, json!({"action":"plugin","command":"list"}));
     let p = &pkg["packages"][0];
+    send(
+        &mut m,
+        json!({"action":"plugin","command":"enable","values":{"id":p["id"]}}),
+    );
     let mut settings = p["settings"].clone();
     settings["heading"] = json!("s5f56r");
     send(
