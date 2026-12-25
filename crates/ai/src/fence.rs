@@ -5,11 +5,21 @@ struct Open {
     mark: char,
     len: usize,
     start: usize,
+    quotes: usize,
     filled: bool,
 }
 
 fn inside_quote(line: &str) -> &str {
     line.trim_start_matches(|c: char| c.is_whitespace() || c == '>')
+}
+
+fn inside_quotes(line: &str, quotes: usize) -> &str {
+    (0..quotes)
+        .try_fold(line, |line, _| {
+            line.trim_start().strip_prefix('>').ok_or(line)
+        })
+        .unwrap_or_else(|line| line)
+        .trim_start()
 }
 
 fn inside_list(line: &str) -> &str {
@@ -29,14 +39,17 @@ fn run(line: &str, mark: char) -> usize {
     line.chars().take_while(|c| *c == mark).count()
 }
 
-fn opens(line: &str, start: usize) -> Option<Open> {
+fn opens(whole: &str, at: usize) -> Option<Open> {
+    let line = inside_list(whole);
+    let around = &whole[..whole.len() - line.len()];
     let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let len = run(line, mark);
     let fence = len >= 3 && !(mark == '`' && line[len..].contains('`'));
     fence.then_some(Open {
         mark,
         len,
-        start,
+        start: at + around.len(),
+        quotes: around.matches('>').count(),
         filled: false,
     })
 }
@@ -49,12 +62,9 @@ fn empty_blocks(text: &str) -> (Vec<Range<usize>>, Option<usize>) {
         let line = whole.trim_end();
         let end = at + line.len();
         match open.as_mut() {
-            None => {
-                let line = inside_list(line);
-                open = opens(line, end - line.len());
-            }
+            None => open = opens(line, at),
             Some(block) => {
-                let line = inside_quote(line);
+                let line = inside_quotes(line, block.quotes);
                 let len = run(line, block.mark);
                 if len >= block.len && len == line.len() {
                     if !block.filled {
@@ -120,6 +130,7 @@ mod tests {
             without_empty("名前は\n```\n```\nまだ無い。"),
             "名前は\n\nまだ無い。"
         );
+        assert_eq!(without_empty("> ```\n>\n> ```"), "> ");
         for kept in [
             "```\nls\n```",
             "```sh\nls",
@@ -128,6 +139,8 @@ mod tests {
             "> ```\n> ls\n> ```",
             "1. ```\n   ls\n   ```",
             "```ls```",
+            "```markdown\n>\n```",
+            "> ```\n> >\n> ```",
         ] {
             assert_eq!(without_empty(kept), kept);
         }
