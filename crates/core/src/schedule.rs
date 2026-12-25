@@ -132,6 +132,30 @@ impl Schedule {
         let ix = self.assignee_ids.iter().position(|p| p == person_id)?;
         Some(self.task.roles.get(ix).copied().unwrap_or_default())
     }
+
+    pub fn roles_turned(&self, person_id: &str, role: Role, add: bool) -> Vec<Roles> {
+        let mine = self.roles_of(person_id).unwrap_or_default();
+        let next = if add {
+            mine.with(role)
+        } else {
+            mine.without(role)
+        };
+        let next = if next.is_empty() { mine } else { next };
+        let turned = |id: &Id| {
+            let theirs = self.roles_of(id).unwrap_or_default();
+            if id == person_id {
+                next
+            } else if add && next.contains(Role::A) {
+                match theirs.without(Role::A) {
+                    rest if rest.is_empty() => Roles::R,
+                    rest => rest,
+                }
+            } else {
+                theirs
+            }
+        };
+        self.assignee_ids.iter().map(turned).collect()
+    }
 }
 
 pub fn due_days_label(days: i64) -> String {

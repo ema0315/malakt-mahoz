@@ -765,8 +765,7 @@ fn scene_thumbnail(scene: &crate::theme::Scene, dark: bool) -> Option<Arc<Image>
             (Scene::Dusk, true),
         ]
         .map(|(scene, dark)| {
-            scene
-                .bundled(dark)
+            crate::theme::bundled(&scene, dark)
                 .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes.to_vec())))
         })
     });
