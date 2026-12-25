@@ -19,6 +19,7 @@ mod screen;
 mod shell;
 #[cfg(feature = "stage")]
 mod stage;
+mod suggest;
 #[path = "../../term/src/keys.rs"]
 pub mod terminal_keys;
 #[path = "../../term/src/palette.rs"]
@@ -277,6 +278,9 @@ fn lane(input: &str) -> Lane {
 }
 
 pub fn request(path: &str, input: &str) -> String {
+    if let Ok(suggest) = serde_json::from_str::<suggest::Suggest>(input) {
+        return suggest.run().to_string();
+    }
     if let Some(said) = pc::far::request(Path::new(path), input) {
         return said
             .unwrap_or_else(|e| match e.is::<pc::far::Away>() {

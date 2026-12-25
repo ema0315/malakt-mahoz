@@ -404,6 +404,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(saved["comment:" + task] == "k92cvb", "saved comment")
         try saved.load("r95v4f")
         check(saved["comment:" + task].isEmpty, "comment of another profile")
+        let bot = try await act("new_bot").selfID
+        try await act("rename_bot", ["id": bot, "text": "えて"])
+        try await m.load()
+        await enter("composer", "@e")
+        await tap("mention:えて")
+        await wait("bot found by romaji") { typed("composer") == "@えて " }
+        try await act("delete_bot", ["id": bot])
+        try await m.load()
         await enter("composer", "")
         await tap("detail-close")
     }
