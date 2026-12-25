@@ -224,9 +224,13 @@ fn themes(s: &Store) -> Result<Vec<(String, String)>> {
 }
 
 fn theme(s: &Store, name: &str, own: bool) -> Result<String> {
-    let mut themes = themes(s)?.into_iter();
-    let found = themes.find(|(id, title)| title == name && (!own || id.starts_with("saved-")));
-    found
+    let (saved, stock): (Vec<_>, Vec<_>) = themes(s)?
+        .into_iter()
+        .partition(|(id, _)| id.starts_with("saved-"));
+    let stock = stock.into_iter().filter(|_| !own);
+    let mut themes = saved.into_iter().chain(stock);
+    themes
+        .find(|(_, title)| title == name)
         .map(|(id, _)| id)
         .with_context(|| format!("テーマに「{name}」はありません"))
 }
@@ -237,6 +241,26 @@ fn values(s: &Store, rows: &[(&str, &str)]) -> Result<Value> {
         .iter()
         .map(|(arg, key)| ((*arg).to_owned(), json!(form.get(*key))));
     Ok(Value::Object(rows.collect()))
+}
+
+fn minds(s: &Store) -> Result<Value> {
+    let form = crate::native::settings_values(s)?;
+    let watch = crate::native::watch(s)?;
+    let mut now = SettingsPatch {
+        minutes: Some(watch.minutes),
+        instruction: Some(watch.instruction),
+        ..Default::default()
+    };
+    for (_, row) in MINDS {
+        let patch = form
+            .get(row)
+            .and_then(|value| SettingsPatch::from_row(row, &json!(value)));
+        now.switches
+            .extend(patch.into_iter().flat_map(|patch| patch.switches));
+    }
+    let mut now = now.to_json();
+    now[ROUTING.0] = json!(form.get(ROUTING.1));
+    Ok(now)
 }
 
 fn change(s: &mut Store, rows: &[(&str, &str)], args: &Value) -> Result<()> {
@@ -322,7 +346,7 @@ pub(super) fn read(s: &Store, name: &str, args: &Value) -> Result<Value> {
             now["themes"] = themes.map(|(_, name)| name).collect();
             now
         }
-        "get_ai_settings" => values(s, &MINDS)?,
+        "get_ai_settings" => minds(s)?,
         "list_plugins" => crate::plugins::listed(s)?,
         _ => bail!("「{name}」というツールはありません"),
     })
@@ -488,6 +512,16 @@ mod tests {
             (&json!("#128ba8"), &json!("sky"))
         );
         write(&mut s, "delete_theme", &json!({"name":"t4hz9w"})).unwrap();
+        write(&mut s, "save_theme", &json!({"name":"標準"})).unwrap();
+        s.set_fonts(&["r7qk2m".into()]).unwrap();
+        write(&mut s, "set_appearance", &json!({"accent":"#3727aa"})).unwrap();
+        write(&mut s, "apply_theme", &json!({"name":"標準"})).unwrap();
+        let now = read(&s, "get_customization", &json!({})).unwrap();
+        assert_eq!(now["accent"], "#128ba8");
+        write(&mut s, "delete_theme", &json!({"name":"標準"})).unwrap();
+        s.set_fonts(&["r7qk2m".into()]).unwrap();
+        write(&mut s, "apply_theme", &json!({"name":"標準"})).unwrap();
+        assert!(s.fonts().unwrap().is_empty());
         let now = read(&s, "get_customization", &json!({})).unwrap();
         assert!(!now["themes"].to_string().contains("t4hz9w"));
         let found = read(&s, "find_icons", &json!({"query":"cat"})).unwrap();
@@ -507,7 +541,7 @@ mod tests {
         let now = write(&mut s, "set_ai_settings", &chosen).unwrap();
         assert_eq!(
             (&now["arrange"], &now["watch_minutes"]),
-            (&json!("true"), &json!("180"))
+            (&json!(true), &json!(180))
         );
         assert!(confirms("set_ai_settings", &json!({"auto_run":true})));
         let space = s.create_workspace(None, "w5c8hz").unwrap();

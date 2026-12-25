@@ -1526,20 +1526,15 @@ fn saved_theme_edits_preserve_the_active_palette_and_require_the_original_list()
         let answer: Value = serde_json::from_str(&m.call(&request.to_string())).unwrap();
         assert!(answer["error"].is_string(), "{key} {value}");
     };
-    let first = setting(&mut m, "Themes")["choices"][0]["name"].clone();
     reject(&mut m, "rename.saved-0", " t2mp7j ");
     reject(&mut m, "rename.saved-0", "");
-    reject(&mut m, "rename.saved-1", first.as_str().unwrap());
-    reject(
-        &mut m,
-        "rename.saved-0",
-        malakt_core::appearance::THEMES[0].name,
-    );
     reject(&mut m, "remove.saved-0", "t2mp7j");
     reject(&mut m, "remove.saved-7", "kr5z8q");
     reject(&mut m, "Accent", "z8y7j3");
     let look = json!({"view":"look"});
     let before = view(&mut m, look.clone());
+    let stock = malakt_core::appearance::THEMES[0].name;
+    put(&mut m, "settings", "", json!({"rename.saved-1":stock}));
     put(&mut m, "settings", "", json!({"rename.saved-1":" m93vjk "}));
     put(&mut m, "settings", "", json!({"remove.saved-0":"kr5z8q"}));
     reject(&mut m, "remove.saved-0", "kr5z8q");

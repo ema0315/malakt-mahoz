@@ -622,7 +622,7 @@ mod tests {
         }
         assert_eq!(s.workspace(&space).unwrap().color.as_deref(), Some("teal"));
         let now = app_tools::read(&s, "get_ai_settings", &json!({})).unwrap();
-        assert_eq!(now["watch_minutes"], "180");
+        assert_eq!(now["watch_minutes"], 180);
     }
 
     #[test]
