@@ -113,6 +113,10 @@ impl<P> Queue<P> {
         self.splits = splits;
     }
 
+    pub fn splits(&self) -> bool {
+        self.splits
+    }
+
     fn said(&mut self, text: &str, body: P) -> Said<P> {
         self.sent += 1;
         Said {
@@ -315,6 +319,10 @@ impl<P> Queue<P> {
 
     pub fn leave_unread(&mut self) {
         self.unread.append(&mut self.queued);
+    }
+
+    pub fn put_unread(&mut self, said: Said<P>) {
+        self.unread.push(said);
     }
 
     pub fn interrupt_with(&mut self, id: u64) -> Option<Said<P>> {
@@ -695,6 +703,9 @@ mod tests {
         assert_eq!(queue.take_notes(), [STOPPED_NOTE]);
         queue.leave_unread();
         assert_eq!(queue.wait_of(first), Some(Wait::Unread));
+        let id = new.id;
+        queue.put_unread(new);
+        assert_eq!(queue.wait_of(id), Some(Wait::Unread));
     }
 
     #[test]
