@@ -13483,3 +13483,148 @@ fn a_shell_chosen_for_a_bot_leaves_the_agent_of_the_talk_alone(cx: &mut TestAppC
     let next = read(cx, |s| s.choice_beside(claude, Some(&before.1)));
     assert_eq!(next.shell.as_deref(), Some(WSL_PLACE));
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Field {
+    Model,
+    Depth,
+    Shell,
+}
+
+fn only_the_field_changed_while_setting_up_is_saved(
+    cx: &mut TestAppContext,
+    from: Opener,
+    on_it: bool,
+    field: Field,
+    shown_first: bool,
+) {
+    use malakt_ai::Effort;
+    let world = start(cx);
+    agents_only_in_wsl(cx, &world, &["acp-claude"]);
+    let shared = session(cx);
+    let service = read(cx, |s| s.provider_named("acp-claude")).unwrap();
+    let id = world.b.id.clone();
+    let whose = match from {
+        Opener::Talk => ai::Whose::Talk,
+        Opener::Bot => ai::Whose::Bot(id.clone()),
+        Opener::Routine => ai::Whose::Routine(id.clone()),
+    };
+    let own = |s: &Session| match from {
+        Opener::Talk => None,
+        Opener::Bot => Some(s.bot_choice(&id)),
+        Opener::Routine => s.routine_choice(&id),
+    };
+    let chosen = |s: &Session| match own(s) {
+        Some(own) if on_it => own,
+        own => s.choice_beside(service, own.as_ref()),
+    };
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            let on = if on_it { service } else { Provider::Claude };
+            let choice = s.choice_of(on, None);
+            match from {
+                Opener::Talk => {}
+                Opener::Bot => s.set_bot_choice(&id, choice, cx),
+                Opener::Routine => s.set_routine_choice(&id, Some(choice), cx),
+            }
+        })
+    });
+    cx.run_until_parked();
+    let fit = |cx: &mut gpui_kit::App| {
+        shared.update(cx, |s, cx| {
+            let shell = chosen(s).shell;
+            s.new_fitting(service, shell, whose.clone(), cx)
+        })
+    };
+    let (fitting, other) = cx.update(|cx| (fit(cx), fit(cx)));
+    cx.run_until_parked();
+
+    let elsewhere = |cx: &mut gpui_kit::App| {
+        other.update(cx, |s, cx| {
+            s.set_model("y9fz3wqd", cx);
+            s.set_effort(Effort::Low, cx);
+            s.set_agent_profile(Some("q7xk2mvp"), cx);
+        });
+        shared.update(cx, |s, cx| s.release_guest(&other, cx));
+    };
+    let here = |cx: &mut gpui_kit::App| {
+        fitting.update(cx, |s, cx| match field {
+            Field::Model => s.set_model("m4rt8zkc", cx),
+            Field::Depth => s.set_effort(Effort::High, cx),
+            Field::Shell => s.set_agent_profile(Some(WSL_PLACE), cx),
+        })
+    };
+    if shown_first {
+        cx.update(elsewhere);
+        cx.run_until_parked();
+        cx.update(here);
+    } else {
+        cx.update(|cx| {
+            elsewhere(cx);
+            here(cx);
+        });
+    }
+    cx.run_until_parked();
+    cx.update(|cx| shared.update(cx, |s, cx| s.release_guest(&fitting, cx)));
+    cx.run_until_parked();
+
+    let (model, effort, shell) = match field {
+        Field::Model => ("m4rt8zkc", Effort::Default, "q7xk2mvp"),
+        Field::Depth => ("y9fz3wqd", Effort::High, "q7xk2mvp"),
+        Field::Shell => ("y9fz3wqd", Effort::Low, WSL_PLACE),
+    };
+    let expected = malakt_mahoz::ai::Choice {
+        provider: service.as_str().into(),
+        model: model.into(),
+        effort,
+        shell: Some(shell.into()),
+    };
+    assert_eq!(read(cx, chosen), expected, "{shown_first}");
+
+    let config = world.config.clone();
+    cx.update(|cx| {
+        ai::init(config, cx);
+        agents_do_not_start(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(read(cx, chosen), expected, "{shown_first}");
+    if from == Opener::Talk {
+        let again = session(cx);
+        cx.update(|cx| again.update(cx, |s, cx| s.set_provider(service, cx)));
+        assert_eq!(read(cx, |s| s.choice()), expected, "{shown_first}");
+    }
+}
+each_case!(setting_up_saves_only_the_changed_field, only_the_field_changed_while_setting_up_is_saved, {
+    the_model_from_a_talk => (Opener::Talk, false, Field::Model, true),
+    the_depth_from_a_talk => (Opener::Talk, false, Field::Depth, true),
+    the_shell_from_a_talk => (Opener::Talk, false, Field::Shell, true),
+    the_model_of_a_bot_on_it => (Opener::Bot, true, Field::Model, true),
+    the_depth_of_a_bot_on_it => (Opener::Bot, true, Field::Depth, true),
+    the_shell_of_a_bot_on_it => (Opener::Bot, true, Field::Shell, true),
+    the_model_from_a_bot_off_it => (Opener::Bot, false, Field::Model, true),
+    the_depth_from_a_bot_off_it => (Opener::Bot, false, Field::Depth, true),
+    the_shell_from_a_bot_off_it => (Opener::Bot, false, Field::Shell, true),
+    the_model_of_a_routine_on_it => (Opener::Routine, true, Field::Model, true),
+    the_depth_of_a_routine_on_it => (Opener::Routine, true, Field::Depth, true),
+    the_shell_of_a_routine_on_it => (Opener::Routine, true, Field::Shell, true),
+    the_model_from_a_routine_off_it => (Opener::Routine, false, Field::Model, true),
+    the_depth_from_a_routine_off_it => (Opener::Routine, false, Field::Depth, true),
+    the_shell_from_a_routine_off_it => (Opener::Routine, false, Field::Shell, true),
+});
+each_case!(setting_up_saves_only_the_field_changed_right_after_another, only_the_field_changed_while_setting_up_is_saved, {
+    the_model_from_a_talk => (Opener::Talk, false, Field::Model, false),
+    the_depth_from_a_talk => (Opener::Talk, false, Field::Depth, false),
+    the_shell_from_a_talk => (Opener::Talk, false, Field::Shell, false),
+    the_model_of_a_bot_on_it => (Opener::Bot, true, Field::Model, false),
+    the_depth_of_a_bot_on_it => (Opener::Bot, true, Field::Depth, false),
+    the_shell_of_a_bot_on_it => (Opener::Bot, true, Field::Shell, false),
+    the_model_from_a_bot_off_it => (Opener::Bot, false, Field::Model, false),
+    the_depth_from_a_bot_off_it => (Opener::Bot, false, Field::Depth, false),
+    the_shell_from_a_bot_off_it => (Opener::Bot, false, Field::Shell, false),
+    the_model_of_a_routine_on_it => (Opener::Routine, true, Field::Model, false),
+    the_depth_of_a_routine_on_it => (Opener::Routine, true, Field::Depth, false),
+    the_shell_of_a_routine_on_it => (Opener::Routine, true, Field::Shell, false),
+    the_model_from_a_routine_off_it => (Opener::Routine, false, Field::Model, false),
+    the_depth_from_a_routine_off_it => (Opener::Routine, false, Field::Depth, false),
+    the_shell_from_a_routine_off_it => (Opener::Routine, false, Field::Shell, false),
+});
