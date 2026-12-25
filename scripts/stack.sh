@@ -27,7 +27,7 @@ while [ "$tries" -lt 5 ]; do
     echo "スタックか main と衝突しました。直してコミットしてから、もう一度実行してください。" >&2
     exit 1
   fi
-  git push origin "HEAD:refs/heads/$branch"
+  git push --no-verify origin "HEAD:refs/heads/$branch"
   if [ "$(sh "$here/stack-name.sh")" != "$stack" ]; then continue; fi
   top=$(gh api "repos/$repo/git/ref/heads/$stack" --jq .object.sha)
   if [ "$top" != "$(git rev-parse "origin/$stack")" ]; then continue; fi

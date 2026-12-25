@@ -10,8 +10,8 @@
 - iPhone のビルドとテスト（`.github/workflows/ios.yml`）は、iPhone 版か共通部分を変えたマージで走る。実行中のものは取り消さず、待ちは最新の 1 件だけ残る。Mac が割り当てられずに打ち切られたジョブは、`.github/workflows/stack.yml` がやり直す。
 - コミットの前と push の前に、書式・clippy・API の定義・単体テストの確認（`.githooks/verify`。`mise run verify` と同じ）がフックで走る。
 - 単体テストは `crates/*/src` の中のテスト、e2e は `crates/*/tests` のテスト。フックは単体テストだけを走らせ（`scripts/unit.mjs`。`mise run unit` と同じ）、前に通ったときから変わっていないクレートは飛ばす。3 秒以上かかったテストは、1 件だけで走らせても 3 秒以上なら失敗にする。
-- フックは、アプリを 1 回ビルドすると入る（`crates/app/build.rs` が `core.hooksPath` を `.githooks` にする）。`--no-verify` で飛ばさない。
-- 最新の main に載せ直した（rebase、merge）あとは、コミットの前の確認は走らない。push の前の確認が、載せ直したあとの形でビルドとリントと単体テストを通す。
+- フックは、アプリを 1 回ビルドすると入る（`crates/app/build.rs` が `core.hooksPath` を `.githooks` にする）。`--no-verify` で飛ばさない。スタックに入れるときの push だけは、`scripts/stack.sh` がフックを走らせない。
+- main やスタックを取り込む（rebase、merge）コミットでは、衝突を直したときも、コミットの前の確認は走らない。
 - テストを消す・`#[ignore]` にする・確かめる中身を弱めて通す、はしない。落ちたら原因を直す。
 - push の前に、このブランチを書き始めたあとで main かスタックに入った行を消していないかも確かめる（`.githooks/main-drops`）。衝突を解くときに、先にマージされた PR の変更を自分の古い形で上書きしないため。止まったら消した行を見直し、わざと消したときだけ `MALAKT_MAIN_DROPS=ok` を付けて push する。
 - push の前に、main の CI の最後の結果も確かめる（`.githooks/main-ci`）。落ちていれば止まるので、先に main を直す。main を直すブランチだけ `MALAKT_MAIN_CI=ok` を付けて push する。
@@ -21,8 +21,8 @@
 
 ## プルリクエストはスタックに溜める
 
-- main へ直接マージしない。できあがったプルリクエストのブランチを開き、`sh scripts/stack.sh <番号>` を実行する。最新のスタックを取り込み、push の前の確認を通し、スタックへ squash でマージする。作りかけはスタックしない。
-- 確認が落ちたプルリクエストはスタックされない。直してからもう一度実行する。ほかのプルリクエストは待たない。
+- main へ直接マージしない。できあがったプルリクエストのブランチを開き、`sh scripts/stack.sh <番号>` を実行する。最新のスタックを取り込み、確認を走らせずにスタックへ squash でマージする。合わせた形は、スタックと main の CI で確かめる。作りかけはスタックしない。
+- 衝突で止まったら、衝突だけを直してコミットし、もう一度実行する。ほかのプルリクエストは待たない。
 - スタックは `stack-<ID>` のブランチ 1 本。main に入れるたびに ID を変え、入れ終わったブランチは消す。今の名前は `sh scripts/stack-name.sh` で調べる。
 - スタックした変更は自動では main に入らない。スタックしたあとに `.github/workflows/stack.yml` を起動しない。main に入れるよう頼まれたときだけ手動で起動し、溜まった変更をまとめて入れて、main の CI と iPhone のテストを起動する。
 - 新しい作業は `git fetch origin` のあと、`origin/$(sh scripts/stack-name.sh)` から始める。
