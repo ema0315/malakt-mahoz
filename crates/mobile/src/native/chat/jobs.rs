@@ -17,7 +17,11 @@ use malakt_core::{
     view,
 };
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 const ICONS: &[(&str, &str)] = &[
     ("folder", "📁"),
@@ -220,11 +224,11 @@ const CONNECTION: [&str; 7] = [
     "effort",
 ];
 
-fn as_bot(v: &mut Values, bot: &str) -> Result<()> {
-    let Some(raw) = v.remove("bots") else {
+pub(super) fn as_bot(v: &mut Values, bot: &str) -> Result<()> {
+    let Some(raw) = v.get("bots") else {
         return Ok(());
     };
-    let mut bots: BTreeMap<String, Values> = serde_json::from_str(&raw)?;
+    let mut bots: BTreeMap<String, Values> = serde_json::from_str(raw)?;
     if let Some(own) = bots.remove(bot) {
         v.retain(|key, _| !CONNECTION.contains(&key.as_str()));
         v.extend(own);
@@ -263,6 +267,7 @@ fn daily(
             continue;
         }
         as_bot(&mut v, &bot.id)?;
+        v.remove("bots");
         validate(&v)?;
         let tomorrow = view::add_days(day, 1);
         let mut tasks = s
@@ -300,7 +305,7 @@ fn daily(
         if !claimed {
             return Ok(json!({}));
         }
-        let answered = super::respond(s, draft, v, send);
+        let answered = super::respond_with(s, draft, v, None, send);
         if answered.is_ok() {
             s.set_setting(&key, Some(day))?;
         }
@@ -369,6 +374,69 @@ fn pr_times(
         wrong.join(" / ")
     );
     Ok(json!({ "changed": changed }))
+}
+
+pub(super) const CHECK: &str = "check_github";
+
+static CHECKING: AtomicBool = AtomicBool::new(false);
+
+struct Checking;
+
+impl Checking {
+    fn begin() -> Option<Self> {
+        let free = !CHECKING.swap(true, Ordering::SeqCst);
+        free.then_some(Self)
+    }
+}
+
+impl Drop for Checking {
+    fn drop(&mut self) {
+        CHECKING.store(false, Ordering::SeqCst);
+    }
+}
+
+pub(super) fn check_now(s: &Store, v: &Values) -> Result<Value> {
+    ensure!(
+        crate::native::watch(s)?.enabled,
+        "定期チェックがオフです。set_ai_settings の watch_enabled でオンにできます"
+    );
+    ensure!(gh::connected(s, v)?, gh::APART);
+    let path = s.path().context("プロファイルを開いてください")?.to_owned();
+    let checking =
+        Checking::begin().context("今は定期チェックをできません（ほかの処理が動いています）")?;
+    let v = v.clone();
+    std::thread::spawn(move || {
+        let _checking = checking;
+        let Ok(mut s) = Store::open(path) else {
+            return;
+        };
+        if let Err(why) = watch_links(&mut s, &v) {
+            let _ = runs::failed(&mut s, "watch", &[], &why.to_string());
+        }
+    });
+    Ok(json!({"started": true}))
+}
+
+fn watch_links(s: &mut Store, v: &Values) -> Result<Value> {
+    ensure!(gh::connected(s, v)?, gh::APART);
+    let bot = s.main_ai_bot()?;
+    let mut own = v.clone();
+    as_bot(&mut own, &bot.id)?;
+    validate(&own)?;
+    let me = |s: &Store| {
+        let args = ["api", "user", "--jq", ".login"].map(String::from);
+        let told = gh::run(s, &args, "", v).ok()?;
+        (told.code == 0).then(|| told.output.trim().to_owned())
+    };
+    let mut asked = v.clone();
+    asked.remove("github");
+    check(
+        s,
+        &asked,
+        |s, link| progress(s, link, v),
+        me,
+        by_the_main_bot,
+    )
 }
 
 pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Result<Value> {
@@ -457,27 +525,10 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
                 json!({"tag":tag,"message":format!("最新の公開版　{tag}"),"changed":previous.as_deref()!=Some(tag)}),
             )
         }
-        "watch" => {
-            ensure!(gh::connected(s, &v)?, gh::APART);
-            let bot = s.main_ai_bot()?;
-            let mut own = v.clone();
-            as_bot(&mut own, &bot.id)?;
-            validate(&own)?;
-            let me = |s: &Store| {
-                let args = ["api", "user", "--jq", ".login"].map(String::from);
-                let told = gh::run(s, &args, "", &v).ok()?;
-                (told.code == 0).then(|| told.output.trim().to_owned())
-            };
-            let mut asked = v.clone();
-            asked.remove("github");
-            check(
-                s,
-                &asked,
-                |s, link| progress(s, link, &v),
-                me,
-                by_the_main_bot,
-            )
-        }
+        "watch" => match Checking::begin() {
+            Some(_checking) => watch_links(s, &v),
+            None => Ok(json!({})),
+        },
         "release_auto" => {
             let on = v.get("enabled").is_some_and(|v| v == "true");
             s.set_setting("mobile.update", on.then_some("1"))?;
@@ -490,6 +541,33 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bot_starts_the_periodic_check_only_while_it_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("x6r82k")).unwrap();
+        s.create_ai_bot("t6wy8k", "").unwrap();
+        s.set_setting("ai.watch.enabled", Some("0")).unwrap();
+        let v = [
+            ("github", "c44vwx"),
+            ("token", ""),
+            ("endpoint", "h5"),
+            ("model", "k27bz"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .into();
+        let off = check_now(&s, &v).unwrap_err().to_string();
+        assert!(off.contains("オフです"));
+        s.set_setting("ai.watch.enabled", Some("1")).unwrap();
+        assert_eq!(check_now(&s, &v).unwrap(), json!({"started": true}));
+        crate::pc::desk::until("定期チェックが動く", || {
+            watched::last(&s).is_some()
+        });
+        crate::pc::desk::until("定期チェックが終わる", || {
+            !CHECKING.load(Ordering::SeqCst)
+        });
+        assert!(runs::all(&s).unwrap().is_empty());
+    }
     #[test]
     fn the_times_of_a_pull_request_are_read_into_the_task_that_is_measured_by_them() {
         use malakt_core::{timing::*, TaskDraft};

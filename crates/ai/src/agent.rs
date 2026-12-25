@@ -1,10 +1,9 @@
 use serde_json::Value;
 
 pub use crate::cli::{resume_of, talks_note, Cli, RUN_KEY};
+pub use crate::peers::*;
 use crate::shell::{Shell, Spec};
 pub use crate::tools::{RUN_AGENT, RUN_AGENTS};
-
-pub const ASK_BOT: &str = "ask_bot";
 
 const RUN_SHELL_NAME: &str = crate::tools::RUN_SHELL;
 const TERMINAL: &str = crate::tools::TERMINAL;
@@ -289,30 +288,6 @@ pub fn shell_work_refusal(cli: Cli) -> String {
         cli.label(),
         cli.key()
     )
-}
-
-pub const LONE_SPLIT: &str = "bot_id を省いた ask_bot（分けて実行）は、1 回の返事で 2 つ以上の対象に分けるときだけ動きます。この作業は分けずに、この会話で自分でツールを呼んで、すぐに実行してください。";
-
-fn is_split(call: &crate::wire::ToolCall, own_bot: &str) -> bool {
-    let text = |key: &str| {
-        call.args
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-    };
-    call.name == ASK_BOT
-        && text("chat_id").is_empty()
-        && (text("bot_id").is_empty() || text("bot_id") == own_bot)
-}
-
-pub fn lone_split(calls: &[crate::wire::ToolCall], own_bot: &str) -> Option<usize> {
-    let mut splits = calls
-        .iter()
-        .enumerate()
-        .filter(|(_, call)| is_split(call, own_bot));
-    let (first, _) = splits.next()?;
-    splits.next().is_none().then_some(first)
 }
 
 pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {

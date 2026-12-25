@@ -1507,6 +1507,33 @@ open class NativeTest {
         capture("offer-after")
     }
 
+    @Test fun aBotNarrowsTheListOpensADialogAndChangesItsModel() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        say(bot, "ニャーニャー泣いて")
+        until { m.layers.open && !talk.running }
+        assertEquals("", talk.fault)
+        assertEquals(Place("list", "all"), m.window.place)
+        assertEquals(1, m.window.query("all").getInt("priority"))
+        assertEquals("xn3v7k", talk.served().model)
+        capture("bot-dialog")
+        on { layers.clear() }
+    }
+
+    @Test fun aPluginTheBotTurnsOnWaitsForTheUser() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, "薄暗い")
+        await("plugin-approve")
+        val on = { ask(native("plugin", "command" to "list", "values" to json())).rows("packages").first { it.text("id") == "bundled" }.optBoolean("enabled") }
+        assertFalse(on())
+        tap("plugin-approve")
+        until { on() }
+    }
+
     @Test fun aBotMovesOnlyTheWindowItWasAskedIn() {
         answering("offer")
         val bot = m.base.text("mainBotId")
@@ -2969,6 +2996,19 @@ open class NativeTest {
         until { pane.gone }
         tap("pc-new")
         until { pane.terminal != null && "$" in pane.sheet.text() }
+        val left = checkNotNull(pane.terminal)
+        val terminal = m.window.terminal
+        tap("pane-close:${terminal.index}")
+        assertEquals(listOf(pane), terminal.background.toList())
+        until { ask(pc("list")).rows("pcs").single().text("state") == "closed" }
+        tap("pane-background")
+        tap("background-end:0")
+        tap("confirm")
+        until { terminal.background.isEmpty() }
+        assertNull(m.layers.notice)
+        tap("pane-add")
+        await("pc-new")
+        ui.onNodeWithTag("pc-terminal:$left").assertDoesNotExist()
         open("Remote", "pcs")
         tap("pc-menu")
         tap("menu:登録を取り消す")

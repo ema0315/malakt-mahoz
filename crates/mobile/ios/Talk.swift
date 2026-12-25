@@ -113,6 +113,8 @@ struct Branch: Equatable {
         for talk in m.talks.values where talk.key == key { talk.pick = talk.picked() }
     }
 
+    private var minds: [Record] = []
+
     private func settlePick() {
         if let own { m.prefs.set(line(pick), forKey: own) }
     }
@@ -393,7 +395,17 @@ struct Branch: Equatable {
         putBack(left)
     }
 
+    private func sit() {
+        for mind in minds {
+            if mind.has("provider") { seat.service(mind.text("provider")) }
+            if mind.has("model") { seat.model(mind.text("model")) }
+            if mind.has("effort") { seat.effort(mind.text("effort")) }
+        }
+        minds = []
+    }
+
     private func settled(_ target: String) {
+        if target == m.profile { sit() }
         if !fault.isEmpty || target != m.profile || m.locked { giveBack(target) } else if !missed.isEmpty { catchUp(); settled(target) } else if pending != nil { offer() } else if !edits.isEmpty { sendEdit() } else { sendNext() }
     }
 
@@ -613,6 +625,7 @@ struct Branch: Equatable {
         if !m.mirrored {
             values.merge(try asking()) { _, next in next }
             for name in ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"] { values[name] = "true" }
+            values["bots"] = line(m.ownChoices())
         }
         values["message"] = original.maybe("edit")?.text("text") ?? sent
         if m.mirrored || !pc.isEmpty { values["pcSecret"] = m.pcSecret() }
@@ -734,7 +747,9 @@ struct Branch: Equatable {
         try await read()
         if output.contains("\"ticket\""), let last = history.last(where: { $0.text("kind") == "tools" }) { opened.append(last.int("at")) }
         try await m.load()
-        if let next = done.maybe("go"), let holder { m.go(next, holder) }
+        for next in done.rows("goes") {
+            if next.text("go") == "mind" { minds.append(next) } else if let holder { m.go(next, holder) }
+        }
         for job in done.rows("jobs") { m.arrange(job.selfID, comment: job.flag("comment")) }
     }
 }

@@ -16,8 +16,7 @@ import org.json.JSONObject
 
 @Composable
 fun HomePage(m: Mobile, window: Window) {
-    var mine by remember { mutableStateOf(false) }
-    val home = view(m, screen("home", "mine" to mine)) ?: return
+    val home = view(m, screen("home", "mine" to window.mine)) ?: return
     val scroll = rememberScrollState()
     Column(
         Modifier.fillMaxSize().clearOfKeys().fadingBar(scroll).verticalScroll(scroll).foot().padding(s(6)).testTag("home"),
@@ -26,10 +25,10 @@ fun HomePage(m: Mobile, window: Window) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(3)), Alignment.CenterVertically) {
             Txt("期限が近いタスク", Modifier.weight(1f), Size.LG, bold = true, lines = 1)
             Row(
-                Modifier.press("due-mine", corner = Round.md) { mine = !mine }.heightIn(min = 32.dp),
+                Modifier.press("due-mine", corner = Round.md) { window.mine = !window.mine }.heightIn(min = 32.dp),
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
             ) {
-                Tick(mine)
+                Tick(window.mine)
                 Txt("自分の担当だけ", lines = 1)
             }
         }

@@ -260,6 +260,16 @@ struct Pointer {
     func restart() { push("restart") }
 
     func end() { push("end") }
+
+    func finish() async throws {
+        guard let id = terminal else { return }
+        let way = PcLink(m, pc)
+        let holding = Task { await way.follow() }
+        defer { holding.cancel() }
+        for _ in 0..<100 where !way.ready && way.state != "refused" { try await Task.sleep(nanoseconds: 200_000_000) }
+        guard way.ready else { throw Failure(way.error.isEmpty ? "PC に接続できませんでした" : way.error) }
+        if way.terminals?.contains(where: { $0.int("id") == id }) == true { _ = try await way.ask("end", ["terminal": id]) }
+    }
 }
 
 final class PcTyping: UITextView, UITextViewDelegate {

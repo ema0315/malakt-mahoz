@@ -81,6 +81,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     var sensitive by mutableStateOf(false)
     var authentication: Pair<String, Boolean?>? = null
+    var switching by mutableStateOf<Boolean?>(null)
     var proven: (() -> Unit)? = null
     var asks by mutableStateOf(shut.value)
     var opened = false
@@ -335,7 +336,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun wear() {
+    fun wear() {
         val app = getApplication<Application>()
         val doors = app.packageManager
         val front = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
