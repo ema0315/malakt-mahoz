@@ -115,7 +115,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     var far by mutableStateOf(JSONObject())
         private set
     private var following: Job? = null
-    private var finishing = ""
+    var finishing = ""
     val drafts = Drafts(app.noBackupFilesDir)
     val talks = mutableStateMapOf<String, Talk>()
     val shownMoves = mutableMapOf<String, Long>()
@@ -238,8 +238,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     private fun reply(request: JSONObject, target: String): JSONObject {
         val answer = JSONObject(Main.call(path(target), request.toString()))
-        if (answer.optBoolean("away")) throw Away(answer.text("error"))
-        if (answer.has("error")) error(answer.text("error"))
+        if (answer.has("error")) {
+            val why = answer.text("error")
+            if (answer.optBoolean("away")) throw Away(why) else error(why)
+        }
         return answer
     }
 

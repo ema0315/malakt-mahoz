@@ -11,8 +11,13 @@ extension Mobile {
     func finishHand() {
         let target = profile
         run { [self] in
-            let said = try await hear(passing("finish", ["secret": pcSecret()]))
-            if target == profile, !locked { try await passed(said) }
+            do {
+                let said = try await hear(passing("finish", ["secret": pcSecret()]))
+                if target == profile, !locked { try await passed(said) }
+            } catch {
+                if finishing == target { finishing = "" }
+                throw error
+            }
         }
     }
 }

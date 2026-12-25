@@ -21,8 +21,13 @@ fun Mobile.handSheet() {
 fun Mobile.finishHand() {
     val target = profile
     run {
-        val said = hear(passing("finish", "secret" to pcSecret()))
-        if (target == profile && !locked) passed(said)
+        try {
+            val said = hear(passing("finish", "secret" to pcSecret()))
+            if (target == profile && !locked) passed(said)
+        } catch (failure: Exception) {
+            if (finishing == target) finishing = ""
+            throw failure
+        }
     }
 }
 
