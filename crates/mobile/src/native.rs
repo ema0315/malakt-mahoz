@@ -11,6 +11,7 @@ pub(crate) mod page_net;
 pub(crate) mod pages;
 pub(crate) mod runs;
 mod settings;
+use malakt_ai::watched::Watch;
 use malakt_core::{
     alert, estimate, lock, now_ms, pomodoro,
     prefs::{NewAssignee, NewDue},
@@ -641,11 +642,8 @@ pub(crate) fn settings_fields(s: &Store) -> Result<(Values, Vec<Value>)> {
     Ok((form.values, form.fields))
 }
 
-pub(crate) fn watch_minutes(s: &Store) -> Result<u32> {
-    let chosen = s
-        .setting("ai.watch.minutes")?
-        .and_then(|minutes| minutes.parse().ok());
-    Ok(chosen.filter(|minutes| *minutes > 0).unwrap_or(1440))
+pub(crate) fn watch(s: &Store) -> malakt_core::Result<Watch> {
+    Watch::read(s, on_desktop())
 }
 
 pub(crate) fn bot_model(id: &str) -> String {

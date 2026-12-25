@@ -1,6 +1,9 @@
 use serde_json::Value;
 
-use crate::forge::{direct, encode, Kind, Link, Service};
+#[cfg(feature = "desktop")]
+use crate::forge::direct;
+use crate::link::forge::{encode, Kind, Link, Service};
+#[cfg(feature = "desktop")]
 use crate::shell::Spec;
 use crate::watch::{format_time, parse_time, Activity, Snapshot};
 
@@ -41,6 +44,7 @@ impl Link {
         }
     }
 
+    #[cfg(feature = "desktop")]
     pub fn watch_commands(&self, login: Option<&str>) -> Vec<Spec> {
         if !self.watchable() {
             return Vec::new();
