@@ -1,44 +1,10 @@
 use super::{invalid, Result, Store, Value, Values};
-use malakt_core::catch::{self, CatchPatch, Caught, Hearing, Source};
-use serde_json::json;
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
+use malakt_core::catch::{
+    self,
+    missed::{miss, missed},
+    CatchPatch, Caught, Hearing, Source,
 };
-
-#[derive(Clone)]
-pub(crate) struct Missed {
-    pub id: String,
-    pub at: i64,
-    pub caught: Caught,
-}
-
-type Kept = HashMap<Option<PathBuf>, Vec<Missed>>;
-
-fn kept() -> MutexGuard<'static, Kept> {
-    static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(Mutex::default);
-    KEPT.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-pub(crate) fn missed(s: &Store) -> Vec<Missed> {
-    kept().get(&s.file_path()).cloned().unwrap_or_default()
-}
-
-pub fn miss(s: &Store, caught: &Caught) -> bool {
-    let mut kept = kept();
-    let kept = kept.entry(s.file_path()).or_default();
-    if kept.iter().any(|one| one.caught == *caught) {
-        return false;
-    }
-    let one = Missed {
-        id: malakt_core::new_id(),
-        at: malakt_core::now_ms(),
-        caught: caught.clone(),
-    };
-    kept.insert(0, one);
-    true
-}
+use serde_json::json;
 
 pub(super) fn list(s: &Store) -> Result<Vec<Value>> {
     Ok(s.catch_jobs()?.into_iter().rev().map(|j|json!({"id":j.id,"name":j.caught.title,"app":j.caught.app,"body":j.caught.body,"prompt":j.prompt,"rule":j.rule})).collect())

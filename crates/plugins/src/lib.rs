@@ -3,6 +3,7 @@ pub mod manifest;
 pub mod permit;
 pub mod run;
 pub mod shelf;
+pub mod studio;
 
 pub use discover::{
     default_dir, discover, folders, Discovery, Folder, Found, Problem, Source, ENV_DIRS,

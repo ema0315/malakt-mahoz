@@ -603,7 +603,7 @@ pub fn caught(ctx: &Ctx<'_>) -> Result<Value> {
         row["failed"] = json!(job.failed);
         rows.push(row);
     }
-    for one in crate::native::incoming::missed(ctx.s) {
+    for one in malakt_core::catch::missed::missed(ctx.s) {
         let mut row = row(&one.id, one.at, &one.caught);
         row["rule"] = json!(ctx.s.catch_match(&one.caught)?.map(|rule| rule.name));
         rows.push(row);

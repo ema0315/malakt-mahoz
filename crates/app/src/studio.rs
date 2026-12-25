@@ -1,5 +1,5 @@
 use std::io::Cursor;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::{
@@ -11,15 +11,13 @@ use malakt_core::{
     clock_style::{hex, Paint, Style, FONTS},
     face::Owner,
 };
-use malakt_mobile::studio::clip;
-use malakt_plugins::Manifest;
+use malakt_plugins::{
+    studio::{clip, PACK},
+    Manifest,
+};
 use rodio::Source;
 
 use crate::{db, plugins};
-
-static PACK: LazyLock<Manifest> = LazyLock::new(|| {
-    Manifest::parse(include_str!("../plugins/studio/plugin.toml")).expect("標準の素材")
-});
 
 fn packs(cx: &App) -> impl Iterator<Item = &Manifest> {
     let plugins = plugins::get(cx);

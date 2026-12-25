@@ -444,7 +444,7 @@ pub enum RunKind {
 impl RunKind {
     pub fn titled(self, tasks: &[(String, SharedString)]) -> String {
         let titles: Vec<&str> = tasks.iter().map(|(_, title)| title.as_ref()).collect();
-        malakt_mobile::run_title(self.as_str(), &titles)
+        malakt_ai::runs::title(self.as_str(), &titles)
     }
 
     fn as_str(self) -> &'static str {

@@ -298,7 +298,7 @@ fn row_of(row: &Row) -> Value {
                 })
                 .collect();
             json!({"kind": "me", "text": row.text, "mark": row.mark.as_deref().unwrap_or_default(),
-                "files": work::shown(&files), "wait": wait(row)})
+                "files": chats::files_shown(&files), "wait": wait(row)})
         }
         "steps" => json!({"kind": "steps", "steps": steps(row).collect::<Vec<_>>()}),
         "bot" => json!({"kind": "bot", "text": row.text}),
