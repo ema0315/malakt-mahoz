@@ -587,7 +587,7 @@ fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity
 
 fn pick_service(cx: &mut TestAppContext, window: AnyWindowHandle, provider: Provider) {
     click(cx, window, "ai-service-open");
-    let label = provider.short_label();
+    let label = &provider.full_label().replace(" ·", "");
     input(cx, window, label);
     let ix = read(cx, |s| {
         malakt_mahoz::ai_pick::entries(malakt_mahoz::ai_pick::Kind::Service, label, s)
@@ -861,8 +861,8 @@ fn chatgpt_uses_the_account_and_chatgpt_api_uses_the_api_key(cx: &mut TestAppCon
         assert!(window.try_find("ai-chatgpt-state").is_none());
         assert!(window.try_find("ai-chatgpt-sign-in").is_none());
     });
-    assert_eq!(Provider::ChatGpt.label(), "ChatGPT");
-    assert_eq!(Provider::OpenAi.label(), "ChatGPT (API)");
+    assert_eq!(Provider::ChatGpt.full_label(), "ChatGPT · サブスク");
+    assert_eq!(Provider::OpenAi.full_label(), "ChatGPT · API");
     world.reply(json!({"status": "completed", "output": [
         {"type": "message", "content": [{"type": "output_text", "text": "恐ろ"}]},
     ]}));
@@ -4072,7 +4072,7 @@ fn a_routine_offers_the_newest_release_of_a_service_used_before(cx: &mut TestApp
             .clone()
     });
     click(cx, window, "routine-service");
-    pick_menu_item(cx, window, Provider::Claude.label());
+    pick_menu_item(cx, window, &Provider::Claude.full_label());
     click(cx, window, "routine-model");
     pick_menu_item(cx, window, "Claude Opus 5.7");
     let choice = read(cx, |s| s.routine_choice(&id)).unwrap();
@@ -4094,7 +4094,7 @@ fn the_openai_api_lists_its_models_and_recommends_the_newest(cx: &mut TestAppCon
     let (window, view) = open(cx, wide());
     open_chat(cx, window, &view);
     click(cx, window, "ai-pick-provider");
-    input(cx, window, Provider::OpenAi.label());
+    input(cx, window, "ChatGPT API");
     press(cx, window, "enter");
     assert_eq!(read(cx, |s| s.provider), Provider::OpenAi);
     click(cx, window, "ai-pick-model");
@@ -4245,7 +4245,7 @@ fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
     );
     assert_eq!(under("ローカル"), [Provider::Local]);
     let agents = under("ACP エージェント");
-    assert_eq!(agents.first().unwrap().short_label(), "Claude Code");
+    assert_eq!(agents.first().unwrap().label(), "Claude Code");
     assert_eq!(agents.last(), Some(&agent));
     assert!(agents.iter().all(|p| p.is_agent()));
     assert!(under("API").contains(&Provider::Claude));
@@ -8619,6 +8619,42 @@ fn an_agent_in_use_leaves_the_service_with_a_saved_key(cx: &mut TestAppContext) 
     offer_ai(cx, &view);
     assert_eq!(read(cx, |s| s.provider), Provider::Claude);
     assert_eq!(store(cx, |s| s.setting("ai.provider").unwrap()), None);
+}
+
+#[gpui_kit::test]
+fn the_first_look_follows_the_ai_promo(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.offer_first_look(cx);
+            view.offer_ai(cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
+    click(cx, window, "modal-cancel");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::FirstLook));
+    click(cx, window, "first-look-done");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
+}
+
+#[gpui_kit::test]
+fn the_first_look_comes_alone_when_the_ai_promo_stays_hidden(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world
+        .keys
+        .set(Provider::Claude, "sk-ant-test-12345678")
+        .unwrap();
+    let (_window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.offer_first_look(cx);
+            view.offer_ai(cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::FirstLook));
 }
 
 #[gpui_kit::test]
@@ -15572,7 +15608,7 @@ fn a_routine_is_folded_given_its_own_ai_and_deleted(cx: &mut TestAppContext) {
     let choice = |cx: &mut TestAppContext| read(cx, |s| s.routine_choice(&id));
     assert_eq!(choice(cx), None);
     click(cx, window, "routine-service");
-    pick_menu_item(cx, window, Provider::Claude.label());
+    pick_menu_item(cx, window, &Provider::Claude.full_label());
     assert_eq!(choice(cx).unwrap().provider, Provider::Claude.as_str());
     let model = Provider::Claude
         .models()

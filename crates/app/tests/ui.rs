@@ -120,6 +120,48 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_first_look_applies_a_theme_at_once_and_keeps_it(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice, Preset};
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_first_look(cx)));
+    ui(cx, window, |window, _| {
+        for ix in 0..Preset::recommended().len() {
+            assert!(window.try_find(("preset", ix)).is_some(), "{ix}");
+        }
+        assert!(window.try_find("preset-save").is_none());
+    });
+    let midnight = Preset::recommended()
+        .iter()
+        .position(|preset| preset.name == "ミッドナイト")
+        .unwrap();
+    click(cx, window, ("preset", midnight));
+    cx.update(|cx| {
+        assert_eq!(theme::choice(cx), Choice::Dark);
+        assert_eq!(view.read(cx).modal, Modal::FirstLook);
+    });
+    click(cx, window, "first-look-done");
+    cx.update(|cx| {
+        assert_eq!(view.read(cx).modal, Modal::None);
+        assert!(Preset::recommended()[midnight].same_look(&theme::current("", cx)));
+    });
+}
+
+#[gpui_kit::test]
+fn the_first_look_keeps_its_content_inside_the_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_first_look(cx)));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("{choice:?}"));
+    }
+}
+
+#[gpui_kit::test]
 fn tasks_only_others_hold_go_to_the_others_tab(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());

@@ -403,12 +403,17 @@ impl Gauge {
         told
     }
 
+    fn head(&self, name: &str, sub: Option<&str>, page: Option<&str>) -> Value {
+        let access = self.provider.access();
+        json!({"name": name, "badge": access.badge(), "mark": access.icon(), "sub": sub, "page": page})
+    }
+
     fn plan_drawn(&self) -> Value {
         let Some(meter) = &self.meter else {
             return json!({
                 "face": {"ring": 0., "tone": tone(0.)},
                 "label": "使用量",
-                "head": {"name": self.provider.label()},
+                "head": self.head(self.provider.label(), None, None),
                 "rows": [],
                 "waiting": self.fault.is_none(),
             });
@@ -434,7 +439,7 @@ impl Gauge {
         json!({
             "face": {"ring": peak, "tone": tone(peak), "text": left},
             "label": format!("使用量 {left}"),
-            "head": {"name": meter.service, "sub": meter.plan, "page": meter.page},
+            "head": self.head(&meter.service, meter.plan.as_deref(), Some(&meter.page)),
             "rows": rows,
         })
     }
@@ -463,7 +468,7 @@ impl Gauge {
         json!({
             "face": {"text": text},
             "label": format!("API 料金 {text}"),
-            "head": {"name": self.provider.label(), "sub": "API 料金"},
+            "head": self.head(self.provider.label(), Some("API 料金"), None),
             "rows": rows,
             "waiting": self.bill.is_none() && self.fault.is_none(),
         })

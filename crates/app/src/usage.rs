@@ -19,6 +19,7 @@ use malakt_ai::gauge::{
     now_unix, read_prices, reset_label, spend_text, PriceList, PRICES_FILE, SERVICES,
 };
 use malakt_ai::keys::{self, Source};
+use malakt_ai::provider::Access;
 pub use malakt_ai::usage::asks_usage;
 use malakt_ai::usage::{self as meter, How, Meter, Reading, TalkFn, Tokens};
 pub use malakt_ai::usage::{GAP, SETTLE};
@@ -26,6 +27,7 @@ use malakt_ai::Provider;
 use malakt_core::ai_usage::UsageRow;
 
 use crate::ai::{AiConfig, KeyState, Session};
+use crate::ai_pick::access_badge;
 use crate::fonts::MonoFont;
 use crate::press::button;
 use crate::render::app_icon;
@@ -1138,19 +1140,33 @@ fn number(text: String, cx: &App) -> Div {
         .child(text)
 }
 
-fn head(title: SharedString, sub: Option<String>, page: Option<String>, cx: &App) -> Div {
+fn head(
+    title: SharedString,
+    access: Access,
+    sub: Option<String>,
+    page: Option<String>,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
     div()
         .flex()
         .items_center()
         .justify_between()
-        .child(div().flex().gap_1().child(title).when_some(sub, |d, sub| {
-            d.child(
-                div()
-                    .text_color(theme.muted_foreground)
-                    .child(format!("· {sub}")),
-            )
-        }))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(title)
+                .child(access_badge(access, cx))
+                .when_some(sub, |d, sub| {
+                    d.child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .child(format!("· {sub}")),
+                    )
+                }),
+        )
         .when_some(page, |d, page| {
             d.child(
                 button("ai-usage-page")
@@ -1248,12 +1264,13 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
             )
             .test_support()
     };
+    let access = provider.access();
     match billing {
         Billing::Plan(plan) => {
             let fetch = usage.meters.get(&plan);
             let loading = fetch.is_some_and(|f| f.reading.loading);
             let Some(meter) = usage.meter(plan) else {
-                let body = body.child(head(provider.label().into(), None, None, cx));
+                let body = body.child(head(provider.label().into(), access, None, None, cx));
                 return match usage.meter_error(plan) {
                     Some(e) => body.child(error_line(e, usage.meter_error_note(plan), loading)),
                     None => body.child(
@@ -1268,6 +1285,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
             let now = now_unix();
             let mut body = body.child(head(
                 meter.service.clone().into(),
+                access,
                 meter.plan.clone(),
                 Some(meter.page.clone()),
                 cx,
@@ -1309,6 +1327,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
         Billing::Api(service) => {
             let body = body.child(head(
                 provider.label().into(),
+                access,
                 Some("API 料金".into()),
                 None,
                 cx,

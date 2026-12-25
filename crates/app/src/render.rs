@@ -7894,7 +7894,7 @@ impl MainView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(agent.short_label()),
+                            .child(agent.label()),
                     )
                     .child(crate::ai_pick::access_badge(agent.access(), cx))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -9356,7 +9356,7 @@ impl MainView {
         match item.key {
             SettingKey::Themes => {
                 return edge(div().flex_none().w_full().py_3())
-                    .child(self.preset_tiles(cx))
+                    .child(self.preset_tiles(true, cx))
                     .into_any_element();
             }
             SettingKey::Layouts => {
@@ -10204,7 +10204,7 @@ impl MainView {
             .child(chips)
     }
 
-    fn preset_tiles(&self, cx: &mut Context<Self>) -> Div {
+    fn preset_tiles(&self, own: bool, cx: &mut Context<Self>) -> Div {
         use crate::theme::{Preset, Scene};
         let theme = cx.theme().clone();
         let now = crate::theme::current("", cx);
@@ -10316,6 +10316,9 @@ impl MainView {
                     }))
                     .test_support(),
             );
+        }
+        if !own {
+            return tiles;
         }
         for (ix, preset) in self.own_presets.iter().enumerate() {
             let group = SharedString::from(format!("own-preset-{ix}"));
@@ -11393,6 +11396,30 @@ impl MainView {
                             )),
                     );
                 self.dialog(format!("「{name}」を本当に削除していいですか？"), body, cx)
+            }
+            Modal::FirstLook => {
+                let body = col()
+                    .min_h_0()
+                    .gap_4()
+                    .child(
+                        div()
+                            .id("first-look-themes")
+                            .min_h_0()
+                            .max_h(px(360.))
+                            .overflow_y_scrollbar()
+                            .child(self.preset_tiles(false, cx)),
+                    )
+                    .child(
+                        row().flex_none().justify_end().child(feel::gloss(
+                            button("first-look-done")
+                                .label("始める")
+                                .primary()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.close_top_dialog(window, cx)
+                                })),
+                        )),
+                    );
+                self.dialog_as("dialog", px(680.), "見た目を選びましょう", body, cx)
             }
             Modal::AiPromo => {
                 let agents = self.promo_agents(cx);
@@ -12853,7 +12880,7 @@ impl Render for MainView {
         crate::bot_focus::report(bot, pane, window, cx);
         self.arm_notice(cx);
         self.return_from_keys(window, cx);
-        if std::mem::take(&mut self.ai_promo_focus) {
+        if std::mem::take(&mut self.dialog_focus) {
             self.focus.focus(window, cx);
         }
         let reuse = self.parts.begin(window, cx);

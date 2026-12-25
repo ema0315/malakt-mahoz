@@ -10,7 +10,7 @@ struct AiSetting: View {
         let served = seat.served()
         switch row.text("look") {
         case "service":
-            Plain(served.name, tag: "service", tip: row.text("name"), wide: true, more: true) { rect in
+            Plain(served.name, mark: served.mark, tag: "service", tip: row.text("name"), spoken: served.spoken, wide: true, more: true) { rect in
                 m.layers.popup(rect) { layer in
                     ServicePick(m: m, on: served.id) { id in
                         m.layers.close(layer)

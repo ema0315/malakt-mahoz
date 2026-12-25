@@ -26,6 +26,7 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     Head(SharedString),
+    ModelsOf(Provider),
     Service(Provider),
     Model {
         provider: Provider,
@@ -37,7 +38,7 @@ pub enum Entry {
 
 impl Entry {
     fn selectable(&self) -> bool {
-        !matches!(self, Entry::Head(_))
+        !matches!(self, Entry::Head(_) | Entry::ModelsOf(_))
     }
 }
 
@@ -108,7 +109,7 @@ fn agent_groups(
         }
         let group: SharedString = match id.split_once('/') {
             Some((maker, _)) => maker.to_owned().into(),
-            None => session.provider.short_label().into(),
+            None => session.provider.label().into(),
         };
         match groups.iter_mut().find(|(name, _)| *name == group) {
             Some((_, models)) => models.push(id),
@@ -178,10 +179,11 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
         Kind::Service => {
             let providers = session.providers();
             let hit = |p: &Provider| {
-                query.is_empty()
-                    || p.label().to_lowercase().contains(&query)
+                let access = p.access();
+                format!("{} {} {}", p.label(), access.badge(), access.group())
+                    .to_lowercase()
+                    .contains(&query)
                     || p.as_str().contains(&query)
-                    || p.access().badge().to_lowercase().contains(&query)
                     || p.compat()
                         .is_some_and(|c| c.base.to_lowercase().contains(&query))
             };
@@ -208,7 +210,7 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
                         }
                     }
                     if !models.is_empty() {
-                        out.push(Entry::Head(p.label().into()));
+                        out.push(Entry::ModelsOf(p));
                         out.extend(
                             models
                                 .into_iter()
@@ -400,7 +402,7 @@ impl AiPicker {
                 false
             }
             Entry::Add => s.add_custom(cx).is_some(),
-            Entry::Head(_) => false,
+            Entry::Head(_) | Entry::ModelsOf(_) => false,
         });
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
         self.close(cx);
@@ -419,7 +421,12 @@ impl AiPicker {
             Option<SharedString>,
             Option<SharedString>,
         ) = match entry {
-            Entry::Head(text) => {
+            Entry::Head(_) | Entry::ModelsOf(_) => {
+                let title = match entry {
+                    Entry::ModelsOf(p) => service_name(*p, cx).into_any_element(),
+                    Entry::Head(text) => text.clone().into_any_element(),
+                    _ => return div().into_any_element(),
+                };
                 return div()
                     .w_full()
                     .h_full()
@@ -430,8 +437,8 @@ impl AiPicker {
                     .pb_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(text.clone())
-                    .into_any_element()
+                    .child(title)
+                    .into_any_element();
             }
             Entry::Service(p) => {
                 let host = p.compat().filter(|c| c.is_custom()).map(|c| {
@@ -449,7 +456,7 @@ impl AiPicker {
                 (
                     *p == session.provider,
                     None,
-                    p.short_label().into(),
+                    p.label().into(),
                     host.filter(|h| !h.is_empty()),
                     p.compat()
                         .map(|c| c.base.into())
@@ -556,15 +563,34 @@ impl AiPicker {
 pub fn access_badge(access: Access, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
+        .id(access.icon())
+        .aria_label(access.group())
         .flex_none()
-        .px_1()
+        .p_0p5()
         .rounded(feel::md())
         .border_1()
         .border_color(theme.border)
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .child(access.badge())
+        .child(
+            app_icon(access.icon())
+                .size_3()
+                .text_color(theme.muted_foreground),
+        )
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(access.group()).build(window, cx)
+        })
+        .test_support()
         .into_any_element()
+}
+
+pub fn service_name(provider: Provider, cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1p5()
+        .min_w_0()
+        .child(div().min_w_0().truncate().child(provider.label()))
+        .child(access_badge(provider.access(), cx))
 }
 
 impl Render for AiPicker {

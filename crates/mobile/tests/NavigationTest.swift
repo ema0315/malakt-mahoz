@@ -16,17 +16,18 @@ enum NavigationTest {
         await hand.opened()
         var tests: [(String, @MainActor () async throws -> Void)] = []
         do { tests = try await hand.tests() } catch { hand.flaw("tests: \(error.localizedDescription)") }
-        for (name, test) in tests {
+        let done = ProcessInfo.processInfo.environment["MALAKT_NAVIGATION_FROM"].flatMap { Int($0) } ?? 0
+        for (name, test) in tests.dropFirst(done) {
             hand.say("Test \(name)")
             let began = Date()
-            var ready = began
-            do {
+            let turn = Turn()
+            await hand.limited(name, turn) {
                 try await hand.fresh()
-                ready = Date()
+                turn.ready = Date()
                 try await test()
-            } catch { hand.flaw("\(name): \(error.localizedDescription)") }
+            }
             await hand.rest()
-            hand.say(String(format: "New profile %.2f", ready.timeIntervalSince(began)))
+            hand.say(String(format: "New profile %.2f", turn.ready.timeIntervalSince(began)))
             hand.timed(name, Date().timeIntervalSince(began))
         }
         hand.finish()
@@ -49,6 +50,13 @@ private extension Terminal {
 }
 
 private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days * 86_400) }
+
+@MainActor private final class Turn {
+    var ready = Date()
+    var over = false
+}
+
+private let turnLimit = 120
 
 @MainActor private final class Film: NSObject {
     private(set) var frames: [[CGFloat]] = []
@@ -95,6 +103,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     func say(_ text: String) {
         print(text)
         fflush(stdout)
+    }
+
+    func limited(_ name: String, _ turn: Turn, _ work: @escaping @MainActor () async throws -> Void) async {
+        Task { @MainActor in
+            do { try await work() } catch { flaw("\(name): \(error.localizedDescription)") }
+            turn.over = true
+        }
+        let end = Date(timeIntervalSinceNow: Double(turnLimit))
+        while !turn.over, Date() < end { await pause(0.016) }
+        guard !turn.over else { return }
+        flaw("\(name): stopped after \(turnLimit) seconds")
+        exit(1)
     }
 
     func flaw(_ text: String) {
@@ -146,7 +166,22 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return false
     }
 
-    private func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+    private func pause(_ seconds: Double) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+
+    private func reply<Value>(or missing: Value, _ ask: (@escaping (Value) -> Void) -> Void) async -> Value {
+        await withCheckedContinuation { (next: CheckedContinuation<Value, Never>) in
+            var waiting = true
+            let finish: (Value) -> Void = { value in
+                guard waiting else { return }
+                waiting = false
+                next.resume(returning: value)
+            }
+            ask(finish)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { finish(missing) }
+        }
+    }
 
     private func outline() -> Int {
         var made = Hasher()
@@ -321,7 +356,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             let last = page.convert(page.bounds, to: nil).maxY - inset
             let tag = page.accessibilityIdentifier ?? ""
             if m.layers.stack.isEmpty && !m.locked && m.window.place.kind != "terminal" && last > floor + 1 { flaw("end of \(tag) in \(name) at \(last), not \(floor)") }
-            if #available(iOS 26.0, *), inset < 1, !page.bottomEdgeEffect.isHidden { flaw("blurred end of \(tag) in \(name)") }
+            if inset < 1, !page.bottomEdgeEffect.isHidden { flaw("blurred end of \(tag) in \(name)") }
         }
     }
 
@@ -679,7 +714,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         ])
         await pause(1.5)
         await wait("dock back when nothing is being typed") { docked == .tasks }
-        if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "その他"], "names of the stops") }
+        check(stops?.items?.map(\.title) == ["タスク", "bot", "その他"], "names of the stops")
     }
 
     private func spots() async -> [CGRect] {
@@ -781,7 +816,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func sortNames() async throws {
         m.dock = [.bots, .tasks, .more]
-        if #available(iOS 26.0, *) { await wait("names in the new order") { stops?.items?.map(\.title) == ["bot", "タスク", "その他"] } }
+        await wait("names in the new order") { stops?.items?.map(\.title) == ["bot", "タスク", "その他"] }
     }
 
     private func sortMoves() async throws {
@@ -907,7 +942,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await choose(.bot(id))
         await wait("chat of the pinned bot \(count)") { m.window.place == Place("bot", id) && docked == .bot(id) }
         if count == 2 {
-            if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "q7xk2m", "w8dk3r", "その他"], "names of the pinned bots") }
+            check(stops?.items?.map(\.title) == ["タスク", "bot", "q7xk2m", "w8dk3r", "その他"], "names of the pinned bots")
             settled("glass of the dock with two bots")
         }
         await capture("dock-bots-\(count)")
@@ -2450,12 +2485,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let top = views(window).first { $0.accessibilityIdentifier == "browser-reload" }.map { $0.convert($0.bounds, to: window).maxY } ?? 0
         check(Look.foot == window.safeAreaInsets.bottom, "dock measured from the bottom of the screen")
         let paper = web.web.convert(web.web.bounds, to: window)
-        if #available(iOS 26.0, *) {
-            check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
-            check(paper == window.bounds && web.web.scrollView.contentInset.bottom >= Dock.height, "end of the page above the dock")
-        } else {
-            check(top > 0 && paper.minY >= top && paper.maxY <= window.bounds.maxY - Dock.height, "page between the bars")
-        }
+        check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
+        check(paper == window.bounds && web.web.scrollView.contentInset.bottom >= Dock.height, "end of the page above the dock")
     }
 
     private func browserLinks() async throws {
@@ -2671,12 +2702,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func raised(_ view: UIView?) -> Bool { view.map { !$0.bounds.isEmpty && $0.convert($0.bounds, to: window).midY < window.bounds.maxY } ?? false }
 
     private var docked: Stop? {
-        if #available(iOS 26.0, *) { if !m.rolls && !m.sorting { return stops?.selectedItem.flatMap { item in m.stops.first { $0.stop.tag == item.accessibilityIdentifier }?.stop } } }
+        if !m.rolls && !m.sorting { return stops?.selectedItem.flatMap { item in m.stops.first { $0.stop.tag == item.accessibilityIdentifier }?.stop } }
         return m.stops.map(\.stop).first { raised(button($0.tag)) && button($0.tag)?.accessibilityTraits.contains(.selected) == true }
     }
 
     private func choose(_ stop: Stop) async {
-        guard #available(iOS 26.0, *), !m.rolls else { return await tap(stop.tag) }
+        guard !m.rolls else { return await tap(stop.tag) }
         await wait("dock") { stops != nil }
         guard let bar = stops, let item = bar.items?.first(where: { $0.accessibilityIdentifier == stop.tag }) else { return flaw("stop \(stop.tag)") }
         bar.selectedItem = item
@@ -2686,7 +2717,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func settled(_ label: String) {
         let home = window.safeAreaInsets.bottom
-        if #available(iOS 26.0, *), let slot = stops?.superview as? StopSlot {
+        if let slot = stops?.superview as? StopSlot {
             let plate = slot.convert(slot.plate, to: window)
             say("Glass of the dock \(plate)")
             check(abs(plate.minX - 21) < 2 && (!m.edits || abs(window.bounds.maxX - plate.maxX - 31 - Dock.height) < 2) && abs(plate.height - Dock.height) < 2 && abs(window.bounds.maxY - plate.maxY - (22 - max(10, home) + home)) < 2, label)
@@ -2696,7 +2727,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private var places: [CGRect] {
         let bar = m.stops.compactMap { button($0.stop.tag) }.map { $0.convert($0.bounds, to: window) }
         var drawn = bar
-        if #available(iOS 26.0, *), let slot = stops?.superview as? StopSlot { drawn = [slot.convert(slot.plate, to: window)] }
+        if let slot = stops?.superview as? StopSlot { drawn = [slot.convert(slot.plate, to: window)] }
         return drawn + [button("fab")].compactMap { $0.map { $0.convert($0.bounds, to: window) } }
     }
 
@@ -2844,8 +2875,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func artifactLoaded(_ label: String) async throws -> WKWebView {
-        await wait(label, 60) { artifactView.map { !$0.isLoading && $0.title == first } ?? false }
-        guard let view = artifactView else { throw Failure("artifact page") }
+        guard await wait(label, 60, { artifactView.map { !$0.isLoading && $0.title == first } ?? false }), let view = artifactView else { throw Failure("artifact page") }
         return view
     }
 
@@ -2855,12 +2885,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return (made, try await artifactLoaded("preview"))
     }
 
-    private func told(_ view: WKWebView, _ script: String) async -> String { (try? await view.evaluateJavaScript(script)) as? String ?? "" }
+    private func told(_ view: WKWebView, _ script: String) async -> String {
+        await reply(or: "") { finish in view.evaluateJavaScript(script) { value, _ in finish(value as? String ?? "") } }
+    }
 
     private func found(_ text: String, _ view: WKWebView) async -> Bool {
-        await withCheckedContinuation { (next: CheckedContinuation<Bool, Never>) in
-            view.__find(text, with: WKFindConfiguration()) { next.resume(returning: $0.matchFound) }
-        }
+        await reply(or: false) { finish in view.__find(text, with: WKFindConfiguration()) { finish($0.matchFound) } }
     }
 
     private let pageText = "document.getElementById('page')?.contentDocument?.querySelector('[data-md]')"
@@ -2906,8 +2936,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("artifact")
         let paper = view.convert(view.bounds, to: nil)
         say("Page \(paper)")
-        if #available(iOS 26.0, *) { check(abs(paper.maxY - window.bounds.maxY) < 1, "page down to the edge") }
-        else { check(abs(paper.maxY - (button("dock:tasks").map { $0.convert($0.bounds, to: nil).minY } ?? 0) + 12) < 1, "page down to the dock") }
+        check(abs(paper.maxY - window.bounds.maxY) < 1, "page down to the edge")
         check(await found(second, view), "text of the preview")
     }
 
@@ -3828,9 +3857,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         Drawn.counts = [:]
         for text in [first, first + second, first + second + third] {
             talk.writing = text
-            await pause(0.2)
+            await wait("answer being written") { Drawn.counts[text] != nil || Drawn.counts["prose:" + text] != nil }
         }
-        check(Drawn.counts[first] != nil, "answer being written")
         let again = Drawn.counts.filter { $0.key.hasPrefix("\(ObjectIdentifier(talk))") }
         check(m.stamp != stamp || again.isEmpty, "earlier messages drawn again: \(again)")
         talk.writing = ""
@@ -3936,7 +3964,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("page watched") { web.web.window === window && web.web.configuration.userContentController.userScripts.contains { $0.source.contains("const ON = \(on);") } }
         web.web.loadHTMLString(html, baseURL: URL(string: "https://\(host)/"))
         await wait("page of \(host)", 90) { web.host == host && web.title == "m5zx82" && !web.loading }
-        _ = try? await web.web.evaluateJavaScript("ring(); 0")
+        _ = await told(web.web, "ring(); ''")
         await wait("notice of \(host)") { web.title == "q5m38g" }
     }
 

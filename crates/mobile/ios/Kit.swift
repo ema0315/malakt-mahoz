@@ -202,7 +202,7 @@ struct Spoken: ViewModifier {
     }
 
     private func traits<V: View>(_ view: V) -> some View {
-        view.modifier(SpokenArea())
+        view.contentShape(.accessibility, Rectangle())
             .accessibilityAddTraits(on == true ? [.isButton, .isSelected] : .isButton)
             .accessibilityIdentifier(tag)
             .accessibilityAction {
@@ -212,12 +212,6 @@ struct Spoken: ViewModifier {
             }
             .disabled(!enabled)
             .background { if !enabled { Touch(enabled: false) { _ in } } }
-    }
-}
-
-private struct SpokenArea: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 17.0, *) { content.contentShape(.accessibility, Rectangle()) } else { content }
     }
 }
 
@@ -1191,15 +1185,8 @@ struct Resting: ViewModifier {
     @Environment(\.glazed) private var inside
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            quiet(content).scrollDismissesKeyboard(.interactively).scrollEdgeEffectStyle(.soft, for: .all).scrollEdgeEffectHidden(inside, for: .all)
-        } else {
-            quiet(content).scrollDismissesKeyboard(.immediately)
-        }
-    }
-
-    @ViewBuilder private func quiet(_ content: Content) -> some View {
-        if #available(iOS 16.4, *) { content.scrollBounceBehavior(free ? .always : .basedOnSize) } else { content }
+        content.scrollBounceBehavior(free ? .always : .basedOnSize).scrollDismissesKeyboard(.interactively)
+            .scrollEdgeEffectStyle(.soft, for: .all).scrollEdgeEffectHidden(inside, for: .all)
     }
 }
 

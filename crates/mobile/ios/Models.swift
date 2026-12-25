@@ -11,6 +11,8 @@ struct Served {
     var id: String { row.selfID }
     var kind: String { row.text("kind") }
     var name: String { own.called ?? row.text("name") }
+    var mark: String { row.text("mark") }
+    var spoken: String { [name, row.text("badge")].filter { !$0.isEmpty }.joined(separator: " ") }
     var config: Connection? { ready ? own : nil }
 }
 

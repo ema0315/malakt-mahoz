@@ -1069,7 +1069,7 @@ impl App {
                 Some(minutes) => format!("{minutes} 分後"),
                 None => "しない".into(),
             },
-            "ai.provider" => self.seat(editing).provider.label().to_owned(),
+            "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,
             _ => self.store.setting(key).ok().flatten().unwrap_or_default(),
         }
