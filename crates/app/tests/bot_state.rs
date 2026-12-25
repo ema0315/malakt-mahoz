@@ -12063,7 +12063,7 @@ fn the_service_button_shows_how_the_service_is_paid_for_here(cx: &mut TestAppCon
     for (query, provider, badge) in [
         ("ChatGPT API", "openai", "key-round"),
         ("ChatGPT サブスク", "chatgpt", "credit-card"),
-        ("Claude Code ACP", "acp-claude", "bot"),
+        ("Claude Code ACP", "acp-claude", "square-terminal"),
         ("ローカル AI", "local", "monitor"),
     ] {
         click_here(cx, &here, "ai-pick-provider");
@@ -12072,7 +12072,7 @@ fn the_service_button_shows_how_the_service_is_paid_for_here(cx: &mut TestAppCon
         let on = here.cx(cx);
         let chosen = on.update(|cx| here.chat.read(cx).session().read(cx).provider.as_str());
         assert_eq!(chosen, provider, "{spot:?}");
-        for shown in ["key-round", "credit-card", "bot", "monitor"] {
+        for shown in ["key-round", "credit-card", "square-terminal", "monitor"] {
             assert_eq!(
                 found_here(cx, &here, shown),
                 shown == badge,
@@ -12085,6 +12085,33 @@ fn the_service_button_shows_how_the_service_is_paid_for_here(cx: &mut TestAppCon
 every_place!(
     the_service_button_shows_how_the_service_is_paid_for,
     the_service_button_shows_how_the_service_is_paid_for_here
+);
+
+fn the_service_button_names_the_kind_only_where_it_fits_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let on = here.cx(cx);
+    let mut seen = Vec::new();
+    for width in [2400., 360.] {
+        gpui_kit::VisualTestContext::from_window(here.window, &on)
+            .simulate_resize(gpui_kit::size(px(width), px(800.)));
+        cx.run_until_parked();
+        on.run_until_parked();
+        let room = bounds_here(cx, &here, "ai-pills").size.width;
+        let named = found_here(cx, &here, "access-name");
+        assert_eq!(
+            named,
+            malakt_mahoz::ai_pick::pill_names_fit(room),
+            "{spot:?} {width}: {room:?}"
+        );
+        seen.push(named);
+    }
+    assert!(!seen[1], "{spot:?}");
+}
+
+every_place!(
+    the_service_button_names_the_kind_only_where_it_fits,
+    the_service_button_names_the_kind_only_where_it_fits_here
 );
 
 const OPEN_LISTS: [(&str, &str); 2] = [

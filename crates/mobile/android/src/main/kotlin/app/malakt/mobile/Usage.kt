@@ -125,7 +125,7 @@ private fun UsagePanel(m: Mobile, usage: Usage, shown: JSONObject) = Popover(Mod
     if (head != null) Stack(Modifier.fillMaxWidth().padding(horizontal = s(4), vertical = s(3)), s(3)) {
         Line(Modifier.fillMaxWidth(), s(1)) {
             Txt(head.text("name"), lines = 1)
-            if (head.text("mark").isNotEmpty()) Mark(head.text("mark"), head.text("badge"))
+            Badged.of(head)?.let { Mark(it) }
             if (head.text("sub").isNotEmpty()) Quiet("· ${head.text("sub")}", Modifier.weight(1f), Size.SM, 1) else Box(Modifier.weight(1f))
             val page = head.text("page")
             if (page.isNotEmpty()) Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = "使用量のページ", tag = "usage-page") { m.browse(page) }

@@ -587,11 +587,11 @@ impl Room {
         let models = MODELS.map(|id| json!({"id": id, "name": id, "group": ""}));
         let efforts = ["low", "high"].map(|id| json!({"id": id, "name": id}));
         let services = [
-            ("claude", "Claude Code", "ACP", "bot"),
-            ("local", "ローカル AI", "ローカル", "monitor"),
+            ("claude", "Claude Code", "ACP", "square-terminal", "#e90c0c"),
+            ("local", "ローカル AI", "ローカル", "monitor", "#666666"),
         ];
-        let services = services.map(|(id, name, group, mark)| {
-            json!({"id": id, "name": name, "group": group, "badge": group, "mark": mark, "kind": "pc"})
+        let services = services.map(|(id, name, group, mark, tint)| {
+            json!({"id": id, "name": name, "group": group, "badge": group, "mark": mark, "tint": tint, "kind": "pc"})
         });
         let mut rows = self.live();
         if self.local {

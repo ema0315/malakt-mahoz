@@ -536,9 +536,22 @@ impl Access {
         match self {
             Access::Plan => "credit-card",
             Access::Api => "key-round",
-            Access::Acp => "bot",
+            Access::Acp => "square-terminal",
             Access::Local => "monitor",
         }
+    }
+
+    pub fn color(self) -> u32 {
+        match self {
+            Access::Plan => 0x0b8e21,
+            Access::Api => 0x0a54ff,
+            Access::Acp => 0xe90c0c,
+            Access::Local => 0x666666,
+        }
+    }
+
+    pub fn tint(self) -> String {
+        format!("#{:06x}", self.color())
     }
 }
 
@@ -1395,17 +1408,27 @@ mod tests {
                 ("acp-claude", Access::Acp, "Claude Code · ACP".to_owned()),
             ]
         );
-        let groups: Vec<(&str, &str, &str)> = Access::ALL
+        let groups: Vec<(&str, &str, &str, String)> = Access::ALL
             .iter()
-            .map(|a| (a.group(), a.badge(), a.icon()))
+            .map(|a| (a.group(), a.badge(), a.icon(), a.tint()))
             .collect();
         assert_eq!(
             groups,
             [
-                ("サブスクリプション", "サブスク", "credit-card"),
-                ("ACP エージェント", "ACP", "bot"),
-                ("API", "API", "key-round"),
-                ("ローカル", "ローカル", "monitor"),
+                (
+                    "サブスクリプション",
+                    "サブスク",
+                    "credit-card",
+                    "#0b8e21".to_owned()
+                ),
+                (
+                    "ACP エージェント",
+                    "ACP",
+                    "square-terminal",
+                    "#e90c0c".to_owned()
+                ),
+                ("API", "API", "key-round", "#0a54ff".to_owned()),
+                ("ローカル", "ローカル", "monitor", "#666666".to_owned()),
             ]
         );
     }

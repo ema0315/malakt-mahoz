@@ -63,6 +63,7 @@ fn phones_use_the_desktop_services_groups_and_recommendations() {
             assert_eq!(row["name"], p.label());
             assert_eq!(row["badge"], access.badge());
             assert_eq!(row["mark"], access.icon());
+            assert_eq!(row["tint"], access.tint());
             if p.runs_cli() {
                 assert_eq!(row["kind"], "agent");
             } else {

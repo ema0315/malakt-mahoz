@@ -405,7 +405,7 @@ impl Gauge {
 
     fn head(&self, name: &str, sub: Option<&str>, page: Option<&str>) -> Value {
         let access = self.provider.access();
-        json!({"name": name, "badge": access.badge(), "mark": access.icon(), "sub": sub, "page": page})
+        json!({"name": name, "badge": access.badge(), "mark": access.icon(), "tint": access.tint(), "sub": sub, "page": page})
     }
 
     fn plan_drawn(&self) -> Value {

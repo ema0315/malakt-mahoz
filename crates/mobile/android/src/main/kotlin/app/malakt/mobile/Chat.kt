@@ -830,14 +830,14 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
 }
 
 @Composable
-private fun Caret(label: String, tag: String, tip: String, busy: Boolean = false, mark: String = "", badge: String = "", place: (Rect) -> Unit) {
+private fun Caret(label: String, tag: String, tip: String, busy: Boolean = false, mark: Badged? = null, place: (Rect) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
         Modifier.keep { bounds = it }.press(tag, if (tip == label) label else "$tip: $label", active = C.pressed, corner = Round.md) { place(bounds) }.height(u(28)).widthIn(max = 220.dp).padding(horizontal = s(1.5f)),
         Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {
         Txt(label, Modifier.weight(1f, fill = false), color = C.secondaryText, lines = 1, leading = 1.25f)
-        if (mark.isNotEmpty()) Mark(mark, badge)
+        if (mark != null) Mark(mark, roomy())
         if (busy) Spinner(rem(.875f)) else Icon("chevron-down", size = rem(.875f), tint = C.secondaryText.copy(alpha = C.secondaryText.alpha * .75f))
     }
 }
@@ -846,7 +846,7 @@ private fun Caret(label: String, tag: String, tip: String, busy: Boolean = false
 private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(top = s(2.5f)), s(.5f)) {
     val served = talk.served()
     val layers = LocalLayers.current
-    Caret(served.name.ifEmpty { "サービス" }, "service", "サービス", mark = served.mark, badge = served.badge) { at ->
+    Caret(served.name.ifEmpty { "サービス" }, "service", "サービス", mark = served.mark) { at ->
         layers.popup(at, Corner.BottomLeft) { layer ->
             ServicePick(m, served.id) { id ->
                 val unset = m.unset(id)
@@ -872,14 +872,14 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
 }
 
 @Composable
-fun PickRow(tag: String, label: String, on: Boolean, hint: String = "", badge: String = "", mark: String = "", run: () -> Unit) = Row(
+fun PickRow(tag: String, label: String, on: Boolean, hint: String = "", mark: Badged? = null, run: () -> Unit) = Row(
     Modifier.fillMaxWidth().press(tag, base = if (on) C.accent else Color.Transparent, active = C.pressed, corner = Round.md, run = run).padding(horizontal = s(2), vertical = s(1)),
     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
     Box(Modifier.width(rem(1))) { if (on) Icon("check", size = rem(1)) }
     Txt(label, Modifier.weight(1f), lines = 1)
     if (hint.isNotEmpty()) Quiet(hint, Modifier.widthIn(max = u(120)), lines = 1)
-    if (mark.isNotEmpty()) Mark(mark, badge)
+    if (mark != null) Mark(mark)
 }
 
 @Composable
@@ -911,7 +911,7 @@ fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
     Picker(find, { find = it }) {
         for (family in m.shelved(rows)) {
             Heading(family.name)
-            for (row in family.rows) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, badge = row.text("badge"), mark = row.text("mark")) { pick(row.text("id")) }
+            for (row in family.rows) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, mark = Badged.of(row)) { pick(row.text("id")) }
         }
         if (rows.isEmpty()) Quiet("見つかりません", Modifier.padding(s(2)), Size.SM)
         if (m.mirrored) PickRow("service:add", "サービスを追加", false) { pick("add") }

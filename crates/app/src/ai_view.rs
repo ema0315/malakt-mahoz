@@ -732,6 +732,7 @@ pub struct AiPane {
     chat_bar: Entity<crate::scroll::Bar>,
     tab_scroll: ScrollHandle,
     tab_area: std::rc::Rc<std::cell::Cell<Pixels>>,
+    pills_named: bool,
     tab_shown: std::cell::Cell<Option<Option<u64>>>,
     group_edit: Option<GroupEdit>,
     shell_scroll: UniformListScrollHandle,
@@ -1231,6 +1232,7 @@ impl AiPane {
             chat_bar,
             tab_scroll: ScrollHandle::new(),
             tab_area: Default::default(),
+            pills_named: true,
             tab_shown: std::cell::Cell::new(None),
             group_edit: None,
             shell_scroll: UniformListScrollHandle::new(),
@@ -5207,6 +5209,7 @@ impl AiPane {
                 .tooltip(tip)
                 .tooltip_placement(Placement::Right)
         };
+        let named = self.pills_named;
         let mut pills = Vec::new();
         let usage_key = session.key.clone();
         let agent_profile = session.agent_profile.clone();
@@ -5243,10 +5246,12 @@ impl AiPane {
                     .h(px(28.))
                     .px_1p5()
                     .accessibility_label(provider.full_label())
-                    .child(crate::ai_pick::service_name(provider, cx))
+                    .child(crate::ai_pick::service_name(provider, named))
                     .dropdown_caret(true)
-                    .tooltip(provider.full_label())
-                    .tooltip_placement(Placement::Right),
+                    .when(!named, |b| {
+                        b.tooltip(provider.full_label())
+                            .tooltip_placement(Placement::Right)
+                    }),
             )
             .into_any_element(),
         );
@@ -6043,6 +6048,7 @@ impl AiPane {
         let error = session.error.clone().or(bot_error);
         let tray = self.render_tray(cx);
         let pills = self.render_pills(cx);
+        let pane = cx.entity();
         let attached = self.session.read(cx).attached.clone();
         let files = self.session.read(cx).files.clone();
         let files_loading = self.session.read(cx).files_loading();
@@ -6436,11 +6442,31 @@ impl AiPane {
                     )
                     .child(
                         row()
+                            .id("ai-pills")
+                            .relative()
                             .pt_2p5()
                             .gap_0p5()
                             .min_w_0()
                             .flex_wrap()
-                            .children(pills),
+                            .child(
+                                canvas(
+                                    move |bounds, _, cx| {
+                                        let named =
+                                            crate::ai_pick::pill_names_fit(bounds.size.width);
+                                        pane.update(cx, |this, cx| {
+                                            if this.pills_named != named {
+                                                this.pills_named = named;
+                                                cx.notify();
+                                            }
+                                        });
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
+                            .children(pills)
+                            .test_support(),
                     ),
             );
         let threaded = self.session.read(cx).thread.clone();

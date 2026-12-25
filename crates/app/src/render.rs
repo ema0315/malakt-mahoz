@@ -7888,7 +7888,7 @@ impl MainView {
                             .when(chosen, |d| d.child(app_icon("check").size_4())),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(service.label()))
-                    .child(crate::ai_pick::access_badge(service.access(), cx))
+                    .child(crate::ai_pick::access_badge(service.access(), true))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.ai_session
                             .update(cx, |s, cx| s.pick_first_service(service, cx));
