@@ -3,8 +3,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::{
     alert, botcall,
     bulk::{BulkOp, ListMode},
+    defaults::WorkspaceSettings,
     estimate::{self, Reading},
-    lock, repeat,
+    intake::{Batch, Report},
+    lock, repeat, tasklink,
     timing::Basis,
     view::{self, Tab},
     weblink, Actor, Anchor, Comment, Error, Id, NewComment, Result, Role, Status, Store, Task,
@@ -155,6 +157,14 @@ pub enum Act {
     NewPerson {
         id: Id,
     },
+    AddPerson,
+    PersonScope {
+        id: Id,
+        workspaces: Vec<Id>,
+    },
+    DeletePerson {
+        id: Id,
+    },
     RenamePerson {
         id: Id,
         text: String,
@@ -217,6 +227,17 @@ pub enum Act {
         id: Id,
         workspace: Id,
     },
+    UnlinkTasks {
+        ids: Vec<Id>,
+        workspace: Id,
+    },
+    Duplicate {
+        ids: Vec<Id>,
+    },
+    Paste {
+        scope: String,
+        lines: Vec<String>,
+    },
     Bulk {
         ids: Vec<Id>,
         #[serde(deserialize_with = "bulk_op")]
@@ -262,6 +283,14 @@ pub enum Act {
         id: Id,
         icon: Option<String>,
         color: Option<String>,
+    },
+    WorkspaceBasis {
+        id: Id,
+        value: Option<String>,
+    },
+    SaveWorkspace {
+        opened: Box<WorkspaceSettings>,
+        input: Box<WorkspaceSettings>,
     },
     PlaceWorkspace {
         id: Id,
@@ -395,6 +424,20 @@ pub fn from_outside<T>(s: &mut Store, write: impl FnOnce(&mut Store) -> Result<T
     done.and_then(|value| marked.map(|()| value))
 }
 
+pub fn import(s: &mut Store, place: Option<&str>, name: &str, batch: &Batch) -> Result<Report> {
+    if place.is_some() {
+        return s.import_batch(place, batch);
+    }
+    let made = s.create_workspace(None, name)?.id;
+    s.import_batch(Some(&made), batch)
+        .map_err(|error| match s.delete_workspace(&made) {
+            Ok(()) => error,
+            Err(more) => Error::Invalid(format!(
+                "{error}（作ったワークスペースも消せませんでした。{more}）"
+            )),
+        })
+}
+
 impl Act {
     pub fn run(self, s: &mut Store) -> Result<Done> {
         match self {
@@ -510,6 +553,18 @@ impl Act {
                 edit(s, &id, |d| d.assignee_ids.push(person.id.clone()))?;
                 made(person.id, person.name)
             }
+            Act::AddPerson => {
+                let person = s.create_person(NEW_PERSON, false)?;
+                made(person.id, person.name)
+            }
+            Act::PersonScope { id, workspaces } => {
+                s.set_person_workspaces(&id, &workspaces)?;
+                Ok(Done::default())
+            }
+            Act::DeletePerson { id } => {
+                s.delete_person(&id)?;
+                Ok(Done::default())
+            }
             Act::RenamePerson { id, text } => {
                 let note = s
                     .people()?
@@ -617,6 +672,61 @@ impl Act {
                 s.unlink_task(&id, &workspace)?;
                 Ok(Done::default())
             }
+            Act::UnlinkTasks { ids, workspace } => {
+                let mut removed = 0;
+                for id in &ids {
+                    if s.task(id)?.places().count() > 1 {
+                        s.unlink_task(id, &workspace)?;
+                        removed += 1;
+                    }
+                }
+                let kept = ids.len() - removed;
+                let mut said = format!("{removed} 件をこのワークスペースから外しました。");
+                if kept > 0 {
+                    said.push_str(&format!("同期先のない {kept} 件はそのままです。"));
+                }
+                notice(said)
+            }
+            Act::Duplicate { ids } => {
+                let mut last = None;
+                for id in &ids {
+                    let task = s.task(id)?;
+                    let mut draft = TaskDraft::from(&task);
+                    draft.title = format!("{} のコピー", task.title);
+                    last = Some(s.create_task(task.workspace_id.as_deref(), &draft)?.id);
+                }
+                Ok(Done {
+                    notice: Some(format!("{} 件のタスクを複製しました。", ids.len())),
+                    id: last,
+                    ..Done::default()
+                })
+            }
+            Act::Paste { scope, lines } => {
+                let place = place_of(s, &scope)?;
+                let today = view::today();
+                let mut drafts = Vec::new();
+                for line in &lines {
+                    let linked = line.strip_prefix(tasklink::PREFIX);
+                    drafts.push(match linked.and_then(|id| s.task(id).ok()) {
+                        Some(task) => TaskDraft {
+                            parent_id: None,
+                            ..TaskDraft::from(&task)
+                        },
+                        None => s.new_task_draft(place.as_deref(), line, &today)?,
+                    });
+                }
+                let mut last = None;
+                for draft in &drafts {
+                    last = Some(s.create_task_shown(place.as_deref(), draft)?);
+                }
+                let me = me(s)?;
+                Ok(Done {
+                    notice: Some(format!("{} 件のタスクを追加しました。", drafts.len())),
+                    tab: last.as_ref().map(|task| view::tab_of(task, me.as_deref())),
+                    id: last.map(|task| task.id),
+                    ..Done::default()
+                })
+            }
             Act::Bulk { ids, to } => {
                 if matches!(&to, BulkOp::Categories { values, .. } if values.is_empty()) {
                     return Err(invalid("ラベルを入力してください。"));
@@ -707,6 +817,17 @@ impl Act {
             Act::WorkspaceIcon { id, icon, color } => {
                 s.set_workspace_icon(&id, icon.as_deref(), color.as_deref())?;
                 Ok(Done::default())
+            }
+            Act::WorkspaceBasis { id, value } => {
+                s.set_workspace_time_basis(&id, value.as_deref().and_then(Basis::parse))?;
+                Ok(Done {
+                    read_pr: Some(Id::new()),
+                    ..Done::default()
+                })
+            }
+            Act::SaveWorkspace { opened, input } => {
+                s.save_workspace_settings(&opened, &input)?;
+                notice("ワークスペースの設定を保存しました。".into())
             }
             Act::PlaceWorkspace { id, parent, at } => {
                 s.place_workspace(&id, parent.as_deref(), at)?;
@@ -1022,6 +1143,125 @@ mod tests {
         assert_eq!(s.task(&id).unwrap().linked_workspace_ids, [far.clone()]);
         act(&mut s, json!({"act":"unlink","id":id,"workspace":far})).unwrap();
         assert!(s.task(&id).unwrap().linked_workspace_ids.is_empty());
+    }
+
+    #[test]
+    fn tasks_leave_a_workspace_only_when_they_are_in_another() {
+        let mut s = store();
+        let home = s.create_workspace(None, "h3nd8wzr").unwrap().id;
+        let far = s.create_workspace(None, "n6x2pb").unwrap().id;
+        let ids = [task(&mut s, "c3ym7g"), task(&mut s, "w2rk9d")];
+        act(&mut s, json!({"act":"move","ids":ids,"workspace":home})).unwrap();
+        act(&mut s, json!({"act":"link","id":ids[0],"workspace":far})).unwrap();
+        let mut leave = |ids: &[Id]| {
+            let leave = json!({"act":"unlink_tasks","ids":ids,"workspace":home});
+            act(&mut s, leave).unwrap().notice.unwrap()
+        };
+        assert_eq!(
+            leave(&ids),
+            "1 件をこのワークスペースから外しました。同期先のない 1 件はそのままです。"
+        );
+        assert_eq!(s.task(&ids[0]).unwrap().workspace_id, Some(far.clone()));
+        assert_eq!(s.task(&ids[1]).unwrap().workspace_id, Some(home.clone()));
+        act(&mut s, json!({"act":"link","id":ids[1],"workspace":far})).unwrap();
+        let leave = json!({"act":"unlink_tasks","ids":[ids[1]],"workspace":home});
+        assert_eq!(
+            act(&mut s, leave).unwrap().notice.unwrap(),
+            "1 件をこのワークスペースから外しました。"
+        );
+    }
+
+    #[test]
+    fn a_copy_stays_in_the_workspace_of_the_task() {
+        let mut s = store();
+        let home = s.create_workspace(None, "h3nd8wzr").unwrap().id;
+        let id = task(&mut s, "c3ym7g");
+        act(&mut s, json!({"act":"move","ids":[id],"workspace":home})).unwrap();
+        let made = act(&mut s, json!({"act":"duplicate","ids":[id]})).unwrap();
+        assert_eq!(made.notice.unwrap(), "1 件のタスクを複製しました。");
+        let copy = s.task(&made.id.unwrap()).unwrap();
+        assert_eq!(copy.title, "c3ym7g のコピー");
+        assert_eq!(copy.workspace_id, Some(home));
+    }
+
+    #[test]
+    fn pasted_lines_become_tasks_and_links_become_copies() {
+        let mut s = store();
+        let home = s.create_workspace(None, "h3nd8wzr").unwrap().id;
+        let top = task(&mut s, "c3ym7g");
+        let id = act(&mut s, json!({"act":"subtask","id":top,"text":"w2rk9d"}));
+        let id = id.unwrap().id.unwrap();
+        act(&mut s, json!({"act":"priority","id":id,"value":1})).unwrap();
+        let lines = ["z8fd5s".to_owned(), tasklink::url(&id)];
+        let paste = json!({"act":"paste","scope":home,"lines":lines});
+        let made = act(&mut s, paste).unwrap();
+        assert_eq!(made.notice.unwrap(), "2 件のタスクを追加しました。");
+        assert_eq!(made.tab, Some(Tab::Open));
+        let copy = s.task(&made.id.unwrap()).unwrap();
+        assert_eq!((copy.title.as_str(), copy.priority), ("w2rk9d", 1));
+        assert_eq!((copy.parent_id, copy.workspace_id), (None, Some(home)));
+        let all = s.tasks(crate::Scope::All, &crate::TaskFilter::default());
+        assert!(all.unwrap().iter().any(|task| task.title == "z8fd5s"));
+    }
+
+    #[test]
+    fn a_person_is_limited_to_the_chosen_workspaces() {
+        let mut s = store();
+        let home = s.create_workspace(None, "h3nd8wzr").unwrap().id;
+        let made = act(&mut s, json!({"act":"add_person"})).unwrap();
+        assert_eq!(made.name.as_deref(), Some(NEW_PERSON));
+        let id = made.id.unwrap();
+        let find = |s: &Store| s.people().unwrap().into_iter().find(|p| p.id == id);
+        for workspaces in [vec![home], vec![]] {
+            let scope = json!({"act":"person_scope","id":id,"workspaces":workspaces});
+            act(&mut s, scope).unwrap();
+            assert_eq!(find(&s).unwrap().workspace_ids, workspaces);
+        }
+        act(&mut s, json!({"act":"delete_person","id":id})).unwrap();
+        assert!(find(&s).is_none());
+    }
+
+    #[test]
+    fn the_settings_of_a_workspace_are_written() {
+        let mut s = store();
+        let id = s.create_workspace(None, "h3nd8wzr").unwrap().id;
+        let code = Basis::STANDARD.code();
+        let basis = json!({"act":"workspace_basis","id":id,"value":code});
+        assert!(act(&mut s, basis).unwrap().read_pr.is_some());
+        assert_eq!(s.workspace(&id).unwrap().time_basis, Some(Basis::STANDARD));
+        let opened = s.workspace_settings(&id).unwrap();
+        let mut input = opened.clone();
+        input.date = Some("2027-01-03".into());
+        input.defaults.priority = Some(1);
+        let save = json!({"act":"save_workspace","opened":opened,"input":input});
+        assert!(act(&mut s, save).unwrap().notice.is_some());
+        assert_eq!(s.workspace_settings(&id).unwrap(), input);
+    }
+
+    #[test]
+    fn an_import_without_a_place_makes_its_workspace() {
+        let mut s = store();
+        let batch = Batch {
+            source: crate::intake::Source::Notion,
+            items: vec![crate::intake::Item {
+                key: "q7xk2mvp".into(),
+                title: "c3ym7g".into(),
+                ..Default::default()
+            }],
+            host: None,
+        };
+        assert_eq!(import(&mut s, None, "h3nd8wzr", &batch).unwrap().added, 1);
+        let made = s.workspaces().unwrap().pop().unwrap();
+        assert_eq!(made.name, "h3nd8wzr");
+        let tasks = s.tasks(crate::Scope::All, &crate::TaskFilter::default());
+        assert_eq!(tasks.unwrap()[0].workspace_id, Some(made.id.clone()));
+        assert_eq!(
+            import(&mut s, Some(&made.id), "n6x2pb", &batch)
+                .unwrap()
+                .skipped,
+            1
+        );
+        assert_eq!(s.workspaces().unwrap().len(), 1);
     }
 
     #[test]

@@ -1,8 +1,10 @@
 use anyhow::Result;
 use malakt_ai::tools::{expand_dir, workspace_dir_key};
 use malakt_core::{
-    defaults::WorkspaceSettings, text::split_list, timing, view, DueRule, Error, Id, Store,
-    TaskDefaults,
+    act::{Act, Done},
+    defaults::WorkspaceSettings,
+    text::split_list,
+    timing, view, DueRule, Error, Id, Store, TaskDefaults,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -89,7 +91,7 @@ pub struct Saved {
 }
 
 impl Saved {
-    pub fn save(self, s: &mut Store) -> malakt_core::Result<()> {
+    pub fn save(self, s: &mut Store) -> malakt_core::Result<Done> {
         let folder = self.folder.map(|dir| dir.trim().to_owned());
         if let Some(dir) = folder.as_deref().filter(|dir| !dir.is_empty()) {
             if !expand_dir(dir).is_dir() {
@@ -116,11 +118,14 @@ impl Saved {
                 link_workspace_ids: self.links,
             },
         };
-        s.save_workspace_settings(&self.before, &input)?;
-        match folder {
-            Some(dir) => s.set_setting(&dir_key, (!dir.is_empty()).then_some(dir.as_str())),
-            None => Ok(()),
+        if let Some(dir) = folder {
+            s.set_setting(&dir_key, (!dir.is_empty()).then_some(dir.as_str()))?;
         }
+        Act::SaveWorkspace {
+            opened: Box::new(self.before),
+            input: Box::new(input),
+        }
+        .run(s)
     }
 }
 
