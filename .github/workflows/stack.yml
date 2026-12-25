@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       after:
-        description: やり直しを確かめる iPhone の実行
+        description: Mac のジョブのやり直しを確かめる実行
         type: string
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: sh scripts/stack-land.sh
   retry:
-    name: iPhone のジョブをやり直す
+    name: Mac のジョブをやり直す
     if: inputs.after
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -47,4 +47,4 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.after }}
-        run: sh scripts/ios-retry.sh
+        run: sh scripts/mac-retry.sh
