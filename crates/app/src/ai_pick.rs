@@ -6,6 +6,7 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::provider::Access;
+use malakt_ai::shelf::shelve;
 use malakt_ai::Provider;
 
 use crate::ai::Session;
@@ -45,6 +46,7 @@ impl Entry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerEvent {
     Added,
+    Unset,
 }
 
 const HEAD_PRESETS: &str = "おすすめ";
@@ -155,6 +157,25 @@ pub fn fault_line(id: &'static str, fault: SharedString, cx: &App) -> AnyElement
         .into_any_element()
 }
 
+pub fn services(session: &Session) -> Vec<Provider> {
+    let mut services = session.providers();
+    services.sort_by_key(|p| Access::ALL.iter().position(|access| *access == p.access()));
+    services
+}
+
+pub fn service_groups(
+    session: &Session,
+    hit: impl Fn(&Provider) -> bool,
+) -> Vec<(SharedString, Vec<Provider>)> {
+    let mut services = services(session);
+    services.retain(hit);
+    shelve(
+        services,
+        |p| SharedString::from(p.access().group()),
+        |p| session.is_set(*p),
+    )
+}
+
 pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
     let typed = query.trim();
     let query = typed.to_lowercase();
@@ -187,16 +208,9 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
                     || p.compat()
                         .is_some_and(|c| c.base.to_lowercase().contains(&query))
             };
-            for access in Access::ALL {
-                let group: Vec<Provider> = providers
-                    .iter()
-                    .copied()
-                    .filter(|p| p.access() == access && hit(p))
-                    .collect();
-                if !group.is_empty() {
-                    out.push(Entry::Head(access.group().into()));
-                    out.extend(group.into_iter().map(Entry::Service));
-                }
+            for (group, services) in service_groups(session, hit) {
+                out.push(Entry::Head(group));
+                out.extend(services.into_iter().map(Entry::Service));
             }
             if !query.is_empty() {
                 for p in providers {
@@ -232,6 +246,7 @@ pub struct AiPicker {
     input: Entity<InputState>,
     open: Option<Kind>,
     cursor: usize,
+    aimed: Option<Entry>,
     scroll: UniformListScrollHandle,
     name: &'static str,
     _subscriptions: Vec<Subscription>,
@@ -253,20 +268,21 @@ impl AiPicker {
                     match event {
                         InputEvent::PressEnter { .. } => this.confirm(window, cx),
                         InputEvent::Change => {
-                            this.cursor = this.first_row(cx);
+                            this.aim(this.first_row(cx), cx);
                             this.reveal(this.cursor);
                             cx.notify();
                         }
                         _ => {}
                     }
                 }),
-                cx.observe(&session, |_, _, cx| cx.notify()),
+                cx.observe(&session, |this, _, cx| this.follow(cx)),
             ];
         Self {
             session,
             input,
             open: None,
             cursor: 0,
+            aimed: None,
             scroll: UniformListScrollHandle::new(),
             name,
             _subscriptions: subscriptions,
@@ -283,10 +299,11 @@ impl AiPicker {
         }
         self._subscriptions.truncate(1);
         self._subscriptions
-            .push(cx.observe(&session, |_, _, cx| cx.notify()));
+            .push(cx.observe(&session, |this, _, cx| this.follow(cx)));
         self.session = session;
         self.open = None;
         self.cursor = 0;
+        self.aimed = None;
         cx.notify();
     }
 
@@ -300,6 +317,19 @@ impl AiPicker {
         };
         let query = self.input.read(cx).value().to_string();
         entries(kind, &query, self.session.read(cx))
+    }
+
+    fn aim(&mut self, ix: usize, cx: &App) {
+        self.cursor = ix;
+        self.aimed = self.rows(cx).get(ix).cloned();
+    }
+
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        if let Some(aimed) = &self.aimed {
+            let moved = self.rows(cx).iter().position(|row| row == aimed);
+            self.cursor = moved.unwrap_or(self.cursor);
+        }
+        cx.notify();
     }
 
     fn first_row(&self, cx: &App) -> usize {
@@ -329,7 +359,7 @@ impl AiPicker {
             Kind::Model => s.want_models(cx),
             Kind::Service => s.want_saved_models(cx),
         });
-        self.cursor = self.first_row(cx);
+        self.aim(self.first_row(cx), cx);
         self.reveal(self.cursor);
         cx.notify();
     }
@@ -375,7 +405,7 @@ impl AiPicker {
                 break;
             }
         }
-        self.cursor = at;
+        self.aim(at, cx);
         self.reveal(at);
         cx.notify();
     }
@@ -388,6 +418,12 @@ impl AiPicker {
     }
 
     fn pick(&mut self, row: Entry, window: &mut Window, cx: &mut Context<Self>) {
+        let unset = match &row {
+            Entry::Service(p) | Entry::Model { provider: p, .. } => {
+                !self.session.read(cx).is_set(*p)
+            }
+            _ => false,
+        };
         let added = self.session.update(cx, |s, cx| match &row {
             Entry::Service(p) => {
                 s.set_provider(*p, cx);
@@ -408,6 +444,9 @@ impl AiPicker {
         self.close(cx);
         if added {
             cx.emit(PickerEvent::Added);
+        }
+        if unset {
+            cx.emit(PickerEvent::Unset);
         }
     }
 
@@ -548,7 +587,7 @@ impl AiPicker {
             })
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.cursor != ix {
-                    this.cursor = ix;
+                    this.aim(ix, cx);
                     cx.notify();
                 }
             }))

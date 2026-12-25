@@ -512,7 +512,7 @@ pub enum Access {
 }
 
 impl Access {
-    pub const ALL: [Access; 4] = [Access::Plan, Access::Api, Access::Acp, Access::Local];
+    pub const ALL: [Access; 4] = [Access::Plan, Access::Acp, Access::Api, Access::Local];
 
     pub fn group(self) -> &'static str {
         match self {
@@ -1403,8 +1403,8 @@ mod tests {
             groups,
             [
                 ("サブスクリプション", "サブスク", "credit-card"),
-                ("API", "API", "key-round"),
                 ("ACP エージェント", "ACP", "bot"),
+                ("API", "API", "key-round"),
                 ("ローカル", "ローカル", "monitor"),
             ]
         );

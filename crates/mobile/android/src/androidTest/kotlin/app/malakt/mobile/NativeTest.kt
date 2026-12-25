@@ -1781,6 +1781,19 @@ open class NativeTest : Screens() {
         capture("service-group")
     }
 
+    @Test fun aServiceWithoutAKeyIsListedLastAndOpensItsSettings() {
+        val bot = mainBot()
+        on { openChat(bot) }
+        val last = shelved(services()).last()
+        assertTrue(last.unset && last.rows.any { it.text("id") == "gemini" })
+        tap("service")
+        type("pick-search", "Gemini")
+        tap("service:gemini")
+        await("settings")
+        until { Seat(m).served().id == "gemini" && shown("key") }
+        capture("service-unset")
+    }
+
     @Test fun updatesShowTheVersionAndTheSwitchIsKept() {
         open("Update", "app-version")
         ui.onNodeWithTag("app-version", true).assertTextEquals(m.base.obj("jobs").text("version"))

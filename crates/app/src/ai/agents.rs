@@ -62,11 +62,24 @@ pub struct News {
     faults: std::collections::BTreeMap<String, SharedString>,
     #[serde(default)]
     found: Vec<String>,
+    #[serde(default)]
+    sought: bool,
+    #[serde(default)]
+    keyed: Option<Vec<String>>,
 }
 
 impl News {
     pub fn is_here(&self, provider: Provider) -> bool {
         self.found.iter().any(|id| id == provider.as_str())
+    }
+
+    pub fn agents(&self) -> Option<&[String]> {
+        self.sought.then_some(&self.found)
+    }
+
+    pub fn has_key(&self, provider: Provider) -> bool {
+        let known = |keyed: &Vec<String>| keyed.iter().any(|id| id == provider.as_str());
+        self.keyed.as_ref().is_none_or(known)
     }
 
     pub fn place(&self, provider: Provider) -> usize {
@@ -228,7 +241,52 @@ pub fn news(cx: &App) -> News {
 }
 
 pub fn found_here(found: Vec<String>, cx: &mut App) {
-    cx.default_global::<Agents>().0.borrow_mut().news.found = found;
+    {
+        let mut known = cx.default_global::<Agents>().0.borrow_mut();
+        known.news.found = found;
+        known.news.sought = true;
+    }
+    tell(cx);
+}
+
+pub fn keyed_here(keyed: Vec<String>, cx: &mut App) {
+    cx.default_global::<Agents>().0.borrow_mut().news.keyed = Some(keyed);
+    tell(cx);
+}
+
+pub fn key_changed(provider: Provider, has_key: bool, cx: &mut App) {
+    if let Some(keyed) = &mut cx.default_global::<Agents>().0.borrow_mut().news.keyed {
+        keyed.retain(|id| id != provider.as_str());
+        if has_key {
+            keyed.push(provider.as_str().to_owned());
+        }
+    }
+    tell(cx);
+}
+
+fn tell(cx: &mut App) {
+    cx.defer(|cx| {
+        if !cx.has_global::<SharedSession>() {
+            return;
+        }
+        let news = news(cx);
+        for session in sessions(cx) {
+            if session.read(cx).agents_news != news {
+                session.update(cx, |s, cx| {
+                    s.agents_news = news.clone();
+                    cx.notify();
+                });
+            }
+        }
+    });
+}
+
+fn sessions(cx: &App) -> Vec<Entity<Session>> {
+    let root = shared(cx);
+    let mut sessions = vec![root.clone()];
+    sessions.extend(root.read(cx).guests.iter().map(|g| g.session.clone()));
+    sessions.extend(root.read(cx).parallel.iter().map(|p| p.session.clone()));
+    sessions
 }
 
 pub fn ask_again(target: &Target, cx: &mut App) {
@@ -321,6 +379,7 @@ pub fn standard_shell_moved(cx: &mut App) {
     known.news.faults.retain(|key, _| !key.ends_with('|'));
     known.news.asking.retain(|(key, _)| !key.ends_with('|'));
     known.standard_moves += 1;
+    known.news.sought = false;
     let (outdated, running) = std::mem::take(&mut known.running)
         .into_iter()
         .partition::<Vec<_>, _>(|running| running.target.shell.is_none());
@@ -399,13 +458,9 @@ fn share_soon(target: Target, cx: &mut App) {
 }
 
 fn share(target: &Target, healed: Option<SharedString>, cx: &mut App) {
-    let root = shared(cx);
     let news = news(cx);
     let key = target.key();
-    let mut sessions = vec![root.clone()];
-    sessions.extend(root.read(cx).guests.iter().map(|g| g.session.clone()));
-    sessions.extend(root.read(cx).parallel.iter().map(|p| p.session.clone()));
-    for session in sessions {
+    for session in sessions(cx) {
         session.update(cx, |s, cx| {
             let uses = s.agent_target().is_some_and(|t| t.key() == key);
             if uses {

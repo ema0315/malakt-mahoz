@@ -14,6 +14,7 @@ use malakt_ai::keys::{self, KeyStore, Source};
 use malakt_ai::local::{self, Lack, Server};
 use malakt_ai::provider::{self, CatalogModel, Compat, Endpoint, Shape};
 use malakt_ai::seat::{self, listed_key, Seats};
+use malakt_ai::shelf::{self, Needs, Signs};
 use malakt_ai::shell::{self, Shell, Spec};
 use malakt_ai::slack;
 use malakt_ai::talk::WaitingAct;
@@ -6854,6 +6855,58 @@ impl Session {
         all
     }
 
+    pub fn is_set(&self, provider: Provider) -> bool {
+        let addressed = match provider {
+            Provider::Local => {
+                !self.local_url.is_empty()
+                    || self.local_server.is_some()
+                    || self.lists.of(provider).is_some()
+            }
+            _ => provider.compat().is_some_and(|c| !c.base.is_empty()),
+        };
+        let signs = Signs {
+            keyed: self.agents_news.has_key(provider),
+            addressed,
+            agents: self.agents_news.agents(),
+        };
+        shelf::is_set(provider.as_str(), Needs::of(provider), signs)
+    }
+
+    fn read_keyed(&self, cx: &mut Context<Self>) {
+        let (config, providers) = (self.config.clone(), self.providers());
+        cx.spawn(async move |_, cx| {
+            let keyed = cx
+                .background_executor()
+                .spawn(async move {
+                    let keyed = |p: &Provider| {
+                        p.needs_key() && keys::has_key(&*config.keys, *p, |n| (config.env)(n))
+                    };
+                    let found = providers.into_iter().filter(keyed);
+                    found.map(|p| p.as_str().to_owned()).collect()
+                })
+                .await;
+            cx.update(|cx| agents::keyed_here(keyed, cx));
+        })
+        .detach();
+    }
+
+    fn read_ready(&self, cx: &mut Context<Self>) {
+        self.read_keyed(cx);
+        let shell = crate::term::agent_shell(None, cx);
+        if shell.is_wsl() && agents::news(cx).agents().is_some() {
+            return;
+        }
+        let search = self.agent_search();
+        cx.spawn(async move |_, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { search(&shell) })
+                .await;
+            cx.update(|cx| agents::found_here(found, cx));
+        })
+        .detach();
+    }
+
     fn untouched(&mut self, cx: &mut Context<Self>) -> bool {
         let store = &self.db.read(cx).store;
         let untouched = self.seats.untouched(store).and_then(|untouched| {
@@ -6868,6 +6921,7 @@ impl Session {
     }
 
     pub fn find_agents(&mut self, cx: &mut Context<Self>) -> Task<bool> {
+        self.read_keyed(cx);
         let shell = crate::term::agent_shell(None, cx);
         let first = self.untouched(cx);
         if shell.is_wsl() && !first {
@@ -7740,6 +7794,9 @@ impl Session {
                 .spawn(async move { keys::lookup(&*config.keys, provider, |n| (config.env)(n)) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if provider.needs_key() {
+                    agents::key_changed(provider, !matches!(found, Ok(None)), cx);
+                }
                 if this.provider != provider {
                     return;
                 }
@@ -7874,6 +7931,7 @@ impl Session {
                 match result {
                     Ok(_) => {
                         this.chatgpt_error = None;
+                        this.read_keyed(cx);
                         if this.provider == Provider::ChatGpt {
                             this.refresh_key(cx);
                         }
@@ -7915,6 +7973,7 @@ impl Session {
             let _ = this.update(cx, |this, cx| {
                 this.chatgpt = ChatGptSignIn::Idle;
                 this.chatgpt_error = result.err().map(Into::into);
+                this.read_keyed(cx);
                 if this.provider == Provider::ChatGpt {
                     this.refresh_key(cx);
                 }
@@ -7958,6 +8017,7 @@ impl Session {
         if self.ask_owner(cx, || Cmd::WantSavedModels) {
             return;
         }
+        self.read_ready(cx);
         let used: Vec<Provider> = self
             .providers()
             .into_iter()

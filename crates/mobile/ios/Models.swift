@@ -97,6 +97,38 @@ extension Mobile {
         mirrored ? minds.values.first { !$0.said.isEmpty }?.said.rows("services") ?? [] : base.rows("services")
     }
 
+    private var agentPlace: String { "\(profile).\(base.text("agentAt"))" }
+
+    func findAgents() async {
+        let at = agentPlace
+        guard !mirrored, base.text("agentAt") != "/",
+              let said = try? await send(native("agents_here", ["values": ["pcSecret": pcSecret()] as Record])) else { return }
+        agentsHere[at] = said.strings("agents")
+    }
+
+    func shelved(_ rows: [Record]) -> [Family] {
+        let asked = rows.map { row -> Record in
+            let shown: Record = ["id": row.selfID, "group": row.text("group")]
+            return shown.with(mirrored ? ["unset": row.flag("unset")] : ["link": connection(row).link(row.text("kind"))])
+        }
+        var ask: Record = ["judge": "shelf", "services": asked, "signed": ((try? connections.plan(profile)) ?? nil) != nil]
+        let agents: [String]? = base.text("agentAt") == "/" ? [] : agentsHere[agentPlace]
+        if let agents { ask["agents"] = agents }
+        guard let said = try? Rust.call("", ask) else { return Family.of(rows) }
+        return said.rows("groups").map { group in
+            Family(id: group.text("name"), rows: group.strings("ids").compactMap { id in rows.first { $0.selfID == id } }, unset: group.flag("unset"))
+        }
+    }
+
+    func unset(_ id: String) -> Bool {
+        shelved(services()).contains { $0.unset && $0.rows.contains { $0.selfID == id } }
+    }
+
+    func setUp(_ id: String) {
+        Seat(m: self).service(id)
+        settings("AiModel")
+    }
+
     func connection(_ row: Record) -> Connection {
         let id = row.selfID
         let saved = unsaved["\(id).\(profile)"] ?? (try? connections.option(profile, id, services())) ?? nil
