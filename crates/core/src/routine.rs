@@ -35,6 +35,20 @@ pub struct RoutinePatch {
     pub enabled: Option<bool>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    Asked(Routine),
+    Due(Routine),
+}
+
+struct Round {
+    at: String,
+    last: Option<String>,
+    skipped: Vec<String>,
+    next: Option<String>,
+    run: bool,
+}
+
 const COLUMNS: &str = "id, workspace_id, bot_id, name, rule, prompt, enabled, next_at, \
                        position, created_at, updated_at";
 
@@ -263,21 +277,14 @@ impl Store {
             .query_row(params![now], |r| r.get(0))?)
     }
 
-    pub fn claim_routine(&mut self, now: &str) -> Result<Option<Routine>> {
+    pub fn next_routine(&mut self, now: &str) -> Result<Option<Next>> {
         let asked: Option<Id> = self
             .conn
             .prepare_cached("SELECT routine_id FROM routine_now ORDER BY created_at LIMIT 1")?
             .query_row([], |r| r.get(0))
             .optional()?;
         if let Some(id) = asked {
-            let routine = self.routine(&id)?;
-            self.undo_mark()?;
-            let taken = self
-                .conn
-                .execute("DELETE FROM routine_now WHERE routine_id = ?1", params![id]);
-            self.undo_skip()?;
-            taken?;
-            return Ok(Some(routine));
+            return Ok(Some(Next::Asked(self.routine(&id)?)));
         }
         loop {
             let due: Option<Routine> = self
@@ -291,13 +298,44 @@ impl Store {
             let Some(routine) = due else {
                 return Ok(None);
             };
-            self.undo_mark()?;
-            let claimed = self.advance_routine(routine, now);
-            self.undo_skip()?;
-            if let Some(routine) = claimed? {
-                return Ok(Some(routine));
+            if self.round(&routine, now)?.run {
+                return Ok(Some(Next::Due(routine)));
+            }
+            self.advance_unmarked(routine, now)?;
+        }
+    }
+
+    pub fn take_asked_routine(&mut self, id: &str) -> Result<bool> {
+        self.undo_mark()?;
+        let taken = self
+            .conn
+            .execute("DELETE FROM routine_now WHERE routine_id = ?1", params![id]);
+        self.undo_skip()?;
+        Ok(taken? > 0)
+    }
+
+    pub fn claim_routine(&mut self, now: &str) -> Result<Option<Routine>> {
+        loop {
+            match self.next_routine(now)? {
+                None => return Ok(None),
+                Some(Next::Asked(routine)) => {
+                    self.take_asked_routine(&routine.id)?;
+                    return Ok(Some(routine));
+                }
+                Some(Next::Due(routine)) => {
+                    if let Some(routine) = self.advance_unmarked(routine, now)? {
+                        return Ok(Some(routine));
+                    }
+                }
             }
         }
+    }
+
+    fn advance_unmarked(&mut self, routine: Routine, now: &str) -> Result<Option<Routine>> {
+        self.undo_mark()?;
+        let claimed = self.advance_routine(routine, now);
+        self.undo_skip()?;
+        claimed
     }
 
     pub fn finish_due_routine(&mut self, id: &str, shown_at: &str, now: &str) -> Result<bool> {
@@ -310,7 +348,7 @@ impl Store {
         Ok(true)
     }
 
-    fn advance_routine(&mut self, mut r: Routine, now: &str) -> Result<Option<Routine>> {
+    fn round(&self, r: &Routine, now: &str) -> Result<Round> {
         let rule = &r.rule;
         let Some(mut day) = date(date_of(&r.next_at)) else {
             return Err(Error::Invalid(format!(
@@ -334,7 +372,24 @@ impl Store {
             .optional()?;
         let started_already = last.as_deref().is_some_and(|last| last >= at.as_str());
         let run = !started_already && !r.prompt.is_empty();
-        let next = rule.next_after(day);
+        let next = rule.next_after(day).map(|day| rule.when(day));
+        Ok(Round {
+            at,
+            last,
+            skipped,
+            next,
+            run,
+        })
+    }
+
+    fn advance_routine(&mut self, mut r: Routine, now: &str) -> Result<Option<Routine>> {
+        let Round {
+            at,
+            last,
+            mut skipped,
+            next,
+            run,
+        } = self.round(&r, now)?;
         let tx = crate::store::writing(&mut self.conn)?;
         if run {
             tx.execute(
@@ -359,7 +414,7 @@ impl Store {
             )?;
         }
         match next {
-            Some(next) => r.next_at = r.rule.when(next),
+            Some(next) => r.next_at = next,
             None => r.enabled = false,
         }
         r.updated_at = now_ms();
@@ -391,6 +446,36 @@ mod tests {
             prompt: Some(text.into()),
             ..RoutinePatch::default()
         }
+    }
+
+    #[test]
+    fn the_next_routine_waits_until_it_is_taken_and_one_asked_for_comes_first() {
+        let (mut s, ws) = store();
+        let now = "2026-11-30 08:00";
+        let mut made = |name: &str, text: &str| {
+            let rule = weekly_at("2026-11-30", "09:00");
+            let r = s
+                .create_routine(Some(&ws), None, name, Some(&rule), now)
+                .unwrap();
+            s.update_routine(&r.id, &prompt(text), now).unwrap()
+        };
+        let empty = made("k3vn8rtc", "");
+        let due = made("h3nd8wzr", "名前はまだ無い。");
+        assert_eq!(s.next_routine(now).unwrap(), None);
+        let later = "2026-11-30 09:00";
+        for _ in 0..2 {
+            assert_eq!(s.next_routine(later).unwrap(), Some(Next::Due(due.clone())));
+        }
+        assert!(s.routine(&empty.id).unwrap().next_at.as_str() > later);
+        s.run_routine_now(&due.id).unwrap();
+        assert_eq!(
+            s.next_routine(later).unwrap(),
+            Some(Next::Asked(due.clone()))
+        );
+        assert!(s.take_asked_routine(&due.id).unwrap());
+        assert!(!s.take_asked_routine(&due.id).unwrap());
+        assert!(s.finish_due_routine(&due.id, &due.next_at, later).unwrap());
+        assert_eq!(s.next_routine(later).unwrap(), None);
     }
 
     #[test]
