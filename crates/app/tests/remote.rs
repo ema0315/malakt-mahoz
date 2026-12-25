@@ -2166,12 +2166,12 @@ fn a_comment_from_the_phone_is_answered_by_the_bot_of_the_pc_even_while_the_pc_i
     };
     let say = json!({"op": "act", "act": "comment", "id": task, "body": "@m2c7yd 吾輩は猫である"});
     phone.ask(cx, say.clone()).unwrap();
-    until(cx, "返事が付く", |cx| answered(cx) == 1);
+    until(cx, "a reply", |cx| answered(cx) == 1);
     lock(cx);
     phone.ask(cx, say).unwrap();
-    until(cx, "ロック中も返事が付く", |cx| answered(cx) == 2);
+    until(cx, "a reply while locked", |cx| answered(cx) == 2);
     assert!(cx.update(|cx| db::locked(cx)));
-    phone.wait(cx, "答え終わる", |info| {
+    phone.wait(cx, "the end of the reply", |info| {
         info["autos"]["answering"] == json!([])
     });
     let sheet = json!({"op": "screen", "view": "task", "id": task});
