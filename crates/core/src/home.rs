@@ -105,6 +105,10 @@ pub fn database_in(base: &Path, id: &str) -> PathBuf {
     dir_in(base, id).join(DATA_FILE)
 }
 
+pub fn never_used(base: &Path, db: &Path) -> bool {
+    !db.exists() && !database_in(base, "").exists()
+}
+
 pub fn key_service_of(id: &str) -> String {
     if id.is_empty() {
         "malakt-mahoz".to_owned()
@@ -238,6 +242,18 @@ mod tests {
         app.try_lock().unwrap();
         assert!(held(&db));
         assert!(while_app_closed(&db).unwrap().is_none());
+    }
+
+    #[test]
+    fn only_the_first_database_on_the_computer_counts_as_never_used() {
+        let base = tempfile::tempdir().unwrap();
+        let usual = database_in(base.path(), "");
+        let other = database_in(base.path(), "k9");
+        assert!(never_used(base.path(), &usual));
+        assert!(never_used(base.path(), &other));
+        std::fs::write(&usual, "").unwrap();
+        assert!(!never_used(base.path(), &usual));
+        assert!(!never_used(base.path(), &other));
     }
 
     #[test]
