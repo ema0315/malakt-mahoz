@@ -334,7 +334,7 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val mi
         val saved = runCatching { m.connections.read(m.profile) }.getOrNull()
         val chosen = talk?.pick?.text("service").orEmpty()
         val standard = m.wanted.ifEmpty { saved?.selection(services).orEmpty() }.ifEmpty { FIRST }
-        val bot = if (chosen.isEmpty()) talk?.let { m.botSeat(it.bot) } else null
+        val bot = if (chosen.isEmpty() && talk?.pick?.text("model").isNullOrEmpty()) talk?.let { m.botSeat(it.bot) } else null
         val row = services.firstOrNull { it.text("id") == chosen.ifEmpty { bot?.first.orEmpty() }.ifEmpty { standard } } ?: services.firstOrNull() ?: JSONObject()
         val own = m.connection(row)
         val model = talk?.pick?.text("model").orEmpty().ifEmpty { bot?.second.orEmpty() }.ifEmpty { own.model }
