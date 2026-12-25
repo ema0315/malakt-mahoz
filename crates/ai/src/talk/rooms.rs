@@ -421,7 +421,12 @@ impl Room {
         let old: Value = serde_json::from_str(&old).unwrap_or_default();
         let had = old["items"].as_array().map_or(0, Vec::len);
         let new = Self::read(saved, shelf)?;
-        let was_unread = |at: usize| old["items"][at]["un"] == true;
+        let old_items = old["items"].as_array().map_or(&[][..], Vec::as_slice);
+        let seats = talks::seats(old_items, &new.items);
+        let unread = old_items.iter().zip(&seats);
+        let unread = unread.filter(|(item, _)| item["un"] == true);
+        let unread: Vec<usize> = unread.filter_map(|(_, seat)| *seat).collect();
+        let was_unread = |at: usize| unread.contains(&at);
         let result = |item: &Value| (item["k"] == "thread").then(|| item["chat"].clone());
         let known: Vec<Value> = new.items.iter().filter_map(result).collect();
         let since = self.items.split_off(had.min(self.items.len()));
@@ -432,8 +437,21 @@ impl Room {
                 .filter(|item| result(item).is_some_and(|chat| !known.contains(&chat))),
         );
         let rows = self.items.len();
-        self.shown.retain(|_, (_, last)| *last < rows);
-        self.marks.retain(|at, _| *at < rows);
+        let seat = |at: usize| match seats.get(at) {
+            Some(seat) => *seat,
+            None => Some(at).filter(|at| *at < rows),
+        };
+        self.shown = std::mem::take(&mut self.shown)
+            .into_iter()
+            .filter_map(|(id, (first, last))| {
+                let to = seat(last)?;
+                Some((id, (to.saturating_sub(last - first), to)))
+            })
+            .collect();
+        self.marks = std::mem::take(&mut self.marks)
+            .into_iter()
+            .filter_map(|(at, mark)| Some((seat(at)?, mark)))
+            .collect();
         for at in 0..rows {
             match (was_unread(at), self.items[at]["un"] == true) {
                 (false, true) => self.leave_unread(at),
@@ -854,10 +872,7 @@ impl Inner {
                     .shown
                     .get(&id)
                     .filter(|_| origin.thread.is_none())
-                    .map(|(_, at)| ThreadOf {
-                        chat: chat.to_owned(),
-                        at: *at,
-                    });
+                    .map(|(_, at)| ThreadOf::new(chat, *at).seated_in(&origin.items));
                 branch.branch = Some((chat.to_owned(), id));
                 origin.branches.insert(id, own.clone());
                 let said = branch.queue.renumber(said);
@@ -954,7 +969,9 @@ impl Rooms {
         let mut rooms = open(&self.0.rooms);
         if let Some(of) = thread {
             if self.0.room(&mut rooms, chat, Some(bot))?.items.is_empty() {
-                let note = thread_note(&self.0.room(&mut rooms, &of.chat, None)?.items, of.at);
+                let origin = self.0.room(&mut rooms, &of.chat, None)?;
+                let of = of.seated_in(&origin.items);
+                let note = thread_note(&origin.items, of.at);
                 let room = self.0.room(&mut rooms, chat, Some(bot))?;
                 room.thread = Some(of);
                 room.thread_note = Some(note);

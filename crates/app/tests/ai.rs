@@ -6021,6 +6021,7 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
     let of = ai::ThreadOf {
         chat: origin,
         at: ix,
+        root: None,
     };
     let threads = read(cx, |s| s.threads.clone());
     assert_eq!(threads.len(), 1);
