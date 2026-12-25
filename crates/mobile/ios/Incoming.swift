@@ -5,7 +5,8 @@ extension Mobile {
         guard !locked, said.hasPrefix("notice:"), let told = try? parsed(String(said.dropFirst(7))) else { return }
         run { [self] in
             let values: Record = ["source": "browser", "app": host, "title": told.text("title"), "body": told.text("body")]
-            if try await send(native("incoming", ["command": "capture", "values": values])).flag("changed") { try await load() }
+            let told = try await send(native("incoming", ["command": "capture", "values": values]))
+            if told.flag("changed") || told.flag("missed") { try await load() }
         }
     }
 
