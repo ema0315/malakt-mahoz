@@ -1119,7 +1119,7 @@ mod tests {
             "usage",
             "waiting",
         ];
-        let done_by_the_pc_itself = ["answer", "arrange", "review_proposal", "run_failed"];
+        let done_by_the_pc_itself = ["answer", "arrange", "run_failed"];
         let on_another_profile = ["import"];
         let sorted_by_the_pc_itself = ["route"];
         let drafts_of_an_old_version = ["resume"];

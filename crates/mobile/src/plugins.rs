@@ -7,7 +7,6 @@ use malakt_plugins::discover::Assets;
 use malakt_plugins::shelf::{self, values, values_key, CHANGED};
 use malakt_plugins::{Found, OfferedTool, Plugins, ShelfChange, State};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -557,44 +556,11 @@ pub(super) fn tool_label(s: &Store, name: &str) -> Option<String> {
     plugins(s).ok()?.tool_label(name)
 }
 
-pub(super) fn write_identity(s: &Store, name: &str) -> Result<(String, String)> {
-    let now = plugins(s)?;
-    let (plugin, _) = now
-        .tool(name)
-        .filter(|(p, _)| p.manifest.allows(Permission::Write))
-        .context("有効なプラグインがありません")?;
-    let hash = now.approved_hash(plugin).map_err(Error::msg)?;
-    let settings = values(s, plugin).map_err(Error::msg)?;
-    let digest = Sha256::digest(json!([hash, settings]).to_string());
-    Ok((plugin.manifest.name.clone(), format!("{digest:x}")))
-}
-
 fn chosen<'a>(plugins: &'a Plugins, args: &Value) -> Result<&'a Found> {
     let id = args["plugin_id"].as_str().context("plugin_id が必要です")?;
     plugins
         .plugin(id)
         .with_context(|| format!("プラグイン {id} が見つかりません"))
-}
-
-pub(super) fn target(s: &Store, args: &Value) -> Result<String> {
-    let now = plugins(s)?;
-    let name = chosen(&now, args)?.manifest.name.clone();
-    let part = |key: &str| args[key].as_str().map(str::to_owned);
-    let switch = args["enabled"]
-        .as_bool()
-        .map(|on| if on { "有効" } else { "無効" }.to_owned());
-    let part = part("command_id").or_else(|| part("setting_id")).or(switch);
-    Ok(part.map_or(name.clone(), |part| format!("{name}: {part}")))
-}
-
-pub(super) fn stamp(s: &Store, args: &Value) -> Result<Value> {
-    let now = plugins(s)?;
-    let plugin = chosen(&now, args)?;
-    Ok(json!([
-        plugin.hash,
-        now.state(plugin) == State::On,
-        values(s, plugin).map_err(Error::msg)?
-    ]))
 }
 
 pub(super) fn listed(s: &Store) -> Result<Value> {

@@ -69,7 +69,7 @@ private fun Fault(m: Mobile, text: String) {
 
 @Composable
 private fun Options(m: Mobile, talk: Talk, row: JSONObject) = Wrap(Modifier.fillMaxWidth().testTag("choices"), s(2)) {
-    val open = row.optBoolean("open") && m.writes && !talk.running && talk.pending == null
+    val open = row.optBoolean("open") && m.writes && !talk.running
     for (option in row.rows("options")) {
         val text = option.text("text")
         Btn(text, if (option.optBoolean("on")) "check" else "", enabled = open, tag = "choice:$text", wraps = true) { talk.pick(text) }

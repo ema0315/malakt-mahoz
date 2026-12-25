@@ -1,11 +1,11 @@
 use super::{
-    agent, attached, services, usage, work, Turn as Going, Values, LOOK, NO_TEXT, STOPPED,
+    agent, attached, hands, services, usage, Turn as Going, Values, LOOK, NO_TEXT, STOPPED,
 };
 use anyhow::{bail, ensure, Context, Result};
 use malakt_ai::provider::{Effort, Endpoint, Provider, Wire};
 use malakt_ai::reply;
 use malakt_ai::talk::{Ask, ChatStream, Halt, Line, Step, Talk};
-use malakt_ai::usage::asks_usage;
+use malakt_ai::usage::{asks_usage, Tokens};
 use malakt_ai::wire::{Media, Turn};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -46,7 +46,7 @@ impl<R: std::io::Read> std::io::Read for Heard<R> {
     }
 }
 
-struct Letter {
+struct Post {
     agent: ureq::Agent,
     endpoint: Endpoint,
     body: Value,
@@ -55,7 +55,7 @@ struct Letter {
     turn: Option<Going>,
 }
 
-impl Letter {
+impl Post {
     fn checked(&self) -> Result<()> {
         let uri = self
             .endpoint
@@ -125,6 +125,166 @@ enum News {
     End(Result<Value, String>),
 }
 
+pub(super) struct Web<'a> {
+    pub place: Option<agent::Place>,
+    pub agent: &'a ureq::Agent,
+}
+
+fn sent(
+    place: Option<&agent::Place>,
+    agent: &ureq::Agent,
+    letter: &hands::Letter,
+    on_text: &dyn Fn(&str),
+) -> Result<Value, String> {
+    if letter.endpoint.wire == Wire::Cursor {
+        let asked = agent::Asked {
+            prompt: letter.body.as_str().unwrap_or_default(),
+            model: letter.model,
+            effort: letter.effort,
+            turns: letter.turns,
+        };
+        let said = agent::reply(place, letter.values, &asked, letter.turn);
+        return said
+            .map(|text| json!({ "result": text }))
+            .map_err(|why| why.to_string());
+    }
+    let values = letter.values;
+    let post = Post {
+        agent: agent.clone(),
+        endpoint: letter.endpoint.clone(),
+        body: letter.body.clone(),
+        open: values.get("provider").is_some_and(|id| services::plain(id)),
+        key: values["token"].trim().to_owned(),
+        turn: letter.turn.cloned(),
+    };
+    let (tell, told) = mpsc::channel();
+    std::thread::spawn(move || {
+        let says = |text: &str| {
+            let _ = tell.send(News::Text(text.to_owned()));
+        };
+        let end = post.sent(&says);
+        let _ = tell.send(News::End(end));
+    });
+    loop {
+        match told.recv_timeout(LOOK) {
+            Ok(News::Text(text)) => on_text(&text),
+            Ok(News::End(end)) => return end,
+            Err(mpsc::RecvTimeoutError::Timeout)
+                if letter.turn.is_some_and(|turn| !turn.going()) =>
+            {
+                return Err(STOPPED.to_owned())
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("返事を受け取れませんでした".to_owned())
+            }
+        }
+    }
+}
+
+#[cfg(any(test, feature = "stage"))]
+pub(super) fn practice() -> Endpoint {
+    Endpoint {
+        wire: Wire::Chat,
+        url: "https://q7xk2mvp.example".into(),
+        headers: Vec::new(),
+        fallbacks: false,
+        prefix_ttl: None,
+        plan: false,
+    }
+}
+
+#[cfg(any(test, feature = "stage"))]
+pub(super) fn scripted(text: &str) -> Value {
+    let calls = |text: &str| -> Option<Vec<Value>> {
+        let text = text.trim().trim_start_matches("```json");
+        let read: Value = serde_json::from_str(text.trim_end_matches("```").trim()).ok()?;
+        match read["changes"].as_array() {
+            Some(all) => Some(all.clone()),
+            None => read["tool"].is_string().then(|| vec![read]),
+        }
+    };
+    let split = text.find("```json").or_else(|| text.rfind("\n{"));
+    let (words, calls) = match (calls(text), split) {
+        (Some(calls), _) => ("", calls),
+        (None, Some(at)) => match calls(&text[at..]) {
+            Some(calls) => (text[..at].trim_end(), calls),
+            None => (text, Vec::new()),
+        },
+        (None, None) => (text, Vec::new()),
+    };
+    let calls: Vec<Value> = calls
+        .iter()
+        .flat_map(|call| {
+            let args = match &call["args"] {
+                Value::Array(all) => all.clone(),
+                one => vec![one.clone()],
+            };
+            args.into_iter().map(|args| {
+                json!({"id": malakt_core::new_id(), "type": "function", "function": {
+                    "name": call["tool"], "arguments": args.to_string(),
+                }})
+            })
+        })
+        .collect();
+    let mut message = json!({"role": "assistant", "content": words});
+    if !calls.is_empty() {
+        message["tool_calls"] = json!(calls);
+    }
+    json!({"choices": [{"finish_reason": "stop", "message": message}]})
+}
+
+#[cfg(test)]
+pub(super) struct Played<F>(RefCell<F>);
+
+#[cfg(test)]
+pub(super) fn played<F>(send: F) -> Played<F>
+where
+    F: FnMut(&Values, &Value) -> Result<String>,
+{
+    Played(RefCell::new(send))
+}
+
+#[cfg(test)]
+impl<F> hands::Reach for Played<F>
+where
+    F: FnMut(&Values, &Value) -> Result<String>,
+{
+    fn endpoint(&self, _: &Values, _: &str, _: Effort) -> Result<Endpoint> {
+        Ok(practice())
+    }
+
+    fn send(&self, letter: &hands::Letter, _: &dyn Fn(&str)) -> Result<Value, String> {
+        let said = (self.0.borrow_mut())(letter.values, letter.body);
+        said.map(|text| scripted(&text))
+            .map_err(|why| why.to_string())
+    }
+}
+
+impl hands::Reach for Web<'_> {
+    #[cfg(feature = "stage")]
+    fn endpoint(&self, v: &Values, model: &str, effort: Effort) -> Result<Endpoint> {
+        match crate::stage::plays(v) {
+            true => Ok(practice()),
+            false => services::destination(v, model, effort),
+        }
+    }
+
+    fn send(&self, letter: &hands::Letter, says: &dyn Fn(&str)) -> Result<Value, String> {
+        #[cfg(feature = "stage")]
+        if let Some(reply) = crate::stage::reply(letter.values, letter.body, says) {
+            return reply
+                .map(|text| scripted(&text))
+                .map_err(|why| why.to_string());
+        }
+        sent(self.place.as_ref(), self.agent, letter, says)
+    }
+
+    fn spent(&self, v: &Values, model: &str, tokens: Option<Tokens>) {
+        usage::spent(self.place.as_ref(), v, model, tokens);
+    }
+}
+
 struct Wired<'a> {
     place: Option<&'a agent::Place>,
     agent: &'a ureq::Agent,
@@ -132,7 +292,6 @@ struct Wired<'a> {
     model: &'a str,
     effort: Effort,
     turns: &'a [Turn],
-    turn: Option<&'a Going>,
 }
 
 impl Line for Wired<'_> {
@@ -146,58 +305,20 @@ impl Line for Wired<'_> {
         body: &Value,
         on_text: &dyn Fn(&str),
     ) -> Result<Value, String> {
-        if endpoint.wire == Wire::Cursor {
-            let asked = agent::Asked {
-                prompt: body.as_str().unwrap_or_default(),
-                model: self.model,
-                effort: self.effort,
-                turns: self.turns,
-            };
-            let said = agent::reply(self.place, self.values, &asked, self.turn);
-            return said
-                .map(|text| json!({ "result": text }))
-                .map_err(|why| why.to_string());
-        }
-        let letter = Letter {
-            agent: self.agent.clone(),
-            endpoint: endpoint.clone(),
-            body: body.clone(),
-            open: self
-                .values
-                .get("provider")
-                .is_some_and(|id| services::plain(id)),
-            key: self.values["token"].trim().to_owned(),
-            turn: self.turn.cloned(),
+        let letter = hands::Letter {
+            values: self.values,
+            endpoint,
+            body,
+            model: self.model,
+            effort: self.effort,
+            turns: self.turns,
+            turn: None,
         };
-        let (tell, told) = mpsc::channel();
-        std::thread::spawn(move || {
-            let says = |text: &str| {
-                let _ = tell.send(News::Text(text.to_owned()));
-            };
-            let end = letter.sent(&says);
-            let _ = tell.send(News::End(end));
-        });
-        loop {
-            match told.recv_timeout(LOOK) {
-                Ok(News::Text(text)) => on_text(&text),
-                Ok(News::End(end)) => return end,
-                Err(mpsc::RecvTimeoutError::Timeout) if self.stopped() => {
-                    return Err(STOPPED.to_owned())
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err("返事を受け取れませんでした".to_owned())
-                }
-            }
-        }
+        sent(self.place, self.agent, &letter, on_text)
     }
 
     fn fresh_artifacts(&self, _: &[Turn]) -> Option<String> {
         None
-    }
-
-    fn stopped(&self) -> bool {
-        self.turn.is_some_and(|turn| !turn.going())
     }
 }
 
@@ -239,7 +360,7 @@ impl Script {
     }
 }
 
-fn stream(v: &Values) -> ChatStream {
+pub(super) fn stream(v: &Values) -> ChatStream {
     let provider = v.get("provider").and_then(|id| Provider::parse(id));
     match provider.is_some_and(asks_usage) {
         true => ChatStream::TextAndUsage,
@@ -252,14 +373,9 @@ pub(super) fn complete(
     agent: &ureq::Agent,
     v: &Values,
     payload: &Value,
-    turn: Option<&Going>,
 ) -> Result<String> {
     #[cfg(feature = "stage")]
-    if let Some(reply) = crate::stage::reply(v, payload, &|text| {
-        if let Some(turn) = turn {
-            work::write(turn, Some(text));
-        }
-    }) {
+    if let Some(reply) = crate::stage::reply(v, payload, &|_| {}) {
         return reply;
     }
     let script = Script::of(payload)?;
@@ -272,10 +388,10 @@ pub(super) fn complete(
             .context("モデルを選択してください")?,
         effort: effort(payload),
         turns: &script.turns,
-        turn,
     };
-    heard(&line, &script, v, payload, turn, &|tokens| {
-        usage::spent(place, v, payload, tokens)
+    let model = line.model;
+    heard(&line, &script, v, payload, &|tokens| {
+        usage::spent(place, v, model, tokens)
     })
 }
 
@@ -289,8 +405,7 @@ fn heard(
     script: &Script,
     v: &Values,
     payload: &Value,
-    turn: Option<&Going>,
-    spent: &dyn Fn(Option<malakt_ai::usage::Tokens>),
+    spent: &dyn Fn(Option<Tokens>),
 ) -> Result<String> {
     let model = payload["model"].as_str().unwrap_or_default();
     let ask = Ask {
@@ -304,50 +419,28 @@ fn heard(
         chat_stream: stream(v),
         show_writing: true,
     };
-    let said = RefCell::new(None::<String>);
-    let shown = Cell::new(agent::is_agent(v));
+    let said = RefCell::new(String::new());
     let paid = Cell::new(None);
-    let write = |text: Option<&str>| {
-        if let Some(turn) = turn {
-            work::write(turn, text);
-        }
-    };
     let tell = |step: Step| match step {
-        Step::Sending => {
-            shown.set(agent::is_agent(v));
-            if said.borrow().is_none() {
-                write(None);
-            }
-        }
-        Step::Writing(text) => {
-            shown.set(true);
-            write(Some(&text));
-        }
-        Step::Said { text, joined } => {
-            if !shown.get() {
-                write(Some(&text));
-            }
-            let before = said.take().unwrap_or_default();
-            said.replace(Some(match joined {
-                true => work::joined(before, &text),
-                false => text,
-            }));
-        }
+        Step::Said { text, .. } => said.borrow_mut().push_str(&text),
         Step::Notice(why) => {
-            let before = said.take().unwrap_or_default();
-            said.replace(Some(format!("{before}\n{why}").trim().to_owned()));
+            let before = said.take();
+            said.replace(format!("{before}\n{why}").trim().to_owned());
         }
         Step::Used(tokens) => paid.set(Some(tokens)),
         Step::Context { .. } => spent(paid.take()),
-        Step::Failed(_) | Step::Tool { .. } | Step::Choices(_) => {}
+        Step::Sending
+        | Step::Writing(_)
+        | Step::Failed(_)
+        | Step::Tool { .. }
+        | Step::Choices(_) => {}
     };
-    let ended = Talk::new(script.turns.clone()).round(&ask, line, &tell);
-    match ended {
+    match Talk::new(script.turns.clone()).round(&ask, line, &tell) {
         Ok(_) => {}
         Err(Halt::Stopped) => bail!(STOPPED),
         Err(Halt::Failed(why)) => bail!(malakt_ai::brief(&why).to_owned()),
     }
-    let text = said.take().unwrap_or_default();
+    let text = said.take();
     ensure!(!text.trim().is_empty(), NO_TEXT);
     Ok(text)
 }
@@ -408,15 +501,15 @@ mod tests {
         Ok(json!({"stop_reason":stop,"content":[{"type":"text","text":text}]}))
     }
 
-    fn told(turn: &Going, mock: &Mock) -> String {
+    fn told(mock: &Mock) -> String {
         let payload = asked();
         let script = Script::of(&payload).unwrap();
-        heard(mock, &script, &Values::new(), &payload, Some(turn), &|_| {}).unwrap()
+        heard(mock, &script, &Values::new(), &payload, &|_| {}).unwrap()
     }
 
     #[test]
     fn a_long_answer_goes_on_where_it_was_cut_and_stays_one_message() {
-        for (chat, streams) in [("k3vn8rtc", true), ("w4n9zt", false)] {
+        for streams in [true, false] {
             let mock = Mock {
                 streams,
                 answers: RefCell::new(
@@ -424,10 +517,7 @@ mod tests {
                 ),
                 bodies: RefCell::default(),
             };
-            let turn = Going::begin(chat);
-            let _speaking = work::Speaking::begin(&turn);
-            assert_eq!(told(&turn, &mock), "名前はまだ無い。");
-            assert_eq!(work::written(&turn), "名前はまだ無い。");
+            assert_eq!(told(&mock), "名前はまだ無い。");
             let bodies = mock.bodies.borrow();
             assert_eq!(bodies[0]["system"][0]["text"], "kd87rm\n\nn3z6tb");
             let messages = bodies[1]["messages"].as_array().unwrap();
@@ -445,8 +535,7 @@ mod tests {
             answers: RefCell::new([Err(refused.into()), part(TEXT, "end_turn")].into()),
             bodies: RefCell::default(),
         };
-        let turn = Going::begin("m2c7yd");
-        assert_eq!(told(&turn, &mock), TEXT);
+        assert_eq!(told(&mock), TEXT);
         let bodies = mock.bodies.borrow();
         assert_eq!(bodies[0]["output_config"]["effort"], "high");
         assert!(bodies[1].get("output_config").is_none());

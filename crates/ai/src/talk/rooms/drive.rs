@@ -523,6 +523,15 @@ impl Line for Seat {
         turns
     }
 
+    fn checkpoint(&self, turns: &[Turn], squeezed: usize) {
+        let store = &*self.inner.store;
+        self.change(|room| {
+            room.turns = turns.to_vec();
+            room.squeezed = squeezed;
+            room.keep(&self.chat, store);
+        });
+    }
+
     fn awaits(&self) -> bool {
         self.inner.host.awaits_agents(&self.chat)
     }

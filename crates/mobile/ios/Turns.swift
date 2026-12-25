@@ -90,7 +90,7 @@ private struct Options: View {
     let row: Record
 
     var body: some View {
-        let open = row.flag("open") && m.writes && !talk.running && talk.pending == nil
+        let open = row.flag("open") && m.writes && !talk.running
         let options = row.rows("options")
         Wrap {
             ForEach(Array(options.indices), id: \.self) { at in
