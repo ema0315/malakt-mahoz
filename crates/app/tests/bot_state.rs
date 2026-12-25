@@ -107,6 +107,16 @@ fn only_added_agents_start(cx: &mut gpui_kit::App) {
     );
 }
 
+fn usage_does_not_start_programs(cx: &mut gpui_kit::App) {
+    use malakt_mahoz::usage;
+    usage::set_talk(
+        Arc::new(|_, _| Err(std::io::ErrorKind::NotFound.into())),
+        cx,
+    );
+    usage::set_claude_credentials(Arc::new(|_, _| Err("名前はまだ無い。".into())), cx);
+    usage::set_shell_run(Arc::new(|_, _| Err("名前はまだ無い。".into())), cx);
+}
+
 fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)) -> World {
     cx.executor().allow_parking();
     let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
@@ -224,6 +234,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
     cx.update(|cx| {
         malakt_mahoz::init_with(store, config.clone(), cx);
         only_added_agents_start(cx);
+        usage_does_not_start_programs(cx);
         wait_for_rooms(cx);
     });
     World {
@@ -2100,6 +2111,7 @@ fn start_child(cx: &mut TestAppContext, world: &World) -> TestAppContext {
     child.update(|cx| {
         malakt_mahoz::init_with(Store::open(path).unwrap(), world.config.clone(), cx);
         only_added_agents_start(cx);
+        usage_does_not_start_programs(cx);
     });
     cx.run_until_parked();
     child
