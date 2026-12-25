@@ -17,6 +17,7 @@ const FOR_WINDOWS_AND_PANES_OF_THE_PC: &[&str] = &[
     "apply_layout",
     "set_appearance.overlay",
     "terminal.group",
+    "set_columns",
 ];
 
 const CHOSEN_IN_THE_SETTINGS_OF_THE_PHONE: &[&str] = &["terminal.shell"];
@@ -31,6 +32,7 @@ const FOR_FILES_OF_THE_PC: &[&str] = &[
     "import_data",
     "set_workspace_icon.image_path",
     "set_bot_icon.image_path",
+    "set_app_icon.image_path",
     "plugin_folder",
     "set_plugin_default_folder",
 ];
@@ -54,23 +56,10 @@ const DONE_BY_ANOTHER_TOOL_ON_THE_PHONE: &[(&str, &str)] = &[
 ];
 
 const STILL_MISSING_ON_THE_PHONE: &[&str] = &[
-    "set_list_view",
-    "set_columns",
-    "open_dialog",
-    "lock",
-    "set_app_icon",
-    "set_ai_settings.provider",
-    "set_ai_settings.model",
-    "set_ai_settings.effort",
-    "set_ai_settings.routing_model",
     "set_ai_settings.browser_links",
     "set_ai_settings.slack_browser",
     "read_context_pool",
     "compact_context",
-    "list_plugins",
-    "run_plugin_command",
-    "set_plugin_enabled",
-    "set_plugin_setting",
 ];
 
 fn args(schema: &Value) -> BTreeSet<String> {

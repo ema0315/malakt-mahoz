@@ -10,13 +10,16 @@ use crate::native::{appearance_form, change_settings};
 
 pub(super) const CHOICE: &str = "ask_choice";
 
-const READS: [&str; 4] = [
+mod screens;
+
+const READS: [&str; 5] = [
     "find_icons",
     "get_customization",
     "get_ai_settings",
+    "list_plugins",
     super::jobs::CHECK,
 ];
-const WRITES: [&str; 13] = [
+const WRITES: [&str; 20] = [
     "undo",
     "redo",
     "set_workspace_icon",
@@ -30,6 +33,13 @@ const WRITES: [&str; 13] = [
     "navigate",
     "open_task",
     "close_task",
+    "set_list_view",
+    "open_dialog",
+    "lock",
+    "set_app_icon",
+    "run_plugin_command",
+    "set_plugin_enabled",
+    "set_plugin_setting",
 ];
 
 const LOOKS: [(&str, &str); 14] = [
@@ -50,14 +60,17 @@ const LOOKS: [(&str, &str); 14] = [
 ];
 const SHOWN: (&str, &str) = ("show_app_name", "AppNameShown");
 
-const MINDS: [(&str, &str); 6] = [
+const MINDS: [(&str, &str); 7] = [
     ("arrange", "AiArrange"),
     ("track", "AiTrack"),
     ("watch_enabled", "AiWatch"),
     ("watch_minutes", "AiWatchMinutes"),
     ("watch_instruction", "AiWatchInstruction"),
     ("auto_run", "AiAutoRun"),
+    ("routing_model", "AiCoordinator"),
 ];
+const SEAT: [&str; 3] = ["provider", "model", "effort"];
+const FACE: [(&str, &str); 2] = [("icon", "app.icon"), ("color", "app.icon_color")];
 
 pub(super) fn writes(name: &str) -> bool {
     WRITES.contains(&name)
@@ -73,7 +86,11 @@ fn kept(name: &str) -> Vec<&'static str> {
         "set_ai_settings" => MINDS.iter().collect(),
         _ => Vec::new(),
     };
-    rows.into_iter().map(|(arg, _)| *arg).collect()
+    let seat = SEAT.iter().filter(|_| name == "set_ai_settings");
+    rows.into_iter()
+        .map(|(arg, _)| *arg)
+        .chain(seat.copied())
+        .collect()
 }
 
 fn definitions(names: &[&str]) -> Vec<Value> {
@@ -111,6 +128,7 @@ pub(super) fn label(s: &Store, name: &str, args: &Value) -> String {
         ),
         "get_customization" => "カスタマイズを取得".into(),
         "get_ai_settings" => "AI の設定を取得".into(),
+        "list_plugins" => "プラグインの一覧を取得".into(),
         super::jobs::CHECK => "定期チェック".into(),
         "gh" => format!(
             "コマンドを実行: {}",
@@ -138,6 +156,9 @@ pub(super) fn target(s: &Store, name: &str, args: &Value) -> Result<String> {
             id => s.workspace(id)?.name,
         },
         "apply_theme" | "save_theme" | "rename_theme" | "delete_theme" => text("name"),
+        "run_plugin_command" | "set_plugin_enabled" | "set_plugin_setting" => {
+            crate::plugins::target(s, args)?
+        }
         _ => String::new(),
     })
 }
@@ -161,6 +182,11 @@ pub(super) fn state(s: &Store, name: &str, args: &Value) -> Result<Option<Value>
             ])
         }
         "set_ai_settings" => values(s, &MINDS)?,
+        "set_app_icon" => face(s)?,
+        "lock" => values(s, &screens::LOCKS)?,
+        "run_plugin_command" | "set_plugin_enabled" | "set_plugin_setting" => {
+            crate::plugins::stamp(s, args)?
+        }
         _ => return Ok(None),
     }))
 }
@@ -232,6 +258,14 @@ fn change(s: &mut Store, rows: &[(&str, &str)], args: &Value) -> Result<()> {
     Ok(())
 }
 
+fn face(s: &Store) -> Result<Value> {
+    let mut face = json!({});
+    for (arg, key) in FACE {
+        face[arg] = json!(s.setting(key)?);
+    }
+    Ok(face)
+}
+
 fn picked(args: &Value, key: &str, now: Option<String>) -> Option<String> {
     match args.get(key) {
         None => now,
@@ -268,6 +302,7 @@ pub(super) fn read(s: &Store, name: &str, args: &Value) -> Result<Value> {
             now
         }
         "get_ai_settings" => values(s, &MINDS)?,
+        "list_plugins" => crate::plugins::listed(s)?,
         _ => bail!("「{name}」というツールはありません"),
     })
 }
@@ -331,8 +366,20 @@ pub(super) fn write(s: &mut Store, name: &str, args: &Value) -> Result<Value> {
             read(s, "get_customization", args)?
         }
         "set_ai_settings" => {
-            change(s, &MINDS, args)?;
-            read(s, "get_ai_settings", args)?
+            let seat = screens::seat(s, args)?;
+            let mut rest = args.clone();
+            if let Some(rest) = rest.as_object_mut() {
+                rest.retain(|key, _| !SEAT.contains(&key.as_str()));
+            }
+            change(s, &MINDS, &rest)?;
+            let mut now = read(s, "get_ai_settings", args)?;
+            if let Some(seat) = seat {
+                for key in SEAT.iter().filter(|key| !seat[**key].is_null()) {
+                    now[*key] = seat[*key].clone();
+                }
+                now["go"] = seat;
+            }
+            now
         }
         "navigate" => {
             let to = text("to")?;
@@ -348,6 +395,30 @@ pub(super) fn write(s: &mut Store, name: &str, args: &Value) -> Result<Value> {
             json!({"opened":task.title,"go":{"go":"task","id":task.id}})
         }
         "close_task" => json!({"closed":true,"go":{"go":"close_task"}}),
+        "set_list_view" => screens::list(s, args)?,
+        "open_dialog" => screens::dialog(s, args)?,
+        "lock" => screens::lock(s, args)?,
+        "set_app_icon" => {
+            let now = |key: &str| s.setting(key);
+            let mut icon = picked(args, "icon", now(FACE[0].1)?);
+            let color = picked(args, "color", now(FACE[1].1)?);
+            known_icon(&icon)?;
+            if icon.is_none() && args["color"].is_string() {
+                icon = Some(screens::STOCK_ICON.to_owned());
+            }
+            s.set_setting(FACE[0].1, icon.as_deref())?;
+            s.set_setting(FACE[1].1, color.as_deref())?;
+            json!({"app_icon":icon,"app_icon_color":color,"go":{"go":"app_icon"}})
+        }
+        "run_plugin_command" => {
+            let mut told = crate::plugins::command(s, args)?;
+            if let Some(text) = told["copied"].as_str() {
+                told["go"] = json!({"go":"copy","text":text,"notice":told["notice"]});
+            }
+            told
+        }
+        "set_plugin_enabled" => crate::plugins::switch(s, args)?,
+        "set_plugin_setting" => crate::plugins::set(s, args)?,
         _ => bail!("「{name}」というツールはありません"),
     })
 }
@@ -417,5 +488,114 @@ mod tests {
         assert_eq!(write(&mut s, "undo", &json!({})).unwrap()["done"], true);
         assert!(s.workspace(&space.id).is_err());
         assert_eq!(write(&mut s, "redo", &json!({})).unwrap()["done"], true);
+    }
+
+    #[test]
+    fn a_bot_narrows_the_list_and_only_the_chosen_filters_change() {
+        let mut s = Store::open_in_memory().unwrap();
+        let person = s.create_person("k3vn8rtc", false).unwrap().id;
+        let asked = json!({"assignee":person,"priority":"high","sort":"priority","tab":"closed"});
+        let set = write(&mut s, "set_list_view", &asked).unwrap()["go"]["set"].take();
+        assert_eq!(
+            set,
+            json!({"assignee":person,"priority":1,"sort":1,"tab":"closed"})
+        );
+        let cleared = json!({"clear_filters":true,"query":"q7xk2m","home_mine_only":true});
+        let go = write(&mut s, "set_list_view", &cleared).unwrap()["go"].take();
+        assert_eq!(go["mine"], true);
+        assert_eq!(
+            go["set"],
+            json!({"q":"q7xk2m","status":"","assignee":"","priority":null,"label":null,"time":null,"role":""})
+        );
+    }
+
+    #[test]
+    fn a_bot_opens_dialogs_and_the_lock_of_the_phone() {
+        let mut s = Store::open_in_memory().unwrap();
+        let space = s.create_workspace(None, "w5c8hz").unwrap().id;
+        let task = s.add_task_in(None, "吾輩は猫である").unwrap().id;
+        for (name, args, id) in [
+            ("people", json!({}), ""),
+            ("workspace_icon", json!({"workspace_id":space}), &*space),
+            ("ticket", json!({"task_id":task}), &*task),
+        ] {
+            let mut asked = args;
+            asked["name"] = json!(name);
+            let opened = write(&mut s, "open_dialog", &asked).unwrap();
+            assert_eq!(opened["go"], json!({"go":"dialog","name":name,"id":id}));
+        }
+        let now = write(&mut s, "lock", &json!({"action":"lock_now"})).unwrap();
+        assert_eq!(now["go"], json!({"go":"lock"}));
+        let on = write(&mut s, "lock", &json!({"action":"enable"})).unwrap();
+        assert_eq!(on["go"], json!({"go":"lock_switch","on":true}));
+        let chosen =
+            json!({"action":"set_options","auto_lock_minutes":15,"locked_notices":"hidden"});
+        let kept = write(&mut s, "lock", &chosen).unwrap();
+        assert_eq!(
+            kept,
+            json!({"auto_lock_minutes":"15","locked_notices":"hidden"})
+        );
+        let never = json!({"action":"set_options","auto_lock_minutes":0});
+        assert_eq!(
+            write(&mut s, "lock", &never).unwrap()["auto_lock_minutes"],
+            ""
+        );
+    }
+
+    #[test]
+    fn a_bot_changes_the_icon_of_the_app_and_its_own_model() {
+        let mut s = Store::open_in_memory().unwrap();
+        let worn = write(&mut s, "set_app_icon", &json!({"color":"teal"})).unwrap();
+        assert_eq!(worn["go"], json!({"go":"app_icon"}));
+        assert_eq!(s.setting("app.icon").unwrap().as_deref(), Some("folder"));
+        assert_eq!(
+            s.setting("app.icon_color").unwrap().as_deref(),
+            Some("teal")
+        );
+        write(&mut s, "set_app_icon", &json!({"icon":null,"color":null})).unwrap();
+        assert_eq!(s.setting("app.icon").unwrap(), None);
+        let chosen = json!({"provider":"claude","model":"y9fz3wqd","effort":"high","routing_model":"t4hz9w"});
+        let now = write(&mut s, "set_ai_settings", &chosen).unwrap();
+        assert_eq!(
+            now["go"],
+            json!({"go":"mind","provider":"claude","model":"y9fz3wqd","effort":"high"})
+        );
+        assert_eq!(now["routing_model"], "t4hz9w");
+        assert!(write(&mut s, "set_ai_settings", &json!({"provider":"q7xk2m"})).is_err());
+    }
+
+    #[test]
+    fn a_bot_runs_and_sets_a_plugin_after_the_user_enables_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("k3vn8rtc")).unwrap();
+        let task = s.add_task_in(None, "吾輩は猫である").unwrap().id;
+        let listed = read(&s, "list_plugins", &json!({})).unwrap()["plugins"][0].take();
+        assert_eq!(listed["state"], "off");
+        let id = listed["id"].clone();
+        let run = json!({"plugin_id":id,"command_id":listed["commands"][0]["id"],"task_id":task});
+        assert!(write(&mut s, "run_plugin_command", &run).is_err());
+        let asked = json!({"plugin_id":id,"enabled":true});
+        let asked = write(&mut s, "set_plugin_enabled", &asked).unwrap();
+        assert_eq!(asked["go"], json!({"go":"approve_plugin","id":"bundled"}));
+        let hash = [("id".to_owned(), "bundled".to_owned())];
+        crate::plugins::manage(&mut s, "enable", hash.into()).unwrap();
+        let told = write(&mut s, "run_plugin_command", &run).unwrap();
+        assert!(told["copied"].as_str().unwrap().contains("吾輩は猫である"));
+        assert_eq!(told["go"]["text"], told["copied"]);
+        let fields = listed["settings"].as_array().unwrap();
+        let toggle = fields.iter().find(|f| f["type"] == "toggle").unwrap();
+        let turned = toggle["value"] != true;
+        let set = json!({"plugin_id":id,"setting_id":toggle["id"],"value":turned.to_string()});
+        let now = write(&mut s, "set_plugin_setting", &set).unwrap()["plugins"][0].take();
+        let mut fields = now["settings"].as_array().unwrap().iter();
+        let kept = fields.find(|f| f["id"] == toggle["id"]).unwrap();
+        assert_eq!(
+            (&now["state"], &kept["value"]),
+            (&json!("on"), &json!(turned))
+        );
+        let off = json!({"plugin_id":id,"enabled":false});
+        write(&mut s, "set_plugin_enabled", &off).unwrap();
+        let now = read(&s, "list_plugins", &json!({})).unwrap();
+        assert_eq!(now["plugins"][0]["state"], "off");
     }
 }

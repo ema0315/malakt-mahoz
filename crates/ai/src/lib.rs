@@ -58,6 +58,7 @@ pub mod stage;
 pub mod toolbox;
 pub mod tools;
 pub mod usage;
+pub mod view_args;
 pub mod watch;
 pub mod watched;
 #[cfg(feature = "files")]

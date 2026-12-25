@@ -29,6 +29,7 @@ class Window(place: Place = Place()) {
     var task by mutableStateOf("")
     var comment by mutableStateOf("")
     var menu by mutableStateOf(false)
+    var mine by mutableStateOf(false)
     private val titles = mutableStateMapOf<Place, String>()
     val title get() = titles[place].orEmpty()
     var name by mutableStateOf("")
@@ -105,6 +106,14 @@ class Window(place: Place = Place()) {
 
     fun ask(scope: String, set: JSONObject) {
         lists[scope] = query(scope).merged(set)
+    }
+
+    fun arrange(set: JSONObject, mine: Boolean?) {
+        mine?.let { this.mine = it }
+        if (set.length() == 0) return go(Place("home"))
+        if (place.kind != "list") go(back.lastOrNull { it.kind == "list" } ?: Place("list", "all"))
+        task = ""
+        ask(place.id, set)
     }
 
     fun record() = json(

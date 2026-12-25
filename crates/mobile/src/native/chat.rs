@@ -1152,7 +1152,13 @@ impl Given<'_> {
         } else if name == jobs::CHECK {
             jobs::check_now(s, self.values)?
         } else if app_tools::reads(name) {
-            app_tools::read(s, name, &args)?
+            let mut now = app_tools::read(s, name, &args)?;
+            if name == "get_ai_settings" {
+                for key in ["provider", "model", "effort"] {
+                    now[key] = json!(self.values.get(key));
+                }
+            }
+            now
         } else {
             s.read_only(|s| crate::data_tools::execute(s, name, &args))??
         }))
