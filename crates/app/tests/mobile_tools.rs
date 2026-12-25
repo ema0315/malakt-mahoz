@@ -104,9 +104,9 @@ fn a_bot_on_the_phone_has_every_tool_of_the_desktop_but_the_listed_ones() {
     .map(str::to_owned)
     .collect();
     let new: Vec<_> = absent.difference(&listed).collect();
-    assert!(new.is_empty(), "スマホの bot にない道具: {new:?}");
+    assert!(new.is_empty(), "スマホの bot にないツール: {new:?}");
     let stale: Vec<_> = listed.difference(&absent).collect();
-    assert!(stale.is_empty(), "一覧から外す道具: {stale:?}");
+    assert!(stale.is_empty(), "一覧から外すツール: {stale:?}");
     for (name, other) in replaced {
         assert!(phone.contains_key(*other), "{name} の代わりの {other}");
     }
