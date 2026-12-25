@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.app.Instrumentation
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -2076,6 +2078,31 @@ open class NativeTest {
         on { selectProfile(mine) }
         until { m.profile == mine && m.drafts[left] == CAT }
         assertEquals(NAMELESS, m.drafts[other])
+    }
+
+    @Test fun aNewNoticeRingsOnTheDeviceAndOpensItsTask() {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        runner.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        on { schedule(true) }
+        val task = write(CAT)
+        val person = change("new_person", "id" to task).text("id")
+        val ticket = ask(edit("issue_ticket", "id" to task, "person" to person)).text("secret")
+        ask(native("console", "line" to "redeem $ticket --message $NAMELESS"))
+        on { renew() }
+        val lead = "$mine."
+        val told = { manager.activeNotifications.filter { it.tag.orEmpty().startsWith(lead) } }
+        until { told().size == 1 }
+        assertTrue(CAT in told().single().notification.extras.getString(Notification.EXTRA_TITLE).orEmpty())
+        val id = told().single().tag.removePrefix(lead)
+        val pressed = Intent().setData(Uri.parse("malakt://notice/$mine/$id"))
+        val (profile, notice) = Alerts.told(pressed)!!
+        locks(true)
+        on { lock() }
+        on { opens(profile, notice) }
+        assertEquals("", m.window.task)
+        unlock()
+        until { m.window.task == task && m.shell.optInt("unread") == 0 }
+        manager.cancelAll()
     }
 
     @Test fun dueTasksHaveAlarmsWhileTheyAreOn() {

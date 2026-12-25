@@ -55,6 +55,7 @@ private let earlierKeys: [String: String] = [
     private var timer: Task<Void, Never>?
     private var clocks: Task<Void, Never>?
     private var rang = 0.0
+    private var pressed: (profile: String, id: String)?
 
     @Published private(set) var stamp = 0
     @Published private(set) var shell = Record()
@@ -245,6 +246,34 @@ private let earlierKeys: [String: String] = [
         awaitClock()
         stamp += 1
         dress()
+        if hasAlerts { try await tellNews() }
+    }
+
+    private func tellNews(quiet: Bool = false) async throws {
+        let target = profile
+        let chat = window.place.kind == "bot" ? talks["\(window.key).\(bot(window.place.id)?.selfID ?? window.place.id)"]?.id ?? "" : ""
+        let open = shown ? [window.task, chat].filter { !$0.isEmpty } : []
+        try await Alerts.tell(target, try await send(native("news", ["quiet": quiet, "open": open]), target).rows("news"))
+    }
+
+    func opens(_ profile: String, _ id: String) {
+        guard profiles[profile] != nil else { return }
+        pressed = (profile, id)
+        openPressed()
+    }
+
+    private func openPressed() {
+        run { [self] in
+            guard let wanted = pressed else { return }
+            if wanted.profile != profile { try await change(wanted.profile, profiles[wanted.profile] ?? "") }
+            guard !locked, pressed?.id == wanted.id else { return }
+            pressed = nil
+            if shell.isEmpty { try await load() }
+            guard let row = try await read(screen("notices")).rows("rows").first(where: { $0.selfID == wanted.id }) else { return }
+            layers.clear()
+            act("read_notice", ["id": wanted.id])
+            if let next = row.maybe("go") { go(next) }
+        }
     }
 
     func clockChanged() async throws {
@@ -385,6 +414,7 @@ private let earlierKeys: [String: String] = [
                 guard try await Alerts.allow() else { throw Failure("通知が許可されていません。端末の設定で許可してください。") }
             }
             try await updateAlarms(enabled)
+            if enabled { try await tellNews(quiet: true) }
             prefs.set(enabled, forKey: "alerts.\(profile)")
             hasAlerts = enabled
         }
@@ -427,6 +457,7 @@ private let earlierKeys: [String: String] = [
         awake = true
         resetTimer()
         if closed { open() }
+        openPressed()
     }
 
     func resumed() {

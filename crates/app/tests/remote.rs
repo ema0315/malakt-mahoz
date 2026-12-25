@@ -1666,6 +1666,40 @@ fn a_view_only_phone_reads_but_the_pc_refuses_its_changes(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_new_notice_on_the_pc_is_told_once_on_a_synced_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    let report = |cx: &mut TestAppContext, text: &str| {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, _| {
+                db.store
+                    .add_bot_check_in_notice(text, "", "q7xk2mvp", text)
+                    .unwrap();
+                db.store.take_notices().unwrap();
+            })
+        });
+    };
+    let news = |cx: &mut TestAppContext, open: &str| {
+        let ask = json!({"op": "native", "action": "news", "open": [open]});
+        phone.ask(cx, ask).unwrap()["news"].clone()
+    };
+    report(cx, "m2vx8rjd");
+    assert_eq!(news(cx, ""), json!([]));
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    report(cx, "h5pk7qse");
+    let told = news(cx, "");
+    assert_eq!(told.as_array().unwrap().len(), 1);
+    assert_eq!(told[0]["title"], "h5pk7qse");
+    assert_eq!(news(cx, ""), json!([]));
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    report(cx, "t4hz9w");
+    assert_eq!(news(cx, "q7xk2mvp"), json!([]));
+    phone.cut(cx);
+    assert_eq!(news(cx, ""), json!([]));
+}
+
+#[gpui_kit::test]
 fn reports_read_on_a_synced_phone_are_read_on_the_pc_unless_it_only_views(cx: &mut TestAppContext) {
     let _one = alone();
     let _dir = start_on_disk(cx);
