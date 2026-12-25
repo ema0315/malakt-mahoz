@@ -81,7 +81,6 @@ jobs:
           path: Malakt.zip
       - name: シミュレータを起動してアプリをインストールする
         id: simulator_setup
-        if: success() || failure()
         timeout-minutes: 12
         run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} prepare
       - name: 通常起動と明暗の切り替えを確認する
