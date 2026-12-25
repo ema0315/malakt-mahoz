@@ -1838,17 +1838,15 @@ open class NativeTest : Screens() {
         val kept = Seat(m).served().id
         on { settings("AiModel") }
         tap("service")
-        type("pick-search", "Gemini")
-        tap("service:gemini")
-        until { m.fitting == "gemini" && shown("key") }
+        tap("service:openai")
+        until { m.fitting == "openai" && shown("key") }
         type("key", "h4q9xw")
         tap("key-save")
-        until { !m.unset("gemini") }
+        until { !m.unset("openai") }
         assertEquals("" to kept, m.standard to Seat(m).served().id)
         tap("service")
-        type("pick-search", "Gemini")
-        tap("service:gemini")
-        until { m.standard == "gemini" && Seat(m).served().id == "gemini" }
+        tap("service:openai")
+        until { m.standard == "openai" && Seat(m).served().id == "openai" }
         on {
             m.dropKey(Seat(m).served())
             m.stand(null)
@@ -2042,7 +2040,7 @@ open class NativeTest : Screens() {
         turnTo("AiModel")
         tap("key-save")
         until { shown("key-state") }
-        assertEquals("h4q9xw", m.connections.read(m.profile)?.token)
+        assertEquals("h4q9xw", m.connections.option(m.profile, "openai", m.services())?.token)
         tap("key-delete")
         until { shown("key") }
     }
@@ -3747,7 +3745,7 @@ open class NativeTest : Screens() {
         tap("model:y9fz3wqd")
         await("effort:ultra")
         tap("effort:ultra")
-        until { Seat(m).served().let { listOf(it.id, it.model, it.effort) } == listOf(service, "y9fz3wqd", "ultra") }
+        until { Seat(m) { m.fitting }.served().let { listOf(it.id, it.model, it.effort) } == listOf(service, "y9fz3wqd", "ultra") }
         ui.onNodeWithTag("effort:low").assertDoesNotExist()
         capture("acp-settings")
         on { layers.clear() }
