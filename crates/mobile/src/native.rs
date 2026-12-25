@@ -7,6 +7,7 @@ pub(crate) mod console;
 mod documents;
 mod earlier;
 pub(crate) mod incoming;
+mod judge;
 pub(crate) mod page_net;
 pub(crate) mod pages;
 pub(crate) mod runs;
@@ -694,6 +695,7 @@ pub(crate) fn watch(s: &Store) -> malakt_core::Result<Watch> {
     Watch::read(s, on_desktop())
 }
 
+pub(crate) use judge::Judge;
 pub(crate) use seat::earlier_model as bot_model;
 
 pub(crate) fn conversation(

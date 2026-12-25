@@ -7,11 +7,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
-private const val FIRST = "claude"
-
-class Served(val row: JSONObject, val own: Connection, val ready: Boolean, val model: String, val effort: String) {
+class Served(val row: JSONObject, val own: Connection, val ready: Boolean, val model: String, val effort: String, val kept: Boolean = true) {
     val id get() = row.text("id")
     val kind get() = row.text("kind")
     val config get() = own.takeIf { ready }
@@ -139,11 +138,6 @@ fun Mobile.levels(row: JSONObject, own: Connection, model: String): List<Pair<St
     return (listed(own)?.depths?.get(model) ?: row.rows("depths")).map { it.text("id") to it.text("name") }
 }
 
-private fun Mobile.offers(row: JSONObject, own: Connection, model: String, effort: String): Boolean {
-    if (row.optBoolean("free") && listed(own)?.depths?.get(model) == null) return true
-    return levels(row, own, model).any { it.first == effort }
-}
-
 fun Mobile.depths(served: Served) = told(served.own) ?: levels(served.row, served.own, served.model)
 
 fun Mobile.knobs(served: Served): List<JSONObject> = mind(served.own)?.said?.rows("controls") ?: listed(served.own)?.knobs?.get(served.model).orEmpty()
@@ -196,14 +190,37 @@ fun Mobile.tune(served: Served, id: String, value: String) {
     }
 }
 
-fun Mobile.ready(row: JSONObject, config: Connection): Boolean = runCatching {
-    config.validate()
-    when (row.text("kind")) {
-        "plan" -> connections.plan(profile) != null
-        "api" -> config.token.isNotEmpty()
-        else -> true
+private fun Mobile.signed() = runCatching { connections.plan(profile) }.getOrNull() != null
+
+private fun Mobile.judge(row: JSONObject, config: Connection): JSONObject {
+    val ask = json("judge" to "link", "link" to config.link(row.text("kind")), "signed" to signed()).toString()
+    return verdicts.getOrPut(ask) { JSONObject(Main.call("", ask)) }
+}
+
+fun Mobile.ready(row: JSONObject, config: Connection) = judge(row, config).optBoolean("ready")
+
+fun Mobile.placed(talk: Talk?): Served {
+    val services = services()
+    val links = services.associate { it.text("id") to connection(it) }
+    val seats = base.obj("seats")
+    val rows = services.map { row ->
+        val own = links.getValue(row.text("id"))
+        val told = JSONObject()
+        for ((model, depths) in listed(own)?.depths.orEmpty()) told.put(model, JSONArray(depths.map { it.text("id") }))
+        json(
+            "id" to row.text("id"), "effort" to row.optBoolean("effort"), "free" to row.optBoolean("free"),
+            "depths" to row.rows("depths").map { it.text("id") }, "told" to told, "link" to own.link(row.text("kind")),
+        )
     }
-}.getOrDefault(false)
+    val pick = talk?.pick ?: JSONObject()
+    val wish = json(
+        "service" to pick.text("service"), "model" to pick.text("model"), "effort" to pick.text("effort"), "insists" to (talk?.insists == true),
+        "wanted" to wanted, "standard" to standard, "efforts" to seats.obj("efforts"), "earlier" to seats.text("earlier"),
+    )
+    val said = JSONObject(Main.call("", json("judge" to "seat", "services" to rows, "signed" to signed(), "wish" to wish).toString()))
+    val row = services.firstOrNull { it.text("id") == said.text("service") } ?: JSONObject()
+    return Served(row, links[row.text("id")] ?: Connection.make(row), said.optBoolean("ready"), said.text("model"), said.text("effort"), said.optBoolean("kept"))
+}
 
 private fun Mobile.listKey(config: Connection) = "$profile.${config.selection(services())}.${if (config.agent) base.text("agentAt") else config.endpoint}"
 
@@ -232,13 +249,7 @@ fun Mobile.modelName(config: Connection, model: String): String {
     }
 }
 
-private fun Mobile.lists(row: JSONObject, config: Connection) = when (row.text("kind")) {
-    "plan" -> runCatching { connections.plan(profile) }.getOrNull() != null
-    "api" -> config.token.isNotEmpty()
-    "local" -> config.endpoint.startsWith("https://") || config.endpoint.startsWith("http://")
-    "custom" -> config.endpoint.startsWith("https://")
-    else -> ready(row, config)
-}
+private fun Mobile.lists(row: JSONObject, config: Connection) = judge(row, config).optBoolean("lists")
 
 fun Mobile.lists(config: Connection): Boolean {
     if (mind(config) != null) return true
@@ -322,13 +333,6 @@ fun Mobile.dropKey(served: Served) {
     }
 }
 
-fun Mobile.depth(service: String, model: String): String {
-    val seats = base.obj("seats")
-    return seats.obj("efforts").text("$service:$model").ifEmpty { seats.text("earlier") }
-}
-
-fun Mobile.ready(service: String) = services().firstOrNull { it.text("id") == service }?.let { ready(it, connection(it)) } ?: false
-
 fun Mobile.botPick(bot: String) = base.obj("seats").obj("bots").obj(bot)
 
 fun Mobile.seatAsk(vararg entries: Pair<String, Any?>): JSONObject {
@@ -406,18 +410,9 @@ fun Mobile.ownChoices() = JSONObject().also { own ->
 class Seat(private val m: Mobile, private val talk: Talk? = null, private val mind: String? = null) {
     private val place get() = mind ?: talk?.let { m.mindKey(it.bot, it.id) } ?: m.mindKey()
 
-    fun served(): Served {
-        if (m.mirrored) return m.servedByPc(place)
-        val services = m.services()
-        val chosen = talk?.asked?.text("service").orEmpty()
-        val standard = m.wanted.ifEmpty { m.standard }.ifEmpty { FIRST }
-        val row = services.firstOrNull { it.text("id") == chosen.ifEmpty { standard } } ?: services.firstOrNull() ?: JSONObject()
-        val own = m.connection(row)
-        val model = talk?.asked?.text("model").orEmpty().ifEmpty { own.model }
-        val effort = talk?.asked?.text("effort").orEmpty().ifEmpty { m.depth(row.text("id"), model) }.ifEmpty { "default" }
-        val offered = m.offers(row, own, model, effort)
-        return Served(row, own, m.ready(row, own), model, if (offered) effort else "default")
-    }
+    private val placed = talk?.placed ?: m.usual
+
+    fun served() = if (m.mirrored) m.servedByPc(place) else placed.value
 
     fun service(id: String) {
         if (m.mirrored) return m.askMind(place, "service" to id)
