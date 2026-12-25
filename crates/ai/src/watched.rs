@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::link::{forge, github};
-use crate::watch::{Mark, Progress, Snapshot};
+use crate::watch::{format_time, Mark, Progress, Snapshot};
 
 pub const LAST: &str = "ai.watch.last";
 const SEEN: &str = "ai.watch.seen";
@@ -129,6 +129,7 @@ struct Moved {
     link: Watched,
     tasks: Vec<(String, String)>,
     progress: Progress,
+    before: Value,
 }
 
 pub struct Round {
@@ -161,15 +162,19 @@ impl Round {
         let url = link.url();
         match read {
             Ok(snapshot) => {
-                let progress = match self.seen.get(&url).and_then(Mark::from_json) {
-                    Some(mark) => snapshot.since(&mark),
-                    None => snapshot.after(self.last),
-                };
-                if let Some(progress) = progress {
+                let before = self.seen.get(&url).and_then(Mark::from_json).or_else(|| {
+                    self.last.map(|last| Mark {
+                        at: format_time(last),
+                        state: snapshot.state.clone(),
+                    })
+                });
+                let progress = before.as_ref().and_then(|mark| snapshot.since(mark));
+                if let Some((progress, before)) = progress.zip(before) {
                     self.moved.push(Moved {
                         link: link.clone(),
                         tasks: tasks.clone(),
                         progress,
+                        before: before.to_json(),
                     });
                 }
                 self.now.insert(url, snapshot.mark().to_json());
@@ -183,8 +188,20 @@ impl Round {
         }
     }
 
+    pub fn keep_unhandled(&self, store: &mut Store) -> Result<(), String> {
+        let mut now = self.now.clone();
+        for moved in &self.moved {
+            now.insert(moved.link.url(), moved.before.clone());
+        }
+        Self::save(store, &now)
+    }
+
     pub fn keep(&self, store: &mut Store) -> Result<(), String> {
-        let json = serde_json::to_string(&self.now).map_err(|e| e.to_string())?;
+        Self::save(store, &self.now)
+    }
+
+    fn save(store: &mut Store, now: &HashMap<String, Value>) -> Result<(), String> {
+        let json = serde_json::to_string(now).map_err(|e| e.to_string())?;
         store
             .set_setting(SEEN, Some(&json))
             .map_err(|e| format!("チェック結果を保存できませんでした: {e}"))
@@ -301,6 +318,9 @@ mod tests {
         }
         assert_eq!(moved.urls(), [URL]);
         assert_eq!(moved.tasks(), [(id, "w4n9zt".to_owned())]);
+        moved.keep_unhandled(&mut s).unwrap();
+        let again = check(&mut s, None, Ok(snapshot("2026-11-25T03:00:00Z")));
+        assert_eq!(again.urls(), [URL]);
         let failed = check(&mut s, None, Err("p2syj7".into()));
         assert!(failed.status("09:00").contains("p2syj7"));
         let same = check(&mut s, None, Ok(snapshot("2026-11-25T03:00:00Z")));
