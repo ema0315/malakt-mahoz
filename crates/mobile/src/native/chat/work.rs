@@ -3,7 +3,7 @@ use super::host;
 use crate::pc;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::tools::{RUN_SHELL, SLACK_FETCH, TERMINAL};
-use malakt_core::{bots::AiBot, lock, now_ms, view, AgentRun, Store};
+use malakt_core::{bots::AiBot, chats::files_shown, lock, now_ms, AgentRun, Store};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,17 +29,6 @@ struct Later {
     mark: String,
     text: String,
     files: Vec<Value>,
-}
-
-pub(crate) fn shown(files: &[Value]) -> Vec<Value> {
-    let row = |(n, file): (usize, &Value)| {
-        let name = file["name"].as_str().unwrap_or_default();
-        json!({
-            "n": n, "name": name, "icon": view::file_icon(name),
-            "image": file["image"] == true, "path": file["path"],
-        })
-    };
-    files.iter().enumerate().map(row).collect()
 }
 
 #[derive(Default)]
@@ -168,7 +157,7 @@ impl Work {
         rows.extend(self.later.iter().map(|one| {
             let acts = [act("now", "zap", "止めて送信"), act("cancel", "x", "取り消す")];
             let wait = json!({"icon": "clock", "text": "送信待ち", "acts": acts});
-            json!({"kind": "me", "text": one.text, "mark": one.mark, "files": shown(&one.files), "wait": wait})
+            json!({"kind": "me", "text": one.text, "mark": one.mark, "files": files_shown(&one.files), "wait": wait})
         }));
         rows
     }
@@ -234,7 +223,7 @@ pub(super) fn heard(turn: &super::Turn, ends: bool, note: Option<&str>) -> Optio
         work.text.clear();
         for one in &told {
             let row = json!({
-                "kind": "me", "text": one.text, "mark": one.mark, "files": shown(&one.files),
+                "kind": "me", "text": one.text, "mark": one.mark, "files": files_shown(&one.files),
             });
             work.past.push(row);
         }

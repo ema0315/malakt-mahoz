@@ -457,7 +457,7 @@ impl Catcher {
             match &hearing {
                 Hearing::Fits(_) => cx.notify(),
                 Hearing::Missed(caught) => {
-                    malakt_mobile::missed_notice(&db.store, caught);
+                    malakt_core::catch::missed::miss(&db.store, caught);
                 }
                 Hearing::Empty => {}
             }

@@ -107,7 +107,11 @@ impl Talking {
         for (at, item) in seen.items.iter().enumerate().skip(self.from) {
             match item {
                 Item::Files(_) => {
-                    let shown = json!(malakt_mobile::files_shown(&ai::item_json(item)["f"]));
+                    let shown = json!(malakt_core::chats::files_shown(
+                        ai::item_json(item)["f"]
+                            .as_array()
+                            .map_or(&[], Vec::as_slice)
+                    ));
                     if !seen.files_alone(at) {
                         files = shown;
                     } else if !opened {

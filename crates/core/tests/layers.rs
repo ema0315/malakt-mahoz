@@ -148,13 +148,8 @@ const PHONE: Rule = Rule {
     goes_to: "crates/core か crates/ai",
     words: &["malakt_mobile::"],
     allowed: &[
-        ("crates/app/src/ai.rs", 1),
-        ("crates/app/src/catch.rs", 1),
-        ("crates/app/src/devices.rs", 1),
         ("crates/app/src/remote.rs", 1),
-        ("crates/app/src/remote/talk.rs", 1),
         ("crates/app/src/remote/ties.rs", 1),
-        ("crates/app/src/studio.rs", 1),
     ],
 };
 
