@@ -48,7 +48,6 @@ struct StopLook: Equatable {
         a.stop == b.stop && a.name == b.name && a.icon == b.icon && a.tint == b.tint && a.ink == b.ink && a.face.map { line($0) } == b.face.map { line($0) }
     }
 
-    @available(iOS 26.0, *)
     @MainActor var image: UIImage? {
         guard let face else {
             let drawn = Art.picture(icon, 24)
@@ -546,20 +545,18 @@ struct Dock: View {
         }
     }
 
-    @ViewBuilder private var stops: some View {
+    private var stops: some View {
         let on = m.stop(of: window)
         let all = m.stops
         let rolls = m.rolls
         let drawing = rolls || m.sorting || lift.held != nil
-        if #available(iOS 26.0, *) {
-            ZStack {
-                SystemStops(stops: rolls ? all.filter { $0.face == nil } : all, on: on, hidden: drawing, tint: C.primary, now: { m.stop(of: window) }) { next in
-                    if !m.sorting { m.stop(next, window) }
-                }
-                .opacity(drawing ? 0 : 1).allowsHitTesting(!drawing)
-                if drawing { drawn(all, on) }
+        return ZStack {
+            SystemStops(stops: rolls ? all.filter { $0.face == nil } : all, on: on, hidden: drawing, tint: C.primary, now: { m.stop(of: window) }) { next in
+                if !m.sorting { m.stop(next, window) }
             }
-        } else { drawn(all, on) }
+            .opacity(drawing ? 0 : 1).allowsHitTesting(!drawing)
+            if drawing { drawn(all, on) }
+        }
     }
 
     private func drawn(_ all: [StopLook], _ on: Stop) -> some View {
@@ -693,12 +690,10 @@ private struct Pressing: ViewModifier {
     }
 }
 
-@available(iOS 26.0, *)
 private final class StopBar: UITabBar {
     override var safeAreaInsets: UIEdgeInsets { .zero }
 }
 
-@available(iOS 26.0, *)
 final class StopSlot: UIView {
     let bar: UITabBar = StopBar()
 
@@ -725,7 +720,6 @@ final class StopSlot: UIView {
     }
 }
 
-@available(iOS 26.0, *)
 private struct SystemStops: UIViewRepresentable {
     let stops: [StopLook]
     let on: Stop

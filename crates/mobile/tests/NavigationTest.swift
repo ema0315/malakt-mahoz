@@ -363,7 +363,7 @@ private let turnLimit = 120
             let last = page.convert(page.bounds, to: nil).maxY - inset
             let tag = page.accessibilityIdentifier ?? ""
             if m.layers.stack.isEmpty && !m.locked && m.window.place.kind != "terminal" && last > floor + 1 { flaw("end of \(tag) in \(name) at \(last), not \(floor)") }
-            if #available(iOS 26.0, *), inset < 1, !page.bottomEdgeEffect.isHidden { flaw("blurred end of \(tag) in \(name)") }
+            if inset < 1, !page.bottomEdgeEffect.isHidden { flaw("blurred end of \(tag) in \(name)") }
         }
     }
 
@@ -721,7 +721,7 @@ private let turnLimit = 120
         ])
         await pause(1.5)
         await wait("dock back when nothing is being typed") { docked == .tasks }
-        if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "その他"], "names of the stops") }
+        check(stops?.items?.map(\.title) == ["タスク", "bot", "その他"], "names of the stops")
     }
 
     private func spots() async -> [CGRect] {
@@ -823,7 +823,7 @@ private let turnLimit = 120
 
     private func sortNames() async throws {
         m.dock = [.bots, .tasks, .more]
-        if #available(iOS 26.0, *) { await wait("names in the new order") { stops?.items?.map(\.title) == ["bot", "タスク", "その他"] } }
+        await wait("names in the new order") { stops?.items?.map(\.title) == ["bot", "タスク", "その他"] }
     }
 
     private func sortMoves() async throws {
@@ -949,7 +949,7 @@ private let turnLimit = 120
         await choose(.bot(id))
         await wait("chat of the pinned bot \(count)") { m.window.place == Place("bot", id) && docked == .bot(id) }
         if count == 2 {
-            if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "q7xk2m", "w8dk3r", "その他"], "names of the pinned bots") }
+            check(stops?.items?.map(\.title) == ["タスク", "bot", "q7xk2m", "w8dk3r", "その他"], "names of the pinned bots")
             settled("glass of the dock with two bots")
         }
         await capture("dock-bots-\(count)")
@@ -2492,12 +2492,8 @@ private let turnLimit = 120
         let top = views(window).first { $0.accessibilityIdentifier == "browser-reload" }.map { $0.convert($0.bounds, to: window).maxY } ?? 0
         check(Look.foot == window.safeAreaInsets.bottom, "dock measured from the bottom of the screen")
         let paper = web.web.convert(web.web.bounds, to: window)
-        if #available(iOS 26.0, *) {
-            check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
-            check(paper == window.bounds && web.web.scrollView.contentInset.bottom >= Dock.height, "end of the page above the dock")
-        } else {
-            check(top > 0 && paper.minY >= top && paper.maxY <= window.bounds.maxY - Dock.height, "page between the bars")
-        }
+        check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
+        check(paper == window.bounds && web.web.scrollView.contentInset.bottom >= Dock.height, "end of the page above the dock")
     }
 
     private func browserLinks() async throws {
@@ -2713,12 +2709,12 @@ private let turnLimit = 120
     private func raised(_ view: UIView?) -> Bool { view.map { !$0.bounds.isEmpty && $0.convert($0.bounds, to: window).midY < window.bounds.maxY } ?? false }
 
     private var docked: Stop? {
-        if #available(iOS 26.0, *) { if !m.rolls && !m.sorting { return stops?.selectedItem.flatMap { item in m.stops.first { $0.stop.tag == item.accessibilityIdentifier }?.stop } } }
+        if !m.rolls && !m.sorting { return stops?.selectedItem.flatMap { item in m.stops.first { $0.stop.tag == item.accessibilityIdentifier }?.stop } }
         return m.stops.map(\.stop).first { raised(button($0.tag)) && button($0.tag)?.accessibilityTraits.contains(.selected) == true }
     }
 
     private func choose(_ stop: Stop) async {
-        guard #available(iOS 26.0, *), !m.rolls else { return await tap(stop.tag) }
+        guard !m.rolls else { return await tap(stop.tag) }
         await wait("dock") { stops != nil }
         guard let bar = stops, let item = bar.items?.first(where: { $0.accessibilityIdentifier == stop.tag }) else { return flaw("stop \(stop.tag)") }
         bar.selectedItem = item
@@ -2728,7 +2724,7 @@ private let turnLimit = 120
 
     private func settled(_ label: String) {
         let home = window.safeAreaInsets.bottom
-        if #available(iOS 26.0, *), let slot = stops?.superview as? StopSlot {
+        if let slot = stops?.superview as? StopSlot {
             let plate = slot.convert(slot.plate, to: window)
             say("Glass of the dock \(plate)")
             check(abs(plate.minX - 21) < 2 && (!m.edits || abs(window.bounds.maxX - plate.maxX - 31 - Dock.height) < 2) && abs(plate.height - Dock.height) < 2 && abs(window.bounds.maxY - plate.maxY - (22 - max(10, home) + home)) < 2, label)
@@ -2738,7 +2734,7 @@ private let turnLimit = 120
     private var places: [CGRect] {
         let bar = m.stops.compactMap { button($0.stop.tag) }.map { $0.convert($0.bounds, to: window) }
         var drawn = bar
-        if #available(iOS 26.0, *), let slot = stops?.superview as? StopSlot { drawn = [slot.convert(slot.plate, to: window)] }
+        if let slot = stops?.superview as? StopSlot { drawn = [slot.convert(slot.plate, to: window)] }
         return drawn + [button("fab")].compactMap { $0.map { $0.convert($0.bounds, to: window) } }
     }
 
@@ -2947,8 +2943,7 @@ private let turnLimit = 120
         await capture("artifact")
         let paper = view.convert(view.bounds, to: nil)
         say("Page \(paper)")
-        if #available(iOS 26.0, *) { check(abs(paper.maxY - window.bounds.maxY) < 1, "page down to the edge") }
-        else { check(abs(paper.maxY - (button("dock:tasks").map { $0.convert($0.bounds, to: nil).minY } ?? 0) + 12) < 1, "page down to the dock") }
+        check(abs(paper.maxY - window.bounds.maxY) < 1, "page down to the edge")
         check(await found(second, view), "text of the preview")
     }
 

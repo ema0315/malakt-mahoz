@@ -72,12 +72,10 @@ private struct Film: View {
             shape.fill(C.veil).overlay(shape.fill(tint ?? .clear))
         } else if inside {
             shape.fill(tint ?? C.inner)
-        } else if #available(iOS 26.0, *) {
+        } else {
             shape.fill(tint == nil ? veil : .clear)
                 .opacity(appeared ? 1 : 0)
                 .glassEffect(!appeared ? .identity : tint.map { .regular.tint($0) } ?? .regular, in: shape)
-        } else {
-            shape.fill(tint ?? veil).background(.ultraThinMaterial, in: shape)
         }
     }
 }
@@ -94,15 +92,10 @@ private struct Rim: View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         ZStack {
             if let line { shape.strokeBorder(line, lineWidth: 1) }
-            else if Look.solid || (inside && !C.deep) || (real && !tinted && Look.scene.isEmpty) { shape.strokeBorder(C.border, lineWidth: 1) }
-            else if inside || !real { shape.strokeBorder(LinearGradient(colors: C.rim, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1) }
+            else if Look.solid || (inside && !C.deep) || (!tinted && Look.scene.isEmpty) { shape.strokeBorder(C.border, lineWidth: 1) }
+            else if inside { shape.strokeBorder(LinearGradient(colors: C.rim, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1) }
         }
         .allowsHitTesting(false)
-    }
-
-    private var real: Bool {
-        if #available(iOS 26.0, *) { return true }
-        return false
     }
 }
 
@@ -248,7 +241,7 @@ extension View {
 
 extension View {
     @ViewBuilder func fades(_ shown: Bool) -> some View {
-        if #available(iOS 26.0, *), !Look.solid { environment(\.appeared, shown) } else { opacity(shown ? 1 : 0) }
+        if Look.solid { opacity(shown ? 1 : 0) } else { environment(\.appeared, shown) }
     }
 }
 
@@ -262,43 +255,6 @@ extension AnyTransition {
     static var emerge: AnyTransition { .modifier(active: Emerge(shown: false), identity: Emerge(shown: true)) }
 }
 
-private struct Fade: View {
-    let top: Bool
-    @Environment(\.look) private var look
-
-    var body: some View {
-        let _ = look
-        LinearGradient(
-            colors: [C.background.opacity(0.9), C.background.opacity(0.5), C.background.opacity(0)], startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top
-        )
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
-}
-
 extension View {
-    @ViewBuilder func bar<Bar: View>(_ edge: VerticalEdge, @ViewBuilder _ content: () -> Bar) -> some View {
-        if #available(iOS 26.0, *) { safeAreaBar(edge: edge, spacing: 0) { content() } } else {
-            safeAreaInset(edge: edge, spacing: 0) { content().background(Fade(top: edge == .top)) }
-        }
-    }
-
-    @ViewBuilder func afloat<Bar: View>(@ViewBuilder _ content: () -> Bar) -> some View {
-        if #available(iOS 26.0, *) { bar(.bottom, content) } else { modifier(Afloat(bar: content())) }
-    }
-}
-
-private struct Afloat<Bar: View>: ViewModifier {
-    let bar: Bar
-    @State private var high: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: high).allowsHitTesting(false) }
-            .overlay(alignment: .bottom) {
-                bar.background(Fade(top: false)).background(GeometryReader { room in
-                    Color.clear.onAppear { high = room.size.height }.onChange(of: room.size.height) { high = $0 }
-                })
-            }
-    }
+    func bar<Bar: View>(_ edge: VerticalEdge, @ViewBuilder _ content: () -> Bar) -> some View { safeAreaBar(edge: edge, spacing: 0) { content() } }
 }
