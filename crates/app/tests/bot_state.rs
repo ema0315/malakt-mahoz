@@ -9366,7 +9366,10 @@ fn wait_terminal(cx: &mut TestAppContext, id: u64, text: &str) {
 }
 
 #[cfg(unix)]
-fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
+const SETTLED: f64 = 0.2;
+
+#[cfg(unix)]
+fn bot_opens_two_terminals(cx: &mut TestAppContext, spot: Spot) -> (World, Here, [u64; 2]) {
     let world = start(cx);
     let sh = profile("sh", "/bin/sh");
     cx.update(|cx| {
@@ -9377,12 +9380,12 @@ fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
     world.reply(tool_reply(
         "t1",
         "terminal",
-        json!({"action": "open", "name": "q7xk2mvp", "command": "echo one-$((1+1))"}),
+        json!({"action": "open", "name": "q7xk2mvp", "command": "echo one-$((1+1))", "idle": SETTLED}),
     ));
     world.reply(tool_reply(
         "t2",
         "terminal",
-        json!({"action": "open", "name": "h3nd8wzr"}),
+        json!({"action": "open", "name": "h3nd8wzr", "idle": SETTLED}),
     ));
     world.say_back("吾輩は猫である。");
     say_here(cx, &here, "名前はまだ無い");
@@ -9418,11 +9421,24 @@ fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
         [Some(world.a.id.clone()), Some(world.a.id.clone())],
         "{spot:?}"
     );
+    (world, here, [one, two])
+}
 
+#[cfg(unix)]
+fn terminals_strip(cx: &mut TestAppContext) -> (Vec<u64>, Vec<u64>) {
+    cx.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        (terms.order(), terms.background())
+    })
+}
+
+#[cfg(unix)]
+fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
+    let (world, here, [one, two]) = bot_opens_two_terminals(cx, spot);
     world.reply(tool_reply(
         "t3",
         "terminal",
-        json!({"action": "send", "id": two, "text": "echo two-$((2+1))"}),
+        json!({"action": "send", "id": two, "text": "echo two-$((2+1))", "idle": SETTLED}),
     ));
     world.say_back("吾輩は猫である。");
     say_here(cx, &here, "名前はまだ無い");
@@ -9467,18 +9483,22 @@ fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
         second.contains("two-3") && !second.contains("one-2"),
         "{spot:?}: {second}"
     );
-    let strip = |cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            let terms = malakt_mahoz::term::shared(cx).read(cx);
-            (terms.order(), terms.background())
-        })
-    };
-    assert_eq!(strip(cx), (vec![], vec![one, two]), "{spot:?}");
+    assert_eq!(terminals_strip(cx), (vec![], vec![one, two]), "{spot:?}");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_drives_several_terminals_here,
+    drives_several_terminals_here
+);
 
+#[cfg(unix)]
+fn reuses_a_named_terminal_and_closes_another_here(cx: &mut TestAppContext, spot: Spot) {
+    let (world, here, [one, two]) = bot_opens_two_terminals(cx, spot);
+    assert_eq!(terminals_strip(cx), (vec![], vec![one, two]), "{spot:?}");
     world.reply(tool_reply(
         "t6",
         "terminal",
-        json!({"action": "open", "name": "h3nd8wzr", "command": "echo three-$((3+1))"}),
+        json!({"action": "open", "name": "h3nd8wzr", "command": "echo three-$((3+1))", "idle": SETTLED}),
     ));
     world.reply(tool_reply(
         "t7",
@@ -9497,15 +9517,14 @@ fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
         [two],
         "{spot:?}"
     );
-    assert_eq!(strip(cx), (vec![], vec![two]), "{spot:?}");
-    let one = two;
+    assert_eq!(terminals_strip(cx), (vec![], vec![two]), "{spot:?}");
     cx.update(|cx| malakt_mahoz::term::bot::pick(Some(two), cx));
-    assert_eq!(strip(cx), (vec![one], vec![]), "{spot:?}");
+    assert_eq!(terminals_strip(cx), (vec![two], vec![]), "{spot:?}");
 }
 #[cfg(unix)]
 every_place!(
-    every_place_drives_several_terminals_here,
-    drives_several_terminals_here
+    every_place_reuses_a_named_terminal_and_closes_another_here,
+    reuses_a_named_terminal_and_closes_another_here
 );
 
 fn hands_files_from_the_chat_here(cx: &mut TestAppContext, spot: Spot) {
