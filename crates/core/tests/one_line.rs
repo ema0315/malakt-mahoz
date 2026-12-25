@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -174,15 +172,28 @@ impl Repo {
 }
 
 #[test]
+fn a_coauthor_that_is_not_configured_is_stopped() {
+    let repo = Repo::new();
+    let first = repo.commit("q7xk2mvp\n\nCo-authored-by: r4ny8zqa <w2hd6tke@q7xk2mvp.example>");
+    assert!(repo.check().unwrap().contains(&first));
+}
+
+#[test]
+fn the_configured_coauthor_passes_after_the_subject() {
+    let repo = Repo::new();
+    let coauthor = "r4ny8zqa <w2hd6tke@q7xk2mvp.example>";
+    repo.commit(&format!("q7xk2mvp\n\nCo-authored-by: {coauthor}"));
+    repo.git("work", &["config", "--local", "malakt.coAuthor", coauthor]);
+    assert_eq!(repo.check(), None);
+}
+
+#[test]
 fn only_the_locally_configured_coauthor_is_allowed_after_the_subject() {
     let repo = Repo::new();
     let coauthor = "r4ny8zqa <w2hd6tke@q7xk2mvp.example>";
     let message = format!("q7xk2mvp\n\nCo-authored-by: {coauthor}");
     let first = repo.commit(&message);
-    assert!(repo.check().unwrap().contains(&first));
-
     repo.git("work", &["config", "--local", "malakt.coAuthor", coauthor]);
-    assert_eq!(repo.check(), None);
     let other = repo.commit("w2hd6tke\n\nCo-authored-by: k9fp3sjc <rv6ek3tn@q7xk2mvp.example>");
     let body = repo.commit(&format!(
         "r4ny8zqa\n\nw2hd6tke\n\nCo-authored-by: {coauthor}"

@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -28,7 +26,12 @@ fn clean(program: &str, dir: &Path) -> Command {
         .env("GIT_AUTHOR_NAME", "q7xk2mvp")
         .env("GIT_AUTHOR_EMAIL", "q7xk2mvp@zr8w3n.example")
         .env("GIT_COMMITTER_NAME", "q7xk2mvp")
-        .env("GIT_COMMITTER_EMAIL", "q7xk2mvp@zr8w3n.example");
+        .env("GIT_COMMITTER_EMAIL", "q7xk2mvp@zr8w3n.example")
+        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", "core.autocrlf")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .env("GIT_CONFIG_KEY_1", "commit.gpgsign")
+        .env("GIT_CONFIG_VALUE_1", "false");
     command
 }
 
@@ -54,8 +57,6 @@ impl Repo {
         repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn m3kq9zt() {}\n");
         repo.write("docs/q7xk2mvp.md", "m3kq9zt\n");
         repo.git(&["init", "-q", "-b", "main"]);
-        repo.git(&["config", "core.autocrlf", "false"]);
-        repo.git(&["config", "commit.gpgsign", "false"]);
         repo.commit();
         repo.git(&["checkout", "-q", "-b", "zr8w3n"]);
         repo
