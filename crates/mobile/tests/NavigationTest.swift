@@ -784,6 +784,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let tag = name == "space:" ? name + space : name
         m.window.go(Place("timer"))
         await choose(.more)
+        await wait("row of \(tag) in the menu") {
+            guard let row = touches(tag).last(where: { $0.hold != nil }) else { return false }
+            if !reachable(row) { reveal(row) }
+            return reachable(row)
+        }
         await hold(tag)
         await tap("menu:下のタブに表示")
         await wait("\(tag) on the dock") { m.dock == [.tasks, .bots, stop, .more] && m.dockKept() == m.dock }
@@ -2306,6 +2311,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func groupClosed() async throws {
         let (shell, group) = try await grouped()
         guard let waiting = shell.panes.first(where: { shell.strip.groups.first?.strings("tabs").contains($0.id) == true }) else { throw Failure("terminal in the group") }
+        (waiting as? Console)?.input = "k92cvb"
         await hold("group:\(group)")
         await tap("menu:グループを閉じる")
         check(shell.panes.count == 1 && shell.background.contains { $0 === waiting }, "closed terminal in the background")
@@ -2892,6 +2898,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let chat = try await stage("turns").text("chat")
         let bot = m.base.text("mainBotId")
         let left = m.talk(bot).id
+        await rest()
         await wait("chat of the PC with every kind of message") {
             let all = try? await m.read(screen("chats", ["q": ""]))
             return all?.rows("rows").contains { $0.selfID == chat } == true
@@ -2964,6 +2971,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await turns()
         m.settings("AiModel")
         await seek("service")
+        await wait("nothing left to read") {
+            let before = m.stamp
+            await pause(1)
+            return m.stamp == before
+        }
         let shown = m.stamp
         await tap("service")
         await tap("service:local")
@@ -2974,7 +2986,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("server-search")
         await tap("service")
         await tap("service:claude")
-        await wait("settings of the first service") { field("text:AiServer") == nil && button("effort:high") != nil }
+        await wait("settings of the first service") { m.minds[m.mindKey()]?.said.obj("service").selfID == "claude" && field("text:AiServer") == nil }
+        await seek("effort:high")
         await enter("key", "h4q9xw")
         dismissKeyboard()
         await pause(0.6)
@@ -3463,7 +3476,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         }
         func weeks() async throws -> [Record] { try await m.send(native("home"), m.profile).rows("tasks").filter { ["k9tq4z", "x2hv7c"].contains($0.text("title")) } }
         await tap("calendar-start")
-        await wait("calendar to sync") { button("calendar-sync") != nil }
+        await wait("calendar to sync") { controls().contains { $0.accessibilityIdentifier?.hasPrefix("calendar-list:") == true } }
+        check(button("calendar-sync") == nil, "nothing to sync before a workspace is chosen")
         let id = place.calendarIdentifier
         if button("calendar-list:" + id) == nil, let other = controls().compactMap(\.accessibilityIdentifier).first(where: { $0.hasPrefix("calendar-list:") }) {
             await tap(other)
