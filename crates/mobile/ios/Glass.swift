@@ -133,6 +133,7 @@ private struct Cast: View {
             }
         }
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
