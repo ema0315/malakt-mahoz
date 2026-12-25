@@ -238,13 +238,16 @@ fn local_models(url: &str, key: &str, within: Duration) -> Vec<provider::Catalog
     models.unwrap_or_default()
 }
 
-fn hosts(pcs: &[crate::pc::Pc]) -> Vec<String> {
-    let near = pcs.iter().filter_map(|pc| {
-        let mut all = pc.addresses.iter().filter(|ip| ip.is_ipv4());
-        let far = all.clone().find(|ip| crate::link::tailnet(**ip));
-        far.or_else(|| all.next()).map(ToString::to_string)
+fn computers(pcs: &[crate::pc::Pc]) -> Vec<Vec<String>> {
+    let near = pcs.iter().map(|pc| {
+        let all = pc.addresses.iter().filter(|ip| ip.is_ipv4());
+        let (far, near): (Vec<_>, Vec<_>) = all.partition(|ip| crate::link::tailnet(**ip));
+        far.into_iter()
+            .chain(near)
+            .map(ToString::to_string)
+            .collect()
     });
-    std::iter::once(local::HERE.to_owned())
+    std::iter::once(vec![local::HERE.to_owned()])
         .chain(near)
         .collect()
 }
@@ -254,17 +257,24 @@ pub(in crate::native) fn servers(s: &malakt_core::Store, v: &Values) -> Result<V
     if let Some(found) = crate::stage::servers(v) {
         return Ok(found);
     }
+    Ok(look(&computers(&crate::pc::saved(s)?), v, DETAILS))
+}
+
+fn look(computers: &[Vec<String>], v: &Values, within: Duration) -> Value {
     let url = v.get("endpoint").map(String::as_str).unwrap_or_default();
     let key = v.get("token").map(|s| s.trim()).unwrap_or_default();
-    let hosts = hosts(&crate::pc::saved(s)?);
-    let (found, result) = local(DETAILS, |probe, post| {
-        local::find(probe, post, &hosts, url, key)
+    let (found, server) = local(within, |probe, _| local::search(probe, computers, url, key));
+    let result = server.and_then(|server| {
+        local(within, |probe, post| {
+            local::listing(probe, post, server, url, key)
+        })
     });
     let used = result.as_ref().ok().map(|(server, _)| server);
-    Ok(json!({
+    json!({
         "servers": local::choices(&found, used), "url": used.map(|server| &server.base),
+        "away": used.is_some_and(|server| !server.is_here()),
         "fault": result.as_ref().err().map(|why| malakt_ai::brief(why)),
-    }))
+    })
 }
 
 fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
@@ -626,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn the_search_asks_the_phone_and_each_registered_pc_once() {
+    fn the_search_asks_the_phone_and_every_address_of_each_registered_pc() {
         let pc = |addresses: &[&str]| crate::pc::Pc {
             id: "q7xk2mvp".into(),
             name: "w8dk3r".into(),
@@ -640,7 +650,47 @@ mod tests {
             pc(&["fe80::1", "192.0.2.8"]),
             pc(&[]),
         ];
-        assert_eq!(hosts(&pcs), ["127.0.0.1", "100.101.7.9", "192.0.2.8"]);
+        let asked: [&[&str]; 4] = [
+            &["127.0.0.1"],
+            &["100.101.7.9", "192.0.2.7"],
+            &["192.0.2.8"],
+            &[],
+        ];
+        assert_eq!(computers(&pcs), asked);
+    }
+
+    #[test]
+    fn a_search_that_took_all_its_time_still_lists_the_models_of_the_server() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let place = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut silent = Vec::new();
+            for stream in listener.incoming() {
+                let stream = stream.unwrap();
+                let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+                let first = lines.next().unwrap_or_default();
+                lines.find(String::is_empty);
+                if first.contains(" /v1/models ") {
+                    let body = json!({"data": [{"id": "q7xk2mvp"}]}).to_string();
+                    let size = body.len();
+                    write!(
+                        &stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{body}"
+                    )
+                    .unwrap();
+                } else {
+                    silent.push(stream);
+                }
+            }
+        });
+        let v = Values::from([("endpoint".into(), place.clone())]);
+        let said = look(&[], &v, Duration::from_millis(500));
+        assert_eq!(
+            (&said["url"], &said["fault"]),
+            (&json!(place), &Value::Null)
+        );
+        assert_eq!(said["away"], false);
     }
 
     #[test]

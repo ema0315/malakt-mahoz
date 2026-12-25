@@ -13474,7 +13474,13 @@ fn find_local(config: &AiConfig, url: &str) -> local::Found {
     let post = move |url: &str, headers: &[(&'static str, String)], body: &Value| {
         post(url, headers, body, &|_| {})
     };
-    local::find(&*config.probe, &post, &[local::HERE.into()], url, &key)
+    local::find(
+        &*config.probe,
+        &post,
+        &[vec![local::HERE.into()]],
+        url,
+        &key,
+    )
 }
 
 type NamedModels = Vec<(String, Option<String>)>;
