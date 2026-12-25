@@ -573,6 +573,37 @@ fn an_unread_message_told_elsewhere_is_not_told_again() {
     assert!(!last.contains(&queue::unread_note(SECOND)));
 }
 
+fn tells_only_the_rewrite_made_elsewhere(sent_at: Option<i64>) {
+    let (rooms, mock, store) = rooms();
+    let mut row = json!({"k": "user", "t": SECOND, "un": true});
+    if let Some(at) = sent_at {
+        row["at"] = at.into();
+    }
+    let files = json!({"k": "files", "f": [{"name": "h3nd8w.txt"}], "at": 1});
+    let mut chat = json!({"id": CHAT, "bot": BOT, "items": [files, row], "turns": []});
+    chats::save(&mut open(&store), CHAT, &chat).unwrap();
+    rooms.state(CHAT).unwrap();
+    chat["items"][1]["t"] = REPLY.into();
+    chat["items"][1]["ed"] = true.into();
+    chats::save(&mut open(&store), CHAT, &chat).unwrap();
+    mock.answers(THIRD, reply(FIRST, &[]));
+    say(&rooms, THIRD);
+    ended(&rooms);
+    let last = mock.sent().pop().unwrap();
+    assert!(last.contains(&queue::unread_note(REPLY)));
+    assert!(!last.contains(&queue::unread_note(SECOND)));
+}
+
+#[test]
+fn an_unread_message_with_a_file_rewritten_elsewhere_is_told_only_as_rewritten() {
+    tells_only_the_rewrite_made_elsewhere(None);
+}
+
+#[test]
+fn an_unread_message_rewritten_elsewhere_is_told_only_as_rewritten() {
+    tells_only_the_rewrite_made_elsewhere(Some(1));
+}
+
 #[test]
 fn a_rewrite_is_read_with_the_row_of_its_message_among_equal_messages() {
     let (rooms, mock, _) = rooms();

@@ -441,13 +441,16 @@ impl Room {
             Some(seat) => *seat,
             None => Some(at).filter(|at| *at < rows),
         };
-        self.shown = std::mem::take(&mut self.shown)
-            .into_iter()
-            .filter_map(|(id, (first, last))| {
-                let to = seat(last)?;
-                Some((id, (to.saturating_sub(last - first), to)))
-            })
-            .collect();
+        for (id, (first, last)) in std::mem::take(&mut self.shown) {
+            let Some(to) = seat(last) else {
+                self.queue.forget_unread(id);
+                continue;
+            };
+            self.shown.insert(id, (to.saturating_sub(last - first), to));
+            if self.queue.wait_of(id) == Some(Wait::Unread) {
+                self.queue.edit(id, &said_of(&self.items[to]));
+            }
+        }
         self.marks = std::mem::take(&mut self.marks)
             .into_iter()
             .filter_map(|(at, mark)| Some((seat(at)?, mark)))

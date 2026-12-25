@@ -350,29 +350,23 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_bundle_is_received_again_from_the_start() {
+    fn a_profile_already_made_from_the_same_slip_is_received_again_from_the_start() {
         let dir = tempfile::tempdir().unwrap();
         let (data, slip) = packed(dir.path());
         let path = dir.path().join("pc-w5hk8d.sqlite3");
-        let broken = vec![0; data.len()];
-        fetch(&path, &slip, |_| {
-            Ok(json!({"data": BASE64_STANDARD.encode(&broken)}))
-        })
-        .unwrap();
         let pc = json!({"id": "m5zx82", "name": "t4hz9w", "port": 1, "addresses": [], "added": 0});
         let pc: Pc = serde_json::from_value(pc).unwrap();
-        assert_eq!(
-            make(&path, &slip, &pc).err().map(|e| e.to_string()),
-            Some(BROKEN.to_owned())
-        );
         let mut asked = Vec::new();
-        fetch(&path, &slip, |at| {
-            asked.push(at);
-            Ok(json!({"data": BASE64_STANDARD.encode(&data)}))
-        })
-        .unwrap();
-        assert_eq!(asked, [0]);
-        assert_eq!(make(&path, &slip, &pc).unwrap().name, "k92cvb");
+        for _ in 0..2 {
+            fetch(&path, &slip, |at| {
+                asked.push(at);
+                Ok(json!({"data": BASE64_STANDARD.encode(&data[at as usize..])}))
+            })
+            .unwrap();
+            assert_eq!(make(&path, &slip, &pc).unwrap().name, "k92cvb");
+            assert!(!beside(&path, BUNDLE).exists());
+        }
+        assert_eq!(asked, [0, 0]);
     }
 
     #[test]

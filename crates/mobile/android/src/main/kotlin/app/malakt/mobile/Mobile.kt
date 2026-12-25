@@ -226,6 +226,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     private var fed = ""
+    private val took = mutableMapOf<String, Long>()
 
     var nudges by mutableIntStateOf(0)
         private set
@@ -342,9 +343,11 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         var seen = 0L
         while (target == profile && !locked && base.optBoolean("feeds")) {
             try {
-                val news = hear(json("feed" to "wait", "after" to seen))
+                val news = hear(json("feed" to "wait", "after" to seen, "took" to (took[target] ?: 0L)))
                 if (target != profile || locked) return
-                for (call in news.rows("called")) answer(Answer(call.text("task"), call.text("comment"), call.text("bot")))
+                val before = took[target] ?: 0L
+                for (call in news.rows("called")) if (call.getLong("at") > before) answer(Answer(call.text("task"), call.text("comment"), call.text("bot")))
+                took[target] = maxOf(before, news.getLong("at"))
                 if (news.getLong("at") <= seen) continue
                 load()
                 seen = news.getLong("at")

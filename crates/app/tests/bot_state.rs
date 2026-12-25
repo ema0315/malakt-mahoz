@@ -7597,6 +7597,42 @@ fn the_same_bot_in_a_task_screen_pane_and_another_process_window_keeps_apart(
 }
 
 #[gpui_kit::test]
+fn a_model_chosen_for_a_profile_of_a_phone_is_saved_once(cx: &mut TestAppContext) {
+    use malakt_core::held::{away_to, Holder, LENT};
+    let _world = start(cx);
+    let owner = session(cx);
+    let holder = Holder {
+        key: "h3nd8w".into(),
+        name: "b3xv7t".into(),
+    };
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            let away = away_to(&holder).to_string();
+            let away_key = malakt_core::handover::AWAY;
+            db.store.set_setting(away_key, Some(&away)).unwrap();
+            db.store.follow_holder().unwrap();
+            db.store.set_setting(LENT, Some("1")).unwrap();
+        })
+    });
+    cx.run_until_parked();
+    let told = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = told.clone();
+    let _watch = cx.update(|cx| {
+        cx.observe(&owner, move |_, _| {
+            count.set(count.get() + 1);
+            assert!(count.get() < 100);
+        })
+    });
+    cx.update(|cx| owner.update(cx, |s, cx| s.set_model("q7xk2mvp", cx)));
+    cx.run_until_parked();
+    assert!(told.get() > 0);
+    read(cx, |s| {
+        assert_eq!(s.model(), "q7xk2mvp");
+        assert_eq!(s.error, None);
+    });
+}
+
+#[gpui_kit::test]
 fn another_process_sees_the_chosen_model_and_hands_back_its_window_state(cx: &mut TestAppContext) {
     let world = start(cx);
     let owner = session(cx);
@@ -9215,6 +9251,98 @@ fn splits_a_thread_from_a_message_here(cx: &mut TestAppContext, spot: Spot) {
 every_place!(
     every_place_splits_a_thread_from_a_message,
     splits_a_thread_from_a_message_here
+);
+
+fn wait_for_items_here(cx: &mut TestAppContext, here: &Here, count: usize) {
+    let asked = std::time::Instant::now();
+    while items_here(cx, here) != count {
+        assert!(asked.elapsed() < Duration::from_secs(2));
+        std::thread::sleep(Duration::from_millis(2));
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+    }
+}
+
+fn phone_continues_the_chat_before_its_last_reply(
+    cx: &mut TestAppContext,
+    world: &World,
+    here: &Here,
+    chat: &str,
+) {
+    use malakt_core::{chats, handover, held, talks};
+    let mut phone = Store::open(&world.db.as_ref().unwrap().1).unwrap();
+    let holder = json!({"phone": {"key": "h3nd8w", "name": "b3xv7t"}}).to_string();
+    phone.set_setting(handover::AWAY, Some(&holder)).unwrap();
+    phone.set_setting(held::LENT, Some("1")).unwrap();
+    let key = chats::key(chat);
+    let pc = phone.setting(&key).unwrap().unwrap();
+    talks::keep(&mut phone, &key, Some(&pc), &pc).unwrap();
+    let mut both: Value = serde_json::from_str(&pc).unwrap();
+    for rows in ["items", "turns"] {
+        both[rows].as_array_mut().unwrap().truncate(2);
+    }
+    let was = both.to_string();
+    let theirs = [
+        json!({"k": "user", "t": "n4rj9w", "at": 1}),
+        json!({"k": "assistant", "t": "w5hk8d"}),
+    ];
+    for rows in ["items", "turns"] {
+        both[rows].as_array_mut().unwrap().extend(theirs.clone());
+    }
+    chats::save(&mut phone, chat, &both).unwrap();
+    talks::keep(&mut phone, &key, Some(&was), &pc).unwrap();
+    for mut app in [cx.clone(), here.cx(cx)] {
+        app.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                db.changed_outside();
+                cx.notify();
+            })
+        });
+        app.run_until_parked();
+    }
+}
+
+fn keeps_a_thread_on_its_message_after_both_devices_continue_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    for (asked, reply, count) in [
+        ("吾輩は猫である", "名前はまだ無い", 2),
+        ("どこで生れたか", "とんと見当がつかぬ", 4),
+    ] {
+        world.say_back(reply);
+        say_here(cx, &here, asked);
+        wait_for_items_here(cx, &here, count);
+        wait_here(cx, &here, reply);
+    }
+    let (chat, _) = shown_here(cx, &here);
+    let thread = open_thread_here(cx, &here, ("ai-thread-open", 3usize));
+    world.say_back("何でも薄暗い");
+    say_here(cx, &thread, "じめじめした所で");
+    wait_here(cx, &thread, "何でも薄暗い");
+    wait_for_the_last_reply_here(cx, &here, 3);
+    let (thread_chat, _) = shown_here(cx, &thread);
+    click_here(cx, &here, "ai-thread-close");
+    here.cx(cx).executor().advance_clock(Duration::from_secs(1));
+    here.cx(cx).run_until_parked();
+
+    phone_continues_the_chat_before_its_last_reply(cx, &world, &here, &chat);
+    wait_for_items_here(cx, &here, 6);
+    wait_for_the_last_reply_here(cx, &here, 5);
+    assert!(
+        !found_here(cx, &here, ("ai-thread-chip", 3usize)),
+        "{spot:?}"
+    );
+    let again = open_thread_here(cx, &here, ("ai-thread-chip", 5usize));
+    assert_eq!(shown_here(cx, &again).0, thread_chat, "{spot:?}");
+    assert_eq!(items_here(cx, &again), 2, "{spot:?}");
+    assert_eq!(read(cx, |s| s.threads.len()), 1, "{spot:?}");
+}
+every_place!(
+    every_place_keeps_a_thread_on_its_message_after_both_devices_continue,
+    keeps_a_thread_on_its_message_after_both_devices_continue_here
 );
 
 #[gpui_kit::test]

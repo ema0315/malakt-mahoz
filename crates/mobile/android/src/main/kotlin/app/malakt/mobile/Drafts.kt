@@ -30,6 +30,16 @@ class Drafts(private val folder: File) {
         this["about:$key"] = if (about.isEmpty()) "" else JSONArray(about).toString()
     }
 
+    fun move(from: String, to: String) {
+        val text = this[from]
+        val links = about(from)
+        if (from == to || (text.isEmpty() && links.isEmpty())) return
+        this[from] = ""
+        hold(from, emptyList())
+        hold(to, (links + about(to)).distinctBy { it.text("url") })
+        this[to] = listOf(text, this[to]).filter { it.isNotEmpty() }.joinToString("\n")
+    }
+
     fun load(profile: String) {
         this.profile = profile
         kept.clear()

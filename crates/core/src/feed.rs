@@ -19,11 +19,12 @@ use crate::snapshot::{
 use crate::talks::{chat_of, is_talk, with_current, without_current};
 use crate::{roots, Error, Result, Store};
 
-const LEFT_OUT: [&str; 7] = [
+const LEFT_OUT: [&str; 8] = [
     "access_keys",
     "client_certs",
     "import_keys",
     "outbox",
+    "outbox_packed",
     "phones",
     "task_log",
     "tickets",
@@ -373,6 +374,7 @@ pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
             roots::seat(&tx, &touched, threads.as_deref())?;
         }
     }
+    crate::edits::untangle_waiting(&tx)?;
     tx.commit()?;
     Ok(())
 }

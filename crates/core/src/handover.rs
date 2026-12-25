@@ -322,6 +322,7 @@ pub fn pack(path: &Path, out: &Path, name: &str, plugins: &[PathBuf]) -> Result<
     }
     conn.execute("DELETE FROM phones", [])?;
     conn.execute("DELETE FROM outbox", [])?;
+    conn.execute("DELETE FROM outbox_packed", [])?;
     set(&conn, TERM, &term.to_string())?;
     take_in(&conn, path, plugins)?;
     conn.execute_batch("VACUUM")?;

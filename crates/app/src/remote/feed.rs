@@ -52,12 +52,17 @@ impl Shown {
     }
 }
 
+fn takes_edits(ask: &Value) -> bool {
+    ask["edits"] == true && ask["form"].as_u64().is_some_and(|form| form >= edits::FORM)
+}
+
 #[derive(Default)]
 pub(super) struct Feed {
     line: Option<u64>,
     pieces: HashMap<u64, Vec<u8>>,
     batch: Arc<Mutex<Vec<u8>>>,
     moving: bool,
+    refused: bool,
     signal: Option<Signal>,
     turn: u64,
 }
@@ -75,7 +80,9 @@ impl Remote {
         let store = &self.db.read(cx).store;
         let away = store.holder().is_ok_and(|holder| holder.is_some());
         let line = self.feed.line.and_then(|line| self.lines.get(&line));
-        if let Some(line) = line.filter(|_| store.unsent().unwrap_or_default()) {
+        if let Some(line) =
+            line.filter(|_| !self.feed.refused && store.unsent().unwrap_or_default())
+        {
             line.say(&json!({"event": "edited"}));
         }
         let shown = away.then(|| Shown {
@@ -214,18 +221,24 @@ impl Remote {
             "begin" => {
                 self.feed.line = Some(line.id);
                 self.feed.pieces.remove(&line.id);
+                self.feed.refused = false;
                 self.feed_moves(cx);
-                self.lend(ask["edits"] == true, cx);
+                let edits = takes_edits(&ask);
+                self.lend(edits, cx);
                 std::thread::spawn(move || {
                     let have = feed::have(&path).map_err(|e| e.to_string());
-                    line.answer(&ask, have.map(|have| json!({"have": have, "edits": true})));
+                    line.answer(&ask, have.map(|have| json!({"have": have, "edits": edits})));
                 });
             }
             "edits" => {
-                self.feed_moves(cx);
                 if let Some(why) = ask["refused"].as_str() {
+                    self.feed.refused = true;
+                    self.feed_moves(cx);
                     self.fail(format!("スマホに保存できませんでした: {why}"), cx);
+                    line.answer(&ask, Ok(json!({})));
+                    return Ok(());
                 }
+                self.feed_moves(cx);
                 let batch = self.feed.batch.clone();
                 std::thread::spawn(move || {
                     let next = edits::next(&path, ask["heard"].as_str());
@@ -282,6 +295,15 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn a_phone_that_cannot_read_the_edits_is_not_sent_them() {
+        let ask = |form: Value| json!({"edits": true, "form": form});
+        assert!(!takes_edits(&json!({"edits": true})));
+        assert!(!takes_edits(&ask(json!(edits::FORM - 1))));
+        assert!(takes_edits(&ask(json!(edits::FORM))));
+        assert!(takes_edits(&ask(json!(edits::FORM + 1))));
+    }
 
     #[::core::prelude::v1::test]
     fn the_arrow_tells_the_state_and_when_it_was_last_in_sync() {

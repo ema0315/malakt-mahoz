@@ -75,6 +75,7 @@ private let earlierKeys: [String: String] = [
     private(set) lazy var accounts = Accounts(self)
     private var following: Task<Void, Never>?
     private var fed = ""
+    private var took: [String: Int] = [:]
     var finishing = ""
     private(set) lazy var taker = Taker(self)
     var offered = 0
@@ -354,9 +355,10 @@ private let earlierKeys: [String: String] = [
         var seen = 0
         while target == profile, !locked, base.flag("feeds") {
             do {
-                let news = try await hear(json(["feed": "wait", "after": seen]))
+                let news = try await hear(json(["feed": "wait", "after": seen, "took": took[target] ?? 0]))
                 guard target == profile, !locked else { return }
-                for call in news.rows("called") { answer(Answer(task: call.text("task"), comment: call.text("comment"), bot: call.text("bot"))) }
+                for call in news.rows("called") where call.int("at") > took[target] ?? 0 { answer(Answer(task: call.text("task"), comment: call.text("comment"), bot: call.text("bot"))) }
+                took[target] = max(took[target] ?? 0, news.int("at"))
                 guard news.int("at") > seen else { continue }
                 try await load()
                 seen = news.int("at")
