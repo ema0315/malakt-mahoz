@@ -3418,11 +3418,10 @@ fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
         })
     };
     let settle = |cx: &mut TestAppContext| {
-        for _ in 0..200 {
+        keep_looking(Duration::from_millis(200), || {
             cx.run_until_parked();
             here.cx(cx).run_until_parked();
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        });
     };
     let shown = |cx: &mut TestAppContext| {
         cx.executor()
@@ -8980,6 +8979,12 @@ fn splits_a_thread_from_a_message_here(cx: &mut TestAppContext, spot: Spot) {
     on.executor()
         .advance_clock(std::time::Duration::from_secs(1));
     on.run_until_parked();
+    let answered = std::time::Instant::now();
+    while !found_here(cx, &here, ("ai-thread-last", row)) {
+        assert!(answered.elapsed() < Duration::from_secs(2), "{spot:?}");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(2));
+    }
     assert!(found_here(cx, &here, ("ai-thread-chip", row)), "{spot:?}");
     assert!(found_here(cx, &here, ("ai-thread-count", row)), "{spot:?}");
     assert!(found_here(cx, &here, ("ai-thread-last", row)), "{spot:?}");
@@ -9940,11 +9945,10 @@ fn continues_the_cli(cx: &mut TestAppContext, spot: Spot, from_reply: bool) {
     let first = cx.update(|cx| terms.read(cx).active_tab().map(|tab| tab.id));
     if from_reply {
         click_here(cx, &here, chip);
-        for _ in 0..100 {
+        keep_looking(Duration::from_millis(500), || {
             cx.run_until_parked();
             on.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        });
         assert_eq!(cx.update(|cx| terms.read(cx).tabs.len()), 1, "{spot:?}");
         assert_eq!(
             cx.update(|cx| terms.read(cx).active_tab().map(|tab| tab.id)),

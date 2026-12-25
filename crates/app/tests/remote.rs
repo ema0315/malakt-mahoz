@@ -90,10 +90,19 @@ fn start_unlocked(cx: &mut TestAppContext, store: Store, keys: Arc<dyn KeyStore>
     cx.run_until_parked();
 }
 
-fn step(cx: &mut TestAppContext) {
+fn step(cx: &mut TestAppContext) -> Duration {
     cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_millis(20));
-    std::thread::sleep(Duration::from_millis(4));
+    let slept = sleep_and_measure(Duration::from_millis(4));
+    let passed = (slept * 5).clamp(Duration::from_millis(20), Duration::from_millis(100));
+    cx.executor().advance_clock(passed);
+    passed
+}
+
+fn let_pass(cx: &mut TestAppContext, time: Duration) {
+    let mut passed = Duration::ZERO;
+    while passed < time {
+        passed += step(cx);
+    }
 }
 
 fn until(cx: &mut TestAppContext, what: &str, mut f: impl FnMut(&mut TestAppContext) -> bool) {
@@ -456,9 +465,7 @@ fn a_terminal_closed_on_the_pc_leaves_the_list_of_a_phone_that_connected_again(
     let opens = |cx: &mut TestAppContext| {
         let made = cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.open(None, None, cx)));
         made.unwrap();
-        for _ in 0..40 {
-            step(cx);
-        }
+        let_pass(cx, Duration::from_millis(800));
     };
     let closes = |cx: &mut TestAppContext| {
         cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.close_all(cx)));
@@ -1008,9 +1015,7 @@ fn a_stopped_command_ends(cx: &mut TestAppContext) {
     let bot = Bot::joined(cx);
     let args = json!({"command": "echo g7; sleep 600"});
     let answer = bot.guest.send(tool("c2", "run_shell", args)).unwrap();
-    for _ in 0..40 {
-        step(cx);
-    }
+    let_pass(cx, Duration::from_millis(800));
     assert!(answer.try_recv().is_err());
     let _ = bot.guest.send(json!({"do": "stop", "call": "c2"}));
     assert_ne!(said(cx, "止まる", &answer).unwrap()["code"], 0);
@@ -2624,13 +2629,9 @@ fn the_phone_shows_why_the_pc_cannot_reach_a_local_server(cx: &mut TestAppContex
         let said = phone.ask(cx, list.clone()).unwrap();
         assert_eq!(ids(&said), all);
     }
-    for _ in 0..50 {
-        step(cx);
-    }
+    let_pass(cx, Duration::from_millis(1000));
     let before = *asked.lock().unwrap();
-    for _ in 0..50 {
-        step(cx);
-    }
+    let_pass(cx, Duration::from_millis(1000));
     assert_eq!(*asked.lock().unwrap(), before);
     *trusted.lock().unwrap() = false;
     let said = phone.ask(cx, list).unwrap();
@@ -3009,9 +3010,7 @@ fn a_command_of_the_phone_goes_on_while_the_pc_is_locked(cx: &mut TestAppContext
     let bot = Bot::joined(cx);
     let (pid, answer) = bot.starts_a_long_command(cx, "c5");
     lock(cx);
-    for _ in 0..40 {
-        step(cx);
-    }
+    let_pass(cx, Duration::from_millis(800));
     assert!(answer.try_recv().is_err());
     assert!(runs(&pid));
     let _ = bot.guest.send(json!({"do": "stop", "call": "c5"}));
@@ -3809,9 +3808,7 @@ fn a_locked_pc_keeps_the_result_of_a_command_from_a_terminal_until_it_is_unlocke
     let told = here.hears(cx, "断られる", |said| said["id"] == 100);
     assert_eq!(told["error"], "PC がロックされています");
     std::fs::write(&go, "").unwrap();
-    for _ in 0..40 {
-        step(cx);
-    }
+    let_pass(cx, Duration::from_millis(800));
     assert!(here
         .said
         .try_iter()
