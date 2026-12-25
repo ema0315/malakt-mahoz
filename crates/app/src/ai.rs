@@ -2590,7 +2590,11 @@ impl Session {
         if self.ask_owner(cx, || Cmd::ParallelToQueued { ix }) {
             return;
         }
+        let origin = self.parallel.get(ix).map(|p| p.origin.clone());
         self.branch_back(ix, cx);
+        if let Some(origin) = origin {
+            self.follow_room(&origin, cx);
+        }
     }
 
     fn parallel_back(&mut self, ix: usize, cx: &mut Context<Self>) {

@@ -9470,7 +9470,7 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     let sent = world.sent();
     assert_eq!(sent.len(), 4);
     let system = sent[0].2["system"][0]["text"].as_str().unwrap();
-    assert!(system.contains("「たば」という名前"), "{system}");
+    assert!(system.contains("「t7xq3hvk」という名前"), "{system}");
     let first = sent[0].2["messages"][0]["content"][0]["text"]
         .as_str()
         .unwrap()
@@ -12429,7 +12429,7 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     let sent = world.sent();
     assert_eq!(sent.len(), 3);
     let system = sent[1].2["system"][0]["text"].as_str().unwrap();
-    assert!(system.contains("「たば」という名前"), "{system}");
+    assert!(system.contains("「t7xq3hvk」という名前"), "{system}");
     assert!(system.contains("かったから"), "{system}");
     let theirs = sent[1].2["messages"].to_string();
     assert!(theirs.contains("食うという話であるし"), "{theirs}");
