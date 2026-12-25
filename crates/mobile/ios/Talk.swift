@@ -56,7 +56,10 @@ struct Branch: Equatable {
     private var edits: [Rewrite] = []
     @Published private(set) var reacted: [String] = []
     @Published var writing = ""
-    @Published var about: [Record] = []
+    var about: [Record] {
+        get { m.drafts.about(draft) }
+        set { m.drafts.hold(draft, newValue) }
+    }
     @Published var opened: [Int] = []
     @Published private(set) var pick: Record
     private var workspace = ""
@@ -364,7 +367,7 @@ struct Branch: Equatable {
                 do { try Drafts.restore(target, draft, message) } catch { m.fail("書きかけの文を残せませんでした") }
                 return
             }
-            about += kept
+            hold(about: kept)
             putBack([text])
             hold(parts)
         }) { message }
@@ -603,9 +606,14 @@ struct Branch: Equatable {
     }
 
     private func carry(_ from: String) {
-        guard draft != from, !m.drafts[from].isEmpty, m.windows.contains(where: { m.talks["\($0.key).\(bot)"] === self }) else { return }
+        let links = m.drafts.about(from)
+        guard draft != from, !m.drafts[from].isEmpty || !links.isEmpty, m.windows.contains(where: { m.talks["\($0.key).\(bot)"] === self }) else { return }
         let text = m.drafts[from]
         m.drafts[from] = ""
+        m.drafts.hold(from, [])
+        let own = about
+        about = links
+        hold(about: own)
         putBack([text])
     }
 
@@ -625,6 +633,7 @@ struct Branch: Equatable {
         if !m.mirrored {
             values.merge(try asking()) { _, next in next }
             for name in ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"] { values[name] = "true" }
+            values["bots"] = line(m.ownChoices())
         }
         values["message"] = original.maybe("edit")?.text("text") ?? sent
         if m.mirrored || !pc.isEmpty { values["pcSecret"] = m.pcSecret() }
@@ -835,9 +844,10 @@ extension Mobile {
     }
 
     func carry(_ link: String, _ own: String) {
+        let talk = self.talk(own)
         run { [self] in
             let said = try await read(screen("carried", ["text": link]))
-            talk(own).hold(about: said.rows("about"))
+            talk.hold(about: said.rows("about"))
         }
     }
 

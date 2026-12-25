@@ -698,7 +698,9 @@ fn news(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
     let mut home = Store::open(path.with_file_name(HOME))?;
     let key = format!("mobile.news.{}", far.pc.id);
     let after = home.setting(&key)?;
-    ask["after"] = json!(after.as_deref().and_then(|at| at.parse::<i64>().ok()));
+    ask["after"] = json!(after
+        .as_deref()
+        .and_then(|told| serde_json::from_str::<native::Told>(told).ok()));
     let input = ask.to_string();
     let Ok(said) = pass(path, far, ask, &input) else {
         return Ok(json!({"news": []}));

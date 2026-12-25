@@ -19,6 +19,7 @@ pub(super) mod agent;
 pub(crate) mod answer;
 pub(super) mod attached;
 pub(crate) mod layers;
+mod peers;
 pub(super) mod usage;
 pub(crate) mod work;
 
@@ -877,6 +878,7 @@ struct Did {
     reacted: Vec<String>,
     options: Vec<String>,
     log: Vec<Value>,
+    peers: Option<peers::Peers>,
 }
 
 fn reading_tools(s: &Store, read: bool, extra: bool) -> Result<Vec<Value>> {
@@ -910,6 +912,7 @@ pub(crate) fn every_tool(s: &Store) -> Result<Vec<Value>> {
             .map(|t| json!({"name":t.name,"inputSchema":t.schema})),
     );
     tools.extend(app_tools::choice_definition());
+    tools.extend(peers::definition());
     Ok(tools)
 }
 
@@ -950,6 +953,9 @@ fn with_tools(
     if let Some(tool) = app_tools::choice_definition().filter(|_| given) {
         guides.push(format!("選択肢を出すときは、返事の文のあとの行に {{\"tool\":名前,\"args\":引数}} の JSON オブジェクトを書いてください。これを返すと返答は終わります。{tool}"));
     }
+    if let Some(tool) = peers::definition().filter(|_| did.peers.is_some()) {
+        guides.push(format!("ほかの bot に送るときは、{{\"tool\":名前,\"args\":引数}} の JSON オブジェクトだけを返してください。{tool}"));
+    }
     if !guides.is_empty() {
         guides.push(malakt_ai::tools::CARRY_OUT.into());
     }
@@ -966,7 +972,7 @@ fn with_tools(
             let messages = payload["messages"].as_array_mut();
             messages
                 .context("会話を読めませんでした。会話を開き直してください")?
-                .extend(asked_by_user(s, &told));
+                .extend(asked_by_user(s, &told)?);
         }
         let reply = send(payload)?;
         if let Some(call) = work::asked(&reply).filter(|call| call["tool"] == reactions::TOOL) {
@@ -1010,6 +1016,21 @@ fn with_tools(
                     continue;
                 }
             }
+        }
+        let call = work::asked(&reply).filter(|call| call["tool"] == malakt_ai::peers::ASK_BOT);
+        if let Some((peers, call)) = did.peers.as_ref().zip(call) {
+            let turn = did.turn.as_ref().context(STOPPED)?;
+            let asked = peers.ask(s, turn, &call["args"])?;
+            did.log.extend(asked.rows);
+            turn.check()?;
+            let text = asked.output.to_string();
+            let text = malakt_ai::clip_tail(&text, malakt_ai::MAX_TOOL_OUTPUT_CHARS);
+            let messages = payload["messages"]
+                .as_array_mut()
+                .context("会話を読めませんでした。会話を開き直してください")?;
+            messages.push(json!({"role":"assistant","content":reply}));
+            messages.push(json!({"role":"user","content":format!("{TOOL_RESULT}{text}")}));
+            continue;
         }
         if let Some((pc, call)) = pc.as_mut().zip(work::asked(&reply)) {
             let name = call["tool"].as_str().unwrap_or_default();
@@ -1128,6 +1149,8 @@ impl Given<'_> {
             gh::told(&gh::run(s, &gh::words(&args)?, input, self.values)?)
         } else if crate::manifest::split_tool_name(name).is_some() {
             crate::plugins::invoke(s, name, &args, true)?
+        } else if name == jobs::CHECK {
+            jobs::check_now(s, self.values)?
         } else if app_tools::reads(name) {
             let mut now = app_tools::read(s, name, &args)?;
             if name == "get_ai_settings" {
@@ -1306,9 +1329,14 @@ pub(super) fn answer(
     agent: &ureq::Agent,
 ) -> Result<Value> {
     let place = agent::Place::of(s, &v)?;
-    answer::answer(s, comment, bot, &v, |values, payload| {
-        complete(place.as_ref(), agent, values, payload, None)
-    })
+    answer::answer(
+        s,
+        comment,
+        bot,
+        &v,
+        Some(&talks(agent)),
+        |values, payload| complete(place.as_ref(), agent, values, payload, None),
+    )
 }
 
 pub(super) fn alone(
@@ -1319,15 +1347,21 @@ pub(super) fn alone(
     agent: &ureq::Agent,
 ) -> Result<Value> {
     let place = agent::Place::of(s, v)?;
-    answer::alone(s, original, v, message, |values, payload| {
-        complete(place.as_ref(), agent, values, payload, None)
-    })
+    answer::alone(
+        s,
+        original,
+        v,
+        message,
+        Some(&talks(agent)),
+        |values, payload| complete(place.as_ref(), agent, values, payload, None),
+    )
 }
 
 pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
     let place = agent::Place::of(s, &v)?;
     let id = original["id"].as_str().unwrap_or_default().to_owned();
-    respond(s, original, v, |values, payload| {
+    let talks = talks(agent);
+    respond_with(s, original, v, Some(&talks), |values, payload| {
         let turn = Turn::now(&id).context(STOPPED)?;
         if agent::is_agent(values) {
             return complete(place.as_ref(), agent, values, payload, Some(&turn));
@@ -1367,9 +1401,21 @@ fn said_by_user(told: &[work::Told]) -> impl Iterator<Item = Value> + '_ {
         .flat_map(|one| attached::items(&one.text, &one.files))
 }
 
-fn asked_by_user<'a>(s: &'a Store, told: &'a [work::Told]) -> impl Iterator<Item = Value> + 'a {
+fn with_carried(s: &mut Store, text: &str) -> Result<String> {
+    let mut asked = text.to_owned();
+    for one in malakt_core::carried::find(s, text) {
+        asked.push_str(&tools::carried_context(s, &one).map_err(anyhow::Error::msg)?);
+    }
+    Ok(asked)
+}
+
+fn asked_by_user(s: &mut Store, told: &[work::Told]) -> Result<Vec<Value>> {
     told.iter()
-        .map(|one| attached::asked(s, &one.text, &one.files))
+        .map(|one| {
+            let asked = with_carried(s, &one.text)?;
+            Ok(attached::asked(s, &asked, &one.files))
+        })
+        .collect()
 }
 
 fn recent(before: &[Value], message: &str) -> Vec<String> {
@@ -1393,10 +1439,26 @@ fn ran(log: &mut Vec<Value>, pc: &mut Option<work::Runner>) {
     log.extend(items.into_iter().flatten());
 }
 
+#[cfg(test)]
 fn respond(
     s: &mut Store,
     original: Value,
+    v: Values,
+    send: impl FnMut(&Values, &Value) -> Result<String>,
+) -> Result<Value> {
+    respond_with(s, original, v, None, send)
+}
+
+fn talks(agent: &ureq::Agent) -> peers::Talks {
+    let agent = agent.clone();
+    Arc::new(move |s, original, v, message| alone(s, original, v, message, &agent))
+}
+
+fn respond_with(
+    s: &mut Store,
+    original: Value,
     mut v: Values,
+    talks: Option<&peers::Talks>,
     mut send: impl FnMut(&Values, &Value) -> Result<String>,
 ) -> Result<Value> {
     let mut original = original;
@@ -1465,10 +1527,7 @@ fn respond(
     let workspace = original["workspace"].as_str();
     let routine = original["routine"].as_str();
     let mut messages = Vec::new();
-    let mut asked = v["message"].clone();
-    for one in malakt_core::carried::find(s, &v["message"]) {
-        asked.push_str(&tools::carried_context(s, &one).map_err(anyhow::Error::msg)?);
-    }
+    let mut asked = with_carried(s, &v["message"])?;
     if v["include"] == "true" {
         let app = tools::app_prompt_with(crate::data_tools::known);
         let told = format!("{app}{}", tools::bot_prompt(&actor));
@@ -1510,6 +1569,10 @@ fn respond(
         asked.push_str("\n\n");
         asked.push_str(&notes);
     }
+    if let Some(note) = v.get(peers::NOTE) {
+        asked.push_str("\n\n");
+        asked.push_str(note);
+    }
     if let Some(runs) = work::runs_note(&v, &before) {
         asked.push_str("\n\n");
         asked.push_str(&runs);
@@ -1543,12 +1606,26 @@ fn respond(
         added = attached::items(&v["message"], &files);
         if let Some(said) = added.last_mut().filter(|said| said["k"] == "user") {
             said["said"] = original["shown"].clone();
+            if original["from"].is_string() {
+                said["from"] = original["from"].clone();
+            }
         }
     }
     let base = before.len() + added.len();
     work::begins(&turn, recent(&before, &v["message"]), base);
+    let words = follow.is_none() && !hears && v.get("unattended").is_none_or(|v| v != "true");
+    let user = v.get(peers::USER).cloned();
+    let user = user.or_else(|| words.then(|| v["message"].clone()));
+    let peers = talks.map(|talks| peers::Peers {
+        talks: talks.clone(),
+        bot: actor.clone(),
+        workspace: workspace.map(str::to_owned),
+        values: v.clone(),
+        user,
+    });
     let mut did = Did {
         turn: Some(turn.clone()),
+        peers,
         ..Did::default()
     };
     let mut log = Vec::new();
@@ -1611,7 +1688,7 @@ fn respond(
             }
             log.extend(said_by_user(&heard.told));
             work::logged(&turn, log.len());
-            messages.extend(asked_by_user(s, &heard.told));
+            messages.extend(asked_by_user(s, &heard.told)?);
             continue;
         }
         match answered {
@@ -1766,6 +1843,23 @@ mod tests {
 
     fn index(s: &Store) -> Result<Value> {
         Ok(serde_json::from_str(&s.setting(chats::INDEX)?.unwrap())?)
+    }
+
+    #[test]
+    fn what_is_attached_while_the_bot_answers_reaches_it() {
+        let mut s = Store::open_in_memory().unwrap();
+        let space = s.create_workspace(None, "q7xk2m").unwrap();
+        let link = format!("malakt-mahoz://workspace/{}", space.id);
+        let told = [work::Told {
+            text: format!("[q7xk2m]({link})\nh8mk45"),
+            files: Vec::new(),
+            kept: true,
+        }];
+        let asked = asked_by_user(&mut s, &told).unwrap();
+        let content = asked[0]["content"].as_str().unwrap();
+        assert!(content.starts_with(&told[0].text));
+        assert!(content.contains("[添えたワークスペース「q7xk2m」]\n{"));
+        assert_eq!(said_by_user(&told).count(), 0);
     }
 
     #[test]
