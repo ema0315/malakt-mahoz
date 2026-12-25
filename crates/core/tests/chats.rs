@@ -173,3 +173,48 @@ fn deleting_a_chat_takes_its_threads_with_it() {
     let index = chats::index(&s).unwrap();
     assert_eq!((index.current, index.chats.len()), (None, 1));
 }
+
+#[test]
+fn chats_are_the_same_after_the_store_is_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m5zx82");
+    let chat = json!({"id": "q7xk2m", "turns": [{"k": "user", "t": "吾輩は猫である。"}]});
+    let mut s = Store::open(&path).unwrap();
+    s.set_setting("ai.chats", Some(&index_on_pc().to_string()))
+        .unwrap();
+    chats::save(&mut s, "q7xk2m", &chat).unwrap();
+    drop(s);
+    for _ in 0..2 {
+        let s = Store::open(&path).unwrap();
+        chats::index(&s).unwrap();
+        chats::threads(&s).unwrap();
+        assert_eq!(chats::load(&s, "q7xk2m").unwrap(), Some(chat.clone()));
+        assert_eq!(read(&s, "ai.chats"), index_on_pc());
+        assert_eq!(s.setting("ai.threads").unwrap(), None);
+    }
+}
+
+#[test]
+fn a_chat_that_goes_on_keeps_what_another_window_saved_since() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m5zx82");
+    let row = |id: &str, bot: &str, updated| Row {
+        id: id.into(),
+        title: id.into(),
+        bot: Some(bot.into()),
+        updated,
+        ..Row::default()
+    };
+    let mut here = Store::open(&path).unwrap();
+    let mut there = Store::open(&path).unwrap();
+    chats::touch(&mut here, row("q7xk2m", "b8nq3v", 1)).unwrap();
+    assert_eq!(chats::index(&here).unwrap().chats.len(), 1);
+    chats::touch(&mut there, row("p3v8rk", "c5drx9", 2)).unwrap();
+    chats::touch(&mut here, row("q7xk2m", "b8nq3v", 3)).unwrap();
+    let index = chats::index(&there).unwrap();
+    let told = index.chats.iter().map(|c| (&*c.id, c.bot.as_deref()));
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [("q7xk2m", Some("b8nq3v")), ("p3v8rk", Some("c5drx9"))]
+    );
+}
