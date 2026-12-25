@@ -14,7 +14,7 @@ use crate::ai::{Choice, Session};
 
 pub type PickChoice = Rc<dyn Fn(Option<Choice>, &mut App)>;
 
-pub type SetUp = Rc<dyn Fn(Provider, &mut Window, &mut App)>;
+pub type SetUp = Rc<dyn Fn(Provider, Option<String>, &mut App)>;
 
 pub type Names = [&'static str; 6];
 
@@ -81,9 +81,9 @@ pub fn buttons(
                                     .test_support()
                             })
                             .checked(checked)
-                            .on_click(move |_, window, cx| {
+                            .on_click(move |_, _, cx| {
                                 if !set {
-                                    set_up(provider, window, cx)
+                                    set_up(provider, to.shell.clone(), cx)
                                 } else if !checked {
                                     pick(Some(to.clone()), cx)
                                 }

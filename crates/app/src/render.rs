@@ -8979,7 +8979,7 @@ impl MainView {
         all.extend(crate::app_look_view::settings(list, cx));
         all.extend(crate::prefs_view::settings(list));
         for row_kind in crate::ai_settings::AiRow::ALL {
-            if !row_kind.shown(cx) {
+            if !row_kind.shown_for(self.ai_settings.read(cx).picked().read(cx), cx) {
                 continue;
             }
             let section = match row_kind.group() {

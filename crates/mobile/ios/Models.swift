@@ -395,7 +395,7 @@ extension Mobile {
                 listModels(next)
                 return
             }
-            if standard.isEmpty || wanted == id || standard == id {
+            if standard.isEmpty && fitting != id || wanted == id || standard == id {
                 try stand(next)
                 wanted = ""
             } else {

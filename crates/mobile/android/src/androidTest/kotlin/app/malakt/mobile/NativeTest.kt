@@ -1833,6 +1833,28 @@ open class NativeTest : Screens() {
         assertEquals(kept, Seat(m).served().id to m.talk(bot).seat.served().id)
     }
 
+    @Test fun savingTheKeyOfAnUnsetServiceKeepsTheStandardOne() {
+        on { m.stand(null) }
+        val kept = Seat(m).served().id
+        on { settings("AiModel") }
+        tap("service")
+        type("pick-search", "Gemini")
+        tap("service:gemini")
+        until { m.fitting == "gemini" && shown("key") }
+        type("key", "h4q9xw")
+        tap("key-save")
+        until { !m.unset("gemini") }
+        assertEquals("" to kept, m.standard to Seat(m).served().id)
+        tap("service")
+        type("pick-search", "Gemini")
+        tap("service:gemini")
+        until { m.standard == "gemini" && Seat(m).served().id == "gemini" }
+        on {
+            m.dropKey(Seat(m).served())
+            m.stand(null)
+        }
+    }
+
     @Test fun updatesShowTheVersionAndTheSwitchIsKept() {
         open("Update", "app-version")
         ui.onNodeWithTag("app-version", true).assertTextEquals(m.base.obj("jobs").text("version"))
