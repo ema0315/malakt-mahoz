@@ -74,6 +74,8 @@ final class FingerTest: XCTestCase {
         }
     }
 
+    @MainActor private func slidIn(_ thing: XCUIElement) -> Bool { thing.exists && thing.frame.width > 0 && thing.frame.maxX <= app.frame.maxX }
+
     @MainActor private func fromTheEdge() { drag(CGVector(dx: 0.004, dy: 0.5), CGVector(dx: 0.8, dy: 0.5)) }
 
     @MainActor private func pullRight() { drag(CGVector(dx: 0.3, dy: 0.5), CGVector(dx: 0.9, dy: 0.52)) }
@@ -153,7 +155,13 @@ final class FingerTest: XCTestCase {
         let name = app.staticTexts["吾輩は猫である。"].firstMatch
         wait("name of the task kept by the close") { name.exists && name.isHittable }
         (name.exists ? name : row).tap()
-        wait("task") { thing("detail-close").exists && thing("detail-close").isHittable }
+        let close = thing("detail-close")
+        wait("task") { slidIn(close) }
+        say("close button of the task hittable \(close.exists && close.isHittable)")
+        if close.exists { close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        wait("task closed by the button") { !close.exists && row.exists && row.isHittable }
+        (name.exists ? name : row).tap()
+        wait("task again") { slidIn(close) }
         up()
         up()
         down()
@@ -280,8 +288,9 @@ final class FingerTest: XCTestCase {
         wait("end of the long chat") { thing("message").exists && !thing("to-bottom").exists }
         down()
         wait("button away from the end") { thing("to-bottom").exists && thing("to-bottom").isHittable }
+        say("button to the end \(thing("to-bottom").frame)")
         for _ in 0..<6 where thing("to-bottom").exists {
-            up()
+            drag(CGVector(dx: 0.25, dy: 0.6), CGVector(dx: 0.25, dy: 0.2))
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         }
         wait("no button at the end reached by the finger") { !thing("to-bottom").exists }
