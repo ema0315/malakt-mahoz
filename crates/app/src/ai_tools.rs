@@ -1,7 +1,9 @@
 use gpui_kit::*;
 use malakt_ai::api::{self, Group};
+use malakt_ai::permit::export_path;
+pub use malakt_ai::permit::{app_question as confirmation_text, asks as needs_confirmation};
 use malakt_ai::wire::ToolDef;
-use malakt_core::view::{self, AssigneeFilter, DueFormat, Priority, Sort, Tab};
+use malakt_core::view::{AssigneeFilter, DueFormat, Priority, Sort, Tab};
 use malakt_core::{archive, Status};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -125,37 +127,6 @@ pub fn definitions() -> Vec<ToolDef> {
     api::definitions(Group::App)
 }
 
-pub fn needs_confirmation(name: &str, args: &Value) -> bool {
-    if mark(name, |t| t.confirm) {
-        return true;
-    }
-    match name {
-        "export_data" => export_path(args).is_ok_and(|p| p.exists()),
-        "set_ai_settings" => args.get("auto_run").and_then(Value::as_bool) == Some(true),
-        crate::term::bot::TOOL => crate::term::bot::needs_confirmation(args),
-        _ => false,
-    }
-}
-
-pub fn confirmation_text(name: &str, args: &Value) -> String {
-    let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
-    match name {
-        "delete_theme" => format!("テーマ「{}」を削除します。元に戻せません。", arg("name")),
-        "import_data" => format!(
-            "{} を取り込みます。ID が同じタスクなどは、ファイルの中身で上書きされます。",
-            arg("path")
-        ),
-        "export_data" => format!(
-            "{} を上書きします。",
-            export_path(args).map_or_else(|e| e, |p| p.display().to_string())
-        ),
-        "set_ai_settings" => {
-            "オート実行をオンにします。オンの間、コマンドの実行と削除を確認なしで行います。".into()
-        }
-        other => format!("{other} を実行します。"),
-    }
-}
-
 pub fn summary(name: &str, args: &Value) -> Option<String> {
     let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
     Some(match name {
@@ -228,27 +199,6 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
         "set_plugin_setting" => format!("プラグインの設定を変更: {}", arg("setting_id")),
         _ => return None,
     })
-}
-
-fn export_path(args: &Value) -> Result<std::path::PathBuf, String> {
-    match args.get("path").and_then(Value::as_str).map(str::trim) {
-        Some(path) if !path.is_empty() => {
-            let path = malakt_ai::tools::expand_dir(path);
-            if path.is_dir() {
-                Ok(path.join(default_export_name()))
-            } else {
-                Ok(path)
-            }
-        }
-        _ => Ok(dirs::document_dir()
-            .or_else(dirs::home_dir)
-            .ok_or("書き出す場所が決まりません。path を渡してください")?
-            .join(default_export_name())),
-    }
-}
-
-fn default_export_name() -> String {
-    format!("malakt-mahoz-{}.zip", view::today())
 }
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
