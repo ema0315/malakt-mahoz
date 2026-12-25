@@ -13354,7 +13354,7 @@ fn choose_a_model_of_the_agent(
     names: [&'static str; 4],
 ) {
     click(cx, window, names[0]);
-    pick_menu_item(cx, window, "k3vn8rtc");
+    pick_menu_item(cx, window, "k3vn8rtc · ACP");
     for _ in 0..1500 {
         cx.run_until_parked();
         if found(cx, window, names[3]) && !found(cx, window, names[2]) {
@@ -16233,7 +16233,7 @@ fn an_added_service_comes_back_after_a_restart(cx: &mut TestAppContext) {
     click(cx, window, "ai-pick-provider");
     let mut shown = 0;
     ui(cx, window, |window, _| {
-        shown = window.find_all_by_label("q7xk2mvp").len();
+        shown = window.find_all_by_label("q7xk2mvp · API").len();
     });
     assert!(shown > 0);
 }
