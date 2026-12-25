@@ -48,7 +48,11 @@ fn mentions(ctx: &Ctx<'_>, workspace: Option<&str>) -> Vec<Value> {
         .iter()
         .filter(|p| ctx.person_is_in(p, workspace))
         .map(|p| person_face(&p.name))
-        .chain(ctx.bots.iter().map(|b| ctx.bot_face(b)))
+        .chain(ctx.bots.iter().map(|b| {
+            let mut face = ctx.bot_face(b);
+            face["bot"] = json!(true);
+            face
+        }))
         .collect()
 }
 
