@@ -290,6 +290,7 @@ private let earlierKeys: [String: String] = [
         awaitClock()
         stamp += 1
         dress()
+        if let moved = await seatsMoved(target), target == profile, !locked { base = moved }
         if hasAlerts { try await tellNews() }
     }
 

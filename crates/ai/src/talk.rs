@@ -3,6 +3,8 @@ use std::cell::RefCell;
 use serde_json::{json, Value};
 
 use crate::api::ToolDef;
+use crate::files::FilePart;
+use crate::local::{lacking, Lack};
 use crate::provider::{Effort, Endpoint, Wire};
 use crate::usage::{self, Tokens};
 use crate::wire::{self, Media, Reply, Request, ToolCall, Turn};
@@ -23,6 +25,8 @@ pub use rooms::{
 pub use service::Service;
 pub use using::{options, ToolState, Tools, CHOICE, REACT};
 
+pub const NO_TOOLS_NOTE: &str = "\n\nこのモデルではツールを使えません。アプリの操作を頼まれたら、ユーザーが画面で操作する手順を短く伝えてください。";
+
 pub trait Line {
     fn endpoint(&self) -> Result<Endpoint, String>;
 
@@ -34,6 +38,18 @@ pub trait Line {
     ) -> Result<Value, String>;
 
     fn fresh_artifacts(&self, turns: &[Turn]) -> Option<String>;
+
+    fn lacks(&self) -> Vec<Lack> {
+        Vec::new()
+    }
+
+    fn learn(&self, _lack: Lack) -> bool {
+        false
+    }
+
+    fn lack_notice(&self, _lack: Lack) -> Option<String> {
+        None
+    }
 
     fn stopped(&self) -> bool {
         false
@@ -220,6 +236,47 @@ fn request(
     tell: &dyn Fn(Step),
     written: &RefCell<String>,
 ) -> Result<(Wire, Reply), String> {
+    loop {
+        let lacks = line.lacks();
+        let no_tools = lacks.contains(&Lack::Tools) && !ask.tools.is_empty();
+        let no_images = lacks.contains(&Lack::Images);
+        let system = no_tools.then(|| format!("{}{NO_TOOLS_NOTE}", ask.system));
+        let fitting = Ask {
+            system: system.as_deref().unwrap_or(ask.system),
+            tools: if no_tools { &[] } else { ask.tools },
+            media: if no_images { Media::None } else { ask.media },
+            ..*ask
+        };
+        let unread = no_images && turns.iter().any(has_image);
+        let missed = [(no_tools, Lack::Tools), (unread, Lack::Images)];
+        for (_, lack) in missed.into_iter().filter(|(missed, _)| *missed) {
+            if let Some(notice) = line.lack_notice(lack) {
+                tell(Step::Notice(notice));
+            }
+        }
+        match send(&fitting, turns, endpoint, line, tell, written) {
+            Err(error) if !line.stopped() => match lacking(&error) {
+                Some(lack) if !lacks.contains(&lack) && line.learn(lack) => {}
+                _ => return Err(error),
+            },
+            sent => return sent,
+        }
+    }
+}
+
+fn has_image(turn: &Turn) -> bool {
+    let image = |part: &FilePart| part.is_image() && part.data.is_some();
+    matches!(turn, Turn::Files(parts) if parts.iter().any(image))
+}
+
+fn send(
+    ask: &Ask,
+    turns: &[Turn],
+    endpoint: &Endpoint,
+    line: &dyn Line,
+    tell: &dyn Fn(Step),
+    written: &RefCell<String>,
+) -> Result<(Wire, Reply), String> {
     let wire = endpoint.wire;
     let send = |effort| {
         written.borrow_mut().clear();
@@ -341,6 +398,70 @@ mod tests {
         fn stopped(&self) -> bool {
             self.bodies.borrow().len() >= self.stop_after.get()
         }
+    }
+
+    struct Plain {
+        mock: Mock,
+        lacks: RefCell<Vec<Lack>>,
+    }
+
+    impl Line for Plain {
+        fn endpoint(&self) -> Result<Endpoint, String> {
+            self.mock.endpoint()
+        }
+
+        fn send(
+            &self,
+            endpoint: &Endpoint,
+            body: &Value,
+            on_text: &dyn Fn(&str),
+        ) -> Result<Value, String> {
+            self.mock.send(endpoint, body, on_text)
+        }
+
+        fn fresh_artifacts(&self, _: &[Turn]) -> Option<String> {
+            None
+        }
+
+        fn lacks(&self) -> Vec<Lack> {
+            self.lacks.borrow().clone()
+        }
+
+        fn learn(&self, lack: Lack) -> bool {
+            self.lacks.borrow_mut().push(lack);
+            true
+        }
+
+        fn lack_notice(&self, _: Lack) -> Option<String> {
+            Some(MORE.into())
+        }
+    }
+
+    #[test]
+    fn a_model_without_tools_is_asked_again_without_them() {
+        let refused = Err("k3v8 does not support tools".into());
+        let line = Plain {
+            mock: Mock::new(Wire::Chat, vec![refused, chat(TEXT, "stop")]),
+            lacks: RefCell::default(),
+        };
+        let tools = crate::tools::definitions();
+        let ask = Ask {
+            tools: &tools,
+            ..ask("k3v8")
+        };
+        let steps = RefCell::new(Vec::new());
+        let done = talk().round(&ask, &line, &|step| steps.borrow_mut().push(step));
+        assert!(done.is_ok());
+        assert_eq!(
+            shown(steps.into_inner()),
+            [Step::Notice(MORE.into()), said_step(TEXT, false)]
+        );
+        let bodies = line.mock.bodies.borrow();
+        assert!(bodies[0]["tools"].is_array());
+        assert!(bodies[1]["tools"].is_null());
+        assert!(bodies[1]["messages"][0]
+            .to_string()
+            .contains(NO_TOOLS_NOTE.trim()));
     }
 
     fn ask(model: &str) -> Ask<'_> {

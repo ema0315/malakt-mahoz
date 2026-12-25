@@ -29,6 +29,7 @@ use crate::db::{self, Db};
 
 pub mod agents;
 pub mod mirror;
+pub mod wired;
 pub use malakt_ai::seat::Choice;
 pub use mirror::Cmd;
 
@@ -838,8 +839,6 @@ pub type GetFn = dyn Fn(&str, &Headers) -> Result<String, String> + Send + Sync;
 pub type ProbeFn = dyn Fn(&str, &[(&str, String)]) -> Result<(u16, String), String> + Send + Sync;
 
 const LOCAL_URL_SETTING: &str = "ai.local.url";
-
-const NO_TOOLS_NOTE: &str = "\n\nこのモデルではツールを使えません。アプリの操作を頼まれたら、ユーザーが画面で操作する手順を短く伝えてください。";
 
 const ICON_PROMPT: &str = "ワークスペース（タスクをまとめるフォルダ）の名前を受け取り、その名前に合うアイコンを探すための英単語を答えます。\n\
 - 具体的な物や生き物を表す、小文字の英語の名詞を 5 つまで、合う順にコンマで区切って書く（例: cat, plane, book, wrench, house）。\n\
@@ -11243,6 +11242,56 @@ impl Session {
         Self::converse(this, &config, &place, cx).await
     }
 
+    async fn service_key(
+        config: &AiConfig,
+        provider: Provider,
+        cx: &mut AsyncApp,
+    ) -> Result<String, String> {
+        let config = config.clone();
+        let found = cx
+            .background_executor()
+            .spawn(async move { keys::lookup(&*config.keys, provider, |n| (config.env)(n)) })
+            .await?;
+        let (key, _) = found.ok_or_else(|| {
+            format!(
+                "{} の API キーが設定されていません。「設定」で API キーを保存してください。",
+                provider.label()
+            )
+        })?;
+        Ok(key)
+    }
+
+    fn screen_notes(
+        &mut self,
+        turns: &[Turn],
+        window: Option<u64>,
+        size: Option<malakt_ai::compact::ContextSize>,
+        cx: &mut Context<Self>,
+    ) -> Result<ScreenNotes, String> {
+        let (skills, near) = self.skills(window, cx)?;
+        let near = tools::workspace_skills_note(turns, &near).unwrap_or_default();
+        let bot = self.speaking_bot(cx)?;
+        let mut after = format!("{}\n{near}", tools::bot_memory_note(&bot));
+        if let GithubAccount::Login(login) = &self.github {
+            after = format!("{}\n{after}", github::account_note(login));
+        }
+        let mut before = String::new();
+        if let Some(size) = size {
+            before = format!("{}\n", tools::context_note(&size.text()));
+        }
+        let (shell, in_tab) = crate::term::command_shell(cx);
+        before.push_str(&format!("{}\n", tools::shell_note(&shell, in_tab)));
+        self.turn_shell = shell;
+        if let Some(terminals) = crate::term::bot::ai_note(&self.agent_runs(), cx) {
+            before.push_str(&format!("{terminals}\n"));
+        }
+        Ok(ScreenNotes {
+            system: tools::system_prompt_as(Some(&bot), &skills),
+            before,
+            after,
+        })
+    }
+
     async fn converse(
         this: &Live,
         config: &AiConfig,
@@ -11268,30 +11317,20 @@ impl Session {
                 (provider, model, effort, s.conversation.clone())
             })
             .map_err(gone)?;
-        let key = {
-            let config = config.clone();
-            cx.background_executor()
-                .spawn(async move { keys::lookup(&*config.keys, provider, |n| (config.env)(n)) })
-                .await?
-        }
-        .ok_or_else(|| {
-            format!(
-                "{} の API キーが設定されていません。「設定」で API キーを保存してください。",
-                provider.label()
-            )
-        })?
-        .0;
+        let key = Self::service_key(config, provider, cx).await?;
 
         let system = this
             .update(cx, |s, cx| {
                 let plan = chatgpt::Account::from_secret(&key).is_some();
-                let (skills, near) = s.skills(s.context_window(provider, &model, plan), cx)?;
-                let near = tools::workspace_skills_note(&s.turns, &near).unwrap_or_default();
-                let bot = s.speaking_bot(cx)?;
-                let mut extra = format!("{}\n{near}", tools::bot_memory_note(&bot));
-                if let GithubAccount::Login(login) = &s.github {
-                    extra = format!("{}\n{extra}", github::account_note(login));
-                }
+                let window = s.context_window(provider, &model, plan);
+                let turns = std::mem::take(&mut s.turns);
+                let notes = s.screen_notes(&turns, window, s.context_meter(), cx);
+                s.turns = turns;
+                let ScreenNotes {
+                    system,
+                    before,
+                    after: mut extra,
+                } = notes?;
                 let mut unread: Vec<usize> = s.unread.drain().collect();
                 unread.sort_unstable();
                 for ix in unread {
@@ -11318,20 +11357,12 @@ impl Session {
                 if let Some(note) = s.thread_note.take() {
                     extra = format!("{note}\n{extra}");
                 }
-                if let Some(terminals) = crate::term::bot::ai_note(&s.agent_runs(), cx) {
-                    extra = format!("{terminals}\n{extra}");
-                }
-                let (shell, in_tab) = crate::term::command_shell(cx);
-                extra = format!("{}\n{extra}", tools::shell_note(&shell, in_tab));
-                s.turn_shell = shell;
-                if let Some(size) = s.context_meter() {
-                    extra = format!("{}\n{extra}", tools::context_note(&size.text()));
-                }
+                let extra = before + &extra;
                 let note = tools::turn_note(&malakt_core::view::now_for_ai(), place, &extra);
                 if let Some(Turn::User(message)) = s.turns.last_mut() {
                     message.push_str(&note);
                 }
-                Ok::<_, String>(tools::system_prompt_as(Some(&bot), &skills))
+                Ok::<_, String>(system)
             })
             .map_err(gone)??;
         let mut recovered = false;
@@ -12174,15 +12205,12 @@ impl Session {
         })
     }
 
-    async fn request_local(
+    async fn local_service(
         this: &Live,
         config: &AiConfig,
-        key: &str,
-        mut request: wire::Request<'_>,
-        show: bool,
+        model: &str,
         cx: &mut AsyncApp,
-    ) -> Result<(Wire, Reply), String> {
-        let model = request.model.to_owned();
+    ) -> Result<(Server, Arc<Vec<CatalogModel>>), String> {
         if model.is_empty() {
             return Err(
                 "ローカル AI のモデルを選んでください。「設定」の「モデル」で選べます".into(),
@@ -12200,7 +12228,7 @@ impl Session {
                 )
             })
             .map_err(gone)?;
-        let (server, catalog) = match (server, catalog) {
+        Ok(match (server, catalog) {
             (Some(server), Some(catalog)) => (server, catalog),
             _ => {
                 let config = config.clone();
@@ -12220,7 +12248,19 @@ impl Session {
                 .map_err(gone)?;
                 (server, catalog)
             }
-        };
+        })
+    }
+
+    async fn request_local(
+        this: &Live,
+        config: &AiConfig,
+        key: &str,
+        mut request: wire::Request<'_>,
+        show: bool,
+        cx: &mut AsyncApp,
+    ) -> Result<(Wire, Reply), String> {
+        let model = request.model.to_owned();
+        let (server, catalog) = Self::local_service(this, config, &model, cx).await?;
         let entry = catalog.iter().find(|m| m.id == model);
         let context = entry.and_then(|m| m.context);
         let endpoint = local::endpoint(&server, key);
@@ -12263,7 +12303,7 @@ impl Session {
             let mut body = wire::body(wire, &request);
             if no_tools {
                 if let Some(Value::String(system)) = body.pointer_mut("/messages/0/content") {
-                    system.push_str(NO_TOOLS_NOTE);
+                    system.push_str(malakt_ai::talk::NO_TOOLS_NOTE);
                 }
             }
             if wire == Wire::Ollama {
@@ -12271,20 +12311,12 @@ impl Session {
             }
             if !auto {
                 let notices: Vec<(Lack, String)> = [
-                    (
-                        no_tools,
-                        Lack::Tools,
-                        format!("{label} はツールを使えないので、アプリを操作せずに答えます"),
-                    ),
-                    (
-                        has_images && lacks.contains(&Lack::Images),
-                        Lack::Images,
-                        format!("{label} は画像を読めないので、画像は置いた場所だけを伝えます"),
-                    ),
+                    (no_tools, Lack::Tools),
+                    (has_images && lacks.contains(&Lack::Images), Lack::Images),
                 ]
                 .into_iter()
-                .filter(|(on, _, _)| *on)
-                .map(|(_, lack, text)| (lack, text))
+                .filter(|(on, _)| *on)
+                .map(|(_, lack)| (lack, lack_notice(&label, lack)))
                 .collect();
                 this.update(cx, |s, cx| {
                     for (lack, text) in notices {
@@ -13401,11 +13433,15 @@ struct CliAsk<'a> {
 enum Writing {
     Off,
     Screen,
+    Told {
+        told: String,
+        tell: Box<dyn Fn(&str)>,
+    },
 }
 
 impl Writing {
     fn clear(&self, this: &Live, cx: &mut AsyncApp) -> Result<(), String> {
-        if matches!(self, Self::Off) {
+        if !matches!(self, Self::Screen) {
             return Ok(());
         }
         this.reach(cx, false, |s, cx| {
@@ -13423,7 +13459,31 @@ impl Writing {
                 session.streaming = Some(text.to_owned()).filter(|text| !text.is_empty());
                 true
             }
+            Self::Told { told, tell } => {
+                tell_added(told, tell, text);
+                false
+            }
         }
+    }
+}
+
+fn tell_added(told: &mut String, tell: &dyn Fn(&str), text: &str) {
+    if let Some(more) = text.strip_prefix(told.as_str()) {
+        tell(more);
+        told.push_str(more);
+    }
+}
+
+struct ScreenNotes {
+    system: String,
+    before: String,
+    after: String,
+}
+
+fn lack_notice(label: &str, lack: Lack) -> String {
+    match lack {
+        Lack::Tools => format!("{label} はツールを使えないので、アプリを操作せずに答えます"),
+        Lack::Images => format!("{label} は画像を読めないので、画像は置いた場所だけを伝えます"),
     }
 }
 

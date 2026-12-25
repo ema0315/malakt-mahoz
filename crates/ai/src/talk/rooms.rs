@@ -354,7 +354,14 @@ impl Room {
         let skip = [&OWN_KEYS[..], &[NOTES]].concat();
         take_changes(&mut self.rest, &old, &new, &skip);
         let notes = |chat: &Value| chat[NOTES].as_array().cloned().unwrap_or_default();
-        let told = notes(&old);
+        let mut told = notes(&old);
+        told.extend(
+            self.rest
+                .get(NOTES)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        );
         let more = notes(&new).into_iter().filter(|note| !told.contains(note));
         let more: Vec<Value> = more.collect();
         if !more.is_empty() {

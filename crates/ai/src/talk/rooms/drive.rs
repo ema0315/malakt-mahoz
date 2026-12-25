@@ -32,7 +32,7 @@ pub(super) struct Stop {
     bells: Mutex<(u64, Bells)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Stopped(Arc<Stop>);
 
 impl Stopped {

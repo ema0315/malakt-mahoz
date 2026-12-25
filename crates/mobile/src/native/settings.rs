@@ -90,18 +90,6 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
             .map(|d| option(d.key(), d.label()))
             .collect(),
     );
-    f.choice(
-        "AiEffort",
-        s.setting("mobile.ai.effort")?.unwrap_or_default(),
-        vec![
-            option("", "標準"),
-            option("low", "low"),
-            option("medium", "medium"),
-            option("high", "high"),
-            option("xhigh", "xhigh"),
-            option("max", "max"),
-        ],
-    );
     let notices = s.done_notices()?;
     f.flag("DoneOn", notices.enabled);
     f.choice(
@@ -232,12 +220,6 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         if !super::on_desktop() {
             s.set_setting("mobile.icon.enabled", on("WorkspaceAiIcon")?.then_some("1"))?;
         }
-    }
-    if changed("AiEffort") {
-        s.set_setting(
-            "mobile.ai.effort",
-            super::optional(&v["AiEffort"]).as_deref(),
-        )?;
     }
     if changed("AutoLock") {
         lock::set_phone_auto_after(

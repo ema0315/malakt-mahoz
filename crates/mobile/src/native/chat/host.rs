@@ -1,8 +1,9 @@
 use super::{
-    agent, attached, gh, hands, history, level, line, open, peers, reactions, saved_chat, system,
-    talks, usage, with_carried, work, Turn, Values, PLACE,
+    agent, attached, gh, hands, history, line, open, peers, reactions, saved_chat, system, talks,
+    usage, with_carried, work, Turn, Values, PLACE,
 };
 use crate::native::chat::hands::{held, Hands, Reach, Shared};
+use crate::native::seat;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::files::{FilePart, Shelf};
 use malakt_ai::permit;
@@ -552,8 +553,8 @@ impl Phone {
         let (hands, model, effort, system, note) = {
             let s = held(self.store);
             let bot = s.ai_bot(start.bot)?;
-            let model = super::model(&s, v, start.bot)?;
-            let effort = level(&s, v)?;
+            let model = seat::model(&s, start.bot, v)?;
+            let effort = seat::effort(&s, v, &model)?;
             let before = history(&s, chat, start.bot)?;
             let workspace = start.message.workspace.as_deref();
             let pc = work::Runner::new(&s, &turn, &bot, v, &before)?;
@@ -669,7 +670,7 @@ impl Host for Phone {
         let s = held(self.store);
         let bot = saved_chat(&s, chat).unwrap_or_default();
         let bot = bot["bot"].as_str().unwrap_or_default();
-        if let Ok(model) = super::model(&s, &seat.values, bot) {
+        if let Ok(model) = seat::model(&s, bot, &seat.values) {
             usage::spent(seat.place.as_ref(), &seat.values, &model, Some(tokens));
             usage::record(&s);
         }

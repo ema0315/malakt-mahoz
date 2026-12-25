@@ -167,6 +167,17 @@ fn code_that_compiled_is_not_compiled_again_on_the_next_commit() {
 }
 
 #[test]
+fn a_commit_that_builds_the_same_code_as_the_stack_it_started_from_is_not_compiled() {
+    let repo = Repo::new();
+    repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn w5tn8xj() {}\n");
+    repo.commit();
+    repo.write("docs/q7xk2mvp.md", "w5tn8xj\n");
+    repo.git(&["add", "-A"]);
+    assert!(repo.hook("pre-commit", "").status.success());
+    assert!(repo.ran().is_empty());
+}
+
+#[test]
 fn code_that_does_not_compile_stops_the_commit_until_it_does() {
     let repo = Repo::new();
     repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn w5tn8xj() {}\n");

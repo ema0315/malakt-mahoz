@@ -314,6 +314,42 @@ extension Mobile {
         }
     }
 
+    func depth(_ service: String, _ model: String) -> String {
+        let seats = base.obj("seats")
+        let own = seats.obj("efforts").text("\(service):\(model)")
+        return own.isEmpty ? seats.text("earlier") : own
+    }
+
+    func botSeat(_ bot: String) -> (service: String, model: String)? {
+        let own = base.obj("seats").obj("bots").obj(bot)
+        guard !own.isEmpty else { return nil }
+        let service = own.text("service")
+        if service.isEmpty { return ("", own.text("model")) }
+        guard let row = services().first(where: { $0.selfID == service }), ready(row, connection(row)) else { return nil }
+        return (service, own.text("model"))
+    }
+
+    private func knownSeats(_ standard: Served) -> [Record] {
+        var known: [Record] = services().map { ["service": $0.selfID, "model": connection($0).model] }
+        for (name, saved) in prefs.dictionaryRepresentation() where name.hasPrefix("talk.\(profile).") {
+            guard let text = saved as? String, let pick = try? parsed(text) else { continue }
+            let service = pick.text("service").isEmpty ? standard.id : pick.text("service")
+            if !pick.text("model").isEmpty { known.append(["service": service, "model": pick.text("model")]) }
+        }
+        return known
+    }
+
+    func seatAsk(_ picked: Record? = nil) -> Record {
+        let standard = Seat(m: self).served()
+        return native("seat", ["standard": standard.ready ? standard.id : "", "known": knownSeats(standard), "picked": picked])
+    }
+
+    func seatsMoved(_ target: String) async -> Record? {
+        guard !mirrored, base.obj("seats").flag("moves"), Seat(m: self).served().ready else { return nil }
+        guard (try? await send(seatAsk(), target)) != nil else { return nil }
+        return try? await send(screen("base"), target)
+    }
+
     func usable(_ config: Connection) -> Bool {
         services().first { $0.selfID == config.selection(services()) }.map { ready($0, config) } ?? true
     }
@@ -332,7 +368,6 @@ extension Mobile {
 @MainActor struct Seat {
     let m: Mobile
     var talk: Talk? = nil
-    var kept = ""
     var mind: String? = nil
 
     private var place: String { mind ?? talk.map { m.mindKey($0.bot, $0.id) } ?? m.mindKey() }
@@ -344,12 +379,12 @@ extension Mobile {
         let chosen = talk?.pick.text("service") ?? ""
         let current = saved?.selection(services) ?? ""
         let standard = !m.wanted.isEmpty ? m.wanted : current.isEmpty ? FIRST : current
-        let wanted = chosen.isEmpty ? standard : chosen
+        let bot = chosen.isEmpty ? talk.flatMap { m.botSeat($0.bot) } : nil
+        let wanted = chosen.isEmpty ? (bot?.service ?? "").isEmpty ? standard : bot?.service ?? standard : chosen
         let row = services.first { $0.selfID == wanted } ?? services.first ?? [:]
         let own = m.connection(row)
-        let bot = chosen.isEmpty ? talk?.form?.text("botModel") ?? kept : ""
-        let model = [talk?.pick.text("model") ?? "", bot, own.model].first { !$0.isEmpty } ?? ""
-        let effort = [talk?.pick.text("effort") ?? "", m.base.text("effort"), "default"].first { !$0.isEmpty } ?? ""
+        let model = [talk?.pick.text("model") ?? "", bot?.model ?? "", own.model].first { !$0.isEmpty } ?? ""
+        let effort = [talk?.pick.text("effort") ?? "", m.depth(row.selfID, model), "default"].first { !$0.isEmpty } ?? ""
         let offered = m.levels(row, own, model)?.contains { $0.0 == effort } ?? true
         return Served(row: row, own: own, ready: m.ready(row, own), model: model, effort: offered ? effort : "default")
     }
@@ -383,7 +418,13 @@ extension Mobile {
     func effort(_ id: String) {
         if m.mirrored { return m.askMind(place, ["effort": id]) }
         if let talk { talk.choose(["effort": id]) }
-        else { m.act("put", ["kind": "settings", "id": "", "key": "AiEffort", "value": id == "default" ? "" : id]) }
+        else {
+            let served = served()
+            m.run { [m] in
+                _ = try await m.send(m.seatAsk(["service": served.id, "model": served.model, "effort": id]))
+                try await m.load()
+            }
+        }
     }
 
     func param(_ id: String, _ value: String) {
