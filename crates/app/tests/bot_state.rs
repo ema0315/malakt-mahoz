@@ -6058,6 +6058,81 @@ every_place!(
     talks_while_an_agent_runs_here
 );
 
+#[cfg(unix)]
+fn shows_the_jobs_of_the_agents_here(cx: &mut TestAppContext, spot: Spot) {
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = TaskDraft::titled("k3vd9wqa");
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
+    let script = format!(
+        "#!/bin/sh\ncat > /dev/null\nwhile [ ! -f '{}' ]; do sleep 0.05; done\necho q7xk2mvp\n",
+        gate.display()
+    );
+    std::fs::write(&fake, script).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    let owner = match spot {
+        Spot::WindowPane | Spot::MainPane => cx.update(|cx| here.chat.read(cx).session().clone()),
+        _ => session(cx),
+    };
+    cx.update(|cx| owner.update(cx, |s, _| s.agent_program = Some(program)));
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let job = |cx: &mut TestAppContext, wanted: ai::JobState| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            let at = on.update(|cx| {
+                talk.read(cx).items.iter().position(|item| match item {
+                    Item::Agents(batch) => batch.jobs[0].state == wanted,
+                    _ => false,
+                })
+            });
+            if let Some(at) = at {
+                return at;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{spot:?}: {wanted:?}");
+    };
+    let work = dir.path().to_string_lossy().into_owned();
+    world.reply(tool_reply(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "吾輩は猫である。", "prompt": "名前はまだ無い。", "task_id": task},
+        ]}),
+    ));
+    world.say_back("名前はまだ無い。");
+    say_here(cx, &here, "吾輩は猫である。");
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if on.update(|cx| talk.read(cx).pending.is_some()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    click_here(cx, &here, "ai-allow");
+    let running = job(cx, ai::JobState::Running);
+    assert!(found_here(cx, &here, ("ai-agents", running)), "{spot:?}");
+    std::fs::write(&gate, "").unwrap();
+    let done = job(cx, ai::JobState::Done);
+    assert_eq!(done, running, "{spot:?}");
+    assert!(found_here(cx, &here, ("ai-agents", done)), "{spot:?}");
+    wait_here(cx, &here, "吾輩は猫である。");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_shows_the_jobs_of_the_agents_here,
+    shows_the_jobs_of_the_agents_here
+);
+
 fn attaches_a_pasted_comment_link_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let shared = session(cx);
@@ -12238,9 +12313,9 @@ every_place!(
     servers_typed_before_the_window_closes_are_saved_here
 );
 
-type Leave = fn(&mut MainView, u32, &mut gpui_kit::Window, &mut gpui_kit::Context<MainView>);
+type LeavePane = fn(&mut MainView, u32, &mut gpui_kit::Window, &mut gpui_kit::Context<MainView>);
 
-fn a_message_edited_before_its_pane_goes_away_is_saved(cx: &mut TestAppContext, leave: Leave) {
+fn a_message_edited_before_its_pane_goes_away_is_saved(cx: &mut TestAppContext, leave: LeavePane) {
     let world = start(cx);
     let here = place(cx, &world, Spot::MainPane, &world.a.id.clone());
     world.say_back("書生");
