@@ -935,7 +935,6 @@ fn stacking_takes_in_changes_that_went_straight_to_main() {
 fn pictures_taken_after(refused_roots: &str) -> (String, Option<String>) {
     let dir = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
-    fake_command(bin.path(), "sleep", "");
     fake_command(bin.path(), "timeout", "shift\n\"$@\"");
     fake_command(
         bin.path(),
@@ -954,6 +953,7 @@ esac"#,
         .current_dir(dir.path())
         .env("PATH", path_with(bin.path()))
         .env("REFUSED", refused_roots)
+        .env("MALAKT_PICTURE_WAIT", "0")
         .output()
         .unwrap();
     assert!(
