@@ -36,6 +36,7 @@ pub(super) struct Link {
     pub profile: Value,
     pub ties: Value,
     pub autos: Value,
+    pub offer: Value,
     pub updating: bool,
     pub done: bool,
     pub owed: u64,
@@ -451,7 +452,10 @@ impl Live {
                 }
             },
         )?;
-        let hello = guest.ask(json!({"do": "hello", "app": app(), "lock": true}), ANSWER)?;
+        let hello = guest.ask(
+            json!({"do": "hello", "app": app(), "lock": true, "hand": true}),
+            ANSWER,
+        )?;
         let guest = Arc::new(guest);
         *held(&self.guest) = Some(guest.clone());
         let mut views = Vec::new();
@@ -513,6 +517,7 @@ impl Live {
             Some("access") => self.change(|seen| seen.hello["edit"] = event["edit"].clone()),
             Some("ties") => self.change(|seen| seen.hello["ties"] = event["ties"].clone()),
             Some("autos") => self.change(|seen| seen.hello["autos"] = event["autos"].clone()),
+            Some("offer") => self.change(|seen| seen.hello["offer"] = event["offer"].clone()),
             Some("profile") => {
                 self.change(|seen| seen.hello["profile"] = event["profile"].clone());
             }
@@ -611,6 +616,7 @@ impl Live {
             profile: seen.hello["profile"].clone(),
             ties: seen.hello["ties"].clone(),
             autos: seen.hello["autos"].clone(),
+            offer: seen.hello["offer"].clone(),
             updating: seen.updating,
             done: seen.done,
             owed: seen.owed,

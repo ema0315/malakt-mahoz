@@ -284,6 +284,12 @@ pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
     if let Ok(fetched) = serde_json::from_str::<fetched::Fetched>(input) {
         return fetched.run().to_string();
     }
+    if let Ok(take) = serde_json::from_str::<pc::take::Command>(input) {
+        return take
+            .run(Path::new(path))
+            .unwrap_or_else(|e| json!({"error":told(&e)}))
+            .to_string();
+    }
     if let Some(said) = pc::far::request(Path::new(path), input) {
         return said
             .unwrap_or_else(|e| match e.is::<pc::far::Away>() {

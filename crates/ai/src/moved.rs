@@ -1,9 +1,13 @@
+use std::collections::BTreeMap;
+
 use malakt_core::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+#[cfg(feature = "desktop")]
+use crate::keys::KeyStore;
 use crate::provider::{normalize_base, Compat, Provider, Shape};
-use crate::seat::{BOTS, CUSTOM, EFFORTS, PROVIDER, ROUTINES};
+use crate::seat::{Seats, BOTS, CUSTOM, EFFORTS, PROVIDER, ROUTINES};
 
 pub const LOCAL_URL: &str = "ai.local.url";
 
@@ -129,10 +133,86 @@ pub fn settle(store: &mut Store, logins: &[Login]) -> Result<Vec<(String, String
     Ok(keys)
 }
 
+fn loaded(store: &Store) -> Result<Seats, String> {
+    let loaded = Seats::load(store);
+    match loaded.error {
+        Some(error) => Err(error),
+        None => Ok(loaded.seats),
+    }
+}
+
+#[cfg(feature = "desktop")]
+pub fn gather(store: &Store, keys: &dyn KeyStore) -> Result<Vec<Login>, String> {
+    let fault = |e: malakt_core::Error| e.to_string();
+    let seats = loaded(store)?;
+    let chosen = store.setting(PROVIDER).map_err(fault)?;
+    let mut logins = Vec::new();
+    for provider in seats.providers() {
+        let service = provider.as_str();
+        let own = provider.compat().filter(|c| c.is_custom());
+        let chosen = chosen.as_deref() == Some(service);
+        let local = match provider {
+            Provider::Local => store.setting(LOCAL_URL).map_err(fault)?,
+            _ => None,
+        };
+        let keyless = provider.runs_cli() || provider == Provider::ChatGpt;
+        let key = match keyless {
+            true => None,
+            false => keys.get(provider)?,
+        };
+        let server = own.filter(|_| !provider.runs_cli());
+        if !chosen && key.is_none() && local.is_none() && server.is_none() {
+            continue;
+        }
+        let kept = seats.models.get(service).cloned();
+        logins.push(Login {
+            service: service.to_owned(),
+            url: server.map_or(local.unwrap_or_default(), |c| c.base.to_owned()),
+            model: kept.unwrap_or_default(),
+            name: server.map_or("", |c| c.name).to_owned(),
+            key: key.unwrap_or_default(),
+            chosen,
+        });
+    }
+    Ok(logins)
+}
+
+pub fn settle_on_phone(store: &mut Store) -> Result<BTreeMap<String, String>, String> {
+    let fault = |e: malakt_core::Error| e.to_string();
+    let chosen = store.setting(PROVIDER).map_err(fault)?;
+    let mut customs = loaded(store)?.customs;
+    customs.sort_by_key(|one| chosen.as_deref() != Some(one.as_str()));
+    let mut names = BTreeMap::new();
+    let mut placed = Vec::new();
+    for custom in customs.iter().filter_map(|one| one.compat()) {
+        let to = match custom.shape {
+            Shape::OpenAi => "custom",
+            Shape::Claude => "custom-claude",
+            Shape::Gemini => "custom-gemini",
+            Shape::Acp => continue,
+        };
+        if names.values().any(|taken| taken == to) {
+            continue;
+        }
+        rename(store, custom.id, to)?;
+        names.insert(custom.id.to_owned(), to.to_owned());
+        placed.extend(custom.number());
+    }
+    if let Some(Value::Array(mut all)) = table_of(store, CUSTOM)? {
+        all.retain(|one| {
+            !placed
+                .iter()
+                .any(|n| one["n"].as_u64() == Some((*n).into()))
+        });
+        let text = (!all.is_empty()).then(|| Value::Array(all).to_string());
+        store.set_setting(CUSTOM, text.as_deref()).map_err(fault)?;
+    }
+    Ok(names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::seat::Seats;
 
     fn login(service: &str, url: &str, key: &str) -> Login {
         Login {
@@ -190,5 +270,60 @@ mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(s.setting(LOCAL_URL).unwrap().as_deref(), Some(at));
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn the_services_in_use_leave_the_pc_with_their_keys() {
+        use crate::keys::MemoryKeys;
+        let mut s = Store::open_in_memory().unwrap();
+        s.set_setting(PROVIDER, Some("custom-2")).unwrap();
+        let customs = json!([
+            {"n": 1, "name": "k92cvb", "url": "https://k92cvb.example/v1", "api": "openai"},
+            {"n": 2, "name": "b3xv7t", "url": "https://b3xv7t.example/v1", "api": "openai"},
+        ]);
+        s.set_setting(CUSTOM, Some(&customs.to_string())).unwrap();
+        s.set_setting("ai.model.custom-2", Some("q7xk2mvp"))
+            .unwrap();
+        let keys = MemoryKeys::default();
+        keys.write("api-key-claude", "", "r5vbn8qk").unwrap();
+        keys.write("api-key-custom-2", "", "h3nd8w").unwrap();
+        let logins = gather(&s, &keys).unwrap();
+        let named = |id: &str| logins.iter().find(|one| one.service == id).unwrap();
+        assert_eq!(logins.len(), 3);
+        assert_eq!(named("claude").key, "r5vbn8qk");
+        assert_eq!(named("custom-1").url, "https://k92cvb.example/v1");
+        let chosen = named("custom-2");
+        assert!(chosen.chosen && !named("claude").chosen);
+        assert_eq!(
+            (&*chosen.name, &*chosen.model, &*chosen.key),
+            ("b3xv7t", "q7xk2mvp", "h3nd8w")
+        );
+    }
+
+    #[test]
+    fn the_chosen_server_takes_the_place_a_phone_has_for_its_kind() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.set_setting(PROVIDER, Some("custom-2")).unwrap();
+        let customs = json!([
+            {"n": 1, "name": "k92cvb", "url": "https://k92cvb.example/v1", "api": "openai"},
+            {"n": 2, "name": "b3xv7t", "url": "https://b3xv7t.example/v1", "api": "openai"},
+            {"n": 3, "name": "n4rj9w", "url": "https://n4rj9w.example/v1", "api": "claude"},
+            {"n": 4, "name": "z6qp3n", "url": "z6qp3n acp", "api": "acp"},
+        ]);
+        s.set_setting(CUSTOM, Some(&customs.to_string())).unwrap();
+        let seat = json!({"b3xv7t": {"provider": "custom-2", "model": "q7xk2mvp"}});
+        s.set_setting(BOTS, Some(&seat.to_string())).unwrap();
+        let names = settle_on_phone(&mut s).unwrap();
+        let names: Vec<_> = names.iter().map(|(a, b)| (&**a, &**b)).collect();
+        assert_eq!(
+            names,
+            [("custom-2", "custom"), ("custom-3", "custom-claude")]
+        );
+        let seats = Seats::load(&s).seats;
+        assert_eq!(seats.bots["b3xv7t"].provider, "custom");
+        let left: Vec<_> = seats.customs.iter().map(|one| one.as_str()).collect();
+        assert_eq!(left, ["custom-1", "custom-4"]);
+        assert_eq!(s.setting(PROVIDER).unwrap().as_deref(), Some("custom"));
     }
 }
