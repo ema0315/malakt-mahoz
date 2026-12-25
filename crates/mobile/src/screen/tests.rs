@@ -1415,7 +1415,7 @@ fn a_deletion_or_a_change_comes_back_with_undo() {
 }
 
 #[test]
-fn the_interval_chosen_before_is_kept_among_the_choices() {
+fn only_the_intervals_of_the_pc_are_offered_and_chosen() {
     let mut s = store();
     let shown = |s: &mut Store| {
         let found = see(s, json!({"view":"settings","q":""}));
@@ -1437,9 +1437,10 @@ fn the_interval_chosen_before_is_kept_among_the_choices() {
     );
     s.set_setting("ai.watch.minutes", Some("15")).unwrap();
     let (value, choices) = shown(&mut s);
-    assert_eq!(value, "15");
-    assert_eq!(choices[0], "15");
-    assert_eq!(choices[1..], usual);
+    assert_eq!(
+        (value, &choices[..]),
+        (json!("1440"), &usual.map(String::from)[..])
+    );
 }
 
 #[test]

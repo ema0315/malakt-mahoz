@@ -19,7 +19,6 @@ pub mod cursor;
 pub mod files;
 #[cfg(feature = "desktop")]
 pub mod forge;
-#[cfg(feature = "desktop")]
 pub mod forge_watch;
 #[cfg(feature = "files")]
 pub mod fresh;
@@ -48,6 +47,7 @@ pub mod reach;
 pub mod reply;
 pub mod route;
 pub mod script;
+pub mod seat;
 #[cfg(feature = "desktop")]
 pub mod shell;
 #[cfg(feature = "desktop")]
@@ -57,8 +57,8 @@ pub mod stage;
 pub mod toolbox;
 pub mod tools;
 pub mod usage;
-#[cfg(feature = "desktop")]
 pub mod watch;
+pub mod watched;
 #[cfg(feature = "files")]
 pub mod wire;
 

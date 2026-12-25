@@ -157,14 +157,31 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
         m.run { [self] in
             defer { busy = false }
             let target = m.profile
+            let id = m.fetched.run(target, ["fetched": "start", "url": url.absoluteString, "name": safeName(url.lastPathComponent)])
+            var failed = "ダウンロードできませんでした"
+            var kept = false
+            defer { if !kept { m.fetched.run(target, ["fetched": "failed", "id": id, "why": failed]) } }
             let config = URLSessionConfiguration.ephemeral
             if site { for cookie in await cookies(url) { config.httpCookieStorage?.setCookie(cookie) } }
             let session = URLSession(configuration: config, delegate: site ? NoRedirect() : nil, delegateQueue: nil)
             defer { session.finishTasksAndInvalidate() }
-            let (file, response) = try await session.download(from: url)
+            let file: URL, response: URLResponse
+            do { (file, response) = try await session.download(from: url) } catch {
+                failed = error.localizedDescription
+                throw error
+            }
             guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https" else { throw Failure("ダウンロードできませんでした") }
             guard m.profile == target, !m.locked else { return }
-            try keep(m, file, safeName(response.suggestedFilename ?? url.lastPathComponent))
+            do {
+                let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
+                try keep(m, file, safeName(response.suggestedFilename ?? url.lastPathComponent)) { name, place in
+                    m.fetched.run(target, name.isEmpty ? ["fetched": "failed", "id": id, "why": "キャンセルしました"] : ["fetched": "done", "id": id, "name": name, "size": size, "place": place])
+                }
+                kept = true
+            } catch {
+                failed = error.localizedDescription
+                throw error
+            }
             offer = nil
         }
     }
@@ -178,7 +195,7 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
         }
     }
 
-    private func keep(_ m: Mobile, _ file: URL, _ name: String) throws {
+    private func keep(_ m: Mobile, _ file: URL, _ name: String, _ done: @escaping (String, String) -> Void) throws {
         let files = FileManager.default
         let jobs = m.base.obj("jobs")
         let key = "downloads.\(m.profile)"
@@ -189,6 +206,7 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
             Share.open(m, copy) { kept in
                 Folder.remove(folder)
                 if kept { m.say("\(name) を保存しました") }
+                done(kept ? name : "", "")
             }
             return
         }
@@ -209,6 +227,7 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
             count += 1
         }
         try files.copyItem(at: file, to: place)
+        done(place.lastPathComponent, Fetched.place(place))
         m.say("\(place.lastPathComponent) を保存しました")
     }
 
@@ -318,6 +337,7 @@ private struct Browser: View {
             Btn(icon: "external-link", fill: .ghost, size: .s, tip: "ブラウザで開く", tag: "browser-external", enabled: browsing.page != nil) {
                 if let url = browsing.page { m.browse(url.absoluteString) }
             }
+            FetchedButton(m: m, fetched: m.fetched)
             Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "browser-menu", enabled: browsing.page != nil, place: menu)
         }
         .padding(.horizontal, Capped.buttons)

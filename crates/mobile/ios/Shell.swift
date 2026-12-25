@@ -383,7 +383,7 @@ private struct Tabs: View {
         if m.windows.count > 1 {
             Side {
                 HStack(spacing: 0) {
-                    ForEach(Array(m.windows.enumerated()), id: \.element.key) { index, window in TabLabel(m: m, window: window, index: index) }
+                    StripRow(m: m, strip: m.strip, gap: 0) { index in if m.windows.indices.contains(index) { TabLabel(m: m, window: m.windows[index], index: index) } }
                     Btn(icon: "plus", fill: .ghost, size: .s, tip: "タブを追加", tag: "tab-add", run: { m.pickPane() }).padding(.horizontal, s(1))
                 }
                 .padding(4)
@@ -428,6 +428,8 @@ private struct TabLabel: View {
         ]
         if index > 0 { items.append(Choice("左へ移動", "arrow-left") { m.moveWindow(index, index - 1) }) }
         if index < m.windows.count - 1 { items.append(Choice("右へ移動", "arrow-right") { m.moveWindow(index, index + 1) }) }
+        let shells = ["terminal", "browser"].contains(window.place.kind) || m.strip.group(window.key) != nil
+        if shells { items += [.line] + m.strip.choices(m, tab: window.key) }
         return items + [.line, Choice("閉じる", "x") { m.closeWindow(index) }]
     }
 }

@@ -8,6 +8,7 @@ use crate::screen::pick::for_home;
 use crate::{gh, Client};
 use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
+use malakt_core::notice::HIDDEN_NOTICE;
 use malakt_core::{new_id, now_ms, snapshot, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -85,7 +86,7 @@ pub fn kind(ask: &Value) -> Option<Kind> {
         "screen" => Some(Kind::Read),
         "act" => Some(writes(ask["act"] != "export")),
         "native" => match ask["action"].as_str()? {
-            "alerts" | "edit" | "preview" | "copy_file" | "chat_file" | "clock_sound"
+            "alerts" | "news" | "edit" | "preview" | "copy_file" | "chat_file" | "clock_sound"
             | "bundle" | "page_open" | "page_body" | "page_link" | "home" | "export"
             | "agenda_places" => Some(Kind::Read),
             "page_say" => Some(writes(native::pages::writes(
@@ -662,7 +663,7 @@ fn on_phone(path: &Path, mut base: Value) -> Result<Value> {
     let own = native::base(&store)?;
     base["autoLock"] = json!(malakt_core::lock::phone_auto_after(&store)?);
     let theirs = std::mem::replace(&mut base["jobs"], own["jobs"].clone());
-    for name in ["auto", "watch", "interval"] {
+    for name in ["auto", "watch", "due"] {
         base["jobs"][name] = theirs[name].clone();
     }
     for name in ["icon", "os", "browser", "links", "slack"] {
@@ -685,8 +686,28 @@ fn told_here(path: &Path, mut said: Value) -> Result<Value> {
             }
             alert["title"] = json!(native::HIDDEN_ALERT);
         }
+        for told in said["news"].as_array_mut().into_iter().flatten() {
+            told["title"] = json!(HIDDEN_NOTICE);
+            told["body"] = json!("");
+        }
     }
     Ok(said)
+}
+
+fn news(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
+    let mut home = Store::open(path.with_file_name(HOME))?;
+    let key = format!("mobile.news.{}", far.pc.id);
+    let after = home.setting(&key)?;
+    ask["after"] = json!(after.as_deref().and_then(|at| at.parse::<i64>().ok()));
+    let input = ask.to_string();
+    let Ok(said) = pass(path, far, ask, &input) else {
+        return Ok(json!({"news": []}));
+    };
+    let last = said["last"].to_string();
+    if after.as_ref() != Some(&last) {
+        home.set_setting(&key, Some(&last))?;
+    }
+    told_here(path, said)
 }
 
 fn draw(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
@@ -763,6 +784,7 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         "screen:draw" => draw(path, far, ask, input),
         "screen:base" => on_phone(path, pass(path, far, ask, input)?),
         "native:alerts" => told_here(path, pass(path, far, ask, input)?),
+        "native:news" => news(path, far, ask),
         "native:console" => typed(path, far, ask, input),
         "native:usage" => {
             let look = json!({"bot": ask["bot"], "chat": ask["chat"], "usage": ask["how"]});

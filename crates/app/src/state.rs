@@ -5487,7 +5487,7 @@ impl MainView {
             let view = cx.entity().downgrade();
             let id = notice.id.clone();
             let title = match shown {
-                Some(lock::LockedNotices::Hidden) => "新しい通知があります".to_owned(),
+                Some(lock::LockedNotices::Hidden) => malakt_core::notice::HIDDEN_NOTICE.to_owned(),
                 _ => notice.headline(),
             };
             let mut note = gpui_kit::component::notification::Notification::new()

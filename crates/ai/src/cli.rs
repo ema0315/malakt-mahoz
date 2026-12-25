@@ -71,3 +71,31 @@ impl Cli {
         matches!(self, Cli::Claude | Cli::Pi)
     }
 }
+
+pub const RUN_KEY: &str = "agent_run";
+
+pub fn resume_of(output: &str) -> Option<malakt_core::AgentRun> {
+    let value: serde_json::Value = serde_json::from_str(output).ok()?;
+    serde_json::from_value(value.get(RUN_KEY)?.clone()).ok()
+}
+
+pub fn talks_note(
+    runs: &[malakt_core::AgentRun],
+    state: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    let talks: Vec<String> = runs
+        .iter()
+        .filter(|run| seen.insert(run.id.as_str()))
+        .map(|run| {
+            let state = state(&run.id).map_or(String::new(), |state| format!("、{state}"));
+            format!("{} の {}（{}{state}）", run.cli, run.id, run.dir)
+        })
+        .collect();
+    (!talks.is_empty()).then(|| {
+        format!(
+            "この会話で使ったエージェントの CLI の会話（CLI、会話の ID、フォルダー、状態）: {}",
+            talks.join("、")
+        )
+    })
+}

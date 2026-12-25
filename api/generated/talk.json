@@ -1,0 +1,637 @@
+{
+  "commands": [
+    {
+      "name": "say",
+      "description": "bot に発言を送る。会話がなければ chat の ID で作る。考え中なら steer と同じに扱う。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "string",
+            "description": "会話の ID"
+          },
+          "bot": {
+            "type": "string",
+            "description": "bot の ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "本文。files があれば空でもよい"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string",
+                  "description": "置き場所の中のパス"
+                },
+                "hash": {
+                  "type": "string",
+                  "description": "中身の SHA-256"
+                },
+                "mime": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "image",
+                    "pdf",
+                    "text",
+                    "other"
+                  ]
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "バイト数"
+                }
+              },
+              "required": [
+                "name",
+                "path",
+                "hash",
+                "mime",
+                "kind",
+                "size"
+              ]
+            }
+          },
+          "workspace": {
+            "type": "string",
+            "description": "会話で開いているワークスペースの ID"
+          },
+          "thread": {
+            "type": "object",
+            "properties": {
+              "chat": {
+                "type": "string",
+                "description": "元の会話の ID"
+              },
+              "at": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "元の発言の、会話の中の番号"
+              }
+            },
+            "required": [
+              "chat",
+              "at"
+            ],
+            "description": "スレッドとして始めるときの元の発言"
+          },
+          "mark": {
+            "type": "string",
+            "description": "送った側が行を見分けるための印。watch の行にそのまま返る"
+          }
+        },
+        "required": [
+          "chat",
+          "bot",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "started",
+              "routing",
+              "queued",
+              "moved",
+              "stopped",
+              "idle"
+            ]
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "発言の番号。watch の行の id と waiting の id に使う。発言が残らないときは null"
+          }
+        },
+        "required": [
+          "state",
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "steer",
+      "description": "考え中の会話に発言を足す。続きにするか並列にするかはアプリが決める。考え中でなければ送らずに idle を返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "string",
+            "description": "会話の ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "本文。files があれば空でもよい"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string",
+                  "description": "置き場所の中のパス"
+                },
+                "hash": {
+                  "type": "string",
+                  "description": "中身の SHA-256"
+                },
+                "mime": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "image",
+                    "pdf",
+                    "text",
+                    "other"
+                  ]
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "バイト数"
+                }
+              },
+              "required": [
+                "name",
+                "path",
+                "hash",
+                "mime",
+                "kind",
+                "size"
+              ]
+            }
+          },
+          "now": {
+            "type": "boolean",
+            "description": "true なら、実行を止めてすぐに送る。標準は false"
+          },
+          "mark": {
+            "type": "string",
+            "description": "送った側が行を見分けるための印。watch の行にそのまま返る"
+          }
+        },
+        "required": [
+          "chat",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "started",
+              "routing",
+              "queued",
+              "moved",
+              "stopped",
+              "idle"
+            ]
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "発言の番号。watch の行の id と waiting の id に使う。発言が残らないときは null"
+          }
+        },
+        "required": [
+          "state",
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "waiting",
+      "description": "送信待ち・並列の発言を操作する。もう送った発言なら失敗する。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "string",
+            "description": "会話の ID"
+          },
+          "id": {
+            "type": "integer",
+            "description": "発言の番号"
+          },
+          "act": {
+            "type": "string",
+            "enum": [
+              "now",
+              "parallel",
+              "cancel",
+              "back"
+            ]
+          }
+        },
+        "required": [
+          "chat",
+          "id",
+          "act"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "stop",
+      "description": "実行を止める。送信待ちの発言は読まれずに残り、次の発言のときに bot に伝わる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "string",
+            "description": "会話の ID"
+          }
+        },
+        "required": [
+          "chat"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "decide",
+      "description": "道具の確認に答える。もう終わった確認なら失敗する。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "string",
+            "description": "会話の ID"
+          },
+          "ask": {
+            "type": "integer",
+            "description": "確認の番号"
+          },
+          "answer": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "always",
+              "deny"
+            ]
+          }
+        },
+        "required": [
+          "chat",
+          "ask",
+          "answer"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "react",
+      "description": "行にリアクションを付ける。同じ絵文字をもう一度送ると外す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "string",
+            "description": "会話の ID"
+          },
+          "at": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "行の番号"
+          },
+          "emoji": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "chat",
+          "at",
+          "emoji"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "edit",
+      "description": "自分の発言を書き換える。bot が読み直して答え直す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "string",
+            "description": "会話の ID"
+          },
+          "at": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "行の番号"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "chat",
+          "at",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "delete_chat",
+      "description": "ユーザーが選んだ会話を削除する。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "string",
+            "description": "会話の ID"
+          }
+        },
+        "required": [
+          "chat"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "watch",
+      "description": "会話の状態を購読する。すぐに今の状態を返し、変わるたびに新しい状態を返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "string",
+            "description": "会話の ID"
+          },
+          "after": {
+            "type": "integer",
+            "description": "持っている状態の版。渡すと、これより新しい状態だけを返す"
+          }
+        },
+        "required": [
+          "chat"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "description": "変わるたびに増える版"
+          },
+          "chat": {
+            "type": "string"
+          },
+          "bot": {
+            "type": "string",
+            "description": "bot の ID"
+          },
+          "running": {
+            "type": "boolean",
+            "description": "実行中か"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "bot",
+                    "steps",
+                    "notice",
+                    "error"
+                  ]
+                },
+                "at": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "会話の中の番号。react・edit の at に使う"
+                },
+                "text": {
+                  "type": "string",
+                  "description": "本文。steps では空"
+                },
+                "id": {
+                  "type": "integer",
+                  "description": "ユーザーの発言の番号。say・steer が返したもの"
+                },
+                "mark": {
+                  "type": "string",
+                  "description": "say・steer に渡した mark"
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string",
+                        "description": "置き場所の中のパス"
+                      },
+                      "hash": {
+                        "type": "string",
+                        "description": "中身の SHA-256"
+                      },
+                      "mime": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "image",
+                          "pdf",
+                          "text",
+                          "other"
+                        ]
+                      },
+                      "size": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "バイト数"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "path",
+                      "hash",
+                      "mime",
+                      "kind",
+                      "size"
+                    ]
+                  },
+                  "description": "添えたファイル"
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "description": "したことの短い説明"
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "running",
+                          "done",
+                          "denied",
+                          "failed"
+                        ]
+                      },
+                      "detail": {
+                        "type": "string",
+                        "description": "失敗の理由"
+                      }
+                    },
+                    "required": [
+                      "text",
+                      "state"
+                    ]
+                  },
+                  "description": "使った道具"
+                },
+                "wait": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "routing",
+                        "queued",
+                        "parallel",
+                        "unread"
+                      ]
+                    },
+                    "acts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "now",
+                          "parallel",
+                          "cancel",
+                          "back"
+                        ]
+                      },
+                      "description": "今できる操作"
+                    },
+                    "title": {
+                      "type": "string",
+                      "description": "並列の題名"
+                    },
+                    "chat": {
+                      "type": "string",
+                      "description": "並列の会話の ID"
+                    },
+                    "done": {
+                      "type": "boolean",
+                      "description": "並列が終わったか"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "acts"
+                  ],
+                  "description": "まだ読んでいない発言だけにある"
+                },
+                "reactions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "ユーザーが付けたリアクションの絵文字"
+                },
+                "bot_reactions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "bot が付けたリアクションの絵文字"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "text"
+              ]
+            }
+          },
+          "writing": {
+            "type": "string",
+            "description": "書きかけの返事。なければ空"
+          },
+          "ask": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "description": "確認の番号。decide に渡す"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string",
+                "description": "確認の文"
+              },
+              "pc": {
+                "type": "string",
+                "description": "コマンドを動かす PC の名前"
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "text"
+            ],
+            "description": "待っている確認。なければ null"
+          }
+        },
+        "required": [
+          "version",
+          "chat",
+          "bot",
+          "running",
+          "rows",
+          "writing",
+          "ask"
+        ]
+      }
+    }
+  ]
+}

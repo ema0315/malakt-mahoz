@@ -787,6 +787,63 @@ fn acts_as_gh(dir: &std::path::Path, script: &str) -> Paths {
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn a_bot_on_the_phone_reads_a_slack_link_with_the_cli_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    cx.executor().allow_parking();
+    let said = json!({"ok": true, "messages": [
+        {"user": "U7K2X", "ts": "1738261904.573826", "text": "吾輩は猫である"}]});
+    cx.update(|cx| {
+        cx.set_global(Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])])));
+        let config = AiConfig {
+            keys: Arc::new(MemoryKeys::default()),
+            slack: Arc::new(move |_| {
+                let args = vec!["-c".to_owned(), format!("echo '{said}'")];
+                vec![malakt_ai::shell::Spec::direct("sh", args)]
+            }),
+            ..AiConfig::default()
+        };
+        let mut store = Store::open_in_memory().unwrap();
+        malakt_core::lock::enable(&mut store).unwrap();
+        malakt_mahoz::init_with(store, config, cx);
+        db::unlock(cx);
+    });
+    cx.run_until_parked();
+    turn_on(cx);
+    let bot = Bot::joined(cx);
+    let url = "https://q7xk2mvp.slack.com/archives/C8K3VQ7XWD/p1738261904573826";
+    let read = bot.calls(cx, "c1", "slack_fetch", json!({ "url": url }));
+    let read = read.unwrap().as_str().unwrap().to_owned();
+    assert!(read.starts_with("U7K2X ") && read.ends_with("吾輩は猫である"));
+    let other = json!({"url": "https://q7xk2mvp.example/w4n9zt"});
+    assert!(bot.calls(cx, "c2", "slack_fetch", other).is_err());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_bot_on_the_phone_opens_a_closed_talk_of_an_ai_cli_again(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("k7vh9p"), "echo \"m5zx82 $*\"\n").unwrap();
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some("sh ./k7vh9p".into())));
+    let bot = Bot::joined(cx);
+    let run = json!({"cli": "claude", "id": "q7xk2mvp", "shell": "sh", "dir": dir.path()});
+    let mut ask = tool(
+        "c1",
+        "terminal",
+        json!({"action": "open", "resume": "q7xk2mvp"}),
+    );
+    ask["runs"] = json!([run]);
+    let opened = during(cx, || bot.guest.ask(ask, WAIT)).unwrap();
+    let opened: Value = serde_json::from_str(opened.as_str().unwrap()).unwrap();
+    assert_eq!(opened["agent_run"]["id"], "q7xk2mvp");
+    let shown = opened["screen"].as_str().unwrap();
+    assert!(shown.contains("m5zx82 --resume q7xk2mvp"), "{shown}");
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn a_phone_uses_the_gh_of_the_pc(cx: &mut TestAppContext) {
     let _one = alone();
     start(cx);
@@ -1606,6 +1663,40 @@ fn a_view_only_phone_reads_but_the_pc_refuses_its_changes(cx: &mut TestAppContex
     phone.wait(cx, "編集に変わる", |info| info["can"] == true);
     phone.ask(cx, add("名前はまだ無い")).unwrap();
     assert_eq!(titles(cx).len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_new_notice_on_the_pc_is_told_once_on_a_synced_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    let report = |cx: &mut TestAppContext, text: &str| {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, _| {
+                db.store
+                    .add_bot_check_in_notice(text, "", "q7xk2mvp", text)
+                    .unwrap();
+                db.store.take_notices().unwrap();
+            })
+        });
+    };
+    let news = |cx: &mut TestAppContext, open: &str| {
+        let ask = json!({"op": "native", "action": "news", "open": [open]});
+        phone.ask(cx, ask).unwrap()["news"].clone()
+    };
+    report(cx, "m2vx8rjd");
+    assert_eq!(news(cx, ""), json!([]));
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    report(cx, "h5pk7qse");
+    let told = news(cx, "");
+    assert_eq!(told.as_array().unwrap().len(), 1);
+    assert_eq!(told[0]["title"], "h5pk7qse");
+    assert_eq!(news(cx, ""), json!([]));
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    report(cx, "t4hz9w");
+    assert_eq!(news(cx, "q7xk2mvp"), json!([]));
+    phone.cut(cx);
+    assert_eq!(news(cx, ""), json!([]));
 }
 
 #[gpui_kit::test]

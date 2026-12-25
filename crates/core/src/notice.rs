@@ -48,7 +48,16 @@ impl NoticeKind {
             _ => return None,
         })
     }
+
+    pub fn rings_by_itself(self) -> bool {
+        matches!(
+            self,
+            NoticeKind::DueToday | NoticeKind::Due | NoticeKind::Timer | NoticeKind::Pomodoro
+        )
+    }
 }
+
+pub const HIDDEN_NOTICE: &str = "新しい通知があります";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
@@ -72,6 +81,14 @@ pub struct Notice {
 impl Notice {
     pub fn is_unread(&self) -> bool {
         self.read_at.is_none()
+    }
+
+    pub fn is_read_in(&self, open: &[Id]) -> bool {
+        self.kind == NoticeKind::BotCheckIn
+            && [&self.task_id, &self.chat_id]
+                .into_iter()
+                .flatten()
+                .any(|id| open.contains(id))
     }
 
     pub fn headline(&self) -> String {
@@ -503,6 +520,23 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn take_notices(&mut self) -> Result<Vec<Notice>> {
+        let pending = self.undelivered_notices()?;
+        let ids: Vec<Id> = pending.iter().map(|n| n.id.clone()).collect();
+        self.mark_notices_delivered(&ids)?;
+        Ok(pending)
+    }
+
+    pub fn unread_notices_after(&self, at: i64) -> Result<Vec<Notice>> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM notices WHERE read_at IS NULL AND created_at > ?1 \
+             ORDER BY created_at, id"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map([at], from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn mark_notices_delivered(&mut self, ids: &[Id]) -> Result<()> {
         let now = now_ms();
         let mut stmt = self
@@ -666,6 +700,24 @@ mod tests {
             "「感じ」の期限まであと 50 分です"
         );
         assert_eq!(s.sweep_due_alerts(at("2026-12-25 00:00")).unwrap().made, 0);
+    }
+
+    #[test]
+    fn new_notices_are_taken_once_and_found_after_a_time() {
+        let (mut s, me, _) = setup();
+        let id = task(&mut s, "a", None, &[&me]).id;
+        s.add_bot_comment_notice("w9d2", "f4tm8y", "c7hx", "k3vp", &id)
+            .unwrap();
+        let taken = s.take_notices().unwrap();
+        let told: Vec<_> = taken.iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(told, ["w9d2"]);
+        assert!(s.take_notices().unwrap().is_empty());
+        let at = taken[0].created_at;
+        assert_eq!(s.unread_notices_after(at - 1).unwrap(), taken);
+        assert!(s.unread_notices_after(at).unwrap().is_empty());
+        assert!(taken[0].is_read_in(&[id]) && taken[0].is_read_in(&["c7hx".into()]));
+        assert!(!taken[0].is_read_in(&["q5zn".into()]));
+        assert!(!taken[0].kind.rings_by_itself() && NoticeKind::Due.rings_by_itself());
     }
 
     #[test]

@@ -7,7 +7,62 @@ export const GROUPS = [
   ["Mcp", "mcp"],
 ];
 
+const MARKS = ["writes", "confirm", "inAppOnly", "view", "session", "localFiles"];
+
 export function toolsOf(program) {
+  const { schemas, failures } = reader(program);
+  const { fail, described } = schemas;
+  const tools = [];
+  const root = program.getGlobalNamespaceType().namespaces.get("Malakt");
+  for (const [namespace, group] of GROUPS) {
+    const ns = root.namespaces.get(namespace);
+    if (!ns) {
+      fail("Malakt", `namespace ${namespace} がありません`);
+      continue;
+    }
+    for (const [name, op] of ns.operations) {
+      const { description, input_schema } = described(name, op, `${namespace}.${name}`);
+      const tool = { name, group, description, input_schema };
+      for (const mark of MARKS) {
+        if (has(program, mark, op)) tool[mark.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)] = true;
+      }
+      tools.push(tool);
+    }
+  }
+
+  for (const together of [
+    ["data", "app"],
+    ["data", "mcp"],
+  ]) {
+    const names = new Set();
+    for (const tool of tools.filter((t) => together.includes(t.group))) {
+      if (names.has(tool.name)) fail(tool.name, `${together.join(" と ")} に同じ名前のツールがあります`);
+      names.add(tool.name);
+    }
+  }
+  return { tools, failures };
+}
+
+export function talkOf(program) {
+  const { schemas, failures } = reader(program);
+  const { fail, described, schemaOf } = schemas;
+  const commands = [];
+  const ns = program.getGlobalNamespaceType().namespaces.get("Malakt").namespaces.get("Talk");
+  if (!ns) fail("Malakt", "namespace Talk がありません");
+  for (const [name, op] of ns?.operations ?? []) {
+    const where = `Talk.${name}`;
+    const command = described(name, op, where);
+    const answers = op.returnType.kind !== "Intrinsic";
+    if (answers) command.output_schema = schemaOf(op.returnType, `${where} の返り値`);
+    for (const mark of MARKS) {
+      if (has(program, mark, op)) fail(where, `会話の命令に @${mark} は付けられません`);
+    }
+    commands.push(command);
+  }
+  return { commands, failures };
+}
+
+function reader(program) {
   const failures = [];
   const fail = (where, text) => failures.push(`${where}: ${text}`);
 
@@ -137,45 +192,24 @@ export function toolsOf(program) {
     return schema;
   }
 
-  const tools = [];
-  const root = program.getGlobalNamespaceType().namespaces.get("Malakt");
-  for (const [namespace, group] of GROUPS) {
-    const ns = root.namespaces.get(namespace);
-    if (!ns) {
-      fail("Malakt", `namespace ${namespace} がありません`);
-      continue;
-    }
-    for (const [name, op] of ns.operations) {
-      const where = `${namespace}.${name}`;
-      const description = docOf(op);
-      if (!description) fail(where, "説明（/** */）がありません");
-      const { properties, required } = propertiesOf(op.parameters.properties, where);
-      const tool = {
-        name,
-        group,
-        description: description ?? "",
-        input_schema: { type: "object", properties, required, additionalProperties: false },
-      };
-      for (const mark of ["writes", "confirm", "inAppOnly", "view", "session", "localFiles"]) {
-        if (has(program, mark, op)) tool[mark.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)] = true;
-      }
-      tools.push(tool);
-    }
+  function described(name, op, where) {
+    const description = docOf(op);
+    if (!description) fail(where, "説明（/** */）がありません");
+    const { properties, required } = propertiesOf(op.parameters.properties, where);
+    return {
+      name,
+      description: description ?? "",
+      input_schema: { type: "object", properties, required, additionalProperties: false },
+    };
   }
 
-  for (const together of [
-    ["data", "app"],
-    ["data", "mcp"],
-  ]) {
-    const names = new Set();
-    for (const tool of tools.filter((t) => together.includes(t.group))) {
-      if (names.has(tool.name)) fail(tool.name, `${together.join(" と ")} に同じ名前のツールがあります`);
-      names.add(tool.name);
-    }
-  }
-  return { tools, failures };
+  return { schemas: { fail, described, schemaOf }, failures };
 }
 
 export function toolsJson(tools) {
   return `${JSON.stringify({ tools }, null, 2)}\n`;
+}
+
+export function talkJson(commands) {
+  return `${JSON.stringify({ commands }, null, 2)}\n`;
 }

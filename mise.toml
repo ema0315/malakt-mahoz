@@ -43,12 +43,12 @@ run = [
 ]
 
 [tasks.api]
-description = "API の定義（api/*.tsp）から、ツールの一覧 api/generated/tools.json を作り直す"
+description = "API の定義（api/*.tsp）から、ツールの一覧 api/generated/*.json を作り直す"
 dir = "api"
 run = ["npm install --prefer-offline --no-audit --no-fund --silent", "node build.mjs"]
 
 [tasks.api-check]
-description = "api/generated/tools.json が API の定義（api/*.tsp）と合っているかと、api/build.mjs のテストを確かめる"
+description = "api/generated/*.json が API の定義（api/*.tsp）と合っているかと、api/build.mjs のテストを確かめる"
 dir = "api"
 run = ["npm install --prefer-offline --no-audit --no-fund --silent", "node build.mjs --check", "npm test"]
 

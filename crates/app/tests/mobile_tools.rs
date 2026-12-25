@@ -55,7 +55,6 @@ const DONE_BY_ANOTHER_TOOL_ON_THE_PHONE: &[(&str, &str)] = &[
 
 const STILL_MISSING_ON_THE_PHONE: &[&str] = &[
     "ask_bot",
-    "slack_fetch",
     "set_list_view",
     "set_columns",
     "open_dialog",
@@ -74,8 +73,6 @@ const STILL_MISSING_ON_THE_PHONE: &[&str] = &[
     "run_plugin_command",
     "set_plugin_enabled",
     "set_plugin_setting",
-    "terminal.resume",
-    "terminal.session",
 ];
 
 fn args(schema: &Value) -> BTreeSet<String> {

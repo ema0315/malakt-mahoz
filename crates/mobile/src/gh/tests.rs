@@ -67,7 +67,10 @@ fn a_new_account_comes_back_and_works_as_the_next_one_to_send() {
             ),
         ]);
         assert_eq!(json!(hosts(&next)), secrets);
-        assert_eq!(token(&next).as_deref(), Some(SECRET));
+        assert_eq!(
+            hosts(&next)[HUB].values().next().map(String::as_str),
+            Some(SECRET)
+        );
         assert!(connected(&s, &next).unwrap());
     }
 }
@@ -91,7 +94,7 @@ fn switching_between_saved_accounts_changes_the_one_the_app_uses() {
     for (key, name) in [("account", "account"), ("github", "secret")] {
         v.insert(key.into(), account[name].as_str().unwrap().into());
     }
-    assert_eq!(token(&v).as_deref(), Some("d7uc7h"));
+    assert_eq!(hosts(&v)[HUB][&v["account"]], "d7uc7h");
 }
 
 #[test]
