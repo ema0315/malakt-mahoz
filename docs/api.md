@@ -13,13 +13,15 @@ malakt-mahoz api tsp <フォルダー>     # 入っている版の API の定義
 
 | ファイル | 中身 |
 | --- | --- |
-| `api/main.tsp` | 入口。下の 3 つを読む |
+| `api/main.tsp` | 入口。下の 4 つを読む |
 | `api/data.tsp` | `Malakt.Data`: データベースの操作。アプリの中の AI、MCP、コマンドのすべてに出す |
 | `api/app.tsp` | `Malakt.App`: 画面と設定の操作。アプリの中の AI にだけ出す |
 | `api/mcp.tsp` | `Malakt.Mcp`: MCP のサーバーだけが持つ操作（スタートアップ、`undo` / `redo`） |
+| `api/talk.tsp` | `Malakt.Talk`: bot の会話の命令と購読。画面が使う形で、bot・MCP・コマンドのツールには出さない |
 | `api/lib.tsp`・`api/lib.js` | ツールに付ける印 |
-| `api/build.mjs` | `*.tsp` から `api/generated/tools.json` を作る |
+| `api/build.mjs` | `*.tsp` から `api/generated/` の JSON を作る |
 | `api/generated/tools.json` | ツールの一覧。アプリはこれを実行ファイルに埋め込んで読む（`crates/ai/src/api.rs`） |
+| `api/generated/talk.json` | 会話の命令の一覧。返すものがある命令は `output_schema` を持つ |
 
 ## 印
 
@@ -38,7 +40,7 @@ malakt-mahoz api tsp <フォルダー>     # 入っている版の API の定義
 ## 変えるとき
 
 1. `api/*.tsp` を書き換える
-2. `mise run api` で `api/generated/tools.json` を作り直す
+2. `mise run api` で `api/generated/` を作り直す
 3. 新しいツールなら、実装を `crates/ai/src/tools.rs`（データベース）か `crates/app/src/ai_tools.rs`（画面と設定）に足す
 
-`mise run verify`（pre-commit フック）は、`tools.json` が `*.tsp` と合っているかを確かめます。定義だけあって実装がないツールと、`*.tsp` に書いた候補や上限の数がアプリのコードとずれているところは、テストで見つかります。Node は `mise` で入り、使うのは定義を変えるときだけです。アプリのビルドには要りません。
+`mise run verify`（pre-commit フック）は、`api/generated/` の JSON が `*.tsp` と合っているかを確かめます。定義だけあって実装がないツールと、`*.tsp` に書いた候補や上限の数がアプリのコードとずれているところは、テストで見つかります。Node は `mise` で入り、使うのは定義を変えるときだけです。アプリのビルドには要りません。
