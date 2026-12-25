@@ -4393,7 +4393,8 @@ enum Pointer {
 fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot, phase: Pointer) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let cx = &mut here.cx(cx);
+    let app = cx;
+    let cx = &mut here.cx(app);
     for text in ["はい", "は何という考", "ある名前は"] {
         world.say_back(text);
         say_here(cx, &here, text);
@@ -4522,6 +4523,8 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot, phase: Poi
     let busy = quads(cx);
     sweep(cx, &busy, "bot んと見当がつか");
     assert!(checked > 0);
+    app.update(ai::kill_all);
+    app.run_until_parked();
 }
 every_place_for_each!(every_place_keeps_still_under_the_pointer, keeps_still_under_the_pointer, {
     at_rest_above => Pointer::AtRest(1..5),
