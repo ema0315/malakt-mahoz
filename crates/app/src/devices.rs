@@ -115,7 +115,7 @@ impl Devices {
         self.failed = true;
     }
 
-    fn start(&mut self, listen: Option<String>, cx: &mut Context<Self>) {
+    pub fn start(&mut self, listen: Option<String>, cx: &mut Context<Self>) {
         if !self.db.read(cx).unlocked || !matches!(self.stage, Stage::Idle) {
             return;
         }
@@ -311,12 +311,14 @@ impl Devices {
 
     fn change_row(
         &self,
+        at: usize,
         change: &malakt_core::peer::Change,
         choice: Option<(usize, Option<bool>)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let shown = |value: &str| review_value(&change.field, value);
+        let turned = format!("{} → {}", shown(&change.before), shown(&change.after));
         let mut line = row().flex_wrap().gap_x_2().gap_y_1().child(
             col()
                 .flex_auto()
@@ -326,11 +328,15 @@ impl Devices {
                     change.name,
                     field_label(&change.field)
                 )))
-                .child(div().text_xs().text_color(muted).child(format!(
-                    "{} → {}",
-                    shown(&change.before),
-                    shown(&change.after)
-                ))),
+                .child(
+                    div()
+                        .id(("peer-change", at))
+                        .aria_label(turned.clone())
+                        .text_xs()
+                        .text_color(muted)
+                        .child(turned)
+                        .test_support(),
+                ),
         );
         if let Some((index, picked)) = choice {
             line = line.child(
@@ -425,6 +431,7 @@ impl Render for Devices {
                     .children(address.map(|address| {
                         div()
                             .id("peer-listening")
+                            .aria_label(address.clone())
                             .text_sm()
                             .mono_font(cx)
                             .child(address)
@@ -447,7 +454,15 @@ impl Render for Devices {
                                 .text_color(theme.muted_foreground)
                                 .child("照合コード"),
                         )
-                        .child(div().text_sm().mono_font(cx).child(code.clone()))
+                        .child(
+                            div()
+                                .id("peer-code")
+                                .aria_label(code.clone())
+                                .text_sm()
+                                .mono_font(cx)
+                                .child(code.clone())
+                                .test_support(),
+                        )
                         .child(
                             row()
                                 .ml_auto()
@@ -466,12 +481,12 @@ impl Render for Devices {
             Stage::Check(review, choices) => {
                 let mut conflicts = 0;
                 let mut list = col().gap_2();
-                for change in review.changes() {
+                for (at, change) in review.changes().iter().enumerate() {
                     let choice = change.conflict.then(|| {
                         conflicts += 1;
                         (conflicts - 1, choices[conflicts - 1])
                     });
-                    list = list.child(self.change_row(change, choice, cx));
+                    list = list.child(self.change_row(at, change, choice, cx));
                 }
                 panel = panel
                     .child(
@@ -504,167 +519,8 @@ impl Render for Devices {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AppContext, Devices, Duration, Event, Pair, Selection, Stage, TestAppContext, WindowOptions,
-    };
-    use gpui_kit::{
-        test::{TestEventExt, TestQueryExt, TestWindowExt},
-        MouseButton,
-    };
-    use malakt_core::Store;
-
-    #[gpui_kit::test]
-    fn desktop_compares_codes_and_reviews_before_applying(cx: &mut TestAppContext) {
-        cx.update(|cx| crate::init(Store::open_in_memory().unwrap(), cx));
-        let (_, screen) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Devices::new(window, cx))
-            })
-            .unwrap()
-        });
+    #[test]
+    fn a_changed_status_is_shown_by_its_name() {
         assert_eq!(super::review_value("status", "needs_action"), "未着手");
-        let mut phone = Store::open_in_memory().unwrap();
-        let ws = phone.create_workspace(None, "h5cnp6").unwrap();
-        screen.update(cx, |screen, cx| {
-            screen.start(Some("127.0.0.1:0".into()), cx)
-        });
-        let endpoint = cx.update(|cx| match &screen.read(cx).stage {
-            Stage::Connecting(p) => p.address.clone(),
-            _ => panic!(),
-        });
-        let other = Pair::start(Selection::Tasks, &endpoint, false).unwrap();
-        let mut compared = false;
-        for _ in 0..800 {
-            std::thread::sleep(Duration::from_millis(10));
-            let ready = screen.update(cx, |screen, cx| {
-                screen.poll(cx);
-                match &screen.stage {
-                    Stage::Compare(_, code) if !compared => {
-                        if let Some(Event::Code(on_phone)) = other.poll().unwrap() {
-                            assert_eq!(code, &on_phone);
-                            assert_eq!(code.split_whitespace().count(), 6);
-                            compared = true;
-                            screen.approve(cx);
-                            other
-                                .approve(phone.peer_packet(Selection::Tasks).unwrap())
-                                .unwrap();
-                        }
-                        false
-                    }
-                    Stage::Check(review, _) => {
-                        assert!(review.changes().iter().any(|c| c.after == ws.name));
-                        assert!(screen.db.read(cx).store.workspace(&ws.id).is_err());
-                        screen.apply(cx);
-                        assert_eq!(
-                            screen.db.read(cx).store.workspace(&ws.id).unwrap().name,
-                            ws.name
-                        );
-                        true
-                    }
-                    Stage::Idle => panic!("{}", screen.message),
-                    _ => false,
-                }
-            });
-            if ready {
-                return;
-            }
-        }
-        panic!()
-    }
-
-    #[gpui_kit::test]
-    fn only_the_chosen_scope_is_marked_to_sync(cx: &mut TestAppContext) {
-        cx.update(|cx| crate::init(Store::open_in_memory().unwrap(), cx));
-        let (window, screen) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Devices::new(window, cx))
-            })
-            .unwrap()
-        });
-        let mut marked = |choose: Option<Selection>| {
-            cx.update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                window.click("peer-scope", cx);
-            })
-            .unwrap();
-            cx.run_until_parked();
-            let checked = cx
-                .update_window(window, |_, window, cx| {
-                    window.render_frame(cx);
-                    let checked = Selection::ALL
-                        .map(|scope| window.find_by_label(scope.label()).checked() == Some(true));
-                    if let Some(scope) = choose {
-                        let center = window.find_by_label(scope.label()).bounds().center();
-                        window.pointer_move(center, None, cx);
-                        window.pointer_down(center, MouseButton::Left, cx);
-                        window.pointer_up(center, MouseButton::Left, cx);
-                    }
-                    checked
-                })
-                .unwrap();
-            cx.run_until_parked();
-            checked
-        };
-        assert_eq!(
-            marked(Some(Selection::Bots)),
-            [true, false, false, false, false]
-        );
-        assert_eq!(marked(None), [false, true, false, false, false]);
-        cx.update(|cx| assert!(screen.read(cx).scope == Selection::Bots));
-    }
-
-    #[gpui_kit::test]
-    fn names_changed_on_both_devices_are_chosen_on_screen_before_applying(cx: &mut TestAppContext) {
-        cx.update(|cx| crate::init(Store::open_in_memory().unwrap(), cx));
-        let (window, screen) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Devices::new(window, cx))
-            })
-            .unwrap()
-        });
-        let mut phone = Store::open_in_memory().unwrap();
-        let first = phone.create_workspace(None, "h5cnp6").unwrap().id;
-        let second = phone.create_workspace(None, "w2rk9d").unwrap().id;
-        let db = cx.update(|cx| crate::db::shared(cx));
-        db.update(cx, |db, _| {
-            let shared = db.store.peer_packet(Selection::Tasks).unwrap();
-            shared
-                .review(phone.peer_packet(Selection::Tasks).unwrap())
-                .unwrap()
-                .apply(&mut db.store, &[])
-                .unwrap();
-            db.store.rename_workspace(&first, "j4tq8m").unwrap();
-            db.store.rename_workspace(&second, "n6vb3x").unwrap();
-        });
-        phone.rename_workspace(&first, "z8fd5s").unwrap();
-        phone.rename_workspace(&second, "c3ym7g").unwrap();
-        let mine = db.update(cx, |db, _| db.store.peer_packet(Selection::Tasks).unwrap());
-        let review = mine
-            .review(phone.peer_packet(Selection::Tasks).unwrap())
-            .unwrap();
-        let changed: Vec<String> = review.changes().iter().map(|c| c.after.clone()).collect();
-        screen.update(cx, |screen, cx| {
-            screen.stage = Stage::Check(review, vec![None; 2]);
-            cx.notify();
-        });
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            window.click(("peer-choice", 1usize), cx);
-            window.render_frame(cx);
-            window.click(("peer-choice", 2usize), cx);
-            window.render_frame(cx);
-            window.click("peer-apply", cx);
-        })
-        .unwrap();
-        let name = |cx: &mut TestAppContext, id: &str| {
-            db.update(cx, |db, _| db.store.workspace(id).unwrap().name)
-        };
-        let (taken, kept) = if changed[0] == "z8fd5s" {
-            ((&first, "z8fd5s"), (&second, "n6vb3x"))
-        } else {
-            ((&second, "c3ym7g"), (&first, "j4tq8m"))
-        };
-        assert_eq!(name(cx, taken.0), taken.1);
-        assert_eq!(name(cx, kept.0), kept.1);
     }
 }
