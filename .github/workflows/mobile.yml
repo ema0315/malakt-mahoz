@@ -96,9 +96,7 @@ jobs:
             adb shell am force-stop com.android.launcher3
             sh crates/mobile/android/test.sh ${{ matrix.part }}
             grep '^Took ' android-test.log | tr -d '\r' | sort -k2,2nr | awk '$2 >= 3 { print; n++ } END { print n + 0 " of " NR " took 3 seconds or more" }'
-            adb root
-            timeout 60 adb wait-for-device
-            for f in $(adb exec-out ls /data/data/app.malakt.mobile/files | tr -d '\r' | grep '^screen-.*jpg$'); do adb exec-out cat /data/data/app.malakt.mobile/files/$f > android-${f#screen-}; done
+            sh crates/mobile/android/pictures.sh
             grep '^Stuck ' android-test.log || true
             ! grep -Eq '^Error in |^Stuck |Process crashed' android-test.log
             grep -Eq '^OK .[1-9][0-9]* tests?.' android-last.log
