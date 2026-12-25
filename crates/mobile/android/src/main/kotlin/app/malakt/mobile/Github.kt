@@ -58,7 +58,7 @@ class Github(private val m: Mobile) {
         val target = m.profile
         val own = UUID.randomUUID().toString()
         id = own
-        follower = m.run { follow(own) }
+        follower = m.runUncounted { follow(own) }
         m.scope.launch {
             try {
                 val account = m.send(native("gh", "command" to "sign_in", "values" to json("id" to own)), target)
