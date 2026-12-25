@@ -8,7 +8,7 @@ use malakt_ai::{
     wire::Media,
 };
 use malakt_core::chats::{self, key};
-use malakt_core::{lock, now_ms, reactions, roots, Store};
+use malakt_core::{lock, now_ms, reactions, roots, talks, Store};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -44,12 +44,12 @@ fn spoken(items: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-fn unmarked(items: &[Value]) -> Vec<Value> {
-    let mut items = items.to_vec();
-    for item in items.iter_mut().filter_map(Value::as_object_mut) {
-        item.remove("r");
-    }
-    items
+fn joined(id: &str, was: &Value, now: &Value, mine: &Value) -> Result<(Value, Vec<usize>)> {
+    let text = |chat: &Value| (!chat.is_null()).then(|| chat.to_string());
+    let (was, now, mine) = (text(was), text(now), mine.to_string());
+    let all = talks::merged(&key(id), was.as_deref(), now.as_deref(), Some(&mine));
+    let chat = serde_json::from_str(all.text.as_deref().unwrap_or(&mine))?;
+    Ok((chat, all.moved))
 }
 
 fn rewrite(s: &mut Store, edit: &Value, id: &str, bot: &str) -> Result<Option<String>> {
@@ -537,11 +537,9 @@ fn respond_with(
         item
     }));
     talk.turns.extend(hands::asked_by_user(s, &left)?);
-    let title = chats::title(before.iter().chain(&added));
-    let preview = chats::preview(before.iter().chain(&added));
-    let mut chat = match saved_chat(s, id)? {
+    let mut chat = match &kept {
         Value::Null => json!({"id":id,"bot":bot}),
-        saved => saved,
+        kept => kept.clone(),
     };
     let turns: Vec<_> = talk.turns.iter().map(malakt_ai::Turn::saved).collect();
     chat["turns"] = json!(chats::from_first_ask(&turns));
@@ -561,30 +559,36 @@ fn respond_with(
     lock::write_while_unlocked(s, |s| {
         let invalid =
             || malakt_core::Error::Invalid("会話が更新されました。開き直してください".into());
-        let mut items = history(s, id, bot).map_err(|_| invalid())?;
-        if unmarked(&items) != unmarked(&before) {
+        history(s, id, bot).map_err(|_| invalid())?;
+        let now = saved_chat(s, id).map_err(|_| invalid())?;
+        if now.is_null() && !kept.is_null() {
             return Err(invalid());
         }
+        let mut items = before;
         for item in &mut items {
             if let Some(item) = item.as_object_mut() {
                 item.remove("un");
             }
         }
         items.append(&mut added);
-        let asked = items
-            .iter_mut()
-            .rev()
-            .find(|item| item["k"] == "user" && item["apart"] != true);
-        if let Some(asked) = asked {
+        let asked = |item: &Value| item["k"] == "user" && item["apart"] != true;
+        let asked = items.iter().rposition(asked);
+        chat["notes"] = json!([]);
+        chat["items"] = json!(items);
+        let (mut chat, moved) = joined(id, &kept, &now, &chat).map_err(|_| invalid())?;
+        if let Some(at) = asked {
+            let at = moved.get(at).copied().unwrap_or(at);
             for emoji in &made.reacted {
-                chats::with_reactions(asked, |list| chats::react_as_bot(list, emoji));
+                chats::with_reactions(&mut chat["items"][at], |list| {
+                    chats::react_as_bot(list, emoji);
+                });
             }
         }
-        let since = saved_chat(s, id).map_err(|_| invalid())?["notes"].take();
-        let mut since = since.as_array().cloned().unwrap_or_default();
-        since.retain(|note| !noted.as_array().is_some_and(|read| read.contains(note)));
-        chat["notes"] = json!(since);
-        chat["items"] = json!(items);
+        let items = chat["items"].as_array().cloned().unwrap_or_default();
+        let save = |s: &mut Store| {
+            let now = (!now.is_null()).then(|| now.to_string());
+            talks::keep(s, &key(id), now.as_deref(), &chat.to_string())
+        };
         if let (Some(id), Some(due)) = (routine, due) {
             s.finish_due_routine(id, due, &malakt_core::view::now())?;
         }
@@ -598,17 +602,17 @@ fn respond_with(
                 updated: end,
                 failed: why.is_some(),
             };
-            chats::save(s, id, &chat)?;
+            save(s)?;
             return chats::put_thread(s, thread).map_err(|_| invalid());
         }
         let mut all = chats::index(s).map_err(|_| invalid())?;
         let mut row = chats::Row {
             id: id.to_owned(),
-            title,
+            title: chats::title(&items),
             bot: Some(bot.to_owned()),
             comment: original["comment"].as_str().map(str::to_owned),
             updated: end,
-            preview,
+            preview: chats::preview(items.iter()),
             ..Default::default()
         };
         row.rest.insert("model".into(), json!(model));
@@ -616,7 +620,7 @@ fn respond_with(
             .insert("elapsed".into(), json!((end - start).max(0)));
         all.touch(row);
         all.current = Some(id.to_owned());
-        chats::save(s, id, &chat)?;
+        save(s)?;
         chats::save_index(s, &all)
     })?;
     seat::settle(s, id, chosen)?;
@@ -1865,6 +1869,58 @@ mod tests {
         assert_eq!(items[0]["t"], "どこで生れたか");
         assert_eq!(items.last().unwrap()["t"], "とんと見当がつかぬ");
         assert_eq!(items.iter().filter(|item| item["k"] == "user").count(), 2);
+    }
+
+    #[test]
+    fn a_message_another_device_adds_while_the_bot_answers_stays_with_the_answer() {
+        let (dir, mut s, chat, values) = talking("吾輩は猫である。");
+        s.set_setting(malakt_core::handover::PC, Some("{}"))
+            .unwrap();
+        let (id, bot) = (chat["id"].clone(), chat["bot"].clone());
+        let (id, bot) = (id.as_str().unwrap(), bot.as_str().unwrap());
+        let chat = respond(&mut s, chat, values.clone(), |_, _| {
+            Ok("名前はまだ無い。".into())
+        })
+        .unwrap();
+        let theirs = [
+            json!({"k": "user", "t": "h3nd8w", "at": 1}),
+            json!({"k": "assistant", "t": "w5hk8d"}),
+        ];
+        let mut turn = 0;
+        respond(&mut s, chat, values, |_, _| {
+            turn += 1;
+            if turn == 1 {
+                return Ok(THUMB.into());
+            }
+            let mut other = s_of(&dir);
+            let mut now = saved(&other, id);
+            for key in ["items", "turns"] {
+                now[key].as_array_mut().unwrap().extend(theirs.clone());
+            }
+            chats::save(&mut other, id, &now).unwrap();
+            Ok("とんと見当がつかぬ".into())
+        })
+        .unwrap();
+        let items = history(&s, id, bot).unwrap();
+        let said: Vec<_> = spoken(&items)
+            .iter()
+            .map(|item| item["t"].clone())
+            .collect();
+        let all = [
+            "吾輩は猫である。",
+            "名前はまだ無い。",
+            "h3nd8w",
+            "w5hk8d",
+            "吾輩は猫である。",
+            "とんと見当がつかぬ",
+        ];
+        assert_eq!(said, all);
+        let liked: Vec<_> = items.iter().filter(|item| item["r"].is_array()).collect();
+        assert_eq!(liked.len(), 1);
+        assert_eq!(liked[0]["t"], "吾輩は猫である。");
+        assert_ne!(liked[0]["at"], items[0]["at"]);
+        let turns = saved(&s, id)["turns"].to_string();
+        assert!(turns.contains("w5hk8d") && turns.contains("とんと見当がつかぬ"));
     }
 
     #[test]

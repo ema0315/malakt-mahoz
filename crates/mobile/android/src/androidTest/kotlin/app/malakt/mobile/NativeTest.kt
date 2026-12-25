@@ -946,6 +946,29 @@ open class NativeTest : Screens() {
         capture("thread-dark")
     }
 
+    @Test fun aThreadDraftKeptByPositionOpensAfterARestart() {
+        answering("cat")
+        val bot = mainBot()
+        on { openChat(bot) }
+        await("message")
+        say(bot, "q7xk2m")
+        val talk = m.talk(bot)
+        val of = talk.of(talk.history.last { it.text("kind") == "bot" })
+        assertTrue(of.seat.isNotEmpty())
+        on {
+            drafts["chat:${of.chat}/${of.at}"] = "k92cvb"
+            drafts.save()
+            drafts.load(profile)
+            talk.load()
+        }
+        until { m.drafts["chat:${of.key}"] == "k92cvb" }
+        assertEquals("", m.drafts["chat:${of.chat}/${of.at}"])
+        ui.onAllNodesWithTag("said-bot").onFirst().performTouchInput { longClick(center) }
+        tap("menu:スレッド")
+        await("thread-root")
+        ui.onNode(hasTestTag("message") and hasAnyAncestor(hasTestTag("thread"))).assert(hasText("k92cvb"))
+    }
+
     @Test fun aSentMessageLeavesTheFieldThoughTheKeyboardStillMovesTheCaret() {
         answering("cat")
         val bot = mainBot()
