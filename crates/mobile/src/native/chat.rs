@@ -1472,6 +1472,10 @@ fn respond(
         asked.push_str("\n\n");
         asked.push_str(&notes);
     }
+    if let Some(runs) = work::runs_note(&v, &before) {
+        asked.push_str("\n\n");
+        asked.push_str(&runs);
+    }
     messages.push(attached::asked(s, &asked, &files));
     let start = now_ms();
     let model = s
@@ -1490,7 +1494,7 @@ fn respond(
     let using_tools = ["tools", "expanded_read", "propose", "expanded_write", "gh"]
         .iter()
         .any(|key| v.get(*key).is_some_and(|x| x == "true"));
-    let mut pc = work::Runner::new(s, &turn, &actor, &v)?;
+    let mut pc = work::Runner::new(s, &turn, &actor, &v, &before)?;
     if let (Some(pc), Some(id), Some(due)) = (&mut pc, routine, original["due"].as_str()) {
         pc.routine = Some((id.to_owned(), due.to_owned()));
     }
