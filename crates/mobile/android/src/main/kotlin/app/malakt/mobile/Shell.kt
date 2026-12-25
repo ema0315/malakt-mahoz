@@ -371,7 +371,7 @@ private class Turning(private val m: Mobile, private val window: Window, private
         val from = shown
         scope.launch {
             val end = if (!opens || target == from) 0f else if (onward) -wide else wide
-            animate(far, end, animationSpec = tween(200, easing = Quint)) { value, _ -> far = value }
+            animate(far, end, animationSpec = tween(Look.span(200), easing = Quint)) { value, _ -> far = value }
             if (opens && shown == from && next(!onward) == target) when {
                 target == MENU -> window.menu = true
                 from == MENU -> window.menu = false
@@ -414,7 +414,7 @@ private fun Inside(m: Mobile, window: Window, turning: Turning, modifier: Modifi
     Box(modifier.fillMaxSize().clipToBounds()) {
         for (place in listOfNotNull(shown, turning.beyond).distinct()) key(place) {
             val come = remember { Animatable(if (place == shown) 0f else 1f) }
-            LaunchedEffect(Unit) { come.animateTo(1f, tween(160, easing = Quint)) }
+            LaunchedEffect(Unit) { come.animateTo(1f, tween(Look.span(160), easing = Quint)) }
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
                     alpha = come.value
@@ -454,9 +454,9 @@ private fun Sheet(id: String, leave: () -> Unit, content: @Composable (String) -
         if (id.isNotEmpty()) {
             last = id
             pulled = 0f
-            shown.animateTo(1f, tween(200, easing = Quint))
+            shown.animateTo(1f, tween(Look.span(200), easing = Quint))
         } else if (last.isNotEmpty()) {
-            shown.animateTo(0f, tween(150, easing = Quint))
+            shown.animateTo(0f, tween(Look.span(150), easing = Quint))
             last = ""
             pulled = 0f
         }
@@ -469,7 +469,7 @@ private fun Sheet(id: String, leave: () -> Unit, content: @Composable (String) -
             translationX = (1f - shown.value) * 48.dp.toPx() + pulled
         }.background(C.background).pointerInput(Unit) { detectTapGestures { } }.pulls({ it && id.isNotEmpty() }, { pulled = maxOf(0f, it) }) { far, speed ->
             if (density.flung(far, speed)) leave()
-            else scope.launch { animate(pulled, 0f, animationSpec = tween(200, easing = Quint)) { value, _ -> pulled = value } }
+            else scope.launch { animate(pulled, 0f, animationSpec = tween(Look.span(200), easing = Quint)) { value, _ -> pulled = value } }
         },
     ) {
         if (Look.scene.isNotEmpty()) Backdrop()

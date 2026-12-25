@@ -456,7 +456,7 @@ fun Count(value: Int, modifier: Modifier = Modifier, small: Boolean = false) {
 
 @Composable
 fun Percent(value: Int, width: Dp, modifier: Modifier = Modifier) {
-    val at by animateFloatAsState(value / 100f, tween(200, easing = Quint), label = "")
+    val at by animateFloatAsState(value / 100f, tween(Look.span(200), easing = Quint), label = "")
     Box(modifier.size(width, u(6)).clip(CircleShape).background(C.muted)) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(at.coerceIn(0f, 1f)).clip(CircleShape).background(C.primary))
     }
@@ -475,7 +475,7 @@ fun Check(on: Boolean, modifier: Modifier = Modifier, tip: String = "", tag: Str
 
 @Composable
 fun Tick(on: Boolean, box: Dp = rem(1)) {
-    val show by animateFloatAsState(if (on) 1f else 0f, tween(120, easing = Quint), label = "")
+    val show by animateFloatAsState(if (on) 1f else 0f, tween(Look.span(120), easing = Quint), label = "")
     val shape = RoundedCornerShape(minOf(4.dp, Round.md))
     Box(
         Modifier.size(box).clip(shape).background(if (on) C.primary else C.field)
@@ -486,7 +486,7 @@ fun Tick(on: Boolean, box: Dp = rem(1)) {
 
 @Composable
 fun Toggle(on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, tip: String = "", tag: String = tip, change: (Boolean) -> Unit) {
-    val at by animateFloatAsState(if (on) 1f else 0f, tween(150, easing = Quint), label = "")
+    val at by animateFloatAsState(if (on) 1f else 0f, tween(Look.span(150), easing = Quint), label = "")
     Box(
         modifier.alpha(if (enabled) 1f else .5f).size(36.dp, 28.dp)
             .semantics { toggleableState = if (on) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }

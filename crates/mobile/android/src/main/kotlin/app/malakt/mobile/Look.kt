@@ -130,6 +130,7 @@ object Look {
     var system by mutableFloatStateOf(1f)
     var path = ""
     var still = false
+    fun span(time: Int) = if (still) 0 else time
     private var light by mutableStateOf<Palette?>(null)
     private var night by mutableStateOf<Palette?>(null)
     var stock by mutableStateOf<FontFamily>(FontFamily.Default)

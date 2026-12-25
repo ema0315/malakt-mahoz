@@ -27,7 +27,7 @@ private val PARTS = mapOf(
     "home" to 8, "menu" to 15, "list" to 30, "task" to 61, "chat" to 15, "timer" to 13, "pomodoro" to 16, "browser" to 7, "terminal" to 8, "artifact" to 11,
     "AppIcon" to 85, "Keys" to 152, "Accent" to 23, "Light" to 23, "Dark" to 23, "AiService" to 14, "Themes" to 13, "Plugins" to 15, "TimeBasis" to 5,
     "AiRules" to 8, "Devices" to 9, "CalDav" to 9, "AiModel" to 4, "AiCoordinator" to 5, "AiEffort" to 5, "Scene" to 4, "Layouts" to 4, "StatsPeriod" to 4,
-    "DoneRoles" to 4, "Feel" to 3, "People" to 3, "TaskDue" to 3, "AiRoutines" to 2, "AiSchedules" to 2, "Density" to 2, "TextZoom" to 2, "StatsWeek" to 2, "McpHttp" to 2, "McpKeyless" to 2,
+    "DoneRoles" to 4, "Feel" to 3, "People" to 3, "TaskDue" to 3, "AiRoutines" to 2, "AiSchedules" to 2, "Density" to 2, "TextZoom" to 2, "StatsWeek" to 2, "McpHttp" to 2, "McpKeyless" to 2, "Font" to 4, "MonoFont" to 4, "BrowserData" to 2,
 )
 private val BAR = mapOf("配色" to 2, "タブを追加" to 5, "プロファイル" to 3)
 private val FACES = mapOf("表示テーマ" to 8, "表示テーマ > menu:背景" to 5, "表示テーマ > menu:配色" to 3, "表示テーマ > menu:フォント" to 2)

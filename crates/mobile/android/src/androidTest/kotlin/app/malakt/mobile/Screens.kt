@@ -76,6 +76,12 @@ abstract class Screens {
         protected var name = ""
         protected var since = 0L
         var opened = 0L
+        val spent = sortedMapOf<String, Long>()
+
+        fun <T> count(what: String, block: () -> T): T {
+            val from = System.nanoTime()
+            try { return block() } finally { spent[what] = (spent[what] ?: 0L) + System.nanoTime() - from }
+        }
 
         override fun apply(base: Statement, described: Description): Statement {
             name = described.methodName
@@ -87,8 +93,9 @@ abstract class Screens {
         }
 
         override fun after() {
-            fun seconds(until: Long) = String.format(Locale.ROOT, "%.2f", (until - since) / 1e9)
-            runner.sendStatus(0, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\nTook ${seconds(System.nanoTime())} $name opened ${seconds(opened)}\n") })
+            fun seconds(time: Long) = String.format(Locale.ROOT, "%.2f", time / 1e9)
+            val parts = spent.map { (what, time) -> " $what ${seconds(time)}" }.joinToString("")
+            runner.sendStatus(0, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\nTook ${seconds(System.nanoTime() - since)} $name opened ${seconds(opened - since)}$parts\n") })
         }
     }
     protected val ui = createAndroidComposeRule<Main>()
@@ -177,6 +184,10 @@ abstract class Screens {
     protected fun waitForTheKeyboard(node: SemanticsNodeInteraction) {
         if (!typed) return
         typed = false
+        took.count("keyboard") { waitUntilTheKeyboardStands(node) }
+    }
+
+    private fun waitUntilTheKeyboardStands(node: SemanticsNodeInteraction) {
         val field = ui.onAllNodes(hasSetTextAction() and isFocused(), true)
         var place = node.fetchSemanticsNode().boundsInWindow
         var since = SystemClock.uptimeMillis()
@@ -226,7 +237,7 @@ abstract class Screens {
     protected fun setting(id: String) =
         ask(screen("settings", "q" to "")).rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }.first { it.text("id") == id }
 
-    protected fun capture(name: String) {
+    protected fun capture(name: String) = took.count("pictures") {
         ready()
         ui.runOnUiThread { ui.activity.window.insetsController?.hide(WindowInsets.Type.ime()) }
         ui.waitForIdle()
