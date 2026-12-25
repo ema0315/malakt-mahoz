@@ -2,6 +2,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::chats::{INDEX, THREADS};
 use crate::edits::recorded;
 use crate::feed::{private, shape};
 use crate::handover::AWAY;
@@ -57,7 +58,7 @@ const OWN: [&str; 42] = [
     "app_look.changed",
     "theme.changed",
 ];
-const TALKS: [&str; 3] = ["ai.chats", "ai.chat.*", "ai.threads"];
+const TALKS: [&str; 3] = [INDEX, "ai.chat.*", THREADS];
 const OPEN: [&str; 4] = ["outbox", "phones", "settings", "task_log"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,7 +170,7 @@ fn triggers(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
         let talks = any_key(&TALKS, row);
         all.push((
             format!("held_settings_{event}"),
-            format!("AFTER {event} ON main.settings WHEN NOT ({own}) AND (NOT {lent} OR {talks}) {stop}"),
+            format!("AFTER {event} ON main.settings WHEN NOT ({own} OR {talks} OR {lent}) {stop}"),
         ));
     }
     all.extend(records(conn, "settings", &own_keys("new"))?);

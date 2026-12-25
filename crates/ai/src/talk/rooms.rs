@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use malakt_core::botcall::not_for_me;
 use malakt_core::chats::{self, ThreadInfo, ThreadOf};
-use malakt_core::{new_id, now_ms, reactions};
+use malakt_core::{new_id, now_ms, reactions, talks};
 use serde_json::{json, Map, Value};
 
 use super::ChatStream;
@@ -390,7 +390,8 @@ impl Room {
         let items = |chat: &Value| chat["items"].as_array().cloned().unwrap_or_default();
         let changes = items(&old).into_iter().zip(items(&new));
         for (own, (old, new)) in self.items.iter_mut().zip(changes) {
-            if let Some(own) = own.as_object_mut() {
+            let own = own.as_object_mut();
+            if let Some(own) = own.filter(|_| talks::same_item(&old) == talks::same_item(&new)) {
                 take_changes(own, &old, &new, &["un"]);
             }
         }
@@ -498,7 +499,8 @@ impl Room {
                 updated,
                 failed: self.failure().is_some(),
             };
-            self.saved = Some(store.save(id, &chat, Listed::Thread(thread))?);
+            let was = self.saved.as_deref();
+            self.saved = Some(store.save(id, was, &chat, Listed::Thread(thread))?);
             return Ok(());
         }
         let mut last = self.items.iter().rev();
@@ -520,7 +522,8 @@ impl Room {
             preview: chats::preview(self.items.iter()),
             ..chats::Row::default()
         };
-        self.saved = Some(store.save(id, &chat, Listed::Row(row))?);
+        let was = self.saved.as_deref();
+        self.saved = Some(store.save(id, was, &chat, Listed::Row(row))?);
         Ok(())
     }
 

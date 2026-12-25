@@ -3,14 +3,17 @@ use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::config::DbConfig;
-use rusqlite::types::ToSql;
+use rusqlite::types::{ToSql, ValueRef};
 use rusqlite::{params_from_iter, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::feed::{only_there, private, shape, Have, Shape, DATA};
+use crate::chats::THREADS;
+use crate::feed::{keep_files, private, shape, Have, Shape, DATA};
+use crate::handover::{name_of, setting, source_of, with_files, FILES, SOUND_FILES};
 use crate::held::{own, HEARD};
 use crate::snapshot::{cell, listed, quoted, unzipped, zipped, Held};
+use crate::talks::{chat_of, follow_rows, is_talk, merged, Moved};
 use crate::{botcall, new_id, Actor, Id, Result, Store};
 
 const BLOBS: &str = "blobs";
@@ -36,6 +39,14 @@ struct Edit {
     id: String,
     made: bool,
     set: Option<BTreeMap<String, Value>>,
+    #[serde(default)]
+    was: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Sent {
+    files: Vec<Vec<Value>>,
+    edits: Vec<Edit>,
 }
 
 type Skipped = HashSet<(String, String)>;
@@ -81,6 +92,65 @@ fn changed(shape: &Shape, was: Option<&str>, now: Vec<Value>) -> Result<BTreeMap
         .filter(|(n, (_, now))| was.get(*n) != Some(now))
         .map(|(_, change)| change)
         .collect())
+}
+
+fn talk_before(table: &str, key: &[Value], was: Option<&str>) -> Result<Option<String>> {
+    let talk = table == "settings" && key[0].as_str().is_some_and(is_talk);
+    let Some(was) = was.filter(|_| talk) else {
+        return Ok(None);
+    };
+    let was: Vec<Value> = serde_json::from_str(was)?;
+    Ok(was[1].as_str().map(str::to_owned))
+}
+
+fn named(
+    path: &Path,
+    key: &str,
+    value: &str,
+    was: Option<&str>,
+    files: &mut BTreeMap<String, Value>,
+) -> Result<Option<String>> {
+    let mut sent = HashSet::new();
+    let was: Vec<Value> = was
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
+    if let Some(was) = was.get(1).and_then(Value::as_str) {
+        with_files(key, was, &mut |_, file| {
+            sent.insert(file.to_owned());
+            None
+        })?;
+    }
+    let mut lost = false;
+    let mut failed = None;
+    let named = with_files(key, value, &mut |kind, file| {
+        let from = source_of(path, kind, file);
+        let name = name_of(kind, file).filter(|_| from.is_file());
+        let Some(name) = name else {
+            lost |= !sent.contains(file);
+            return None;
+        };
+        if !sent.contains(file) && !files.contains_key(&name) {
+            match std::fs::read(&from) {
+                Ok(data) => {
+                    files.insert(name.clone(), cell(ValueRef::Blob(&data)));
+                }
+                Err(why) => failed = Some(why),
+            }
+        }
+        Some(name)
+    })?;
+    if let Some(why) = failed {
+        return Err(why.into());
+    }
+    Ok((!lost).then_some(named))
+}
+
+fn on_phone(key: &str, value: &str) -> Result<String> {
+    with_files(key, value, &mut |kind, name| match kind {
+        SOUND_FILES => name.strip_prefix("sounds/").map(str::to_owned),
+        _ => Some(name.to_owned()),
+    })
 }
 
 fn choose(conn: &Connection) -> Result<Option<String>> {
@@ -131,13 +201,14 @@ pub fn next(path: &Path, heard: Option<&str>) -> Result<Option<Batch>> {
         .collect::<rusqlite::Result<Vec<(String, String, Option<String>)>>>()?;
     let mut shapes = HashMap::new();
     let mut edits = Vec::new();
+    let mut files = BTreeMap::new();
     for (table, id, was) in touched {
         if !shapes.contains_key(&table) {
             shapes.insert(table.clone(), shape(&tx, &table)?);
         }
         let shape = &shapes[&table];
         let (key, id) = same_row(&id)?;
-        let now = tx
+        let mut now = tx
             .prepare_cached(&format!(
                 "SELECT {} FROM main.{} WHERE {}",
                 listed(&shape.all),
@@ -151,17 +222,18 @@ pub fn next(path: &Path, heard: Option<&str>) -> Result<Option<Batch>> {
             })
             .optional()?;
         if table == "settings" {
-            let value = now.as_ref().and_then(|row| row[1].as_str());
-            if only_there(
-                key[0].as_str().unwrap_or_default(),
-                value.unwrap_or_default(),
-            ) {
-                continue;
+            let key = key[0].as_str().unwrap_or_default();
+            if let Some(Value::String(value)) = now.as_mut().map(|row| &mut row[1]) {
+                match named(path, key, value, was.as_deref(), &mut files)? {
+                    Some(named) => *value = named,
+                    None => continue,
+                }
             }
         }
         edits.push(Edit {
             key: shape.key.clone(),
             made: was.is_none(),
+            was: talk_before(&table, &key, was.as_deref())?,
             set: now
                 .map(|now| changed(shape, was.as_deref(), now))
                 .transpose()?,
@@ -172,8 +244,54 @@ pub fn next(path: &Path, heard: Option<&str>) -> Result<Option<Batch>> {
     tx.commit()?;
     Ok(Some(Batch {
         id: batch,
-        packed: zipped(&edits)?,
+        packed: zipped(&Sent {
+            files: files
+                .into_iter()
+                .map(|(name, data)| vec![name.into(), data])
+                .collect(),
+            edits,
+        })?,
     }))
+}
+
+fn talk_key(edit: &Edit) -> Result<Option<String>> {
+    if edit.table != "settings" {
+        return Ok(None);
+    }
+    let (key, _) = same_row(&edit.id)?;
+    Ok(key[0]
+        .as_str()
+        .filter(|key| is_talk(key))
+        .map(str::to_owned))
+}
+
+fn put_talk(conn: &Connection, key: &str, edit: &Edit, moved: &mut Moved) -> Result<()> {
+    let now = setting(conn, key)?;
+    let mut was = edit.was.clone();
+    let mut mine = match &edit.set {
+        Some(set) => match set.get("value").and_then(Value::as_str) {
+            Some(mine) => Some(mine.to_owned()),
+            None => return Ok(()),
+        },
+        None => None,
+    };
+    if key == THREADS {
+        for threads in [&mut was, &mut mine].into_iter().flatten() {
+            *threads = follow_rows(threads, moved)?;
+        }
+    }
+    let all = merged(key, was.as_deref(), now.as_deref(), mine.as_deref());
+    if let Some(chat) = chat_of(key) {
+        moved.insert(chat.to_owned(), all.moved);
+    }
+    match all.text {
+        Some(text) => conn.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES (?1, ?2)",
+            [key, &text],
+        )?,
+        None => conn.execute("DELETE FROM settings WHERE key = ?1", [key])?,
+    };
+    Ok(())
 }
 
 fn put(conn: &Connection, edit: &Edit) -> Result<()> {
@@ -297,6 +415,14 @@ fn write(
         .iter()
         .filter(|edit| !skipped.contains(&name(edit)))
         .collect();
+    let (mut rows, mut moved) = (Vec::new(), Moved::new());
+    for edit in kept {
+        match talk_key(edit)? {
+            Some(key) => put_talk(&tx, &key, edit, &mut moved)?,
+            None => rows.push(edit),
+        }
+    }
+    let kept = rows;
     for edit in &kept {
         put(&tx, edit)?;
     }
@@ -349,7 +475,12 @@ fn called(path: &Path, comments: &[Id]) -> Result<Vec<Called>> {
 }
 
 pub fn apply(path: &Path, batch: &str, packed: &[u8], had: &mut Have) -> Result<Vec<Called>> {
-    let mut edits: Vec<Edit> = unzipped(packed)?;
+    let Sent { files, mut edits } = unzipped(packed)?;
+    keep_files(path, &files)?;
+    let names = files.iter().filter_map(|file| file[0].as_str());
+    had.entry(FILES.to_owned())
+        .or_default()
+        .extend(names.map(|name| (name.to_owned(), 0)));
     edits.retain(|edit| {
         let setting = same_row(&edit.id)
             .ok()
@@ -357,6 +488,13 @@ pub fn apply(path: &Path, batch: &str, packed: &[u8], had: &mut Have) -> Result<
             .is_some_and(|(key, _)| key[0].as_str().is_none_or(own));
         !private(&edit.table) && !setting
     });
+    for edit in edits.iter_mut().filter(|edit| edit.table == "settings") {
+        let (key, _) = same_row(&edit.id)?;
+        let value = edit.set.as_mut().and_then(|set| set.get_mut("value"));
+        if let (Some(key), Some(Value::String(value))) = (key[0].as_str(), value) {
+            *value = on_phone(key, value)?;
+        }
+    }
     for edit in &edits {
         had.entry(edit.table.clone())
             .or_default()
@@ -437,7 +575,9 @@ mod tests {
     use crate::feed::{have, take};
     use crate::handover::AWAY;
     use crate::held::{away_to, Holder, LENT};
-    use crate::{TaskDraft, TaskFilter};
+    use crate::settings::SCENE;
+    use crate::{chats, TaskDraft, TaskFilter};
+    use serde_json::json;
     use std::path::PathBuf;
 
     struct Two {
@@ -498,6 +638,13 @@ mod tests {
             let called = self.send();
             self.feed();
             called
+        }
+    }
+
+    fn row(id: &str) -> chats::Row {
+        chats::Row {
+            id: id.into(),
+            ..chats::Row::default()
         }
     }
 
@@ -648,16 +795,98 @@ mod tests {
     }
 
     #[test]
-    fn chats_of_the_phone_are_not_changed_by_the_list_the_pc_holds() {
+    fn a_background_and_a_sound_chosen_on_the_pc_arrive_on_the_phone() {
         let mut two = two();
-        two.phone.set_setting("ai.chats", Some("[1]")).unwrap();
+        let chosen = two._dir.path().join("p5kw78");
+        std::fs::create_dir(&chosen).unwrap();
+        let sound = &format!("{}.sound.path", crate::face::Owner::Timer.key());
+        let picture = chosen.join("b3xv7t.jpg").to_string_lossy().into_owned();
+        let tone = chosen.join("z6qp3n.wav").to_string_lossy().into_owned();
+        std::fs::write(&picture, "q7xk2mvp").unwrap();
+        std::fs::write(&tone, "j2k4ng").unwrap();
+        let scene = format!("file:{picture}");
+        two.pc.set_setting(SCENE, Some(&scene)).unwrap();
+        two.pc.set_setting(sound, Some(&tone)).unwrap();
         two.sync();
-        for key in ["ai.chats", "ai.threads", "ai.chat.k92cvb"] {
-            assert!(two.pc.set_setting(key, Some("[]")).is_err());
+
+        let there = two.phone.setting(SCENE).unwrap().unwrap();
+        let there = there.strip_prefix("file:").unwrap();
+        let read = |kind: &str, file: &str| {
+            assert!(!Path::new(file).is_absolute());
+            std::fs::read_to_string(source_of(&two.there, kind, file)).unwrap()
+        };
+        assert_eq!(read("scenes", there), "q7xk2mvp");
+        let there = two.phone.setting(sound).unwrap().unwrap();
+        assert_eq!(read(SOUND_FILES, &there), "j2k4ng");
+        assert_eq!(two.pc.setting(SCENE).unwrap(), Some(scene));
+        assert_eq!(two.pc.setting(sound).unwrap(), Some(tone));
+
+        two.pc.set_setting(sound, None).unwrap();
+        two.sync();
+        assert_eq!(two.phone.setting(sound).unwrap(), None);
+    }
+
+    #[test]
+    fn chats_made_on_both_are_kept_on_both() {
+        let mut two = two();
+        for (s, id) in [(&mut two.phone, "h3nd8w"), (&mut two.pc, "b3xv7t")] {
+            chats::save(s, id, &json!({"id": id, "items": []})).unwrap();
+            chats::touch(s, row(id)).unwrap();
         }
         two.sync();
-        let chats = two.phone.setting("ai.chats").unwrap();
-        assert_eq!(chats.as_deref(), Some("[1]"));
+        for s in [&two.phone, &two.pc] {
+            let mut ids: Vec<String> = chats::index(s)
+                .unwrap()
+                .chats
+                .into_iter()
+                .map(|row| row.id)
+                .collect();
+            ids.sort();
+            assert_eq!(ids, ["b3xv7t", "h3nd8w"]);
+            for id in ids {
+                assert!(chats::load(s, &id).unwrap().is_some());
+            }
+        }
+        let open = |s: &Store| chats::index(s).unwrap().current;
+        assert_eq!(open(&two.phone).as_deref(), Some("h3nd8w"));
+        assert_eq!(open(&two.pc).as_deref(), Some("b3xv7t"));
+    }
+
+    #[test]
+    fn a_reply_that_ends_after_the_phone_left_is_sent_the_next_time() {
+        let mut two = two();
+        let said = |rows: &[&str]| {
+            let rows: Vec<Value> = rows
+                .iter()
+                .map(|text| json!({"k": "assistant", "t": text}))
+                .collect();
+            json!({"id": "k92cvb", "items": rows, "turns": []})
+        };
+        chats::save(&mut two.phone, "k92cvb", &said(&["w5hk8d"])).unwrap();
+        two.sync();
+        two.pc.set_setting(LENT, None).unwrap();
+        chats::save(&mut two.pc, "k92cvb", &said(&["w5hk8d", "n4rj9w"])).unwrap();
+        chats::save(&mut two.phone, "k92cvb", &said(&["w5hk8d", "m5zx82"])).unwrap();
+        two.sync();
+        for s in [&two.phone, &two.pc] {
+            let chat = chats::load(s, "k92cvb").unwrap().unwrap();
+            assert_eq!(chat, said(&["w5hk8d", "m5zx82", "n4rj9w"]));
+        }
+    }
+
+    #[test]
+    fn a_chat_deleted_on_the_pc_is_deleted_on_the_phone() {
+        let mut two = two();
+        let chat = json!({"id": "k92cvb", "items": []});
+        chats::save(&mut two.phone, "k92cvb", &chat).unwrap();
+        chats::touch(&mut two.phone, row("k92cvb")).unwrap();
+        two.sync();
+        chats::delete(&mut two.pc, "k92cvb").unwrap();
+        two.sync();
+        for s in [&two.phone, &two.pc] {
+            assert!(chats::index(s).unwrap().chats.is_empty());
+            assert!(chats::load(s, "k92cvb").unwrap().is_none());
+        }
     }
 
     #[test]
