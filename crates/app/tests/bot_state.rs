@@ -4270,9 +4270,9 @@ fn faded(before: &[Painted], now: &[Painted], skip: Bounds<gpui_kit::Pixels>) ->
         .collect()
 }
 
-#[derive(PartialEq)]
+#[derive(Clone)]
 enum Pointer {
-    AtRest,
+    AtRest(std::ops::Range<i32>),
     AtWork(std::ops::Range<i32>),
 }
 
@@ -4333,10 +4333,7 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot, phase: Poi
         )
     };
     let mut points = Vec::new();
-    let rows = match &phase {
-        Pointer::AtRest => 1..12,
-        Pointer::AtWork(rows) => rows.clone(),
-    };
+    let (Pointer::AtRest(rows) | Pointer::AtWork(rows)) = phase.clone();
     for row in rows {
         for col in 1..12 {
             let col = if row % 2 == 0 { 12 - col } else { col };
@@ -4373,7 +4370,7 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot, phase: Poi
             last = at;
         }
     };
-    if phase == Pointer::AtRest {
+    if matches!(phase, Pointer::AtRest(_)) {
         sweep(cx, &still, "うだこの書生");
         assert!(checked > 0);
         return;
@@ -4413,7 +4410,9 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot, phase: Poi
     assert!(checked > 0);
 }
 every_place_for_each!(every_place_keeps_still_under_the_pointer, keeps_still_under_the_pointer, {
-    at_rest => Pointer::AtRest,
+    at_rest_above => Pointer::AtRest(1..5),
+    at_rest_in_the_middle => Pointer::AtRest(4..9),
+    at_rest_below => Pointer::AtRest(8..12),
     at_work_above => Pointer::AtWork(1..5),
     at_work_in_the_middle => Pointer::AtWork(4..9),
     at_work_below => Pointer::AtWork(8..12),
@@ -6517,7 +6516,7 @@ fn code_labels_here(cx: &mut TestAppContext, here: &Here) -> Vec<String> {
 
 fn code_buttons_here(cx: &mut TestAppContext, here: &Here) -> Vec<Bounds<gpui_kit::Pixels>> {
     let mut found = Vec::new();
-    ui(cx, here.window, |window, _| {
+    look(cx, here.window, |window, _| {
         found = match here.pane {
             Some(pane) => window.within(("pane", pane as usize)).find_all("code-copy"),
             None => window.find_all("code-copy"),
@@ -6609,7 +6608,7 @@ fn copies_a_code_block_still_being_written_here(cx: &mut TestAppContext, spot: S
         });
         cx.executor().advance_clock(Duration::from_millis(100));
         cx.run_until_parked();
-        ui(cx, here.window, |_, _| {});
+        look(cx, here.window, |_, _| {});
     };
 
     stream(cx, "吾輩は猫である。\n\n```yaml\nq7xk2mvp: 1\nzr");
@@ -11906,7 +11905,18 @@ every_place!(
     a_local_server_changed_elsewhere_is_kept_here
 );
 
-fn an_own_service_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: Spot) {
+#[derive(Clone, Copy)]
+enum OwnService {
+    Untouched,
+    Name,
+    Url,
+}
+
+fn an_own_service_changed_elsewhere_is_kept_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    typed: OwnService,
+) {
     use malakt_ai::provider::Shape;
     let world = start(cx);
     let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiModel);
@@ -11922,28 +11932,34 @@ fn an_own_service_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: 
     };
 
     edit(&mut here, "h4vz9kbc", "https://h4vz9kbc.example/v1");
-    here.click("ai-custom-name");
-    here.click("ai-custom-url");
-    here.press("enter");
-    let kept = ("h4vz9kbc".into(), "https://h4vz9kbc.example/v1".into());
-    assert_eq!(saved(&mut here), kept, "{spot:?}");
-
-    here.retype("ai-custom-name", "p7ycm3xs");
-    edit(&mut here, "h4vz9kbc", "https://w5jz8nqe.example/v1");
-    here.press("enter");
-    let kept = ("p7ycm3xs".into(), "https://w5jz8nqe.example/v1".into());
-    assert_eq!(saved(&mut here), kept, "{spot:?}");
-
-    here.retype("ai-custom-url", "https://k3vn8rtc.example/v1");
-    edit(&mut here, "b8kt5rwm", "https://w5jz8nqe.example/v1");
-    here.click(("ai-custom-shape", 0usize));
-    let kept = ("b8kt5rwm".into(), "https://k3vn8rtc.example/v1".into());
-    assert_eq!(saved(&mut here), kept, "{spot:?}");
+    let kept = match typed {
+        OwnService::Untouched => {
+            here.click("ai-custom-name");
+            here.click("ai-custom-url");
+            here.press("enter");
+            ("h4vz9kbc", "https://h4vz9kbc.example/v1")
+        }
+        OwnService::Name => {
+            here.retype("ai-custom-name", "p7ycm3xs");
+            edit(&mut here, "h4vz9kbc", "https://w5jz8nqe.example/v1");
+            here.press("enter");
+            ("p7ycm3xs", "https://w5jz8nqe.example/v1")
+        }
+        OwnService::Url => {
+            here.retype("ai-custom-url", "https://k3vn8rtc.example/v1");
+            edit(&mut here, "b8kt5rwm", "https://h4vz9kbc.example/v1");
+            here.click(("ai-custom-shape", 0usize));
+            ("b8kt5rwm", "https://k3vn8rtc.example/v1")
+        }
+    };
+    let (name, url) = saved(&mut here);
+    assert_eq!((name.as_str(), url.as_str()), kept, "{spot:?}");
 }
-every_place!(
-    every_place_keeps_an_own_service_changed_elsewhere,
-    an_own_service_changed_elsewhere_is_kept_here
-);
+every_place_for_each!(every_place_keeps_an_own_service_changed_elsewhere, an_own_service_changed_elsewhere_is_kept_here, {
+    untouched => OwnService::Untouched,
+    name => OwnService::Name,
+    url => OwnService::Url,
+});
 
 fn the_chat_settings_show_the_own_service_of_the_chat_here(cx: &mut TestAppContext, spot: Spot) {
     use malakt_ai::provider::Shape;
@@ -12219,43 +12235,40 @@ every_place!(
     servers_typed_before_the_window_closes_are_saved_here
 );
 
-#[gpui_kit::test]
-fn a_message_edited_before_its_pane_goes_away_is_saved(cx: &mut TestAppContext) {
-    type Leave = fn(&mut MainView, u32, &mut gpui_kit::Window, &mut gpui_kit::Context<MainView>);
-    let ways: [Leave; 4] = [
-        |v, pane, window, cx| v.close_pane(pane, window, cx),
-        |v, pane, window, cx| v.put_chats_in_pane(pane, window, cx),
-        |v, pane, window, cx| v.put_term_in_pane(pane, window, cx),
-        |v, _, _, cx| v.go(malakt_mahoz::Nav::All, cx),
-    ];
-    for (n, leave) in ways.into_iter().enumerate() {
-        let cx = &mut cx.new_app();
-        let world = start(cx);
-        let here = place(cx, &world, Spot::MainPane, &world.a.id.clone());
-        world.say_back("書生");
-        say_here(cx, &here, "吾輩は猫である");
-        wait_here(cx, &here, "名前はまだ無い");
-        let (chat, _) = shown_here(cx, &here);
-        edits_a_message_here(cx, &world, &here, "どこで生れたか");
-        let pane = here.pane.unwrap();
-        ui(cx, here.window, |window, cx| {
-            let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
-            let view = root.read(cx).view().clone().downcast::<MainView>().unwrap();
-            view.update(cx, |v, cx| leave(v, pane, window, cx));
-        });
-        let kept = format!("ai.chat.{chat}");
-        let mut saved = None;
-        for _ in 0..1500 {
-            cx.run_until_parked();
-            saved = store(cx, |s| s.setting(&kept).unwrap());
-            if saved.as_ref().is_some_and(|t| t.contains("どこで生れたか")) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
+type Leave = fn(&mut MainView, u32, &mut gpui_kit::Window, &mut gpui_kit::Context<MainView>);
+
+fn a_message_edited_before_its_pane_goes_away_is_saved(cx: &mut TestAppContext, leave: Leave) {
+    let world = start(cx);
+    let here = place(cx, &world, Spot::MainPane, &world.a.id.clone());
+    world.say_back("書生");
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "名前はまだ無い");
+    let (chat, _) = shown_here(cx, &here);
+    edits_a_message_here(cx, &world, &here, "どこで生れたか");
+    let pane = here.pane.unwrap();
+    ui(cx, here.window, |window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let view = root.read(cx).view().clone().downcast::<MainView>().unwrap();
+        view.update(cx, |v, cx| leave(v, pane, window, cx));
+    });
+    let kept = format!("ai.chat.{chat}");
+    let mut saved = None;
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        saved = store(cx, |s| s.setting(&kept).unwrap());
+        if saved.as_ref().is_some_and(|t| t.contains("どこで生れたか")) {
+            break;
         }
-        assert!(saved.unwrap().contains("どこで生れたか"), "{n}");
+        std::thread::sleep(Duration::from_millis(10));
     }
+    assert!(saved.unwrap().contains("どこで生れたか"));
 }
+each_case!(a_message_edited_in_a_pane_is_saved, a_message_edited_before_its_pane_goes_away_is_saved, {
+    when_the_pane_closes => (|v, pane, window, cx| v.close_pane(pane, window, cx)),
+    when_the_pane_shows_the_chats => (|v, pane, window, cx| v.put_chats_in_pane(pane, window, cx)),
+    when_the_pane_shows_a_terminal => (|v, pane, window, cx| v.put_term_in_pane(pane, window, cx)),
+    when_the_screen_changes => (|v, _, _, cx| v.go(malakt_mahoz::Nav::All, cx)),
+});
 
 #[gpui_kit::test]
 fn a_bot_in_a_pane_changes_only_the_asked_app_settings(cx: &mut TestAppContext) {

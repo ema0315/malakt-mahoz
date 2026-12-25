@@ -5,6 +5,7 @@ import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const LIMIT = "3000,3000";
+const STUCK = Number(process.env.MALAKT_TEST_STUCK_MS ?? 10_000);
 const TOO_SLOW = /^test (.+) \.\.\. FAILED \(time limit exceeded\)/;
 const HOOK_GIT_ENV = [
   "GIT_DIR",
@@ -23,7 +24,7 @@ function git(...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
 }
 
-function test(program, shown, ...args) {
+function test(program, shown, longest, ...args) {
   const env = {
     ...process.env,
     RUSTC_BOOTSTRAP: "1",
@@ -44,7 +45,18 @@ function test(program, shown, ...args) {
       });
     }
     child.on("error", failed);
-    child.on("close", (status) => done({ passed: status === 0, text }));
+    const stop =
+      longest &&
+      setTimeout(() => {
+        child.kill("SIGKILL");
+        child.stdout.destroy();
+        child.stderr.destroy();
+        done({ passed: false, text: `${text}\n${args.at(-1)}: ${longest / 1000} 秒で終わらないので止めました` });
+      }, longest);
+    child.on("close", (status) => {
+      clearTimeout(stop);
+      done({ passed: status === 0, text });
+    });
   });
 }
 
@@ -61,7 +73,7 @@ function contents(program) {
 }
 
 async function passes(program, shown) {
-  const { passed, text } = await test(program, shown);
+  const { passed, text } = await test(program, shown, 0);
   if (!passed) {
     const failed = text.split("\n").filter((line) => /^test .+ \.\.\. FAILED/.test(line));
     const slow = failed.map((line) => TOO_SLOW.exec(line)?.[1]);
@@ -71,7 +83,7 @@ async function passes(program, shown) {
     }
     const still = [];
     for (const name of slow) {
-      const alone = await test(program, false, "--exact", name);
+      const alone = await test(program, false, STUCK, "--exact", name);
       if (!alone.passed) still.push(alone.text);
     }
     if (still.length > 0) {

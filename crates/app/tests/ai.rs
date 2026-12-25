@@ -1460,7 +1460,11 @@ fn other_git_host_links_are_fetched_with_their_own_login(cx: &mut TestAppContext
     assert!(lines.iter().any(|l| l
         .text
         .contains("git の認証情報で Bitbucket の API を読みます")));
+}
 
+#[gpui_kit::test]
+fn a_repository_without_its_command_says_the_command_is_missing(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "k");
     world.tool(
         "t1",
         "repo_fetch",
@@ -1470,7 +1474,7 @@ fn other_git_host_links_are_fetched_with_their_own_login(cx: &mut TestAppContext
     say(cx, window, &pane, "svn である名前はまだ");
     wait(cx, "かったただ", |s| !s.busy);
     assert!(read(cx, |s| s.pending.is_none()));
-    let result = world.sent()[2].2["messages"]
+    let result = world.sent()[1].2["messages"]
         .as_array()
         .unwrap()
         .last()
@@ -2178,7 +2182,7 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
         {"author": {"login": "epjomkef"}, "body": "も思わなか", "createdAt": "2026-11-25T03:00:00Z"},
     ]);
     let reviews = json!([{"author": {"login": "qm9z4s7s"}, "state": "CHANGES_REQUESTED", "body": "ワフワした感じがあった", "submittedAt": "2026-11-25T01:00:00Z"}]);
-    set_pull(&world, pull("OPEN", comments.clone(), reviews.clone()));
+    set_pull(&world, pull("OPEN", comments, reviews));
     *world.inline.lock().unwrap() = json!([{"user": {"login": "qm9z4s7s"}, "body": "None いじめじめした", "created_at": "2026-11-25T01:00:10Z", "path": "src/login.rs", "line": 12}]);
     let summary = "qm9z4s7s 族であったそうだこの書、epjomkef う話であ push した。次は再レビュー。";
     world.tool(
@@ -2215,15 +2219,25 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
     tick(cx, 1440);
     assert_eq!(world.sent().len(), 2);
     assert_eq!(comments_of(cx, &task).len(), 1);
+}
 
-    let mut merged = pull("MERGED", comments, reviews);
+#[gpui_kit::test]
+fn a_merge_on_github_is_told_until_the_task_is_completed(cx: &mut TestAppContext) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let task = watched_task(cx, 1440);
+    let comments = json!([{"author": {"login": "epjomkef"}, "body": "も思わなか", "createdAt": "2026-11-25T03:00:00Z"}]);
+    set_pull(&world, pull("OPEN", comments.clone(), json!([])));
+    tick(cx, 1);
+    assert!(world.sent().is_empty());
+
+    let mut merged = pull("MERGED", comments, json!([]));
     merged["mergedAt"] = json!("2026-11-27T00:00:00Z");
     set_pull(&world, merged);
     world.reply(text_reply("マージをコメントしました。"));
     tick(cx, 1440);
     let sent = world.sent();
-    assert_eq!(sent.len(), 3);
-    let message = sent[2].2["messages"][0]["content"][0]["text"]
+    assert_eq!(sent.len(), 1);
+    let message = sent[0].2["messages"][0]["content"][0]["text"]
         .as_str()
         .unwrap();
     assert!(
@@ -2241,7 +2255,7 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
     let before = gh_runs(cx);
     tick(cx, 1440);
     assert_eq!(gh_runs(cx), before);
-    assert_eq!(world.sent().len(), 3);
+    assert_eq!(world.sent().len(), 1);
     let seen = store(cx, |s| s.setting("ai.watch.seen").unwrap());
     assert_eq!(seen.as_deref(), Some("{}"));
 }

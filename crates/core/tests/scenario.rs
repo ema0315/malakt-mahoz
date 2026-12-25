@@ -430,9 +430,8 @@ fn archive_layout_is_portable() {
 #[test]
 fn export_and_import_through_files() {
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("a.sqlite3");
     let out = dir.path().join("書き出し 2026.zip");
-    let mut a = Store::open(&db).unwrap();
+    let mut a = Store::open_in_memory().unwrap();
     let w = a.create_workspace(None, "W").unwrap();
     archive::export_to_path(&a, &out).unwrap();
     assert!(out.exists());
@@ -450,7 +449,7 @@ fn export_and_import_through_files() {
         0
     );
 
-    let mut b = Store::open(dir.path().join("b.sqlite3")).unwrap();
+    let mut b = Store::open_in_memory().unwrap();
     archive::import_from_path(&mut b, &out).unwrap();
     assert_eq!(b.workspace(&w.id).unwrap().name, "W");
 

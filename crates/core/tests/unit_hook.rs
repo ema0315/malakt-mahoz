@@ -30,18 +30,23 @@ impl Target {
     }
 
     fn passes(&self) -> bool {
-        self.checked(&["--run".into(), self.path("marks")])
+        self.passes_with(&[])
+    }
+
+    fn passes_with(&self, env: &[(&str, &str)]) -> bool {
+        self.checked(&["--run".into(), self.path("marks")], env)
     }
 
     fn passes_among_all(&self) -> bool {
-        self.checked(&["--run-always".into()])
+        self.checked(&["--run-always".into()], &[])
     }
 
-    fn checked(&self, mode: &[PathBuf]) -> bool {
+    fn checked(&self, mode: &[PathBuf], env: &[(&str, &str)]) -> bool {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
         Command::new("node")
             .arg(here.join("../../scripts/unit.mjs"))
             .args(mode)
+            .envs(env.iter().copied())
             .arg(self.path("q7xk2mvp"))
             .current_dir(here)
             .output()
@@ -92,6 +97,17 @@ fn a_test_slowed_only_by_its_neighbours_passes() {
         "case \"$*\" in *'--exact zr8w3n'*) exit 0 ;; esac; {SLOW}"
     ));
     assert!(target.passes());
+    assert_eq!(target.runs(), 2);
+}
+
+#[test]
+fn a_test_stuck_when_it_is_alone_is_stopped() {
+    let target = Target::new(&format!(
+        "case \"$*\" in *'--exact zr8w3n'*) exec sleep 60 ;; esac; {SLOW}"
+    ));
+    let start = std::time::Instant::now();
+    assert!(!target.passes_with(&[("MALAKT_TEST_STUCK_MS", "200")]));
+    assert!(start.elapsed() < std::time::Duration::from_secs(3));
     assert_eq!(target.runs(), 2);
 }
 
