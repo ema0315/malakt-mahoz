@@ -732,7 +732,7 @@ private struct History: View {
     @Environment(\.look) private var look
 
     private var over: Bool { high > space }
-    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.sentFiles.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
+    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.sentFiles.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
 
     private var ended: Bool { edge.tail <= edge.floor + s(6) }
 
@@ -769,7 +769,6 @@ private struct History: View {
                     ForEach(talk.later, id: \.mark) { followed(["text": $0.text, "files": $0.files], $0.mark, Record.waiting, mine) }
                     if let asks = talk.asks { PcAsk(talk: talk, asks: asks) }
                     if talk.running { working }
-                    if let pending = talk.pending, !talk.running { Ask(talk: talk, pending: pending) }
                     Color.clear.frame(height: 1).id("end").background { Brink { edge.tail = $0 } }.onDisappear { edge.tail = .infinity }
                 }
                 .padding(s(3))
@@ -1174,7 +1173,6 @@ private struct Tools: View {
             ForEach(Array(rows.indices), id: \.self) { index in
                 StepLine(text: rows[index].text("text"), state: rows[index].text("state"), detail: rows[index].text("detail"))
             }
-            if last && !talk.output.isEmpty { Output(talk.output) }
         }
         .wide()
         .padding(.horizontal, s(2)).padding(.vertical, s(1.5))
@@ -1223,8 +1221,8 @@ private struct PcAsk: View {
         let _ = look
         VStack(alignment: .leading, spacing: s(2)) {
             HStack(spacing: s(2)) {
-                Icon("monitor", size: rem(0.875), tint: C.mutedText)
-                Txt("\(asks.text("pc")) で実行", lines: 1).wide()
+                if !asks.text("pc").isEmpty { Icon("monitor", size: rem(0.875), tint: C.mutedText) }
+                Txt(asks.text("pc").isEmpty ? "実行の確認" : "\(asks.text("pc")) で実行", lines: 1).wide()
             }
             Output(asks.text("text"))
             Wrap(end: true) {
@@ -1240,33 +1238,6 @@ private struct PcAsk: View {
         .environment(\.halo, nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pc-ask")
-    }
-}
-
-private struct Ask: View {
-    @ObservedObject var talk: Talk
-    let pending: Record
-    @Environment(\.look) private var look
-
-    var body: some View {
-        let _ = look
-        VStack(alignment: .leading, spacing: s(2)) {
-            Txt(pending.text("label"))
-            if !pending.text("target").isEmpty { Quiet(pending.text("target")) }
-            Output(pending.text("args"))
-            Wrap {
-                Btn("許可", fill: .primary, size: .s) { talk.answer(true) }
-                Btn("このチャットでは常に許可", size: .s) { talk.answer(true, keep: true) }
-                Btn("拒否", size: .s) { talk.answer(false) }
-            }
-        }
-        .wide()
-        .padding(s(3))
-        .pane(line: C.primary, thick: .menu)
-        .ink(nil)
-        .environment(\.halo, nil)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("confirm-run")
     }
 }
 

@@ -12,44 +12,6 @@ use crate::studio;
 
 const DRAWING_PX: u32 = 2048;
 
-fn wallpaper(name: &str) -> Option<&'static [u8]> {
-    Some(match name {
-        "sky" => include_bytes!("../../../../app/assets/scenes/sky-light.jpg"),
-        "forest" => include_bytes!("../../../../app/assets/scenes/forest-light.jpg"),
-        "dusk" => include_bytes!("../../../../app/assets/scenes/dusk-dark.jpg"),
-        _ => return None,
-    })
-}
-
-pub(super) fn permitted(scene: &Scene) -> bool {
-    !scene.layers.is_empty()
-        && scene.layers.len() <= 8
-        && scene.layers.iter().all(|l| match l {
-            Layer::Paint(Backdrop::Plugin(_), _) => false,
-            Layer::Paint(Backdrop::Image(n), _) => wallpaper(n).is_some(),
-            Layer::Motion(_, _, t) => {
-                matches!(t.shape.as_deref(), None | Some("star" | "dot" | "rays"))
-            }
-            _ => true,
-        })
-}
-
-pub(in crate::native) fn resolve(s: &mut Store, raw: &str) -> malakt_core::Result<Option<String>> {
-    if raw.trim().is_empty() {
-        return Ok(None);
-    }
-    let scene = Scene::parse(raw).map_err(malakt_core::Error::Invalid)?;
-    let mut scene = scene;
-    for layer in &mut scene.layers {
-        if let Layer::Paint(Backdrop::Image(name), _) = layer {
-            if let Some(data) = wallpaper(name) {
-                *name = s.add_custom_icon(data)?;
-            }
-        }
-    }
-    Ok(scene.key())
-}
-
 fn rgb(hues: &[u32]) -> Vec<String> {
     hues.iter().map(|hue| format!("#{hue:06x}")).collect()
 }
@@ -180,7 +142,7 @@ mod tests {
     #[test]
     fn a_picture_backdrop_reaches_the_phone_as_it_is_and_a_drawing_as_pixels() {
         let mut s = Store::open_in_memory().unwrap();
-        let photo = wallpaper("sky").unwrap().to_vec();
+        let photo = include_bytes!("../../../../app/assets/scenes/sky-light.jpg").to_vec();
         let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#.to_vec();
         let bot = s.main_ai_bot().unwrap();
         let mut sent = |bytes: &[u8]| {
