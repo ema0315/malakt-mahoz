@@ -7,6 +7,8 @@ pub struct Db {
     pub verifying: bool,
     pub opened_dir: std::path::PathBuf,
     data_version: i64,
+    pub outside: u64,
+    pub(crate) talks: std::collections::HashMap<String, String>,
     gate: lock::Gate,
     marked: Option<bool>,
     pub last_input: i64,
@@ -147,6 +149,8 @@ impl Db {
             verifying: false,
             opened_dir,
             data_version,
+            outside: 0,
+            talks: Default::default(),
             gate,
             marked: None,
             last_input: unix_now(),
@@ -271,6 +275,10 @@ impl Db {
         self.store.holder().is_ok_and(|holder| holder.is_some())
     }
 
+    pub fn only_views(&self) -> bool {
+        self.at_phone() && !self.store.lent().unwrap_or_default()
+    }
+
     fn unsent(&self) -> bool {
         let unsent = |s: &Store| Ok::<_, malakt_core::Error>(s.lent()? && s.unsent()?);
         unsent(&self.store).unwrap_or_default()
@@ -280,6 +288,7 @@ impl Db {
         let version = self.store.data_version().unwrap_or(self.data_version);
         let changed = std::mem::replace(&mut self.data_version, version) != version;
         if changed {
+            self.outside += 1;
             if let Err(error) = self.store.follow_holder() {
                 eprintln!("プロファイルの持ち主を読めませんでした: {error}");
             }

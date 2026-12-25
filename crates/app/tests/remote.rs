@@ -5224,11 +5224,50 @@ fn a_profile_held_by_the_phone_is_edited_on_the_pc_only_while_connected(cx: &mut
     let news = ask(json!({"feed": "wait"}));
     assert!(news["at"].as_u64().unwrap() > 0);
 
+    let talk = |rows: &[&str]| {
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|text| json!({"k": "assistant", "t": text}))
+            .collect();
+        json!({"id": "c5drx9", "items": rows, "turns": []})
+    };
+    let row = |id: &str, updated: i64| malakt_core::chats::Row {
+        id: id.into(),
+        updated,
+        ..Default::default()
+    };
+    let session = cx.update(|cx| malakt_mahoz::ai::shared(cx));
+    let shown = |cx: &mut TestAppContext| session.read_with(cx, |s, _| s.items.len());
+    malakt_core::chats::save(&mut held, "c5drx9", &talk(&["w5hk8d"])).unwrap();
+    malakt_core::chats::touch(&mut held, row("c5drx9", 1)).unwrap();
+    until(cx, "スマホの会話が PC の一覧に出る", |cx| {
+        session.read_with(cx, |s, _| s.chats.iter().any(|chat| chat.id == "c5drx9"))
+    });
+    session.update(cx, |s, cx| s.open_chat("c5drx9", cx));
+    assert_eq!(shown(cx), 1);
+    malakt_core::chats::save(&mut held, "c5drx9", &talk(&["w5hk8d", "n4rj9w"])).unwrap();
+    until(cx, "開いている会話に続きが出る", |cx| {
+        shown(cx) == 2
+    });
+    malakt_core::chats::save(&mut held, "z6qp3n", &talk(&["b3xv7t"])).unwrap();
+    malakt_core::chats::touch(&mut held, row("z6qp3n", 2)).unwrap();
+    session.update(cx, |s, cx| s.toggle_reaction(0, "👍", cx));
+    until(cx, "PC の変更がスマホに届く", |_| {
+        let chat = malakt_core::chats::load(&held, "c5drx9").unwrap().unwrap();
+        chat["items"][0]["r"][0]["e"] == "👍" && chat["items"][1]["t"] == "n4rj9w"
+    });
+    let listed = malakt_core::chats::index(&held).unwrap().chats;
+    assert!(listed.iter().any(|chat| chat.id == "z6qp3n"));
+    let blocked =
+        |cx: &mut TestAppContext| session.read_with(cx, |s, cx| s.send_blocked("m5zx82", cx));
+    assert_ne!(blocked(cx), Some(malakt_mahoz::ai::UNSENT_AT_PHONE));
+
     ask(json!({"link": "rest", "now": true}));
     until(cx, "切れるとオフラインになる", |cx| {
         door(cx).feed.unwrap().signal == Signal::Offline
     });
     assert!(titled(cx, "名前はまだ無い"));
     assert!(!door(cx).feed.unwrap().edits);
+    assert_eq!(blocked(cx), Some(malakt_mahoz::ai::UNSENT_AT_PHONE));
     assert_eq!(add(cx, "m5zx82").unwrap_err(), malakt_core::held::REFUSED);
 }
