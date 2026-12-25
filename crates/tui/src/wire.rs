@@ -113,9 +113,29 @@ fn serving_exe() -> std::io::Result<PathBuf> {
     replaced_whole(&exe, exe.with_file_name("malakt-serve.exe"))
 }
 
+fn same_build(exe: &Path, copy: &Path) -> bool {
+    let build = |path: &Path| {
+        let file = std::fs::metadata(path)?;
+        Ok::<_, std::io::Error>((file.len(), file.modified()?))
+    };
+    matches!((build(exe), build(copy)), (Ok(exe), Ok(copy)) if exe == copy)
+}
+
+fn copied(exe: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::copy(exe, to)?;
+    let built = std::fs::metadata(exe)?.modified()?;
+    std::fs::File::options()
+        .write(true)
+        .open(to)?
+        .set_modified(built)
+}
+
 fn replaced_whole(exe: &Path, copy: PathBuf) -> std::io::Result<PathBuf> {
+    if same_build(exe, &copy) {
+        return Ok(copy);
+    }
     let fresh = copy.with_extension(format!("{}.exe", std::process::id()));
-    let placed = std::fs::copy(exe, &fresh).and_then(|_| std::fs::rename(&fresh, &copy));
+    let placed = copied(exe, &fresh).and_then(|()| std::fs::rename(&fresh, &copy));
     if let Err(error) = placed {
         let _ = std::fs::remove_file(&fresh);
         if !copy.exists() {
@@ -318,6 +338,22 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&copy).unwrap(), text);
         }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn the_copy_of_the_same_build_is_used_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("k3vd.exe");
+        let copy = dir.path().join("w8pz.exe");
+        std::fs::write(&exe, "q7xk2mvp").unwrap();
+        replaced_whole(&exe, copy.clone()).unwrap();
+        let built = std::fs::metadata(&exe).unwrap().modified().unwrap();
+        std::fs::write(&copy, "zr8w3nk5").unwrap();
+        let kept = std::fs::File::options().write(true).open(&copy).unwrap();
+        kept.set_modified(built).unwrap();
+        drop(kept);
+        replaced_whole(&exe, copy.clone()).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "zr8w3nk5");
     }
 
     fn keys(text: &str) -> Vec<Event> {
