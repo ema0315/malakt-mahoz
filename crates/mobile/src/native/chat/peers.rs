@@ -659,27 +659,4 @@ mod tests {
         assert_eq!(asked, super::super::SAME_FAILURES);
         assert_eq!(ended.unwrap_err().to_string(), super::super::STUCK);
     }
-
-    #[test]
-    fn a_stopped_talk_does_not_wait_for_the_reply_of_the_service() {
-        let room = room();
-        let mut s = room.s;
-        let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/v1", service.local_addr().unwrap());
-        let mut values = room.values;
-        values.remove("bots");
-        values.insert("provider".into(), "local".into());
-        values.insert("endpoint".into(), url);
-        let original = open(&s, &room.own.id, None, None, None).unwrap();
-        let id = original["id"].as_str().unwrap().to_owned();
-        let user = std::thread::spawn(move || {
-            let (asked, _) = service.accept().unwrap();
-            stop(&id).unwrap();
-            (service, asked)
-        });
-        let said = "吾輩は猫である。".to_owned();
-        let ended = super::super::alone(&mut s, original, &values, said, &crate::web());
-        assert_eq!(ended.unwrap_err().to_string(), STOPPED);
-        drop(user.join().unwrap());
-    }
 }

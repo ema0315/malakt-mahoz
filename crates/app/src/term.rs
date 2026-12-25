@@ -1268,6 +1268,7 @@ impl Terms {
             })
             .collect();
         let (profile, exe, env) = (profile.clone(), exe.clone(), env.to_vec());
+        let home = self.cursor_home.clone();
         let name = profile.name.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REGISTER_WAIT).await;
@@ -1283,7 +1284,6 @@ impl Terms {
                             failed.push(format!("{}: {reason}", agent.label()));
                         }
                     }
-                    let home = dirs::home_dir();
                     if let Err(reason) =
                         crate::mcp_register::register_cursor(&profile, &exe, &env, home.as_deref())
                     {
