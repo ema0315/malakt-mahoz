@@ -766,7 +766,10 @@ fun Mobile.askAbout(task: JSONObject) {
     carry(task.text("url"), own)
 }
 
-fun Mobile.carry(link: String, own: String) = run { talk(own).hold(read(screen("carried", "text" to link))) }
+fun Mobile.carry(link: String, own: String) {
+    val talk = talk(own)
+    run { talk.hold(read(screen("carried", "text" to link))) }
+}
 
 fun Mobile.deleteChat(row: JSONObject) = layers.confirm("会話を消す", "「${row.text("title")}」を消します。元に戻せません。", "消す") {
     run {

@@ -561,6 +561,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("hidden column") { !shows("due:" + task) && shows("status:" + task) }
         try await act("column", ["id": "due", "hidden": false])
         await seek("due:" + task)
+        let review = try await act("comment", ["id": task, "body": "q7xk2m", "review": true]).selfID
+        try await act("resolve_comment", ["id": review, "on": true])
+        try await m.load()
+        await tap("comments:" + task)
+        await wait("newest comment in a resolved review") { m.window.comment == review && button("reply:" + review) != nil }
+        await tap("detail-close")
         await enter("list-search", "生れた")
         await wait("typed search") { m.window.query(space).text("q") == "生れた" && typed("list-search") == "生れた" }
         await seek("task:" + part)

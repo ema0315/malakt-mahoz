@@ -829,9 +829,10 @@ extension Mobile {
     }
 
     func carry(_ link: String, _ own: String) {
+        let talk = self.talk(own)
         run { [self] in
             let said = try await read(screen("carried", ["text": link]))
-            talk(own).hold(about: said.rows("about"))
+            talk.hold(about: said.rows("about"))
         }
     }
 
