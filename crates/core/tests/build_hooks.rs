@@ -40,10 +40,10 @@ impl Repo {
             let text = std::fs::read_to_string(hooks.join(name)).unwrap();
             repo.script(name, &text);
         }
-        for name in ["main-drops", "features", "main-ci", "one-line-commits"] {
+        for name in ["main-drops", "one-line-commits"] {
             repo.script(name, "#!/bin/sh\n");
         }
-        for name in ["verify", "windows-check"] {
+        for name in ["format", "compile"] {
             repo.script(
                 name,
                 &format!("#!/bin/sh\necho {name} >>.git/ran\n[ ! -e .git/{name}-fails ]\n"),
@@ -122,85 +122,66 @@ impl Repo {
 }
 
 #[test]
-fn a_push_that_changes_code_is_built_for_this_os_and_for_windows() {
+fn a_commit_checks_the_format_and_compiles_and_a_push_builds_nothing() {
     let repo = Repo::new();
     repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn w5tn8xj() {}\n");
-    repo.commit();
-    assert!(repo.push().status.success());
-    assert_eq!(repo.ran(), ["verify", "windows-check"]);
-}
-
-#[test]
-fn the_same_code_is_not_built_again_on_the_next_push() {
-    let repo = Repo::new();
-    repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn w5tn8xj() {}\n");
-    repo.commit();
-    assert!(repo.push().status.success());
-    repo.ran();
-    repo.write("docs/q7xk2mvp.md", "w5tn8xj\n");
+    repo.git(&["add", "-A"]);
+    assert!(repo.hook("pre-commit", "").status.success());
+    assert_eq!(repo.ran(), ["compile", "format"]);
     repo.commit();
     assert!(repo.push().status.success());
     assert!(repo.ran().is_empty());
-    repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn h2vd6rc() {}\n");
-    repo.commit();
-    assert!(repo.push().status.success());
-    assert_eq!(repo.ran(), ["verify", "windows-check"]);
 }
 
 #[test]
-fn a_branch_that_builds_the_same_code_as_main_is_not_built() {
+fn a_commit_that_only_changes_e2e_tests_is_not_compiled() {
+    let repo = Repo::new();
+    repo.write("crates/q7xk2mvp/tests/k3vd.rs", "fn w5tn8xj() {}\n");
+    repo.git(&["add", "-A"]);
+    assert!(repo.hook("pre-commit", "").status.success());
+    assert_eq!(repo.ran(), ["format"]);
+}
+
+#[test]
+fn a_commit_that_builds_the_same_code_as_main_is_not_checked() {
     let repo = Repo::new();
     repo.write("docs/q7xk2mvp.md", "w5tn8xj\n");
     repo.write(".github/workflows/q7xk2mvp.yml", "w5tn8xj\n");
     repo.git(&["add", "-A"]);
     assert!(repo.hook("pre-commit", "").status.success());
-    repo.commit();
-    assert!(repo.push().status.success());
     assert!(repo.ran().is_empty());
 }
 
 #[test]
-fn code_checked_by_the_commit_is_only_built_for_windows_on_push() {
+fn code_that_compiled_is_not_compiled_again_on_the_next_commit() {
     let repo = Repo::new();
     repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn w5tn8xj() {}\n");
     repo.git(&["add", "-A"]);
     assert!(repo.hook("pre-commit", "").status.success());
-    assert_eq!(repo.ran(), ["verify"]);
     repo.commit();
-    assert!(repo.push().status.success());
-    assert_eq!(repo.ran(), ["windows-check"]);
+    repo.ran();
+    repo.write("docs/q7xk2mvp.md", "w5tn8xj\n");
+    repo.git(&["add", "-A"]);
+    assert!(repo.hook("pre-commit", "").status.success());
+    assert!(repo.ran().is_empty());
 }
 
-fn a_failed_check_stops_the_push_until_it_passes(name: &str) {
+#[test]
+fn code_that_does_not_compile_stops_the_commit_until_it_does() {
     let repo = Repo::new();
     repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn w5tn8xj() {}\n");
-    repo.commit();
-    let fails = format!(".git/{name}-fails");
-    repo.write(&fails, "");
-    assert!(!repo.push().status.success());
-    assert_eq!(repo.ran(), ["verify", "windows-check"]);
-    assert!(!repo.push().status.success());
-    assert_eq!(repo.ran(), [name]);
-    std::fs::remove_file(repo.path(&fails)).unwrap();
-    assert!(repo.push().status.success());
-    assert_eq!(repo.ran(), [name]);
+    repo.git(&["add", "-A"]);
+    repo.write(".git/compile-fails", "");
+    assert!(!repo.hook("pre-commit", "").status.success());
+    std::fs::remove_file(repo.path(".git/compile-fails")).unwrap();
+    repo.ran();
+    assert!(repo.hook("pre-commit", "").status.success());
+    assert_eq!(repo.ran(), ["compile", "format"]);
 }
 
 #[test]
-fn a_failed_build_for_this_os_stops_the_push_until_it_passes() {
-    a_failed_check_stops_the_push_until_it_passes("verify");
-}
-
-#[test]
-fn a_failed_build_for_windows_stops_the_push_until_it_passes() {
-    a_failed_check_stops_the_push_until_it_passes("windows-check");
-}
-
-#[test]
-fn deleting_a_remote_branch_builds_nothing() {
+fn deleting_a_remote_branch_passes_the_push_hook() {
     let repo = Repo::new();
-    repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn w5tn8xj() {}\n");
-    repo.commit();
     let sha = repo.git(&["rev-parse", "HEAD"]);
     let none = "0".repeat(40);
     let out = repo.hook(
@@ -208,5 +189,4 @@ fn deleting_a_remote_branch_builds_nothing() {
         &format!("(delete) {none} refs/heads/zr8w3n {sha}\n"),
     );
     assert!(out.status.success());
-    assert!(repo.ran().is_empty());
 }

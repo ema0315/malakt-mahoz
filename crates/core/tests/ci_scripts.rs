@@ -554,7 +554,7 @@ fn stacking_does_not_run_the_checks_before_a_push() {
 fn only_a_commit_that_takes_in_another_branch_skips_the_checks() {
     let stack = Stack::new();
     stack.commit(".githooks/checked", "#!/bin/sh\nexit 1\n");
-    stack.commit(".githooks/verify", "#!/bin/sh\nexit 1\n");
+    stack.commit(".githooks/compile", "#!/bin/sh\nexit 1\n");
     stack.git("work", &["checkout", "-q", "-b", "other"]);
     stack.commit("k3vd", "k3vd");
     stack.git("work", &["checkout", "-q", "main"]);
