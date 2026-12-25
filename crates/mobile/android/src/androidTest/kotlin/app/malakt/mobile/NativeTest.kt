@@ -21,7 +21,14 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
 import android.webkit.WebView
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
@@ -1784,7 +1791,7 @@ open class NativeTest : Screens() {
     @Test fun aServiceWithoutAKeyIsListedLastAndOpensItsSettings() {
         val bot = mainBot()
         on { openChat(bot) }
-        val last = shelved(services()).last()
+        val last = m.shelved(services()).last()
         assertTrue(last.unset && last.rows.any { it.text("id") == "gemini" })
         tap("service")
         type("pick-search", "Gemini")
@@ -3014,6 +3021,23 @@ open class NativeTest : Screens() {
         seen("refs")
         tap("ref:q7xk2m")
         until { m.window.task.isNotEmpty() }
+    }
+
+    @Test fun aListThatJumpedFromItsEndStaysThere() {
+        val scroll = LazyListState()
+        val perch = Perch(m, scroll)
+        ui.runOnUiThread {
+            ui.activity.setContent {
+                LaunchedEffect(Unit) { perch.follow("w8dk3r", false) }
+                LaunchedEffect(Unit) { perch.pin() }
+                LazyColumn(Modifier.height(100.dp), scroll) { items(20) { Box(Modifier.height(40.dp)) } }
+            }
+        }
+        until { scroll.firstVisibleItemIndex > 0 && !scroll.canScrollForward && !perch.away }
+        ui.waitForIdle()
+        ui.runOnUiThread { scroll.requestScrollToItem(0) }
+        until { perch.away }
+        assertEquals(0, scroll.firstVisibleItemIndex)
     }
 
     @Test fun aProfileOfThePcOpensOnThePhone() {
