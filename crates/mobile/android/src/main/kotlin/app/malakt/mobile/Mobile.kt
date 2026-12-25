@@ -148,6 +148,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         private set
     val window get() = windows[active.coerceIn(windows.indices)]
     var naming by mutableStateOf("")
+    var promoting = false
 
     var shortcuts by mutableStateOf(boundKeys(JSONObject(prefs.getString("shortcuts", "{}")!!)))
         private set
@@ -317,6 +318,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         stamp++
         awaitClock()
         seatsMoved(target)?.let { if (target == profile && !locked) base = it }
+        promoteAi()
         if (hasAlerts) tellNews()
     }
 

@@ -10,7 +10,7 @@ use malakt_core::{
     columns::{self, Column},
     commentlink,
     face::Owner,
-    intake,
+    intake, settings,
     timing::Basis,
     view, Error, Id, Store,
 };
@@ -48,6 +48,9 @@ pub enum Act {
     },
     DueFormat {
         value: String,
+    },
+    HideAiPromo {
+        on: bool,
     },
     DeleteArtifact {
         id: Id,
@@ -257,6 +260,10 @@ impl Act {
                 let column = Column::of(&id)
                     .ok_or_else(|| Error::Invalid(format!("列がありません: {id}")))?;
                 columns::hide(s, column, hidden)?;
+                done()
+            }
+            Act::HideAiPromo { on } => {
+                s.set_setting(settings::AI_PROMO_HIDDEN, on.then_some("1"))?;
                 done()
             }
             Act::DueFormat { value } => {
