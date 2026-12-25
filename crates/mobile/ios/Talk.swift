@@ -633,6 +633,7 @@ struct Branch: Equatable {
         if !m.mirrored {
             values.merge(try asking()) { _, next in next }
             for name in ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"] { values[name] = "true" }
+            values["bots"] = line(m.ownChoices())
         }
         values["message"] = original.maybe("edit")?.text("text") ?? sent
         if m.mirrored || !pc.isEmpty { values["pcSecret"] = m.pcSecret() }
