@@ -10599,7 +10599,8 @@ impl Session {
             };
         }
         if crate::ai_tools::is_view_tool(name) {
-            let of = cx.update(|cx| mirror::shown_shell_key(&this.session, cx));
+            let of = this.read_with(cx, |s, _| s.shell_key()).map_err(gone)?;
+            let of = of.filter(|key| cx.update(|cx| mirror::shows_shell_of(key, cx)));
             let elsewhere = cx.update(|cx| {
                 crate::ai_tools::run_view_tool_elsewhere(name, &call.args, of.as_deref(), cx)
             });
