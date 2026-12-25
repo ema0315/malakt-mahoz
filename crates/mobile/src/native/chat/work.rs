@@ -1081,9 +1081,8 @@ mod tests {
 
     #[test]
     fn a_tool_call_is_not_shown_as_an_answer() {
-        for call in ["{\"tool\":", "```json\n{", "``", " "] {
-            assert_eq!(written_words(call), "");
-        }
+        assert_eq!(written_words(&format!("名前は\n{CALL}\n{{")), "名前は");
+        assert_eq!(written_words(CALL), "");
         assert_eq!(written_words("\n名前は"), "名前は");
         assert_eq!(written_words("```rust"), "```rust");
     }
@@ -1092,21 +1091,12 @@ mod tests {
     fn the_words_beside_a_tool_call_stay_while_the_next_text_is_written() {
         let turn = super::super::Turn::begin("f5wq8r");
         let speaking = Speaking::begin(&turn);
-        for call in [
-            "\n{\"tool\":\"m6xk3p\"}",
-            "\n```json\n{\"tool\":\"m6xk3p\"}\n```",
-        ] {
-            write(&turn, Some(&format!("名前は{call}")));
-            assert_eq!(written(&turn), "名前は");
-            write(&turn, None);
-            assert_eq!(watch("f5wq8r", 0)["text"], "名前は");
-            write(&turn, Some("まだ無い。"));
-            assert_eq!(watch("f5wq8r", 0)["text"], "名前は\n\nまだ無い。");
-            change("f5wq8r", |work| {
-                work.before.clear();
-                work.text.clear();
-            });
-        }
+        write(&turn, Some(&format!("名前は\n{CALL}\n{{")));
+        assert_eq!(watch("f5wq8r", 0)["text"], "名前は");
+        write(&turn, None);
+        assert_eq!(watch("f5wq8r", 0)["text"], "名前は");
+        write(&turn, Some("まだ無い。"));
+        assert_eq!(watch("f5wq8r", 0)["text"], "名前は\n\nまだ無い。");
         drop(speaking);
         assert_eq!(watch("f5wq8r", 0)["text"], "");
     }
@@ -1208,7 +1198,7 @@ mod tests {
         let chat = room.say(&[call, json!("書生という人間")], &mut seen);
         assert_eq!(room.ran()[0]["name"], "slack_fetch");
         assert_eq!(room.ran()[0]["args"]["url"], url);
-        assert!(seen[0][0].to_string().contains("slack_fetch"));
+        assert!(seen[0][0].to_string().contains(SLACK_FETCH));
         assert!(seen[1].to_string().contains("薄暗いじめじめした所"));
         let row = &chat["history"][1];
         assert_eq!(row["t"], format!("Slack から取得: {url}"));
@@ -1305,7 +1295,7 @@ mod tests {
         let result = seen[1].as_array().unwrap().last().unwrap()["content"].clone();
         assert!(result.as_str().unwrap().contains("名前はまだ無い。"));
         let result = seen[4].as_array().unwrap().last().unwrap()["content"].clone();
-        assert!(result.as_str().unwrap().contains(DENIED));
+        assert!(result.as_str().unwrap().contains("拒否"));
         let rows: Vec<(&str, &str)> = chat["history"]
             .as_array()
             .unwrap()
@@ -1317,26 +1307,30 @@ mod tests {
             [
                 ("user", "吾輩は猫である。"),
                 ("tool", "コマンドを実行: git status"),
+                ("assistant", "薄暗いじめじめ"),
                 ("tool", "コマンドを実行: gh pr list"),
+                ("assistant", "ニャーニャー"),
                 ("tool", "コマンドを実行: git log"),
                 ("tool", "ターミナルを開く: claude"),
                 ("tool", "ターミナルの一覧を取得"),
                 ("assistant", "書生という人間"),
             ]
         );
-        assert_eq!(chat["history"][4]["s"], "denied");
+        assert_eq!(chat["history"][6]["s"], "denied");
         assert_eq!(watch(&id, 0)["running"], false);
         let mut seen = Vec::new();
         let next = chat::open(&room.s, &room.bot, Some(id), None, None).unwrap();
         room.say_in(next, &[json!("ok")], &mut seen);
         let words = seen[0].as_array().unwrap().len();
-        assert_eq!(words, 4);
+        assert_eq!(words, 14);
     }
 
     #[test]
     fn automatic_runs_do_not_ask_and_unattended_ones_need_them() {
         let mut room = room();
         room.values.insert("unattended".into(), "true".into());
+        let place = (super::super::AT.to_owned(), "q7xk2m".to_owned());
+        room.values.extend([place]);
         let mut seen = Vec::new();
         let chat = room.say(&[shell("git status"), json!("ok")], &mut seen);
         assert_eq!(chat["history"][1]["s"], "failed");
@@ -1361,7 +1355,7 @@ mod tests {
         let chat = room.say_in(original, &[shell("git status")], &mut Vec::new());
         user.join().unwrap();
         assert!(room.ran().is_empty());
-        assert_eq!(chat["history"][2]["t"], "止めました");
+        assert_eq!(chat["history"][2]["t"], super::super::CUT);
     }
 
     #[test]
@@ -1452,8 +1446,8 @@ mod tests {
             });
             let chat = room.say_in(original, &[shell("git status")], &mut Vec::new());
             let _far = user.join().unwrap();
-            assert_eq!(chat["history"][1]["d"], "止めました");
-            assert_eq!(chat["history"][2]["t"], "止めました");
+            assert_eq!(chat["history"][1]["d"], "中止しました");
+            assert_eq!(chat["history"][2]["t"], super::super::CUT);
             let ran = front.ran.lock().unwrap().clone();
             assert_eq!(ran.len(), 1);
             assert_eq!(front.stops.lock().unwrap()[0], ran[0]["call"]);
@@ -1649,28 +1643,5 @@ mod tests {
         assert_eq!(choice(&room.s).unwrap().pc, "n5c8vr");
         room.s.set_setting("mobile.pcs", None).unwrap();
         assert_eq!(chosen(&room.s).unwrap(), None);
-    }
-
-    #[test]
-    fn a_tool_call_cut_midway_is_finished_or_written_again() {
-        let call = json!({"tool":"q7xk2mvp","args":{"q":"吾輩は猫である。"}}).to_string();
-        let (head, tail) = call.split_at(20);
-        assert_eq!(joined(head.into(), tail), call);
-        assert_eq!(joined(head.into(), &call), call);
-        assert_eq!(
-            joined(format!("名前はまだ無い。\n{head}"), &call),
-            format!("名前はまだ無い。\n{call}")
-        );
-        let example = "```json\n{\"k3vn8rtc\": 1}\n```\n名前はまだ無い。";
-        assert_eq!(
-            joined(format!("{example}\n{head}"), &call),
-            format!("{example}\n{call}")
-        );
-        assert_eq!(joined(format!("```json\n{head}"), &call), call);
-        assert_eq!(joined(format!("```json\n  {head}"), &call), call);
-        let other = json!({"tool":"k3vn8rtc","args":{}});
-        let shown = format!("```json\n{other}\n```\n{head}");
-        assert_eq!(asked(&joined(shown, &call)), asked(&call));
-        assert_eq!(joined("名前は".into(), "まだ無い。"), "名前はまだ無い。");
     }
 }

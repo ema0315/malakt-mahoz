@@ -399,7 +399,6 @@ mod tests {
             (&now["arrange"], &now["watch_minutes"]),
             (&json!("true"), &json!("180"))
         );
-        assert!(confirms("set_ai_settings", &json!({"auto_run":true})));
         let space = s.create_workspace(None, "w5c8hz").unwrap();
         let shown = write(&mut s, "navigate", &json!({"to":space.id})).unwrap();
         assert_eq!(shown["go"], json!({"go":"list","scope":space.id}));
@@ -430,7 +429,7 @@ mod tests {
     #[test]
     fn what_a_bot_did_to_the_app_is_told_in_the_words_of_the_desktop() {
         let s = Store::open_in_memory().unwrap();
-        for name in READS.iter().chain(&WRITES).chain([&CHOICE]) {
+        for name in READS.iter().chain(&WRITES) {
             let told = app_summary::summary(name, &json!({}));
             assert_eq!(Some(label(&s, name, &json!({}))), told, "{name}");
         }

@@ -350,8 +350,24 @@ pub(in crate::native) fn drawn(
 mod tests {
     use super::*;
     use crate::link::Keys;
-    use crate::native::chat::{open, respond};
+    use crate::native::chat::hands::{Letter, Reach};
+    use crate::native::chat::{line, open, respond_with};
     use crate::pc::desk::{alone, Far};
+    use malakt_ai::provider::{Effort, Endpoint};
+
+    struct Priced;
+
+    impl Reach for Priced {
+        fn endpoint(&self, _: &Values, _: &str, _: Effort) -> anyhow::Result<Endpoint> {
+            Ok(line::practice())
+        }
+
+        fn send(&self, _: &Letter, _: &dyn Fn(&str)) -> Result<Value, String> {
+            let mut said = line::scripted("fj48a6");
+            said["usage"] = json!({"prompt_tokens": 30_000, "completion_tokens": 10_000});
+            Ok(said)
+        }
+    }
 
     fn values(rows: &[(&str, &str)]) -> Values {
         let rows = rows.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
@@ -372,21 +388,11 @@ mod tests {
             ("model", "claude-opus-5-1"),
             ("message", "名前はまだ無い。"),
             ("include", "true"),
-            ("tools", "true"),
         ]);
         let ask = |s: &Store, how: How| drawn(s, &id, how, &v).unwrap()["usage"].take();
         assert_eq!(ask(&s, How::Now)["context"], Value::Null);
         assert_eq!(ask(&s, How::Now)["face"]["text"], "$0.00");
-        let tokens = Tokens {
-            input: 30_000,
-            output: 10_000,
-            ..Tokens::default()
-        };
-        respond(&mut s, chat, v.clone(), |v, payload| {
-            spent(None, v, payload, Some(tokens));
-            Ok("fj48a6".into())
-        })
-        .unwrap();
+        respond_with(&mut s, chat, v.clone(), None, &Priced).unwrap();
         record(&s);
         let shelf = json!({"anthropic": {"claude-opus-5-1": {"input": 5.0, "output": 25.0}}});
         std::fs::write(dir.path().join(gauge::PRICES_FILE), shelf.to_string()).unwrap();
@@ -431,7 +437,7 @@ mod tests {
         ask(How::Open);
         assert_eq!(far.ran().len(), 1);
         assert_eq!(ask(How::Now)["again"], Value::Null);
-        spent(None, &v, &json!({"messages": []}), None);
+        spent(None, &v, "default", None);
         assert!(ask(How::Now)["again"].as_u64().unwrap() > 50);
         ask(How::Retry);
         assert_eq!(far.ran().len(), 2);

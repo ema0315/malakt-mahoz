@@ -573,6 +573,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
 
 #[cfg(test)]
 mod tests {
+    use super::super::line::played;
     use super::*;
 
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -677,32 +678,61 @@ mod tests {
             ("endpoint".into(), "".into()),
             ("model".into(), "j62uaz".into()),
         ]);
-        daily(&mut s, "2026-07-11 09:00", v.clone(), |_, _| unreachable!()).unwrap();
+        daily(
+            &mut s,
+            "2026-07-11 09:00",
+            v.clone(),
+            &played(|_, _| unreachable!()),
+        )
+        .unwrap();
         s.set_setting(&format!("mobile.daily.{}", bot.id), Some("1"))
             .unwrap();
         s.set_setting(&format!("mobile.model.{}", bot.id), Some("gw5e8k"))
             .unwrap();
-        daily(&mut s, "2026-07-11 08:59", v.clone(), |_, _| unreachable!()).unwrap();
+        daily(
+            &mut s,
+            "2026-07-11 08:59",
+            v.clone(),
+            &played(|_, _| unreachable!()),
+        )
+        .unwrap();
         let mut asked = 0;
-        let result = daily(&mut s, "2026-07-11 09:00", v.clone(), |values, payload| {
-            let sent = payload.to_string();
-            asked += 1;
-            assert_eq!(payload["model"], "gw5e8k");
-            assert_eq!(values["pc"], "");
-            assert!(sent.contains(CHECK_IN_PROMPT) && sent.contains("me5m2t"));
-            assert!(sent.contains("list_tasks") && sent.contains("変更案用 []"));
-            assert!(!sent.contains("c44vwx"));
-            if asked == 1 {
-                return Ok(json!({"tool":"list_tasks","args":{}}).to_string());
-            }
-            assert!(sent.contains("hmb6w8"));
-            Ok("pm2vnv".into())
-        })
+        let result = daily(
+            &mut s,
+            "2026-07-11 09:00",
+            v.clone(),
+            &played(|values, payload| {
+                let sent = payload.to_string();
+                asked += 1;
+                assert_eq!(payload["model"], "gw5e8k");
+                assert_eq!(values["pc"], "");
+                assert!(sent.contains(CHECK_IN_PROMPT) && sent.contains("me5m2t"));
+                assert!(sent.contains("list_tasks"));
+                assert!(!sent.contains("c44vwx"));
+                if asked == 1 {
+                    return Ok(json!({"tool":"list_tasks","args":{}}).to_string());
+                }
+                assert!(sent.contains("hmb6w8"));
+                Ok("pm2vnv".into())
+            }),
+        )
         .unwrap();
         assert_eq!(result["changed"], true);
-        daily(&mut s, "2026-07-11 10:00", v.clone(), |_, _| unreachable!()).unwrap();
+        daily(
+            &mut s,
+            "2026-07-11 10:00",
+            v.clone(),
+            &played(|_, _| unreachable!()),
+        )
+        .unwrap();
         assert_eq!(s.notices(10).unwrap().len(), 1);
-        let next = daily(&mut s, "2026-07-12 09:00", v, |_, _| Ok("k3vn8rtc".into())).unwrap();
+        let next = daily(
+            &mut s,
+            "2026-07-12 09:00",
+            v,
+            &played(|_, _| Ok("k3vn8rtc".into())),
+        )
+        .unwrap();
         assert_eq!(next["changed"], true);
     }
     #[test]
@@ -725,21 +755,36 @@ mod tests {
             ("endpoint".into(), "".into()),
             ("model".into(), "z5r9mc".into()),
         ]);
-        let offline = daily(&mut s, "2026-07-11 09:00", v.clone(), |_, _| {
-            bail!("x4j8pf")
-        });
+        let offline = daily(
+            &mut s,
+            "2026-07-11 09:00",
+            v.clone(),
+            &played(|_, _| bail!("x4j8pf")),
+        );
         assert!(offline.is_err());
         assert!(s.notices(10).unwrap().is_empty());
-        let next = daily(&mut s, "2026-07-11 09:15", v.clone(), |_, _| {
-            Ok("名前はまだ無い。".into())
-        })
+        let next = daily(
+            &mut s,
+            "2026-07-11 09:15",
+            v.clone(),
+            &played(|_, _| Ok("名前はまだ無い。".into())),
+        )
         .unwrap();
         assert_eq!(next["changed"], true);
         assert_eq!(s.notices(10).unwrap().len(), 1);
-        daily(&mut s, "2026-07-11 09:30", v.clone(), |_, _| unreachable!()).unwrap();
-        let tomorrow = daily(&mut s, "2026-07-12 09:00", v, |_, _| {
-            Ok("吾輩は猫である。".into())
-        })
+        daily(
+            &mut s,
+            "2026-07-11 09:30",
+            v.clone(),
+            &played(|_, _| unreachable!()),
+        )
+        .unwrap();
+        let tomorrow = daily(
+            &mut s,
+            "2026-07-12 09:00",
+            v,
+            &played(|_, _| Ok("吾輩は猫である。".into())),
+        )
         .unwrap();
         assert_eq!(tomorrow["changed"], true);
         assert_eq!(s.notices(10).unwrap().len(), 2);
@@ -768,16 +813,21 @@ mod tests {
         ]);
         let mut other = Store::open(&path).unwrap();
         let again = v.clone();
-        daily(&mut s, "2026-07-11 09:00", v, |_, _| {
-            let second = daily(
-                &mut other,
-                "2026-07-11 09:00",
-                again.clone(),
-                |_, _| unreachable!(),
-            )?;
-            assert_eq!(second, json!({}));
-            Ok("どこで生れたかとんと見当がつかぬ。".into())
-        })
+        daily(
+            &mut s,
+            "2026-07-11 09:00",
+            v,
+            &played(|_, _| {
+                let second = daily(
+                    &mut other,
+                    "2026-07-11 09:00",
+                    again.clone(),
+                    &played(|_, _| unreachable!()),
+                )?;
+                assert_eq!(second, json!({}));
+                Ok("どこで生れたかとんと見当がつかぬ。".into())
+            }),
+        )
         .unwrap();
         assert_eq!(s.notices(10).unwrap().len(), 1);
     }
@@ -882,13 +932,18 @@ mod tests {
             ("cwd".into(), "s6d1vq".into()),
             ("bots".into(), bots.to_string()),
         ]);
-        daily(&mut s, "2026-07-11 09:00", v, |values, payload| {
-            assert_eq!(payload["model"], "u7k3bn");
-            assert_eq!(values["endpoint"], "g4t8zp");
-            assert_eq!(values["token"], "");
-            assert!(!values.contains_key("cwd") && !values.contains_key("bots"));
-            Ok("吾輩は猫である。".into())
-        })
+        daily(
+            &mut s,
+            "2026-07-11 09:00",
+            v,
+            &played(|values, payload| {
+                assert_eq!(payload["model"], "u7k3bn");
+                assert_eq!(values["endpoint"], "g4t8zp");
+                assert_eq!(values["token"], "");
+                assert!(!values.contains_key("cwd") && !values.contains_key("bots"));
+                Ok("吾輩は猫である。".into())
+            }),
+        )
         .unwrap();
     }
 

@@ -242,8 +242,9 @@ impl Peers {
 
 #[cfg(test)]
 mod tests {
-    use super::super::respond_with;
+    use super::super::{line::played, respond_with};
     use super::*;
+    use malakt_ai::peers::ASK_BOT;
     use std::sync::mpsc::Sender;
 
     struct Room {
@@ -267,8 +268,6 @@ mod tests {
             ("model", "c35dzq"),
             ("token", ""),
             ("include", "true"),
-            ("tools", "true"),
-            ("propose", "true"),
             ("message", "吾輩は猫である。"),
             ("bots", &bots.to_string()),
         ]
@@ -286,12 +285,19 @@ mod tests {
     fn talks(heard: Sender<Said>, reply: fn(&Value) -> String) -> Talks {
         Arc::new(move |s, original, v, message| {
             let again = talks(heard.clone(), reply);
-            super::super::answer::alone(s, original, v, message, Some(&again), |v, body| {
-                heard
-                    .send((v["model"].clone(), body["messages"].clone()))
-                    .unwrap();
-                Ok(reply(&body["messages"]))
-            })
+            super::super::answer::alone(
+                s,
+                original,
+                v,
+                message,
+                Some(&again),
+                &played(|v, body| {
+                    heard
+                        .send((v["model"].clone(), body["messages"].clone()))
+                        .unwrap();
+                    Ok(reply(&body["messages"]))
+                }),
+            )
         })
     }
 
@@ -317,10 +323,12 @@ mod tests {
             values.extend(self.values.clone());
             let mut seen = Vec::new();
             let mut replies = replies.into_iter();
-            let done = respond_with(&mut self.s, original, values, Some(talks), |_, body| {
+            let sends = played(|_, body| {
                 seen.push(body["messages"].clone());
                 Ok(replies.next().unwrap())
             });
+            let done = respond_with(&mut self.s, original, values, Some(talks), &sends);
+            drop(sends);
             (done.unwrap(), seen)
         }
     }
@@ -336,7 +344,6 @@ mod tests {
         let talks = talks(tell, |_| "ニャーニャー".into());
         let first = call(json!({"bot_id": room.other.id, "message": "薄暗いじめじめ"}));
         let (done, seen) = room.ask(&talks, vec![first, "書生という人間".into()]);
-        assert!(seen[0][0].to_string().contains(ASK_BOT));
         let (model, asked) = heard.recv().unwrap();
         assert_eq!(model, "n3v8qd");
         assert!(last(&asked).starts_with("薄暗いじめじめ"));
@@ -349,7 +356,7 @@ mod tests {
         assert_eq!(rows[2]["reply"], "ニャーニャー");
         assert_eq!(rows[2]["t"], "t6wy8k: 薄暗いじめじめ");
         let chat = rows[2]["chat"].as_str().unwrap();
-        assert!(last(&seen[1]).contains(&format!("ニャーニャー\\nchat_id: {chat}")));
+        assert!(last(&seen[1]).contains(&format!("ニャーニャー\nchat_id: {chat}")));
         let kept = open(&room.s, &room.other.id, Some(chat.into()), None, None).unwrap();
         assert_eq!(kept["history"][0]["from"], "m2c7yd");
 
@@ -450,12 +457,14 @@ mod tests {
             heard.recv().unwrap();
             stop(&asker).unwrap();
         });
-        let s = Store::open(room.dir.path().join("r7k2wx")).unwrap();
+        let mut s = Store::open(room.dir.path().join("r7k2wx")).unwrap();
         let args = json!({"bot_id": room.other.id, "message": "薄暗い"});
-        let asked = peers.ask(&s, &turn, &args).unwrap();
+        let rows = Mutex::new(Vec::new());
+        let keep = |row: Value| rows.lock().unwrap().push(row);
+        let asked = peers.ask(&Mutex::new(&mut s), &turn, &args, &keep);
         user.join().unwrap();
-        assert_eq!(asked.rows[0]["s"], "failed");
-        assert_eq!(asked.rows[1]["e"], STOPPED);
+        assert!(asked.is_err());
+        assert_eq!(rows.lock().unwrap()[0]["e"], STOPPED);
     }
 
     #[test]
@@ -528,9 +537,21 @@ mod tests {
             {"bot_id": bot, "message": "じめじめ", "chat_id": over},
             {"bot_id": bot, "message": "ニャーニャー"},
         ]);
-        let asked = peers.ask(&room.s, &turn, &args).unwrap();
+        let rows = Mutex::new(Vec::new());
+        let store: Shared = Mutex::new(&mut room.s);
+        std::thread::scope(|scope| {
+            for ask in args.as_array().unwrap() {
+                let (peers, store, turn, rows) = (&peers, &store, &turn, &rows);
+                scope.spawn(move || {
+                    let keep = |row: Value| rows.lock().unwrap().push(row);
+                    peers.ask(store, turn, ask, &keep)
+                });
+            }
+        });
         user.join().unwrap();
-        assert_eq!(asked.rows[5]["e"], STOPPED);
+        let rows = rows.into_inner().unwrap();
+        let last = rows.iter().find(|row| row["t"] == "t6wy8k: ニャーニャー");
+        assert_eq!(last.unwrap()["e"], STOPPED);
         assert!(own.going());
         assert!(next.lock().unwrap().as_ref().unwrap().going());
     }
@@ -545,12 +566,7 @@ mod tests {
                 input: 7,
                 ..Default::default()
             };
-            usage::spent(
-                None,
-                &v,
-                &json!({"model": "n3v8qd", "messages": []}),
-                Some(tokens),
-            );
+            usage::spent(None, &v, "n3v8qd", Some(tokens));
             bail!("k7m2xq")
         });
         let ask = call(json!({"bot_id": room.other.id, "message": "薄暗い"}));
@@ -560,20 +576,15 @@ mod tests {
     }
 
     #[test]
-    fn the_same_request_that_keeps_failing_ends_the_talk() {
-        let room = room();
-        let mut s = room.s;
-        let original = open(&s, &room.own.id, None, None, None).unwrap();
-        let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();
-        values.extend(room.values);
+    fn the_same_request_that_keeps_failing_is_told_to_stop_and_the_talk_goes_on() {
+        let mut room = room();
         let talks = talks(mpsc::channel().0, |_| "ニャーニャー".into());
         let wrong = call(json!({"bot_id": "h3nd8wzr", "message": "薄暗い"}));
-        let mut asked = 0;
-        let ended = respond_with(&mut s, original, values, Some(&talks), |_, _| {
-            asked += 1;
-            Ok(wrong.clone())
-        });
-        assert_eq!(asked, super::super::SAME_FAILURES);
-        assert_eq!(ended.unwrap_err().to_string(), super::super::STUCK);
+        let replies = vec![wrong.clone(), wrong, "書生という人間".into()];
+        let (done, seen) = room.ask(&talks, replies);
+        let note = malakt_ai::wire::repeated_failure_note(ASK_BOT);
+        assert!(!last(&seen[1]).ends_with(&note));
+        assert!(last(&seen[2]).ends_with(&note));
+        assert_eq!(done["history"][3]["t"], "書生という人間");
     }
 }

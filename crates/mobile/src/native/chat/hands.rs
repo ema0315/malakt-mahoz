@@ -608,3 +608,257 @@ impl Line for Speech<'_, '_> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{open, respond};
+    use super::*;
+    use std::io::Write;
+
+    fn store() -> (tempfile::TempDir, Store, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("p9w6")).unwrap();
+        let bot = s.create_ai_bot("j3v7hd", "").unwrap().id;
+        (dir, s, bot)
+    }
+
+    fn does(s: &mut Store, bot: &str, request: Value) -> (Value, Vec<String>) {
+        let original = open(s, bot, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();
+        values.insert("model".into(), "u29xnc".into());
+        values.insert("message".into(), "wp5x3n".into());
+        let mut told = Vec::new();
+        let mut turn = 0;
+        let done = respond(s, original, values, |_, body| {
+            turn += 1;
+            if turn == 1 {
+                return Ok(request.to_string());
+            }
+            let all = body["messages"].as_array().unwrap().iter();
+            let results = all.filter(|message| message["role"] == "tool");
+            told = results
+                .map(|message| message["content"].as_str().unwrap().to_owned())
+                .collect();
+            Ok("k27bz".into())
+        })
+        .unwrap();
+        (done, told)
+    }
+
+    fn made(s: &mut Store, bot: &str, name: &str, args: Value) -> Value {
+        let (_, told) = does(s, bot, json!({"tool":name,"args":args}));
+        serde_json::from_str(&told[0]).unwrap()
+    }
+
+    #[test]
+    fn a_bot_turns_off_a_skill_in_a_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let skill = home.path().join(".agents/skills/q7xk2m");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "吾輩は猫である。").unwrap();
+        let (_dir, mut s, bot) = store();
+        let homes = [malakt_core::folders::Home::at(home.path())];
+        s.put_folder_skills(malakt_core::folders::read(&homes));
+        let args = json!({"id": "folder:q7xk2m", "enabled": false});
+        does(&mut s, &bot, json!({"tool":"update_ai_skill","args":args}));
+        assert!(!s.folder_skill("folder:q7xk2m").unwrap().skill.enabled);
+    }
+
+    #[test]
+    fn each_call_of_one_answer_runs_and_a_wrong_one_is_told_to_the_bot() {
+        let (_dir, mut s, bot) = store();
+        let request = json!({"changes":[
+            {"tool":"create_task","args":{"title":"吾輩は猫である。"}},
+            {"tool":"create_task","args":{}},
+            {"tool":"create_task","args":{"title":"名前はまだ無い。"}}
+        ]});
+        let (done, told) = does(&mut s, &bot, request);
+        assert_eq!(s.all_tasks().unwrap().len(), 2);
+        assert_eq!(done["jobs"].as_array().unwrap().len(), 2);
+        assert_eq!(told.len(), 3);
+        let states = ["done", "failed", "done"];
+        for (at, state) in states.iter().enumerate() {
+            assert_eq!(done["history"][at + 1]["s"], *state);
+        }
+    }
+
+    #[test]
+    fn a_lock_comes_before_the_moves() {
+        let (_dir, mut s, bot) = store();
+        let request = json!({"changes":[
+            {"tool":"open_dialog","args":{"name":"notices"}},
+            {"tool":"lock","args":{"action":"lock_now"}}
+        ]});
+        let (done, _) = does(&mut s, &bot, request);
+        let goes = done["goes"].as_array().unwrap();
+        let goes: Vec<_> = goes.iter().map(|go| go["go"].as_str().unwrap()).collect();
+        assert_eq!(goes, ["lock", "dialog"]);
+    }
+
+    #[test]
+    fn a_change_keeps_what_another_window_changed() {
+        let (dir, mut s, bot) = store();
+        let ws = s.create_workspace(None, "n6x2pb").unwrap().id;
+        let mut other = Store::open(dir.path().join("p9w6")).unwrap();
+        let mut edited = other.task_defaults(&ws).unwrap();
+        edited.description = "名前はまだ無い。".into();
+        other.set_task_defaults(&edited).unwrap();
+        let args = json!({"id":ws,"priority":"high"});
+        let change = json!({"tool":"update_workspace_settings","args":args});
+        does(&mut s, &bot, change);
+        let saved = s.task_defaults(&ws).unwrap();
+        assert_eq!(saved.description, "名前はまだ無い。");
+        let high = malakt_core::view::Priority::High.value();
+        assert_eq!(saved.priority, Some(high));
+    }
+
+    #[test]
+    fn a_bot_sets_the_repeat_the_ticket_and_the_timers() {
+        let (_dir, mut s, bot) = store();
+        let task = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+        let request = json!({"changes":[
+            {"tool":"set_repeat","args":{"task_id":task,"repeat":{"unit":"week","time":"09:00"},"ai_instruction":"名前はまだ無い。"}},
+            {"tool":"issue_ticket","args":{"task_id":task}},
+            {"tool":"timer","args":{"action":"set","seconds":59}},
+            {"tool":"timer","args":{"action":"start"}},
+            {"tool":"pomodoro","args":{"action":"start"}}
+        ]});
+        let (done, told) = does(&mut s, &bot, request);
+        let ticket: Value = serde_json::from_str(&told[1]).unwrap();
+        let secret = ticket["ticket"].as_str().unwrap();
+        assert_eq!(s.ticket_task(secret).unwrap().id, task);
+        assert!(!done["history"].to_string().contains(secret));
+        assert_eq!(s.repeat(&task).unwrap().unwrap().ai, "名前はまだ無い。");
+        assert_eq!(s.timer_state().unwrap().length, 59);
+        assert!(s.timer_state().unwrap().since.is_some());
+        assert!(s.pomodoro_timer().unwrap().since.is_some());
+    }
+
+    #[test]
+    fn a_bot_moves_links_and_assigns_a_task_and_comments_on_it() {
+        let (_dir, mut s, bot) = store();
+        let mut run = |name: &str, args: Value| made(&mut s, &bot, name, args);
+        let a = run("create_workspace", json!({"name":"a0dq87"}));
+        let b = run("create_workspace", json!({"name":"h3n07f"}));
+        let person = json!({"name":"r1b3ze","workspace_id":a["id"]});
+        let p = run("create_person", person);
+        let t = run("create_task", json!({"title":"吾輩は猫である。"}));
+        let id = t["id"].as_str().unwrap();
+        for (name, args) in [
+            ("move_task", json!({"id":id,"workspace_id":a["id"]})),
+            (
+                "link_task",
+                json!({"id":id,"workspace_id":b["id"],"linked":true}),
+            ),
+            (
+                "set_assignee",
+                json!({"task_id":id,"person":p["id"],"roles":["R"]}),
+            ),
+            (
+                "set_assignee_done",
+                json!({"task_id":id,"person":p["id"],"done":true}),
+            ),
+            (
+                "add_comment",
+                json!({"task_id":id,"body":"名前はまだ無い。"}),
+            ),
+        ] {
+            run(name, args);
+        }
+        let task = s.task(id).unwrap();
+        assert_eq!(task.workspace_id.as_deref(), a["id"].as_str());
+        assert!(task.is_in(b["id"].as_str().unwrap()));
+        assert_eq!(task.assignee_ids[0], p["id"]);
+        assert!(task.assignee_done[0].is_some());
+        let comment = &s.comments(id).unwrap()[0];
+        assert_eq!(comment.body, "名前はまだ無い。");
+        assert_eq!(comment.actor.bot_id(), Some(bot.as_str()));
+    }
+
+    #[test]
+    fn a_markdown_artifact_uses_the_frame_and_its_part_can_be_edited() {
+        let (_dir, mut s, bot) = store();
+        let frame = s
+            .create_artifact(
+                None,
+                "y0xv3e",
+                malakt_core::artifact::Kind::Html,
+                "<article><malakt-slot></malakt-slot></article>",
+            )
+            .unwrap();
+        let args = json!({"title":"t84svl","content":"吾輩は猫である。","kind":"markdown"});
+        let file = made(&mut s, &bot, "create_artifact", args);
+        assert_eq!(file["frame"]["id"], frame.id);
+        let id = file["part"]["id"].as_str().unwrap();
+        let args = json!({"id":id,"content":"名前はまだ無い。"});
+        made(&mut s, &bot, "update_artifact", args);
+        assert_eq!(s.artifact(id).unwrap().body, "名前はまだ無い。");
+    }
+
+    #[test]
+    fn a_plugin_that_writes_changes_the_tasks() {
+        let (dir, mut s, bot) = store();
+        let file = dir.path().join("zuy49n.zip");
+        let mut archive = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        archive.start_file("plugin.toml", options).unwrap();
+        archive
+            .write_all(
+                br#"id="x8we3f"
+name="p7a2b4"
+version="1.0.0"
+api=1
+permissions=["write"]
+[[tools]]
+name="o94aks"
+description="u52mwp"
+[tools.input]
+type="object"
+[tools.input.properties]"#,
+            )
+            .unwrap();
+        archive.start_file("plugin.wasm", options).unwrap();
+        let request = json!({"name":"create_task","args":{"title":"名前はまだ無い。"}}).to_string();
+        let stores = request
+            .bytes()
+            .enumerate()
+            .map(|(i, b)| {
+                format!("(call $store (i64.add (local.get $p) (i64.const {i})) (i32.const {b}))")
+            })
+            .collect::<String>();
+        let wasm = wat::parse_str(format!(
+            r#"(module
+            (import "extism:host/env" "alloc" (func $alloc (param i64) (result i64)))
+            (import "extism:host/env" "store_u8" (func $store (param i64 i32)))
+            (import "extism:host/user" "call_tool" (func $call (param i64) (result i64)))
+            (func (export "tool") (result i32) (local $p i64)
+              (local.set $p (call $alloc (i64.const {})))
+              {stores}
+              (drop (call $call (local.get $p)))
+              (i32.const 0)))"#,
+            request.len()
+        ))
+        .unwrap();
+        archive.write_all(&wasm).unwrap();
+        archive.finish().unwrap();
+        let installed = crate::plugins::manage(
+            &mut s,
+            "install",
+            Values::from([("path".into(), file.to_string_lossy().to_string())]),
+        )
+        .unwrap();
+        let hash = installed["packages"][1]["id"].as_str().unwrap();
+        crate::plugins::manage(
+            &mut s,
+            "enable",
+            Values::from([("id".into(), hash.to_owned())]),
+        )
+        .unwrap();
+        let request = json!({"tool":"x8we3f__o94aks","args":{}});
+        let (done, _) = does(&mut s, &bot, request);
+        assert_eq!(done["history"][1]["s"], "done");
+        let tasks = s.all_tasks().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, "名前はまだ無い。");
+    }
+}

@@ -1047,6 +1047,26 @@ pub(super) use jobs::{job, jobs};
 mod tests {
     use super::*;
 
+    fn answered(chat: &str, answer: work::Answer) -> std::thread::JoinHandle<Value> {
+        let chat = chat.to_owned();
+        std::thread::spawn(move || {
+            for _ in 0..200 {
+                let asks = work::watch(&chat, 0)["asks"].clone();
+                if let Some(id) = asks["id"].as_u64() {
+                    work::decide(&chat, id, answer).unwrap();
+                    return asks;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("確認が出ません")
+        })
+    }
+
+    fn last_said(body: &Value) -> &str {
+        let all = body["messages"].as_array().unwrap();
+        all.last().unwrap()["content"].as_str().unwrap()
+    }
+
     fn index(s: &Store) -> Result<Value> {
         Ok(serde_json::from_str(&s.setting(chats::INDEX)?.unwrap())?)
     }
@@ -1061,8 +1081,10 @@ mod tests {
             files: Vec::new(),
             kept: true,
         }];
-        let asked = asked_by_user(&mut s, &told).unwrap();
-        let content = asked[0]["content"].as_str().unwrap();
+        let asked = hands::asked_by_user(&mut s, &told).unwrap();
+        let malakt_ai::wire::Turn::User(content) = &asked[0] else {
+            panic!()
+        };
         assert!(content.starts_with(&told[0].text));
         assert!(content.contains("[添えたワークスペース「q7xk2m」]\n{"));
         assert_eq!(said_by_user(&told).count(), 0);
@@ -1078,8 +1100,6 @@ mod tests {
             ("selectedModel", "true"),
             ("model", "c35dzq"),
             ("message", "h8mk45"),
-            ("tools", "true"),
-            ("expanded_write", "true"),
         ] {
             values.insert(k.into(), v.into());
         }
@@ -1140,97 +1160,46 @@ mod tests {
     }
 
     #[test]
-    fn chat_proposals_survive_reopening_and_apply_the_reviewed_change_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut s = Store::open(dir.path().join("b93ap4")).unwrap();
-        let bot = s.create_ai_bot("sd4zx8", "g7nj3l").unwrap();
-        let mut chat = open(&s, &bot.id, None, None, None).unwrap();
+    fn a_chat_with_a_change_left_waiting_opens_and_goes_on_without_making_it() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("sd4zx8", "").unwrap();
+        let chat = open(&s, &bot.id, None, None, None).unwrap();
+        let chat = say(&mut s, chat, "吾輩は猫である。", "名前はまだ無い。");
         let id = chat["id"].as_str().unwrap().to_owned();
-        let mut task = String::new();
-        for (name, args, apply) in [
-            ("create_task", json!({"title":"吾輩は猫である。"}), true),
-            ("update_task", json!({"title":"名前はまだ無い。"}), true),
-            ("add_comment", json!({"body":"吾輩は猫である。"}), false),
-        ] {
-            let mut args = args;
-            if name == "update_task" {
-                args["id"] = json!(task);
-            }
-            if name == "add_comment" {
-                args["task_id"] = json!(task);
-            }
-            let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
-            values.insert("propose".into(), "true".into());
-            values.insert("model".into(), "y1u26x".into());
-            values.insert("message".into(), "fx7aes".into());
-            chat = respond(&mut s, chat, values, |_, body| {
-                let guide = body["messages"][0]["content"].as_str().unwrap();
-                assert!(guide.contains(name));
-                Ok(json!({"tool":name,"args":args}).to_string())
-            })
-            .unwrap();
-            assert_eq!(chat["values"]["propose"], "false");
-            let shown = open(&s, &bot.id, Some(id.clone()), None, None).unwrap();
-            assert_eq!(chat["pending"], shown["pending"]);
-            if name == "create_task" {
-                assert!(s
-                    .tasks(malakt_core::Scope::All, &Default::default())
-                    .unwrap()
-                    .is_empty());
-            }
-            if name == "update_task" {
-                assert_eq!(shown["pending"]["target"], "吾輩は猫である。");
-            }
-            let result = proposal::review(&mut s, &id, &bot.id, &shown["pending"], apply).unwrap();
-            if name == "create_task" {
-                task = result["created"].as_str().unwrap().to_owned();
-            }
-            chat = open(&s, &bot.id, Some(id.clone()), None, None).unwrap();
-            assert!(chat["pending"].is_null());
-            assert_eq!(result["history"], chat["history"]);
-        }
-        assert_eq!(s.task(&task).unwrap().title, "名前はまだ無い。");
-        assert!(s.comments(&task).unwrap().is_empty());
+        let mut kept = saved(&s, &id);
+        kept["pending"] = json!({"name":"create_task","args":{"title":"w4n9zt"}});
+        s.set_setting(&key(&id), Some(&kept.to_string())).unwrap();
+        let chat = open(&s, &bot.id, Some(id.clone()), None, None).unwrap();
+        let chat = say(&mut s, chat, "どこで生れたか", "とんと見当がつかぬ");
+        let all = [
+            "吾輩は猫である。",
+            "名前はまだ無い。",
+            "どこで生れたか",
+            "とんと見当がつかぬ",
+        ];
+        assert_eq!(words(&chat), all);
+        assert!(s.all_tasks().unwrap().is_empty());
+        assert!(saved(&s, &id)["pending"].is_null());
     }
 
     #[test]
-    fn a_bot_goes_on_after_its_change_even_with_another_model() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut s = Store::open(dir.path().join("v5hq8t")).unwrap();
-        let bot = s.create_ai_bot("q7xk2m", "").unwrap();
-        for apply in [true, false] {
-            let chat = open(&s, &bot.id, None, None, None).unwrap();
-            let id = chat["id"].as_str().unwrap().to_owned();
-            let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
-            values.insert("propose".into(), "true".into());
-            values.insert("model".into(), "y1u26x".into());
-            values.insert("message".into(), "吾輩は猫である。".into());
-            let asked = respond(&mut s, chat, values.clone(), |_, _| {
-                Ok(json!({"tool":"create_task","args":{"title":"w4n9zt"}}).to_string())
-            })
-            .unwrap();
-            let done = proposal::review(&mut s, &id, &bot.id, &asked["pending"], apply).unwrap();
-            let mut original = open(&s, &bot.id, Some(id.clone()), None, None).unwrap();
-            let secret = json!({"ticket":"z4w9tn6c"}).to_string();
-            original["follow"] = json!([done["output"], secret]);
-            values.insert("message".into(), String::new());
-            values.insert("model".into(), "c35dzq".into());
-            respond(&mut s, original, values, |_, body| {
-                assert_eq!(body["model"], "c35dzq");
-                let talk = body["messages"].as_array().unwrap();
-                let said = talk.last().unwrap()["content"].as_str().unwrap();
-                assert!(!said.contains("z4w9tn6c"));
-                assert!(said.ends_with(if apply { DONE } else { REFUSED }));
-                assert_eq!(said.contains("w4n9zt"), apply);
-                Ok("名前はまだ無い。".into())
-            })
-            .unwrap();
-            let kept = history(&s, &id, &bot.id).unwrap();
-            let kinds: Vec<_> = kept.iter().map(|item| item["k"].clone()).collect();
-            assert_eq!(kinds, ["user", "assistant", "assistant"]);
-            assert_eq!(kept[2]["t"], "名前はまだ無い。");
-            assert_eq!(kept[2]["model"], "c35dzq");
-        }
+    fn a_bot_changes_a_task_and_goes_on_with_the_result() {
+        let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
+        let mut turn = 0;
+        let done = respond(&mut s, chat, values, |_, body| {
+            turn += 1;
+            if turn == 1 {
+                return Ok(json!({"tool":"create_task","args":{"title":"w4n9zt"}}).to_string());
+            }
+            assert!(last_said(body).contains("w4n9zt"));
+            Ok("名前はまだ無い。".into())
+        })
+        .unwrap();
+        let tasks = s.all_tasks().unwrap();
+        assert_eq!(tasks[0].title, "w4n9zt");
+        assert_eq!(done["jobs"], json!([{"id": tasks[0].id, "comment": false}]));
+        assert_eq!(done["history"][1]["s"], "done");
+        assert_eq!(done["history"][2]["t"], "名前はまだ無い。");
     }
 
     fn talking(said: &str) -> (tempfile::TempDir, Store, Value, Values) {
@@ -1239,9 +1208,7 @@ mod tests {
         let bot = s.create_ai_bot("q7xk2m", "").unwrap();
         let chat = open(&s, &bot.id, None, None, None).unwrap();
         let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
-        for (key, value) in [("model", "y1u26x"), ("tools", "true"), ("propose", "true")] {
-            values.insert(key.into(), value.into());
-        }
+        values.insert("model".into(), "y1u26x".into());
         values.insert("message".into(), said.into());
         (dir, s, chat, values)
     }
@@ -1279,7 +1246,8 @@ mod tests {
                 2 => {
                     assert_eq!(last, "名前はまだ無い。");
                     let rows = &work::watch(&id, 0)["rows"];
-                    assert!(rows[0]["wait"].is_null(), "{rows}");
+                    let mut waits = rows.as_array().unwrap().iter();
+                    assert!(waits.all(|row| row["wait"].is_null()), "{rows}");
                     assert!(work::steer(&id, "t8k3v", "どこで生れたか"));
                     "書生という人間".into()
                 }
@@ -1295,8 +1263,8 @@ mod tests {
         assert_eq!(turn, 3);
         let told = [
             ("user", "吾輩は猫である。"),
-            ("user", "名前はまだ無い。"),
             ("tool", "ワークスペース一覧を取得"),
+            ("user", "名前はまだ無い。"),
             ("assistant", "書生という人間"),
             ("user", "どこで生れたか"),
             ("assistant", "とんと見当がつかぬ"),
@@ -1313,7 +1281,7 @@ mod tests {
         let id = chat["id"].as_str().unwrap().to_owned();
         let bot = chat["bot"].as_str().unwrap().to_owned();
         let routes = |s: &mut Store, mark: &str, text: &str, answer: &str| {
-            let said = steer(s, &id, &bot, mark, text, &Value::Null, true).unwrap();
+            let said = steer(&id, mark, text, &Value::Null, true).unwrap();
             assert_eq!(said["routing"], true);
             let rows = work::watch(&id, 0)["rows"].clone();
             let row = rows.as_array().unwrap().last().unwrap().clone();
@@ -1380,15 +1348,15 @@ mod tests {
         ];
         assert_eq!(kinds(&done), pairs(&told));
         assert_eq!(threads(&s).unwrap()[0]["of"], json!({"chat": id, "at": 1}));
-        let told = super::told(&s, done["history"].as_array().unwrap());
-        assert!(told.iter().all(|m| m["content"] != "名前はまだ無い。"));
+        let turns = saved(&s, &id)["turns"].clone();
+        let mut turns = turns.as_array().unwrap().iter();
+        assert!(turns.all(|turn| turn["t"] != "名前はまだ無い。"));
     }
 
     #[test]
     fn messages_reach_the_bot_in_the_order_they_were_sent() {
         let (dir, mut s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();
-        let bot = chat["bot"].as_str().unwrap().to_owned();
         let mut side = s_of(&dir);
         let own = Values::from([("model".into(), "y1u26x".into())]);
         let go_on = |s: &mut Store, mark: &str| {
@@ -1402,7 +1370,7 @@ mod tests {
                 1 => {
                     for (mark, text) in [("m9z4q", "名前はまだ無い。"), ("t8k3v", "どこで生れたか")]
                     {
-                        steer(&mut side, &id, &bot, mark, text, &Value::Null, true).unwrap();
+                        steer(&id, mark, text, &Value::Null, true).unwrap();
                     }
                     go_on(&mut side, "t8k3v");
                     json!({"tool":"list_workspaces","args":{}}).to_string()
@@ -1477,43 +1445,9 @@ mod tests {
         let mut done = respond(&mut s, chat, values.clone(), |_, body| {
             turn += 1;
             let last = body["messages"].as_array().unwrap().last().unwrap().clone();
-            use malakt_ai::provider::{Effort, Wire};
-            use malakt_ai::wire::{self, Media, Request};
-            let turns = [
-                wire::Turn::Files(attached::parts(&last)),
-                wire::Turn::User(last["content"].as_str().unwrap().to_owned()),
-            ];
-            let content = |wire| {
-                let body = wire::body(
-                    wire,
-                    &Request {
-                        model: "",
-                        effort: Effort::Default,
-                        system: "",
-                        turns: &turns,
-                        tools: &[],
-                        fallbacks: false,
-                        prefix_ttl: None,
-                        media: Media::All,
-                        plan: false,
-                    },
-                );
-                let list = match wire {
-                    Wire::Responses => "input",
-                    Wire::Gemini => "contents",
-                    _ => "messages",
-                };
-                let said = &body[list].as_array().unwrap().last().unwrap();
-                said[if wire == Wire::Gemini {
-                    "parts"
-                } else {
-                    "content"
-                }]
-                .clone()
-            };
-            let chat = content(Wire::Chat);
-            let words = chat[0]["text"].as_str().unwrap();
+            let chat = &last["content"];
             if turn == 1 {
+                let words = chat[0]["text"].as_str().unwrap();
                 assert!(
                     words.contains("[「w8dk3r.txt」の中身]\n名前はまだ無い。"),
                     "{words}"
@@ -1521,11 +1455,8 @@ mod tests {
                 assert!(words.ends_with("吾輩は猫である。"), "{words}");
                 let url = chat[1]["image_url"]["url"].as_str().unwrap();
                 assert!(url.starts_with("data:image/png;base64,"));
-                assert_eq!(content(Wire::Messages)[0]["type"], "image");
-                assert_eq!(content(Wire::Responses)[1]["type"], "input_image");
-                assert!(content(Wire::Gemini)[1]["inlineData"].is_object());
                 let later = json!([kept[1]]);
-                let sent = steer(&mut s_of(&dir), &id, &bot, "m9z4q", "", &later, false);
+                let sent = steer(&id, "m9z4q", "", &later, false);
                 assert_eq!(sent.unwrap()["taken"], true);
                 let rows = &work::watch(&id, 0)["rows"];
                 assert_eq!(rows[0]["files"][0]["name"], "w8dk3r.txt");
@@ -1546,7 +1477,9 @@ mod tests {
         done["shown"] = Value::Null;
         respond(&mut s, done, values, |_, body| {
             let all = body["messages"].as_array().unwrap();
-            let files = all.iter().filter(|message| message["files"].is_array());
+            let files = all
+                .iter()
+                .filter(|message| message.to_string().contains("「w8dk3r.txt」の中身"));
             assert_eq!(files.count(), 2);
             Ok("とんと見当がつかぬ".into())
         })
@@ -1561,8 +1494,6 @@ mod tests {
     fn a_message_in_its_own_thread_comes_back_to_the_chat() {
         let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();
-        let bot = chat["bot"].as_str().unwrap().to_owned();
-        let mut side = Store::open(_dir.path().join("h2m9xw")).unwrap();
         let mut turn = 0;
         let done = respond(&mut s, chat, values, |_, body| {
             turn += 1;
@@ -1574,16 +1505,7 @@ mod tests {
             assert!(work::steer(&id, "m9z4q", "名前はまだ無い。"));
             let moved = waiting(&id, "m9z4q", "parallel").unwrap();
             assert_eq!(moved["parallel"][0]["at"], 1);
-            let back = steer(
-                &mut side,
-                &id,
-                &bot,
-                "t8k3v",
-                "さっきのは同じ会話で",
-                &Value::Null,
-                true,
-            )
-            .unwrap();
+            let back = steer(&id, "t8k3v", "さっきのは同じ会話で", &Value::Null, true).unwrap();
             assert_eq!(back["back"], json!([1]));
             Ok("書生という人間".into())
         })
@@ -1597,23 +1519,42 @@ mod tests {
         assert_eq!(kinds(&done), pairs(&told));
     }
 
+    struct Writes<F>(std::cell::RefCell<F>);
+
+    impl<F> hands::Reach for Writes<F>
+    where
+        F: FnMut(&Value, &dyn Fn(&str)) -> String,
+    {
+        fn endpoint(
+            &self,
+            _: &Values,
+            _: &str,
+            _: Effort,
+        ) -> Result<malakt_ai::provider::Endpoint> {
+            Ok(line::practice())
+        }
+
+        fn send(&self, letter: &hands::Letter, says: &dyn Fn(&str)) -> Result<Value, String> {
+            let said = (self.0.borrow_mut())(letter.body, says);
+            Ok(line::scripted(&said))
+        }
+    }
+
     #[test]
     fn sending_now_stops_the_answer_and_keeps_what_was_written() {
         let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();
         let mut turn = 0;
-        let done = respond(&mut s, chat, values, |_, body| {
+        let sends = |body: &Value, says: &dyn Fn(&str)| {
             turn += 1;
             if turn == 1 {
-                let own = Turn::now(&id).unwrap();
-                work::write(&own, Some("書生という"));
+                says("書生という");
                 assert!(work::steer(&id, "t8k3v", "一番獰悪な種族"));
                 assert!(work::steer(&id, "m9z4q", "名前はまだ無い。"));
                 waiting(&id, "t8k3v", "cancel").unwrap();
                 waiting(&id, "m9z4q", "now").unwrap();
-                assert!(!own.going());
                 assert!(waiting(&id, "m9z4q", "now").is_err());
-                return Ok("ニャーニャー泣いて".into());
+                return "ニャーニャー泣いて".to_owned();
             }
             let talk = body["messages"].as_array().unwrap();
             let last: Vec<&str> = talk[talk.len() - 2..]
@@ -1621,9 +1562,10 @@ mod tests {
                 .map(|message| message["content"].as_str().unwrap())
                 .collect();
             assert_eq!(last, ["書生という", "名前はまだ無い。"]);
-            Ok("とんと見当がつかぬ".into())
-        })
-        .unwrap();
+            "とんと見当がつかぬ".to_owned()
+        };
+        let reach = Writes(std::cell::RefCell::new(sends));
+        let done = respond_with(&mut s, chat, values, None, &reach).unwrap();
         let told = [
             ("user", "吾輩は猫である。"),
             ("assistant", "書生という"),
@@ -1636,52 +1578,28 @@ mod tests {
 
     #[test]
     fn a_message_sent_while_a_change_is_asked_about_is_read_after_the_answer() {
-        let (_dir, mut s, chat, mut values) = talking("吾輩は猫である。");
+        let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();
-        let bot = chat["bot"].as_str().unwrap().to_owned();
-        let asked = respond(&mut s, chat, values.clone(), |_, _| {
-            assert!(work::steer(&id, "m9z4q", "名前はまだ無い。"));
-            Ok(json!({"tool":"create_task","args":{"title":"w4n9zt"}}).to_string())
-        })
-        .unwrap();
-        let taken = steer(
-            &mut s,
-            &id,
-            &bot,
-            "t8k3v",
-            "どこで生れたか",
-            &Value::Null,
-            false,
-        )
-        .unwrap();
-        assert_eq!(taken, json!({"taken":true,"kept":true}));
-        let done = proposal::review(&mut s, &id, &bot, &asked["pending"], true).unwrap();
-        let mut original = open(&s, &bot, Some(id.clone()), None, None).unwrap();
-        let said: Vec<_> = kinds(&original).split_off(2);
-        assert_eq!(
-            said,
-            pairs(&[("user", "名前はまだ無い。"), ("user", "どこで生れたか")])
-        );
-        assert!(original["history"][1]["did"].is_array());
-        original["follow"] = json!([done["output"]]);
-        values.insert("message".into(), String::new());
-        respond(&mut s, original, values, |_, body| {
-            let told = body["messages"].to_string();
-            assert!(told.contains("名前はまだ無い。") && told.contains("どこで生れたか"));
+        let task = s.add_task_in(None, "w4n9zt").unwrap().id;
+        let user = answered(&id, work::Answer::Allow);
+        let mut turn = 0;
+        let done = respond(&mut s, chat, values, |_, body| {
+            turn += 1;
+            if turn == 1 {
+                let sent = steer(&id, "m9z4q", "名前はまだ無い。", &Value::Null, false);
+                assert_eq!(sent.unwrap(), json!({"taken": true}));
+                return Ok(json!({"tool":"delete_task","args":{"id":task}}).to_string());
+            }
+            assert_eq!(last_said(body), "名前はまだ無い。");
             Ok("とんと見当がつかぬ".into())
         })
         .unwrap();
-        let none = steer(
-            &mut s,
-            &id,
-            &bot,
-            "m9z4q",
-            "名前はまだ無い。",
-            &Value::Null,
-            false,
-        )
-        .unwrap();
-        assert_eq!(none["taken"], false);
+        user.join().unwrap();
+        assert!(s.task(&task).is_err());
+        assert_eq!(done["history"][1]["s"], "done");
+        assert_eq!(done["history"][2]["t"], "名前はまだ無い。");
+        let late = steer(&id, "m9z4q", "名前はまだ無い。", &Value::Null, false);
+        assert_eq!(late.unwrap()["taken"], false);
     }
 
     #[test]
@@ -1695,7 +1613,7 @@ mod tests {
         .unwrap();
         let told = [
             ("user", "吾輩は猫である。"),
-            ("assistant", "t8mz4q"),
+            ("error", "t8mz4q"),
             ("user", "名前はまだ無い。"),
         ];
         assert_eq!(kinds(&done), pairs(&told));
@@ -1703,22 +1621,20 @@ mod tests {
 
     #[test]
     fn deleting_a_task_is_asked_about_with_its_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut s = Store::open(dir.path().join("c7jx3p")).unwrap();
-        let bot = s.create_ai_bot("q7xk2m", "").unwrap();
+        let (_dir, mut s, chat, values) = talking("fx7aes");
+        let id = chat["id"].as_str().unwrap().to_owned();
         let task = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
-        let chat = open(&s, &bot.id, None, None, None).unwrap();
-        let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
-        values.insert("expanded_write".into(), "true".into());
-        values.insert("model".into(), "y1u26x".into());
-        values.insert("message".into(), "fx7aes".into());
-        let answer = respond(&mut s, chat, values, |_, _| {
-            Ok(json!({"tool":"delete_task","args":{"id":task}}).to_string())
-        })
-        .unwrap();
-        assert_eq!(answer["pending"]["name"], "delete_task");
-        assert_eq!(answer["pending"]["confirm"], true);
-        assert_eq!(answer["pending"]["target"], "吾輩は猫である。");
+        let user = answered(&id, work::Answer::Deny);
+        let mut replies = vec![
+            "名前はまだ無い。".to_owned(),
+            json!({"tool":"delete_task","args":{"id":task}}).to_string(),
+        ];
+        let done = respond(&mut s, chat, values, |_, _| Ok(replies.pop().unwrap())).unwrap();
+        let asked = user.join().unwrap();
+        assert!(asked["text"].as_str().unwrap().contains("吾輩は猫である。"));
+        assert_eq!(asked["pc"], "");
+        assert_eq!(done["history"][1]["s"], "denied");
+        assert!(s.task(&task).is_ok());
     }
 
     #[test]
@@ -1750,35 +1666,26 @@ mod tests {
         let list = json!({"tool":"gh","args":{"args":["issue","list","-R","h3nd8wzr/y9fz3wqd"]}});
         let merge =
             json!({"tool":"gh","args":{"args":["pr","merge","7","-R","h3nd8wzr/y9fz3wqd"]}});
-        let mut said = vec![merge.to_string(), list.to_string()];
-        let next = respond(&mut s, original, values, |_, body| {
-            let talk = body["messages"].as_array().unwrap();
-            assert!(talk[0]["content"].as_str().unwrap().contains("GitHub CLI"));
-            if said.len() == 1 {
-                assert!(talk.last().unwrap()["content"]
-                    .as_str()
-                    .unwrap()
-                    .ends_with(&json!({"code":0,"output":"list","links":[]}).to_string()));
+        let mut said = vec![
+            "書生という人間".to_owned(),
+            merge.to_string(),
+            list.to_string(),
+        ];
+        let user = answered(&id, work::Answer::Allow);
+        let done = respond(&mut s, original, values, |_, body| {
+            let result = |output: &str| json!({"code":0,"output":output,"links":[]}).to_string();
+            match said.len() {
+                2 => assert_eq!(last_said(body), result("list")),
+                1 => assert_eq!(last_said(body), result("merge")),
+                _ => {}
             }
             Ok(said.pop().unwrap())
         })
         .unwrap();
-        let asked = &next["pending"];
-        assert_eq!(asked["target"], "gh pr merge 7 -R h3nd8wzr/y9fz3wqd");
-        assert_eq!(asked["confirm"], true);
-        let signed = Values::from([
-            ("account".into(), "q7xk2mvp".into()),
-            ("github".into(), "z4w9tn6c".into()),
-        ]);
-        let done = proposal::settle(&mut s, &id, &bot.id, asked, true, &signed).unwrap();
-        assert_eq!(
-            done["output"],
-            json!({"code":0,"output":"merge","links":[]}).to_string()
-        );
-        assert!(done["status"]
-            .as_str()
-            .unwrap()
-            .ends_with("変更案を実行しました"));
+        let asked = user.join().unwrap();
+        assert_eq!(asked["text"], "gh pr merge 7 -R h3nd8wzr/y9fz3wqd");
+        assert_eq!(done["history"][2]["s"], "done");
+        assert_eq!(done["history"][3]["t"], "書生という人間");
         assert!(!s.setting(&key(&id)).unwrap().unwrap().contains("z4w9tn6c"));
     }
 
@@ -1800,115 +1707,74 @@ mod tests {
             ]
             .map(|(key, value)| (key.to_owned(), value.to_owned())),
         );
-        let next = respond(&mut s, original, values, |_, _| {
-            Ok(json!({"tool":"gh","args":{"args":["issue","close","7"]}}).to_string())
-        })
-        .unwrap();
-        let done = proposal::settle(
-            &mut s,
-            &id,
-            &bot.id,
-            &next["pending"],
-            false,
-            &Values::new(),
-        )
-        .unwrap();
-        assert!(done["status"]
-            .as_str()
-            .unwrap()
-            .ends_with("変更案を取り消しました"));
+        let user = answered(&id, work::Answer::Deny);
+        let mut replies = vec![
+            "名前はまだ無い。".to_owned(),
+            json!({"tool":"gh","args":{"args":["issue","close","7"]}}).to_string(),
+        ];
+        let done = respond(&mut s, original, values, |_, _| Ok(replies.pop().unwrap())).unwrap();
+        assert_eq!(user.join().unwrap()["text"], "gh issue close 7");
+        assert_eq!(done["history"][1]["s"], "denied");
     }
 
     #[test]
     fn a_bot_without_github_is_not_told_about_it() {
-        let mut s = Store::open_in_memory().unwrap();
-        for (allowed, secret) in [("true", ""), ("false", "z4w9tn6c")] {
+        let s = Store::open_in_memory().unwrap();
+        for (allowed, secret, told) in [
+            ("true", "", false),
+            ("false", "z4w9tn6c", false),
+            ("true", "z4w9tn6c", true),
+        ] {
             let values = Values::from([
-                ("tools".into(), "true".into()),
                 ("gh".into(), allowed.into()),
                 ("github".into(), secret.into()),
             ]);
-            let mut payload = json!({"messages":[{"role":"user","content":"猫"}]});
-            let (reply, _) = with_tools(
-                &mut s,
-                &mut payload,
-                &values,
-                &mut None,
-                &mut Did::default(),
-                |_| Vec::new(),
-                |body| {
-                    assert!(!body.to_string().contains("GitHub CLI"));
-                    Ok("吾輩は猫である。".into())
-                },
-            )
-            .unwrap();
-            assert_eq!(reply, "吾輩は猫である。");
+            let given = hands::Given::of(&s, &values, false, false, false).unwrap();
+            let has = given.all.iter().any(|tool| tool.name == "gh");
+            assert_eq!(has, told, "{allowed} {secret}");
         }
     }
 
     #[test]
     fn a_miscalled_tool_goes_back_to_the_bot_and_it_reads_as_often_as_it_needs() {
-        let mut s = Store::open_in_memory().unwrap();
-        let mut payload = json!({"model":"k27bz","messages":[]});
-        let values = Values::from(
-            [("tools", "true"), ("expanded_read", "true")]
-                .map(|(k, v)| (k.to_owned(), v.to_owned())),
-        );
+        let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
         let mut calls = 0;
         let mut heard = String::new();
-        let (reply, _) = with_tools(
-            &mut s,
-            &mut payload,
-            &values,
-            &mut None,
-            &mut Did::default(),
-            |_| Vec::new(),
-            |body| {
-                calls += 1;
-                let last = body["messages"].as_array().unwrap().last().unwrap();
-                Ok(match calls {
-                    1 => json!({"tool":"q7xk2mvp","args":{}}).to_string(),
-                    2..=6 => {
-                        if calls == 2 {
-                            heard = last["content"].as_str().unwrap().to_owned();
-                        }
-                        json!({"tool":"list_artifacts","args":{}}).to_string()
-                    }
-                    _ => "名前はまだ無い。".into(),
-                })
-            },
-        )
+        let done = respond(&mut s, chat, values, |_, body| {
+            calls += 1;
+            if calls == 2 {
+                heard = last_said(body).to_owned();
+            }
+            Ok(match calls {
+                1 => json!({"tool":"q7xk2mvp","args":{}}).to_string(),
+                2..=6 => json!({"tool":"list_artifacts","args":{}}).to_string(),
+                _ => "名前はまだ無い。".into(),
+            })
+        })
         .unwrap();
-        assert_eq!((reply.as_str(), calls), ("名前はまだ無い。", 7));
+        assert_eq!(calls, 7);
+        let rows = done["history"].as_array().unwrap();
+        assert_eq!(rows.last().unwrap()["t"], "名前はまだ無い。");
         assert!(
-            heard.contains("error") && heard.contains("q7xk2mvp"),
+            heard.contains("「q7xk2mvp」というツールはありません"),
             "{heard}"
         );
     }
 
     #[test]
-    fn a_bot_with_tools_is_told_to_decide_the_scope_and_carry_the_work_out() {
-        let mut s = Store::open_in_memory().unwrap();
-        let values = Values::from([("tools".into(), "true".into())]);
-        let mut payload = json!({"messages":[{"role":"user","content":"猫"}]});
-        with_tools(
-            &mut s,
-            &mut payload,
-            &values,
-            &mut None,
-            &mut Did::default(),
-            |_| Vec::new(),
-            |body| {
-                let guide = body["messages"][0]["content"].as_str().unwrap();
-                assert!(guide.contains(malakt_ai::tools::CARRY_OUT), "{guide}");
-                Ok("吾輩は猫である。".into())
-            },
-        )
+    fn a_bot_is_told_to_decide_the_scope_and_carry_the_work_out() {
+        let (_dir, mut s, chat, mut values) = talking("猫");
+        values.insert("include".into(), "true".into());
+        respond(&mut s, chat, values, |_, body| {
+            let guide = body["messages"][0]["content"].as_str().unwrap();
+            assert!(guide.contains(tools::CARRY_OUT), "{guide}");
+            Ok("吾輩は猫である。".into())
+        })
         .unwrap();
     }
 
     #[test]
-    fn enabled_plugin_tools_provide_context_for_one_turn_only() {
+    fn a_bot_reads_with_the_tools_of_an_enabled_plugin() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::open(dir.path().join("qx85ay")).unwrap();
         let task = s.add_task_in(None, "吾輩は猫である。").unwrap();
@@ -1921,16 +1787,14 @@ mod tests {
         .unwrap();
         let original = open(&s, &bot.id, None, None, None).unwrap();
         let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();
-        values.insert("tools".into(), "true".into());
         values.insert("model".into(), "d79hpa".into());
         values.insert("message".into(), "s8y6tx".into());
         let mut calls = 0;
         let next = respond(&mut s, original, values, |_, body| {
             calls += 1;
             if calls == 1 {
-                assert!(body["messages"][0]["content"]
-                    .as_str()
-                    .unwrap()
+                assert!(body["tools"]
+                    .to_string()
                     .contains("task-markdown__checklist"));
                 Ok(
                     json!({"tool":"task-markdown__checklist","args":{"task_id":task.id}})
@@ -1948,93 +1812,12 @@ mod tests {
         })
         .unwrap();
         assert_eq!(calls, 2);
-        assert_eq!(next["values"]["tools"], "false");
         assert!(next["history"][1]["t"]
             .as_str()
             .unwrap()
             .ends_with(": checklist"));
         assert_eq!(next["history"][2]["t"], "u3tq94");
         assert!(!next["history"].to_string().contains("吾輩は猫である。"));
-    }
-
-    #[test]
-    fn conversation_can_give_its_bot_a_single_turn_to_choose_its_own_colors() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut s = Store::open(dir.path().join("eq7nv5")).unwrap();
-        let bot = s.create_ai_bot("w8mqtn", "xg6zfq").unwrap();
-        let original = open(&s, &bot.id, None, None, None).unwrap();
-        let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();
-        assert_eq!(values["style"], "false");
-        for (k, v) in [
-            ("style", "true"),
-            ("message", "7n6rfg"),
-            ("model", "cx852e"),
-        ] {
-            values.insert(k.into(), v.into());
-        }
-        let next=respond(&mut s,original,values,|_,payload| {
-            assert!(payload["messages"][0]["content"].as_str().unwrap().contains("background"));
-            assert_eq!(payload["messages"][1]["content"],"7n6rfg");
-            let response=json!({"answer":"c9g8y5","background":"fade:#112233,#abcdef","bubbles":"bot:#123456,#ffffff me:#eef1fe,#334455"});
-            Ok(response.to_string())
-        }).unwrap();
-        assert_eq!(next["values"]["style"], "false");
-        assert_eq!(next["history"][1]["t"], "c9g8y5");
-        let styled = s.ai_bot(&bot.id).unwrap();
-        let bubble = styled
-            .bubbles()
-            .look(malakt_core::bots::Speaker::Bot, false);
-        assert_eq!(bubble.fill, Some(0x123456));
-        assert_eq!(styled.instructions, "xg6zfq");
-        assert_eq!(next["look"]["layers"][0]["colors"][0], "#112233");
-    }
-
-    #[test]
-    fn approved_layers_survive_reopen_without_exposing_other_images() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("j32z68");
-        let mut s = Store::open(&path).unwrap();
-        let bot = s.create_ai_bot("a0p6re", "xc5s9u").unwrap();
-        let original = open(&s, &bot.id, None, None, None).unwrap();
-        let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();
-        for (k, v) in [
-            ("style", "true"),
-            ("message", "ui89er"),
-            ("model", "qm84nk"),
-        ] {
-            values.insert(k.into(), v.into());
-        }
-        let response = json!({"answer":"p5j1ye","background":"image:dusk fade:#303054,#627ba1,alpha=0.5 sparkle:#ffeedd,shape=star,count=18,size=6-12 lines:#ffffff,gap=30","bubbles":"bot:#123456,#ffffff"});
-        let reply = respond(&mut s, original, values, |_, _| Ok(response.to_string())).unwrap();
-        let image = s.ai_bot(&bot.id).unwrap().scene().images().remove(0);
-        assert!(s
-            .custom_icon(&image)
-            .unwrap()
-            .unwrap()
-            .starts_with(&[255, 216, 255]));
-        drop(s);
-        let s = Store::open(&path).unwrap();
-        let again = open(
-            &s,
-            &bot.id,
-            Some(reply["id"].as_str().unwrap().to_owned()),
-            None,
-            None,
-        )
-        .unwrap();
-        assert_eq!(reply["look"], again["look"]);
-        let layers = &again["look"]["layers"];
-        assert_eq!(layers[0]["kind"], "image");
-        assert_eq!(layers[1]["alpha"], 0.5);
-        assert_eq!(layers[2]["shape"], "backdrop/star");
-        assert_eq!(layers[2]["motes"].as_array().unwrap().len(), 18);
-        assert_eq!(layers[3]["gap"], 30.0);
-        assert_eq!(again["values"]["style"], "false");
-        assert!(styled_reply(
-            json!({"answer":"r9ta5s","background":format!("image:{image}")}).to_string()
-        )
-        .1
-        .is_none());
     }
 
     #[test]
@@ -2118,7 +1901,7 @@ mod tests {
         let sent = respond(&mut s, form, values.clone(), |_, body| {
             assert_eq!(
                 body["messages"],
-                json!([{"role":"user","content":"gs8fy6"}])
+                json!([{"role":"system","content":""},{"role":"user","content":"gs8fy6"}])
             );
             Ok("h4dn32".into())
         })
@@ -2148,8 +1931,8 @@ mod tests {
         assert_eq!(rows[0]["bot"], bot.id);
         let id = sent["id"].as_str().unwrap();
         assert_eq!(
-            open(&s, &bot.id, Some(id.into()), None, None).unwrap(),
-            sent
+            open(&s, &bot.id, Some(id.into()), None, None).unwrap()["history"],
+            sent["history"]
         );
         assert_eq!(
             open(&s, &other.id, None, None, None).unwrap()["history"],
@@ -2192,11 +1975,8 @@ mod tests {
         assert_eq!(draft["values"]["message"], r.message(false));
         assert_eq!(draft["shown"], "ルーティン「xf84kn」");
         assert_eq!(draft["values"]["policy"], "false");
-        let expected = format!(
-            "{}\n\n次の説明に合う作業のときだけ従うスキル「j8kx5h」（m5zg7q）:\nm5zg7q",
-            skills(&s, None, Told::Whole).unwrap()
-        );
-        assert_eq!(draft["rules"], expected);
+        let expected = skills(&s, Some(&ws.id), Told::Listed).unwrap();
+        assert!(expected.contains("j8kx5h"));
         assert_eq!(s.routine(&r.id).unwrap(), r);
         let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
         values.insert("policy".into(), "true".into());
@@ -2306,16 +2086,17 @@ mod tests {
             .any(|(name, value)| name.eq_ignore_ascii_case("authorization")
                 && value.trim() == "Bearer f8m4pk"));
         assert_eq!(
-            payload,
-            json!({"model":"rsv9ct","messages":[{"role":"user","content":"吾輩は猫である。"}]})
+            payload["messages"],
+            json!([{"role":"system","content":""},{"role":"user","content":"吾輩は猫である。"}])
         );
+        assert_eq!(payload["model"], "rsv9ct");
         assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
         drop(s);
         let s = Store::open(path).unwrap();
         let id = answered["id"].as_str().unwrap();
         assert_eq!(
-            open(&s, &bot.id, Some(id.into()), None, None).unwrap(),
-            answered
+            open(&s, &bot.id, Some(id.into()), None, None).unwrap()["history"],
+            answered["history"]
         );
         assert_eq!(list(&s).unwrap()[0]["preview"], "名前はまだ無い。");
         assert!(!s.setting(&key(id)).unwrap().unwrap().contains("f8m4pk"));
@@ -2496,6 +2277,7 @@ mod tests {
             assert_eq!(
                 payload["messages"],
                 json!([
+                    {"role":"system","content":""},
                     {"role":"user","content":"吾輩は猫である。"},
                     {"role":"assistant","content":"名前はまだ無い。"},
                     {"role":"user","content":"h8mk45"}
@@ -2530,11 +2312,7 @@ mod tests {
     ) -> Result<Value> {
         let mut chat = open(s, bot, id.map(str::to_owned), None, None).unwrap();
         let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
-        for (key, value) in [
-            ("model", "r26bg9"),
-            ("message", "h8mk45"),
-            ("tools", "true"),
-        ] {
+        for (key, value) in [("model", "r26bg9"), ("message", "h8mk45")] {
             values.insert(key.into(), value.into());
         }
         chat["hears"] = more;
@@ -2550,8 +2328,7 @@ mod tests {
         let mut asked = 0;
         let done = says(&mut s, &bot, None, Value::Null, |_, body| {
             asked += 1;
-            let guide = body["messages"][0]["content"].as_str().unwrap();
-            assert!(guide.contains("react_to_message"), "{guide}");
+            assert!(body["tools"].to_string().contains("react_to_message"));
             Ok(THUMB.into())
         })
         .unwrap();
@@ -2564,7 +2341,8 @@ mod tests {
         let id = done["id"].as_str().unwrap();
         let next = says(&mut s, &bot, Some(id), Value::Null, |_, body| {
             let told = body["messages"].as_array().unwrap();
-            assert_eq!(told[2], json!({"role":"assistant","content":THUMB}));
+            let call = &told[2]["tool_calls"][0]["function"];
+            assert_eq!(call["name"], "react_to_message");
             Ok(format!("名前はまだ無い。\n{THUMB}"))
         })
         .unwrap();
@@ -2614,7 +2392,7 @@ mod tests {
             let last = last["content"].as_str().unwrap().to_owned();
             assert!(last.contains("「名前はまだ無い。」に 🤔"), "{last}");
             assert!(!last.contains("に 👎"), "{last}");
-            anyhow::bail!(NO_TEXT)
+            Ok(String::new())
         })
         .unwrap();
         assert_eq!(now(&s)["history"].as_array().unwrap().len(), 2);
@@ -2797,16 +2575,12 @@ mod tests {
         let ws = s.create_workspace(None, "k3vn8rtc").unwrap();
         let plain = open(&s, &bot.id, None, Some("unfiled"), None).unwrap();
         assert!(plain["workspace"].is_null());
-        assert_eq!(plain["rules"], "");
+        assert_eq!(skills(&s, None, Told::Listed).unwrap(), "");
         assert_eq!(plain["values"]["message"], "");
         s.create_ai_skill(None, "h3nd8wzr", "吾輩は猫である。")
             .unwrap();
         let ruled = open(&s, &bot.id, None, Some(&ws.id), None).unwrap();
         assert_eq!(ruled["workspace"], ws.id);
-        assert_eq!(
-            ruled["rules"],
-            "次の説明に合う作業のときだけ従うスキル「h3nd8wzr」（吾輩は猫である。）:\n吾輩は猫である。"
-        );
         let id = s.ai_skills(None).unwrap()[0].id.clone();
         assert_eq!(
             skills(&s, Some(&ws.id), Told::Listed).unwrap(),
@@ -2854,29 +2628,26 @@ mod tests {
     #[test]
     fn every_skill_reaches_the_conversation_however_many_there_are() {
         let mut s = Store::open_in_memory().unwrap();
-        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
+        let mut ids = Vec::new();
         for n in 0..120 {
-            s.create_ai_skill(None, "", &format!("q7x{n}z")).unwrap();
+            let made = s.create_ai_skill(None, "", &format!("q7x{n}z")).unwrap();
+            ids.push(made.id);
         }
-        let opened = open(&s, &bot.id, None, None, None).unwrap();
-        let rules = opened["rules"].as_str().unwrap();
-        assert!((0..120).all(|n| rules.contains(&format!("q7x{n}z"))));
+        let told = skills(&s, None, Told::Listed).unwrap();
+        assert!(ids.iter().all(|id| told.contains(id)));
     }
 
     #[test]
     fn a_skill_that_is_turned_off_is_not_offered_to_the_conversation() {
         let mut s = Store::open_in_memory().unwrap();
-        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
         for rule in s.ai_skills(None).unwrap() {
             s.delete_ai_skill(&rule.id).unwrap();
         }
         let rule = s
             .create_ai_skill(None, "h3nd8wzr", "吾輩は猫である。")
             .unwrap();
-        assert_eq!(
-            open(&s, &bot.id, None, None, None).unwrap()["rules"],
-            "次の説明に合う作業のときだけ従うスキル「h3nd8wzr」（吾輩は猫である。）:\n吾輩は猫である。"
-        );
+        let told = |s: &Store| skills(s, None, Told::Listed).unwrap();
+        assert!(told(&s).contains("h3nd8wzr"));
         s.update_ai_skill(
             &rule.id,
             &malakt_core::skills::SkillPatch {
@@ -2885,7 +2656,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(open(&s, &bot.id, None, None, None).unwrap()["rules"], "");
+        assert_eq!(told(&s), "");
     }
 
     type Exchange = (
@@ -3113,15 +2884,16 @@ mod tests {
             &agent,
             &[
                 ("endpoint", crate::account::RESPONSES_URL),
-                ("tools", "true"),
+                ("include", "true"),
             ],
         );
         let (_, payload) = received.join().unwrap();
-        assert!(payload["instructions"].as_str().unwrap().contains("tool"));
-        assert_eq!(
-            payload["input"],
-            json!([{"role":"user","content":"吾輩は猫である。"}])
-        );
+        let told = payload["instructions"].as_str().unwrap();
+        assert!(told.starts_with("あなたはタスク管理アプリ"));
+        let input = payload["input"].as_array().unwrap();
+        assert_eq!(input.len(), 1);
+        assert_eq!(input[0]["role"], "user");
+        assert!(input[0]["content"].to_string().contains("吾輩は猫である。"));
     }
 
     #[test]

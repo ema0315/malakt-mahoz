@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn a_picture_backdrop_reaches_the_phone_as_it_is_and_a_drawing_as_pixels() {
         let mut s = Store::open_in_memory().unwrap();
-        let photo = wallpaper("sky").unwrap().to_vec();
+        let photo = include_bytes!("../../../../app/assets/scenes/sky-light.jpg").to_vec();
         let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#.to_vec();
         let bot = s.main_ai_bot().unwrap();
         let mut sent = |bytes: &[u8]| {

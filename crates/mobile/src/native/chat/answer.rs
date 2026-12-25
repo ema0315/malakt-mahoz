@@ -129,6 +129,7 @@ pub(in crate::native) fn answer(
 
 #[cfg(test)]
 mod tests {
+    use super::super::line::played;
     use super::*;
 
     #[test]
@@ -155,10 +156,17 @@ mod tests {
             "ニャーニャー".to_owned(),
             json!({"tool":"update_task","args":{"id":task.id,"title":"v8kq3m"}}).to_string(),
         ];
-        let done = answer(&mut s, &said.id, &bot.id, &values, None, |_, _, body| {
-            assert_eq!(body["model"], "c35dzq");
-            Ok(replies.pop().unwrap())
-        })
+        let done = answer(
+            &mut s,
+            &said.id,
+            &bot.id,
+            &values,
+            None,
+            &played(|_, body| {
+                assert_eq!(body["model"], "c35dzq");
+                Ok(replies.pop().unwrap())
+            }),
+        )
         .unwrap();
         let made = s.comment(done["id"].as_str().unwrap()).unwrap();
         assert_eq!(made.body, "ニャーニャー");
@@ -206,14 +214,14 @@ mod tests {
             &v,
             "吾輩は猫である。".into(),
             None,
-            |v, _| {
+            &played(|v, _| {
                 places.push((v["pc"].clone(), v["unattended"].clone()));
                 Ok(replies.pop().unwrap())
-            },
+            }),
         )
         .unwrap();
         assert_eq!(places[0], ("n5c8vr".to_owned(), "true".to_owned()));
-        assert_eq!(ended["pending"], Value::Null);
+        assert_eq!(ended["history"][1]["s"], "done");
         assert_eq!(s.task(&task.id).unwrap().title, "v8kq3m");
         let next = s.all_routines().unwrap().remove(0).next_at;
         assert!(next > made.next_at);
