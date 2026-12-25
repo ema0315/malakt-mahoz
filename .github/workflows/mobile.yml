@@ -84,11 +84,18 @@ jobs:
           arch: x86_64
           profile: pixel_5
           disable-animations: true
+          pre-emulator-launch-script: |
+            sed -i -E '/^hw\.lcd\.(width|height|density) *=/d' ~/.android/avd/test.avd/config.ini
+            printf 'hw.lcd.width=540\nhw.lcd.height=1170\nhw.lcd.density=220\n' >> ~/.android/avd/test.avd/config.ini
           script: |
             adb install -t target/malakt-x86_64-debug.apk
             adb install -t target/mobile-android/build/outputs/apk/androidTest/debug/Malakt-debug-androidTest.apk
             adb shell pm grant app.malakt.mobile android.permission.READ_CALENDAR
             adb shell pm grant app.malakt.mobile android.permission.WRITE_CALENDAR
+            adb shell wm size 540x1170
+            adb shell wm density 220
+            adb shell wm size
+            adb shell wm density
             timeout 120 adb shell am wait-for-broadcast-idle
             adb shell am start -W -a android.settings.SETTINGS
             adb shell am force-stop com.android.launcher3

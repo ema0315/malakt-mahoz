@@ -363,7 +363,7 @@ open class NativeTest : Screens() {
             window.task = task
         }
         reach("description-quote")
-        ui.onAllNodesWithText(NAMELESS).onFirst().performTouchInput { longClick(center.copy(x = 30f)) }
+        ui.onAllNodesWithText(NAMELESS).onFirst().performTouchInput { longClick(center.copy(x = 11.dp.toPx())) }
         tap("description-quote")
         val quote = m.window.composing(task).quote
         assertTrue(quote, quote.isNotEmpty() && quote in NAMELESS)
@@ -888,13 +888,13 @@ open class NativeTest : Screens() {
         until { !shown("to-bottom") }
         ui.onNodeWithTag("history").performScrollToIndex(0)
         await("to-bottom")
-        ui.onAllNodesWithTag("said-me").onFirst().performTouchInput { longClick(centerRight - Offset(8f, 0f)) }
+        ui.onAllNodesWithTag("said-me").onFirst().performTouchInput { longClick(centerRight - Offset(3.dp.toPx(), 0f)) }
         tap("menu:編集")
         await("rewrite")
         capture("rewrite")
         tap("rewrite-cancel")
         until { !shown("rewrite") }
-        ui.onAllNodesWithTag("said-me").onFirst().performTouchInput { longClick(centerRight - Offset(8f, 0f)) }
+        ui.onAllNodesWithTag("said-me").onFirst().performTouchInput { longClick(centerRight - Offset(3.dp.toPx(), 0f)) }
         tap("menu:編集")
         type("rewrite", CAT)
         tap("rewrite-done")
@@ -1613,7 +1613,7 @@ open class NativeTest : Screens() {
         val bot = mainBot()
         on { openChat(bot) }
         say(bot, NAMELESS)
-        ui.onAllNodesWithTag("said-bot").onFirst().performTouchInput { longClick(centerLeft + Offset(8f, 0f)) }
+        ui.onAllNodesWithTag("said-bot").onFirst().performTouchInput { longClick(centerLeft + Offset(3.dp.toPx(), 0f)) }
         tap("menu:一部を選択")
         await("selectable")
         ui.onNode(hasText(CAT) and hasAnyAncestor(hasTestTag("selectable")), true).assertIsDisplayed()
@@ -1740,7 +1740,7 @@ open class NativeTest : Screens() {
         assertEquals(0, said("bot").size)
         capture("reaction")
         answering("cat")
-        ui.onAllNodesWithTag("said-me").onFirst().performTouchInput { longClick(centerRight - Offset(8f, 0f)) }
+        ui.onAllNodesWithTag("said-me").onFirst().performTouchInput { longClick(centerRight - Offset(3.dp.toPx(), 0f)) }
         tap("menu:リアクションを付ける")
         await("react:👍")
         capture("reactions")
@@ -1755,7 +1755,7 @@ open class NativeTest : Screens() {
         until { !said("me").single().rows("reactions").single().optBoolean("both") }
         say(bot, NAMELESS)
         assertEquals(CAT, said("bot").single().text("text"))
-        ui.onAllNodesWithTag("said-bot").onFirst().performTouchInput { longClick(centerLeft + Offset(8f, 0f)) }
+        ui.onAllNodesWithTag("said-bot").onFirst().performTouchInput { longClick(centerLeft + Offset(3.dp.toPx(), 0f)) }
         tap("menu:リアクションを付ける")
         tap("react:🎉")
         await("reaction:🎉")
@@ -2292,7 +2292,7 @@ open class NativeTest : Screens() {
 
     protected open fun expectTone(dark: Boolean) = until {
         val page = ui.onNodeWithTag("artifact-view").fetchSemanticsNode().boundsInWindow
-        screenshot().getColor(page.center.x.toInt(), page.bottom.toInt() - 40).luminance() < .5f == dark
+        screenshot().getColor(page.center.x.toInt(), (page.bottom - 15 * ui.density.density).toInt()).luminance() < .5f == dark
     }
 
     protected open fun expectPage(text: String) {
