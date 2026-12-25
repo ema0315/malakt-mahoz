@@ -979,7 +979,7 @@ open class NativeTest {
         on { openChat(bot) }
         say(bot, NAMELESS)
         val first = m.talk(bot).id
-        assertTrue(bot !in m.ownChoices().keys().asSequence())
+        assertEquals("default", m.ownChoices().map(bot)["model"])
         on { talk(bot).choose("model" to "xn3v7k") }
         assertEquals("xn3v7k", m.ownChoices().map(bot)["model"])
         tap("新しいチャット")
@@ -1724,10 +1724,12 @@ open class NativeTest {
         tap("switch:AiCatchBrowser")
         until { "const ON = true;" in m.base.obj("jobs").text("notices") }
         ring("q5m38g.example", true)
-        ring("q7xk2mvp.example", true)
         until { ask(screen("caught")).rows("rows").isNotEmpty() }
-        val caught = ask(screen("caught")).rows("rows").single()
-        assertEquals(listOf(CAT, NAMELESS), listOf(caught.text("title"), caught.text("body")))
+        ring("q7xk2mvp.example", true)
+        until { ask(screen("caught")).rows("rows").any { it.optBoolean("held") } }
+        val caught = ask(screen("caught")).rows("rows").map { listOf(it.text("app"), it.text("title"), it.text("body"), it.optBoolean("held")) }
+        assertEquals(setOf(listOf("q7xk2mvp.example", CAT, NAMELESS, true), listOf("q5m38g.example", CAT, NAMELESS, false)), caught.toSet())
+        assertEquals(2, caught.size)
     }
 
     private fun ring(host: String, on: Boolean) {
@@ -2610,7 +2612,10 @@ open class NativeTest {
 
     @Test fun everyControlOfTheWorkspaceSettingsAnswers() = settingsAnswer("Workspaces")
 
-    @Test fun everyControlOfTheAiSettingsAnswers() = settingsAnswer("Ai")
+    @Test fun everyControlOfTheAiSettingsAnswers() {
+        on { connections.write("option.local.$mine", Connection("https://r5mt28.example/cat", "xn3v7k", provider = "local")) }
+        settingsAnswer("Ai")
+    }
 
     @Test fun everyControlOfTheNoticeSettingsAnswers() {
         settingsAnswer("Notices", { change("put", "kind" to "settings", "id" to "", "key" to "DoneOn", "value" to true) })
