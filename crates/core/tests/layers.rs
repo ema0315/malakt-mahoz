@@ -52,7 +52,6 @@ const NETWORK: Rule = Rule {
             1,
         ),
         ("crates/mobile/ios/Browser.swift", 1),
-        ("crates/tui/src/bot.rs", 4),
     ],
 };
 

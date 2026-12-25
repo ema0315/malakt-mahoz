@@ -1,60 +1,55 @@
 use super::{invalid, option, Form, Result, Store, Values};
 use malakt_core::{
-    appearance::{fonts_text, parse_fonts, tidy_fonts, STOCK_FONT},
+    appearance::{fonts_text, parse_fonts, STOCK_FONT},
     done_notice::{DoneNotices, When},
     download, lock,
     prefs::{NewAssignee, NewDue, StatsPref, TaskPref, WorkspacePref, WATCH_INSTRUCTION},
+    settings::{self, Density, Mode, Switch},
     timing::{Basis, Period, WeekStart},
     view, Role, Roles, Status,
 };
 
-const FLAGS: &[(&str, &str, bool)] = &[
-    ("Cards", "list.cards", false),
-    ("Float", "panels.float", false),
-    ("AiArrange", "ai.arrange", false),
-    ("AiTrack", "ai.track", false),
-    ("AiWatch", "ai.watch.enabled", false),
-    ("AiBrowserLinks", "ai.browser_links", false),
-    ("AiSlackBrowser", "ai.slack_browser", false),
-    ("AiAutoRun", "ai.auto_run", false),
-    ("AiCatchOs", "catch.os", false),
-    ("AiCatchBrowser", "catch.browser", false),
-    ("Download1", "mobile.download.ask", true),
+const SWITCHES: [Switch; 10] = [
+    settings::CARDS,
+    settings::FLOAT,
+    settings::ARRANGE,
+    settings::TRACK,
+    settings::WATCH,
+    settings::BROWSER_LINKS,
+    settings::SLACK_BROWSER,
+    settings::AUTO_RUN,
+    settings::CATCH_OS,
+    settings::CATCH_BROWSER,
 ];
+const ASK_WHERE: &str = "mobile.download.ask";
 pub(crate) const STOCK_MONO: &str = "JetBrainsMono Nerd Font Mono";
-const MONO: &str = "font.mono";
 
 const TEXT: &[(&str, &str)] = &[
-    ("AppName", "app.name"),
-    ("AppIcon", "app.icon"),
+    ("AppName", settings::APP_NAME),
+    ("AppIcon", settings::APP_ICON),
     ("AiCoordinator", "mobile.ai.coordinator"),
-    ("AiWatchInstruction", "ai.watch.instruction"),
-    ("AiWatchMinutes", "ai.watch.minutes"),
+    ("AiWatchInstruction", settings::WATCH_ASK),
+    ("AiWatchMinutes", settings::WATCH_EVERY),
     ("Download2", "mobile.download.pattern"),
     ("AiShell", super::chat::work::SHELL),
     ("AiAccount", crate::gh::PLACE),
 ];
-pub(crate) fn mono_fonts(s: &Store) -> Result<Vec<String>> {
-    Ok(match s.setting(MONO)? {
-        Some(saved) if !saved.starts_with('[') => tidy_fonts(&[saved]),
-        saved => parse_fonts(&saved.unwrap_or_default()),
-    })
-}
-
-fn flag(id: &str, key: &'static str, default: bool) -> (&'static str, bool) {
-    match id {
-        _ if !super::on_desktop() => (key, default),
-        "AiArrange" | "AiTrack" | "AiWatch" => (key, true),
-        "AiBrowserLinks" => ("ai.links.browser", default),
-        "AiSlackBrowser" => ("ai.links.slack_browser", default),
-        _ => (key, default),
+pub(crate) fn switched(s: &Store, row: Switch) -> Result<bool> {
+    if super::on_desktop() {
+        return row.read(s);
     }
+    let earlier = match row {
+        settings::BROWSER_LINKS => s.setting("ai.browser_links")?,
+        settings::SLACK_BROWSER => s.setting("ai.slack_browser")?,
+        _ => None,
+    };
+    row.read_or(s, earlier.as_deref() == Some("1"))
 }
 
 pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     for (id, fonts, stock) in [
         ("Font", s.fonts()?, STOCK_FONT),
-        ("MonoFont", mono_fonts(s)?, STOCK_MONO),
+        ("MonoFont", s.mono_fonts()?, STOCK_MONO),
     ] {
         f.add(
             id,
@@ -63,10 +58,10 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
             vec![],
         );
     }
-    for &(id, key, default) in FLAGS {
-        let (key, default) = flag(id, key, default);
-        f.flag(id, s.setting(key)?.map_or(default, |v| v == "1"));
+    for row in SWITCHES {
+        f.flag(row.id, switched(s, row)?);
     }
+    f.flag("Download1", s.setting(ASK_WHERE)?.is_none_or(|v| v == "1"));
     for &(id, key) in TEXT {
         let input = match id {
             "AiCoordinator" => "model",
@@ -80,10 +75,7 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
         }
         f.add(id, value, input, vec![]);
     }
-    f.flag(
-        "AppNameShown",
-        s.setting("app.name_hidden")?.as_deref() != Some("1"),
-    );
+    f.flag("AppNameShown", !settings::NAME_HIDDEN.read(s)?);
     f.flag("TaskRemember", s.task_prefs()?.remember_quick);
     f.flag(
         "WorkspaceAiIcon",
@@ -92,7 +84,7 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     );
     f.choice(
         "DueFormat",
-        view::DueFormat::from_key(s.setting("due.format")?.as_deref()).key(),
+        view::DueFormat::from_key(s.setting(settings::DUE_FORMAT)?.as_deref()).key(),
         view::DueFormat::ALL
             .iter()
             .map(|d| option(d.key(), d.label()))
@@ -194,30 +186,22 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
             .parse::<bool>()
             .map_err(|_| invalid("選んだものが見つかりません。選び直してください"))
     };
-    for &(id, key, default) in FLAGS {
-        if changed(id) {
-            let (key, _) = flag(id, key, default);
-            s.set_setting(
-                key,
-                if on(id)? {
-                    Some("1")
-                } else if matches!(id, "Float" | "Cards") {
-                    None
-                } else {
-                    Some("0")
-                },
-            )?;
+    for row in SWITCHES {
+        if changed(row.id) {
+            row.write(s, on(row.id)?)?;
         }
+    }
+    if changed("Download1") {
+        let asks = if on("Download1")? { "1" } else { "0" };
+        s.set_setting(ASK_WHERE, Some(asks))?;
     }
     for &(id, key) in TEXT {
         if changed(id) {
             if id == "AiWatchMinutes"
-                && !v[id].is_empty()
-                && !v[id]
-                    .parse::<u16>()
-                    .is_ok_and(|minutes| (1..=1440).contains(&minutes))
+                && !v[id].trim().is_empty()
+                && settings::watch_minutes(&v[id]).is_none()
             {
-                return Err(invalid("確認間隔は 1〜1440 分で指定してください"));
+                return Err(invalid("確認間隔を選んでください"));
             }
             if id == "Download2" {
                 download::subfolder(v[id].trim(), download::today()).map_err(|e| invalid(&e))?;
@@ -229,15 +213,14 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         s.set_fonts(&parse_fonts(&v["Font"]))?;
     }
     if changed("MonoFont") {
-        let fonts = fonts_text(&parse_fonts(&v["MonoFont"]), STOCK_MONO);
-        s.set_setting(MONO, fonts.as_deref())?;
+        s.set_mono_fonts(&parse_fonts(&v["MonoFont"]))?;
     }
     if changed("AppNameShown") {
-        s.set_setting("app.name_hidden", (!on("AppNameShown")?).then_some("1"))?;
+        settings::NAME_HIDDEN.write(s, !on("AppNameShown")?)?;
     }
     if changed("DueFormat") {
         s.set_setting(
-            "due.format",
+            settings::DUE_FORMAT,
             (v["DueFormat"] == "relative").then_some("relative"),
         )?;
     }
@@ -324,17 +307,17 @@ pub(super) fn save_prefs(s: &mut Store, v: &Values, old: &Values) -> Result<()> 
             .map_err(|_| invalid("選んだものが見つかりません。選び直してください"))
     };
     if changed("theme") {
-        if !matches!(v["theme"].as_str(), "system" | "light" | "dark") {
-            return Err(invalid("外観を選んでください"));
-        }
-        s.set_setting("theme", Some(&v["theme"]))?;
+        let mode = Mode::ALL.into_iter().find(|mode| mode.key() == v["theme"]);
+        let mode = mode.ok_or_else(|| invalid("外観を選んでください"))?;
+        s.set_setting(settings::MODE, Some(mode.key()))?;
     }
     if changed("density") {
-        if !matches!(v["density"].as_str(), "roomy" | "standard" | "compact") {
-            return Err(invalid("外観を選んでください"));
-        }
         let density = v["density"].as_str();
-        s.set_setting("density", (density != "standard").then_some(density))?;
+        let density = Density::ALL
+            .into_iter()
+            .find(|row| row.key().unwrap_or("standard") == density)
+            .ok_or_else(|| invalid("外観を選んでください"))?;
+        s.set_setting(settings::DENSITY, density.key())?;
     }
     if changed("status") {
         let status =

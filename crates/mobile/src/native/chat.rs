@@ -352,11 +352,11 @@ fn edit_task(
     send: impl FnOnce(&Value) -> Result<String>,
 ) -> Result<Value> {
     use malakt_core::{view, when, Actor, Status, TaskDraft};
-    let key = if comment { "ai.track" } else { "ai.arrange" };
-    ensure!(
-        s.setting(key)?.as_deref() == Some("1"),
-        "自動処理を有効にしてください"
-    );
+    let row = match comment {
+        true => malakt_core::settings::TRACK,
+        false => malakt_core::settings::ARRANGE,
+    };
+    ensure!(super::switched(s, row)?, "自動処理を有効にしてください");
     ensure!(
         ["endpoint", "model", "token"]
             .iter()
@@ -469,10 +469,7 @@ fn edit_task(
     }
     let changed = draft != TaskDraft::from(&before);
     let made = lock::write_while_unlocked(s, |s| {
-        if s.task(id)? != before
-            || s.main_ai_bot()? != bot
-            || s.setting(key)?.as_deref() != Some("1")
-        {
+        if s.task(id)? != before || s.main_ai_bot()? != bot || !super::switched(s, row)? {
             return Err(super::invalid(
                 "編集中の変更を優先し、AI の回答は反映しませんでした",
             ));
