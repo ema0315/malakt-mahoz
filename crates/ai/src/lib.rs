@@ -46,6 +46,7 @@ pub mod reach;
 pub mod reply;
 pub mod route;
 pub mod script;
+pub mod seat;
 #[cfg(feature = "desktop")]
 pub mod shell;
 #[cfg(feature = "desktop")]

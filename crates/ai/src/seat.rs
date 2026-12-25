@@ -1,0 +1,765 @@
+use std::collections::BTreeMap;
+
+use malakt_core::Store;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::provider::{CatalogModel, Compat, Effort, Provider, Shape};
+
+pub const PROVIDER: &str = "ai.provider";
+pub const CUSTOM: &str = "ai.custom";
+pub const LISTED: &str = "ai.listed";
+pub const EFFORTS: &str = "ai.efforts";
+pub const PARAMS: &str = "ai.cursor_params";
+pub const BOTS: &str = "ai.bot.ai";
+pub const ROUTINES: &str = "ai.routine.ai";
+const LEGACY_EFFORT: &str = "ai.effort";
+
+pub fn model_key(provider: Provider) -> String {
+    format!("ai.model.{}", provider.as_str())
+}
+
+pub fn effort_key(provider: Provider, model: &str) -> String {
+    format!("{}:{model}", provider.as_str())
+}
+
+pub fn listed_key(provider: Provider) -> String {
+    match provider.compat() {
+        Some(compat) => format!(
+            "{}|{}|{}",
+            provider.as_str(),
+            compat.base,
+            compat.shape.as_str()
+        ),
+        None => provider.as_str().to_owned(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub provider: String,
+    pub model: String,
+    pub effort: Effort,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+}
+
+impl Choice {
+    pub fn read(v: &Value) -> Option<Self> {
+        Some(Self {
+            provider: v["provider"].as_str()?.to_owned(),
+            model: v["model"].as_str()?.to_owned(),
+            effort: v["effort"].as_str().map_or(Effort::Default, Effort::read),
+            shell: v["shell"].as_str().map(str::to_owned),
+        })
+    }
+
+    pub fn json(&self) -> Value {
+        json!(self)
+    }
+}
+
+pub type Choices = BTreeMap<String, Choice>;
+
+fn choices_from(saved: &str) -> Result<Choices, String> {
+    let saved: BTreeMap<String, Value> = serde_json::from_str(saved).map_err(|e| e.to_string())?;
+    Ok(saved
+        .into_iter()
+        .filter_map(|(id, v)| Some((id, Choice::read(&v)?)))
+        .collect())
+}
+
+fn customs_from(saved: &str) -> Result<Vec<Provider>, String> {
+    let list: Vec<Value> = serde_json::from_str(saved).map_err(|e| e.to_string())?;
+    Ok(list
+        .iter()
+        .filter_map(|v| {
+            let number = u32::try_from(v["n"].as_u64()?).ok()?;
+            Some(Provider::Compat(Compat::custom_cached(
+                number,
+                v["name"].as_str().unwrap_or_default(),
+                v["url"].as_str().unwrap_or_default(),
+                v["api"]
+                    .as_str()
+                    .and_then(Shape::parse)
+                    .unwrap_or(Shape::OpenAi),
+            )))
+        })
+        .collect())
+}
+
+fn text(table: &impl Serialize) -> String {
+    serde_json::to_string(table).expect("文字列だけの表は JSON にできる")
+}
+
+fn put(store: &mut Store, key: &str, value: Option<&str>) -> Result<(), String> {
+    store
+        .set_setting(key, value)
+        .map_err(|e| format!("AI の設定を保存できませんでした: {e}"))
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub catalog: Vec<CatalogModel>,
+}
+
+impl Listed {
+    pub fn ids(&self) -> Vec<String> {
+        if !self.models.is_empty() {
+            return self.models.clone();
+        }
+        self.catalog
+            .iter()
+            .filter(|m| m.api.is_some())
+            .map(|m| m.id.clone())
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Lists(BTreeMap<String, Listed>);
+
+impl Lists {
+    pub fn read(store: &Store) -> Option<Self> {
+        serde_json::from_str(&store.setting(LISTED).ok()??).ok()
+    }
+
+    pub fn of(&self, provider: Provider) -> Option<&Listed> {
+        self.0.get(&listed_key(provider))
+    }
+
+    pub fn put(
+        &mut self,
+        store: &mut Store,
+        provider: Provider,
+        listed: Listed,
+    ) -> Result<bool, String> {
+        if self.of(provider) == Some(&listed) {
+            return Ok(false);
+        }
+        let mut next = self.clone();
+        next.0.insert(listed_key(provider), listed);
+        put(store, LISTED, Some(&text(&next)))?;
+        *self = next;
+        Ok(true)
+    }
+
+    pub fn told(&self, provider: Provider, model: &str) -> Option<Vec<String>> {
+        told(&self.of(provider)?.catalog, model)
+    }
+
+    fn newest(&self, provider: Provider) -> Option<String> {
+        provider
+            .recommended(&self.of(provider)?.ids())
+            .into_iter()
+            .next()
+    }
+}
+
+pub fn told(catalog: &[CatalogModel], model: &str) -> Option<Vec<String>> {
+    let found = catalog.iter().find(|m| m.id == model)?;
+    Some(found.efforts.clone())
+}
+
+pub fn offered(provider: Provider, told: Option<&[String]>) -> Vec<Effort> {
+    if !provider.supports_effort() {
+        return Vec::new();
+    }
+    let told = match told {
+        Some(told) => told,
+        None if provider == Provider::Local => &[],
+        None => return Effort::ALL.to_vec(),
+    };
+    let mut offered = Effort::ALL.to_vec();
+    offered.retain(|e| e.wire().is_none_or(|wire| told.iter().any(|t| t == wire)));
+    match offered.len() {
+        1 => Vec::new(),
+        _ => offered,
+    }
+}
+
+pub fn sent(provider: Provider, told: Option<&[String]>, effort: Effort) -> Effort {
+    match told.filter(|_| !provider.is_agent()) {
+        Some(told) if !effort.wire().is_some_and(|e| told.iter().any(|t| t == e)) => {
+            Effort::Default
+        }
+        _ => effort,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seats {
+    pub customs: Vec<Provider>,
+    pub models: BTreeMap<String, String>,
+    pub efforts: BTreeMap<String, Effort>,
+    pub params: BTreeMap<String, String>,
+    pub bots: Choices,
+    pub routines: Choices,
+    pub last: Choice,
+}
+
+pub struct Loaded {
+    pub seats: Seats,
+    pub lists: Lists,
+    pub legacy_effort: bool,
+    pub error: Option<String>,
+}
+
+impl Seats {
+    pub fn load(store: &Store) -> Loaded {
+        let mut error = None;
+        let mut read = |key: &str| {
+            store.setting(key).unwrap_or_else(|e| {
+                error = Some(format!("AI の設定を読めませんでした: {e}"));
+                None
+            })
+        };
+        let saved = [EFFORTS, PARAMS, CUSTOM, LISTED, BOTS, ROUTINES].map(&mut read);
+        let [efforts, params, customs, listed, bots, routines] = saved;
+        let provider = read(PROVIDER);
+        let legacy = match efforts {
+            Some(_) => None,
+            None => read(LEGACY_EFFORT).and_then(|v| Effort::parse(&v)),
+        };
+        let mut broken = None;
+        let mut fail = |what: &str, e: String| {
+            broken = Some(format!("{what}を読めませんでした: {e}"));
+        };
+        fn table<T: Default>(
+            saved: Option<String>,
+            read: impl Fn(&str) -> Result<T, String>,
+            fail: impl FnOnce(String),
+        ) -> T {
+            let read = saved.map_or_else(|| Ok(T::default()), |saved| read(&saved));
+            read.unwrap_or_else(|e| {
+                fail(e);
+                T::default()
+            })
+        }
+        fn plain<T: serde::de::DeserializeOwned>(saved: &str) -> Result<T, String> {
+            serde_json::from_str(saved).map_err(|e| e.to_string())
+        }
+        let efforts = table(efforts, plain, |e| fail("モデルごとの考える深さ", e));
+        let params = table(params, plain, |e| {
+            fail("Cursor のモデルごとの effort と Fast ", e)
+        });
+        let customs = table(customs, customs_from, |e| fail("追加したサービス", e));
+        let lists: Lists = table(listed, plain, |e| fail("保存したモデルの一覧", e));
+        let bots = table(bots, choices_from, |e| fail("botごとの AI ", e));
+        let routines = table(routines, choices_from, |e| fail("ルーティンごとの AI ", e));
+        let mut seats = Self {
+            customs,
+            models: BTreeMap::new(),
+            efforts,
+            params,
+            bots,
+            routines,
+            last: Choice {
+                provider: String::new(),
+                model: String::new(),
+                effort: Effort::Default,
+                shell: None,
+            },
+        };
+        for p in seats.providers() {
+            if let Some(model) = read(&model_key(p)).or_else(|| lists.newest(p)) {
+                seats.models.insert(p.as_str().to_owned(), model);
+            }
+        }
+        let provider = provider
+            .and_then(|name| seats.provider_named(&name))
+            .unwrap_or(Provider::Claude);
+        if let Some(effort) = legacy {
+            if provider.supports_effort() {
+                let model = seats.model_of(provider).to_owned();
+                seats.keep_effort(provider, &model, effort);
+            }
+        }
+        seats.last = seats.choice_of(provider, None);
+        Loaded {
+            seats,
+            lists,
+            legacy_effort: legacy.is_some(),
+            error: broken.or(error),
+        }
+    }
+
+    pub fn providers(&self) -> Vec<Provider> {
+        Provider::ALL
+            .into_iter()
+            .chain(self.customs.iter().copied())
+            .collect()
+    }
+
+    pub fn provider_named(&self, name: &str) -> Option<Provider> {
+        self.providers().into_iter().find(|p| p.as_str() == name)
+    }
+
+    pub fn model_of(&self, provider: Provider) -> &str {
+        self.models
+            .get(provider.as_str())
+            .map_or_else(|| provider.default_model(), String::as_str)
+    }
+
+    pub fn effort_of(&self, provider: Provider, model: &str) -> Effort {
+        self.efforts
+            .get(&effort_key(provider, model))
+            .copied()
+            .filter(|_| provider.supports_effort())
+            .unwrap_or(Effort::Default)
+    }
+
+    pub fn choice_of(&self, provider: Provider, model: Option<&str>) -> Choice {
+        let model = model.unwrap_or_else(|| self.model_of(provider));
+        Choice {
+            provider: provider.as_str().to_owned(),
+            model: model.to_owned(),
+            effort: self.effort_of(provider, model),
+            shell: None,
+        }
+    }
+
+    fn known(&self, choices: &Choices, id: &str) -> Option<Choice> {
+        choices
+            .get(id)
+            .filter(|c| self.provider_named(&c.provider).is_some())
+            .cloned()
+    }
+
+    pub fn bot(&self, id: &str) -> Choice {
+        self.known(&self.bots, id)
+            .unwrap_or_else(|| self.last.clone())
+    }
+
+    pub fn routine(&self, id: &str) -> Option<Choice> {
+        self.known(&self.routines, id)
+    }
+
+    fn fit(&self, mut choice: Choice) -> Result<Choice, String> {
+        let provider = self
+            .provider_named(&choice.provider)
+            .ok_or_else(|| format!("サービス {} がありません", choice.provider))?;
+        choice.model = choice.model.trim().to_owned();
+        if choice.model.is_empty() {
+            choice.model = self.model_of(provider).to_owned();
+        }
+        if !provider.supports_effort() {
+            choice.effort = Effort::Default;
+        }
+        if !provider.is_agent() {
+            choice.shell = None;
+        }
+        Ok(choice)
+    }
+
+    fn save_bot(&mut self, store: &mut Store, id: &str, choice: Choice) -> Result<bool, String> {
+        let mut all = self.bots.clone();
+        let bots = store
+            .ai_bots()
+            .map_err(|e| format!("AI bot を読めませんでした: {e}"))?;
+        for bot in bots {
+            all.entry(bot.id).or_insert_with(|| self.last.clone());
+        }
+        all.insert(id.to_owned(), choice);
+        if all == self.bots {
+            return Ok(false);
+        }
+        put(store, BOTS, Some(&text(&all)))?;
+        self.bots = all;
+        Ok(true)
+    }
+
+    pub fn set_bot(
+        &mut self,
+        store: &mut Store,
+        id: &str,
+        choice: Choice,
+    ) -> Result<Option<Choice>, String> {
+        let choice = self.fit(choice)?;
+        if self.bots.get(id) == Some(&choice) {
+            return Ok(None);
+        }
+        self.save_bot(store, id, choice.clone())?;
+        Ok(Some(choice))
+    }
+
+    pub fn pick_for_bot(
+        &mut self,
+        store: &mut Store,
+        id: &str,
+        choice: Choice,
+    ) -> Result<bool, String> {
+        let saved = self.save_bot(store, id, choice.clone())?;
+        self.last = choice;
+        Ok(saved)
+    }
+
+    pub fn set_routine(
+        &mut self,
+        store: &mut Store,
+        id: &str,
+        choice: Option<Choice>,
+    ) -> Result<bool, String> {
+        let choice = choice.map(|choice| self.fit(choice)).transpose()?;
+        if self.routines.get(id) == choice.as_ref() {
+            return Ok(false);
+        }
+        let mut all = self.routines.clone();
+        match choice {
+            Some(choice) => all.insert(id.to_owned(), choice),
+            None => all.remove(id),
+        };
+        put(store, ROUTINES, Some(&text(&all)))?;
+        self.routines = all;
+        Ok(true)
+    }
+
+    pub fn save_provider(store: &mut Store, provider: Provider) -> Result<(), String> {
+        put(store, PROVIDER, Some(provider.as_str()))
+    }
+
+    pub fn keep_model(&mut self, provider: Provider, model: &str) {
+        self.models
+            .insert(provider.as_str().to_owned(), model.to_owned());
+    }
+
+    pub fn save_model(
+        &mut self,
+        store: &mut Store,
+        provider: Provider,
+        model: &str,
+    ) -> Result<(), String> {
+        put(store, &model_key(provider), Some(model))?;
+        self.keep_model(provider, model);
+        Ok(())
+    }
+
+    pub fn keep_effort(&mut self, provider: Provider, model: &str, effort: Effort) {
+        let key = effort_key(provider, model);
+        if effort == Effort::Default {
+            self.efforts.remove(&key);
+        } else {
+            self.efforts.insert(key, effort);
+        }
+    }
+
+    pub fn save_effort(
+        &mut self,
+        store: &mut Store,
+        provider: Provider,
+        model: &str,
+        effort: Effort,
+    ) -> Result<bool, String> {
+        let mut next = self.clone();
+        next.keep_effort(provider, model, effort);
+        self.save_efforts(store, next.efforts)
+    }
+
+    fn save_efforts(
+        &mut self,
+        store: &mut Store,
+        efforts: BTreeMap<String, Effort>,
+    ) -> Result<bool, String> {
+        if efforts == self.efforts {
+            return Ok(false);
+        }
+        put(store, EFFORTS, Some(&text(&efforts)))?;
+        self.efforts = efforts;
+        Ok(true)
+    }
+
+    pub fn move_legacy_effort(&self, store: &mut Store) -> Result<(), String> {
+        put(store, EFFORTS, Some(&text(&self.efforts)))?;
+        put(store, LEGACY_EFFORT, None)
+    }
+
+    pub fn save_params(
+        &mut self,
+        store: &mut Store,
+        picked: BTreeMap<String, String>,
+    ) -> Result<bool, String> {
+        let mut params = self.params.clone();
+        params.extend(picked);
+        if params == self.params {
+            return Ok(false);
+        }
+        put(store, PARAMS, Some(&text(&params)))?;
+        self.params = params;
+        Ok(true)
+    }
+
+    pub fn reread_customs(&mut self, store: &Store) {
+        let saved = store.setting(CUSTOM).ok().flatten();
+        if let Some(customs) = saved.and_then(|saved| customs_from(&saved).ok()) {
+            self.customs = customs;
+        }
+    }
+
+    pub fn save_customs(
+        &mut self,
+        store: &mut Store,
+        customs: Vec<Provider>,
+    ) -> Result<(), String> {
+        let list: Vec<Value> = customs
+            .iter()
+            .filter_map(|p| p.compat())
+            .map(|c| {
+                json!({"n": c.number(), "name": c.name, "url": c.base, "api": c.shape.as_str()})
+            })
+            .collect();
+        put(store, CUSTOM, Some(&text(&list)))?;
+        self.customs = customs;
+        Ok(())
+    }
+
+    pub fn add_custom(&mut self, store: &mut Store) -> Result<Provider, String> {
+        let numbers = self.customs.iter().filter_map(|p| p.compat()?.number());
+        let number = numbers.max().unwrap_or(0) + 1;
+        let name = (1..)
+            .map(|n| format!("サービス {n}"))
+            .find(|name| self.providers().iter().all(|p| p.label() != name))
+            .expect("使っていない番号は必ずある");
+        let added = Provider::Compat(Compat::custom_cached(number, &name, "", Shape::OpenAi));
+        let mut customs = self.customs.clone();
+        customs.push(added);
+        self.save_customs(store, customs)?;
+        Ok(added)
+    }
+
+    pub fn remove_custom(&mut self, store: &mut Store, provider: Provider) -> Result<(), String> {
+        let mut customs = self.customs.clone();
+        customs.retain(|p| *p != provider);
+        self.save_customs(store, customs)
+    }
+
+    pub fn forget_service(&mut self, store: &mut Store, provider: Provider) -> Result<(), String> {
+        put(store, &model_key(provider), None)?;
+        self.models.remove(provider.as_str());
+        for (key, choices) in [(BOTS, &mut self.bots), (ROUTINES, &mut self.routines)] {
+            let mut kept = choices.clone();
+            kept.retain(|_, c| c.provider != provider.as_str());
+            if kept != *choices {
+                put(store, key, Some(&text(&kept)))?;
+                *choices = kept;
+            }
+        }
+        let head = effort_key(provider, "");
+        let mut efforts = self.efforts.clone();
+        efforts.retain(|k, _| !k.starts_with(&head));
+        self.save_efforts(store, efforts)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn choice(provider: Provider, model: &str, effort: Effort) -> Choice {
+        Choice {
+            provider: provider.as_str().to_owned(),
+            model: model.to_owned(),
+            effort,
+            shell: None,
+        }
+    }
+
+    fn listed(efforts: &[&str]) -> Listed {
+        serde_json::from_value(json!({
+            "models": ["q7xk2mvp"],
+            "catalog": [{"id": "q7xk2mvp", "name": null, "api": null, "efforts": efforts}],
+        }))
+        .unwrap()
+    }
+
+    fn reopened(store: &Store) -> Seats {
+        let loaded = Seats::load(store);
+        assert_eq!(loaded.error, None);
+        loaded.seats
+    }
+
+    #[test]
+    fn nothing_chosen_starts_with_claude_and_its_default_model() {
+        let store = Store::open_in_memory().unwrap();
+        let seats = reopened(&store);
+        let model = Provider::Claude.default_model();
+        let first = choice(Provider::Claude, model, Effort::Default);
+        assert_eq!(seats.last, first);
+        assert_eq!(seats.bot("y9fz3wqd"), first);
+        assert_eq!(seats.routine("y9fz3wqd"), None);
+        assert_eq!(seats.providers(), Provider::ALL.to_vec());
+    }
+
+    #[test]
+    fn a_service_model_and_effort_come_back_after_reopening() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut seats = reopened(&store);
+        Seats::save_provider(&mut store, Provider::OpenAi).unwrap();
+        let (service, model) = (Provider::OpenAi, "q7xk2mvp");
+        seats.save_model(&mut store, service, model).unwrap();
+        assert_eq!(
+            seats.save_effort(&mut store, service, model, Effort::High),
+            Ok(true)
+        );
+        assert_eq!(
+            seats.save_effort(&mut store, service, model, Effort::High),
+            Ok(false)
+        );
+        let again = reopened(&store);
+        assert_eq!(again.last, choice(service, model, Effort::High));
+        assert_eq!(again.model_of(service), model);
+        assert_eq!(again.effort_of(service, "y9fz3wqd"), Effort::Default);
+        assert_eq!(
+            again.choice_of(service, Some("y9fz3wqd")),
+            choice(service, "y9fz3wqd", Effort::Default)
+        );
+        seats
+            .save_effort(&mut store, service, model, Effort::Default)
+            .unwrap();
+        assert_eq!(reopened(&store).effort_of(service, model), Effort::Default);
+    }
+
+    #[test]
+    fn choosing_for_one_bot_keeps_the_other_bots_as_they_were() {
+        let mut store = Store::open_in_memory().unwrap();
+        let one = store.create_ai_bot("q7xk2mvp", "").unwrap().id;
+        let other = store.create_ai_bot("y9fz3wqd", "").unwrap().id;
+        let mut seats = reopened(&store);
+        let before = seats.last.clone();
+        let wanted = choice(Provider::OpenAi, "m4rt8zkc", Effort::Low);
+        seats
+            .pick_for_bot(&mut store, &one, wanted.clone())
+            .unwrap();
+        assert_eq!(seats.last, wanted);
+        let again = reopened(&store);
+        assert_eq!(again.bot(&one), wanted);
+        assert_eq!(again.bot(&other), before);
+        let spaced = choice(Provider::OpenAi, " m4rt8zkc ", Effort::Low);
+        assert_eq!(
+            seats.set_bot(&mut store, &other, spaced),
+            Ok(Some(wanted.clone()))
+        );
+        assert_eq!(seats.set_bot(&mut store, &other, wanted.clone()), Ok(None));
+        assert_eq!(reopened(&store).bot(&other), wanted);
+    }
+
+    #[test]
+    fn a_choice_drops_what_its_service_does_not_have() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut seats = reopened(&store);
+        let mut wanted = choice(Provider::Claude, "", Effort::High);
+        wanted.shell = Some("q7xk2mvp".to_owned());
+        assert_eq!(
+            seats.set_routine(&mut store, "y9fz3wqd", Some(wanted)),
+            Ok(true)
+        );
+        let fitted = choice(
+            Provider::Claude,
+            Provider::Claude.default_model(),
+            Effort::High,
+        );
+        assert_eq!(reopened(&store).routine("y9fz3wqd"), Some(fitted));
+        assert_eq!(seats.set_routine(&mut store, "y9fz3wqd", None), Ok(true));
+        assert_eq!(reopened(&store).routine("y9fz3wqd"), None);
+    }
+
+    #[test]
+    fn an_added_service_can_be_chosen_until_it_is_removed() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut seats = reopened(&store);
+        let added = seats.add_custom(&mut store).unwrap();
+        assert_eq!(added.label(), "サービス 1");
+        seats.save_model(&mut store, added, "q7xk2mvp").unwrap();
+        seats
+            .save_effort(&mut store, added, "q7xk2mvp", Effort::High)
+            .unwrap();
+        let wanted = choice(added, "q7xk2mvp", Effort::High);
+        seats
+            .set_routine(&mut store, "y9fz3wqd", Some(wanted.clone()))
+            .unwrap();
+        let again = reopened(&store);
+        assert_eq!(again, seats);
+        assert_eq!(again.provider_named(added.as_str()), Some(added));
+        assert_eq!(again.routine("y9fz3wqd"), Some(wanted));
+        seats.remove_custom(&mut store, added).unwrap();
+        seats.forget_service(&mut store, added).unwrap();
+        let again = reopened(&store);
+        assert_eq!(again, seats);
+        assert_eq!(again.provider_named(added.as_str()), None);
+        assert!(again.efforts.is_empty() && again.routines.is_empty());
+        assert_eq!(store.setting(&model_key(added)).unwrap(), None);
+    }
+
+    #[test]
+    fn a_change_made_elsewhere_to_the_services_is_read_again() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut seats = reopened(&store);
+        let mut elsewhere = seats.clone();
+        let added = elsewhere.add_custom(&mut store).unwrap();
+        seats.reread_customs(&store);
+        assert_eq!(seats.customs, [added]);
+    }
+
+    #[test]
+    fn picked_model_settings_join_the_saved_ones() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut seats = reopened(&store);
+        for (model, value) in [("q7xk2mvp", "fast=true"), ("y9fz3wqd", "fast=false")] {
+            let picked = BTreeMap::from([(model.to_owned(), value.to_owned())]);
+            assert_eq!(seats.save_params(&mut store, picked.clone()), Ok(true));
+            assert_eq!(seats.save_params(&mut store, picked), Ok(false));
+        }
+        assert_eq!(reopened(&store).params.len(), 2);
+    }
+
+    #[test]
+    fn the_single_effort_of_old_versions_moves_to_the_model_in_use() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.set_setting(LEGACY_EFFORT, Some("high")).unwrap();
+        let loaded = Seats::load(&store);
+        assert!(loaded.legacy_effort);
+        assert_eq!(loaded.seats.last.effort, Effort::High);
+        loaded.seats.move_legacy_effort(&mut store).unwrap();
+        assert_eq!(store.setting(LEGACY_EFFORT).unwrap(), None);
+        let loaded = Seats::load(&store);
+        assert!(!loaded.legacy_effort);
+        assert_eq!(loaded.seats.last.effort, Effort::High);
+    }
+
+    #[test]
+    fn the_listed_models_come_back_and_tell_their_efforts() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut lists = Seats::load(&store).lists;
+        let service = Provider::OpenCode;
+        let known = listed(&["low", "high"]);
+        assert_eq!(lists.put(&mut store, service, known.clone()), Ok(true));
+        assert_eq!(lists.put(&mut store, service, known.clone()), Ok(false));
+        assert_eq!(Lists::read(&store), Some(lists.clone()));
+        assert_eq!(Seats::load(&store).lists, lists);
+        assert_eq!(lists.of(service), Some(&known));
+        assert_eq!(known.ids(), ["q7xk2mvp"]);
+        let told = lists.told(service, "q7xk2mvp").unwrap();
+        assert_eq!(told, ["low", "high"]);
+        assert_eq!(lists.told(service, "y9fz3wqd"), None);
+    }
+
+    #[test]
+    fn only_the_efforts_a_model_has_are_offered_and_sent() {
+        let service = Provider::OpenCode;
+        let told = ["low".to_owned(), "high".to_owned()];
+        let some = Some(&told[..]);
+        assert_eq!(
+            offered(service, some),
+            [Effort::Default, Effort::Low, Effort::High]
+        );
+        assert_eq!(offered(service, None), Effort::ALL);
+        assert_eq!(offered(service, Some(&[])), []);
+        assert_eq!(offered(Provider::Local, None), []);
+        assert_eq!(sent(service, some, Effort::High), Effort::High);
+        assert_eq!(sent(service, some, Effort::Max), Effort::Default);
+        assert_eq!(sent(service, None, Effort::Max), Effort::Max);
+    }
+}

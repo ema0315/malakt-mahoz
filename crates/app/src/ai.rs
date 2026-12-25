@@ -12,6 +12,7 @@ use malakt_ai::github::{self, Link};
 use malakt_ai::keys::{self, KeyStore, Source};
 use malakt_ai::local::{self, Lack, Server};
 use malakt_ai::provider::{self, CatalogModel, Compat, Endpoint, Shape};
+use malakt_ai::seat::{self, listed_key, Seats};
 use malakt_ai::shell::{self, Shell, Spec};
 use malakt_ai::slack;
 use malakt_ai::watch;
@@ -24,6 +25,7 @@ use crate::db::{self, Db};
 
 pub mod agents;
 pub mod mirror;
+pub use malakt_ai::seat::Choice;
 pub use mirror::Cmd;
 
 const MAX_SHELL_LINES: usize = 4000;
@@ -126,15 +128,9 @@ struct SavedUi {
 }
 
 const MODEL_NAMES_SETTING: &str = "ai.model_names";
-const LISTED_SETTING: &str = "ai.listed";
-const EFFORTS_SETTING: &str = "ai.efforts";
-const CURSOR_PARAMS_SETTING: &str = "ai.cursor_params";
-const LEGACY_EFFORT_SETTING: &str = "ai.effort";
 const MAX_MODEL_NAMES: usize = 300;
 const CHATS_SETTING: &str = "ai.chats";
 const BOT_SETTING: &str = "ai.bot";
-const BOT_AI_SETTING: &str = "ai.bot.ai";
-const ROUTINE_AI_SETTING: &str = "ai.routine.ai";
 const RUNS_SETTING: &str = "ai.runs";
 const RUN_LOG_LINES: usize = 40;
 const MAX_TITLE_CHARS: usize = 40;
@@ -1002,37 +998,7 @@ pub type GetFn = dyn Fn(&str, &Headers) -> Result<String, String> + Send + Sync;
 pub type ProbeFn = dyn Fn(&str, &[(&str, String)]) -> Result<(u16, String), String> + Send + Sync;
 
 const LOCAL_URL_SETTING: &str = "ai.local.url";
-const CUSTOM_SETTING: &str = "ai.custom";
 
-fn customs_from(json: &str) -> Result<Vec<Provider>, String> {
-    let list: Vec<Value> = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    Ok(list
-        .iter()
-        .filter_map(|v| {
-            let number = u32::try_from(v["n"].as_u64()?).ok()?;
-            Some(Provider::Compat(Compat::custom(
-                number,
-                v["name"].as_str().unwrap_or_default(),
-                v["url"].as_str().unwrap_or_default(),
-                v["api"]
-                    .as_str()
-                    .and_then(Shape::parse)
-                    .unwrap_or(Shape::OpenAi),
-            )))
-        })
-        .collect())
-}
-
-fn customs_json(customs: &[Provider]) -> String {
-    let list: Vec<Value> = customs
-        .iter()
-        .filter_map(|p| p.compat())
-        .map(|c| {
-            serde_json::json!({"n": c.number(), "name": c.name, "url": c.base, "api": c.shape.as_str()})
-        })
-        .collect();
-    Value::Array(list).to_string()
-}
 const NO_TOOLS_NOTE: &str = "\n\nこのモデルではツールを使えません。アプリの操作を頼まれたら、ユーザーが画面で操作する手順を短く伝えてください。";
 
 const ICON_PROMPT: &str = "ワークスペース（タスクをまとめるフォルダ）の名前を受け取り、その名前に合うアイコンを探すための英単語を答えます。\n\
@@ -1562,14 +1528,9 @@ pub struct Session {
     db: Entity<Db>,
     config: AiConfig,
     pub provider: Provider,
-    models: HashMap<Provider, String>,
+    seats: Seats,
     pub effort: Effort,
     pub agent_profile: Option<String>,
-    efforts: HashMap<String, Effort>,
-    cursor_params: HashMap<String, String>,
-    bot_ai: HashMap<String, Choice>,
-    routine_ai: HashMap<String, Choice>,
-    last: Choice,
     pub key: KeyState,
     pub chatgpt: ChatGptSignIn,
     pub chatgpt_error: Option<SharedString>,
@@ -1581,7 +1542,7 @@ pub struct Session {
     catalog_fresh: bool,
     models_fetching: Option<Provider>,
     pub agents_news: agents::News,
-    listed_cache: HashMap<String, Listed>,
+    lists: seat::Lists,
     listed_saves: u64,
     model_names: HashMap<String, String>,
     catalog: Option<(Provider, Arc<Vec<CatalogModel>>)>,
@@ -1676,7 +1637,7 @@ pub struct Session {
     unsaved: bool,
     picked: bool,
     chat_ai: Option<Choice>,
-    cursor_picked: HashMap<String, String>,
+    cursor_picked: std::collections::BTreeMap<String, String>,
     custom_added: bool,
     read_only: bool,
     routine: bool,
@@ -1702,7 +1663,6 @@ pub struct Session {
     reaction_wait: Option<Task<()>>,
     check_in_timer: Option<Task<()>>,
     pub(crate) coordinators: HashMap<Provider, String>,
-    customs: Vec<Provider>,
     pub routing: Vec<SharedString>,
     rerouted: Vec<(SharedString, Moved)>,
     routing_seq: Vec<u64>,
@@ -2019,13 +1979,15 @@ pub fn split_chatgpt(store: &mut malakt_core::Store, keys: &dyn KeyStore) -> Res
     };
     if signed_in {
         let (api, plan) = (Provider::OpenAi.as_str(), Provider::ChatGpt.as_str());
-        if store.setting("ai.provider").map_err(text)?.as_deref() == Some(api) {
-            store.set_setting("ai.provider", Some(plan)).map_err(text)?;
+        if store.setting(seat::PROVIDER).map_err(text)?.as_deref() == Some(api) {
+            store
+                .set_setting(seat::PROVIDER, Some(plan))
+                .map_err(text)?;
         }
         for (from, to) in [
             (
-                setting_key(Provider::OpenAi),
-                setting_key(Provider::ChatGpt),
+                seat::model_key(Provider::OpenAi),
+                seat::model_key(Provider::ChatGpt),
             ),
             (
                 coordinator_key(Provider::OpenAi),
@@ -2058,7 +2020,7 @@ pub fn split_chatgpt(store: &mut malakt_core::Store, keys: &dyn KeyStore) -> Res
             }
             api_choice
         };
-        change(EFFORTS_SETTING, &|value| {
+        change(seat::EFFORTS, &|value| {
             let Some(map) = value.as_object_mut() else {
                 return false;
             };
@@ -2073,7 +2035,7 @@ pub fn split_chatgpt(store: &mut malakt_core::Store, keys: &dyn KeyStore) -> Res
             map.extend(copies);
             changed
         })?;
-        change(LISTED_SETTING, &|value| {
+        change(seat::LISTED, &|value| {
             let Some(map) = value.as_object_mut() else {
                 return false;
             };
@@ -2085,7 +2047,7 @@ pub fn split_chatgpt(store: &mut malakt_core::Store, keys: &dyn KeyStore) -> Res
                 None => false,
             }
         })?;
-        for key in [BOT_AI_SETTING, ROUTINE_AI_SETTING] {
+        for key in [seat::BOTS, seat::ROUTINES] {
             change(key, &|value| {
                 let mut changed = false;
                 for choice in value
@@ -2218,90 +2180,7 @@ pub fn flush(cx: &mut App) {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Listed {
-    models: Vec<String>,
-    #[serde(default)]
-    catalog: Vec<CatalogModel>,
-}
-
-impl Listed {
-    fn ids(&self) -> Vec<SharedString> {
-        if !self.models.is_empty() {
-            return self.models.iter().map(|m| m.clone().into()).collect();
-        }
-        self.catalog
-            .iter()
-            .filter(|m| m.api.is_some())
-            .map(|m| m.id.clone().into())
-            .collect()
-    }
-}
-
-fn listed_key(provider: Provider) -> String {
-    match provider.compat() {
-        Some(compat) => format!(
-            "{}|{}|{}",
-            provider.as_str(),
-            compat.base,
-            compat.shape.as_str()
-        ),
-        None => provider.as_str().to_owned(),
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Choice {
-    pub provider: String,
-    pub model: String,
-    pub effort: Effort,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shell: Option<String>,
-}
-
 type ChatMark = (usize, usize, String, Option<Choice>);
-
-fn choice_from(v: &Value) -> Option<Choice> {
-    Some(Choice {
-        provider: v["provider"].as_str()?.to_owned(),
-        model: v["model"].as_str()?.to_owned(),
-        effort: v["effort"].as_str().map_or(Effort::Default, Effort::read),
-        shell: v["shell"].as_str().map(str::to_owned),
-    })
-}
-
-fn choice_json(c: &Choice) -> Value {
-    let mut out =
-        serde_json::json!({"provider": c.provider, "model": c.model, "effort": c.effort.as_str()});
-    if let Some(shell) = &c.shell {
-        out["shell"] = Value::String(shell.clone());
-    }
-    out
-}
-
-fn choices_from(json: &str) -> Result<HashMap<String, Choice>, String> {
-    let saved: HashMap<String, Value> = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    Ok(saved
-        .into_iter()
-        .filter_map(|(id, v)| Some((id, choice_from(&v)?)))
-        .collect())
-}
-
-fn choices_json(choices: &HashMap<String, Choice>) -> String {
-    let saved: std::collections::BTreeMap<&str, Value> = choices
-        .iter()
-        .map(|(id, c)| (id.as_str(), choice_json(c)))
-        .collect();
-    serde_json::to_string(&saved).expect("文字列だけの表は JSON にできる")
-}
-
-fn setting_key(provider: Provider) -> String {
-    format!("ai.model.{}", provider.as_str())
-}
-
-fn effort_key(provider: Provider, model: &str) -> String {
-    format!("{}:{model}", provider.as_str())
-}
 
 impl Session {
     pub(crate) fn key_config(&self) -> (Arc<dyn KeyStore>, Arc<EnvFn>) {
@@ -2325,7 +2204,6 @@ impl Session {
         let mut chats = Vec::new();
         let mut threads: Vec<ThreadInfo> = Vec::new();
         let mut model_names = HashMap::new();
-        let mut listed_cache: HashMap<String, Listed> = HashMap::new();
         let mut current = None;
         let bot;
         let mut legacy_chat = false;
@@ -2334,16 +2212,10 @@ impl Session {
         let track;
         let browser_links;
         let slack_browser;
-        let mut migrate_effort = false;
-        let mut efforts_error = None;
-        let mut cursor_params: HashMap<String, String> = HashMap::new();
         let mut threads_error: Option<SharedString> = None;
-        let mut customs: Vec<Provider> = Vec::new();
-        let mut customs_error: Option<SharedString> = None;
-        let mut bot_ai = HashMap::new();
-        let mut routine_ai = HashMap::new();
-        let mut choices_error: Option<SharedString> = None;
-        let (provider, effort, efforts, models, coordinators) = {
+        let loaded = Seats::load(&db.read(cx).store);
+        let seats = loaded.seats;
+        let coordinators = {
             let store = &db.read(cx).store;
             let mut read = |key: &str| match store.setting(key) {
                 Ok(value) => value,
@@ -2352,82 +2224,9 @@ impl Session {
                     None
                 }
             };
-            if let Some(saved) = read(CUSTOM_SETTING) {
-                match customs_from(&saved) {
-                    Ok(list) => customs = list,
-                    Err(e) => {
-                        customs_error =
-                            Some(format!("追加したサービスを読めませんでした: {e}").into())
-                    }
-                }
-            }
-            let all: Vec<Provider> = Provider::ALL.into_iter().chain(customs.clone()).collect();
-            let provider = read("ai.provider")
-                .and_then(|v| all.iter().copied().find(|p| p.as_str() == v))
-                .unwrap_or(Provider::Claude);
-            if let Some(saved) = read(LISTED_SETTING) {
-                match serde_json::from_str(&saved) {
-                    Ok(cache) => listed_cache = cache,
-                    Err(e) => {
-                        choices_error =
-                            Some(format!("保存したモデルの一覧を読めませんでした: {e}").into())
-                    }
-                }
-            }
-            let newest = |p: Provider| {
-                let listed = listed_cache.get(&listed_key(p))?;
-                p.recommended(&listed.ids()).into_iter().next()
-            };
-            let models: HashMap<Provider, String> = all
-                .iter()
-                .copied()
-                .filter_map(|p| Some((p, read(&setting_key(p)).or_else(|| newest(p))?)))
-                .collect();
-            let model = models
-                .get(&provider)
-                .map(String::as_str)
-                .unwrap_or_else(|| provider.default_model());
-            let mut efforts: HashMap<String, Effort> = HashMap::new();
-            match read(EFFORTS_SETTING) {
-                Some(v) => match serde_json::from_str::<HashMap<String, String>>(&v) {
-                    Ok(saved) => {
-                        efforts = saved
-                            .into_iter()
-                            .map(|(k, e)| (k, Effort::read(&e)))
-                            .collect();
-                    }
-                    Err(e) => {
-                        efforts_error =
-                            Some(format!("モデルごとの考える深さを読めませんでした: {e}").into())
-                    }
-                },
-                None => {
-                    if let Some(e) = read(LEGACY_EFFORT_SETTING).and_then(|v| Effort::parse(&v)) {
-                        if e != Effort::Default && provider.supports_effort() {
-                            efforts.insert(effort_key(provider, model), e);
-                        }
-                        migrate_effort = true;
-                    }
-                }
-            }
-            let effort = efforts
-                .get(&effort_key(provider, model))
-                .copied()
-                .unwrap_or(Effort::Default);
-            if let Some(v) = read(CURSOR_PARAMS_SETTING) {
-                match serde_json::from_str::<HashMap<String, String>>(&v) {
-                    Ok(saved) => cursor_params = saved,
-                    Err(e) => {
-                        efforts_error = Some(
-                            format!("Cursor のモデルごとの effort と Fast を読めませんでした: {e}")
-                                .into(),
-                        )
-                    }
-                }
-            }
-            let coordinators = all
-                .iter()
-                .copied()
+            let coordinators = seats
+                .providers()
+                .into_iter()
                 .filter_map(|p| {
                     read(&coordinator_key(p))
                         .filter(|m| !m.is_empty())
@@ -2455,20 +2254,6 @@ impl Session {
                 })
                 .unwrap_or_default();
             bot = read(BOT_SETTING).filter(|b| !b.is_empty());
-            for (key, what, into) in [
-                (BOT_AI_SETTING, "bot", &mut bot_ai),
-                (ROUTINE_AI_SETTING, "ルーティン", &mut routine_ai),
-            ] {
-                if let Some(saved) = read(key) {
-                    match choices_from(&saved) {
-                        Ok(choices) => *into = choices,
-                        Err(e) => {
-                            choices_error =
-                                Some(format!("{what}ごとの AI を読めませんでした: {e}").into())
-                        }
-                    }
-                }
-            }
             if let Some(names) =
                 read(MODEL_NAMES_SETTING).and_then(|v| serde_json::from_str(&v).ok())
             {
@@ -2565,19 +2350,13 @@ impl Session {
                     .filter(|v| !v.trim().is_empty())
                     .unwrap_or(defaults.instruction),
             };
-            (provider, effort, efforts, models, coordinators)
+            coordinators
         };
         if threads_error.is_some() {
             error = threads_error;
         }
-        if efforts_error.is_some() {
-            error = efforts_error;
-        }
-        if customs_error.is_some() {
-            error = customs_error;
-        }
-        if choices_error.is_some() {
-            error = choices_error;
+        if let Some(e) = loaded.error {
+            error = Some(e.into());
         }
         let local_url = db
             .read(cx)
@@ -2588,27 +2367,17 @@ impl Session {
                 None
             })
             .unwrap_or_default();
-        let last = Choice {
-            provider: provider.as_str().to_owned(),
-            model: models
-                .get(&provider)
-                .cloned()
-                .unwrap_or_else(|| provider.default_model().to_owned()),
-            effort,
-            shell: None,
-        };
+        let provider = seats
+            .provider_named(&seats.last.provider)
+            .unwrap_or(Provider::Claude);
+        let effort = seats.last.effort;
         let mut this = Self {
             db,
             config,
-            last,
+            seats,
             provider,
-            models,
             effort,
             agent_profile: None,
-            efforts,
-            cursor_params,
-            bot_ai,
-            routine_ai,
             key: KeyState::Unknown,
             chatgpt: ChatGptSignIn::Idle,
             chatgpt_error: None,
@@ -2620,7 +2389,7 @@ impl Session {
             catalog_fresh: false,
             models_fetching: None,
             agents_news: agents::News::default(),
-            listed_cache,
+            lists: loaded.lists,
             listed_saves: 0,
             model_names,
             catalog: None,
@@ -2728,7 +2497,7 @@ impl Session {
             unsaved: false,
             picked: false,
             chat_ai: None,
-            cursor_picked: HashMap::new(),
+            cursor_picked: Default::default(),
             custom_added: false,
             read_only: false,
             routine: false,
@@ -2754,7 +2523,6 @@ impl Session {
             reaction_wait: None,
             check_in_timer: None,
             coordinators,
-            customs,
             routing: Vec::new(),
             rerouted: Vec::new(),
             routing_seq: Vec::new(),
@@ -2791,8 +2559,11 @@ impl Session {
         if worker {
             return this;
         }
-        if migrate_effort {
-            this.migrate_effort(cx);
+        if loaded.legacy_effort {
+            let moved = this.with_seats(cx, |seats, store| seats.move_legacy_effort(store));
+            if let Err(e) = moved {
+                this.error = Some(e.into());
+            }
         }
         this._subscriptions = vec![
             cx.observe(&this.db.clone(), |this, _, cx| {
@@ -3550,9 +3321,8 @@ impl Session {
         let (db, config) = (self.db.clone(), self.config.clone());
         let copy = (
             self.provider,
-            self.models.clone(),
             self.effort,
-            self.efforts.clone(),
+            self.seats.clone(),
             self.key.clone(),
             self.github.clone(),
             self.workspace.clone(),
@@ -3560,15 +3330,13 @@ impl Session {
             self.model_names.clone(),
         );
         let local = (self.local_server.clone(), self.local_lacks.clone());
-        let cursor_params = self.cursor_params.clone();
         let choice = bot.as_ref().map(|id| self.bot_choice(id));
         let worker = cx.new(|cx| {
             let mut w = Session::create(db, config, true, cx);
             (
                 w.provider,
-                w.models,
                 w.effort,
-                w.efforts,
+                w.seats,
                 w.key,
                 w.github,
                 w.workspace,
@@ -3577,7 +3345,6 @@ impl Session {
             ) = copy;
             w.local_server = local.0;
             w.local_lacks = local.1;
-            w.cursor_params = cursor_params;
             w.listed.clear();
             w.restore_listed(cx);
             w.bot = bot;
@@ -3967,9 +3734,8 @@ impl Session {
         let want = self.guest_choice(session, cx);
         let copy = (
             self.provider,
-            self.models.clone(),
             self.effort,
-            self.efforts.clone(),
+            self.seats.clone(),
             self.key.clone(),
             self.github.clone(),
             self.workspace.clone(),
@@ -4001,9 +3767,8 @@ impl Session {
             });
             (
                 g.provider,
-                g.models,
                 g.effort,
-                g.efforts,
+                g.seats,
                 g.key,
                 g.github,
                 g.workspace,
@@ -4014,20 +3779,16 @@ impl Session {
                 g.auto_run,
             ) = copy;
             if let Some((provider, effort, model, key, catalog, server)) = own {
-                g.models.insert(provider, model);
+                g.seats.keep_model(provider, &model);
                 (g.provider, g.effort, g.key) = (provider, effort, key);
                 (g.catalog, g.local_server) = (catalog, server);
             } else if before != g.provider || !listed.0.is_empty() {
                 (g.listed, g.listed_fresh, g.catalog_fresh) = listed;
             }
         });
-        let customs = self.customs.clone();
-        let cursor_params = self.cursor_params.clone();
         let coordinators = self.coordinators.clone();
         let links = (self.browser_links, self.slack_browser);
         session.update(cx, |g, _| {
-            g.customs = customs;
-            g.cursor_params = cursor_params;
             g.coordinators = coordinators;
             (g.browser_links, g.slack_browser) = links;
         });
@@ -4056,8 +3817,8 @@ impl Session {
                 !g.busy
                     && (want.is_some_and(|want| g.choice() != want)
                         || (g.provider == self.provider && g.key != self.key)
-                        || g.customs != self.customs
-                        || g.cursor_params != self.cursor_params
+                        || g.seats.customs != self.seats.customs
+                        || g.seats.params != self.seats.params
                         || g.coordinators != self.coordinators
                         || g.browser_links != self.browser_links
                         || g.slack_browser != self.slack_browser
@@ -4090,9 +3851,7 @@ impl Session {
         }
         let picked = session.update(cx, |g, _| std::mem::take(&mut g.cursor_picked));
         if !picked.is_empty() {
-            let mut params = self.cursor_params.clone();
-            params.extend(picked);
-            self.keep_cursor_params(params, cx);
+            self.keep_cursor_params(picked, cx);
         }
     }
 
@@ -4100,16 +3859,10 @@ impl Session {
         let Some(provider) = self.provider_named(&choice.provider) else {
             return;
         };
-        let key = effort_key(provider, &choice.model);
-        let mut efforts = self.efforts.clone();
-        if choice.effort == Effort::Default {
-            efforts.remove(&key);
-        } else {
-            efforts.insert(key, choice.effort);
-        }
-        if efforts != self.efforts && self.save_efforts(&efforts, cx) {
-            self.efforts = efforts;
-        }
+        let kept = self.with_seats(cx, |seats, store| {
+            seats.save_effort(store, provider, &choice.model, choice.effort)
+        });
+        self.changed(kept, cx);
     }
 
     fn guest_changed(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
@@ -5717,7 +5470,7 @@ impl Session {
             chat["sq"] = self.squeezed.into();
         }
         if let Some(choice) = self.own_choice() {
-            chat["ai"] = choice_json(&choice);
+            chat["ai"] = choice.json();
         }
         chat.to_string()
     }
@@ -5806,7 +5559,7 @@ impl Session {
         if let Some(bot) = chat["bot"].as_str().filter(|b| !b.is_empty()) {
             self.bot = Some(bot.to_owned());
         }
-        if let Some(choice) = choice_from(&chat["ai"]) {
+        if let Some(choice) = Choice::read(&chat["ai"]) {
             self.chat_ai = Some(choice);
         }
     }
@@ -6187,70 +5940,23 @@ impl Session {
     }
 
     pub fn provider_named(&self, name: &str) -> Option<Provider> {
-        self.providers().into_iter().find(|p| p.as_str() == name)
+        self.seats.provider_named(name)
     }
 
     pub fn bot_choice(&self, id: &str) -> Choice {
-        self.bot_ai
-            .get(id)
-            .filter(|c| self.provider_named(&c.provider).is_some())
-            .cloned()
-            .unwrap_or_else(|| self.last.clone())
+        self.seats.bot(id)
     }
 
     pub fn routine_choice(&self, id: &str) -> Option<Choice> {
-        self.routine_ai
-            .get(id)
-            .filter(|c| self.provider_named(&c.provider).is_some())
-            .cloned()
+        self.seats.routine(id)
     }
 
     pub fn choice_of(&self, provider: Provider, model: Option<&str>) -> Choice {
-        let model = match model {
-            Some(model) => model.to_owned(),
-            None => self
-                .models
-                .get(&provider)
-                .cloned()
-                .unwrap_or_else(|| provider.default_model().to_owned()),
-        };
-        let effort = if provider.supports_effort() {
-            self.efforts
-                .get(&effort_key(provider, &model))
-                .copied()
-                .unwrap_or(Effort::Default)
-        } else {
-            Effort::Default
-        };
-        Choice {
-            provider: provider.as_str().to_owned(),
-            model,
-            effort,
-            shell: if provider.is_agent() && provider == self.provider {
-                self.agent_profile.clone()
-            } else {
-                None
-            },
+        let mut choice = self.seats.choice_of(provider, model);
+        if provider.is_agent() && provider == self.provider {
+            choice.shell = self.agent_profile.clone();
         }
-    }
-
-    fn fit(&self, mut choice: Choice) -> Option<Choice> {
-        let provider = self.provider_named(&choice.provider)?;
-        choice.model = choice.model.trim().to_owned();
-        if choice.model.is_empty() {
-            choice.model = self
-                .models
-                .get(&provider)
-                .cloned()
-                .unwrap_or_else(|| provider.default_model().to_owned());
-        }
-        if !provider.supports_effort() {
-            choice.effort = Effort::Default;
-        }
-        if !provider.is_agent() {
-            choice.shell = None;
-        }
-        Some(choice)
+        choice
     }
 
     pub fn set_bot_choice(&mut self, id: &str, choice: Choice, cx: &mut Context<Self>) {
@@ -6260,23 +5966,13 @@ impl Session {
         }) {
             return;
         }
-        let Some(choice) = self.fit(choice.clone()) else {
-            self.error = Some(format!("サービス {} がありません", choice.provider).into());
-            cx.notify();
-            return;
-        };
-        if self.bot_ai.get(id) == Some(&choice) {
+        let set = self.with_seats(cx, |seats, store| seats.set_bot(store, id, choice));
+        if set == Ok(None) {
             return;
         }
-        let Some(mut all) = self.pinned(cx) else {
-            cx.notify();
+        let Some(Some(choice)) = self.kept(set, cx) else {
             return;
         };
-        all.insert(id.to_owned(), choice.clone());
-        if !self.save_setting(BOT_AI_SETTING, &choices_json(&all), cx) {
-            return;
-        }
-        self.bot_ai = all;
         if self.own_choice().is_none() && self.current_bot(cx).is_ok_and(|b| b.id == id) {
             self.apply(&choice, cx);
         }
@@ -6290,30 +5986,10 @@ impl Session {
         }) {
             return;
         }
-        let choice = match choice {
-            Some(choice) => match self.fit(choice.clone()) {
-                Some(choice) => Some(choice),
-                None => {
-                    self.error = Some(format!("サービス {} がありません", choice.provider).into());
-                    cx.notify();
-                    return;
-                }
-            },
-            None => None,
-        };
-        if self.routine_ai.get(id) == choice.as_ref() {
-            return;
+        let set = self.with_seats(cx, |seats, store| seats.set_routine(store, id, choice));
+        if self.changed(set, cx) {
+            cx.notify();
         }
-        let mut all = self.routine_ai.clone();
-        match choice {
-            Some(choice) => all.insert(id.to_owned(), choice),
-            None => all.remove(id),
-        };
-        if !self.save_setting(ROUTINE_AI_SETTING, &choices_json(&all), cx) {
-            return;
-        }
-        self.routine_ai = all;
-        cx.notify();
     }
 
     fn follow_bot(&mut self, cx: &mut Context<Self>) {
@@ -6349,7 +6025,7 @@ impl Session {
         }
         let moved = self.provider != provider || self.agent_profile != choice.shell;
         self.provider = provider;
-        self.models.insert(provider, choice.model.clone());
+        self.seats.keep_model(provider, &choice.model);
         self.effort = if provider.supports_effort() {
             choice.effort
         } else {
@@ -6366,21 +6042,6 @@ impl Session {
         cx.notify();
     }
 
-    fn pinned(&mut self, cx: &App) -> Option<HashMap<String, Choice>> {
-        let bots = match self.db.read(cx).store.ai_bots() {
-            Ok(bots) => bots,
-            Err(e) => {
-                self.error = Some(format!("AI bot を読めませんでした: {e}").into());
-                return None;
-            }
-        };
-        let mut all = self.bot_ai.clone();
-        for bot in bots {
-            all.entry(bot.id).or_insert_with(|| self.last.clone());
-        }
-        Some(all)
-    }
-
     fn remember(&mut self, cx: &mut Context<Self>) {
         self.chat_ai = Some(self.choice());
         if self.worker {
@@ -6390,15 +6051,11 @@ impl Session {
         let Ok(bot) = self.current_bot(cx) else {
             return;
         };
-        let Some(mut all) = self.pinned(cx) else {
-            return;
-        };
         let choice = self.choice();
-        all.insert(bot.id, choice.clone());
-        if all == self.bot_ai || self.save_setting(BOT_AI_SETTING, &choices_json(&all), cx) {
-            self.bot_ai = all;
-            self.last = choice;
-        }
+        let picked = self.with_seats(cx, |seats, store| {
+            seats.pick_for_bot(store, &bot.id, choice)
+        });
+        self.changed(picked, cx);
     }
 
     fn skill_places(&self, cx: &App) -> Vec<String> {
@@ -8377,10 +8034,9 @@ impl Session {
         if provider == self.provider {
             return self.listed.clone();
         }
-        self.listed_cache
-            .get(&listed_key(provider))
-            .map(Listed::ids)
-            .unwrap_or_default()
+        let listed = self.lists.of(provider);
+        let ids = listed.map(seat::Listed::ids).unwrap_or_default();
+        ids.into_iter().map(SharedString::from).collect()
     }
 
     pub fn model_label(&self, id: &str) -> SharedString {
@@ -8416,10 +8072,7 @@ impl Session {
     }
 
     pub fn model(&self) -> &str {
-        self.models
-            .get(&self.provider)
-            .map(String::as_str)
-            .unwrap_or_else(|| self.provider.default_model())
+        self.seats.model_of(self.provider)
     }
 
     pub fn command_running(&self) -> bool {
@@ -8466,32 +8119,43 @@ impl Session {
         }
     }
 
+    fn with_seats<T>(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Seats, &mut malakt_core::Store) -> T,
+    ) -> T {
+        let db = self.db.clone();
+        db.update(cx, |db, _| change(&mut self.seats, &mut db.store))
+    }
+
+    fn kept<T>(&mut self, result: Result<T, String>, cx: &mut Context<Self>) -> Option<T> {
+        match result {
+            Ok(value) => {
+                self.error = None;
+                Some(value)
+            }
+            Err(e) => {
+                self.error = Some(e.into());
+                cx.notify();
+                None
+            }
+        }
+    }
+
+    fn changed(&mut self, result: Result<bool, String>, cx: &mut Context<Self>) -> bool {
+        result != Ok(false) && self.kept(result, cx).is_some()
+    }
+
     pub fn providers(&self) -> Vec<Provider> {
-        Provider::ALL
-            .into_iter()
-            .chain(self.customs.iter().copied())
-            .collect()
+        self.seats.providers()
     }
 
     pub fn custom(&self, provider: Provider) -> Option<Provider> {
-        self.customs.iter().copied().find(|p| *p == provider)
-    }
-
-    fn save_pick(&mut self, key: &str, value: &str, cx: &mut Context<Self>) -> bool {
-        self.worker || self.save_setting(key, value, cx)
-    }
-
-    fn save_customs(&mut self, customs: &[Provider], cx: &mut Context<Self>) -> bool {
-        self.save_setting(CUSTOM_SETTING, &customs_json(customs), cx)
+        self.seats.customs.iter().copied().find(|p| *p == provider)
     }
 
     fn reread_customs(&mut self, cx: &App) {
-        let saved = self.db.read(cx).store.setting(CUSTOM_SETTING);
-        if let Some(saved) = saved.ok().flatten() {
-            if saved != customs_json(&self.customs) {
-                self.customs = customs_from(&saved).unwrap_or_else(|_| self.customs.clone());
-            }
-        }
+        self.seats.reread_customs(&self.db.read(cx).store);
     }
 
     pub fn add_custom(&mut self, cx: &mut Context<Self>) -> Option<Provider> {
@@ -8499,24 +8163,8 @@ impl Session {
             return None;
         }
         self.reread_customs(cx);
-        let number = self
-            .customs
-            .iter()
-            .filter_map(|p| p.compat()?.number())
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let name = (1..)
-            .map(|n| format!("サービス {n}"))
-            .find(|name| self.providers().iter().all(|p| p.label() != name))
-            .expect("使っていない番号は必ずある");
-        let added = Provider::Compat(Compat::custom(number, &name, "", Shape::OpenAi));
-        let mut customs = self.customs.clone();
-        customs.push(added);
-        if !self.save_customs(&customs, cx) {
-            return None;
-        }
-        self.customs = customs;
+        let added = self.with_seats(cx, |seats, store| seats.add_custom(store));
+        let added = self.kept(added, cx)?;
         self.custom_added = self.worker;
         self.set_provider(added, cx);
         cx.notify();
@@ -8542,10 +8190,10 @@ impl Session {
         let Some(old) = provider.compat().filter(|c| c.is_custom()) else {
             return;
         };
-        let Some(ix) = self.customs.iter().position(|p| *p == provider) else {
+        let Some(ix) = self.seats.customs.iter().position(|p| *p == provider) else {
             return;
         };
-        let old = self.customs[ix].compat().unwrap_or(old);
+        let old = self.seats.customs[ix].compat().unwrap_or(old);
         let name = Some(name.trim())
             .filter(|n| !n.is_empty())
             .unwrap_or(old.name);
@@ -8557,12 +8205,12 @@ impl Session {
             return;
         };
         let edited = Provider::Compat(Compat::custom(number, name, &url, shape));
-        let mut customs = self.customs.clone();
+        let mut customs = self.seats.customs.clone();
         customs[ix] = edited;
-        if !self.save_customs(&customs, cx) {
+        let saved = self.with_seats(cx, |seats, store| seats.save_customs(store, customs));
+        if self.kept(saved, cx).is_none() {
             return;
         }
-        self.customs = customs;
         if self.provider == edited {
             self.provider = edited;
             if url != old.base || shape != old.shape {
@@ -8579,7 +8227,7 @@ impl Session {
         if self.ask_owner(cx, || Cmd::RemoveCustom { provider }) {
             return;
         }
-        if !provider.is_custom() || !self.customs.contains(&provider) {
+        if !provider.is_custom() || !self.seats.customs.contains(&provider) {
             return;
         }
         if let Err(e) = self.config.keys.delete(provider) {
@@ -8587,52 +8235,21 @@ impl Session {
             cx.notify();
             return;
         }
-        let customs: Vec<Provider> = self
-            .customs
-            .iter()
-            .copied()
-            .filter(|p| *p != provider)
-            .collect();
-        if !self.save_customs(&customs, cx) {
+        let removed = self.with_seats(cx, |seats, store| seats.remove_custom(store, provider));
+        if self.kept(removed, cx).is_none() {
             return;
         }
-        self.customs = customs;
         if self.provider == provider {
             self.set_provider(Provider::Claude, cx);
         }
-        for key in [setting_key(provider), coordinator_key(provider)] {
-            if let Err(e) = self.db.update(cx, |db, _| db.store.set_setting(&key, None)) {
-                self.error = Some(format!("AI の設定を保存できませんでした: {e}").into());
-            }
-        }
-        self.models.remove(&provider);
+        let forgotten = self.with_seats(cx, |seats, store| {
+            seats.forget_service(store, provider)?;
+            store
+                .set_setting(&coordinator_key(provider), None)
+                .map_err(|e| format!("AI の設定を保存できませんでした: {e}"))
+        });
+        self.kept(forgotten, cx);
         self.coordinators.remove(&provider);
-        for (key, routine) in [(BOT_AI_SETTING, false), (ROUTINE_AI_SETTING, true)] {
-            let now = if routine {
-                &self.routine_ai
-            } else {
-                &self.bot_ai
-            };
-            if now.values().any(|c| c.provider == provider.as_str()) {
-                let mut kept = now.clone();
-                kept.retain(|_, c| c.provider != provider.as_str());
-                if self.save_setting(key, &choices_json(&kept), cx) {
-                    if routine {
-                        self.routine_ai = kept;
-                    } else {
-                        self.bot_ai = kept;
-                    }
-                }
-            }
-        }
-        let head = format!("{}:", provider.as_str());
-        if self.efforts.keys().any(|k| k.starts_with(&head)) {
-            let mut efforts = self.efforts.clone();
-            efforts.retain(|k, _| !k.starts_with(&head));
-            if self.save_efforts(&efforts, cx) {
-                self.efforts = efforts;
-            }
-        }
         cx.notify();
     }
 
@@ -8758,7 +8375,7 @@ impl Session {
         if !self.listed.is_empty() {
             return;
         }
-        let Some(saved) = self.listed_cache.get(&listed_key(self.provider)) else {
+        let Some(saved) = self.lists.of(self.provider) else {
             return;
         };
         self.listed = saved.models.iter().map(|m| m.clone().into()).collect();
@@ -8785,13 +8402,8 @@ impl Session {
     }
 
     fn reread_listed(&mut self, cx: &App) {
-        let saved = self.db.read(cx).store.setting(LISTED_SETTING);
-        if let Some(saved) = saved
-            .ok()
-            .flatten()
-            .and_then(|json| serde_json::from_str(&json).ok())
-        {
-            self.listed_cache = saved;
+        if let Some(lists) = seat::Lists::read(&self.db.read(cx).store) {
+            self.lists = lists;
         }
     }
 
@@ -8803,29 +8415,16 @@ impl Session {
         cx: &mut Context<Self>,
     ) {
         self.reread_listed(cx);
-        let key = listed_key(provider);
-        let mut saved = self.listed_cache.get(&key).cloned().unwrap_or_default();
+        let mut saved = self.lists.of(provider).cloned().unwrap_or_default();
         if let Some(models) = models {
             saved.models = models;
         }
         if let Some(catalog) = catalog {
             saved.catalog = catalog.to_vec();
         }
-        if self.listed_cache.get(&key) == Some(&saved) {
-            return;
-        }
-        let mut cache = self.listed_cache.clone();
-        cache.insert(key, saved);
-        let sorted: std::collections::BTreeMap<&String, &Listed> = cache.iter().collect();
-        let json = match serde_json::to_string(&sorted) {
-            Ok(json) => json,
-            Err(e) => {
-                self.error = Some(format!("モデルの一覧を保存できませんでした: {e}").into());
-                return;
-            }
-        };
-        if self.save_setting(LISTED_SETTING, &json, cx) {
-            self.listed_cache = cache;
+        let db = self.db.clone();
+        let put = db.update(cx, |db, _| self.lists.put(&mut db.store, provider, saved));
+        if self.changed(put, cx) {
             self.listed_saves += 1;
         }
     }
@@ -8834,8 +8433,14 @@ impl Session {
         if self.ask_owner(cx, || Cmd::SetProvider { provider }) {
             return;
         }
-        if self.provider == provider || !self.save_pick("ai.provider", provider.as_str(), cx) {
+        if self.provider == provider {
             return;
+        }
+        if !self.worker {
+            let saved = self.with_seats(cx, |_, store| Seats::save_provider(store, provider));
+            if self.kept(saved, cx).is_none() {
+                return;
+            }
         }
         self.provider = provider;
         if let Some(target) = self.agent_target() {
@@ -8856,46 +8461,27 @@ impl Session {
             return;
         }
         let model = model.trim();
-        if model == self.model() || !self.save_pick(&setting_key(self.provider), model, cx) {
+        let provider = self.provider;
+        if model == self.model() {
             return;
         }
-        self.models.insert(self.provider, model.to_owned());
+        if self.worker {
+            self.seats.keep_model(provider, model);
+        } else {
+            let saved =
+                self.with_seats(cx, |seats, store| seats.save_model(store, provider, model));
+            if self.kept(saved, cx).is_none() {
+                return;
+            }
+        }
         self.effort = self.saved_effort();
         self.look_up_agent(false, cx);
         self.remember(cx);
         cx.notify();
     }
 
-    fn migrate_effort(&mut self, cx: &mut Context<Self>) {
-        let efforts = self.efforts.clone();
-        let error = self.error.clone();
-        if self.save_efforts(&efforts, cx) {
-            self.error = error;
-            if let Err(e) = self.db.update(cx, |db, _| {
-                db.store.set_setting(LEGACY_EFFORT_SETTING, None)
-            }) {
-                self.error = Some(format!("AI の設定を保存できませんでした: {e}").into());
-            }
-        }
-    }
-
     fn saved_effort(&self) -> Effort {
-        if !self.provider.supports_effort() {
-            return Effort::Default;
-        }
-        self.efforts
-            .get(&effort_key(self.provider, self.model()))
-            .copied()
-            .unwrap_or(Effort::Default)
-    }
-
-    fn save_efforts(&mut self, efforts: &HashMap<String, Effort>, cx: &mut Context<Self>) -> bool {
-        let saved: std::collections::BTreeMap<&str, &str> = efforts
-            .iter()
-            .map(|(k, e)| (k.as_str(), e.as_str()))
-            .collect();
-        let json = serde_json::to_string(&saved).expect("文字列だけの表は JSON にできる");
-        self.save_pick(EFFORTS_SETTING, &json, cx)
+        self.seats.effort_of(self.provider, self.model())
     }
 
     fn load_catalog(&mut self, cx: &mut Context<Self>) {
@@ -8972,41 +8558,19 @@ impl Session {
     }
 
     fn told_efforts(&self, provider: Provider, model: &str) -> Option<Vec<String>> {
-        let find = |models: &[CatalogModel]| {
-            let found = models.iter().find(|m| m.id == model);
-            found.map(|m| m.efforts.clone())
-        };
         match &self.catalog {
-            Some((of, models)) if *of == provider => find(models),
-            _ => find(&self.listed_cache.get(&listed_key(provider))?.catalog),
+            Some((of, models)) if *of == provider => seat::told(models, model),
+            _ => self.lists.told(provider, model),
         }
     }
 
     fn offered(&self, provider: Provider, model: &str) -> Vec<Effort> {
-        if !provider.supports_effort() {
-            return Vec::new();
-        }
-        let told = match self.told_efforts(provider, model) {
-            Some(told) => told,
-            None if provider == Provider::Local => Vec::new(),
-            None => return Effort::ALL.to_vec(),
-        };
-        let mut offered = Effort::ALL.to_vec();
-        offered.retain(|e| e.wire().is_none_or(|wire| told.iter().any(|t| t == wire)));
-        match offered.len() {
-            1 => Vec::new(),
-            _ => offered,
-        }
+        seat::offered(provider, self.told_efforts(provider, model).as_deref())
     }
 
     fn sent_effort(&self, provider: Provider, model: &str, effort: Effort) -> Effort {
-        let told = (!provider.is_agent()).then(|| self.told_efforts(provider, model));
-        match told.flatten() {
-            Some(told) if !effort.wire().is_some_and(|e| told.iter().any(|t| t == e)) => {
-                Effort::Default
-            }
-            _ => effort,
-        }
+        let told = self.told_efforts(provider, model);
+        seat::sent(provider, told.as_deref(), effort)
     }
 
     pub fn effort_label(&self) -> &'static str {
@@ -9114,17 +8678,17 @@ impl Session {
         if self.effort == effort {
             return;
         }
-        let mut efforts = self.efforts.clone();
-        let key = effort_key(self.provider, self.model());
-        if effort == Effort::Default {
-            efforts.remove(&key);
+        let (provider, model) = (self.provider, self.model().to_owned());
+        if self.worker {
+            self.seats.keep_effort(provider, &model, effort);
         } else {
-            efforts.insert(key, effort);
+            let saved = self.with_seats(cx, |seats, store| {
+                seats.save_effort(store, provider, &model, effort)
+            });
+            if self.kept(saved, cx).is_none() {
+                return;
+            }
         }
-        if !self.save_efforts(&efforts, cx) {
-            return;
-        }
-        self.efforts = efforts;
         self.effort = effort;
         self.remember(cx);
         cx.notify();
@@ -9141,8 +8705,9 @@ impl Session {
     }
 
     fn agent_chosen(&self, model: &str) -> std::collections::BTreeMap<String, String> {
-        self.cursor_params
-            .get(&effort_key(self.provider, model))
+        self.seats
+            .params
+            .get(&seat::effort_key(self.provider, model))
             .and_then(|saved| serde_json::from_str(saved).ok())
             .unwrap_or_default()
     }
@@ -9163,7 +8728,7 @@ impl Session {
         if self.provider.is_agent() {
             return agents::values(self.agent_models(), model, &self.agent_chosen(model));
         }
-        let stored = self.cursor_params.get(model).map(String::as_str);
+        let stored = self.seats.params.get(model).map(String::as_str);
         match self.cursor_entry(model) {
             Some(entry) => malakt_ai::cursor::chosen(entry, stored),
             None => stored
@@ -9197,7 +8762,7 @@ impl Session {
             chosen.insert(id, value);
             let chosen = serde_json::to_string(&chosen);
             (
-                effort_key(self.provider, &model),
+                seat::effort_key(self.provider, &model),
                 chosen.expect("文字列だけの表は JSON にできる"),
             )
         } else {
@@ -9207,31 +8772,27 @@ impl Session {
             let key = malakt_ai::cursor::choose(entry, &self.model_values(&model), &id, &value);
             (model, key)
         };
-        if self.cursor_params.get(&at) == Some(&chosen) {
+        if self.seats.params.get(&at) == Some(&chosen) {
             return;
         }
         if self.worker {
-            self.cursor_params.insert(at.clone(), chosen.clone());
+            self.seats.params.insert(at.clone(), chosen.clone());
             self.cursor_picked.insert(at, chosen);
             cx.notify();
             return;
         }
-        let mut params = self.cursor_params.clone();
-        params.insert(at, chosen);
-        self.keep_cursor_params(params, cx);
+        self.keep_cursor_params([(at, chosen)].into(), cx);
     }
 
-    fn keep_cursor_params(&mut self, params: HashMap<String, String>, cx: &mut Context<Self>) {
-        if params == self.cursor_params {
-            return;
+    fn keep_cursor_params(
+        &mut self,
+        picked: std::collections::BTreeMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = self.with_seats(cx, |seats, store| seats.save_params(store, picked));
+        if self.changed(saved, cx) {
+            cx.notify();
         }
-        let saved: std::collections::BTreeMap<&String, &String> = params.iter().collect();
-        let json = serde_json::to_string(&saved).expect("文字列だけの表は JSON にできる");
-        if !self.save_setting(CURSOR_PARAMS_SETTING, &json, cx) {
-            return;
-        }
-        self.cursor_params = params;
-        cx.notify();
     }
 
     pub fn search_local(&mut self, cx: &mut Context<Self>) {
@@ -9284,10 +8845,7 @@ impl Session {
         let first = catalog.first().map(|m| m.id.clone());
         self.local_server = Some(server);
         self.catalog = Some((Provider::Local, Arc::new(catalog)));
-        let unset = self
-            .models
-            .get(&Provider::Local)
-            .is_none_or(|m| m.is_empty());
+        let unset = self.seats.model_of(Provider::Local).is_empty();
         if let Some(first) = first.filter(|_| unset && self.provider == Provider::Local) {
             self.set_model(&first, cx);
         }
@@ -9619,7 +9177,7 @@ impl Session {
                         && self.models_fetching.is_none()
                         && matches!(self.key, KeyState::Present { .. })
                 } else {
-                    self.listed_cache.contains_key(&listed_key(*p))
+                    self.lists.of(*p).is_some()
                 }
             })
             .filter(|p| self.config.refreshed.begin(&listed_key(*p)))
