@@ -1,0 +1,241 @@
+package app.malakt.mobile
+
+import android.app.Application
+import android.app.Instrumentation
+import android.content.ContentValues
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.CalendarContract
+import android.provider.CalendarContract.Calendars
+import android.view.View
+import android.view.WindowInsets
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import java.time.ZoneId
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.AfterClass
+import org.junit.Before
+import org.junit.Rule
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.runner.Description
+import org.junit.runners.model.Statement
+
+const val CAT = "吾輩は猫である。"
+const val NAMELESS = "名前はまだ無い。"
+const val WAIT = 30_000L
+
+
+abstract class Screens {
+    companion object {
+        private val savers = Executors.newSingleThreadExecutor()
+        private val saving = mutableListOf<Future<*>>()
+
+        @JvmStatic @AfterClass fun everyPictureIsSaved() {
+            saving.forEach { it.get() }
+            saving.clear()
+        }
+    }
+
+    protected val runner get() = InstrumentationRegistry.getInstrumentation()
+    protected val app get() = runner.targetContext.applicationContext as Application
+    protected val prefs get() = app.getSharedPreferences("profiles", 0)
+    protected val mine = UUID.randomUUID().toString()
+    protected val fresh = object : ExternalResource() {
+        override fun before() {
+            prefs.edit().putString("current", mine).putString("names", json(mine to "q8ab5n").toString()).commit()
+            Main.holdHttp(true)
+            Main.offersAi = false
+        }
+    }
+    protected val took = object : ExternalResource() {
+        protected var name = ""
+        protected var since = 0L
+
+        override fun apply(base: Statement, described: Description): Statement {
+            name = described.methodName
+            return super.apply(base, described)
+        }
+
+        override fun before() {
+            since = System.nanoTime()
+        }
+
+        override fun after() {
+            val seconds = String.format(Locale.ROOT, "%.2f", (System.nanoTime() - since) / 1e9)
+            runner.sendStatus(0, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\nTook $seconds $name\n") })
+        }
+    }
+    protected val ui = createAndroidComposeRule<Main>()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(took).around(fresh).around(ui)
+    protected val m get() = ui.activity.client
+
+    protected var asked = 0
+
+    @Before fun answerForTheOwner() = ui.runOnUiThread {
+        ui.activity.owner = {
+            asked += 1
+            true
+        }
+    }
+
+    protected fun awaitWindowFocus() = ui.waitUntil(WAIT) {
+        ui.runOnUiThread { ui.activity.hasWindowFocus() }
+    }
+
+    protected open fun screenshot(): Bitmap {
+        awaitWindowFocus()
+        val drawn = CountDownLatch(1)
+        ui.runOnUiThread {
+            ui.activity.window.decorView.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
+            ui.activity.window.decorView.invalidate()
+        }
+        drawn.await(5, TimeUnit.SECONDS)
+        return runner.uiAutomation.takeScreenshot()
+    }
+
+    protected open fun turn() {
+        ui.runOnUiThread { ui.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+    }
+
+    protected fun services(): List<JSONObject> {
+        ready()
+        return m.services()
+    }
+
+    protected fun until(done: () -> Boolean) = ui.waitUntil(WAIT) {
+        ui.waitForIdle()
+        done()
+    }
+
+    protected fun ready() {
+        until { m.locked || m.working == 0 && m.reading == 0 && m.stamp > 0 && m.layers.stack.none { it.leaving } }
+        ui.waitForIdle()
+    }
+
+    protected fun on(block: Mobile.() -> Unit) {
+        ready()
+        ui.runOnUiThread { m.block() }
+        ready()
+    }
+
+    protected fun fillsTheWindow() = ui.runOnUiThread {
+        val whole = ui.activity.window.decorView
+        val content = ui.activity.findViewById<View>(android.R.id.content)
+        val corner = IntArray(2).apply { content.getLocationInWindow(this) }
+        assertEquals(listOf(0, 0, whole.width, whole.height), corner.toList() + listOf(content.width, content.height))
+    }
+
+    protected fun reachesTheEdge(tag: String) =
+        assertEquals(ui.activity.window.decorView.height, ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow.bottom.toInt())
+
+    protected fun shown(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    protected fun await(tag: String) = until { shown(tag) }
+
+    protected fun reach(tag: String): SemanticsNodeInteraction {
+        ready()
+        await(tag)
+        val node = ui.onAllNodesWithTag(tag).onFirst()
+        if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
+        ready()
+        return node
+    }
+
+    protected var typed = false
+
+    protected fun waitForTheKeyboard(node: SemanticsNodeInteraction) {
+        if (!typed) return
+        typed = false
+        var place = node.fetchSemanticsNode().boundsInWindow
+        var since = SystemClock.uptimeMillis()
+        until {
+            val now = node.fetchSemanticsNode().boundsInWindow
+            if (now != place) {
+                place = now
+                since = SystemClock.uptimeMillis()
+            }
+            SystemClock.uptimeMillis() - since >= 500
+        }
+        if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
+        ready()
+    }
+
+    protected fun tap(tag: String) {
+        val node = reach(tag)
+        waitForTheKeyboard(node)
+        until { SemanticsProperties.Disabled !in node.fetchSemanticsNode().config }
+        node.performClick()
+        ready()
+    }
+
+    protected fun type(tag: String, text: String) {
+        reach(tag).performTextReplacement(text)
+        typed = true
+        ready()
+    }
+
+    protected fun name(text: String) {
+        type("name", text)
+        ui.onNodeWithTag("name").performImeAction()
+        ready()
+    }
+
+    protected fun ask(request: JSONObject) = runBlocking { m.send(request) }
+
+    protected fun change(act: String, vararg entries: Pair<String, Any?>): JSONObject {
+        val done = ask(edit(act, *entries))
+        on { renew() }
+        return done
+    }
+
+    protected fun write(title: String) = change("add_task", "scope" to "unfiled", "title" to title).text("id")
+
+    protected fun setting(id: String) =
+        ask(screen("settings", "q" to "")).rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }.first { it.text("id") == id }
+
+    protected fun capture(name: String) {
+        ready()
+        ui.runOnUiThread { ui.activity.window.insetsController?.hide(WindowInsets.Type.ime()) }
+        ui.waitForIdle()
+        val (seen, place) = screenshot() to app
+        saving += savers.submit { place.openFileOutput("screen-$name.png", 0).use { assertTrue(seen.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
+    }
+
+    protected fun withCalendar(block: (String) -> Unit) {
+        val resolver = app.contentResolver
+        val account = UUID.randomUUID().toString()
+        val uri = Calendars.CONTENT_URI.buildUpon()
+            .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+            .appendQueryParameter(Calendars.ACCOUNT_NAME, account)
+            .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
+            .build()
+        val calendar = resolver.insert(uri, ContentValues().apply {
+            put(Calendars.ACCOUNT_NAME, account)
+            put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
+            put(Calendars.OWNER_ACCOUNT, account)
+            put(Calendars.NAME, account)
+            put(Calendars.CALENDAR_DISPLAY_NAME, account)
+            put(Calendars.CALENDAR_COLOR, 0xff487ab1.toInt())
+            put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER)
+            put(Calendars.CALENDAR_TIME_ZONE, ZoneId.systemDefault().id)
+            put(Calendars.VISIBLE, 1)
+            put(Calendars.SYNC_EVENTS, 1)
+        })!!.lastPathSegment!!
+        try { block(calendar) } finally {
+            resolver.delete(uri, "_id=? AND account_name=?", arrayOf(calendar, account))
+        }
+    }
+}
