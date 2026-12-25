@@ -103,6 +103,7 @@ pub enum Pane {
     Shell(u32),
     Settings {
         at: usize,
+        bot: Option<String>,
         editor: Option<Editor>,
     },
 }
@@ -424,6 +425,7 @@ impl App {
             Go::Tasks(place) => Pane::Tasks(Box::new(TaskList::of(place))),
             Go::Settings => Pane::Settings {
                 at: 0,
+                bot: None,
                 editor: None,
             },
             Go::Bot(bot) => {
@@ -785,7 +787,7 @@ impl App {
                     shell::press(&tab.terminal, key);
                 }
             }
-            Pane::Settings { at, editor } => self.key_settings(at, editor, key),
+            Pane::Settings { at, bot, editor } => self.key_settings(at, bot, editor, key),
         }
         self.panes.insert(focus, pane);
         match next {
@@ -967,27 +969,23 @@ impl App {
     }
 
     fn remember_bot(&mut self) {
-        let editing = |pane: &Pane| matches!(pane, Pane::Settings { at, editor: Some(_) } if SETTINGS[*at].0 == "ai.model");
-        if self.panes.values().any(editing) {
-            return;
-        }
         if let Some(Pane::Bot { chat, .. }) = self.panes.get(&self.layout.focus()) {
             self.talked = self.chats.get(chat).map(|c| c.bot.clone());
         }
     }
 
-    pub fn ai_bot(&self) -> Option<&AiBot> {
-        let talked = self.talked.as_deref();
+    pub fn ai_bot(&self, editing: Option<&str>) -> Option<&AiBot> {
+        let talked = editing.or(self.talked.as_deref());
         let found = self.bots.iter().find(|b| Some(&*b.id) == talked);
         found.or(self.bots.first())
     }
 
-    fn seat(&self) -> Seat {
-        let bot = self.ai_bot().map_or("", |b| &b.id);
+    fn seat(&self, editing: Option<&str>) -> Seat {
+        let bot = self.ai_bot(editing).map_or("", |b| &b.id);
         Seat::of_bot(&self.store, bot)
     }
 
-    pub fn setting(&self, key: &str) -> String {
+    pub fn setting(&self, key: &str, editing: Option<&str>) -> String {
         match key {
             head::SETTING if self.choosing_head => "キーを押す".into(),
             head::SETTING => self.head.label(),
@@ -998,16 +996,23 @@ impl App {
                 Some(minutes) => format!("{minutes} 分後"),
                 None => "しない".into(),
             },
-            "ai.provider" => self.seat().provider.label().to_owned(),
-            "ai.model" => self.seat().model,
+            "ai.provider" => self.seat(editing).provider.label().to_owned(),
+            "ai.model" => self.seat(editing).model,
             _ => self.store.setting(key).ok().flatten().unwrap_or_default(),
         }
     }
 
-    fn key_settings(&mut self, at: &mut usize, editor: &mut Option<Editor>, key: KeyEvent) {
+    fn key_settings(
+        &mut self,
+        at: &mut usize,
+        held: &mut Option<String>,
+        editor: &mut Option<Editor>,
+        key: KeyEvent,
+    ) {
+        let editing = held.as_deref().filter(|_| editor.is_some());
         let (name, _) = SETTINGS[*at];
-        let provider = self.seat().provider;
-        let bot = self.ai_bot().map_or(String::new(), |b| b.id.clone());
+        let provider = self.seat(editing).provider;
+        let bot = self.ai_bot(editing).map_or(String::new(), |b| b.id.clone());
         let bots = self.bots.clone();
         if let Some(open) = editor {
             match key.code {
@@ -1066,7 +1071,8 @@ impl App {
                         return;
                     }
                     _ => {
-                        *editor = Some(Editor::with(&self.setting(name)));
+                        *editor = Some(Editor::with(&self.setting(name, None)));
+                        *held = Some(bot);
                         return;
                     }
                 };
@@ -1157,7 +1163,12 @@ impl App {
                         list.open_chosen();
                         self.note(Ok(()));
                     }
-                    Some(Pane::Pick { at, .. } | Pane::Settings { at, editor: None }) if up => {
+                    Some(
+                        Pane::Pick { at, .. }
+                        | Pane::Settings {
+                            at, editor: None, ..
+                        },
+                    ) if up => {
                         *at = at.saturating_sub(1);
                     }
                     Some(Pane::Pick { query, at }) => {
@@ -1170,7 +1181,9 @@ impl App {
                             *held = at.min(last);
                         }
                     }
-                    Some(Pane::Settings { at, editor: None }) => {
+                    Some(Pane::Settings {
+                        at, editor: None, ..
+                    }) => {
                         *at = (*at + 1).min(SETTINGS.len() - 1);
                     }
                     Some(Pane::Shell(id)) => {
@@ -1212,7 +1225,7 @@ impl App {
                 *at = ix;
                 true
             }
-            Some(Pane::Settings { at, editor }) => {
+            Some(Pane::Settings { at, editor, .. }) => {
                 *at = ix;
                 *editor = None;
                 true
