@@ -88,7 +88,10 @@ class Main : ComponentActivity() {
         reachEdges()
         if (savedInstanceState == null) {
             ring(intent)
-            if (offersAi) client.offerAi()
+            if (offersAi) {
+                if (client.untouched) client.offerLook()
+                client.offerAi()
+            }
         }
     }
 

@@ -659,6 +659,7 @@ fn another_request_runs_in_parallel_as_a_thread_and_does_not_wait() {
     let of = ThreadOf {
         chat: CHAT.into(),
         at: 1,
+        root: None,
     };
     assert_eq!((&threads[0].id, &threads[0].of), (&branch, &of));
     mock.answers(FIRST, reply(REPLY, &[]));
@@ -696,6 +697,7 @@ fn deleting_a_chat_ends_the_parallel_requests_of_its_threads() {
     let of = ThreadOf {
         chat: CHAT.into(),
         at: 1,
+        root: None,
     };
     let thread = "t4hz9w";
     rooms.say(thread, BOT, message(SECOND), Some(of)).unwrap();
@@ -719,6 +721,7 @@ fn a_parallel_request_of_a_thread_tells_its_result_to_the_thread() {
     let of = ThreadOf {
         chat: CHAT.into(),
         at: 1,
+        root: None,
     };
     let thread = "t4hz9w";
     rooms.say(thread, BOT, message(SECOND), Some(of)).unwrap();

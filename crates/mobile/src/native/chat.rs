@@ -238,7 +238,24 @@ pub(super) fn alone(
     answer::alone(s, original, v, message, Some(&talks(agent)), &web)
 }
 
-pub(crate) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
+fn hold_thread(s: &Store, original: &mut Value) -> Result<()> {
+    let Ok(of) = serde_json::from_value::<chats::ThreadOf>(original["thread"].clone()) else {
+        return Ok(());
+    };
+    if let Some(chat) = chats::load(s, &of.chat)? {
+        let items = chat["items"].as_array().map_or(&[][..], Vec::as_slice);
+        original["thread"] = json!(of.seated_in(items));
+    }
+    Ok(())
+}
+
+pub(crate) fn ask(
+    s: &mut Store,
+    mut original: Value,
+    v: Values,
+    agent: &ureq::Agent,
+) -> Result<Value> {
+    hold_thread(s, &mut original)?;
     if let Some(answered) = host::ask(s, &original, &v, agent)? {
         return Ok(answered);
     }
@@ -562,10 +579,7 @@ fn respond_with(
         if of.is_object() {
             let thread = chats::ThreadInfo {
                 id: id.to_owned(),
-                of: chats::ThreadOf {
-                    chat: of["chat"].as_str().unwrap_or_default().to_owned(),
-                    at: of["at"].as_u64().unwrap_or_default() as usize,
-                },
+                of: serde_json::from_value(of.clone())?,
                 bot: Some(bot.to_owned()),
                 replies: spoken(&items).len(),
                 updated: end,

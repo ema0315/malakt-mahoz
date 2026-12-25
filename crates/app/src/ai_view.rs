@@ -1292,16 +1292,15 @@ impl AiPane {
         let (of, bot) = {
             let s = self.session.read(cx);
             (
-                ai::ThreadOf {
-                    chat: s.chat_id().to_owned(),
-                    at,
-                },
+                ai::ThreadOf::new(s.chat_id(), at),
                 s.current_bot(cx).ok().map(|b| b.id),
             )
         };
-        let shown = self
-            .branch()
-            .is_some_and(|b| b.read(cx).session.read(cx).thread.as_ref() == Some(&of));
+        let shown = self.branch().is_some_and(|b| {
+            ai::shared(cx)
+                .read(cx)
+                .is_thread_of(&b.read(cx).session, &of, cx)
+        });
         if shown {
             return;
         }
@@ -4485,15 +4484,12 @@ impl AiPane {
                         })
                         .on_click(move |_, window, cx| {
                             let _ = pane.update(cx, |this, cx| {
-                                let of = ai::ThreadOf {
-                                    chat: this.session.read(cx).chat_id().to_owned(),
-                                    at: ix,
-                                };
-                                let threaded = ai::shared(cx)
-                                    .read(cx)
+                                let of = ai::ThreadOf::new(this.session.read(cx).chat_id(), ix);
+                                let shared = ai::shared(cx).read(cx);
+                                let threaded = shared
                                     .parallel
                                     .iter()
-                                    .any(|p| p.session.read(cx).thread.as_ref() == Some(&of));
+                                    .any(|p| shared.is_thread_of(&p.session, &of, cx));
                                 if threaded {
                                     this.open_branch(ix, window, cx);
                                 } else {
@@ -6476,7 +6472,8 @@ impl AiPane {
         let threaded = self.session.read(cx).thread.clone();
         let root = threaded.as_ref().and_then(|of| {
             let host = self.branch_host.as_ref()?.upgrade()?;
-            let text = match host.read(cx).session.read(cx).items.get(of.at)? {
+            let at = ai::shared(cx).read(cx).seated(of, cx).at;
+            let text = match host.read(cx).session.read(cx).items.get(at)? {
                 Item::User(text) | Item::Assistant(text) => text.clone(),
                 _ => return None,
             };

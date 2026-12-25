@@ -836,8 +836,9 @@ private struct History: View {
     }
 
     private func jump(_ reader: ScrollViewProxy, _ wait: Double = 0.06) {
+        let lifts = spot.lifts
         DispatchQueue.main.async { settle(reader) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { settle(reader) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if spot.lifts == lifts { settle(reader) } }
     }
 
     private func settle(_ reader: ScrollViewProxy) {

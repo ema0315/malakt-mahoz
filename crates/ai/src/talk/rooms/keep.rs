@@ -191,6 +191,7 @@ mod tests {
             of: ThreadOf {
                 chat: CHAT.into(),
                 at: 0,
+                root: None,
             },
             bot: None,
             replies: 1,
