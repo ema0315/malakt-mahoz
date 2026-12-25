@@ -434,7 +434,9 @@ impl<'a> Talking<'a> {
     }
 
     pub fn says(&self, text: &str) {
-        self.change(|work| work.text = text.to_owned());
+        if !self.0.is_in_room() {
+            self.change(|work| work.text = text.to_owned());
+        }
     }
 
     fn change(&self, act: impl FnOnce(&mut Work)) {
