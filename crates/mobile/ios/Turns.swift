@@ -49,7 +49,7 @@ struct Turned: View {
         case "error": Fault(m: m, text: row.text("text"))
         case "choices": Options(m: m, talk: talk, row: row)
         case "refs": SentRefs(m: m, talk: talk, rows: row.rows("rows"))
-        case "files": SentFiles(m: m, talk: talk, at: row.int("at"), rows: row.rows("rows"))
+        case "files": SentFiles(m: m, talk: talk, at: row.has("at") ? row.int("at") : nil, rows: row.rows("rows"))
         case "agent": Continue(m: m, row: row)
         case "talk":
             Replied(m: m, row: row, icon: "terminal", end: "chevron-right", copies: "返事をコピー", open: { m.exchange(talk, bot, row) }) {

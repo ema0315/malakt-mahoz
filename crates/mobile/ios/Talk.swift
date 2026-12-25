@@ -90,6 +90,16 @@ struct Branch: Equatable {
     }
     var history: [Record] { form?.rows("rows") ?? [] }
     var stamp: String { form?.text("stamp") ?? "" }
+    func unsaved(_ face: Record) -> [Record] {
+        var rows: [Record] = []
+        if !sent.isEmpty && !stamp.isEmpty { rows.append(json(["kind": "time", "text": stamp])) }
+        if !sentFiles.isEmpty { rows.append(json(["kind": "files", "rows": sentFiles])) }
+        if !sent.isEmpty {
+            let chips = reacted.map { json(["emoji": $0, "who": face.text("name")]) }
+            rows.append(json(["kind": "me", "text": sent, "mark": sent + reacted.joined(), "reactions": chips]))
+        }
+        return rows
+    }
     var pc: String { form?.obj("values").text("pc") ?? "" }
 
     private var owns: Bool { !(form?.rows("history").isEmpty ?? true) }
