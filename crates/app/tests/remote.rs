@@ -5108,7 +5108,9 @@ fn a_profile_of_the_pc_moves_to_the_phone_and_the_pc_keeps_its_data(cx: &mut Tes
     assert_eq!(leaving.away(), None);
     let said = leaving.take(cx, turn).unwrap();
     let taken = leaving.taken(&said);
-    let plugin = taken.with_extension("plugins").join("w5hk8d/plugin.toml");
+    let plugin = std::path::Path::new(&taken)
+        .with_extension("plugins")
+        .join("w5hk8d/plugin.toml");
     assert_eq!(std::fs::read_to_string(plugin).unwrap(), "k92cvb");
     let own = Store::open(taken).unwrap();
     let titles = |s: &Store| {
