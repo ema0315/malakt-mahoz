@@ -216,13 +216,6 @@ pub enum Action {
         mark: String,
         #[serde(default)]
         files: Value,
-        #[serde(default)]
-        routes: bool,
-    },
-    Route {
-        id: String,
-        mark: String,
-        values: Values,
     },
     Waiting {
         id: String,
@@ -648,11 +641,7 @@ impl Action {
                 text,
                 mark,
                 files,
-                routes,
-            } => return chat::steer(&id, &mark, &text, &files, routes),
-            Self::Route { id, mark, values } => {
-                return chat::route(s, &id, &mark, &values, &crate::web())
-            }
+            } => return chat::steer(&id, &mark, &text, &files),
             Self::Waiting { id, mark, act } => return chat::waiting(&id, &mark, &act),
             Self::Preview { id, values, cache } => {
                 return documents::preview(
@@ -728,6 +717,10 @@ pub(crate) fn conversation(
     routine: Option<&str>,
 ) -> anyhow::Result<Value> {
     chat::open(s, bot, id, workspace, routine)
+}
+
+pub(crate) fn branch(chat: &str, at: usize) -> Option<String> {
+    chat::host::branch(chat, at)
 }
 
 pub(crate) fn settings_values(s: &Store) -> Result<Values> {

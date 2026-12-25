@@ -143,7 +143,16 @@ fn sent(
             effort: letter.effort,
             turns: letter.turns,
         };
-        let said = agent::reply(place, letter.values, &asked, letter.turn);
+        let shown = Cell::new(0);
+        let says = |text: &str| {
+            if letter.turn.is_some_and(Going::is_in_room) {
+                let more = text.get(shown.replace(text.len())..);
+                if let Some(more) = more {
+                    on_text(more);
+                }
+            }
+        };
+        let said = agent::reply(place, letter.values, &asked, letter.turn, &says);
         return said
             .map(|text| json!({ "result": text }))
             .map_err(|why| why.to_string());

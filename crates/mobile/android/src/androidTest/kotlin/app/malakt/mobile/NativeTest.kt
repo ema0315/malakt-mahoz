@@ -1358,7 +1358,7 @@ open class NativeTest {
         assertEquals("", talk.fault)
         assertTrue(talk.later.isEmpty() && talk.rows.isEmpty())
         assertEquals(listOf(CAT, "どこで生れたか", "見当がつかぬ"), talk.history.filter { it.text("kind") == "me" }.map { it.text("text") })
-        assertTrue(talk.history.any { it.text("kind") == "note" && it.text("text") == "中止しました。" })
+        assertTrue(talk.history.any { it.text("kind") == "note" && it.text("text").startsWith("中止しました") })
         capture("chat-joined")
     }
 
@@ -3302,10 +3302,11 @@ open class NativeTest {
         until { m.talk(bot).writing.isNotEmpty() }
         tap("停止")
         until { !m.talk(bot).running }
-        assertEquals(CAT, m.drafts[m.talk(bot).draft])
+        assertTrue(m.talk(bot).history.last().text("text").startsWith("中止しました"))
         stage("view")
+        type("message", CAT)
         tap("送信")
-        until { m.talk(bot).fault == "このスマホは閲覧のみです" }
+        until { !m.talk(bot).running && "このスマホは閲覧のみです" in m.talk(bot).history.last().text("text") }
         stage("edit")
     }
 

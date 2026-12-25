@@ -684,7 +684,16 @@ impl Shelf {
         let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
         let name = text("name");
         let hash = text("hash");
-        let path = PathBuf::from(text("path"));
+        let mut path = PathBuf::from(text("path"));
+        if let Some(file) = path
+            .file_name()
+            .filter(|_| !hash.is_empty() && !path.is_file())
+        {
+            let kept = self.dir.join(&hash[..hash.len().min(16)]).join(file);
+            if kept.is_file() {
+                path = kept;
+            }
+        }
         let mut part = FilePart {
             name: name.clone(),
             mime: text("mime"),

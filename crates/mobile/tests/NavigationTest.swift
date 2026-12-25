@@ -1901,7 +1901,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         }
         check(talk.later.isEmpty && talk.rows.isEmpty, "nothing left to answer")
         check(talk.history.filter { $0.text("kind") == "me" }.map { $0.text("text") } == [first, "どこで生れたか", third], "messages in their order")
-        check(talk.history.contains { $0.text("text") == "中止しました。" }, "mark of the answer that was stopped")
+        check(talk.history.contains { $0.text("text").hasPrefix("中止しました") }, "mark of the answer that was stopped")
     }
 
     private func heldBehind() async throws {
@@ -3150,10 +3150,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("送信")
         await wait("next answer", 60) { !talk.writing.isEmpty }
         await tap("停止")
-        await wait("stopped agent", 60) { !talk.running && m.drafts[talk.draft] == first }
+        await wait("stopped agent", 60) { !talk.running && talk.history.last?.text("text").hasPrefix("中止しました") == true }
+        await enter("message", first)
         _ = try await stage("view")
         await tap("送信")
-        await wait("agent refused to a phone that only views", 60) { talk.fault == "このスマホは閲覧のみです" }
+        await wait("agent refused to a phone that only views", 60) { !talk.running && talk.history.last?.text("text").contains("このスマホは閲覧のみです") == true }
         _ = try await stage("edit")
         m.drafts[talk.draft] = ""
         Seat(m: m).effort("default")

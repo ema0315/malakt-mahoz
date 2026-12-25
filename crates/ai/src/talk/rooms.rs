@@ -22,6 +22,7 @@ mod keep;
 mod shown;
 
 use drive::Stop;
+pub use drive::Stopped;
 pub use keep::{Keep, Listed, ScreenStore};
 pub use shown::{
     ChatState, Pending, Row, RowStep, RowWait, Sent, SentAs, StepState, WaitState, WaitingAct,
@@ -63,7 +64,8 @@ pub struct Start<'a> {
     pub bot: &'a str,
     pub message: &'a Message,
     pub turns: &'a [Turn],
-    pub parallel: bool,
+    pub origin: Option<&'a str>,
+    pub stop: Stopped,
     pub context: Option<(u64, Vec<u64>)>,
 }
 
@@ -92,7 +94,7 @@ pub trait Host: Send + Sync + 'static {
 
     fn coordinator(&self, chat: &str, bot: &str) -> Result<Coordinator, String>;
 
-    fn splits(&self, _bot: &str) -> bool {
+    fn splits(&self, _chat: &str, _bot: &str) -> bool {
         true
     }
 
@@ -122,7 +124,7 @@ pub trait Host: Send + Sync + 'static {
         None
     }
 
-    fn made(&self, _call: &ToolCall, _output: &str) -> Vec<Value> {
+    fn made(&self, _chat: &str, _call: &ToolCall, _output: &str) -> Vec<Value> {
         Vec::new()
     }
 
@@ -390,7 +392,14 @@ impl Room {
             self.saved = Some(store.save(id, &chat, Listed::Thread(thread))?);
             return Ok(());
         }
+        let mut last = self.items.iter().rev();
+        let last = last.find(|item| item["k"] == "assistant");
+        let rest = ["model", "elapsed"].into_iter().filter_map(|key| {
+            let value = last?.get(key)?;
+            Some((key.to_owned(), value.clone()))
+        });
         let row = chats::Row {
+            rest: rest.collect(),
             id: id.to_owned(),
             title: chats::title(&self.items),
             bot: Some(self.bot.clone()),
@@ -801,7 +810,7 @@ impl Rooms {
         message: Message,
     ) -> Result<Sent, String> {
         let room = rooms.get_mut(chat).ok_or(NO_CHAT)?;
-        room.queue.set_splits(self.0.host.splits(&room.bot));
+        room.queue.set_splits(self.0.host.splits(chat, &room.bot));
         let (text, has_files) = (message.text.clone(), !message.files.is_empty());
         let doing = room.doing();
         let mut gone = None;
@@ -912,13 +921,65 @@ impl Rooms {
 
     pub fn decide(&self, chat: &str, ask: u64, answer: Decision) -> Result<(), String> {
         let mut rooms = open(&self.0.rooms);
-        let room = self.0.room(&mut rooms, chat, None)?;
-        let asked = room.ask.as_mut();
-        let asked = asked.filter(|asked| asked.id == ask && asked.answer.is_none());
-        asked.ok_or(ASK_OVER)?.answer = Some(answer);
-        self.0.touched(room);
-        self.0.told(rooms, chat);
+        self.0.room(&mut rooms, chat, None)?;
+        let asks = |(id, room): &(&String, &Room)| {
+            let asked = room.ask.as_ref();
+            let asked = asked.filter(|asked| asked.id == ask && asked.answer.is_none());
+            asked.is_some_and(|asked| *id == chat || asked.by.as_deref() == Some(chat))
+        };
+        let shown_in = rooms.iter().find(asks).map(|(id, _)| id.clone());
+        let shown_in = shown_in.ok_or(ASK_OVER)?;
+        if let Some(room) = rooms.get_mut(&shown_in) {
+            if let Some(asked) = &mut room.ask {
+                asked.answer = Some(answer);
+            }
+            self.0.touched(room);
+        }
+        self.0.told(rooms, &shown_in);
         Ok(())
+    }
+
+    pub fn confirm(
+        &self,
+        chat: &str,
+        by: &str,
+        (tool, text, pc): (&str, &str, Option<&str>),
+        going: &dyn Fn() -> bool,
+    ) -> bool {
+        let question = drive::Question {
+            shown_in: chat,
+            by: Some(by),
+            tool,
+            text,
+            pc,
+        };
+        self.0.asked(&question, &|_| going())
+    }
+
+    pub fn asking(&self, chat: &str) -> Option<Pending> {
+        let rooms = open(&self.0.rooms);
+        let own = rooms.get(chat).and_then(shown::pending);
+        own.or_else(|| {
+            let asks = |room: &&Room| {
+                let asked = room.ask.as_ref();
+                asked.is_some_and(|asked| asked.by.as_deref() == Some(chat))
+            };
+            rooms.values().find(asks).and_then(shown::pending)
+        })
+    }
+
+    pub fn rests(&self, chat: &str) -> bool {
+        let rooms = open(&self.0.rooms);
+        rooms.get(chat).is_none_or(|room| {
+            room.run.is_none() && room.next.is_empty() && room.queue.waits() == 0
+        })
+    }
+
+    pub fn branch(&self, chat: &str, at: usize) -> Option<String> {
+        let rooms = open(&self.0.rooms);
+        let room = rooms.get(chat)?;
+        let said = room.shown.iter().find(|(_, (_, last))| *last == at)?.0;
+        room.branches.get(said).cloned()
     }
 
     pub fn react(&self, chat: &str, at: usize, emoji: &str) -> Result<(), String> {

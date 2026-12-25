@@ -116,6 +116,7 @@ extension Mobile {
     private func answered(_ talk: Talk, _ key: String) throws -> String {
         guard talk.fault.isEmpty else { throw Failure(talk.fault) }
         if talks[key] === talk { talks[key] = nil }
+        guard talk.failed.isEmpty else { throw Failure(talk.failed) }
         guard let reply = talk.history.last(where: { $0.text("kind") == "bot" }) else { throw Failure(mirrored ? noPc : "返事がありません") }
         return reply.text("text")
     }
