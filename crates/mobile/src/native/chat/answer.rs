@@ -1,4 +1,4 @@
-use super::{open, proposal, respond, Values, DONE};
+use super::{open, peers, proposal, respond_with, work, Turn, Values, DONE, PLACE, STOPPED};
 use anyhow::{Context, Result};
 use malakt_core::chats;
 use malakt_core::{
@@ -49,11 +49,23 @@ fn prompt(s: &Store, task: &Task, said: &Comment, named: bool) -> Result<String>
     Ok(text)
 }
 
+fn deed(s: &Store, pending: &Value) -> String {
+    let text = |key: &str| pending[key].as_str().unwrap_or_default();
+    if pending["destructive"] == true {
+        let args = serde_json::from_str(text("args")).unwrap_or_default();
+        return malakt_ai::permit::question(s, text("name"), &args, "");
+    }
+    format!("{}\n{}", text("label"), text("target"))
+        .trim()
+        .to_owned()
+}
+
 pub(super) fn alone(
     s: &mut Store,
     mut original: Value,
     v: &Values,
     mut message: String,
+    talks: Option<&peers::Talks>,
     mut send: impl FnMut(&Values, &Value) -> Result<String>,
 ) -> Result<Value> {
     loop {
@@ -64,14 +76,26 @@ pub(super) fn alone(
         values.extend(v.clone());
         values.extend(TOOLS.map(|key| (key.to_owned(), "true".to_owned())));
         values.insert("message".into(), message);
-        values.insert("unattended".into(), "true".into());
-        let next = respond(s, original, values, &mut send)?;
+        let asker = v.get(peers::ASKER);
+        if asker.is_none() {
+            values.insert("unattended".into(), "true".into());
+        }
+        let attended = values.get("unattended").is_none_or(|on| on != "true");
+        let next = respond_with(s, original, values.clone(), talks, &mut send)?;
         if next["pending"].is_null() {
             return Ok(next);
         }
         let id = next["id"].as_str().context("会話を開けません")?.to_owned();
-        let safe = next["pending"]["confirm"] != true;
-        proposal::review(s, &id, &bot, &next["pending"], safe)?;
+        let mut safe = next["pending"]["confirm"] != true;
+        if let Some(asker) = asker.filter(|_| !safe) {
+            let turn = Turn::now(&id).context(STOPPED)?;
+            let said = deed(s, &next["pending"]);
+            let tool = next["pending"]["name"].as_str().unwrap_or_default();
+            safe = s.setting("ai.auto_run")?.as_deref() == Some("1")
+                || attended && work::permitted(&turn, asker, ("", PLACE), tool, &said);
+            turn.check()?;
+        }
+        proposal::settle(s, &id, &bot, &next["pending"], safe, &values)?;
         let (told, shown) = match safe {
             true => (DONE, "続ける"),
             false => (REFUSED, "使えない操作"),
@@ -88,6 +112,7 @@ pub(in crate::native) fn answer(
     comment: &str,
     bot: &str,
     v: &Values,
+    talks: Option<&peers::Talks>,
     mut send: impl FnMut(&Values, &Value) -> Result<String>,
 ) -> Result<Value> {
     let said = s.comment(comment)?;
@@ -107,7 +132,7 @@ pub(in crate::native) fn answer(
     let mut original = open(s, bot, chat, task.workspace_id.as_deref(), None)?;
     original["comment"] = json!(task.id);
     original["shown"] = json!(title);
-    let ended = alone(s, original, v, message, &mut send)?;
+    let ended = alone(s, original, v, message, talks, &mut send)?;
     let last = ended["history"].as_array().and_then(|rows| rows.last());
     let reply = last
         .and_then(|row| row["t"].as_str())
@@ -176,7 +201,7 @@ mod tests {
             "ニャーニャー".to_owned(),
             json!({"tool":"update_task","args":{"id":task.id,"title":"v8kq3m"}}).to_string(),
         ];
-        let done = answer(&mut s, &said.id, &bot.id, &values, |_, body| {
+        let done = answer(&mut s, &said.id, &bot.id, &values, None, |_, body| {
             assert_eq!(body["model"], "c35dzq");
             Ok(replies.pop().unwrap())
         })
@@ -226,6 +251,7 @@ mod tests {
             draft,
             &v,
             "吾輩は猫である。".into(),
+            None,
             |v, _| {
                 places.push((v["pc"].clone(), v["unattended"].clone()));
                 Ok(replies.pop().unwrap())

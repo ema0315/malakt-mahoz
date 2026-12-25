@@ -37,6 +37,7 @@ pub mod link;
 pub mod local;
 #[cfg(feature = "desktop")]
 pub mod page;
+pub mod peers;
 pub mod permit;
 pub mod picture;
 pub mod pr;

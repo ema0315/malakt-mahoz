@@ -286,10 +286,9 @@ fun Mobile.usable(config: Connection) = services().firstOrNull { it.text("id") =
 fun Mobile.ownChoices() = JSONObject().also { own ->
     for (bot in shell.rows("bots")) {
         val talk = Talk(this, bot.text("id"))
-        val picked = talk.pick.text("service") + talk.pick.text("model") + talk.pick.text("effort")
         val served = talk.served()
         val config = served.config
-        if (picked.isNotEmpty() && config != null) own.put(talk.bot, JSONObject(talk.fields(served, config)))
+        if (config != null) own.put(talk.bot, JSONObject(talk.fields(served, config)))
     }
 }
 
