@@ -16,6 +16,7 @@ use crate::bot::{Chat, State};
 use crate::dots;
 use crate::editor::Editor;
 use crate::link::{self, Link};
+use crate::seat::Seat;
 use crate::wire::Refusal;
 
 const PAGE: Color = Color::Rgb(0x09, 0x09, 0x0b);
@@ -547,12 +548,14 @@ fn tasks(
         Span::styled(name.to_owned(), style)
     };
     let mut line = vec![
-        tab("未完了", !list.closed),
+        tab("未完了", list.query.tab == view::Tab::Open),
         Span::raw("  "),
-        tab("完了", list.closed),
+        tab("完了", list.query.tab == view::Tab::Closed),
+        Span::raw("  "),
+        tab("担当外", list.query.tab == view::Tab::Others),
     ];
-    if !list.query.is_empty() {
-        line.push(Span::styled(format!("  検索: {}", list.query), ink(GOLD)));
+    if !list.query.q.is_empty() {
+        line.push(Span::styled(format!("  検索: {}", list.query.q), ink(GOLD)));
     }
     put(frame, head, Line::from(line));
     if list.typing != Typing::None {
@@ -788,9 +791,9 @@ fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
     }
 }
 
-fn provider_of(app: &App) -> String {
-    let model = app.setting("ai.model");
-    malakt_ai::provider::display_name(&model)
+fn model_of(app: &App, chat: &Chat) -> String {
+    let seat = Seat::of_chat(&app.store, &chat.bot, &chat.saved);
+    malakt_ai::provider::display_name(&seat.model)
 }
 
 fn talk(
@@ -830,7 +833,7 @@ fn talk(
             put(
                 frame,
                 row(beside, 1),
-                Line::styled(provider_of(app), ink(MUTED)),
+                Line::styled(model_of(app, chat), ink(MUTED)),
             );
             body.y += 4;
             body.height -= 4;
@@ -957,7 +960,13 @@ fn settings(
             None => {
                 let asking = *key == crate::head::SETTING && app.choosing_head;
                 let color = if asking { GOLD } else { MUTED };
-                put(frame, right, Line::styled(app.setting(key), ink(color)));
+                let shown = match (*key, app.ai_bot()) {
+                    ("ai.provider" | "ai.model", Some(bot)) => {
+                        format!("{} · {}", app.setting(key), bot.name)
+                    }
+                    _ => app.setting(key),
+                };
+                put(frame, right, Line::styled(shown, ink(color)));
             }
         }
     }
@@ -1040,7 +1049,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("Enter", "詳細"),
                 ("/", "検索"),
                 ("o", "アプリで開く"),
-                ("Tab", "未完了・完了"),
+                ("Tab", "未完了・完了・担当外"),
             ],
             Some(Pane::Bot { link: Some(_), .. }) => &[
                 ("Enter", "リンクを開く"),

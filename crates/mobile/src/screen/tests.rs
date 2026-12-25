@@ -350,6 +350,24 @@ fn comments_are_written_pinned_and_resolved_on_the_task() {
 }
 
 #[test]
+fn a_comment_that_names_a_bot_calls_it_with_or_without_a_change_of_the_status() {
+    let mut s = store();
+    let bot = s.create_ai_bot("m2c7yd", "").unwrap().id;
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    let body = "@m2c7yd 名前はまだ無い。";
+    for ask in [
+        json!({"act":"comment","id":id,"body":body}),
+        json!({"act":"comment","id":id,"body":body,"status":"completed"}),
+        json!({"act":"status","id":id,"body":body,"status":"needs_action"}),
+    ] {
+        let said = act(&mut s, ask);
+        assert_eq!(said["calls"], json!([bot]));
+        let made = s.comment(said["id"].as_str().unwrap()).unwrap();
+        assert_eq!((made.body.as_str(), made.task_id), (body, id.clone()));
+    }
+}
+
+#[test]
 fn a_task_moves_between_workspaces_and_shows_in_the_linked_one() {
     let mut s = store();
     let from = s.create_workspace(None, "q7xk2m").unwrap().id;
@@ -1490,6 +1508,27 @@ fn a_notice_without_a_rule_makes_the_rule_of_its_app() {
     send(json!({"op":"native","action":"incoming","command":"rule","values":{"id":row["id"]}}));
     assert_eq!(send(caught)["rows"][0]["rule"], "c77xj9");
     assert_eq!(send(capture)["changed"], true);
+}
+
+#[test]
+fn every_notice_without_a_rule_stays_in_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = crate::Client::open(dir.path().join("k92cvb")).unwrap();
+    m.store
+        .set_setting(malakt_core::catch::BROWSER_SETTING, Some("1"))
+        .unwrap();
+    let mut send =
+        |ask: Value| -> Value { serde_json::from_str(&m.call(&ask.to_string())).unwrap() };
+    for n in 1..=25 {
+        let told = send(
+            json!({"op":"native","action":"incoming","command":"capture","values":{
+                "source":"browser","app":"c77xj9","title":"d4v4w5","body":n.to_string()
+            }}),
+        );
+        assert_eq!(told["missed"], true);
+        let shown = send(json!({"op":"screen","view":"caught"}));
+        assert_eq!(shown["rows"].as_array().unwrap().len(), n);
+    }
 }
 
 #[test]

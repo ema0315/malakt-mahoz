@@ -195,9 +195,10 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
     }
 
     func say(_ path: String, _ text: String) async throws -> String {
+        let home = m.profile
         let kept = m.drafts[directKey]
-        let said = try await m.send(native("page_say", ["host": shown?.text("host"), "at": path, "text": text, "draft": kept.isEmpty ? nil : try parsed(kept)]))
-        if said["draft"] != nil, !left { m.drafts[directKey] = (said["draft"] as? Record).map(line) ?? "" }
+        let said = try await m.send(native("page_say", ["host": shown?.text("host"), "at": path, "text": text, "draft": kept.isEmpty ? nil : try parsed(kept)]), home)
+        if said["draft"] != nil, !left { try m.keepDraft(home, directKey, (said["draft"] as? Record).map(line) ?? "") }
         if said["copy"] != nil { m.copy(said.text("copy"), "コピーしました。") }
         if said.flag("wrote") {
             quiet = said.flag("quiet")
@@ -211,7 +212,10 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
         m.run { [self] in
             if sends(text) {
                 try await m.traffic(id).hear(text) { web.evaluateJavaScript($0) }
-            } else { web.evaluateJavaScript(try await say(path, text)) }
+            } else {
+                let script = try await say(path, text)
+                web.evaluateJavaScript(script, completionHandler: nil)
+            }
         }
     }
 

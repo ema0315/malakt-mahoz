@@ -407,8 +407,9 @@ impl Action {
             Self::Home => {
                 let now = view::now();
                 if !on_desktop() {
-                    s.sweep_repeats(&now)?;
-                    s.sweep_schedules(&now)?;
+                    if let Some(error) = s.make_due_tasks(&now).error {
+                        return Err(invalid(&error).into());
+                    }
                 }
                 let tasks: Vec<_> = s
                     .tasks(Scope::All, &TaskFilter::default())?

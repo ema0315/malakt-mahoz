@@ -338,6 +338,20 @@ open class NativeTest {
         capture("quote")
     }
 
+    @Test fun romajiSuggestsABotWithAKanaName() {
+        val bot = change("new_bot").text("id")
+        change("rename_bot", "id" to bot, "text" to "えて")
+        val task = write(CAT)
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        type("composer", "@e")
+        capture("mention")
+        tap("mention:えて")
+        assertEquals("@えて ", m.drafts["comment:$task"])
+    }
+
     @Test fun aTaskOpensATerminalOfItsOwn() {
         val task = write(CAT)
         on {
@@ -1924,6 +1938,18 @@ open class NativeTest {
         assertEquals(1, asked)
     }
 
+    @Test fun aDraftStaysInTheProfileItWasWrittenIn() {
+        val left = "direct:w6jt3p"
+        val other = "direct:k92cvb"
+        on { drafts[other] = NAMELESS }
+        on { addProfile() }
+        on { keepDraft(mine, left, CAT) }
+        assertEquals("", m.drafts[left])
+        on { selectProfile(mine) }
+        until { m.profile == mine && m.drafts[left] == CAT }
+        assertEquals(NAMELESS, m.drafts[other])
+    }
+
     @Test fun dueTasksHaveAlarmsWhileTheyAreOn() {
         val alarms = app.getSharedPreferences("alerts", 0)
         val task = write(CAT)
@@ -2022,6 +2048,13 @@ open class NativeTest {
         tap("表示テーマ")
         tap("menu:装飾を標準に戻す")
         until { ask(native("clock")).obj("style").text("back").isEmpty() }
+    }
+
+    @Test fun clocksThatEndTogetherSoundTogether() {
+        val owners = listOf("timer", "pomodoro")
+        for (owner in owners) ask(edit("clock_style", "owner" to owner, "set" to json("sound" to "plugin:studio/bell")))
+        ui.runOnUiThread { for (owner in owners) Chime.ring(m, json("owner" to owner, "field" to "sound")) }
+        until { owners.all { Chime.players[it]?.isPlaying == true } }
     }
 
     @Test fun aTimerThatEndsOnAnotherPageLeavesItsNotice() {

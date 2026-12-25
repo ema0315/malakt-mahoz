@@ -10,9 +10,7 @@ pub struct Db {
     gate: lock::Gate,
     marked: Option<bool>,
     pub last_input: i64,
-    pub next_alert: Option<i64>,
-    next_expiry: Option<i64>,
-    alerts_swept: Option<(u64, malakt_core::notice::AlertBasis, String)>,
+    pulse: malakt_core::pulse::Pulse,
     pub repeat_error: Option<String>,
     pub pr_error: Option<(u64, String)>,
     remote: bool,
@@ -112,8 +110,6 @@ impl crate::ipc::Shared for Db {
 #[cfg(test)]
 const OPEN_MARK_EVERY: i64 = lock::MARK_EVERY;
 
-const EXPIRE_EVERY: i64 = 60 * 60;
-
 const OWN_PROCESS: u64 = 0;
 
 pub fn unix_now() -> i64 {
@@ -154,9 +150,7 @@ impl Db {
             gate,
             marked: None,
             last_input: unix_now(),
-            next_alert: None,
-            next_expiry: None,
-            alerts_swept: None,
+            pulse: Default::default(),
             repeat_error: None,
             pr_error: None,
             remote: false,
@@ -184,30 +178,18 @@ impl Db {
     }
 
     pub fn sweep_repeats(&mut self, now: &str) -> bool {
-        let mut made = false;
-        let mut errors = Vec::new();
-        match self.store.sweep_repeats(now) {
-            Ok(ids) => made |= !ids.is_empty(),
-            Err(error) => errors.push(format!("繰り返しの次の回を作れませんでした: {error}")),
-        }
-        match self.store.sweep_schedules(now) {
-            Ok(ids) => made |= !ids.is_empty(),
-            Err(error) => errors.push(format!("定時タスクのタスクを作れませんでした: {error}")),
-        }
-        let error = (!errors.is_empty()).then(|| errors.join("\n"));
-        let changed = self.repeat_error != error;
-        self.repeat_error = error;
-        made || changed
+        let made = self.store.make_due_tasks(now);
+        let changed = self.repeat_error != made.error;
+        self.repeat_error = made.error;
+        !made.tasks.is_empty() || changed
     }
 
     pub fn expire_notices(&mut self, now: i64) -> bool {
-        if self.remote || self.next_expiry.is_some_and(|at| now < at) {
-            return false;
-        }
-        let expiry = self.store.expire_notices(now);
-        let next = expiry.as_ref().map_or(now, |expiry| expiry.next);
-        self.next_expiry = Some(next.max(now + EXPIRE_EVERY));
-        expiry.is_ok_and(|expiry| expiry.deleted > 0)
+        !self.remote
+            && self
+                .pulse
+                .expire(&mut self.store, now)
+                .is_ok_and(|deleted| deleted > 0)
     }
 
     pub fn idle_lock_due(&self, now: i64) -> bool {
@@ -268,42 +250,8 @@ impl Db {
         turned
     }
 
-    fn sweep_due_alerts(&mut self, now: i64) -> malakt_core::Result<malakt_core::notice::Sweep> {
-        let basis = self.store.due_alert_basis()?;
-        let day = malakt_core::view::today();
-        let since = self.alerts_swept.as_ref().map_or(0, |swept| swept.0);
-        let (version, changes) = self.store.task_changes(since)?;
-        let same = self
-            .alerts_swept
-            .as_ref()
-            .is_some_and(|swept| swept.1 == basis && swept.2 == day);
-        let due = self.next_alert.is_some_and(|at| now >= at);
-        let sweep = match changes {
-            malakt_core::Changes::Tasks(tasks) if same && !due => {
-                let mut sweep = if tasks.is_empty() {
-                    malakt_core::notice::Sweep::default()
-                } else {
-                    self.store.sweep_due_alerts_of(now, &tasks)?
-                };
-                sweep.next = match (sweep.next, self.next_alert) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                };
-                sweep
-            }
-            _ => self.store.sweep_due_alerts(now)?,
-        };
-        self.alerts_swept = Some((version, basis, day));
-        Ok(sweep)
-    }
-
     pub fn take_notices(&mut self, now: i64) -> (Vec<malakt_core::notice::Notice>, bool) {
-        let sweep = self.sweep_due_alerts(now).unwrap_or_else(|_| {
-            self.alerts_swept = None;
-            Default::default()
-        });
-        self.next_alert = sweep.next;
-        let made = sweep.made;
+        let made = self.pulse.alerts(&mut self.store, now).unwrap_or_default();
         let pending = self.store.undelivered_notices().unwrap_or_default();
         if !pending.is_empty() {
             let ids: Vec<_> = pending.iter().map(|n| n.id.clone()).collect();
@@ -542,7 +490,7 @@ pub fn watch(cx: &mut App) {
                 lock_if_idle(unix_now(), cx);
                 let outside = shared(cx).update(cx, |db, cx| {
                     db.sync_open_mark(unix_now());
-                    let alert_due = db.next_alert.is_some_and(|at| unix_now() >= at);
+                    let alert_due = db.pulse.alert_due(unix_now());
                     let repeated = !db.remote && db.sweep_repeats(&malakt_core::view::now());
                     let expired = db.expire_notices(unix_now());
                     let outside = db.changed_outside();
@@ -633,7 +581,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(notified.get(), 0);
         cx.update(|cx| {
-            super::shared(cx).update(cx, |db, _| db.next_alert = Some(super::unix_now()))
+            super::shared(cx).update(cx, |db, _| db.pulse.next_alert = Some(super::unix_now()))
         });
         cx.executor().advance_clock(super::WATCH_EVERY);
         cx.run_until_parked();
@@ -674,17 +622,17 @@ mod tests {
                 .collect()
         };
         assert!(told(&mut db, noon).is_empty());
-        assert_eq!(db.next_alert, None);
+        assert_eq!(db.pulse.next_alert, None);
         let evening = due(&mut db.store, "2026-12-24 18:00");
         assert_eq!(told(&mut db, noon), std::slice::from_ref(&evening));
-        assert_eq!(db.next_alert, Some(at("2026-12-24 18:00")));
+        assert_eq!(db.pulse.next_alert, Some(at("2026-12-24 18:00")));
         let mut outside = Store::open(&path).unwrap();
         let afternoon = due(&mut outside, "2026-12-24 15:00");
         assert_eq!(told(&mut db, noon), std::slice::from_ref(&afternoon));
-        assert_eq!(db.next_alert, Some(at("2026-12-24 15:00")));
+        assert_eq!(db.pulse.next_alert, Some(at("2026-12-24 15:00")));
         assert!(told(&mut db, noon).is_empty());
         assert_eq!(told(&mut db, at("2026-12-24 15:00")), [afternoon]);
-        assert_eq!(db.next_alert, Some(at("2026-12-24 18:00")));
+        assert_eq!(db.pulse.next_alert, Some(at("2026-12-24 18:00")));
         db.store.set_due_alert_timed(&[0, 360, 1440]).unwrap();
         assert_eq!(told(&mut db, at("2026-12-24 15:00")), [evening]);
     }
@@ -699,16 +647,19 @@ mod tests {
             .unwrap();
         let mut db = Db::new(store, true);
         assert!(!db.expire_notices(now + week - 10));
-        assert_eq!(db.next_expiry, Some(now + week - 10 + super::EXPIRE_EVERY));
+        assert_eq!(
+            db.pulse.next_expiry,
+            Some(now + week - 10 + malakt_core::pulse::EXPIRE_EVERY)
+        );
         assert!(!db.expire_notices(now + week + 1));
         assert_eq!(db.store.notices(10).unwrap().len(), 1);
-        let later = now + week + super::EXPIRE_EVERY;
+        let later = now + week + malakt_core::pulse::EXPIRE_EVERY;
         assert!(db.expire_notices(later));
         assert!(db.store.notices(10).unwrap().is_empty());
-        assert_eq!(db.next_expiry, Some(later + week));
+        assert_eq!(db.pulse.next_expiry, Some(later + week));
 
         db.remote = true;
-        db.next_expiry = None;
+        db.pulse.next_expiry = None;
         db.store
             .add_bot_check_in_notice("q7xk2mvp", "", "c4wn8rtd", "v5hd3ylz")
             .unwrap();

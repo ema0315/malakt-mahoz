@@ -404,6 +404,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(saved["comment:" + task] == "k92cvb", "saved comment")
         try saved.load("r95v4f")
         check(saved["comment:" + task].isEmpty, "comment of another profile")
+        let bot = try await act("new_bot").selfID
+        try await act("rename_bot", ["id": bot, "text": "えて"])
+        try await m.load()
+        await enter("composer", "@e")
+        await tap("mention:えて")
+        await wait("bot found by romaji") { typed("composer") == "@えて " }
+        try await act("delete_bot", ["id": bot])
+        try await m.load()
         await enter("composer", "")
         await tap("detail-close")
     }
@@ -1198,6 +1206,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("clock-toggle")
             await wait("paused \(name)") { await !clock().flag(flag) }
         }
+        let owners = ["timer", "pomodoro"]
+        for owner in owners { try await act("clock_style", ["owner": owner, "set": ["sound": "plugin:studio/bell"]]) }
+        for owner in owners { Chime.ring(m, ["owner": owner, "field": "sound"]) }
+        await wait("sounds of both clocks at once") { owners.allSatisfy { Chime.players[$0]?.isPlaying == true } }
+        for owner in owners { try await act("clock_style", ["owner": owner, "set": ["sound": ""]]) }
     }
 
     private func chat() async throws {
@@ -1827,9 +1840,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("confirm")
         await wait("removed profile") { m.profile == "data" && m.profiles[far] == nil }
         check(!FileManager.default.fileExists(atPath: Folder.documents.appendingPathComponent(far + ".sqlite3").path), "files of the removed profile")
+        let left = "direct:w6jt3p"
+        let other = "direct:k92cvb"
+        try m.keepDraft(key, other, third)
+        try m.keepDraft(key, left, first)
+        check(m.drafts[left].isEmpty, "draft of another profile")
         try await m.change(key, m.profiles[key] ?? "")
         m.verified()
         await wait("own profile", 30) { m.profile == key && !m.locked && m.shell.rows("workspaces").first?.selfID == space }
+        check(m.drafts[left] == first && m.drafts[other] == third, "drafts in the profile they were written in")
+        m.drafts[left] = ""
+        m.drafts[other] = ""
     }
 
     private func pcs() async throws {
@@ -2101,10 +2122,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("setting for notices of pages") { m.base.obj("jobs").text("notices").contains("const ON = true;") }
         check(button("switch:AiCatchOs") == nil, "notices of other apps")
         try await ring("q5m38g.example", true)
+        await wait("notice without a rule") { (try? await m.read(screen("caught")).rows("rows").first?.text("title")) == first }
         try await ring("q7xk2mvp.example", true)
-        await wait("caught notice") { (try? await m.read(screen("caught")).rows("rows").first?.text("title")) == first }
-        check(try await m.read(screen("caught")).rows("rows").count == 1, "notice of a frame in the page")
-        guard let caught = try await m.read(screen("caught")).rows("rows").first?.selfID else { throw Failure("caught") }
+        await wait("caught notice") { (try? await m.read(screen("caught")).rows("rows").contains { $0.flag("held") && $0.text("title") == first }) == true }
+        check(try await m.read(screen("caught")).rows("rows").count == 2, "notice of a frame in the page")
+        guard let caught = try await m.read(screen("caught")).rows("rows").first(where: { $0.flag("held") })?.selfID else { throw Failure("caught") }
         await tap("caught:" + caught)
         let draft = Talk.draftKey(m.base.text("mainBotId"), "")
         await wait("answer to the notice") { m.window.place.kind == "bot" && m.drafts[draft].contains(first) }

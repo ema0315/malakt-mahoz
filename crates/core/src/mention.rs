@@ -42,30 +42,41 @@ pub fn spans(body: &str, names: &[&str]) -> Vec<(std::ops::Range<usize>, usize)>
         .collect()
 }
 
-pub fn pending(text: &str) -> Option<&str> {
-    let at = text.rfind('@')?;
-    let query = &text[at + 1..];
+pub fn pending(text: &str) -> Option<(usize, &str)> {
+    let (at, sign) = text.rmatch_indices(['@', '＠']).next()?;
+    let query = &text[at + sign.len()..];
     let starts_word = text[..at]
         .chars()
         .next_back()
-        .is_none_or(|c| c.is_whitespace());
-    (starts_word && !query.chars().any(char::is_whitespace)).then_some(query)
+        .is_none_or(|c| c.is_whitespace() || "（(、。".contains(c));
+    (starts_word && !query.chars().any(char::is_whitespace)).then_some((at, query))
 }
 
-pub fn candidates<'a>(query: &str, people: &'a [Person]) -> Vec<&'a Person> {
-    let query = query.to_lowercase();
-    let mut hits: Vec<&Person> = people.iter().filter(|p| matches(&query, &p.name)).collect();
-    hits.sort_by(|a, b| a.name.cmp(&b.name));
-    hits
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Named<'a> {
+    Person(&'a str),
+    Bot(&'a str),
 }
 
-pub fn complete(text: &str, person: &Person) -> String {
-    complete_name(text, &person.name)
+pub fn candidates(text: &str, names: &[Named<'_>]) -> Vec<usize> {
+    let Some((_, query)) = pending(text) else {
+        return Vec::new();
+    };
+    let mut hits: Vec<(Option<&str>, usize)> = names
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, named)| match named {
+            Named::Person(name) => matches(query, name).then_some((Some(*name), ix)),
+            Named::Bot(name) => matches(query, name).then_some((None, ix)),
+        })
+        .collect();
+    hits.sort_by_key(|(person, _)| (person.is_none(), *person));
+    hits.into_iter().map(|(_, ix)| ix).collect()
 }
 
-pub fn complete_name(text: &str, name: &str) -> String {
-    match text.rfind('@') {
-        Some(at) => format!("{}@{} ", &text[..at], handle(name)),
+pub fn complete(text: &str, name: &str) -> String {
+    match pending(text) {
+        Some((at, _)) => format!("{}@{} ", &text[..at], handle(name)),
         None => text.to_owned(),
     }
 }
@@ -264,32 +275,42 @@ mod tests {
 
     #[test]
     fn pending_mention_at_the_end() {
-        assert_eq!(pending("確認 @見当"), Some("見当"));
-        assert_eq!(pending("@"), Some(""));
+        assert_eq!(pending("確認 @見当"), Some((7, "見当")));
+        assert_eq!(pending("@"), Some((0, "")));
+        assert_eq!(pending("（＠e"), Some((3, "e")));
+        assert_eq!(pending("見当、@e"), Some((9, "e")));
         assert_eq!(pending("確認 @zcqb7stw お願い"), None);
         assert_eq!(pending("a@b"), None);
         assert_eq!(pending("なし"), None);
     }
 
     #[test]
-    fn candidates_match_by_prefix() {
-        let people = people();
-        let names = |q| {
-            candidates(q, &people)
-                .into_iter()
-                .map(|p| p.name.as_str())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(names("zcq"), ["zcqb7stw", "zcqb7stw n3vypxli"]);
-        assert_eq!(names("epj"), ["Epjomkef"]);
-        assert_eq!(names("").len(), 3);
-        assert!(names("mjq").is_empty());
+    fn candidates_list_people_by_name_and_then_bots() {
+        use super::Named::{Bot, Person};
+        let names = [
+            Bot("えて"),
+            Person("zcqb7stw n3vypxli"),
+            Person("zcqb7stw"),
+            Person("Epjomkef"),
+            Bot("AI bot"),
+        ];
+        assert_eq!(candidates("@", &names), [3, 2, 1, 0, 4]);
+        assert_eq!(candidates("見当 @zcq", &names), [2, 1]);
+        for text in ["@e", "@E", "＠e", "見当、@e"] {
+            assert_eq!(candidates(text, &names), [3, 0], "{text}");
+        }
+        assert_eq!(candidates("@エ", &names), [3, 0]);
+        assert!(candidates("@mjq", &names).is_empty());
+        assert!(candidates("見当", &names).is_empty());
     }
 
     #[test]
     fn complete_replaces_the_pending_part() {
-        let people = people();
-        assert_eq!(complete("確認 @さ", &people[1]), "確認 @zcqb7stwn3vypxli ");
-        assert_eq!(complete("なし", &people[0]), "なし");
+        assert_eq!(
+            complete("確認 @さ", "zcqb7stw n3vypxli"),
+            "確認 @zcqb7stwn3vypxli "
+        );
+        assert_eq!(complete("見当、＠e", "えて"), "見当、@えて ");
+        assert_eq!(complete("なし", "えて"), "なし");
     }
 }

@@ -1,0 +1,473 @@
+use malakt_core::Store;
+use serde_json::Value;
+
+use crate::api::{self, Group};
+use crate::tools::{expand_dir, person_by_id, short, RUN_AGENT, RUN_AGENTS, RUN_SHELL, TERMINAL};
+
+pub const GH: &str = "gh";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Run {
+    pub automatic: bool,
+    pub instructed: bool,
+    pub caught: bool,
+    pub parallel: bool,
+    pub read_only: bool,
+    pub auto_run: bool,
+    pub strict: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Call<'a> {
+    pub name: &'a str,
+    pub args: &'a Value,
+    pub plugin_reads: Option<bool>,
+    pub borrows: bool,
+    pub relayed: bool,
+    pub always: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Run,
+    Ask,
+    Refuse(&'static str),
+}
+
+pub fn asks(name: &str, args: &Value) -> bool {
+    match name {
+        GH => true,
+        "export_data" => export_path(args).is_ok_and(|p| p.exists()),
+        "set_ai_settings" => args.get("auto_run").and_then(Value::as_bool) == Some(true),
+        TERMINAL => matches!(action(args), "open" | "send"),
+        _ => api::tools()
+            .iter()
+            .any(|t| t.group != Group::Mcp && t.name == name && t.confirm),
+    }
+}
+
+pub fn removes(name: &str) -> bool {
+    name.starts_with("delete_")
+        || matches!(
+            name,
+            "revoke_tickets" | "restore_default_ai_skills" | "forget_for_bot"
+        )
+}
+
+pub fn reads(name: &str) -> bool {
+    name.starts_with("list_") || name.starts_with("get_")
+}
+
+pub fn judge(run: Run, call: Call) -> Verdict {
+    let Call { name, args, .. } = call;
+    let nobody = run.automatic || run.instructed;
+    if run.read_only && !reads(name) && call.plugin_reads != Some(true) {
+        return Verdict::Refuse("毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください");
+    }
+    if run.automatic && !run.instructed && api::tool(Group::App, name).is_some() {
+        return Verdict::Refuse("アプリが自動で始めた実行からは、画面と設定は変えられません");
+    }
+    if call.borrows && (nobody || call.relayed) {
+        return Verdict::Refuse("ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください");
+    }
+    let asks = asks(name, args) || call.borrows || (run.strict && removes(name));
+    if !asks {
+        return Verdict::Run;
+    }
+    let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL) && !call.borrows;
+    if works && run.strict && nobody && !run.auto_run {
+        return Verdict::Refuse(
+            "オート実行がオフなので、ユーザーが見ていない実行ではコマンドを使えません",
+        );
+    }
+    if works && (run.instructed || (run.parallel && !run.strict)) {
+        return Verdict::Run;
+    }
+    if nobody {
+        return Verdict::Refuse(if run.instructed {
+            "定期実行とルーティンからは、削除と取り込みはできません"
+        } else if run.caught {
+            "外部通知からの実行では、削除とコマンドの実行はできません"
+        } else {
+            "定期チェックからは、タスクの削除とコマンドの実行はできません"
+        });
+    }
+    if !call.borrows && (run.auto_run || call.always) {
+        return Verdict::Run;
+    }
+    Verdict::Ask
+}
+
+fn action(args: &Value) -> &str {
+    args.get("action").and_then(Value::as_str).unwrap_or("")
+}
+
+pub fn question(store: &Store, name: &str, args: &Value, shell: &str) -> String {
+    match name {
+        "delete_task" => {
+            let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
+            match store.task(id) {
+                Ok(task) => format!("タスク「{}」を削除します。元に戻せません。", task.title),
+                Err(_) => format!("タスク（ID: {id}）を削除します。元に戻せません。"),
+            }
+        }
+        "delete_workspace" => {
+            let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
+            match store.workspace(id) {
+                Ok(w) => format!(
+                    "ワークスペース「{}」を、サブワークスペースとタスクごと削除します。元に戻せません。",
+                    w.name
+                ),
+                Err(_) => format!("ワークスペース（ID: {id}）を削除します。元に戻せません。"),
+            }
+        }
+        "delete_person" => {
+            let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
+            match person_by_id(store, id) {
+                Ok(p) => format!("担当者「{}」を削除します。元に戻せません。", p.name),
+                Err(_) => format!("担当者（ID: {id}）を削除します。元に戻せません。"),
+            }
+        }
+        "delete_comment" => {
+            let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
+            match store.comment(id) {
+                Ok(c) => format!(
+                    "コメント「{}」を削除します。元に戻せません。",
+                    short(&c.body, 40)
+                ),
+                Err(_) => format!("コメント（ID: {id}）を削除します。元に戻せません。"),
+            }
+        }
+        "delete_attachment" => {
+            let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
+            match store.attachment(id) {
+                Ok(a) => format!("添付「{}」を削除します。元に戻せません。", a.name),
+                Err(_) => format!("添付（ID: {id}）を削除します。元に戻せません。"),
+            }
+        }
+        "revoke_tickets" => {
+            let id = args
+                .get("task_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match store.task(id) {
+                Ok(t) => format!(
+                    "タスク「{}」の、使われていない完了チケットをすべて取り消します。元に戻せません。",
+                    t.title
+                ),
+                Err(_) => format!("タスク（ID: {id}）の完了チケットを取り消します。元に戻せません。"),
+            }
+        }
+        RUN_SHELL => {
+            let command = args
+                .get("command")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            format!("次のコマンドを {} で実行します。\n{command}", shell)
+        }
+        #[cfg(feature = "desktop")]
+        RUN_AGENT => {
+            let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+            let name =
+                crate::agent::Cli::from_key(text("agent")).map_or(text("agent"), |c| c.label());
+            let mut lines = format!("{name} に {} で次の作業を頼みます。", shell);
+            for (label, value) in [("フォルダー", text("dir")), ("オプション", text("options"))]
+            {
+                if !value.trim().is_empty() {
+                    lines.push_str(&format!("\n{label}: {}", value.trim()));
+                }
+            }
+            if !text("session_id").is_empty() {
+                lines.push_str("\n前の会話の続きです。");
+            }
+            format!("{lines}\n{}", text("prompt"))
+        }
+        #[cfg(feature = "desktop")]
+        RUN_AGENTS => match crate::agent::jobs(args) {
+            Ok(jobs) => {
+                let mut lines = format!(
+                    "{} 件の作業を、エージェントに {} で並列に頼みます。",
+                    jobs.len(),
+                    shell
+                );
+                for job in &jobs {
+                    lines.push_str(&format!("\n・{}（{}）", job.title, job.cli.label()));
+                }
+                let new = jobs.iter().filter(|j| j.task_id.is_none()).count();
+                if new > 0 {
+                    lines.push_str(&format!("\nタスクを {new} 件作ります。"));
+                }
+                lines.push_str("\n結果は、それぞれのタスクのコメントに書きます。");
+                lines
+            }
+            Err(_) => "いくつかの作業を、エージェントに並列で頼みます。".to_owned(),
+        },
+        other => app_question(other, args),
+    }
+}
+
+pub fn app_question(name: &str, args: &Value) -> String {
+    let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+    match name {
+        "delete_theme" => format!("テーマ「{}」を削除します。元に戻せません。", arg("name")),
+        "import_data" => format!(
+            "{} を取り込みます。ID が同じタスクなどは、ファイルの中身で上書きされます。",
+            arg("path")
+        ),
+        "export_data" => format!(
+            "{} を上書きします。",
+            export_path(args).map_or_else(|e| e, |p| p.display().to_string())
+        ),
+        "set_ai_settings" => {
+            "オート実行をオンにします。オンの間、コマンドの実行と削除を確認なしで行います。".into()
+        }
+        other if removes(other) => {
+            let about = api::tools().iter().find(|t| t.name == other);
+            let about = about.and_then(|t| t.description.split('。').next());
+            format!("{}。", about.unwrap_or(other))
+        }
+        other => format!("{other} を実行します。"),
+    }
+}
+
+pub fn terminal_question(args: &Value, typed: &str, lent: Option<&str>) -> String {
+    let lend = lent.map(|label| {
+        format!("ユーザーが開いたターミナル「{label}」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。")
+    });
+    let command = args.get("command").and_then(Value::as_str);
+    let does = match action(args) {
+        "open" => Some(match command.filter(|c| !c.is_empty()) {
+            Some(command) => format!("ターミナルを開いて実行します: {command}"),
+            None => "ターミナルを開きます。".to_owned(),
+        }),
+        "send" => Some(format!("ターミナルに入力します: {typed}")),
+        _ => None,
+    };
+    lend.into_iter().chain(does).collect::<Vec<_>>().join("\n")
+}
+
+pub fn export_path(args: &Value) -> Result<std::path::PathBuf, String> {
+    match args.get("path").and_then(Value::as_str).map(str::trim) {
+        Some(path) if !path.is_empty() => {
+            let path = expand_dir(path);
+            if path.is_dir() {
+                Ok(path.join(default_export_name()))
+            } else {
+                Ok(path)
+            }
+        }
+        _ => Ok(dirs::document_dir()
+            .or_else(dirs::home_dir)
+            .ok_or("書き出す場所が決まりません。path を渡してください")?
+            .join(default_export_name())),
+    }
+}
+
+fn default_export_name() -> String {
+    format!("malakt-mahoz-{}.zip", malakt_core::view::today())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn call<'a>(name: &'a str, args: &'a Value) -> Call<'a> {
+        Call {
+            name,
+            args,
+            plugin_reads: None,
+            borrows: false,
+            relayed: false,
+            always: false,
+        }
+    }
+
+    fn refused(verdict: Verdict) -> &'static str {
+        match verdict {
+            Verdict::Refuse(why) => why,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    const PC_ASKS: [&str; 11] = [
+        "delete_task",
+        "delete_workspace",
+        "delete_person",
+        "delete_comment",
+        "delete_attachment",
+        "revoke_tickets",
+        "run_shell",
+        "run_agent",
+        "run_agents",
+        "import_data",
+        "delete_theme",
+    ];
+
+    #[test]
+    fn the_operations_that_ask_on_the_pc_still_ask() {
+        let args = json!({});
+        let mut asking: Vec<_> = api::tools()
+            .iter()
+            .filter(|t| t.group != Group::Mcp)
+            .map(|t| t.name)
+            .filter(|name| judge(Run::default(), call(name, &args)) == Verdict::Ask)
+            .collect();
+        asking.sort_unstable();
+        let mut expected = PC_ASKS.to_vec();
+        expected.sort_unstable();
+        assert_eq!(asking, expected);
+        for action in ["open", "send"] {
+            let args = json!({"action": action});
+            assert_eq!(judge(Run::default(), call(TERMINAL, &args)), Verdict::Ask);
+        }
+        for action in ["read", "list", "close"] {
+            assert!(!asks(TERMINAL, &json!({"action": action})), "{action}");
+        }
+        assert!(asks("set_ai_settings", &json!({"auto_run": true})));
+        assert!(!asks("set_ai_settings", &json!({"auto_run": false})));
+    }
+
+    #[test]
+    fn the_operations_that_ask_on_the_phone_still_ask() {
+        let phone = Run {
+            strict: true,
+            ..Run::default()
+        };
+        let args = json!({});
+        let removing = [
+            "delete_task",
+            "delete_workspace",
+            "delete_person",
+            "delete_comment",
+            "delete_attachment",
+            "delete_artifact",
+            "delete_ai_bot",
+            "delete_ai_skill",
+            "delete_schedule",
+            "delete_routine",
+            "delete_catch_rule",
+            "delete_theme",
+            "revoke_tickets",
+            "restore_default_ai_skills",
+            "forget_for_bot",
+            RUN_SHELL,
+            GH,
+        ];
+        for name in removing {
+            assert_eq!(judge(phone, call(name, &args)), Verdict::Ask, "{name}");
+        }
+        for name in ["create_task", "update_task", "add_comment"] {
+            assert_eq!(judge(phone, call(name, &args)), Verdict::Run, "{name}");
+        }
+        let on = json!({"auto_run": true});
+        assert_eq!(judge(phone, call("set_ai_settings", &on)), Verdict::Ask);
+        let away = Run {
+            instructed: true,
+            ..phone
+        };
+        assert!(refused(judge(away, call(RUN_SHELL, &args))).contains("オート実行がオフ"));
+        let auto = Run {
+            auto_run: true,
+            ..away
+        };
+        assert_eq!(judge(auto, call(RUN_SHELL, &args)), Verdict::Run);
+    }
+
+    #[test]
+    fn auto_run_and_an_allowed_tool_go_without_asking_but_a_borrowed_terminal_asks() {
+        let auto = Run {
+            auto_run: true,
+            ..Run::default()
+        };
+        let args = json!({"action": "send", "id": 7});
+        assert_eq!(judge(auto, call("delete_task", &args)), Verdict::Run);
+        let mut one = call(TERMINAL, &args);
+        one.always = true;
+        assert_eq!(judge(Run::default(), one), Verdict::Run);
+        one.borrows = true;
+        assert_eq!(judge(auto, one), Verdict::Ask);
+        one.relayed = true;
+        assert!(refused(judge(auto, one)).contains("ユーザーが開いたターミナル"));
+        let read = json!({"action": "read", "id": 7});
+        let mut one = call(TERMINAL, &read);
+        one.borrows = true;
+        assert_eq!(judge(Run::default(), one), Verdict::Ask);
+    }
+
+    #[test]
+    fn a_run_nobody_watches_is_refused_what_it_cannot_ask() {
+        let args = json!({});
+        let auto = Run {
+            automatic: true,
+            auto_run: true,
+            ..Run::default()
+        };
+        assert!(refused(judge(auto, call("delete_task", &args))).contains("定期チェック"));
+        assert!(refused(judge(auto, call(RUN_SHELL, &args))).contains("定期チェック"));
+        assert!(refused(judge(auto, call("set_appearance", &args))).contains("画面と設定"));
+        assert_eq!(judge(auto, call("update_task", &args)), Verdict::Run);
+        let caught = Run {
+            caught: true,
+            ..auto
+        };
+        assert!(refused(judge(caught, call(RUN_SHELL, &args))).contains("外部通知"));
+        let routine = Run {
+            instructed: true,
+            ..Run::default()
+        };
+        assert_eq!(judge(routine, call(RUN_SHELL, &args)), Verdict::Run);
+        assert_eq!(judge(routine, call("set_appearance", &args)), Verdict::Run);
+        assert!(refused(judge(routine, call("delete_task", &args))).contains("ルーティン"));
+    }
+
+    #[test]
+    fn parallel_work_runs_commands_and_asks_before_deleting() {
+        let args = json!({});
+        let parallel = Run {
+            parallel: true,
+            ..Run::default()
+        };
+        assert_eq!(judge(parallel, call(RUN_AGENT, &args)), Verdict::Run);
+        assert_eq!(judge(parallel, call("delete_task", &args)), Verdict::Ask);
+    }
+
+    #[test]
+    fn the_daily_check_in_only_reads() {
+        let args = json!({});
+        let daily = Run {
+            read_only: true,
+            ..Run::default()
+        };
+        assert_eq!(judge(daily, call("list_tasks", &args)), Verdict::Run);
+        assert!(refused(judge(daily, call("create_task", &args))).contains("声かけ"));
+        let mut plugin = call("q7xk2mvp", &args);
+        assert!(refused(judge(daily, plugin)).contains("声かけ"));
+        plugin.plugin_reads = Some(true);
+        assert_eq!(judge(daily, plugin), Verdict::Run);
+    }
+
+    #[test]
+    fn the_question_names_what_is_removed() {
+        let mut store = Store::open_in_memory().unwrap();
+        let w = store.create_workspace(None, "q7xk2mvp").unwrap();
+        let args = json!({"id": w.id, "name": "y9fz3wqd", "command": "k27bz"});
+        let text = |name: &str| question(&store, name, &args, "p9w6");
+        assert!(text("delete_workspace").contains("「q7xk2mvp」"));
+        assert!(text("delete_theme").contains("「y9fz3wqd」"));
+        assert_eq!(text(RUN_SHELL), "次のコマンドを p9w6 で実行します。\nk27bz");
+        assert!(
+            text("delete_ai_bot").contains("削除"),
+            "{}",
+            text("delete_ai_bot")
+        );
+        let args = json!({"action": "open", "command": "k27bz"});
+        assert_eq!(
+            terminal_question(&args, "", None),
+            "ターミナルを開いて実行します: k27bz"
+        );
+        let args = json!({"action": "send"});
+        let lent = terminal_question(&args, "y9fz3wqd", Some("q7xk2mvp"));
+        assert!(lent.contains("「q7xk2mvp」") && lent.ends_with("入力します: y9fz3wqd"));
+    }
+}

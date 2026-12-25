@@ -274,7 +274,11 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
             }
             "名前はまだ無い。".to_owned()
         }
-        "echo" => said["content"].as_str()?.to_owned(),
+        "echo" => said["content"]
+            .as_str()?
+            .split(malakt_ai::tools::NOTE_HEAD)
+            .next()?
+            .to_owned(),
         "track" => json!({"percent": 60, "status": "in_process"}).to_string(),
         "react" => json!({"tool": "react_to_message", "args": {"emoji": "👍"}}).to_string(),
         "shell" => {
@@ -815,4 +819,18 @@ impl Desk for Practice {
     }
 
     fn changed(&self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn echo_answers_with_only_what_the_user_said() {
+        let said = "吾輩は猫である。";
+        let note = malakt_ai::tools::turn_note("t8mz4q", "k92cvb", "");
+        let payload = json!({"messages": [{"role": "user", "content": format!("{said}{note}")}]});
+        let v = Values::from([("endpoint".to_owned(), format!("{STILL}echo"))]);
+        assert_eq!(reply(&v, &payload, &|_| ()).unwrap().unwrap(), said);
+    }
 }

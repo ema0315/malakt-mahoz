@@ -124,7 +124,7 @@ class ClockDress(row: JSONObject? = null) {
 }
 
 object Chime {
-    private var player: MediaPlayer? = null
+    val players = mutableMapOf<String, MediaPlayer>()
     private val rung = mutableSetOf<String>()
 
     fun first(id: String) = rung.add(id)
@@ -134,18 +134,18 @@ object Chime {
     }
 
     fun ring(m: Mobile, sound: JSONObject) = m.run {
-        m.copied(native("clock_sound", "owner" to sound.text("owner"), "field" to sound.text("field"))) { file, _ ->
+        val owner = sound.text("owner")
+        m.copied(native("clock_sound", "owner" to owner, "field" to sound.text("field"))) { file, _ ->
             val next = MediaPlayer()
             try {
                 next.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
                 file.inputStream().use { next.setDataSource(it.fd) }
                 withContext(Dispatchers.IO) { next.prepare() }
-                player?.release()
-                player = next
+                players.put(owner, next)?.release()
                 next.start()
                 delay(10_000)
             } finally {
-                if (player === next) player = null
+                if (players[owner] === next) players.remove(owner)
                 next.release()
             }
         }
