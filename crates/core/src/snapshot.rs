@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::{Error, Result, Store};
 
-const LEFT_OUT: [&str; 11] = [
+const LEFT_OUT: [&str; 12] = [
     "access_keys",
     "artifact_files",
     "artifact_objects",
@@ -22,6 +22,7 @@ const LEFT_OUT: [&str; 11] = [
     "client_certs",
     "import_keys",
     "outbox",
+    "outbox_packed",
     "phones",
     "task_log",
     "tickets",

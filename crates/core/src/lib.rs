@@ -89,6 +89,7 @@ pub mod timer;
 pub mod timing;
 pub mod track;
 pub mod translate;
+mod tree;
 pub mod undo;
 pub mod view;
 pub mod weblink;

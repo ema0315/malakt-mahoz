@@ -14,7 +14,10 @@ use crate::handover::{name_of, setting, source_of, with_files, FILES, SOUND_FILE
 use crate::held::{own, HEARD};
 use crate::snapshot::{cell, listed, quoted, unzipped, zipped, Held};
 use crate::talks::{chat_of, follow_rows, is_talk, merged, Moved};
+use crate::tree::{parent, untangle, Move, TREES};
 use crate::{botcall, new_id, roots, Actor, Id, Result, Store};
+
+pub const FORM: u64 = 1;
 
 const BLOBS: &str = "blobs";
 const BLOB_USERS: [&str; 2] = ["attachments", "schedule_files"];
@@ -47,6 +50,25 @@ struct Edit {
 struct Sent {
     files: Vec<Vec<Value>>,
     edits: Vec<Edit>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Received {
+    Edits(Vec<Edit>),
+    Sent(Sent),
+}
+
+impl From<Received> for Sent {
+    fn from(received: Received) -> Self {
+        match received {
+            Received::Edits(edits) => Self {
+                edits,
+                ..Self::default()
+            },
+            Received::Sent(sent) => sent,
+        }
+    }
 }
 
 type Skipped = HashSet<(String, String)>;
@@ -190,21 +212,45 @@ pub fn next(path: &Path, heard: Option<&str>) -> Result<Option<Batch>> {
             "DELETE FROM outbox WHERE batch = ?1 AND batch <> ''",
             [heard],
         )?;
+        tx.execute("DELETE FROM outbox_packed WHERE batch = ?1", [heard])?;
     }
     let Some(batch) = choose(&tx)? else {
         tx.commit()?;
         return Ok(None);
     };
+    let packed = tx
+        .query_row(
+            "SELECT packed FROM outbox_packed WHERE batch = ?1",
+            [&batch],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let packed = match packed {
+        Some(packed) => packed,
+        None => {
+            let packed = zipped(&gather(path, &tx, &batch)?)?;
+            tx.execute(
+                "INSERT INTO outbox_packed(batch, packed) VALUES (?1, ?2)",
+                (&batch, &packed),
+            )?;
+            packed
+        }
+    };
+    tx.commit()?;
+    Ok(Some(Batch { id: batch, packed }))
+}
+
+fn gather(path: &Path, tx: &Connection, batch: &str) -> Result<Sent> {
     let touched = tx
         .prepare("SELECT name, id, was FROM outbox WHERE batch = ?1 ORDER BY name, id")?
-        .query_map([&batch], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .query_map([batch], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<Vec<(String, String, Option<String>)>>>()?;
     let mut shapes = HashMap::new();
     let mut edits = Vec::new();
     let mut files = BTreeMap::new();
     for (table, id, was) in touched {
         if !shapes.contains_key(&table) {
-            shapes.insert(table.clone(), shape(&tx, &table)?);
+            shapes.insert(table.clone(), shape(tx, &table)?);
         }
         let shape = &shapes[&table];
         let (key, id) = same_row(&id)?;
@@ -241,17 +287,13 @@ pub fn next(path: &Path, heard: Option<&str>) -> Result<Option<Batch>> {
             id,
         });
     }
-    tx.commit()?;
-    Ok(Some(Batch {
-        id: batch,
-        packed: zipped(&Sent {
-            files: files
-                .into_iter()
-                .map(|(name, data)| vec![name.into(), data])
-                .collect(),
-            edits,
-        })?,
-    }))
+    Ok(Sent {
+        files: files
+            .into_iter()
+            .map(|(name, data)| vec![name.into(), data])
+            .collect(),
+        edits,
+    })
 }
 
 fn talk_key(edit: &Edit) -> Result<Option<String>> {
@@ -392,6 +434,33 @@ fn lacks_parent(conn: &Connection, edit: &Edit) -> Result<bool> {
     Ok(false)
 }
 
+fn moves(conn: &Connection, table: &str, edits: &[&Edit]) -> Result<Vec<Move>> {
+    let mut all = Vec::new();
+    for edit in edits.iter().filter(|edit| edit.table == table) {
+        let moved = edit.set.as_ref().and_then(|set| set.get("parent_id"));
+        if moved.is_none_or(Value::is_null) {
+            continue;
+        }
+        let (key, _) = same_row(&edit.id)?;
+        let id = key[0].as_str().unwrap_or_default();
+        if let Some(was) = parent(conn, table, id)? {
+            all.push(Move { id: id.into(), was });
+        }
+    }
+    Ok(all)
+}
+
+fn gone(table: &str, edits: &[&Edit]) -> Result<HashSet<String>> {
+    let mut all = HashSet::new();
+    for edit in edits {
+        if edit.table == table && edit.set.is_none() {
+            let (key, _) = same_row(&edit.id)?;
+            all.extend(key[0].as_str().map(str::to_owned));
+        }
+    }
+    Ok(all)
+}
+
 fn write(
     conn: &mut Connection,
     batch: &str,
@@ -436,8 +505,15 @@ fn write(
         roots::seat(&tx, &touched, threads.as_deref())?;
     }
     let kept = rows;
+    let mut moved = Vec::new();
+    for table in TREES {
+        moved.push((table, moves(&tx, table, &kept)?));
+    }
     for edit in &kept {
         put(&tx, edit)?;
+    }
+    for (table, moves) in moved {
+        untangle(&tx, table, moves, &gone(table, &kept)?)?;
     }
     let mut lost = Vec::new();
     for edit in &kept {
@@ -488,7 +564,7 @@ fn called(path: &Path, comments: &[Id]) -> Result<Vec<Called>> {
 }
 
 pub fn apply(path: &Path, batch: &str, packed: &[u8], had: &mut Have) -> Result<Vec<Called>> {
-    let Sent { files, mut edits } = unzipped(packed)?;
+    let Sent { files, mut edits } = unzipped::<Received>(packed)?.into();
     keep_files(path, &files)?;
     let names = files.iter().filter_map(|file| file[0].as_str());
     had.entry(FILES.to_owned())
@@ -543,6 +619,32 @@ pub(crate) fn waiting(conn: &Connection) -> Result<HashMap<String, HashSet<Strin
         all.entry(row.get(0)?).or_default().insert(id);
     }
     Ok(all)
+}
+
+pub(crate) fn untangle_waiting(conn: &Connection) -> Result<()> {
+    for table in TREES {
+        let shape = shape(conn, table)?;
+        let at = shape.all.iter().position(|name| name == "parent_id");
+        let rows = conn
+            .prepare(
+                "SELECT id, was FROM main.outbox WHERE name = ?1 AND was IS NOT NULL
+                 ORDER BY batch = '', id",
+            )?
+            .query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+        let mut moves = Vec::new();
+        for (id, was) in rows {
+            let (key, _) = same_row(&id)?;
+            let was: Vec<Value> = serde_json::from_str(&was)?;
+            let was = at.and_then(|at| was.get(at)).and_then(Value::as_str);
+            moves.push(Move {
+                id: key[0].as_str().unwrap_or_default().into(),
+                was: was.map(str::to_owned),
+            });
+        }
+        untangle(conn, table, moves, &HashSet::new())?;
+    }
+    Ok(())
 }
 
 pub(crate) fn recorded(table: &str, shape: &Shape, row: &str, was: bool) -> String {
@@ -757,6 +859,84 @@ mod tests {
     }
 
     #[test]
+    fn a_task_moved_while_its_batch_waits_is_kept_on_both() {
+        let mut two = two();
+        let id = two
+            .pc
+            .create_task(None, &TaskDraft::titled("w5hk8d"))
+            .unwrap()
+            .id;
+        let first = next(&two.here, None).unwrap().unwrap();
+        let place = two.pc.create_workspace(None, "x9g4b2").unwrap().id;
+        two.pc.move_task(&id, Some(&place)).unwrap();
+        let again = next(&two.here, None).unwrap().unwrap();
+        assert_eq!((again.id, again.packed), (first.id, first.packed));
+        two.sync();
+        for s in [&two.phone, &two.pc] {
+            assert_eq!(s.task(&id).unwrap().workspace_id.as_ref(), Some(&place));
+        }
+    }
+
+    fn places<const N: usize>(two: &mut Two, names: [&str; N]) -> [Id; N] {
+        let ids = names.map(|name| two.phone.create_workspace(None, name).unwrap().id);
+        two.feed();
+        ids
+    }
+
+    fn above(s: &Store, id: &str) -> Option<Id> {
+        s.workspace(id).unwrap().parent_id
+    }
+
+    #[test]
+    fn workspaces_moved_under_each_other_stay_where_the_phone_put_them() {
+        for fed_first in [false, true] {
+            let mut two = two();
+            let [a, b] = places(&mut two, ["x9g4b2", "p5kw78"]);
+            two.pc.move_workspace(&a, Some(&b)).unwrap();
+            two.phone.move_workspace(&b, Some(&a)).unwrap();
+            if fed_first {
+                two.feed();
+                assert_eq!(above(&two.pc, &a), None);
+            }
+            two.sync();
+            for s in [&two.phone, &two.pc] {
+                assert_eq!(above(s, &a), None);
+                assert_eq!(above(s, &b).as_ref(), Some(&a));
+            }
+        }
+    }
+
+    #[test]
+    fn a_workspace_put_back_does_not_go_with_its_deleted_parent() {
+        let mut two = two();
+        let [a, b, old] = places(&mut two, ["x9g4b2", "p5kw78", "c6tn3y"]);
+        two.phone.move_workspace(&a, Some(&old)).unwrap();
+        two.feed();
+        two.pc.move_workspace(&a, Some(&b)).unwrap();
+        two.pc.delete_workspace(&old).unwrap();
+        two.phone.move_workspace(&b, Some(&a)).unwrap();
+        two.sync();
+        for s in [&two.phone, &two.pc] {
+            assert_eq!(s.workspaces().unwrap().len(), 2);
+            assert_eq!(above(s, &a), None);
+            assert_eq!(above(s, &b).as_ref(), Some(&a));
+        }
+    }
+
+    #[test]
+    fn a_batch_of_only_edits_is_read() {
+        let mut two = two();
+        two.pc
+            .create_task(None, &TaskDraft::titled("w5hk8d"))
+            .unwrap();
+        let batch = next(&two.here, None).unwrap().unwrap();
+        let sent: Sent = unzipped(&batch.packed).unwrap();
+        let packed = zipped(&sent.edits).unwrap();
+        apply(&two.there, &batch.id, &packed, &mut two.had).unwrap();
+        assert_eq!(titles(&two.phone), ["w5hk8d"]);
+    }
+
+    #[test]
     fn a_comment_on_a_task_the_phone_deleted_goes_with_the_task() {
         let mut two = two();
         let id = two
@@ -936,6 +1116,29 @@ mod tests {
         two.sync();
         for s in [&two.phone, &two.pc] {
             assert_eq!(thread_asks(s), [("t8mz4q".to_owned(), json!(3))]);
+        }
+    }
+
+    #[test]
+    fn a_thread_of_the_phone_stays_on_its_message_when_a_late_reply_comes_before_it() {
+        let mut two = two();
+        let asks = asked(&[(1, "h3nd8w"), (2, "m5zx82")])["items"].clone();
+        let said = |rows: &[usize]| {
+            let rows: Vec<Value> = rows.iter().map(|n| asks[*n].clone()).collect();
+            json!({"id": "k92cvb", "items": rows, "turns": []})
+        };
+        chats::save(&mut two.phone, "k92cvb", &said(&[0])).unwrap();
+        two.sync();
+        let on_phone = said(&[0, 2, 3]);
+        chats::save(&mut two.phone, "k92cvb", &on_phone).unwrap();
+        chats::put_thread(&mut two.phone, thread("t8mz4q", 2, &on_phone)).unwrap();
+        chats::save(&mut two.pc, "k92cvb", &said(&[0, 1])).unwrap();
+        two.sync();
+        for s in [&two.phone, &two.pc] {
+            let chat = chats::load(s, "k92cvb").unwrap().unwrap();
+            let at = chats::threads(s).unwrap()[0].of.at;
+            assert_eq!(chat["items"].as_array().unwrap().len(), 4);
+            assert_eq!(chat["items"][at]["t"], "m5zx82");
         }
     }
 
