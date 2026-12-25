@@ -64,6 +64,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         #if NAVIGATION_TEST
         Task { await NavigationTest.run(window: window, m: m) }
+        #else
+        m.offerAi()
         #endif
     }
 

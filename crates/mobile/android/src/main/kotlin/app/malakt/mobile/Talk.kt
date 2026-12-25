@@ -80,9 +80,9 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     private var round = 0
     private var after: (() -> Unit)? = null
     private val home = m.profile
-    private val key = "talk.$home.$bot"
-    private val own get() = "$key.$id".takeIf { !form?.rows("history").isNullOrEmpty() }
-    var pick by mutableStateOf(kept(key))
+    private var insists = false
+    private val owns get() = !form?.rows("history").isNullOrEmpty()
+    var pick by mutableStateOf(m.botPick(bot))
         private set
 
     val held get() = running || fault.isNotEmpty()
@@ -90,30 +90,31 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     val stamp get() = form?.text("stamp").orEmpty()
     val history get() = form?.rows("rows").orEmpty()
 
-    private fun kept(name: String) = JSONObject(m.prefs.getString(name, null) ?: "{}")
+    private fun picked() = form?.takeIf { owns }?.optJSONObject("ai") ?: m.botPick(bot)
 
-    private fun picked(): JSONObject {
-        val chat = own ?: return kept(key)
-        return kept(listOf(chat, "$key.before", key).firstOrNull(m.prefs::contains) ?: key)
-    }
+    val asked: JSONObject
+        get() {
+            val service = pick.text("service")
+            return if (service.isEmpty() || insists || m.ready(service)) pick else JSONObject()
+        }
 
     fun choose(vararg entries: Pair<String, Any?>) {
-        val next = pick.with(*entries)
-        val editor = m.prefs.edit()
-        if (!m.prefs.contains("$key.before")) editor.putString("$key.before", kept(key).toString())
-        editor.putString(key, next.toString())
-        own?.let { editor.putString(it, next.toString()) }
-        editor.apply()
-        pick = next
-        for (other in m.talks.values) if (other.key == key) other.pick = other.picked()
+        val before = asked
+        insists = true
+        pick = before.with(*entries)
+        val served = served()
+        pick = pick.with("service" to served.id, "model" to served.model, "effort" to pick.text("effort"))
+        if (owns) form = form?.with("ai" to pick)
+        m.choosePick(bot, id, pick)
+        for (other in m.talks.values) if (other !== this && other.bot == bot && !other.owns) other.pick = pick
+    }
+
+    fun repick() {
+        if (form == null) pick = picked() else load()
     }
 
     private var minds = emptyList<JSONObject>()
     val waits get() = minds.isNotEmpty()
-
-    private fun settlePick() {
-        own?.let { m.prefs.edit().putString(it, pick.toString()).apply() }
-    }
 
     suspend fun ready() {
         if (form == null && !running) read()
@@ -128,6 +129,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     fun open(chat: String, space: String = "") {
         if (running) return
         turn++
+        insists = false
         id = chat
         workspace = space
         routine = ""
@@ -479,7 +481,6 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
                 val typed = draft
                 read()
                 carry(typed)
-                settlePick()
                 sent = ""
                 sentFiles = emptyList()
                 reacted = emptyList()
@@ -559,7 +560,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         put("token", if (config.plan) "" else config.token)
         (if (config.plan) "chatgpt" else config.provider)?.let { put("provider", it) }
         if (config.agent) put("pcSecret", m.pcSecret())
-        if (pick.text("service").isNotEmpty() || pick.text("model").isNotEmpty()) put("selectedModel", "true")
+        if (asked.text("service").isNotEmpty() || asked.text("model").isNotEmpty()) put("selectedModel", "true")
         put("effort", served.effort)
         putAll(m.github.values())
     }

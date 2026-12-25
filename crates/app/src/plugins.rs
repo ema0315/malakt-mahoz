@@ -634,7 +634,11 @@ impl MainView {
                     .gap_2()
                     .px_2()
                     .rounded(feel::md())
-                    .child(app_icon("puzzle").size_4().text_color(theme.muted_foreground))
+                    .child(
+                        app_icon("puzzle")
+                            .size_4()
+                            .text_color(theme.muted_foreground),
+                    )
                     .child(
                         row()
                             .id(("plugin-name", ix))
@@ -665,7 +669,7 @@ impl MainView {
                                 .child("変更あり")
                                 .tooltip(|window, cx| {
                                     gpui_kit::component::tooltip::Tooltip::new(
-                                        "有効にしたあとでファイルが変わりました。もう一度有効にするまで動きません",
+                                        malakt_plugins::shelf::CHANGED,
                                     )
                                     .build(window, cx)
                                 })
@@ -681,8 +685,7 @@ impl MainView {
                                 .xsmall()
                                 .tooltip("設定")
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Err(error) = this.open_plugin_settings(&id, window, cx)
-                                    {
+                                    if let Err(error) = this.open_plugin_settings(&id, window, cx) {
                                         this.error = Some(error.into());
                                         cx.notify();
                                     }

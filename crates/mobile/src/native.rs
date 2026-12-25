@@ -66,11 +66,8 @@ pub enum Action {
         values: Values,
     },
     Seat {
-        #[serde(default)]
-        standard: String,
-        #[serde(default)]
-        known: Vec<seat::Place>,
-        picked: Option<seat::Picked>,
+        #[serde(flatten)]
+        change: seat::Change,
     },
     ModelParam {
         provider: String,
@@ -412,13 +409,9 @@ impl Action {
             Self::Models { values } => chat::services::models(&values)?,
             Self::LocalServers { values } => chat::services::servers(s, &values)?,
             Self::Acp { values } => chat::agent::models(s, &values)?,
-            Self::Seat {
-                standard,
-                known,
-                picked,
-            } => {
-                seat::save(s, &standard, known, picked)?;
-                json!({})
+            Self::Seat { change } => {
+                seat::save(s, change)?;
+                seat::shown(s)?
             }
             Self::ModelParam {
                 provider,
@@ -777,7 +770,7 @@ pub(crate) fn base(s: &Store) -> Result<Value> {
     Ok(json!({
         "clockAt":ends,
         "services":chat::services::listed(s).map_err(|e| invalid(&format!("{e:#}")))?,"agentAt":chat::agent::at(s).map_err(|e| invalid(&format!("{e:#}")))?,"jobs":chat::jobs(s)?,"autoLock":lock::phone_auto_after(s)?,
-        "seats":seat::shown(s)?,
+        "seats":seat::shown(s)?,"aiPromoHidden":s.setting(saved::AI_PROMO_HIDDEN)?.as_deref() == Some("1"),
         "arrange":switched(s, saved::ARRANGE)?,"track":switched(s, saved::TRACK)?,"mainBot":main.name,"mainBotId":main.id
     }))
 }

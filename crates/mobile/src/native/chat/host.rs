@@ -407,6 +407,7 @@ pub(super) fn ask(
         work::nudge();
     }
     let mut done = ended(id);
+    seat::settle(s, id, seat::sent(v))?;
     let bot = original["bot"].as_str().unwrap_or_default();
     let workspace = original["workspace"].as_str();
     let mut chat = open(s, bot, Some(id.to_owned()), workspace, None)?;
