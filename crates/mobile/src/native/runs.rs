@@ -101,15 +101,7 @@ pub(super) fn caught(
         return Ok(json!({}));
     };
     let end = ask(s, values, malakt_core::catch::prompt(&job)).and_then(|chat| ended(&chat));
-    if end.is_ok() {
-        s.finish_catch(&job.id)?;
-    }
-    let end = end.map_err(|why| {
-        format!(
-            "外部通知のルール「{}」（{}）: {why}",
-            job.rule, job.caught.app
-        )
-    });
+    let end = malakt_ai::runs::caught(s, &job, end.map_err(|why| why.to_string()))?;
     record(s, "catch", &[], end)?;
     Ok(json!({"changed": true}))
 }

@@ -4,6 +4,7 @@ mod desk;
 mod dots;
 mod draw;
 mod editor;
+mod errand;
 mod head;
 mod link;
 mod seat;

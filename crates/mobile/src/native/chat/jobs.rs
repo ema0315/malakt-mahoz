@@ -6,6 +6,7 @@ use crate::gh;
 use crate::native::runs;
 use anyhow::{anyhow, bail, ensure, Context};
 use malakt_ai::{
+    check::{self, Desk, Missed},
     link::github::parse_link,
     pr,
     provider::{Effort, Endpoint},
@@ -140,35 +141,66 @@ fn progress(s: &Store, link: &Watched, v: &Values) -> Result<Snapshot, String> {
     }
 }
 
+struct Checked<'a, R, M, A> {
+    s: &'a mut Store,
+    v: &'a Values,
+    read: R,
+    me: M,
+    ask: A,
+    changed: bool,
+}
+
+impl<R, M, A> Desk for Checked<'_, R, M, A>
+where
+    R: Fn(&Store, &Watched) -> Result<Snapshot, String>,
+    M: Fn(&Store) -> Option<String>,
+    A: FnMut(&mut Store, &Values, String) -> Result<Value>,
+{
+    async fn store<T>(
+        &mut self,
+        work: impl FnOnce(&mut Store) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let work = |s: &mut Store| work(s).map_err(malakt_core::Error::Invalid);
+        lock::write_while_unlocked(self.s, work).map_err(|why| why.to_string())
+    }
+
+    async fn read(&mut self, link: &Watched) -> Result<Snapshot, Missed> {
+        (self.read)(self.s, link).map_err(Missed::Link)
+    }
+
+    async fn me(&mut self) -> Option<String> {
+        (self.me)(self.s)
+    }
+
+    async fn ask(&mut self, round: &Round, _: &str, message: String) -> Result<(), String> {
+        let chat = (self.ask)(self.s, self.v, message);
+        let said = chat.and_then(|chat| runs::ended(&chat));
+        let said = said.map_err(|why| why.to_string())?;
+        let tasks: Vec<_> = round.tasks().into_iter().map(|(id, _)| id).collect();
+        self.changed = true;
+        runs::done(self.s, "watch", &tasks, said).map_err(|why| why.to_string())
+    }
+}
+
 fn check(
     s: &mut Store,
     v: &Values,
     read: impl Fn(&Store, &Watched) -> Result<Snapshot, String>,
-    me: impl FnOnce(&Store) -> Option<String>,
-    ask: impl FnOnce(&mut Store, &Values, String) -> Result<Value>,
+    me: impl Fn(&Store) -> Option<String>,
+    ask: impl FnMut(&mut Store, &Values, String) -> Result<Value>,
 ) -> Result<Value> {
-    let last = watched::last(s);
-    s.set_setting(watched::LAST, Some(&(now_ms() / 1000).to_string()))?;
-    let mut round = Round::begin(s, last).map_err(|why| anyhow!(why))?;
-    for target in round.targets.clone() {
-        let told = read(s, &target.0);
-        round.told(&target, told);
-    }
-    lock::write_while_unlocked(s, |s| {
-        round.keep_unhandled(s).map_err(malakt_core::Error::Invalid)
-    })?;
-    let mut output = json!({ "message": round.status(&view::now()) });
-    let instruction = crate::native::watch(s)?.instruction;
-    if round.urls().is_empty() {
-        return Ok(output);
-    }
-    let me = me(s);
-    if let Some(message) = round.message(me.as_deref(), &instruction) {
-        let chat = ask(s, v, message)?;
-        let said = runs::ended(&chat)?;
-        lock::write_while_unlocked(s, |s| round.keep(s).map_err(malakt_core::Error::Invalid))?;
-        let tasks: Vec<_> = round.tasks().into_iter().map(|(id, _)| id).collect();
-        runs::done(s, "watch", &tasks, said)?;
+    let last = watched::start(s, now_ms() / 1000)?;
+    let mut desk = Checked {
+        s,
+        v,
+        read,
+        me,
+        ask,
+        changed: false,
+    };
+    let status = check::wait(check::check(&mut desk, last)).map_err(|why| anyhow!(why))?;
+    let mut output = json!({ "message": status });
+    if desk.changed {
         output["changed"] = json!(true);
     }
     Ok(output)

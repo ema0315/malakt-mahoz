@@ -347,7 +347,7 @@ struct Mind {
     db: PathBuf,
     homes: Vec<Home>,
     rooms: Arc<Mutex<Store>>,
-    jobs: Mutex<HashMap<String, String>>,
+    jobs: Mutex<HashMap<String, (String, permit::Run)>>,
     seats: Mutex<HashMap<String, (Provider, String)>>,
     told: Mutex<HashSet<String>>,
     out: Sender<Msg>,
@@ -400,7 +400,7 @@ impl Host for Mind {
                 bot,
                 provider: seat.provider,
                 all,
-                run: job.map_or_else(permit::Run::default, |_| checks_in()),
+                run: job.map(|(_, run)| run).unwrap_or_default(),
             }),
             model: seat.model,
             effort: seat.effort,
@@ -417,7 +417,7 @@ impl Host for Mind {
 
     fn words(&self, chat: &str, message: &Message) -> Result<String, String> {
         let job = open(&self.jobs).get(chat).cloned();
-        Ok(job.unwrap_or_else(|| message.text.clone()))
+        Ok(job.map_or_else(|| message.text.clone(), |(asked, _)| asked))
     }
 
     fn question(&self, _: &str, call: &ToolCall) -> (String, Option<String>) {
@@ -540,13 +540,40 @@ impl Minds {
     pub fn begin(&self, id: &str, job: Begun, place: String) -> (Chat, Result<(), String>) {
         let mut chat = Chat::new(id, &job.bot.id);
         let title = job.title();
-        open(&self.mind.jobs).insert(id.to_owned(), job.message(false));
+        let asked = (job.message(false), checks_in());
         chat.job = Some(job);
-        let sent = self.send(id, &mut chat, &title, place);
+        let sent = self.start(id, &mut chat, &title, place, asked);
+        (chat, sent)
+    }
+
+    pub fn alone(
+        &self,
+        id: &str,
+        bot: &str,
+        message: &str,
+        place: &str,
+        run: permit::Run,
+    ) -> (Chat, Result<(), String>) {
+        let mut chat = Chat::new(id, bot);
+        let asked = (message.to_owned(), run);
+        let sent = self.start(id, &mut chat, message, place.to_owned(), asked);
+        (chat, sent)
+    }
+
+    fn start(
+        &self,
+        id: &str,
+        chat: &mut Chat,
+        text: &str,
+        place: String,
+        asked: (String, permit::Run),
+    ) -> Result<(), String> {
+        open(&self.mind.jobs).insert(id.to_owned(), asked);
+        let sent = self.send(id, chat, text, place);
         if sent.is_err() {
             open(&self.mind.jobs).remove(id);
         }
-        (chat, sent)
+        sent
     }
 
     fn send(&self, id: &str, chat: &mut Chat, text: &str, place: String) -> Result<(), String> {
@@ -631,29 +658,29 @@ impl Minds {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use malakt_ai::MAX_TOOL_OUTPUT_CHARS;
     use std::sync::mpsc::{channel, Receiver};
     use std::time::Duration;
 
-    struct Desk {
+    pub(crate) struct Desk {
         dir: tempfile::TempDir,
-        store: Store,
+        pub(crate) store: Store,
     }
 
     impl Desk {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let store = Store::open(dir.path().join("q7.sqlite3")).unwrap();
             Self { dir, store }
         }
 
-        fn db(&self) -> PathBuf {
+        pub(crate) fn db(&self) -> PathBuf {
             self.dir.path().join("q7.sqlite3")
         }
 
-        fn open_app(&self) -> std::fs::File {
+        pub(crate) fn open_app(&self) -> std::fs::File {
             drop(home::while_app_closed(&self.db()).unwrap());
             let app = std::fs::File::open(home::running_file(&self.db())).unwrap();
             app.try_lock().unwrap();
@@ -738,7 +765,9 @@ mod tests {
         assert_ne!(chat.id(), "c4");
     }
 
-    fn service(answers: Vec<(u16, Value)>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+    pub(crate) fn service(
+        answers: Vec<(u16, Value)>,
+    ) -> (String, std::thread::JoinHandle<Vec<Value>>) {
         use std::io::{BufRead, BufReader, Read, Write};
         let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1", door.local_addr().unwrap());
@@ -776,18 +805,18 @@ mod tests {
         (url, served)
     }
 
-    fn says(text: &str) -> (u16, Value) {
+    pub(crate) fn says(text: &str) -> (u16, Value) {
         (200, json!({"choices": [{"message": {"content": text}}]}))
     }
 
-    fn calls(name: &str, args: Value) -> (u16, Value) {
+    pub(crate) fn calls(name: &str, args: Value) -> (u16, Value) {
         let call = json!({"id": "c1", "type": "function",
             "function": {"name": name, "arguments": args.to_string()}});
         let message = json!({"content": null, "tool_calls": [call]});
         (200, json!({"choices": [{"message": message}]}))
     }
 
-    fn seat(desk: &mut Desk, url: &str) -> AiBot {
+    pub(crate) fn seat(desk: &mut Desk, url: &str) -> AiBot {
         let bot = desk.store.ai_bots().unwrap().remove(0);
         let custom = json!([{"n": 3, "name": "w5t2", "url": url, "api": "openai"}]);
         let own = json!({&bot.id: {"provider": "custom-3", "model": "k3v8", "effort": "high"}});
