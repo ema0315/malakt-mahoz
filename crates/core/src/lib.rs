@@ -71,6 +71,7 @@ pub mod remind;
 pub mod repeat;
 pub mod routine;
 
+pub mod roots;
 pub mod schedule;
 mod schema;
 pub mod search;

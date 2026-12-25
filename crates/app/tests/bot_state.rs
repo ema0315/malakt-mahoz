@@ -5863,7 +5863,8 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
         threads[0].of,
         ai::ThreadOf {
             chat: conv.clone(),
-            at: ix
+            at: ix,
+            root: None,
         }
     );
     assert!(cx.update(|cx| guest
@@ -9161,7 +9162,8 @@ fn splits_a_thread_from_a_message_here(cx: &mut TestAppContext, spot: Spot) {
         saved[0].of,
         ai::ThreadOf {
             chat: chat.clone(),
-            at: row
+            at: row,
+            root: None,
         },
         "{spot:?}"
     );
@@ -9308,7 +9310,8 @@ fn opens_a_running_parallel_chat_as_a_thread_here(cx: &mut TestAppContext, spot:
             && s.thread
                 == Some(ai::ThreadOf {
                     chat: chat.clone(),
-                    at: ix
+                    at: ix,
+                    root: None,
                 })),
         "{spot:?}"
     );

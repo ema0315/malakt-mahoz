@@ -3,7 +3,8 @@ use std::borrow::Borrow;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::{reactions, Error, Result, Store};
+use crate::roots::Root;
+use crate::{reactions, talks, Error, Result, Store};
 
 pub const INDEX: &str = "ai.chats";
 pub const THREADS: &str = "ai.threads";
@@ -71,11 +72,21 @@ impl Index {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThreadOf {
     pub chat: String,
     pub at: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<Root>,
 }
+
+impl PartialEq for ThreadOf {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.chat, self.at) == (&other.chat, other.at)
+    }
+}
+
+impl Eq for ThreadOf {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadInfo {
@@ -141,11 +152,18 @@ pub fn save_threads(store: &mut Store, threads: &[ThreadInfo]) -> Result<()> {
     store.set_setting(THREADS, Some(&serde_json::to_string(threads)?))
 }
 
-pub fn put_thread(store: &mut Store, thread: ThreadInfo) -> Result<()> {
+pub fn put_thread(store: &mut Store, mut thread: ThreadInfo) -> Result<()> {
+    let before = store.setting(THREADS)?;
     let mut all = threads(store)?;
-    all.retain(|one| one.id != thread.id);
+    if let Some(at) = all.iter().position(|one| one.id == thread.id) {
+        let known = all.remove(at).of;
+        if known.root.is_some() {
+            thread.of = known;
+        }
+    }
     all.push(thread);
-    save_threads(store, &all)
+    save_threads(store, &all)?;
+    talks::seat_threads(store, before.as_deref())
 }
 
 pub fn delete(store: &mut Store, id: &str) -> Result<Vec<ThreadInfo>> {

@@ -148,6 +148,7 @@ fn deleting_a_chat_takes_its_threads_with_it() {
             of: ThreadOf {
                 chat: of.into(),
                 at: 2,
+                root: None,
             },
             bot: None,
             replies: 1,
