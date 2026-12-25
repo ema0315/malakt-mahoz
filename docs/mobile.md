@@ -269,7 +269,7 @@ PC を登録すると、bot が次のツールを使えます。使う PC とシ
 
 ### 画面のテスト
 
-Android の `emulator` と iOS の `simulator-test` のビルドは、`malakt-mobile` の `stage` 機能で練習用の PC をアプリの中に用意します。`{"link":"stage","do":"code"}` で登録のコードを作り、`allow` で許可します。`knock` は PC から登録を頼み、`off` と `on` は PC を止めて戻し、`bare` は PC のロックをオフにし、`view` と `edit` は権限を変えます。`hold` の間は練習用の接続先が返事を書きかけで止め、`go` で最後まで返します。配布するビルドには含みません。
+Android の `emulator` と iOS の `simulator-test` のビルドは、`malakt-mobile` の `stage` 機能で練習用の PC をアプリの中に用意します。`{"link":"stage","do":"code"}` で登録のコードを作り、`allow` で許可します。`fresh` は練習用の PC を新しく作り直し、`invite` は許可を待たずに登録できるコードを作ります。`knock` は PC から登録を頼み、`off` と `on` は PC を止めて戻し、`bare` は PC のロックをオフにし、`view` と `edit` は権限を変えます。`hold` の間は練習用の接続先が返事を書きかけで止め、`go` で最後まで返します。配布するビルドには含みません。
 
 ## アプリを開いている間の自動処理
 
