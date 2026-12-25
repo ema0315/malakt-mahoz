@@ -606,12 +606,12 @@ mod tests {
             }),
             ("links", |s| s.defaults.link_workspace_ids.clear()),
         ];
+        let (mut s, ws) = setup();
+        let person = s.create_person("zcqb7stw", false).unwrap().id;
+        let link = s.create_workspace(None, "q7xk2mvp").unwrap().id;
+        let opened = filled(&ws, &[person], &[link]);
         for (mine, touch) in &touches {
             for (theirs, change) in touches.iter().filter(|(name, _)| name != mine) {
-                let (mut s, ws) = setup();
-                let person = s.create_person("zcqb7stw", false).unwrap().id;
-                let link = s.create_workspace(None, "q7xk2mvp").unwrap().id;
-                let opened = filled(&ws, &[person], &[link]);
                 s.save_workspace_settings(&s.workspace_settings(&ws.id).unwrap(), &opened)
                     .unwrap();
                 assert_eq!(s.workspace_settings(&ws.id).unwrap(), opened);

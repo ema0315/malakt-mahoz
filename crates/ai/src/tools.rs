@@ -5373,11 +5373,11 @@ mod tests {
 
     #[test]
     fn every_defined_tool_is_implemented() {
+        let mut store = Store::open_in_memory().unwrap();
         for tool in definitions() {
             if in_app_only(&tool.name) {
                 continue;
             }
-            let mut store = Store::open_in_memory().unwrap();
             if let Err(error) = execute(&mut store, None, &tool.name, &json!({})) {
                 assert!(
                     !error.contains("というツールはありません"),

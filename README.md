@@ -88,7 +88,7 @@ sudo apt-get install clang pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-
 ```sh
 mise run test       # ユニットテストとシナリオテスト
 mise run lint       # 書式と clippy
-mise run verify     # 書式、clippy、API の定義
+mise run verify     # 書式、clippy、API の定義、単体テスト
 mise run hooks      # コミットの前に verify を走らせるフックを入れる
 mise run bench      # 1 万件のタスクでの一覧・検索・エクスポートの時間
 mise run mutants    # ミューテーションテスト（cargo-mutants が必要）
