@@ -433,17 +433,15 @@ fn a_bot_asked_by_a_bot_answers_in_its_own_room_and_confirms_on_the_asking_chat(
     cx: &mut TestAppContext,
 ) {
     let room = Screen::open(cx);
-    let task = cx.update(|cx| {
+    let (task, helper) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let draft = malakt_core::TaskDraft::titled("k3vd9wqa");
-            db.store.create_task(None, &draft).unwrap().id
+            let task = db.store.create_task(None, &draft).unwrap().id;
+            (task, db.store.create_ai_bot("t7xq3hvk", "").unwrap().id)
         })
     });
     room.say(TITLE);
-    room.answer(used(
-        "ask_bot",
-        json!({"bot_id": room.bot, "message": REPLY}),
-    ));
+    room.answer(used("ask_bot", json!({"bot_id": helper, "message": REPLY})));
     room.until(cx, |s, cx| {
         let writes = |p: &Parallel| p.session.read(cx).streaming.is_some();
         s.parallel.first().is_some_and(writes)
