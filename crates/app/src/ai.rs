@@ -6799,7 +6799,11 @@ impl Session {
             let chats = chats::index(store).map_err(|e| format!("会話を読めませんでした: {e}"))?;
             Ok(untouched && chats.chats.is_empty() && self.items.is_empty())
         });
-        self.kept(untouched, cx).unwrap_or(false)
+        untouched.unwrap_or_else(|e| {
+            self.error = Some(e.into());
+            cx.notify();
+            false
+        })
     }
 
     pub fn find_agents(&mut self, cx: &mut Context<Self>) -> Task<bool> {
