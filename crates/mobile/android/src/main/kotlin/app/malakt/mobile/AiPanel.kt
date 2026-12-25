@@ -161,7 +161,7 @@ private fun ServerSetting(m: Mobile, served: Served, tip: String) {
                         if (target != m.profile) return@run
                         now = m.connection(served.row)
                     } while (now.endpoint != asked.endpoint)
-                    if (now.endpoint.isEmpty() && found.text("url").isNotEmpty()) m.keep(served.row, now.copy(endpoint = found.text("url")))
+                    if (now.endpoint.isEmpty() && found.text("url").isNotEmpty()) m.keep(served.row, now.copy(endpoint = found.text("url"), token = if (found.optBoolean("away")) "" else now.token))
                     else m.listModels(now, true)
                 } finally { busy = false }
             }
