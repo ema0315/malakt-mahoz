@@ -79,6 +79,13 @@ class Drafts(private val folder: File) {
         drafts.save()
     }
 
+    fun put(profile: String, key: String, text: String) {
+        val drafts = Drafts(folder)
+        drafts.load(profile)
+        drafts[key] = text
+        drafts.save()
+    }
+
     fun save() {
         if (profile.isEmpty()) return
         val next = JSONObject(kept.toSortedMap() as Map<*, *>).toString()
@@ -97,4 +104,8 @@ class Drafts(private val folder: File) {
             throw failure
         }
     }
+}
+
+fun Mobile.keepDraft(target: String, key: String, text: String) {
+    if (target == profile) drafts[key] = text else drafts.put(target, key, text)
 }

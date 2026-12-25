@@ -180,8 +180,9 @@ private class Document(private val m: Mobile, private val id: String) {
     }
 
     suspend fun say(path: String, text: String): String {
-        val said = m.send(native("page_say", "host" to shown?.text("host"), "at" to path, "text" to text, "draft" to m.drafts[directKey].takeIf { it.isNotEmpty() }?.let(::JSONObject)))
-        if (said.has("draft") && !left) m.drafts[directKey] = said.optJSONObject("draft")?.toString().orEmpty()
+        val home = m.profile
+        val said = m.send(native("page_say", "host" to shown?.text("host"), "at" to path, "text" to text, "draft" to m.drafts[directKey].takeIf { it.isNotEmpty() }?.let(::JSONObject)), home)
+        if (said.has("draft") && !left) m.keepDraft(home, directKey, said.optJSONObject("draft")?.toString().orEmpty())
         if (said.has("copy")) m.copy(said.text("copy"), "コピーしました。")
         if (said.optBoolean("wrote")) {
             quiet = said.optBoolean("quiet")

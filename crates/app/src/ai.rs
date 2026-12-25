@@ -145,20 +145,6 @@ pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と
 
 pub const CHECK_IN_TITLE: &str = "毎日の声かけ";
 
-fn check_in_key(bot: &str) -> String {
-    format!("ai.bot.check_in.{bot}")
-}
-
-fn changed_on(bot: &malakt_core::bots::AiBot, day: &str) -> bool {
-    chrono::DateTime::from_timestamp_millis(bot.updated_at)
-        .map(|t| {
-            t.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d")
-                .to_string()
-        })
-        .is_some_and(|d| d == day)
-}
-
 use malakt_ai::queue::{unread_note, STOPPED_NOTE};
 pub use malakt_ai::route::{is_stop, reroute, Moved};
 use malakt_ai::route::{Route, PROMPT as ROUTE_PROMPT};
@@ -7767,12 +7753,12 @@ impl Session {
         };
         let mut started = 0;
         for bot in bots {
-            let Some(at) = bot.check_in.as_deref().filter(|at| *at <= time) else {
-                continue;
-            };
-            let key = check_in_key(&bot.id);
-            let last = match self.db.read(cx).store.setting(&key) {
-                Ok(last) => last,
+            let due = self
+                .db
+                .update(cx, |db, _| db.store.check_in_due(&bot, day, time));
+            match due {
+                Ok(true) => {}
+                Ok(false) => continue,
                 Err(e) => {
                     self.error = Some(
                         format!(
@@ -7783,15 +7769,8 @@ impl Session {
                     );
                     continue;
                 }
-            };
-            if last.as_deref().is_some_and(|last| last >= day) {
-                continue;
             }
-            if last.is_none() && at < time && changed_on(&bot, day) {
-                self.save_setting(&key, day, cx);
-                continue;
-            }
-            if !self.save_setting(&key, day, cx) {
+            if !self.save_setting(&malakt_core::pulse::check_in_key(&bot.id), day, cx) {
                 continue;
             }
             let queued = Queued {
