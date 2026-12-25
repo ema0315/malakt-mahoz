@@ -16,7 +16,7 @@ final class FingerTest: XCTestCase {
 
     @MainActor private var keyboard: XCUIElement { app.keyboards.firstMatch }
 
-    @MainActor private func say(_ text: String) { print("FINGER \(text)") }
+    @MainActor private func say(_ text: String) { print(String(format: "FINGER %.2f %@", ProcessInfo.processInfo.systemUptime, text)) }
 
     @MainActor @discardableResult
     private func wait(_ label: String, _ seconds: TimeInterval = 12, _ passed: () -> Bool) -> Bool {
@@ -26,7 +26,7 @@ final class FingerTest: XCTestCase {
                 say("ok \(label)")
                 return true
             }
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
         } while Date() < end
         for line in app.debugDescription.split(separator: "\n").prefix(140) { say("tree \(line)") }
         XCTFail(label)

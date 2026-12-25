@@ -10,7 +10,6 @@ picture() {
     test -e "$want" || continue
     name=$(basename "$want" | cut -c6-)
     xcrun simctl io "$device" screenshot "$PWD/part.png" 2>picture-errors.log || continue
-    sips -Z 1748 part.png >/dev/null || continue
     mv part.png "$data/tmp/screen-$name.png"
     rm "$want"
   done
@@ -19,6 +18,7 @@ finish() {
   code=$?
   if [ "$code" != 0 ] && kill -0 "${pid:-}" 2>/dev/null; then sample "$pid" 2 -mayDie 2>/dev/null | grep -A70 'com.apple.main-thread' || true; fi
   test -z "$data" || cp "$data"/tmp/screen-*.png . || true
+  for made in screen-*.png; do test ! -e "$made" || sips -Z 1748 "$made" >/dev/null || true; done
   if [ "$code" != 0 ]; then
     for report in $(find ~/Library/Logs/DiagnosticReports -name 'Malakt*.ips' -mmin -15 2>/dev/null | tail -1); do head -c 9000 "$report"; echo; done
     if [ "$phase" = launch ]; then
@@ -31,7 +31,7 @@ finish() {
     stage "Shutdown"
     xcrun simctl shutdown "$device" || true
   fi
-  if [ -f navigation.log ]; then tail -100 navigation.log; fi
+  if [ -f navigation.log ]; then grep -E '^(Took|Navigation times|  [0-9.]+ )' navigation.log || true; tail -100 navigation.log; fi
   if [ -f navigation-errors.log ]; then
     grep -m5 -F '*** ' navigation-errors.log | cut -c1-600 || true
     grep -v LaunchServicesMigrator navigation-errors.log | tail -20 || true
@@ -89,7 +89,7 @@ pid=$(xcrun simctl launch --stdout="$PWD/navigation.log" --stderr="$PWD/navigati
 began=$SECONDS
 until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"; do
   if ! kill -0 "$pid" 2>/dev/null; then break; fi
-  sleep 0.3
+  sleep 0.05
   picture
   if [ $((SECONDS - began)) -gt 1740 ]; then
     stage "Out of time"

@@ -284,9 +284,9 @@ pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
     let now = malakt_core::now_ms();
     let statuses = ctx.s.notice_task_statuses(NOTICES)?;
     let tab = |id: &str| {
-        ctx.s.task(id).map_or("closed", |task| {
-            super::list::tab_key(view::tab_of(&task, ctx.me()))
-        })
+        ctx.s
+            .task(id)
+            .map_or("closed", |task| view::tab_of(&task, ctx.me()).key())
     };
     let notices = match id {
         Some(id) => ctx.s.notice(id)?.into_iter().collect(),
