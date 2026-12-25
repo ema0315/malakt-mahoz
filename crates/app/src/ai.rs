@@ -1765,6 +1765,16 @@ impl Conv {
 #[derive(Debug)]
 struct Gone;
 
+struct EndsWhenDropped(shell::Handle);
+
+impl Drop for EndsWhenDropped {
+    fn drop(&mut self) {
+        if !self.0.is_done() {
+            let _ = self.0.kill();
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Live {
     session: WeakEntity<Session>,
@@ -13231,6 +13241,7 @@ impl Session {
                 return Err(e);
             }
         };
+        let _ends = limit.map(|_| EndsWhenDropped(handle.clone()));
         let thinking = follow.is_some();
         let late = Arc::new(std::sync::atomic::AtomicBool::new(false));
         if let Some(limit) = limit {
