@@ -121,6 +121,7 @@ impl Place {
             shell: &self.shell,
             bot: "",
             name: "",
+            runs: &[],
         };
         let s = Store::open(&self.profile)?;
         let known = || pc::registered(&s, &self.pc.id);
