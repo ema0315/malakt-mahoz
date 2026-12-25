@@ -13,13 +13,7 @@ enum NavigationTest {
             do { try await hand.leaveLongChat() } catch { hand.flaw("long chat for the finger: \(error.localizedDescription)") }
             return
         }
-        for (name, step) in hand.steps {
-            hand.say("Step \(name)")
-            let began = Date()
-            do { try await step() } catch { hand.flaw("\(name): \(error.localizedDescription)") }
-            await hand.rest()
-            hand.timed(name, Date().timeIntervalSince(began))
-        }
+        await hand.opened()
         var tests: [(String, @MainActor () async throws -> Void)] = []
         do { tests = try await hand.tests() } catch { hand.flaw("tests: \(error.localizedDescription)") }
         for (name, test) in tests {
@@ -92,13 +86,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         self.m = m
     }
 
-    var steps: [(String, @MainActor () async throws -> Void)] {
-        [
-            ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier),
-            ("artifacts", artifacts), ("service", serve), ("checks", checks), ("incoming", incoming),
-        ]
-    }
-
     private func hold(_ tag: String) async {
         await seek(tag)
         (touches(tag).last { $0.hold != nil && reachable($0) } ?? button(tag))?.fireHold()
@@ -127,7 +114,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     func finish() -> Never {
         let long = times.filter { $0.seconds >= 3 }.sorted { $0.seconds > $1.seconds }
-        say("Navigation times: \(times.count) steps, \(long.count) of 3 seconds or more")
+        say("Navigation times: \(times.count) tests, \(long.count) of 3 seconds or more")
         for (name, seconds) in long { say(String(format: "  %.2f %@", seconds, name)) }
         guard flaws.isEmpty else {
             say("Navigation test failed: \(flaws.joined(separator: " / "))")
@@ -393,45 +380,71 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return still
     }
 
-    private func begin() async throws {
+    func opened() async {
         await wait("foreground scene", 30) {
             guard let scene = window.windowScene, let delegate = scene.delegate as? SceneDelegate else { return false }
             return scene.activationState == .foregroundActive && delegate.window === window && window.isKeyWindow
         }
         await wait("dark appearance") { window.traitCollection.userInterfaceStyle == .dark }
-        await tap("プロファイル", 30)
+        await wait("first page", 30) { shows("プロファイル") && !m.shell.rows("bots").isEmpty }
+    }
+
+    private func profileAdded() async throws {
+        let left = key
+        await tap("プロファイル")
         await tap("profile-add")
-        await enter("profile-name", "k6cs3n", done: true)
-        await wait("new profile") { m.profiles[m.profile] == "k6cs3n" && !m.shell.rows("bots").isEmpty }
+        await enter("profile-name", "w4pz7h", done: true)
+        guard await wait("new profile", 10, { m.profile != left && m.profiles[m.profile] == "w4pz7h" && !m.shell.rows("bots").isEmpty }) else { return }
         key = m.profile
+        m.forgetProfile(left)
+        await wait("dark appearance of a new profile") { window.traitCollection.userInterfaceStyle == .dark }
+    }
+
+    private func lightTheme() async throws {
+        try await act("theme", ["value": "system"])
+        try await m.load()
+        await wait("appearance of the device") { window.traitCollection.userInterfaceStyle == .dark }
         await tap("配色")
         await tap("menu:ライト")
         await wait("light appearance") { window.traitCollection.userInterfaceStyle == .light }
-        await tap("メニュー")
-        await tap("ワークスペースを追加")
-        await enter("name", "m5zx82", done: true)
-        await wait("workspace") { m.shell.rows("workspaces").first?.text("name") == "m5zx82" }
-        await tap("bot を追加")
-        await enter("name", "5bep7f", done: true)
-        await wait("bot") { m.shell.rows("bots").contains { $0.text("name") == "5bep7f" } }
-        space = m.shell.rows("workspaces").first?.selfID ?? ""
-        bot = m.shell.rows("bots").first { $0.text("name") == "5bep7f" }?.selfID ?? ""
-        try await act("workspace_icon", ["id": space, "icon": "folder", "color": "blue"])
     }
 
-    private func fill() async throws {
+    private func spaceAdded() async throws {
+        await tap("メニュー")
+        await tap("ワークスペースを追加")
+        await enter("name", "j8r2vt", done: true)
+        func made() -> Record? { m.shell.rows("workspaces").first { $0.text("name") == "j8r2vt" } }
+        await wait("workspace") { made() != nil }
+        guard let id = made()?.selfID else { throw Failure("workspace") }
+        try await act("workspace_icon", ["id": id, "icon": "folder", "color": "blue"])
+        try await m.load()
+        await wait("icon of the workspace") { made()?.text("icon") == "folder" }
+    }
+
+    private func botAdded() async throws {
+        await tap("メニュー")
+        await tap("bot を追加")
+        await enter("name", "x6dn3q", done: true)
+        await wait("bot") { m.shell.rows("bots").contains { $0.text("name") == "x6dn3q" } }
+    }
+
+    private func taskAdded() async throws {
+        m.window.go(Place())
+        await tap("メニュー")
         await tap("space:" + space)
         await wait("workspace page") { m.window.place == Place("list", space) && !m.window.menu }
         await tap("fab")
         await enter("title-input", first)
         dismissKeyboard()
         await wait("task title") { await sheet(m.window.task).text("title") == first }
-        task = m.window.task
-        guard !task.isEmpty else { throw Failure("task") }
-        try await furnish()
-        await enter("composer", first)
+        check(m.window.task != task, "new task")
+    }
+
+    private func commentAdded() async throws {
+        await openTask(task)
+        await enter("composer", "何でも薄暗い")
         await tap("comment-send")
-        await wait("comment") { line(await sheet(task).rows("timeline")).contains(first) }
+        await wait("comment") { line(await sheet(task).rows("timeline")).contains("何でも薄暗い") }
         let shown = await sheet(task)
         check(shown.text("title") == first && shown.obj("status").selfID == "in_process", "edited task")
     }
@@ -481,6 +494,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     func tests() async throws -> [(String, @MainActor () async throws -> Void)] {
         var made: [(String, @MainActor () async throws -> Void)] = [
+            ("new profile", profileAdded), ("light theme", lightTheme), ("new workspace", spaceAdded), ("new bot", botAdded), ("new task", taskAdded), ("new comment", commentAdded),
+            ("title kept by the close", titleKept), ("comment kept by the close", commentKept), ("bot by romaji", botByRomaji),
+            ("unfinished text dropped", leftDropped), ("unfinished task", leftTask), ("unfinished workspace", leftSpace), ("unfinished links", leftLinks), ("open workspace deleted", openSpaceDeleted),
+            ("new artifact", artifactAdded), ("written artifact", artifactWritten), ("artifact page", artifactShown), ("tone of an artifact", artifactTone), ("answer to an artifact", artifactAnswer),
+            ("draft on an artifact", artifactDraft), ("text written on an artifact", artifactSaved), ("request of an artifact", artifactAsks), ("certificate of an artifact", artifactCert),
+            ("failed check", checkFailed), ("list of runs", runsListed),
+            ("notices off", noticesOff), ("notices on", noticesOn), ("notice without a rule", noticeUnruled), ("caught notice", noticeCaught),
             ("lock before a PC", pcLock), ("letters of a code", pcLetters), ("joining stopped", pcStopped), ("PC refused", pcRefused), ("PC accepted", pcAccepted),
             ("profile of a PC", mirrorShown), ("sync with a PC", mirrorSynced), ("PC that only shows", mirrorView), ("usage on a PC", mirrorUsage), ("model on a PC", mirrorModel),
             ("effort on a PC", mirrorEffort), ("service on a PC", mirrorService), ("server on a PC", mirrorServer), ("first service on a PC", mirrorFirstService),
@@ -1841,12 +1861,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.verified(false)
     }
 
-    private func serve() async throws {
-        try await put("bot", bot, "instructions", first)
-        try await put("bot", bot, "model", "xn3v7k")
-        _ = try answering("cat")
-        try await m.load()
-    }
 
     private func talking(_ how: String, _ id: String = "") async throws -> Talk {
         _ = try answering(how)
@@ -2487,15 +2501,16 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(!m.fetched.has(m.profile), "cleared downloads")
     }
 
-    private func drafts() async throws {
-        let open = m.window.task
+    private func titleKept() async throws {
+        await openTask(task)
         await tap("detail-title")
         await enter("title-input", third)
         await tap("detail-close")
-        await wait("title kept by the close") { await sheet(open).text("title") == third }
-        try await act("title", ["id": open, "text": first])
-        m.window.task = open
-        await wait("task again") { await sheet(open).text("title") == first && shows("detail-title") }
+        await wait("title kept by the close") { await sheet(task).text("title") == third }
+    }
+
+    private func commentKept() async throws {
+        await openTask(task)
         await enter("composer", "k92cvb")
         await tap("detail-close")
         await wait("closed task") { m.window.task.isEmpty }
@@ -2507,51 +2522,80 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(saved["comment:" + task] == "k92cvb", "saved comment")
         try saved.load("r95v4f")
         check(saved["comment:" + task].isEmpty, "comment of another profile")
+    }
+
+    private func botByRomaji() async throws {
         let bot = try await act("new_bot").selfID
         try await act("rename_bot", ["id": bot, "text": "えて"])
         try await m.load()
+        await openTask(task)
         await enter("composer", "@e")
         await tap("mention:えて")
         await wait("bot found by romaji") { typed("composer") == "@えて " }
-        try await act("delete_bot", ["id": bot])
-        try await m.load()
-        await enter("composer", "")
-        await tap("detail-close")
     }
 
-    private func earlier() async throws {
-        func draft(_ kind: String, _ name: String) -> Record {
+    private func unfinished(_ entries: [(kind: String, name: String)]) throws {
+        let made: [Record] = entries.map { kind, name in
             let fields: [Record] = [["id": name, "name": "名前", "choices": [Any]()]]
             let source: Record = ["kind": kind, "id": NSNull(), "title": "を追加", "values": [name: "", "description": ""], "fields": fields]
             return ["source": source, "values": [name: first, "description": second]]
         }
-        let made = [draft("task", "title"), draft("workspace", "name"), draft("bot", "name")]
         try JSONSerialization.data(withJSONObject: made).write(to: Drafts.folder().appendingPathComponent("\(key).json"))
         try m.drafts.save()
         try m.drafts.load(key)
-        check(m.drafts.left.count == 3, "texts of an earlier version")
+        check(m.drafts.left.count == made.count, "texts of an earlier version")
+    }
+
+    private func leftDropped() async throws {
+        try unfinished([("task", "title"), ("workspace", "name"), ("bot", "name")])
         await tap("メニュー")
         await tap("書きかけ")
         await tap("draft-drop:2")
+        await wait("dropped text") { m.drafts.left.count == 2 }
+        try m.drafts.load(key)
+        check(m.drafts.left.map { $0.obj("source").text("kind") } == ["task", "workspace"], "texts beside the dropped one")
+    }
+
+    private func leftTask() async throws {
+        try unfinished([("task", "title"), ("workspace", "name")])
+        await tap("メニュー")
+        await tap("書きかけ")
         await tap("draft-go:0")
         await wait("task that goes on") { !m.window.task.isEmpty }
         let going = await sheet(m.window.task)
         check(going.text("title") == first && going.text("description") == second, "words of the task that goes on")
+        try m.drafts.load(key)
+        check(m.drafts.left.map { $0.obj("source").text("kind") } == ["workspace"], "text left after the task")
         try await act("delete_tasks", ["ids": [going.selfID]])
         await tap("detail-close")
+        check(await sheet(going.selfID).isEmpty, "deleted task")
+    }
+
+    private func leftSpace() async throws {
+        try unfinished([("workspace", "name")])
         await tap("メニュー")
         await tap("書きかけ")
         await tap("draft-go:0")
         await wait("workspace that goes on") { m.shell.rows("workspaces").contains { $0.text("name") == first } }
         try m.drafts.load(key)
         check(m.drafts.left.isEmpty, "nothing left to go on with")
+    }
+
+    private func leftLinks() async throws {
         m.drafts.hold("k92cvb", [json(["url": "q7xk2m", "title": "pn3b4m"])])
         try m.drafts.save()
         try m.drafts.load(key)
         check(m.drafts.about("k92cvb").map { $0.text("title") } == ["pn3b4m"], "links kept with an unfinished message")
         m.drafts.hold("k92cvb", [])
         check(m.drafts.about("k92cvb").isEmpty, "links let go")
-        if let made = m.shell.rows("workspaces").first(where: { $0.text("name") == first }) { try await act("delete_workspace", ["id": made.selfID]) }
+    }
+
+    private func openSpaceDeleted() async throws {
+        let made = try await act("new_workspace").selfID
+        try await m.load()
+        m.window.go(Place("list", made))
+        await wait("open workspace") { m.window.place == Place("list", made) && m.space(made) != nil }
+        try await act("delete_workspace", ["id": made])
         try await m.load()
         await wait("home after the open workspace is deleted") { m.window.place == Place() && m.window.back.allSatisfy { $0.kind != "list" || m.space($0.id) != nil || ["all", "unfiled"].contains($0.id) } }
         await pause(0.5)
@@ -2787,7 +2831,45 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await m.load()
     }
 
-    private func artifacts() async throws {
+    private var artifactView: WKWebView? { views(window).compactMap { $0 as? WKWebView }.last { $0.accessibilityIdentifier == "artifact-view" } }
+
+    private func artifactMade() async throws -> String {
+        try await act("new_artifact", ["task": nil, "kind": "markdown", "body": "# \(first)\n\n\(second)"]).selfID
+    }
+
+    private func artifactLoaded(_ label: String) async throws -> WKWebView {
+        await wait(label, 60) { artifactView.map { !$0.isLoading && $0.title == first } ?? false }
+        guard let view = artifactView else { throw Failure("artifact page") }
+        return view
+    }
+
+    private func artifactOpen() async throws -> (id: String, view: WKWebView) {
+        let made = try await artifactMade()
+        m.window.go(Place("artifact", made))
+        return (made, try await artifactLoaded("preview"))
+    }
+
+    private func told(_ view: WKWebView, _ script: String) async -> String { (try? await view.evaluateJavaScript(script)) as? String ?? "" }
+
+    private func found(_ text: String, _ view: WKWebView) async -> Bool {
+        await withCheckedContinuation { (next: CheckedContinuation<Bool, Never>) in
+            view.__find(text, with: WKFindConfiguration()) { next.resume(returning: $0.matchFound) }
+        }
+    }
+
+    private let pageText = "document.getElementById('page')?.contentDocument?.querySelector('[data-md]')"
+
+    private func artifactEdited() async throws -> (id: String, view: WKWebView) {
+        let (made, view) = try await artifactOpen()
+        await tap("edit-artifact")
+        await wait("edit on the page", 30) { view.url?.path.hasPrefix("/.edit") == true && !view.isLoading }
+        await wait("text to write in") { await told(view, "String(!!\(pageText)?.closest('[contenteditable=true]'))") == "true" }
+        _ = await told(view, "{ const at = \(pageText); at.textContent = '\(third)'; at.dispatchEvent(new Event('input', { bubbles: true })); } ''")
+        await wait("draft of the page") { m.drafts["direct:" + made].contains(third) }
+        return (made, view)
+    }
+
+    private func artifactAdded() async throws {
         await tap("メニュー")
         await tap("アーティファクト")
         await tap("add-artifact")
@@ -2800,95 +2882,98 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("artifacts")
         await tap("edit:" + made)
         await wait("half-written artifact") { typed("artifact-title") == first }
+    }
+
+    private func artifactWritten() async throws {
+        let made = try await act("new_artifact", ["task": nil, "kind": "markdown"]).selfID
+        m.editArtifact(made)
+        await enter("artifact-title", first)
         await enter("artifact-body", "# \(first)\n\n\(second)")
         await tap("open-artifact")
-        func page() -> WKWebView? { views(window).compactMap { $0 as? WKWebView }.last { $0.accessibilityIdentifier == "artifact-view" } }
-        await wait("preview", 150) { page().map { !$0.isLoading && $0.title == first } ?? false }
+        let view = try await artifactLoaded("page of the written artifact")
+        check(m.window.place == Place("artifact", made), "place of the written artifact")
+        check(await found(second, view), "text of the written artifact")
+    }
+
+    private func artifactShown() async throws {
+        let (_, view) = try await artifactOpen()
         await capture("artifact")
-        let paper = page().map { $0.convert($0.bounds, to: nil) } ?? .zero
+        let paper = view.convert(view.bounds, to: nil)
         say("Page \(paper)")
         if #available(iOS 26.0, *) { check(abs(paper.maxY - window.bounds.maxY) < 1, "page down to the edge") }
         else { check(abs(paper.maxY - (button("dock:tasks").map { $0.convert($0.bounds, to: nil).minY } ?? 0) + 12) < 1, "page down to the dock") }
-        let found = await withCheckedContinuation { (next: CheckedContinuation<Bool, Never>) in
-            guard let view = page() else { return next.resume(returning: false) }
-            view.__find(second, with: WKFindConfiguration()) { next.resume(returning: $0.matchFound) }
-        }
-        check(found, "text of the preview")
-        guard var shown = page() else { throw Failure("artifact page") }
-        _ = try await shown.evaluateJavaScript("window.kept = 'k92cvb'; 0")
+        check(await found(second, view), "text of the preview")
+    }
+
+    private func artifactTone() async throws {
+        let (_, view) = try await artifactOpen()
+        _ = await told(view, "window.kept = 'k92cvb'; ''")
         for tone in ["dark", "light"] {
-            _ = try await act("theme", ["value": tone])
+            try await act("theme", ["value": tone])
             try await m.load()
-            var worn = false
-            for _ in 0..<50 where !worn {
-                worn = try await shown.evaluateJavaScript("matchMedia('(prefers-color-scheme: \(tone))').matches && window.kept === 'k92cvb'") as? Bool ?? false
-                if !worn { try await Task.sleep(nanoseconds: 100_000_000) }
-            }
-            check(worn && page() === shown, "\(tone) artifact without reading it again")
+            await wait("\(tone) artifact") { await told(view, "String(matchMedia('(prefers-color-scheme: \(tone))').matches && window.kept === 'k92cvb')") == "true" }
+            check(artifactView === view, "\(tone) artifact without reading it again")
         }
-        func told(_ script: String) async -> String { (try? await shown.evaluateJavaScript(script)) as? String ?? "" }
-        _ = await told("window.seen = ''; malakt.render('# \(first)').then((html) => { window.seen = html }); ''")
-        var html = ""
-        for _ in 0..<50 where html.isEmpty {
-            html = await told("window.seen")
-            if html.isEmpty { try await Task.sleep(nanoseconds: 100_000_000) }
-        }
-        check(html.contains("<h1>\(first)</h1>"), "answer to the page")
-        await tap("edit-artifact")
-        let text = "document.getElementById('page')?.contentDocument?.querySelector('[data-md]')"
-        await wait("edit on the page", 30) { shown.url?.path.hasPrefix("/.edit") == true && !shown.isLoading }
-        var ready = ""
-        for _ in 0..<100 where ready != "true" {
-            ready = await told("String(!!\(text)?.closest('[contenteditable=true]'))")
-            if ready != "true" { try await Task.sleep(nanoseconds: 100_000_000) }
-        }
-        check(ready == "true", "text to write in")
-        _ = await told("{ const at = \(text); at.textContent = '\(third)'; at.dispatchEvent(new Event('input', { bubbles: true })); } ''")
+    }
+
+    private func artifactAnswer() async throws {
+        let (_, view) = try await artifactOpen()
+        _ = await told(view, "window.seen = ''; malakt.render('# \(first)').then((html) => { window.seen = html }); ''")
+        await wait("answer to the page") { await told(view, "window.seen").contains("<h1>\(first)</h1>") }
+    }
+
+    private func artifactDraft() async throws {
+        let (made, _) = try await artifactEdited()
         await capture("artifact-direct")
-        await wait("draft of the page") { m.drafts["direct:" + made].contains(third) }
         m.window.go(Place())
-        await wait("left page") { page() == nil }
+        await wait("left page") { artifactView == nil }
         m.window.go(Place("artifact", made))
-        await wait("page again", 60) { page().map { !$0.isLoading && $0.title == first } ?? false }
-        guard let again = page() else { throw Failure("artifact page") }
-        shown = again
+        let again = try await artifactLoaded("page again")
         await tap("edit-artifact")
-        var back = ""
-        for _ in 0..<100 where !back.contains(third) {
-            back = await told("\(text)?.textContent ?? ''")
-            if !back.contains(third) { try await Task.sleep(nanoseconds: 100_000_000) }
-        }
-        check(back.contains(third), "draft on the page again")
-        _ = await told("document.getElementById('save').click(); ''")
-        var kept = ""
-        for _ in 0..<100 where !kept.contains(third) {
-            kept = try await m.read(native("edit", ["kind": "artifact", "id": made])).obj("values").text("body")
-            if !kept.contains(third) { try await Task.sleep(nanoseconds: 100_000_000) }
-        }
-        check(kept.contains(third), "text written on the page")
+        await wait("draft on the page again") { await told(again, "\(pageText)?.textContent ?? ''").contains(third) }
+    }
+
+    private func artifactSaved() async throws {
+        let (made, view) = try await artifactEdited()
+        _ = await told(view, "document.getElementById('save').click(); ''")
+        await wait("text written on the page") { ((try? await m.read(native("edit", ["kind": "artifact", "id": made]))) ?? [:]).obj("values").text("body").contains(third) }
         await wait("draft dropped after saving") { m.drafts["direct:" + made].isEmpty }
+    }
+
+    private let closedOrigin = "http://127.0.0.1:9"
+
+    private var pageRequest: String { line(["id": 9, "name": "fetch", "args": ["url": closedOrigin + "/w5hk8d"]]) }
+
+    private func artifactAsks() async throws {
+        let (made, _) = try await artifactOpen()
         let traffic = m.traffic(made)
-        let origin = "http://127.0.0.1:9"
-        let asked = line(["id": 9, "name": "fetch", "args": ["url": origin + "/w5hk8d"]])
         var answers: [String] = []
-        m.run { try await traffic.hear(asked) { answers.append($0) } }
+        m.run { [self] in try await traffic.hear(pageRequest) { answers.append($0) } }
         await seek("net-ask-allow")
         await capture("net-ask")
         await tap("net-ask-allow")
         await wait("answer after the choice") { answers.count == 1 && traffic.log.first?.text("state") == "失敗" }
         await tap("open-net")
         await seek("net-sent:0")
+    }
+
+    private func artifactCert() async throws {
+        let (made, _) = try await artifactOpen()
+        let traffic = m.traffic(made)
+        try await traffic.decide(closedOrigin, true, "")
+        try await traffic.hear(pageRequest) { _ in }
+        await tap("open-net")
+        await seek("net-sent:0")
         guard let p12 = Bundle.main.url(forResource: "legacy", withExtension: "p12") else { throw Failure("p12") }
         let cert = try await traffic.add(p12, "w8dz3nq7")
-        try await traffic.decide(origin, true, cert)
+        try await traffic.decide(closedOrigin, true, cert)
         check(traffic.hosts.first?.text("cert") == cert, "certificate of the place")
         await tap("net-sent:0")
         await capture("net")
         await tap("net-cert-remove:legacy.p12")
         await wait("certificate taken away") { traffic.certs.isEmpty }
-        await tap("net-forget:" + origin)
+        await tap("net-forget:" + closedOrigin)
         await wait("choice taken back") { traffic.hosts.isEmpty }
-        m.layers.clear()
     }
 
     private func history() async throws {
@@ -3733,7 +3818,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         page.contentOffset = from
     }
 
-    private func checks() async throws {
+    private func failedRun() async throws -> String {
+        _ = try answering("cat")
+        try await m.load()
         m.window.go(Place("bot", m.base.text("mainBotId")))
         let earlier = try await m.read(screen("runs")).rows("rows").map(\.selfID)
         m.check()
@@ -3744,8 +3831,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             return !failed.isEmpty && !m.checking && m.autos.isEmpty
         }
         guard !failed.isEmpty else { throw Failure("実行") }
+        return failed
+    }
+
+    private func checkFailed() async throws {
+        let failed = try await failedRun()
         await tap("run:" + failed)
         await capture("run-failed")
+        await tap("run-close:" + failed)
+        await wait("closed reason") { button("run-close:" + failed) == nil }
+    }
+
+    private func runsListed() async throws {
+        let failed = try await failedRun()
         await tap("run-close:" + failed)
         await wait("closed reason") { button("run-close:" + failed) == nil }
         await tap("chat-menu")
@@ -3755,28 +3853,51 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("チャットに戻る")
     }
 
-    private func incoming() async throws {
+    private func catching(_ on: Bool) async throws {
+        _ = try answering("cat")
         let rule = try await act("make", ["kind": "catch", "workspace": nil]).selfID
         try await put("catch", rule, "name", "p2syj7")
         try await put("catch", rule, "app", "q7xk2mvp.example")
         try await put("catch", rule, "enabled", true)
+        if on { try await put("settings", "", "AiCatchBrowser", true) }
+        try await m.load()
+    }
+
+    private func caught() async -> [Record] { ((try? await m.read(screen("caught"))) ?? [:]).rows("rows") }
+
+    private func noticesOff() async throws {
+        try await catching(false)
         try await ring("q7xk2mvp.example", false)
         await rest()
         check(try await m.read(screen("caught")).rows("rows").isEmpty, "notice while the setting is off")
+    }
+
+    private func noticesOn() async throws {
         m.settings("AiCatch")
         await tap("switch:AiCatchBrowser")
         await wait("setting for notices of pages") { m.base.obj("jobs").text("notices").contains("const ON = true;") }
         check(button("switch:AiCatchOs") == nil, "notices of other apps")
+    }
+
+    private func noticeUnruled() async throws {
+        try await catching(true)
         try await ring("q5m38g.example", true)
-        await wait("notice without a rule") { (try? await m.read(screen("caught")).rows("rows").first?.text("title")) == first }
+        await wait("notice without a rule") { await caught().first?.text("title") == first }
+        let rows = await caught()
+        check(rows.count == 1 && !rows.contains { $0.flag("held") }, "notice of a frame in the page")
+    }
+
+    private func noticeCaught() async throws {
+        try await catching(true)
         try await ring("q7xk2mvp.example", true)
-        await wait("caught notice") { (try? await m.read(screen("caught")).rows("rows").contains { $0.flag("held") && $0.text("title") == first }) == true }
-        check(try await m.read(screen("caught")).rows("rows").count == 2, "notice of a frame in the page")
-        guard let caught = try await m.read(screen("caught")).rows("rows").first(where: { $0.flag("held") })?.selfID else { throw Failure("caught") }
-        await tap("caught:" + caught)
+        await wait("caught notice") { await caught().contains { $0.flag("held") && $0.text("title") == first } }
+        let rows = await caught()
+        check(rows.count == 1, "notice of a frame in the page")
+        guard let held = rows.first(where: { $0.flag("held") })?.selfID else { throw Failure("caught") }
+        m.settings("AiCatch")
+        await tap("caught:" + held)
         let draft = Talk.draftKey(m.base.text("mainBotId"), "")
         await wait("answer to the notice") { m.window.place.kind == "bot" && m.drafts[draft].contains(first) }
-        m.drafts[draft] = ""
     }
 
     private func ring(_ host: String, _ on: Bool) async throws {
