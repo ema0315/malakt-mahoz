@@ -189,6 +189,8 @@ fn only_the_pinned_rust_toolchain_is_kept() {
     );
 }
 
+const FIRST: &str = "stack-0a1b2c3d";
+
 struct Stack {
     root: tempfile::TempDir,
     bin: tempfile::TempDir,
@@ -205,7 +207,10 @@ impl Stack {
             "gh",
             r#"echo "$*" >> "$GH_LOG"
 case "$*" in
-  *git/ref/heads/stack*) git rev-parse origin/stack ;;
+  *git/ref/heads/stack*)
+    name=${*#*git/ref/heads/}
+    git rev-parse "origin/${name%% *}" ;;
+  *"pulls?state=open&base="*) echo "$OPEN_PULLS" ;;
   *"--jq .head.ref") echo q7xk2mvp ;;
   *"--jq .title") echo w8pz ;;
 esac"#,
@@ -214,7 +219,10 @@ esac"#,
         stack.git(".", &["clone", "-q", "origin", "work"]);
         stack.git("work", &["checkout", "-q", "-b", "main"]);
         stack.commit("Cargo.toml", "[workspace.package]\nversion = \"0.1.0\"\n");
-        stack.git("work", &["push", "-q", "origin", "main", "main:stack"]);
+        stack.git(
+            "work",
+            &["push", "-q", "origin", "main", &format!("main:{FIRST}")],
+        );
         stack
     }
 
@@ -245,7 +253,7 @@ esac"#,
 
     fn put_on_the_stack(&self, path: &str, body: &str) {
         self.commit(path, body);
-        self.git("work", &["push", "-q", "origin", "HEAD:stack"]);
+        self.git("work", &["push", "-q", "origin", &format!("HEAD:{FIRST}")]);
     }
 
     fn tip(&self, branch: &str) -> String {
@@ -264,6 +272,7 @@ esac"#,
             .env("GITHUB_REPOSITORY", "q7xk2mvp/zr8w3n")
             .env("MALAKT_REPO", "q7xk2mvp/zr8w3n")
             .env("MALAKT_STACK_WAIT", "0")
+            .env("OPEN_PULLS", "8")
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@q7xk2mvp.example")
             .env("GIT_COMMITTER_NAME", "t")
@@ -280,6 +289,20 @@ esac"#,
             .lines()
             .map(str::to_owned)
             .collect()
+    }
+
+    fn stacks(&self) -> Vec<String> {
+        self.git(
+            "origin",
+            &[
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "refs/heads/stack*",
+            ],
+        )
+        .lines()
+        .map(str::to_owned)
+        .collect()
     }
 
     fn started_by_landing(&self) -> Vec<String> {
@@ -301,6 +324,68 @@ fn everything_on_the_stack_lands_on_main_at_once_and_starts_the_ci() {
     stack.put_on_the_stack("crates/app/w8pz", "w8pz");
     assert_eq!(stack.started_by_landing(), ["ci.yml"]);
     assert_eq!(stack.tip("main"), stack.git("work", &["rev-parse", "HEAD"]));
+}
+
+#[test]
+fn landing_replaces_the_stack_with_one_under_a_new_name() {
+    let stack = Stack::new();
+    stack.put_on_the_stack("crates/app/k3vd", "k3vd");
+    let calls = stack.run("stack-land.sh", &[]);
+    let left = stack.stacks();
+    assert_eq!(left.len(), 1, "{left:?}");
+    let id = left[0].strip_prefix("stack-").unwrap();
+    assert!(id.len() == 8 && id.chars().all(|c| c.is_ascii_hexdigit()));
+    assert_ne!(left[0], FIRST);
+    assert_eq!(stack.tip(&left[0]), stack.tip("main"));
+    assert!(calls.contains(&format!(
+        "api -X PATCH repos/q7xk2mvp/zr8w3n/pulls/8 -f base={} --jq .number",
+        left[0]
+    )));
+}
+
+#[test]
+fn landing_replaces_a_stack_without_an_id() {
+    let stack = Stack::new();
+    stack.git("work", &["push", "-q", "origin", "main:stack"]);
+    stack.git("work", &["push", "-q", "origin", &format!(":{FIRST}")]);
+    assert!(stack.started_by_landing().is_empty());
+    let left = stack.stacks();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].starts_with("stack-"));
+}
+
+#[test]
+fn landing_again_takes_in_a_stack_that_was_left_behind() {
+    let stack = Stack::new();
+    stack.git("work", &["push", "-q", "origin", "main:stack-4e5f6a7b"]);
+    stack.put_on_the_stack("crates/app/k3vd", "k3vd");
+    stack.git("work", &["checkout", "-q", "-b", "other", "HEAD~1"]);
+    stack.commit("crates/app/w8pz", "w8pz");
+    stack.git("work", &["push", "-q", "origin", "HEAD:stack-4e5f6a7b"]);
+    stack.run("stack-land.sh", &[]);
+    assert_eq!(stack.stacks().len(), 1);
+    for file in ["k3vd", "w8pz"] {
+        assert_eq!(
+            stack.git("origin", &["show", &format!("main:crates/app/{file}")]),
+            file
+        );
+    }
+}
+
+#[test]
+fn every_merge_into_the_stack_builds_and_tests_once_on_linux() {
+    let workflow = checked_out(script("../.github/workflows/stack-ci.yml"));
+    assert!(workflow.contains("\non:\n  push:\n    branches: ['stack-*']\n\n"));
+    assert!(workflow.contains("  cancel-in-progress: true\n"));
+    assert_eq!(workflow.matches("runs-on: ").count(), 1);
+    assert!(workflow.contains("    runs-on: ubuntu-latest\n"));
+    for run in [
+        "cargo build --workspace --locked",
+        "cargo check -p malakt-mobile --locked",
+        "cargo test --workspace --locked --no-fail-fast --lib --bins",
+    ] {
+        assert!(workflow.contains(&format!("      - run: {run}\n")), "{run}");
+    }
 }
 
 #[test]
@@ -353,11 +438,11 @@ fn stacking_takes_in_the_stack_and_squashes_the_pull_request_into_it() {
     let head = stack.tip("q7xk2mvp");
     stack.git(
         "origin",
-        &["merge-base", "--is-ancestor", "stack", "q7xk2mvp"],
+        &["merge-base", "--is-ancestor", FIRST, "q7xk2mvp"],
     );
-    assert!(calls.contains(
-        &"api -X PATCH repos/q7xk2mvp/zr8w3n/pulls/7 -f base=stack --jq .number".to_owned()
-    ));
+    assert!(calls.contains(&format!(
+        "api -X PATCH repos/q7xk2mvp/zr8w3n/pulls/7 -f base={FIRST} --jq .number"
+    )));
     assert!(calls.contains(&format!(
         "api -X PUT repos/q7xk2mvp/zr8w3n/pulls/7/merge -f merge_method=squash -f sha={head} -f commit_title=w8pz (#7) -f commit_message= --jq .message"
     )));
@@ -477,7 +562,7 @@ fn stacking_takes_in_changes_that_went_straight_to_main() {
     );
     stack.git(
         "origin",
-        &["merge-base", "--is-ancestor", "stack", "q7xk2mvp"],
+        &["merge-base", "--is-ancestor", FIRST, "q7xk2mvp"],
     );
     assert!(calls.iter().any(|call| call.contains("merge_method=merge")));
 }

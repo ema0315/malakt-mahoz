@@ -2,27 +2,29 @@
 
 このリポジトリでコードを書く人とレビューする人（Claude などのエージェントを含む）向けのメモです。使い方は [README.md](README.md) にあります。
 
-## GitHub Actions は main だけで動かす
+## GitHub Actions は main とスタックだけで動かす
 
-- プルリクエストと main 以外のブランチでは、ワークフローを起動しない。`on:` に `pull_request` や main 以外のブランチを足さず、ジョブの `if` で飛ばす形にもしない。ビルドとリントは手元のフックで確かめる。
+- プルリクエストと、main とスタック以外のブランチでは、ワークフローを起動しない。`on:` に `pull_request` やほかのブランチを足さず、ジョブの `if` で飛ばす形にもしない。ビルドとリントは手元のフックで確かめる。
+- `stack-<ID>` に変更が入るたびに、Linux のビルドと単体テストが 1 回走る（`.github/workflows/stack-ci.yml`）。次の変更が入ったら、古い実行は取り消す。リントと OS ごとの確認は main で走る。
 - main に入ると、リントと、全部の OS のテストと、Android の画面のテストが走る。次のマージが入ったら、走っている途中の実行も取り消し、最新の main だけを走らせる。落ちたら、次のプルリクエストで直す。
 - iPhone のビルドとテスト（`.github/workflows/ios.yml`）は、iPhone 版か共通部分を変えたマージで走る。実行中のものは取り消さず、待ちは最新の 1 件だけ残る。Mac が割り当てられずに打ち切られたジョブは、`.github/workflows/stack.yml` がやり直す。
 - コミットの前と push の前に、書式・clippy・API の定義の確認（`.githooks/verify`。`mise run verify` と同じ）がフックで走る。変えた所に関係するテストは、マージの前に手元で通す。
 - フックは、アプリを 1 回ビルドすると入る（`crates/app/build.rs` が `core.hooksPath` を `.githooks` にする）。`--no-verify` で飛ばさない。
 - 最新の main に載せ直した（rebase、merge）あとは、コミットの前の確認は走らない。push の前の確認が、載せ直したあとの形でビルドとリントを通す。
 - テストを消す・`#[ignore]` にする・確かめる中身を弱めて通す、はしない。落ちたら原因を直す。
-- push の前に、このブランチを書き始めたあとで main に入った行を消していないかも確かめる（`.githooks/main-drops`）。衝突を解くときに、先にマージされた PR の変更を自分の古い形で上書きしないため。止まったら消した行を見直し、わざと消したときだけ `MALAKT_MAIN_DROPS=ok` を付けて push する。
+- push の前に、このブランチを書き始めたあとで main かスタックに入った行を消していないかも確かめる（`.githooks/main-drops`）。衝突を解くときに、先にマージされた PR の変更を自分の古い形で上書きしないため。止まったら消した行を見直し、わざと消したときだけ `MALAKT_MAIN_DROPS=ok` を付けて push する。
 - push の前に、main の CI の最後の結果も確かめる（`.githooks/main-ci`）。落ちていれば止まるので、先に main を直す。main を直すブランチだけ `MALAKT_MAIN_CI=ok` を付けて push する。
 - push の前に、Windows 向けの `cargo check` も走る（`.githooks/windows-check`。Linux と macOS では mingw-w64 が要る）。`#[cfg(unix)]` の関数をどの OS でも走るテストから呼ぶような、Windows だけのビルドの失敗を止める。
 - ビルドとリントの確認は、確かめ済みのコードでは飛ばす。main と同じコード（docs・ワークフロー・フック・直下の Markdown だけの変更）と、前に通ったコードが当たる。push の前の確認は、この OS と Windows を同時に走らせる。
 - `cfg!(windows)`・`cfg(target_os = …)` の分岐を足す・変えたときは、マージのあとに main の CI で全部の OS の結果を見る。OS で変わる既定（`extensions::Support` のような global）は、テストで両方の値を置いて確かめる。
 
-## プルリクエストは stack にスタックする
+## プルリクエストはスタックに溜める
 
-- main へ直接マージしない。できあがったプルリクエストのブランチを開き、`sh scripts/stack.sh <番号>` を実行する。最新の `stack` を取り込み、push の前の確認を通し、`stack` へ squash でマージする。作りかけはスタックしない。
+- main へ直接マージしない。できあがったプルリクエストのブランチを開き、`sh scripts/stack.sh <番号>` を実行する。最新のスタックを取り込み、push の前の確認を通し、スタックへ squash でマージする。作りかけはスタックしない。
 - 確認が落ちたプルリクエストはスタックされない。直してからもう一度実行する。ほかのプルリクエストは待たない。
-- スタックした変更は `stack` に溜める。自動では main に入らない。スタックしたあとに `.github/workflows/stack.yml` を起動しない。main に入れるよう頼まれたときだけ手動で起動し、溜まった変更をまとめて入れて、main の CI と iPhone のテストを起動する。
-- 新しい作業は `origin/stack` から始める。
+- スタックは `stack-<ID>` のブランチ 1 本。main に入れるたびに ID を変え、入れ終わったブランチは消す。今の名前は `sh scripts/stack-name.sh` で調べる。
+- スタックした変更は自動では main に入らない。スタックしたあとに `.github/workflows/stack.yml` を起動しない。main に入れるよう頼まれたときだけ手動で起動し、溜まった変更をまとめて入れて、main の CI と iPhone のテストを起動する。
+- 新しい作業は `git fetch origin` のあと、`origin/$(sh scripts/stack-name.sh)` から始める。
 - スタックしたあとで問題が見つかった変更は、その 1 件を `git revert` したプルリクエストをスタックして外す。
 
 ## コミットの題は 1 行だけ
