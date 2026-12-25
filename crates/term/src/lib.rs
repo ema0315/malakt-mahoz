@@ -6,6 +6,8 @@ pub mod links;
 pub mod place;
 pub mod profile;
 mod replica;
+#[cfg(test)]
+mod screen;
 mod settle;
 
 use std::collections::HashMap;

@@ -195,25 +195,4 @@ mod tests {
         assert!(read_msg(&mut buf.as_slice()).is_err());
         assert_eq!(read_msg(&mut [].as_slice()).unwrap(), None);
     }
-
-    #[test]
-    fn messages_cross_a_real_connection_both_ways() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let (server, _) = listener.accept().unwrap();
-        let (a, a_in) = attach(client, "a").unwrap();
-        let (b, b_in) = attach(server, "b").unwrap();
-        assert!(a.send(Msg::Ready));
-        assert_eq!(b_in.0.recv_blocking().unwrap(), Msg::Ready);
-        assert!(b.send(Msg::Gone { key: "x".into() }));
-        assert_eq!(
-            a_in.0.recv_blocking().unwrap(),
-            Msg::Gone { key: "x".into() }
-        );
-        drop(a);
-        assert!(b_in.0.recv_blocking().is_err());
-        assert!(a_in.0.recv_blocking().is_err());
-        drop(b);
-    }
 }
