@@ -690,6 +690,7 @@ pub struct AiPane {
     reacting: Option<usize>,
     react_query: Entity<InputState>,
     editing: Option<usize>,
+    held_message: Option<ai::ThreadOf>,
     edit_input: Entity<TextareaState>,
     input: Entity<TextareaState>,
     pub settings: Entity<crate::ai_settings::AiSettings>,
@@ -1207,6 +1208,7 @@ impl AiPane {
             reacting: None,
             react_query,
             editing: None,
+            held_message: None,
             edit_input,
             open_tools: std::collections::HashSet::new(),
             talk: None,
@@ -1629,6 +1631,7 @@ impl AiPane {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.follow_held_message(cx);
         self.drop_stale_branch(cx);
         self.sync_branch_marks(cx);
         self.stream_seen = self.feed_stream(cx);
@@ -2480,8 +2483,33 @@ impl AiPane {
         }
     }
 
+    fn hold_message(&mut self, ix: usize, cx: &App) {
+        let of = ai::ThreadOf::new(self.session.read(cx).chat_id(), ix);
+        self.held_message = Some(ai::shared(cx).read(cx).seated(&of, cx));
+    }
+
+    fn follow_held_message(&mut self, cx: &App) {
+        let Some(held) = self.held_message.take() else {
+            return;
+        };
+        if self.editing.is_none() && self.reacting.is_none() {
+            return;
+        }
+        if held.chat != self.session.read(cx).chat_id() {
+            return;
+        }
+        let now = ai::shared(cx).read(cx).seated(&held, cx);
+        for open in [&mut self.editing, &mut self.reacting] {
+            if *open == Some(held.at) {
+                *open = Some(now.at);
+            }
+        }
+        self.held_message = Some(now);
+    }
+
     fn open_reactions(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.reacting = Some(ix);
+        self.hold_message(ix, cx);
         self.react_query
             .update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
@@ -2514,6 +2542,7 @@ impl AiPane {
         };
         let text = text.to_string();
         self.editing = Some(ix);
+        self.hold_message(ix, cx);
         self.reacting = None;
         self.edit_input.update(cx, |s, cx| {
             let end = text.len();

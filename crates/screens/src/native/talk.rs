@@ -3,7 +3,7 @@ use crate::own;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::tools;
 use malakt_core::chats::{self, key};
-use malakt_core::{lock, new_id, reactions, track::Tracked, Store};
+use malakt_core::{lock, new_id, reactions, roots, track::Tracked, Store};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -22,21 +22,19 @@ pub fn threads(s: &Store) -> Result<Vec<Value>> {
     Ok(chats::threads(s)?.iter().map(|t| json!(t)).collect())
 }
 
+pub fn items_now(s: &Store, chat: &str, bot: &str) -> Result<Vec<Value>> {
+    match own::items(chat) {
+        Some(items) => Ok(items),
+        None => history(s, chat, bot),
+    }
+}
+
 pub fn thread_items(s: &Store, of: &Value, bot: &str) -> Result<Vec<Value>> {
     let chat = of["chat"].as_str().unwrap_or_default();
-    let mut items = match own::items(chat) {
-        Some(items) => items,
-        None => history(s, chat, bot)?,
-    };
+    let mut items = items_now(s, chat, bot)?;
     let at = of["at"].as_u64().unwrap_or_default() as usize;
     items.truncate(at + 1);
     Ok(items)
-}
-
-pub fn thread_root(s: &Store, chat: &str, bot: &str, at: usize) -> Result<String> {
-    let items = thread_items(s, &json!({"chat": chat, "at": at}), bot)?;
-    let root = items.last().and_then(|item| item["t"].as_str());
-    Ok(root.unwrap_or_default().to_owned())
 }
 
 pub fn thread_note(s: &Store, of: &Value, bot: &str) -> Result<String> {
@@ -109,7 +107,7 @@ pub fn copy_file(
     s: &Store,
     id: &str,
     bot: &str,
-    (at, n): (Option<usize>, usize),
+    (at, n, seat): (Option<usize>, usize, &str),
     shelf: &str,
     to: &Path,
 ) -> Result<()> {
@@ -117,8 +115,8 @@ pub fn copy_file(
         None => attached::on_shelf(s, shelf)?,
         Some(at) => {
             let items = history(s, id, bot)?;
-            let file = items.get(at).map(|item| &item["f"][n]);
-            let file = file.context("会話が変わりました。開き直してください")?;
+            let file = roots::seat_now(&items, at, seat).and_then(|at| items.get(at));
+            let file = file.map(|item| &item["f"][n]).context(CHANGED)?;
             let name = file["name"].as_str().unwrap_or_default();
             let from = attached::find(s, file);
             ensure!(from.is_file(), "「{name}」のファイルが見つかりません");
@@ -149,9 +147,16 @@ pub fn saved_chat(s: &Store, id: &str) -> Result<Value> {
     Ok(chats::load(s, id)?.unwrap_or_default())
 }
 
-pub fn react(s: &mut Store, id: &str, bot: &str, at: usize, emoji: &str) -> Result<()> {
+pub fn react(
+    s: &mut Store,
+    id: &str,
+    bot: &str,
+    (at, seat): (usize, &str),
+    emoji: &str,
+) -> Result<()> {
     lock::write_while_unlocked(s, |s| {
-        history(s, id, bot).map_err(|_| super::invalid(CHANGED))?;
+        let items = history(s, id, bot).map_err(|_| super::invalid(CHANGED))?;
+        let at = roots::seat_now(&items, at, seat).ok_or_else(|| super::invalid(CHANGED))?;
         chats::react(s, id, at, emoji)
     })?;
     Ok(())

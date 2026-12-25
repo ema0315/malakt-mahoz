@@ -2,14 +2,17 @@ use anyhow::Result;
 use malakt_core::{
     artifact::Kind,
     bots::{AiBot, BubbleLook, Speaker},
-    carried, now_ms,
+    carried,
+    chats::{self, ThreadInfo, ThreadOf},
+    now_ms,
     palette::Color,
+    roots,
     view::{
         chat_elapsed_label, chat_time_break, file_icon, format_chat_time, thread_replies_label,
     },
     AgentRun, Id, Store,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{prose, Ctx};
@@ -23,10 +26,12 @@ pub struct Talk {
     thread: Option<Branch>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 struct Branch {
     chat: Id,
     at: usize,
+    #[serde(default)]
+    seat: String,
 }
 
 pub fn carried(ctx: &Ctx<'_>, text: &str) -> Value {
@@ -59,11 +64,17 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
         Some(bot) => bot,
         None => &ctx.s.main_ai_bot()?,
     };
-    let threads = crate::native::threads(ctx.s)?;
-    let kept = talk.thread.as_ref().and_then(|of| {
-        let found = threads.iter().find(|t| t["of"] == json!(of));
-        let found = found.and_then(|found| found["id"].as_str());
-        let found = found.map(str::to_owned);
+    let threads = chats::threads(ctx.s)?;
+    let branch = match &talk.thread {
+        Some(of) => {
+            let items = crate::native::talk::items_now(ctx.s, &of.chat, &bot.id)?;
+            let of = ThreadOf::opened(&of.chat, of.at, &of.seat, &items);
+            Some((of, items))
+        }
+        None => None,
+    };
+    let kept = branch.as_ref().and_then(|(of, items)| {
+        let found = thread_on(&threads, of, items).map(|thread| thread.id.clone());
         found.or_else(|| crate::own::branch(&of.chat, of.at))
     });
     let mut out = crate::native::conversation(
@@ -78,9 +89,11 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
     if let Some(space) = out["workspace"].as_str().and_then(|id| ctx.space(id)) {
         out["place"] = super::space_look(space);
     }
-    if let Some(of) = &talk.thread {
+    if let Some((of, items)) = &branch {
         out["thread"] = json!(of);
-        out["root"] = json!(crate::native::thread_root(ctx.s, &of.chat, &bot.id, of.at)?);
+        out["thread"]["seat"] = json!(roots::seat_keys(items).get(of.at));
+        let root = items.get(of.at).and_then(|item| item["t"].as_str());
+        out["root"] = json!(root.unwrap_or_default());
     }
     let now = now_ms();
     let mut last = None;
@@ -88,6 +101,8 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
     let mut tools: Option<(usize, Vec<Value>)> = None;
     let said = out["history"].as_array().cloned().unwrap_or_default();
     let open = open_choices(&said);
+    let seats = roots::seat_keys(&said);
+    let own = out["id"].as_str().unwrap_or_default().to_owned();
     for (at, turn) in said.iter().enumerate() {
         let body = turn["said"]
             .as_str()
@@ -119,7 +134,10 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
             }
             continue;
         }
-        if let Some(row) = beyond_words(ctx, at, turn) {
+        if let Some(mut row) = beyond_words(ctx, at, turn) {
+            if row["kind"] == "files" {
+                row["seat"] = json!(seats[at]);
+            }
             rows.push(row);
             continue;
         }
@@ -129,14 +147,14 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
             continue;
         }
         let mut row = json!({
-            "kind":if mine { "me" } else { "bot" },"at":at,"text":body,
+            "kind":if mine { "me" } else { "bot" },"at":at,"seat":seats[at],"text":body,
             "prose":prose::blocks(ctx, body),"reactions":chips(turn, &bot.name)
         });
-        let of = json!({"chat": out["id"], "at": at});
-        row["thread"] = json!(threads.iter().find(|t| t["of"] == of).map(|t| json!({
-            "text": thread_replies_label(t["replies"].as_u64().unwrap_or_default() as usize),
-            "time": format_chat_time(t["updated"].as_i64().unwrap_or_default(), now),
-            "failed": t["failed"] == true,
+        let of = ThreadOf::new(&own, at);
+        row["thread"] = json!(thread_on(&threads, &of, &said).map(|t| json!({
+            "text": thread_replies_label(t.replies),
+            "time": format_chat_time(t.updated, now),
+            "failed": t.failed,
         })));
         if mine {
             row["from"] = turn["from"].clone();
@@ -173,6 +191,15 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
     let id = out["id"].as_str().unwrap_or_default();
     out["unread"] = json!(ctx.s.unread_chat_notices(id)?);
     Ok(out)
+}
+
+fn thread_on<'a>(
+    threads: &'a [ThreadInfo],
+    of: &ThreadOf,
+    items: &[Value],
+) -> Option<&'a ThreadInfo> {
+    let mut threads = threads.iter().filter(|thread| thread.of.chat == of.chat);
+    threads.find(|thread| thread.of.clone().seated_in(items) == *of)
 }
 
 fn chips(turn: &Value, bot: &str) -> Vec<Value> {
