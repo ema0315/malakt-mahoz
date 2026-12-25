@@ -4,28 +4,17 @@ use malakt_ai::context::{known_window, tokens_of, ContextSize, Part};
 use malakt_ai::gauge::{self, Billing, Gauge, Plan};
 use malakt_ai::provider::Provider;
 use malakt_ai::reply;
-use malakt_ai::usage::{self as meter, Meter, Tokens};
-use malakt_core::{ai_usage::Spent, Store};
-use serde::Deserialize;
+pub use malakt_ai::usage::How;
+use malakt_ai::usage::{self as meter, Meter, Reading, Tokens};
+use malakt_core::Store;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-const GAP: Duration = Duration::from_secs(60);
-const SETTLE: Duration = Duration::from_secs(3);
 const UPDATE_PC: &str = "PC のアプリを更新してください";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum How {
-    Now,
-    See,
-    Open,
-    Retry,
-}
 
 type Paid = (&'static str, String, Tokens);
 
@@ -45,32 +34,8 @@ type Key = (PathBuf, &'static str, String, String);
 
 #[derive(Default, Clone)]
 struct Seen {
-    meter: Option<Meter>,
-    fault: Option<String>,
-    note: Option<String>,
-    at: Option<Instant>,
-    used: Option<Instant>,
-    reading: Arc<Mutex<()>>,
-}
-
-impl Seen {
-    fn due(&self) -> Option<Instant> {
-        let used = self.used?;
-        let settled = used + SETTLE;
-        Some(self.at.map_or(settled, |at| settled.max(at + GAP)))
-    }
-
-    fn wants(&self, how: How) -> bool {
-        let Some(at) = self.at else {
-            return how != How::Now;
-        };
-        match how {
-            How::Now => false,
-            How::See => self.due().is_some_and(|due| Instant::now() >= due),
-            How::Open => at.elapsed() >= GAP,
-            How::Retry => true,
-        }
-    }
+    reading: Reading,
+    turn: Arc<Mutex<()>>,
 }
 
 static SEEN: LazyLock<Mutex<HashMap<Key, Seen>>> = LazyLock::new(Mutex::default);
@@ -175,8 +140,8 @@ pub(super) fn spent(
             let own = account(plan, v);
             for ((_, name, at, who), seen) in held(&SEEN).iter_mut() {
                 let here = *who == own && place.is_none_or(|place| place.at() == *at);
-                if *name == plan.name() && here && seen.used.is_none() {
-                    seen.used = Some(now);
+                if *name == plan.name() && here {
+                    seen.reading.used(now);
                 }
             }
         }
@@ -194,17 +159,10 @@ pub(super) fn keep(chat: &mut Value) {
 
 pub(in crate::native) fn record(s: &Store) {
     for (service, model, tokens) in PAID.take() {
-        let spent = Spent {
-            input: tokens.input,
-            output: tokens.output,
-            cache_read: tokens.cache_read,
-            cache_write: tokens.cache_write,
-            reported: tokens.cost,
-        };
         let at = (home(s), service);
-        match s.add_ai_usage(&gauge::today(), service, &model, &spent) {
+        match meter::record(s, service, &model, &tokens) {
             Ok(()) => held(&UNKEPT).remove(&at),
-            Err(why) => held(&UNKEPT).insert(at, format!("API 料金を記録できませんでした: {why}")),
+            Err(why) => held(&UNKEPT).insert(at, why),
         };
     }
 }
@@ -242,29 +200,27 @@ fn read(s: &Store, v: &Values, plan: Plan) -> Read {
     serde_json::from_value(told["meter"].clone()).map_err(|_| (UPDATE_PC.to_owned(), None))
 }
 
-fn plan_seen(s: &Store, v: &Values, plan: Plan, how: How) -> Seen {
+fn plan_seen(s: &Store, v: &Values, plan: Plan, how: How) -> Reading {
     let key = seat(s, v, plan);
     let find = || held(&SEEN).entry(key.clone()).or_default().clone();
     let before = find();
-    if !before.wants(how) {
-        return before;
+    if !before.reading.wants(how, Instant::now()) {
+        return before.reading;
     }
-    let _reading = held(&before.reading);
-    let now = find();
-    if now.at != before.at {
+    let _turn = held(&before.turn);
+    let now = find().reading;
+    if now.at != before.reading.at {
         return now;
     }
-    let started = Instant::now();
+    if let Some(seen) = held(&SEEN).get_mut(&key) {
+        let started = Instant::now();
+        seen.reading.due = seen.reading.due.filter(|due| *due > started);
+    }
     let done = read(s, v, plan);
     let mut all = held(&SEEN);
-    let seen = all.entry(key).or_default();
-    seen.at = Some(Instant::now());
-    seen.used = seen.used.filter(|used| *used > started);
-    match done {
-        Ok(meter) => (seen.meter, seen.fault, seen.note) = (Some(meter), None, None),
-        Err((fault, note)) => (seen.fault, seen.note) = (Some(fault), note),
-    }
-    seen.clone()
+    let reading = &mut all.entry(key).or_default().reading;
+    reading.took(done, Instant::now());
+    reading.clone()
 }
 
 fn bill(s: &Store, service: &'static str, how: How, gauge: &mut Gauge) {
@@ -276,10 +232,10 @@ fn bill(s: &Store, service: &'static str, how: How, gauge: &mut Gauge) {
         gauge.fault = Some(why.clone());
         return;
     }
-    let rows = match s.ai_usage_since(service, &gauge::month_start()) {
+    let rows = match meter::recorded(s, service) {
         Ok(rows) => rows,
         Err(why) => {
-            gauge.fault = Some(format!("API 料金の記録を読めませんでした: {why}"));
+            gauge.fault = Some(why);
             return;
         }
     };
@@ -373,12 +329,7 @@ pub(in crate::native) fn drawn(
     };
     match billing {
         Billing::Plan(plan) => {
-            let seen = plan_seen(s, &v, plan, how);
-            let due = seen.due().filter(|_| seen.at.is_some());
-            gauge.again =
-                due.map(|due| due.saturating_duration_since(Instant::now()).as_secs() + 1);
-            gauge.loading |= seen.at.is_none();
-            (gauge.meter, gauge.fault, gauge.note) = (seen.meter, seen.fault, seen.note);
+            plan_seen(s, &v, plan, how).show(&mut gauge, Instant::now());
         }
         Billing::Api(service) => bill(s, service, how, &mut gauge),
         Billing::Free => {}
