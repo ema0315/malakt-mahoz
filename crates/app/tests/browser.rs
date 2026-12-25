@@ -1,5 +1,7 @@
 mod common;
-use common::{drop_on, drop_text_on, key, pump, round_corners_show_what_is_around, store};
+use common::{
+    drop_on, drop_text_on, key, pump, round_corners_show_what_is_around, store, wait_for_rooms,
+};
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -364,7 +366,10 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
         warming: Default::default(),
         refreshed: Default::default(),
     };
-    cx.update(|cx| malakt_mahoz::init_with(store, config, cx));
+    cx.update(|cx| {
+        malakt_mahoz::init_with(store, config, cx);
+        wait_for_rooms(cx);
+    });
     let made = fake_browser(cx);
     World {
         sent,

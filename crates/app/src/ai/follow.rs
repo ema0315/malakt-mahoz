@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use malakt_ai::queue::Wait;
-use malakt_ai::talk::{self, Asks, Message, Rooms, Scene, ScreenStore, Waits};
+use malakt_ai::talk::{self, Asks, Message, Rooms, Scene, ScreenStore, SentAs, WaitingAct, Waits};
 
 use super::wired::{Bridge, Desk};
 use super::*;
@@ -11,6 +11,8 @@ use super::*;
 pub struct Talks {
     rooms: Rooms,
     store: Arc<ScreenStore>,
+    desk: Desk,
+    seen: Rc<RefCell<HashMap<String, u64>>>,
 }
 
 impl Global for Talks {}
@@ -25,6 +27,8 @@ pub fn serve(session: &Entity<Session>, cx: &mut App) -> Rooms {
     cx.set_global(Talks {
         rooms: rooms.clone(),
         store,
+        desk: desk.clone(),
+        seen: Rc::default(),
     });
     let changes = desk.changes();
     let root = session.downgrade();
@@ -65,6 +69,16 @@ pub fn serve(session: &Entity<Session>, cx: &mut App) -> Rooms {
     rooms
 }
 
+pub fn works(cx: &App) -> impl Fn() -> bool + Send + Sync + use<> {
+    let talks = cx.try_global::<Talks>();
+    let talks = talks.map(|talks| (talks.desk.clone(), talks.rooms.clone()));
+    move || {
+        talks
+            .as_ref()
+            .is_some_and(|(desk, rooms)| desk.works(rooms))
+    }
+}
+
 pub(super) fn carried_in(refs: &[Value]) -> [Vec<(String, SharedString)>; 3] {
     let mut carried: [Vec<(String, SharedString)>; 3] = Default::default();
     for one in refs {
@@ -77,6 +91,10 @@ pub(super) fn carried_in(refs: &[Value]) -> [Vec<(String, SharedString)>; 3] {
         carried[list].push((text("id"), text("name").into()));
     }
     carried
+}
+
+fn talks(cx: &App) -> Option<Talks> {
+    cx.try_global::<Talks>().cloned()
 }
 
 impl Pending {
@@ -120,7 +138,7 @@ impl Session {
     }
 
     pub(super) fn follow_room(&mut self, chat: &str, cx: &mut Context<Self>) -> bool {
-        let Some(talks) = cx.try_global::<Talks>().cloned() else {
+        let Some(talks) = talks(cx) else {
             return true;
         };
         self.write_rooms(&talks, cx);
@@ -134,52 +152,348 @@ impl Session {
                 }
             }
         }
-        let (drawn, auto) = match &holder {
+        let auto = match &holder {
             Some(holder) if *holder == cx.entity() => {
                 let mut behind = self.background.iter();
                 let behind = behind.find(|conv| conv.conversation == chat);
-                behind.map_or((self.room, self.auto), |conv| (conv.room, conv.auto))
+                behind.map_or(self.auto || self.own_command, |conv| {
+                    conv.auto || conv.own_command
+                })
             }
-            Some(holder) => (holder.read(cx).room, false),
-            None => (None, false),
+            Some(holder) => {
+                let holder = holder.read(cx);
+                holder.auto || holder.own_command
+            }
+            None => false,
         };
         if auto {
             return false;
         }
-        let Some(mut look) = talks.rooms.look(chat, drawn) else {
+        let seen = talks.seen.borrow().get(chat).copied();
+        let Some(look) = talks.rooms.look(chat, seen) else {
             return true;
         };
-        if let Some(scene) = &look.scene {
+        let changed = look.scene.is_some();
+        if let Some(scene) = look.scene {
+            talks.seen.borrow_mut().insert(chat.to_owned(), scene.drawn);
             self.follow_branches(chat, &scene.waits, cx);
         }
         let Some(holder) = holder else {
             return true;
         };
-        let text_only = look.scene.is_none();
-        let live = self.in_holder(&holder, chat, cx, |s, cx| {
-            s.busy = look.since.is_some();
-            s.busy_since = look.since;
-            s.streaming = Some(look.writing).filter(|text| !text.is_empty());
-            s.show_ask(look.ask);
-            if let Some(scene) = look.scene.take() {
-                s.show_scene(scene);
-            }
-            let live = s.conv_live();
-            if !live {
-                s.room = None;
-                s.saved_chat = s.chat_mark();
-            }
-            match text_only {
-                true => cx.emit(TextChanged),
-                false => cx.notify(),
-            }
-            live
-        });
-        if live == Some(false) {
+        self.in_holder(&holder, chat, cx, |s, cx| s.follow_own(&talks, cx));
+        if look.rests && changed {
             self.room_rested(&holder, chat, cx);
         }
-        self.time_parallel(&holder, live == Some(true), cx);
+        self.time_parallel(&holder, !look.rests, cx);
         true
+    }
+
+    fn follow_own(&mut self, talks: &Talks, cx: &mut Context<Self>) {
+        let Some(look) = talks.rooms.look(&self.conversation, self.room) else {
+            return;
+        };
+        let changed = look.scene.is_some();
+        self.busy = look.since.is_some();
+        self.busy_since = look.since;
+        self.streaming = Some(look.writing).filter(|text| !text.is_empty());
+        self.show_ask(look.ask);
+        if let Some(scene) = look.scene {
+            self.show_scene(scene);
+        }
+        if look.rests {
+            self.room = None;
+            self.saved_chat = self.chat_mark();
+        }
+        match changed {
+            true => cx.notify(),
+            false => cx.emit(TextChanged),
+        }
+    }
+
+    fn room_talks(&self, cx: &App) -> Option<Talks> {
+        let shared = !self.worker || self.guest || self.branch;
+        let own = shared
+            && !self.auto
+            && !self.own_command
+            && !self.read_only
+            && !self.routine
+            && self.ask_note.is_none();
+        talks(cx).filter(|_| own && !self.is_mirror())
+    }
+
+    pub(super) fn uses_room(&self, cx: &App) -> bool {
+        self.room_talks(cx).is_some()
+    }
+
+    fn in_room<T>(
+        &mut self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Self, &Talks, &str) -> Result<T, String>,
+    ) -> Option<T> {
+        let talks = talks(cx)?;
+        let chat = self.conversation.clone();
+        let written = !self.items.is_empty() || self.saved_chat.0 > 0;
+        if self.room.is_none() && written && self.chat_mark() != self.saved_chat {
+            let json = serde_json::from_str(&self.chat_json()).unwrap_or(Value::Null);
+            if !self.keep(cx, |store| chats::save(store, &chat, &json)) {
+                return None;
+            }
+        }
+        let origin = self.thread.as_ref().map(|of| of.chat.clone());
+        let mut ids = vec![chat.as_str()];
+        ids.extend(origin.as_deref());
+        let read = self
+            .db
+            .update(cx, |db, _| talks.store.read(&mut db.store, &ids));
+        let done = read.and_then(|()| act(self, &talks, &chat));
+        if done.is_ok() || self.room.is_some() {
+            self.follow_own(&talks, cx);
+        }
+        match done {
+            Ok(done) => {
+                self.error = None;
+                Some(done)
+            }
+            Err(why) => {
+                self.error = Some(why.into());
+                cx.notify();
+                None
+            }
+        }
+    }
+
+    fn message(
+        &mut self,
+        text: &str,
+        place: String,
+        cx: &mut Context<Self>,
+    ) -> Result<Message, String> {
+        let (_, refs) = self.read_attached(
+            &self.attached.clone(),
+            &self.attached_workspaces.clone(),
+            &self.attached_comments.clone(),
+            cx,
+        )?;
+        let refs = match refs.is_empty() {
+            true => Vec::new(),
+            false => item_json(&Item::Refs(refs))["refs"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        };
+        let files = self.files.iter().filter_map(|file| file.part.clone());
+        Ok(Message {
+            text: text.to_owned(),
+            files: files.collect(),
+            refs,
+            place,
+            workspace: self.workspace.clone(),
+            mark: None,
+        })
+    }
+
+    pub(super) fn say_in_room(
+        &mut self,
+        text: &str,
+        place: String,
+        now: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let message = self.message(text, place, cx);
+        let bot = self.current_bot(cx).map(|bot| bot.id);
+        let thread = self.thread.clone();
+        let cli = self.provider.runs_cli();
+        let sent = self.in_room(cx, |_, talks, chat| {
+            let message = message?;
+            talks.desk.runs_cli(chat, cli);
+            if now {
+                let sent = talks.rooms.steer(chat, message.clone(), true)?;
+                if sent.state != SentAs::Idle {
+                    return Ok(sent);
+                }
+            }
+            talks.rooms.say(chat, &bot?, message, thread)
+        });
+        if sent.is_none() {
+            return false;
+        }
+        self.attached.clear();
+        self.attached_workspaces.clear();
+        self.attached_comments.clear();
+        self.files.clear();
+        true
+    }
+
+    pub(super) fn carry_into_room(&mut self, cx: &mut Context<Self>) -> bool {
+        let unlocked = self.db.read(cx).unlocked;
+        let edits = std::mem::take(&mut self.edits);
+        let (edits, locked): (Vec<_>, Vec<_>) =
+            edits.into_iter().partition(|e| unlocked || e.phone);
+        self.edits = locked;
+        let queued = std::mem::take(&mut self.queued);
+        if edits.is_empty() && queued.is_empty() {
+            return false;
+        }
+        for edit in &edits {
+            self.items[edit.ix] = Item::User(edit.old.clone().into());
+        }
+        let shown: HashSet<usize> = queued
+            .iter()
+            .filter_map(|one| one.shown)
+            .flat_map(|(first, last)| first..=last)
+            .collect();
+        if !shown.is_empty() {
+            self.leave_rows(&shown);
+        }
+        self.saved_chat.0 = usize::MAX;
+        for edit in edits {
+            self.edit_in_room(edit.ix, &edit.new, cx);
+        }
+        let composer = (
+            std::mem::take(&mut self.attached),
+            std::mem::take(&mut self.attached_workspaces),
+            std::mem::take(&mut self.attached_comments),
+            std::mem::take(&mut self.files),
+        );
+        let by_phone = self.from_phone;
+        let behind = match self.front.is_some() {
+            true => "裏で動いている会話の",
+            false => "",
+        };
+        for one in queued {
+            self.attached = one.attached;
+            self.attached_workspaces = one.attached_workspaces;
+            self.attached_comments = one.attached_comments;
+            self.files = one.files;
+            self.from_phone = one.phone;
+            if !self.send_shown(&one.text, one.place, None, cx) {
+                let what = clip_chars(&one.text, 20);
+                let why = self.error.take();
+                let why = why.map(|why| format!(": {why}")).unwrap_or_default();
+                self.error = Some(format!("{behind}「{what}」を送れませんでした{why}").into());
+                cx.notify();
+            }
+        }
+        self.from_phone = by_phone;
+        (
+            self.attached,
+            self.attached_workspaces,
+            self.attached_comments,
+            self.files,
+        ) = composer;
+        true
+    }
+
+    fn leave_rows(&mut self, gone: &HashSet<usize>) {
+        let chat: Value = serde_json::from_str(&self.chat_json()).unwrap_or_default();
+        let Some(items) = chat["items"].as_array() else {
+            return;
+        };
+        let kept = items.iter().enumerate();
+        let kept = kept.filter(|(ix, _)| !gone.contains(ix));
+        let kept: Vec<Value> = kept.map(|(_, item)| item.clone()).collect();
+        self.items.clear();
+        self.item_times.clear();
+        self.tool_spans.clear();
+        self.reactions.clear();
+        self.edited.clear();
+        self.asked.clear();
+        self.unread.clear();
+        self.take_items(&kept);
+    }
+
+    pub(super) fn reread_room(&mut self, chat: &str, cx: &mut Context<Self>) {
+        let Some(talks) = talks(cx) else {
+            return;
+        };
+        let read = self.db.update(cx, |db, _| {
+            talks.store.read(&mut db.store, &[chat])?;
+            talks.rooms.reread(chat)
+        });
+        if let Err(why) = read {
+            self.error = Some(why.into());
+        }
+    }
+
+    pub(super) fn add_row(&mut self, item: Item, cx: &mut Context<Self>) {
+        if let Some(talks) = talks(cx).filter(|_| self.room.is_some()) {
+            let row = malakt_core::new_id();
+            talks.desk.show(&self.conversation, &row, item_json(&item));
+        }
+        self.items.push(item);
+        cx.notify();
+    }
+
+    pub(super) fn stop_room(&mut self, cx: &mut Context<Self>) {
+        self.in_room(cx, |_, talks, chat| {
+            talks.rooms.stop(chat);
+            Ok(())
+        });
+    }
+
+    pub(super) fn wait_in_room(&mut self, id: u64, act: WaitingAct, cx: &mut Context<Self>) {
+        self.in_room(cx, |_, talks, chat| talks.rooms.waiting(chat, id, act));
+    }
+
+    pub(super) fn branch_back(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(p) = self.parallel.get(ix).filter(|p| p.movable()) else {
+            return;
+        };
+        let origin = p.origin.clone();
+        let (Some(queued), Some(talks)) = (&p.queued, talks(cx)) else {
+            return;
+        };
+        if let Err(why) = talks.rooms.waiting(&origin, queued.seq, WaitingAct::Back) {
+            self.error = Some(why.into());
+        }
+        cx.notify();
+    }
+
+    pub(super) fn edit_in_room(&mut self, ix: usize, text: &str, cx: &mut Context<Self>) -> bool {
+        let edited = self.in_room(cx, |_, talks, chat| talks.rooms.edit(chat, ix, text));
+        edited.is_some()
+    }
+
+    pub(super) fn react_in_room(&mut self, ix: usize, emoji: &str, cx: &mut Context<Self>) {
+        self.in_room(cx, |_, talks, chat| talks.rooms.react(chat, ix, emoji));
+    }
+
+    pub(super) fn tell_reactions(&mut self, place: &str, cx: &mut Context<Self>) {
+        self.in_room(cx, |_, talks, chat| {
+            talks.rooms.answer_reactions(chat, place)
+        });
+    }
+
+    pub(super) fn delete_room(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<Vec<String>, String> {
+        let threads = self.threads.iter().filter(|thread| thread.of.chat == id);
+        let gone: Vec<String> = threads.map(|thread| thread.id.clone()).collect();
+        let Some(talks) = talks(cx) else {
+            let gone = self.db.update(cx, |db, _| chats::delete(&mut db.store, id));
+            let gone = gone.map_err(|e| e.to_string())?;
+            return Ok(gone.into_iter().map(|thread| thread.id).collect());
+        };
+        self.db.update(cx, |db, _| {
+            talks.store.read(&mut db.store, &[id])?;
+            talks.rooms.delete_chat(id)?;
+            talks.store.write(&mut db.store)
+        })?;
+        let mut left = Vec::new();
+        for p in std::mem::take(&mut self.parallel) {
+            match p.in_room && p.origin == id {
+                true => p.session.update(cx, |s, _| {
+                    s.kill_command();
+                    s.kill_agents();
+                }),
+                false => left.push(p),
+            }
+        }
+        self.parallel = left;
+        Ok(gone)
     }
 
     fn write_rooms(&mut self, talks: &Talks, cx: &mut Context<Self>) {
@@ -245,6 +559,7 @@ impl Session {
         let shown = self.pending.as_ref().and_then(|pending| pending.ask);
         match asks {
             Some(asks) if shown == Some(asks.what.id) => {}
+            Some(_) if shown.is_none() && self.pending.as_ref().is_some_and(Pending::waited) => {}
             Some(asks) => self.pending = Some(Pending::of_room(asks)),
             None => {
                 self.pending.take_if(|pending| pending.ask.is_some());
@@ -297,6 +612,8 @@ impl Session {
                 Wait::Parallel { .. } => {}
             }
         }
+        self.agent_wait.called = scene.rewritten;
+        self.poke_if_waiting();
     }
 
     fn queued_in_room(&mut self, waits: &Waits) -> Queued {
@@ -332,8 +649,10 @@ impl Session {
                 continue;
             };
             going.push(branch.chat.clone());
-            let shown = |p: &Parallel| p.session.read(cx).conversation == branch.chat;
-            if done || self.parallel.iter().any(shown) {
+            if done
+                || self.dismissed.contains(&branch.chat)
+                || self.holder(&branch.chat, cx).is_some()
+            {
                 continue;
             }
             let queued = self.queued_in_room(waits);
@@ -352,6 +671,7 @@ impl Session {
             worker.update(cx, |w, _| {
                 w.conversation.clone_from(&branch.chat);
                 w.thread.clone_from(&branch.thread);
+                w.branch = true;
                 w.busy = true;
             });
             let watch = cx.observe(&worker, |this, worker, cx| {
@@ -421,7 +741,7 @@ impl Session {
     }
 
     pub(super) fn decide_in_room(&mut self, ask: u64, decision: Decision, cx: &App) {
-        let Some(talks) = cx.try_global::<Talks>() else {
+        let Some(talks) = talks(cx) else {
             return;
         };
         let answer = match decision {

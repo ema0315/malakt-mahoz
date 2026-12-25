@@ -4,13 +4,17 @@ use std::time::Duration;
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext, Bounds, Entity, InputEvent, KeyDownEvent, KeyUpEvent,
-    Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Size,
-    TestAppContext, WindowBounds, WindowOptions,
+    px, size, AnyWindowHandle, App, AppContext, Bounds, Entity, InputEvent, KeyDownEvent,
+    KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Size, TestAppContext, WindowBounds, WindowOptions,
 };
 use malakt_mahoz::ai::{self, Session};
 use malakt_mahoz::{AiPane, MainView};
 use serde_json::{json, Value};
+
+pub fn wait_for_rooms(cx: &App) {
+    cx.background_executor().wait_outside(ai::follow::works(cx));
+}
 
 pub fn open(
     cx: &mut TestAppContext,

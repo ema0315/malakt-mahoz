@@ -1,0 +1,93 @@
+diff --git a/src/executor.rs b/src/executor.rs
+index 18f45e7..8180972 100644
+--- a/src/executor.rs
++++ b/src/executor.rs
+@@ -230,8 +230,14 @@ impl BackgroundExecutor {
+     /// make progress), we advance the clock to the next timer when no runnable tasks remain.
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn run_until_parked(&self) {
+-        let scheduler = self.dispatcher.as_test().unwrap().scheduler();
+-        scheduler.run();
++        let dispatcher = self.dispatcher.as_test().unwrap();
++        dispatcher.with_outside(|| dispatcher.scheduler().run());
++    }
++
++    /// In tests, makes `run_until_parked` also wait while threads outside of the scheduler work.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn wait_outside(&self, works: impl Fn() -> bool + Send + Sync + 'static) {
++        self.dispatcher.as_test().unwrap().wait_outside(works);
+     }
+ 
+     /// In tests, prevents `run_until_parked` from panicking if there are outstanding tasks.
+diff --git a/src/platform/test/dispatcher.rs b/src/platform/test/dispatcher.rs
+index c48e491..5ee21a2 100644
+--- a/src/platform/test/dispatcher.rs
++++ b/src/platform/test/dispatcher.rs
+@@ -3,7 +3,7 @@ use scheduler::Instant;
+ use scheduler::{Clock, Scheduler, SessionId, TestScheduler, TestSchedulerConfig, Yield};
+ use std::{
+     sync::{
+-        Arc,
++        Arc, Mutex, PoisonError,
+         atomic::{AtomicUsize, Ordering},
+     },
+     time::Duration,
+@@ -18,8 +18,13 @@ pub struct TestDispatcher {
+     session_id: SessionId,
+     scheduler: Arc<TestScheduler>,
+     num_cpus_override: Arc<AtomicUsize>,
++    outside: Arc<Mutex<Option<Outside>>>,
+ }
+ 
++type Outside = Arc<dyn Fn() -> bool + Send + Sync>;
++
++const OUTSIDE_LIMIT: Duration = Duration::from_secs(2);
++
+ impl TestDispatcher {
+     pub fn new(seed: u64) -> Self {
+         let scheduler = Arc::new(TestScheduler::new(TestSchedulerConfig {
+@@ -38,6 +43,7 @@ impl TestDispatcher {
+             session_id: scheduler.allocate_session_id(),
+             scheduler,
+             num_cpus_override: Arc::new(AtomicUsize::new(0)),
++            outside: Arc::default(),
+         }
+     }
+ 
+@@ -74,7 +80,27 @@ impl TestDispatcher {
+     }
+ 
+     pub fn run_until_parked(&self) {
+-        while self.tick(false) {}
++        self.with_outside(|| while self.tick(false) {});
++    }
++
++    /// Makes `run_until_parked` also wait while threads outside of the scheduler work.
++    pub fn wait_outside(&self, works: impl Fn() -> bool + Send + Sync + 'static) {
++        let mut outside = self.outside.lock().unwrap_or_else(PoisonError::into_inner);
++        *outside = Some(Arc::new(works));
++    }
++
++    pub(crate) fn with_outside(&self, run: impl Fn()) {
++        run();
++        let outside = self.outside.lock().unwrap_or_else(PoisonError::into_inner);
++        let Some(works) = outside.clone() else {
++            return;
++        };
++        drop(outside);
++        let started = std::time::Instant::now();
++        while works() && started.elapsed() < OUTSIDE_LIMIT {
++            std::thread::sleep(Duration::from_micros(200));
++            run();
++        }
+     }
+ 
+     pub fn allow_parking(&self) {
+@@ -107,6 +133,7 @@ impl Clone for TestDispatcher {
+             session_id,
+             scheduler: self.scheduler.clone(),
+             num_cpus_override: self.num_cpus_override.clone(),
++            outside: self.outside.clone(),
+         }
+     }
+ }

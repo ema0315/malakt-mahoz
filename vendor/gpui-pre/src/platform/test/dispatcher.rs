@@ -3,7 +3,7 @@ use scheduler::Instant;
 use scheduler::{Clock, Scheduler, SessionId, TestScheduler, TestSchedulerConfig, Yield};
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -18,7 +18,12 @@ pub struct TestDispatcher {
     session_id: SessionId,
     scheduler: Arc<TestScheduler>,
     num_cpus_override: Arc<AtomicUsize>,
+    outside: Arc<Mutex<Option<Outside>>>,
 }
+
+type Outside = Arc<dyn Fn() -> bool + Send + Sync>;
+
+const OUTSIDE_LIMIT: Duration = Duration::from_secs(2);
 
 impl TestDispatcher {
     pub fn new(seed: u64) -> Self {
@@ -38,6 +43,7 @@ impl TestDispatcher {
             session_id: scheduler.allocate_session_id(),
             scheduler,
             num_cpus_override: Arc::new(AtomicUsize::new(0)),
+            outside: Arc::default(),
         }
     }
 
@@ -74,7 +80,27 @@ impl TestDispatcher {
     }
 
     pub fn run_until_parked(&self) {
-        while self.tick(false) {}
+        self.with_outside(|| while self.tick(false) {});
+    }
+
+    /// Makes `run_until_parked` also wait while threads outside of the scheduler work.
+    pub fn wait_outside(&self, works: impl Fn() -> bool + Send + Sync + 'static) {
+        let mut outside = self.outside.lock().unwrap_or_else(PoisonError::into_inner);
+        *outside = Some(Arc::new(works));
+    }
+
+    pub(crate) fn with_outside(&self, run: impl Fn()) {
+        run();
+        let outside = self.outside.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(works) = outside.clone() else {
+            return;
+        };
+        drop(outside);
+        let started = std::time::Instant::now();
+        while works() && started.elapsed() < OUTSIDE_LIMIT {
+            std::thread::sleep(Duration::from_micros(200));
+            run();
+        }
     }
 
     pub fn allow_parking(&self) {
@@ -107,6 +133,7 @@ impl Clone for TestDispatcher {
             session_id,
             scheduler: self.scheduler.clone(),
             num_cpus_override: self.num_cpus_override.clone(),
+            outside: self.outside.clone(),
         }
     }
 }

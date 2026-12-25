@@ -424,7 +424,10 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         config: Some(config.clone()),
         ..world
     };
-    cx.update(|cx| malakt_mahoz::init_with(store, config, cx));
+    cx.update(|cx| {
+        malakt_mahoz::init_with(store, config, cx);
+        wait_for_rooms(cx);
+    });
     world
 }
 

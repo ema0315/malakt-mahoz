@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::TestAppContext;
 use malakt_ai::keys::MemoryKeys;
+use malakt_ai::route::PROMPT as ROUTE_PROMPT;
 use malakt_ai::talk::WaitingAct;
 use malakt_core::Store;
 use serde_json::json;
@@ -67,9 +68,9 @@ impl Room {
         cx.update(|cx| {
             crate::init_with(Store::open_in_memory().unwrap(), config, cx);
             let root = shared(cx);
-            let rooms = serve(&root, cx);
             let chat = root.read(cx).conversation.clone();
             let talks = cx.global::<Talks>().clone();
+            let rooms = talks.rooms.clone();
             let bot = db::shared(cx).update(cx, |db, _| {
                 talks.store.read(&mut db.store, &[&chat]).unwrap();
                 db.store.ai_bot_or_main(None).unwrap().id
@@ -207,5 +208,71 @@ fn an_answer_to_the_confirmation_on_the_screen_reaches_the_room(cx: &mut TestApp
         assert!(matches!(&s.items[1], Item::Tool { state: own, .. } if *own == state));
         assert!(s.pending.is_none());
         assert!(s.db.read(cx).store.task(&task).is_ok());
+    });
+}
+
+#[gpui_kit::test]
+fn a_message_sent_on_the_screen_runs_in_the_room_and_stops_there(cx: &mut TestAppContext) {
+    let room = Room::open(cx);
+    cx.update(|cx| {
+        room.root.update(cx, |s, cx| {
+            assert!(s.send(FIRST, String::new(), cx));
+            assert!(s.busy && s.room.is_some());
+            assert_eq!(s.items, [Item::User(FIRST.into())]);
+        })
+    });
+    room.until(cx, |s, _| s.streaming.is_some());
+    assert_eq!(room.rooms.running(), std::slice::from_ref(&room.chat));
+    cx.update(|cx| room.root.update(cx, |s, cx| s.stop(cx)));
+    room.until(cx, |s, _| {
+        let stopped = |text: &str| text.starts_with("中止しました");
+        !s.busy && matches!(s.items.last(), Some(Item::Notice(text)) if stopped(text))
+    });
+}
+
+#[gpui_kit::test]
+fn a_message_that_waited_for_a_command_is_sent_once_to_the_room(cx: &mut TestAppContext) {
+    let room = Room::open(cx);
+    cx.update(|cx| {
+        room.root.update(cx, |s, cx| {
+            (s.busy, s.own_command) = (true, true);
+            assert!(s.send(FIRST, String::new(), cx));
+            assert_eq!((s.queued.len(), s.room), (1, None));
+            assert_eq!(s.items, [Item::User(FIRST.into())]);
+            s.finish();
+            cx.notify();
+        })
+    });
+    room.until(cx, |s, _| s.streaming.is_some());
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        assert_eq!(s.items, [Item::User(FIRST.into())]);
+        assert!(s.queued.is_empty());
+    });
+    room.answer(said(REPLY));
+    room.until(cx, |s, _| !s.busy && s.items.len() == 2);
+}
+
+#[gpui_kit::test]
+fn a_message_rewritten_during_an_automatic_run_is_answered_in_the_room(cx: &mut TestAppContext) {
+    let room = Room::open(cx);
+    room.say(FIRST);
+    room.answer(said(REPLY));
+    room.until(cx, |s, _| !s.busy && s.items.len() == 2);
+    cx.update(|cx| {
+        room.root.update(cx, |s, cx| {
+            (s.busy, s.auto) = (true, true);
+            assert!(s.edit_message(0, SECOND, cx));
+            assert_eq!((s.edits.len(), s.room), (1, None));
+            s.finish();
+            cx.notify();
+        })
+    });
+    room.answer(said(FIRST));
+    room.until(cx, |s, _| !s.busy && s.items.len() == 3);
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        assert_eq!(s.items[0], Item::User(SECOND.into()));
+        assert_eq!(s.items[2], Item::Assistant(FIRST.into()));
     });
 }
