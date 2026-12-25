@@ -45,6 +45,14 @@ struct Known {
     fresh: HashMap<String, Instant>,
     asked: HashMap<(String, String), Instant>,
     news: News,
+    standard_moves: u64,
+    running: Vec<Running>,
+}
+
+#[derive(Clone)]
+struct Running {
+    target: Target,
+    asker: Option<WeakEntity<Session>>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -232,7 +240,7 @@ pub fn look_up(
     let listed = models(session, &target, cx);
     let at = (target.key(), target.model.clone());
     let now = cx.background_executor().now();
-    {
+    let standard_moves = {
         let mut known = cx.default_global::<Agents>().0.borrow_mut();
         let recent = |when: Option<&Instant>| when.is_some_and(|when| now - *when < FRESH_FOR);
         let told = recent(known.fresh.get(&at.0))
@@ -242,7 +250,12 @@ pub fn look_up(
         }
         known.asked.insert(at.clone(), now);
         known.news.asking.push(at.clone());
-    }
+        known.running.push(Running {
+            target: target.clone(),
+            asker: asker.clone(),
+        });
+        known.standard_moves
+    };
     let shell = crate::term::agent_shell(target.shell.as_deref(), cx);
     let ask = cx.default_global::<Agents>().0.borrow().ask.0.clone();
     share_soon(target.clone(), cx);
@@ -255,7 +268,11 @@ pub fn look_up(
         cx.update(|cx| {
             {
                 let mut known = cx.default_global::<Agents>().0.borrow_mut();
+                if target.shell.is_none() && known.standard_moves != standard_moves {
+                    return;
+                }
                 known.news.asking.retain(|asking| *asking != at);
+                known.running.retain(|running| running.target != target);
             }
             match result {
                 Ok(listed) => learn(&target, listed, cx),
@@ -287,10 +304,21 @@ pub fn standard_shell_moved(cx: &mut App) {
     known.fresh.retain(|key, _| !key.ends_with('|'));
     known.asked.retain(|(key, _), _| !key.ends_with('|'));
     known.news.faults.retain(|key, _| !key.ends_with('|'));
+    known.news.asking.retain(|(key, _)| !key.ends_with('|'));
+    known.standard_moves += 1;
+    let (outdated, running) = std::mem::take(&mut known.running)
+        .into_iter()
+        .partition::<Vec<_>, _>(|running| running.target.shell.is_none());
+    known.running = running;
     drop(known);
-    cx.defer(|cx| {
+    cx.defer(move |cx| {
         if cx.has_global::<SharedSession>() {
-            shared(cx).update(cx, |s, cx| s.standard_shell_moved(cx));
+            shared(cx).update(cx, |s, cx| {
+                for Running { target, asker } in outdated {
+                    look_up(s, target, false, asker, cx);
+                }
+                s.standard_shell_moved(cx);
+            });
         }
     });
 }

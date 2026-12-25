@@ -13068,6 +13068,80 @@ fn acp_agents_start_outside_wsl_until_a_shell_is_chosen_for_them(
 }
 
 #[gpui_kit::test]
+fn models_asked_in_the_previous_standard_shell_are_asked_again_in_the_new_one(
+    cx: &mut TestAppContext,
+) {
+    use malakt_ai::provider::CatalogModel;
+    use malakt_mahoz::ai::agents::{self, Target};
+    use malakt_mahoz::ai::Choice;
+    use malakt_mahoz::term;
+    let _world = start(cx);
+    cx.update(|cx| {
+        agents::set_ask(
+            Arc::new(
+                |_: &malakt_ai::provider::Compat, shell: &malakt_ai::shell::Shell, _: &str| {
+                    Ok(vec![CatalogModel {
+                        id: shell.name(),
+                        name: None,
+                        api: None,
+                        efforts: Vec::new(),
+                        tools: None,
+                        vision: None,
+                        context: None,
+                        cursor: None,
+                        agent: None,
+                    }])
+                },
+            ),
+            cx,
+        );
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx);
+            terms.set_acp_profile(Some("wsl:q7xk2mvp"), cx);
+        });
+    });
+    cx.run_until_parked();
+    let shared = session(cx);
+    let targets = ["acp-codex", "acp-claude"].map(|id| Target {
+        provider: *Provider::ALL.iter().find(|p| p.as_str() == id).unwrap(),
+        shell: None,
+        model: String::new(),
+    });
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            for target in &targets {
+                let choice = Choice {
+                    provider: target.provider.as_str().into(),
+                    model: String::new(),
+                    effort: Effort::Default,
+                    shell: None,
+                };
+                s.want_choice_models(&choice, false, cx);
+            }
+        });
+        for target in &targets {
+            assert!(agents::news(cx).busy(target), "{target:?}");
+        }
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_acp_profile(Some("wsl:h3nd8wzr"), cx)
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        for target in &targets {
+            let ids: Vec<String> = agents::models(shared.read(cx), target, cx)
+                .unwrap()
+                .iter()
+                .map(|m| m.id.clone())
+                .collect();
+            assert_eq!(ids, ["h3nd8wzr"], "{target:?}");
+            assert!(agents::is_fresh(target, cx), "{target:?}");
+            assert!(!agents::news(cx).busy(target), "{target:?}");
+        }
+    });
+}
+
+#[gpui_kit::test]
 fn each_bot_keeps_the_shell_of_its_acp_agent_across_a_restart(
     a: &mut TestAppContext,
     b: &mut TestAppContext,

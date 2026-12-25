@@ -663,6 +663,107 @@ fn open_settings_neither_restore_nor_empty_instructions(cx: &mut TestAppContext)
     }
 }
 
+fn acp_shell_saved(cx: &mut TestAppContext) -> Option<String> {
+    store(cx, |s| s.setting("ai.acp_shell").unwrap())
+}
+
+fn open_acp_shell(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    place: Place,
+) {
+    match place {
+        Place::Customize => open_section(cx, window, view, CustomizeSection::AiBehavior),
+        Place::Pane => open_place(cx, window, view, place),
+    }
+    reveal_settings(cx, window, "acp-shell-choice", -120.);
+}
+
+fn acp_shell_shown(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+    let mut shown = Vec::new();
+    ui(cx, window, |window, _| {
+        shown = window
+            .elements()
+            .iter()
+            .filter(|e| e.visible() && e.path().contains(&"acp-shell-choice-name".into()))
+            .filter_map(|e| e.label().map(str::to_owned))
+            .collect();
+    });
+    shown
+}
+
+fn start_with_shells(cx: &mut TestAppContext) -> World {
+    let world = start(cx);
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(
+                vec![
+                    profile("q7xk2mvp", "/bin/sh"),
+                    profile("h3nd8wzr", "/bin/sh"),
+                ],
+                cx,
+            )
+        })
+    });
+    world
+}
+
+fn choose_acp_shell_elsewhere(cx: &mut TestAppContext, id: &str) {
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_acp_profile(Some(id), cx))
+    });
+    cx.run_until_parked();
+}
+
+fn settings_opened_and_closed_keep_the_acp_shell(cx: &mut TestAppContext, place: Place) {
+    let _world = start_with_shells(cx);
+    let (window, view) = open(cx);
+    open_acp_shell(cx, window, &view, place);
+    close_place(cx, window, &view, place);
+    assert_eq!(acp_shell_saved(cx), None, "{place:?}");
+    choose_acp_shell_elsewhere(cx, "q7xk2mvp");
+    open_acp_shell(cx, window, &view, place);
+    assert_eq!(acp_shell_shown(cx, window), ["q7xk2mvp"], "{place:?}");
+    close_place(cx, window, &view, place);
+    assert_eq!(
+        acp_shell_saved(cx).as_deref(),
+        Some("q7xk2mvp"),
+        "{place:?}"
+    );
+}
+each_case!(opening_and_closing_settings_keeps_the_acp_shell, settings_opened_and_closed_keep_the_acp_shell, {
+    customize => (Place::Customize),
+    pane => (Place::Pane),
+});
+
+fn open_settings_keep_an_acp_shell_chosen_elsewhere(cx: &mut TestAppContext, place: Place) {
+    let _world = start_with_shells(cx);
+    choose_acp_shell_elsewhere(cx, "q7xk2mvp");
+    let (window, view) = open(cx);
+    open_acp_shell(cx, window, &view, place);
+    assert_eq!(acp_shell_shown(cx, window), ["q7xk2mvp"], "{place:?}");
+    choose_acp_shell_elsewhere(cx, "h3nd8wzr");
+    assert_eq!(acp_shell_shown(cx, window), ["h3nd8wzr"], "{place:?}");
+    close_place(cx, window, &view, place);
+    assert_eq!(
+        acp_shell_saved(cx).as_deref(),
+        Some("h3nd8wzr"),
+        "{place:?}"
+    );
+    open_acp_shell(cx, window, &view, place);
+    assert_eq!(acp_shell_shown(cx, window), ["h3nd8wzr"], "{place:?}");
+    assert_eq!(
+        acp_shell_saved(cx).as_deref(),
+        Some("h3nd8wzr"),
+        "{place:?}"
+    );
+}
+each_case!(open_settings_do_not_overwrite_an_acp_shell_chosen_elsewhere, open_settings_keep_an_acp_shell_chosen_elsewhere, {
+    customize => (Place::Customize),
+    pane => (Place::Pane),
+});
+
 #[gpui_kit::test]
 fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
     let world = start(cx);
