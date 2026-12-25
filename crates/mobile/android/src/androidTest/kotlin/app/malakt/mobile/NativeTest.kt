@@ -8,6 +8,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -1533,6 +1534,38 @@ open class NativeTest {
         on { layers.clear() }
     }
 
+    @Test fun aModelTheBotChoseStaysWhenTheAnswerIsStopped() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        stage("hold")
+        try {
+            type("message", "ニャーニャー泣いて")
+            tap("送信")
+            until { m.layers.open }
+            assertTrue(talk.running)
+            on { talk.stop() }
+        } finally { stage("go") }
+        until { !talk.running }
+        assertEquals("xn3v7k", talk.served().model)
+    }
+
+    @Test fun aDialogTheBotOpensWithALockWaitsForTheOwner() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on {
+            authentication = mine to true
+            verified(true)
+            openChat(bot)
+        }
+        say(bot, "書生という")
+        until { m.locked && !m.talk(bot).running }
+        assertFalse(m.layers.open)
+        unlock()
+        until { m.layers.open }
+    }
+
     @Test fun aPluginTheBotTurnsOnWaitsForTheUser() {
         answering("offer")
         val bot = m.base.text("mainBotId")
@@ -2153,12 +2186,54 @@ open class NativeTest {
         assertTrue(m.shell.length() > 0 && m.base.length() > 0)
         locks(true)
         on { lock() }
-        assertEquals(0, m.shell.length() + m.base.length() + m.minds.size)
+        assertEquals(0, m.shell.length() + m.minds.size)
+        assertFalse(m.base.has("mainBot") || m.base.obj("jobs").has("waiting"))
         unlock()
-        until { m.shell.length() > 0 && m.base.length() > 0 }
+        until { m.shell.length() > 0 && m.base.has("mainBot") }
         assertEquals(task, m.window.task)
         assertEquals(CAT, ask(screen("task", "id" to task)).text("title"))
         assertEquals(false, ask(edit("undo")).optBoolean("undone"))
+    }
+
+    @Test fun aBotAtWorkGoesOnWithItsToolsBehindTheLock() {
+        ready()
+        change("put", "kind" to "settings", "id" to "", "key" to "AiAutoRun", "value" to "true")
+        on { refresh() }
+        until { m.base.obj("jobs").optBoolean("auto") }
+        stage("hold")
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        until { talk.form != null }
+        type("message", "見当がつかぬ")
+        tap("送信")
+        until { talk.running }
+        locks(true)
+        on { lock() }
+        assertTrue(m.base.obj("jobs").optBoolean("auto") && m.base.rows("services").isNotEmpty())
+        stage("go")
+        until { !talk.running && talk.history.map { it.text("kind") } == listOf("time", "me", "bot", "tools", "bot") }
+        assertEquals("", talk.fault)
+        assertTrue(m.locked)
+        unlock()
+    }
+
+    @Test fun aWorkspaceDeletedBehindTheLockIsLeftAfterTheUnlock() {
+        val space = change("new_workspace").text("id")
+        on { refresh() }
+        until { m.shell.rows("workspaces").any { it.text("id") == space } }
+        on {
+            window.go(Place("list", space))
+            window.go(Place("timer"))
+        }
+        locks(true)
+        on { lock() }
+        change("delete_workspace", "id" to space)
+        unlock()
+        until { m.shell.length() > 0 }
+        until { m.window.back.none { it.id == space } }
+        assertEquals(Place("timer"), m.window.place)
     }
 
     @Test fun oneUnlockOpensEveryProfile() {
@@ -2723,6 +2798,12 @@ open class NativeTest {
         seen("refs")
         until { ui.onAllNodesWithTag("file:h7wq3z.bmp", true).fetchSemanticsNodes().any { it.size.width == it.size.height } }
         capture("turns")
+        val chooser = InstrumentationRegistry.getInstrumentation().addMonitor(IntentFilter(Intent.ACTION_CHOOSER), null, true)
+        hold("file:h7wq3z.bmp")
+        capture("picture-menu")
+        tap("menu:ほかのアプリで開く")
+        until { chooser.hits == 1 }
+        InstrumentationRegistry.getInstrumentation().removeMonitor(chooser)
         ui.onNodeWithText("（編集済み）", useUnmergedTree = true).assertExists()
         tap("ref:k92cvb")
         until { m.talk(bot).fault == "タスク「k92cvb」は削除されています" }

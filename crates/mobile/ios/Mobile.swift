@@ -56,10 +56,12 @@ private let earlierKeys: [String: String] = [
     private var clocks: Task<Void, Never>?
     private var rang = 0.0
     private var pressed: (profile: String, id: String)?
+    private var wishes: [(to: Record, window: Window)] = []
 
     @Published private(set) var stamp = 0
     @Published private(set) var shell = Record()
     @Published private(set) var base = Record()
+    private var spaces: Set<String> = []
     @Published private(set) var far = Record()
     @Published private(set) var nudges = 0
     private var sending: [String: Traffic] = [:]
@@ -237,7 +239,9 @@ private let earlierKeys: [String: String] = [
         let nextBase = try await call(screen("base"), target)
         guard target == profile, !locked else { return }
         Look.read(look)
-        let gone = Set(shell.rows("workspaces").map(\.selfID)).subtracting(nextShell.rows("workspaces").map(\.selfID))
+        let nextSpaces = Set(nextShell.rows("workspaces").map(\.selfID))
+        let gone = spaces.subtracting(nextSpaces)
+        spaces = nextSpaces
         shell = nextShell
         if !gone.isEmpty { for window in windows { window.leave(gone) } }
         let changed = base.text("autoLock") != nextBase.text("autoLock")
@@ -260,6 +264,23 @@ private let earlierKeys: [String: String] = [
         guard profiles[profile] != nil else { return }
         pressed = (profile, id)
         openPressed()
+    }
+
+    func wish(_ to: Record, _ window: Window) {
+        if !locked { go(to, window) } else if to.text("go") != "lock" { wishes.append((to, window)) }
+    }
+
+    private func openWished() {
+        run { [self] in
+            guard !wishes.isEmpty || talks.values.contains(where: { $0.waits }) else { return }
+            let target = profile
+            if shell.isEmpty { try await load() }
+            guard !locked, target == profile else { return }
+            for talk in talks.values where !talk.running { talk.sit() }
+            let due = wishes
+            wishes = []
+            for one in due where windows.contains(where: { $0 === one.window }) { wish(one.to, one.window) }
+        }
     }
 
     private func openPressed() {
@@ -457,6 +478,7 @@ private let earlierKeys: [String: String] = [
         awake = true
         resetTimer()
         if closed { open() }
+        openWished()
         openPressed()
     }
 
@@ -495,9 +517,18 @@ private let earlierKeys: [String: String] = [
         forget()
     }
 
+    private static func answerable(_ base: Record) -> Record {
+        var kept = base
+        var jobs = base.obj("jobs")
+        jobs["waiting"] = nil
+        kept["jobs"] = jobs
+        kept["mainBot"] = nil
+        return kept
+    }
+
     private func forget() {
         shell = [:]
-        base = [:]
+        base = Self.answerable(base)
         minds = [:]
         for talk in talks.values { talk.forget() }
         Pictures.forget()
@@ -854,12 +885,14 @@ private let earlierKeys: [String: String] = [
         answers = []
         unsaved = [:]
         minds = [:]
+        wishes = []
         wanted = prefs.string(forKey: "service.\(key)") ?? ""
         dock = dockKept()
         layers.clear()
         restoreWindows()
         base = [:]
         shell = [:]
+        spaces = []
         if let look { Look.read(look) }
         dress()
         if !locked {

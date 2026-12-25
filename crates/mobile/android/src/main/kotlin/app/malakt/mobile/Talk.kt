@@ -113,6 +113,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     }
 
     private var minds = emptyList<JSONObject>()
+    val waits get() = minds.isNotEmpty()
 
     private fun settlePick() {
         own?.let { m.prefs.edit().putString(it, pick.toString()).apply() }
@@ -177,7 +178,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     }
 
     fun forget() {
-        if (held || thread != null || editing != null || edits.isNotEmpty() || later.isNotEmpty() || routine.isNotEmpty()) return
+        if (held || waits || thread != null || editing != null || edits.isNotEmpty() || later.isNotEmpty() || routine.isNotEmpty()) return
         if (form?.rows("history").isNullOrEmpty()) return
         turn++
         hearing?.cancel()
@@ -414,7 +415,8 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         if (later.isNotEmpty()) later.removeAt(0).let { deliver(it.text, it.files) }
     }
 
-    private fun sit() {
+    fun sit() {
+        if (m.locked) return
         for (mind in minds) {
             if (mind.has("provider")) seat.service(mind.text("provider"))
             if (mind.has("model")) seat.model(mind.text("model"))
@@ -498,6 +500,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         sent = ""
         sentFiles = emptyList()
         writing = ""
+        sit()
     }
 
     private fun start(lost: () -> Unit = {}, hears: Boolean = false, edit: Rewrite? = null, files: List<JSONObject> = emptyList(), message: () -> String) {
@@ -661,6 +664,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         }
         putBack(listOf(asked))
         hold(parts)
+        sit()
         giveBack(m.profile)
     }
 
@@ -705,7 +709,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         if ("\"ticket\"" in output) history.lastOrNull { it.text("kind") == "tools" }?.let { opened.add(it.optInt("at")) }
         m.load()
         for (to in done.rows("goes")) {
-            if (to.text("go") == "mind") minds = minds + to else home()?.let { m.go(to, it) }
+            if (to.text("go") == "mind") minds = minds + to else home()?.let { m.wish(to, it) }
         }
         for (job in done.rows("jobs")) m.arrange(job.text("id"), job.optBoolean("comment"))
     }

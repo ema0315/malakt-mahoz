@@ -139,6 +139,12 @@ pub(super) fn label(s: &Store, name: &str, args: &Value) -> String {
     }
 }
 
+pub(super) const PLUGINS: [&str; 3] = [
+    "run_plugin_command",
+    "set_plugin_enabled",
+    "set_plugin_setting",
+];
+
 pub(super) fn confirms(name: &str, args: &Value) -> bool {
     name == "delete_theme" || name == "set_ai_settings" && args["auto_run"] == true
 }
@@ -156,9 +162,7 @@ pub(super) fn target(s: &Store, name: &str, args: &Value) -> Result<String> {
             id => s.workspace(id)?.name,
         },
         "apply_theme" | "save_theme" | "rename_theme" | "delete_theme" => text("name"),
-        "run_plugin_command" | "set_plugin_enabled" | "set_plugin_setting" => {
-            crate::plugins::target(s, args)?
-        }
+        name if PLUGINS.contains(&name) => crate::plugins::target(s, args)?,
         _ => String::new(),
     })
 }
