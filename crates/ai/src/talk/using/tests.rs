@@ -30,6 +30,10 @@ impl Line for Replies {
         Ok(self.answers.borrow_mut().pop_front().unwrap())
     }
 
+    fn fresh_artifacts(&self, _: &[Turn]) -> Option<String> {
+        None
+    }
+
     fn stopped(&self) -> bool {
         self.stop.is_some_and(|stop| *stop.lock().unwrap())
     }
@@ -120,6 +124,8 @@ fn answer(tools: &Mock, answers: Vec<Value>) -> (Result<(), Halt>, Vec<Turn>, Ve
         effort: Effort::Default,
         system: "y9fz3wqd",
         tools: &[],
+        plugins: &[],
+        window: None,
         media: Media::None,
         chat_stream: ChatStream::Off,
         show_writing: false,
@@ -228,11 +234,51 @@ fn a_tool_the_run_may_not_use_is_refused_without_asking() {
 #[cfg(feature = "desktop")]
 #[test]
 fn work_for_an_agent_is_not_sent_through_the_shell() {
+    let runs = [
+        (permit::Run::default(), "から頼めません"),
+        (
+            permit::Run {
+                automatic: true,
+                ..Default::default()
+            },
+            "から頼めません",
+        ),
+        (
+            permit::Run {
+                automatic: true,
+                read_only: true,
+                ..Default::default()
+            },
+            "読むだけのツールしか使えません",
+        ),
+    ];
+    for (run, why) in runs {
+        let tools = Mock {
+            run,
+            ..Mock::default()
+        };
+        let calls = [("run_shell", json!({"command": "claude -p m9z4q"}))];
+        let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
+        assert!(tools.asked.lock().unwrap().is_empty());
+        assert!(tools.ran.lock().unwrap().is_empty());
+        assert!(results(&turns)[0].0.contains(why), "{run:?}");
+    }
+}
+
+#[test]
+fn the_talk_reads_and_squeezes_its_own_pool() {
     let tools = Mock::default();
-    let calls = [("run_shell", json!({"command": "claude -p m9z4q"}))];
+    let calls = [
+        (compact::POOL_TOOL, json!({"from": 0})),
+        (compact::POOL_TOOL, json!({"rules": true})),
+        (crate::talk::COMPACT, json!({})),
+    ];
     let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
-    assert!(tools.asked.lock().unwrap().is_empty());
-    assert!(results(&turns)[0].0.contains("から頼めません"));
+    assert!(tools.ran.lock().unwrap().is_empty());
+    let results = results(&turns);
+    assert!(results[0].0.contains("k3vn8rtc"));
+    assert!(results[1].0.contains("y9fz3wqd"));
+    assert_eq!(results[2], ("詰める前のやり取りがありません", true));
 }
 
 #[test]
