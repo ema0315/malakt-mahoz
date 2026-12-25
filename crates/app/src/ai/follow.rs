@@ -9,8 +9,8 @@ use super::*;
 
 #[derive(Clone)]
 pub struct Talks {
-    rooms: Rooms,
-    store: Arc<ScreenStore>,
+    pub rooms: Rooms,
+    pub store: Arc<ScreenStore>,
     desk: Desk,
     seen: Rc<RefCell<HashMap<String, u64>>>,
 }
