@@ -4957,7 +4957,7 @@ impl Moving {
         }))
     }
 
-    fn started(&self, cx: &mut TestAppContext, answer: &str) -> Result<Value, String> {
+    fn started(&self, cx: &mut TestAppContext, answer: &'static str) -> Result<Value, String> {
         std::thread::scope(|scope| {
             let sent = scope.spawn(|| self.start());
             until(cx, "PC に確認が出る", |cx| door(cx).handing.is_some());
