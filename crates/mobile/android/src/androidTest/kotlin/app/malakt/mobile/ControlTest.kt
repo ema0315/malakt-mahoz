@@ -24,17 +24,34 @@ private val SOMETIMES = setOf("lock_now", "caught", "custom", "server", "plan", 
 
 private const val DEEP = 3
 private val PARTS = mapOf(
-    "home" to 8, "menu" to 15, "list" to 30, "task" to 50, "chat" to 15, "timer" to 13, "pomodoro" to 17, "browser" to 7, "terminal" to 8, "artifact" to 11,
-    "AppIcon" to 85, "Keys" to 33, "Accent" to 23, "Light" to 23, "Dark" to 23, "AiService" to 14, "Themes" to 7, "Plugins" to 6, "TimeBasis" to 5,
-    "AiRules" to 4, "Devices" to 4, "CalDav" to 5, "AiModel" to 3, "AiCoordinator" to 3, "AiEffort" to 3, "Scene" to 3, "Layouts" to 2, "StatsPeriod" to 2,
+    "home" to 8, "menu" to 15, "list" to 30, "task" to 61, "chat" to 15, "timer" to 13, "pomodoro" to 16, "browser" to 7, "terminal" to 8, "artifact" to 11,
+    "AppIcon" to 85, "Keys" to 152, "Accent" to 23, "Light" to 23, "Dark" to 23, "AiService" to 14, "Themes" to 13, "Plugins" to 15, "TimeBasis" to 5,
+    "AiRules" to 8, "Devices" to 9, "CalDav" to 9, "AiModel" to 4, "AiCoordinator" to 5, "AiEffort" to 5, "Scene" to 4, "Layouts" to 4, "StatsPeriod" to 4,
+    "DoneRoles" to 4, "Feel" to 3, "People" to 3, "TaskDue" to 3, "AiRoutines" to 2, "AiSchedules" to 2, "Density" to 2, "TextZoom" to 2, "StatsWeek" to 2, "McpHttp" to 2, "McpKeyless" to 2,
+)
+private val BAR = mapOf("配色" to 2, "タブを追加" to 5, "プロファイル" to 3)
+private val FACES = mapOf("表示テーマ" to 8, "表示テーマ > menu:背景" to 5, "表示テーマ > menu:配色" to 3, "表示テーマ > menu:フォント" to 2)
+private val TABLE = mapOf(
+    "統計" to 2, "統計 > stats-basis" to 3, "filter:status" to 2, "filter:role" to 2, "filter:priority" to 2, "filter:sort" to 5, "filter:sort > menu:列" to 3, "quick-due" to 5,
+)
+private val INSIDE = mapOf(
+    "timer" to FACES + ("表示テーマ > menu:終了音" to 8),
+    "pomodoro" to FACES + ("表示テーマ > menu:作業終了音" to 8),
+    "list" to TABLE,
+    "task" to TABLE + mapOf("p-repeat" to 3, "p-estimate" to 4, "コメントを付けて状態を変更" to 3),
+    "chat" to mapOf("service" to 9, "chat-menu" to 2),
+    "artifact" to mapOf("edit-artifact" to 3),
 )
 private val PLACES = listOf("home", "menu", "list", "task", "chat", "timer", "pomodoro", "browser", "terminal", "artifact")
 
-data class Slice(val name: String, val section: String, val part: Int, val parts: Int) {
-    override fun toString() = if (parts == 1) name else "$name ${part + 1} of $parts"
+data class Slice(val name: String, val section: String, val part: Int, val parts: Int, val under: String = "") {
+    override fun toString() = listOf(name, under).filter { it.isNotEmpty() }.joinToString(" > ") + if (parts == 1) "" else " ${part + 1} of $parts"
 }
 
-private fun split(name: String, section: String) = (PARTS[name] ?: 1).let { parts -> List(parts) { Slice(name, section, it, parts) } }
+private fun inside(name: String) = if (name in PLACES) BAR + INSIDE[name].orEmpty() else emptyMap()
+
+private fun split(name: String, section: String) =
+    (mapOf("" to (PARTS[name] ?: 1)) + inside(name)).flatMap { (under, parts) -> List(parts) { Slice(name, section, it, parts, under) } }
 
 private fun rowsOf(settings: JSONObject) = settings.rows("pages").flatMap { it.rows("sections") }.flatMap { section -> section.rows("rows").map { section.text("id") to it } }
 
@@ -111,7 +128,7 @@ open class ControlTest(private val slice: Slice) : Screens() {
             }
             runCatching { ui.waitUntil(if (sometimes) 1_000 else 5_000) { ui.waitForIdle(); shown(tag) } }
         }
-        if (shown(tag)) answers(tag, LEAVING, open)
+        if (shown(tag)) answers(tag, LEAVING, true, open)
         else assertTrue("${slice.name} is missing", sometimes)
     }
 
@@ -166,38 +183,88 @@ open class ControlTest(private val slice: Slice) : Screens() {
 
     private fun sort(handle: String) = handle.replace(Regex("[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f-]{36}|\\d+"), "#")
 
-    private fun answers(within: String, leaving: Set<String>, open: () -> Unit) {
+    private data class Spot(val layers: List<Layer>, val place: Place, val task: String, val menu: Boolean)
+
+    private fun spot() = Spot(m.layers.stack.toList(), m.window.place, m.window.task, m.window.menu)
+
+    private fun standing(handle: String) = ui.onAllNodes(SemanticsMatcher("stands as $handle") {
+        SemanticsActions.OnClick in it.config && SemanticsProperties.Disabled !in it.config && handle(it) == handle
+    }, true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun chosen(handle: String) =
+        ui.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true) and SemanticsMatcher("answers as $handle") { handle(it) == handle }, true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun answers(within: String, leaving: Set<String>, opened: Boolean = false, open: () -> Unit) {
         val silent = mutableListOf<String>()
         val known = mutableSetOf<String>()
-        var shares = false
-        fun stored() = if (within.startsWith("setting:")) ask(screen("settings", "q" to "")).toString() else ""
+        val trail = mutableListOf<Spot>()
+        val asks = within.startsWith("setting:")
+        val aim = slice.under.split(" > ").filter { it.isNotEmpty() }
+        val apart = inside(slice.name).keys
+        fun stored() = if (asks) ask(screen("settings", "q" to "")).toString() else ""
+        fun walk(path: List<String>, from: Int) = path.withIndex().drop(from).all { (at, step) ->
+            press(step).also {
+                while (trail.size > at + 1) trail.removeAt(trail.lastIndex)
+                trail += spot()
+            }
+        }
         fun enter(path: List<String>): Boolean {
             ui.runOnUiThread { m.layers.clear() }
             ready()
             open()
             ready()
-            return path.all(::press)
+            trail.clear()
+            trail += spot()
+            return walk(path, 0)
         }
-        fun look(path: List<String>, below: Set<String>) {
-            if (!enter(path)) return
+        fun goBack(path: List<String>): Boolean {
+            val now = spot()
+            val at = trail.indices.lastOrNull { it <= path.size && trail[it].copy(layers = emptyList()) == now.copy(layers = emptyList()) && now.layers.take(trail[it].layers.size) == trail[it].layers } ?: return false
+            val over = now.layers.drop(trail[at].layers.size)
+            if (over.isNotEmpty()) {
+                ui.runOnUiThread { over.asReversed().forEach(m.layers::close) }
+                ready()
+            }
+            return walk(path, at)
+        }
+        fun answered(one: String): Boolean {
+            val before = sight()
+            val kept = stored()
+            return !press(one) || runCatching { ui.waitUntil(5_000) { ui.waitForIdle(); sight() != before || stored() != kept } }.isSuccess
+        }
+        fun look(path: List<String>, below: Set<String>, part: Int, parts: Int) {
             if (path.isEmpty()) runCatching { ui.waitUntil(5_000) { ui.waitForIdle(); handles(within).isNotEmpty() } }
-            val whole = handles(if (path.isEmpty()) within else "")
-            val here = whole.filter { it !in below && sort(it) !in leaving && known.add(sort(it)) }
-            val shared = !shares && here.size > 1
-            if (shared) shares = true
-            for (one in if (shared) here.filterIndexed { at, _ -> at % slice.parts == slice.part } else here) {
-                if (!enter(path)) continue
-                if (ui.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true) and SemanticsMatcher("answers as $one") { handle(it) == one }, true).fetchSemanticsNodes().isNotEmpty() && here.size > 1) continue
-                val before = sight()
-                val kept = stored()
-                val layers = m.layers.stack.size
+            val here = handles(if (path.isEmpty()) within else "").filter { it !in below && sort(it) !in leaving && known.add(sort(it)) }
+            val next = aim.getOrNull(path.size)
+            if (next != null) assertTrue("$next is missing in $here", next in here)
+            for ((at, one) in here.withIndex()) {
+                if (if (next != null) one != next else at % parts != part % here.size) continue
+                val again = goBack(path) && standing(one)
+                if (!again && !enter(path)) continue
+                if (here.size > 1 && chosen(one)) continue
+                var layers = m.layers.stack.size
                 val under = handles("").toSet()
-                if (!press(one)) continue
-                if (runCatching { ui.waitUntil(5_000) { ui.waitForIdle(); sight() != before || stored() != kept } }.isFailure) silent += (path + one).joinToString(" > ")
-                else if (one !in OTHERS && path.size + 1 < DEEP && m.layers.stack.size > layers) look(path + one, under)
+                if (!answered(one)) {
+                    val fresh = again && enter(path)
+                    layers = m.layers.stack.size
+                    if (!fresh || !answered(one)) {
+                        silent += (path + one).joinToString(" > ")
+                        continue
+                    }
+                }
+                if (one in OTHERS || path.size + 1 >= DEEP || m.layers.stack.size <= layers) continue
+                while (trail.size > path.size + 1) trail.removeAt(trail.lastIndex)
+                trail += spot()
+                if (next != null) look(path + one, under, part, parts)
+                else if ((path + one).joinToString(" > ") in apart) continue
+                else if (here.size < parts) look(path + one, under, part / here.size, (parts - at + here.size - 1) / here.size)
+                else look(path + one, under, 0, 1)
             }
         }
-        gated { look(emptyList(), emptySet()) }
+        gated {
+            if (opened) trail += spot() else enter(emptyList())
+            look(emptyList(), emptySet(), slice.part, slice.parts)
+        }
         val writes = roots().flatMap(::everyNode).any { it.config.getOrNull(SemanticsProperties.TestTag) == within && everyNode(it).any { one -> SemanticsActions.SetText in one.config || SemanticsActions.SetProgress in one.config } }
         assertTrue("$within has nothing to press", known.isNotEmpty() || writes)
         assertEquals("$within ${known.size}", emptyList<String>(), silent)
