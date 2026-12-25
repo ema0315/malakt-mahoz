@@ -10,8 +10,10 @@ enum NavigationTest {
         let hand = Hand(window, m)
         for (name, step) in hand.steps {
             hand.say("Step \(name)")
+            let began = Date()
             do { try await step() } catch { hand.flaw("\(name): \(error.localizedDescription)") }
             await hand.rest()
+            hand.timed(name, Date().timeIntervalSince(began))
         }
         hand.finish()
     }
@@ -19,6 +21,7 @@ enum NavigationTest {
 
 @MainActor enum Drawn {
     static var counts: [String: Int] = [:]
+    static var calls = 0
 
     static func count(_ name: String) { counts[name, default: 0] += 1 }
 }
@@ -54,6 +57,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private let window: UIWindow
     private let m: Mobile
     private var flaws: [String] = []
+    private var times: [(name: String, seconds: Double)] = []
     private var key = ""
     private var space = ""
     private var bot = ""
@@ -80,7 +84,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func hold(_ tag: String) async {
         await seek(tag)
         button(tag)?.fireHold()
-        await pause(0.3)
+        await settle()
     }
 
     func say(_ text: String) {
@@ -97,7 +101,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         save(shot(), "flaw-\(flaws.count)")
     }
 
+    func timed(_ name: String, _ seconds: Double) {
+        times.append((name, seconds))
+        say(String(format: "Took %.2f %@", seconds, name))
+    }
+
     func finish() -> Never {
+        let long = times.filter { $0.seconds >= 3 }.sorted { $0.seconds > $1.seconds }
+        say("Navigation times: \(times.count) steps, \(long.count) of 3 seconds or more")
+        for (name, seconds) in long { say(String(format: "  %.2f %@", seconds, name)) }
         guard flaws.isEmpty else {
             say("Navigation test failed: \(flaws.joined(separator: " / "))")
             exit(1)
@@ -119,15 +131,43 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     @discardableResult
     private func wait(_ label: String, _ seconds: Int = 10, _ passed: () async -> Bool) async -> Bool {
-        for _ in 0..<((flaws.count > 8 ? min(seconds, 2) : seconds) * 10) {
+        let end = Date(timeIntervalSinceNow: Double(flaws.count > 8 ? min(seconds, 2) : seconds))
+        repeat {
             if await passed() { return true }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
+            await pause(0.016)
+        } while Date() < end
         flaw(label)
         return false
     }
 
     private func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+
+    private func outline() -> Int {
+        var made = Hasher()
+        func add(_ layer: CALayer) {
+            made.combine(layer.position.x)
+            made.combine(layer.position.y)
+            made.combine(layer.bounds.origin.x)
+            made.combine(layer.bounds.origin.y)
+            made.combine(layer.bounds.width)
+            made.combine(layer.bounds.height)
+            made.combine(layer.opacity)
+            for part in layer.sublayers ?? [] { add(part) }
+        }
+        add(window.layer.presentation() ?? window.layer)
+        return made.finalize()
+    }
+
+    private func settle(_ limit: Double = 0.3) async {
+        let end = Date(timeIntervalSinceNow: limit)
+        var (seen, calm) = (outline(), 0)
+        while calm < 4, Date() < end {
+            await pause(0.016)
+            let now = outline()
+            calm = now == seen && Drawn.calls == 0 ? calm + 1 : 0
+            seen = now
+        }
+    }
 
     private func views(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap { views($0) } }
 
@@ -184,11 +224,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func seek(_ tag: String, _ seconds: Int = 10) async {
-        var tries = 0
+        var next = Date(timeIntervalSinceNow: 0.4)
         let found = await wait("touch \(tag)", seconds) {
-            tries += 1
             guard let view = button(tag) else {
-                if tries % 5 == 0 { hunt() }
+                if Date() >= next {
+                    hunt()
+                    next = Date(timeIntervalSinceNow: 0.2)
+                }
                 return false
             }
             if !reachable(view) { reveal(view) }
@@ -212,27 +254,27 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func tap(_ tag: String, _ seconds: Int = 10) async {
         await seek(tag, seconds)
         button(tag)?.fire()
-        await pause(0.3)
+        await settle()
     }
 
     private func enter(_ tag: String, _ text: String, done: Bool = false) async {
         guard await wait("type into \(tag)", 10, { field(tag) != nil }) else { return }
         if let view = field(tag), !reachable(view) {
             reveal(view)
-            await pause(0.3)
+            await settle()
         }
         field(tag)?.becomeFirstResponder()
-        await pause(0.3)
+        await settle()
         if let view = field(tag) as? UITextField {
             view.text = text
             view.sendActions(for: .editingChanged)
-            await pause(0.2)
+            await settle(0.2)
             if done { _ = view.delegate?.textFieldShouldReturn?(view) }
         } else if let view = field(tag) as? UITextView {
             view.text = text
             view.delegate?.textViewDidChange?(view)
         }
-        await pause(0.3)
+        await settle()
     }
 
     private func compose(_ tag: String, _ text: String) async {
@@ -240,7 +282,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         guard let view = field(tag) as? UITextView else { return flaw("type into \(tag)") }
         view.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0))
         view.delegate?.textViewDidChange?(view)
-        await pause(0.3)
+        await settle()
         check(view.markedTextRange != nil && view.text == text, "words being converted in \(tag)")
     }
 
@@ -266,9 +308,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func capture(_ name: String) async {
+        let wrote = UIResponder.writing != nil
         dismissKeyboard()
         m.layers.hush()
-        await pause(0.9)
+        if wrote { await pause(0.5) }
+        await settle(wrote ? 0.4 : 0.9)
         ends(name)
         let folder = FileManager.default.temporaryDirectory
         let made = folder.appendingPathComponent("screen-\(name).png")
@@ -291,12 +335,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func scroll(_ part: CGFloat) async {
         guard let page = longest else { return flaw("page to scroll") }
         slide(page) { _, end in end * part }
-        await pause(0.4)
+        await settle(0.4)
     }
 
     private func back() async {
         m.layers.back()
-        await pause(0.4)
+        await settle(0.4)
     }
 
     @discardableResult
@@ -593,7 +637,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         guard let bar = stops, let item = bar.items?.first(where: { $0.accessibilityIdentifier == stop.tag }) else { return flaw("stop \(stop.tag)") }
         bar.selectedItem = item
         bar.delegate?.tabBar?(bar, didSelect: item)
-        await pause(0.3)
+        await settle()
     }
 
     private func settled(_ label: String) {
