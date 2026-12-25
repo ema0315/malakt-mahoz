@@ -435,41 +435,6 @@ mod tests {
     }
 
     #[test]
-    fn stopping_the_talk_stops_the_bots_it_asked() {
-        let room = room();
-        let (tell, heard) = mpsc::channel();
-        let talks: Talks = Arc::new(move |_, original, _, _| {
-            let turn = Turn::begin(original["id"].as_str().unwrap());
-            tell.send(()).unwrap();
-            while turn.going() {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            bail!(STOPPED)
-        });
-        let peers = Peers {
-            talks,
-            bot: room.own.clone(),
-            workspace: None,
-            values: room.values.clone(),
-            user: None,
-        };
-        let turn = Turn::begin(&new_id());
-        let asker = turn.chat.clone();
-        let user = std::thread::spawn(move || {
-            heard.recv().unwrap();
-            stop(&asker).unwrap();
-        });
-        let mut s = Store::open(room.dir.path().join("r7k2wx")).unwrap();
-        let args = json!({"bot_id": room.other.id, "message": "薄暗い"});
-        let rows = Mutex::new(Vec::new());
-        let keep = |row: Value| rows.lock().unwrap().push(row);
-        let asked = peers.ask(&Mutex::new(&mut s), &turn, &args, &keep);
-        user.join().unwrap();
-        assert!(asked.is_err());
-        assert_eq!(rows.lock().unwrap()[0]["e"], STOPPED);
-    }
-
-    #[test]
     fn a_bot_that_asks_back_into_the_talk_waiting_for_it_is_refused() {
         let first = Wait::begin("a4k7wz", "b9d3sn").unwrap();
         let second = Wait::begin("b9d3sn", "c44vwx").unwrap();
@@ -481,81 +446,6 @@ mod tests {
         assert!(refused("c44vwx", "a4k7wz").is_none());
         drop(first);
         assert!(refused("b9d3sn", "a4k7wz").is_none());
-    }
-
-    #[test]
-    fn stopping_the_talk_leaves_the_talks_it_only_waits_for_or_has_finished() {
-        let mut room = room();
-        let mut chats = Vec::new();
-        for _ in 0..2 {
-            let original = open(&room.s, &room.other.id, None, None, None).unwrap();
-            let id = original["id"].as_str().unwrap().to_owned();
-            room.ask_in(
-                original,
-                &talks(mpsc::channel().0, |_| "ニャーニャー".into()),
-                vec!["ニャーニャー".into()],
-            );
-            chats.push(id);
-        }
-        let (busy, over) = (chats[0].clone(), chats[1].clone());
-        let own = Turn::begin(&busy);
-        let _speaking = work::Speaking::begin(&own);
-        let next = Arc::new(Mutex::new(None));
-        let (tell, heard) = mpsc::channel();
-        let done = over.clone();
-        let talks: Talks = Arc::new(move |_, original, _, _| {
-            let id = original["id"].as_str().unwrap();
-            let turn = Turn::begin(id);
-            tell.send(()).unwrap();
-            if id == done {
-                return Ok(json!({"history": []}));
-            }
-            while turn.going() {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            bail!(STOPPED)
-        });
-        let peers = Peers {
-            talks,
-            bot: room.own.clone(),
-            workspace: None,
-            values: room.values.clone(),
-            user: None,
-        };
-        let turn = Turn::begin(&new_id());
-        let (asker, ended, later) = (turn.chat.clone(), over.clone(), next.clone());
-        let user = std::thread::spawn(move || {
-            heard.iter().take(2).count();
-            crate::pc::desk::until("先の会話が終わる", || {
-                let waits = WAITS.lock().unwrap();
-                !waits.contains(&(asker.clone(), ended.clone()))
-            });
-            *later.lock().unwrap() = Some(Turn::begin(&ended));
-            stop(&asker).unwrap();
-        });
-        let bot = &room.other.id;
-        let args = json!([
-            {"bot_id": bot, "message": "薄暗い", "chat_id": busy},
-            {"bot_id": bot, "message": "じめじめ", "chat_id": over},
-            {"bot_id": bot, "message": "ニャーニャー"},
-        ]);
-        let rows = Mutex::new(Vec::new());
-        let store: Shared = Mutex::new(&mut room.s);
-        std::thread::scope(|scope| {
-            for ask in args.as_array().unwrap() {
-                let (peers, store, turn, rows) = (&peers, &store, &turn, &rows);
-                scope.spawn(move || {
-                    let keep = |row: Value| rows.lock().unwrap().push(row);
-                    peers.ask(store, turn, ask, &keep)
-                });
-            }
-        });
-        user.join().unwrap();
-        let rows = rows.into_inner().unwrap();
-        let last = rows.iter().find(|row| row["t"] == "t6wy8k: ニャーニャー");
-        assert_eq!(last.unwrap()["e"], STOPPED);
-        assert!(own.going());
-        assert!(next.lock().unwrap().as_ref().unwrap().going());
     }
 
     #[test]

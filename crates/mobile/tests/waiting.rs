@@ -1,13 +1,15 @@
 mod common;
 
-use common::service::{kinds, shown, stop, talking, watch, web};
+use common::far::until;
+use common::service::{kinds, shown, stop, talking, watch, web, Talking};
 use malakt_ai::route;
+use malakt_core::Store;
 use malakt_mobile::{ask, conversation};
 use malakt_screens::native::{conversation as opened, talk};
 use malakt_screens::own;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 fn last_said(body: &Value) -> &str {
@@ -23,6 +25,16 @@ fn passes(gate: &AtomicBool) {
     while !gate.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+fn by_routine(talk: &mut Talking) -> Value {
+    let rule = malakt_core::repeat::Rule::daily("2020-01-01");
+    let now = "2019-12-31 00:00";
+    let made = talk
+        .s
+        .create_routine(None, Some(&talk.bot), "k3vn8rtc", Some(&rule), now)
+        .unwrap();
+    opened(&talk.s, &talk.bot, None, None, Some(&made.id)).unwrap()
 }
 
 #[test]
@@ -146,7 +158,6 @@ fn a_message_in_its_own_thread_keeps_the_workspace_and_the_service() {
 
 #[test]
 fn a_thread_saved_without_the_talk_before_it_is_told_it_when_it_goes_on() {
-    use malakt_core::repeat::Rule;
     let told = |message: &str| message.contains("スレッドの元の発言:\nあなた: 名前はまだ無い。");
     let (tell, asked) = mpsc::channel();
     let mut talk = talking(move |body| {
@@ -162,13 +173,7 @@ fn a_thread_saved_without_the_talk_before_it_is_told_it_when_it_goes_on() {
         })
     });
     let chat = ask(&mut talk.s, talk.chat.clone(), talk.values.clone(), &web()).unwrap();
-    let rule = Rule::daily("2020-01-01");
-    let now = "2019-12-31 00:00";
-    let routine = talk
-        .s
-        .create_routine(None, Some(&talk.bot), "k3vn8rtc", Some(&rule), now)
-        .unwrap();
-    let mut thread = opened(&talk.s, &talk.bot, None, None, Some(&routine.id)).unwrap();
+    let mut thread = by_routine(&mut talk);
     thread["thread"] = json!({"chat": chat["id"], "at": 1});
     talk.values
         .insert("message".into(), "どこで生れたか".into());
@@ -221,4 +226,100 @@ fn a_message_in_its_own_thread_comes_back_to_the_chat() {
     assert_eq!(asked.len(), 1);
     assert!(asked[0].contains("吾輩は猫である。") && asked[0].contains("名前はまだ無い。"));
     assert!(talk::threads(&talk.s).unwrap().is_empty());
+}
+
+fn asks(bot: &str, message: &str, chat: &str) -> Value {
+    json!({"tool": "ask_bot", "args": {"bot_id": bot, "message": message, "chat_id": chat}})
+}
+
+fn stopped_row(chat: &Value, title: &str) -> bool {
+    let mut rows = chat["history"].as_array().unwrap().iter();
+    rows.any(|row| row["k"] == "thread" && row["t"] == title && row["e"] == "止めました")
+}
+
+#[test]
+fn stopping_the_talk_stops_the_bots_it_asked() {
+    let open = gate();
+    let shut = open.clone();
+    let other = Arc::new(Mutex::new(String::new()));
+    let asked = other.clone();
+    let (tell, reached) = mpsc::channel();
+    let mut talk = talking(move |body| {
+        if last_said(body).contains("薄暗い") {
+            tell.send(()).unwrap();
+            passes(&shut);
+            return json!("ニャーニャー");
+        }
+        asks(&asked.lock().unwrap(), "薄暗い", "")
+    });
+    *other.lock().unwrap() = talk.s.create_ai_bot("t6wy8k", "").unwrap().id;
+    talk.chat = by_routine(&mut talk);
+    let run = talk.sent();
+    reached.recv().unwrap();
+    let id = talk.chat["id"].as_str().unwrap();
+    stop(&talk.dir.path().join("h2m9xw"), id);
+    let done = run.join().unwrap();
+    open.store(true, Ordering::SeqCst);
+    assert!(stopped_row(&done, "t6wy8k: 薄暗い"), "{done}");
+}
+
+#[test]
+fn stopping_the_talk_leaves_the_talks_it_only_waits_for_or_has_finished() {
+    let open = gate();
+    let shut = open.clone();
+    let calls = Arc::new(Mutex::new(Value::Null));
+    let given = calls.clone();
+    let (tell, reached) = mpsc::channel();
+    let mut talk = talking(move |body| {
+        let last = last_said(body);
+        let waits = ["薄暗い", "どこで生れたか", "獰悪な種族"];
+        if let Some(text) = waits.into_iter().find(|text| last.contains(text)) {
+            tell.send(text).unwrap();
+            passes(&shut);
+            return json!("書生という人間");
+        }
+        if last.contains("じめじめ") || last.contains("名前はまだ無い。") {
+            return json!("ニャーニャー");
+        }
+        given.lock().unwrap().clone()
+    });
+    let path = talk.dir.path().join("h2m9xw");
+    let other = talk.s.create_ai_bot("t6wy8k", "").unwrap().id;
+    let values = talk.values.clone();
+    let says = |id: Option<&str>, message: &str| {
+        let mut s = Store::open(&path).unwrap();
+        let chat = conversation(&s, &other, id).unwrap();
+        let mut values = values.clone();
+        values.insert("message".into(), message.into());
+        std::thread::spawn(move || ask(&mut s, chat, values, &web()).unwrap())
+    };
+    let [busy, over] = [(); 2].map(|()| {
+        let chat = says(None, "名前はまだ無い。").join().unwrap();
+        chat["id"].as_str().unwrap().to_owned()
+    });
+    *calls.lock().unwrap() = json!([
+        asks(&other, "煮て食う", &busy),
+        asks(&other, "じめじめ", &over),
+        asks(&other, "薄暗い", ""),
+    ]);
+    let working = says(Some(&busy), "どこで生れたか");
+    assert_eq!(reached.recv().unwrap(), "どこで生れたか");
+    talk.chat = by_routine(&mut talk);
+    let run = talk.sent();
+    assert_eq!(reached.recv().unwrap(), "薄暗い");
+    until("先の会話が終わる", || {
+        let chat = conversation(&talk.s, &other, Some(&over)).unwrap();
+        kinds(&chat).len() == 4 && watch(&over, 0)["running"] == false
+    });
+    let next = says(Some(&over), "獰悪な種族");
+    assert_eq!(reached.recv().unwrap(), "獰悪な種族");
+    stop(&path, talk.chat["id"].as_str().unwrap());
+    let done = run.join().unwrap();
+    assert!(stopped_row(&done, "t6wy8k: 薄暗い"), "{done}");
+    open.store(true, Ordering::SeqCst);
+    for kept in [working, next] {
+        let chat = kept.join().unwrap();
+        assert!(chat["failed"].is_null());
+        assert_eq!(kinds(&chat).last().unwrap().1, "書生という人間");
+    }
 }
