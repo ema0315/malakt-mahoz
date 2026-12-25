@@ -95,6 +95,13 @@ class Drafts(private val folder: File) {
         drafts.save()
     }
 
+    fun copy(from: String, to: String) {
+        for (kind in listOf(::file, ::oldFile)) {
+            val kept = kind(from)
+            if (kept.baseFile.exists()) write(kind(to), kept.readFully().toString(Charsets.UTF_8))
+        }
+    }
+
     fun save() {
         if (profile.isEmpty()) return
         val next = JSONObject(kept.toSortedMap() as Map<*, *>).toString()

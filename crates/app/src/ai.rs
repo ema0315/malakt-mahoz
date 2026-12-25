@@ -795,7 +795,7 @@ pub type PostFn =
 pub type GetFn = dyn Fn(&str, &Headers) -> Result<String, String> + Send + Sync;
 pub type ProbeFn = dyn Fn(&str, &[(&str, String)]) -> Result<(u16, String), String> + Send + Sync;
 
-const LOCAL_URL_SETTING: &str = "ai.local.url";
+const LOCAL_URL_SETTING: &str = malakt_ai::moved::LOCAL_URL;
 
 pub type ProgressFn = dyn Fn(&Link) -> Vec<Spec> + Send + Sync;
 

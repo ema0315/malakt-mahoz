@@ -40,6 +40,7 @@ pub mod face;
 pub mod folders;
 pub mod from_html;
 pub mod glyph;
+pub mod handover;
 pub mod history;
 pub mod home;
 pub mod icon;

@@ -2,6 +2,7 @@
 #[path = "../tests/common/far.rs"]
 pub(crate) mod desk;
 pub mod far;
+pub(crate) mod hand;
 mod live;
 mod whose;
 
@@ -423,7 +424,7 @@ impl Now {
             Self::Stage { what } => crate::stage::run(&what),
             Self::Rest { now } => {
                 RESTING.store(true, Ordering::SeqCst);
-                settle(!now && work::busy());
+                settle(!now && (work::busy() || hand::busy()));
                 Ok(json!({}))
             }
         }

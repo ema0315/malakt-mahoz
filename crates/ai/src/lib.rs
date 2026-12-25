@@ -42,6 +42,7 @@ pub mod keys;
 pub mod link;
 pub mod local;
 #[cfg(feature = "desktop")]
+pub mod moved;
 pub mod page;
 pub mod peers;
 pub mod permit;

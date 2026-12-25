@@ -22,7 +22,7 @@ use malakt_mahoz::ai::{self, ShellPlace};
 use malakt_mahoz::caldav::{CalDav, MemorySecrets, Secrets};
 use malakt_mahoz::passkey::Passkey;
 use malakt_mahoz::profiles::{self, Profiles};
-use malakt_mahoz::remote::{self, Door, Inbox, Peers, Reach, Remote};
+use malakt_mahoz::remote::{self, Door, Inbox, Peers, Reach, Remote, Rings};
 use malakt_mahoz::state::CustomizeSection;
 use malakt_mahoz::sync_window;
 use malakt_mahoz::term::{self, Terms};
@@ -4892,4 +4892,129 @@ fn a_page_of_a_synced_profile_sends_from_the_pc_with_the_certificates_there(
         .as_str()
         .unwrap()
         .contains("つながっていない"));
+}
+
+struct Moving {
+    phone: Handset,
+    pc: tempfile::TempDir,
+    rings: Arc<MemoryKeys>,
+    launched: Arc<Mutex<Vec<String>>>,
+}
+
+impl Moving {
+    fn new(cx: &mut TestAppContext) -> Self {
+        start(cx);
+        let pc = tempfile::tempdir().unwrap();
+        let launched = Arc::new(Mutex::new(Vec::new()));
+        let rings = Arc::new(MemoryKeys::default());
+        let (log, ring) = (launched.clone(), rings.clone());
+        let launch: profiles::Launch = Arc::new(move |_, id| {
+            log.lock().unwrap().push(id.to_owned());
+            Ok(())
+        });
+        cx.update(|cx| {
+            cx.set_global(Profiles::at(pc.path().to_owned(), String::new(), launch));
+            cx.set_global(Rings(Arc::new(move |_| ring.clone())));
+        });
+        turn_on(cx);
+        let phone = Handset::joined(cx);
+        let mut s = Store::open(&phone.path).unwrap();
+        s.create_task(None, &malakt_core::TaskDraft::titled("吾輩は猫である"))
+            .unwrap();
+        s.create_ai_bot("m5zx82", "").unwrap();
+        Self {
+            phone,
+            pc,
+            rings,
+            launched,
+        }
+    }
+
+    fn start(&self) -> Result<Value, String> {
+        self.phone.ask(json!({
+            "hand": "start", "to": self.phone.pc, "name": "k92cvb", "secret": self.phone.secret,
+            "lock": true, "keys": {"caldav": {"r7dp4x": "h2vn9c"}},
+        }))
+    }
+
+    fn started(&self, cx: &mut TestAppContext, answer: &str) -> Result<Value, String> {
+        std::thread::scope(|scope| {
+            let sent = scope.spawn(|| self.start());
+            until(cx, "PC に確認が出る", |cx| door(cx).handing.is_some());
+            assert_eq!(self.listed(), 1);
+            let window = cx.update(|cx| sync_window::window(cx)).expect("開く");
+            assert!(visible(cx, window, "hand-profile"));
+            click(cx, window, answer);
+            while !sent.is_finished() {
+                step(cx);
+            }
+            sent.join().unwrap()
+        })
+    }
+
+    fn listed(&self) -> usize {
+        profiles::read(self.pc.path()).unwrap().len()
+    }
+
+    fn adds_a_task(&self) -> bool {
+        self.phone
+            .ask(json!({"op": "act", "act": "add_task", "scope": "all", "title": "名前はまだ無い"}))
+            .is_ok()
+    }
+}
+
+#[gpui_kit::test]
+fn a_profile_of_the_phone_moves_to_the_pc_and_stays_open_on_the_phone(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let moving = Moving::new(cx);
+    let said = moving.started(cx, "hand-yes").unwrap();
+    let mirror = said["profile"].as_str().unwrap().to_owned();
+    assert!(mirror.starts_with("pc-"));
+    assert_eq!(said["name"], "k92cvb");
+    let listed = profiles::read(moving.pc.path()).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[1].name, "k92cvb");
+    assert_eq!(*moving.launched.lock().unwrap(), [listed[1].id.clone()]);
+    let own = Store::open(profiles::database_in(moving.pc.path(), &listed[1].id)).unwrap();
+    let every = own
+        .tasks(malakt_core::Scope::All, &malakt_core::TaskFilter::default())
+        .unwrap();
+    assert!(every.iter().any(|task| task.title == "吾輩は猫である"));
+    assert!(own
+        .ai_bots()
+        .unwrap()
+        .iter()
+        .any(|bot| bot.name == "m5zx82"));
+    let password = moving.rings.read("caldav-r7dp4x", "").unwrap();
+    assert_eq!(password.as_deref(), Some("h2vn9c"));
+    let path = std::path::Path::new(&moving.phone.path);
+    let copy = Store::open(path.with_file_name(format!("{mirror}.sqlite3"))).unwrap();
+    let copied = copy
+        .tasks(malakt_core::Scope::All, &malakt_core::TaskFilter::default())
+        .unwrap();
+    assert!(copied.iter().any(|task| task.title == "吾輩は猫である"));
+    assert!(!moving.adds_a_task());
+    assert_eq!(door(cx).handing, None);
+    let again = during(cx, || moving.start()).unwrap();
+    assert_eq!(again["profile"], mirror);
+    assert_eq!(moving.listed(), 2);
+}
+
+#[gpui_kit::test]
+fn a_profile_stays_on_the_phone_until_the_pc_says_yes(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let moving = Moving::new(cx);
+    assert!(moving.started(cx, "hand-no").is_err());
+    assert_eq!(moving.listed(), 1);
+    assert_eq!(
+        moving.phone.ask(json!({"hand": "state"})).unwrap()["away"],
+        false
+    );
+    assert!(moving.adds_a_task());
+    moving.started(cx, "hand-yes").unwrap();
+    assert_eq!(moving.listed(), 2);
 }

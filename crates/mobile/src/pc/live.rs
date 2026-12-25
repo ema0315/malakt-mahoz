@@ -208,6 +208,10 @@ impl Live {
         serde_json::from_value(held(&self.seen).hello["agents"].clone()).ok()
     }
 
+    pub fn takes_profiles(&self) -> bool {
+        held(&self.seen).hello["hand"] == true
+    }
+
     pub fn listen(&self, call: &str) {
         held(&self.saying).entry(call.to_owned()).or_default();
     }
