@@ -8,6 +8,10 @@ use crate::usage::{self, Tokens};
 use crate::wire::{self, Media, Reply, Request, ToolCall, Turn};
 use crate::{reply, toolbox};
 
+mod using;
+
+pub use using::{options, ToolState, Tools, CHOICE, REACT};
+
 pub trait Line {
     fn endpoint(&self) -> Result<Endpoint, String>;
 
@@ -44,9 +48,18 @@ pub struct Ask<'a> {
 pub enum Step {
     Sending,
     Writing(String),
-    Said { text: String, joined: bool },
+    Said {
+        text: String,
+        joined: bool,
+    },
     Notice(String),
     Used(Tokens),
+    Tool {
+        at: usize,
+        call: ToolCall,
+        state: ToolState,
+    },
+    Choices(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
