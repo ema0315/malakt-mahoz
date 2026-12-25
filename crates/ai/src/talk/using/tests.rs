@@ -1,0 +1,366 @@
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::{Barrier, Mutex};
+
+use super::*;
+use crate::provider::{Effort, Endpoint, Wire};
+use crate::talk::ChatStream;
+use crate::wire::Media;
+
+const TEXT: &str = "吾輩は猫である。";
+
+struct Replies {
+    answers: RefCell<VecDeque<Value>>,
+    stop: Option<&'static Mutex<bool>>,
+}
+
+impl Line for Replies {
+    fn endpoint(&self) -> Result<Endpoint, String> {
+        Ok(Endpoint {
+            wire: Wire::Chat,
+            url: "https://q7xk2mvp.example".into(),
+            headers: Vec::new(),
+            fallbacks: false,
+            prefix_ttl: None,
+            plan: false,
+        })
+    }
+
+    fn send(&self, _: &Endpoint, _: &Value, _: &dyn Fn(&str)) -> Result<Value, String> {
+        Ok(self.answers.borrow_mut().pop_front().unwrap())
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.is_some_and(|stop| *stop.lock().unwrap())
+    }
+}
+
+#[derive(Default)]
+struct Mock {
+    run: permit::Run,
+    allow: bool,
+    ran: Mutex<Vec<String>>,
+    asked: Mutex<Vec<String>>,
+    together: Option<Barrier>,
+    stop: Option<&'static Mutex<bool>>,
+}
+
+impl Tools for Mock {
+    fn bot(&self) -> String {
+        "b7m2q".into()
+    }
+
+    fn all(&self) -> Vec<ToolDef> {
+        vec![ToolDef {
+            name: "list_tasks".into(),
+            description: TEXT.into(),
+            schema: json!({}),
+        }]
+    }
+
+    fn permit<'a>(&self, call: &'a ToolCall) -> (permit::Run, permit::Call<'a>) {
+        let asked = permit::Call {
+            name: &call.name,
+            args: &call.args,
+            plugin_reads: None,
+            borrows: false,
+            relayed: false,
+            always: false,
+        };
+        (self.run, asked)
+    }
+
+    fn confirm(&self, call: &ToolCall) -> bool {
+        self.asked.lock().unwrap().push(call.name.clone());
+        self.allow
+    }
+
+    fn run(&self, call: &ToolCall) -> Result<String, String> {
+        self.ran.lock().unwrap().push(call.name.clone());
+        if let Some(together) = &self.together {
+            together.wait();
+        }
+        if let Some(stop) = self.stop {
+            *stop.lock().unwrap() = true;
+        }
+        match call.args.get("fails").and_then(Value::as_str) {
+            Some(why) => Err(why.into()),
+            None => Ok(call.args["gives"].as_str().unwrap_or("w5t2hx8b").into()),
+        }
+    }
+}
+
+fn reply(text: &str, calls: &[(&str, Value)]) -> Value {
+    static NEXT: Mutex<usize> = Mutex::new(0);
+    let calls: Vec<Value> = calls
+        .iter()
+        .map(|(name, args)| {
+            let mut next = NEXT.lock().unwrap();
+            *next += 1;
+            json!({"id": format!("c{next}"),
+                "function": {"name": name, "arguments": args.to_string()}})
+        })
+        .collect();
+    let finish = if calls.is_empty() {
+        "stop"
+    } else {
+        "tool_calls"
+    };
+    json!({"choices": [{"finish_reason": finish,
+        "message": {"content": text, "tool_calls": calls}}]})
+}
+
+fn answer(tools: &Mock, answers: Vec<Value>) -> (Result<(), Halt>, Vec<Turn>, Vec<Step>) {
+    let line = Replies {
+        answers: RefCell::new(answers.into()),
+        stop: tools.stop,
+    };
+    let ask = Ask {
+        model: "q7xk2mvp",
+        effort: Effort::Default,
+        system: "y9fz3wqd",
+        tools: &[],
+        media: Media::None,
+        chat_stream: ChatStream::Off,
+        show_writing: false,
+    };
+    let mut talk = Talk::new(vec![Turn::User("k3vn8rtc".into())]);
+    let steps = RefCell::new(Vec::new());
+    let done = talk.answer(&ask, &line, tools, &|step| steps.borrow_mut().push(step));
+    assert!(line.answers.borrow().is_empty());
+    (done, talk.turns, steps.into_inner())
+}
+
+fn results(turns: &[Turn]) -> Vec<(&str, bool)> {
+    let result = |turn| match turn {
+        &Turn::Tool {
+            ref output,
+            is_error,
+            ..
+        } => Some((output.as_str(), is_error)),
+        _ => None,
+    };
+    turns.iter().filter_map(result).collect()
+}
+
+fn states(steps: &[Step]) -> Vec<(usize, ToolState)> {
+    let state = |step: &Step| match step {
+        Step::Tool { at, state, .. } => Some((*at, state.clone())),
+        _ => None,
+    };
+    steps.iter().filter_map(state).collect()
+}
+
+fn choices(steps: &[Step]) -> usize {
+    let shown = [TEXT, "名前"].map(str::to_owned).to_vec();
+    let is_shown = |step: &&Step| matches!(step, Step::Choices(options) if *options == shown);
+    steps.iter().filter(is_shown).count()
+}
+
+fn choice() -> (&'static str, Value) {
+    (CHOICE, json!({"options": [TEXT, " 名前 "]}))
+}
+
+#[test]
+fn tools_run_in_order_until_the_bot_answers_in_words() {
+    let tools = Mock::default();
+    let calls = [
+        ("list_tasks", json!({"gives": "m9z4q"})),
+        ("get_task", json!({"fails": TEXT})),
+    ];
+    let (done, turns, steps) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
+    assert_eq!(done, Ok(()));
+    assert_eq!(*tools.ran.lock().unwrap(), ["list_tasks", "get_task"]);
+    assert_eq!(results(&turns), [("m9z4q", false), (TEXT, true)]);
+    assert_eq!(
+        states(&steps),
+        [
+            (0, ToolState::Running),
+            (1, ToolState::Running),
+            (0, ToolState::Done("m9z4q".into())),
+            (1, ToolState::Failed(TEXT.into())),
+        ]
+    );
+    assert!(matches!(&turns[4], Turn::Assistant { text, .. } if text == TEXT));
+}
+
+#[test]
+fn a_tool_that_needs_a_yes_runs_only_after_it() {
+    let delete = || vec![reply("", &[("delete_task", json!({}))]), reply(TEXT, &[])];
+    for (allow, ran, state, output) in [
+        (
+            true,
+            1,
+            ToolState::Done("w5t2hx8b".into()),
+            ("w5t2hx8b", false),
+        ),
+        (false, 0, ToolState::Denied, (DENIED, true)),
+    ] {
+        let tools = Mock {
+            allow,
+            ..Mock::default()
+        };
+        let (_, turns, steps) = answer(&tools, delete());
+        assert_eq!(*tools.asked.lock().unwrap(), ["delete_task"]);
+        assert_eq!(tools.ran.lock().unwrap().len(), ran);
+        assert_eq!(states(&steps)[1], (0, state));
+        assert_eq!(results(&turns), [output]);
+    }
+}
+
+#[test]
+fn a_tool_the_run_may_not_use_is_refused_without_asking() {
+    let tools = Mock {
+        run: permit::Run {
+            automatic: true,
+            ..Default::default()
+        },
+        allow: true,
+        ..Mock::default()
+    };
+    let calls = [("delete_task", json!({}))];
+    let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
+    assert!(tools.asked.lock().unwrap().is_empty());
+    assert!(tools.ran.lock().unwrap().is_empty());
+    assert!(results(&turns)[0].0.contains("定期チェックからは"));
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn work_for_an_agent_is_not_sent_through_the_shell() {
+    let tools = Mock::default();
+    let calls = [("run_shell", json!({"command": "claude -p m9z4q"}))];
+    let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
+    assert!(tools.asked.lock().unwrap().is_empty());
+    assert!(results(&turns)[0].0.contains("から頼めません"));
+}
+
+#[test]
+fn the_same_failure_again_is_noted_and_the_answer_goes_on() {
+    let tools = Mock::default();
+    let call = |id: &str| reply("", &[("get_task", json!({"id": id, "fails": "m9z4q"}))]);
+    let answers = vec![call("a"), call("b"), call("a"), call("a"), reply(TEXT, &[])];
+    let (done, turns, _) = answer(&tools, answers);
+    assert_eq!(done, Ok(()));
+    let noted = format!("m9z4q{}", wire::repeated_failure_note("get_task"));
+    let outputs: Vec<&str> = results(&turns).iter().map(|r| r.0).collect();
+    assert_eq!(outputs, ["m9z4q", "m9z4q", &noted, &noted]);
+}
+
+#[test]
+fn a_result_is_kept_whole_up_to_the_limit_and_cut_past_it() {
+    for (size, cut) in [
+        (MAX_TOOL_OUTPUT_CHARS, false),
+        (MAX_TOOL_OUTPUT_CHARS + 1, true),
+    ] {
+        let calls = [("list_tasks", json!({"gives": "猫".repeat(size)}))];
+        let (_, turns, steps) = answer(&Mock::default(), vec![reply("", &calls), reply(TEXT, &[])]);
+        assert_eq!(results(&turns)[0].0.contains("文字を省略"), cut);
+        let whole = ToolState::Done("猫".repeat(size));
+        assert_eq!(states(&steps)[1], (0, whole));
+    }
+}
+
+#[test]
+fn a_skill_already_read_is_not_kept_twice() {
+    let skill = json!([{"id": "k3vn8rtc", "name": "y9fz3wqd", "body": TEXT}]).to_string();
+    let read = || reply("", &[("list_ai_skills", json!({"gives": skill}))]);
+    let (_, turns, _) = answer(&Mock::default(), vec![read(), read(), reply(TEXT, &[])]);
+    let results = results(&turns);
+    assert!(results[0].0.contains(TEXT));
+    assert!(!results[1].0.contains(TEXT));
+}
+
+#[test]
+fn the_details_of_tools_are_read_without_running_one() {
+    let tools = Mock::default();
+    let calls = [(toolbox::READ_TOOLS, json!({"names": ["list_tasks"]}))];
+    let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
+    assert!(results(&turns)[0].0.contains(TEXT));
+    assert!(tools.ran.lock().unwrap().is_empty());
+}
+
+#[test]
+fn other_bots_are_asked_at_the_same_time() {
+    let tools = Mock {
+        together: Some(Barrier::new(2)),
+        ..Mock::default()
+    };
+    let to = |bot: &str| (ASK_BOT, json!({"bot_id": bot, "gives": bot}));
+    let calls = [to("x4c9p"), to("z8r3n")];
+    let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
+    assert_eq!(results(&turns), [("x4c9p", false), ("z8r3n", false)]);
+}
+
+#[test]
+fn work_split_into_one_is_sent_back() {
+    let tools = Mock::default();
+    let calls = [(ASK_BOT, json!({"message": TEXT}))];
+    let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
+    assert_eq!(results(&turns), [(peers::LONE_SPLIT, true)]);
+    assert!(tools.ran.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_answer_of_only_a_reaction_ends_there() {
+    let tools = Mock::default();
+    let (done, _, steps) = answer(&tools, vec![reply("", &[(REACT, json!({}))])]);
+    assert_eq!(done, Ok(()));
+    assert_eq!(*tools.ran.lock().unwrap(), [REACT]);
+    assert!(states(&steps).is_empty());
+}
+
+#[test]
+fn choices_under_words_are_shown_and_end_the_answer() {
+    let (done, _, steps) = answer(&Mock::default(), vec![reply(TEXT, &[choice()])]);
+    assert_eq!(done, Ok(()));
+    assert_eq!(choices(&steps), 1);
+}
+
+#[test]
+fn choices_beside_other_tools_are_shown_under_the_last_words() {
+    let calls = [choice(), ("list_tasks", json!({}))];
+    let (_, _, steps) = answer(
+        &Mock::default(),
+        vec![reply(TEXT, &calls), reply(TEXT, &[])],
+    );
+    assert_eq!(choices(&steps), 1);
+    assert!(matches!(steps.last(), Some(Step::Choices(_))));
+}
+
+#[test]
+fn choices_without_words_ask_for_the_words_once() {
+    for (last, shown) in [(TEXT, 1), ("", 0)] {
+        let answers = vec![reply("", &[choice()]), reply("", &[]), reply(last, &[])];
+        let (done, turns, steps) = answer(&Mock::default(), answers);
+        assert_eq!(done, Ok(()));
+        assert_eq!(choices(&steps), shown);
+        assert!(turns.contains(&Turn::User(CHOICES_NEED_REPLY.into())));
+    }
+}
+
+#[test]
+fn choices_are_two_to_four_of_forty_letters() {
+    let of = |count: usize, letters: usize| {
+        options(&json!({"options": vec!["猫".repeat(letters); count]})).is_ok()
+    };
+    assert_eq!([1, 2, 4, 5].map(|n| of(n, 1)), [false, true, true, false]);
+    assert_eq!([40, 41].map(|n| of(2, n)), [true, false]);
+}
+
+#[test]
+fn stopping_keeps_finished_results_and_settles_the_rest() {
+    let tools = Mock {
+        stop: Some(Box::leak(Box::default())),
+        ..Mock::default()
+    };
+    let calls = [("list_tasks", json!({})), ("get_task", json!({}))];
+    let (done, turns, steps) = answer(&tools, vec![reply("", &calls)]);
+    assert_eq!(done, Err(Halt::Stopped));
+    assert_eq!(*tools.ran.lock().unwrap(), ["list_tasks"]);
+    assert_eq!(results(&turns), [("w5t2hx8b", false), (STOPPED, true)]);
+    assert_eq!(
+        states(&steps)[3],
+        (1, ToolState::Failed(STOPPED_SHOWN.into()))
+    );
+}
