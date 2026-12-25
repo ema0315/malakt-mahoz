@@ -2037,17 +2037,23 @@ fn a_clock_that_ends_is_told_ahead_and_rings_the_chosen_sound() {
         json!({"action":"clock","command":"duration","task":"0:01"}),
     );
     let started = send(&mut m, json!({"action":"clock","command":"start"}));
-    assert_eq!(started["chime"], Value::Null);
+    assert_eq!(started["chimes"], json!([]));
     let base = view(&mut m, json!({"view":"base"}));
     let end = base["clockAt"].as_i64().unwrap();
     let told = send(&mut m, json!({"action":"alerts"}));
     assert_eq!(told["alerts"][0]["title"], "タイマーが終わりました");
     assert_eq!(told["alerts"][0]["id"], json!(format!("clock-{end}")));
+    assert_eq!(
+        told["alerts"][0]["chime"],
+        json!(format!("timer.face:{end}"))
+    );
+    assert!(!told["alerts"][0]["sound"].as_str().unwrap().is_empty());
     std::thread::sleep(std::time::Duration::from_millis(1100));
     let ended = send(&mut m, json!({"action":"clock"}));
     assert_eq!(ended["run"], "done");
+    assert_eq!(ended["chimes"][0]["id"], json!(format!("timer.face:{end}")));
     assert_eq!(
-        (&ended["chime"]["owner"], &ended["chime"]["field"]),
+        (&ended["chimes"][0]["owner"], &ended["chimes"][0]["field"]),
         (&json!("timer"), &json!("sound"))
     );
     let file = dir.path().join("w5c8hz.wav");
@@ -2149,4 +2155,58 @@ fn a_page_sends_only_where_it_is_allowed_and_keeps_its_certificates() {
     assert!(!kept.exists());
     let left = net(&mut m, "forget", json!({"origin":origin}));
     assert_eq!(left, json!({"hosts":[],"certs":[]}));
+}
+
+#[test]
+fn clocks_that_end_together_both_ring_and_a_silent_one_is_told_as_silent() {
+    use malakt_core::{pomodoro, timer};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2m.db");
+    let mut m = Client::open(path.clone()).unwrap();
+    for (owner, set) in [
+        ("timer", json!({"sound":"plugin:studio/bell"})),
+        ("pomodoro", json!({"sound":"plugin:studio/bell"})),
+    ] {
+        act(&mut m, json!({"act":"clock_style","owner":owner,"set":set}));
+    }
+    let mut s = malakt_core::Store::open(&path).unwrap();
+    let work = i64::from(s.pomodoro_settings().unwrap().work) * 60_000;
+    let ended = malakt_core::now_ms() - 1_000;
+    s.timer(timer::Op::SetLength(60), ended - 60_000).unwrap();
+    s.timer(timer::Op::Start, ended - 60_000).unwrap();
+    s.pomodoro(pomodoro::Op::Start { task: None }, ended - work)
+        .unwrap();
+    let clock = send(&mut m, json!({"action":"clock"}));
+    let owners: Vec<_> = clock["chimes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|chime| chime["owner"].as_str().unwrap())
+        .collect();
+    assert_eq!(owners, ["timer", "pomodoro"]);
+    act(
+        &mut m,
+        json!({"act":"clock_style","owner":"timer","set":{"sound":""}}),
+    );
+    send(&mut m, json!({"action":"clock","command":"reset"}));
+    send(&mut m, json!({"action":"clock","command":"start"}));
+    let told = send(&mut m, json!({"action":"alerts"}));
+    let rows = told["alerts"].as_array().unwrap();
+    let timer = rows.iter().find(|row| row["owner"] == "timer").unwrap();
+    assert_eq!(timer["sound"], "");
+}
+
+#[test]
+fn a_folder_of_a_resource_pack_tells_the_files_to_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("q7xk2m.db")).unwrap();
+    let pack = dir.path().join("w5c8hz");
+    std::fs::create_dir(&pack).unwrap();
+    std::fs::write(
+        pack.join("plugin.toml"),
+        "id = \"w5c8hz\"\nname = \"t4hz9w\"\nversion = \"1.0.0\"\napi = 1\n[[sounds]]\nid = \"n4rj9w\"\ntitle = \"k92cvb\"\nfile = \"n4rj9w.wav\"\n",
+    )
+    .unwrap();
+    let ask = json!({"action":"plugin","command":"module_path","values":{"path":pack}});
+    assert_eq!(send(&mut m, ask), json!({"files":["n4rj9w.wav"]}));
 }

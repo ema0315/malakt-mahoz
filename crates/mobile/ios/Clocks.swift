@@ -53,12 +53,10 @@ struct ClockDress {
 
 @MainActor enum Chime {
     private static var player: AVAudioPlayer?
-    private static var last = ""
+    private static var rung = Set<String>()
 
     static func heard(_ m: Mobile, _ state: Record) {
-        guard let chime = state.maybe("chime"), chime.selfID != last else { return }
-        last = chime.selfID
-        ring(m, chime)
+        for chime in state.rows("chimes") where rung.insert(chime.selfID).inserted { ring(m, chime) }
     }
 
     static func ring(_ m: Mobile, _ sound: Record) {
@@ -923,7 +921,7 @@ private extension Mobile {
 
     func styled(_ ask: Record) async throws {
         let done = try await send(ask)
-        try await load()
+        try await clockChanged()
         if let ring = done.maybe("ring") { Chime.ring(self, ring) }
     }
 }

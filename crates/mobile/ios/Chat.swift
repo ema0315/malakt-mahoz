@@ -615,7 +615,9 @@ private struct Tray: View {
     private func row(_ one: Record) -> some View {
         Apart(m: m, row: one) {
             let branch = m.talks.values.first { $0.id == one.chatID }?.thread
-            if let branch, branch.chat == talk.id { talk.branch = branch.at } else { m.openChat(bot.selfID, branch?.chat ?? one.chatID) }
+            if let branch, branch.chat == talk.id { talk.branch = branch.at } else if let branch { m.openChat(bot.selfID, branch.chat) } else {
+                m.openChat(one.text("worker").isEmpty ? bot.selfID : one.text("worker"), one.chatID)
+            }
         }
     }
 

@@ -537,7 +537,7 @@ fun Mobile.notices() = layers.dialog("通知", bare = true) { layer ->
                 Modifier.fillMaxWidth().press("notice:$id", base = if (notice.optBoolean("unread")) C.secondary else Color.Transparent, active = C.secondaryHover, corner = Round.md) {
                     m.act("read_notice", "id" to id)
                     layers.close(layer)
-                    notice.optJSONObject("go")?.let(m::go)
+                    notice.optJSONObject("go")?.let { m.go(it) }
                 }.padding(s(2)),
                 Arrangement.spacedBy(s(1)),
             ) {

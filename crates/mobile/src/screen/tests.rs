@@ -261,6 +261,56 @@ fn the_terminal_folder_of_a_workspace_of_the_pc_is_set_from_its_settings() {
 }
 
 #[test]
+fn linked_tasks_are_told_past_the_shown_rows() {
+    let mut s = store();
+    let here = s.create_workspace(None, "q7xk2m").unwrap().id;
+    let other = s.create_workspace(None, "t4hz9w").unwrap().id;
+    for title in ["b8nq3v", "c5drx9"] {
+        s.add_task_in(Some(&here), title).unwrap();
+    }
+    let ask = json!({"view":"list","scope":here,"sort":4,"limit":1});
+    let last = see(&mut s, ask.clone())["visible"][1].clone();
+    act(&mut s, json!({"act":"link","id":last,"workspace":other}));
+    let shown = see(&mut s, ask);
+    assert_eq!(shown["rows"].as_array().unwrap().len(), 1);
+    assert_ne!(shown["rows"][0]["id"], last);
+    assert_eq!(shown["linked"], json!([last]));
+}
+
+#[test]
+fn the_terminal_folder_is_kept_for_its_workspace_and_not_put_back_by_an_old_form() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("h2m9xw");
+    let folders = ["w5c8hz", "n4rj9w"].map(|name| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        folder.to_string_lossy().into_owned()
+    });
+    let mut s = Store::open(&path).unwrap();
+    let id = s.create_workspace(None, "q7xk2m").unwrap().id;
+    let other = s.create_workspace(None, "t4hz9w").unwrap().id;
+    let show =
+        |s: &mut Store, id: &str| native::as_desktop(|| see(s, json!({"view":"space","id":id})));
+    let save = |s: &mut Store, before: &Value, folder: Option<&str>| {
+        act(
+            s,
+            json!({"act":"save_space","before":before,"id":id,"date":"","people":[],"links":[],"due":"none","days":"","fixed":"","time":"","priority":null,"labels":"","description":"","folder":folder}),
+        )
+    };
+    let first = show(&mut s, &id);
+    save(&mut s, &first["before"], Some(&folders[0]));
+    drop(s);
+    let mut s = Store::open(&path).unwrap();
+    let old = show(&mut s, &id);
+    assert_eq!(old["folder"], json!(folders[0]));
+    assert_eq!(show(&mut s, &other)["folder"], json!(""));
+    let mut elsewhere = Store::open(&path).unwrap();
+    save(&mut elsewhere, &old["before"], Some(&folders[1]));
+    save(&mut s, &old["before"], None);
+    assert_eq!(show(&mut s, &id)["folder"], json!(folders[1]));
+}
+
+#[test]
 fn comments_are_written_pinned_and_resolved_on_the_task() {
     let mut s = store();
     let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
@@ -1458,4 +1508,19 @@ fn the_menu_of_a_page_translates_it_and_goes_back() {
         (&back["name"], &back["to"]),
         (&json!("原文に戻す"), &json!(page))
     );
+}
+
+#[test]
+fn the_answer_of_another_bot_opens_with_that_bot() {
+    let mut s = store();
+    let bot = s.create_ai_bot("q7xk2m", "").unwrap().id;
+    let id = malakt_core::model::new_id();
+    let chat = json!({"id":id,"bot":bot,"turns":[],"items":[]});
+    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+        .unwrap();
+    let rows = desktop_chat(
+        &mut s,
+        json!([{"k":"thread","chat":id,"t":"9afhv7","reply":"薄暗いじめじめした所で","e":null,"ms":0}]),
+    );
+    assert_eq!(rows[0]["bot"], bot);
 }

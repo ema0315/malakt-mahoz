@@ -208,6 +208,7 @@ struct Edit {
     ix: usize,
     old: String,
     new: String,
+    phone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1747,6 +1748,7 @@ macro_rules! glance {
             unread: &$from.unread,
             queued: &$from.queued,
             routing: &$from.routing_items,
+            item_times: &$from.item_times,
         }
     };
 }
@@ -1761,6 +1763,7 @@ pub(crate) struct Glance<'a> {
     unread: &'a HashSet<usize>,
     queued: &'a [Queued],
     routing: &'a [Option<usize>],
+    item_times: &'a HashMap<usize, i64>,
 }
 
 impl<'a> Glance<'a> {
@@ -1783,6 +1786,11 @@ impl<'a> Glance<'a> {
 
     pub fn waits(&self) -> usize {
         self.queued.len() + self.routing.len()
+    }
+
+    pub fn files_alone(&self, ix: usize) -> bool {
+        !matches!(self.items.get(ix + 1), Some(Item::User(_)))
+            || self.item_times.contains_key(&(ix + 1))
     }
 
     pub fn waiting_at(&self, ix: usize, parallel: &[Parallel], cx: &App) -> Option<Waiting> {
@@ -5091,7 +5099,8 @@ impl Session {
                     None => format!("並列: {}", p.title),
                 };
                 serde_json::json!({
-                    "chat": worker.chat_id(), "bot": bot, "title": title, "done": p.done,
+                    "chat": worker.chat_id(), "bot": bot, "worker": owner(worker.bot.as_deref()),
+                    "title": title, "done": p.done,
                     "failed": p.error.is_some(), "reason": p.error.as_deref().map(brief_note),
                 })
             })
@@ -5864,7 +5873,10 @@ impl Session {
             self.phone_workspace = Some(workspace);
         }
         self.place = place;
-        if !self.asked.contains_key(&ix) && self.edit_message(ix, text, cx) {
+        self.from_phone = true;
+        let edited = !self.asked.contains_key(&ix) && self.edit_message(ix, text, cx);
+        self.from_phone = false;
+        if edited {
             return Ok(());
         }
         if idle {
@@ -5932,7 +5944,8 @@ impl Session {
         let Some(Item::User(old)) = self.items.get(ix) else {
             return false;
         };
-        if text.is_empty() || old.as_ref() == text || !self.db.read(cx).unlocked {
+        let locked = !self.db.read(cx).unlocked && !self.from_phone;
+        if text.is_empty() || old.as_ref() == text || locked {
             return false;
         }
         if self.is_mirror() {
@@ -5970,6 +5983,7 @@ impl Session {
                 ix,
                 old: read,
                 new: text.to_owned(),
+                phone: self.from_phone,
             });
             self.agent_wait.poke();
         }
@@ -5983,7 +5997,8 @@ impl Session {
     }
 
     fn answer_edits(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.busy || self.edits.is_empty() || !self.db.read(cx).unlocked {
+        let unlocked = self.db.read(cx).unlocked;
+        if self.busy || !self.edits.first().is_some_and(|e| unlocked || e.phone) {
             return false;
         }
         let edit = self.edits.remove(0);

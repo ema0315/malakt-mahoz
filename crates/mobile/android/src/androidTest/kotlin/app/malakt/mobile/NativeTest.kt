@@ -1154,10 +1154,24 @@ open class NativeTest {
         }
         val text = written("w8dk3r.txt") { it.write("名前はまだ無い。".toByteArray()) }
         val extra = written("p4r7wd.txt") { it.write("とんと見当がつかぬ".toByteArray()) }
+        say(bot, CAT)
+        val kept = talk.id
+        on { talk.attach(listOf(text)) }
+        until { talk.files.singleOrNull()?.part != null }
+        on { m.startChat(bot) }
+        until { talk.form != null && talk.id != kept }
+        assertTrue(talk.files.isEmpty())
         on { talk.attach(listOf(picture, text, extra)) }
         until { talk.files.size == 3 && talk.files.all { it.part != null } }
         ui.onAllNodesWithTag("ファイルを外す").onLast().performClick()
         until { talk.files.size == 2 }
+        on { m.openChat(bot, kept) }
+        until { talk.form != null && talk.id == kept }
+        assertEquals("w8dk3r.txt", talk.files.single().name)
+        on { talk.drop(talk.files.single()) }
+        on { m.startChat(bot) }
+        until { talk.form != null && talk.id != kept }
+        assertEquals(2, talk.files.size)
         await("file:q7xk2m.png")
         capture("attached")
         say(bot, CAT)
@@ -1286,6 +1300,35 @@ open class NativeTest {
         on { openChat(bot) }
         await("message")
         capture("offer-after")
+    }
+
+    @Test fun aBotMovesOnlyTheWindowItWasAskedIn() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, CAT)
+        val talk = m.talk(bot)
+        tap("choice:見当がつかぬ")
+        on { addWindow(Place("timer")) }
+        until { m.windows.first().place == Place("list", "all") }
+        until { !talk.running }
+        assertEquals(Place("timer"), m.window.place)
+    }
+
+    @Test fun twoSettingsOfAModelChangedTogetherBothStay() {
+        answering("cat")
+        lateinit var served: Served
+        on {
+            served = Seat(this).served()
+            listModels(served.own, true)
+        }
+        until { m.listed(served.own)?.busy == false }
+        val knobs = listOf("q7xk2m", "t4hz9w").map { json("id" to it, "value" to "b8nq3v") }
+        on {
+            listed(served.own)!!.knobs = mapOf(served.model to knobs)
+            for (knob in knobs) tune(served, knob.text("id"), "c5drx9")
+        }
+        until { m.knobs(served).all { it.text("value") == "c5drx9" } }
     }
 
     @Test fun reactionsOfTheBotAndTheUserAreShownAndKept() {
@@ -1673,10 +1716,19 @@ open class NativeTest {
         val text = "document.getElementById('page')?.contentDocument?.querySelector('[data-md]')"
         until { told("location.pathname") == "\"/.edit/\"" && told("!!$text?.closest('[contenteditable=true]')") == "true" }
         capture("artifact-direct")
+        told("{ const at = $text; at.textContent = 't8mz4q'; at.dispatchEvent(new Event('input', { bubbles: true })) } ''")
+        until { "t8mz4q" in m.drafts["direct:$id"] }
+        on { window.go(Place()) }
+        ui.activityRule.scenario.recreate()
+        on { window.go(Place("artifact", id)) }
+        expectPage(CAT)
+        tap("edit-artifact")
+        until { "t8mz4q" in told("$text?.textContent") }
         told("{ const at = $text; at.textContent = 'k92cvb'; at.dispatchEvent(new Event('input', { bubbles: true })) } ''")
         told("document.getElementById('save').click()")
         until { "k92cvb" in ask(native("edit", "kind" to "artifact", "id" to id)).obj("values").text("body") }
         expectPage("k92cvb")
+        until { m.drafts["direct:$id"].isEmpty() }
     }
 
     @Test fun aPageSendsOnlyWhereItIsAllowed() {

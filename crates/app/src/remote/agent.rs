@@ -101,6 +101,15 @@ fn listed(models: &[CatalogModel]) -> Value {
     })
 }
 
+fn kept(shelf: &malakt_ai::files::Shelf, name: &str, data: Vec<u8>) -> Result<String, String> {
+    let part = shelf.put(name, data)?;
+    let path = part.path.to_string_lossy().into_owned();
+    Ok(match malakt_ai::stage::wsl_form(&path) {
+        Some(wsl) => format!("{path}（WSL では {wsl}）"),
+        None => path,
+    })
+}
+
 fn carried(prompt: &str, files: &Value) -> Result<String, String> {
     let shelf = malakt_ai::files::Shelf::new(ai::files_dir());
     let mut prompt = prompt.to_owned();
@@ -109,11 +118,7 @@ fn carried(prompt: &str, files: &Value) -> Result<String, String> {
         let data = BASE64_STANDARD
             .decode(text("data"))
             .map_err(|_| format!("「{}」を受け取れませんでした", text("name")))?;
-        let part = shelf.put(text("name"), data)?;
-        let mut path = part.path.to_string_lossy().into_owned();
-        if let Some(wsl) = malakt_ai::stage::wsl_form(&path) {
-            path = format!("{path}（WSL では {wsl}）");
-        }
+        let path = kept(&shelf, text("name"), data)?;
         prompt = prompt.replace(text("path"), &path);
     }
     Ok(prompt)
@@ -127,6 +132,26 @@ fn settings(chosen: &Value) -> Vec<(String, String)> {
 }
 
 impl Remote {
+    pub(super) fn agent_file(&mut self, line: &Line, ask: &Value) -> Result<Value, String> {
+        let text = |key: &str| ask[key].as_str().unwrap_or_default();
+        let lost = || format!("「{}」を受け取れませんでした", text("name"));
+        let key = (line.id, text("file").to_owned());
+        let at = ask["at"].as_u64().unwrap_or_default() as usize;
+        let held = self.pieces.entry(key.clone()).or_default();
+        if held.len() < at {
+            return Ok(json!({"held": held.len()}));
+        }
+        held.truncate(at);
+        held.push_str(text("data"));
+        if ask["last"] != true {
+            return Ok(json!({"held": held.len()}));
+        }
+        let data = self.pieces.remove(&key).unwrap_or_default();
+        let data = BASE64_STANDARD.decode(data).map_err(|_| lost())?;
+        let shelf = malakt_ai::files::Shelf::new(ai::files_dir());
+        Ok(json!({"path": kept(&shelf, text("name"), data)?}))
+    }
+
     pub(super) fn agent(&mut self, line: &Line, ask: Value, cx: &mut Context<Self>) {
         let Some(key) = self.begins(line, &ask) else {
             return;

@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 const PARAMS: &str = "ai.cursor_params";
+const INLINE: usize = 16 * 1024 * 1024;
+const PIECE: usize = 4 * 1024 * 1024;
 pub(super) const PC: &str = "acp://pc";
 pub(super) const NEEDS_PC: &str = "設定の「シェル」で PC を選んでください";
 
@@ -68,6 +70,31 @@ impl Place {
 
     pub fn of(s: &Store, v: &Values) -> Result<Option<Self>> {
         is_agent(v).then(|| Self::find(s, v)).transpose()
+    }
+
+    fn hand(&self, v: &Values, file: &Value, going: &dyn Fn() -> bool) -> Result<String> {
+        let id = malakt_core::new_id();
+        let data = file["data"].as_str().unwrap_or_default().as_bytes();
+        let mut at = 0;
+        while at < data.len() {
+            let piece = &data[at..data.len().min(at + PIECE)];
+            let last = at + piece.len() == data.len();
+            let more = json!({
+                "do": "agent_file", "file": id, "at": at, "last": last,
+                "name": file["name"], "data": std::str::from_utf8(piece)?,
+            });
+            let said = self.ask(v, "", more, going, &|_| {})?;
+            if let Some(path) = said["path"].as_str() {
+                return Ok(path.to_owned());
+            }
+            at = said["held"]
+                .as_u64()
+                .map_or(data.len(), |held| held as usize);
+        }
+        bail!(
+            "「{}」を PC に渡せませんでした",
+            file["name"].as_str().unwrap_or_default()
+        )
     }
 
     fn ask(
@@ -197,20 +224,31 @@ pub(super) fn reply(
         .context("会話を読めませんでした。会話を開き直してください")?;
     ensure!(!messages.is_empty(), "メッセージを入力してください");
     let (filled, files) = super::attached::told(payload);
-    let prompt = script(filled["messages"].as_array().unwrap_or(messages));
+    let mut prompt = script(filled["messages"].as_array().unwrap_or(messages));
     let model = payload["model"]
         .as_str()
         .context("モデルを選択してください")?;
-    let more = json!({"prompt": prompt, "effort": payload["reasoning_effort"], "files": files,
-        "settings": place.map(|place| place.settings(v, model)).transpose()?});
-    let talking = turn.map(work::Talking::begin);
+    let place = place.context(NEEDS_PC)?;
     let going = || turn.is_none_or(Turn::going);
+    let mut room = INLINE;
+    let (files, large): (Vec<Value>, Vec<Value>) = files.into_iter().partition(|file| {
+        let size = file["data"].as_str().map_or(0, str::len);
+        let fits = size <= room;
+        room -= if fits { size } else { 0 };
+        fits
+    });
+    for file in &large {
+        let path = place.hand(v, file, &going)?;
+        prompt = prompt.replace(file["path"].as_str().unwrap_or_default(), &path);
+    }
+    let more = json!({"prompt": prompt, "effort": payload["reasoning_effort"], "files": files,
+        "settings": place.settings(v, model)?});
+    let talking = turn.map(work::Talking::begin);
     let says = |text: &str| {
         if let Some(talking) = &talking {
             talking.says(text);
         }
     };
-    let place = place.context(NEEDS_PC)?;
     let done = place.ask(v, model, more, &going, &says)?;
     let text = done["text"].as_str().unwrap_or_default();
     ensure!(!text.trim().is_empty(), super::NO_TEXT);
@@ -461,5 +499,60 @@ mod tests {
         assert!(names(&room.s).is_empty());
         let refused = models(&room.s, &room.v).unwrap_err();
         assert_eq!(refused.to_string(), NEEDS_PC);
+    }
+
+    #[test]
+    fn a_job_of_the_main_bot_uses_the_connection_of_that_bot() {
+        use malakt_core::{repeat::Rule, TaskDraft};
+        let mut room = room();
+        let start = "2026-11-27 12:00";
+        let task = room.s.create_task(None, &TaskDraft::titled("w4n9zt"));
+        let task = task.unwrap().id;
+        let rule = Rule::weekly("2026-11-30");
+        room.s.set_repeat(&task, Some(&rule), start).unwrap();
+        room.s
+            .set_repeat_ai(&task, "吾輩は猫である。", start)
+            .unwrap();
+        room.s.sweep_repeats("2026-12-07 08:00").unwrap();
+        let main = room.s.main_ai_bot().unwrap().id;
+        let own =
+            json!({"endpoint": PC, "provider": "claude-code", "token": "", "model": "y9fz3wqd"});
+        let v = Values::from([
+            ("bots".to_owned(), json!({main: own}).to_string()),
+            ("pcSecret".to_owned(), room.v["pcSecret"].clone()),
+        ]);
+        job(&mut room.s, "repeat", v).unwrap();
+        assert_eq!(room.far.ran()[0]["model"], "y9fz3wqd");
+        assert!(room.s.repeat_ai_jobs().unwrap().is_empty());
+    }
+
+    #[test]
+    fn large_files_go_to_the_pc_in_pieces_before_the_message() {
+        let mut room = room();
+        let mut files = Vec::new();
+        for name in ["m5hq2z.txt", "w8dk3r.txt"] {
+            let path = room.dir.path().join(name);
+            let line = format!("{name}\n");
+            std::fs::write(&path, line.repeat(1024 * 1024)).unwrap();
+            files.push(crate::native::chat::attached::put(&room.s, &path).unwrap());
+        }
+        let mut chat = open(&room.s, &room.bot, None, None, None).unwrap();
+        chat["files"] = json!(files);
+        room.far.front.forgets.store(true, Ordering::SeqCst);
+        let web = ureq::Agent::new_with_defaults();
+        say(&mut room.s, chat, room.v.clone(), &web).unwrap();
+        let mut ran = room.far.ran();
+        let asked = ran.pop().unwrap();
+        let starts = ran.iter().filter(|one| one["at"] == 0).count();
+        assert_eq!(starts, 2);
+        assert_eq!(asked["files"].as_array().unwrap().len(), 1);
+        assert_eq!(asked["files"][0]["name"], "m5hq2z.txt");
+        assert!(asked["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("q7xk2m/w8dk3r.pdf"));
+        assert!(ran.len() > 1);
+        assert!(ran.iter().all(|one| one["name"] == "w8dk3r.txt"));
+        assert_eq!(ran.last().unwrap()["last"], true);
     }
 }

@@ -416,7 +416,7 @@ private struct BulkBar: View {
             Btn("ラベル", size: .s) { m.bulkLabels(ids) }
             Btn("移動", size: .s) { m.moveTasks(ids) }
             Btn("削除", fill: .dangerFramed, size: .s) {
-                m.deleteTasks(ids, shared: list.rows("rows").contains { ids.contains($0.selfID) && $0.int("linked") > 0 })
+                m.deleteTasks(ids, shared: list.strings("linked").contains { ids.contains($0) })
             }
             Btn("すべて選択", fill: .ghost, size: .s, tag: "pick-all", enabled: ids.count < all.count) { window.picked = all }
             Btn("選択を解除", fill: .ghost, size: .s) { window.picked = [] }

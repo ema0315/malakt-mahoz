@@ -447,6 +447,13 @@ pub fn list(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
         "rows":rows,"more":outline.rows.len() > query.limit,
         "visible":outline.visible.iter().map(|&i| &tasks[i].id).collect::<Vec<_>>(),
         "byHand":Sort::ALL.get(query.sort) == Some(&Sort::Manual) && !query.descending,
+        "linked":outline
+            .visible
+            .iter()
+            .map(|&i| &tasks[i])
+            .filter(|task| !task.linked_workspace_ids.is_empty())
+            .map(|task| &task.id)
+            .collect::<Vec<_>>(),
         "empty":empty,"quick":quick(ctx, &query)?,
         "bulk":{
             "status":Status::ALL.map(|s| json!({"name":s.label(),"value":s.as_str()})),

@@ -80,7 +80,7 @@ pub fn task(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
     let unread = ctx.s.unread_task_notices(id)?;
     sheet["unread"] = json!(!unread.is_empty());
     sheet["answered"] = json!(unread.contains(&NoticeKind::BotCheckIn));
-    sheet["tracked"] = json!(crate::native::tracked_label(&task));
+    sheet["tracked"] = json!(crate::native::tracked_label(ctx.s, &task));
     sheet["runs"] = json!(super::runs::of_task(ctx, id)?);
     talk::onto(ctx, &task, &comments, &mut sheet)?;
     Ok(sheet)

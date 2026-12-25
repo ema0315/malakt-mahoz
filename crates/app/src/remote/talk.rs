@@ -6,7 +6,7 @@ use malakt_mobile::link::host::Line;
 use serde_json::{json, Value};
 
 use super::Remote;
-use crate::ai::{self, Decision, Item, Session, TextChanged, ToolState, Waiting};
+use crate::ai::{self, Decision, Glance, Item, Session, TextChanged, ToolState, Waiting};
 
 const EVERY: Duration = Duration::from_millis(120);
 const HEARD: Duration = Duration::from_millis(200);
@@ -77,13 +77,29 @@ impl Talking {
         self.chat == chat
     }
 
+    fn mine(&self, seen: &Glance<'_>, at: usize, text: &str, files: Value, cx: &App) -> Value {
+        let shared = ai::shared(cx);
+        let parallel = &shared.read(cx).parallel;
+        let wait = seen.waiting_at(at, parallel, cx).map(|waiting| {
+            let mut wait = waits(&waiting, self.session.read(cx));
+            if let Waiting::Parallel { at: own, .. } = waiting {
+                if parallel[own].session.read(cx).thread.is_some() {
+                    wait["thread"] = json!(at);
+                }
+            }
+            wait
+        });
+        json!({
+            "kind": "me", "at": at, "text": text, "mark": self.marks.get(&at),
+            "files": files, "wait": wait,
+        })
+    }
+
     fn rows(&self, cx: &App) -> Vec<Value> {
         let session = self.session.read(cx);
         let Some(seen) = session.glance(&self.chat) else {
             return Vec::new();
         };
-        let shared = ai::shared(cx);
-        let parallel = &shared.read(cx).parallel;
         let mut opened = self.opened;
         let mut followed = false;
         let mut files = Value::Null;
@@ -91,7 +107,15 @@ impl Talking {
         for (at, item) in seen.items.iter().enumerate().skip(self.from) {
             match item {
                 Item::Files(_) => {
-                    files = json!(malakt_mobile::files_shown(&ai::item_json(item)["f"]))
+                    let shown = json!(malakt_mobile::files_shown(&ai::item_json(item)["f"]));
+                    if !seen.files_alone(at) {
+                        files = shown;
+                    } else if !opened {
+                        opened = true;
+                    } else {
+                        followed = true;
+                        rows.push(self.mine(&seen, at, "", shown, cx));
+                    }
                 }
                 Item::User(_) if !opened => {
                     opened = true;
@@ -99,21 +123,7 @@ impl Talking {
                 }
                 Item::User(text) => {
                     followed = true;
-                    let waiting = seen.waiting_at(at, parallel, cx);
-                    let wait = waiting.map(|waiting| {
-                        let mut wait = waits(&waiting, session);
-                        if let Waiting::Parallel { at: own, .. } = waiting {
-                            if parallel[own].session.read(cx).thread.is_some() {
-                                wait["thread"] = json!(at);
-                            }
-                        }
-                        wait
-                    });
-                    rows.push(json!({
-                        "kind": "me", "at": at, "text": text, "mark": self.marks.get(&at),
-                        "files": files.take(),
-                        "wait": wait,
-                    }));
+                    rows.push(self.mine(&seen, at, text, files.take(), cx));
                 }
                 Item::Assistant(text) if !text.trim().is_empty() => {
                     rows.push(json!({"kind": "bot", "text": text}));
@@ -214,9 +224,14 @@ impl Remote {
         }
         if what == "waiting" {
             let at = ask["at"].as_u64().unwrap_or(u64::MAX) as usize;
-            let seen = session.read(cx).glance(chat).map(|seen| {
-                matches!(seen.items.get(at), Some(Item::User(text)) if ask["text"] == text.as_ref())
-            });
+            let seen = session
+                .read(cx)
+                .glance(chat)
+                .map(|seen| match seen.items.get(at) {
+                    Some(Item::User(text)) => ask["text"] == text.as_ref(),
+                    Some(Item::Files(_)) => ask["text"] == "" && seen.files_alone(at),
+                    _ => false,
+                });
             (seen == Some(true)).then_some(()).ok_or(MOVED)?;
             let act = ask["act"].as_str().unwrap_or_default();
             session.update(cx, |session, cx| {
@@ -329,8 +344,10 @@ impl Remote {
         let said = {
             let session = session.read(cx);
             let items = session.glance(chat).map_or(&[][..], |seen| seen.items);
-            let mut new = items.iter().enumerate().skip(before.0);
-            new.find(|(_, item)| matches!(item, Item::User(_)))
+            let new = items.iter().enumerate().skip(before.0);
+            let of = |kind: fn(&Item) -> bool| new.clone().find(|(_, item)| kind(item));
+            of(|item| matches!(item, Item::User(_)))
+                .or_else(|| of(|item| matches!(item, Item::Files(_))))
                 .map(|(at, _)| at)
         };
         if let Some(talk) = known.and_then(|at| self.talks.get_mut(at)) {

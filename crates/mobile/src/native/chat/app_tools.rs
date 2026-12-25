@@ -136,6 +136,29 @@ pub(super) fn target(s: &Store, name: &str, args: &Value) -> Result<String> {
     })
 }
 
+pub(super) fn state(s: &Store, name: &str, args: &Value) -> Result<Option<Value>> {
+    let id = args["id"].as_str().unwrap_or_default();
+    Ok(Some(match name {
+        "set_workspace_icon" => {
+            let now = s.workspace(id)?;
+            json!([now.icon, now.color])
+        }
+        "set_bot_icon" => {
+            let now = s.ai_bot(id)?;
+            json!([now.icon, now.color])
+        }
+        "apply_theme" | "save_theme" | "rename_theme" | "delete_theme" | "set_appearance" => {
+            json!([
+                values(s, &LOOKS)?,
+                values(s, &[SHOWN])?,
+                appearance_form(s)?["choices"]
+            ])
+        }
+        "set_ai_settings" => values(s, &MINDS)?,
+        _ => return Ok(None),
+    }))
+}
+
 pub(super) fn options(args: &Value) -> Result<Vec<String>> {
     let options = args["options"].as_array().context("options が必要です")?;
     let options: Vec<String> = options

@@ -34,7 +34,7 @@ fun Mobile.choices(rows: List<JSONObject>, set: (JSONObject) -> Unit = {}): List
         menu = if (row.has("menu")) choices(row.rows("menu"), set) else null,
     ) {
         row.optJSONObject("act")?.let { act(it) { done -> made(it.text("act"), done) } }
-        row.optJSONObject("go")?.let(::go)
+        row.optJSONObject("go")?.let { go(it) }
         row.optJSONObject("set")?.let(set)
     }
 }
@@ -44,7 +44,7 @@ private fun Mobile.made(act: String, done: JSONObject) {
     if (done.has("readPr") && !mirrored) readPr(done.text("readPr"))
 }
 
-fun Mobile.go(to: JSONObject) {
+fun Mobile.go(to: JSONObject, window: Window = this.window) {
     val id = to.text("id")
     when (to.text("go")) {
         "task" -> {
@@ -71,7 +71,7 @@ fun Mobile.go(to: JSONObject) {
         "read_pr" -> readPr(id)
         "bot_settings" -> {
             window.go(Place("bot", id))
-            talk(id).page = "settings"
+            talk(id, window).page = "settings"
         }
         "home" -> window.go(Place("home"))
         "close_task" -> window.task = ""

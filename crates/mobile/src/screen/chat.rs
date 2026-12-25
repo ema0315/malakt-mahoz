@@ -341,7 +341,7 @@ fn beyond_words(ctx: &Ctx<'_>, at: usize, turn: &Value) -> Option<Value> {
             json!({
                 "kind":"thread","at":at,"title":format!("並列: {}", text(&turn["t"])),
                 "failed":failed,"time":turn["ms"].as_i64().and_then(chat_elapsed_label),
-                "chat":turn["chat"],"prose":blocks,"text":reply
+                "chat":turn["chat"],"bot":crate::native::chat::bot_of(ctx.s, &text(&turn["chat"])).ok(),"prose":blocks,"text":reply
             })
         }
         Some("error") => {

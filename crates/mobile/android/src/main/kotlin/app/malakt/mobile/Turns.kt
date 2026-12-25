@@ -51,7 +51,7 @@ fun Turned(m: Mobile, window: Window, talk: Talk, bot: JSONObject, row: JSONObje
             val last = talk.history.lastOrNull { it.text("kind") == "talk" && it.obj("run").toString() == row.obj("run").toString() }
             if (last?.optInt("at") == row.optInt("at")) Continue(m, window, row)
         }
-        "thread" -> Replied(m, row.text("title"), if (row.optBoolean("failed")) "circle-x" else "circle-check", row, row.optBoolean("failed"), "結果をコピー", end = "", open = { m.openChat(talk.bot, row.text("chat")) }) {}
+        "thread" -> Replied(m, row.text("title"), if (row.optBoolean("failed")) "circle-x" else "circle-check", row, row.optBoolean("failed"), "結果をコピー", end = "", open = { m.openChat(row.text("bot").ifEmpty { talk.bot }, row.text("chat")) }) {}
         "agents" -> Batch(m, talk, row)
     }
 }
@@ -136,11 +136,12 @@ private fun SentFile(m: Mobile, talk: Talk, at: Int?, one: JSONObject, size: Dp 
 }
 
 @Composable
-fun Continue(m: Mobile, window: Window, row: JSONObject, size: Big = Big.M) {
+fun Continue(m: Mobile, window: Window, row: JSONObject, size: Big = Big.M, done: () -> Unit = {}) {
     val copy = { at: Rect -> m.layers.menu(at, listOf(Choice("再開のコマンドをコピー", "copy") { m.copy(row.text("command"), "コピーしました") }), Corner.Free) }
     if (m.mirrored && m.writes) Btn("${row.text("name")} で続ける", "terminal", size = size, tag = "continue-run", hold = copy) {
         m.run {
             val made = m.send(native("continue_run", "run" to row.obj("run")))
+            done()
             window.terminal.show(m, made.text("pc"), made.getLong("terminal"), row.text("name"))
             window.go(Place("terminal"))
         }
@@ -178,7 +179,7 @@ private fun Replied(m: Mobile, title: String, icon: String, row: JSONObject, fai
     }
 }
 
-private fun Mobile.exchange(talk: Talk, bot: JSONObject, row: JSONObject, window: Window) = layers.dialog("${bot.text("name")} ⇄ ${row.text("name")}") {
+private fun Mobile.exchange(talk: Talk, bot: JSONObject, row: JSONObject, window: Window) = layers.dialog("${bot.text("name")} ⇄ ${row.text("name")}") { layer ->
     val run = row.obj("run").toString()
     for (one in talk.history) if (one.text("kind") == "talk" && one.obj("run").toString() == run) {
         Quiet(bot.text("name"))
@@ -187,7 +188,7 @@ private fun Mobile.exchange(talk: Talk, bot: JSONObject, row: JSONObject, window
         val shape = RoundedCornerShape(u(18))
         Box(Modifier.fillMaxWidth().clip(shape).edge(1.dp, C.border, shape).padding(horizontal = s(4), vertical = s(3))) { Prose(this@exchange, one.rows("prose"), wide = true) }
     }
-    Continue(this@exchange, window, row)
+    Continue(this@exchange, window, row) { layers.close(layer) }
 }
 
 @Composable

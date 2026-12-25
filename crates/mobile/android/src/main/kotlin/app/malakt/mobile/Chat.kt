@@ -391,7 +391,7 @@ private fun Tray(m: Mobile, talk: Talk, bot: JSONObject) {
             }
             for (row in apart) Apart(m, row) {
                 val branch = m.talks.values.firstOrNull { it.id == row.text("chat") }?.thread
-                if (branch?.chat == talk.id) talk.branch = branch.at else m.openChat(own, branch?.chat ?: row.text("chat"))
+                if (branch?.chat == talk.id) talk.branch = branch.at else if (branch != null) m.openChat(own, branch.chat) else m.openChat(row.text("worker").ifEmpty { own }, row.text("chat"))
             }
             for (row in failed) Column(tray(C.danger.copy(alpha = .12f)).testTag("run-failed")) { Run(m, row, true) }
         }
@@ -811,7 +811,7 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                 Arrangement.spacedBy(s(1)),
             ) {
                 if (talk.files.isNotEmpty()) Wrap(Modifier.padding(horizontal = s(1)).padding(top = s(1)).testTag("held"), s(1)) {
-                    for (file in talk.files.toList()) HeldFile(m, talk, file) { talk.files.remove(file) }
+                    for (file in talk.files.toList()) HeldFile(m, talk, file) { talk.drop(file) }
                 }
                 if (talk.about.isNotEmpty()) Wrap(Modifier.padding(horizontal = s(1)).padding(top = s(1)), s(1)) {
                     for (task in talk.about.toList()) Line(Modifier.height(s(6)).clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(2), end = s(.5f)), s(1)) {

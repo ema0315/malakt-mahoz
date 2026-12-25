@@ -321,7 +321,7 @@ private fun BulkBar(m: Mobile, window: Window, list: JSONObject) {
         Btn("担当", size = Big.S) { m.bulkPeople(ids) }
         Btn("ラベル", size = Big.S) { m.bulkLabels(ids) }
         Btn("移動", size = Big.S) { m.moveTasks(ids) }
-        Btn("削除", fill = Fill.DangerFramed, size = Big.S) { m.deleteTasks(ids, list.rows("rows").any { it.text("id") in ids && it.optInt("linked") > 0 }) }
+        Btn("削除", fill = Fill.DangerFramed, size = Big.S) { m.deleteTasks(ids, list.strings("linked").any { it in ids }) }
         Btn("すべて選択", fill = Fill.Ghost, size = Big.S, tag = "pick-all", enabled = ids.size < all.size) {
             window.picked.clear()
             window.picked.addAll(all)
