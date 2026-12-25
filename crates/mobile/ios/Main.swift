@@ -30,11 +30,18 @@ final class WorkScreen: UIWindow {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let found = super.hitTest(point, with: event)
-        guard event != nil, let found, found === rootViewController?.view else { return found }
-        var above = super.hitTest(point, with: nil)
-        let text = above
-        while let view = above, !(view is FocusArea || view is FocusField) { above = view.superview }
-        return above == nil ? found : text
+        guard event != nil, let found, !writes(found) else { return found }
+        guard let text = super.hitTest(point, with: nil), writes(text) else { return found }
+        return text
+    }
+
+    private func writes(_ view: UIView) -> Bool {
+        var above: UIView? = view
+        while let view = above {
+            if view is FocusArea || view is FocusField { return true }
+            above = view.superview
+        }
+        return false
     }
 
     override func sendEvent(_ event: UIEvent) {
