@@ -200,6 +200,16 @@ private let earlierKeys: [String: String] = [
         values.text("provider") == "chatgpt" && values.text("endpoint") == planEndpoint && values.text("token").isEmpty
     }
 
+    private func renewed(_ target: String) async throws -> String {
+        try await Mobile.renewal.pass {
+            guard !locked, profile == target, let saved = try connections.plan(target) else { throw Failure("ChatGPT にサインインしていません") }
+            let next = try await call(native("account", ["command": "token", "secret": saved.token]), target)
+            try connections.savePlan(target, next)
+            guard next.text("signedOut").isEmpty else { throw Failure(next.text("signedOut")) }
+            return next.text("token")
+        }
+    }
+
     func send(_ request: Record, _ target: String? = nil) async throws -> Record {
         let target = target ?? profile
         let values = request.obj("values")
@@ -211,12 +221,10 @@ private let earlierKeys: [String: String] = [
             if let account = reply["github"] as? Record { try github.keep(account, target) }
             return reply
         }
-        let token: String = try await Mobile.renewal.pass {
-            guard !locked, profile == target, let saved = try connections.plan(target) else { throw Failure("ChatGPT にサインインしていません") }
-            let next = try await call(native("account", ["command": "token", "secret": saved.token]), target)
-            try connections.savePlan(target, next)
-            guard next.text("signedOut").isEmpty else { throw Failure(next.text("signedOut")) }
-            return next.text("token")
+        let token: String
+        do { token = try await renewed(target) } catch {
+            if planned || error is CancellationError { throw error }
+            return try await call(request, target)
         }
         guard !locked, profile == target else { throw CancellationError() }
         var filled = planned ? values.with(["token": token]) : values
