@@ -16,13 +16,14 @@ use crate::feel;
 use crate::mcp_keys::ENTRY_ROW_HEIGHT;
 use crate::passkey::{self, Passkey};
 use crate::press::button;
-use crate::remote::{self, Door, Handing, Remote};
+use crate::remote::{self, Door, Giving, Handing, Remote};
 use crate::render::{app_icon, col, px, row, Framed};
 use crate::shadow::{Elevate, Elevation};
 use crate::state::MainView;
 
 pub const TITLE: &str = "デバイス間同期";
 const QUIET: i32 = 4;
+pub const GIVES_PROFILES: bool = false;
 const CODE_SIZE: Pixels = px(190.);
 const WINDOW_KEY: &str = "window.sync";
 
@@ -373,6 +374,9 @@ impl SyncWindow {
         if let Some(handing) = &door.handing {
             return Some(self.handing(handing, cx));
         }
+        if let Some(giving) = &door.giving {
+            return Some(self.giving(giving, cx));
+        }
         if let Some((name, asked)) = &door.joining {
             return Some(self.question(name, *asked, door.edit, cx));
         }
@@ -401,6 +405,7 @@ impl SyncWindow {
 
     fn add(&self, door: &Door, cx: &mut Context<Self>) -> Option<AnyElement> {
         let busy = door.handing.is_some()
+            || door.giving.is_some()
             || door.joining.is_some()
             || door.asking.is_some()
             || door.code.is_some();
@@ -754,6 +759,67 @@ impl SyncWindow {
             .into_any_element()
     }
 
+    fn giving(&self, giving: &Giving, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let state = match giving.got {
+            Some(got) => format!("送信中 {got}%"),
+            None => "スマホで「はい」を押してください".to_owned(),
+        };
+        col()
+            .items_center()
+            .gap_1()
+            .py_4()
+            .child(
+                app_icon("smartphone")
+                    .size(px(44.))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .id("give-profile")
+                    .aria_label(giving.profile.clone())
+                    .max_w_full()
+                    .pt_2()
+                    .text_xl()
+                    .truncate()
+                    .child(giving.profile.clone())
+                    .test_support(),
+            )
+            .child(
+                div()
+                    .max_w_full()
+                    .pb_3()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .truncate()
+                    .child(giving.phone.clone()),
+            )
+            .child(
+                div()
+                    .id("give-state")
+                    .aria_label(state.clone())
+                    .text_center()
+                    .when(giving.got.is_some(), |d| {
+                        d.font_family(theme.mono_font_family.clone())
+                    })
+                    .child(state)
+                    .test_support(),
+            )
+            .child(
+                div()
+                    .pt_3()
+                    .child(
+                        button("give-stop")
+                            .label("中止")
+                            .framed(cx)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.remote.update(cx, |remote, cx| remote.stop_giving(cx));
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn outside(&self, door: &Door, cx: &mut Context<Self>) -> Option<Div> {
         let shown =
             door.on && !door.needs_lock && (door.outside || self.remote.read(cx).has_outside());
@@ -784,6 +850,19 @@ impl SyncWindow {
         let name = div().text_sm().truncate().child(phone.name.clone());
         let gone = phone.id.clone();
         let access = self.device_access(ix, phone, cx);
+        let to = phone.id.clone();
+        let free = door.giving.is_none() && door.handing.is_none();
+        let gives = (GIVES_PROFILES && phone.can_edit && free).then(|| {
+            button(("sync-give", ix))
+                .icon(app_icon("smartphone"))
+                .ghost()
+                .small()
+                .tooltip("プロファイルを移譲")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.remote
+                        .update(cx, |remote, cx| remote.give_profile(&to, cx));
+                }))
+        });
         row()
             .id(("sync-device", ix))
             .aria_label(phone.name.clone())
@@ -816,17 +895,22 @@ impl SyncWindow {
                 ),
             )
             .child(
-                row().flex_none().gap_1().child(access).child(
-                    button(("sync-remove", ix))
-                        .icon(app_icon("trash"))
-                        .ghost()
-                        .small()
-                        .tooltip("登録を取り消す")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.removing = Some(gone.clone());
-                            cx.notify();
-                        })),
-                ),
+                row()
+                    .flex_none()
+                    .gap_1()
+                    .child(access)
+                    .children(gives)
+                    .child(
+                        button(("sync-remove", ix))
+                            .icon(app_icon("trash"))
+                            .ghost()
+                            .small()
+                            .tooltip("登録を取り消す")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.removing = Some(gone.clone());
+                                cx.notify();
+                            })),
+                    ),
             )
             .test_support()
             .into_any_element()

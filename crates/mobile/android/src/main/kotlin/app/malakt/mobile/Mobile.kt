@@ -116,6 +116,9 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         private set
     private var following: Job? = null
     var finishing = ""
+    val taker = Taker(this)
+    var offered = 0
+    var finishedTaking = false
     val drafts = Drafts(app.noBackupFilesDir)
     val talks = mutableStateMapOf<String, Talk>()
     val shownMoves = mutableMapOf<String, Long>()
@@ -180,7 +183,11 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     private fun follow(fresh: Boolean = true) {
         following?.cancel()
-        if (fresh) far = JSONObject()
+        if (fresh) {
+            far = JSONObject()
+            offered = 0
+            finishedTaking = false
+        }
         if (!mirrored || locked) return
         val target = profile
         following = scope.launch {
@@ -199,6 +206,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
                     if (news.toString() != far.toString()) {
                         accounts.hears(far.obj("ties"), news.obj("ties"))
                         far = news
+                        heardOffer()
                     }
                     val name = news.text("name")
                     if (name.isNotEmpty() && name != profiles.text(target)) nameProfile(target, name)
@@ -964,7 +972,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     fun selectProfile(key: String, name: String = profiles.text(key)) = run { change(key, name) }
 
     suspend fun change(key: String, name: String, proven: Boolean = false) {
-        if (proven) reach(key)
+        if (proven && mirrors(key)) reach(key)
         layers.blur()
         if (proven || !mirrors(key)) call(screen("base"), key)
         val look = runCatching { call(screen("look"), key) }.getOrNull()
@@ -1008,7 +1016,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             drafts.load(key)
             if (proven) {
                 rested.join()
-                reach(key)
+                if (mirrored) reach(key)
             }
             if (proven || !mirrored) load()
             follow()

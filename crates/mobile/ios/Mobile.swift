@@ -75,6 +75,9 @@ private let earlierKeys: [String: String] = [
     private(set) lazy var accounts = Accounts(self)
     private var following: Task<Void, Never>?
     var finishing = ""
+    private(set) lazy var taker = Taker(self)
+    var offered = 0
+    var finishedTaking = false
     var talks: [String: Talk] = [:]
     var shownMoves: [String: Int] = [:]
     private var away: [String: [String: Talk]] = [:]
@@ -165,7 +168,11 @@ private let earlierKeys: [String: String] = [
 
     private func follow(fresh: Bool = true) {
         following?.cancel()
-        if fresh { far = [:] }
+        if fresh {
+            far = [:]
+            offered = 0
+            finishedTaking = false
+        }
         guard mirrored, !locked else { return }
         let target = profile
         following = Task { [weak self] in
@@ -185,6 +192,7 @@ private let earlierKeys: [String: String] = [
                     if line(news) != line(self.far) {
                         self.accounts.hears(self.far.obj("ties"), news.obj("ties"))
                         self.far = news
+                        self.heardOffer()
                     }
                     if !news.text("name").isEmpty, news.text("name") != self.profiles[target] { self.nameProfile(target, news.text("name")) }
                     let next = "\(news.int("changes")).\(news.flag("open"))"
@@ -956,7 +964,7 @@ private let earlierKeys: [String: String] = [
     }
 
     func change(_ key: String, _ name: String, proven: Bool = false) async throws {
-        if proven { try await reach(key) }
+        if proven, Mobile.mirrors(key) { try await reach(key) }
         if proven || !Mobile.mirrors(key) { _ = try await call(screen("base"), key) }
         let look = try? await call(screen("look"), key)
         if let look { await Scenery.prepare(look) }
@@ -1001,7 +1009,7 @@ private let earlierKeys: [String: String] = [
             try drafts.load(key)
             if proven {
                 await rested.value
-                try await reach(key)
+                if mirrored { try await reach(key) }
             }
             if proven || !mirrored { try await load() }
             if mirrored { follow() } else { movePhoto() }
