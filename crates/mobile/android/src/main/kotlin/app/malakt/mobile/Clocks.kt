@@ -42,7 +42,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -611,7 +612,7 @@ private fun BoxScope.Flash(flash: Int, color: Color, round: Boolean) {
     })
 }
 
-class Rounds(val done: Int, val all: Int)
+class Rounds(val done: Int, val all: Int, val worked: String)
 
 @Composable
 fun ClockFace(
@@ -630,8 +631,14 @@ fun ClockFace(
     fun Status(color: Color) = Txt(status, Modifier.testTag("clock-status"), Size.SM, color, lines = 1)
     @Composable
     fun Dots() {
-        if (rounds != null) Row(
-            Modifier.clearAndSetSemantics { contentDescription = "${rounds.done} / ${rounds.all} 回" }, Arrangement.spacedBy(s(1)),
+        if (rounds == null) return
+        val layers = LocalLayers.current
+        var bounds by remember { mutableStateOf(Rect.Zero) }
+        val tell = { layers.tip(rounds.worked, bounds) }
+        Row(
+            Modifier.onGloballyPositioned { bounds = it.boundsInRoot() }
+                .tap(tag = "rounds", label = "${rounds.done} / ${rounds.all} 回　${rounds.worked}", hold = tell, run = tell),
+            Arrangement.spacedBy(s(1)),
         ) {
             repeat(rounds.all) { at ->
                 Box(Modifier.size(u(7)).then(if (at < rounds.done) Modifier.background(r.color, CircleShape) else Modifier.border(1.dp, C.border, CircleShape)))
@@ -886,7 +893,7 @@ fun PomodoroPage(m: Mobile) {
                                 color, !rest, run == "paused", clock.running, dress,
                             ),
                             state.text("phase") + if (run == "paused") "（一時停止中）" else "", Modifier.weight(1f),
-                            Rounds(minOf(state.optInt("done"), state.optInt("rounds")), state.optInt("rounds")), clock.flash,
+                            Rounds(minOf(state.optInt("done"), state.optInt("rounds")), state.optInt("rounds"), state.text("worked")), clock.flash,
                         )
                         val id = state.text("task")
                         val title = if (id.isEmpty()) "タスクなし" else view(m, screen("task", "id" to id))?.text("title").orEmpty()

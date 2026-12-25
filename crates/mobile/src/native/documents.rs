@@ -1,8 +1,10 @@
 use super::{invalid, option, optional, Form, Values};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use malakt_core::{
-    artifact::{self, Artifact, Composition, Kind, Part, Patch},
-    lock, new_id, Result, Store,
+    artifact::{self, history::by_name, Artifact, Composition, Kind, Part, Patch},
+    lock, new_id, now_ms,
+    view::format_chat_time,
+    Result, Store,
 };
 use serde_json::{json, Value};
 use std::{
@@ -67,10 +69,23 @@ pub(super) fn fields(s: &Store, id: Option<&str>, f: &mut Form, details: bool) -
         f.values.insert("stamp".into(), a.updated_at.to_string());
         let mut versions = vec![option("", "編集中の内容")];
         if details {
-            for v in s.artifact_versions(&a.id)? {
+            let now = now_ms();
+            for v in s.artifact_history(&a.id)? {
+                let id = match v.own {
+                    true => v.n.to_string(),
+                    false => format!("{}:{}", v.artifact_id, v.n),
+                };
+                let words = [
+                    Some(format!("第 {} 版", v.n)),
+                    Some(format_chat_time(v.at, now)),
+                    by_name(&v.by),
+                    Some(v.title),
+                    v.restored.map(|from| format!("第 {from} 版から戻した")),
+                    Some(format!("+{} −{}", v.added, v.removed)),
+                ];
                 versions.push(option(
-                    &v.n.to_string(),
-                    &format!("第 {} 版　{}　+{} −{}", v.n, v.title, v.added, v.removed),
+                    &id,
+                    &words.into_iter().flatten().collect::<Vec<_>>().join("　"),
                 ));
             }
             f.files.extend(
@@ -118,6 +133,24 @@ pub(super) fn save(s: &mut Store, id: Option<&str>, v: &Values) -> Result<String
         None => s.create_artifact(task.as_deref(), &v["title"], kind, &body)?,
     };
     Ok(a.id)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Version {
+    Own(i64),
+    Named(String),
+}
+
+impl Version {
+    pub(super) fn of<'a>(&'a self, id: &'a str) -> Result<(&'a str, i64)> {
+        let (id, n) = match self {
+            Self::Own(n) => return Ok((id, *n)),
+            Self::Named(name) => name.split_once(':').unwrap_or((id, name)),
+        };
+        let n = n.parse().map_err(|_| invalid("版を選んでください"))?;
+        Ok((id, n))
+    }
 }
 
 pub(super) fn check(s: &Store, id: &str, stamp: &str) -> Result<Artifact> {
@@ -179,7 +212,9 @@ pub(super) fn preview(
     }
     let version = v.get("version").filter(|v| !v.is_empty());
     let (a, files) = if let (Some(id), Some(n)) = (id, version) {
-        let (old, files) = s.artifact_version(id, n.parse()?)?;
+        let version = Version::Named(n.clone());
+        let (id, n) = version.of(id)?;
+        let (old, files) = s.artifact_version(id, n)?;
         if old.kind == Kind::Composed {
             let (page, packed) = s.artifact_download(&old)?;
             let own = s.artifact_files(id)?;
