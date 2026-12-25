@@ -441,6 +441,8 @@ impl Drop for WslSession {
 
 const WSL_REFUSAL: &str = "Wsl/Service/";
 
+const WSL_NO_DISTRO: &str = "Wsl/Service/WSL_E_DISTRO_NOT_FOUND";
+
 pub const WSL_RETRY_WAITS: [std::time::Duration; 4] = [
     std::time::Duration::from_secs(1),
     std::time::Duration::from_secs(2),
@@ -449,7 +451,11 @@ pub const WSL_RETRY_WAITS: [std::time::Duration; 4] = [
 ];
 
 fn wsl_refused<'a>(code: Option<i32>, mut lines: impl Iterator<Item = &'a str>) -> bool {
-    code != Some(0) && lines.any(|line| line.replace('\0', "").contains(WSL_REFUSAL))
+    code != Some(0)
+        && lines.any(|line| {
+            let line = line.replace('\0', "");
+            line.contains(WSL_REFUSAL) && !line.contains(WSL_NO_DISTRO)
+        })
 }
 
 fn image_count(csv: &str, image: &str) -> usize {
@@ -1464,6 +1470,8 @@ fn converse_once(
     let refused = eof && !started && wsl_refused(code, text.lines());
     let kind = if eof && code == Some(NOT_FOUND_CODE) {
         std::io::ErrorKind::NotFound
+    } else if eof && !started && text.contains(WSL_NO_DISTRO) {
+        std::io::ErrorKind::ConnectionRefused
     } else {
         kind
     };
@@ -2219,6 +2227,33 @@ mod tests {
         assert!(refused(None, "Wsl/Service/"));
         assert!(!refused(Some(0), "Wsl/Service/q7xk2mvp"));
         assert!(!refused(Some(255), "Wsl/Service"));
+        let missing = "Error code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND";
+        assert!(!refused(Some(255), missing));
+        let wide: String = missing.chars().flat_map(|c| [c, '\0']).collect();
+        assert!(!refused(Some(255), &wide));
+    }
+
+    #[test]
+    fn a_wsl_run_in_a_missing_distro_ends_without_starting_again() {
+        let missing = "Error code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND";
+        let absent = || {
+            Fake::new(move |mut io| {
+                io.say(missing);
+                Some(255)
+            })
+        };
+        let fake = absent();
+        let ended = talk(&fake, &wsl("ls"), |_| false, LONG, &[NOW]).unwrap_err();
+        assert_eq!(ended.kind(), std::io::ErrorKind::ConnectionRefused);
+        assert_eq!(ended.to_string(), missing);
+        assert_eq!(fake.started(), 1);
+
+        let fake = absent();
+        let (_handle, rx) = collect(&fake, &wsl("ls"), &[NOW]);
+        let (events, code) = wait_exit(&rx);
+        assert_eq!(events, [Event::Stdout(missing.into())]);
+        assert_eq!(code, Some(255));
+        assert_eq!(fake.started(), 1);
     }
 
     #[test]
