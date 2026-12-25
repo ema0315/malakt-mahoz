@@ -55,7 +55,9 @@ pub enum View {
     History {
         id: Id,
     },
-    Notices,
+    Notices {
+        id: Option<Id>,
+    },
     Chats {
         #[serde(default)]
         q: String,
@@ -136,7 +138,7 @@ impl View {
                 sheet
             }
             View::History { id } => talk::history(&Ctx::new(s)?, &id)?,
-            View::Notices => talk::notices(&Ctx::new(s)?)?,
+            View::Notices { id } => talk::notices(&Ctx::new(s)?, id.as_deref())?,
             View::Chats { q } => talk::chats(&Ctx::new(s)?, &q)?,
             View::Stats(query) => stats::stats(&Ctx::new(s)?, query)?,
             View::Days(days) => pick::days(s, days)?,
