@@ -2353,6 +2353,10 @@ fn the_phone_shows_and_chooses_the_model_of_a_bot_of_the_pc(cx: &mut TestAppCont
     assert_ne!(shown["modelName"], "");
     let services = shown["services"].as_array().unwrap();
     assert!(services.iter().any(|row| row["id"] == "claude"));
+    let fitted = phone.ask(cx, mind("", "fit:openai", json!({}))).unwrap();
+    assert_eq!(fitted["service"]["id"], "openai");
+    let kept = phone.ask(cx, mind("", "", json!({}))).unwrap();
+    assert_eq!(kept["service"]["id"], "claude");
     let models = shown["models"].as_array().unwrap();
     let other = models.iter().find(|row| row["id"] != shown["model"]);
     let other = other.unwrap()["id"].clone();

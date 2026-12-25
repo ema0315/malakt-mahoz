@@ -624,7 +624,7 @@ impl AiSettings {
             &self.session,
             Some(session.bot_choice(&bot.id)),
             None,
-            pick_ai,
+            (pick_ai, self.set_up_from_menu(cx)),
             cx,
         );
 

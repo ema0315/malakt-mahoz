@@ -399,7 +399,7 @@ private struct Mind: View {
         m.layers.popup(rect) { layer in
             ServicePick(m: m, on: served.id) { id in
                 m.layers.close(layer)
-                seat.service(id)
+                m.choose(id, seat)
             }
         }
     }

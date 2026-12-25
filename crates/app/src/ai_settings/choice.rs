@@ -14,6 +14,8 @@ use crate::ai::{Choice, Session};
 
 pub type PickChoice = Rc<dyn Fn(Option<Choice>, &mut App)>;
 
+pub type SetUp = Rc<dyn Fn(Provider, &mut Window, &mut App)>;
+
 pub type Names = [&'static str; 6];
 
 pub fn buttons(
@@ -21,7 +23,7 @@ pub fn buttons(
     talk: &Entity<Session>,
     choice: Option<Choice>,
     unset: Option<&'static str>,
-    pick: PickChoice,
+    (pick, set_up): (PickChoice, SetUp),
     cx: &App,
 ) -> Div {
     let session = talk.read(cx);
@@ -32,15 +34,14 @@ pub fn buttons(
         (Some(p), _) => p.full_label().into(),
         (None, label) => label.unwrap_or_default().into(),
     };
-    let services: Vec<(SharedString, Vec<(Provider, Choice)>)> =
-        crate::ai_pick::service_groups(session, |_| true)
+    let to = |p: Provider| session.choice_beside(p, choice.as_ref());
+    let set = |p: &Provider| session.is_set_in(*p, to(*p).shell.as_deref());
+    let services: Vec<(SharedString, Vec<(Provider, bool, Choice)>)> =
+        crate::ai_pick::service_groups(session, set, |_| true)
             .into_iter()
             .map(|(group, services)| {
                 let rows = services.into_iter();
-                (
-                    group,
-                    rows.map(|p| (p, session.choice_of(p, None))).collect(),
-                )
+                (group, rows.map(|p| (p, set(&p), to(p))).collect())
             })
             .collect();
     let service = button(names[0]).accessibility_label(format!("サービス: {service_label}"));
@@ -66,9 +67,9 @@ pub fn buttons(
                 }
                 for (group, rows) in &services {
                     menu = menu.label(group.clone());
-                    for (provider, to) in rows {
-                        let provider = *provider;
-                        let (pick, to) = (pick.clone(), to.clone());
+                    for (provider, set, to) in rows {
+                        let (provider, set) = (*provider, *set);
+                        let (pick, to, set_up) = (pick.clone(), to.clone(), set_up.clone());
                         let checked = chosen.as_ref().is_some_and(|c| c.provider == to.provider);
                         menu = menu.item(
                             PopupMenuItem::element(move |_, _| {
@@ -80,8 +81,10 @@ pub fn buttons(
                                     .test_support()
                             })
                             .checked(checked)
-                            .on_click(move |_, _, cx| {
-                                if !checked {
+                            .on_click(move |_, window, cx| {
+                                if !set {
+                                    set_up(provider, window, cx)
+                                } else if !checked {
                                     pick(Some(to.clone()), cx)
                                 }
                             }),

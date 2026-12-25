@@ -65,6 +65,8 @@ pub struct News {
     #[serde(default)]
     sought: bool,
     #[serde(default)]
+    elsewhere: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(default)]
     keyed: Option<Vec<String>>,
 }
 
@@ -73,8 +75,11 @@ impl News {
         self.found.iter().any(|id| id == provider.as_str())
     }
 
-    pub fn agents(&self) -> Option<&[String]> {
-        self.sought.then_some(&self.found)
+    pub fn agents(&self, shell: Option<&str>) -> Option<&[String]> {
+        match shell {
+            Some(shell) => self.elsewhere.get(shell).map(Vec::as_slice),
+            None => self.sought.then_some(&self.found),
+        }
     }
 
     pub fn has_key(&self, provider: Provider) -> bool {
@@ -245,6 +250,17 @@ pub fn found_here(found: Vec<String>, cx: &mut App) {
         let mut known = cx.default_global::<Agents>().0.borrow_mut();
         known.news.found = found;
         known.news.sought = true;
+    }
+    tell(cx);
+}
+
+pub fn found_in(shell: Option<&str>, found: Vec<String>, cx: &mut App) {
+    let Some(shell) = shell else {
+        return found_here(found, cx);
+    };
+    {
+        let mut known = cx.default_global::<Agents>().0.borrow_mut();
+        known.news.elsewhere.insert(shell.to_owned(), found);
     }
     tell(cx);
 }

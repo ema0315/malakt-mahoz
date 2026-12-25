@@ -2,6 +2,7 @@ package app.malakt.mobile
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -92,7 +93,7 @@ fun Mobile.seated(row: JSONObject, served: Served): JSONObject? {
 
 fun Mobile.told(config: Connection): List<Pair<String, String>>? = mind(config)?.said?.rows("efforts")?.map { it.text("id") to it.text("name") }
 
-fun Mobile.services() = if (mirrored) minds.values.firstOrNull { it.known }?.said?.rows("services").orEmpty() else base.rows("services")
+fun Mobile.services() = if (mirrored) (minds[mindKey()]?.takeIf { it.known } ?: minds.values.firstOrNull { it.known })?.said?.rows("services").orEmpty() else base.rows("services")
 
 class Family(val name: String, val rows: List<JSONObject>, val unset: Boolean)
 
@@ -122,9 +123,20 @@ fun Mobile.shelved(rows: List<JSONObject>): List<Family> {
 
 fun Mobile.unset(id: String) = shelved(services()).any { family -> family.unset && family.rows.any { it.text("id") == id } }
 
-fun Mobile.setUp(id: String) {
-    Seat(this).service(id)
-    settings("AiModel")
+fun Mobile.setUp(id: String) = settings("AiModel", fitting = id)
+
+fun Mobile.fitKey(id: String) = mindKey("", "fit:$id")
+
+fun Mobile.choose(id: String, seat: Seat) {
+    val bare = id != "add" && unset(id)
+    when {
+        seat.isRoot -> {
+            fitting = if (bare) id else ""
+            if (!bare) Seat(this).service(id)
+        }
+        bare -> setUp(id)
+        else -> seat.service(id)
+    }
 }
 
 fun Mobile.connection(row: JSONObject): Connection {
@@ -233,7 +245,9 @@ private fun Mobile.judge(row: JSONObject, config: Connection): JSONObject {
 
 fun Mobile.ready(row: JSONObject, config: Connection) = judge(row, config).optBoolean("ready")
 
-fun Mobile.placed(talk: Talk?): Served {
+fun Mobile.placed(talk: Talk?) = placed(talk?.pick ?: JSONObject(), talk?.insists == true)
+
+fun Mobile.placed(pick: JSONObject, insists: Boolean): Served {
     val services = services()
     val links = services.associate { it.text("id") to connection(it) }
     val seats = base.obj("seats")
@@ -246,9 +260,8 @@ fun Mobile.placed(talk: Talk?): Served {
             "depths" to row.rows("depths").map { it.text("id") }, "told" to told, "link" to own.link(row.text("kind")),
         )
     }
-    val pick = talk?.pick ?: JSONObject()
     val wish = json(
-        "service" to pick.text("service"), "model" to pick.text("model"), "effort" to pick.text("effort"), "insists" to (talk?.insists == true),
+        "service" to pick.text("service"), "model" to pick.text("model"), "effort" to pick.text("effort"), "insists" to insists,
         "wanted" to wanted, "standard" to standard, "efforts" to seats.obj("efforts"), "earlier" to seats.text("earlier"),
     )
     val said = JSONObject(Main.call("", json("judge" to "seat", "services" to rows, "signed" to signed(), "wish" to wish).toString()))
@@ -441,12 +454,18 @@ fun Mobile.ownChoices() = JSONObject().also { own ->
     }
 }
 
-class Seat(private val m: Mobile, private val talk: Talk? = null, private val mind: String? = null) {
-    private val place get() = mind ?: talk?.let { m.mindKey(it.bot, it.id) } ?: m.mindKey()
+class Seat(private val m: Mobile, private val talk: Talk? = null, private val mind: String? = null, private val fit: () -> String = { "" }) {
+    private val fitted by derivedStateOf { fit().takeIf { id -> id.isNotEmpty() && m.services().any { it.text("id") == id } } }
+
+    private val shown by derivedStateOf { fitted?.let { m.placed(json("service" to it), true) } ?: placed.value }
+
+    val isRoot get() = talk == null && mind == null
+
+    private val place get() = fitted?.let(m::fitKey) ?: mind ?: talk?.let { m.mindKey(it.bot, it.id) } ?: m.mindKey()
 
     private val placed = talk?.placed ?: m.usual
 
-    fun served() = if (m.mirrored) m.servedByPc(place) else placed.value
+    fun served() = if (m.mirrored) m.servedByPc(place) else shown
 
     fun service(id: String) {
         if (m.mirrored) return m.askMind(place, "service" to id)

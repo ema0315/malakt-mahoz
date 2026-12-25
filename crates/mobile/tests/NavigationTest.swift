@@ -1754,11 +1754,12 @@ private let turnLimit = 120
         await seek("dialog-close")
         await tap("service")
         await tap("service:openai")
-        check(Seat(m: m).served().id == "openai", "chosen service")
-        let before = Seat(m: m).served().model
+        func served() -> Served { Seat(m: m, fit: m.fitting).served() }
+        check(served().id == "openai", "chosen service")
+        let before = served().model
         await tap("model")
         await enter("pick-search", "q8y3pv")
-        check(button("model:typed") == nil && Seat(m: m).served().model == before, "a search is not a model ID")
+        check(button("model:typed") == nil && served().model == before, "a search is not a model ID")
     }
 
     private func promoted() async -> Bool {
@@ -1847,7 +1848,7 @@ private let turnLimit = 120
         await enter("server-url", "https://r5mt28.example/q7xk2m")
         dismissKeyboard()
         await tap("server:http://w8r3kd.example:1234", 20)
-        await wait("server chosen from the found ones") { Seat(m: m).served().own.endpoint == "http://w8r3kd.example:1234" }
+        await wait("server chosen from the found ones") { Seat(m: m, fit: m.fitting).served().own.endpoint == "http://w8r3kd.example:1234" }
     }
 
     private func press(_ section: String) async throws {
@@ -2449,13 +2450,22 @@ private let turnLimit = 120
     }
 
     private func serviceUnset() async throws {
-        _ = try await talking("cat")
+        let talk = try await talking("cat")
+        let (usual, own) = (Seat(m: m).served().id, talk.served().id)
         let last = m.shelved(m.services()).last
         check(last?.unset == true && last?.rows.contains { $0.selfID == "gemini" } == true, "services without a key come last")
         await tap("service")
         await enter("pick-search", "Gemini")
         await tap("service:gemini")
-        await wait("settings of the service without a key") { Seat(m: m).served().id == "gemini" && field("key") != nil }
+        await wait("settings of the service without a key") { m.fitting == "gemini" && field("key") != nil }
+        check(Seat(m: m).served().id == usual && talk.served().id == own, "a service without a key is not chosen")
+        m.settings("AiBots")
+        await tap("bot-row:" + bot)
+        await tap("bot-service")
+        await enter("pick-search", "Gemini")
+        await tap("service:gemini")
+        await wait("settings from the bot") { m.fitting == "gemini" && field("key") != nil }
+        check(Seat(m: m).served().id == usual && talk.served().id == own, "the bot keeps its service")
     }
 
     private func twoPanes() -> Terminal {
