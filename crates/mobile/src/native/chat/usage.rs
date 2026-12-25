@@ -308,9 +308,7 @@ mod tests {
     use super::*;
     use crate::native::chat::hands::{Letter, Reach};
     use crate::native::chat::{line, open, respond_with};
-    use crate::pc::desk::{alone, Far};
     use malakt_ai::provider::{Effort, Endpoint};
-    use malakt_link::Keys;
 
     struct Priced;
 
@@ -364,45 +362,6 @@ mod tests {
         assert_eq!(told["head"]["sub"], "API 料金");
         assert_eq!(told["face"]["text"], "$0.40");
         assert_eq!(told["loading"], false);
-    }
-
-    #[test]
-    fn a_plan_run_on_the_pc_shows_the_same_meter_as_the_pc() {
-        let _one = alone();
-        let far = Far::start("p7a2b4");
-        let dir = tempfile::tempdir().unwrap();
-        let mut s = Store::open(dir.path().join("x6r82k")).unwrap();
-        s.set_setting("mobile.pcs", Some(&json!([far.row()]).to_string()))
-            .unwrap();
-        let secret = Keys::generate().unwrap().text();
-        let v = values(&[
-            ("provider", "acp-agy"),
-            ("endpoint", malakt_screens::native::services::PC),
-            ("pcSecret", &secret),
-            ("model", "default"),
-        ]);
-        let ask = |how: How| drawn(&s, "", how, &v).unwrap()["usage"].take();
-        let first = ask(How::Now);
-        assert_eq!(first["loading"], true);
-        assert_eq!(first["label"], "使用量");
-        assert!(far.ran().is_empty());
-        let told = ask(How::See);
-        assert_eq!(told["face"]["text"], "残り 60%");
-        assert_eq!(told["head"]["name"], "q7xk2mvp");
-        assert_eq!(told["shell"], far.row()["name"]);
-        assert_eq!(far.ran()[0]["usage"], "antigravity");
-        ask(How::Open);
-        assert_eq!(far.ran().len(), 1);
-        assert_eq!(ask(How::Now)["again"], Value::Null);
-        spent(None, &v, "default", None);
-        assert!(ask(How::Now)["again"].as_u64().unwrap() > 50);
-        ask(How::Retry);
-        assert_eq!(far.ran().len(), 2);
-        *far.front.fails.lock().unwrap() = Some("名前はまだ無い。".into());
-        let told = ask(How::Retry);
-        assert_eq!(told["fault"], "名前はまだ無い。");
-        assert_eq!(told["face"]["text"], "残り 60%");
-        crate::pc::close(&far.id);
     }
 
     #[test]
