@@ -1510,7 +1510,7 @@ private struct Pills: View {
     }
 }
 
-private struct PickRow: View {
+struct PickRow: View {
     let tag: String
     let label: String
     let on: Bool

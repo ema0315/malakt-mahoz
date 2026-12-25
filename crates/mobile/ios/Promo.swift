@@ -22,30 +22,29 @@ private struct Promo: View {
 
     var body: some View {
         let _ = look
-        let hidden = m.base.flag("aiPromoHidden")
         VStack(alignment: .leading, spacing: s(4)) {
             HStack(spacing: s(3)) {
                 Icon("bot", size: s(8), tint: C.primary)
-                Quiet("頼むだけで、AI がタスクの追加・整理・更新をします。", size: Size.SM)
+                Quiet("ボットがタスクの追加・管理・更新をしてくれます。", size: Size.SM)
             }
-            HStack(spacing: s(2)) {
-                Tick(hidden)
-                Txt("今後は表示しない")
+            if let local = m.services().first(where: { $0.selfID == "local" }) {
+                PickRow(tag: "ai-promo-local", label: m.called(local), on: picked, badge: local.text("badge"), mark: local.text("mark")) { Seat(m: m).service("local") }
             }
-            .press("ai-promo-never", label: "今後は表示しない", active: .clear, on: hidden) { m.act("hide_ai_promo", ["on": !hidden]) }
             Foot {
-                Btn("キャンセル", tag: "ai-promo-cancel") { m.layers.close(layer) }
-                Btn("ローカル AI を使う", "server", tag: "ai-promo-local") {
+                Btn("二度と表示しない", tag: "ai-promo-never") {
+                    m.act("hide_ai_promo", ["on": true])
                     m.layers.close(layer)
-                    Seat(m: m).service("local")
-                    m.openChat("")
-                    Seat(m: m, talk: m.talk(m.base.text("mainBotId"))).service("local")
                 }
-                Btn("bots を開く", "bot", fill: .primary, tag: "ai-promo-open") {
+                Btn("キャンセル", tag: "ai-promo-cancel") { m.layers.close(layer) }
+                Btn("botsを開く", "bot", fill: .primary, tag: "ai-promo-open") {
+                    let local = picked
                     m.layers.close(layer)
                     m.openChat("")
+                    if local { Seat(m: m, talk: m.talk(m.base.text("mainBotId"))).service("local") }
                 }
             }
         }
     }
+
+    private var picked: Bool { Seat(m: m).served().id == "local" }
 }
