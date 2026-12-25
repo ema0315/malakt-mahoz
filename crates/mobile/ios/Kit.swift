@@ -202,7 +202,8 @@ struct Spoken: ViewModifier {
     }
 
     private func traits<V: View>(_ view: V) -> some View {
-        view.accessibilityAddTraits(on == true ? [.isButton, .isSelected] : .isButton)
+        view.contentShape(.accessibility, Rectangle())
+            .accessibilityAddTraits(on == true ? [.isButton, .isSelected] : .isButton)
             .accessibilityIdentifier(tag)
             .accessibilityAction {
                 guard enabled else { return }

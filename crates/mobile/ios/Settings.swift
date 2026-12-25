@@ -269,7 +269,13 @@ private struct SettingsBody: View {
             guard spots.tries > 1 else { return watch(reader, slots, high) }
             let part = spots.whole.height > 0 ? min(max(-spots.whole.minY / spots.whole.height, 0), 1) : 0
             let near = goal.isEmpty ? slots[min(Int(part * CGFloat(slots.count)), slots.count - 1)].id : goal
-            if spots.tries % 3 == 0 { reader.scrollTo(slots[0].id, anchor: .top) }
+            if spots.tries % 3 == 0 {
+                reader.scrollTo(slots[0].id, anchor: .top)
+                if !goal.isEmpty {
+                    spots.until = Date(timeIntervalSinceNow: 3)
+                    return watch(reader, slots, high)
+                }
+            }
             DispatchQueue.main.async { reader.scrollTo(near, anchor: .top) }
             watch(reader, slots, high)
         }
