@@ -788,6 +788,7 @@ fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
             let (mark, color) = match item["s"].as_str() {
                 Some("done") => ("✓", GREEN),
                 Some("denied") => ("×", MUTED),
+                Some("running") => ("…", MUTED),
                 _ => ("!", RED),
             };
             vec![Line::from(vec![
@@ -872,7 +873,7 @@ fn talk(
     let mut lines: Vec<Row> = Vec::new();
     let mut links = Vec::new();
     let mut before = "";
-    for item in chat.items() {
+    for (at, item) in chat.items().iter().enumerate() {
         let kind = item["k"].as_str().unwrap_or_default();
         if !lines.is_empty() && !(before == "tool" && kind == "tool") {
             lines.push(Line::default().into());
@@ -885,6 +886,10 @@ fn talk(
         } else {
             lines.extend(said(item, width).into_iter().map(Row::from));
         }
+        if chat.queued.contains(&at) {
+            let line = Line::styled("送信待ち", ink(MUTED));
+            lines.push(line.alignment(Alignment::Right).into());
+        }
         before = kind;
     }
     if !chat.writing.is_empty() {
@@ -892,6 +897,7 @@ fn talk(
         lines.extend(linked(&chat.writing, width, usize::MAX / 2, None).0);
     }
     match &chat.state {
+        State::Failed(_) if chat.failure().is_some() => {}
         State::Idle => {}
         State::Thinking => {
             let past = view::chat_elapsed_label(malakt_core::now_ms() - chat.since);
@@ -1156,7 +1162,7 @@ mod tests {
     fn help_lists_only_the_keys_that_work_here() {
         let dir = tempfile::tempdir().unwrap();
         let (out, _inbox) = std::sync::mpsc::channel();
-        let mut app = App::new(&dir.path().join("q7.sqlite3"), out).unwrap();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
         app.help = true;
         let text = shown(&mut app);
         assert!(text.contains("右に分割") && text.contains("画面を閉じる"));
@@ -1176,7 +1182,7 @@ mod tests {
     fn a_bot_pane_says_its_name_and_state_once() {
         let dir = tempfile::tempdir().unwrap();
         let (out, _inbox) = std::sync::mpsc::channel();
-        let mut app = App::new(&dir.path().join("q7.sqlite3"), out).unwrap();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
         app.bots[0].name = "v8rk3t".into();
         let mut chat = Chat::new("c4", &app.bots[0].id);
         chat.push("items", serde_json::json!({"k": "user", "t": "k3"}));

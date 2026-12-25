@@ -1,11 +1,18 @@
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use malakt_ai::permit::{self, Verdict};
-use malakt_ai::{
-    clip_tail, http, keys, local, provider, reply, tools, wire, Effort, Provider, Turn,
-    MAX_TOOL_OUTPUT_CHARS,
+use malakt_ai::api::{definitions, Group, ToolDef};
+use malakt_ai::compact::POOL_TOOL;
+use malakt_ai::files::Shelf;
+use malakt_ai::shell::Shell;
+use malakt_ai::talk::{
+    ChatStream, Coordinator, Decision, Host, Message, Rooms, Service, Setup, Start, Tools,
+    WaitState, COMPACT,
 };
+use malakt_ai::wire::Media;
+use malakt_ai::{permit, toolbox, tools, Provider, ToolCall};
 use malakt_core::actor::Actor;
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
@@ -16,19 +23,6 @@ use serde_json::{json, Value};
 
 use crate::app::Msg;
 use crate::seat::Seat;
-
-pub enum Step {
-    Text(String),
-    Said {
-        item: Value,
-        turn: Option<Value>,
-    },
-    Ask {
-        question: String,
-        answer: Sender<bool>,
-    },
-    Done(Result<(), String>),
-}
 
 #[derive(Clone, PartialEq)]
 pub enum State {
@@ -43,10 +37,13 @@ pub struct Chat {
     pub saved: Value,
     pub state: State,
     pub writing: String,
-    pub answer: Option<Sender<bool>>,
+    pub queued: Vec<usize>,
     pub since: i64,
     pub waiting: bool,
     pub job: Option<Begun>,
+    ask: Option<u64>,
+    known: Value,
+    heard: Option<String>,
     far: Option<Far>,
 }
 
@@ -63,27 +60,19 @@ impl Chat {
 
     pub fn load(bot: &str, saved: Value) -> Self {
         Self {
+            known: turns_in(&saved),
             bot: bot.to_owned(),
             saved,
             state: State::Idle,
             writing: String::new(),
-            answer: None,
+            queued: Vec::new(),
             since: 0,
             waiting: false,
             job: None,
+            ask: None,
+            heard: None,
             far: None,
         }
-    }
-
-    pub fn begin(id: &str, job: Begun, place: &str) -> Self {
-        let now = malakt_core::now_ms();
-        let mut chat = Self::new(id, &job.bot.id);
-        chat.push("items", json!({"k": "notice", "t": job.title(), "at": now}));
-        chat.push("turns", asked(&job.message(false), place));
-        chat.state = State::Thinking;
-        chat.since = now;
-        chat.job = Some(job);
-        chat
     }
 
     pub fn end_job(&mut self, store: &mut Store) -> malakt_core::Result<()> {
@@ -179,6 +168,10 @@ impl Chat {
         Some(json!({"do": "decide", "chat": self.id(), "ask": ask, "answer": answer}))
     }
 
+    pub fn in_app(&self) -> bool {
+        self.far.is_some()
+    }
+
     pub fn busy(&self) -> bool {
         matches!(self.state, State::Thinking | State::Asking(_))
     }
@@ -197,6 +190,19 @@ impl Chat {
         }
     }
 
+    fn name_job(&mut self) {
+        let title = self.job.as_ref().map(Begun::title);
+        let first = self.saved["items"].get_mut(0);
+        if let Some((title, first)) = title.zip(first) {
+            *first = json!({"k": "notice", "t": title, "at": first["at"]});
+        }
+    }
+
+    pub fn failure(&self) -> Option<String> {
+        let last = self.items().last().filter(|item| item["k"] == "error")?;
+        last["t"].as_str().map(str::to_owned)
+    }
+
     fn id(&self) -> &str {
         self.saved["id"].as_str().unwrap_or_default()
     }
@@ -205,10 +211,15 @@ impl Chat {
         let mut out = Vec::new();
         for key in store.setting_keys(&waiting_key("*"))? {
             let saved = store.setting(&key)?;
-            if let Some(saved) = saved.and_then(|v| serde_json::from_str::<Value>(&v).ok()) {
+            if let Some(mut saved) = saved.and_then(|v| serde_json::from_str::<Value>(&v).ok()) {
                 let bot = saved["bot"].as_str().unwrap_or_default().to_owned();
+                let known = saved[KNOWN].take();
+                if let Some(saved) = saved.as_object_mut() {
+                    saved.remove(KNOWN);
+                }
                 out.push(Self {
                     waiting: true,
+                    known,
                     ..Self::load(&bot, saved)
                 });
             }
@@ -222,8 +233,10 @@ impl Chat {
             self.saved["bot"] = json!(self.bot);
             self.waiting = true;
             let key = waiting_key(self.id());
+            let mut left = self.saved.clone();
+            left[KNOWN] = self.known.clone();
             return store
-                .set_setting(&key, Some(&self.saved.to_string()))
+                .set_setting(&key, Some(&left.to_string()))
                 .map_err(text);
         };
         self.write(store).map_err(text)
@@ -232,10 +245,14 @@ impl Chat {
     fn write(&mut self, store: &mut Store) -> malakt_core::Result<()> {
         let waiting = waiting_key(self.id());
         if let Some(mut now) = chats::load(store, self.id())? {
-            let list = |v: &Value| v["turns"].as_array().cloned().unwrap_or_default();
-            if list(&self.saved).starts_with(&list(&now)) {
-                for key in ["items", "turns"] {
-                    now[key] = self.saved[key].take();
+            if turns_in(&now) == self.known {
+                if let (Some(now), Some(new)) = (now.as_object_mut(), self.saved.as_object_mut()) {
+                    for key in ["items", "turns", "notes", "sq", "ctx", "ctxp"] {
+                        match new.remove(key) {
+                            Some(value) => now.insert(key.to_owned(), value),
+                            None => now.remove(key),
+                        };
+                    }
                 }
                 self.saved = now;
             } else {
@@ -244,6 +261,7 @@ impl Chat {
         }
         let id = self.id().to_owned();
         chats::save(store, &id, &self.saved)?;
+        self.known = turns_in(&self.saved);
         chats::touch(
             store,
             chats::Row {
@@ -272,6 +290,7 @@ impl Chat {
                 if !self.writing.is_empty() && !grown {
                     return Ok(());
                 }
+                self.known = turns_in(&saved);
                 self.saved = saved;
                 self.writing.clear();
                 if !matches!(self.state, State::Failed(_)) {
@@ -285,19 +304,18 @@ impl Chat {
     }
 }
 
+const KNOWN: &str = "known";
+
+fn turns_in(saved: &Value) -> Value {
+    saved["turns"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into()
+}
+
 fn waiting_key(id: &str) -> String {
     format!("tui.chat.{id}")
-}
-
-fn turns_of(saved: &Value) -> Vec<Turn> {
-    chats::turns(saved)
-        .filter_map(|turn| Turn::restored(turn, |_| None))
-        .collect()
-}
-
-pub fn asked(text: &str, place: &str) -> Value {
-    let note = tools::turn_note(&malakt_core::view::now_for_ai(), place, "");
-    json!({"k": "user", "t": format!("{text}{note}")})
 }
 
 pub fn runs_here(store: &Store, bot: &str, routine: Option<&str>) -> bool {
@@ -320,187 +338,284 @@ fn auto_run(store: &Store) -> bool {
     malakt_core::settings::AUTO_RUN.read(store).unwrap_or(false)
 }
 
-fn endpoint(store: &Store, provider: Provider, model: &str) -> Result<provider::Endpoint, String> {
-    if only_in_app(provider) {
-        return Err(format!(
-            "{} は、アプリを開いている間に使えます",
-            provider.label()
-        ));
+fn open<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct Mind {
+    db: PathBuf,
+    homes: Vec<Home>,
+    rooms: Arc<Mutex<Store>>,
+    jobs: Mutex<HashMap<String, String>>,
+    told: Mutex<HashSet<String>>,
+    out: Sender<Msg>,
+}
+
+impl Mind {
+    fn store(&self) -> Result<Store, String> {
+        Store::open(&self.db).map_err(|e| e.to_string())
     }
-    let key = keys::lookup(&keys::Keychain, provider, |name| std::env::var(name).ok())?
-        .map(|(key, _)| key)
-        .or_else(|| (!provider.needs_key()).then(String::new))
-        .ok_or_else(|| format!("{} の API キーがありません", provider.label()))?;
-    if provider != Provider::Local {
-        return provider::endpoint(provider, model, &key);
-    }
-    let url = store
-        .setting("ai.local.url")
-        .map_err(|e| e.to_string())?
-        .ok_or("ローカル AI の URL を設定に入れてください")?;
-    let server = local::identify(&|url, headers| http::probe(url, headers), &url, &key)
-        .map_err(|why| malakt_ai::brief(&why).to_owned())?;
-    Ok(local::endpoint(&server, &key))
 }
 
-pub struct Work {
-    pub db: PathBuf,
-    pub chat: String,
-    pub bot: AiBot,
-    pub saved: Value,
-    pub homes: Vec<Home>,
-    pub run: Option<permit::Run>,
-}
-
-pub fn start(work: Work, out: Sender<Msg>) {
-    std::thread::spawn(move || {
-        let tell = |step| {
-            let _ = out.send(Msg::Bot(work.chat.clone(), step));
-        };
-        let done = think(&work, &tell);
-        tell(Step::Done(done));
-    });
-}
-
-fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
-    let core = |e: malakt_core::Error| e.to_string();
-    let mut store = Store::open(&work.db).map_err(core)?;
-    store.put_folder_skills(folders::read(&work.homes));
-    let Seat {
-        provider,
-        model,
-        mut effort,
-    } = Seat::of_chat(&store, &work.bot.id, &work.saved);
-    let endpoint = endpoint(&store, provider, &model)?;
-    let rules = tools::global_skills(&store, tools::skills_room(None)).map_err(core)?;
-    let system = tools::system_prompt_as(Some(&work.bot), &rules);
-    let tool_list: Vec<_> = tools::definitions()
-        .into_iter()
-        .filter(|t| !tools::in_app_only(&t.name))
-        .collect();
-    let shell = malakt_ai::shell::Shell::standard();
-    let mut turns = turns_of(&work.saved);
-    loop {
-        let body = wire::body(
-            endpoint.wire,
-            &wire::Request {
-                model: &model,
-                effort,
-                system: &system,
-                turns: &turns,
-                tools: &tool_list,
-                fallbacks: endpoint.fallbacks,
-                prefix_ttl: endpoint.prefix_ttl,
-                media: wire::Media::None,
-                plan: endpoint.plan,
+impl Host for Mind {
+    fn begin(&self, start: &Start) -> Result<Setup, String> {
+        let core = |e: malakt_core::Error| e.to_string();
+        let job = open(&self.jobs).remove(start.chat);
+        let chat = chats::load(&open(&self.rooms), start.chat).map_err(core)?;
+        let mut store = self.store()?;
+        store.put_folder_skills(folders::read(&self.homes));
+        let bots = store.ai_bots().map_err(core)?;
+        let bot = bots.into_iter().find(|bot| bot.id == start.bot);
+        let bot = bot.ok_or("bot が見つかりません")?;
+        let seat = Seat::of_chat(&store, &bot.id, &chat.unwrap_or_default());
+        if only_in_app(seat.provider) {
+            return Err(format!(
+                "{} は、アプリを開いている間に使えます",
+                seat.provider.label()
+            ));
+        }
+        let rules = tools::global_skills(&store, tools::skills_room(None)).map_err(core)?;
+        let system = tools::system_prompt_as(Some(&bot), &rules);
+        let store = Arc::new(Mutex::new(store));
+        let all = tools_here();
+        Ok(Setup {
+            system,
+            note: String::new(),
+            tools: toolbox::offered(all.clone()),
+            plugins: Vec::new(),
+            window: None,
+            media: match seat.provider {
+                Provider::Local => Media::None,
+                _ => Media::All,
             },
-        );
-        let sent = http::post_json_with(&endpoint.url, &endpoint.headers, &body, &|text| {
-            tell(Step::Text(text.to_owned()));
-        });
-        let response = match sent {
-            Err(error) if effort != Effort::Default && reply::refuses_effort(&error) => {
-                effort = Effort::Default;
-                continue;
+            chat_stream: ChatStream::Text,
+            show_writing: true,
+            line: Arc::new(Service::open(store.clone(), seat.provider, &seat.model)?),
+            uses: Arc::new(Hands {
+                store,
+                bot,
+                provider: seat.provider,
+                all,
+                run: job.map_or_else(permit::Run::default, |_| checks_in()),
+            }),
+            model: seat.model,
+            effort: seat.effort,
+        })
+    }
+
+    fn coordinator(&self, _: &str, _: &str) -> Result<Coordinator, String> {
+        Err("ターミナル版は並列の会話を始めません".into())
+    }
+
+    fn splits(&self, _: &str) -> bool {
+        false
+    }
+
+    fn words(&self, chat: &str, message: &Message) -> Result<String, String> {
+        let job = open(&self.jobs).get(chat).cloned();
+        Ok(job.unwrap_or_else(|| message.text.clone()))
+    }
+
+    fn question(&self, _: &str, call: &ToolCall) -> (String, Option<String>) {
+        let text = match self.store() {
+            Ok(store) => {
+                tools::confirmation_text(&store, &call.name, &call.args, &Shell::standard())
             }
-            sent => sent?,
+            Err(_) => permit::app_question(&call.name, &call.args),
         };
-        let reply = wire::parse(endpoint.wire, &response)?;
-        let calls = reply.calls.clone();
-        let mut turn = json!({
-            "k": "assistant", "t": reply.text,
-            "calls": calls.iter().map(|c| json!({"id": c.id, "name": c.name, "args": c.args}))
-                .collect::<Vec<_>>(),
-        });
-        if let Some(raw) = &reply.raw {
-            turn["raw"] = json!({"wire": endpoint.wire, "v": raw});
+        (text, None)
+    }
+
+    fn changed(&self, chat: &str, _: u64) {
+        if open(&self.told).insert(chat.to_owned()) {
+            let _ = self.out.send(Msg::Bot(chat.to_owned()));
         }
-        tell(Step::Said {
-            item: json!({"k": "assistant", "t": reply.text, "at": malakt_core::now_ms()}),
-            turn: Some(turn),
+    }
+}
+
+fn tools_here() -> Vec<ToolDef> {
+    let pool = definitions(Group::App).into_iter();
+    let pool = pool.filter(|t| t.name == POOL_TOOL || t.name == COMPACT);
+    let data = tools::definitions().into_iter();
+    data.filter(|t| !tools::in_app_only(&t.name))
+        .chain(pool)
+        .collect()
+}
+
+struct Hands {
+    store: Arc<Mutex<Store>>,
+    bot: AiBot,
+    provider: Provider,
+    all: Vec<ToolDef>,
+    run: permit::Run,
+}
+
+impl Tools for Hands {
+    fn bot(&self) -> String {
+        self.bot.id.clone()
+    }
+
+    fn all(&self) -> Vec<ToolDef> {
+        self.all.clone()
+    }
+
+    fn permit<'a>(&self, call: &'a ToolCall) -> (permit::Run, permit::Call<'a>) {
+        let run = permit::Run {
+            auto_run: auto_run(&open(&self.store)),
+            ..self.run
+        };
+        let call = permit::Call {
+            name: &call.name,
+            args: &call.args,
+            plugin_reads: None,
+            borrows: false,
+            relayed: false,
+            always: false,
+        };
+        (run, call)
+    }
+
+    fn confirm(&self, _: &ToolCall) -> bool {
+        false
+    }
+
+    fn run(&self, call: &ToolCall) -> Result<String, String> {
+        let actor = Actor::Bot {
+            id: self.bot.id.clone(),
+            name: self.bot.name.clone(),
+            via: Box::new(Actor::Ai {
+                name: self.provider.label().to_owned(),
+                run: None,
+            }),
+        };
+        open(&self.store).acting(actor, |store| {
+            tools::execute(store, None, &call.name, &call.args)
+        })
+    }
+}
+
+pub struct Minds {
+    rooms: Rooms,
+    mind: Arc<Mind>,
+}
+
+impl Minds {
+    pub fn new(db: &Path, homes: Vec<Home>, out: Sender<Msg>) -> malakt_core::Result<Self> {
+        let store = Arc::new(Mutex::new(Store::open_in_memory()?));
+        let mind = Arc::new(Mind {
+            db: db.to_owned(),
+            homes,
+            rooms: store.clone(),
+            jobs: Mutex::default(),
+            told: Mutex::default(),
+            out,
         });
-        turns.push(reply.into_turn(endpoint.wire));
-        if calls.is_empty() {
+        let shelf = Shelf::new(db.with_file_name("ai-files"));
+        Ok(Self {
+            rooms: Rooms::new(store, shelf, mind.clone()),
+            mind,
+        })
+    }
+
+    pub fn say(&self, id: &str, chat: &mut Chat, text: &str) -> Result<(), String> {
+        self.send(id, chat, text, String::new())
+    }
+
+    pub fn begin(&self, id: &str, job: Begun, place: String) -> (Chat, Result<(), String>) {
+        let mut chat = Chat::new(id, &job.bot.id);
+        let title = job.title();
+        open(&self.mind.jobs).insert(id.to_owned(), job.message(false));
+        chat.job = Some(job);
+        let sent = self.send(id, &mut chat, &title, place);
+        if sent.is_err() {
+            open(&self.mind.jobs).remove(id);
+        }
+        (chat, sent)
+    }
+
+    fn send(&self, id: &str, chat: &mut Chat, text: &str, place: String) -> Result<(), String> {
+        if !self.running(id) {
+            let mut saved = chat.saved.clone();
+            saved["bot"] = json!(chat.bot);
+            chats::save(&mut open(&self.mind.rooms), id, &saved).map_err(|e| e.to_string())?;
+            chat.heard = Some(saved.to_string());
+        }
+        let message = Message {
+            text: text.to_owned(),
+            place,
+            ..Message::default()
+        };
+        self.rooms.say(id, &chat.bot, message, None)?;
+        if !chat.busy() {
+            chat.state = State::Thinking;
+            chat.since = malakt_core::now_ms();
+        }
+        Ok(())
+    }
+
+    pub fn decide(&self, id: &str, chat: &mut Chat, allow: bool) -> Result<(), String> {
+        let Some(ask) = chat.ask.take() else {
             return Ok(());
+        };
+        let answer = match allow {
+            true => Decision::Allow,
+            false => Decision::Deny,
+        };
+        self.rooms.decide(id, ask, answer)
+    }
+
+    fn running(&self, id: &str) -> bool {
+        self.rooms.running().iter().any(|one| one == id)
+    }
+
+    pub fn hear(
+        &self,
+        id: &str,
+        chat: &mut Chat,
+        save: impl FnOnce(&mut Chat) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        open(&self.mind.told).remove(id);
+        let running = self.running(id);
+        let state = self.rooms.state(id)?;
+        let items = running.then(|| self.rooms.items(id)).transpose()?;
+        let kept = open(&self.mind.rooms).setting(&chats::key(id));
+        let kept = kept.map_err(|e| e.to_string())?;
+        let new = kept.filter(|kept| chat.heard.as_ref() != Some(kept));
+        let mut done = Ok(false);
+        if let Some(kept) = new {
+            let mut saved: Value = serde_json::from_str(&kept).map_err(|e| e.to_string())?;
+            saved["id"] = json!(chat.id());
+            chat.saved = saved;
+            chat.name_job();
+            chat.heard = Some(kept);
+            done = save(chat).map(|()| true);
         }
-        for call in calls {
-            let refused = work.run.and_then(|run| {
-                let call = permit::Call {
-                    name: &call.name,
-                    args: &call.args,
-                    plugin_reads: None,
-                    borrows: false,
-                    relayed: false,
-                    always: false,
-                };
-                match permit::judge(run, call) {
-                    Verdict::Run => None,
-                    Verdict::Ask => Some("ユーザーが見ていないので、確認できません"),
-                    Verdict::Refuse(why) => Some(why),
-                }
-            });
-            let allowed = work.run.is_some()
-                || !tools::needs_confirmation(&call.name)
-                || auto_run(&store)
-                || {
-                    let (answer, wait) = std::sync::mpsc::channel();
-                    tell(Step::Ask {
-                        question: tools::confirmation_text(&store, &call.name, &call.args, &shell),
-                        answer,
-                    });
-                    wait.recv().unwrap_or(false)
-                };
-            let started = malakt_core::now_ms();
-            let result = if let Some(why) = refused {
-                Err(why.into())
-            } else if allowed {
-                let actor = Actor::Bot {
-                    id: work.bot.id.clone(),
-                    name: work.bot.name.clone(),
-                    via: Box::new(Actor::Ai {
-                        name: provider.label().to_owned(),
-                        run: None,
-                    }),
-                };
-                store.acting(actor, |store| {
-                    tools::execute(store, None, &call.name, &call.args)
-                })
-            } else {
-                Err("ユーザーが拒否しました".into())
-            };
-            let state = match (&result, allowed) {
-                (Ok(_), _) => "done",
-                (Err(_), false) => "denied",
-                _ => "failed",
-            };
-            let is_error = result.is_err();
-            let output = result.unwrap_or_else(|e| e);
-            let held = malakt_ai::compact::skills_in(&turns);
-            let output = malakt_ai::compact::skills_once(&held, &call.name, output);
-            let output = clip_tail(&output, MAX_TOOL_OUTPUT_CHARS);
-            tell(Step::Said {
-                item: json!({
-                    "k": "tool", "t": tools::summary(&call.name, &call.args), "s": state,
-                    "d": is_error.then_some(&output), "at": malakt_core::now_ms(),
-                    "span": [started, malakt_core::now_ms()],
-                }),
-                turn: Some(json!({
-                    "k": "tool", "id": call.id, "name": call.name, "t": output, "e": is_error,
-                })),
-            });
-            turns.push(Turn::Tool {
-                id: call.id,
-                name: call.name,
-                output,
-                is_error,
-            });
+        if let Some(items) = items {
+            chat.saved["items"] = items.into();
+            chat.name_job();
         }
+        let waits = |wait: &malakt_ai::talk::RowWait| wait.state == WaitState::Queued;
+        let rows = state.rows.iter();
+        let rows = rows.filter(|row| row.wait.as_ref().is_some_and(waits));
+        chat.queued = rows.map(|row| row.at).collect();
+        chat.writing = state.writing;
+        chat.ask = state.ask.as_ref().map(|ask| ask.id);
+        chat.state = match (state.ask, chat.failure()) {
+            (Some(ask), _) => State::Asking(ask.text),
+            (None, _) if running => State::Thinking,
+            (None, Some(why)) => State::Failed(why),
+            (None, None) => State::Idle,
+        };
+        done
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use malakt_ai::MAX_TOOL_OUTPUT_CHARS;
+    use std::sync::mpsc::{channel, Receiver};
+    use std::time::Duration;
 
     struct Desk {
         dir: tempfile::TempDir,
@@ -544,34 +659,6 @@ mod tests {
                 })
                 .collect()
         }
-    }
-
-    #[test]
-    fn a_check_in_becomes_a_chat_of_its_bot_and_a_notice_when_it_ends() {
-        let mut desk = Desk::new();
-        let bot = desk.store.create_ai_bot("q7xk2mvp", "").unwrap();
-        let patch = malakt_core::bots::BotPatch {
-            check_in: Some(Some("09:00".into())),
-            ..Default::default()
-        };
-        desk.store.update_ai_bot(&bot.id, &patch).unwrap();
-        let now = "2026-07-11 09:00";
-        let job = desk.store.begin_job(now, runs_here).unwrap().unwrap();
-        let mut chat = Chat::begin("c4", job, "");
-        let asked = chat.saved["turns"][0]["t"].as_str().unwrap();
-        assert!(asked.starts_with(malakt_core::pulse::CHECK_IN_PROMPT));
-        assert_eq!(chat.title(), "q7xk2mvp: 毎日の声かけ");
-        chat.push(
-            "items",
-            json!({"k": "assistant", "t": "名前は\nまだ無い。"}),
-        );
-        chat.state = State::Idle;
-        chat.end_job(&mut desk.store).unwrap();
-        chat.end_job(&mut desk.store).unwrap();
-        let told = desk.store.notices(10).unwrap();
-        assert_eq!(told.len(), 1);
-        assert_eq!(told[0].text, "q7xk2mvp から");
-        assert_eq!(told[0].excerpt, "名前は まだ無い。");
     }
 
     #[test]
@@ -680,7 +767,7 @@ mod tests {
         (200, json!({"choices": [{"message": message}]}))
     }
 
-    fn talk(desk: &mut Desk, url: &str, allow: bool) -> (Vec<Value>, usize) {
+    fn seat(desk: &mut Desk, url: &str) -> AiBot {
         let bot = desk.store.ai_bots().unwrap().remove(0);
         let custom = json!([{"n": 3, "name": "w5t2", "url": url, "api": "openai"}]);
         let own = json!({&bot.id: {"provider": "custom-3", "model": "k3v8", "effort": "high"}});
@@ -688,26 +775,92 @@ mod tests {
             let done = desk.store.set_setting(key, Some(&value.to_string()));
             done.unwrap();
         }
-        let work = Work {
-            db: desk.db(),
-            chat: "c4".into(),
-            bot,
-            saved: json!({"turns": [{"k": "user", "t": "k3"}]}),
-            homes: Vec::new(),
-            run: None,
-        };
-        let turns = std::cell::RefCell::new(Vec::new());
-        let asked = std::cell::Cell::new(0);
-        think(&work, &|step| match step {
-            Step::Said { turn, .. } => turns.borrow_mut().extend(turn),
-            Step::Ask { answer, .. } => {
-                asked.set(asked.get() + 1);
-                answer.send(allow).unwrap();
+        bot
+    }
+
+    fn until_answered(
+        desk: &mut Desk,
+        minds: &Minds,
+        inbox: &Receiver<Msg>,
+        chat: &mut Chat,
+        allow: bool,
+    ) -> usize {
+        let (db, mut asked) = (desk.db(), 0);
+        while chat.busy() {
+            let Msg::Bot(id) = inbox.recv_timeout(Duration::from_secs(2)).unwrap() else {
+                continue;
+            };
+            let save = |chat: &mut Chat| chat.save(&mut desk.store, &db);
+            minds.hear(&id, chat, save).unwrap();
+            if let State::Asking(_) = chat.state {
+                asked += usize::from(chat.ask.is_some());
+                minds.decide(&id, chat, allow).unwrap();
             }
-            _ => {}
-        })
-        .unwrap();
-        (turns.into_inner(), asked.get())
+        }
+        asked
+    }
+
+    fn talk(desk: &mut Desk, url: &str, allow: bool) -> (Vec<Value>, usize) {
+        let bot = seat(desk, url);
+        let (out, inbox) = channel();
+        let minds = Minds::new(&desk.db(), Vec::new(), out).unwrap();
+        let mut chat = Chat::new("c4", &bot.id);
+        minds.say("c4", &mut chat, "k3").unwrap();
+        let asked = until_answered(desk, &minds, &inbox, &mut chat, allow);
+        let saved = chats::load(&desk.store, "c4").unwrap().unwrap();
+        assert_eq!(saved, chat.saved);
+        (saved["turns"].as_array().unwrap()[1..].to_vec(), asked)
+    }
+
+    #[test]
+    fn a_check_in_becomes_a_chat_of_its_bot_and_a_notice_when_it_ends() {
+        let mut desk = Desk::new();
+        let (url, served) = service(vec![says("名前は\nまだ無い。")]);
+        let id = seat(&mut desk, &url).id;
+        let patch = malakt_core::bots::BotPatch {
+            name: Some("q7xk2mvp".into()),
+            check_in: Some(Some("09:00".into())),
+            ..Default::default()
+        };
+        desk.store.update_ai_bot(&id, &patch).unwrap();
+        let job = desk.store.begin_job("2026-07-11 09:00", runs_here);
+        let (out, inbox) = channel();
+        let minds = Minds::new(&desk.db(), Vec::new(), out).unwrap();
+        let (mut chat, sent) = minds.begin("c4", job.unwrap().unwrap(), String::new());
+        sent.unwrap();
+        until_answered(&mut desk, &minds, &inbox, &mut chat, true);
+        let asked = served.join().unwrap()[0].to_string();
+        assert!(asked.contains(malakt_core::pulse::CHECK_IN_PROMPT));
+        let first = &chat.items()[0];
+        assert_eq!(
+            (&first["k"], &first["t"]),
+            (&json!("notice"), &json!("毎日の声かけ"))
+        );
+        assert_eq!(chat.title(), "q7xk2mvp: 毎日の声かけ");
+        chat.end_job(&mut desk.store).unwrap();
+        chat.end_job(&mut desk.store).unwrap();
+        let told = desk.store.notices(10).unwrap();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].text, "q7xk2mvp から");
+        assert_eq!(told[0].excerpt, "名前は まだ無い。");
+    }
+
+    #[test]
+    fn a_message_sent_while_the_bot_thinks_is_answered_next() {
+        let mut desk = Desk::new();
+        let (url, served) = service(vec![says("m9z4q"), says("k5")]);
+        let bot = seat(&mut desk, &url);
+        let (out, inbox) = channel();
+        let minds = Minds::new(&desk.db(), Vec::new(), out).unwrap();
+        let mut chat = Chat::new("c4", &bot.id);
+        minds.say("c4", &mut chat, "k3").unwrap();
+        minds.say("c4", &mut chat, "w5t2").unwrap();
+        until_answered(&mut desk, &minds, &inbox, &mut chat, true);
+        let said = chat.items().iter().filter(|item| item["k"] == "assistant");
+        let said: Vec<_> = said.map(|item| item["t"].as_str().unwrap()).collect();
+        assert_eq!(said, ["m9z4q", "k5"]);
+        assert!(chat.queued.is_empty());
+        assert!(served.join().unwrap()[1].to_string().contains("w5t2"));
     }
 
     fn add_task(desk: &mut Desk, description: String) -> String {
