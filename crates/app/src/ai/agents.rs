@@ -26,11 +26,17 @@ struct Ask(Arc<AskFn>);
 
 impl Default for Ask {
     fn default() -> Self {
-        Self(Arc::new(|compat, shell, model| {
-            let launch = acp::launch(compat.name, compat.base, &acp_dir()?, shell)?;
-            acp::list_models(compat.name, &launch, model, acp::MODELS_WAIT)
-        }))
+        Self(Arc::new(ask_agent))
     }
+}
+
+pub fn ask_agent(
+    compat: &malakt_ai::provider::Compat,
+    shell: &malakt_ai::shell::Shell,
+    model: &str,
+) -> Result<Vec<CatalogModel>, String> {
+    let launch = acp::launch(compat.name, compat.base, &acp_dir()?, shell)?;
+    acp::list_models(compat.name, &launch, model, acp::MODELS_WAIT)
 }
 
 pub fn set_ask(ask: Arc<AskFn>, cx: &mut App) {

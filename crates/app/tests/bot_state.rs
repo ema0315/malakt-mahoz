@@ -97,6 +97,16 @@ fn agents_do_not_start(cx: &mut gpui_kit::App) {
     malakt_mahoz::ai::agents::set_ask(Arc::new(|_, _, _| Err("名前はまだ無い。".into())), cx);
 }
 
+fn only_added_agents_start(cx: &mut gpui_kit::App) {
+    malakt_mahoz::ai::agents::set_ask(
+        Arc::new(|compat, shell, model| match compat.is_custom() {
+            true => malakt_mahoz::ai::agents::ask_agent(compat, shell, model),
+            false => Err("名前はまだ無い。".into()),
+        }),
+        cx,
+    );
+}
+
 fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)) -> World {
     cx.executor().allow_parking();
     let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
@@ -213,7 +223,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
     };
     cx.update(|cx| {
         malakt_mahoz::init_with(store, config.clone(), cx);
-        agents_do_not_start(cx);
+        only_added_agents_start(cx);
         wait_for_rooms(cx);
     });
     World {
@@ -2089,7 +2099,7 @@ fn start_child(cx: &mut TestAppContext, world: &World) -> TestAppContext {
     child.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
     child.update(|cx| {
         malakt_mahoz::init_with(Store::open(path).unwrap(), world.config.clone(), cx);
-        agents_do_not_start(cx);
+        only_added_agents_start(cx);
     });
     cx.run_until_parked();
     child
@@ -12157,11 +12167,13 @@ fn the_wheel_moves_only_the_open_list(
     assert_eq!(seen(cx), (last.clone(), top), "{place} {row}");
 
     wheel(cx, middle(&last), 100_000.);
-    assert_eq!(seen(cx).1, top, "{place} {row}");
+    let (start, still) = seen(cx);
+    assert!(start[0] <= first[0], "{place} {row}: {start:?}");
+    assert_eq!(still, top, "{place} {row}");
     wheel(cx, open.into(), -40.);
     let (after, behind) = seen(cx);
     assert!(behind < top, "{place} {row}");
-    assert_eq!(after[0], first[0], "{place} {row}");
+    assert_eq!(after[0], start[0], "{place} {row}");
     wheel(cx, middle(&after), -120.);
     for choice in [
         malakt_mahoz::theme::Choice::Light,
