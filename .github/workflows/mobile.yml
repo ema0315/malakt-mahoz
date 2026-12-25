@@ -89,8 +89,6 @@ jobs:
             adb install -t target/mobile-android/build/outputs/apk/androidTest/debug/Malakt-debug-androidTest.apk
             adb shell pm grant app.malakt.mobile android.permission.READ_CALENDAR
             adb shell pm grant app.malakt.mobile android.permission.WRITE_CALENDAR
-            adb shell cmd package compile -m speed -f app.malakt.mobile
-            adb shell cmd package compile -m speed -f app.malakt.mobile.test
             timeout 120 adb shell am wait-for-broadcast-idle
             adb shell am start -W -a android.settings.SETTINGS
             adb shell am force-stop com.android.launcher3
