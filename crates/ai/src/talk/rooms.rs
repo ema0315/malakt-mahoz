@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use malakt_core::botcall::not_for_me;
 use malakt_core::chats::{self, ThreadInfo, ThreadOf};
 use malakt_core::{new_id, now_ms, reactions};
 use serde_json::{json, Map, Value};
@@ -53,6 +54,15 @@ pub struct Message {
     pub place: String,
     pub workspace: Option<String>,
     pub mark: Option<String>,
+    pub errand: Option<Errand>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Errand {
+    pub shown: String,
+    pub title: String,
+    pub task: Option<String>,
+    pub may_pass: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -188,6 +198,7 @@ struct Room {
     thread: Option<ThreadOf>,
     thread_note: Option<String>,
     branch: Option<(String, u64)>,
+    errand: Option<Errand>,
     branches: HashMap<u64, String>,
     shown: HashMap<u64, (usize, usize)>,
     marks: HashMap<usize, String>,
@@ -264,6 +275,7 @@ impl Room {
             thread: None,
             thread_note: None,
             branch: None,
+            errand: None,
             branches: HashMap::new(),
             shown: HashMap::new(),
             marks: HashMap::new(),
@@ -415,6 +427,9 @@ impl Room {
         if self.items.is_empty() || (self.branch.is_some() && self.run.is_some()) {
             return Ok(());
         }
+        if self.errand.is_some() && (!self.rests() || self.passed()) {
+            return Ok(());
+        }
         self.take_changes_elsewhere(id, store);
         let chat = self.json(id);
         let updated = now_ms();
@@ -440,7 +455,11 @@ impl Room {
         let row = chats::Row {
             rest: rest.collect(),
             id: id.to_owned(),
-            title: chats::title(&self.items),
+            title: match &self.errand {
+                Some(errand) => errand.title.clone(),
+                None => chats::title(&self.items),
+            },
+            comment: self.errand.as_ref().and_then(|errand| errand.task.clone()),
             bot: Some(self.bot.clone()),
             updated,
             preview: chats::preview(self.items.iter()),
@@ -461,6 +480,14 @@ impl Room {
         let ends = |item: &&Value| matches!(item["k"].as_str(), Some("error" | "assistant"));
         let last = self.items.iter().rev().find(ends)?;
         (last["k"] == "error").then(|| last["t"].as_str().unwrap_or_default())
+    }
+
+    fn passed(&self) -> bool {
+        let mut last = self.items.iter().rev();
+        let last = last.find(|item| item["k"] == "assistant");
+        self.errand.as_ref().is_some_and(|errand| errand.may_pass)
+            && self.failure().is_none()
+            && last.is_some_and(|item| not_for_me(item["t"].as_str().unwrap_or_default()))
     }
 
     fn settled(&self) -> bool {
@@ -501,7 +528,9 @@ impl Room {
                 .collect();
             self.items.push(json!({"k": "files", "f": files}));
         }
-        if !said.text.is_empty() {
+        if let Some(errand) = &message.errand {
+            self.items.push(json!({"k": "notice", "t": errand.shown}));
+        } else if !said.text.is_empty() {
             self.items.push(json!({"k": "user", "t": said.text}));
         }
         let last = self.items.len() - 1;
@@ -888,6 +917,9 @@ impl Rooms {
     ) -> Result<Sent, String> {
         let room = rooms.get_mut(chat).ok_or(NO_CHAT)?;
         room.queue.set_splits(self.0.host.splits(chat, &room.bot));
+        if message.errand.is_some() {
+            room.errand.clone_from(&message.errand);
+        }
         let (text, has_files) = (message.text.clone(), !message.files.is_empty());
         let doing = room.doing();
         let mut gone = None;
@@ -1198,6 +1230,18 @@ impl Rooms {
         }
         self.0.wake.notify_all();
         Ok(())
+    }
+
+    pub fn leave(&self, chat: &str) {
+        let mut rooms = open(&self.0.rooms);
+        let Some(mut room) = rooms.remove(chat) else {
+            return;
+        };
+        if room.run.is_some() {
+            room.halt();
+            self.0.host.halted(chat);
+        }
+        self.0.wake.notify_all();
     }
 
     pub fn reread(&self, chat: &str) -> Result<(), String> {

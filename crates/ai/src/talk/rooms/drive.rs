@@ -384,6 +384,9 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     }
     room.keep(chat, &*inner.store);
     let goes_on = inner.start_next(room, chat);
+    if room.rests() {
+        room.errand = None;
+    }
     inner.touched(room);
     let branch = match goes_on || room.queue.waits() > 0 {
         true => None,

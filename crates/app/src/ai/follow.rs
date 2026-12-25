@@ -212,18 +212,17 @@ impl Session {
     }
 
     fn room_talks(&self, cx: &App) -> Option<Talks> {
-        let shared = !self.worker || self.guest || self.branch;
-        let own = shared
-            && !self.auto
-            && !self.own_command
-            && !self.read_only
-            && !self.routine
-            && self.ask_note.is_none();
+        let shared = !self.worker || self.guest || self.roomed;
+        let own = shared && !self.auto && !self.own_command && self.ask_note.is_none();
         talks(cx).filter(|_| own && !self.is_mirror())
     }
 
     pub(super) fn uses_room(&self, cx: &App) -> bool {
         self.room_talks(cx).is_some()
+    }
+
+    pub(super) fn stays_whole(&self) -> bool {
+        self.alone || self.provider.runs_cli()
     }
 
     fn in_room<T>(
@@ -290,6 +289,7 @@ impl Session {
             place,
             workspace: self.workspace.clone(),
             mark: None,
+            errand: self.errand.take(),
         })
     }
 
@@ -303,10 +303,10 @@ impl Session {
         let message = self.message(text, place, cx);
         let bot = self.current_bot(cx).map(|bot| bot.id);
         let thread = self.thread.clone();
-        let cli = self.provider.runs_cli();
+        let whole = self.stays_whole();
         let sent = self.in_room(cx, |_, talks, chat| {
             let message = message?;
-            talks.desk.runs_cli(chat, cli);
+            talks.desk.keep_whole(chat, whole);
             if now {
                 let sent = talks.rooms.steer(chat, message.clone(), true)?;
                 if sent.state != SentAs::Idle {
@@ -484,7 +484,7 @@ impl Session {
         })?;
         let mut left = Vec::new();
         for p in std::mem::take(&mut self.parallel) {
-            match p.in_room && p.origin == id {
+            match p.in_room && p.after.is_none() && p.origin == id {
                 true => p.session.update(cx, |s, _| {
                     s.kill_command();
                     s.kill_agents();
@@ -671,7 +671,7 @@ impl Session {
             worker.update(cx, |w, _| {
                 w.conversation.clone_from(&branch.chat);
                 w.thread.clone_from(&branch.thread);
-                w.branch = true;
+                w.roomed = true;
                 w.busy = true;
             });
             let watch = cx.observe(&worker, |this, worker, cx| {
@@ -698,7 +698,8 @@ impl Session {
         }
         let gone = |p: &Parallel, cx: &App| {
             let chat = &p.session.read(cx).conversation;
-            p.in_room && !p.done && p.origin == origin && !going.contains(chat)
+            let branch = p.in_room && p.after.is_none() && p.origin == origin;
+            branch && !p.done && !going.contains(chat)
         };
         let stopped = self.parallel.iter().filter(|p| gone(p, cx));
         let stopped: Vec<_> = stopped.map(|p| p.session.clone()).collect();
@@ -724,6 +725,7 @@ impl Session {
         p.done = !live;
         if live {
             (p.error, p.queued, p.started, p.ended) = (None, None, now, None);
+            p.delivered &= p.after.is_none();
         } else {
             p.ended = Some(now);
             let items = &holder.read(cx).items;
@@ -735,9 +737,54 @@ impl Session {
                 Item::Error(why) => Some(why.clone()),
                 _ => None,
             });
+            if let Some(after) = p.after.clone() {
+                self.end_errand(holder, &after, cx);
+            }
             self.trim_parallel(cx);
         }
         cx.notify();
+    }
+
+    fn end_errand(&mut self, worker: &Entity<Session>, after: &After, cx: &mut Context<Self>) {
+        let Some(ix) = self.parallel.iter().position(|p| p.session == *worker) else {
+            return;
+        };
+        let w = worker.read(cx);
+        let chat = w.conversation.clone();
+        let last = w.items.iter().rev().find_map(|item| match item {
+            Item::Assistant(text) => Some(not_for_me(text)),
+            _ => None,
+        });
+        let error = self.parallel[ix].error.clone();
+        let may_pass = matches!(after, After::Comment(call) if !call.named);
+        if may_pass && error.is_none() && last == Some(true) {
+            let p = self.parallel.remove(ix);
+            self.leave_errand(&p.session, cx);
+            return;
+        }
+        let title = self.parallel[ix].title.clone();
+        if let Some(row) = self.chats.iter_mut().find(|row| row.id == chat) {
+            row.title = title;
+            if let After::Comment(call) = after {
+                row.comment = Some(call.task.clone());
+            }
+            self.save_index(cx);
+        }
+        self.after_notice(after, worker, error.as_ref(), cx);
+        self.parallel[ix].delivered = matches!(after, After::Comment(_));
+    }
+
+    pub(super) fn leave_errand(&mut self, worker: &Entity<Session>, cx: &mut Context<Self>) {
+        let chat = worker.read(cx).conversation.clone();
+        if let Some(talks) = talks(cx) {
+            talks.rooms.leave(&chat);
+        }
+        worker.update(cx, |w, cx| {
+            w.kill_command();
+            w.kill_agents();
+            (w.busy, w.room) = (false, None);
+            cx.notify();
+        });
     }
 
     pub(super) fn decide_in_room(&mut self, ask: u64, decision: Decision, cx: &App) {

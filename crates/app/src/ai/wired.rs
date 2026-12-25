@@ -253,9 +253,9 @@ impl Desk {
             || !self.changes.is_empty()
     }
 
-    pub fn runs_cli(&self, chat: &str, cli: bool) {
+    pub fn keep_whole(&self, chat: &str, one: bool) {
         let mut whole = open(&self.whole);
-        match cli {
+        match one {
             true => whole.insert(chat.to_owned()),
             false => whole.remove(chat),
         };
@@ -308,42 +308,43 @@ impl Host for Desk {
         let desk = self.clone();
         let (live, config) = (self.live(start.chat), self.config.clone());
         let (turns, context) = (start.turns.to_vec(), start.context.clone());
-        let (seat, bot, notes, all, window) = self.bridge.ask(&ticket, async move |cx| {
-            if let Some(reading) = cx.update(crate::skill_folders::reread) {
-                reading.await;
-            }
-            root.update(cx, |root, cx| root.follow_room(&chat, cx))
-                .map_err(gone)?;
-            let (provider, model, effort) = live
-                .read_with(cx, |s, _| {
-                    let (provider, model) = (s.provider, s.model().to_owned());
-                    let effort = s.sent_effort(provider, &model, s.effort);
-                    (provider, model, effort)
-                })
-                .map_err(gone)?;
-            let key = Session::service_key(&config, provider, cx).await?;
-            let all = cx.update(Session::all_tools);
-            let (window, bot, notes) = live
-                .update(cx, |s, cx| {
-                    if said != REACTION_TURN {
-                        s.turn_user = vec![said];
-                    }
-                    s.desk = Some(desk);
-                    let plan = chatgpt::Account::from_secret(&key).is_some();
-                    let window = s.context_window(provider, &model, plan);
-                    let size = context.map(|(used, parts)| {
-                        malakt_ai::compact::ContextSize::new(used, window, &parts)
-                    });
-                    let notes = s.screen_notes(&turns, window, size, cx)?;
-                    s.pool_rules.clone_from(&notes.system);
-                    Ok::<_, String>((window, s.speaking_bot(cx)?.id, notes))
-                })
-                .map_err(gone)??;
-            Ok(((provider, model, effort, key), bot, notes, all, window))
-        })?;
+        let (seat, bot, notes, all, (window, alone)) =
+            self.bridge.ask(&ticket, async move |cx| {
+                if let Some(reading) = cx.update(crate::skill_folders::reread) {
+                    reading.await;
+                }
+                root.update(cx, |root, cx| root.follow_room(&chat, cx))
+                    .map_err(gone)?;
+                let (provider, model, effort) = live
+                    .read_with(cx, |s, _| {
+                        let (provider, model) = (s.provider, s.model().to_owned());
+                        let effort = s.sent_effort(provider, &model, s.effort);
+                        (provider, model, effort)
+                    })
+                    .map_err(gone)?;
+                let key = Session::service_key(&config, provider, cx).await?;
+                let all = cx.update(Session::all_tools);
+                let (room, bot, notes) = live
+                    .update(cx, |s, cx| {
+                        if said != REACTION_TURN {
+                            s.turn_user = vec![said];
+                        }
+                        s.desk = Some(desk);
+                        let plan = chatgpt::Account::from_secret(&key).is_some();
+                        let window = s.context_window(provider, &model, plan);
+                        let size = context.map(|(used, parts)| {
+                            malakt_ai::compact::ContextSize::new(used, window, &parts)
+                        });
+                        let notes = s.screen_notes(&turns, window, size, cx)?;
+                        s.pool_rules.clone_from(&notes.system);
+                        Ok::<_, String>(((window, s.alone), s.speaking_bot(cx)?.id, notes))
+                    })
+                    .map_err(gone)??;
+                Ok(((provider, model, effort, key), bot, notes, all, room))
+            })?;
         let (provider, model, effort, key) = seat;
         let (all, plugins) = all;
-        self.runs_cli(start.chat, provider.runs_cli());
+        self.keep_whole(start.chat, alone || provider.runs_cli());
         let wired = Arc::new(Wired {
             desk: self.clone(),
             live: self.live(start.chat),
@@ -702,21 +703,25 @@ impl talk::Tools for Wired {
                 .map(|(_, _, reads)| reads);
             let borrows = name == crate::term::bot::TOOL
                 && cx.update(|cx| crate::term::bot::foreign(&asked.args, cx).is_some());
-            let held = live.read_with(cx, |s, _| (s.auto_run, s.read_only));
+            let held = live.read_with(cx, |s, _| {
+                let run = permit::Run {
+                    instructed: s.unattended(),
+                    parallel: s.alone && !s.read_only && !s.routine,
+                    read_only: s.read_only,
+                    auto_run: s.auto_run,
+                    ..permit::Run::default()
+                };
+                (run, s.alone)
+            });
             Ok((reads, borrows, held.map_err(gone)?))
         });
-        let (plugin_reads, borrows, (auto_run, read_only)) = known.unwrap_or_default();
-        let run = permit::Run {
-            auto_run,
-            read_only,
-            ..permit::Run::default()
-        };
+        let (plugin_reads, borrows, (run, relayed)) = known.unwrap_or_default();
         let call = permit::Call {
             name: &call.name,
             args: &call.args,
             plugin_reads,
             borrows,
-            relayed: false,
+            relayed,
             always: false,
         };
         (run, call)
@@ -737,7 +742,8 @@ impl talk::Tools for Wired {
                     }
                 });
             }
-            let done = Session::run_tool(&live, &config, &call, false, cx).await?;
+            let instructed = live.read_with(cx, |s, _| s.unattended()).map_err(gone)?;
+            let done = Session::run_tool(&live, &config, &call, instructed, cx).await?;
             let reports = live.read_with(cx, |s, _| s.agent_wait.reports.clone());
             desk.keep_agents(&chat, reports.map_err(gone)?);
             done.map_err(|error| match error {

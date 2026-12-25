@@ -276,3 +276,81 @@ fn a_message_rewritten_during_an_automatic_run_is_answered_in_the_room(cx: &mut 
         assert_eq!(s.items[2], Item::Assistant(FIRST.into()));
     });
 }
+
+fn comment_errand(room: &Room, named: bool, cx: &mut TestAppContext) {
+    let queued = Queued {
+        seq: 0,
+        text: FIRST.into(),
+        place: String::new(),
+        attached: Vec::new(),
+        attached_workspaces: Vec::new(),
+        attached_comments: Vec::new(),
+        files: Vec::new(),
+        shown: None,
+        phone: false,
+    };
+    let after = After::Comment(CommentCall {
+        bot: "b7m2q".into(),
+        bot_id: room.bot.clone(),
+        task: "t4hz9w".into(),
+        title: "k3vd9wqa".into(),
+        comment: "w5t2hx8b".into(),
+        named,
+        workspace: None,
+    });
+    let bot = (room.bot.as_str(), "b7m2q");
+    let root = &room.root;
+    let started = root.update(cx, |s, cx| s.start_errand(&queued, bot, after, None, cx));
+    assert!(started);
+    room.until(cx, |s, cx| {
+        s.parallel[0].session.read(cx).streaming.is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn a_comment_is_answered_in_a_room_of_its_own_and_listed_when_it_ends(cx: &mut TestAppContext) {
+    let room = Room::open(cx);
+    comment_errand(&room, true, cx);
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        let worker = s.parallel[0].session.read(cx);
+        assert!(worker.room.is_some());
+        assert_eq!(
+            worker.items,
+            [Item::Notice("「k3vd9wqa」のコメント".into())]
+        );
+        assert_eq!(s.answering("t4hz9w"), [(room.bot.as_str(), "b7m2q")]);
+        assert!(s.chats.is_empty() && s.items.is_empty());
+    });
+    room.answer(said(REPLY));
+    room.until(cx, |s, _| s.parallel[0].done);
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        assert!(s.parallel[0].delivered && s.items.is_empty());
+        assert_eq!(s.chats[0].title, "b7m2q: 「k3vd9wqa」のコメント");
+        assert_eq!(s.chats[0].comment.as_deref(), Some("t4hz9w"));
+        assert_eq!(s.chats[0].preview, REPLY);
+    });
+}
+
+#[gpui_kit::test]
+fn a_comment_that_was_not_for_the_bot_leaves_no_chat(cx: &mut TestAppContext) {
+    let room = Room::open(cx);
+    comment_errand(&room, false, cx);
+    room.answer(said("NONE"));
+    room.until(cx, |s, _| s.parallel.is_empty());
+    cx.update(|cx| assert!(room.root.read(cx).chats.is_empty()));
+}
+
+#[gpui_kit::test]
+fn an_errand_closed_while_it_runs_ends_without_a_chat(cx: &mut TestAppContext) {
+    let room = Room::open(cx);
+    comment_errand(&room, true, cx);
+    room.root.update(cx, |s, cx| s.dismiss_parallel(0, cx));
+    assert!(room.rooms.running().is_empty());
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        assert!(s.parallel.is_empty() && s.chats.is_empty());
+    });
+}
