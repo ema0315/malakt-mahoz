@@ -3955,16 +3955,16 @@ private let turnLimit = 120
         m.settings("AiModel")
         await tap("service")
         await tap("service:" + service)
-        await wait("agent chosen in the settings") { Seat(m: m).served().id == service }
+        await wait("agent chosen in the settings") { Seat(m: m, fit: m.fitting).served().id == service }
         await tap("model")
         await seek("model:y9fz3wqd", 60)
         await capture("acp-models")
         await tap("model:y9fz3wqd")
-        await wait("depths of the model") { m.depths(Seat(m: m).served()).map(\.0) == ["default", "high", "ultra"] }
+        await wait("depths of the model") { m.depths(Seat(m: m, fit: m.fitting).served()).map(\.0) == ["default", "high", "ultra"] }
         await tap("effort:ultra")
-        await wait("chosen agent") { let served = Seat(m: m).served(); return served.id == service && served.model == "y9fz3wqd" && served.effort == "ultra" }
-        Seat(m: m).effort("default")
-        await wait("usual depth") { Seat(m: m).served().effort == "default" }
+        await wait("chosen agent") { let served = Seat(m: m, fit: m.fitting).served(); return served.id == service && served.model == "y9fz3wqd" && served.effort == "ultra" }
+        Seat(m: m, fit: m.fitting).effort("default")
+        await wait("usual depth") { Seat(m: m, fit: m.fitting).served().effort == "default" }
     }
 
     private func agentTalk() async throws -> Talk {
