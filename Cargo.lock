@@ -6509,8 +6509,6 @@ dependencies = [
  "ureq",
  "url",
  "vt100",
- "wasmi",
- "wasmi_wasi",
  "wat",
  "zip",
 ]
@@ -6533,13 +6531,17 @@ version = "0.1.0"
 dependencies = [
  "dirs 5.0.1",
  "extism",
+ "malakt-ai",
  "malakt-core",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "toml 0.8.23",
+ "wasmi",
+ "wasmi_wasi",
  "wasmtime",
+ "wat",
 ]
 
 [[package]]

@@ -1,7 +1,11 @@
+#[cfg(feature = "compiled")]
+mod compiled;
+pub mod interpreted;
+
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use extism::{CurrentPlugin, Function, Manifest as Wasms, PluginBuilder, UserData, Val, Wasm, PTR};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -66,35 +70,29 @@ pub fn outcome(text: &str) -> Result<Outcome, String> {
     })
 }
 
-fn call_tool(
-    plugin: &mut CurrentPlugin,
-    inputs: &[Val],
-    outputs: &mut [Val],
-    data: UserData<CallTool>,
-) -> Result<(), extism::Error> {
-    let input: String = plugin.memory_get_val(&inputs[0])?;
-    let reply = match serde_json::from_str::<Value>(&input) {
-        Ok(request) => match request.get("name").and_then(Value::as_str) {
-            Some(name) => {
-                let args = request.get("args").cloned().unwrap_or_else(|| json!({}));
-                let call = data.get()?;
-                let mut call = call
-                    .lock()
-                    .map_err(|_| extism::Error::msg("call_tool を呼べません"))?;
-                match call(name, &args) {
-                    Ok(text) => {
-                        json!({"ok": serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))})
-                    }
-                    Err(error) => json!({"error": error}),
-                }
-            }
-            None => json!({"error": "call_tool の入力に name がありません"}),
-        },
-        Err(error) => json!({"error": format!("call_tool の入力が JSON ではありません: {error}")}),
+fn answer(call: &mut CallTool, input: &str) -> String {
+    let request = match serde_json::from_str::<Value>(input) {
+        Ok(request) => request,
+        Err(error) => {
+            let why = format!("call_tool の入力が JSON ではありません: {error}");
+            return json!({"error": why}).to_string();
+        }
     };
-    let handle = plugin.memory_new(reply.to_string())?;
-    outputs[0] = plugin.memory_to_val(handle);
-    Ok(())
+    let Some(name) = request["name"].as_str() else {
+        return json!({"error": "call_tool の入力に name がありません"}).to_string();
+    };
+    let args = request.get("args").cloned().unwrap_or_else(|| json!({}));
+    match call(name, &args) {
+        Ok(text) => {
+            json!({"ok": serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))})
+        }
+        Err(error) => json!({"error": error}),
+    }
+    .to_string()
+}
+
+fn missing(export: &str) -> String {
+    format!("プラグインに関数 {export} がありません")
 }
 
 pub fn field_markdown(text: &str) -> Result<Option<String>, String> {
@@ -214,44 +212,15 @@ pub fn call_wasm(
         paused.resume();
         result
     });
-    let wasms = Wasms::new([Wasm::data(wasm)]).with_memory_max(MEMORY_PAGES);
-    let function = Function::new(HOST_CALL_TOOL, [PTR], [PTR], UserData::new(call), call_tool);
-    let builder = PluginBuilder::new(wasms);
-    #[cfg(target_os = "macos")]
-    let builder = {
-        let mut config = wasmtime::Config::new();
-        config.macos_use_mach_ports(false);
-        builder.with_wasmtime_config(config)
-    };
-    let mut plugin = builder
-        .with_wasi(true)
-        .with_cache_disabled()
-        .with_functions([function])
-        .build()
-        .map_err(|e| format!("プラグインを読み込めませんでした: {e}"))?;
-    if !plugin.function_exists(export) {
-        return Err(format!("プラグインに関数 {export} がありません"));
-    }
-    let cancel = plugin.cancel_handle();
-    let watching = budget.clone();
-    let watch = std::thread::Builder::new()
-        .name("plugin timeout".into())
-        .spawn(move || watching.watch(|| cancel.cancel().is_ok()))
-        .map_err(|e| format!("プラグインの時間を測るスレッドを作れませんでした: {e}"))?;
-    budget.resume();
     let input = input.to_string();
-    let result = plugin
-        .call::<&str, &str>(export, &input)
-        .map(str::to_owned)
-        .map_err(|e| format!("{e}"));
-    budget.finish();
-    if watch.join().is_err() {
-        return Err("プラグインの時間を測るスレッドが止まりました".into());
-    }
-    result
+    #[cfg(feature = "compiled")]
+    let run = compiled::call;
+    #[cfg(not(feature = "compiled"))]
+    let run = interpreted::call;
+    run(wasm, export, &input, call, &budget)
 }
 
-struct Budget {
+pub struct Budget {
     limit: Duration,
     state: Mutex<Spent>,
     changed: Condvar,
@@ -273,10 +242,11 @@ impl Spent {
     }
 }
 
+#[cfg(feature = "compiled")]
 const CANCEL_AGAIN: Duration = Duration::from_millis(50);
 
 impl Budget {
-    fn new(limit: Duration) -> Budget {
+    pub fn new(limit: Duration) -> Budget {
         Budget {
             limit,
             state: Mutex::new(Spent::default()),
@@ -302,11 +272,17 @@ impl Budget {
         self.changed.notify_all();
     }
 
+    fn over(&self) -> bool {
+        self.lock().at(Instant::now()) >= self.limit
+    }
+
+    #[cfg(feature = "compiled")]
     fn finish(&self) {
         self.lock().done = true;
         self.changed.notify_all();
     }
 
+    #[cfg(feature = "compiled")]
     fn watch(&self, cancel: impl Fn() -> bool) {
         let mut spent = self.lock();
         loop {
@@ -333,47 +309,57 @@ impl Budget {
     }
 }
 
-pub fn run_here(
+pub enum Asked {
+    Call(String, Value, Sender<Result<String, String>>),
+    Done(Result<String, String>),
+}
+
+pub fn start(
     found: &Found,
     approved: &str,
-    export: &'static str,
+    export: &str,
     input: &Value,
-    mut serve: impl FnMut(&str, &Value) -> Result<String, String>,
-) -> Result<String, String> {
-    enum Msg {
-        Call(
-            String,
-            Value,
-            std::sync::mpsc::Sender<Result<String, String>>,
-        ),
-        Done(Result<String, String>),
-    }
-    let (tx, rx) = std::sync::mpsc::channel::<Msg>();
+) -> Result<Receiver<Asked>, String> {
+    let (tx, rx) = channel();
     let calls = tx.clone();
     let (found, approved, input) = (found.clone(), approved.to_owned(), input.clone());
+    let export = export.to_owned();
     std::thread::Builder::new()
         .name(format!("plugin {}", found.manifest.id))
         .spawn(move || {
             let call: CallTool = Box::new(move |name, args| {
-                let (reply, answer) = std::sync::mpsc::channel();
+                let (reply, answer) = channel();
                 calls
-                    .send(Msg::Call(name.to_owned(), args.clone(), reply))
+                    .send(Asked::Call(name.to_owned(), args.clone(), reply))
                     .map_err(|_| "呼んだ側が止まりました".to_owned())?;
                 answer
                     .recv()
                     .map_err(|_| "呼んだ側が止まりました".to_owned())?
             });
-            let result = run_export(&found, &approved, export, &input, call);
-            let _ = tx.send(Msg::Done(result));
+            let result = run_export(&found, &approved, &export, &input, call);
+            let _ = tx.send(Asked::Done(result));
         })
         .map_err(|e| format!("プラグインを動かすスレッドを作れませんでした: {e}"))?;
+    Ok(rx)
+}
+
+pub const STOPPED: &str = "プラグインが途中で止まりました";
+
+pub fn run_here(
+    found: &Found,
+    approved: &str,
+    export: &str,
+    input: &Value,
+    mut serve: impl FnMut(&str, &Value) -> Result<String, String>,
+) -> Result<String, String> {
+    let asked = start(found, approved, export, input)?;
     loop {
-        match rx.recv() {
-            Ok(Msg::Call(name, args, reply)) => {
+        match asked.recv() {
+            Ok(Asked::Call(name, args, reply)) => {
                 let _ = reply.send(serve(&name, &args));
             }
-            Ok(Msg::Done(result)) => return result,
-            Err(_) => return Err("プラグインが途中で止まりました".into()),
+            Ok(Asked::Done(result)) => return result,
+            Err(_) => return Err(STOPPED.into()),
         }
     }
 }

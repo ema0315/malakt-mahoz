@@ -12,7 +12,6 @@ pub mod pair;
 pub mod pc;
 pub mod plugins;
 pub use malakt_plugins::manifest;
-mod programs;
 mod screen;
 #[cfg(all(unix, not(target_os = "ios")))]
 pub mod shell;

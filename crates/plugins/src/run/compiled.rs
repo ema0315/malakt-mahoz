@@ -1,0 +1,62 @@
+use extism::{CurrentPlugin, Function, Manifest as Wasms, PluginBuilder, UserData, Val, Wasm, PTR};
+
+use super::{answer, Budget, CallTool, HOST_CALL_TOOL, MEMORY_PAGES};
+
+fn call_tool(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    outputs: &mut [Val],
+    data: UserData<CallTool>,
+) -> Result<(), extism::Error> {
+    let input: String = plugin.memory_get_val(&inputs[0])?;
+    let call = data.get()?;
+    let mut call = call
+        .lock()
+        .map_err(|_| extism::Error::msg("call_tool を呼べません"))?;
+    let handle = plugin.memory_new(answer(&mut call, &input))?;
+    outputs[0] = plugin.memory_to_val(handle);
+    Ok(())
+}
+
+pub(super) fn call(
+    wasm: Vec<u8>,
+    export: &str,
+    input: &str,
+    call: CallTool,
+    budget: &std::sync::Arc<Budget>,
+) -> Result<String, String> {
+    let wasms = Wasms::new([Wasm::data(wasm)]).with_memory_max(MEMORY_PAGES);
+    let function = Function::new(HOST_CALL_TOOL, [PTR], [PTR], UserData::new(call), call_tool);
+    let builder = PluginBuilder::new(wasms);
+    #[cfg(target_os = "macos")]
+    let builder = {
+        let mut config = wasmtime::Config::new();
+        config.macos_use_mach_ports(false);
+        builder.with_wasmtime_config(config)
+    };
+    let mut plugin = builder
+        .with_wasi(true)
+        .with_cache_disabled()
+        .with_functions([function])
+        .build()
+        .map_err(|e| format!("プラグインを読み込めませんでした: {e}"))?;
+    if !plugin.function_exists(export) {
+        return Err(super::missing(export));
+    }
+    let cancel = plugin.cancel_handle();
+    let watching = budget.clone();
+    let watch = std::thread::Builder::new()
+        .name("plugin timeout".into())
+        .spawn(move || watching.watch(|| cancel.cancel().is_ok()))
+        .map_err(|e| format!("プラグインの時間を測るスレッドを作れませんでした: {e}"))?;
+    budget.resume();
+    let result = plugin
+        .call::<&str, &str>(export, input)
+        .map(str::to_owned)
+        .map_err(|e| format!("{e}"));
+    budget.finish();
+    if watch.join().is_err() {
+        return Err("プラグインの時間を測るスレッドが止まりました".into());
+    }
+    result
+}

@@ -1,6 +1,6 @@
 # プラグイン
 
-プラグインで、タスクやワークスペースの右クリックのメニューのコマンド、プラグインの設定、タスクの詳細の欄、タスクの一覧の列、アプリの中の AI と MCP のツールを足せます。プラグインは [WebAssembly](https://webassembly.org/)（WASM）で、[Extism](https://extism.org/) の上で動きます。アプリの操作には、MCP やアプリの中の AI と同じツール（[docs/api.md](api.md)）を使います。
+プラグインで、タスクやワークスペースの右クリックのメニューのコマンド、プラグインの設定、タスクの詳細の欄、タスクの一覧の列、アプリの中の AI と MCP のツールを足せます。プラグインは [WebAssembly](https://webassembly.org/)（WASM）で、[Extism](https://extism.org/) の上で動きます。iPhone と Android では、同じプラグインを [wasmi](https://github.com/wasmi-labs/wasmi) で動かします。許可と上限はどの端末でも同じです。アプリの操作には、MCP やアプリの中の AI と同じツール（[docs/api.md](api.md)）を使います。
 
 ![タスクの右クリックのメニューに出た「Markdown でコピー」](images/plugins-task-menu.webp)
 

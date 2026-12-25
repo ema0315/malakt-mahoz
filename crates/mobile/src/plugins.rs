@@ -1,11 +1,14 @@
-mod runtime;
 use crate::manifest::{self, Manifest, Permission, FILE};
 use crate::native::ties;
 use anyhow::{bail, ensure, Context, Error, Result};
 use malakt_core::{Scope, Store, TaskFilter};
 use malakt_plugins::discover::Assets;
+use malakt_plugins::run::outcome;
 use malakt_plugins::shelf::{self, values, values_key, CHANGED};
-use malakt_plugins::{Found, OfferedTool, Plugins, ShelfChange, State};
+use malakt_plugins::{
+    column_values, field_markdown, permit, tool_result, Found, OfferedTool, Plugins, ShelfChange,
+    State, EXPORT_COLUMN, EXPORT_FIELD, EXPORT_TOOL,
+};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -17,20 +20,27 @@ type Values = BTreeMap<String, String>;
 type Files = Vec<(String, Vec<u8>)>;
 const MAX: u64 = 12 * 1024 * 1024;
 
-fn run(s: &mut Store, plugin: &Found, export: &str, input: Value, chat: bool) -> Result<Value> {
-    let Some(ties) = ties() else {
-        let wasm = plugin.code(&plugin.hash).map_err(Error::msg)?;
-        return runtime::run(s, &plugin.manifest, &wasm, export, input, chat);
+fn run(s: &mut Store, plugin: &Found, export: &str, input: Value) -> Result<Value> {
+    let text = match ties() {
+        Some(ties) => ties.run_plugin(s, &plugin.hash, export, &input),
+        None => permit::run_in(s, plugin, &plugin.hash, export, &input),
     };
-    let text = ties.run_plugin(s, &plugin.hash, export, &input);
     let text = text.map_err(Error::msg)?;
-    if text.trim().is_empty() {
-        return Ok(json!({}));
-    }
-    match serde_json::from_str(&text) {
-        Err(_) if export == "tool" => Ok(Value::String(text)),
-        said => Ok(said?),
-    }
+    let said = match export {
+        EXPORT_FIELD => {
+            field_markdown(&text).map(|markdown| json!({"markdown": markdown.unwrap_or_default()}))
+        }
+        EXPORT_COLUMN => column_values(&text).map(|values| json!({"values": values})),
+        EXPORT_TOOL => tool_result(&text)
+            .map(|text| serde_json::from_str(&text).unwrap_or(Value::String(text))),
+        _ => outcome(&text).map(|done| {
+            let parts = [("notice", done.notice), ("copy", done.copy)].into_iter();
+            parts
+                .filter_map(|(key, text)| Some((key.to_owned(), Value::String(text?))))
+                .collect()
+        }),
+    };
+    said.map_err(Error::msg)
 }
 
 fn read(mut file: impl Read, max: u64) -> Result<Vec<u8>> {
@@ -349,7 +359,7 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                         serde_json::from_str(get("args"))?
                     };
                 }
-                let run = |s: &mut Store| run(s, plugin, export, input, false);
+                let run = |s: &mut Store| run(s, plugin, export, input);
                 result = if m.allows(Permission::Write) && matches!(export, "command" | "tool") {
                     run(s)?
                 } else {
@@ -459,13 +469,9 @@ fn cells(
     let mut cells = BTreeMap::new();
     for batch in ids.chunks(48) {
         let input = json!({"column":column,"task_ids":batch,"settings":settings});
-        let out = s.read_only(|s| run(s, plugin, "column", input, false))??;
+        let out = s.read_only(|s| run(s, plugin, EXPORT_COLUMN, input))??;
         for id in batch.iter().filter_map(Value::as_str) {
             if let Some(cell) = out["values"][id].as_str().filter(|c| !c.is_empty()) {
-                ensure!(
-                    cell.chars().count() <= 200,
-                    "列の文字数が上限を超えています"
-                );
                 cells.insert(id.to_owned(), cell.to_owned());
             }
         }
@@ -475,13 +481,8 @@ fn cells(
 
 fn field(s: &mut Store, plugin: &Found, field: &str, id: &str, settings: &Value) -> Result<String> {
     let input = json!({"field":field,"task_id":id,"settings":settings});
-    let out = s.read_only(|s| run(s, plugin, "field", input, false))??;
-    let markdown = out["markdown"].as_str().unwrap_or_default();
-    ensure!(
-        markdown.chars().count() <= 100_000,
-        "フィールドの文字数が上限を超えています"
-    );
-    Ok(markdown.to_owned())
+    let out = s.read_only(|s| run(s, plugin, EXPORT_FIELD, input))??;
+    Ok(out["markdown"].as_str().unwrap_or_default().to_owned())
 }
 
 pub(super) fn details(s: &mut Store, kind: &str, id: &str) -> Result<Value> {
@@ -544,7 +545,7 @@ pub(super) fn invoke(s: &mut Store, name: &str, args: &Value, read_only: bool) -
     ensure!(!read_only || !write, "読み取り専用です");
     let settings = values(s, plugin).map_err(Error::msg)?;
     let input = json!({"tool":tool,"args":args,"settings":settings});
-    let run = |s: &mut Store| run(s, plugin, "tool", input, read_only);
+    let run = |s: &mut Store| run(s, plugin, EXPORT_TOOL, input);
     if write {
         run(s)
     } else {
