@@ -7413,8 +7413,13 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
         );
         malakt_mahoz::usage::set_shell_run(
             Arc::new(move |command: &str, shell: &malakt_ai::shell::Shell| {
-                assert_eq!(command, "agy usage --json");
                 ran.lock().unwrap().push(shell.name());
+                if command == "cursor-agent usage --json" {
+                    return Ok(json!({"status": "planUsage", "period": "monthly",
+                        "usedPercent": 55})
+                    .to_string());
+                }
+                assert_eq!(command, "agy usage --json");
                 Ok(json!({"groups": [{"name": "Gemini Pro", "buckets": [
                     {"window": "weekly", "remaining_fraction": 0.6}]}]})
                 .to_string())
@@ -7474,6 +7479,10 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
         ("Antigravity".into(), None, 40.)
     );
     assert_eq!(ran_in.lock().unwrap().clone(), ["h3nd8wzr"]);
+
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent("acp-cursor"), cx)));
+    assert_eq!(meter(cx, Plan::CursorAgent), ("Cursor".into(), None, 55.));
+    assert_eq!(ran_in.lock().unwrap().clone(), ["h3nd8wzr", "h3nd8wzr"]);
     click(cx, window, "ai-usage");
     assert!(found(cx, window, "ai-context-shell"));
 }

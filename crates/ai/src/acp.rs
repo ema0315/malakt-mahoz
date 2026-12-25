@@ -726,6 +726,60 @@ pub struct Launch {
     pub missing: String,
 }
 
+const SAME_AGENTS: [(&str, &[&str]); 2] = [
+    ("cursor-agent", &["cursor-agent", "agent", "agent-host"]),
+    (
+        "npx -y @xai-official/grok@latest",
+        &["agent-host", "npx -y @xai-official/grok@latest"],
+    ),
+];
+
+fn ways(command: &str) -> Vec<String> {
+    let command = command.trim();
+    SAME_AGENTS
+        .iter()
+        .find_map(|(usual, programs)| {
+            let rest = command.strip_prefix(usual)?;
+            (rest.is_empty() || rest.starts_with(' ')).then(|| {
+                programs
+                    .iter()
+                    .map(|program| format!("{program}{rest}"))
+                    .collect()
+            })
+        })
+        .unwrap_or_else(|| vec![command.to_owned()])
+}
+
+fn agent_spec(command: &str, shell: &Shell, installed: impl Fn(&str) -> bool) -> Spec {
+    let ways = ways(command);
+    let program = |way: &str| command_words(way).into_iter().next().unwrap_or_default();
+    if shell.is_wsl() {
+        let tries: String = match ways.as_slice() {
+            [_] => String::new(),
+            ways => ways
+                .iter()
+                .map(|way| {
+                    format!(
+                        "command -v {} >/dev/null 2>&1 && exec {way}; ",
+                        program(way)
+                    )
+                })
+                .collect(),
+        };
+        return shell.program_spec(&format!("{tries}{}", command.trim()), &[]);
+    }
+    let way = ways
+        .iter()
+        .find(|way| installed(&program(way)))
+        .map_or(command, String::as_str);
+    let mut words = command_words(way).into_iter();
+    Spec::direct(&words.next().unwrap_or_default(), words.collect())
+}
+
+pub fn spec(command: &str, shell: &Shell) -> Spec {
+    agent_spec(command, shell, shell::installed)
+}
+
 pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<Launch, String> {
     let mut words = command_words(command).into_iter();
     let Some(program) = words.next() else {
@@ -737,14 +791,11 @@ pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<La
         "{name} のコマンド {program} が {} に見つかりません。入れるか、シェルを変えてください",
         shell.name()
     );
-    let (mut spec, agent_dir) = if shell.is_wsl() {
-        let text = dir.display().to_string();
-        (
-            shell.program_spec(command.trim(), &[]),
-            PathBuf::from(malakt_term::drop::wsl_path(&text)),
-        )
+    let mut spec = spec(command, shell);
+    let agent_dir = if shell.is_wsl() {
+        PathBuf::from(malakt_term::drop::wsl_path(&dir.display().to_string()))
     } else {
-        (Spec::direct(&program, words.collect()), dir.to_path_buf())
+        dir.to_path_buf()
     };
     spec.keep_stdin = true;
     spec.cwd = Some(dir.to_path_buf());
@@ -1434,6 +1485,42 @@ mod tests {
         assert_eq!(launch.spec.cwd, Some(cwd()));
         assert_eq!(launch.dir, cwd());
         assert!(super::launch("k3vn8rtc", "  ", &cwd(), &here).is_err());
+    }
+
+    #[test]
+    fn cursor_and_grok_build_start_with_the_program_that_is_installed() {
+        let here = Shell::Unix {
+            program: "sh".into(),
+        };
+        let started = |command: &str, installed: &[&str]| {
+            let spec = agent_spec(command, &here, |program| installed.contains(&program));
+            std::iter::once(spec.program)
+                .chain(spec.args)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let cursor = "cursor-agent acp";
+        assert_eq!(started(cursor, &["cursor-agent", "agent"]), cursor);
+        assert_eq!(started(cursor, &["agent", "agent-host"]), "agent acp");
+        assert_eq!(started(cursor, &["agent-host"]), "agent-host acp");
+        assert_eq!(started(cursor, &[]), cursor);
+        let grok = "npx -y @xai-official/grok@latest agent stdio";
+        assert_eq!(
+            started(grok, &["agent-host", "npx"]),
+            "agent-host agent stdio"
+        );
+        assert_eq!(started(grok, &["npx"]), grok);
+        assert_eq!(started("k3vn8rtc acp", &["agent"]), "k3vn8rtc acp");
+        let wsl = Shell::Wsl {
+            distro: "q7xk2mvp".into(),
+        };
+        assert_eq!(
+            agent_spec(grok, &wsl, |_| false).env[0].1,
+            format!(
+                "command -v agent-host >/dev/null 2>&1 && exec agent-host agent stdio; \
+                 command -v npx >/dev/null 2>&1 && exec {grok}; {grok}"
+            )
+        );
     }
 
     #[test]
