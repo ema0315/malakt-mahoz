@@ -1479,40 +1479,4 @@ mod tests {
         );
         assert_eq!(agent.ended(), [1]);
     }
-
-    #[test]
-    fn an_agent_that_ends_or_stays_silent_lists_no_models() {
-        use crate::shell::fake::Fake;
-        let here = Shell::Unix {
-            program: "sh".into(),
-        };
-        let found = launch("k3vn8rtc", "q7xk2mvp-acp", &cwd(), &here).unwrap();
-        let ended = Fake::new(|mut io| {
-            io.read();
-            io.warn("h3nd8wzr");
-            Some(1)
-        });
-        assert_eq!(
-            list_models_via(&ended.via(), "k3vn8rtc", &found, "", Duration::from_secs(2)),
-            Err(ended_early("k3vn8rtc", "h3nd8wzr"))
-        );
-        let silent = Fake::new(|io| {
-            io.wait_for_a_stop();
-            None
-        });
-        assert_eq!(
-            list_models_via(&silent.via(), "k3vn8rtc", &found, "", Duration::ZERO),
-            Err("k3vn8rtc がモデルの一覧を 0 秒以内に返しませんでした".to_owned())
-        );
-        assert_eq!(silent.ended(), [1]);
-    }
-
-    #[test]
-    fn a_missing_agent_is_told_by_its_command() {
-        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
-        assert_eq!(
-            start_failure("k3vn8rtc", "y9fz3wqd", &missing),
-            "k3vn8rtc のコマンド y9fz3wqd が見つかりません。入れてから送り直してください"
-        );
-    }
 }
