@@ -126,6 +126,10 @@ impl<P> Queue<P> {
         }
     }
 
+    pub fn renumber(&mut self, said: Said<P>) -> Said<P> {
+        self.said(&said.text, said.body)
+    }
+
     pub fn send(&mut self, text: &str, body: P, has_files: bool, bot: Bot) -> Sent<P> {
         if bot == Bot::Idle {
             return Sent::Start(self.said(text, body));
