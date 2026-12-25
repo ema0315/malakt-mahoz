@@ -3804,6 +3804,20 @@ open class NativeTest : Screens() {
         until { m.talk(m.base.text("mainBotId")).seat.served().id == "local" }
     }
 
+    @Test fun theAiPromoOffersTheAgentsOfThePc() {
+        knowPc()
+        assertTrue(promoted())
+        await("ai-promo-acp-claude")
+        until { Seat(m).served().id == "acp-codex" }
+        fun top(id: String) = ui.onNodeWithTag("ai-promo-$id").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(top("acp-codex") < top("acp-claude") && top("acp-claude") < top("local"))
+        capture("ai-promo-agents")
+        tap("ai-promo-acp-claude")
+        until { Seat(m).served().id == "acp-claude" }
+        tap("ai-promo-open")
+        until { m.window.place.kind == "bot" && m.talk(m.base.text("mainBotId")).seat.served().id == "acp-claude" }
+    }
+
     private fun hidePromo(on: Boolean) {
         change("hide_ai_promo", "on" to on)
         until { m.base.optBoolean("aiPromoHidden") == on }

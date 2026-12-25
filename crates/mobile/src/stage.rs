@@ -434,6 +434,9 @@ fn knobs(fast: bool, window: &str) -> Value {
 }
 
 fn agent(line: Line, ask: Value) {
+    if ask["here"] == true {
+        return line.answer(&ask, Ok(json!({"agents": ["acp-codex", "acp-claude"]})));
+    }
     let levels = json!(["high", "ultra"]);
     if ask["prompt"].is_null() {
         let answer = json!({"current": "default", "efforts": [], "models": [

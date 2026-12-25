@@ -56,6 +56,9 @@ pub enum Own {
     Acp {
         values: Values,
     },
+    AgentsHere {
+        values: Values,
+    },
     ModelParam {
         provider: String,
         model: String,
@@ -152,6 +155,7 @@ impl Own {
             Self::Models { values } => seat::menu(chat::services::models(&values)?, false),
             Self::LocalServers { values } => chat::services::servers(s, &values)?,
             Self::Acp { values } => seat::menu(chat::agent::models(s, &values)?, true),
+            Self::AgentsHere { values } => chat::agent::here(s, &values)?,
             Self::ModelParam {
                 provider,
                 model,

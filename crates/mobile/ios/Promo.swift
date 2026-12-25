@@ -19,6 +19,7 @@ private struct Promo: View {
     @ObservedObject var m: Mobile
     let layer: DialogLayer
     @Environment(\.look) private var look
+    @State private var agents: [String] = []
 
     var body: some View {
         let _ = look
@@ -27,8 +28,8 @@ private struct Promo: View {
                 Icon("bot", size: s(8), tint: C.primary)
                 Quiet("ボットがタスクの追加・管理・更新をしてくれます。", size: Size.SM)
             }
-            if let local = m.services().first(where: { $0.selfID == "local" }) {
-                PickRow(tag: "ai-promo-local", label: m.called(local), on: picked, badge: local.text("badge"), mark: local.text("mark")) { Seat(m: m).service("local") }
+            ForEach(offered, id: \.selfID) { row in
+                PickRow(tag: "ai-promo-\(row.selfID)", label: m.called(row), on: picked == row.selfID, badge: row.text("badge"), mark: row.text("mark")) { Seat(m: m).service(row.selfID) }
             }
             Foot {
                 Btn("二度と表示しない", tag: "ai-promo-never") {
@@ -37,14 +38,28 @@ private struct Promo: View {
                 }
                 Btn("キャンセル", tag: "ai-promo-cancel") { m.layers.close(layer) }
                 Btn("botsを開く", "bot", fill: .primary, tag: "ai-promo-open") {
-                    let local = picked
+                    let chosen = picked
                     m.layers.close(layer)
                     m.openChat("")
-                    if local { Seat(m: m, talk: m.talk(m.base.text("mainBotId"))).service("local") }
+                    let seat = Seat(m: m, talk: m.talk(m.base.text("mainBotId")))
+                    if chosen == "local" || agents.contains(chosen) && seat.served().id != chosen { seat.service(chosen) }
                 }
             }
         }
+        .task { await find() }
     }
 
-    private var picked: Bool { Seat(m: m).served().id == "local" }
+    private var picked: String { Seat(m: m).served().id }
+
+    private var offered: [Record] {
+        let services = m.services()
+        return (agents + ["local"]).compactMap { id in services.first { $0.selfID == id } }
+    }
+
+    private func find() async {
+        guard let said = try? await m.send(native("agents_here", ["values": ["pcSecret": m.pcSecret()] as Record])), !Task.isCancelled else { return }
+        agents = said["agents"] as? [String] ?? []
+        let untouched = m.standard.isEmpty && m.wanted.isEmpty && m.base.obj("seats").obj("bots").isEmpty
+        if untouched, let first = agents.first { Seat(m: m).service(first) }
+    }
 }

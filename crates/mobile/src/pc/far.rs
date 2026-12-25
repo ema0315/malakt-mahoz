@@ -506,8 +506,8 @@ fn ours(ask: &Value) -> bool {
             is("act") == "put" && ask["kind"] == "settings" && whose::key(is("key")) == Whose::Phone
         }
         _ => match is("action") {
-            "models" | "local_servers" | "acp" | "model_param" | "account" | "gh" | "shell"
-            | "tui" | "page_menu" => true,
+            "models" | "local_servers" | "acp" | "agents_here" | "model_param" | "account"
+            | "gh" | "shell" | "tui" | "page_menu" => true,
             "job" => matches!(is("command"), "release" | "release_auto" | "github"),
             _ => false,
         },
