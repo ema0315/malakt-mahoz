@@ -2,6 +2,7 @@ package app.malakt.mobile
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
@@ -221,10 +222,12 @@ class Browsing(app: Context) {
         web.evaluateJavascript(script, null)
     }
 
-    suspend fun save(place: suspend (String, String) -> Uri): String {
+    suspend fun save(m: Mobile, place: suspend (String, String) -> Uri): String {
         val url = offer ?: return ""
         val cookie = if (signed && sameSite(page, url)) CookieManager.getInstance().getCookie(url) else null
         busy = true
+        val profile = m.profile
+        val id = m.fetched.run(profile, "start", "url" to url, "name" to URLUtil.guessFileName(url, null, null))
         try {
             return withContext(Dispatchers.IO) {
                 val link = URL(url).openConnection() as HttpsURLConnection
@@ -237,13 +240,22 @@ class Browsing(app: Context) {
                     val type = link.contentType?.substringBefore(';')?.trim().orEmpty().ifEmpty { "application/octet-stream" }
                     val name = URLUtil.guessFileName(url, link.getHeaderField("Content-Disposition"), type)
                     val to = place(name, type)
-                    link.inputStream.use { from -> checkNotNull(app.contentResolver.openOutputStream(to, "wt")).use { from.copyTo(it) } }
-                    name
+                    val size = link.inputStream.use { from -> checkNotNull(app.contentResolver.openOutputStream(to, "wt")).use { from.copyTo(it) } }
+                    Saved(name, to, size)
                 } finally { link.disconnect() }
-            }.also { offer = null }
+            }.let { saved ->
+                m.fetched.run(profile, "done", "id" to id, "name" to saved.name, "size" to saved.size, "place" to saved.place.toString())
+                offer = null
+                saved.name
+            }
+        } catch (failure: Exception) {
+            m.fetched.run(profile, "failed", "id" to id, "why" to (failure.message ?: "ダウンロードできませんでした"))
+            throw failure
         } finally { busy = false }
     }
 }
+
+private class Saved(val name: String, val place: Uri, val size: Long)
 
 private fun folder(context: Context, tree: Uri, sub: String): Uri {
     val root = DocumentsContract.getTreeDocumentId(tree)
@@ -270,7 +282,10 @@ fun BrowserPage(m: Mobile, window: Window) {
         browsing.watch(notices)
     }
     val pick = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) m.run { m.say("${browsing.save { _, _ -> uri }} を保存しました") }
+        if (uri != null) m.run {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            m.say("${browsing.save(m) { _, _ -> uri }} を保存しました")
+        }
     }
     fun save() {
         val url = browsing.offer ?: return
@@ -278,7 +293,7 @@ fun BrowserPage(m: Mobile, window: Window) {
         val tree = m.prefs.getString("downloads.${m.profile}", null)
         if (jobs.optBoolean("ask", true) || tree.isNullOrEmpty()) pick.launch(URLUtil.guessFileName(url, null, null))
         else m.run {
-            val name = browsing.save { name, type ->
+            val name = browsing.save(m) { name, type ->
                 DocumentsContract.createDocument(context.contentResolver, folder(context, Uri.parse(tree), jobs.text("folder")), type, name) ?: error("ファイルを作成できませんでした")
             }
             m.say("$name を保存しました")
@@ -298,6 +313,7 @@ fun BrowserPage(m: Mobile, window: Window) {
                 manager.clearFocus()
             }
             Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = "ブラウザで開く", tag = "browser-external", enabled = browsing.page != null) { browsing.page?.let(m::browse) }
+            FetchedButton(m)
             Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "操作", tag = "browser-menu", enabled = browsing.page != null, place = { at ->
                 m.run {
                     val translation = m.send(native("page_menu", "url" to browsing.page.orEmpty()))

@@ -42,13 +42,13 @@ pub(super) fn whole(
 }
 
 fn joined(said: String, more: &str) -> String {
-    if work::asked(more).is_some() {
+    if let Some(call) = work::asked(more) {
         if let Some(at) = unfinished_call(&said) {
             let words = said[..at].trim_end();
-            return if words.is_empty() {
-                more.to_owned()
-            } else {
-                format!("{words}\n{more}")
+            let beside = format!("{words}\n{more}");
+            return match work::asked(&beside) {
+                Some(found) if found == call && !words.is_empty() => beside,
+                _ => more.to_owned(),
             };
         }
     }
@@ -56,7 +56,11 @@ fn joined(said: String, more: &str) -> String {
 }
 
 fn unfinished_call(text: &str) -> Option<usize> {
-    let opens = |at: &usize| text[*at..].starts_with('{');
+    let fenced = |at: usize| text[..at].trim_end().ends_with("```json");
+    let opens = |at: &usize| {
+        let line = &text[*at..];
+        line.starts_with('{') || line.trim_start().starts_with('{') && fenced(*at)
+    };
     let lines = text.match_indices('\n').map(|(at, _)| at + 1);
     let at = std::iter::once(0).chain(lines).rfind(opens)?;
     let mut values = serde_json::Deserializer::from_str(&text[at..]).into_iter::<Value>();
@@ -87,6 +91,10 @@ mod tests {
             format!("{example}\n{call}")
         );
         assert_eq!(joined(format!("```json\n{head}"), &call), call);
+        assert_eq!(joined(format!("```json\n  {head}"), &call), call);
+        let other = json!({"tool":"k3vn8rtc","args":{}});
+        let shown = format!("```json\n{other}\n```\n{head}");
+        assert_eq!(work::asked(&joined(shown, &call)), work::asked(&call));
         assert_eq!(joined("名前は".into(), "まだ無い。"), "名前はまだ無い。");
     }
 }

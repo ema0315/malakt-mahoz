@@ -110,6 +110,8 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         for (other in m.talks.values) if (other.key == key) other.pick = other.picked()
     }
 
+    private var minds = emptyList<JSONObject>()
+
     private fun settlePick() {
         own?.let { m.prefs.edit().putString(it, pick.toString()).apply() }
     }
@@ -170,6 +172,21 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         edits.forEach(::rewritten)
         if (!running) pick = picked()
         m.askMind(m.mindKey(bot, id))
+    }
+
+    fun forget() {
+        if (held || thread != null || editing != null || edits.isNotEmpty() || later.isNotEmpty() || routine.isNotEmpty()) return
+        if (form?.rows("history").isNullOrEmpty()) return
+        turn++
+        hearing?.cancel()
+        val from = shelf
+        form = null
+        rows = emptyList()
+        steps = emptyList()
+        output = ""
+        sent = ""
+        sentFiles = emptyList()
+        if (shelf != from) shelves.remove(from)?.let { put(it.toList(), true) }
     }
 
     fun react(at: Int, emoji: String) {
@@ -290,6 +307,20 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         deliver(text, files.mapNotNull { it.part }.also { shelves.remove(shelf) })
     }
 
+    fun absorb(text: String) {
+        if (listOf("task/", "workspace/", "comment/").none { "malakt-mahoz://$it" in text }) return
+        m.run {
+            val said = m.read(screen("carried", "text" to text))
+            if (m.drafts[draft] != text || said.rows("about").isEmpty()) return@run
+            m.drafts[draft] = said.text("rest")
+            hold(said)
+        }
+    }
+
+    fun hold(said: JSONObject) {
+        for (one in said.rows("about")) if (about.none { it.text("url") == one.text("url") }) about.add(one)
+    }
+
     private fun deliver(text: String, parts: List<JSONObject>) {
         val links = about.joinToString(" ") { "[${it.text("title")}](${it.text("url")})" }
         val message = listOf(links, text.trim()).filter { it.isNotEmpty() }.joinToString("\n")
@@ -377,7 +408,17 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         if (later.isNotEmpty()) later.removeAt(0).let { deliver(it.text, it.files) }
     }
 
+    private fun sit() {
+        for (mind in minds) {
+            if (mind.has("provider")) seat.service(mind.text("provider"))
+            if (mind.has("model")) seat.model(mind.text("model"))
+            if (mind.has("effort")) seat.effort(mind.text("effort"))
+        }
+        minds = emptyList()
+    }
+
     private fun settled(target: String) {
+        if (target == m.profile) sit()
         if (fault.isNotEmpty() || target != m.profile || m.locked) giveBack(target) else if (missed.isNotEmpty()) {
             catchUp()
             settled(target)
@@ -654,7 +695,9 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         read()
         if ("\"ticket\"" in output) history.lastOrNull { it.text("kind") == "tools" }?.let { opened.add(it.optInt("at")) }
         m.load()
-        done.optJSONObject("go")?.let { to -> home()?.let { m.go(to, it) } }
+        for (to in done.rows("goes")) {
+            if (to.text("go") == "mind") minds = minds + to else home()?.let { m.go(to, it) }
+        }
         for (job in done.rows("jobs")) m.arrange(job.text("id"), job.optBoolean("comment"))
     }
 }
@@ -724,11 +767,11 @@ fun Mobile.runRoutine(bot: String, routine: String, workspace: String) {
 fun Mobile.askAbout(task: JSONObject) {
     val own = base.text("mainBotId")
     openChat(own)
-    talk(own).about.apply {
-        clear()
-        add(json("title" to task.text("title"), "url" to task.text("url")))
-    }
+    talk(own).about.clear()
+    carry(task.text("url"), own)
 }
+
+fun Mobile.carry(link: String, own: String) = run { talk(own).hold(read(screen("carried", "text" to link))) }
 
 fun Mobile.deleteChat(row: JSONObject) = layers.confirm("会話を消す", "「${row.text("title")}」を消します。元に戻せません。", "消す") {
     run {

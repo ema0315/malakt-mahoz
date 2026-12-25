@@ -194,6 +194,7 @@ struct Pointer {
     override var working: Bool { !gone && fault.isEmpty && (link.state != "refused" && link.state != "open" || terminal == nil) }
     override var title: String { row?.text("name") ?? (called.isEmpty ? m.remote.name(pc) : called) }
     override var operable: Bool { terminal != nil }
+    override var lasts: Bool { terminal != nil }
     override func more() -> Pane { Far(m, pc, shell: shell) }
 
     private var row: Record? { terminal.flatMap { id in link.terminals?.first { $0.int("id") == id } } }

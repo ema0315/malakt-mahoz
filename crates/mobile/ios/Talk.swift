@@ -113,6 +113,8 @@ struct Branch: Equatable {
         for talk in m.talks.values where talk.key == key { talk.pick = talk.picked() }
     }
 
+    private var minds: [Record] = []
+
     private func settlePick() {
         if let own { m.prefs.set(line(pick), forKey: own) }
     }
@@ -176,6 +178,20 @@ struct Branch: Equatable {
         edits.forEach(rewritten)
         if !running { pick = picked() }
         m.askMind(m.mindKey(bot, id))
+    }
+
+    func forget() {
+        guard !held, !busy, thread == nil, editing == nil, edits.isEmpty, later.isEmpty, routine.isEmpty, !(form?.rows("history").isEmpty ?? true) else { return }
+        turn += 1
+        hearing?.cancel()
+        let from = shelf
+        form = nil
+        rows = []
+        steps = []
+        output = ""
+        sent = ""
+        sentFiles = []
+        carryFiles(from)
     }
 
     private func carryFiles(_ from: String) {
@@ -313,6 +329,20 @@ struct Branch: Equatable {
         deliver(text, parts)
     }
 
+    func absorb(_ text: String) {
+        guard ["task/", "workspace/", "comment/"].contains(where: { text.contains("malakt-mahoz://" + $0) }) else { return }
+        m.run { [self] in
+            let said = try await m.read(screen("carried", ["text": text]))
+            guard m.drafts[draft] == text, !said.rows("about").isEmpty else { return }
+            m.drafts[draft] = said.text("rest")
+            hold(about: said.rows("about"))
+        }
+    }
+
+    func hold(about more: [Record]) { about += more.filter { one in !about.contains { $0.text("url") == one.text("url") } } }
+
+    func drop(_ one: Record) { about.removeAll { $0.text("url") == one.text("url") } }
+
     private func deliver(_ text: String, _ parts: [Record]) {
         let links = about.map { "[\($0.text("title"))](\($0.text("url")))" }.joined(separator: " ")
         let message = [links, text.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "\n")
@@ -365,7 +395,17 @@ struct Branch: Equatable {
         putBack(left)
     }
 
+    private func sit() {
+        for mind in minds {
+            if mind.has("provider") { seat.service(mind.text("provider")) }
+            if mind.has("model") { seat.model(mind.text("model")) }
+            if mind.has("effort") { seat.effort(mind.text("effort")) }
+        }
+        minds = []
+    }
+
     private func settled(_ target: String) {
+        if target == m.profile { sit() }
         if !fault.isEmpty || target != m.profile || m.locked { giveBack(target) } else if !missed.isEmpty { catchUp(); settled(target) } else if pending != nil { offer() } else if !edits.isEmpty { sendEdit() } else { sendNext() }
     }
 
@@ -706,7 +746,9 @@ struct Branch: Equatable {
         try await read()
         if output.contains("\"ticket\""), let last = history.last(where: { $0.text("kind") == "tools" }) { opened.append(last.int("at")) }
         try await m.load()
-        if let next = done.maybe("go"), let holder { m.go(next, holder) }
+        for next in done.rows("goes") {
+            if next.text("go") == "mind" { minds.append(next) } else if let holder { m.go(next, holder) }
+        }
         for job in done.rows("jobs") { m.arrange(job.selfID, comment: job.flag("comment")) }
     }
 }
@@ -788,7 +830,15 @@ extension Mobile {
     func askAbout(_ task: Record) {
         let own = base.text("mainBotId")
         openChat(own)
-        talk(own).about = [["title": task.text("title"), "url": task.text("url")]]
+        talk(own).about = []
+        carry(task.text("url"), own)
+    }
+
+    func carry(_ link: String, _ own: String) {
+        run { [self] in
+            let said = try await read(screen("carried", ["text": link]))
+            talk(own).hold(about: said.rows("about"))
+        }
     }
 
     func deleteChat(_ row: Record) {

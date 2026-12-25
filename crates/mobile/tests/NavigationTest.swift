@@ -547,6 +547,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("list")
         await seek("task:" + task)
         if let page = longest { slide(page) { top, _ in top } }
+        await tap("comments:" + task)
+        await wait("newest comment from the list") { m.window.task == task && !m.window.comment.isEmpty }
+        await tap("detail-close")
+        await hold("due:" + task)
+        await tap("menu:この列を隠す")
+        await wait("hidden column") { !shows("due:" + task) && shows("status:" + task) }
+        try await act("column", ["id": "due", "hidden": false])
+        await seek("due:" + task)
         await enter("list-search", "生れた")
         await wait("typed search") { m.window.query(space).text("q") == "生れた" && typed("list-search") == "生れた" }
         await seek("task:" + part)
@@ -1035,6 +1043,20 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("notice:" + notice)
         await wait("task of the notice") { m.window.task == late && m.shell.int("unread") == 0 }
         await tap("detail-close")
+        check(Alerts.presents("news.\(key).\(notice)").contains(.banner) && Alerts.presents("alert.\(key).clock-1").isEmpty, "banners in front")
+        guard let told = Alerts.told("news.\(key).\(notice)") else { throw Failure("told notice") }
+        m.opens(told.profile, told.id)
+        await wait("task of the pressed notification") { m.window.task == late }
+        await tap("detail-close")
+        m.verified(true)
+        m.lock()
+        m.opens(told.profile, told.id)
+        await pause(0.5)
+        check(m.locked && m.window.task.isEmpty, "pressed notification behind the lock")
+        m.verified()
+        await wait("task of the notification after the lock") { !m.locked && m.window.task == late }
+        m.verified(false)
+        await tap("detail-close")
     }
 
     private func artifacts() async throws {
@@ -1156,7 +1178,41 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("pane:0")
         check(shell.panes.map { ($0 as? Console)?.input } == ["", "k92cvb"], "input of each pane")
         await capture("terminal")
-        shell.close(1)
+        await hold("pane:1")
+        await tap("menu:新しいグループに追加")
+        m.naming = ""
+        guard let group = shell.strip.groups.first?.int("id") else { throw Failure("group of terminals") }
+        await hold("pane:0")
+        await tap("menu:グループに追加")
+        await tap("menu:グループ 1")
+        check(shell.strip.groups.first?.strings("tabs").count == 2, "terminals in a group")
+        await capture("terminal-group")
+        await hold("pane:0")
+        await tap("menu:グループから外す")
+        check(shell.strip.groups.first?.strings("tabs").count == 1, "terminal out of the group")
+        let inside = shell.strip.groups.first?.strings("tabs") ?? []
+        await tap("group:\(group)")
+        check(!inside.contains(shell.pane.id) && shell.strip.hides(inside.first ?? ""), "folded group")
+        await tap("group:\(group)")
+        await hold("group:\(group)")
+        await tap("menu:グループを解除")
+        check(shell.strip.groups.isEmpty && shell.panes.count == 2, "group let go")
+        let typed = shell.panes.firstIndex { ($0 as? Console)?.input == "k92cvb" } ?? 1
+        let waiting = shell.panes[typed]
+        await hold("pane:\(typed)")
+        await tap("menu:新しいグループに追加")
+        m.naming = ""
+        await hold("group:\(shell.strip.groups.first?.int("id") ?? 0)")
+        await tap("menu:グループを閉じる")
+        check(shell.panes.count == 1 && shell.background.contains { $0 === waiting }, "closed terminal in the background")
+        await tap("pane-background")
+        await capture("terminal-background")
+        await tap("background:0")
+        check(shell.pane === waiting && shell.background.isEmpty, "terminal back from the background")
+        shell.close(shell.index)
+        await tap("pane-background")
+        await tap("background-end:0")
+        check(shell.background.isEmpty && shell.panes.count == 1, "ended terminal")
         await tap("terminal-menu")
         await tap("menu:画面を消す")
         await wait("cleared terminal") { shell.console.parts.isEmpty && button("terminal-menu") == nil }
@@ -1194,6 +1250,21 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await enter("browser-find", "名前")
         await wait("found words") { !web.missing }
         await tap("browser-find-close")
+        for name in ["k92c.bin", "w3p8.bin"] {
+            let id = m.fetched.run(m.profile, ["fetched": "start", "url": "https://q7xk2mvp.example/k92c", "name": name])
+            m.fetched.run(m.profile, ["fetched": "done", "id": id, "name": name, "size": 2048, "place": ""])
+        }
+        await tap("downloads")
+        await capture("downloads")
+        await tap("download-remove:1")
+        check(m.fetched.shown(m.profile).rows("rows").map { $0.text("name") } == ["w3p8.bin"], "removed download")
+        await tap("downloads-settings")
+        await seek("download-folder")
+        await tap("dialog-close")
+        await tap("downloads")
+        await tap("downloads-clear")
+        check(!m.fetched.has(m.profile), "cleared downloads")
+        m.layers.closeMenus()
     }
 
     private func clocks() async throws {
@@ -1414,8 +1485,25 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.closeWindow(m.active)
         await wait("window of the bot") { m.window === asked }
         await capture("moved")
+        try await arranging()
         try m.connections.choose(key, m.services(), before)
         try await m.load()
+    }
+
+    private func arranging() async throws {
+        m.window.go(Place("bot", bot))
+        let talk = m.talk(bot)
+        await wait("bot page for a narrowed list") { talk.form != nil }
+        await pause(1)
+        await tap("新しいチャット")
+        await wait("new chat for a narrowed list") { talk.form != nil && talk.history.isEmpty }
+        await enter("message", "ニャーニャー泣いて")
+        await tap("送信")
+        await wait("dialog the bot opened", 60) { !talk.running && !m.layers.stack.isEmpty }
+        check(m.window.place.kind == "list" && m.window.query(m.window.place.id).int("priority") == 1, "list the bot narrowed")
+        check(talk.served().model == "xn3v7k", "model the bot chose")
+        talk.choose(["service": nil, "model": nil, "effort": nil])
+        m.layers.clear()
     }
 
     private func reacting() async throws {
@@ -2669,13 +2757,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.lock()
         await wait("locked") { m.locked && m.layers.stack.isEmpty && shows("unlock") }
         await wait("content gone behind the lock", 2) { button("メニュー") == nil && button("detail-close") == nil && field("composer") == nil }
+        check(m.shell.isEmpty && m.base.isEmpty && m.minds.isEmpty, "names forgotten behind the lock")
+        check(!m.talks.values.contains { !$0.held && $0.thread == nil && $0.editing == nil && $0.routine.isEmpty && $0.later.isEmpty && !$0.history.isEmpty }, "still chats forgotten behind the lock")
         check(Mobile().locked, "lock of the next start")
         await capture("lock")
         check(await !answers(server, shut), "key kept out while locked")
         check(await answers(server, open), "key allowed while locked")
         let film = Film { [self] in [button("unlock") == nil ? 0 : 1, button("メニュー") == nil ? 0 : 1] }
         m.verified()
-        await wait("unlocked") { !m.locked && m.window.task == task && typed("composer") == "k92cvb" }
+        await wait("unlocked") { !m.locked && m.window.task == task && typed("composer") == "k92cvb" && !m.shell.isEmpty && !m.base.isEmpty }
         await wait("lock faded away") { button("unlock") == nil }
         film.stop()
         check(film.frames.contains([1, 1]), "lock fades over the screen behind it")

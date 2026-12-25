@@ -30,7 +30,7 @@ fun Mobile.choices(rows: List<JSONObject>, set: (JSONObject) -> Unit = {}): List
     Choice(
         row.text("name"), row.text("icon"),
         checked = if (row.has("checked")) row.optBoolean("checked") else null,
-        kind = row.text("kind"), danger = deletes,
+        kind = row.text("kind"), tint = row.text("tint").ifEmpty { null }?.let(::hex), danger = deletes,
         menu = if (row.has("menu")) choices(row.rows("menu"), set) else null,
     ) {
         row.optJSONObject("act")?.let { act(it) { done -> made(it.text("act"), done) } }
@@ -66,6 +66,12 @@ fun Mobile.go(to: JSONObject, window: Window = this.window) {
         "rules" -> automation("rule", to.text("workspace"))
         "routines" -> automation("routine", to.text("workspace"))
         "schedules" -> automation("schedule", to.text("workspace"))
+        "carry" -> {
+            window.menu = false
+            val own = if (window.place.kind == "bot") window.place.id else base.text("mainBotId")
+            if (window.place.kind != "bot") openChat(own)
+            carry(to.text("text"), own)
+        }
         "chat" -> openChat(to.text("bot"), id, to.text("workspace"))
         "bot" -> if (to.optBoolean("here")) window.swap(Place("bot", id)) else window.go(Place("bot", id))
         "read_pr" -> readPr(id)
@@ -76,10 +82,31 @@ fun Mobile.go(to: JSONObject, window: Window = this.window) {
         "home" -> window.go(Place("home"))
         "close_task" -> window.task = ""
         "list" -> window.go(Place("list", to.text("scope")))
+        "arrange" -> window.arrange(to.obj("set"), if (to.isNull("mine")) null else to.optBoolean("mine"))
+        "dialog" -> openDialog(to.text("name"), id, window)
+        "lock" -> if (lockEnabled) lock() else fail("ロックが有効ではありません")
+        "lock_switch" -> if (lockEnabled != to.optBoolean("on")) switching = to.optBoolean("on")
+        "app_icon" -> wear()
+        "approve_plugin" -> askPlugin(id)
         "artifact" -> window.go(Place("artifact", id))
         "url" -> browse(to.text("url"))
         "pomodoro" -> window.go(Place("pomodoro"))
         "timer" -> window.go(Place("timer"))
+    }
+}
+
+private fun Mobile.openDialog(name: String, id: String, window: Window) {
+    when (name) {
+        "people" -> settings("People")
+        "customize" -> settings()
+        "lock" -> settings("Security")
+        "notices" -> notices()
+        "keys" -> keys()
+        "artifacts" -> artifacts()
+        "workspace_settings" -> spaceSettings(id)
+        "workspace_icon" -> spaceIcon(id)
+        "ticket" -> tickets(id)
+        "history" -> id.ifEmpty { window.task }.let { if (it.isEmpty()) fail("変更履歴は、タスクを開いているときに出せます") else history(it) }
     }
 }
 

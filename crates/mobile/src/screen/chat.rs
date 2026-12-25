@@ -2,7 +2,7 @@ use anyhow::Result;
 use malakt_core::{
     artifact::Kind,
     bots::{AiBot, BubbleLook, Speaker},
-    now_ms,
+    carried, now_ms,
     palette::Color,
     view::{
         chat_elapsed_label, chat_time_break, file_icon, format_chat_time, thread_replies_label,
@@ -27,6 +27,31 @@ pub struct Talk {
 struct Branch {
     chat: Id,
     at: usize,
+}
+
+pub fn carried(ctx: &Ctx<'_>, text: &str) -> Value {
+    let found = carried::find(ctx.s, text);
+    let about: Vec<Value> = found
+        .iter()
+        .map(|one| {
+            let look = match one.kind {
+                carried::Kind::Task => json!({"icon":"list-todo","drop":"タスクを外す"}),
+                carried::Kind::Workspace => {
+                    let mut look = ctx.space(&one.id).map_or(json!({}), super::space_look);
+                    look["drop"] = json!("ワークスペースを外す");
+                    look
+                }
+                carried::Kind::Comment => {
+                    json!({"icon":"message-square","drop":"コメントを外す"})
+                }
+            };
+            json!({
+                "title":one.name,"url":one.url(),"icon":look["icon"],"tint":look["tint"],
+                "drop":look["drop"]
+            })
+        })
+        .collect();
+    json!({"about":about,"rest":carried::without(text, &found)})
 }
 
 pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {

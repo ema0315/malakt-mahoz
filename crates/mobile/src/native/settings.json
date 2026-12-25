@@ -135,7 +135,7 @@
       {"id": "AlertTimed", "name": "時刻つきの期限", "look": "chips", "words": "期限 通知 リマインダー 分前 時間前"},
       {"id": "AlertDate", "name": "日付だけの期限", "look": "chips", "words": "期限 通知 リマインダー 当日 前日"},
       {"id": "AlertHour", "name": "日付だけの期限の時刻", "look": "chips", "words": "期限 通知 時刻"},
-      {"id": "Reminders", "name": "期限の通知を予約", "look": "alerts", "words": "リマインダー 期限 通知"}
+      {"id": "Reminders", "name": "端末の通知", "look": "alerts", "words": "リマインダー 期限 通知 予約 コメント bot"}
     ]},
     {"id": "DoneNotices", "name": "ほかの人の完了", "icon": "check-check", "rows": [
       {"id": "DoneOn", "name": "完了を知らせる", "look": "switch", "words": "完了 通知 担当者 完了チケット"},

@@ -65,6 +65,27 @@ class Alerts : BroadcastReceiver() {
     companion object {
         const val USUAL = "usual"
 
+        fun tell(context: Context, profile: String, rows: List<JSONObject>) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (rows.isEmpty() || !manager.areNotificationsEnabled()) return
+            manager.createNotificationChannel(NotificationChannel("news", "新しい通知", NotificationManager.IMPORTANCE_DEFAULT))
+            for (row in rows) {
+                val place = Uri.Builder().scheme("malakt").authority("notice").appendPath(profile).appendPath(row.text("id")).build()
+                val front = Intent(context, Main::class.java).setData(place)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                val open = PendingIntent.getActivity(context, 0, front, PendingIntent.FLAG_IMMUTABLE)
+                val notice = Notification.Builder(context, "news").setContentTitle(row.text("title")).setContentText(row.text("body"))
+                    .setSmallIcon(R.drawable.icon).setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE).build()
+                manager.notify("$profile.${row.text("id")}", 0, notice)
+            }
+        }
+
+        fun told(intent: Intent?): Pair<String, String>? {
+            val at = intent?.data?.takeIf { it.scheme == "malakt" && it.authority == "notice" }?.pathSegments ?: return null
+            return if (at.size == 2) at[0] to at[1] else null
+        }
+
         fun sounds(context: Context, profile: String) = File(context.filesDir, "alerts/$profile")
 
         private fun intent(context: Context, id: String) =

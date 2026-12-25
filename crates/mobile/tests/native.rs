@@ -912,6 +912,93 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
 }
 
 #[test]
+fn a_new_notice_is_told_once_unless_it_is_open_or_rings_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("h4kq2z");
+    let mut m = Client::open(&path).unwrap();
+    let mut s = Store::open(&path).unwrap();
+    let task = save(&mut m, "task", None, json!({"title":"ov2n7j"}));
+    let news = |m: &mut Client, more: Value| {
+        let mut ask = json!({"action":"news"});
+        ask.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let said = send(m, ask);
+        said["news"].as_array().unwrap().clone()
+    };
+    let mut comment = |chat: &str, text: &str| {
+        s.add_bot_comment_notice(text, "f4tm8y", chat, text, &task)
+            .unwrap();
+    };
+    comment("c7hx", "w1rb");
+    assert!(news(&mut m, json!({})).is_empty());
+    comment("c7hx", "w2rb");
+    let told = news(&mut m, json!({"open":["q5zn"]}));
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        (&told[0]["title"], &told[0]["body"]),
+        (&json!("w2rb"), &json!("f4tm8y"))
+    );
+    assert!(news(&mut m, json!({})).is_empty());
+    for (n, open) in [&task, "c7hx"].into_iter().enumerate() {
+        comment("c7hx", &format!("w3rb{n}"));
+        assert!(news(&mut m, json!({"open":[open]})).is_empty());
+    }
+    comment("c7hx", "w4rb");
+    assert!(news(&mut m, json!({"quiet":true})).is_empty());
+    let due = malakt_core::view::now();
+    save(&mut m, "task", None, json!({"title":"z6qp3n","due":due}));
+    let sweep = json!({"op":"act","act":"sweep"}).to_string();
+    assert!(!m.call(&sweep).contains("error"));
+    assert!(news(&mut m, json!({})).is_empty());
+    put(&mut m, "settings", "", json!({"LockedNotices":"hidden"}));
+    comment("c7hx", "w5rb");
+    let told = news(&mut m, json!({}));
+    assert_eq!(told[0]["title"], "新しい通知があります");
+    assert!(!json!(told).to_string().contains("f4tm8y"));
+}
+
+#[test]
+fn a_ticket_used_by_someone_else_is_told_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("n8dv5w")).unwrap();
+    send(&mut m, json!({"action":"news"}));
+    let task = save(&mut m, "task", None, json!({"title":"ov2n7j"}));
+    let mut act =
+        |ask: Value| -> Value { serde_json::from_str(&m.call(&ask.to_string())).unwrap() };
+    let person = act(json!({"op":"act","act":"new_person","id":task}));
+    let made = act(json!({"op":"act","act":"issue_ticket","id":task,"person":person["id"]}));
+    let line = format!("redeem {} --message k3vp", made["secret"].as_str().unwrap());
+    send(&mut m, json!({"action":"console","line":line}));
+    let told = send(&mut m, json!({"action":"news"}));
+    assert!(told["news"][0]["title"]
+        .as_str()
+        .unwrap()
+        .contains("ov2n7j"));
+}
+
+#[test]
+fn the_lock_forgets_the_undo_history_and_keeps_the_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v7mk3d");
+    let path = path.to_str().unwrap();
+    let ask = |request: Value| -> Value {
+        serde_json::from_str(&malakt_mobile::request(path, &request.to_string())).unwrap()
+    };
+    let add =
+        |title: &str| ask(json!({"op":"act","act":"add_task","scope":"unfiled","title":title}));
+    let undo = json!({"op":"act","act":"undo"});
+    add("ov2n7j");
+    add("z6qp3n");
+    assert_eq!(ask(undo.clone())["undone"], true);
+    assert_eq!(ask(json!({"forget":path})), json!({}));
+    assert_eq!(ask(undo)["undone"], false);
+    let left = ask(json!({"op":"native","action":"home"}));
+    assert_eq!(left["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(left["tasks"][0]["title"], "ov2n7j");
+}
+
+#[test]
 fn device_notifications_follow_the_profile_and_respect_title_privacy() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = Client::open(dir.path().join("z3un9v")).unwrap();

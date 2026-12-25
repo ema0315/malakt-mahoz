@@ -5487,7 +5487,7 @@ impl MainView {
             let view = cx.entity().downgrade();
             let id = notice.id.clone();
             let title = match shown {
-                Some(lock::LockedNotices::Hidden) => "新しい通知があります".to_owned(),
+                Some(lock::LockedNotices::Hidden) => malakt_core::notice::HIDDEN_NOTICE.to_owned(),
                 _ => notice.headline(),
             };
             let mut note = gpui_kit::component::notification::Notification::new()
@@ -6848,116 +6848,12 @@ pub const PANEL_MIN: f32 = 400.;
 pub const PANEL_MAX: f32 = 1600.;
 const PANEL_WIDTH_SETTING: &str = "panel.width";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Column {
-    Status,
-    Priority,
-    Assignee,
-    Due,
-    Updated,
-    Estimate,
-    Elapsed,
-    LastComment,
-    Comments,
-}
-
-impl Column {
-    pub const ALL: [Column; 9] = [
-        Column::Status,
-        Column::Priority,
-        Column::Assignee,
-        Column::Due,
-        Column::Updated,
-        Column::LastComment,
-        Column::Comments,
-        Column::Estimate,
-        Column::Elapsed,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Column::Status => "状態",
-            Column::Priority => "優先度",
-            Column::Assignee => "担当",
-            Column::Due => "期限",
-            Column::Updated => "更新",
-            Column::Estimate => "予想工数",
-            Column::Elapsed => "所要時間",
-            Column::LastComment => "最後のコメント",
-            Column::Comments => "コメント数",
-        }
-    }
-
-    fn key(self) -> &'static str {
-        match self {
-            Column::Status => "status",
-            Column::Priority => "priority",
-            Column::Assignee => "assignee",
-            Column::Due => "due",
-            Column::Updated => "updated",
-            Column::Estimate => "estimate",
-            Column::Elapsed => "elapsed",
-            Column::LastComment => "last_comment",
-            Column::Comments => "comments",
-        }
-    }
-
-    pub fn default_width(self) -> f32 {
-        match self {
-            Column::Status => 96.,
-            Column::Priority => 84.,
-            Column::Assignee => 160.,
-            Column::Due => 150.,
-            Column::Updated => 84.,
-            Column::Estimate => 96.,
-            Column::Elapsed => 96.,
-            Column::LastComment => 240.,
-            Column::Comments => 84.,
-        }
-    }
-
-    pub fn hidden_at_first(self) -> bool {
-        matches!(
-            self,
-            Column::Estimate | Column::Elapsed | Column::LastComment
-        )
-    }
-
-    pub fn sort(self) -> view::Sort {
-        match self {
-            Column::Status => view::Sort::Status,
-            Column::Priority => view::Sort::Priority,
-            Column::Assignee => view::Sort::Assignee,
-            Column::Due => view::Sort::Due,
-            Column::Updated => view::Sort::Updated,
-            Column::Estimate => view::Sort::Estimate,
-            Column::Elapsed => view::Sort::Elapsed,
-            Column::LastComment => view::Sort::LastComment,
-            Column::Comments => view::Sort::Comments,
-        }
-    }
-}
+use malakt_core::columns::{format_columns, parse_columns, COLUMNS_SETTING};
+pub use malakt_core::columns::{Column, TableColumn, COLUMN_MAX, COLUMN_MIN};
 
 pub const TITLE_MIN: f32 = 140.;
 const COLUMN_GAP: f32 = 12.;
 const TABLE_FIXED: f32 = 48. + 2. + 24. + 24.;
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct TableColumn {
-    pub column: Column,
-    pub width: f32,
-    pub hidden: bool,
-}
-
-impl TableColumn {
-    fn new(column: Column) -> Self {
-        TableColumn {
-            column,
-            width: column.default_width(),
-            hidden: column.hidden_at_first(),
-        }
-    }
-}
 
 pub(crate) fn due_format_items(
     mut menu: PopupMenu,
@@ -7037,57 +6933,6 @@ pub struct ColumnDrag {
     pub start_x: f32,
     pub moved: bool,
     pub over: Option<Column>,
-}
-
-pub const COLUMN_MIN: f32 = 56.;
-pub const COLUMN_MAX: f32 = 480.;
-const COLUMNS_SETTING: &str = "table.columns";
-
-fn format_columns(columns: &[TableColumn]) -> String {
-    columns
-        .iter()
-        .map(|c| {
-            let hidden = if c.hidden { "-" } else { "" };
-            format!("{hidden}{}:{}", c.column.key(), c.width)
-        })
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-fn parse_columns(saved: &str) -> Vec<TableColumn> {
-    let mut columns: Vec<TableColumn> = Vec::new();
-    for part in saved.split(',') {
-        let (hidden, part) = match part.strip_prefix('-') {
-            Some(rest) => (true, rest),
-            None => (false, part),
-        };
-        let (key, width) = part.split_once(':').unwrap_or((part, ""));
-        let Some(column) = Column::ALL.into_iter().find(|c| c.key() == key) else {
-            continue;
-        };
-        if columns.iter().any(|c| c.column == column) {
-            continue;
-        }
-        columns.push(TableColumn {
-            column,
-            width: width
-                .parse::<f32>()
-                .map_or(column.default_width(), |w| w.clamp(COLUMN_MIN, COLUMN_MAX)),
-            hidden,
-        });
-    }
-    for (i, column) in Column::ALL.into_iter().enumerate() {
-        if columns.iter().any(|c| c.column == column) {
-            continue;
-        }
-        let at = Column::ALL[..i]
-            .iter()
-            .rev()
-            .find_map(|prev| columns.iter().position(|c| c.column == *prev))
-            .map_or(0, |at| at + 1);
-        columns.insert(at, TableColumn::new(column));
-    }
-    columns
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -7388,22 +7233,6 @@ fn image_format(name: &str) -> Option<gpui_kit::ImageFormat> {
 #[cfg(test)]
 mod tests {
     use super::{build_tree, HashSet, Id, TreeRow, Workspace};
-
-    #[test]
-    fn columns_added_later_go_where_they_belong() {
-        use super::{format_columns, parse_columns, Column};
-        let old =
-            "updated:84,status:116,priority:84,-assignee:160,due:150,-estimate:96,-elapsed:96";
-        let columns = parse_columns(old);
-        assert_eq!(
-            format_columns(&columns),
-            "updated:84,-last_comment:240,comments:84,status:116,priority:84,-assignee:160,\
-             due:150,-estimate:96,-elapsed:96"
-        );
-        assert_eq!(parse_columns(&format_columns(&columns)), columns);
-        let fresh: Vec<Column> = parse_columns("").into_iter().map(|c| c.column).collect();
-        assert_eq!(fresh, Column::ALL);
-    }
 
     #[test]
     fn every_workspace_icon_is_bundled() {

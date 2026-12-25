@@ -43,12 +43,6 @@ const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
     ("workspace_settings", "task_defaults"),
 ];
 
-const NOT_ON_THE_PHONE_YET: &[&str] = &[
-    "forget_in_memory",
-    "mark_notices_delivered",
-    "undelivered_notices",
-];
-
 fn sources(dir: &Path, out: &mut String) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -102,7 +96,6 @@ fn what_the_desktop_does_with_the_data_is_done_on_the_phone() {
         BROWSER_EXTENSIONS,
         SETTINGS_OF_OLD_DESKTOP_VERSIONS,
         NOT_SHOWN_ON_THE_DESKTOP,
-        NOT_ON_THE_PHONE_YET,
     ]
     .concat()
     .into_iter()

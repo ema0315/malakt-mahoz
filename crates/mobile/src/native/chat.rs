@@ -1129,7 +1129,13 @@ impl Given<'_> {
         } else if crate::manifest::split_tool_name(name).is_some() {
             crate::plugins::invoke(s, name, &args, true)?
         } else if app_tools::reads(name) {
-            app_tools::read(s, name, &args)?
+            let mut now = app_tools::read(s, name, &args)?;
+            if name == "get_ai_settings" {
+                for key in ["provider", "model", "effort"] {
+                    now[key] = json!(self.values.get(key));
+                }
+            }
+            now
         } else {
             s.read_only(|s| crate::data_tools::execute(s, name, &args))??
         }))
@@ -1460,6 +1466,9 @@ fn respond(
     let routine = original["routine"].as_str();
     let mut messages = Vec::new();
     let mut asked = v["message"].clone();
+    for one in malakt_core::carried::find(s, &v["message"]) {
+        asked.push_str(&tools::carried_context(s, &one).map_err(anyhow::Error::msg)?);
+    }
     if v["include"] == "true" {
         let app = tools::app_prompt_with(crate::data_tools::known);
         let told = format!("{app}{}", tools::bot_prompt(&actor));

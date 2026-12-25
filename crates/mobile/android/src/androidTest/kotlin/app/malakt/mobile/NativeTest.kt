@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.app.Instrumentation
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -305,6 +307,134 @@ open class NativeTest {
         ui.onAllNodesWithText(CAT).onFirst().assertExists()
     }
 
+    private fun hold(tag: String) {
+        ui.onNodeWithTag(tag).performTouchInput { longClick() }
+        ui.waitForIdle()
+    }
+
+    @Test fun terminalsAreGatheredInAGroupAndClosedTogether() {
+        on { window.go(Place("terminal")) }
+        tap("pane-add")
+        tap("pane-add")
+        val terminal = m.window.terminal
+        val (first, second, third) = terminal.panes.map { it.id }
+        hold("pane:0")
+        tap("menu:新しいグループに追加")
+        name("k7vq2m")
+        assertEquals("k7vq2m", terminal.strip.groups.single().text("name"))
+        hold("pane:2")
+        tap("menu:グループに追加")
+        tap("menu:k7vq2m")
+        assertEquals(listOf(first, third, second), terminal.panes.map { it.id })
+        assertEquals(third, terminal.pane.id)
+        capture("terminal-group")
+        val group = terminal.strip.groups.single().getInt("id")
+        hold("group:$group")
+        tap("menu:色")
+        tap("menu:青緑")
+        assertEquals("teal", terminal.strip.groups.single().text("color"))
+        tap("group:$group")
+        assertEquals(second, terminal.pane.id)
+        ui.onNodeWithTag("pane:0").assertDoesNotExist()
+        ui.onNodeWithTag("group-count:$group", useUnmergedTree = true).assertExists()
+        capture("terminal-group-folded")
+        on { shortcut(keyText("次のターミナル")) }
+        assertEquals(second, terminal.pane.id)
+        tap("group:$group")
+        hold("pane:0")
+        tap("menu:グループから外す")
+        assertEquals(listOf(third), terminal.strip.groups.single().strings("tabs"))
+        hold("group:$group")
+        tap("menu:グループを閉じる")
+        assertEquals(setOf(first, second), terminal.panes.map { it.id }.toSet())
+        assertTrue(terminal.strip.groups.isEmpty())
+        hold("pane:0")
+        tap("menu:新しいグループに追加")
+        name("w3p8zd")
+        hold("group:1")
+        tap("menu:グループを解除")
+        assertTrue(terminal.strip.groups.isEmpty() && terminal.panes.size == 2)
+    }
+
+    @Test fun aClosedTerminalWaitsInTheBackground() {
+        on { window.go(Place("terminal")) }
+        ui.onNodeWithTag("pane-background").assertDoesNotExist()
+        type("terminal-input", "tasks")
+        tap("terminal-run")
+        val terminal = m.window.terminal
+        until { !terminal.console.busy }
+        val kept = terminal.pane
+        tap("pane-add")
+        tap("pane-close:0")
+        assertEquals(listOf(kept), terminal.background.toList())
+        tap("pane-background")
+        capture("terminal-background")
+        tap("background:0")
+        assertTrue(terminal.pane === kept && terminal.background.isEmpty())
+        tap("pane-close:1")
+        tap("pane-background")
+        tap("background-end:0")
+        assertTrue(terminal.background.isEmpty() && terminal.panes.size == 1)
+        ui.onNodeWithTag("pane-background").assertDoesNotExist()
+    }
+
+    @Test fun browserTabsKeepTheirGroupAfterTheAppIsOpenedAgain() {
+        on {
+            window.go(Place("browser"))
+            addWindow(Place("browser"))
+            addWindow(Place("timer"))
+        }
+        hold("tab:2")
+        ui.onNodeWithTag("menu:新しいグループに追加").assertDoesNotExist()
+        on { layers.closeMenus() }
+        hold("tab:0")
+        tap("menu:新しいグループに追加")
+        name("k7vq2m")
+        on { strip.run(json("strip" to "join", "tab" to windows[1].key, "group" to 1)) }
+        capture("browser-group")
+        ui.runOnUiThread {
+            val again = Mobile(app)
+            val group = again.strip.groups.single()
+            assertEquals("k7vq2m", group.text("name"))
+            assertEquals(again.windows.take(2).map { it.key }, group.strings("tabs"))
+        }
+        hold("group:1")
+        tap("menu:グループを閉じる")
+        assertEquals(listOf("timer"), m.windows.map { it.place.kind })
+    }
+
+    @Test fun downloadsAreListedRemovedAndCleared() {
+        on { window.go(Place("browser")) }
+        ui.onNodeWithTag("downloads").assertDoesNotExist()
+        val file = written("k92c.txt") { it.write(NAMELESS.toByteArray()) }
+        val url = "https://q7xk2mvp.example/k92c"
+        on {
+            for (name in listOf("k92c.txt", "w3p8.txt", "m4x7.txt")) {
+                val id = fetched.run(profile, "start", "url" to url, "name" to name)
+                if (name != "m4x7.txt") fetched.run(profile, "done", "id" to id, "name" to name, "size" to 2048, "place" to if (id == 1) file.toString() else "content://q7xk2mvp.example/w3p8")
+                else fetched.run(profile, "failed", "id" to id, "why" to NAMELESS)
+            }
+        }
+        tap("downloads")
+        until { ui.onAllNodesWithText("ファイルが見つかりません", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        ui.onAllNodesWithText(NAMELESS, useUnmergedTree = true).onFirst().assertIsDisplayed()
+        capture("downloads")
+        hold("download:3")
+        tap("menu:リンクをコピー")
+        ui.runOnUiThread { assertEquals(url, m.clipboard()) }
+        tap("downloads")
+        tap("download-remove:2")
+        assertEquals(listOf(3, 1), m.fetched.items(m.profile).map { it.getInt("id") })
+        assertEquals(m.fetched.items(m.profile).size, Fetched(m.prefs).items(m.profile).size)
+        tap("downloads-settings")
+        await("download-folder")
+        tap("dialog-close")
+        tap("downloads")
+        tap("downloads-clear")
+        assertTrue(m.fetched.items(m.profile).isEmpty())
+        app.contentResolver.openInputStream(file)!!.use { assertEquals(NAMELESS, it.readBytes().decodeToString()) }
+    }
+
     @Test fun theSearchFieldNarrowsTheList() {
         write(CAT)
         write(NAMELESS)
@@ -441,6 +571,67 @@ open class NativeTest {
         tap("pick-all")
         capture("pick-all")
         assertEquals(ask(screen("list", "scope" to "all")).strings("visible").toSet(), m.window.picked.toSet())
+    }
+
+    @Test fun aColumnIsHiddenFromItsCellAndTheNewestCommentOpensFromTheList() {
+        val task = write(CAT)
+        val comment = change("comment", "id" to task, "body" to NAMELESS).text("id")
+        on { window.go(Place("list", "all")) }
+        reach("due:$task").performTouchInput { longClick() }
+        await("menu:この列を隠す")
+        capture("column-menu")
+        tap("menu:この列を隠す")
+        until { !shown("due:$task") }
+        assertTrue(shown("status:$task"))
+        ui.onNodeWithTag("comments:$task").assertContentDescriptionEquals("最新のコメントを開く")
+        tap("comments:$task")
+        until { m.window.task == task && m.window.comment == comment }
+        ui.onAllNodesWithText(NAMELESS).onFirst().assertExists()
+        tap("detail-close")
+        if (!shown("filter:sort")) tap("filters")
+        tap("filter:sort")
+        tap("menu:列")
+        tap("menu:期限")
+        until { shown("due:$task") }
+    }
+
+    @Test fun theOrderToTheAiOfARepeatedTaskIsRemoved() {
+        val task = write(CAT)
+        change("date", "id" to task, "field" to "due", "value" to "2030-01-07")
+        val menu = ask(screen("menu", "of" to "repeat", "id" to task)).rows("items")
+        val rule = menu.first { it.has("act") && !it.optBoolean("checked") }.obj("act")
+        change("repeat", "id" to task, "rule" to rule.obj("rule"))
+        change("repeat_ai", "id" to task, "text" to NAMELESS)
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        reach("p-repeat_ai-remove").assertContentDescriptionEquals("AI への指示を外す")
+        capture("repeat-ai")
+        tap("p-repeat_ai-remove")
+        until { ask(screen("task", "id" to task)).rows("props").first { it.text("id") == "repeat_ai" }.text("text").isEmpty() }
+        until { !shown("p-repeat_ai-remove") }
+    }
+
+    @Test fun aWorkspaceAndACommentAreAttachedToAMessageAndRemoved() {
+        val space = change("new_workspace").text("id")
+        val task = write(CAT)
+        val comment = "malakt-mahoz://comment/" + change("comment", "id" to task, "body" to NAMELESS).text("id")
+        val place = "malakt-mahoz://workspace/$space"
+        val menu = ask(screen("menu", "of" to "workspace", "id" to space)).rows("items")
+        on { go(menu.first { it.text("name") == "AI bot に添える" }.obj("go")) }
+        await("drop:$place")
+        type("message", "q7xk2m $comment")
+        await("drop:$comment")
+        val talk = m.talk(m.base.text("mainBotId"))
+        assertEquals("q7xk2m", m.drafts[talk.draft])
+        capture("attached")
+        ui.onNodeWithTag("drop:$place").assertContentDescriptionEquals("ワークスペースを外す")
+        ui.onNodeWithTag("drop:$comment").assertContentDescriptionEquals("コメントを外す")
+        tap("drop:$place")
+        tap("drop:$comment")
+        until { talk.about.isEmpty() }
+        ui.onNodeWithTag("bot-pill").assertContentDescriptionEquals("bot を選ぶ")
     }
 
     @Test fun whatWasUndoneIsDoneAgainFromTheMenu() {
@@ -1316,6 +1507,33 @@ open class NativeTest {
         capture("offer-after")
     }
 
+    @Test fun aBotNarrowsTheListOpensADialogAndChangesItsModel() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        say(bot, "ニャーニャー泣いて")
+        until { m.layers.open && !talk.running }
+        assertEquals("", talk.fault)
+        assertEquals(Place("list", "all"), m.window.place)
+        assertEquals(1, m.window.query("all").getInt("priority"))
+        assertEquals("xn3v7k", talk.served().model)
+        capture("bot-dialog")
+        on { layers.clear() }
+    }
+
+    @Test fun aPluginTheBotTurnsOnWaitsForTheUser() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, "薄暗い")
+        await("plugin-approve")
+        val on = { ask(native("plugin", "command" to "list", "values" to json())).rows("packages").first { it.text("id") == "bundled" }.optBoolean("enabled") }
+        assertFalse(on())
+        tap("plugin-approve")
+        until { on() }
+    }
+
     @Test fun aBotMovesOnlyTheWindowItWasAskedIn() {
         answering("offer")
         val bot = m.base.text("mainBotId")
@@ -1915,6 +2133,23 @@ open class NativeTest {
         unlock()
     }
 
+    @Test fun theLockForgetsWhatWasReadAndTheUnlockReadsItAgain() {
+        val task = write(CAT)
+        on {
+            window.go(Place("bot", base.text("mainBotId")))
+            window.task = task
+        }
+        assertTrue(m.shell.length() > 0 && m.base.length() > 0)
+        locks(true)
+        on { lock() }
+        assertEquals(0, m.shell.length() + m.base.length() + m.minds.size)
+        unlock()
+        until { m.shell.length() > 0 && m.base.length() > 0 }
+        assertEquals(task, m.window.task)
+        assertEquals(CAT, ask(screen("task", "id" to task)).text("title"))
+        assertEquals(false, ask(edit("undo")).optBoolean("undone"))
+    }
+
     @Test fun oneUnlockOpensEveryProfile() {
         on { addProfile() }
         val other = m.profile
@@ -1948,6 +2183,31 @@ open class NativeTest {
         on { selectProfile(mine) }
         until { m.profile == mine && m.drafts[left] == CAT }
         assertEquals(NAMELESS, m.drafts[other])
+    }
+
+    @Test fun aNewNoticeRingsOnTheDeviceAndOpensItsTask() {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        runner.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        on { schedule(true) }
+        val task = write(CAT)
+        val person = change("new_person", "id" to task).text("id")
+        val ticket = ask(edit("issue_ticket", "id" to task, "person" to person)).text("secret")
+        ask(native("console", "line" to "redeem $ticket --message $NAMELESS"))
+        on { renew() }
+        val lead = "$mine."
+        val told = { manager.activeNotifications.filter { it.tag.orEmpty().startsWith(lead) } }
+        until { told().size == 1 }
+        assertTrue(CAT in told().single().notification.extras.getString(Notification.EXTRA_TITLE).orEmpty())
+        val id = told().single().tag.removePrefix(lead)
+        val pressed = Intent().setData(Uri.parse("malakt://notice/$mine/$id"))
+        val (profile, notice) = Alerts.told(pressed)!!
+        locks(true)
+        on { lock() }
+        on { opens(profile, notice) }
+        assertEquals("", m.window.task)
+        unlock()
+        until { m.window.task == task && m.shell.optInt("unread") == 0 }
+        manager.cancelAll()
     }
 
     @Test fun dueTasksHaveAlarmsWhileTheyAreOn() {
