@@ -1,6 +1,5 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui_kit::component::button::{Button, Fade};
 use gpui_kit::component::ActiveTheme;
@@ -175,7 +174,7 @@ fn wash(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, cx| {
             let hovered = hitbox.is_hovered(window);
-            let now = Instant::now();
+            let now = cx.background_executor().now();
             let spot = ((f32::from(bounds.origin.x) as i64 as u64) << 32)
                 ^ (f32::from(bounds.origin.y) as i64 as u64 & 0xffff_ffff);
             let name = match kind {

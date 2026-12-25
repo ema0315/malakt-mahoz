@@ -81,9 +81,11 @@ fn a_long_prompt_reaches(cli: Cli, shell: &Shell) {
     let prompt = "q7xk2mvp".repeat(20_000);
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("k3vn8rtc.cmd");
+    let received = dir.path().join("w5t2n6");
+    let url = received.display().to_string().replace('\\', "/");
     std::fs::write(
         &program,
-        "@echo off\r\npowershell -NoProfile -NonInteractive -Command \"[Console]::In.ReadToEnd().Length\"\r\n",
+        format!("@echo off\r\ncurl.exe -sS -T - \"file:///{url}\"\r\n"),
     )
     .unwrap();
     let mut long = run(cli, true);
@@ -106,12 +108,13 @@ fn a_long_prompt_reaches(cli: Cli, shell: &Shell) {
             malakt_ai::shell::Event::Stderr(line) => out.push(line),
         }
     }
-    let length: usize = out
-        .iter()
-        .rev()
-        .find_map(|line| line.trim().parse().ok())
-        .unwrap_or_else(|| panic!("{cli:?} {shell:?} {out:?}"));
-    assert!(length >= prompt.len(), "{cli:?} {shell:?} {length}");
+    let received = std::fs::read(received).unwrap();
+    let received = String::from_utf8_lossy(&received);
+    assert!(
+        received.contains(&prompt),
+        "{cli:?} {shell:?} {} {out:?}",
+        received.len()
+    );
 }
 
 #[cfg(windows)]
