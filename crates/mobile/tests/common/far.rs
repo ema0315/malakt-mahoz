@@ -4,7 +4,7 @@ use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
 use malakt_link::{key_text, Key, Keys};
 use serde_json::{json, Value};
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ const DEVICE: &str = "h3n07f";
 #[derive(Default)]
 pub(crate) struct Front {
     pub removed: AtomicBool,
+    pub knocks: AtomicUsize,
     pub hold: AtomicBool,
     pub forgets: AtomicBool,
     pub silent: AtomicBool,
@@ -25,6 +26,7 @@ pub(crate) struct Front {
 
 impl Desk for Front {
     fn device(&self, _: &Key) -> Option<String> {
+        self.knocks.fetch_add(1, Ordering::SeqCst);
         let known = !self.removed.load(Ordering::SeqCst);
         known.then(|| DEVICE.to_owned())
     }

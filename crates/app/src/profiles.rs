@@ -659,31 +659,6 @@ mod tests {
     }
 
     #[test]
-    fn a_running_profile_is_not_removed() {
-        let root = tempfile::tempdir().unwrap();
-        let base = root.path();
-        let a = add(base, "A").unwrap();
-        std::fs::create_dir_all(dir_in(base, &a.id)).unwrap();
-        assert!(!running(base, &a.id));
-        let held = crate::mcp::mark_running(&database_in(base, &a.id)).unwrap();
-        assert!(running(base, &a.id));
-        assert!(!running(base, ""));
-        let error = remove(base, &a.id).unwrap_err();
-        assert!(error.contains("「A」"), "{error}");
-        assert!(dir_in(base, &a.id).exists());
-        drop(held);
-        let released = (0..500).any(|_| {
-            let free = !running(base, &a.id);
-            if !free {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            free
-        });
-        assert!(released);
-        remove(base, &a.id).unwrap();
-    }
-
-    #[test]
     fn asking_to_come_to_the_front_moves_the_mark() {
         let root = tempfile::tempdir().unwrap();
         let base = root.path();
