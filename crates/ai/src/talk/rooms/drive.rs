@@ -388,7 +388,15 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     room.keep(chat, &*inner.store);
     let goes_on = inner.start_next(room, chat);
     if room.rests() {
-        room.errand = None;
+        let errand = room.errand.take();
+        if errand.is_some_and(|errand| errand.unlisted) {
+            let ended = match &done {
+                Ok(()) => Ok(()),
+                Err(Halt::Failed(why)) => Err(why.clone()),
+                Err(Halt::Stopped) => Err(STOPPED.to_owned()),
+            };
+            inner.host.ended(chat, ended);
+        }
     }
     inner.touched(room);
     let branch = match goes_on || room.queue.waits() > 0 {
@@ -430,11 +438,22 @@ fn result(room: &Room, chat: &str, ms: i64) -> Value {
 
 impl Seat {
     fn screen(&self, rooms: &All) -> Option<String> {
-        let origin = |chat: &String| {
-            let origin = rooms.get(chat)?.asker()?;
-            rooms.contains_key(origin).then(|| origin.clone())
+        let askers = open(&self.inner.askers);
+        let origin = |chat: &str| match rooms.get(chat).and_then(|room| room.branch.as_ref()) {
+            Some((origin, _)) => rooms.contains_key(origin).then(|| origin.clone()),
+            None => {
+                let asker = askers.get(chat)?;
+                rooms.get(asker)?.run.as_ref().map(|_| asker.clone())
+            }
         };
-        std::iter::successors(origin(&self.chat), origin).last()
+        let mut passed = vec![self.chat.clone()];
+        while let Some(next) = passed.last().and_then(|chat| origin(chat)) {
+            if passed.contains(&next) {
+                break;
+            }
+            passed.push(next);
+        }
+        passed.split_off(1).pop()
     }
 
     fn change<T>(&self, act: impl FnOnce(&mut Room) -> T) -> Option<T> {

@@ -6421,6 +6421,7 @@ dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
  "if-addrs",
+ "malakt-core",
  "polling",
  "serde_json",
  "sha2 0.10.9",
@@ -6458,6 +6459,7 @@ dependencies = [
  "malakt-passkey",
  "malakt-plugins",
  "malakt-reminders",
+ "malakt-screens",
  "malakt-term",
  "malakt-update",
  "objc2 0.6.5",
@@ -6502,7 +6504,6 @@ dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
  "httparse",
- "if-addrs",
  "image",
  "jni 0.21.1",
  "libc",
@@ -6511,6 +6512,7 @@ dependencies = [
  "malakt-core",
  "malakt-link",
  "malakt-plugins",
+ "malakt-screens",
  "p12-keystore",
  "rustix 1.1.6",
  "rustls",
@@ -6518,12 +6520,9 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shlex",
- "snow",
  "tempfile",
- "toml 0.8.23",
  "ureq",
  "url",
- "vt100",
  "wat",
  "zip",
 ]
@@ -6568,6 +6567,30 @@ dependencies = [
  "objc2-event-kit",
  "objc2-foundation 0.3.2",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "malakt-screens"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "image",
+ "malakt-ai",
+ "malakt-caldav",
+ "malakt-core",
+ "malakt-link",
+ "malakt-plugins",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "shlex",
+ "tempfile",
+ "ureq",
+ "url",
+ "vt100",
+ "wat",
+ "zip",
 ]
 
 [[package]]

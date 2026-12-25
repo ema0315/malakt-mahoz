@@ -1,107 +1,14 @@
 use super::{Result, Values};
-use crate::native::seat::usual_depths;
 use anyhow::{bail, ensure, Context};
-use malakt_ai::provider::{self, Access, Effort, Endpoint, Provider, Wire};
+use malakt_ai::provider::{self, Effort, Endpoint, Provider, Wire};
 use malakt_ai::{local, reach, reply};
+use malakt_screens::native::{
+    pcs::{self, Pc},
+    services::{endpoint, options, CLAUDE, PC},
+};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
-
-pub(super) const CLAUDE: &str = "https://api.anthropic.com/v1/messages";
-const API: &str = "https://api.openai.com/v1/chat/completions";
-
-fn endpoint(p: Provider) -> String {
-    match p {
-        Provider::ChatGpt => crate::account::RESPONSES_URL.to_owned(),
-        Provider::OpenAi => API.to_owned(),
-        Provider::Claude => CLAUDE.to_owned(),
-        Provider::OpenCode | Provider::OpenCodeGo => p.catalog_url().unwrap_or_default().to_owned(),
-        p if p.runs_cli() => super::agent::PC.to_owned(),
-        Provider::Compat(c) => format!("{}/chat/completions", c.base),
-        _ => String::new(),
-    }
-}
-
-pub(in crate::native) fn listed(s: &malakt_core::Store) -> Result<Value> {
-    Ok(catalog(&super::agent::added(s)?))
-}
-
-pub(crate) fn catalog(added: &[crate::pc::Agent]) -> Value {
-    let mut rows = Vec::new();
-    for access in Access::ALL {
-        for p in Provider::ALL.into_iter().filter(|p| p.access() == access) {
-            let kind = match p {
-                Provider::ChatGpt => "plan",
-                Provider::Local => "local",
-                p if p.runs_cli() => "agent",
-                _ => "api",
-            };
-            let default = if p.runs_cli() {
-                "default"
-            } else {
-                p.default_model()
-            };
-            let offers = p.supports_effort() || p.runs_cli();
-            rows.push(json!({"id":p.as_str(),"name":p.label(),"short":p.short_label(),"badge":access.badge(),"group":access.group(),"kind":kind,
-                "url":endpoint(p),"model":default,"models":options(Some(p),vec![]),"effort":offers,"free":p.runs_cli(),"depths":usual_depths(offers && p != Provider::Local)}));
-        }
-    }
-    for agent in added {
-        let access = Access::Acp;
-        rows.push(json!({"id":agent.id,"name":agent.name,"short":agent.name,"badge":access.badge(),"group":access.group(),"kind":"agent",
-            "url":super::agent::PC,"model":"default","models":[],"effort":true,"free":true,"depths":usual_depths(true)}));
-    }
-    for (id, name) in [
-        ("custom", "OpenAI 互換"),
-        ("custom-claude", "Claude 互換"),
-        ("custom-gemini", "Gemini 互換"),
-    ] {
-        rows.push(json!({"id":id,"name":name,"short":name,"badge":Access::Api.badge(),"kind":"custom","group":Access::Api.group(),"url":"","model":"","models":[],"effort":id!="custom-gemini","free":false,"depths":usual_depths(id!="custom-gemini")}));
-    }
-    Value::Array(rows)
-}
-
-type List = Vec<(String, Option<String>)>;
-
-fn options(provider: Option<Provider>, list: List) -> Vec<Value> {
-    let names = list
-        .into_iter()
-        .filter(|(id, _)| {
-            !id.trim().is_empty() && id.len() <= 256 && !id.contains(char::is_control)
-        })
-        .take(4096)
-        .collect::<BTreeMap<_, _>>();
-    let recommended = provider
-        .map(|p| p.recommended(&names.keys().collect::<Vec<_>>()))
-        .unwrap_or_default();
-    let mut seen = BTreeSet::new();
-    let mut rows = Vec::new();
-    for id in recommended.iter().chain(names.keys()) {
-        if !seen.insert(id) {
-            continue;
-        }
-        let name = names
-            .get(id)
-            .and_then(|n| n.clone())
-            .filter(|v| !v.is_empty() && v.len() <= 256 && !v.contains(char::is_control))
-            .unwrap_or_else(|| provider::display_name(id));
-        let group = if recommended.contains(id) {
-            "おすすめ".to_string()
-        } else {
-            let family = id
-                .chars()
-                .take_while(char::is_ascii_alphabetic)
-                .collect::<String>();
-            if family.is_empty() {
-                "その他".into()
-            } else {
-                family
-            }
-        };
-        rows.push(json!({"id":id,"name":name,"group":group,"listed":names.contains_key(id)}));
-    }
-    rows
-}
 
 const DETAILS: Duration = Duration::from_secs(5);
 
@@ -158,7 +65,7 @@ pub(super) fn plain(id: &str) -> bool {
     id == "local"
 }
 
-pub(in crate::native) const AGENT: &str = super::agent::PC;
+pub(in crate::native) const AGENT: &str = PC;
 pub(in crate::native) const UNKNOWN_ADDRESS: &str = "サーバーの URL を確かめてください";
 
 pub(in crate::native) fn address(id: &str, raw: &str) -> Option<url::Url> {
@@ -239,7 +146,7 @@ fn local<T>(within: Duration, run: impl FnOnce(local::Probe, local::Post) -> T) 
     run(&probe, &post)
 }
 
-fn local_models(url: &str, key: &str, within: Duration) -> Vec<provider::CatalogModel> {
+pub(crate) fn local_models(url: &str, key: &str, within: Duration) -> Vec<provider::CatalogModel> {
     let models = local(within, |probe, post| {
         local::identify(probe, url, key)
             .and_then(|server| local::catalog(probe, post, &server, key))
@@ -247,7 +154,7 @@ fn local_models(url: &str, key: &str, within: Duration) -> Vec<provider::Catalog
     models.unwrap_or_default()
 }
 
-fn computers(pcs: &[crate::pc::Pc]) -> Vec<Vec<String>> {
+fn computers(pcs: &[Pc]) -> Vec<Vec<String>> {
     let near = pcs.iter().map(|pc| {
         let all = pc.addresses.iter().filter(|ip| ip.is_ipv4());
         let (far, near): (Vec<_>, Vec<_>) = all.partition(|ip| malakt_link::tailnet(**ip));
@@ -266,7 +173,7 @@ pub(in crate::native) fn servers(s: &malakt_core::Store, v: &Values) -> Result<V
     if let Some(found) = crate::stage::servers(v) {
         return Ok(found);
     }
-    Ok(look(&computers(&crate::pc::saved(s)?), v, &|run| {
+    Ok(look(&computers(&pcs::saved(s)?), v, &|run| {
         local(DETAILS, run)
     }))
 }
@@ -394,7 +301,7 @@ pub(super) fn destination(v: &Values, model: &str, effort: Effort) -> Result<End
     let id = v.get("provider").map(String::as_str).unwrap_or_default();
     let url = v["endpoint"].trim();
     let key = v["token"].trim();
-    if url == super::agent::PC {
+    if url == PC {
         return Ok(Endpoint {
             wire: Wire::Cursor,
             url: url.to_owned(),
@@ -509,6 +416,7 @@ fn given(url: &str, key: &str) -> Result<Endpoint> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use malakt_screens::native::services::catalog;
 
     #[test]
     fn plan_uses_the_session_and_only_shows_visible_models_from_the_account() {
@@ -576,7 +484,7 @@ mod tests {
         assert_eq!(row(Provider::Claude.as_str())["url"], CLAUDE);
         assert_eq!(row(Provider::Local.as_str())["kind"], "local");
         let agent = Provider::ALL.into_iter().find(|p| p.runs_cli()).unwrap();
-        assert_eq!(row(agent.as_str())["url"], super::super::agent::PC);
+        assert_eq!(row(agent.as_str())["url"], super::PC);
         let host = "https://q7xk2mvp.example";
         assert_eq!(base("local", host).unwrap(), format!("{host}/v1"));
         assert_eq!(base("custom", host).unwrap(), host);
@@ -589,53 +497,9 @@ mod tests {
         assert!(base("custom", near).is_err());
     }
 
-    fn local_server(pause: Duration) -> String {
-        use std::io::{BufRead, BufReader, Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let place = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let stream = stream.unwrap();
-                let mut lines = BufReader::new(&stream);
-                let (mut first, mut line, mut size) = (String::new(), String::new(), 0);
-                lines.read_line(&mut first).unwrap();
-                while lines.read_line(&mut line).unwrap() > 2 {
-                    let head = line.to_ascii_lowercase();
-                    if let Some(length) = head.strip_prefix("content-length:") {
-                        size = length.trim().parse().unwrap();
-                    }
-                    line.clear();
-                }
-                let mut asked = vec![0; size];
-                lines.read_exact(&mut asked).unwrap();
-                if first.contains("/api/show") {
-                    std::thread::sleep(pause);
-                }
-                let thinks = String::from_utf8(asked).unwrap().contains("q7xk2mvp");
-                let body = match first.split(' ').nth(1).unwrap() {
-                    "/v1/models" => json!({"data": [{"id": "q7xk2mvp"}, {"id": "y9fz3wqd"}]}),
-                    "/api/version" => json!({"version": "0.13.0"}),
-                    "/api/tags" => json!({"models": [{"name": "q7xk2mvp"}, {"name": "y9fz3wqd"}]}),
-                    "/api/show" if thinks => json!({"capabilities": ["completion", "thinking"],
-                        "thinking": {"values": ["low", "high"]}}),
-                    "/api/show" => json!({"capabilities": ["completion"]}),
-                    _ => json!({}),
-                };
-                let body = body.to_string();
-                let size = body.len();
-                write!(
-                    &stream,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{body}"
-                )
-                .unwrap();
-            }
-        });
-        place
-    }
-
     #[test]
     fn the_search_asks_the_phone_and_every_address_of_each_registered_pc() {
-        let pc = |addresses: &[&str]| crate::pc::Pc {
+        let pc = |addresses: &[&str]| Pc {
             id: "q7xk2mvp".into(),
             name: "w8dk3r".into(),
             port: 9,
@@ -678,57 +542,5 @@ mod tests {
             (&json!(place), &Value::Null)
         );
         assert_eq!(said["away"], false);
-    }
-
-    #[test]
-    fn the_search_shows_the_server_of_the_address_that_was_typed() {
-        let place = local_server(Duration::ZERO);
-        let s = malakt_core::Store::open_in_memory().unwrap();
-        let v = Values::from([("endpoint".into(), format!("{place}/v1"))]);
-        let said = servers(&s, &v).unwrap();
-        assert_eq!(said["url"], place);
-        assert_eq!(said["fault"], Value::Null);
-        let rows = said["servers"].as_array().unwrap();
-        let used = rows.iter().find(|row| row["on"] == true).unwrap();
-        assert_eq!(
-            (&used["id"], &used["name"]),
-            (&json!(place), &json!("Ollama"))
-        );
-    }
-
-    #[test]
-    fn slow_model_details_do_not_hold_back_the_list() {
-        let place = local_server(Duration::from_secs(3));
-        let start = Instant::now();
-        local_models(&place, "", Duration::from_secs(2));
-        assert!(start.elapsed() < Duration::from_secs(3));
-    }
-
-    #[test]
-    fn a_local_server_lists_its_models_and_depths_over_http_and_a_closed_one_says_why() {
-        let place = local_server(Duration::ZERO);
-        let ask = |place: &str| {
-            let v = Values::from([
-                ("provider".into(), "local".into()),
-                ("endpoint".into(), place.into()),
-            ]);
-            list(&v, &|_, _| unreachable!())
-        };
-        for place in [place.clone(), format!("{place}/v1")] {
-            let said = ask(&place).unwrap();
-            let row = |id: &str| {
-                let rows = said["models"].as_array().unwrap();
-                rows.iter().find(|row| row["id"] == id).unwrap().clone()
-            };
-            assert_eq!(row("q7xk2mvp")["efforts"], json!(["low", "high"]));
-            assert_eq!(row("y9fz3wqd")["efforts"], json!([]));
-        }
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let place = format!("http://{}", closed.local_addr().unwrap());
-        drop(closed);
-        assert_eq!(
-            ask(&place).unwrap_err().to_string(),
-            "スマホからサーバーに接続できませんでした。送り先が接続を受け付けませんでした。"
-        );
     }
 }

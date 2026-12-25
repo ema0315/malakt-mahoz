@@ -9,13 +9,26 @@ use super::*;
 
 #[derive(Clone)]
 pub struct Talks {
-    rooms: Rooms,
-    store: Arc<ScreenStore>,
+    pub rooms: Rooms,
+    pub store: Arc<ScreenStore>,
     desk: Desk,
     seen: Rc<RefCell<HashMap<String, u64>>>,
 }
 
 impl Global for Talks {}
+
+pub(super) struct Apart {
+    talks: Talks,
+    chat: String,
+    from: usize,
+}
+
+impl Drop for Apart {
+    fn drop(&mut self) {
+        self.talks.desk.give_back(&self.chat);
+        self.talks.rooms.leave(&self.chat);
+    }
+}
 
 pub fn serve(session: &Entity<Session>, cx: &mut App) -> Rooms {
     let bridge = Bridge::open(cx);
@@ -137,11 +150,35 @@ impl Session {
         }
     }
 
+    fn follow_apart(&mut self, talks: &Talks, chat: &str, cx: &mut Context<Self>) -> bool {
+        let borrows = |apart: &Option<Apart>| apart.as_ref().is_some_and(|one| one.chat == chat);
+        let conv = match borrows(&self.apart) {
+            true => Some(self.conversation.clone()),
+            false => {
+                let mut behind = self.background.iter();
+                let behind = behind.find(|conv| borrows(&conv.apart));
+                behind.map(|conv| conv.conversation.clone())
+            }
+        };
+        let Some(conv) = conv else {
+            return false;
+        };
+        let ask = talks.rooms.look(chat, None).and_then(|look| look.ask);
+        self.in_conv(&conv, false, cx, |s, cx| {
+            s.show_ask(ask);
+            cx.notify();
+        });
+        true
+    }
+
     pub(super) fn follow_room(&mut self, chat: &str, cx: &mut Context<Self>) -> bool {
         let Some(talks) = talks(cx) else {
             return true;
         };
         self.write_rooms(&talks, cx);
+        if self.follow_apart(&talks, chat, cx) {
+            return true;
+        }
         let mut holder = self.holder(chat, cx);
         if holder.is_none() {
             if let Some(origin) = talks.rooms.origin(chat) {
@@ -181,8 +218,15 @@ impl Session {
         let Some(holder) = holder else {
             return true;
         };
-        self.in_holder(&holder, chat, cx, |s, cx| s.follow_own(&talks, cx));
-        if look.rests && changed {
+        let rested = look.rests && changed;
+        let own = holder == cx.entity();
+        self.in_holder(&holder, chat, cx, |s, cx| {
+            s.follow_own(&talks, cx);
+            if rested && own {
+                s.room_rested(&cx.entity(), chat, cx);
+            }
+        });
+        if rested && !own {
             self.room_rested(&holder, chat, cx);
         }
         self.time_parallel(&holder, !look.rests, cx);
@@ -212,11 +256,7 @@ impl Session {
     }
 
     fn room_talks(&self, cx: &App) -> Option<Talks> {
-        let shared = !self.worker || self.guest || self.roomed;
-        let own = shared
-            && !self.auto
-            && !self.own_command
-            && (self.ask_note.is_none() || self.errand.is_some());
+        let own = !self.auto && !self.own_command;
         talks(cx).filter(|_| own && !self.is_mirror())
     }
 
@@ -346,8 +386,9 @@ impl Session {
             .filter_map(|one| one.shown)
             .flat_map(|(first, last)| first..=last)
             .collect();
+        let mut rows = self.saved_rows();
         if !shown.is_empty() {
-            self.leave_rows(&shown);
+            self.leave_rows(&rows, &shown);
         }
         self.saved_chat.0 = usize::MAX;
         for edit in edits {
@@ -374,6 +415,9 @@ impl Session {
                 let what = clip_chars(&one.text, 20);
                 let why = self.error.take();
                 let why = why.map(|why| format!(": {why}")).unwrap_or_default();
+                let (first, last) = one.shown.unwrap_or((1, 0));
+                let unsent = (first..=last).filter_map(|ix| rows.get_mut(ix).map(Value::take));
+                self.show_unsent(&unsent.collect::<Vec<_>>(), cx);
                 self.error = Some(format!("{behind}「{what}」を送れませんでした{why}").into());
                 cx.notify();
             }
@@ -388,11 +432,25 @@ impl Session {
         true
     }
 
-    fn leave_rows(&mut self, gone: &HashSet<usize>) {
-        let chat: Value = serde_json::from_str(&self.chat_json()).unwrap_or_default();
-        let Some(items) = chat["items"].as_array() else {
+    fn saved_rows(&self) -> Vec<Value> {
+        let mut chat: Value = serde_json::from_str(&self.chat_json()).unwrap_or_default();
+        match chat["items"].take() {
+            Value::Array(rows) => rows,
+            _ => Vec::new(),
+        }
+    }
+
+    fn show_unsent(&mut self, rows: &[Value], cx: &mut Context<Self>) {
+        if self.room.is_none() {
+            self.take_items(rows);
             return;
-        };
+        }
+        for row in rows {
+            self.add_row(item_from(row), cx);
+        }
+    }
+
+    fn leave_rows(&mut self, items: &[Value], gone: &HashSet<usize>) {
         let kept = items.iter().enumerate();
         let kept = kept.filter(|(ix, _)| !gone.contains(ix));
         let kept: Vec<Value> = kept.map(|(_, item)| item.clone()).collect();
@@ -487,7 +545,7 @@ impl Session {
         })?;
         let mut left = Vec::new();
         for p in std::mem::take(&mut self.parallel) {
-            match p.branched() && p.origin == id {
+            match p.branched && p.origin == id {
                 true => p.session.update(cx, |s, _| {
                     s.kill_command();
                     s.kill_agents();
@@ -524,10 +582,13 @@ impl Session {
 
     fn room_rested(&mut self, holder: &Entity<Session>, chat: &str, cx: &mut Context<Self>) {
         let own = *holder == cx.entity();
-        if own && self.conversation != chat {
-            return;
-        }
-        let read = |s: &Session| (s.own_choice(), s.chat_task.clone(), s.chat_mark());
+        let read = |s: &Session| {
+            let choice = match s.front.is_some() {
+                true => s.chat_ai.clone(),
+                false => s.own_choice(),
+            };
+            (choice, s.chat_task.clone(), s.chat_mark())
+        };
         let (choice, task, mark) = if own {
             read(self)
         } else {
@@ -674,7 +735,6 @@ impl Session {
             worker.update(cx, |w, _| {
                 w.conversation.clone_from(&branch.chat);
                 w.thread.clone_from(&branch.thread);
-                w.roomed = true;
                 w.busy = true;
             });
             let watch = cx.observe(&worker, |this, worker, cx| {
@@ -691,7 +751,7 @@ impl Session {
                 ended: None,
                 after: None,
                 queued: Some(queued),
-                in_room: true,
+                branched: true,
                 asking: Vec::new(),
                 asking_watch: Vec::new(),
                 asked_by: None,
@@ -701,7 +761,7 @@ impl Session {
         }
         let gone = |p: &Parallel, cx: &App| {
             let chat = &p.session.read(cx).conversation;
-            p.branched() && p.origin == origin && !p.done && !going.contains(chat)
+            p.branched && p.origin == origin && !p.done && !going.contains(chat)
         };
         let stopped = self.parallel.iter().filter(|p| gone(p, cx));
         let stopped: Vec<_> = stopped.map(|p| p.session.clone()).collect();
@@ -716,7 +776,7 @@ impl Session {
     }
 
     fn time_parallel(&mut self, holder: &Entity<Session>, live: bool, cx: &mut Context<Self>) {
-        let own = |p: &&mut Parallel| p.in_room && p.session == *holder;
+        let own = |p: &&mut Parallel| p.session == *holder;
         let Some(p) = self.parallel.iter_mut().find(own) else {
             return;
         };
@@ -727,7 +787,7 @@ impl Session {
         p.done = !live;
         if live {
             (p.error, p.queued, p.started, p.ended) = (None, None, now, None);
-            p.delivered &= p.branched();
+            p.delivered &= p.branched;
         } else {
             p.ended = Some(now);
             let items = &holder.read(cx).items;
@@ -739,26 +799,103 @@ impl Session {
                 Item::Error(why) => Some(why.clone()),
                 _ => None,
             });
-            if p.asked_by.is_some() {
-                self.answer_asker(holder, cx);
-            } else if let Some(after) = p.after.clone() {
-                self.end_errand(holder, &after, cx);
+            match p.after.clone().filter(|_| p.asking.is_empty()) {
+                Some(after) => self.end_errand(holder, &after, cx),
+                None if !p.branched => self.end_talk(holder, cx),
+                None => {}
             }
             self.trim_parallel(cx);
         }
         cx.notify();
     }
 
-    pub(super) fn asks_in_room(&self, origin: &str, cx: &App) -> Option<Option<String>> {
+    pub(super) fn room_chat(&self) -> &str {
+        let apart = self.apart.as_ref();
+        apart.map_or(&self.conversation, |apart| &apart.chat)
+    }
+
+    pub(super) async fn talk_apart(
+        this: &Live,
+        message: String,
+        place: String,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
+        let ended = this
+            .update(cx, |s, cx| s.begin_apart(message, place, cx))
+            .map_err(gone)??;
+        let done = ended.recv().await;
+        let done = done.unwrap_or_else(|_| Err("チャットが閉じられました".into()));
+        this.update(cx, |s, _| s.end_apart(done.is_err()))
+            .map_err(gone)?;
+        done
+    }
+
+    fn begin_apart(
+        &mut self,
+        text: String,
+        place: String,
+        cx: &mut Context<Self>,
+    ) -> Result<async_channel::Receiver<Result<(), String>>, String> {
+        let talks = talks(cx).ok_or("会話を始められませんでした")?;
+        let bot = self.speaking_bot(cx)?.id;
+        let (tell, ended) = async_channel::bounded(1);
+        let chat = malakt_core::new_id();
+        self.db
+            .update(cx, |db, _| talks.store.read(&mut db.store, &[&chat]))?;
+        talks.desk.lend(&chat, &self.conversation, tell);
+        self.apart = Some(Apart {
+            talks: talks.clone(),
+            chat: chat.clone(),
+            from: self.items.len(),
+        });
+        let errand = talk::Errand {
+            shown: Some(String::new()),
+            unlisted: true,
+            ..Default::default()
+        };
+        let message = Message {
+            text,
+            place,
+            errand: Some(errand),
+            ..Message::default()
+        };
+        talks.rooms.say(&chat, &bot, message, None)?;
+        Ok(ended)
+    }
+
+    pub(super) fn end_apart(&mut self, failed: bool) {
+        let Some(apart) = self.apart.take() else {
+            return;
+        };
+        self.show_ask(None);
+        let rows = apart.talks.rooms.items(&apart.chat).unwrap_or_default();
+        self.items.truncate(apart.from);
+        self.items.extend(rows.iter().skip(1).map(item_from));
+        if failed {
+            self.items.pop_if(|item| matches!(item, Item::Error(_)));
+        }
+    }
+
+    pub(super) fn asks_on(&self, origin: &str, cx: &App) -> Option<String> {
         let talks = talks(cx)?;
+        let mut behind = self.background.iter();
+        let apart = match self.conversation == origin {
+            true => self.apart.as_ref(),
+            false => behind
+                .find(|conv| conv.conversation == origin)
+                .and_then(|conv| conv.apart.as_ref()),
+        };
+        if let Some(apart) = apart {
+            return Some(apart.chat.clone());
+        }
         let runs = talks.rooms.running().iter().any(|chat| chat == origin);
         let mut parallel = self.parallel.iter();
         let errand =
             parallel.any(|p| p.after.is_some() && p.session.read(cx).conversation == origin);
-        runs.then(|| (!errand).then(|| origin.to_owned()))
+        (runs && !errand).then(|| origin.to_owned())
     }
 
-    fn answer_asker(&mut self, worker: &Entity<Session>, cx: &mut Context<Self>) {
+    fn end_talk(&mut self, worker: &Entity<Session>, cx: &mut Context<Self>) {
         let Some(p) = self.parallel.iter_mut().find(|p| p.session == *worker) else {
             return;
         };
@@ -776,20 +913,38 @@ impl Session {
             matches!(made.last(), Some(Item::Notice(text)) if stopped_parts(text).is_some());
         let (chat, title) = (w.conversation.clone(), p.title.clone());
         let ms = p.elapsed(malakt_core::now_ms());
-        let told = ThreadResult {
-            told: true,
-            ..ThreadResult::of(chat, title, p.error.as_ref(), reply, ms)
-        };
-        let answer = match stopped {
-            true => Err(ASKED_STOPPED.to_owned()),
-            false => Ok(told),
-        };
-        for tx in std::mem::take(&mut p.asking) {
-            drop(tx.try_send(answer.clone()));
-        }
+        let result = ThreadResult::of(chat.clone(), title.clone(), p.error.as_ref(), reply, ms);
+        let asking = std::mem::take(&mut p.asking);
         p.asking_watch.clear();
-        (p.delivered, p.in_room) = (true, false);
-        worker.update(cx, |w, _| (w.roomed, w.alone) = (false, false));
+        p.delivered = stopped || !asking.is_empty();
+        if !p.delivered {
+            self.results.push((p.origin.clone(), result.clone()));
+        }
+        for tx in asking {
+            drop(tx.try_send(match stopped {
+                true => Err(ASKED_STOPPED.to_owned()),
+                false => Ok(ThreadResult {
+                    told: true,
+                    ..result.clone()
+                }),
+            }));
+        }
+        self.name_row(&chat, title, None, cx);
+        self.deliver_results(cx);
+    }
+
+    fn name_row(
+        &mut self,
+        chat: &str,
+        title: SharedString,
+        comment: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(row) = self.chats.iter_mut().find(|row| row.id == chat) {
+            row.title = title;
+            row.comment = comment.or(row.comment.take());
+            self.save_index(cx);
+        }
     }
 
     fn end_errand(&mut self, worker: &Entity<Session>, after: &After, cx: &mut Context<Self>) {
@@ -810,13 +965,11 @@ impl Session {
             return;
         }
         let title = self.parallel[ix].title.clone();
-        if let Some(row) = self.chats.iter_mut().find(|row| row.id == chat) {
-            row.title = title;
-            if let After::Comment(call) = after {
-                row.comment = Some(call.task.clone());
-            }
-            self.save_index(cx);
-        }
+        let comment = match after {
+            After::Comment(call) => Some(call.task.clone()),
+            _ => None,
+        };
+        self.name_row(&chat, title, comment, cx);
         self.after_notice(after, worker, error.as_ref(), cx);
         self.parallel[ix].delivered = matches!(after, After::Comment(_));
     }
@@ -843,7 +996,7 @@ impl Session {
             Decision::AllowAlways => talk::Decision::Always,
             Decision::Deny => talk::Decision::Deny,
         };
-        drop(talks.rooms.decide(&self.conversation, ask, answer));
+        drop(talks.rooms.decide(self.room_chat(), ask, answer));
     }
 }
 

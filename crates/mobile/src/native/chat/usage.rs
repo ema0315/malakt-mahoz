@@ -69,7 +69,7 @@ fn account(plan: Plan, v: &Values) -> String {
 fn seat(s: &Store, v: &Values, plan: Plan) -> Key {
     let place = match plan {
         Plan::Go => String::new(),
-        _ => agent::at(s).unwrap_or_default(),
+        _ => malakt_screens::native::pcs::at(s).unwrap_or_default(),
     };
     (home(s), plan.name(), place, account(plan, v))
 }
@@ -340,7 +340,7 @@ mod tests {
         let id = chat["id"].as_str().unwrap().to_owned();
         let v = values(&[
             ("provider", "claude"),
-            ("endpoint", services::CLAUDE),
+            ("endpoint", malakt_screens::native::services::CLAUDE),
             ("token", "h3nd8wzr"),
             ("model", "claude-opus-5-1"),
             ("message", "名前はまだ無い。"),
@@ -377,7 +377,7 @@ mod tests {
         let secret = Keys::generate().unwrap().text();
         let v = values(&[
             ("provider", "acp-agy"),
-            ("endpoint", agent::PC),
+            ("endpoint", malakt_screens::native::services::PC),
             ("pcSecret", &secret),
             ("model", "default"),
         ]);

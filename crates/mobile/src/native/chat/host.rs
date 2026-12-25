@@ -95,6 +95,7 @@ fn told(why: anyhow::Error) -> String {
 
 impl Desk {
     fn build(phone: Phone) -> Result<&'static Self> {
+        crate::native::answer_as_a_phone();
         let kept = Arc::new(Mutex::new(Store::open(&phone.path)?));
         let shelf = Shelf::new(phone.path.with_file_name("ai-files"));
         let phone = Arc::new(phone);
@@ -142,11 +143,11 @@ pub(super) fn speaks(chat: &str) -> bool {
     live(chat).is_some()
 }
 
-pub(super) fn items(chat: &str) -> Option<Vec<Value>> {
+pub(crate) fn items(chat: &str) -> Option<Vec<Value>> {
     live(chat)?.rooms.items(chat).ok()
 }
 
-pub(super) fn before(chat: &str) -> Option<Vec<Value>> {
+pub(crate) fn before(chat: &str) -> Option<Vec<Value>> {
     let mut items = items(chat)?;
     items.truncate(held(&LIVE).get(chat)?.base);
     Some(items)
@@ -156,6 +157,12 @@ pub(crate) fn branch(chat: &str, at: usize) -> Option<String> {
     let desks: Vec<&'static Desk> = held(&DESKS).values().copied().collect();
     let found = desks.iter().find_map(|desk| desk.rooms.branch(chat, at))?;
     speaks(&found).then_some(found)
+}
+
+pub(super) fn asks_on(chat: &str, asker: &str) {
+    if let Some(desk) = live(asker) {
+        desk.rooms.asks_on(chat, Some(asker));
+    }
 }
 
 pub(super) fn confirm(chat: &str, turn: &Turn, asked: (&str, &str, Option<&str>)) -> Option<bool> {
@@ -182,7 +189,7 @@ pub(super) fn stop(chat: &str) -> bool {
     desk.is_some()
 }
 
-pub(super) fn delete(chat: &str) -> Result<()> {
+pub(crate) fn delete(chat: &str) -> Result<()> {
     match listed(chat) {
         Some(desk) => desk.rooms.delete_chat(chat).map_err(anyhow::Error::msg),
         None => Ok(()),
@@ -298,7 +305,7 @@ fn row_of(row: &Row) -> Value {
                 })
                 .collect();
             json!({"kind": "me", "text": row.text, "mark": row.mark.as_deref().unwrap_or_default(),
-                "files": work::shown(&files), "wait": wait(row)})
+                "files": chats::files_shown(&files), "wait": wait(row)})
         }
         "steps" => json!({"kind": "steps", "steps": steps(row).collect::<Vec<_>>()}),
         "bot" => json!({"kind": "bot", "text": row.text}),

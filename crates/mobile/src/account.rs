@@ -7,6 +7,7 @@ pub trait KeyStore: Send + Sync {
     fn write(&self, name: &str, what: &str, value: &str) -> Result<(), String>;
 }
 
+pub use malakt_ai::provider::RESPONSES_URL;
 use malakt_ai::reply::SIGNED_OUT;
 
 fn fault(message: &str, _detail: impl std::fmt::Display) -> String {

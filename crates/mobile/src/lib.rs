@@ -1,19 +1,11 @@
 pub mod account;
-mod act;
-mod data_tools;
 mod fetched;
 mod gh;
-pub mod studio;
 
 pub mod mcp;
 mod native;
-pub mod pair;
 pub mod pc;
-pub mod plugins;
-pub use malakt_plugins::manifest;
-mod screen;
-#[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
-pub mod serve;
+use malakt_plugins::manifest;
 #[cfg(all(unix, not(target_os = "ios")))]
 pub mod shell;
 #[cfg(feature = "stage")]
@@ -22,11 +14,8 @@ mod strip;
 mod suggest;
 #[path = "../../term/src/keys.rs"]
 pub mod terminal_keys;
-#[path = "../../term/src/palette.rs"]
-pub mod terminal_palette;
 #[path = "../../core/src/mcp_transport.rs"]
 pub mod transport;
-mod tui;
 
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::{
@@ -34,21 +23,33 @@ use malakt_core::{
     peer::{Packet, Review, Selection},
     Store,
 };
-use pair::{Event, Pair};
+use malakt_link::pair::{self, Event, Pair};
+use malakt_screens::{act, commands, data_tools, marked, plugins, screen, told, tui};
+pub use malakt_screens::{settings_catalog, terminal_palette};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
 
-pub fn missed_notice(s: &Store, caught: &malakt_core::catch::Caught) -> bool {
-    native::incoming::miss(s, caught)
+pub fn conversation(s: &Store, bot: &str, id: Option<&str>) -> Result<Value> {
+    native::conversation(s, bot, id.map(str::to_owned), None, None)
 }
 
-pub fn run_title(kind: &str, tasks: &[&str]) -> String {
-    native::runs::title(kind, tasks)
+pub fn ask(
+    s: &mut Store,
+    original: Value,
+    values: std::collections::BTreeMap<String, String>,
+    agent: &ureq::Agent,
+) -> Result<Value> {
+    native::chat::ask(s, original, values, agent)
 }
 
-pub fn files_shown(files: &Value) -> Vec<Value> {
-    native::files_shown(files.as_array().map_or(&[][..], Vec::as_slice))
+pub fn busy() -> bool {
+    native::chat::work::busy()
+}
+
+pub fn server_models(url: &str, within: std::time::Duration) -> Vec<String> {
+    let models = native::chat::services::local_models(url, "", within);
+    models.into_iter().map(|model| model.id).collect()
 }
 
 #[derive(Deserialize)]
@@ -82,29 +83,6 @@ enum Request {
     Cancel,
 }
 
-const UNKNOWN: &str = "操作を完了できませんでした。アプリを開き直して、もう一度試してください";
-
-fn japanese(text: &str) -> bool {
-    text.chars()
-        .any(|c| matches!(c, 'ぁ'..='ん' | 'ァ'..='ヶ' | '一'..='龠'))
-}
-
-fn told(error: &anyhow::Error) -> String {
-    let whole = error.to_string();
-    let mut line = malakt_ai::brief(&whole);
-    if !japanese(line) {
-        return UNKNOWN.to_owned();
-    }
-    while let Some((said, raw)) = line.rsplit_once(": ") {
-        if japanese(raw) || !japanese(said) {
-            break;
-        }
-        line = said;
-    }
-    let wrong = "入力が正しくありません: ";
-    line.strip_prefix(wrong).unwrap_or(line).to_owned()
-}
-
 #[derive(Default)]
 enum Stage {
     #[default]
@@ -117,26 +95,14 @@ enum Stage {
 pub struct Client {
     store: Store,
     stage: Stage,
-    #[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
-    folders_read: Option<std::time::Instant>,
-}
-
-fn task(t: &malakt_core::Task) -> Value {
-    json!({"id":t.id,"title":t.title,"description":t.description,"status":t.status,"due":t.due,"workspace":t.workspace_id})
 }
 
 impl Client {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _one_at_a_time = OPENING.lock().unwrap_or_else(|e| e.into_inner());
-        let mut store = Store::open(path)?;
-        store.ensure_self()?;
-        plugins::unpack_zips(&mut store);
+        native::answer_as_a_phone();
         Ok(Self {
-            store,
+            store: malakt_screens::open(path)?,
             stage: Stage::Idle,
-            #[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
-            folders_read: None,
         })
     }
 
@@ -157,12 +123,7 @@ impl Client {
         match request {
             Request::Screen { view } => view.read(s),
             Request::Act { act } => act.run(s),
-            Request::Native { action } => {
-                s.undo_mark()?;
-                let done = action.run(s);
-                s.undo_mark()?;
-                done
-            }
+            Request::Native { action } => marked(s, |s| action.run(s)),
             Request::Addresses => {
                 let selections: Vec<_> = malakt_core::peer::Selection::ALL
                     .into_iter()
@@ -291,6 +252,7 @@ fn forget(path: &str) -> Result<Value> {
 }
 
 pub fn request(path: &str, input: &str) -> String {
+    native::answer_as_a_phone();
     if let Ok(ask) = serde_json::from_str::<Forget>(input) {
         return forget(&ask.forget)
             .unwrap_or_else(|e| json!({"error":told(&e)}))
@@ -382,11 +344,7 @@ pub fn bot_tools(s: &Store) -> Result<Vec<Value>> {
 }
 
 pub fn ai_services() -> Value {
-    native::chat::services::catalog(&[])
-}
-
-pub fn settings_catalog() -> Value {
-    serde_json::from_str(include_str!("native/settings.json")).expect("設定の一覧")
+    malakt_screens::native::services::catalog(&[])
 }
 
 pub(crate) fn web() -> ureq::Agent {
@@ -398,24 +356,4 @@ pub(crate) fn web() -> ureq::Agent {
         )
         .build()
         .into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{told, UNKNOWN};
-
-    #[test]
-    fn an_error_is_told_in_words_the_user_can_read() {
-        for (error, shown) in [
-            ("missing field `id` at line 1", UNKNOWN),
-            ("PC を開けません: os error 2", "PC を開けません"),
-            (
-                "入力が正しくありません: 数字で入力してください",
-                "数字で入力してください",
-            ),
-            ("止めました\nq7xk2mvp", "止めました"),
-        ] {
-            assert_eq!(told(&anyhow::anyhow!(error)), shown);
-        }
-    }
 }

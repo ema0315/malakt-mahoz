@@ -1,22 +1,29 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use gpui_kit::TestAppContext;
+use gpui_kit::{App, Entity, TestAppContext};
 use malakt_ai::files::Shelf;
 use malakt_ai::keys::{KeyStore, MemoryKeys};
-use malakt_ai::talk::{Ask, Halt, Host, Message, Rooms, Setup, Start, Step, Stopped, Talk};
+use malakt_ai::route::PROMPT as ROUTE_PROMPT;
+use malakt_ai::talk::{
+    Ask, Halt, Host, Message, Rooms, Setup, Start, Step, Stopped, Talk, WaitingAct,
+};
 use malakt_ai::tools;
 use malakt_ai::wire::Turn;
 use malakt_ai::Provider;
-use malakt_core::Store;
+use malakt_core::{chats, Store};
+use malakt_mahoz::ai::follow::Talks;
 use malakt_mahoz::ai::wired::{Bridge, Desk};
+use malakt_mahoz::ai::{Decision, Item, Parallel, Session, ToolState, Waiting};
 use malakt_mahoz::{ai, db, AiConfig};
 use serde_json::{json, Value};
 
 const TITLE: &str = "吾輩は猫である。";
 const REPLY: &str = "名前はまだ無い。";
+const ANSWER: &str = "とんと見当がつかぬ。";
+const WRITING: &str = "m9z4q";
 
 type Bodies = Arc<Mutex<Vec<Value>>>;
 
@@ -170,4 +177,295 @@ fn a_shared_room_answers_with_the_carried_task_and_shows_the_step(cx: &mut TestA
     let first = bodies.lock().unwrap()[0].to_string();
     assert!(first.contains("添えたタスク「k3vd9wqa」"));
     assert!(changes.try_recv().is_ok());
+}
+
+#[gpui_kit::test]
+fn a_reopened_parallel_chat_answers_and_tells_the_chat_it_was_opened_from(cx: &mut TestAppContext) {
+    let answer = |text: &str| json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]});
+    let (_, first, _) = desk(cx, vec![answer("q7xk2mvp"), answer(REPLY)]);
+    let session = cx.update(|cx| ai::shared(cx));
+    let settled = |cx: &mut TestAppContext, done: &dyn Fn(&ai::Session) -> bool| {
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            if cx.update(|cx| done(session.read(cx))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("m9z4q");
+    };
+    assert!(session.update(cx, |s, cx| s.send(TITLE, String::new(), cx)));
+    settled(cx, &|s| !s.busy && s.items.len() == 2);
+    let worker = session.update(cx, |s, cx| {
+        s.clear(cx);
+        s.thread_session(&first, cx).unwrap()
+    });
+    assert!(worker.update(cx, |w, cx| w.send("どこで生れたか", String::new(), cx)));
+    settled(cx, &|s| s.items.len() == 1);
+    cx.update(|cx| {
+        let s = session.read(cx);
+        let Some(ai::Item::Thread(result)) = s.items.last() else {
+            panic!("{:?}", s.items);
+        };
+        assert_eq!((&*result.chat, &*result.reply), (&*first, REPLY));
+        assert!(s.parallel[0].done && s.parallel[0].delivered);
+        assert_eq!(worker.read(cx).items.len(), 4);
+    });
+}
+
+type Answers = Arc<(Mutex<[VecDeque<Value>; 2]>, Condvar)>;
+
+struct Screen {
+    rooms: Rooms,
+    root: Entity<Session>,
+    chat: String,
+    bot: String,
+    answers: Answers,
+}
+
+fn said(text: &str) -> Value {
+    json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]})
+}
+
+fn used(tool: &str, input: Value) -> Value {
+    let call = json!({"type": "tool_use", "id": "c1", "name": tool, "input": input});
+    json!({"stop_reason": "tool_use", "content": [call]})
+}
+
+fn message(text: &str) -> Message {
+    Message {
+        text: text.into(),
+        ..Message::default()
+    }
+}
+
+impl Screen {
+    fn open(cx: &mut TestAppContext) -> Self {
+        cx.executor().allow_parking();
+        let keys = MemoryKeys::default();
+        keys.set(Provider::Claude, "k3v8q7xk").unwrap();
+        let answers = Answers::default();
+        let given = answers.clone();
+        let config = AiConfig {
+            keys: Arc::new(keys),
+            env: Arc::new(|_| None),
+            post: Arc::new(move |_, _, body, on_text| {
+                let prompt = json!(ROUTE_PROMPT).to_string();
+                let routes = body.to_string().contains(prompt.trim_matches('"'));
+                let own = usize::from(routes);
+                on_text(WRITING);
+                let waiting = given.0.lock().unwrap();
+                let mut ready = given.1.wait_while(waiting, |a| a[own].is_empty()).unwrap();
+                Ok(ready[own].pop_front().unwrap())
+            }),
+            get: Arc::new(|_, _| Err("m9z4q".into())),
+            whoami: Arc::new(|_| Vec::new()),
+            ..AiConfig::default()
+        };
+        cx.update(|cx| {
+            malakt_mahoz::init_with(Store::open_in_memory().unwrap(), config, cx);
+            let root = ai::shared(cx);
+            let chat = root.read(cx).chat_id().to_owned();
+            let talks = cx.global::<Talks>().clone();
+            let rooms = talks.rooms.clone();
+            let bot = db::shared(cx).update(cx, |db, _| {
+                talks.store.read(&mut db.store, &[&chat]).unwrap();
+                db.store.ai_bot_or_main(None).unwrap().id
+            });
+            Self {
+                rooms,
+                root,
+                chat,
+                bot,
+                answers,
+            }
+        })
+    }
+
+    fn say(&self, text: &str) -> u64 {
+        let sent = self.rooms.say(&self.chat, &self.bot, message(text), None);
+        sent.unwrap().id.unwrap()
+    }
+
+    fn answer(&self, answer: Value) {
+        self.answers.0.lock().unwrap()[0].push_back(answer);
+        self.answers.1.notify_all();
+    }
+
+    fn route(&self, answer: &str) {
+        self.answers.0.lock().unwrap()[1].push_back(said(answer));
+        self.answers.1.notify_all();
+    }
+
+    fn until(&self, cx: &mut TestAppContext, seen: impl Fn(&Session, &App) -> bool) {
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            if cx.update(|cx| seen(self.root.read(cx), cx)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        cx.update(|cx| {
+            let s = self.root.read(cx);
+            panic!("{:?} {} {:?}", s.items, s.busy, s.streaming)
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn an_answer_in_the_room_is_written_on_the_screen_and_listed_when_it_ends(cx: &mut TestAppContext) {
+    let room = Screen::open(cx);
+    room.say(TITLE);
+    room.until(cx, |s, _| s.streaming.as_deref() == Some(WRITING));
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        assert_eq!(s.items, [Item::User(TITLE.into())]);
+        assert!(s.busy && s.busy_since.is_some());
+    });
+    room.answer(said(ANSWER));
+    room.until(cx, |s, _| !s.busy && s.items.len() == 2);
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        assert_eq!(s.items[1], Item::Assistant(ANSWER.into()));
+        assert_eq!(s.streaming, None);
+        assert!(room.rooms.running().is_empty());
+        assert_eq!((s.chats.len(), &s.chats[0].id), (1, &room.chat));
+        assert_eq!(s.chats[0].title, TITLE);
+        let store = &db::shared(cx).read(cx).store;
+        let saved = chats::load(store, &room.chat).unwrap().unwrap();
+        assert_eq!(saved["items"][1]["t"], ANSWER);
+        assert_eq!(saved["ai"], s.own_choice().unwrap().json());
+    });
+}
+
+#[gpui_kit::test]
+fn a_waiting_message_moves_between_the_queue_and_a_parallel_chat(cx: &mut TestAppContext) {
+    let room = Screen::open(cx);
+    room.say(TITLE);
+    room.until(cx, |s, _| s.streaming.is_some());
+    let id = room.say(REPLY);
+    room.until(cx, |s, cx| s.waiting_at(1, cx) == Some(Waiting::Routing));
+    room.route("CONTINUE");
+    room.until(cx, |s, cx| s.waiting_at(1, cx) == Some(Waiting::Queued(0)));
+    room.rooms
+        .waiting(&room.chat, id, WaitingAct::Parallel)
+        .unwrap();
+    room.until(cx, |s, cx| {
+        let written = |p: &Parallel| p.session.read(cx).streaming.is_some();
+        s.queued.is_empty() && s.parallel.first().is_some_and(written)
+    });
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        let waits = s.waiting_at(1, cx);
+        assert!(matches!(
+            waits,
+            Some(Waiting::Parallel {
+                movable: true,
+                done: false,
+                ..
+            })
+        ));
+        assert_eq!(s.parallel[0].title, REPLY);
+        let items = &s.parallel[0].session.read(cx).items;
+        assert_eq!(items[..], [Item::User(REPLY.into())]);
+    });
+    room.rooms
+        .waiting(&room.chat, id, WaitingAct::Back)
+        .unwrap();
+    room.until(cx, |s, cx| {
+        s.parallel.is_empty() && s.waiting_at(1, cx) == Some(Waiting::Queued(0))
+    });
+    room.rooms.stop(&room.chat);
+}
+
+#[gpui_kit::test]
+fn an_answer_to_the_confirmation_on_the_screen_reaches_the_room(cx: &mut TestAppContext) {
+    let room = Screen::open(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft::titled("k3vd9wqa");
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    room.say(TITLE);
+    room.answer(used("delete_task", json!({"id": task})));
+    room.until(cx, |s, _| s.pending.is_some());
+    cx.update(|cx| {
+        room.root.update(cx, |s, cx| {
+            let pending = s.pending.as_ref().unwrap();
+            assert_eq!(pending.tool, "delete_task");
+            assert!(pending.waited() && !pending.from_parallel);
+            s.answer(Decision::Deny, cx);
+        });
+    });
+    room.answer(said(ANSWER));
+    room.until(cx, |s, _| !s.busy && s.items.len() == 3);
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        let state = ToolState::Denied;
+        assert!(matches!(&s.items[1], Item::Tool { state: own, .. } if *own == state));
+        assert!(s.pending.is_none());
+        assert!(db::shared(cx).read(cx).store.task(&task).is_ok());
+    });
+}
+
+#[gpui_kit::test]
+fn a_message_sent_on_the_screen_runs_in_the_room_and_stops_there(cx: &mut TestAppContext) {
+    let room = Screen::open(cx);
+    cx.update(|cx| {
+        room.root.update(cx, |s, cx| {
+            assert!(s.send(TITLE, String::new(), cx));
+            assert!(s.busy);
+            assert_eq!(s.items, [Item::User(TITLE.into())]);
+        })
+    });
+    room.until(cx, |s, _| s.streaming.is_some());
+    assert_eq!(room.rooms.running(), std::slice::from_ref(&room.chat));
+    cx.update(|cx| room.root.update(cx, |s, cx| s.stop(cx)));
+    room.until(cx, |s, _| {
+        let stopped = |text: &str| text.starts_with("中止しました");
+        !s.busy && matches!(s.items.last(), Some(Item::Notice(text)) if stopped(text))
+    });
+}
+
+#[gpui_kit::test]
+fn a_bot_asked_by_a_bot_answers_in_its_own_room_and_confirms_on_the_asking_chat(
+    cx: &mut TestAppContext,
+) {
+    let room = Screen::open(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft::titled("k3vd9wqa");
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    room.say(TITLE);
+    room.answer(used(
+        "ask_bot",
+        json!({"bot_id": room.bot, "message": REPLY}),
+    ));
+    room.until(cx, |s, cx| {
+        let writes = |p: &Parallel| p.session.read(cx).streaming.is_some();
+        s.parallel.first().is_some_and(writes)
+    });
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        let worker = s.parallel[0].session.read(cx);
+        assert!(worker.asked.contains_key(&0));
+        assert_eq!(worker.items, [Item::User(REPLY.into())]);
+    });
+    room.answer(used("delete_task", json!({"id": task})));
+    room.until(cx, |s, _| s.pending.is_some());
+    room.root.update(cx, |s, cx| s.answer(Decision::Deny, cx));
+    room.answer(said(ANSWER));
+    room.answer(said(TITLE));
+    room.until(cx, |s, _| !s.busy && s.items.len() == 4);
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        assert!(matches!(&s.items[2], Item::Thread(result) if result.reply == ANSWER));
+        assert!(s.parallel[0].done && s.parallel[0].delivered);
+        let theirs = s.parallel[0].session.read(cx).chat_id();
+        assert!(s.chats.iter().any(|chat| chat.id == theirs));
+        assert!(db::shared(cx).read(cx).store.task(&task).is_ok());
+    });
 }

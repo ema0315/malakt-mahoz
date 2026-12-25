@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub const RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Wire {
     Messages,

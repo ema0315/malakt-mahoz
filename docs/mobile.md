@@ -14,10 +14,12 @@ iOS の面は、すべての画面で後ろが透ける Liquid Glass です。�
 | --- | --- |
 | `crates/core` | 保存、検索、日付と工数の計算、配色、文言 |
 | `crates/link` | スマホと PC の接続 |
-| `crates/mobile/src/screen` | 画面の中身の組み立て |
-| `crates/mobile/src/act` | 画面からの操作 |
-| `crates/mobile/src/native` | 会話、連携、外部通知、時計、下書きの処理 |
-| `crates/mobile/src/native/settings.json` | 設定の一覧 |
+| `crates/screens/src/screen` | 画面の中身の組み立て |
+| `crates/screens/src/act` | 画面からの操作 |
+| `crates/screens/src/native` | 連携、外部通知、時計、下書き、保存した会話の処理 |
+| `crates/screens/src/native/settings.json` | 設定の一覧 |
+| `crates/screens/src/serve.rs` | スマホの代わりに PC で動かす処理 |
+| `crates/mobile/src/native` | スマホ単体の会話 |
 | `crates/mobile/gh` | gh コマンド |
 | `crates/mobile/ios` | Swift の画面と端末の機能 |
 | `crates/mobile/android` | Kotlin の画面と端末の機能 |
@@ -413,7 +415,7 @@ xcrun simctl install booted target/ios-simulator/Malakt.app
 sh crates/mobile/ios/build.sh device
 ```
 
-シミュレータでは起動した画面をライトとダークで確認します。画面の操作は `crates/mobile/tests/NavigationTest.swift`、指で触る動きは `crates/mobile/tests/FingerTest.swift` で、iOS 18・26・27 のシミュレータを使って確かめます。iOS のテストには、Swift の描画・操作の受け渡し・キーボード・OS の機能を通る確認だけを書きます。画面の中身・文言・操作の結果のように Rust だけで決まるものは、`crates/mobile` の Rust のテストで確かめます。テスト用のコードは通常のビルドに含めません。
+シミュレータでは起動した画面をライトとダークで確認します。画面の操作は `crates/mobile/tests/NavigationTest.swift`、指で触る動きは `crates/mobile/tests/FingerTest.swift` で、iOS 18・26・27 のシミュレータを使って確かめます。iOS のテストには、Swift の描画・操作の受け渡し・キーボード・OS の機能を通る確認だけを書きます。画面の中身・文言・操作の結果のように Rust だけで決まるものは、`crates/screens` と `crates/mobile` の Rust のテストで確かめます。テスト用のコードは通常のビルドに含めません。
 
 `NavigationTest` の `tests` は、1 件ごとに新しいプロファイルを用意して走ります。1 件ごとの時間を `Took` の行に出し、3 秒以上のものは最後の `Navigation times` の下に並べます。画面の動きが止まり、Rust の返事がそろったら次の操作へ進みます。
 

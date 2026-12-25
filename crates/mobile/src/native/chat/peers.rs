@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use super::{
     hands::{held, Shared},
-    jobs, open, saved_chat, stop, usage, work, Turn, Values, STOPPED,
+    host, jobs, open, saved_chat, stop, usage, work, Turn, Values, STOPPED,
 };
 
 pub(super) const ASKER: &str = "asker";
@@ -117,6 +117,9 @@ impl Job {
         let chat = Some(self.chat.clone());
         let mut original = open(&s, &self.bot.id, chat, self.workspace.as_deref(), None)?;
         original["from"] = json!(self.from);
+        if let Some(at) = self.values.get(ASKER) {
+            host::asks_on(&self.chat, at);
+        }
         self.runs(true);
         let ended = talks(&mut s, original, &self.values, self.message.clone());
         self.runs(false);
@@ -328,7 +331,6 @@ mod tests {
                 Ok(replies.next().unwrap())
             });
             let done = respond_with(&mut self.s, original, values, Some(talks), &sends);
-            drop(sends);
             (done.unwrap(), seen)
         }
     }

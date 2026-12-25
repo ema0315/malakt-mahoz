@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 pub(super) const BEGUN: &str = "begun";
 pub(super) const TRACKS: &str = "tracks";
+pub(super) const SHOWN: &str = "shown";
 
 fn read(s: &Store, link: &Linked, v: &Values) -> Result<String, String> {
     match link {
@@ -92,6 +93,7 @@ fn edit_task(
         let mut asked = v.clone();
         asked.remove("github");
         asked.insert(BEGUN.into(), begun.into());
+        asked.insert(SHOWN.into(), serde_json::to_string(&task)?);
         if comment {
             asked.insert(TRACKS.into(), "true".into());
         }
@@ -111,9 +113,10 @@ fn edit_task(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{handed, line::played, list, tracked_label};
+    use super::super::line::played;
     use super::*;
     use malakt_core::Status;
+    use malakt_screens::native::talk::{handed, list, tracked_label};
 
     const URL: &str = "https://github.com/q7xk2m/t4hz9w/pull/7";
 
@@ -156,7 +159,6 @@ mod tests {
         };
         let made = edit_task(&mut s, &task.id, &values(), false, read, &reach).unwrap();
         assert_eq!(made, json!({"changed": true, "bot": "as5f1x"}));
-        drop(reach);
         assert!(bodies[0].contains("吾輩は猫である。") && bodies[0].contains("q6gcs2"));
         assert!(bodies[0].contains(upkeep::ARRANGE_PLACE));
         let now = s.task(&task.id).unwrap();
@@ -198,7 +200,6 @@ mod tests {
         });
         let read = |_: &Store, _: &Linked, _: &Values| -> Result<String, String> { unreachable!() };
         edit_task(&mut s, &task.id, &values(), true, read, &reach).unwrap();
-        drop(reach);
         assert!(bodies[0].contains("q8ewg3") && bodies[0].contains("z5kd2a"));
         let now = s.task(&task.id).unwrap();
         assert_eq!(now.status, Status::Cancelled);

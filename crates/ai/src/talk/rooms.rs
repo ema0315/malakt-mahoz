@@ -71,6 +71,7 @@ pub struct Errand {
     pub title: String,
     pub task: Option<String>,
     pub may_pass: bool,
+    pub unlisted: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -163,6 +164,8 @@ pub trait Host: Send + Sync + 'static {
     fn warn(&self, _chat: &str, _why: &str) {}
 
     fn changed(&self, _chat: &str, _version: u64) {}
+
+    fn ended(&self, _chat: &str, _done: Result<(), String>) {}
 }
 
 struct Lead {
@@ -229,6 +232,7 @@ type All = HashMap<String, Room>;
 
 struct Inner {
     rooms: Mutex<All>,
+    askers: Mutex<HashMap<String, String>>,
     wake: Condvar,
     store: Arc<dyn Keep>,
     shelf: Shelf,
@@ -435,8 +439,10 @@ impl Room {
         if self.items.is_empty() || (self.branch.is_some() && self.run.is_some()) {
             return Ok(());
         }
-        if self.errand.is_some() && (!self.rests() || self.passed()) {
-            return Ok(());
+        if let Some(errand) = &self.errand {
+            if errand.unlisted || !self.rests() || self.passed() {
+                return Ok(());
+            }
         }
         self.take_changes_elsewhere(id, store);
         let chat = self.json(id);
@@ -488,11 +494,6 @@ impl Room {
         let ends = |item: &&Value| matches!(item["k"].as_str(), Some("error" | "assistant"));
         let last = self.items.iter().rev().find(ends)?;
         (last["k"] == "error").then(|| last["t"].as_str().unwrap_or_default())
-    }
-
-    fn asker(&self) -> Option<&String> {
-        let origin = self.branch.as_ref().map(|(origin, _)| origin);
-        origin.or_else(|| self.errand.as_ref()?.asked.as_ref()?.chat.as_ref())
     }
 
     fn passed(&self) -> bool {
@@ -871,6 +872,7 @@ impl Rooms {
     pub fn new(store: Arc<dyn Keep>, shelf: Shelf, host: Arc<dyn Host>) -> Self {
         Self(Arc::new(Inner {
             rooms: Mutex::default(),
+            askers: Mutex::default(),
             wake: Condvar::new(),
             store,
             shelf,
@@ -935,8 +937,11 @@ impl Rooms {
     ) -> Result<Sent, String> {
         let room = rooms.get_mut(chat).ok_or(NO_CHAT)?;
         room.queue.set_splits(self.0.host.splits(chat, &room.bot));
-        if message.errand.is_some() {
-            room.errand.clone_from(&message.errand);
+        if let Some(errand) = &message.errand {
+            room.errand = Some(errand.clone());
+            if let Some(asked) = &errand.asked {
+                self.asks_on(chat, asked.chat.as_deref());
+            }
         }
         let (text, has_files) = (message.text.clone(), !message.files.is_empty());
         let doing = room.doing();
@@ -1079,6 +1084,18 @@ impl Rooms {
             pc,
         };
         self.0.asked(&question, &|_| going())
+    }
+
+    pub fn asks_on(&self, chat: &str, asker: Option<&str>) {
+        let mut askers = open(&self.0.askers);
+        let Some(asker) = asker else {
+            askers.remove(chat);
+            return;
+        };
+        if askers.get(asker).is_some_and(|before| before == chat) {
+            askers.remove(asker);
+        }
+        askers.insert(chat.to_owned(), asker.to_owned());
     }
 
     pub fn asking(&self, chat: &str) -> Option<Pending> {

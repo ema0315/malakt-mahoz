@@ -8,11 +8,10 @@ use malakt_ai::{
     wire::Media,
 };
 use malakt_core::chats::{self, key};
-use malakt_core::{lock, new_id, now_ms, reactions, track::Tracked, Store};
+use malakt_core::{lock, now_ms, reactions, Store};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, MutexGuard, PoisonError,
@@ -25,130 +24,18 @@ pub(crate) mod answer;
 pub(super) mod attached;
 mod hands;
 pub(crate) mod host;
-pub(crate) mod layers;
 mod peers;
 pub(super) mod usage;
 pub(crate) mod work;
 
+use malakt_screens::native::talk::{
+    heard, history, open, remember, saved_chat, thread_note, CHANGED,
+};
+
 const PLACE: &str = "スマホ";
 const AT: &str = "jobPlace";
 
-pub(super) fn commands(s: &Store) -> Result<bool> {
-    Ok(!work::choice(s)?.pc.is_empty())
-}
 const NO_TEXT: &str = "bot から返事が届きませんでした。もう一度送ってください";
-
-pub(crate) fn threads(s: &Store) -> Result<Vec<Value>> {
-    Ok(chats::threads(s)?.iter().map(|t| json!(t)).collect())
-}
-
-fn thread_items(s: &Store, of: &Value, bot: &str) -> Result<Vec<Value>> {
-    let chat = of["chat"].as_str().unwrap_or_default();
-    let mut items = match host::items(chat) {
-        Some(items) => items,
-        None => history(s, chat, bot)?,
-    };
-    let at = of["at"].as_u64().unwrap_or_default() as usize;
-    items.truncate(at + 1);
-    Ok(items)
-}
-
-pub(crate) fn thread_root(s: &Store, chat: &str, bot: &str, at: usize) -> Result<String> {
-    let items = thread_items(s, &json!({"chat": chat, "at": at}), bot)?;
-    let root = items.last().and_then(|item| item["t"].as_str());
-    Ok(root.unwrap_or_default().to_owned())
-}
-
-fn thread_note(s: &Store, of: &Value, bot: &str) -> Result<String> {
-    let items = thread_items(s, of, bot)?;
-    let said = |item: &Value| {
-        let text = item["t"].as_str().unwrap_or_default().to_owned();
-        match item["k"].as_str() {
-            Some("user") => Some((true, text)),
-            Some("assistant") => Some((false, text)),
-            _ => None,
-        }
-    };
-    let (root, before) = items
-        .split_last()
-        .context("スレッドの元の発言を読めませんでした")?;
-    let before: Vec<_> = before.iter().filter_map(said).collect();
-    Ok(tools::thread_note(&before, said(root)))
-}
-
-fn owner(s: &Store, chat: &Value) -> malakt_core::Result<String> {
-    Ok(s.ai_bot_or_main(chat["bot"].as_str())?.id)
-}
-
-pub(crate) fn list(s: &Store) -> Result<Vec<Value>> {
-    let rows = chats::index(s)?.chats.into_iter();
-    rows.map(|c| Ok(json!({"id":c.id,"bot":s.ai_bot_or_main(c.bot.as_deref())?.id,"title":c.title,"preview":c.preview,"updated":c.updated,"model":c.rest.get("model"),"elapsed":c.rest.get("elapsed")})))
-        .collect()
-}
-
-pub(super) fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result<()> {
-    lock::write_while_unlocked(s, |s| {
-        let invalid = || super::invalid("会話が変更されました。履歴を開き直してください");
-        let all = chats::index(s).map_err(|_| invalid())?;
-        let mut rows = all.chats.iter();
-        let row = rows
-            .find(|c| c.id == id && c.updated == updated)
-            .ok_or_else(invalid)?;
-        if s.ai_bot_or_main(row.bot.as_deref())?.id != bot
-            || history(s, id, bot).map_err(|_| invalid())?.is_empty()
-        {
-            return Err(invalid());
-        }
-        let gone = chats::delete(s, id)?;
-        for id in std::iter::once(id).chain(gone.iter().map(|thread| &*thread.id)) {
-            s.set_setting(&format!("mobile.acp.chat.{id}"), None)?;
-        }
-        Ok(())
-    })?;
-    host::delete(id)
-}
-
-fn history(s: &Store, id: &str, bot: &str) -> Result<Vec<Value>> {
-    ensure!(
-        id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()),
-        "会話を開けません"
-    );
-    let Some(text) = s.setting(&key(id))? else {
-        return Ok(Vec::new());
-    };
-    let data: Value = serde_json::from_str(&text)?;
-    ensure!(
-        data["id"] == id && owner(s, &data)? == bot,
-        "会話を開けません"
-    );
-    let items = data["items"].as_array().context("会話を開けません")?;
-    Ok(items.clone())
-}
-
-pub(super) fn copy_file(
-    s: &Store,
-    id: &str,
-    bot: &str,
-    (at, n): (Option<usize>, usize),
-    shelf: &str,
-    to: &Path,
-) -> Result<()> {
-    let from = match at {
-        None => attached::on_shelf(s, shelf)?,
-        Some(at) => {
-            let items = history(s, id, bot)?;
-            let file = items.get(at).map(|item| &item["f"][n]);
-            let file = file.context("会話が変わりました。開き直してください")?;
-            let name = file["name"].as_str().unwrap_or_default();
-            let from = attached::find(s, file);
-            ensure!(from.is_file(), "「{name}」のファイルが見つかりません");
-            from
-        }
-    };
-    let mut from = std::fs::File::open(from)?;
-    std::io::copy(&mut from, &mut std::fs::File::create_new(to)?)?;
-    Ok(())
-}
 
 fn spoken(items: &[Value]) -> Vec<&Value> {
     items
@@ -165,33 +52,6 @@ fn unmarked(items: &[Value]) -> Vec<Value> {
     items
 }
 
-fn heard(chat: &Value, items: &[Value]) -> String {
-    let notes = chat["notes"].as_array().into_iter().flatten();
-    let notes = notes.filter_map(|note| {
-        let at = note["at"].as_u64()? as usize;
-        let reply = items.get(at)?["t"].as_str()?;
-        Some(reactions::note(reply, note["emoji"].as_str()?))
-    });
-    notes.collect::<Vec<_>>().join("\n")
-}
-
-pub(crate) fn bot_of(s: &Store, chat: &str) -> Result<Option<String>> {
-    let saved = saved_chat(s, chat)?;
-    Ok((!saved.is_null()).then(|| owner(s, &saved)).transpose()?)
-}
-
-fn saved_chat(s: &Store, id: &str) -> Result<Value> {
-    Ok(chats::load(s, id)?.unwrap_or_default())
-}
-
-pub(super) fn react(s: &mut Store, id: &str, bot: &str, at: usize, emoji: &str) -> Result<()> {
-    lock::write_while_unlocked(s, |s| {
-        history(s, id, bot).map_err(|_| super::invalid(CHANGED))?;
-        chats::react(s, id, at, emoji)
-    })?;
-    Ok(())
-}
-
 fn rewrite(s: &mut Store, edit: &Value, id: &str, bot: &str) -> Result<Option<String>> {
     let at = edit["at"].as_u64().context(CHANGED)? as usize;
     let text = edit["text"].as_str().unwrap_or_default().trim();
@@ -202,7 +62,6 @@ fn rewrite(s: &mut Store, edit: &Value, id: &str, bot: &str) -> Result<Option<St
     Ok(old.map(|old| format!("{text}{}", tools::rewritten_note(&old))))
 }
 
-const CHANGED: &str = "会話が変わりました。開き直してください";
 const STOPPED: &str = "止めました";
 const CUT: &str = "中止しました。";
 const LOOK: Duration = Duration::from_millis(50);
@@ -221,83 +80,6 @@ fn skills(s: &Store, workspace: Option<&str>) -> Result<String> {
         true => String::new(),
         false => format!("{}\n{}", malakt_ai::tools::SKILLS_HEAD, lines.join("\n")),
     })
-}
-
-pub(super) fn open(
-    s: &Store,
-    bot: &str,
-    id: Option<String>,
-    workspace: Option<&str>,
-    routine: Option<&str>,
-) -> Result<Value> {
-    let run = routine.map(|key| s.routine(key)).transpose()?;
-    if let Some(run) = &run {
-        ensure!(
-            run.bot_id == bot && id.is_none(),
-            "ルーティンを開き直してください"
-        );
-    }
-    let workspace = match &run {
-        Some(r) => r.workspace_id.as_deref(),
-        None => workspace.filter(|v| !v.is_empty() && *v != "unfiled"),
-    };
-    let on = work::choice(s)?;
-    let message = run.as_ref().map(|r| r.message(!on.pc.is_empty()));
-    let shown = run.as_ref().map(|r| r.title());
-    let due = run.as_ref().filter(|r| r.enabled);
-    let due = due.map(|r| r.next_at.as_str());
-    let id = id.unwrap_or_else(new_id);
-    let actor = s.ai_bot(bot)?;
-    let live = host::before(&id);
-    let going = live.is_some();
-    let items = match live {
-        Some(items) => items,
-        None => history(s, &id, bot)?,
-    };
-    let saved = saved_chat(s, &id)?;
-    let noted = !heard(&saved, &items).is_empty();
-    Ok(json!({"id":id,"bot":bot,"look":layers::render(s,&actor),
-        "routine":routine,"shown":shown,"due":due,"workspace":workspace,"history":items,"noted":noted,"live":going,"ai":seat::of_chat(&saved),
-        "values":{"pc":on.pc,"pcShell":on.shell,"endpoint":"","model":"","token":"","policy":"false","include":"false","message":message.unwrap_or_default()}}))
-}
-
-type Place = (Option<PathBuf>, String);
-
-static TRACKED: Mutex<BTreeMap<Place, Tracked>> = Mutex::new(BTreeMap::new());
-
-fn place(s: &Store, id: &str) -> Place {
-    (s.path().map(Into::into), id.to_owned())
-}
-
-fn tracked() -> MutexGuard<'static, BTreeMap<Place, Tracked>> {
-    TRACKED.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn remember(s: &Store, before: malakt_core::Task, after: malakt_core::Task) {
-    let mut all = tracked();
-    let before = match all.remove(&place(s, &before.id)) {
-        Some(old) if old.after.updated_at == before.updated_at => old.before,
-        _ => before,
-    };
-    all.insert(place(s, &after.id), Tracked { before, after });
-}
-
-pub(crate) fn tracked_label(s: &Store, task: &malakt_core::Task) -> Option<String> {
-    tracked().get(&place(s, &task.id))?.label(task)
-}
-
-pub(super) fn handed(s: &mut Store, id: &str, command: &str) -> Result<()> {
-    ensure!(command == "undo", "操作を選んでください");
-    let kept = tracked().get(&place(s, id)).cloned();
-    let Some(kept) = kept else {
-        return Ok(());
-    };
-    lock::write_while_unlocked(s, |s| {
-        let draft = kept.undone(&s.task(id)?);
-        s.update_task(id, &draft)
-    })?;
-    tracked().remove(&place(s, id));
-    Ok(())
 }
 
 fn effort(s: &Store, v: &Values, payload: &mut Value) -> Result<()> {
@@ -456,7 +238,7 @@ pub(super) fn alone(
     answer::alone(s, original, v, message, Some(&talks(agent)), &web)
 }
 
-pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
+pub(crate) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
     if let Some(answered) = host::ask(s, &original, &v, agent)? {
         return Ok(answered);
     }
@@ -824,7 +606,7 @@ fn respond_with(
 }
 
 mod jobs;
-pub(super) use jobs::{job, jobs};
+pub(super) use jobs::job;
 mod upkeep;
 pub(super) use upkeep::arrange;
 
@@ -832,6 +614,10 @@ pub(super) use upkeep::arrange;
 mod tests {
     use super::*;
     use malakt_ai::provider::Effort;
+    use malakt_core::new_id;
+    use malakt_screens::native::talk::{
+        copy_file, delete, handed, list, react, thread_root, threads, tracked_label,
+    };
 
     fn answered(chat: &str, answer: work::Answer) -> std::thread::JoinHandle<Value> {
         let chat = chat.to_owned();
@@ -1221,7 +1007,7 @@ mod tests {
         ] {
             let path = dir.path().join(name);
             std::fs::write(&path, data).unwrap();
-            kept.push(attached::put(&s, &path).unwrap());
+            kept.push(malakt_screens::native::talk::attached::put(&s, &path).unwrap());
         }
         chat["files"] = json!(kept);
         let id = chat["id"].as_str().unwrap().to_owned();
@@ -1791,116 +1577,6 @@ mod tests {
         assert!(s.routine(&r.id).unwrap().next_at > r.next_at);
     }
 
-    #[test]
-    fn https_chat_authorizes_decodes_and_persists_the_reply() {
-        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-        use std::io::{BufRead, BufReader, Read, Write};
-        let store = p12_keystore::KeyStore::from_pkcs12(
-            include_bytes!("../../../app/tests/fixtures/server.p12"),
-            "w8dz3nq7",
-            p12_keystore::Pkcs12ImportPolicy::Relaxed,
-        )
-        .unwrap();
-        let (_, chain) = store.private_key_chain().unwrap();
-        let certs: Vec<CertificateDer<'static>> = chain
-            .certs()
-            .iter()
-            .map(|cert| cert.as_der().to_vec().into())
-            .collect();
-        let ca = ureq::tls::Certificate::from_der(certs.last().unwrap()).to_owned();
-        let server = rustls::ServerConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
-        )
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(
-            certs,
-            PrivateKeyDer::Pkcs8(chain.key().as_der().to_vec().into()),
-        )
-        .unwrap();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!("https://{}/y64ncr", listener.local_addr().unwrap());
-        let received = std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(15)))
-                .unwrap();
-            let tls = rustls::ServerConnection::new(server.into()).unwrap();
-            let mut reader = BufReader::new(rustls::StreamOwned::new(tls, stream));
-            let mut headers = Vec::new();
-            for line in reader.by_ref().lines() {
-                let line = line.unwrap();
-                if line.is_empty() {
-                    break;
-                }
-                headers.push(line);
-            }
-            let length: usize = headers
-                .iter()
-                .filter_map(|line| line.split_once(':'))
-                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                .unwrap()
-                .1
-                .trim()
-                .parse()
-                .unwrap();
-            let mut request = vec![0; length];
-            reader.read_exact(&mut request).unwrap();
-            let answer =
-                json!({"choices":[{"message":{"role":"assistant","content":"名前はまだ無い。"}}]})
-                    .to_string();
-            let wire = reader.get_mut();
-            write!(wire,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",answer.len()).unwrap();
-            wire.flush().unwrap();
-            (headers, serde_json::from_slice::<Value>(&request).unwrap())
-        });
-        let client = ureq::Agent::new_with_config(
-            ureq::Agent::config_builder()
-                .proxy(None)
-                .tls_config(
-                    ureq::tls::TlsConfig::builder()
-                        .root_certs(ureq::tls::RootCerts::new_with_certs(&[ca]))
-                        .build(),
-                )
-                .build(),
-        );
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("gz5shq");
-        let mut s = Store::open(&path).unwrap();
-        let bot = s.create_ai_bot("gh4jpv", "9afhv7").unwrap();
-        let draft = open(&s, &bot.id, None, None, None).unwrap();
-        let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
-        values.insert("token".into(), "f8m4pk".into());
-        values.insert("endpoint".into(), endpoint);
-        values.insert("model".into(), "rsv9ct".into());
-        values.insert("message".into(), "吾輩は猫である。".into());
-        let answered = ask(&mut s, draft, values, &client).unwrap();
-        let (headers, payload) = received.join().unwrap();
-        assert_eq!(headers[0], "POST /y64ncr HTTP/1.1");
-        assert!(headers
-            .iter()
-            .filter_map(|line| line.split_once(':'))
-            .any(|(name, value)| name.eq_ignore_ascii_case("authorization")
-                && value.trim() == "Bearer f8m4pk"));
-        let messages = payload["messages"].as_array().unwrap();
-        assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0], json!({"role":"system","content":""}));
-        assert_eq!(messages[1]["role"], "user");
-        assert!(last_said(&payload).starts_with("吾輩は猫である。"));
-        assert_eq!(payload["model"], "rsv9ct");
-        assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
-        drop(s);
-        let s = Store::open(path).unwrap();
-        let id = answered["id"].as_str().unwrap();
-        assert_eq!(
-            open(&s, &bot.id, Some(id.into()), None, None).unwrap()["history"],
-            answered["history"]
-        );
-        assert_eq!(list(&s).unwrap()[0]["preview"], "名前はまだ無い。");
-        assert!(!s.setting(&key(id)).unwrap().unwrap().contains("f8m4pk"));
-    }
-
     fn say(s: &mut Store, chat: Value, message: &str, reply: &str) -> Value {
         let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
         values.insert("model".into(), "r26bg9".into());
@@ -2450,321 +2126,5 @@ mod tests {
         )
         .unwrap();
         assert_eq!(told(&s), "");
-    }
-
-    type Exchange = (
-        std::net::SocketAddr,
-        ureq::Agent,
-        std::thread::JoinHandle<(Vec<String>, Value)>,
-    );
-
-    fn https_exchange(proxied: bool, answer: Value) -> Exchange {
-        https_reply(
-            proxied,
-            "200 OK",
-            "application/json",
-            vec![answer.to_string()],
-            None,
-        )
-    }
-
-    fn https_reply(
-        proxied: bool,
-        status: &'static str,
-        kind: &'static str,
-        parts: Vec<String>,
-        heard: Option<std::sync::mpsc::Receiver<()>>,
-    ) -> Exchange {
-        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-        use std::io::{BufRead, BufReader, Read, Write};
-        let store = p12_keystore::KeyStore::from_pkcs12(
-            include_bytes!("../../../app/tests/fixtures/server.p12"),
-            "w8dz3nq7",
-            p12_keystore::Pkcs12ImportPolicy::Relaxed,
-        )
-        .unwrap();
-        let (_, chain) = store.private_key_chain().unwrap();
-        let certs: Vec<CertificateDer<'static>> = chain
-            .certs()
-            .iter()
-            .map(|cert| cert.as_der().to_vec().into())
-            .collect();
-        let ca = ureq::tls::Certificate::from_der(certs.last().unwrap()).to_owned();
-        let server = rustls::ServerConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
-        )
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(
-            certs,
-            PrivateKeyDer::Pkcs8(chain.key().as_der().to_vec().into()),
-        )
-        .unwrap();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let received = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(15)))
-                .unwrap();
-            let mut headers = Vec::new();
-            if proxied {
-                let mut connect = Vec::new();
-                while !connect.ends_with(b"\r\n\r\n") {
-                    let mut byte = [0];
-                    stream.read_exact(&mut byte).unwrap();
-                    connect.push(byte[0]);
-                }
-                let connect = String::from_utf8(connect).unwrap();
-                headers.push(connect.lines().next().unwrap().to_owned());
-                stream
-                    .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                    .unwrap();
-            }
-            let tls = rustls::ServerConnection::new(server.into()).unwrap();
-            let mut reader = BufReader::new(rustls::StreamOwned::new(tls, stream));
-            for line in reader.by_ref().lines() {
-                let line = line.unwrap();
-                if line.is_empty() {
-                    break;
-                }
-                headers.push(line);
-            }
-            let length: usize = headers
-                .iter()
-                .filter_map(|line| line.split_once(':'))
-                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                .unwrap()
-                .1
-                .trim()
-                .parse()
-                .unwrap();
-            let mut request = vec![0; length];
-            reader.read_exact(&mut request).unwrap();
-            let length: usize = parts.iter().map(String::len).sum();
-            let wire = reader.get_mut();
-            write!(wire,"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n").unwrap();
-            for (at, part) in parts.iter().enumerate() {
-                if let Some(heard) = heard.as_ref().filter(|_| at > 0) {
-                    heard.recv_timeout(Duration::from_secs(15)).unwrap();
-                }
-                wire.write_all(part.as_bytes()).unwrap();
-                wire.flush().unwrap();
-            }
-            (headers, serde_json::from_slice::<Value>(&request).unwrap())
-        });
-        let tls = ureq::tls::TlsConfig::builder();
-        let (proxy, tls) = if proxied {
-            (
-                Some(ureq::Proxy::new(&format!("http://{address}")).unwrap()),
-                tls.disable_verification(true),
-            )
-        } else {
-            (
-                None,
-                tls.root_certs(ureq::tls::RootCerts::new_with_certs(&[ca])),
-            )
-        };
-        let agent = ureq::Agent::new_with_config(
-            ureq::Agent::config_builder()
-                .proxy(proxy)
-                .tls_config(tls.build())
-                .build(),
-        );
-        (address, agent, received)
-    }
-
-    fn asked(agent: &ureq::Agent, extra: &[(&str, &str)]) -> Value {
-        tried(agent, extra, |_| {}).unwrap()
-    }
-
-    fn tried(
-        agent: &ureq::Agent,
-        extra: &[(&str, &str)],
-        begun: impl FnOnce(&str),
-    ) -> Result<Value> {
-        let mut s = Store::open_in_memory().unwrap();
-        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
-        let draft = open(&s, &bot.id, None, None, None).unwrap();
-        let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
-        values.insert("token".into(), "f8m4pk".into());
-        values.insert("model".into(), "rsv9ct".into());
-        values.insert("message".into(), "吾輩は猫である。".into());
-        for (key, value) in extra {
-            values.insert((*key).into(), (*value).into());
-        }
-        begun(draft["id"].as_str().unwrap());
-        ask(&mut s, draft, values, agent)
-    }
-
-    fn event(value: Value) -> String {
-        format!("data: {value}\n\n")
-    }
-
-    fn done(text: &str) -> String {
-        event(
-            json!({"type":"response.completed","response":{"status":"completed",
-            "output":[{"type":"message","content":[{"type":"output_text","text":text}]}]}}),
-        )
-    }
-
-    #[test]
-    fn a_chatgpt_plan_answer_is_shown_while_it_is_written() {
-        let (go, heard) = std::sync::mpsc::channel();
-        let delta = |text: &str| event(json!({"type":"response.output_text.delta","delta":text}));
-        let (_, agent, received) = https_reply(
-            true,
-            "200 OK",
-            "text/event-stream",
-            vec![
-                delta("名前は"),
-                delta("まだ無い。") + &done("名前はまだ無い。"),
-            ],
-            Some(heard),
-        );
-        let answered = tried(
-            &agent,
-            &[
-                ("endpoint", crate::account::RESPONSES_URL),
-                ("provider", "chatgpt"),
-                ("effort", "high"),
-            ],
-            |chat| {
-                let chat = chat.to_owned();
-                std::thread::spawn(move || {
-                    let mut after = 0;
-                    loop {
-                        let news = work::watch(&chat, after);
-                        after = news["revision"].as_u64().unwrap();
-                        if news["text"] == "名前は" {
-                            assert_eq!(news["running"], true);
-                            go.send(()).unwrap();
-                            break;
-                        }
-                    }
-                });
-            },
-        )
-        .unwrap();
-        let (headers, payload) = received.join().unwrap();
-        assert!(
-            headers[0].starts_with("CONNECT api.openai.com:443"),
-            "{headers:?}"
-        );
-        assert!(headers.contains(&"POST /v1/responses HTTP/1.1".to_owned()));
-        assert_eq!(payload["model"], "rsv9ct");
-        assert_eq!(
-            payload["input"],
-            json!([{"role":"user","content":"吾輩は猫である。"}])
-        );
-        assert_eq!(payload["instructions"], "");
-        assert_eq!(payload["store"], false);
-        assert_eq!(payload["stream"], true);
-        assert_eq!(payload["reasoning"]["effort"], "high");
-        assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
-        let after = work::watch(answered["id"].as_str().unwrap(), 0);
-        assert_eq!(after["running"], false);
-        assert_eq!(after["text"], "");
-    }
-
-    #[test]
-    fn a_chatgpt_plan_gets_the_instructions_apart_from_the_conversation() {
-        let (_, agent, received) = https_reply(
-            true,
-            "200 OK",
-            "text/event-stream",
-            vec![done("名前はまだ無い。")],
-            None,
-        );
-        asked(
-            &agent,
-            &[
-                ("endpoint", crate::account::RESPONSES_URL),
-                ("include", "true"),
-            ],
-        );
-        let (_, payload) = received.join().unwrap();
-        let told = payload["instructions"].as_str().unwrap();
-        assert!(told.starts_with("あなたはタスク管理アプリ"));
-        let input = payload["input"].as_array().unwrap();
-        assert_eq!(input.len(), 1);
-        assert_eq!(input[0]["role"], "user");
-        assert!(input[0]["content"].to_string().contains("吾輩は猫である。"));
-    }
-
-    #[test]
-    fn a_chatgpt_plan_refusal_tells_its_own_reason() {
-        for (status, kind, body, said) in [
-            (
-                "429 Too Many Requests",
-                "application/json",
-                json!({"error":{"code":"subscription_sharing_usage_limit_exceeded"}}).to_string(),
-                "ChatGPT のプランの利用上限に達しました",
-            ),
-            (
-                "400 Bad Request",
-                "application/json",
-                json!({"error":{"code":"subscription_sharing_unsupported_capability","param":"model"}})
-                    .to_string(),
-                "このモデルは ChatGPT のプランでは使えません",
-            ),
-            (
-                "401 Unauthorized",
-                "application/json",
-                json!({"error":{"message":"q7xk2mvp"}}).to_string(),
-                "ChatGPT のサインインが通りませんでした",
-            ),
-            (
-                "200 OK",
-                "text/event-stream",
-                event(json!({"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_unavailable"}}})),
-                "ChatGPT のプランが一時的に使えません",
-            ),
-        ] {
-            let (_, agent, received) = https_reply(true, status, kind, vec![body], None);
-            let plan = [("endpoint", crate::account::RESPONSES_URL)];
-            let error = tried(&agent, &plan, |_| {}).unwrap_err().to_string();
-            received.join().unwrap();
-            assert!(error.starts_with(said), "{error}");
-            assert!(!error.contains("API") && !error.contains('\n'), "{error}");
-        }
-    }
-
-    #[test]
-    fn an_answer_cut_off_midway_stays_in_the_chat_with_the_reason() {
-        let body = event(json!({"type":"response.output_text.delta","delta":"名前は"}));
-        let (_, agent, received) =
-            https_reply(true, "200 OK", "text/event-stream", vec![body], None);
-        let chat = asked(&agent, &[("endpoint", crate::account::RESPONSES_URL)]);
-        received.join().unwrap();
-        assert_eq!(words(&chat)[..2], ["吾輩は猫である。", "名前は"]);
-        let last = &chat["history"][2];
-        assert_eq!(last["k"], "error");
-        let why = last["t"].as_str().unwrap();
-        assert!(why.starts_with("返事が途中で切れました") && !why.contains('\n'));
-    }
-
-    #[test]
-    fn a_gemini_compatible_server_is_asked_and_answered_in_its_own_form() {
-        let (address, agent, received) = https_exchange(
-            false,
-            json!({"candidates":[{"content":{"parts":[{"text":"名前はまだ無い。"}]}}]}),
-        );
-        let endpoint = format!("https://{address}/y64ncr");
-        let answered = asked(
-            &agent,
-            &[("endpoint", &endpoint), ("provider", "custom-gemini")],
-        );
-        let (headers, payload) = received.join().unwrap();
-        assert_eq!(
-            headers[0],
-            "POST /y64ncr/models/rsv9ct:generateContent HTTP/1.1"
-        );
-        assert_eq!(
-            payload["contents"][0]["parts"][0]["text"],
-            "吾輩は猫である。"
-        );
-        assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
     }
 }

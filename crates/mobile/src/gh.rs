@@ -1,7 +1,11 @@
 use crate::native::{chat::work, Values};
-use crate::pc::{self, Pc};
+use crate::pc;
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::Store;
+use malakt_screens::native::{
+    console::Told,
+    pcs::{self, usual, Pc, GH, PHONE},
+};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,8 +23,6 @@ const CLEARED: &str = "\x1b[J";
 const OLD_PC: &str = "このツールは PC にありません";
 const LOGIN: &[&str] = &["api", "user", "--jq", ".login"];
 
-pub(crate) const PLACE: &str = "mobile.gh";
-pub(crate) const PHONE: &str = "phone";
 pub(crate) const PINNED: &str = "ghPc";
 pub(crate) const APART: &str = "GitHub に接続していません";
 
@@ -206,10 +208,6 @@ pub(crate) fn connected(s: &Store, v: &Values) -> Result<bool> {
     Ok(!part(v, "github").is_empty() || place(s, v)?.is_some())
 }
 
-pub(crate) fn usual(pcs: &[Pc]) -> Option<&Pc> {
-    pcs.iter().max_by_key(|pc| (pc::reached(&pc.id), pc.added))
-}
-
 pub(crate) fn place(s: &Store, v: &Values) -> Result<Option<Pc>> {
     if part(v, "pcSecret").is_empty() {
         return Ok(None);
@@ -217,21 +215,14 @@ pub(crate) fn place(s: &Store, v: &Values) -> Result<Option<Pc>> {
     if let Some(pinned) = v.get(PINNED) {
         return Ok(Some(serde_json::from_str(pinned)?));
     }
-    let kept = s.setting(PLACE)?.unwrap_or_default();
+    let kept = s.setting(GH)?.unwrap_or_default();
     if kept == PHONE {
         return Ok(None);
     }
-    let pcs = pc::saved(s)?;
+    let pcs = pcs::saved(s)?;
     let chosen = pcs.iter().find(|pc| pc.id == kept);
     let signed = !part(v, "github").is_empty();
     Ok(chosen.or_else(|| usual(&pcs).filter(|_| !signed)).cloned())
-}
-
-pub(crate) struct Told {
-    pub(crate) code: i64,
-    pub(crate) output: String,
-    pub(crate) links: Vec<String>,
-    pub(crate) account: Option<Value>,
 }
 
 fn explained(output: String) -> String {

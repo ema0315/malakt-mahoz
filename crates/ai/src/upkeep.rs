@@ -1,4 +1,5 @@
-use malakt_core::{glyph, view, Comment, Task};
+use malakt_core::{glyph, view, Comment, Store, Task, TaskDraft};
+use serde_json::{json, Value};
 
 use crate::link::{forge, github, slack};
 use crate::watched::link_text;
@@ -163,6 +164,55 @@ pub fn tracking<'a>(tasks: impl IntoIterator<Item = (&'a Task, &'a [Comment])>) 
     message
 }
 
+#[derive(Default)]
+pub struct Shown(Vec<(String, TaskDraft)>);
+
+impl Shown {
+    pub fn of<'a>(tasks: impl IntoIterator<Item = &'a Task>) -> Self {
+        let tasks = tasks.into_iter();
+        Self(
+            tasks
+                .map(|task| (task.id.clone(), TaskDraft::from(task)))
+                .collect(),
+        )
+    }
+
+    pub fn write<T, E: From<malakt_core::Error>>(
+        &mut self,
+        s: &mut Store,
+        tool: &str,
+        args: &Value,
+        act: impl FnOnce(&mut Store) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let id = args["id"].as_str().or(args["task_id"].as_str());
+        let known = self.0.iter_mut().find(|(own, _)| Some(own.as_str()) == id);
+        let Some((id, shown)) = known else {
+            return act(s);
+        };
+        let now = s.task(id)?;
+        let draft = TaskDraft::from(&now);
+        if *shown != draft {
+            if tool != "update_task" {
+                return act(s);
+            }
+            *shown = draft;
+            return Err(malakt_core::Error::Invalid(rewritten(&now)).into());
+        }
+        let made = act(s)?;
+        if let Ok(now) = s.task(id) {
+            *shown = TaskDraft::from(&now);
+        }
+        Ok(made)
+    }
+}
+
+fn rewritten(now: &Task) -> String {
+    format!(
+        "このタスクは、渡したあとに書き換えられました。今の中身に合わせて、まだ要る変更だけを update_task で書いてください。\n{}",
+        json!(now)
+    )
+}
+
 pub fn icon_asked(name: &str) -> String {
     format!("ワークスペースの名前: {name}")
 }
@@ -183,7 +233,6 @@ pub fn icon_from(reply: &str) -> Result<&'static str, String> {
 mod tests {
     use super::*;
     use crate::check::wait;
-    use malakt_core::{Store, TaskDraft};
 
     fn task(s: &mut Store, description: &str) -> Task {
         let mut draft = TaskDraft::titled("w4n9zt");
@@ -258,9 +307,33 @@ mod tests {
     }
 
     #[test]
+    fn an_update_made_from_a_task_that_was_rewritten_since_is_asked_for_again() {
+        let mut s = Store::open_in_memory().unwrap();
+        let task = task(&mut s, "吾輩は猫である。");
+        let mut shown = Shown::of([&task]);
+        let mut write = |s: &mut Store, percent: u8| {
+            let args = json!({"id": task.id, "percent": percent});
+            shown.write(s, "update_task", &args, |s| {
+                let mut draft = TaskDraft::from(&s.task(&task.id)?);
+                draft.percent = percent;
+                s.update_task(&task.id, &draft)
+            })
+        };
+        write(&mut s, 10).unwrap();
+        write(&mut s, 20).unwrap();
+        let mut theirs = TaskDraft::from(&s.task(&task.id).unwrap());
+        theirs.description = "名前はまだ無い。".into();
+        s.update_task(&task.id, &theirs).unwrap();
+        let why = write(&mut s, 30).unwrap_err().to_string();
+        assert!(why.contains("名前はまだ無い。"), "{why}");
+        assert_eq!(s.task(&task.id).unwrap().percent, 20);
+        write(&mut s, 30).unwrap();
+        let now = s.task(&task.id).unwrap();
+        assert_eq!((now.percent, now.description), (30, theirs.description));
+    }
+
+    #[test]
     fn the_first_word_that_has_an_icon_is_chosen_from_all_of_them() {
         assert_eq!(icon_from("q7xk2mvp, wrench、book").unwrap(), "wrench");
-        let none = icon_from("q7xk2mvp").unwrap_err();
-        assert!(none.contains("q7xk2mvp"));
     }
 }

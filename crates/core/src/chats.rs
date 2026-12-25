@@ -266,6 +266,17 @@ fn shown(item: &Value) -> &str {
     text.unwrap_or_default()
 }
 
+pub fn files_shown(files: &[Value]) -> Vec<Value> {
+    let row = |(n, file): (usize, &Value)| {
+        let name = file["name"].as_str().unwrap_or_default();
+        json!({
+            "n": n, "name": name, "icon": crate::view::file_icon(name),
+            "image": file["image"] == true, "path": file["path"],
+        })
+    };
+    files.iter().enumerate().map(row).collect()
+}
+
 pub fn title<T: Borrow<Value>>(items: impl IntoIterator<Item = T>) -> String {
     let mut file = None;
     for item in items {
@@ -428,6 +439,24 @@ mod tests {
 
     fn saved(store: &Store) -> Value {
         load(store, "q7xk2m").unwrap().unwrap()
+    }
+
+    #[test]
+    fn files_are_listed_in_order_with_their_icons() {
+        let files = [
+            json!({"name": "q7xk2m.png", "path": "/t4hz9w/q7xk2m.png", "image": true}),
+            json!({"name": "b8nq3v.txt"}),
+        ];
+        let shown = files_shown(&files);
+        assert_eq!(
+            shown[0],
+            json!({"n": 0, "name": "q7xk2m.png", "icon": crate::view::file_icon("q7xk2m.png"),
+                "image": true, "path": "/t4hz9w/q7xk2m.png"})
+        );
+        assert_eq!(
+            (&shown[1]["n"], &shown[1]["image"], &shown[1]["path"]),
+            (&json!(1), &json!(false), &Value::Null)
+        );
     }
 
     #[test]

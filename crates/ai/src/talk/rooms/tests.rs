@@ -27,6 +27,7 @@ struct World {
     report: Option<String>,
     route: Option<Result<&'static str, String>>,
     unread_link: Option<String>,
+    ended: Vec<Result<(), String>>,
     contexts: Vec<Option<(u64, Vec<u64>)>>,
 }
 
@@ -216,6 +217,10 @@ impl Host for Mock {
             world.awaits = false;
             Some(report)
         })
+    }
+
+    fn ended(&self, _: &str, done: Result<(), String>) {
+        self.with(|world| world.ended.push(done));
     }
 
     fn halted(&self, chat: &str) {
@@ -1088,6 +1093,7 @@ fn errand(may_pass: bool) -> Message {
         title: "r5tz1c".into(),
         task: Some("t4hz9w".into()),
         may_pass,
+        unlisted: false,
     };
     Message {
         errand: Some(errand),
@@ -1175,4 +1181,65 @@ fn a_chat_asked_by_a_bot_is_told_by_whom_and_asks_on_the_chat_of_that_bot() {
     assert!(mock.sent().iter().any(|sent| sent.contains("h3nq8w")));
     rooms.decide(CHAT, ask.id, Decision::Deny).unwrap();
     until(&rooms, |state| state.ask.is_none());
+}
+
+#[test]
+fn a_chat_asked_by_a_bot_goes_on_asking_on_the_chat_of_that_bot_while_it_runs() {
+    let (rooms, mock, _) = rooms();
+    let own = "n6gx4d";
+    say(&rooms, FIRST);
+    let asked = AskedBy {
+        name: "b7m2q".into(),
+        note: "h3nq8w".into(),
+        chat: Some(CHAT.into()),
+    };
+    let sent = Message {
+        errand: Some(Errand {
+            asked: Some(asked),
+            ..Errand::default()
+        }),
+        ..message(SECOND)
+    };
+    mock.answers(SECOND, reply(REPLY, &[]));
+    rooms.say(own, BOT, sent, None).unwrap();
+    until_in(&rooms, own, |state| !state.running);
+    let delete = || reply("", &[("delete_task", json!({}))]);
+    mock.answers(SECOND, delete());
+    rooms.say(own, BOT, message(SECOND), None).unwrap();
+    let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    assert_eq!(rooms.state(own).unwrap().ask, None);
+    rooms.decide(CHAT, ask.id, Decision::Deny).unwrap();
+    mock.answers(SECOND, reply(REPLY, &[]));
+    until_in(&rooms, own, |state| !state.running);
+
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    mock.answers(SECOND, delete());
+    rooms.say(own, BOT, message(SECOND), None).unwrap();
+    until_in(&rooms, own, |state| state.ask.is_some());
+    assert_eq!(rooms.state(CHAT).unwrap().ask, None);
+}
+
+#[test]
+fn an_unlisted_errand_tells_how_it_ended_and_leaves_no_chat() {
+    let (rooms, mock, store) = rooms();
+    let unlisted = || {
+        let mut message = errand(false);
+        message.errand.as_mut().unwrap().unlisted = true;
+        message
+    };
+    rooms.say(CHAT, BOT, unlisted(), None).unwrap();
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    assert_eq!(mock.with(|world| world.ended.clone()), [Ok(())]);
+    assert_eq!(rooms.items(CHAT).unwrap()[1]["t"], REPLY);
+    assert!(chats::load(&open(&store), CHAT).unwrap().is_none());
+    rooms.leave(CHAT);
+
+    rooms.say(CHAT, BOT, unlisted(), None).unwrap();
+    mock.fails(FIRST, "h3nq8w\nr5tz1c");
+    ended(&rooms);
+    let told = mock.with(|world| world.ended.pop()).unwrap();
+    assert_eq!(told, Err("h3nq8w\nr5tz1c".to_owned()));
+    assert!(chats::load(&open(&store), CHAT).unwrap().is_none());
 }

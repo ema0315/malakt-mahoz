@@ -4,6 +4,7 @@ mod guest;
 #[cfg(any(feature = "host", not(any(target_os = "ios", target_os = "android"))))]
 pub mod host;
 pub mod knock;
+pub mod pair;
 pub mod typed;
 
 pub use channel::UNKNOWN;

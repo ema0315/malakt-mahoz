@@ -2374,6 +2374,73 @@ every_place!(
     sends_the_words_said_here_to_another_bot_here
 );
 
+fn confirms_for_the_bot_asked_from_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft::titled("k3vd9wqa");
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(tool_reply(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": world.b.id, "message": "一番獰悪な種族"}),
+    ));
+    world.reply(tool_reply("b1", "delete_task", json!({"id": task})));
+    say_here(cx, &here, "どこで生れたか");
+    until_here(cx, &here, "名前はまだ無い", |s| {
+        let asked = s.pending.as_ref().map(|pending| pending.text.to_string());
+        asked.is_some_and(|text| text.starts_with(&format!("{}: ", world.b.name)))
+    });
+    world.say_back("煮て食う。");
+    world.say_back("話である。");
+    click_here(cx, &here, "ai-deny");
+    until_here(cx, &here, "とんと見当がつかぬ", |s| {
+        !s.busy && s.pending.is_none()
+    });
+    assert!(
+        cx.update(|cx| db::shared(cx).read(cx).store.task(&task).is_ok()),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_confirms_for_the_bot_asked_from_it,
+    confirms_for_the_bot_asked_from_here
+);
+
+fn continues_a_saved_chat_of_another_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let (_, chat) = two_saved_chats(cx, &world);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(tool_reply(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": world.b.id, "chat_id": chat, "message": "一番獰悪な種族"}),
+    ));
+    world.say_back("煮て食う。");
+    world.say_back("話である。");
+    say_here(cx, &here, "どこで生れたか");
+    until_here(cx, &here, "とんと見当がつかぬ", |s| {
+        !s.busy && matches!(s.items.last(), Some(Item::Assistant(text)) if &**text == "話である。")
+    });
+    let told = world.sent.lock().unwrap().last().unwrap()["messages"].to_string();
+    assert!(told.contains("煮て食う。"), "{spot:?}: {told}");
+    let saved = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        malakt_core::chats::load(store, &chat).unwrap().unwrap()
+    });
+    let rows = saved["items"].as_array().unwrap().iter();
+    let texts: Vec<_> = rows.filter_map(|row| row["t"].as_str()).collect();
+    assert_eq!(texts[..2], ["開発と話す", "はい"], "{spot:?}");
+    assert_eq!(texts.last(), Some(&"煮て食う。"), "{spot:?}");
+}
+every_place!(
+    every_place_continues_a_saved_chat_of_another_bot,
+    continues_a_saved_chat_of_another_bot_here
+);
+
 fn switches_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());

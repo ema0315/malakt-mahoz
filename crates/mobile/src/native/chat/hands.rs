@@ -10,9 +10,10 @@ use malakt_ai::peers::ASK_BOT;
 use malakt_ai::permit::{self, GH};
 use malakt_ai::provider::{Effort, Endpoint};
 use malakt_ai::talk::{Line, Step, ToolState, Tools, CHOICE, COMPACT, REACT};
+use malakt_ai::upkeep::Shown;
 use malakt_ai::usage::Tokens;
 use malakt_ai::wire::{ToolCall, Turn};
-use malakt_core::{bots::AiBot, Actor, Error, Store};
+use malakt_core::{bots::AiBot, Actor, Error, Store, Task};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -94,6 +95,7 @@ pub(super) struct Hands<'a, 's> {
     all: Vec<ToolDef>,
     plugin_writes: BTreeSet<String>,
     made: Mutex<Made>,
+    shown: Mutex<Shown>,
 }
 
 pub(super) struct Given {
@@ -165,6 +167,8 @@ pub(super) struct Seat {
 impl<'a, 's> Hands<'a, 's> {
     pub fn new(store: &'a Shared<'s>, turn: &Going, seat: Seat, given: Given) -> Self {
         let asker = seat.values.get(peers::ASKER).unwrap_or(&turn.chat);
+        let shown = seat.values.get(super::upkeep::SHOWN);
+        let shown: Option<Task> = shown.and_then(|task| serde_json::from_str(task).ok());
         Self {
             store,
             turn: turn.clone(),
@@ -178,6 +182,7 @@ impl<'a, 's> Hands<'a, 's> {
             all: given.all,
             plugin_writes: given.plugin_writes,
             made: Mutex::default(),
+            shown: Mutex::new(Shown::of(&shown)),
         }
     }
 
@@ -360,7 +365,8 @@ impl<'a, 's> Hands<'a, 's> {
                 .as_str()
                 .filter(|_| tracked && name == "update_task");
             let before = id.and_then(|id| s.task(id).ok());
-            let made = data_tools::execute(s, name, args)?;
+            let made =
+                held(&self.shown).write(s, name, args, |s| data_tools::execute(s, name, args))?;
             if let Some(before) = before {
                 let after = s.task(&before.id)?;
                 super::remember(s, before, after);
