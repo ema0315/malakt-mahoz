@@ -135,6 +135,25 @@ fn records(conn: &Connection, table: &str, own: &str) -> rusqlite::Result<[(Stri
     ])
 }
 
+fn parentless(conn: &Connection, table: &str, rows: &[&str]) -> rusqlite::Result<String> {
+    let parents = conn
+        .prepare(
+            "SELECT \"table\", \"from\", COALESCE(\"to\", 'id') FROM pragma_foreign_key_list(?1)",
+        )?
+        .query_map([table], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
+    let mut gone = vec!["0".to_owned()];
+    for (parent, from, to) in &parents {
+        let (parent, from, to) = (quoted(parent), quoted(from), quoted(to));
+        gone.extend(rows.iter().map(|row| {
+            format!(
+                "({row}.{from} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {parent} WHERE {parent}.{to} = {row}.{from}))"
+            )
+        }));
+    }
+    Ok(gone.join(" OR "))
+}
+
 fn triggers(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut all = Vec::new();
     let tables = conn
@@ -151,17 +170,21 @@ fn triggers(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
         if !closed {
             all.extend(records(conn, &table, "")?);
         }
-        let when = match closed {
-            true => String::new(),
-            false => format!("WHEN NOT {lent} "),
-        };
-        for event in ["INSERT", "UPDATE", "DELETE"] {
+        for (event, rows) in [
+            ("INSERT", &["new"][..]),
+            ("UPDATE", &["old", "new"]),
+            ("DELETE", &["old"]),
+        ] {
             if table == "notices" && event == "UPDATE" {
                 continue;
             }
+            let open = match closed {
+                true => format!("{lent} AND ({})", parentless(conn, &table, rows)?),
+                false => lent.clone(),
+            };
             all.push((
                 format!("held_{table}_{event}"),
-                format!("AFTER {event} ON main.\"{table}\" {when}{stop}"),
+                format!("AFTER {event} ON main.\"{table}\" WHEN NOT ({open}) {stop}"),
             ));
         }
     }
@@ -244,6 +267,61 @@ mod tests {
         assert_eq!(tasks.len(), 1);
         assert!(s.delete_task(&tasks[0].id).is_err());
         assert!(s.set_setting("theme", Some("dark")).is_err());
+    }
+
+    #[test]
+    fn a_task_with_records_of_the_pc_is_deleted_and_comes_back_while_the_phone_is_connected() {
+        let mut s = Store::open_in_memory().unwrap();
+        let place = s.create_workspace(None, "x9g4b2").unwrap().id;
+        let task = s
+            .create_task(Some(&place), &TaskDraft::titled("w5hk8d"))
+            .unwrap()
+            .id;
+        let comment = s.add_comment(&task, None, "m5zx82").unwrap().id;
+        let ticket = s.issue_ticket(&task, None).unwrap().id;
+        s.conn
+            .execute(
+                "UPDATE tickets SET comment_id = ?1 WHERE id = ?2",
+                [&comment, &ticket],
+            )
+            .unwrap();
+        let import = |s: &Store| {
+            s.conn.execute(
+                "INSERT INTO import_keys(source, key, task_id) VALUES ('z6qp3n', 'j2k4ng', ?1)",
+                [&task],
+            )
+        };
+        import(&s).unwrap();
+        s.undo_mark().unwrap();
+        let away = away_to(&Holder {
+            key: "h3nd8w".into(),
+            name: "b3xv7t".into(),
+        });
+        s.set_setting(AWAY, Some(&away.to_string())).unwrap();
+        s.follow_holder().unwrap();
+        s.undo_mark().unwrap();
+        assert!(s.delete_task(&task).is_err());
+
+        s.set_setting(LENT, Some("1")).unwrap();
+        let count = |s: &Store, table: &str| -> i64 {
+            let count = format!("SELECT COUNT(*) FROM {table}");
+            s.conn.query_row(&count, [], |row| row.get(0)).unwrap()
+        };
+        assert!(s.issue_ticket(&task, None).is_err());
+        assert!(s.conn.execute("DELETE FROM tickets", []).is_err());
+        assert!(s.conn.execute("DELETE FROM import_keys", []).is_err());
+        s.undo_mark().unwrap();
+
+        s.delete_task(&task).unwrap();
+        assert_eq!((count(&s, "tickets"), count(&s, "import_keys")), (0, 0));
+        assert!(s.undo().unwrap());
+        assert_eq!(s.comments(&task).unwrap()[0].id, comment);
+        assert_eq!(count(&s, "tickets"), 1);
+
+        s.delete_comment(&comment).unwrap();
+        assert_eq!(count(&s, "tickets WHERE comment_id IS NULL"), 1);
+        s.delete_workspace(&place).unwrap();
+        assert_eq!((count(&s, "tasks"), count(&s, "tickets")), (0, 0));
     }
 
     #[test]
