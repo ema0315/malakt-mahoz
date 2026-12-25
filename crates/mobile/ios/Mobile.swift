@@ -224,6 +224,7 @@ private let earlierKeys: [String: String] = [
         let token: String
         do { token = try await renewed(target) } catch {
             if planned || error is CancellationError { throw error }
+            guard !locked, profile == target else { throw CancellationError() }
             return try await call(request, target)
         }
         guard !locked, profile == target else { throw CancellationError() }
