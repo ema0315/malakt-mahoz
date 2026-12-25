@@ -225,7 +225,7 @@ fn with_pc() -> Pcs {
     let (dir, mut s) = profile();
     s.set_setting("mobile.pcs", Some(&json!([far.row()]).to_string()))
         .unwrap();
-    let secret = crate::link::Keys::generate().unwrap().text();
+    let secret = malakt_link::Keys::generate().unwrap().text();
     let v = Values::from([
         ("id".to_owned(), "w8dk3r".to_owned()),
         ("pcSecret".to_owned(), secret),

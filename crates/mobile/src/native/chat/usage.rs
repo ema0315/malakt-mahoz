@@ -304,11 +304,11 @@ pub(in crate::native) fn drawn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::link::Keys;
     use crate::native::chat::hands::{Letter, Reach};
     use crate::native::chat::{line, open, respond_with};
     use crate::pc::desk::{alone, Far};
     use malakt_ai::provider::{Effort, Endpoint};
+    use malakt_link::Keys;
 
     struct Priced;
 

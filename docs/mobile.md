@@ -13,6 +13,7 @@ iOS の面は、すべての画面で後ろが透ける Liquid Glass です。�
 | 場所 | 役割 |
 | --- | --- |
 | `crates/core` | 保存、検索、日付と工数の計算、配色、文言 |
+| `crates/link` | スマホと PC の接続 |
 | `crates/mobile/src/screen` | 画面の中身の組み立て |
 | `crates/mobile/src/act` | 画面からの操作 |
 | `crates/mobile/src/native` | 会話、連携、外部通知、時計、下書きの処理 |

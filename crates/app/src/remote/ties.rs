@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use malakt_caldav::http::Discovery;
-use malakt_mobile::link::{host::Line, serve::Ties};
+use malakt_link::host::Line;
+use malakt_mobile::serve::Ties;
 use serde_json::{json, Value};
 
 use malakt_ai::keys::KeyStore;

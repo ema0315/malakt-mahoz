@@ -1,6 +1,6 @@
-use malakt_mobile::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
-use malakt_mobile::link::knock::{knock, Ear};
-use malakt_mobile::link::{join, join_typed, Code, Guest, Join, Key, Keys, Said};
+use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
+use malakt_link::knock::{knock, Ear};
+use malakt_link::{join, join_typed, Code, Guest, Join, Key, Keys, Said};
 use serde_json::{json, Value};
 use std::net::IpAddr;
 use std::sync::atomic::AtomicBool;

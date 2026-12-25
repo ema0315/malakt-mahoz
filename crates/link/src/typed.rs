@@ -6,7 +6,7 @@ const LETTERS: &[u8; 29] = b"0123456789ACDEFGHJKMNPQRTVWXY";
 const LENGTH: usize = 16;
 const PORTS: std::ops::RangeInclusive<u16> = 47_910..=47_999;
 
-#[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(any(feature = "host", not(any(target_os = "ios", target_os = "android"))))]
 pub fn fresh() -> Result<String> {
     let mut text = String::new();
     while text.len() < LENGTH {

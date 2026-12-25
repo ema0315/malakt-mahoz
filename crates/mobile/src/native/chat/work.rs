@@ -1101,9 +1101,9 @@ mod tests {
         assert_eq!(watch("f5wq8r", 0)["text"], "");
     }
 
-    use crate::link::Keys;
     use crate::native::{chat, Values};
     use crate::pc::desk::{alone, until, Far};
+    use malakt_link::Keys;
     use std::sync::atomic::Ordering;
 
     struct Room {

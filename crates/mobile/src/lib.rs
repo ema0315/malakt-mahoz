@@ -3,7 +3,6 @@ mod act;
 mod data_tools;
 mod fetched;
 mod gh;
-pub mod link;
 pub mod studio;
 
 pub mod mcp;
@@ -13,6 +12,8 @@ pub mod pc;
 pub mod plugins;
 pub use malakt_plugins::manifest;
 mod screen;
+#[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
+pub mod serve;
 #[cfg(all(unix, not(target_os = "ios")))]
 pub mod shell;
 #[cfg(feature = "stage")]

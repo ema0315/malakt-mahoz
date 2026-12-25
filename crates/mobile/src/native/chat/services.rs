@@ -243,7 +243,7 @@ fn local_models(url: &str, key: &str, within: Duration) -> Vec<provider::Catalog
 fn computers(pcs: &[crate::pc::Pc]) -> Vec<Vec<String>> {
     let near = pcs.iter().map(|pc| {
         let all = pc.addresses.iter().filter(|ip| ip.is_ipv4());
-        let (far, near): (Vec<_>, Vec<_>) = all.partition(|ip| crate::link::tailnet(**ip));
+        let (far, near): (Vec<_>, Vec<_>) = all.partition(|ip| malakt_link::tailnet(**ip));
         far.into_iter()
             .chain(near)
             .map(ToString::to_string)

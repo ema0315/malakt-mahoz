@@ -3,7 +3,7 @@ use malakt_ai::settings_patch::SettingsPatch;
 use malakt_core::settings::{AUTO_RUN, CATCH_BROWSER, CATCH_OS};
 use serde_json::{json, Value};
 
-use malakt_mobile::link::host::Line;
+use malakt_link::host::Line;
 use std::time::Duration;
 
 use crate::{ai, catch, pr_times};

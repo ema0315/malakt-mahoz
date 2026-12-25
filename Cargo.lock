@@ -6414,6 +6414,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "malakt-link"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "if-addrs",
+ "polling",
+ "serde_json",
+ "sha2 0.10.9",
+ "snow",
+]
+
+[[package]]
 name = "malakt-mahoz"
 version = "0.1.0"
 dependencies = [
@@ -6438,6 +6452,7 @@ dependencies = [
  "malakt-catch",
  "malakt-core",
  "malakt-guard",
+ "malakt-link",
  "malakt-media",
  "malakt-mobile",
  "malakt-passkey",
@@ -6494,9 +6509,9 @@ dependencies = [
  "malakt-ai",
  "malakt-caldav",
  "malakt-core",
+ "malakt-link",
  "malakt-plugins",
  "p12-keystore",
- "polling",
  "rustix 1.1.6",
  "rustls",
  "serde",

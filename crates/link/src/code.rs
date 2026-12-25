@@ -3,7 +3,7 @@ use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use std::net::IpAddr;
 
-pub(crate) const HEAD: &str = "malakt-link:";
+pub const HEAD: &str = "malakt-link:";
 const VERSION: u8 = 1;
 const NAME: usize = 64;
 
