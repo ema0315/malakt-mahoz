@@ -1886,19 +1886,14 @@ mod tests {
             json!({"k": "user", "t": "h3nd8w", "at": 1}),
             json!({"k": "assistant", "t": "w5hk8d"}),
         ];
-        let mut turn = 0;
         respond(&mut s, chat, values, |_, _| {
-            turn += 1;
-            if turn == 1 {
-                return Ok(THUMB.into());
-            }
             let mut other = s_of(&dir);
             let mut now = saved(&other, id);
             for key in ["items", "turns"] {
                 now[key].as_array_mut().unwrap().extend(theirs.clone());
             }
             chats::save(&mut other, id, &now).unwrap();
-            Ok("とんと見当がつかぬ".into())
+            Ok(format!("とんと見当がつかぬ\n{THUMB}"))
         })
         .unwrap();
         let items = history(&s, id, bot).unwrap();
