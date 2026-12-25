@@ -12010,6 +12010,62 @@ fn a_typed_command_finishes_after_a_new_chat(cx: &mut TestAppContext) {
     assert!(shell_texts(cx).iter().any(|line| line == "owari"));
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_message_waiting_for_a_command_stays_in_the_chat_when_locked(cx: &mut TestAppContext) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let session = session(cx);
+    let command = "sleep 0.5; echo owari";
+    assert!(cx.update(|cx| session.update(cx, |s, cx| s.run_user_command(command, cx))));
+    wait(cx, "ー泣いていた事", |s| s.command_running());
+    assert!(cx.update(|cx| session.update(cx, |s, cx| s.send("たそうだこ", String::new(), cx))));
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            malakt_core::lock::enable(&mut db.store).unwrap()
+        });
+        db::lock_now(cx);
+    });
+    wait(cx, "は書生という人間", |s| {
+        !s.busy && s.queued.is_empty()
+    });
+    assert!(world.sent().is_empty());
+    let saved = store(cx, |s| malakt_core::chats::load(s, &chat).unwrap().unwrap());
+    let rows = saved["items"].as_array().unwrap();
+    assert_eq!(
+        rows.iter().filter(|row| row["t"] == "たそうだこ").count(),
+        1
+    );
+}
+
+#[gpui_kit::test]
+fn a_task_chat_that_ends_behind_another_is_opened_again_from_its_task(cx: &mut TestAppContext) {
+    let (world, task) = start_with_task(cx, "たそうだこ");
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let session = session(cx);
+    world.reply(text_reply("思わなかっ。"));
+    let chat = cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.chat_about_task(&task, "たそうだこ".into(), cx);
+            assert!(s.send("前はま", String::new(), cx));
+            let chat = s.chat_id().to_owned();
+            s.clear(cx);
+            assert!(s.chat_running(&chat));
+            chat
+        })
+    });
+    wait(cx, "な種族であっ", |s| s.running_behind() == 0);
+    let index = store(cx, |s| malakt_core::chats::index(s).unwrap());
+    let row = index.chats.iter().find(|row| row.id == chat).unwrap();
+    assert_eq!(row.task.as_ref(), Some(&task));
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.chat_about_task(&task, "たそうだこ".into(), cx)
+        })
+    });
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+}
+
 #[gpui_kit::test]
 fn a_bot_pane_opens_its_own_terminal(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
