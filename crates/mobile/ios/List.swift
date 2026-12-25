@@ -77,9 +77,15 @@ struct ListPage: View {
     let scope: String
 
     var body: some View {
-        Reading(m, screen("list", ["scope": scope]).merged(window.query(scope))) { list in
+        Reading(m, screen("list", ["scope": scope]).merged(window.query(scope)), left: left) { list in
             ListBody(m: m, window: window, scope: scope, list: list)
         }
+    }
+
+    @MainActor private func left() async -> Bool {
+        guard window.place == Place("list", scope) else { return true }
+        guard m.space(scope) != nil, let now = try? await m.read(screen("shell")) else { return false }
+        return !now.rows("workspaces").contains { $0.selfID == scope }
     }
 }
 

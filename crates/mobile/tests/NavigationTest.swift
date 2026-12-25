@@ -221,7 +221,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private var longest: UIScrollView? {
         views(window).compactMap { $0 as? UIScrollView }
             .filter { !($0 is UITextView) && $0.contentSize.height > $0.bounds.inset(by: $0.adjustedContentInset).height + 1 && reachable($0) }
-            .max { $0.bounds.height < $1.bounds.height }
+            .max { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }
     }
 
     private var chatPage: UIScrollView? {
@@ -506,7 +506,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("effort on a PC", mirrorEffort), ("service on a PC", mirrorService), ("server on a PC", mirrorServer), ("first service on a PC", mirrorFirstService),
             ("unsaved key for a PC", mirrorKeyKept), ("key on a PC", mirrorKey), ("custom service on a PC", mirrorCustom), ("GitHub on a PC", mirrorGithub),
             ("switch of a PC", mirrorSwitch), ("plugin on a PC", mirrorPlugin), ("messages of a PC", turnsShown), ("picture of a PC", turnsPicture), ("deleted task of a PC", turnsDeleted),
-            ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
+            ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("drafts beside a PC", mirrorDrafts),
             ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
@@ -3153,6 +3153,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func turnsPicture() async throws {
         _ = try await turned()
+        await seek("file:h7wq3z.bmp")
+        await wait("picture that takes a long press") { touches("file:h7wq3z.bmp").contains { $0.hold != nil } }
         await hold("file:h7wq3z.bmp")
         await wait("menu of a picture") { button("menu:ほかのアプリで開く") != nil }
         await tap("menu:ほかのアプリで開く")
@@ -3351,6 +3353,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("mirror-away")
         _ = try await stage("on")
         await wait("back on the PC", 60) { m.edits && button("fab") != nil }
+    }
+
+    private func mirrorRested() async throws {
+        let (far, pc) = try await paired()
+        _ = try await stage("off")
+        let joining = Task { try await m.joined(far, pc) }
+        await wait("PC being opened") { (try? await m.send(distant("info"), far))?.text("state") == "opening" }
+        _ = try await m.send(linked("rest", ["now": true]))
+        _ = try await stage("on")
+        try await joining.value
+        await wait("tasks of the PC after the rest") { m.profile == far && m.edits }
+        check(await titles().contains(first), "tasks of the PC opened again")
     }
 
     private func bared() async throws -> String {

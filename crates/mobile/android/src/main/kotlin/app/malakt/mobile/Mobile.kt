@@ -927,7 +927,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         nameProfile(key, name)
         prefs.edit().putString("current", key).apply()
         sync.cancel()
-        remote.rest(true)
+        val rested = remote.rest(true)
         remote.forget()
         plan.stop()
         github.cancel()
@@ -960,6 +960,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         look?.let(Look::read)
         if (!locked) {
             drafts.load(key)
+            if (proven) {
+                rested.join()
+                reach(key)
+            }
             if (proven || !mirrored) load()
             follow()
         }
