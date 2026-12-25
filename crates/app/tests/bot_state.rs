@@ -2427,10 +2427,7 @@ fn continues_a_saved_chat_of_another_bot_here(cx: &mut TestAppContext, spot: Spo
     });
     let told = world.sent.lock().unwrap().last().unwrap()["messages"].to_string();
     assert!(told.contains("煮て食う。"), "{spot:?}: {told}");
-    let saved = cx.update(|cx| {
-        let store = &db::shared(cx).read(cx).store;
-        malakt_core::chats::load(store, &chat).unwrap().unwrap()
-    });
+    let saved = stored_chat(cx, &chat);
     let rows = saved["items"].as_array().unwrap().iter();
     let texts: Vec<_> = rows.filter_map(|row| row["t"].as_str()).collect();
     assert_eq!(
@@ -2604,6 +2601,50 @@ fn opens_a_saved_chat_with_its_own_model_here(cx: &mut TestAppContext, spot: Spo
 every_place!(
     every_place_opens_a_saved_chat_with_its_own_model_here,
     opens_a_saved_chat_with_its_own_model_here
+);
+
+fn stored_chat(cx: &mut TestAppContext, chat: &str) -> Value {
+    cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        malakt_core::chats::load(store, chat).unwrap().unwrap()
+    })
+}
+
+fn saves_the_model_of_a_finished_chat_and_leaves_the_others_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    let world = start(cx);
+    let (_, other) = two_saved_chats(cx, &world);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_model("w2nq8vkd", cx)));
+    assert_eq!(model_here(cx, &here), "w2nq8vkd", "{spot:?}");
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            malakt_core::chats::rewrite(&mut db.store, &other, 0, "どこで生れたか").unwrap()
+        })
+    });
+    let elsewhere = stored_chat(cx, &other);
+
+    answer_here(cx, &world, &here, "名前はまだ無い");
+    cx.run_until_parked();
+    let (chat, _) = shown_here(cx, &here);
+    let saved = stored_chat(cx, &chat);
+    assert_eq!(saved["ai"]["model"], "w2nq8vkd", "{spot:?}");
+    assert_eq!(stored_chat(cx, &other), elsewhere, "{spot:?}");
+
+    show_chats_here(cx, &here);
+    click_here(cx, &here, ("ai-chat-row", 1usize));
+    assert_eq!(shown_here(cx, &here).0, other, "{spot:?}");
+    click_here(cx, &here, "ai-new-chat");
+    assert_eq!(stored_chat(cx, &other), elsewhere, "{spot:?}");
+    assert_eq!(stored_chat(cx, &chat), saved, "{spot:?}");
+}
+every_place!(
+    every_place_saves_the_model_of_a_finished_chat_and_leaves_the_others,
+    saves_the_model_of_a_finished_chat_and_leaves_the_others_here
 );
 
 #[gpui_kit::test]
