@@ -10,7 +10,7 @@ use malakt_core::actor::Actor;
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::folders::{self, Home};
-use malakt_core::pulse::{Begun, REPEAT_PLACE};
+use malakt_core::pulse::Begun;
 use malakt_core::{home, Store};
 use serde_json::{json, Value};
 
@@ -75,12 +75,9 @@ impl Chat {
         }
     }
 
-    pub fn begin(id: &str, job: Begun, ai: Value, place: &str) -> Self {
+    pub fn begin(id: &str, job: Begun, place: &str) -> Self {
         let now = malakt_core::now_ms();
         let mut chat = Self::new(id, &job.bot.id);
-        if !ai.is_null() {
-            chat.saved["ai"] = ai;
-        }
         chat.push("items", json!({"k": "notice", "t": job.title(), "at": now}));
         chat.push("turns", asked(&job.message(false), place));
         chat.state = State::Thinking;
@@ -304,48 +301,13 @@ pub fn asked(text: &str, place: &str) -> Value {
 }
 
 pub fn runs_here(store: &Store, bot: &str, routine: Option<&str>) -> bool {
-    !only_in_app(Seat::of_job(store, bot, routine).0.provider)
+    routine.is_none() && !only_in_app(Seat::of_bot(store, bot).provider)
 }
 
-pub fn run_of(job: &Begun) -> permit::Run {
+pub fn checks_in() -> permit::Run {
     permit::Run {
-        read_only: job.routine.is_none(),
-        instructed: job.routine.is_some(),
+        read_only: true,
         ..Default::default()
-    }
-}
-
-pub fn repeats(db: &Path, homes: &[Home]) -> Result<(), String> {
-    let core = |e: malakt_core::Error| e.to_string();
-    let mut store = Store::open(db).map_err(core)?;
-    let ask = |store: &mut Store, message: String| {
-        let work = Work {
-            db: db.to_owned(),
-            chat: String::new(),
-            bot: store.main_ai_bot().map_err(core)?,
-            saved: json!({"turns": [asked(&message, REPEAT_PLACE)]}),
-            homes: homes.to_vec(),
-            run: Some(permit::Run {
-                automatic: true,
-                instructed: true,
-                ..Default::default()
-            }),
-        };
-        let items = std::cell::RefCell::new(Vec::new());
-        think(&work, &|step| {
-            if let Step::Said { item, .. } = step {
-                if item["k"] != "assistant" || item["t"] != "" {
-                    items.borrow_mut().push(item);
-                }
-            }
-        })?;
-        Ok(items.into_inner())
-    };
-    loop {
-        let closed = home::while_app_closed(db).map_err(|e| e.to_string())?;
-        if closed.is_none() || !malakt_ai::runs::repeat(&mut store, false, ask).map_err(core)? {
-            return Ok(());
-        }
     }
 }
 
@@ -585,34 +547,20 @@ mod tests {
     }
 
     #[test]
-    fn a_routine_becomes_a_chat_of_its_bot_and_a_notice_when_it_ends() {
-        use malakt_core::repeat::Rule;
+    fn a_check_in_becomes_a_chat_of_its_bot_and_a_notice_when_it_ends() {
         let mut desk = Desk::new();
         let bot = desk.store.create_ai_bot("q7xk2mvp", "").unwrap();
-        let start = "2026-07-10 08:00";
-        let rule = Rule {
-            time: Some("09:00".into()),
-            ..Rule::daily("2026-07-11")
-        };
-        let made = desk
-            .store
-            .create_routine(None, Some(&bot.id), "m2kx9pqa", Some(&rule), start)
-            .unwrap();
-        let patch = malakt_core::routine::RoutinePatch {
-            prompt: Some("吾輩は猫である。".into()),
+        let patch = malakt_core::bots::BotPatch {
+            check_in: Some(Some("09:00".into())),
             ..Default::default()
         };
-        desk.store.update_routine(&made.id, &patch, start).unwrap();
+        desk.store.update_ai_bot(&bot.id, &patch).unwrap();
         let now = "2026-07-11 09:00";
-        let job = desk.store.begin_job(now, |_, _, _| true).unwrap().unwrap();
-        assert!(run_of(&job).instructed && !run_of(&job).read_only);
-        let place = job.place(&desk.store).unwrap();
-        let ai = json!({"provider": "claude", "model": "k3v8"});
-        let mut chat = Chat::begin("c4", job, ai.clone(), &place);
+        let job = desk.store.begin_job(now, runs_here).unwrap().unwrap();
+        let mut chat = Chat::begin("c4", job, "");
         let asked = chat.saved["turns"][0]["t"].as_str().unwrap();
-        assert!(asked.contains("吾輩は猫である。") && asked.contains(&place));
-        assert_eq!(chat.saved["ai"], ai);
-        assert_eq!(chat.title(), "q7xk2mvp: ルーティン「m2kx9pqa」");
+        assert!(asked.starts_with(malakt_core::pulse::CHECK_IN_PROMPT));
+        assert_eq!(chat.title(), "q7xk2mvp: 毎日の声かけ");
         chat.push(
             "items",
             json!({"k": "assistant", "t": "名前は\nまだ無い。"}),
@@ -621,9 +569,8 @@ mod tests {
         chat.end_job(&mut desk.store).unwrap();
         chat.end_job(&mut desk.store).unwrap();
         let told = desk.store.notices(10).unwrap();
-        let told: Vec<_> = told.iter().filter(|n| n.chat_id.is_some()).collect();
         assert_eq!(told.len(), 1);
-        assert_eq!(told[0].text, "q7xk2mvp のルーティン「m2kx9pqa」");
+        assert_eq!(told[0].text, "q7xk2mvp から");
         assert_eq!(told[0].excerpt, "名前は まだ無い。");
     }
 
