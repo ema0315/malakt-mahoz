@@ -188,6 +188,21 @@ pub fn add(base: &Path, name: &str) -> Result<Profile, String> {
     })
 }
 
+pub fn take_in(base: &Path, id: &str, name: &str) -> Result<(), String> {
+    update(base, |profiles| {
+        if profiles.iter().any(|p| p.id == id) {
+            return Ok(());
+        }
+        profiles.push(Profile {
+            id: id.to_owned(),
+            name: name.trim().to_owned(),
+            icon: Some(DEFAULT_ICON.to_owned()),
+            color: Some(COLORS[(profiles.len() - 1) % COLORS.len()].to_owned()),
+        });
+        Ok(())
+    })
+}
+
 fn find<'a>(profiles: &'a mut [Profile], id: &str) -> Result<&'a mut Profile, String> {
     profiles
         .iter_mut()

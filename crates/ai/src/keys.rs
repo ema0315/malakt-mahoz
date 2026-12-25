@@ -42,16 +42,18 @@ fn key_what(provider: Provider) -> String {
 
 pub struct Keychain;
 
-impl Keychain {
-    fn entry(name: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(service(), name)
+pub struct KeychainOf(pub String);
+
+impl KeychainOf {
+    fn entry(&self, name: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(&self.0, name)
             .map_err(|e| crate::fault("OS のキーチェーンを開けませんでした。", e))
     }
 }
 
-impl KeyStore for Keychain {
+impl KeyStore for KeychainOf {
     fn read(&self, name: &str, what: &str) -> Result<Option<String>, String> {
-        match Self::entry(name)?.get_password() {
+        match self.entry(name)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(crate::fault(
@@ -62,7 +64,7 @@ impl KeyStore for Keychain {
     }
 
     fn write(&self, name: &str, what: &str, value: &str) -> Result<(), String> {
-        Self::entry(name)?.set_password(value).map_err(|e| {
+        self.entry(name)?.set_password(value).map_err(|e| {
             crate::fault(
                 &format!("OS のキーチェーンに {what}を保存できませんでした。"),
                 e,
@@ -71,13 +73,27 @@ impl KeyStore for Keychain {
     }
 
     fn remove(&self, name: &str, what: &str) -> Result<(), String> {
-        match Self::entry(name)?.delete_credential() {
+        match self.entry(name)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(crate::fault(
                 &format!("OS のキーチェーンから {what}を削除できませんでした。"),
                 e,
             )),
         }
+    }
+}
+
+impl KeyStore for Keychain {
+    fn read(&self, name: &str, what: &str) -> Result<Option<String>, String> {
+        KeychainOf(service().to_owned()).read(name, what)
+    }
+
+    fn write(&self, name: &str, what: &str, value: &str) -> Result<(), String> {
+        KeychainOf(service().to_owned()).write(name, what, value)
+    }
+
+    fn remove(&self, name: &str, what: &str) -> Result<(), String> {
+        KeychainOf(service().to_owned()).remove(name, what)
     }
 }
 

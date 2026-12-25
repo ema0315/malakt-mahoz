@@ -707,7 +707,6 @@ fn at(conn: &Connection) -> rusqlite::Result<usize> {
         .map(|version| version as usize)
 }
 
-#[cfg(test)]
 pub(crate) fn version() -> usize {
     MIGRATIONS.len()
 }

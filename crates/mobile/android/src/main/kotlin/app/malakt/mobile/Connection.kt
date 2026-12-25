@@ -108,6 +108,19 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
         }
     }
 
+    private fun under(head: String) = prefs.all.keys.filter { it.startsWith(head) }.map { it.removePrefix(head) }
+
+    fun handed(profile: String, options: List<JSONObject>): JSONObject {
+        val chosen = read(profile)?.selection(options).orEmpty()
+        val kept = under("ai.option.").filter { it.endsWith(".$profile") }.map { it.removeSuffix(".$profile") }
+        val logins = (kept + chosen).filter { it.isNotEmpty() }.distinct().mapNotNull { id ->
+            option(profile, id, options)?.let { json("service" to id, "url" to it.endpoint, "model" to it.model, "name" to it.called.orEmpty(), "key" to it.token, "chosen" to (id == chosen)) }
+        }
+        val caldav = under("ai.caldav.$profile.").associateWith { read("caldav.$profile.$it")?.token.orEmpty() }
+        val certs = under("secret.cert.$profile.").associateWith { secret("cert.$profile.$it").orEmpty() }
+        return json("logins" to logins, "plan" to plan(profile)?.token.orEmpty(), "caldav" to JSONObject(caldav), "certs" to JSONObject(certs))
+    }
+
     fun secret(name: String): String? {
         val raw = prefs.getString("secret.$name", null) ?: return null
         return try { unseal(name, raw) } catch (_: Exception) { error("保存したパスワードを開けません。証明書を追加し直してください") }

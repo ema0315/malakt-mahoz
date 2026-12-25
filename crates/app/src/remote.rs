@@ -1,5 +1,6 @@
 mod agent;
 mod autos;
+mod hand;
 mod live;
 mod mind;
 mod near;
@@ -31,6 +32,7 @@ use crate::db::{self, Db};
 use crate::term;
 use screen::Screen;
 
+pub use hand::{Handing, Rings};
 pub use near::{Near, Peers};
 
 pub const KEY: &str = "remote";
@@ -66,6 +68,7 @@ pub struct Door {
     pub joining: Option<(String, u64)>,
     pub near: Vec<Near>,
     pub asking: Option<String>,
+    pub handing: Option<Handing>,
 }
 
 impl Default for Door {
@@ -87,6 +90,7 @@ impl Default for Door {
             joining: None,
             near: Vec::new(),
             asking: None,
+            handing: None,
         }
     }
 }
@@ -113,6 +117,8 @@ pub enum Cmd {
     Ask { id: String },
     CanEdit { id: String, on: bool },
     Remove { id: String },
+    Take { asked: u64 },
+    Refuse,
 }
 
 enum Note {
@@ -210,6 +216,7 @@ pub struct Remote {
     watched: bool,
     screens: HashMap<(u64, u64), Screen>,
     jobs: tool::Jobs,
+    hand: hand::Hand,
     desks: HashMap<String, Serve>,
     program: ties::Program,
     talks: Vec<talk::Talking>,
@@ -308,6 +315,7 @@ impl Remote {
             watched: false,
             screens: HashMap::new(),
             jobs: Default::default(),
+            hand: Default::default(),
             desks: HashMap::new(),
             program: ties::Program::default(),
             talks: Vec::new(),
@@ -769,6 +777,7 @@ impl Remote {
         if let Some(host) = &self.host {
             host.withdraw();
         }
+        self.refuse_hand();
         self.deny_join();
         self.call_off();
         self.drop_code();
@@ -977,6 +986,7 @@ impl Remote {
     }
 
     fn drop_met(&mut self, line: u64, cx: &mut Context<Self>) {
+        self.hand_left(line);
         self.met.remove(&line);
         self.screens.retain(|(at, _), _| *at != line);
         self.pieces.retain(|(at, _), _| *at != line);
@@ -1104,6 +1114,7 @@ impl Remote {
             _ if serve::takes(what) => self.at_desk(line, ask, cx),
             "mind" if self.edits(&line) || !mind::chooses(&ask) => self.mind(line, ask, cx),
             _ if !self.edits(&line) => line.answer(&ask, Err(VIEW_ONLY.into())),
+            "hand" => self.hand(line, ask, cx),
             "live" => self.live(line, ask, cx),
             "ties" => ties::answer(line, ask, cx),
             "mcp" => self.http(line, ask, cx),
@@ -1143,6 +1154,7 @@ impl Remote {
         answer["name"] = json!(pc_name());
         let edit = self.edits(line);
         answer["edit"] = json!(edit);
+        answer["hand"] = json!(true);
         answer["addresses"] = json!(self.door.addresses);
         self.profile = shown_profile(cx);
         answer["profile"] = self.profile.clone();
@@ -1417,6 +1429,8 @@ impl crate::ipc::Shared for Remote {
             Cmd::Ask { id } => self.ask(&id, cx),
             Cmd::CanEdit { id, on } => self.can_edit(&id, on, cx),
             Cmd::Remove { id } => self.remove(&id, cx),
+            Cmd::Take { asked } => self.take_profile(asked, cx),
+            Cmd::Refuse => self.refuse_profile(cx),
         }
     }
 }

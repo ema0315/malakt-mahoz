@@ -30,7 +30,7 @@ extension Mobile {
     func dropMirror(_ key: String) {
         layers.confirm("この端末から外す", "「\(profiles[key] ?? "")」をこの端末から外します。PC のデータは残ります。", "外す") { [self] in
             run { [self] in
-                if key == profile { try await change("data", profiles["data"] ?? "") }
+                if key == profile { try await goHome() }
                 _ = try await send(distant("forget"), key)
                 forgetProfile(key)
             }

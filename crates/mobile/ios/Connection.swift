@@ -104,6 +104,35 @@ struct Connection: Equatable {
         return made
     }
 
+    private func accounts() throws -> [String] {
+        let request: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "app.malakt.mobile.ai",
+            kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true,
+        ]
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &found)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let rows = found as? [[String: Any]] else { throw Failure("保存した接続を開けません。AI の設定で選び直してください") }
+        return rows.compactMap { $0[kSecAttrAccount as String] as? String }
+    }
+
+    func handed(_ profile: String, _ options: [Record]) throws -> Record {
+        let names = try accounts()
+        func under(_ head: String) -> [String] { names.filter { $0.hasPrefix(head) }.map { String($0.dropFirst(head.count)) } }
+        let chosen = try read(profile)?.selection(options) ?? ""
+        let tail = ".\(profile)"
+        let kept = under("option.").filter { $0.hasSuffix(tail) }.map { String($0.dropLast(tail.count)) }
+        let logins: [Record] = try Set(kept + [chosen]).filter { !$0.isEmpty }.sorted().compactMap { id in
+            guard let one = try option(profile, id, options) else { return nil }
+            return ["service": id, "url": one.endpoint, "model": one.model, "name": one.called ?? "", "key": one.token, "chosen": id == chosen]
+        }
+        var caldav: [String: String] = [:]
+        for id in under("caldav.\(profile).") { caldav[id] = try read("caldav.\(profile).\(id)")?.token ?? "" }
+        var certs: [String: String] = [:]
+        for id in under("cert.\(profile).") { certs[id] = try secret("cert.\(profile).\(id)") ?? "" }
+        return ["logins": logins, "plan": try plan(profile)?.token ?? "", "caldav": caldav, "certs": certs]
+    }
+
     func secret(_ name: String) throws -> String? { try fetch(name, Failure("保存したパスワードを開けません。証明書を追加し直してください")) }
 
     func keepSecret(_ name: String, _ text: String?) throws {

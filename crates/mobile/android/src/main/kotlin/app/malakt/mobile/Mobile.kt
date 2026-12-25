@@ -66,7 +66,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val connections = Connections(prefs)
     val layers by lazy { Layers(CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)) }
 
-    var profiles by mutableStateOf(JSONObject(prefs.getString("names", "{}")!!).let { if (it.has("data")) it else it.put("data", "デフォルト") })
+    var profiles by mutableStateOf(JSONObject(prefs.getString("names", "{}")!!).let { if (it.has("data") || prefs.getBoolean("passed.data", false)) it else it.put("data", "デフォルト") })
         private set
     var profile by mutableStateOf(prefs.getString("current", "data")!!)
         private set
@@ -115,6 +115,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     var far by mutableStateOf(JSONObject())
         private set
     private var following: Job? = null
+    private var finishing = ""
     val drafts = Drafts(app.noBackupFilesDir)
     val talks = mutableStateMapOf<String, Talk>()
     val shownMoves = mutableMapOf<String, Long>()
@@ -328,6 +329,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         base = nextBase
         if (changed) resetTimer()
         stamp++
+        if (nextBase.optBoolean("away") && finishing != target) {
+            finishing = target
+            finishHand()
+        }
         awaitClock()
         seatsMoved(target)?.let {
             if (target != profile || locked) return@let
@@ -910,6 +915,35 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         send(far("joined", "pc" to pc), key)
         prefs.edit().putBoolean("lock.$key", true).apply()
         change(key, pc.text("name"), true)
+    }
+
+    suspend fun passed(said: JSONObject) {
+        val old = profile
+        val next = said.text("profile")
+        keep()
+        updateAlarms(false)
+        val editor = prefs.edit()
+        for ((name, value) in prefs.all) {
+            val parts = name.split(".")
+            if (old !in parts || parts[0] in setOf("ai", "secret")) continue
+            val moved = parts.joinToString(".") { if (it == old) next else it }
+            when (value) {
+                is String -> editor.putString(moved, value)
+                is Boolean -> editor.putBoolean(moved, value)
+                is Int -> editor.putInt(moved, value)
+                is Long -> editor.putLong(moved, value)
+                is Float -> editor.putFloat(moved, value)
+            }
+        }
+        editor.putBoolean("lock.$next", true).putBoolean("passed.$old", true).remove("alerts.$old").apply()
+        drafts.copy(old, next)
+        change(next, said.text("name"), true)
+        forgetProfile(old)
+    }
+
+    suspend fun goHome() {
+        val key = profiles.keys().asSequence().firstOrNull { !mirrors(it) }
+        change(key ?: UUID.randomUUID().toString(), if (key == null) "デフォルト" else profiles.text(key))
     }
 
     fun addProfile() {

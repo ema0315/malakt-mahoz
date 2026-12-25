@@ -16,4 +16,4 @@ pub use run::{
     column_values, field_markdown, run_command, run_export, run_here, tool_result, CallTool,
     Outcome, Request, EXPORT, EXPORT_COLUMN, EXPORT_FIELD, EXPORT_TOOL,
 };
-pub use shelf::{Approval, OfferedTool, Plugins, ShelfChange, State};
+pub use shelf::{Approval, OfferedTool, Plugins, ShelfChange, State, SETTING_DIRS};

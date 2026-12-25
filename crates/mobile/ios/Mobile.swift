@@ -74,6 +74,7 @@ private let earlierKeys: [String: String] = [
     }
     private(set) lazy var accounts = Accounts(self)
     private var following: Task<Void, Never>?
+    private var finishing = ""
     var talks: [String: Talk] = [:]
     var shownMoves: [String: Int] = [:]
     private var away: [String: [String: Talk]] = [:]
@@ -113,7 +114,7 @@ private let earlierKeys: [String: String] = [
         awake = true
         let prefs = UserDefaults.standard
         var names = prefs.dictionary(forKey: "profiles") as? [String: String] ?? [:]
-        if names["data"] == nil || names["data"] == "標準" { names["data"] = "デフォルト" }
+        if names["data"] == nil && !prefs.bool(forKey: "passed.data") || names["data"] == "標準" { names["data"] = "デフォルト" }
         profiles = names
         let current = prefs.string(forKey: "current") ?? "data"
         profile = current
@@ -312,6 +313,10 @@ private let earlierKeys: [String: String] = [
         }
         promoteAi()
         if hasAlerts { try await tellNews() }
+        if nextBase.flag("away"), finishing != target {
+            finishing = target
+            finishHand()
+        }
     }
 
     func keepSeats(_ seats: Record) { base["seats"] = seats }
@@ -908,6 +913,28 @@ private let earlierKeys: [String: String] = [
         prefs.set(profiles, forKey: "profiles")
         prefs.removeObject(forKey: "lock.\(key)")
         prefs.removeObject(forKey: "fetched.\(key)")
+    }
+
+    func passed(_ said: Record) async throws {
+        let old = profile
+        let next = said.text("profile")
+        keep()
+        try await updateAlarms(false)
+        for (name, value) in prefs.dictionaryRepresentation() {
+            let parts = name.components(separatedBy: ".")
+            if parts.contains(old) { prefs.set(value, forKey: parts.map { $0 == old ? next : $0 }.joined(separator: ".")) }
+        }
+        prefs.set(true, forKey: "lock.\(next)")
+        prefs.set(true, forKey: "passed.\(old)")
+        prefs.removeObject(forKey: "alerts.\(old)")
+        try Drafts.copy(old, next)
+        try await change(next, said.text("name"), proven: true)
+        forgetProfile(old)
+    }
+
+    func goHome() async throws {
+        if let key = orderedProfiles.first(where: { !Mobile.mirrors($0) }) { return try await change(key, profiles[key] ?? "") }
+        try await change(UUID().uuidString, "デフォルト")
     }
 
     var orderedProfiles: [String] {

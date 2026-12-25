@@ -101,6 +101,14 @@ import SwiftUI
         try drafts.save()
     }
 
+    static func copy(_ from: String, _ to: String) throws {
+        for kind in [file, oldFile] {
+            let kept = try kind(from)
+            guard FileManager.default.fileExists(atPath: kept.path) else { continue }
+            try Data(contentsOf: kept).write(to: kind(to), options: [.atomic, .completeFileProtection])
+        }
+    }
+
     func save() throws {
         guard !profile.isEmpty, kept != written else { return }
         let next = kept

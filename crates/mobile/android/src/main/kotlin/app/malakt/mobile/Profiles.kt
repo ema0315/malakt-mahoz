@@ -54,7 +54,13 @@ private fun ProfilePanel(m: Mobile, layer: MenuLayer) {
                     if (mirrors(key)) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "デバイス間同期", tag = "profile-more:$key") {
                         m.layers.close(layer)
                         m.syncSheet(key)
-                    } else Btn(icon = "pencil", fill = Fill.Ghost, size = Big.XS, tip = "名前を変更", tag = "profile-rename:$key") { rename(key, name) }
+                    } else {
+                        if (here) Btn(icon = "monitor-up", fill = Fill.Ghost, size = Big.XS, tip = "PC に移譲", tag = "profile-hand:$key") {
+                            m.layers.close(layer)
+                            m.handSheet()
+                        }
+                        Btn(icon = "pencil", fill = Fill.Ghost, size = Big.XS, tip = "名前を変更", tag = "profile-rename:$key") { rename(key, name) }
+                    }
                 }
             }
         }
