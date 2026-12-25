@@ -69,7 +69,7 @@ const CHATS: Rule = Rule {
         "THREADS_SETTING",
         "chat_key(",
     ],
-    allowed: &[("crates/app/src/ai.rs", 17)],
+    allowed: &[("crates/app/src/ai.rs", 8)],
 };
 
 const SAVES: Rule = Rule {
