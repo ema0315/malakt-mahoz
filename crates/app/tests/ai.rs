@@ -1940,7 +1940,7 @@ fn the_chat_list_slides_over_a_narrow_chat(cx: &mut TestAppContext) {
 fn the_chat_list_switches_bots_and_shows_the_last_message(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let world = start_keyed(cx, store, "k");
     let (window, view) = open(cx, size(px(1280.), px(720.)));
     let pane = open_chat(cx, window, &view);
@@ -2227,7 +2227,7 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_bot_asked_by_a_github_check_confirms_on_the_chat_in_front(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let world = start_keyed(cx, store, "k");
     let task = watched_task(cx, 1440);
     set_pull(&world, pull("OPEN", json!([]), json!([])));
@@ -2243,7 +2243,7 @@ fn a_bot_asked_by_a_github_check_confirms_on_the_chat_in_front(cx: &mut TestAppC
     cx.executor().advance_clock(Duration::from_secs(1440 * 60));
     wait(cx, "名前はまだ無い", |s| s.pending.is_some());
     let asked = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
-    assert!(asked.starts_with("たば: "), "{asked}");
+    assert!(asked.starts_with("t7xq3hvk: "), "{asked}");
 
     world.reply(text_reply("名前はまだ無い。"));
     world.reply(text_reply("どこで生れたか"));
@@ -6029,7 +6029,7 @@ fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut
 fn the_parallel_row_shows_only_the_bot_that_asked(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let task = store
         .create_task(None, &TaskDraft::titled("消さないで"))
         .unwrap();
@@ -9716,7 +9716,7 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
 fn automatic_work_uses_the_ai_of_the_main_bot(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let world = start_keyed(cx, store, "sk-ant-1");
     let shared = session(cx);
     let pick = |model: &str| ai::Choice {
@@ -9761,7 +9761,7 @@ fn automatic_work_uses_the_ai_of_the_main_bot(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_check_in_set_after_its_time_starts_the_next_day(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     store
         .update_ai_bot(
             &helper.id,
@@ -11796,7 +11796,7 @@ fn a_new_chat_keeps_the_running_agents_going(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_bot_stays_working_while_its_chat_runs_behind(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
-    let helper = store.create_ai_bot("たば", "").unwrap().id;
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap().id;
     let world = start_with(cx, store);
     let working = |cx: &mut TestAppContext| {
         let session = session(cx);
@@ -12789,7 +12789,7 @@ fn stopping_the_asking_bot_stops_the_asked_bot(cx: &mut TestAppContext) {
     wait(cx, "であったそ", |s| s.pending.is_some());
     let asked = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
     assert!(
-        asked.starts_with("たば: ") && asked.contains("sleep 30"),
+        asked.starts_with("t7xq3hvk: ") && asked.contains("sleep 30"),
         "{asked}"
     );
     let worker = read(cx, |s| s.parallel[0].session.clone());
@@ -12819,7 +12819,7 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::Choice;
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let world = start_with(cx, store);
     let deepseek = *Provider::ALL
         .iter()
@@ -12956,7 +12956,7 @@ fn each_bot_keeps_the_shell_of_its_acp_agent_across_a_restart(
     let path = dir.path().join("data.sqlite3");
     let mut store = Store::open(&path).unwrap();
     let first = store.ai_bots().unwrap().remove(0);
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     drop(store);
     let _world = start_with(a, Store::open(&path).unwrap());
     agents_do_not_start(a);
@@ -13044,7 +13044,7 @@ fn choose_a_model_of_the_agent(
 #[gpui_kit::test]
 fn a_bot_chooses_from_the_models_of_an_agent(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let world = start_keyed(cx, store, "sk-ant-1");
     let dir = tempfile::tempdir().unwrap();
     add_acp_agent(cx, dir.path());
@@ -13175,7 +13175,7 @@ fn the_settings_of_the_models_of_an_agent_are_kept_across_a_restart(
 fn a_routine_runs_on_its_bot_or_its_own_ai(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::Choice;
     let mut store = Store::open_in_memory().unwrap();
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let mut ids = Vec::new();
     for name in ["朝の確認", "かしその当"] {
         let made = store
@@ -13237,7 +13237,7 @@ fn a_routine_runs_on_its_bot_or_its_own_ai(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_bot_in_a_pane_uses_and_keeps_its_own_ai(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let world = start_keyed(cx, store, "sk-ant-1");
     let shared = session(cx);
     let guest = cx.update(|cx| {
@@ -13512,7 +13512,7 @@ fn an_asked_bot_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext) {
     say(cx, window, &pane, "の掌に載せられてぷうわりと浮い");
     wait(cx, "であったそ", |s| s.pending.is_some());
     let text = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
-    assert!(text.starts_with("たば: "), "{text}");
+    assert!(text.starts_with("t7xq3hvk: "), "{text}");
     assert!(text.contains("古いメモ"), "{text}");
     assert_eq!(all_tasks(cx).len(), 1, "吾輩は猫である名前");
 
@@ -14157,7 +14157,7 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     use malakt_mahoz::Nav;
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let (world, window, view, pane) = chat_with(cx, store, "k");
     world.reply(text_reply("メインの返事"));
     say(cx, window, &pane, "メインへ");
@@ -14338,7 +14338,7 @@ fn the_chat_list_in_the_bots_window_talks_to_a_bot(cx: &mut TestAppContext) {
     use malakt_core::panes::Dir;
     use malakt_mahoz::PaneMode;
     let mut store = Store::open_in_memory().unwrap();
-    let helper = store.create_ai_bot("たば", "").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let _world = start_keyed(cx, store, "sk-ant-1");
     let window = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     ui(cx, window, |_, _| {});
