@@ -320,34 +320,47 @@ extension Mobile {
         return own.isEmpty ? seats.text("earlier") : own
     }
 
-    func botSeat(_ bot: String) -> (service: String, model: String)? {
-        let own = base.obj("seats").obj("bots").obj(bot)
-        guard !own.isEmpty else { return nil }
-        let service = own.text("service")
-        if service.isEmpty { return ("", own.text("model")) }
-        guard let row = services().first(where: { $0.selfID == service }), ready(row, connection(row)) else { return nil }
-        return (service, own.text("model"))
+    func ready(_ service: String) -> Bool {
+        services().first { $0.selfID == service }.map { ready($0, connection($0)) } ?? false
     }
 
-    private func knownSeats(_ standard: Served) -> [Record] {
-        var known: [Record] = services().map { ["service": $0.selfID, "model": connection($0).model] }
-        for (name, saved) in prefs.dictionaryRepresentation() where name.hasPrefix("talk.\(profile).") {
-            guard let text = saved as? String, let pick = try? parsed(text) else { continue }
-            let service = pick.text("service").isEmpty ? standard.id : pick.text("service")
-            if !pick.text("model").isEmpty { known.append(["service": service, "model": pick.text("model")]) }
-        }
-        return known
-    }
+    func botPick(_ bot: String) -> Record { base.obj("seats").obj("bots").obj(bot) }
 
-    func seatAsk(_ picked: Record? = nil) -> Record {
+    func seatAsk(_ entries: [String: Any?] = [:]) -> Record {
         let standard = Seat(m: self).served()
-        return native("seat", ["standard": standard.ready ? standard.id : "", "known": knownSeats(standard), "picked": picked])
+        let known: [Record] = services().map { ["service": $0.selfID, "model": connection($0).model] }
+        return native("seat", ["standard": standard.ready ? standard.id : "", "service": standard.id, "known": known]).with(entries)
+    }
+
+    func choosePick(_ bot: String, _ chat: String, _ pick: Record) {
+        let ask = seatAsk(["chosen": pick.with(["bot": bot, "chat": chat])])
+        let seats = base.obj("seats")
+        keepSeats(seats.with(["bots": seats.obj("bots").with([bot: pick])]))
+        let target = profile
+        let before = picking
+        picking = run { [self] in
+            await before?.value
+            do {
+                let seats = try await send(ask, target)
+                if target == profile { keepSeats(seats) }
+            } catch {
+                if target == profile { try? await load() }
+                throw error
+            }
+        }
     }
 
     func seatsMoved(_ target: String) async -> Record? {
-        guard !mirrored, base.obj("seats").flag("moves"), Seat(m: self).served().ready else { return nil }
-        guard (try? await send(seatAsk(), target)) != nil else { return nil }
-        return try? await send(screen("base"), target)
+        guard !mirrored else { return nil }
+        let head = "talk.\(target)."
+        var picks: Record = [:]
+        for (name, saved) in prefs.dictionaryRepresentation() where name.hasPrefix(head) {
+            if let text = saved as? String, let pick = try? parsed(text) { picks[String(name.dropFirst(head.count))] = pick.compactMapValues { $0 as? String } }
+        }
+        guard !picks.isEmpty || base.obj("seats").flag("moves") && Seat(m: self).served().ready else { return nil }
+        guard let seats = try? await send(seatAsk(["picks": picks]), target) else { return nil }
+        for name in picks.keys { prefs.removeObject(forKey: head + name) }
+        return seats
     }
 
     func usable(_ config: Connection) -> Bool {
@@ -376,15 +389,14 @@ extension Mobile {
         if m.mirrored { return m.servedByPc(place) }
         let services = m.services()
         let saved = (try? m.connections.read(m.profile)) ?? nil
-        let chosen = talk?.pick.text("service") ?? ""
+        let chosen = talk?.chosen.text("service") ?? ""
         let current = saved?.selection(services) ?? ""
         let standard = !m.wanted.isEmpty ? m.wanted : current.isEmpty ? FIRST : current
-        let bot = chosen.isEmpty && talk?.pick.text("model").isEmpty == true ? talk.flatMap { m.botSeat($0.bot) } : nil
-        let wanted = chosen.isEmpty ? (bot?.service ?? "").isEmpty ? standard : bot?.service ?? standard : chosen
+        let wanted = chosen.isEmpty ? standard : chosen
         let row = services.first { $0.selfID == wanted } ?? services.first ?? [:]
         let own = m.connection(row)
-        let model = [talk?.pick.text("model") ?? "", bot?.model ?? "", own.model].first { !$0.isEmpty } ?? ""
-        let effort = [talk?.pick.text("effort") ?? "", m.depth(row.selfID, model), "default"].first { !$0.isEmpty } ?? ""
+        let model = [talk?.chosen.text("model") ?? "", own.model].first { !$0.isEmpty } ?? ""
+        let effort = [talk?.chosen.text("effort") ?? "", m.depth(row.selfID, model), "default"].first { !$0.isEmpty } ?? ""
         let offered = m.levels(row, own, model)?.contains { $0.0 == effort } ?? true
         return Served(row: row, own: own, ready: m.ready(row, own), model: model, effort: offered ? effort : "default")
     }
@@ -403,7 +415,7 @@ extension Mobile {
     func model(_ id: String) {
         if m.mirrored { return m.askMind(place, ["model": id]) }
         let served = served()
-        if let talk { talk.choose(["model": id]) }
+        if let talk { talk.choose(["model": id, "effort": nil]) }
         if talk == nil || served.own.model.isEmpty {
             var next = served.own
             next.model = id
@@ -421,7 +433,7 @@ extension Mobile {
         else {
             let served = served()
             m.run { [m] in
-                _ = try await m.send(m.seatAsk(["service": served.id, "model": served.model, "effort": id]))
+                _ = try await m.send(m.seatAsk(["picked": json(["service": served.id, "model": served.model, "effort": id])]))
                 try await m.load()
             }
         }

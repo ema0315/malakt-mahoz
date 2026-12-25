@@ -72,7 +72,7 @@ struct Branch: Equatable {
     private var job: Task<Void, Never>?
     private var after: (() -> Void)?
     private var hearing: Task<Void, Never>?
-    private let key: String
+    private var insists = false
     private let home: String
 
     init(_ m: Mobile, _ bot: String, _ thread: Branch? = nil) {
@@ -80,8 +80,7 @@ struct Branch: Equatable {
         self.thread = thread
         self.bot = bot
         home = m.profile
-        key = "talk.\(m.profile).\(bot)"
-        pick = Talk.kept(m, key)
+        pick = m.botPick(bot)
     }
 
     static func draftKey(_ bot: String, _ id: String) -> String { "chat:\(id.isEmpty ? bot : id)" }
@@ -95,31 +94,35 @@ struct Branch: Equatable {
     var stamp: String { form?.text("stamp") ?? "" }
     var pc: String { form?.obj("values").text("pc") ?? "" }
 
-    private static func kept(_ m: Mobile, _ name: String) -> Record { (m.prefs.string(forKey: name).flatMap { try? parsed($0) }) ?? [:] }
-
-    private var own: String? { form?.rows("history").isEmpty ?? true ? nil : "\(key).\(id)" }
+    private var owns: Bool { !(form?.rows("history").isEmpty ?? true) }
 
     private func picked() -> Record {
-        guard let own else { return Talk.kept(m, key) }
-        return Talk.kept(m, [own, key + ".before", key].first { m.prefs.object(forKey: $0) != nil } ?? key)
+        guard owns, let own = form?.maybe("ai") else { return m.botPick(bot) }
+        return own
+    }
+
+    var chosen: Record {
+        let service = pick.text("service")
+        return service.isEmpty || insists || m.ready(service) ? pick : [:]
     }
 
     func choose(_ entries: [String: Any?]) {
         m.objectWillChange.send()
-        let next = pick.with(entries)
-        if m.prefs.object(forKey: key + ".before") == nil { m.prefs.set(line(Talk.kept(m, key)), forKey: key + ".before") }
-        m.prefs.set(line(next), forKey: key)
-        if let own { m.prefs.set(line(next), forKey: own) }
-        pick = next
-        for talk in m.talks.values where talk.key == key { talk.pick = talk.picked() }
+        insists = true
+        pick = chosen.with(entries)
+        let served = served()
+        pick = pick.with(["service": served.id, "model": served.model, "effort": pick.text("effort")])
+        if owns { form = form?.with(["ai": pick]) }
+        m.choosePick(bot, id, pick)
+        for talk in m.talks.values where talk !== self && talk.bot == bot && !talk.owns { talk.pick = pick }
+    }
+
+    func repick() {
+        if form == nil { pick = picked() } else { load() }
     }
 
     private var minds: [Record] = []
     var waits: Bool { !minds.isEmpty }
-
-    private func settlePick() {
-        if let own { m.prefs.set(line(pick), forKey: own) }
-    }
 
     func ready() async throws {
         if form == nil && !running { try await read() }
@@ -139,6 +142,7 @@ struct Branch: Equatable {
     func open(_ chat: String, _ space: String = "") {
         guard !running else { return }
         turn += 1
+        insists = false
         id = chat
         workspace = space
         routine = ""
@@ -545,7 +549,6 @@ struct Branch: Equatable {
                 let typed = draft
                 try await read()
                 carry(typed)
-                settlePick()
                 sent = ""
                 sentFiles = []
                 reacted = []
@@ -621,7 +624,7 @@ struct Branch: Equatable {
         var made = ["endpoint": config.endpoint, "model": served.model, "token": config.plan ? "" : config.token, "effort": served.effort]
         made["provider"] = config.plan ? "chatgpt" : config.provider
         if config.agent { made["pcSecret"] = m.pcSecret() }
-        if !pick.text("service").isEmpty || !pick.text("model").isEmpty { made["selectedModel"] = "true" }
+        if !chosen.text("service").isEmpty || !chosen.text("model").isEmpty { made["selectedModel"] = "true" }
         return made.merging((try? m.github.values()) ?? [:]) { _, next in next }
     }
 

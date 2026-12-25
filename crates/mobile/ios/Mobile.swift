@@ -84,6 +84,7 @@ private let earlierKeys: [String: String] = [
     @Published var minds: [String: Mindset] = [:]
     @Published var dock = Mobile.usual([]) { didSet { prefs.set(dock.map(\.tag), forKey: "dock.\(profile)") } }
     @Published var sorting = false
+    var picking: Task<Void, Never>?
     @Published var wanted: String { didSet { prefs.set(wanted, forKey: "service.\(profile)") } }
 
     let strip = Strip()
@@ -290,9 +291,14 @@ private let earlierKeys: [String: String] = [
         awaitClock()
         stamp += 1
         dress()
-        if let moved = await seatsMoved(target), target == profile, !locked { base = moved }
+        if let moved = await seatsMoved(target), target == profile, !locked {
+            keepSeats(moved)
+            for talk in talks.values where !talk.running { talk.repick() }
+        }
         if hasAlerts { try await tellNews() }
     }
+
+    func keepSeats(_ seats: Record) { base["seats"] = seats }
 
     private func tellNews(quiet: Bool = false) async throws {
         let target = profile
