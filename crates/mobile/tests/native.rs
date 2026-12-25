@@ -2210,3 +2210,40 @@ fn a_folder_of_a_resource_pack_tells_the_files_to_copy() {
     let ask = json!({"action":"plugin","command":"module_path","values":{"path":pack}});
     assert_eq!(send(&mut m, ask), json!({"files":["n4rj9w.wav"]}));
 }
+
+#[test]
+fn romaji_after_an_at_sign_suggests_a_bot_with_a_kana_name() {
+    let mut m = Client::open(":memory:").unwrap();
+    let bot = act(&mut m, json!({"act":"new_bot"}))["id"].clone();
+    act(&mut m, json!({"act":"rename_bot","id":bot,"text":"えて"}));
+    let made = json!({"act":"add_task","scope":"unfiled","title":"吾輩は猫である。"});
+    let task = act(&mut m, made)["id"].clone();
+    let faces = view(&mut m, json!({"view":"task","id":task}))["mentions"].clone();
+    let suggest = |before: &str| {
+        let ask = json!({"suggest":"mentions","before":before,"faces":faces});
+        let said: Value =
+            serde_json::from_str(&malakt_mobile::request("", &ask.to_string())).unwrap();
+        said["found"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| {
+                let name = faces[hit["at"].as_u64().unwrap() as usize]["name"].clone();
+                (name, hit["before"].clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    for typed in ["@e", "＠e", "@え", "@エ"] {
+        assert_eq!(
+            suggest(typed),
+            [(json!("えて"), json!("@えて "))],
+            "{typed}"
+        );
+    }
+    let all: Vec<Value> = suggest("名前は @")
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(all, ["自分", "AI bot", "えて"]);
+    assert!(suggest("えて").is_empty());
+}

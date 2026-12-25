@@ -338,6 +338,20 @@ open class NativeTest {
         capture("quote")
     }
 
+    @Test fun romajiSuggestsABotWithAKanaName() {
+        val bot = change("new_bot").text("id")
+        change("rename_bot", "id" to bot, "text" to "えて")
+        val task = write(CAT)
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        type("composer", "@e")
+        capture("mention")
+        tap("mention:えて")
+        assertEquals("@えて ", m.drafts["comment:$task"])
+    }
+
     @Test fun aTaskOpensATerminalOfItsOwn() {
         val task = write(CAT)
         on {
