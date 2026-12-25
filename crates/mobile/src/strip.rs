@@ -141,7 +141,15 @@ impl Strip {
             Do::Ungroup => groups.retain(|have| have.id != group),
             Do::Close => {
                 if let Some(at) = groups.iter().position(|have| have.id == group) {
+                    let next = groups::beside(&groups, &order, group);
                     closed = groups.remove(at).tabs;
+                    if closed.contains(&active) {
+                        let left = order.iter().find(|tab| !closed.contains(tab));
+                        if let Some(next) = next.or_else(|| left.cloned()) {
+                            active = next;
+                            groups::unfold_around(&mut groups, &active);
+                        }
+                    }
                 }
             }
             Do::Fold => {
@@ -221,6 +229,27 @@ mod tests {
             (&shut["groups"], &shut["closed"]),
             (&json!([]), &json!(["q7", "k9"]))
         );
+    }
+
+    #[test]
+    fn closing_the_group_in_view_shows_a_tab_that_can_be_seen() {
+        let one = ask(json!({"strip":"new","tab":"q7"}), &json!([]), "q7");
+        let two = ask(json!({"strip":"new","tab":"w3"}), &one["groups"], "q7");
+        let folded = ask(json!({"strip":"fold","group":2}), &two["groups"], "q7");
+        assert_eq!(folded["groups"][1]["collapsed"], true);
+        let shut = ask(json!({"strip":"close","group":1}), &folded["groups"], "q7");
+        assert_eq!(shut["active"], "k9");
+        assert_eq!(shut["groups"][0]["collapsed"], true);
+
+        let three = ask(
+            json!({"strip":"join","tab":"k9","group":2}),
+            &folded["groups"],
+            "q7",
+        );
+        assert_eq!(three["groups"][1]["collapsed"], true);
+        let shut = ask(json!({"strip":"close","group":1}), &three["groups"], "q7");
+        assert_eq!(shut["active"], "w3");
+        assert_eq!(shut["groups"][0]["collapsed"], false);
     }
 
     #[test]

@@ -1990,6 +1990,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("pc-new")
         await wait("next terminal") { pane.terminal != nil && rows() == ["$"] }
         m.window.terminal.close(m.window.terminal.index)
+        let shell = m.window.terminal
+        check(shell.background.contains { $0 === pane }, "PC terminal in the background")
+        await pause(2)
+        await tap("pane-background")
+        await tap("background-end:\(shell.background.firstIndex { $0 === pane } ?? 0)")
+        await tap("confirm")
+        await wait("ended background terminal of the PC", 30) { !shell.background.contains { $0 === pane } }
     }
 
     private func pcAgent(_ own: String) async throws {
