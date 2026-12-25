@@ -567,7 +567,7 @@ mod tests {
         let kept = json!({"service":"claude","model":"m4rt8zkc","effort":"low"});
         assert_eq!(used(&s), ("m4rt8zkc".into(), kept));
         let before = used(&s);
-        save(&mut s, "openai", Vec::new(), None).unwrap();
+        move_to(&mut s, "openai", Vec::new());
         assert_eq!(used(&s), before);
         assert_eq!(Seats::load(&s).seats.bots[&bot], own);
     }
