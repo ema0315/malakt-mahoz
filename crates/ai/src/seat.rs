@@ -282,6 +282,10 @@ pub struct Seats {
     pub bots: Choices,
     pub routines: Choices,
     pub last: Choice,
+    #[serde(default)]
+    pub starts: BTreeMap<String, String>,
+    #[serde(default)]
+    pub start_shells: BTreeMap<String, Option<String>>,
 }
 
 pub struct Loaded {
@@ -346,6 +350,8 @@ impl Seats {
                 effort: Effort::Default,
                 shell: None,
             },
+            starts: BTreeMap::new(),
+            start_shells: BTreeMap::new(),
         };
         for p in seats.providers() {
             if let Some(model) = read(&model_key(p)).or_else(|| lists.newest(p)) {
@@ -400,7 +406,8 @@ impl Seats {
     }
 
     pub fn choice_of(&self, provider: Provider, model: Option<&str>) -> Choice {
-        let model = model.unwrap_or_else(|| self.model_of(provider));
+        let start = self.starts.get(provider.as_str()).map(String::as_str);
+        let model = model.or(start).unwrap_or_else(|| self.model_of(provider));
         Choice {
             provider: provider.as_str().to_owned(),
             model: model.to_owned(),
@@ -442,7 +449,7 @@ impl Seats {
         Ok(choice)
     }
 
-    fn save_bot(&mut self, store: &mut Store, id: &str, choice: Choice) -> Result<bool, String> {
+    fn every_bot(&self, store: &Store) -> Result<Choices, String> {
         let mut all = self.bots.clone();
         let bots = store
             .ai_bots()
@@ -450,6 +457,11 @@ impl Seats {
         for bot in bots {
             all.entry(bot.id).or_insert_with(|| self.last.clone());
         }
+        Ok(all)
+    }
+
+    fn save_bot(&mut self, store: &mut Store, id: &str, choice: Choice) -> Result<bool, String> {
+        let mut all = self.every_bot(store)?;
         all.insert(id.to_owned(), choice);
         if all == self.bots {
             return Ok(false);
@@ -521,6 +533,7 @@ impl Seats {
 
     pub fn start_with(&mut self, store: &mut Store, provider: Provider) -> Result<(), String> {
         Self::save_provider(store, provider)?;
+        self.start(provider);
         self.last = self.choice_of(provider, None);
         Ok(())
     }
@@ -534,6 +547,35 @@ impl Seats {
             .insert(provider.as_str().to_owned(), model.to_owned());
     }
 
+    pub fn choose_model(&mut self, provider: Provider, model: &str) {
+        self.starts.remove(provider.as_str());
+        self.keep_model(provider, model);
+    }
+
+    pub fn start(&mut self, provider: Provider) {
+        if let Some(model) = self.starts.remove(provider.as_str()) {
+            self.keep_model(provider, &model);
+        }
+    }
+
+    pub fn save_start(&mut self, store: &mut Store, choice: &Choice) -> Result<(), String> {
+        let provider = self
+            .provider_named(&choice.provider)
+            .ok_or_else(|| format!("サービス {} がありません", choice.provider))?;
+        if self.last.provider == choice.provider {
+            let all = self.every_bot(store)?;
+            if all != self.bots {
+                put(store, BOTS, Some(&text(&all)))?;
+                self.bots = all;
+            }
+        }
+        put(store, &model_key(provider), Some(&choice.model))?;
+        self.starts
+            .insert(choice.provider.clone(), choice.model.clone());
+        self.save_effort(store, provider, &choice.model, choice.effort)?;
+        Ok(())
+    }
+
     pub fn save_model(
         &mut self,
         store: &mut Store,
@@ -541,13 +583,15 @@ impl Seats {
         model: &str,
     ) -> Result<(), String> {
         put(store, &model_key(provider), Some(model))?;
-        self.keep_model(provider, model);
+        self.choose_model(provider, model);
         Ok(())
     }
 
     pub fn forget_model(&mut self, store: &mut Store, provider: Provider) -> Result<(), String> {
         put(store, &model_key(provider), None)?;
         self.models.remove(provider.as_str());
+        self.starts.remove(provider.as_str());
+        self.start_shells.remove(provider.as_str());
         Ok(())
     }
 
@@ -833,6 +877,30 @@ mod tests {
         );
         assert_eq!(seats.set_bot(&mut store, &other, wanted.clone()), Ok(None));
         assert_eq!(reopened(&store).bot(&other), wanted);
+    }
+
+    #[test]
+    fn what_a_service_starts_with_is_saved_without_moving_a_bot_or_the_talk() {
+        for service in [Provider::Claude, Provider::OpenAi] {
+            let mut store = Store::open_in_memory().unwrap();
+            let bot = store.create_ai_bot("q7xk2mvp", "").unwrap().id;
+            let mut seats = reopened(&store);
+            let before = seats.bot(&bot);
+            let live = seats.model_of(service).to_owned();
+            let wanted = choice(service, "y9fz3wqd", Effort::High);
+            seats.save_start(&mut store, &wanted).unwrap();
+            assert_eq!(seats.model_of(service), live);
+            assert_eq!(seats.bot(&bot), before);
+            assert_eq!(seats.choice_of(service, None), wanted);
+            let again = reopened(&store);
+            assert_eq!(again.bot(&bot), before);
+            assert_eq!(again.choice_of(service, None), wanted);
+            seats.start(service);
+            assert_eq!(seats.model_of(service), "y9fz3wqd");
+            seats.save_start(&mut store, &wanted).unwrap();
+            seats.save_model(&mut store, service, "m4rt8zkc").unwrap();
+            assert_eq!(seats.choice_of(service, None).model, "m4rt8zkc");
+        }
     }
 
     #[test]

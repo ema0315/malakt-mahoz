@@ -1205,6 +1205,13 @@ pub struct TextChanged;
 
 impl EventEmitter<TextChanged> for Session {}
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Whose {
+    Talk,
+    Bot(String),
+    Routine(String),
+}
+
 pub struct Session {
     db: Entity<Db>,
     config: AiConfig,
@@ -1325,7 +1332,7 @@ pub struct Session {
     dismissed: Vec<String>,
     cursor_picked: std::collections::BTreeMap<String, String>,
     custom_added: bool,
-    fitting: bool,
+    fitting: Option<Whose>,
     read_only: bool,
     routine: bool,
     from_phone: bool,
@@ -2211,7 +2218,7 @@ impl Session {
             dismissed: Vec::new(),
             cursor_picked: Default::default(),
             custom_added: false,
-            fitting: false,
+            fitting: None,
             read_only: false,
             routine: false,
             from_phone: false,
@@ -2821,6 +2828,7 @@ impl Session {
         &mut self,
         provider: Provider,
         shell: Option<String>,
+        whose: Whose,
         cx: &mut Context<Self>,
     ) -> Entity<Session> {
         if self.is_mirror() {
@@ -2828,21 +2836,29 @@ impl Session {
             let ask = |key| Cmd::FittingGuest {
                 provider,
                 shell: asked,
+                whose,
                 key,
             };
             let mirror = self.mirror_guest(None, None, ask, cx);
             mirror.update(cx, |m, _| (m.provider, m.agent_profile) = (provider, shell));
             return mirror;
         }
+        let own = self
+            .choice_for(&whose)
+            .filter(|own| own.provider == provider.as_str());
+        let start = own.unwrap_or_else(|| self.choice_of(provider, None));
         let guest = self.new_worker(None, cx);
         guest.update(cx, |g, cx| {
-            g.fitting = true;
+            g.fitting = Some(whose);
+            g.seats.choose_model(provider, &start.model);
             if g.provider == provider {
                 g.set_agent_profile(shell.as_deref(), cx);
             } else {
                 g.agent_profile = shell;
                 g.set_provider(provider, cx);
             }
+            g.effort = start.effort;
+            g.look_up_agent(false, cx);
             g.picked = false;
         });
         self.add_guest(guest, cx)
@@ -3255,7 +3271,7 @@ impl Session {
 
     fn guest_choice(&self, session: &Entity<Session>, cx: &App) -> Option<Choice> {
         let g = session.read(cx);
-        if g.fitting {
+        if g.fitting.is_some() {
             return Some(g.choice());
         }
         if let Some(own) = g.own_choice() {
@@ -3304,8 +3320,8 @@ impl Session {
                 g.picked = false;
                 g.choice()
             });
-            if session.read(cx).fitting {
-                self.keep_fitted(&choice, cx);
+            if let Some(whose) = session.read(cx).fitting.clone() {
+                self.keep_fitted(&choice, &whose, cx);
             } else {
                 self.keep_effort(&choice, cx);
                 if let Ok(bot) = session.read(cx).current_bot(cx) {
@@ -3319,27 +3335,50 @@ impl Session {
         }
     }
 
-    fn keep_fitted(&mut self, choice: &Choice, cx: &mut Context<Self>) {
-        let Some(provider) = self.provider_named(&choice.provider) else {
-            return;
-        };
-        if provider == self.provider {
-            self.set_model(&choice.model, cx);
-            self.set_effort(choice.effort, cx);
-        } else {
-            let kept = self.with_seats(cx, |seats, store| {
-                seats.save_model(store, provider, &choice.model)
-            });
-            if self.kept(kept, cx).is_none() {
-                return;
-            }
-            self.keep_effort(choice, cx);
+    fn choice_for(&self, whose: &Whose) -> Option<Choice> {
+        match whose {
+            Whose::Talk => None,
+            Whose::Bot(id) => Some(self.bot_choice(id)),
+            Whose::Routine(id) => self.routine_choice(id),
         }
+    }
+
+    fn set_choice_for(&mut self, whose: &Whose, choice: Choice, cx: &mut Context<Self>) {
+        match whose {
+            Whose::Talk => {}
+            Whose::Bot(id) => self.set_bot_choice(id, choice, cx),
+            Whose::Routine(id) => self.set_routine_choice(id, Some(choice), cx),
+        }
+    }
+
+    fn keep_fitted(&mut self, choice: &Choice, whose: &Whose, cx: &mut Context<Self>) {
+        let own = self.choice_for(whose);
+        if own.as_ref().is_some_and(|o| o.provider == choice.provider) {
+            return self.set_choice_for(whose, choice.clone(), cx);
+        }
+        let kept = self.with_seats(cx, |seats, store| seats.save_start(store, choice));
+        if self.kept(kept, cx).is_none() {
+            return;
+        }
+        if self.on_agent(choice) {
+            match own.filter(|own| self.on_agent(own)) {
+                Some(mut own) => {
+                    own.shell = choice.shell.clone();
+                    self.set_choice_for(whose, own, cx);
+                }
+                None if *whose != Whose::Talk => {
+                    let shell = (choice.provider.clone(), choice.shell.clone());
+                    self.seats.start_shells.extend([shell]);
+                }
+                None => {}
+            }
+        }
+        let seats = &self.seats;
         for guest in self.guests.iter().map(|g| g.session.clone()) {
             guest.update(cx, |g, _| {
-                if g.provider != provider {
-                    g.seats.keep_model(provider, &choice.model);
-                }
+                g.seats.starts = seats.starts.clone();
+                g.seats.start_shells = seats.start_shells.clone();
+                g.seats.efforts = seats.efforts.clone();
             });
         }
     }
@@ -3360,7 +3399,7 @@ impl Session {
         };
         self.take_picks(session, cx);
         let g = session.read(cx);
-        if g.fitting
+        if g.fitting.is_some()
             && g.provider == self.provider
             && matches!(g.key, KeyState::Present { .. })
             && self.key == KeyState::Missing
@@ -5178,9 +5217,9 @@ impl Session {
     pub fn choice_beside(&self, provider: Provider, now: Option<&Choice>) -> Choice {
         let mut choice = self.choice_of(provider, None);
         if provider.is_agent() {
-            let agent = now.filter(|now| self.on_agent(now));
-            choice.shell =
-                agent.map_or_else(|| self.agent_profile.clone(), |now| now.shell.clone());
+            let agent = now.filter(|now| self.on_agent(now)).map(|now| &now.shell);
+            let start = self.seats.start_shells.get(provider.as_str());
+            choice.shell = agent.or(start).unwrap_or(&self.agent_profile).clone();
         }
         choice
     }
@@ -7397,6 +7436,7 @@ impl Session {
             }
         }
         self.provider = provider;
+        self.seats.start(provider);
         if let Some(target) = self.agent_target() {
             agents::ask_again(&target, cx);
         }
@@ -7420,7 +7460,7 @@ impl Session {
             return;
         }
         if self.worker {
-            self.seats.keep_model(provider, model);
+            self.seats.choose_model(provider, model);
         } else {
             let saved =
                 self.with_seats(cx, |seats, store| seats.save_model(store, provider, model));
@@ -7609,7 +7649,7 @@ impl Session {
         }
         self.restore_listed(cx);
         self.look_up_agent(false, cx);
-        if self.fitting {
+        if self.fitting.is_some() {
             self.look_in(self.agent_profile.clone(), cx);
         }
         self.remember(cx);

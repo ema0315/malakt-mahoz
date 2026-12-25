@@ -11,7 +11,7 @@ use malakt_ai::keys::Source;
 use malakt_ai::Provider;
 use std::rc::Rc;
 
-use crate::ai::{self, GithubAccount, KeyState, Session, Watch, WATCH_MINUTES};
+use crate::ai::{self, GithubAccount, KeyState, Session, Watch, Whose, WATCH_MINUTES};
 use crate::ai_pick::{AiPicker, Kind, PickerEvent};
 use crate::ai_view::{appear, chip, icon_button};
 use crate::edits::newer;
@@ -392,13 +392,6 @@ impl AiRow {
             _ => true,
         }
     }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub enum Whose {
-    Talk,
-    Bot(String),
-    Routine(String),
 }
 
 #[derive(Clone)]
@@ -841,7 +834,7 @@ impl AiSettings {
             if provider == Provider::Local && !s.local_searching {
                 s.search_local(cx);
             }
-            s.new_fitting(provider, shell, cx)
+            s.new_fitting(provider, shell, whose.clone(), cx)
         });
         self.fitting = Some(fitting.clone());
         self.fitting_for = whose;
@@ -878,25 +871,8 @@ impl AiSettings {
         if self.fitting.is_none() {
             return;
         }
-        let whose = self.fitting_for.clone();
-        let kept = self.session.update(cx, |s, cx| {
-            let now = match &whose {
-                Whose::Talk => None,
-                Whose::Bot(id) => Some(s.bot_choice(id)),
-                Whose::Routine(id) => s.routine_choice(id),
-            };
-            let Some(mut now) = now.filter(|now| s.on_agent(now)) else {
-                return false;
-            };
-            now.shell = shell.map(str::to_owned);
-            match &whose {
-                Whose::Talk => {}
-                Whose::Bot(id) => s.set_bot_choice(id, now, cx),
-                Whose::Routine(id) => s.set_routine_choice(id, Some(now), cx),
-            }
-            true
-        });
-        if !kept {
+        let home = self.home.read(cx);
+        if self.fitting_for == Whose::Talk || !home.provider.is_agent() {
             self.home.update(cx, |s, cx| s.set_agent_profile(shell, cx));
         }
     }

@@ -13345,3 +13345,129 @@ fn the_model_and_depth_chosen_while_setting_up_the_shared_service_are_kept(
     );
     assert_eq!(cx.update(|cx| talk.read(cx).provider), Provider::Claude);
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Opener {
+    Talk,
+    Bot,
+    Routine,
+}
+
+fn what_is_chosen_while_setting_up_goes_to_one_place(
+    cx: &mut TestAppContext,
+    from: Opener,
+    shared_on_it: bool,
+    opener_on_it: bool,
+) {
+    use malakt_ai::Effort;
+    let world = start(cx);
+    let shared = session(cx);
+    let service = Provider::OpenAi;
+    let id = world.b.id.clone();
+    let whose = match from {
+        Opener::Talk => ai::Whose::Talk,
+        Opener::Bot => ai::Whose::Bot(id.clone()),
+        Opener::Routine => ai::Whose::Routine(id.clone()),
+    };
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            if shared_on_it {
+                s.set_provider(service, cx);
+            }
+            let on = match opener_on_it {
+                true => service,
+                false => Provider::Claude,
+            };
+            let choice = s.choice_of(on, None);
+            match from {
+                Opener::Talk => {}
+                Opener::Bot => s.set_bot_choice(&id, choice, cx),
+                Opener::Routine => s.set_routine_choice(&id, Some(choice), cx),
+            }
+        })
+    });
+    cx.run_until_parked();
+    let bots = [&world.first.id, &world.a.id, &world.b.id];
+    let all = |s: &Session| {
+        let bots = bots.map(|id| s.bot_choice(id));
+        (s.choice(), bots, s.routine_choice(&id))
+    };
+    let mut expected = read(cx, |s| all(s));
+    let default = read(cx, |s| s.choice_of(service, None));
+
+    let fitting =
+        cx.update(|cx| shared.update(cx, |s, cx| s.new_fitting(service, None, whose, cx)));
+    cx.update(|cx| {
+        fitting.update(cx, |s, cx| {
+            s.set_model("y9fz3wqd", cx);
+            s.set_effort(Effort::High, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| shared.update(cx, |s, cx| s.release_guest(&fitting, cx)));
+    cx.run_until_parked();
+
+    let mut chosen = default.clone();
+    (chosen.model, chosen.effort) = ("y9fz3wqd".into(), Effort::High);
+    let start = match opener_on_it {
+        true => default,
+        false => chosen.clone(),
+    };
+    match from {
+        Opener::Bot if opener_on_it => expected.1[2] = chosen,
+        Opener::Routine if opener_on_it => expected.2 = Some(chosen),
+        _ => {}
+    }
+    assert_eq!(read(cx, |s| all(s)), expected);
+    assert_eq!(read(cx, |s| s.choice_of(service, None)), start);
+    let saved = store(cx, |s| malakt_ai::seat::Seats::load(s).seats);
+    assert_eq!(bots.map(|id| saved.bot(id)), expected.1);
+    assert_eq!(saved.routine(&id), expected.2);
+    assert_eq!(saved.choice_of(service, None), start);
+}
+each_case!(setting_up_writes_only_where_it_was_opened, what_is_chosen_while_setting_up_goes_to_one_place, {
+    a_talk_beside_the_same_service => (Opener::Talk, true, false),
+    a_talk_beside_another_service => (Opener::Talk, false, false),
+    a_bot_on_it_beside_the_same_service => (Opener::Bot, true, true),
+    a_bot_on_it_beside_another_service => (Opener::Bot, false, true),
+    a_bot_off_it_beside_the_same_service => (Opener::Bot, true, false),
+    a_bot_off_it_beside_another_service => (Opener::Bot, false, false),
+    a_routine_on_it_beside_the_same_service => (Opener::Routine, true, true),
+    a_routine_on_it_beside_another_service => (Opener::Routine, false, true),
+    a_routine_off_it_beside_the_same_service => (Opener::Routine, true, false),
+    a_routine_off_it_beside_another_service => (Opener::Routine, false, false),
+});
+
+#[gpui_kit::test]
+fn a_shell_chosen_for_a_bot_leaves_the_agent_of_the_talk_alone(cx: &mut TestAppContext) {
+    let world = start(cx);
+    agents_only_in_wsl(cx, &world, &["acp-claude"]);
+    let shared = session(cx);
+    let named = |id: &str| Provider::ALL.into_iter().find(|p| p.as_str() == id);
+    let (codex, claude) = (named("acp-codex").unwrap(), named("acp-claude").unwrap());
+    let id = world.b.id.clone();
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_provider(codex, cx);
+            let choice = s.choice_of(Provider::Claude, None);
+            s.set_bot_choice(&id, choice, cx);
+        })
+    });
+    cx.update(|cx| shared.update(cx, |s, cx| s.want_saved_models(cx)));
+    until_shared(cx, "未設定になる", |s| !s.is_set(claude));
+    let (window, view) = open(cx);
+    open_place(cx, window, &view, Place::Customize);
+    press_row(cx, window, &view, Place::Customize, 2);
+    let before = read(cx, |s| (s.choice(), s.bot_choice(&id)));
+    reveal_settings(cx, window, "ai-bot-service", -120.);
+    click(cx, window, "ai-bot-service");
+    pick_menu_item(cx, window, &claude.full_label());
+    cx.run_until_parked();
+    reveal_settings(cx, window, "agent-shell-choice", -120.);
+    click(cx, window, "agent-shell-choice");
+    pick_menu_item(cx, window, "h3nd8wzr");
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| (s.choice(), s.bot_choice(&id))), before);
+    let next = read(cx, |s| s.choice_beside(claude, Some(&before.1)));
+    assert_eq!(next.shell.as_deref(), Some(WSL_PLACE));
+}
