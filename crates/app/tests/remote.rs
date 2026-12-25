@@ -15,6 +15,9 @@ use malakt_caldav::http::{Discovery, Found};
 use malakt_caldav::service;
 use malakt_core::phones::Phone;
 use malakt_core::Store;
+use malakt_link::host::Line;
+use malakt_link::knock::Ear;
+use malakt_link::{join, key_of, Code, Guest, Keys, Said};
 use malakt_mahoz::ai::{self, ShellPlace};
 use malakt_mahoz::caldav::{CalDav, MemorySecrets, Secrets};
 use malakt_mahoz::passkey::Passkey;
@@ -25,9 +28,6 @@ use malakt_mahoz::sync_window;
 use malakt_mahoz::term::{self, Terms};
 use malakt_mahoz::theme::{self, Choice};
 use malakt_mahoz::{db, AiConfig};
-use malakt_mobile::link::host::Line;
-use malakt_mobile::link::knock::Ear;
-use malakt_mobile::link::{join, key_of, Code, Guest, Keys, Said};
 use serde_json::{json, Value};
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -1329,7 +1329,7 @@ fn sync(cx: &mut TestAppContext) -> AnyWindowHandle {
     opened
 }
 
-fn asks_to_join(cx: &mut TestAppContext, text: &str, name: &str) -> malakt_mobile::link::Join {
+fn asks_to_join(cx: &mut TestAppContext, text: &str, name: &str) -> malakt_link::Join {
     let keys = Keys::generate().unwrap();
     let asked = during(cx, || {
         join(Code::parse(text).unwrap(), &keys, name).unwrap()
@@ -1877,7 +1877,7 @@ fn a_phone_without_its_lock_sees_neither_the_pc_nor_the_copy(cx: &mut TestAppCon
     let unlocked = Handset::new();
     let text = code(cx);
     let refused = unlocked.native("join", json!({"code": text, "name": "h3n07f"}));
-    assert_eq!(refused, Err(malakt_mobile::link::NEEDS_LOCK.to_owned()));
+    assert_eq!(refused, Err(malakt_link::NEEDS_LOCK.to_owned()));
     let phone = Synced::joined(cx);
     phone.wait(cx, "写しが届く", |info| {
         info["at"].as_i64().unwrap() > 0
@@ -1885,7 +1885,7 @@ fn a_phone_without_its_lock_sees_neither_the_pc_nor_the_copy(cx: &mut TestAppCon
     phone.open(cx, false);
     assert_eq!(phone.info()["open"], false);
     let refused = phone.ask(cx, list());
-    assert_eq!(refused, Err(malakt_mobile::link::NEEDS_LOCK.to_owned()));
+    assert_eq!(refused, Err(malakt_link::NEEDS_LOCK.to_owned()));
     for ask in [
         json!({"link": "rest", "now": false}),
         json!({"link": "deaf"}),
@@ -1914,7 +1914,7 @@ fn turning_the_lock_of_the_pc_off_stops_the_sync_and_on_starts_it_again(cx: &mut
         info["open"] == false && info["bare"] == true
     });
     let refused = phone.ask(cx, list());
-    assert_eq!(refused, Err(malakt_mobile::link::PC_NEEDS_LOCK.to_owned()));
+    assert_eq!(refused, Err(malakt_link::PC_NEEDS_LOCK.to_owned()));
     with(cx, |remote, cx| remote.offer(cx));
     assert_eq!(door(cx).code, None);
     phone.cut(cx);
@@ -3051,7 +3051,7 @@ fn wrong_letters_typed_again_and_again_make_a_new_code(cx: &mut TestAppContext) 
     turn_on(cx);
     code(cx);
     let before = door(cx).typed.unwrap();
-    let port = malakt_mobile::link::typed::port(&before);
+    let port = malakt_link::typed::port(&before);
     let guesses = || {
         for _ in 0..5 {
             use std::io::{Read, Write};

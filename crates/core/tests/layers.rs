@@ -43,7 +43,7 @@ const NETWORK: Rule = Rule {
         "java.net.Socket",
     ],
     allowed: &[
-        ("crates/app/src/ai.rs", 13),
+        ("crates/app/src/ai.rs", 12),
         ("crates/app/src/artifact_net.rs", 1),
         ("crates/app/src/favicon.rs", 4),
         ("crates/app/src/ipc/host.rs", 2),
@@ -151,18 +151,9 @@ const PHONE: Rule = Rule {
         ("crates/app/src/ai.rs", 1),
         ("crates/app/src/catch.rs", 1),
         ("crates/app/src/devices.rs", 1),
-        ("crates/app/src/here.rs", 1),
-        ("crates/app/src/remote.rs", 5),
-        ("crates/app/src/remote/agent.rs", 1),
-        ("crates/app/src/remote/live.rs", 1),
-        ("crates/app/src/remote/mind.rs", 1),
-        ("crates/app/src/remote/near.rs", 1),
-        ("crates/app/src/remote/screen.rs", 1),
-        ("crates/app/src/remote/shelf.rs", 1),
-        ("crates/app/src/remote/switches.rs", 1),
-        ("crates/app/src/remote/talk.rs", 2),
-        ("crates/app/src/remote/ties.rs", 2),
-        ("crates/app/src/remote/tool.rs", 1),
+        ("crates/app/src/remote.rs", 1),
+        ("crates/app/src/remote/talk.rs", 1),
+        ("crates/app/src/remote/ties.rs", 1),
         ("crates/app/src/studio.rs", 1),
     ],
 };
@@ -336,7 +327,7 @@ fn the_phone_crate_is_a_dependency_only_while_it_is_used() {
 
 #[test]
 fn shared_crates_do_not_depend_on_screens() {
-    for package in ["malakt-core", "malakt-ai"] {
+    for package in ["malakt-core", "malakt-ai", "malakt-link"] {
         let screens: Vec<String> = needed_by(package)
             .into_iter()
             .filter(|need| {

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use gpui_kit::App;
 use malakt_core::door;
-use malakt_mobile::link::host::Line;
+use malakt_link::host::Line;
 use serde_json::Value;
 
 use crate::remote::{self, Inbox};

@@ -20,10 +20,10 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use malakt_core::phones::Phone;
-use malakt_mobile::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line, OFFER};
-use malakt_mobile::link::knock::knock;
-use malakt_mobile::link::serve::{self, Serve};
-use malakt_mobile::link::{key_text, tailnet, Key, Keys, PC_NEEDS_LOCK};
+use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line, OFFER};
+use malakt_link::knock::knock;
+use malakt_link::{key_text, tailnet, Key, Keys, PC_NEEDS_LOCK};
+use malakt_mobile::serve::{self, Serve};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -286,7 +286,7 @@ impl Remote {
         let db = db::shared(cx);
         let find: Find = match cx.try_global::<Reach>() {
             Some(reach) => reach.0.clone(),
-            None => Arc::new(malakt_mobile::link::addresses),
+            None => Arc::new(malakt_link::addresses),
         };
         let (notes, heard) = async_channel::unbounded();
         let mut this = Self {

@@ -392,9 +392,9 @@ pub(in crate::native) fn drawn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::link::Keys;
     use crate::native::chat::{open, respond};
     use crate::pc::desk::{alone, Far};
+    use malakt_link::Keys;
 
     fn values(rows: &[(&str, &str)]) -> Values {
         let rows = rows.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));

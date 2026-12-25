@@ -4,7 +4,7 @@ use gpui_kit::*;
 use malakt_ai::cursor::param_value;
 use malakt_ai::provider::Effort;
 use malakt_ai::Provider;
-use malakt_mobile::link::host::Line;
+use malakt_link::host::Line;
 use serde_json::{json, Value};
 
 use super::agent::knob;

@@ -6,13 +6,13 @@ use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_core::{lock, snapshot::Sent, Store};
 use serde_json::{json, Value};
 
-use super::host::Line;
 use crate::native::page_net::sends;
 pub use crate::native::Ties;
 use crate::native::{as_desktop, tie_this_thread};
 use crate::pc::far::{carry, kind, Carry, Kind};
 use crate::screen::look::OWN_SCENE;
 use crate::Client;
+use malakt_link::host::Line;
 
 const SCENE_WIDTH: u32 = 960;
 const PIECE: usize = 4 * 1024 * 1024;

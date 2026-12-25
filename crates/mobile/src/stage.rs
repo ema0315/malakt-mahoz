@@ -1,11 +1,11 @@
-use crate::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
-use crate::link::knock::knock;
-use crate::link::serve::{self, Serve};
-use crate::link::{key_text, Key, Keys, PC_NEEDS_LOCK};
 use crate::native::Values;
+use crate::serve::{self, Serve};
 use anyhow::{bail, Context, Result};
 use malakt_caldav::http::{Discovery, Found};
 use malakt_core::Store;
+use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
+use malakt_link::knock::knock;
+use malakt_link::{key_text, Key, Keys, PC_NEEDS_LOCK};
 use malakt_plugins::{Approval, Folder, Found as Plugin, Plugins, ShelfChange, Source};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

@@ -4,12 +4,12 @@ pub mod far;
 mod live;
 mod whose;
 
-use crate::link::knock::Ear;
-use crate::link::{self, join, key_of, key_text, Code, Join, Keys};
 use crate::native::chat::work;
 use anyhow::{bail, ensure, Context, Result};
 use live::Live;
 use malakt_core::{lock, now_ms, Store};
+use malakt_link::knock::Ear;
+use malakt_link::{self as link, join, key_of, key_text, Code, Join, Keys};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
