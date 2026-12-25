@@ -900,7 +900,7 @@ impl Runner {
             shell: text("pcShell").to_owned(),
             secret: secret.to_owned(),
             bot: (bot.id.clone(), bot.name.clone()),
-            auto: s.setting("ai.auto_run")?.as_deref() == Some("1"),
+            auto: malakt_core::settings::AUTO_RUN.read(s)?,
             attended: text("unattended") != "true",
             asker: values
                 .get(super::peers::ASKER)

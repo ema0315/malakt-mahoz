@@ -66,11 +66,12 @@ fn enabled(s: &Store, key: &str) -> Result<bool> {
 pub(in crate::native) fn jobs(s: &Store) -> malakt_core::Result<Value> {
     let yes =
         |key: &str| -> malakt_core::Result<bool> { Ok(s.setting(key)?.as_deref() == Some("1")) };
+    use malakt_core::settings;
     let watch = crate::native::watch(s)?;
     let due = watch.due(watched::last(s), now_ms() / 1000);
     Ok(
-        json!({"icon":s.workspace_prefs()?.ai_icon && yes("mobile.icon.enabled")?,"auto":yes("ai.auto_run")?,
-        "os":yes("catch.os")?,"notices":malakt_core::catch::page_script(yes("catch.browser")?),
+        json!({"icon":s.workspace_prefs()?.ai_icon && yes("mobile.icon.enabled")?,"auto":settings::AUTO_RUN.read(s)?,
+        "os":settings::CATCH_OS.read(s)?,"notices":malakt_core::catch::page_script(settings::CATCH_BROWSER.read(s)?),
         "ask":s.setting("mobile.download.ask")?.as_deref()!=Some("0"),
         "folder":dated(s)?,
          "waiting":runs::waiting(s)?,"watch":watch.enabled,"due":due,"refresh":yes("mobile.update")?,
