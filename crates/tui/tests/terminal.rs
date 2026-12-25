@@ -3,7 +3,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use malakt_core::prefs::TaskPref;
-use malakt_core::{door, home, lock, Store, TaskDefaults, TaskFilter};
+use malakt_core::{door, home, lock, Scope, Status, Store, TaskDefaults, TaskFilter};
 use malakt_term::{style, Action, Button, Key, Options, Terminal};
 use serde_json::{json, Value};
 
@@ -35,6 +35,10 @@ impl Desk {
     }
 
     fn open(&self) -> Terminal {
+        self.open_sized(140, 40)
+    }
+
+    fn open_sized(&self, cols: usize, rows: usize) -> Terminal {
         let options = Options {
             program: MALAKT.into(),
             args: Vec::new(),
@@ -43,8 +47,8 @@ impl Desk {
                 home::ENV_DB.into(),
                 self.db().to_string_lossy().into_owned(),
             )],
-            cols: 140,
-            rows: 40,
+            cols,
+            rows,
         };
         Terminal::spawn(&options, |_| {}).unwrap()
     }
@@ -90,6 +94,10 @@ fn press_and_wait(terminal: &Terminal, keys: &[&str], what: &str, ready: impl Fn
 }
 
 fn place(terminal: &Terminal, text: &str) -> (usize, usize) {
+    find(terminal, text).unwrap_or_else(|| panic!("{text}\n{}", screen(terminal)))
+}
+
+fn find(terminal: &Terminal, text: &str) -> Option<(usize, usize)> {
     let shot = terminal.snapshot();
     let wanted: Vec<char> = text.chars().collect();
     for (y, row) in shot.cells.chunks(shot.cols).enumerate() {
@@ -101,11 +109,11 @@ fn place(terminal: &Terminal, text: &str) -> (usize, usize) {
             .collect();
         for run in row.windows(wanted.len()) {
             if run.iter().map(|(_, c)| c).eq(&wanted) {
-                return (run[0].0, y);
+                return Some((run[0].0, y));
             }
         }
     }
-    panic!("{text}\n{}", screen(terminal));
+    None
 }
 
 fn mouse(terminal: &Terminal, action: Action, at: (usize, usize)) {
@@ -383,20 +391,21 @@ fn pasted_lines_stay_in_the_message_until_enter() {
     assert_eq!((first.0, first.1 + 1), second);
 }
 
+fn chat_kept(store: &mut Store, bot: &str, items: Value) {
+    let chat = json!({"id": "c4", "bot": bot, "turns": [], "items": items});
+    let index = json!({"current": "c4", "chats": [{"id": "c4", "bot": bot}]});
+    for (key, value) in [("ai.chat.c4", chat), ("ai.chats", index)] {
+        store.set_setting(key, Some(&value.to_string())).unwrap();
+    }
+}
+
 #[test]
 fn links_in_an_answer_ask_the_app_to_open_them() {
     let desk = Desk::new();
     let mut store = Store::open(desk.db()).unwrap();
     let bot = store.ai_bots().unwrap().remove(0);
     let said = "[k3v8x1](malakt-mahoz://task/w4n8) と [m9z4q](malakt-mahoz://artifact/z3)";
-    let chat = json!({
-        "id": "c4", "bot": bot.id, "turns": [],
-        "items": [{"k": "assistant", "t": said}],
-    });
-    let index = json!({"current": "c4", "chats": [{"id": "c4", "bot": bot.id}]});
-    for (key, value) in [("ai.chat.c4", chat), ("ai.chats", index)] {
-        store.set_setting(key, Some(&value.to_string())).unwrap();
-    }
+    chat_kept(&mut store, &bot.id, json!([{"k": "assistant", "t": said}]));
     let _app = app_opens(&desk.db());
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
@@ -410,7 +419,10 @@ fn links_in_an_answer_ask_the_app_to_open_them() {
     };
     click(&terminal, place(&terminal, "k3v8x1"));
     assert_eq!(asked("クリックで開く"), ["malakt-mahoz://task/w4n8"]);
-    press(&terminal, &["\t", "\r"]);
+    press_and_wait(&terminal, &["\t"], "リンクのキーが出る", |s| {
+        s.contains("リンクを開く")
+    });
+    press(&terminal, &["\r"]);
     assert_eq!(asked("Tab で選んで開く"), ["malakt-mahoz://artifact/z3"]);
     press(&terminal, &["\t", "\r"]);
     assert_eq!(asked("前のリンク"), ["malakt-mahoz://task/w4n8"]);
@@ -600,4 +612,171 @@ fn a_model_being_typed_goes_to_the_bot_it_was_opened_for() {
     let saved: Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved[&first.id]["model"], "k3v8x1m9z4q");
     assert_eq!(saved[&second.id], own[&second.id]);
+}
+
+#[test]
+fn an_arrow_in_resize_mode_moves_the_border_until_enter() {
+    let desk = Desk::new();
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains("新規"));
+    press_and_wait(&terminal, &[PREFIX, "v"], "中身を選べる", |s| {
+        s.contains("╭ 中身を選ぶ")
+    });
+    let edge = place(&terminal, "╭ 中身を選ぶ");
+    press_and_wait(
+        &terminal,
+        &[PREFIX, "r"],
+        "リサイズのキーが出る",
+        |s| s.contains("Enter 終了"),
+    );
+    press_and_wait(&terminal, &["\x1b[D"], "境目が動く", |_| {
+        find(&terminal, "╭ 中身を選ぶ").is_some_and(|at| at != edge)
+    });
+    assert!(screen(&terminal).contains("リサイズ"));
+    press_and_wait(&terminal, &["\r"], "リサイズが終わる", |s| {
+        !s.contains("Enter 終了")
+    });
+}
+
+#[test]
+fn down_goes_one_task_at_a_time_and_space_completes_it() {
+    let desk = Desk::new();
+    let mut titles = ["k3v8x1", "w5t2n6", "g6p1s4"];
+    for title in titles {
+        assert!(desk.run(&["add", title]));
+    }
+    let terminal = desk.open();
+    wait(&terminal, "タスクが出る", |s| {
+        titles.iter().all(|title| s.contains(title))
+    });
+    titles.sort_by_key(|title| place(&terminal, title).1);
+    press(&terminal, &["\x1b[B", "\x1b[B", " "]);
+    let store = Store::open(desk.db()).unwrap();
+    let completed = || {
+        let filter = TaskFilter::default();
+        let mut tasks = store.tasks(Scope::All, &filter).unwrap();
+        tasks.retain(|task| task.status == Status::Completed);
+        tasks.into_iter().map(|t| t.title).collect::<Vec<_>>()
+    };
+    wait(&terminal, "完了になる", |_| !completed().is_empty());
+    assert_eq!(completed(), [titles[2]]);
+}
+
+#[test]
+fn a_kept_chat_starts_below_the_face_and_a_plain_n_is_typed_into_it() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    chat_kept(&mut store, &bot.id, json!([{"k": "user", "t": "k3v8x1"}]));
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "bot が開く", |s| s.contains("k3v8x1"));
+    assert_eq!(place(&terminal, "k3v8x1").1, 5);
+    press_and_wait(&terminal, &["n9zt4q"], "入力欄に入る", |s| {
+        s.contains("n9zt4q")
+    });
+    assert!(screen(&terminal).contains("k3v8x1"));
+}
+
+#[test]
+fn the_face_of_an_empty_chat_is_drawn_one_row_down() {
+    let desk = Desk::new();
+    let bot = Store::open(desk.db()).unwrap().ai_bots().unwrap().remove(0);
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    let drawn = |y: usize| {
+        let shot = terminal.snapshot();
+        let row = &shot.cells[y * shot.cols..][78..90];
+        row.iter().any(|cell| cell.c != ' ' || cell.bg != 0x1b1a1d)
+    };
+    wait(&terminal, "顔が出る", |s| {
+        s.contains("メッセージ") && (2..8).any(drawn) && !drawn(1) && !drawn(8)
+    });
+}
+
+#[test]
+fn enter_changes_the_dots_and_a_paste_goes_into_the_last_setting() {
+    let desk = Desk::new();
+    let store = Store::open(desk.db()).unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains("設定"));
+    click(&terminal, place(&terminal, "設定"));
+    wait(&terminal, "設定が開く", |s| s.contains("ドット絵"));
+    let saved = |key: &str| store.setting(key).unwrap();
+    press_and_wait(&terminal, &["\r"], "ドット絵が変わる", |_| {
+        saved("tui.dots").as_deref() == Some("2x2")
+    });
+    press(&terminal, &[&"\x1b[B".repeat(9), "\r"]);
+    terminal.paste("m8x2");
+    wait(&terminal, "貼った文が入る", |s| s.contains("m8x2"));
+    press_and_wait(&terminal, &["\r"], "最後の設定に残る", |_| {
+        saved("ai.local.url").as_deref() == Some("m8x2")
+    });
+}
+
+#[test]
+fn long_names_are_cut_inside_the_menu() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let top = store.create_workspace(None, "k7").unwrap().id;
+    store.create_workspace(Some(&top), &"a".repeat(30)).unwrap();
+    store.create_ai_bot(&"v".repeat(40), "").unwrap();
+    let terminal = desk.open();
+    let (space, bot) = (format!("{}…", "a".repeat(17)), "v".repeat(17));
+    wait(&terminal, "名前が出る", |s| {
+        s.contains(&space) && s.contains(&bot)
+    });
+    assert!(!screen(&terminal).contains(&"a".repeat(18)));
+    let (x, y) = place(&terminal, &bot);
+    assert_eq!(x, 9);
+    let shot = terminal.snapshot();
+    assert_eq!(shot.cells[y * shot.cols + 27].c, '│');
+}
+
+#[test]
+fn the_shown_tab_of_a_pane_without_focus_is_written_in_ink() {
+    let desk = Desk::new();
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains("新規"));
+    press(&terminal, &[PREFIX, "v"]);
+    wait(&terminal, "前のペインの題の色が変わる", |s| {
+        let Some((x, 0)) = find(&terminal, "すべてのタスク") else {
+            return false;
+        };
+        s.contains("中身を選ぶ") && terminal.snapshot().cells[x].fg == 0xf2eff5
+    });
+}
+
+#[test]
+fn a_short_choice_list_scrolls_to_the_chosen_one() {
+    let desk = Desk::new();
+    let terminal = desk.open_sized(60, 10);
+    wait(&terminal, "画面が出る", |s| {
+        s.contains("すべてのタスク")
+    });
+    press_and_wait(&terminal, &[PREFIX, " "], "上から出る", |s| {
+        s.contains("未所属") && !s.contains("新しいターミナル")
+    });
+    let down = "\x1b[B".repeat(9);
+    press_and_wait(&terminal, &[&down], "最後の 4 つが出る", |s| {
+        ["ポモドーロ", "タイマー", "新しいターミナル", "設定"]
+            .iter()
+            .all(|name| s.contains(name))
+            && !s.contains("未所属")
+    });
+}
+
+#[test]
+fn only_the_prefix_label_of_the_foot_is_clickable() {
+    let desk = Desk::new();
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains("Ctrl+B"));
+    let (x, y) = place(&terminal, "Ctrl+B");
+    click(&terminal, (x + 7, y));
+    click(&terminal, (x + 6, y));
+    wait(&terminal, "プレフィックスのキーが出る", |s| {
+        s.contains("右に分割")
+    });
 }
