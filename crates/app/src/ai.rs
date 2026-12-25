@@ -3428,10 +3428,11 @@ impl Session {
         }
         let seats = &self.seats;
         for guest in self.guests.iter().map(|g| g.session.clone()) {
-            guest.update(cx, |g, _| {
+            guest.update(cx, |g, cx| {
                 g.seats.starts = seats.starts.clone();
                 g.seats.start_shells = seats.start_shells.clone();
                 g.seats.efforts = seats.efforts.clone();
+                cx.notify();
             });
         }
     }

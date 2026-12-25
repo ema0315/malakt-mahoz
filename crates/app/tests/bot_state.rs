@@ -4004,7 +4004,6 @@ every_place!(
     talks_through_an_acp_agent_here
 );
 
-#[cfg(unix)]
 fn reveal_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) {
     let cx = &mut here.cx(cx);
     let id = id.into();
@@ -13626,3 +13625,115 @@ each_case!(setting_up_saves_only_the_field_changed_right_after_another, only_the
     the_depth_from_a_routine_off_it => (Opener::Routine, false, Field::Depth, false),
     the_shell_from_a_routine_off_it => (Opener::Routine, false, Field::Shell, false),
 });
+
+fn only_the_field_changed_in_a_chat_is_saved(
+    cx: &mut TestAppContext,
+    world: &World,
+    here: &Here,
+    field: Field,
+) {
+    use malakt_ai::Effort;
+    use malakt_mahoz::ai::Choice;
+    let service = read(cx, |s| s.provider_named("acp-claude")).unwrap();
+    let of = |model: &str, effort, shell: Option<&str>| Choice {
+        provider: service.as_str().into(),
+        model: model.into(),
+        effort,
+        shell: shell.map(str::to_owned),
+    };
+    let on = here.cx(cx);
+    let settings = on.update(|cx| here.chat.read(cx).settings.clone());
+    let picked = || on.update(|cx| settings.read(cx).picked().read(cx).choice());
+    let until =
+        |cx: &mut TestAppContext, what: &str, done: &dyn Fn(&mut TestAppContext) -> bool| {
+            for _ in 0..200 {
+                cx.run_until_parked();
+                on.run_until_parked();
+                if done(cx) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("{what}: {field:?} {:?}", picked());
+        };
+    let start = read(cx, |s| s.choice_beside(service, None));
+    let chat = here.chat.clone();
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        chat.update(cx, |c, cx| c.open_settings(window, cx))
+    });
+    rest_here(cx, here);
+    on.update(|cx| settings.update(cx, |s, cx| s.fit(service, cx)));
+    until(cx, "設定を開く", &|_| picked() == start);
+
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            let other = s.new_fitting(service, None, ai::Whose::Talk, cx);
+            other.update(cx, |s, cx| {
+                s.set_model("y9fz3wqd", cx);
+                s.set_effort(Effort::Low, cx);
+                s.set_agent_profile(Some("q7xk2mvp"), cx);
+            });
+            s.release_guest(&other, cx);
+        })
+    });
+    let shown = of("y9fz3wqd", Effort::Low, start.shell.as_deref());
+    until(cx, "別の場所の変更が届く", &|_| picked() == shown);
+
+    let pick = on.update(|cx| settings.read(cx).picked().clone());
+    match field {
+        Field::Model => on.update(|cx| pick.update(cx, |s, cx| s.set_model("m4rt8zkc", cx))),
+        Field::Depth => on.update(|cx| pick.update(cx, |s, cx| s.set_effort(Effort::High, cx))),
+        Field::Shell => {
+            reveal_here(cx, here, "agent-shell-choice");
+            click_here(cx, here, "agent-shell-choice");
+            pick_menu_item_here(cx, here, "h3nd8wzr");
+        }
+    }
+    let expected = match field {
+        Field::Model => of("m4rt8zkc", Effort::Default, Some("q7xk2mvp")),
+        Field::Depth => of("y9fz3wqd", Effort::High, Some("q7xk2mvp")),
+        Field::Shell => of("y9fz3wqd", Effort::Low, Some(WSL_PLACE)),
+    };
+    let saved = |cx: &mut TestAppContext| read(cx, |s| s.choice_beside(service, None));
+    until(cx, "変えた項目だけを保存する", &|cx| {
+        saved(cx) == expected
+    });
+
+    on.update(|cx| settings.update(cx, |s, cx| s.stop_fitting(cx)));
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    until(cx, "選んだシェルが届く", &|_| {
+        on.update(|cx| talk.read(cx).shell_beside(service)) == expected.shell
+    });
+    on.update(|cx| settings.update(cx, |s, cx| s.fit(service, cx)));
+    until(cx, "設定を開き直す", &|_| picked() == expected);
+
+    let (_, path) = world.db.as_ref().unwrap();
+    let mut again = cx.new_app();
+    std::mem::forget(again.clone());
+    let bots = (world.first.clone(), world.a.clone(), world.b.clone());
+    start_with(&mut again, Store::open(path).unwrap(), bots);
+    assert_eq!(saved(&mut again), expected, "{field:?}");
+}
+
+fn saves_only_the_field_changed_here(cx: &mut TestAppContext, spot: Spot, field: Field) {
+    let world = start(cx);
+    agents_only_in_wsl(cx, &world, &["acp-claude"]);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    only_the_field_changed_in_a_chat_is_saved(cx, &world, &here, field);
+}
+every_place_for_each!(every_place_saves_only_the_field_changed_while_setting_up, saves_only_the_field_changed_here, {
+    the_model => Field::Model,
+    the_depth => Field::Depth,
+    the_shell => Field::Shell,
+});
+
+#[gpui_kit::test]
+fn a_pane_in_another_process_saves_only_the_field_changed_while_setting_up(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx);
+    agents_only_in_wsl(cx, &world, &["acp-claude"]);
+    let (_, here) = two_places(cx, &world, Spot::Child);
+    only_the_field_changed_in_a_chat_is_saved(cx, &world, &here, Field::Model);
+}
