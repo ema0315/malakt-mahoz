@@ -1,8 +1,8 @@
 use crate::pc;
 use anyhow::{ensure, Result};
 use malakt_ai::route::{self, Moved, Route};
-use malakt_ai::tools::{RUN_SHELL, TERMINAL};
-use malakt_core::{bots::AiBot, lock, now_ms, view, Store};
+use malakt_ai::tools::{RUN_SHELL, SLACK_FETCH, TERMINAL};
+use malakt_core::{bots::AiBot, lock, now_ms, view, AgentRun, Store};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -784,6 +784,12 @@ impl Drop for Talking<'_> {
     }
 }
 
+pub(super) fn runs_note(values: &super::Values, before: &[Value]) -> Option<String> {
+    let given = |key: &str| values.get(key).is_some_and(|text| !text.is_empty());
+    let on = given("pc") && given("pcSecret");
+    on.then(|| malakt_ai::agent::talks_note(&runs_in(before), |_| None))?
+}
+
 pub(super) struct Runner {
     turn: super::Turn,
     pc: pc::Pc,
@@ -794,6 +800,16 @@ pub(super) struct Runner {
     attended: bool,
     pub routine: Option<(String, String)>,
     pub items: Vec<Value>,
+    runs: Vec<AgentRun>,
+}
+
+fn runs_in(items: &[Value]) -> Vec<AgentRun> {
+    let jobs = |item: &Value| item["jobs"].as_array().cloned().unwrap_or_default();
+    items
+        .iter()
+        .flat_map(|item| [vec![item.clone()], jobs(item)].concat())
+        .filter_map(|item| serde_json::from_value(item["run"].clone()).ok())
+        .collect()
 }
 
 impl Runner {
@@ -802,6 +818,7 @@ impl Runner {
         turn: &super::Turn,
         bot: &AiBot,
         values: &super::Values,
+        before: &[Value],
     ) -> Result<Option<Self>> {
         let text = |key: &str| values.get(key).map(String::as_str).unwrap_or_default();
         let (id, secret) = (text("pc"), text("pcSecret"));
@@ -828,11 +845,12 @@ impl Runner {
             attended: text("unattended") != "true",
             routine: None,
             items: Vec::new(),
+            runs: runs_in(before),
         }))
     }
 
     pub fn takes(name: &str) -> bool {
-        matches!(name, RUN_SHELL | TERMINAL)
+        matches!(name, RUN_SHELL | TERMINAL | SLACK_FETCH)
     }
 
     pub fn guide(&self) -> String {
@@ -870,7 +888,7 @@ impl Runner {
     }
 
     fn needs_confirmation(name: &str, args: &Value) -> bool {
-        name == RUN_SHELL || matches!(args["action"].as_str(), Some("open" | "send"))
+        malakt_ai::permit::asks(name, args)
     }
 
     fn allowed(&self, name: &str, args: &Value) -> Result<bool, String> {
@@ -935,6 +953,7 @@ impl Runner {
                     secret: &self.secret,
                     bot: &self.bot.0,
                     name: &self.bot.1,
+                    runs: &self.runs,
                 };
                 let s = &*s;
                 let going = || self.turn.going() && self.known(s);
@@ -965,6 +984,12 @@ impl Runner {
             }
         });
         self.items.push(item);
+        let output = done.as_ref().ok().and_then(Value::as_str);
+        let run = output.and_then(malakt_ai::agent::resume_of);
+        if let Some(run) = run.filter(|run| self.runs.iter().all(|had| had.id != run.id)) {
+            self.items.push(json!({"k": "agent", "run": run}));
+            self.runs.push(run);
+        }
         self.turn.check()?;
         Ok(done.unwrap_or_else(|why| json!({ "error": why })))
     }
@@ -1025,9 +1050,12 @@ fn told(name: &str, args: &Value) -> String {
     if name == RUN_SHELL {
         return format!("コマンドを実行: {}", text("command").unwrap_or_default());
     }
+    if name == SLACK_FETCH {
+        return malakt_ai::tools::summary(name, args);
+    }
     let id = args["id"].as_u64().unwrap_or_default() & u64::from(u32::MAX);
     match args["action"].as_str() {
-        Some("open") => match text("command").or(text("name")) {
+        Some("open") => match text("command").or(text("name")).or(text("resume")) {
             Some(what) => format!("ターミナルを開く: {what}"),
             None => "ターミナルを開く".to_owned(),
         },
@@ -1271,6 +1299,57 @@ mod tests {
 
     fn shell(command: &str) -> Value {
         json!({"tool": "run_shell", "args": {"command": command}})
+    }
+
+    #[test]
+    fn a_bot_reads_slack_on_the_pc_without_being_asked_about() {
+        let mut room = room();
+        let url = "https://q7xk2mvp.slack.com/archives/C8K3VQ7XWD/p1738261904573826";
+        let call = json!({"tool": "slack_fetch", "args": {"url": url}});
+        let mut seen = Vec::new();
+        let chat = room.say(&[call, json!("書生という人間")], &mut seen);
+        assert_eq!(room.ran()[0]["name"], "slack_fetch");
+        assert_eq!(room.ran()[0]["args"]["url"], url);
+        assert!(seen[0][0].to_string().contains("slack_fetch"));
+        assert!(seen[1].to_string().contains("薄暗いじめじめした所"));
+        let row = &chat["history"][1];
+        assert_eq!(row["t"], format!("Slack から取得: {url}"));
+        assert_eq!(row["s"], "done");
+    }
+
+    #[test]
+    fn a_talk_of_an_ai_cli_stays_in_the_chat_and_opens_again_by_its_id() {
+        let mut room = room();
+        room.s.set_setting("ai.auto_run", Some("1")).unwrap();
+        let terminal = |args: Value| json!({"tool": "terminal", "args": args});
+        let read = terminal(json!({"action": "read", "id": 4, "session": "h4n8wz2k"}));
+        let mut seen = Vec::new();
+        let chat = room.say(&[read.clone(), read, json!("書生という人間")], &mut seen);
+        let runs: Vec<&Value> = chat["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["k"] == "agent")
+            .map(|row| &row["run"])
+            .collect();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0]["id"], "h4n8wz2k");
+        assert!(!seen[0].to_string().contains("h4n8wz2k"));
+        let open = terminal(json!({"action": "open", "resume": "h4n8wz2k"}));
+        let id = chat["id"].as_str().map(str::to_owned);
+        let next = chat::open(&room.s, &room.bot, id, None, None).unwrap();
+        let mut seen = Vec::new();
+        let chat = room.say_in(next, &[open, json!("ニャーニャー")], &mut seen);
+        let asked = seen[0].as_array().unwrap().last().unwrap()["content"].clone();
+        assert!(asked
+            .as_str()
+            .unwrap()
+            .contains("codex の h4n8wz2k（/q7xk2m）"));
+        assert_eq!(room.ran()[2]["runs"], json!([runs[0]]));
+        let rows = chat["history"].as_array().unwrap();
+        assert!(rows
+            .iter()
+            .any(|row| row["t"] == "ターミナルを開く: h4n8wz2k"));
     }
 
     #[test]
