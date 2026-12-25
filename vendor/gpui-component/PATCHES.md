@@ -1,6 +1,6 @@
 # gpui-component（直したもの）
 
-crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 6 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 7 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -34,9 +34,11 @@ crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 6 か所だ
 - `PopupMenu::item_with_menu` で項目と一緒にメニューを渡します。右クリックで、サブメニューと同じ位置に開きます。
 - Esc は右クリックで開いたメニューだけを閉じ、元のメニューに戻ります。ほかの項目にポインターを移しても閉じます。
 
+差分の表示のダブルクリックで、日本語の単語を選びます（`word-segments.patch`）。区切りは gpui-base の `unspaced_word_range_at` で決めます。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-component` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `hover-fade.patch`、`spinner-turn.patch`、`custom-pointed.patch`、`follow-text-color.patch`、`drop-text.patch`、`item-menu.patch` をこの順に当てる（`patch -p1 -d vendor/gpui-component < vendor/gpui-component/hover-fade.patch`、ほかの 2 つも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `hover-fade.patch`、`spinner-turn.patch`、`custom-pointed.patch`、`follow-text-color.patch`、`drop-text.patch`、`item-menu.patch`、`word-segments.patch` をこの順に当てる（`patch -p1 -d vendor/gpui-component < vendor/gpui-component/hover-fade.patch`、ほかの 2 つも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分で、6 つの `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。

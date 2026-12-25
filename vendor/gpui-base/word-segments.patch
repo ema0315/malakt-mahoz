@@ -1,0 +1,263 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index f616c18..eee3a33 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -180,6 +180,11 @@ version = "0.3"
+ [dependencies.tracing]
+ version = "0.1.41"
+ 
++[dependencies.icu_segmenter]
++version = "2.4.0"
++features = ["compiled_data"]
++default-features = false
++
+ [dependencies.unicode-bidi]
+ version = "0.3.18"
+ 
+diff --git a/src/input/base/selection.rs b/src/input/base/selection.rs
+index 0217b71..23577ad 100644
+--- a/src/input/base/selection.rs
++++ b/src/input/base/selection.rs
+@@ -6,7 +6,7 @@ use ropey::Rope;
+ use sum_tree::Bias;
+ 
+ use super::{InputBaseState, RopeExt as _};
+-use crate::text_boundary::word_range_from_chars;
++use crate::text_boundary::{is_unspaced_letter, unspaced_word_range_at, word_range_from_chars};
+ 
+ /// Unique identifier for a cursor/selection.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
+@@ -82,6 +82,14 @@ impl TextSelector {
+             return None;
+         };
+ 
++        if is_unspaced_letter(char) {
++            let row = text.offset_to_point(offset).row;
++            let start = text.line_start_offset(row);
++            let line = text.slice_line(row).to_string();
++            return unspaced_word_range_at(&line, offset - start)
++                .map(|word| start + word.start..start + word.end);
++        }
++
+         let end = offset + char.len_utf8();
+         let prev_chars = text.chars_at(offset).reversed().take(128);
+         let next_chars = text.chars_at(end).take(128);
+@@ -116,8 +124,8 @@ mod tests {
+             (1, 0, Some("abcde")),
+             (1, 4, Some("abcde")),
+             (1, 5, Some(" ")),
+-            (1, 6, Some("中")),
+-            (1, 9, Some("文")),
++            (1, 6, Some("中文")),
++            (1, 9, Some("中文")),
+             (1, 13, Some("🎉")),
+             (1, 20, Some("test")),
+             (2, 5, Some("[")),
+diff --git a/src/input/base/state.rs b/src/input/base/state.rs
+index 08c6da6..c5bbcf2 100644
+--- a/src/input/base/state.rs
++++ b/src/input/base/state.rs
+@@ -47,6 +47,7 @@ use crate::input::{
+     element::RIGHT_MARGIN, layout::LastLayout,
+ };
+ use crate::overscroll::Overscroll;
++use crate::text_boundary::{word_end_after, word_start_before};
+ use crate::{AutoScroll, StepAction, TestSupportExt as _};
+ 
+ pub(super) const EDITOR_ELEMENT_ID: &str = "input-state";
+@@ -1966,12 +1967,15 @@ impl<M: InputModeKind> InputBaseState<M> {
+         }
+ 
+         let offset = self.offset_from_utf16(self.offset_to_utf16(offset));
+-        // FIXME: Avoid to_string
+-        let left_part = self.text.slice(0..offset).to_string();
+-
+-        let target = UnicodeSegmentation::split_word_bound_indices(left_part.as_str())
+-            .rfind(|(_, s)| !s.trim_start().is_empty())
+-            .map(|(i, _)| i)
++        let at = self.text.offset_to_point(offset);
++        let target = (0..=at.row)
++            .rev()
++            .find_map(|row| {
++                let line = self.text.slice_line(row).to_string();
++                let column = if row == at.row { at.column } else { line.len() };
++                word_start_before(&line, column)
++                    .map(|start| self.text.line_start_offset(row) + start)
++            })
+             .unwrap_or(0);
+         self.token_boundary(target, Bias::Left)
+     }
+@@ -1984,11 +1988,13 @@ impl<M: InputModeKind> InputBaseState<M> {
+         }
+ 
+         let offset = self.offset_from_utf16(self.offset_to_utf16(offset));
+-        let right_part = self.text.slice(offset..self.text.len()).to_string();
+-
+-        let target = UnicodeSegmentation::split_word_bound_indices(right_part.as_str())
+-            .find(|(_, s)| !s.trim_start().is_empty())
+-            .map(|(i, s)| offset + i + s.len())
++        let at = self.text.offset_to_point(offset);
++        let target = (at.row..self.text.lines_len())
++            .find_map(|row| {
++                let line = self.text.slice_line(row).to_string();
++                let column = if row == at.row { at.column } else { 0 };
++                word_end_after(&line, column).map(|end| self.text.line_start_offset(row) + end)
++            })
+             .unwrap_or(self.text.len());
+         self.token_boundary(target, Bias::Right)
+     }
+diff --git a/src/lib.rs b/src/lib.rs
+index eec27db..450806c 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -199,6 +199,7 @@ pub use text::{
+     TaskToggleEvent, Text, TextView, TextViewDefaults, TextViewMotion, TextViewPlugin,
+     TextViewState, TextViewStyle, html, markdown, markdown_ast,
+ };
++pub use text_boundary::unspaced_word_range_at;
+ pub use text_selection::{
+     TextSelection, TextSelectionContentKey, TextSelectionCoverage, TextSelectionEndpoint,
+     TextSelectionEvent, TextSelectionHandle, TextSelectionLayer, TextSelectionProjection,
+diff --git a/src/text/selection.rs b/src/text/selection.rs
+index 1f035a1..7d20235 100644
+--- a/src/text/selection.rs
++++ b/src/text/selection.rs
+@@ -84,6 +84,9 @@ pub(crate) fn word_range_at(text: &str, offset: usize) -> Option<Range<usize>> {
+ 
+     let offset = clip_offset(text, offset);
+     let c = text[offset..].chars().next()?;
++    if let Some(range) = crate::text_boundary::unspaced_word_range_at(text, offset) {
++        return Some(range);
++    }
+     Some(word_range_from_chars(
+         offset,
+         c,
+@@ -148,8 +151,8 @@ mod tests {
+             (4, Some(" ")),
+             (10, Some("abcde")),
+             (15, Some(" ")),
+-            (16, Some("中")),
+-            (19, Some("文")),
++            (16, Some("中文")),
++            (19, Some("中文")),
+             (22, Some("🎉")),
+             (27, Some("test")),
+             (37, Some("[")),
+diff --git a/src/text_boundary.rs b/src/text_boundary.rs
+index 83d15a0..70a7cea 100644
+--- a/src/text_boundary.rs
++++ b/src/text_boundary.rs
+@@ -1,5 +1,7 @@
+ use std::ops::Range;
+ 
++use icu_segmenter::{WordSegmenter, options::WordBreakInvariantOptions};
++
+ #[derive(Clone, Copy)]
+ enum CharacterKind {
+     Word,
+@@ -55,6 +57,9 @@ pub(crate) fn word_range_from_chars(
+ pub(crate) fn word_range_at(text: &str, offset: usize) -> Option<Range<usize>> {
+     let offset = clip_offset_left(text, offset);
+     let character = text[offset..].chars().next()?;
++    if let Some(range) = unspaced_word_range_at(text, offset) {
++        return Some(range);
++    }
+     let end = offset + character.len_utf8();
+     Some(word_range_from_chars(
+         offset,
+@@ -64,6 +69,48 @@ pub(crate) fn word_range_at(text: &str, offset: usize) -> Option<Range<usize>> {
+     ))
+ }
+ 
++/// The word at `offset` when it is written in a script the character kinds
++/// don't join, such as Japanese. `None` for every other character.
++pub fn unspaced_word_range_at(text: &str, offset: usize) -> Option<Range<usize>> {
++    let offset = clip_offset_left(text, offset);
++    let character = text[offset..].chars().next()?;
++    if !is_unspaced_letter(character) {
++        return None;
++    }
++    let line = line_range_at(text, offset);
++    words(&text[line.clone()])
++        .map(|word| line.start + word.start..line.start + word.end)
++        .find(|word| word.contains(&offset))
++}
++
++pub(crate) fn is_unspaced_letter(character: char) -> bool {
++    character.is_alphabetic() && matches!(CharacterKind::from(character), CharacterKind::Other)
++}
++
++/// The start of the last word in `line` that starts before `column`.
++pub(crate) fn word_start_before(line: &str, column: usize) -> Option<usize> {
++    words(line)
++        .take_while(|word| word.start < column)
++        .filter(|word| !line[word.clone()].trim().is_empty())
++        .last()
++        .map(|word| word.start)
++}
++
++/// The end of the first word in `line` that ends after `column`.
++pub(crate) fn word_end_after(line: &str, column: usize) -> Option<usize> {
++    words(line)
++        .find(|word| word.end > column && !line[word.clone()].trim().is_empty())
++        .map(|word| word.end)
++}
++
++fn words(line: &str) -> impl Iterator<Item = Range<usize>> {
++    let mut start = 0;
++    WordSegmenter::new_dictionary(WordBreakInvariantOptions::default())
++        .segment_str(line)
++        .filter(|end| *end > 0)
++        .map(move |end| std::mem::replace(&mut start, end)..end)
++}
++
+ pub(crate) fn line_range_at(text: &str, offset: usize) -> Range<usize> {
+     let offset = clip_offset_left(text, offset);
+     let start = text[..offset].rfind('\n').map_or(0, |newline| newline + 1);
+@@ -80,3 +127,46 @@ fn clip_offset_left(text: &str, offset: usize) -> usize {
+     }
+     offset
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const TEXT: &str = "吾輩は猫である。";
++
++    #[test]
++    fn moving_back_stops_at_the_start_of_each_japanese_word() {
++        let stops: Vec<_> = std::iter::successors(Some(TEXT.len()), |column| {
++            word_start_before(TEXT, *column)
++        })
++        .collect();
++        assert_eq!(stops, [24, 21, 15, 12, 9, 6, 0]);
++    }
++
++    #[test]
++    fn moving_on_stops_at_the_end_of_each_japanese_word() {
++        let stops: Vec<_> =
++            std::iter::successors(Some(0), |column| word_end_after(TEXT, *column)).collect();
++        assert_eq!(stops, [0, 6, 9, 12, 15, 21, 24]);
++    }
++
++    #[test]
++    fn a_double_click_takes_the_whole_japanese_word() {
++        let word = |offset| &TEXT[word_range_at(TEXT, offset).unwrap()];
++        assert_eq!(word(0), "吾輩");
++        assert_eq!(word(3), "吾輩");
++        assert_eq!(word(6), "は");
++        assert_eq!(word(18), "ある");
++        assert_eq!(word(21), "。");
++    }
++
++    #[test]
++    fn spaces_are_passed_over_together_with_the_word() {
++        assert_eq!(word_start_before("q7xk  2mvp ", 11), Some(6));
++        assert_eq!(word_start_before("q7xk  2mvp", 6), Some(0));
++        assert_eq!(word_start_before("  q7xk", 2), None);
++        assert_eq!(word_end_after("q7xk  2mvp", 3), Some(4));
++        assert_eq!(word_end_after("q7xk  2mvp", 4), Some(10));
++        assert_eq!(word_end_after("q7xk  ", 4), None);
++    }
++}

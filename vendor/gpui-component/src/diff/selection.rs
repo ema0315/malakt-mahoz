@@ -196,6 +196,9 @@ pub(super) fn word_range(text: &str, mut offset: usize) -> Option<Range<usize>> 
         offset -= 1;
     }
     let character = text[offset..].chars().next()?;
+    if let Some(range) = gpui_base::unspaced_word_range_at(text, offset) {
+        return Some(range);
+    }
     let class = |character: char| {
         if character == '_'
             || character.is_ascii_alphanumeric()

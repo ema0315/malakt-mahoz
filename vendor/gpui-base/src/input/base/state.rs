@@ -47,6 +47,7 @@ use crate::input::{
     element::RIGHT_MARGIN, layout::LastLayout,
 };
 use crate::overscroll::Overscroll;
+use crate::text_boundary::{word_end_after, word_start_before};
 use crate::{AutoScroll, StepAction, TestSupportExt as _};
 
 pub(super) const EDITOR_ELEMENT_ID: &str = "input-state";
@@ -1966,12 +1967,15 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
 
         let offset = self.offset_from_utf16(self.offset_to_utf16(offset));
-        // FIXME: Avoid to_string
-        let left_part = self.text.slice(0..offset).to_string();
-
-        let target = UnicodeSegmentation::split_word_bound_indices(left_part.as_str())
-            .rfind(|(_, s)| !s.trim_start().is_empty())
-            .map(|(i, _)| i)
+        let at = self.text.offset_to_point(offset);
+        let target = (0..=at.row)
+            .rev()
+            .find_map(|row| {
+                let line = self.text.slice_line(row).to_string();
+                let column = if row == at.row { at.column } else { line.len() };
+                word_start_before(&line, column)
+                    .map(|start| self.text.line_start_offset(row) + start)
+            })
             .unwrap_or(0);
         self.token_boundary(target, Bias::Left)
     }
@@ -1984,11 +1988,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
 
         let offset = self.offset_from_utf16(self.offset_to_utf16(offset));
-        let right_part = self.text.slice(offset..self.text.len()).to_string();
-
-        let target = UnicodeSegmentation::split_word_bound_indices(right_part.as_str())
-            .find(|(_, s)| !s.trim_start().is_empty())
-            .map(|(i, s)| offset + i + s.len())
+        let at = self.text.offset_to_point(offset);
+        let target = (at.row..self.text.lines_len())
+            .find_map(|row| {
+                let line = self.text.slice_line(row).to_string();
+                let column = if row == at.row { at.column } else { 0 };
+                word_end_after(&line, column).map(|end| self.text.line_start_offset(row) + end)
+            })
             .unwrap_or(self.text.len());
         self.token_boundary(target, Bias::Right)
     }
