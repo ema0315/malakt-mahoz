@@ -406,9 +406,9 @@ impl Action {
             } => crate::mcp::manage(s, &command, port, fixed, epoch)?,
             #[cfg(target_os = "android")]
             Self::Shell { line, task } => crate::shell::run(s, &line, task.as_deref())?,
-            Self::Models { values } => chat::services::models(&values)?,
+            Self::Models { values } => seat::menu(chat::services::models(&values)?, false),
             Self::LocalServers { values } => chat::services::servers(s, &values)?,
-            Self::Acp { values } => chat::agent::models(s, &values)?,
+            Self::Acp { values } => seat::menu(chat::agent::models(s, &values)?, true),
             Self::Seat { change } => {
                 seat::save(s, change)?;
                 seat::shown(s)?
@@ -675,12 +675,7 @@ impl Action {
                 id,
                 values,
                 comment,
-            } => {
-                let made = chat::arrange(s, &id, values, comment)?;
-                let kind = if comment { "track" } else { "arrange" };
-                runs::done(s, kind, &[id], Vec::new())?;
-                return Ok(made);
-            }
+            } => return Ok(chat::arrange(s, &id, values, comment)?),
             Self::Access {
                 command,
                 id,

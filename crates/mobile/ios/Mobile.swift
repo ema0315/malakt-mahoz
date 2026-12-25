@@ -777,7 +777,12 @@ private let earlierKeys: [String: String] = [
             do {
                 let served = Seat(m: self).served()
                 guard let connection = served.config else { throw Failure("\(served.name) の接続を設定してください") }
-                let result = try await send(native("arrange", ["id": id, "comment": comment, "values": connection.json.with(["pcSecret": pcSecret()])]), target)
+                var values = connection.json.with(["pcSecret": pcSecret()])
+                if !comment {
+                    let account = try github.values(target)
+                    values.merge(account) { _, next in next }
+                }
+                let result = try await send(native("arrange", ["id": id, "comment": comment, "values": values]), target)
                 guard target == profile else { return }
                 arranging[id] = nil
                 guard !locked else { return }

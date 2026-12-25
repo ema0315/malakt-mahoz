@@ -284,7 +284,13 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
             .split(malakt_ai::tools::NOTE_HEAD)
             .next()?
             .to_owned(),
-        "track" => json!({"percent": 60, "status": "in_process"}).to_string(),
+        "refuse" => return Some(Err(anyhow::anyhow!("接続できません"))),
+        "track" if said["role"] != "tool" => {
+            let (_, rest) = said["content"].as_str()?.split_once("（id: ")?;
+            let (id, _) = rest.split_once('）')?;
+            let args = json!({"id": id, "percent": 60, "status": "in_process"});
+            json!({"tool": "update_task", "args": args}).to_string()
+        }
         "react" => json!({"tool": "react_to_message", "args": {"emoji": "👍"}}).to_string(),
         "shell" => {
             json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()

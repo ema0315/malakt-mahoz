@@ -66,6 +66,54 @@ pub struct Change {
     picks: BTreeMap<String, Pick>,
 }
 
+fn depth_rows(told: &[String]) -> Value {
+    let own = told.iter().map(|id| json!({"id": id, "name": id}));
+    let usual = json!({"id": Effort::Default.as_str(), "name": Effort::Default.label()});
+    match told {
+        [] => json!([]),
+        _ => std::iter::once(usual).chain(own).collect(),
+    }
+}
+
+pub(super) fn usual_depths(offers: bool) -> Value {
+    let all = Effort::ALL.into_iter().filter_map(Effort::wire);
+    let all: Vec<_> = all.map(str::to_owned).filter(|_| offers).collect();
+    depth_rows(&all)
+}
+
+pub(super) fn menu(mut listed: Value, agent: bool) -> Value {
+    const USUAL: &str = "default";
+    let models = listed["models"].as_array().cloned().unwrap_or_default();
+    let (mut depths, mut knobs) = (Map::new(), Map::new());
+    let mut take = |id: &str, from: &Value| {
+        if let Ok(told) = Vec::<String>::deserialize(&from["efforts"]) {
+            depths.insert(id.to_owned(), depth_rows(&told));
+        }
+        if from["controls"].is_array() {
+            knobs.insert(id.to_owned(), from["controls"].clone());
+        }
+    };
+    for model in &models {
+        take(model["id"].as_str().unwrap_or_default(), model);
+    }
+    if agent {
+        take(USUAL, &listed);
+    }
+    let mut rows = models;
+    if agent {
+        rows.retain(|model| model["id"] != USUAL);
+        for model in &mut rows {
+            *model = json!({"id": model["id"], "name": model["name"], "group": "利用可能なモデル"});
+        }
+        let first = json!({"id": USUAL, "name": "標準のモデル", "group": "おすすめ"});
+        rows.insert(0, first);
+    }
+    listed["rows"] = rows.into();
+    listed["depths"] = depths.into();
+    listed["knobs"] = knobs.into();
+    listed
+}
+
 fn model_key(service: &str) -> String {
     format!("ai.model.{service}")
 }
@@ -669,6 +717,44 @@ mod tests {
             json!({&bot: seat("claude", "fj48a6", "high")})
         );
         assert_eq!(told["moves"], false);
+    }
+
+    #[test]
+    fn the_depths_and_settings_of_each_model_of_an_agent_are_told_by_its_id() {
+        let knob = json!([{"id": "u3tq94"}]);
+        let said = json!({"current": "y9fz3wqd", "efforts": ["low"], "models": [
+            {"id": "default", "name": "n6vj3s", "efforts": ["max"]},
+            {"id": "y9fz3wqd", "name": "k5bm8r", "efforts": ["ultra"], "controls": knob},
+            {"id": "q7xk2mvp", "name": "h8mk45", "efforts": []},
+        ]});
+        let told = menu(said, true);
+        let row = |id: &str, name: &str| json!({"id": id, "name": name});
+        let usual = row("default", "標準");
+        assert_eq!(
+            told["rows"],
+            json!([
+                {"id": "default", "name": "標準のモデル", "group": "おすすめ"},
+                {"id": "y9fz3wqd", "name": "k5bm8r", "group": "利用可能なモデル"},
+                {"id": "q7xk2mvp", "name": "h8mk45", "group": "利用可能なモデル"},
+            ])
+        );
+        assert_eq!(
+            told["depths"],
+            json!({"default": [usual, row("low", "low")], "y9fz3wqd": [usual, row("ultra", "ultra")], "q7xk2mvp": []})
+        );
+        assert_eq!(told["knobs"], json!({ "y9fz3wqd": knob }));
+        assert_eq!(told["current"], "y9fz3wqd");
+    }
+
+    #[test]
+    fn a_service_without_a_told_depth_offers_the_usual_ones_only_when_it_has_them() {
+        let models = json!([{"id": "q7xk2mvp", "name": "h8mk45", "group": "おすすめ"}]);
+        let told = menu(json!({ "models": models }), false);
+        assert_eq!((&told["rows"], &told["depths"]), (&models, &json!({})));
+        let usual = usual_depths(true);
+        assert_eq!(usual.as_array().unwrap().len(), Effort::ALL.len());
+        assert_eq!(usual[0], json!({"id": "default", "name": "標準"}));
+        assert_eq!(usual_depths(false), json!([]));
     }
 
     #[test]

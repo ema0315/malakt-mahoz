@@ -16,6 +16,7 @@ use malakt_ai::provider::{self, CatalogModel, Compat, Endpoint, Shape};
 use malakt_ai::seat::{self, listed_key, Seats};
 use malakt_ai::shell::{self, Shell, Spec};
 use malakt_ai::slack;
+use malakt_ai::upkeep::{self, find_links, links_of, Linked};
 use malakt_ai::watch;
 use malakt_ai::wire::{self, Media, Reply, ToolCall, Turn, Wire};
 use malakt_ai::{clip_tail, tools, Effort, Provider, MAX_TOOL_OUTPUT_CHARS};
@@ -29,6 +30,7 @@ use serde_json::Value;
 use crate::db::{self, Db};
 
 pub mod agents;
+pub mod follow;
 pub mod mirror;
 mod reports;
 pub mod wired;
@@ -37,11 +39,10 @@ pub use mirror::Cmd;
 use reports::{AgentDone, AgentEvent, AgentWait, JobResult};
 
 const MAX_SHELL_LINES: usize = 4000;
-const MAX_WATCH_CHARS: usize = 4000;
 pub use malakt_core::prefs::WATCH_MINUTES;
 const WATCH_TICK: std::time::Duration = std::time::Duration::from_secs(60);
 pub use malakt_ai::watched::Watch;
-use malakt_ai::watched::{self, link_text, Round, Watched};
+use malakt_ai::watched::{self, Round, Watched};
 
 pub use malakt_core::prefs::WATCH_INSTRUCTION as DEFAULT_WATCH_INSTRUCTION;
 use malakt_core::settings;
@@ -269,6 +270,7 @@ pub struct Parallel {
     pub ended: Option<i64>,
     after: Option<After>,
     queued: Option<Queued>,
+    in_room: bool,
     asking: Vec<async_channel::Sender<Asked>>,
     asking_watch: Vec<Task<()>>,
     asked_by: Option<String>,
@@ -717,13 +719,10 @@ pub fn arrange_note_label(note: &str) -> &'static str {
     }
 }
 
-const MAX_ARRANGE_TASKS: usize = 5;
-const MAX_ARRANGE_LINKS: usize = 3;
-
 #[derive(Clone)]
 struct NewTask {
     task: std::sync::Arc<malakt_core::Task>,
-    links: Vec<Fetch>,
+    links: Vec<Linked>,
     copied: bool,
     synced: bool,
 }
@@ -734,32 +733,6 @@ impl std::ops::Deref for NewTask {
     fn deref(&self) -> &Self::Target {
         &self.task
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Fetch {
-    GitHub(Link),
-    Forge(forge::Link),
-    Slack(slack::Link),
-}
-
-impl Fetch {
-    fn url(&self) -> String {
-        match self {
-            Self::GitHub(link) => link.url(),
-            Self::Forge(link) => link.url(),
-            Self::Slack(link) => link.url(),
-        }
-    }
-}
-
-fn find_sources(text: &str) -> Vec<Fetch> {
-    github::find_links(text)
-        .into_iter()
-        .map(Fetch::GitHub)
-        .chain(forge::find_links(text).into_iter().map(Fetch::Forge))
-        .chain(slack::find_links(text).into_iter().map(Fetch::Slack))
-        .collect()
 }
 
 fn task_links(store: &malakt_core::Store) -> Result<Vec<(NewTask, bool)>, String> {
@@ -775,7 +748,7 @@ fn task_links(store: &malakt_core::Store) -> Result<Vec<(NewTask, bool)>, String
                 let seen = found
                     .links
                     .entry(std::sync::Arc::as_ptr(task) as usize)
-                    .or_insert_with(|| (task.clone(), find_sources(&link_text(task)), round));
+                    .or_insert_with(|| (task.clone(), links_of(task), round));
                 seen.2 = round;
                 new_task(task.clone(), seen.1.clone())
             })
@@ -788,7 +761,7 @@ fn task_links(store: &malakt_core::Store) -> Result<Vec<(NewTask, bool)>, String
     Ok(all)
 }
 
-fn new_task(task: std::sync::Arc<malakt_core::Task>, links: Vec<Fetch>) -> (NewTask, bool) {
+fn new_task(task: std::sync::Arc<malakt_core::Task>, links: Vec<Linked>) -> (NewTask, bool) {
     let open = task.status.is_open();
     let copied = matches!(
         task.created_by,
@@ -815,7 +788,7 @@ fn unseen(known: &HashMap<String, Vec<String>>, task: &NewTask) -> bool {
 #[derive(Default)]
 struct FoundLinks {
     round: u64,
-    links: HashMap<usize, (std::sync::Arc<malakt_core::Task>, Vec<Fetch>, u64)>,
+    links: HashMap<usize, (std::sync::Arc<malakt_core::Task>, Vec<Linked>, u64)>,
 }
 
 thread_local! {
@@ -823,9 +796,6 @@ thread_local! {
 }
 
 pub const TRACK_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
-const MAX_TRACK_TASKS: usize = 5;
-const MAX_TRACK_COMMENTS: usize = 12;
-const MAX_TRACK_CHARS: usize = 4000;
 const MAX_TRACK_UNDO: usize = 50;
 
 fn comment_mark(store: &malakt_core::Store) -> Option<(i64, Vec<String>)> {
@@ -1173,6 +1143,7 @@ pub struct Pending {
     pub tool: String,
     answer: async_channel::Sender<Decision>,
     from_parallel: bool,
+    ask: Option<u64>,
     _keep: Option<async_channel::Receiver<Decision>>,
 }
 
@@ -1364,6 +1335,7 @@ pub struct Session {
     unsaved: bool,
     picked: bool,
     chat_ai: Option<Choice>,
+    room: Option<u64>,
     cursor_picked: std::collections::BTreeMap<String, String>,
     custom_added: bool,
     read_only: bool,
@@ -1566,6 +1538,7 @@ struct Conv {
     saved_chat: ChatMark,
     turn_shell: Shell,
     chat_ai: Option<Choice>,
+    room: Option<u64>,
 }
 
 impl Conv {
@@ -1619,6 +1592,7 @@ impl Conv {
             saved_chat: (0, 0, String::new(), None),
             turn_shell,
             chat_ai: None,
+            room: None,
         }
     }
 }
@@ -1646,6 +1620,7 @@ impl Drop for EndsWhenDropped {
 struct Live {
     session: WeakEntity<Session>,
     conv: Option<String>,
+    anywhere: bool,
 }
 
 impl Live {
@@ -1653,6 +1628,14 @@ impl Live {
         Self {
             session,
             conv: Some(conv),
+            anywhere: false,
+        }
+    }
+
+    fn anywhere(root: WeakEntity<Session>, conv: String) -> Self {
+        Self {
+            anywhere: true,
+            ..Self::at(root, conv)
         }
     }
 
@@ -1660,6 +1643,7 @@ impl Live {
         Self {
             session,
             conv: None,
+            anywhere: false,
         }
     }
 
@@ -1669,7 +1653,13 @@ impl Live {
         settle: bool,
         f: impl FnOnce(&mut Session, &mut Context<Session>) -> R,
     ) -> Result<R, Gone> {
-        let found = self.session.update(cx, |s, cx| match &self.conv {
+        let held = match &self.conv {
+            Some(id) if self.anywhere => self.session.update(cx, |s, cx| s.holder(id, cx)),
+            _ => Ok(None),
+        };
+        let held = held.ok().flatten().map(|held| held.downgrade());
+        let session = held.as_ref().unwrap_or(&self.session);
+        let found = session.update(cx, |s, cx| match &self.conv {
             Some(id) => s.in_conv(id, settle, cx, f),
             None => Some(f(s, cx)),
         });
@@ -2216,6 +2206,7 @@ impl Session {
             unsaved: false,
             picked: false,
             chat_ai: None,
+            room: None,
             cursor_picked: Default::default(),
             custom_added: false,
             read_only: false,
@@ -2706,7 +2697,7 @@ impl Session {
     }
 
     fn send_next_queued(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.busy || self.queued.is_empty() {
+        if self.busy || self.room.is_some() || self.queued.is_empty() {
             return false;
         }
         let next = self.queued.remove(0);
@@ -3005,6 +2996,7 @@ impl Session {
             ended: None,
             queued: after.is_none().then_some(queued),
             after,
+            in_room: false,
             asking: Vec::new(),
             asking_watch: Vec::new(),
             asked_by: None,
@@ -3684,6 +3676,7 @@ impl Session {
             ended: Some(info.updated),
             after: None,
             queued: None,
+            in_room: false,
             asking: Vec::new(),
             asking_watch: Vec::new(),
             asked_by: None,
@@ -3718,6 +3711,9 @@ impl Session {
             return;
         };
         self.take_picks(worker, cx);
+        if self.parallel[ix].in_room {
+            return;
+        }
         if worker.read(cx).busy {
             let p = &mut self.parallel[ix];
             if p.done {
@@ -3952,6 +3948,7 @@ impl Session {
                 tool: tool.to_owned(),
                 answer,
                 from_parallel: by_user,
+                ask: None,
                 _keep: None,
             });
             cx.notify();
@@ -4105,6 +4102,7 @@ impl Session {
                     ended: None,
                     after: None,
                     queued: None,
+                    in_room: false,
                     asking: vec![tx],
                     asking_watch: vec![watch],
                     asked_by: Some(from_id),
@@ -5134,11 +5132,11 @@ impl Session {
         chat.to_string()
     }
 
-    fn load_chat(&mut self, chat: &Value) {
-        let shelf = Shelf::new(self.config.files.clone());
-        for v in chat["items"].as_array().into_iter().flatten() {
+    fn take_items(&mut self, items: &[Value]) {
+        for v in items {
             let (ix, marks) = (self.items.len(), chats::Marks::of(v));
-            if let Some(at) = marks.at {
+            let item = item_from(v);
+            if let Some(at) = marks.at.filter(|_| !matches!(item, Item::Assistant(_))) {
                 self.item_times.insert(ix, at);
             }
             if let Some((start, end)) = marks.span {
@@ -5156,8 +5154,22 @@ impl Session {
             if let Some(from) = marks.from {
                 self.asked.insert(ix, from.into());
             }
-            self.items.push(item_from(v));
+            self.items.push(item);
         }
+    }
+
+    fn take_reactions(&mut self, notes: &[Value]) {
+        self.heard_later.extend(notes.iter().filter_map(|one| {
+            Some(HeardLater::Reaction {
+                at: one["at"].as_u64()? as usize,
+                emoji: one["emoji"].as_str()?.to_owned(),
+            })
+        }));
+    }
+
+    fn load_chat(&mut self, chat: &Value) {
+        let shelf = Shelf::new(self.config.files.clone());
+        self.take_items(chat["items"].as_array().map_or(&[], Vec::as_slice));
         let turns = chats::turns(chat).filter_map(|turn| {
             Turn::restored(turn, |f| Some(f.iter().map(|f| shelf.load(f)).collect()))
         });
@@ -5179,13 +5191,7 @@ impl Session {
         if let Some(choice) = Choice::read(&chat["ai"]) {
             self.chat_ai = Some(choice);
         }
-        let reacted = chat["notes"].as_array().into_iter().flatten();
-        self.heard_later.extend(reacted.filter_map(|one| {
-            Some(HeardLater::Reaction {
-                at: one["at"].as_u64()? as usize,
-                emoji: one["emoji"].as_str()?.to_owned(),
-            })
-        }));
+        self.take_reactions(chat["notes"].as_array().map_or(&[], Vec::as_slice));
     }
 
     pub fn toggle_reaction(&mut self, ix: usize, emoji: &str, cx: &mut Context<Self>) {
@@ -5777,7 +5783,10 @@ impl Session {
         self.fresh = None;
         for (task, _) in all {
             if !waiting.contains(&task.id) && !self.holding.contains(&task.id) {
-                known.insert(task.id.clone(), task.links.iter().map(Fetch::url).collect());
+                known.insert(
+                    task.id.clone(),
+                    task.links.iter().map(Linked::url).collect(),
+                );
             }
         }
     }
@@ -5808,9 +5817,9 @@ impl Session {
                     }
                     Err(_) => return None,
                 };
-                let links = find_sources(&link_text(&task));
+                let links = links_of(&task);
                 let entry = new_task(task, links);
-                let urls = || entry.0.links.iter().map(Fetch::url).collect();
+                let urls = || entry.0.links.iter().map(Linked::url).collect();
                 if entry.0.synced {
                     known.insert(id.clone(), urls());
                 } else if entry.0.copied {
@@ -5839,7 +5848,12 @@ impl Session {
         let Some(known) = &mut self.known else {
             self.known = Some(
                 all.into_iter()
-                    .map(|(task, _)| (task.id.clone(), task.links.iter().map(Fetch::url).collect()))
+                    .map(|(task, _)| {
+                        (
+                            task.id.clone(),
+                            task.links.iter().map(Linked::url).collect(),
+                        )
+                    })
                     .collect(),
             );
             self.fresh = Some((version, Vec::new()));
@@ -5852,10 +5866,13 @@ impl Session {
         for (task, _) in all.iter().filter(|(task, _)| task.copied) {
             known
                 .entry(task.id.clone())
-                .or_insert_with(|| task.links.iter().map(Fetch::url).collect());
+                .or_insert_with(|| task.links.iter().map(Linked::url).collect());
         }
         for (task, _) in all.iter().filter(|(task, _)| task.synced) {
-            known.insert(task.id.clone(), task.links.iter().map(Fetch::url).collect());
+            known.insert(
+                task.id.clone(),
+                task.links.iter().map(Linked::url).collect(),
+            );
         }
         let fresh: Vec<(NewTask, bool)> = all
             .into_iter()
@@ -5879,7 +5896,7 @@ impl Session {
             None => return,
         };
         let mut tasks = self.new_tasks(all);
-        tasks.truncate(MAX_ARRANGE_TASKS);
+        tasks.truncate(upkeep::MAX_TASKS);
         let before = self.arrange_notes.len();
         self.arrange_notes
             .retain(|id, _| !tasks.iter().any(|task| task.id == *id) || self.busy);
@@ -5930,7 +5947,10 @@ impl Session {
         self.arranging = tasks.iter().map(|task| task.id.clone()).collect();
         if let Some(known) = &mut self.known {
             for task in &tasks {
-                known.insert(task.id.clone(), task.links.iter().map(Fetch::url).collect());
+                known.insert(
+                    task.id.clone(),
+                    task.links.iter().map(Linked::url).collect(),
+                );
             }
             if let Some((_, fresh)) = &mut self.fresh {
                 fresh.retain(|(task, _)| unseen(known, task));
@@ -5986,81 +6006,33 @@ impl Session {
             cx.notify();
         })
         .map_err(gone)?;
-        let mut notes = Vec::new();
-        let mut message = String::from(
-            "（アプリからの自動のメッセージです）\n\
-             次のタスクが新しく作られたか、新しいリンクが書かれました。それぞれのタスクを update_task で整えてください。\n\
-             - タイトルは、中身が一目で分かる短い言葉にする。URL が入っているタイトルは、リンク先の題を元に付け直す（「〜のレビュー」のようにユーザーが書いた目的は残す）。\n\
-             - 説明には、リンクの URL と要点を書く。タスクの URL の欄にあるリンクは、説明に URL を書き写さず、要点だけを書く。ユーザーが書いた文は消さない。\n\
-             - 中身から分かる範囲で、優先度や期限を入れる。期限の時刻が分かるときは、時刻も入れる。\n\
-             - 直すところがなければ、何も変えない。\n\
-             - タスクを新しく作らない。消さない。\n\
-             - タイトルと説明には、タスクの中身だけを書く。読めなかったリンクや、確かめられなかったことについての注記を書かない。\n",
-        );
-        let mut any = false;
-        for task in &tasks {
-            let mut section = format!("\n## タスク（id: {}）\nタイトル: {}\n", task.id, task.title);
-            if !task.urls.is_empty() {
-                section.push_str(&format!("URL: {}\n", task.urls.join(" ")));
-            }
-            section.push_str(&format!(
-                "説明: {}\n",
-                if task.description.trim().is_empty() {
-                    "（なし）"
-                } else {
-                    task.description.as_str()
-                }
-            ));
-            let mut read = 0;
-            for link in task.links.iter().take(MAX_ARRANGE_LINKS) {
-                let url = link.url();
-                match Self::fetch(this, &config, link, cx).await {
-                    Ok(content) => {
-                        read += 1;
-                        section.push_str(&format!(
-                            "### {url} の中身\n{}\n",
-                            clip_tail(&content, MAX_WATCH_CHARS)
-                        ));
-                    }
-                    Err(error) => {
-                        let note = brief_note(&format!("{url} を読み込めませんでした: {error}"));
-                        this.update(cx, |s, cx| {
-                            s.items.push(Item::Error(note.clone()));
-                            cx.notify();
-                        })
-                        .map_err(gone)?;
-                        notes.push((
-                            task.id.clone(),
-                            note,
-                            malakt_ai::fault(
-                                malakt_ai::brief(&error),
-                                [url.as_str()]
-                                    .into_iter()
-                                    .chain(error.lines().skip(1))
-                                    .collect::<Vec<_>>()
-                                    .join("\n"),
-                            ),
-                        ));
-                    }
-                }
-            }
-            if read > 0 || task.links.is_empty() {
-                message.push_str(&section);
-                any = true;
-            }
-        }
-        if !any {
-            return Ok(notes);
-        }
+        let targets: Vec<(&malakt_core::Task, &[Linked])> = tasks
+            .iter()
+            .map(|task| (&**task, task.links.as_slice()))
+            .collect();
+        let made = upkeep::arranging(&targets, async |link| {
+            Self::fetch(this, &config, link, cx).await
+        })
+        .await;
+        let notes: Vec<(String, SharedString, String)> = made
+            .missed
+            .into_iter()
+            .map(|missed| (missed.task.clone(), missed.note().into(), missed.fault()))
+            .collect();
         this.update(cx, |s, cx| {
-            s.turns.push(Turn::User(message));
+            let shown = notes.iter().map(|(_, note, _)| Item::Error(note.clone()));
+            s.items.extend(shown);
+            s.turns.extend(made.message.clone().map(Turn::User));
             cx.notify();
         })
         .map_err(gone)?;
+        if made.message.is_none() {
+            return Ok(notes);
+        }
         Self::converse(
             this,
             &config,
-            &format!("新しいタスクの整理（アプリが自動で始めました）。{place}"),
+            &format!("{}。{place}", upkeep::ARRANGE_PLACE),
             cx,
         )
         .await?;
@@ -6504,7 +6476,7 @@ impl Session {
                         .into_iter()
                         .partition(|id| self.is_tracking(id));
                 self.track_waiting = ready;
-                let take = self.track_waiting.len().min(MAX_TRACK_TASKS);
+                let take = self.track_waiting.len().min(upkeep::MAX_TASKS);
                 let ids: Vec<String> = self.track_waiting.drain(..take).collect();
                 self.track_waiting.extend(held);
                 self.track_retry = !self.track_waiting.is_empty();
@@ -6575,43 +6547,8 @@ impl Session {
             .iter()
             .map(|(t, _)| format!("「{}」", t.title))
             .collect();
-        let mut message = String::from(
-            "（アプリからの自動のメッセージです）\n\
-             次のタスクにコメントが書かれました。コメントから読み取れることを、それぞれのタスクに update_task で反映してください。\n\
-             - percent（進捗率、0〜100）を、説明とコメントの流れから見積もる。作業の何割が終わったかが分かるときだけ変える。\n\
-             - 着手したと読み取れれば status を in_process に、終わったと読み取れれば completed に、やめたと読み取れれば cancelled にする。\n\
-             - 期限や開始日、優先度が変わったと読み取れれば、due、start、priority を変える。\n\
-             - 読み取れることがなければ、何も変えない。推測で変えない。\n\
-             - タイトルと説明は変えない。コメントを書かない。タスクを作らない。消さない。\n\
-             - ユーザーに聞き返さない。\n",
-        );
-        for (task, comments) in &tasks {
-            message.push_str(&format!(
-                "\n## タスク（id: {}）\nタイトル: {}\n状態: {}\n進捗: {}%\n期限: {}\n説明: {}\n### コメント（古い順）\n",
-                task.id,
-                task.title,
-                task.status.as_str(),
-                task.percent,
-                task.due.as_deref().unwrap_or("（なし）"),
-                if task.description.trim().is_empty() {
-                    "（なし）".to_owned()
-                } else {
-                    clip_tail(&task.description, MAX_TRACK_CHARS)
-                }
-            ));
-            let mut ordered: Vec<&malakt_core::Comment> = comments.iter().collect();
-            ordered.sort_by_key(|c| c.created_at);
-            let skip = ordered.len().saturating_sub(MAX_TRACK_COMMENTS);
-            let mut text = String::new();
-            for comment in &ordered[skip..] {
-                text.push_str(&format!(
-                    "- {}: {}\n",
-                    malakt_core::view::format_datetime(comment.updated_at),
-                    comment.body
-                ));
-            }
-            message.push_str(&clip_tail(&text, MAX_TRACK_CHARS));
-        }
+        let told = tasks.iter().map(|(task, said)| (task, said.as_slice()));
+        let message = upkeep::tracking(told);
         this.update(cx, |s, cx| {
             s.items.push(Item::Notice(
                 format!(
@@ -6627,7 +6564,7 @@ impl Session {
         Self::converse(
             this,
             &config,
-            &format!("コメントからの更新（アプリが自動で始めました）。{place}"),
+            &format!("{}。{place}", upkeep::TRACK_PLACE),
             cx,
         )
         .await
@@ -8690,6 +8627,7 @@ impl Session {
         self.conversation = malakt_core::new_id();
         self.chat_task = None;
         self.chat_ai = None;
+        self.room = None;
         self.error = None;
         self.lack_noticed.clear();
     }
@@ -8891,6 +8829,7 @@ impl Session {
             saved_chat,
             turn_shell,
             chat_ai,
+            room,
         );
     }
 
@@ -8947,7 +8886,7 @@ impl Session {
         let mut done = false;
         if settle {
             self.answer_edits(cx);
-            if !self.busy && !self.queued.is_empty() {
+            if !self.busy && self.room.is_none() && !self.queued.is_empty() {
                 let next = self.queued.remove(0);
                 self.attached = next.attached;
                 self.attached_workspaces = next.attached_workspaces;
@@ -9773,7 +9712,7 @@ impl Session {
             self.turn_user.push(queued.text.clone());
             self.turns
                 .push(Turn::User(format!("{}{extra}", queued.text)));
-            if !find_sources(&queued.text).is_empty() {
+            if !find_links(&queued.text).is_empty() {
                 links.push((self.turns.len() - 1, queued.text));
             }
             steered = true;
@@ -9785,7 +9724,7 @@ impl Session {
                 None => self.turn_user.push(edit.new.clone()),
             }
             self.turns.push(Turn::User(edit.new.clone() + &note));
-            if !find_sources(&edit.new).is_empty() {
+            if !find_links(&edit.new).is_empty() {
                 links.push((self.turns.len() - 1, edit.new));
             }
             steered = true;
@@ -9806,7 +9745,7 @@ impl Session {
     async fn read_source(
         this: &Live,
         config: &AiConfig,
-        link: &Fetch,
+        link: &Linked,
         cx: &mut AsyncApp,
     ) -> (String, Option<String>) {
         match Self::fetch(this, config, link, cx).await {
@@ -9825,7 +9764,7 @@ impl Session {
         text: &str,
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
-        for link in find_sources(text) {
+        for link in find_links(text) {
             let (added, failed) = Self::read_source(this, config, &link, cx).await;
             this.update(cx, |s, cx| {
                 if let Some(Turn::User(message)) = s.turns.get_mut(at) {
@@ -9909,7 +9848,10 @@ impl Session {
         if decision == Decision::AllowAlways && !self.allowed.contains(&pending.tool) {
             self.allowed.push(pending.tool.clone());
         }
-        let _ = pending.answer.try_send(decision);
+        match pending.ask {
+            Some(ask) => self.decide_in_room(ask, decision, cx),
+            None => drop(pending.answer.try_send(decision)),
+        }
         cx.notify();
     }
 
@@ -12188,6 +12130,7 @@ impl Session {
                         tool: name.to_owned(),
                         answer: tx,
                         from_parallel: false,
+                        ask: None,
                         _keep: None,
                     });
                     cx.notify();
@@ -12510,13 +12453,13 @@ impl Session {
     async fn fetch(
         this: &Live,
         config: &AiConfig,
-        source: &Fetch,
+        source: &Linked,
         cx: &mut AsyncApp,
     ) -> Result<String, String> {
         match source {
-            Fetch::GitHub(link) => Self::fetch_github(this, config, link, cx).await,
-            Fetch::Forge(link) => Self::fetch_forge(this, config, link, cx).await,
-            Fetch::Slack(link) => Self::fetch_slack(this, config, link, cx).await,
+            Linked::GitHub(link) => Self::fetch_github(this, config, link, cx).await,
+            Linked::Forge(link) => Self::fetch_forge(this, config, link, cx).await,
+            Linked::Slack(link) => Self::fetch_slack(this, config, link, cx).await,
         }
     }
 
