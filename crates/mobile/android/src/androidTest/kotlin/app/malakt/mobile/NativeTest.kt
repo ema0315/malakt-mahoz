@@ -2153,12 +2153,54 @@ open class NativeTest {
         assertTrue(m.shell.length() > 0 && m.base.length() > 0)
         locks(true)
         on { lock() }
-        assertEquals(0, m.shell.length() + m.base.length() + m.minds.size)
+        assertEquals(0, m.shell.length() + m.minds.size)
+        assertFalse(m.base.has("mainBot") || m.base.obj("jobs").has("waiting"))
         unlock()
-        until { m.shell.length() > 0 && m.base.length() > 0 }
+        until { m.shell.length() > 0 && m.base.has("mainBot") }
         assertEquals(task, m.window.task)
         assertEquals(CAT, ask(screen("task", "id" to task)).text("title"))
         assertEquals(false, ask(edit("undo")).optBoolean("undone"))
+    }
+
+    @Test fun aBotAtWorkGoesOnWithItsToolsBehindTheLock() {
+        ready()
+        change("put", "kind" to "settings", "id" to "", "key" to "AiAutoRun", "value" to "true")
+        on { refresh() }
+        until { m.base.obj("jobs").optBoolean("auto") }
+        stage("hold")
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        until { talk.form != null }
+        type("message", "見当がつかぬ")
+        tap("送信")
+        until { talk.running }
+        locks(true)
+        on { lock() }
+        assertTrue(m.base.obj("jobs").optBoolean("auto") && m.base.rows("services").isNotEmpty())
+        stage("go")
+        until { !talk.running && talk.history.map { it.text("kind") } == listOf("time", "me", "bot", "tools", "bot") }
+        assertEquals("", talk.fault)
+        assertTrue(m.locked)
+        unlock()
+    }
+
+    @Test fun aWorkspaceDeletedBehindTheLockIsLeftAfterTheUnlock() {
+        val space = change("new_workspace").text("id")
+        on { refresh() }
+        until { m.shell.rows("workspaces").any { it.text("id") == space } }
+        on {
+            window.go(Place("list", space))
+            window.go(Place("timer"))
+        }
+        locks(true)
+        on { lock() }
+        change("delete_workspace", "id" to space)
+        unlock()
+        until { m.shell.length() > 0 }
+        until { m.window.back.none { it.id == space } }
+        assertEquals(Place("timer"), m.window.place)
     }
 
     @Test fun oneUnlockOpensEveryProfile() {
