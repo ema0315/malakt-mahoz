@@ -11,6 +11,7 @@ class Perch(private val m: Mobile, private val scroll: LazyListState) {
     private var ended = true
     private var moving = false
     private var byHand = false
+    private var rest: Rest? = null
     var away by mutableStateOf(false)
         private set
     private val key get() = "spot.${m.profile}.$chat"
@@ -63,7 +64,22 @@ class Perch(private val m: Mobile, private val scroll: LazyListState) {
         keep()
     }
 
-    suspend fun pin() = snapshotFlow { scroll.canScrollForward to scroll.layoutInfo.totalItemsCount }.collect { (more, _) ->
-        if (more && ended && !moving && !scroll.isScrollInProgress) scroll.requestScrollToItem(last, Int.MAX_VALUE / 2)
+    private fun laid(): Rest {
+        val top = scroll.layoutInfo.visibleItemsInfo.firstOrNull()
+        return Rest(scroll.canScrollForward, scroll.layoutInfo.totalItemsCount, top?.index ?: 0, -(top?.offset ?: 0))
     }
+
+    suspend fun pin() = snapshotFlow { laid() }.collect { now ->
+        if (!now.more) rest = now
+        else if (ended && !moving && !scroll.isScrollInProgress) {
+            if (now.isAbove(rest)) {
+                ended = false
+                away = true
+            } else scroll.requestScrollToItem(last, Int.MAX_VALUE / 2)
+        }
+    }
+}
+
+private data class Rest(val more: Boolean, val count: Int, val index: Int, val offset: Int) {
+    fun isAbove(rest: Rest?) = rest != null && count == rest.count && compareValuesBy(this, rest, Rest::index, Rest::offset) < 0
 }
