@@ -400,37 +400,70 @@ fn links_in_an_answer_ask_the_app_to_open_them() {
     assert_eq!(asked("前のリンク"), ["malakt-mahoz://task/w4n8"]);
 }
 
-#[test]
-fn the_screen_opens_and_locks_with_the_app_on_the_same_computer() {
+struct LockedDesk {
+    desk: Desk,
+    store: Store,
+    gate: lock::Gate,
+    _app: std::fs::File,
+}
+
+fn seconds() -> i64 {
+    malakt_core::now_ms() / 1000
+}
+
+fn task_shown(s: &str) -> bool {
+    s.contains("k3v8x1")
+}
+
+fn locked_desk_with_the_app_open() -> LockedDesk {
     let desk = Desk::new();
     assert!(desk.run(&["add", "k3v8x1"]));
     let mut store = Store::open(desk.db()).unwrap();
     lock::enable(&mut store).unwrap();
-    let mut gate = lock::Gate::from_now(&store).unwrap();
-    let now = || malakt_core::now_ms() / 1000;
+    let gate = lock::Gate::from_now(&store).unwrap();
     let _app = app_opens(&desk.db());
-    let terminal = desk.open();
+    LockedDesk {
+        desk,
+        store,
+        gate,
+        _app,
+    }
+}
+
+#[test]
+fn the_screen_opens_with_the_app_and_locks_it() {
+    let mut on = locked_desk_with_the_app_open();
+    let terminal = on.desk.open();
     wait(&terminal, "ロック中で開く", |s| {
         s.contains("ロック中") && s.contains("Ctrl+Q で閉じる")
     });
-    gate.keep_open(&mut store, now()).unwrap();
-    let opened = |s: &str| s.contains("k3v8x1");
-    wait(&terminal, "アプリの解除で開く", opened);
+    on.gate.keep_open(&mut on.store, seconds()).unwrap();
+    wait(&terminal, "アプリの解除で開く", task_shown);
 
     press(&terminal, &[PREFIX, "\x0c"]);
     wait(&terminal, "ロックできる", |s| s.contains("ロック中"));
-    let turned = gate.turned(&store, true, now()).unwrap();
+    let turned = on.gate.turned(&on.store, true, seconds()).unwrap();
     assert_eq!(turned, Some(false));
 
-    gate.keep_open(&mut store, now()).unwrap();
-    wait(&terminal, "もう一度開く", opened);
+    on.gate.keep_open(&mut on.store, seconds()).unwrap();
+    wait(&terminal, "もう一度開く", task_shown);
     press(&terminal, &["\x11"]);
     closes(&terminal);
-    let again = desk.open();
-    wait(&again, "解除中のアプリがあればすぐ開く", opened);
-    gate.lock(&mut store).unwrap();
+}
+
+#[test]
+fn a_screen_opened_while_the_app_is_unlocked_locks_with_the_app() {
+    let mut on = locked_desk_with_the_app_open();
+    on.gate.keep_open(&mut on.store, seconds()).unwrap();
+    let first = on.desk.open();
+    wait(&first, "解除中のアプリがあればすぐ開く", task_shown);
+    press(&first, &["\x11"]);
+    closes(&first);
+    let again = on.desk.open();
+    wait(&again, "閉じたあともすぐ開く", task_shown);
+    on.gate.lock(&mut on.store).unwrap();
     wait(&again, "アプリのロックで閉じる", |s| {
-        s.contains("ロック中") && !opened(s)
+        s.contains("ロック中") && !task_shown(s)
     });
     press(&again, &["\x11"]);
     closes(&again);

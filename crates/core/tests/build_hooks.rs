@@ -171,22 +171,29 @@ fn code_checked_by_the_commit_is_only_built_for_windows_on_push() {
     assert_eq!(repo.ran(), ["windows-check"]);
 }
 
+fn a_failed_check_stops_the_push_until_it_passes(name: &str) {
+    let repo = Repo::new();
+    repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn w5tn8xj() {}\n");
+    repo.commit();
+    let fails = format!(".git/{name}-fails");
+    repo.write(&fails, "");
+    assert!(!repo.push().status.success());
+    assert_eq!(repo.ran(), ["verify", "windows-check"]);
+    assert!(!repo.push().status.success());
+    assert_eq!(repo.ran(), [name]);
+    std::fs::remove_file(repo.path(&fails)).unwrap();
+    assert!(repo.push().status.success());
+    assert_eq!(repo.ran(), [name]);
+}
+
 #[test]
-fn a_failed_build_stops_the_push_until_it_passes() {
-    for name in ["verify", "windows-check"] {
-        let repo = Repo::new();
-        repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn w5tn8xj() {}\n");
-        repo.commit();
-        let fails = format!(".git/{name}-fails");
-        repo.write(&fails, "");
-        assert!(!repo.push().status.success());
-        assert_eq!(repo.ran(), ["verify", "windows-check"]);
-        assert!(!repo.push().status.success());
-        assert_eq!(repo.ran(), [name]);
-        std::fs::remove_file(repo.path(&fails)).unwrap();
-        assert!(repo.push().status.success());
-        assert_eq!(repo.ran(), [name]);
-    }
+fn a_failed_build_for_this_os_stops_the_push_until_it_passes() {
+    a_failed_check_stops_the_push_until_it_passes("verify");
+}
+
+#[test]
+fn a_failed_build_for_windows_stops_the_push_until_it_passes() {
+    a_failed_check_stops_the_push_until_it_passes("windows-check");
 }
 
 #[test]
