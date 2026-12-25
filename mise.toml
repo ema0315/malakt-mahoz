@@ -24,8 +24,8 @@ description = "配布するビルドを作る（全体に LTO をかける。時
 run = "cargo build --profile dist --locked -p malakt-mahoz -p malakt-tui"
 
 [tasks.test]
-description = "ユニットテストとシナリオテストをすべて実行する"
-run = "cargo test --workspace --locked --no-fail-fast"
+description = "単体テストと e2e をすべて実行する。3 秒以上かかったテストは失敗にする"
+run = "node scripts/unit.mjs --all"
 
 [tasks.unit]
 description = "単体テスト（crates/*/src の中のテスト）を実行する。3 秒以上かかったテストは失敗にし、前に通ったクレートは飛ばす"

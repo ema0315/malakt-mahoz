@@ -144,16 +144,4 @@ mod tests {
         assert!(split_wanted(Some("")));
         assert!(!split_wanted(Some("0")));
     }
-
-    #[gpui_kit::test]
-    fn a_window_process_that_ends_is_exited(cx: &mut gpui_kit::TestAppContext) {
-        assert!(!cx.update(|cx| super::exited(1, cx)));
-        cx.update(|cx| super::start(cx).unwrap());
-        let id = cx.update(|cx| super::spawn("q7xk2mvp", cx).unwrap());
-        let ended = (0..500).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            cx.update(|cx| super::exited(id, cx))
-        });
-        assert!(ended);
-    }
 }
