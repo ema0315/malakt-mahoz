@@ -171,3 +171,37 @@ fn a_shared_room_answers_with_the_carried_task_and_shows_the_step(cx: &mut TestA
     assert!(first.contains("添えたタスク「k3vd9wqa」"));
     assert!(changes.try_recv().is_ok());
 }
+
+#[gpui_kit::test]
+fn a_reopened_parallel_chat_answers_and_tells_the_chat_it_was_opened_from(cx: &mut TestAppContext) {
+    let answer = |text: &str| json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]});
+    let (_, first, _) = desk(cx, vec![answer("q7xk2mvp"), answer(REPLY)]);
+    let session = cx.update(|cx| ai::shared(cx));
+    let settled = |cx: &mut TestAppContext, done: &dyn Fn(&ai::Session) -> bool| {
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            if cx.update(|cx| done(session.read(cx))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("m9z4q");
+    };
+    assert!(session.update(cx, |s, cx| s.send(TITLE, String::new(), cx)));
+    settled(cx, &|s| !s.busy && s.items.len() == 2);
+    let worker = session.update(cx, |s, cx| {
+        s.clear(cx);
+        s.thread_session(&first, cx).unwrap()
+    });
+    assert!(worker.update(cx, |w, cx| w.send("どこで生れたか", String::new(), cx)));
+    settled(cx, &|s| s.items.len() == 1);
+    cx.update(|cx| {
+        let s = session.read(cx);
+        let Some(ai::Item::Thread(result)) = s.items.last() else {
+            panic!("{:?}", s.items);
+        };
+        assert_eq!((&*result.chat, &*result.reply), (&*first, REPLY));
+        assert!(s.parallel[0].done && s.parallel[0].delivered);
+        assert_eq!(worker.read(cx).items.len(), 4);
+    });
+}

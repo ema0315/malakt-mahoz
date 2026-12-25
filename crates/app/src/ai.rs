@@ -73,7 +73,6 @@ const RUN_LOG_LINES: usize = 40;
 use malakt_core::pulse;
 pub use malakt_core::pulse::{CHECK_IN_PROMPT, CHECK_IN_TITLE};
 
-use malakt_ai::queue::{unread_note, STOPPED_NOTE};
 pub use malakt_ai::route::{is_stop, reroute, Moved};
 
 fn coordinator_key(provider: Provider) -> String {
@@ -171,20 +170,6 @@ pub struct ShownFile {
     pub image: bool,
 }
 
-fn sent_words(item: &Item) -> Option<String> {
-    match item {
-        Item::User(text) => Some(text.to_string()),
-        Item::Files(files) if !files.is_empty() => Some(
-            files
-                .iter()
-                .map(|f| f.name.as_ref())
-                .collect::<Vec<_>>()
-                .join("、"),
-        ),
-        _ => None,
-    }
-}
-
 fn shown_file(part: &FilePart) -> ShownFile {
     ShownFile {
         name: part.name.clone().into(),
@@ -193,48 +178,13 @@ fn shown_file(part: &FilePart) -> ShownFile {
     }
 }
 
-use crate::reactions::TOOL as REACT_TOOL;
-const CHOICE_TOOL: &str = "ask_choice";
-const CHOICES_LATER: &str = "頼まれた仕事が残っていれば、選択肢を待たずに、先にツールで済ませてください。選択肢は、ツールの結果を読んだあとに書く返事の本文の下に、ボタンで出ます。ユーザーの最後の発言に答える返事の本文（質問には答え、作業には結果）を書いて、返事を終えてください。ask_choice をもう一度呼ぶ必要はありません。選択肢を文で並べ直さないでください。";
-const CHOICES_SHOWN: &str =
-    "ユーザーが選ぶのを待ってください。ほかのツールは使わず、返事を終えてください。";
-const CHOICES_NEED_REPLY: &str = "（ユーザーの発言ではなく、アプリからの知らせです。ask_choice の選択肢は、返事の本文のすぐ下にだけ出ます。ユーザーの最後の発言に答える返事の本文を書いて、返事を終えてください。選択肢はその下に出ます。ツールは呼ばず、選択肢を文で並べ直さないでください。）";
-
 pub fn choices_follow_reply(items: &[Item], ix: usize) -> bool {
     ix.checked_sub(1)
         .and_then(|before| items.get(before))
         .is_some_and(|item| matches!(item, Item::Assistant(text) if !text.trim().is_empty()))
 }
 
-fn choice_options(args: &Value) -> Result<Vec<SharedString>, String> {
-    let options: Vec<String> = args
-        .get("options")
-        .and_then(Value::as_array)
-        .ok_or("options が必要です")?
-        .iter()
-        .map(|o| {
-            o.as_str()
-                .map(|o| o.trim().to_owned())
-                .ok_or("options は文字の配列です")
-        })
-        .filter(|o| !matches!(o, Ok(o) if o.is_empty()))
-        .collect::<Result<_, _>>()?;
-    if !(2..=MAX_CHOICES).contains(&options.len()) {
-        return Err(format!("選択肢は 2〜{MAX_CHOICES} 個にしてください"));
-    }
-    if let Some(long) = options
-        .iter()
-        .find(|o| o.chars().count() > MAX_CHOICE_CHARS)
-    {
-        return Err(format!(
-            "選択肢は 1 つ {MAX_CHOICE_CHARS} 文字までにしてください: {long}"
-        ));
-    }
-    Ok(options.into_iter().map(SharedString::from).collect())
-}
-
 pub use malakt_ai::tools::MAX_CHOICES;
-use malakt_ai::tools::MAX_CHOICE_CHARS;
 
 const REACTION_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 use crate::reactions::TURN as REACTION_TURN;
@@ -243,13 +193,6 @@ const AGENT_ID_LINES: usize = 200;
 
 const STOPPED: &str = "中止しました。";
 const STOPPED_AFTER: &str = "中止しました・";
-
-fn stopped_notice(ms: Option<i64>) -> String {
-    match ms.and_then(malakt_core::view::chat_elapsed_label) {
-        Some(elapsed) => format!("{STOPPED_AFTER}{elapsed}"),
-        None => STOPPED.into(),
-    }
-}
 
 pub fn stopped_parts(text: &str) -> Option<(&'static str, Option<&str>)> {
     if text == STOPPED {
@@ -270,7 +213,7 @@ pub struct Parallel {
     pub ended: Option<i64>,
     after: Option<After>,
     queued: Option<Queued>,
-    in_room: bool,
+    branched: bool,
     asking: Vec<async_channel::Sender<Asked>>,
     asking_watch: Vec<Task<()>>,
     asked_by: Option<String>,
@@ -283,13 +226,6 @@ pub struct Guest {
     saved: ChatMark,
     aliases: Vec<EntityId>,
     _watch: Subscription,
-}
-
-enum Relayed {
-    Allowed,
-    Asked,
-    Here,
-    Busy,
 }
 
 type Asked = Result<ThreadResult, String>;
@@ -322,24 +258,8 @@ impl ThreadResult {
             told: false,
         }
     }
-
-    fn note(&self) -> String {
-        match &self.error {
-            Some(error) => format!(
-                "並列の別の会話「{}」が失敗しました: {}",
-                self.title,
-                clip_chars(error, MAX_RESULT_NOTE_CHARS)
-            ),
-            None => format!(
-                "並列の別の会話「{}」が終わりました。ユーザーは結果をこの会話で見ています。結果:\n{}",
-                self.title,
-                clip_chars(&self.reply, MAX_RESULT_NOTE_CHARS)
-            ),
-        }
-    }
 }
 
-const MAX_RESULT_NOTE_CHARS: usize = 2000;
 const MAX_KEPT_PARALLEL: usize = 12;
 const ASKED_STOPPED: &str = "ユーザーが、相手の bot の会話を止めました";
 
@@ -355,10 +275,6 @@ impl Parallel {
 
     pub fn movable(&self) -> bool {
         !self.done && self.queued.is_some()
-    }
-
-    fn branched(&self) -> bool {
-        self.in_room && self.after.is_none() && self.asked_by.is_none()
     }
 
     pub fn origin(&self) -> &str {
@@ -510,16 +426,6 @@ fn thread_replies(items: &[Item]) -> usize {
         .iter()
         .filter(|item| matches!(item, Item::User(_) | Item::Assistant(_)))
         .count()
-}
-
-pub fn thread_note(items: &[Item], at: usize) -> String {
-    let said = |item: &Item| match item {
-        Item::User(text) => Some((true, text.to_string())),
-        Item::Assistant(text) => Some((false, text.to_string())),
-        _ => None,
-    };
-    let before: Vec<_> = items.iter().take(at).filter_map(said).collect();
-    malakt_ai::tools::thread_note(&before, items.get(at).and_then(said))
 }
 
 fn chat_preview(items: &[Item]) -> SharedString {
@@ -1308,7 +1214,6 @@ pub struct Session {
     pub(crate) pool_rules: String,
     pub(crate) context_used: Option<u64>,
     pub(crate) context_parts: Vec<u64>,
-    skills_held: Vec<malakt_ai::compact::HeldSkill>,
     pub(crate) squeezed: usize,
     pub items: Vec<Item>,
     pub busy: bool,
@@ -1390,7 +1295,6 @@ pub struct Session {
     chat_ai: Option<Choice>,
     room: Option<u64>,
     apart: Option<follow::Apart>,
-    roomed: bool,
     alone: bool,
     errand: Option<malakt_ai::talk::Errand>,
     dismissed: Vec<String>,
@@ -1401,11 +1305,9 @@ pub struct Session {
     from_phone: bool,
     phone_workspace: Option<Option<String>>,
     pub asked: HashMap<usize, SharedString>,
-    ask_note: Option<String>,
     asked_user: Option<String>,
     turn_user: Vec<String>,
     pub thread: Option<ThreadOf>,
-    thread_note: Option<String>,
     pub threads: Vec<ThreadInfo>,
     ask_unattended: bool,
     pub item_times: HashMap<usize, i64>,
@@ -2175,7 +2077,6 @@ impl Session {
             turns: Vec::new(),
             pool_rules: String::new(),
             context_used: None,
-            skills_held: Vec::new(),
             context_parts: Vec::new(),
             squeezed: 0,
             items: Vec::new(),
@@ -2271,7 +2172,6 @@ impl Session {
             chat_ai: None,
             room: None,
             apart: None,
-            roomed: false,
             alone: false,
             errand: None,
             dismissed: Vec::new(),
@@ -2282,11 +2182,9 @@ impl Session {
             from_phone: false,
             phone_workspace: None,
             asked: HashMap::new(),
-            ask_note: None,
             asked_user: None,
             turn_user: Vec::new(),
             thread: None,
-            thread_note: None,
             threads,
             ask_unattended: false,
             item_times: HashMap::new(),
@@ -2640,31 +2538,7 @@ impl Session {
         if self.busy || self.room.is_some() || self.queued.is_empty() {
             return false;
         }
-        if self.uses_room(cx) {
-            return self.carry_into_room(cx);
-        }
-        let next = self.queued.remove(0);
-        let composer = (
-            std::mem::replace(&mut self.attached, next.attached),
-            std::mem::replace(&mut self.attached_workspaces, next.attached_workspaces),
-            std::mem::replace(&mut self.attached_comments, next.attached_comments),
-            std::mem::replace(&mut self.files, next.files),
-        );
-        let by_phone = std::mem::replace(&mut self.from_phone, next.phone);
-        let sent = self.send_shown(&next.text, next.place, next.shown, cx);
-        self.from_phone = by_phone;
-        (
-            self.attached,
-            self.attached_workspaces,
-            self.attached_comments,
-            self.files,
-        ) = composer;
-        if !sent && self.error.is_none() {
-            self.error =
-                Some(format!("「{}」を送れませんでした", clip_chars(&next.text, 20)).into());
-            cx.notify();
-        }
-        sent
+        self.uses_room(cx) && self.carry_into_room(cx)
     }
 
     pub fn working_bots(&self, cx: &App) -> Vec<Option<String>> {
@@ -2695,10 +2569,6 @@ impl Session {
 
     pub fn can_parallel(&self) -> bool {
         !self.provider.runs_cli() && (!self.worker || self.guest)
-    }
-
-    fn routes_sends(&self) -> bool {
-        !self.worker || self.guest
     }
 
     pub fn queued_to_parallel(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -2749,7 +2619,7 @@ impl Session {
                 }
                 After::Comment(call) => w.workspace.clone_from(&call.workspace),
             }
-            (w.roomed, w.alone) = (true, true);
+            w.alone = true;
             w.send_errand(queued, &after, &title, cx)
         });
         if !sent {
@@ -2778,7 +2648,7 @@ impl Session {
             ended: None,
             queued: None,
             after: Some(after),
-            in_room: true,
+            branched: false,
             asking: Vec::new(),
             asking_watch: Vec::new(),
             asked_by: None,
@@ -2932,7 +2802,7 @@ impl Session {
         }
         let Some(info) = self.chats.iter().find(|c| c.id == chat).cloned() else {
             if let Some(t) = self.threads.iter().find(|t| t.id == chat).cloned() {
-                return self.thread_guest(t.of, t.bot, String::new(), cx);
+                return self.thread_guest(t.of, t.bot, cx);
             }
             return Err("会話の一覧から消えています".to_owned());
         };
@@ -3075,8 +2945,7 @@ impl Session {
         if !matches!(root, Some(Item::User(_) | Item::Assistant(_))) {
             return Err(gone());
         }
-        let note = thread_note(&items, of.at);
-        let guest = self.thread_guest(of, Some(bot.to_owned()), note, cx)?;
+        let guest = self.thread_guest(of, Some(bot.to_owned()), cx)?;
         guest.update(cx, |guest, _| guest.name_chat(chat));
         Ok(guest)
     }
@@ -3085,7 +2954,6 @@ impl Session {
         &mut self,
         of: ThreadOf,
         bot: Option<String>,
-        note: String,
         cx: &mut Context<Self>,
     ) -> Result<Entity<Session>, String> {
         if self.is_mirror() {
@@ -3096,7 +2964,7 @@ impl Session {
             let guest = self.mirror_guest(
                 existing,
                 bot_for,
-                |key| Cmd::ThreadGuest { of, bot, note, key },
+                |key| Cmd::ThreadGuest { of, bot, key },
                 cx,
             );
             guest.update(cx, |g, _| g.thread = Some(at));
@@ -3118,7 +2986,6 @@ impl Session {
             let guest = self.new_worker(bot, cx);
             guest.update(cx, |g, _| {
                 g.thread = Some(of);
-                g.thread_note = Some(note);
             });
             return Ok(self.add_guest(guest, cx));
         };
@@ -3464,6 +3331,7 @@ impl Session {
             w.follow_chat_ai(cx);
             w.conversation = info.id.clone();
             w.saved_chat = w.chat_mark();
+            w.alone = true;
         });
         let watch = cx.observe(&worker, |this, worker, cx| {
             this.parallel_changed(&worker, cx)
@@ -3479,7 +3347,7 @@ impl Session {
             ended: Some(info.updated),
             after: None,
             queued: None,
-            in_room: false,
+            branched: false,
             asking: Vec::new(),
             asking_watch: Vec::new(),
             asked_by: None,
@@ -3514,15 +3382,10 @@ impl Session {
             return;
         };
         self.take_picks(worker, cx);
-        if self.parallel[ix].in_room {
+        if worker.read(cx).busy || worker.read(cx).room.is_some() {
             return;
         }
-        if worker.read(cx).busy {
-            let p = &mut self.parallel[ix];
-            if p.done {
-                p.restart();
-            }
-            cx.notify();
+        if worker.update(cx, |w, cx| w.answer_edits(cx) || w.send_next_queued(cx)) {
             return;
         }
         if self.parallel[ix].done {
@@ -3533,151 +3396,6 @@ impl Session {
                 };
                 if self.save_setting(&chat_key(&id), &json, cx) {
                     worker.update(cx, |w, _| w.unsaved = false);
-                }
-            }
-            return;
-        }
-        if worker.update(cx, |w, cx| w.answer_edits(cx) || w.send_next_queued(cx)) {
-            return;
-        }
-        let w = worker.read(cx);
-        let (id, json, bot) = (w.conversation.clone(), w.chat_json(), w.bot.clone());
-        let turn = w
-            .items
-            .iter()
-            .rposition(|item| matches!(item, Item::User(_)))
-            .map_or(0, |at| at + 1);
-        let made = &w.items[turn..];
-        let preview = chat_preview(made);
-        let error = made
-            .iter()
-            .rev()
-            .find(|item| matches!(item, Item::Error(_) | Item::Assistant(_)))
-            .and_then(|item| match item {
-                Item::Error(e) => Some(e.clone()),
-                _ => None,
-            });
-        let reply = made.iter().rev().find_map(|item| match item {
-            Item::Assistant(text) => Some(text.clone()),
-            _ => None,
-        });
-        let stopped =
-            matches!(made.last(), Some(Item::Notice(text)) if stopped_parts(text).is_some());
-        let passed = matches!(&self.parallel[ix].after, Some(After::Comment(call)) if !call.named)
-            && error.is_none()
-            && reply.as_deref().is_some_and(not_for_me);
-        if passed {
-            self.parallel.remove(ix);
-            cx.notify();
-            return;
-        }
-        let title = self.parallel[ix].title.clone();
-        let branch = w
-            .thread
-            .clone()
-            .filter(|_| self.parallel[ix].after.is_none() && self.parallel[ix].asking.is_empty());
-        if let Some(of) = branch {
-            let info = ThreadInfo {
-                id,
-                of,
-                bot,
-                replies: thread_replies(&w.items),
-                updated: malakt_core::now_ms(),
-                failed: thread_failed(&w.items),
-            };
-            if !self.save_thread(info, &json, cx) {
-                return;
-            }
-            let now = malakt_core::now_ms();
-            let p = &mut self.parallel[ix];
-            p.done = true;
-            p.ended = Some(now);
-            p.error = error;
-            p.delivered = true;
-            let origin = p.origin.clone();
-            self.clear_relayed(&origin, cx);
-            self.trim_parallel(cx);
-            cx.notify();
-            return;
-        }
-        if self.save_setting(&chat_key(&id), &json, cx) {
-            let comment = match &self.parallel[ix].after {
-                Some(After::Comment(call)) => Some(call.task.clone()),
-                _ => self.comment_of(&id),
-            };
-            self.chats.retain(|c| c.id != id);
-            self.chats.insert(
-                0,
-                ChatInfo {
-                    id: id.clone(),
-                    title: title.clone(),
-                    task: None,
-                    bot,
-                    comment,
-                    updated: malakt_core::now_ms(),
-                    preview,
-                },
-            );
-            self.save_index(cx);
-        }
-        let now = malakt_core::now_ms();
-        let after = self.parallel[ix].after.clone();
-        if let Some(after) = &after {
-            self.after_notice(after, worker, error.as_ref(), cx);
-        }
-        let p = &mut self.parallel[ix];
-        p.done = true;
-        p.ended = Some(now);
-        p.error = error.clone();
-        let answered = matches!(p.after, Some(After::Comment(_)));
-        if answered {
-            p.delivered = true;
-        }
-        let asking = std::mem::take(&mut p.asking);
-        p.asking_watch.clear();
-        let asked_from = p.after.is_none().then(|| p.origin.clone());
-        if stopped {
-            p.delivered = true;
-            for tx in asking {
-                let _ = tx.try_send(Err(ASKED_STOPPED.to_owned()));
-            }
-        } else if after.is_none() {
-            let result = ThreadResult::of(id, title, error.as_ref(), reply, p.elapsed(now));
-            if asking.is_empty() {
-                self.results.push((p.origin.clone(), result));
-                self.deliver_results(cx);
-            } else {
-                p.delivered = true;
-                for tx in asking {
-                    let _ = tx.try_send(Ok(ThreadResult {
-                        told: true,
-                        ..result.clone()
-                    }));
-                }
-                self.trim_parallel(cx);
-            }
-        }
-        if let Some(origin) = asked_from {
-            self.clear_relayed(&origin, cx);
-        }
-        if answered {
-            self.trim_parallel(cx);
-        }
-        cx.notify();
-    }
-
-    fn clear_relayed(&mut self, origin: &str, cx: &mut Context<Self>) {
-        let clear = |s: &mut Self, cx: &mut Context<Self>| {
-            if s.pending.as_ref().is_some_and(|p| !p.waited()) {
-                s.pending = None;
-                cx.notify();
-            }
-        };
-        match self.guest_at(origin, cx) {
-            Some(at) => self.guests[at].session.clone().update(cx, clear),
-            None => {
-                if self.in_conv(origin, false, cx, clear).is_none() {
-                    clear(self, cx);
                 }
             }
         }
@@ -3691,68 +3409,6 @@ impl Session {
         self.routine
             || (self.bot_talk() && self.ask_unattended)
             || (self.auto && self.auto_kind == RunKind::Repeat)
-    }
-
-    fn confirm_for(
-        &mut self,
-        conv: &str,
-        tool: &str,
-        text: &str,
-        answer: async_channel::Sender<Decision>,
-        cx: &mut Context<Self>,
-    ) -> Relayed {
-        let mut id = conv.to_owned();
-        let mut by_user = false;
-        for _ in 0..=self.parallel.len() {
-            let from = self
-                .parallel
-                .iter()
-                .find(|p| p.after.is_none() && p.session.read(cx).conversation == id);
-            match from {
-                Some(p) => {
-                    by_user = p.asked_by.is_none();
-                    id = p.origin.clone();
-                }
-                None => break,
-            }
-        }
-        if id == conv {
-            return Relayed::Here;
-        }
-        let ask = move |s: &mut Self, cx: &mut Context<Self>| {
-            if !s.busy && !by_user {
-                return Relayed::Here;
-            }
-            if s.auto_run || s.allowed.iter().any(|t| t == tool) {
-                return Relayed::Allowed;
-            }
-            if s.pending.as_ref().is_some_and(Pending::waited) {
-                return Relayed::Busy;
-            }
-            s.pending = Some(Pending {
-                text: text.to_owned().into(),
-                shell: tool == tools::RUN_SHELL,
-                tool: tool.to_owned(),
-                answer,
-                from_parallel: by_user,
-                ask: None,
-                _keep: None,
-            });
-            cx.notify();
-            Relayed::Asked
-        };
-        if let Some(at) = self.guest_at(&id, cx) {
-            let guest = self.guests[at].session.clone();
-            return guest.update(cx, ask);
-        }
-        let open = self.conversation == id || self.chat_running(&id);
-        if open {
-            self.in_conv(&id, false, cx, ask).unwrap_or(Relayed::Here)
-        } else if by_user {
-            ask(self, cx)
-        } else {
-            Relayed::Here
-        }
     }
 
     fn step_summary(&self, call: &ToolCall, cx: &App) -> String {
@@ -3828,33 +3484,25 @@ impl Session {
             None => self.new_worker(Some(bot.id.clone()), cx),
         };
         let (from_id, from) = (from.id.clone(), from.name.as_str());
-        let note = malakt_ai::agent::asked_note(from, user);
         let head = clip_chars(message.lines().next().unwrap_or_default(), TITLE_CHARS);
         let title = format!("{}: {head}", bot.name);
-        let errand = self
-            .asks_in_room(origin, cx)
-            .map(|chat| malakt_ai::talk::Errand {
-                asked: Some(malakt_ai::talk::AskedBy {
-                    name: from.to_owned(),
-                    note: note.clone(),
-                    chat,
-                }),
-                title: title.clone(),
-                ..Default::default()
-            });
-        let in_room = errand.is_some();
+        let errand = malakt_ai::talk::Errand {
+            asked: Some(malakt_ai::talk::AskedBy {
+                name: from.to_owned(),
+                note: malakt_ai::agent::asked_note(from, user),
+                chat: self.asks_on(origin, cx),
+            }),
+            title: title.clone(),
+            ..Default::default()
+        };
         let at = worker.read(cx).items.len();
         let sent = worker.update(cx, |w, cx| {
-            w.ask_note = Some(note);
             w.asked_user = user.map(str::to_owned);
             w.ask_unattended = unattended;
-            (w.roomed, w.alone) = (in_room, in_room);
-            w.errand = errand;
+            w.alone = true;
+            w.errand = Some(errand);
             let sent = w.send(message, place.to_owned(), cx);
             w.errand = None;
-            if in_room {
-                w.ask_note = None;
-            }
             if sent {
                 let ix = w
                     .items
@@ -3864,8 +3512,6 @@ impl Session {
                 if let Some(ix) = ix {
                     w.asked.insert(ix, from.to_owned().into());
                 }
-            } else {
-                w.ask_note = None;
             }
             sent
         });
@@ -3888,8 +3534,8 @@ impl Session {
         };
         match self.parallel.iter_mut().find(|p| p.session == worker) {
             Some(p) => {
-                p.in_room = in_room;
-                if in_room && p.done {
+                p.branched = false;
+                if p.done {
                     p.restart();
                 }
                 p.origin = origin.to_owned();
@@ -3912,7 +3558,7 @@ impl Session {
                     ended: None,
                     after: None,
                     queued: None,
-                    in_room,
+                    branched: false,
                     asking: vec![tx],
                     asking_watch: vec![watch],
                     asked_by: Some(from_id),
@@ -4384,10 +4030,10 @@ impl Session {
         }
         if ix < self.parallel.len() {
             let p = self.parallel.remove(ix);
-            let errand = p.in_room && !p.branched();
+            let errand = !p.branched;
             if errand && !p.done {
                 self.leave_errand(&p.session, cx);
-            } else if p.in_room {
+            } else {
                 let chat = p.session.read(cx).conversation.clone();
                 self.dismissed.push(chat);
             }
@@ -5125,18 +4771,6 @@ impl Session {
         Ok(())
     }
 
-    fn take_heard_later(&mut self) -> Vec<String> {
-        let later = std::mem::take(&mut self.heard_later);
-        let told = later.into_iter().filter_map(|one| match one {
-            HeardLater::Note(note) => Some(note),
-            HeardLater::Reaction { at, emoji } => match self.items.get(at) {
-                Some(Item::Assistant(reply)) => Some(crate::reactions::note(reply, &emoji)),
-                _ => None,
-            },
-        });
-        told.collect()
-    }
-
     pub(crate) fn hears_reactions(&self) -> bool {
         self.busy || self.reaction_wait.is_some()
     }
@@ -5223,33 +4857,7 @@ impl Session {
         if self.busy || !self.edits.first().is_some_and(|e| unlocked || e.phone) {
             return false;
         }
-        if self.uses_room(cx) {
-            return self.carry_into_room(cx);
-        }
-        let edit = self.edits.remove(0);
-        let place = if self.place.is_empty() {
-            "ユーザーは、チャットを見ています。".to_owned()
-        } else {
-            self.place.clone()
-        };
-        self.busy = true;
-        self.busy_since = Some(malakt_core::now_ms());
-        self.error = None;
-        let conv = self.conversation.clone();
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let this = Live::at(this, conv);
-            let note = malakt_ai::tools::rewritten_note(&edit.old);
-            let result = Self::run(&this, edit.new, note, Vec::new(), place, cx).await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = result {
-                    this.items.push(Item::failure(&error));
-                }
-                this.finish();
-                cx.notify();
-            });
-        }));
-        cx.notify();
-        true
+        self.uses_room(cx) && self.carry_into_room(cx)
     }
 
     pub(crate) fn bot_react(
@@ -5267,15 +4875,6 @@ impl Session {
         chats::react_as_bot(self.reactions.entry(ix).or_default(), emoji);
         cx.notify();
         Ok(serde_json::json!({"reacted": emoji}).to_string())
-    }
-
-    fn show_choices(&mut self, options: Vec<SharedString>, cx: &mut Context<Self>) -> bool {
-        let fits = choices_follow_reply(&self.items, self.items.len());
-        if fits {
-            self.items.push(Item::Choices(options));
-            cx.notify();
-        }
-        fits
     }
 
     pub fn open_choices(&self) -> Option<usize> {
@@ -6200,12 +5799,9 @@ impl Session {
             (_, after) => after,
         };
         let title = format!("{name}: {}", after.title());
-        let in_room = worker.update(cx, |w, _| {
+        worker.update(cx, |w, _| {
             w.workspace = workspace;
-            if !w.busy {
-                (w.roomed, w.alone) = (true, true);
-            }
-            w.roomed
+            w.alone = true;
         });
         let p = &mut self.parallel[ix];
         let before = (p.after.replace(after.clone()), p.title.clone());
@@ -6225,23 +5821,11 @@ impl Session {
             );
             return false;
         }
-        if in_room {
-            let p = &mut self.parallel[ix];
-            (p.in_room, p.asked_by) = (true, None);
-            if p.done {
-                p.restart();
-            }
-            cx.notify();
-            return true;
+        let p = &mut self.parallel[ix];
+        (p.branched, p.asked_by) = (false, None);
+        if p.done {
+            p.restart();
         }
-        let shown: SharedString = after.title().into();
-        worker.update(cx, |w, _| {
-            for item in &mut w.items {
-                if matches!(item, Item::User(text) if text.as_ref() == queued.text) {
-                    *item = Item::Notice(shown.clone());
-                }
-            }
-        });
         cx.notify();
         true
     }
@@ -6446,17 +6030,8 @@ impl Session {
             plan: false,
         };
         let conversation = malakt_core::new_id();
-        let (_, reply) = Self::request(
-            this,
-            config,
-            provider,
-            &key,
-            &conversation,
-            request,
-            false,
-            cx,
-        )
-        .await?;
+        let (_, reply) =
+            Self::request(this, config, provider, &key, &conversation, request, cx).await?;
         if let Some(notice) = reply.notice {
             return Err(notice);
         }
@@ -7018,22 +6593,6 @@ impl Session {
         }));
         cx.notify();
         true
-    }
-
-    fn keep_written(&mut self) {
-        let Some(text) = self.streaming.take() else {
-            return;
-        };
-        let text = text.trim().to_owned();
-        if text.is_empty() {
-            return;
-        }
-        self.items.push(Item::Assistant(text.clone().into()));
-        self.turns.push(Turn::Assistant {
-            text,
-            calls: Vec::new(),
-            raw: None,
-        });
     }
 
     fn finish(&mut self) {
@@ -9157,7 +8716,7 @@ impl Session {
         let locked = !self.db.read(cx).unlocked
             && !self.routine
             && !self.from_phone
-            && self.ask_note.is_none();
+            && self.errand.as_ref().is_none_or(|one| one.asked.is_none());
         if text.trim().is_empty() && self.files.is_empty() {
             Some(UNSENT_EMPTY)
         } else if locked {
@@ -9252,7 +8811,7 @@ impl Session {
         if self.refuses(&text, cx).is_some() {
             return false;
         }
-        if self.uses_room(cx) {
+        if !self.busy || self.uses_room(cx) {
             return self.say_in_room(&text, place, false, cx);
         }
         if self.busy && self.files.is_empty() && is_stop(&text) {
@@ -9266,75 +8825,32 @@ impl Session {
             cx.notify();
             return true;
         }
-        if self.busy {
-            let shown = match shown {
-                Some(shown) => Some(shown),
-                None => match self.show_waiting(&text, cx) {
-                    Ok(shown) => shown,
-                    Err(error) => {
-                        self.error = Some(error.into());
-                        cx.notify();
-                        return false;
-                    }
-                },
-            };
-            self.sent_seq += 1;
-            self.queued.push(Queued {
-                seq: self.sent_seq,
-                text,
-                place,
-                attached: std::mem::take(&mut self.attached),
-                attached_workspaces: std::mem::take(&mut self.attached_workspaces),
-                attached_comments: std::mem::take(&mut self.attached_comments),
-                files: std::mem::take(&mut self.files),
-                shown,
-                phone: self.from_phone,
-            });
-            self.agent_wait.poke();
-            cx.notify();
-            return true;
-        }
-        let (extra, refs) = match self.read_attached(
-            &self.attached.clone(),
-            &self.attached_workspaces.clone(),
-            &self.attached_comments.clone(),
-            cx,
-        ) {
-            Ok(read) => read,
-            Err(error) => {
-                self.error = Some(error.into());
-                cx.notify();
-                return false;
-            }
-        };
-        self.attached.clear();
-        self.attached_workspaces.clear();
-        self.attached_comments.clear();
-        let parts: Vec<FilePart> = std::mem::take(&mut self.files)
-            .into_iter()
-            .filter_map(|f| f.part)
-            .collect();
-        self.sending_files = parts.iter().map(|p| p.hash.clone()).collect();
-        self.busy = true;
-        self.busy_since = Some(malakt_core::now_ms());
-        self.error = None;
-        if shown.is_none() {
-            self.show_sent(&text, refs, parts.iter().map(shown_file).collect());
-        }
-        let conv = self.conversation.clone();
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let this = Live::at(this, conv);
-            let result = Self::run(&this, text, extra, parts, place, cx).await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = result {
-                    this.items.push(Item::failure(&error));
+        let shown = match shown {
+            Some(shown) => Some(shown),
+            None => match self.show_waiting(&text, cx) {
+                Ok(shown) => shown,
+                Err(error) => {
+                    self.error = Some(error.into());
+                    cx.notify();
+                    return false;
                 }
-                this.finish();
-                cx.notify();
-            });
-        }));
+            },
+        };
+        self.sent_seq += 1;
+        self.queued.push(Queued {
+            seq: self.sent_seq,
+            text,
+            place,
+            attached: std::mem::take(&mut self.attached),
+            attached_workspaces: std::mem::take(&mut self.attached_workspaces),
+            attached_comments: std::mem::take(&mut self.attached_comments),
+            files: std::mem::take(&mut self.files),
+            shown,
+            phone: self.from_phone,
+        });
+        self.agent_wait.poke();
         cx.notify();
-        true
+        return true;
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -9381,102 +8897,9 @@ impl Session {
             )));
         }
         self.task = None;
-        let stopped = HeardLater::Note(STOPPED_NOTE.into());
-        if !self.auto && !self.heard_later.contains(&stopped) {
-            self.heard_later.push(stopped);
-        }
-        if self.auto {
-            self.auto_error = Some("中止しました".into());
-            self.finish();
-            cx.notify();
-            return;
-        }
-        let since = self.busy_since;
-        self.keep_written();
+        self.auto_error = Some("中止しました".into());
         self.finish();
-        let now = malakt_core::now_ms();
-        for item in &mut self.items {
-            match item {
-                Item::Tool { state, .. } if *state == ToolState::Running => {
-                    *state = ToolState::Failed("中止しました".into());
-                }
-                Item::Agents(batch) => {
-                    for job in &mut batch.jobs {
-                        if matches!(job.state, JobState::Waiting | JobState::Running) {
-                            job.state = JobState::Failed("中止しました".into());
-                            job.ended = job.started.map(|_| now);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        for span in self.tool_spans.values_mut() {
-            span.1.get_or_insert(now);
-        }
-        self.items.push(Item::Notice(
-            stopped_notice(since.map(|at| now - at)).into(),
-        ));
         cx.notify();
-    }
-
-    fn steer(&mut self, cx: &mut Context<Self>) -> Option<Vec<(usize, String)>> {
-        if self.auto || self.own_command {
-            return None;
-        }
-        let mut steered = false;
-        let mut links = Vec::new();
-        while let Some(next) = self.queued.first() {
-            let (attached, workspaces, comments) = (
-                next.attached.clone(),
-                next.attached_workspaces.clone(),
-                next.attached_comments.clone(),
-            );
-            let Ok((extra, refs)) = self.read_attached(&attached, &workspaces, &comments, cx)
-            else {
-                break;
-            };
-            let queued = self.queued.remove(0);
-            let parts: Vec<FilePart> = queued.files.into_iter().filter_map(|f| f.part).collect();
-            if queued.shown.is_none() {
-                self.show_sent(&queued.text, refs, parts.iter().map(shown_file).collect());
-            }
-            if !parts.is_empty() {
-                self.sending_files
-                    .extend(parts.iter().map(|p| p.hash.clone()));
-                self.turns.push(Turn::Files(parts));
-            }
-            self.turn_user.push(queued.text.clone());
-            self.turns
-                .push(Turn::User(format!("{}{extra}", queued.text)));
-            if !find_links(&queued.text).is_empty() {
-                links.push((self.turns.len() - 1, queued.text));
-            }
-            steered = true;
-        }
-        for edit in std::mem::take(&mut self.edits) {
-            let note = malakt_ai::tools::rewritten_note(&edit.old);
-            match self.turn_user.iter_mut().find(|said| **said == edit.old) {
-                Some(said) => said.clone_from(&edit.new),
-                None => self.turn_user.push(edit.new.clone()),
-            }
-            self.turns.push(Turn::User(edit.new.clone() + &note));
-            if !find_links(&edit.new).is_empty() {
-                links.push((self.turns.len() - 1, edit.new));
-            }
-            steered = true;
-        }
-        steered.then_some(links)
-    }
-
-    fn tell_fresh_artifacts(&mut self, cx: &mut Context<Self>) {
-        let Some(note) = malakt_ai::fresh::note(&self.db.read(cx).store, &self.turns) else {
-            return;
-        };
-        match self.turns.last_mut() {
-            Some(Turn::User(message)) => message.push_str(&note),
-            _ => self.turns.push(Turn::User(note)),
-        }
     }
 
     async fn read_source(
@@ -9492,29 +8915,6 @@ impl Session {
                 (format!("\n\n[{note}]"), Some(note))
             }
         }
-    }
-
-    async fn add_sources(
-        this: &Live,
-        config: &AiConfig,
-        at: usize,
-        text: &str,
-        cx: &mut AsyncApp,
-    ) -> Result<(), String> {
-        for link in find_links(text) {
-            let (added, failed) = Self::read_source(this, config, &link, cx).await;
-            this.update(cx, |s, cx| {
-                if let Some(Turn::User(message)) = s.turns.get_mut(at) {
-                    message.push_str(&added);
-                }
-                if let Some(note) = failed {
-                    s.items.push(Item::failure(&note));
-                    cx.notify();
-                }
-            })
-            .map_err(gone)?;
-        }
-        Ok(())
     }
 
     fn kill_command(&mut self) -> bool {
@@ -10546,76 +9946,6 @@ impl Session {
         !self.queued.is_empty() || !self.edits.is_empty() || self.agent_wait.called
     }
 
-    async fn wait_agents(this: &Live, cx: &mut AsyncApp) -> Result<bool, String> {
-        loop {
-            let pending = this
-                .read_with(cx, |s, _| s.agent_wait.left() > 0)
-                .map_err(gone)?;
-            if !pending {
-                return Ok(false);
-            }
-            this.update(cx, |s, cx| {
-                s.agent_wait.waiting = true;
-                cx.notify();
-            })
-            .map_err(gone)?;
-            let report = Self::take_agents(this, true, cx).await;
-            let (sent, links, config) = this
-                .update(cx, |s, cx| {
-                    s.agent_wait.waiting = false;
-                    let report = report?;
-                    let mut sent = false;
-                    if let Some(report) = report {
-                        s.turns.push(Turn::User(report));
-                        sent = true;
-                    }
-                    let links = s.steer(cx);
-                    sent |= links.is_some();
-                    cx.notify();
-                    Ok::<_, String>((sent, links.unwrap_or_default(), s.config.clone()))
-                })
-                .map_err(gone)??;
-            for (at, text) in links {
-                Self::add_sources(this, &config, at, &text, cx).await?;
-            }
-            if sent {
-                return Ok(true);
-            }
-        }
-    }
-
-    async fn run(
-        this: &Live,
-        text: String,
-        extra: String,
-        parts: Vec<FilePart>,
-        place: String,
-        cx: &mut AsyncApp,
-    ) -> Result<(), String> {
-        if let Some(reading) = cx.update(crate::skill_folders::reread) {
-            reading.await;
-        }
-        let config = this.read_with(cx, |s, _| s.config.clone()).map_err(gone)?;
-
-        let at = this
-            .update(cx, |s, _| {
-                if !parts.is_empty() {
-                    s.turns.push(Turn::Files(parts));
-                }
-                if text != REACTION_TURN {
-                    s.turn_user = match s.ask_note.is_some() {
-                        true => s.asked_user.clone().into_iter().collect(),
-                        false => vec![text.clone()],
-                    };
-                }
-                s.turns.push(Turn::User(format!("{text}{extra}")));
-                s.turns.len() - 1
-            })
-            .map_err(gone)?;
-        Self::add_sources(this, &config, at, &text, cx).await?;
-        Self::converse(this, &config, &place, cx).await
-    }
-
     async fn service_key(
         config: &AiConfig,
         provider: Provider,
@@ -10684,435 +10014,6 @@ impl Session {
         (provider, model, effort)
     }
 
-    async fn converse(
-        this: &Live,
-        config: &AiConfig,
-        place: &str,
-        cx: &mut AsyncApp,
-    ) -> Result<(), String> {
-        let (provider, model, effort, conversation) = this
-            .read_with(cx, |s, cx| {
-                let (provider, model, effort) = s.seat(cx);
-                (provider, model, effort, s.conversation.clone())
-            })
-            .map_err(gone)?;
-        let key = Self::service_key(config, provider, cx).await?;
-
-        let system = this
-            .update(cx, |s, cx| {
-                let plan = chatgpt::Account::from_secret(&key).is_some();
-                let window = s.context_window(provider, &model, plan);
-                let turns = std::mem::take(&mut s.turns);
-                let notes = s.screen_notes(&turns, window, s.context_meter(), cx);
-                s.turns = turns;
-                let ScreenNotes {
-                    system,
-                    before,
-                    after: mut extra,
-                } = notes?;
-                let mut unread: Vec<usize> = s.unread.drain().collect();
-                unread.sort_unstable();
-                for ix in unread {
-                    if let Some(what) = s.items.get(ix).and_then(sent_words) {
-                        s.heard_later.push(HeardLater::Note(unread_note(&what)));
-                    }
-                }
-                let notes = s.take_heard_later();
-                if !notes.is_empty() {
-                    extra = format!("{}\n{extra}", notes.join("\n"));
-                }
-                if s.routes_sends() {
-                    for item in &mut s.items {
-                        if let Item::Thread(result) = item {
-                            if !std::mem::replace(&mut result.told, true) {
-                                extra = format!("{}\n{extra}", result.note());
-                            }
-                        }
-                    }
-                }
-                if let Some(note) = s.ask_note.take() {
-                    extra = format!("{note}\n{extra}");
-                }
-                if let Some(note) = s.thread_note.take() {
-                    extra = format!("{note}\n{extra}");
-                }
-                let extra = before + &extra;
-                let note = tools::turn_note(&malakt_core::view::now_for_ai(), place, &extra);
-                if let Some(Turn::User(message)) = s.turns.last_mut() {
-                    message.push_str(&note);
-                }
-                Ok::<_, String>(system)
-            })
-            .map_err(gone)??;
-        let mut recovered = false;
-        let mut joining = false;
-        let mut later: Option<Vec<SharedString>> = None;
-        let mut nudged = false;
-        loop {
-            this.update(cx, |s, cx| s.tell_fresh_artifacts(cx))
-                .map_err(gone)?;
-            let result = Self::complete(
-                this,
-                config,
-                provider,
-                &model,
-                effort,
-                &key,
-                &conversation,
-                &system,
-                cx,
-            )
-            .await;
-            let (wire, reply) = match result {
-                Err(error) if !recovered && wire::is_thinking_mismatch(&error) => {
-                    recovered = true;
-                    let stripped = this
-                        .update(cx, |s, _| wire::strip_thinking(&mut s.turns))
-                        .map_err(gone)?;
-                    if !stripped {
-                        return Err(error);
-                    }
-                    continue;
-                }
-                Err(error) => {
-                    let pending = this
-                        .update(cx, |s, cx| {
-                            s.keep_written();
-                            let pending = s.agent_wait.left() > 0;
-                            if pending {
-                                s.items.push(Item::failure(&error));
-                            }
-                            cx.notify();
-                            pending
-                        })
-                        .map_err(gone)?;
-                    if pending {
-                        if Self::wait_agents(this, cx).await? {
-                            continue;
-                        }
-                        return Ok(());
-                    }
-                    return Err(error);
-                }
-                Ok(result) => result,
-            };
-            let calls: Vec<ToolCall> = reply.calls.iter().map(malakt_ai::toolbox::unwrap).collect();
-            let cut = reply.cut;
-            let first_tool = this
-                .update(cx, |s, cx| {
-                    let said = match (joining, reply.cut_in_text) {
-                        (false, false) => reply.text.trim(),
-                        (false, true) => reply.text.trim_start(),
-                        (true, false) => reply.text.trim_end(),
-                        (true, true) => &reply.text,
-                    };
-                    s.streaming = None;
-                    if !said.trim().is_empty() {
-                        match s.items.last_mut() {
-                            Some(Item::Assistant(before)) if joining => {
-                                *before = format!("{before}{said}").into()
-                            }
-                            _ => s.items.push(Item::Assistant(said.to_owned().into())),
-                        }
-                    }
-                    if let Some(notice) = reply.notice.as_ref().filter(|_| !cut) {
-                        s.items.push(Item::Notice(notice.clone().into()));
-                    }
-                    let mut slots = Vec::new();
-                    for call in &calls {
-                        if call.name == REACT_TOOL || call.name == CHOICE_TOOL {
-                            slots.push(None);
-                            continue;
-                        }
-                        slots.push(Some(s.items.len()));
-                        s.tool_spans
-                            .insert(s.items.len(), (malakt_core::now_ms(), None));
-                        s.items.push(Item::Tool {
-                            summary: s.step_summary(call, cx).into(),
-                            state: ToolState::Running,
-                        });
-                    }
-                    joining = reply.cut_in_text && !reply.text.trim().is_empty();
-                    s.turns.push(reply.into_turn(wire));
-                    if cut {
-                        s.turns.push(Turn::User(wire::CONTINUE.into()));
-                    }
-                    cx.notify();
-                    slots
-                })
-                .map_err(gone)?;
-            if cut {
-                continue;
-            }
-            if calls.is_empty() {
-                if Self::wait_agents(this, cx).await? {
-                    continue;
-                }
-                if let Some(options) = later.take() {
-                    let shown = this
-                        .update(cx, |s, cx| s.show_choices(options.clone(), cx))
-                        .map_err(gone)?;
-                    if !shown && !std::mem::replace(&mut nudged, true) {
-                        later = Some(options);
-                        this.update(cx, |s, _| {
-                            s.turns.push(Turn::User(CHOICES_NEED_REPLY.into()))
-                        })
-                        .map_err(gone)?;
-                        continue;
-                    }
-                }
-                return Ok(());
-            }
-            let alone = calls
-                .iter()
-                .all(|c| c.name == CHOICE_TOOL || c.name == REACT_TOOL);
-            let own_bot = this
-                .read_with(cx, |s, cx| s.current_bot(cx).map(|bot| bot.id))
-                .map_err(gone)?
-                .unwrap_or_default();
-            let lone = malakt_ai::agent::lone_split(&calls, &own_bot);
-            let mut asks = HashMap::new();
-            if calls.iter().filter(|c| c.name == tools::ASK_BOT).count() > 1 {
-                for (offset, call) in calls.iter().enumerate() {
-                    if call.name == tools::ASK_BOT && lone != Some(offset) {
-                        let (this, config, call) = (this.clone(), config.clone(), call.clone());
-                        let task = cx.spawn(async move |cx| {
-                            Self::call_tool(&this, &config, &call, cx).await
-                        });
-                        asks.insert(offset, task);
-                    }
-                }
-            }
-            let mut asked = false;
-            let mut only_reacted = true;
-            for (offset, call) in calls.iter().enumerate() {
-                let result = if call.name == CHOICE_TOOL {
-                    match choice_options(&call.args) {
-                        Ok(options) => {
-                            let shown = alone
-                                && this
-                                    .update(cx, |s, cx| s.show_choices(options.clone(), cx))
-                                    .map_err(gone)?;
-                            asked |= shown;
-                            let (key, next) = if shown {
-                                later = None;
-                                ("shown", CHOICES_SHOWN)
-                            } else {
-                                later = Some(options.clone());
-                                ("later", CHOICES_LATER)
-                            };
-                            Ok(Ok(
-                                serde_json::json!({key: options, "next": next}).to_string()
-                            ))
-                        }
-                        Err(e) => Ok(Err(ToolError::Failed(e))),
-                    }
-                } else if lone == Some(offset) {
-                    Ok(Err(ToolError::Failed(malakt_ai::agent::LONE_SPLIT.into())))
-                } else {
-                    match asks.remove(&offset) {
-                        Some(task) => task.await,
-                        None => Self::call_tool(this, config, call, cx).await,
-                    }
-                };
-                let (state, output) = match result? {
-                    Ok(output) => (ToolState::Done, Ok(output)),
-                    Err(ToolError::Denied) => {
-                        (ToolState::Denied, Err("ユーザーが拒否しました".to_owned()))
-                    }
-                    Err(ToolError::Failed(e)) => (
-                        ToolState::Failed(tools::shown_failure(&call.name, &e).into()),
-                        Err(e),
-                    ),
-                };
-                only_reacted &= call.name == REACT_TOOL && output.is_ok();
-                let opened = output.as_ref().ok();
-                let opened = opened.and_then(|output| opened_summary(call, output));
-                let resumed = match &output {
-                    Ok(output) if call.name == crate::term::bot::TOOL => {
-                        malakt_ai::agent::resume_of(output)
-                    }
-                    _ => None,
-                };
-                this.update(cx, |s, cx| {
-                    if let Some(run) = resumed {
-                        let shown = s.items.iter().any(|item| {
-                            matches!(item, Item::Agent(have) | Item::AgentTalk { run: have, .. } if have.id == run.id)
-                        });
-                        if !shown {
-                            s.items.push(Item::Agent(run));
-                        }
-                    }
-                    if let Some(Item::Tool {
-                        state: slot,
-                        summary,
-                    }) = first_tool[offset].and_then(|ix| s.items.get_mut(ix))
-                    {
-                        *slot = state;
-                        if let Some(opened) = opened {
-                            *summary = opened.into();
-                        }
-                    }
-                    if let Some(span) = first_tool[offset].and_then(|ix| s.tool_spans.get_mut(&ix))
-                    {
-                        span.1 = Some(malakt_core::now_ms());
-                    }
-                    let (output, is_error) = match output {
-                        Ok(output) if call.name == tools::TERMINAL => {
-                            (malakt_ai::compact::clip_terminal_output(output), false)
-                        }
-                        Ok(output) => {
-                            let output =
-                                malakt_ai::compact::skills_once(&s.skills_held, &call.name, output);
-                            (clip_tail(&output, MAX_TOOL_OUTPUT_CHARS), false)
-                        }
-                        Err(error) => {
-                            let mut error = clip_tail(&error, MAX_TOOL_OUTPUT_CHARS);
-                            if malakt_ai::wire::failed_the_same_before(&s.turns, call, &error) {
-                                error.push_str(&malakt_ai::wire::repeated_failure_note(&call.name));
-                            }
-                            (error, true)
-                        }
-                    };
-                    s.turns.push(Turn::Tool {
-                        id: call.id.clone(),
-                        name: call.name.clone(),
-                        output,
-                        is_error,
-                    });
-                    cx.notify();
-                })
-                .map_err(gone)?;
-            }
-            if asked {
-                if Self::wait_agents(this, cx).await? {
-                    continue;
-                }
-                return Ok(());
-            }
-            let (links, changed) = this
-                .update(cx, |s, cx| {
-                    let links = s.steer(cx);
-                    let mut changed = links.is_some();
-                    if let Some(report) = s.agent_wait.reports.ready(None) {
-                        s.turns.push(Turn::User(report));
-                        changed = true;
-                    }
-                    if changed {
-                        cx.notify();
-                    }
-                    (links, changed)
-                })
-                .map_err(gone)?;
-            for (at, text) in links.unwrap_or_default() {
-                Self::add_sources(this, config, at, &text, cx).await?;
-            }
-            if only_reacted && !changed && later.is_none() {
-                if Self::wait_agents(this, cx).await? {
-                    continue;
-                }
-                return Ok(());
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn complete(
-        this: &Live,
-        config: &AiConfig,
-        provider: Provider,
-        model: &str,
-        effort: Effort,
-        key: &str,
-        conversation: &str,
-        system: &str,
-        cx: &mut AsyncApp,
-    ) -> Result<(Wire, Reply), String> {
-        use malakt_ai::compact;
-        let plan = chatgpt::Account::from_secret(key).is_some();
-        let (turns, window, squeezed) = this
-            .update(cx, |s, _| {
-                s.pool_rules = system.to_owned();
-                (
-                    s.turns.clone(),
-                    s.context_window(provider, model, plan),
-                    s.squeezed,
-                )
-            })
-            .map_err(gone)?;
-        let (turns, shrunk) = {
-            let mut turns = turns;
-            let shrunk = compact::shrink_pool(&mut turns);
-            (turns, shrunk)
-        };
-        if shrunk {
-            let pool = turns.clone();
-            this.update(cx, |s, _| {
-                if s.turns.len() >= pool.len() {
-                    s.turns.splice(..pool.len(), pool);
-                }
-            })
-            .map_err(gone)?;
-        }
-        let turns = Arc::new(turns);
-        let (all, plugins) = cx.update(Self::all_tools);
-        let definitions = malakt_ai::toolbox::offered(all);
-        let start_window = window.unwrap_or(compact::FALLBACK_WINDOW);
-        let rules = compact::fit_rules(system, start_window).unwrap_or_else(|| system.to_owned());
-        let fixed = compact::fixed_tokens(&rules, &definitions);
-        let mut attempt = 0;
-        loop {
-            let window_now = compact::learned_budget(model)
-                .or(window)
-                .unwrap_or(compact::FALLBACK_WINDOW);
-            let room = compact::room(window_now, fixed);
-            let source = turns.clone();
-            let fitted = compact::fit_from(&source, room, squeezed);
-            let parts = compact::parts(
-                &rules,
-                &definitions,
-                &plugins,
-                fitted.as_deref().unwrap_or(&source),
-            );
-            let estimate = parts.iter().sum::<u64>();
-            let request = wire::Request {
-                model,
-                effort,
-                system: &rules,
-                turns: fitted.as_deref().unwrap_or(&turns),
-                tools: &definitions,
-                fallbacks: false,
-                prefix_ttl: None,
-                media: Media::All,
-                plan: false,
-            };
-            let result =
-                Self::request(this, config, provider, key, conversation, request, true, cx).await;
-            match result {
-                Err(error) if compact::is_overflow(&error) => {
-                    if !compact::retries_left(attempt) {
-                        return Err(compact::TOO_LONG.into());
-                    }
-                    compact::learn(model, &error, estimate);
-                    attempt += 1;
-                }
-                Ok((wire, reply)) => {
-                    let used = reply.used.unwrap_or(estimate);
-                    let held = compact::skills_in(fitted.as_deref().unwrap_or(&turns));
-                    this.update(cx, |s, cx| {
-                        s.context_used = Some(used);
-                        s.context_parts = parts;
-                        s.skills_held = held;
-                        cx.notify();
-                    })
-                    .map_err(gone)?;
-                    return Ok((wire, reply));
-                }
-                Err(error) => return Err(error),
-            }
-        }
-    }
-
     fn all_tools(cx: &mut App) -> (Vec<wire::ToolDef>, Vec<String>) {
         let mut all = tools::definitions();
         all.extend(crate::ai_tools::definitions());
@@ -11166,12 +10067,10 @@ impl Session {
     }
 
     async fn post(
-        this: &Live,
         config: &AiConfig,
         url: String,
         headers: Vec<(&'static str, String)>,
         body: Value,
-        show: bool,
         cx: &mut AsyncApp,
     ) -> Result<Value, String> {
         let post = config.post.clone();
@@ -11179,58 +10078,15 @@ impl Session {
             Some(key) => Self::wait_warm(&config.warming, key, cx).await,
             None => None,
         };
-        if !show {
-            return cx
-                .background_executor()
-                .spawn(async move {
-                    post(&url, &headers, &body, &|_| {
-                        if let Some(ticket) = &ticket {
-                            ticket.started();
-                        }
-                    })
-                })
-                .await;
-        }
-        this.reach(cx, false, |s, cx| {
-            if s.streaming.take().is_some() {
-                cx.notify();
-            }
-        })
-        .map_err(gone)?;
-        let (sender, receiver) = async_channel::unbounded::<String>();
-        let reader = {
-            let this = this.clone();
-            cx.spawn(async move |cx| {
-                while let Ok(first) = receiver.recv().await {
-                    let mut text = first;
-                    while let Ok(more) = receiver.try_recv() {
-                        text.push_str(&more);
-                    }
-                    let shown = this.reach(cx, false, |s, cx| {
-                        s.streaming.get_or_insert_default().push_str(&text);
-                        cx.emit(TextChanged);
-                    });
-                    if shown.is_err() {
-                        break;
-                    }
-                }
-            })
-        };
-        let sent = cx
-            .background_executor()
+        cx.background_executor()
             .spawn(async move {
-                post(&url, &headers, &body, &|text| {
+                post(&url, &headers, &body, &|_| {
                     if let Some(ticket) = &ticket {
                         ticket.started();
                     }
-                    if !text.is_empty() {
-                        let _ = sender.send_blocking(text.to_owned());
-                    }
                 })
             })
-            .await;
-        reader.await;
-        sent
+            .await
     }
 
     async fn wait_warm(
@@ -11267,26 +10123,24 @@ impl Session {
         key: &str,
         conversation: &str,
         mut request: wire::Request<'_>,
-        show: bool,
         cx: &mut AsyncApp,
     ) -> Result<(Wire, Reply), String> {
         let (model, effort) = (request.model, request.effort);
 
         if provider == Provider::Local {
-            return Self::request_local(this, config, key, request, show, cx).await;
+            return Self::request_local(this, config, key, request, cx).await;
         }
 
         if let Some(cli) = Cli::of(provider) {
             let Value::String(prompt) = wire::body(Wire::Cursor, &request) else {
                 return Err(cli.no_prompt());
             };
-            let writing = if show { Writing::Screen } else { Writing::Off };
             let ask = CliAsk {
                 key,
                 model,
                 effort,
                 prompt,
-                writing,
+                writing: None,
             };
             let value = Self::ask_cli(this, config, cli, ask, cx).await?;
             return Ok((Wire::Cursor, wire::parse(Wire::Cursor, &value)?));
@@ -11318,19 +10172,17 @@ impl Session {
         };
         let body = body_of(&request);
         let sent = Self::post(
-            this,
             config,
             endpoint.url.clone(),
             endpoint.headers.clone(),
             body,
-            show,
             cx,
         )
         .await;
         let response = match sent {
             Err(error) if wire == Wire::Messages && wire::learn_output_cap(model, &error) => {
                 let body = wire::body(wire, &request);
-                Self::post(this, config, endpoint.url, endpoint.headers, body, show, cx).await?
+                Self::post(config, endpoint.url, endpoint.headers, body, cx).await?
             }
             Err(error)
                 if request.effort != Effort::Default
@@ -11338,7 +10190,7 @@ impl Session {
             {
                 request.effort = Effort::Default;
                 let body = body_of(&request);
-                Self::post(this, config, endpoint.url, endpoint.headers, body, show, cx).await?
+                Self::post(config, endpoint.url, endpoint.headers, body, cx).await?
             }
             sent => sent?,
         };
@@ -11414,7 +10266,6 @@ impl Session {
         let mut spec = launch.spec;
         spec.stdin = Some(turn.opening());
         spec.display = format!("{} （{shown}、会話 {chars} 文字）", compat.base);
-        writing.clear(this, cx)?;
         let program = spec.program.clone();
         let output = Self::run_command_following(this, spec, None, Some((&mut turn, writing)), cx)
             .await
@@ -11484,7 +10335,6 @@ impl Session {
                 )
             })
             .await;
-        writing.clear(this, cx)?;
         let mut stream = malakt_ai::cursor::CliStream::default();
         let spec = cursor_spec(&program, &model, key, prompt)?;
         let output = Self::run_command_following(this, spec, None, Some((&mut stream, writing)), cx)
@@ -11613,7 +10463,6 @@ impl Session {
         config: &AiConfig,
         key: &str,
         mut request: wire::Request<'_>,
-        show: bool,
         cx: &mut AsyncApp,
     ) -> Result<(Wire, Reply), String> {
         let model = request.model.to_owned();
@@ -11622,13 +10471,9 @@ impl Session {
         let context = entry.and_then(|m| m.context);
         let endpoint = local::endpoint(&server, key);
         let wire = endpoint.wire;
-        let (auto, label, mut lacks) = this
+        let mut lacks = this
             .read_with(cx, |s, _| {
-                (
-                    s.auto,
-                    s.model_label(&model),
-                    s.local_lacks.get(&model).cloned().unwrap_or_default(),
-                )
+                s.local_lacks.get(&model).cloned().unwrap_or_default()
             })
             .map_err(gone)?;
         if entry.and_then(|m| m.tools) == Some(false) {
@@ -11637,61 +10482,21 @@ impl Session {
         if entry.and_then(|m| m.vision) == Some(false) {
             lacks.insert(Lack::Images);
         }
-        let wants_tools = !request.tools.is_empty();
-        let has_images = request.turns.iter().any(|t| {
-            matches!(t, Turn::Files(parts)
-                if parts.iter().any(|p| p.kind == malakt_ai::files::Kind::Image && p.data.is_some()))
-        });
         loop {
-            let no_tools = wants_tools && lacks.contains(&Lack::Tools);
-            if no_tools {
-                if auto {
-                    return Err(format!(
-                        "{label} はツールを使えないモデルなので、タスクを読み書きできません。ツールを使えるモデルを「設定」で選んでください"
-                    ));
-                }
-                request.tools = &[];
-            }
             request.media = if lacks.contains(&Lack::Images) {
                 Media::None
             } else {
                 Media::Images
             };
             let mut body = wire::body(wire, &request);
-            if no_tools {
-                if let Some(Value::String(system)) = body.pointer_mut("/messages/0/content") {
-                    system.push_str(malakt_ai::talk::NO_TOOLS_NOTE);
-                }
-            }
             if wire == Wire::Ollama {
                 local::fit_context(&mut body, context);
             }
-            if !auto {
-                let notices: Vec<(Lack, String)> = [
-                    (no_tools, Lack::Tools),
-                    (has_images && lacks.contains(&Lack::Images), Lack::Images),
-                ]
-                .into_iter()
-                .filter(|(on, _)| *on)
-                .map(|(_, lack)| (lack, lack_notice(&label, lack)))
-                .collect();
-                this.update(cx, |s, cx| {
-                    for (lack, text) in notices {
-                        if s.lack_noticed.insert(lack) {
-                            s.items.push(Item::Notice(text.into()));
-                            cx.notify();
-                        }
-                    }
-                })
-                .map_err(gone)?;
-            }
             let response = Self::post(
-                this,
                 config,
                 endpoint.url.clone(),
                 endpoint.headers.clone(),
                 body,
-                show,
                 cx,
             )
             .await;
@@ -11722,151 +10527,6 @@ impl Session {
         }
         let store = &self.db.read(cx).store;
         tools::confirmation_text(store, name, &call.args, &self.turn_shell)
-    }
-
-    async fn call_tool(
-        this: &Live,
-        config: &AiConfig,
-        call: &ToolCall,
-        cx: &mut AsyncApp,
-    ) -> Result<Result<String, ToolError>, String> {
-        let name = call.name.as_str();
-        if name == malakt_ai::toolbox::READ_TOOLS {
-            let (all, _) = cx.update(Self::all_tools);
-            return Ok(malakt_ai::toolbox::read(&all, &call.args).map_err(ToolError::Failed));
-        }
-        let app_tool = crate::ai_tools::is_app_tool(name);
-        let confirm = if app_tool {
-            crate::ai_tools::needs_confirmation(name, &call.args)
-        } else {
-            tools::needs_confirmation(name)
-        };
-        let (read_only, instructed, relay, parallel) = this
-            .read_with(cx, |s, _| {
-                (
-                    s.read_only,
-                    s.unattended(),
-                    (s.worker && !s.guest).then(|| s.conversation.clone()),
-                    s.worker && !s.guest && !s.read_only && !s.routine && !s.bot_talk(),
-                )
-            })
-            .map_err(gone)?;
-        let plugin_reads = cx
-            .update(|cx| crate::plugins::plugin_tool(name, cx))
-            .map(|(_, _, reads)| reads);
-        if read_only && !crate::mcp::reads(name) && plugin_reads != Some(true) {
-            return Ok(Err(ToolError::Failed(
-                "毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください".into(),
-            )));
-        }
-        if name == tools::RUN_SHELL {
-            let cli = call
-                .args
-                .get("command")
-                .and_then(Value::as_str)
-                .and_then(malakt_ai::agent::shell_work);
-            if let Some(cli) = cli {
-                return Ok(Err(ToolError::Failed(
-                    malakt_ai::agent::shell_work_refusal(cli),
-                )));
-            }
-        }
-        let lend = if name == crate::term::bot::TOOL {
-            cx.update(|cx| crate::term::bot::foreign(&call.args, cx))
-        } else {
-            None
-        };
-        if lend.is_some() && (instructed || relay.is_some()) {
-            return Ok(Err(ToolError::Failed(
-                "ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください".into(),
-            )));
-        }
-        let confirm = confirm || lend.is_some();
-        let runs = matches!(
-            name,
-            tools::RUN_SHELL | tools::RUN_AGENT | tools::RUN_AGENTS
-        ) || name == crate::term::bot::TOOL;
-        let unattended = (instructed || parallel) && runs && lend.is_none();
-        if instructed && confirm && !unattended {
-            return Ok(Err(ToolError::Failed(
-                "定期実行とルーティンからは、削除と取り込みはできません".into(),
-            )));
-        }
-        let mut confirm = confirm && !unattended;
-        if let Some(conv) = relay.filter(|_| confirm) {
-            let text = this
-                .read_with(cx, |s, cx| {
-                    let text = s.confirmation_text(call, cx);
-                    Ok::<_, String>(format!("{}: {text}", s.current_bot(cx)?.name))
-                })
-                .map_err(gone)?;
-            let text = match text {
-                Ok(text) => text,
-                Err(e) => return Ok(Err(ToolError::Failed(e))),
-            };
-            let root = cx.update(|cx| shared(cx));
-            loop {
-                let (tx, rx) = async_channel::bounded(1);
-                let asked =
-                    root.update(cx, |root, cx| root.confirm_for(&conv, name, &text, tx, cx));
-                match asked {
-                    Relayed::Allowed => confirm = false,
-                    Relayed::Asked => {
-                        confirm = false;
-                        if rx.recv().await.unwrap_or(Decision::Deny) == Decision::Deny {
-                            return Ok(Err(ToolError::Denied));
-                        }
-                    }
-                    Relayed::Here => {}
-                    Relayed::Busy => {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(300))
-                            .await;
-                        continue;
-                    }
-                }
-                break;
-            }
-        }
-        while confirm {
-            let (tx, rx) = async_channel::bounded(1);
-            let asked = this
-                .update(cx, |s, cx| {
-                    if lend.is_none() && (s.auto_run || s.allowed.iter().any(|t| t == name)) {
-                        return Some(false);
-                    }
-                    if s.pending.as_ref().is_some_and(Pending::waited) {
-                        return None;
-                    }
-                    s.pending = Some(Pending {
-                        text: s.confirmation_text(call, cx).into(),
-                        shell: name == tools::RUN_SHELL,
-                        tool: name.to_owned(),
-                        answer: tx,
-                        from_parallel: false,
-                        ask: None,
-                        _keep: None,
-                    });
-                    cx.notify();
-                    Some(true)
-                })
-                .map_err(gone)?;
-            let Some(asked) = asked else {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(300))
-                    .await;
-                continue;
-            };
-            if asked && rx.recv().await.unwrap_or(Decision::Deny) == Decision::Deny {
-                return Ok(Err(ToolError::Denied));
-            }
-            confirm = false;
-        }
-        if let Some((id, _)) = &lend {
-            let id = *id;
-            cx.update(|cx| crate::term::shared(cx).update(cx, |terms, cx| terms.lend(id, cx)));
-        }
-        Self::run_tool(this, config, call, instructed, cx).await
     }
 
     async fn run_tool(
@@ -12560,7 +11220,7 @@ impl Session {
         this: &Live,
         spec: Spec,
         limit: Option<std::time::Duration>,
-        mut follow: Option<(&mut dyn malakt_ai::shell::Follow, Writing)>,
+        mut follow: Option<(&mut dyn malakt_ai::shell::Follow, Option<Writing>)>,
         cx: &mut AsyncApp,
     ) -> std::io::Result<Output> {
         let dropped = || std::io::Error::other("チャットが閉じられました");
@@ -12618,7 +11278,6 @@ impl Session {
         while !finished {
             let Ok(events) = rx.recv().await else { break };
             this.update(cx, |s, cx| {
-                let mut shown = false;
                 for event in events {
                     if finished {
                         break;
@@ -12630,7 +11289,9 @@ impl Session {
                                     let before = stream.shown().len();
                                     let logged = stream.line(&line);
                                     if stream.shown().len() != before {
-                                        shown |= writing.show(stream.shown(), s);
+                                        if let Some(writing) = writing {
+                                            writing.show(stream.shown());
+                                        }
                                     }
                                     for write in stream.take_writes() {
                                         if let Err(e) = handle.write_line(&write) {
@@ -12678,9 +11339,6 @@ impl Session {
                         }
                     }
                 }
-                if shown {
-                    cx.emit(TextChanged);
-                }
                 if finished {
                     cx.notify();
                 } else if s.shell_seen(cx) {
@@ -12727,43 +11385,17 @@ struct CliAsk<'a> {
     model: &'a str,
     effort: Effort,
     prompt: String,
-    writing: Writing,
+    writing: Option<Writing>,
 }
 
-enum Writing {
-    Off,
-    Screen,
-    Told {
-        told: String,
-        tell: Box<dyn Fn(&str)>,
-    },
+struct Writing {
+    told: String,
+    tell: Box<dyn Fn(&str)>,
 }
 
 impl Writing {
-    fn clear(&self, this: &Live, cx: &mut AsyncApp) -> Result<(), String> {
-        if !matches!(self, Self::Screen) {
-            return Ok(());
-        }
-        this.reach(cx, false, |s, cx| {
-            if s.streaming.take().is_some() {
-                cx.notify();
-            }
-        })
-        .map_err(gone)
-    }
-
-    fn show(&mut self, text: &str, session: &mut Session) -> bool {
-        match self {
-            Self::Off => false,
-            Self::Screen => {
-                session.streaming = Some(text.to_owned()).filter(|text| !text.is_empty());
-                true
-            }
-            Self::Told { told, tell } => {
-                tell_added(told, tell, text);
-                false
-            }
-        }
+    fn show(&mut self, text: &str) {
+        tell_added(&mut self.told, &self.tell, text);
     }
 }
 
@@ -12801,7 +11433,6 @@ fn count_use(provider: Provider, model: &str, wire: Wire, response: &Value, cx: 
 }
 
 enum ToolError {
-    Denied,
     Failed(String),
 }
 

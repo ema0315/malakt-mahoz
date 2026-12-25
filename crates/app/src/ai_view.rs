@@ -1281,7 +1281,7 @@ impl AiPane {
     }
 
     pub fn open_branch(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let (of, bot, note) = {
+        let (of, bot) = {
             let s = self.session.read(cx);
             (
                 ai::ThreadOf {
@@ -1289,7 +1289,6 @@ impl AiPane {
                     at,
                 },
                 s.current_bot(cx).ok().map(|b| b.id),
-                ai::thread_note(&s.items, at),
             )
         };
         let shown = self
@@ -1298,7 +1297,7 @@ impl AiPane {
         if shown {
             return;
         }
-        let guest = ai::shared(cx).update(cx, |s, cx| s.thread_guest(of, bot, note, cx));
+        let guest = ai::shared(cx).update(cx, |s, cx| s.thread_guest(of, bot, cx));
         let guest = match guest {
             Ok(guest) => guest,
             Err(error) => {
