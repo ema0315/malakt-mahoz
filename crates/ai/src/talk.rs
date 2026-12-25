@@ -19,7 +19,7 @@ mod using;
 pub use fitting::COMPACT;
 pub use rooms::{
     ChatState, Coordinator, Decision, Host, Keep, Message, Pending, Read, Rooms, Row, RowStep,
-    RowWait, ScreenStore, Sent, SentAs, Setup, Start, StepState, WaitState, WaitingAct,
+    RowWait, ScreenStore, Sent, SentAs, Setup, Start, StepState, Stopped, WaitState, WaitingAct,
 };
 #[cfg(feature = "desktop")]
 pub use service::Service;

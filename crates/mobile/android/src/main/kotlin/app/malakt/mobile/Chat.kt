@@ -466,7 +466,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
     val rows = talk.history
     val stamp = if (talk.sent.isEmpty()) "" else talk.stamp
     val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sentFiles.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) +
-        (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asks != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0) + talk.rows.size + talk.later.size
+        (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asker != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0) + talk.rows.size + talk.later.size
     val scroll = rememberLazyListState()
     val spot = remember { Perch(m, scroll) }
     val key = listOf(talk.id, rows.size + extra, talk.steps.size, talk.reacted.size + (rows.lastOrNull()?.rows("reactions")?.size ?: 0))
@@ -510,7 +510,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
             }
         }
         for (one in talk.later.toList()) item(key = one.mark) { Followed(m, talk, json("text" to one.text, "files" to one.files), json("icon" to "clock", "text" to "送信待ち"), mine) }
-        talk.asks?.let { asks -> item { PcAsk(talk, asks) } }
+        talk.asker?.let { asker -> asker.asks?.let { asks -> item { PcAsk(asker, asks) } } }
         if (talk.running) item {
             Line(Modifier.padding(horizontal = s(1), vertical = s(1)), s(3)) {
                 Face(bot, u(24), busy = true)

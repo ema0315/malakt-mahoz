@@ -209,6 +209,7 @@ pub(super) fn reply(
     v: &Values,
     asked: &Asked,
     turn: Option<&Turn>,
+    shown: &dyn Fn(&str),
 ) -> Result<String> {
     let mut prompt = asked.prompt.to_owned();
     let place = place.context(NEEDS_PC)?;
@@ -233,6 +234,7 @@ pub(super) fn reply(
         "settings": place.settings(v, asked.model)?});
     let talking = turn.map(work::Talking::begin);
     let says = |text: &str| {
+        shown(text);
         if let Some(talking) = &talking {
             talking.says(text);
         }

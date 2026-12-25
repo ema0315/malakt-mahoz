@@ -3,7 +3,7 @@ use crate::gh;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::{
     route,
-    talk::{Ask, Halt, Talk},
+    talk::{Ask, Halt, Stopped, Talk},
     tools,
     wire::Media,
 };
@@ -24,6 +24,7 @@ pub(super) mod agent;
 pub(crate) mod answer;
 pub(super) mod attached;
 mod hands;
+pub(crate) mod host;
 pub(crate) mod layers;
 mod peers;
 pub(super) mod usage;
@@ -43,13 +44,12 @@ pub(crate) fn threads(s: &Store) -> Result<Vec<Value>> {
 
 fn thread_items(s: &Store, of: &Value, bot: &str) -> Result<Vec<Value>> {
     let chat = of["chat"].as_str().unwrap_or_default();
-    let mut items = history(s, chat, bot)?;
+    let mut items = match host::items(chat) {
+        Some(items) => items,
+        None => history(s, chat, bot)?,
+    };
     let at = of["at"].as_u64().unwrap_or_default() as usize;
-    if items.len() <= at {
-        items.extend(work::apart(chat, at).map(|text| json!({"k": "user", "t": text})));
-    } else {
-        items.truncate(at + 1);
-    }
+    items.truncate(at + 1);
     Ok(items)
 }
 
@@ -105,7 +105,7 @@ pub(super) fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result
         }
         Ok(())
     })?;
-    Ok(())
+    host::delete(id)
 }
 
 fn history(s: &Store, id: &str, bot: &str) -> Result<Vec<Value>> {
@@ -263,10 +263,15 @@ pub(super) fn open(
     let due = due.map(|r| r.next_at.as_str());
     let id = id.unwrap_or_else(new_id);
     let actor = s.ai_bot(bot)?;
-    let items = history(s, &id, bot)?;
+    let live = host::before(&id);
+    let going = live.is_some();
+    let items = match live {
+        Some(items) => items,
+        None => history(s, &id, bot)?,
+    };
     let noted = !heard(&saved_chat(s, &id)?, &items).is_empty();
     Ok(json!({"id":id,"bot":bot,"look":layers::render(s,&actor),
-        "routine":routine,"shown":shown,"due":due,"workspace":workspace,"history":items,"noted":noted,
+        "routine":routine,"shown":shown,"due":due,"workspace":workspace,"history":items,"noted":noted,"live":going,
         "values":{"pc":on.pc,"pcShell":on.shell,"endpoint":"","model":"","token":"","policy":"false","include":"false","message":message.unwrap_or_default()}}))
 }
 
@@ -489,94 +494,50 @@ fn turns() -> MutexGuard<'static, BTreeMap<String, u64>> {
     TURNS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn next_turn(chat: &str) -> u64 {
+fn new_number() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    let number = NEXT.fetch_add(1, Ordering::SeqCst);
+    NEXT.fetch_add(1, Ordering::SeqCst)
+}
+
+fn next_turn(chat: &str) -> u64 {
+    let number = new_number();
     turns().insert(chat.to_owned(), number);
     number
 }
 
 pub(super) fn stop(id: &str) -> Result<()> {
+    if host::stop(id) {
+        return Ok(());
+    }
     turns().remove(id);
     gh::stop(id)
 }
 
-pub(super) fn steer(
-    id: &str,
-    mark: &str,
-    text: &str,
-    files: &Value,
-    routes: bool,
-) -> Result<Value> {
+pub(super) fn steer(id: &str, mark: &str, text: &str, files: &Value) -> Result<Value> {
     let files = attached::chosen(files);
     ensure!(
         !text.trim().is_empty() || !files.is_empty(),
         "メッセージを入力してください"
     );
-    let stops = files.is_empty() && route::is_stop(text);
-    match work::sends(id, mark, text, &files, routes && !stops) {
-        work::Steered::Late => {}
-        work::Steered::Taken => {
-            if stops {
-                stop(id)?;
-            }
-            return Ok(json!({"taken": true}));
-        }
-        work::Steered::Routing => return Ok(json!({"taken": true, "routing": true})),
-        work::Steered::Moved(shift) => {
-            let mut told = shift.told();
-            told["taken"] = json!(true);
-            told["shown"] = json!(false);
-            return Ok(told);
-        }
+    if let Some(sent) = host::steer(id, mark, text, &files) {
+        return sent;
     }
-    Ok(json!({"taken": false}))
+    let taken = work::steer(id, mark, text, &files);
+    if taken && files.is_empty() && route::is_stop(text) {
+        stop(id)?;
+    }
+    Ok(json!({"taken": taken}))
 }
 
 pub(super) fn waiting(id: &str, mark: &str, act: &str) -> Result<Value> {
-    let (now, shift) = work::waits(id, mark, act)?;
-    if now {
+    if let Some(done) = host::waiting(id, mark, act) {
+        return done;
+    }
+    if work::waits(id, mark, act)? {
         next_turn(id);
         gh::stop(id)?;
     }
-    Ok(shift.told())
-}
-
-pub(super) fn route(
-    s: &Store,
-    id: &str,
-    mark: &str,
-    v: &Values,
-    agent: &ureq::Agent,
-) -> Result<Value> {
-    let place = agent::Place::of(s, v)?;
-    routed(s, id, mark, v, |values, payload| {
-        complete(place.as_ref(), agent, values, payload)
-    })
-}
-
-fn routed(
-    s: &Store,
-    id: &str,
-    mark: &str,
-    v: &Values,
-    send: impl FnOnce(&Values, &Value) -> Result<String>,
-) -> Result<Value> {
-    let Some(asked) = work::question(id, mark) else {
-        return Ok(work::Shift::default().told());
-    };
-    let coordinator = s.setting("mobile.ai.coordinator")?;
-    let model = coordinator
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .unwrap_or(v["model"].trim());
-    let payload = json!({"model": model, "messages": [
-        {"role": "system", "content": route::PROMPT},
-        {"role": "user", "content": asked},
-    ]});
-    let route = send(v, &payload).map(|answer| route::Route::read(&answer));
-    Ok(work::routed(id, mark, route).told())
+    Ok(json!({}))
 }
 
 type Going = Turn;
@@ -585,6 +546,7 @@ type Going = Turn;
 pub(super) struct Turn {
     chat: String,
     number: Arc<AtomicU64>,
+    room: Option<Stopped>,
 }
 
 impl Turn {
@@ -592,7 +554,19 @@ impl Turn {
         Self {
             chat: chat.to_owned(),
             number: Arc::new(AtomicU64::new(number)),
+            room: None,
         }
+    }
+
+    fn in_room(chat: &str, stops: Stopped) -> Self {
+        Self {
+            room: Some(stops),
+            ..Self::of(chat, new_number())
+        }
+    }
+
+    fn is_in_room(&self) -> bool {
+        self.room.is_some()
     }
 
     fn begin(chat: &str) -> Self {
@@ -608,7 +582,10 @@ impl Turn {
     }
 
     fn going(&self) -> bool {
-        turns().get(&self.chat) == Some(&self.number())
+        match &self.room {
+            Some(stops) => !stops.rung(),
+            None => turns().get(&self.chat) == Some(&self.number()),
+        }
     }
 
     fn check(&self) -> Result<()> {
@@ -642,6 +619,9 @@ pub(super) fn alone(
 }
 
 pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
+    if let Some(answered) = host::ask(s, &original, &v, agent)? {
+        return Ok(answered);
+    }
     let place = agent::Place::of(s, &v)?;
     let web = line::Web { place, agent };
     respond_with(s, original, v, Some(&talks(agent)), &web)
@@ -649,7 +629,6 @@ pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent
 
 fn said_by_user(told: &[work::Told]) -> impl Iterator<Item = Value> + '_ {
     told.iter()
-        .filter(|one| !one.kept)
         .flat_map(|one| attached::items(&one.text, &one.files))
 }
 
@@ -659,22 +638,6 @@ fn with_carried(s: &mut Store, text: &str) -> Result<String> {
         asked.push_str(&tools::carried_context(s, &one).map_err(anyhow::Error::msg)?);
     }
     Ok(asked)
-}
-
-fn recent(before: &[Value], message: &str) -> Vec<String> {
-    let clip = |text: &str| text.chars().take(300).collect::<String>();
-    let mut said: Vec<String> = spoken(before)
-        .into_iter()
-        .map(|item| {
-            let text = clip(item["t"].as_str().unwrap_or_default());
-            match item["k"] == "user" {
-                true => format!("ユーザー: {text}"),
-                false => format!("AI: {text}"),
-            }
-        })
-        .collect();
-    said.push(format!("ユーザー: {}", clip(message)));
-    said
 }
 
 #[cfg(test)]
@@ -726,8 +689,9 @@ fn respond_with(
     if let Some(id) = original["id"].as_str().filter(|id| work::speaks(id)) {
         let (id, text) = (id.to_owned(), v.get("message").cloned().unwrap_or_default());
         let bot = original["bot"].as_str().unwrap_or_default().to_owned();
-        let taken =
-            original["edit"].is_null() && !text.trim().is_empty() && work::steer(&id, "", &text);
+        let taken = original["edit"].is_null()
+            && !text.trim().is_empty()
+            && work::steer(&id, "", &text, &[]);
         work::ends(&id);
         if taken {
             let workspace = original["workspace"].as_str();
@@ -806,11 +770,6 @@ fn respond_with(
             }
         }
     }
-    work::begins(
-        &turn,
-        recent(&before, &v["message"]),
-        before.len() + added.len(),
-    );
     let unattended = v.get("unattended").is_some_and(|v| v == "true");
     let instructed = routine.is_some() || v.contains_key(AT) || v.contains_key(peers::INSTRUCTED);
     let read_only = v.contains_key(answer::READS);
@@ -881,9 +840,6 @@ fn respond_with(
         if let Some(why) = hands.halted() {
             anyhow::bail!(why);
         }
-        if done.is_ok() {
-            work::settled(&turn);
-        }
         let told = match &done {
             Ok(()) => work::heard(&turn, true, None),
             Err(_) if work::resumed(&turn) => work::heard(&turn, false, Some(CUT)),
@@ -910,7 +866,7 @@ fn respond_with(
         Ok(()) => Some(NO_TEXT.to_owned()),
     };
     if let Some(why) = &why {
-        let acted = acted || !left.is_empty() || !work::parts(&turn).is_empty();
+        let acted = acted || !left.is_empty();
         let kept = turn.going() && answered && routine.is_none();
         ensure!(kept || acted, why.clone());
         log.push(match why == STOPPED {
@@ -929,9 +885,6 @@ fn respond_with(
         item
     }));
     talk.turns.extend(hands::asked_by_user(s, &left)?);
-    for (at, item) in work::parts(&turn) {
-        added.insert(at.saturating_sub(before.len()).min(added.len()), item);
-    }
     let title = chats::title(before.iter().chain(&added));
     let preview = chats::preview(before.iter().chain(&added));
     let mut chat = match saved_chat(s, id)? {
@@ -990,7 +943,6 @@ fn respond_with(
                 updated: end,
                 failed: why.is_some(),
             };
-            work::parted(&thread.of.chat, thread.of.at);
             chats::save(s, id, &chat)?;
             return chats::put_thread(s, thread).map_err(|_| invalid());
         }
@@ -1064,7 +1016,6 @@ mod tests {
         let told = [work::Told {
             text: format!("[q7xk2m]({link})\nh8mk45"),
             files: Vec::new(),
-            kept: true,
         }];
         let asked = hands::asked_by_user(&mut s, &told).unwrap();
         let malakt_ai::wire::Turn::User(content) = &asked[0] else {
@@ -1072,7 +1023,7 @@ mod tests {
         };
         assert!(content.starts_with(&told[0].text));
         assert!(content.contains("[添えたワークスペース「q7xk2m」]\n{"));
-        assert_eq!(said_by_user(&told).count(), 0);
+        assert_eq!(said_by_user(&told).count(), 1);
     }
 
     #[test]
@@ -1222,7 +1173,7 @@ mod tests {
             let last = talk.last().unwrap()["content"].as_str().unwrap();
             Ok(match turn {
                 1 => {
-                    assert!(work::steer(&id, "m9z4q", "名前はまだ無い。"));
+                    assert!(work::steer(&id, "m9z4q", "名前はまだ無い。", &[]));
                     let rows = &work::watch(&id, 0)["rows"];
                     assert_eq!(rows[0]["mark"], "m9z4q");
                     assert_eq!(rows[0]["wait"]["text"], "送信待ち");
@@ -1233,7 +1184,7 @@ mod tests {
                     let rows = &work::watch(&id, 0)["rows"];
                     let mut waits = rows.as_array().unwrap().iter();
                     assert!(waits.all(|row| row["wait"].is_null()), "{rows}");
-                    assert!(work::steer(&id, "t8k3v", "どこで生れたか"));
+                    assert!(work::steer(&id, "t8k3v", "どこで生れたか", &[]));
                     "書生という人間".into()
                 }
                 _ => {
@@ -1256,128 +1207,101 @@ mod tests {
         ];
         assert_eq!(kinds(&done), pairs(&told));
         let id = done["id"].as_str().unwrap();
-        assert!(!work::steer(id, "m9z4q", "名前はまだ無い。"));
+        assert!(!work::steer(id, "m9z4q", "名前はまだ無い。", &[]));
         assert_eq!(work::watch(id, 0)["rows"], json!([]));
+    }
+
+    fn until(chat: &str, is: impl Fn(&Value) -> bool) -> Value {
+        for _ in 0..400 {
+            let news = work::watch(chat, 0);
+            if is(&news) {
+                return news;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("{}", work::watch(chat, 0));
+    }
+
+    fn sent_from_a_screen(
+        dir: &tempfile::TempDir,
+        chat: &Value,
+        values: Values,
+    ) -> std::thread::JoinHandle<Value> {
+        let (mut s, chat) = (s_of(dir), chat.clone());
+        std::thread::spawn(move || ask(&mut s, chat, values, &crate::web()).unwrap())
     }
 
     #[test]
     fn a_message_sent_while_the_bot_answers_goes_on_or_gets_its_own_thread() {
-        let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
+        let (dir, s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();
         let bot = chat["bot"].as_str().unwrap().to_owned();
-        let routes = |s: &mut Store, mark: &str, text: &str, answer: &str| {
-            let said = steer(&id, mark, text, &Value::Null, true).unwrap();
-            assert_eq!(said["routing"], true);
-            let rows = work::watch(&id, 0)["rows"].clone();
-            let row = rows.as_array().unwrap().last().unwrap().clone();
-            assert_eq!(row["wait"]["text"], "振り分け中");
-            routed(
-                s,
-                &id,
-                mark,
-                &Values::from([("model".into(), "y1u26x".into())]),
-                |_, body| {
-                    let asked = body["messages"][1]["content"].as_str().unwrap();
-                    assert!(asked.contains("ユーザー: 吾輩は猫である。"), "{asked}");
-                    assert!(asked.ends_with(text), "{asked}");
-                    Ok(answer.into())
-                },
-            )
-            .unwrap()
-        };
-        let path = _dir.path().join("h2m9xw");
-        let mut side = Store::open(&path).unwrap();
-        let mut turn = 0;
-        let done = respond(&mut s, chat, values.clone(), |_, body| {
-            turn += 1;
-            let talk = body["messages"].as_array().unwrap();
-            let last = talk.last().unwrap()["content"].as_str().unwrap();
-            if turn == 2 {
-                assert_eq!(last, "どこで生れたか");
+        let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let open_gate = gate.clone();
+        host::played(&dir.path().join("h2m9xw"), move |_, body| {
+            let last = last_said(body);
+            if body["messages"][0]["content"] == route::PROMPT {
+                let new = last.ends_with("名前はまだ無い。");
+                return Ok(if new { "NEW" } else { "CONTINUE" }.into());
+            }
+            if last.contains("どこで生れたか") {
                 return Ok("とんと見当がつかぬ".into());
             }
-            let new = routes(&mut side, "m9z4q", "名前はまだ無い。", "NEW");
-            assert_eq!(
-                new["parallel"],
-                json!([{"at": 1, "text": "名前はまだ無い。", "files": []}])
-            );
-            let rows = &work::watch(&id, 0)["rows"];
-            assert_eq!(rows[0]["wait"]["text"], "並列: 名前はまだ無い。");
-            assert_eq!(rows[0]["wait"]["thread"], 1);
-            let on = routes(&mut side, "t8k3v", "どこで生れたか", "CONTINUE");
-            assert_eq!(on["parallel"], json!([]));
-            let of = json!({"chat": id, "at": 1});
-            assert_eq!(
-                thread_root(&side, &id, &bot, 1).unwrap(),
-                "名前はまだ無い。"
-            );
-            let mut ask = open(&side, &bot, None, None, None).unwrap();
-            ask["thread"] = of;
-            let mut own = values.clone();
-            own.insert("message".into(), "名前はまだ無い。".into());
-            let thread = respond(&mut side, ask, own, |_, body| {
-                let told = body["messages"].to_string();
-                assert!(told.contains("スレッドの元の発言:"), "{told}");
-                Ok("書生という人間".into())
-            });
-            assert_eq!(thread.unwrap()["history"].as_array().unwrap().len(), 2);
+            while !open_gate.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             Ok("ニャーニャー泣いていた".into())
-        })
-        .unwrap();
-        let told = [
-            ("user", "吾輩は猫である。"),
-            ("user", "名前はまだ無い。"),
-            ("assistant", "ニャーニャー泣いていた"),
-            ("user", "どこで生れたか"),
-            ("assistant", "とんと見当がつかぬ"),
-        ];
-        assert_eq!(kinds(&done), pairs(&told));
-        assert_eq!(threads(&s).unwrap()[0]["of"], json!({"chat": id, "at": 1}));
-        let turns = saved(&s, &id)["turns"].clone();
-        let mut turns = turns.as_array().unwrap().iter();
-        assert!(turns.all(|turn| turn["t"] != "名前はまだ無い。"));
+        });
+        let run = sent_from_a_screen(&dir, &chat, values);
+        until(&id, |news| news["running"] == true);
+        let said = steer(&id, "m9z4q", "名前はまだ無い。", &Value::Null).unwrap();
+        assert_eq!(said["taken"], true);
+        let news = until(&id, |news| news["apart"] == json!([1]));
+        assert_eq!(news["rows"][0]["wait"]["thread"], 1);
+        let said = steer(&id, "t8k3v", "どこで生れたか", &Value::Null).unwrap();
+        assert_eq!(said["taken"], true);
+        until(&id, |news| news["rows"][1]["wait"]["text"] == "送信待ち");
+        let root = thread_root(&s, &id, &bot, 1).unwrap();
+        assert_eq!(root, "名前はまだ無い。");
+        assert!(host::branch(&id, 1).is_some());
+        gate.store(true, Ordering::SeqCst);
+        let done = run.join().unwrap();
+        let mine = kinds(&done).into_iter().filter(|(kind, _)| kind == "user");
+        let mine: Vec<String> = mine.map(|(_, text)| text).collect();
+        assert_eq!(
+            mine,
+            ["吾輩は猫である。", "名前はまだ無い。", "どこで生れたか"]
+        );
+        assert!(done["failed"].is_null());
     }
 
     #[test]
-    fn messages_reach_the_bot_in_the_order_they_were_sent() {
-        let (dir, mut s, chat, values) = talking("吾輩は猫である。");
+    fn a_message_that_waits_is_taken_back_and_a_stopped_answer_leaves_its_mark() {
+        let (dir, _s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();
-        let mut side = s_of(&dir);
-        let own = Values::from([("model".into(), "y1u26x".into())]);
-        let go_on = |s: &mut Store, mark: &str| {
-            routed(s, &id, mark, &own, |_, _| Ok("CONTINUE".into())).unwrap();
-        };
-        let mut turn = 0;
-        let done = respond(&mut s, chat, values, |_, body| {
-            turn += 1;
-            let last = body["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
-            Ok(match turn {
-                1 => {
-                    for (mark, text) in [("m9z4q", "名前はまだ無い。"), ("t8k3v", "どこで生れたか")]
-                    {
-                        steer(&id, mark, text, &Value::Null, true).unwrap();
-                    }
-                    go_on(&mut side, "t8k3v");
-                    json!({"tool":"list_workspaces","args":{}}).to_string()
-                }
-                2 => {
-                    assert!(!last.contains("どこで生れたか"), "{last}");
-                    go_on(&mut side, "m9z4q");
-                    "書生という人間".into()
-                }
-                _ => "とんと見当がつかぬ".into(),
-            })
-        })
-        .unwrap();
-        let told = [
-            ("user", "吾輩は猫である。"),
-            ("tool", "ワークスペース一覧を取得"),
-            ("assistant", "書生という人間"),
-            ("user", "名前はまだ無い。"),
-            ("user", "どこで生れたか"),
-            ("assistant", "とんと見当がつかぬ"),
-        ];
-        assert_eq!(kinds(&done), pairs(&told));
+        let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let open_gate = gate.clone();
+        host::played(&dir.path().join("h2m9xw"), move |_, body| {
+            if body["messages"][0]["content"] == route::PROMPT {
+                return Ok("CONTINUE".into());
+            }
+            while !open_gate.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok("ニャーニャー泣いていた".into())
+        });
+        let run = sent_from_a_screen(&dir, &chat, values);
+        until(&id, |news| news["running"] == true);
+        steer(&id, "m9z4q", "名前はまだ無い。", &Value::Null).unwrap();
+        until(&id, |news| news["rows"][0]["wait"]["text"] == "送信待ち");
+        waiting(&id, "m9z4q", "cancel").unwrap();
+        assert_eq!(work::watch(&id, 0)["rows"], json!([]));
+        stop(&id).unwrap();
+        let done = run.join().unwrap();
+        gate.store(true, Ordering::SeqCst);
+        let (_, last) = kinds(&done).pop().unwrap();
+        assert!(last.starts_with("中止しました"), "{last}");
+        assert!(!host::speaks(&id));
     }
 
     #[test]
@@ -1487,7 +1411,7 @@ mod tests {
                 assert_eq!(talk.last().unwrap()["content"], "名前はまだ無い。");
                 return Ok("とんと見当がつかぬ".into());
             }
-            assert!(work::steer(&id, "m9z4q", "名前はまだ無い。"));
+            assert!(work::steer(&id, "m9z4q", "名前はまだ無い。", &[]));
             let moved = waiting(&id, "m9z4q", "parallel").unwrap();
             assert_eq!(moved["parallel"][0]["at"], 1);
             let back = steer(&id, "t8k3v", "さっきのは同じ会話で", &Value::Null, true).unwrap();
@@ -1534,8 +1458,8 @@ mod tests {
             turn += 1;
             if turn == 1 {
                 says("書生という");
-                assert!(work::steer(&id, "t8k3v", "一番獰悪な種族"));
-                assert!(work::steer(&id, "m9z4q", "名前はまだ無い。"));
+                assert!(work::steer(&id, "t8k3v", "一番獰悪な種族", &[]));
+                assert!(work::steer(&id, "m9z4q", "名前はまだ無い。", &[]));
                 waiting(&id, "t8k3v", "cancel").unwrap();
                 waiting(&id, "m9z4q", "now").unwrap();
                 assert!(waiting(&id, "m9z4q", "now").is_err());
@@ -1571,7 +1495,7 @@ mod tests {
         let done = respond(&mut s, chat, values, |_, body| {
             turn += 1;
             if turn == 1 {
-                let sent = steer(&id, "m9z4q", "名前はまだ無い。", &Value::Null, false);
+                let sent = steer(&id, "m9z4q", "名前はまだ無い。", &Value::Null);
                 assert_eq!(sent.unwrap(), json!({"taken": true}));
                 return Ok(json!({"tool":"delete_task","args":{"id":task}}).to_string());
             }
@@ -1583,7 +1507,7 @@ mod tests {
         assert!(s.task(&task).is_err());
         assert_eq!(done["history"][1]["s"], "done");
         assert_eq!(done["history"][2]["t"], "名前はまだ無い。");
-        let late = steer(&id, "m9z4q", "名前はまだ無い。", &Value::Null, false);
+        let late = steer(&id, "m9z4q", "名前はまだ無い。", &Value::Null);
         assert_eq!(late.unwrap()["taken"], false);
     }
 
@@ -1592,7 +1516,7 @@ mod tests {
         let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();
         let done = respond(&mut s, chat, values, |_, _| {
-            assert!(work::steer(&id, "m9z4q", "名前はまだ無い。"));
+            assert!(work::steer(&id, "m9z4q", "名前はまだ無い。", &[]));
             anyhow::bail!("t8mz4q")
         })
         .unwrap();

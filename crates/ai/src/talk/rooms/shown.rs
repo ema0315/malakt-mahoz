@@ -117,7 +117,6 @@ pub struct ChatState {
 }
 
 pub(super) fn state(room: &Room, chat: &str) -> ChatState {
-    let ask = room.ask.as_ref().filter(|ask| ask.answer.is_none());
     ChatState {
         version: room.version,
         chat: chat.to_owned(),
@@ -125,13 +124,18 @@ pub(super) fn state(room: &Room, chat: &str) -> ChatState {
         running: room.run.as_ref().is_some_and(|run| !run.stopping),
         rows: rows(room),
         writing: room.writing.clone(),
-        ask: ask.map(|ask| Pending {
-            id: ask.id,
-            tool: ask.tool.clone(),
-            text: ask.text.clone(),
-            pc: ask.pc.clone(),
-        }),
+        ask: pending(room),
     }
+}
+
+pub(super) fn pending(room: &Room) -> Option<Pending> {
+    let ask = room.ask.as_ref().filter(|ask| ask.answer.is_none())?;
+    Some(Pending {
+        id: ask.id,
+        tool: ask.tool.clone(),
+        text: ask.text.clone(),
+        pc: ask.pc.clone(),
+    })
 }
 
 fn rows(room: &Room) -> Vec<Row> {

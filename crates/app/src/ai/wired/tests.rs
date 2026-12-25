@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::TestAppContext;
 use malakt_ai::keys::MemoryKeys;
-use malakt_ai::talk::{Ask, Halt, Message, Step, Talk};
+use malakt_ai::talk::{Ask, Halt, Message, Step, Stopped, Talk};
 use malakt_core::Store;
 use serde_json::json;
 
@@ -64,7 +64,8 @@ fn begin(desk: &Desk, chat: &str, turns: &[Turn]) -> Setup {
         bot: "",
         message: &Message::default(),
         turns,
-        parallel: false,
+        origin: None,
+        stop: Stopped::default(),
         context: None,
     };
     desk.begin(&start).unwrap()

@@ -248,8 +248,8 @@ impl Host for Desk {
         let (provider, model, effort, key) = seat;
         let (all, plugins) = all;
         match provider.runs_cli() {
-            true => open(&self.whole).insert(start.bot.to_owned()),
-            false => open(&self.whole).remove(start.bot),
+            true => open(&self.whole).insert(start.chat.to_owned()),
+            false => open(&self.whole).remove(start.chat),
         };
         let wired = Arc::new(Wired {
             desk: self.clone(),
@@ -310,8 +310,8 @@ impl Host for Desk {
         Ok(Coordinator { model, line })
     }
 
-    fn splits(&self, bot: &str) -> bool {
-        !open(&self.whole).contains(bot)
+    fn splits(&self, chat: &str, _: &str) -> bool {
+        !open(&self.whole).contains(chat)
     }
 
     fn read(&self, chat: &str, message: &Message) -> Result<Read, String> {
@@ -378,7 +378,7 @@ impl Host for Desk {
         opened_summary(call, output)
     }
 
-    fn made(&self, call: &ToolCall, output: &str) -> Vec<Value> {
+    fn made(&self, _: &str, call: &ToolCall, output: &str) -> Vec<Value> {
         if call.name != crate::term::bot::TOOL {
             return Vec::new();
         }
