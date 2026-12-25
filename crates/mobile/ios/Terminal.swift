@@ -275,8 +275,15 @@ struct Printed: UIViewRepresentable {
     }
 
     func end(_ m: Mobile, _ pane: Pane) {
-        background.removeAll { $0 === pane }
-        if let far = pane as? Far { far.end() } else { (pane as? Console)?.stop(m) }
+        guard let far = pane as? Far else {
+            background.removeAll { $0 === pane }
+            (pane as? Console)?.stop(m)
+            return
+        }
+        m.run { [self] in
+            try await far.finish()
+            background.removeAll { $0 === pane }
+        }
     }
 
     func add(_ pane: Pane) {
