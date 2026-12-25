@@ -113,7 +113,7 @@ pub(in crate::native) fn answer(
     bot: &str,
     v: &Values,
     talks: Option<&peers::Talks>,
-    mut send: impl FnMut(&Values, &Value) -> Result<String>,
+    mut send: impl FnMut(&str, &Values, &Value) -> Result<String>,
 ) -> Result<Value> {
     let said = s.comment(comment)?;
     let task = s.task(&said.task_id)?;
@@ -132,7 +132,11 @@ pub(in crate::native) fn answer(
     let mut original = open(s, bot, chat, task.workspace_id.as_deref(), None)?;
     original["comment"] = json!(task.id);
     original["shown"] = json!(title);
-    let ended = alone(s, original, v, message, talks, &mut send)?;
+    let id = original["id"]
+        .as_str()
+        .context("会話を開けません")?
+        .to_owned();
+    let ended = alone(s, original, v, message, talks, |v, body| send(&id, v, body))?;
     let last = ended["history"].as_array().and_then(|rows| rows.last());
     let reply = last
         .and_then(|row| row["t"].as_str())
@@ -201,7 +205,7 @@ mod tests {
             "ニャーニャー".to_owned(),
             json!({"tool":"update_task","args":{"id":task.id,"title":"v8kq3m"}}).to_string(),
         ];
-        let done = answer(&mut s, &said.id, &bot.id, &values, None, |_, body| {
+        let done = answer(&mut s, &said.id, &bot.id, &values, None, |_, _, body| {
             assert_eq!(body["model"], "c35dzq");
             Ok(replies.pop().unwrap())
         })
