@@ -1,6 +1,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use malakt_ai::{
     api::{self, Group},
+    app_summary,
     tools::{MAX_CHOICES, MAX_CHOICE_CHARS},
     view_args::{arrange_columns, columns_json},
 };
@@ -124,20 +125,12 @@ pub(super) fn choice_definition() -> Option<Value> {
 
 pub(super) fn label(s: &Store, name: &str, args: &Value) -> String {
     match name {
-        "find_icons" => format!(
-            "アイコンを検索: {}",
-            args["query"].as_str().unwrap_or_default()
-        ),
-        "get_customization" => "カスタマイズを取得".into(),
-        "get_ai_settings" => "AI の設定を取得".into(),
-        "list_plugins" => "プラグインの一覧を取得".into(),
-        super::jobs::CHECK => "定期チェック".into(),
-        "set_columns" => "表の列を変更".into(),
         "gh" => format!(
             "コマンドを実行: {}",
             crate::gh::line(args).unwrap_or_default()
         ),
-        _ => crate::plugins::tool_label(s, name)
+        _ => app_summary::summary(name, args)
+            .or_else(|| crate::plugins::tool_label(s, name))
             .unwrap_or_else(|| malakt_ai::tools::summary(name, args)),
     }
 }
@@ -521,6 +514,23 @@ mod tests {
         assert_eq!(
             go["set"],
             json!({"q":"q7xk2m","status":"","assignee":"","priority":null,"label":null,"time":null,"role":""})
+        );
+    }
+
+    #[test]
+    fn what_a_bot_did_to_the_app_is_told_in_the_words_of_the_desktop() {
+        let s = Store::open_in_memory().unwrap();
+        for name in READS.iter().chain(&WRITES).chain([&CHOICE]) {
+            let told = app_summary::summary(name, &json!({}));
+            assert_eq!(Some(label(&s, name, &json!({}))), told, "{name}");
+        }
+        assert_eq!(
+            label(&s, "set_list_view", &json!({"tab":"open"})),
+            "一覧の表示を変更"
+        );
+        assert_eq!(
+            label(&s, "open_dialog", &json!({"name":"notices"})),
+            "ダイアログを開く"
         );
     }
 
