@@ -815,10 +815,10 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                     for (file in talk.files.toList()) HeldFile(m, talk, file) { talk.drop(file) }
                 }
                 if (talk.about.isNotEmpty()) Wrap(Modifier.padding(horizontal = s(1)).padding(top = s(1)), s(1)) {
-                    for (task in talk.about.toList()) Line(Modifier.height(s(6)).clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(2), end = s(.5f)), s(1)) {
+                    for (task in talk.about) Line(Modifier.height(s(6)).clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(2), end = s(.5f)), s(1)) {
                         Icon(task.text("icon"), size = s(3), tint = tint(task.text("tint"), C.foreground))
                         Txt(task.text("title"), Modifier.widthIn(max = 220.dp), Size.XS, lines = 1)
-                        RemoveX(task.text("drop"), "drop:${task.text("url")}") { talk.about.remove(task) }
+                        RemoveX(task.text("drop"), "drop:${task.text("url")}") { talk.drop(task) }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.Bottom) {

@@ -442,6 +442,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("workspace that goes on") { m.shell.rows("workspaces").contains { $0.text("name") == first } }
         try m.drafts.load(key)
         check(m.drafts.left.isEmpty, "nothing left to go on with")
+        m.drafts.hold("k92cvb", [json(["url": "q7xk2m", "title": "pn3b4m"])])
+        try m.drafts.save()
+        try m.drafts.load(key)
+        check(m.drafts.about("k92cvb").map { $0.text("title") } == ["pn3b4m"], "links kept with an unfinished message")
+        m.drafts.hold("k92cvb", [])
+        check(m.drafts.about("k92cvb").isEmpty, "links let go")
         if let made = m.shell.rows("workspaces").first(where: { $0.text("name") == first }) { try await act("delete_workspace", ["id": made.selfID]) }
         try await m.load()
         await wait("home after the open workspace is deleted") { m.window.place == Place() && m.window.back.allSatisfy { $0.kind != "list" || m.space($0.id) != nil || ["all", "unfiled"].contains($0.id) } }
@@ -555,6 +561,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("hidden column") { !shows("due:" + task) && shows("status:" + task) }
         try await act("column", ["id": "due", "hidden": false])
         await seek("due:" + task)
+        let review = try await act("comment", ["id": task, "body": "q7xk2m", "review": true]).selfID
+        try await act("resolve_comment", ["id": review, "on": true])
+        try await m.load()
+        await tap("comments:" + task)
+        await wait("newest comment in a resolved review") { m.window.comment == review && button("reply:" + review) != nil }
+        await tap("detail-close")
         await enter("list-search", "生れた")
         await wait("typed search") { m.window.query(space).text("q") == "生れた" && typed("list-search") == "生れた" }
         await seek("task:" + part)

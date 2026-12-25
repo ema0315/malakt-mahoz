@@ -593,6 +593,11 @@ open class NativeTest {
         tap("menu:列")
         tap("menu:期限")
         until { shown("due:$task") }
+        val review = change("comment", "id" to task, "body" to "q7xk2m", "review" to true).text("id")
+        change("resolve_comment", "id" to review, "on" to true)
+        tap("comments:$task")
+        until { m.window.comment == review && ui.onAllNodesWithText("q7xk2m").fetchSemanticsNodes().isNotEmpty() }
+        await("reply:$review")
     }
 
     @Test fun theOrderToTheAiOfARepeatedTaskIsRemoved() {
@@ -626,6 +631,12 @@ open class NativeTest {
         val talk = m.talk(m.base.text("mainBotId"))
         assertEquals("q7xk2m", m.drafts[talk.draft])
         capture("attached")
+        on {
+            drafts.save()
+            drafts.load(profile)
+        }
+        assertEquals(listOf(place, comment), talk.about.map { it.text("url") })
+        assertEquals("q7xk2m", m.drafts[talk.draft])
         ui.onNodeWithTag("drop:$place").assertContentDescriptionEquals("ワークスペースを外す")
         ui.onNodeWithTag("drop:$comment").assertContentDescriptionEquals("コメントを外す")
         tap("drop:$place")

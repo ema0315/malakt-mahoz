@@ -972,7 +972,7 @@ fn with_tools(
             let messages = payload["messages"].as_array_mut();
             messages
                 .context("会話を読めませんでした。会話を開き直してください")?
-                .extend(asked_by_user(s, &told));
+                .extend(asked_by_user(s, &told)?);
         }
         let reply = send(payload)?;
         if let Some(call) = work::asked(&reply).filter(|call| call["tool"] == reactions::TOOL) {
@@ -1401,9 +1401,21 @@ fn said_by_user(told: &[work::Told]) -> impl Iterator<Item = Value> + '_ {
         .flat_map(|one| attached::items(&one.text, &one.files))
 }
 
-fn asked_by_user<'a>(s: &'a Store, told: &'a [work::Told]) -> impl Iterator<Item = Value> + 'a {
+fn with_carried(s: &mut Store, text: &str) -> Result<String> {
+    let mut asked = text.to_owned();
+    for one in malakt_core::carried::find(s, text) {
+        asked.push_str(&tools::carried_context(s, &one).map_err(anyhow::Error::msg)?);
+    }
+    Ok(asked)
+}
+
+fn asked_by_user(s: &mut Store, told: &[work::Told]) -> Result<Vec<Value>> {
     told.iter()
-        .map(|one| attached::asked(s, &one.text, &one.files))
+        .map(|one| {
+            let asked = with_carried(s, &one.text)?;
+            Ok(attached::asked(s, &asked, &one.files))
+        })
+        .collect()
 }
 
 fn recent(before: &[Value], message: &str) -> Vec<String> {
@@ -1515,10 +1527,7 @@ fn respond_with(
     let workspace = original["workspace"].as_str();
     let routine = original["routine"].as_str();
     let mut messages = Vec::new();
-    let mut asked = v["message"].clone();
-    for one in malakt_core::carried::find(s, &v["message"]) {
-        asked.push_str(&tools::carried_context(s, &one).map_err(anyhow::Error::msg)?);
-    }
+    let mut asked = with_carried(s, &v["message"])?;
     if v["include"] == "true" {
         let app = tools::app_prompt_with(crate::data_tools::known);
         let told = format!("{app}{}", tools::bot_prompt(&actor));
@@ -1679,7 +1688,7 @@ fn respond_with(
             }
             log.extend(said_by_user(&heard.told));
             work::logged(&turn, log.len());
-            messages.extend(asked_by_user(s, &heard.told));
+            messages.extend(asked_by_user(s, &heard.told)?);
             continue;
         }
         match answered {
@@ -1834,6 +1843,23 @@ mod tests {
 
     fn index(s: &Store) -> Result<Value> {
         Ok(serde_json::from_str(&s.setting(chats::INDEX)?.unwrap())?)
+    }
+
+    #[test]
+    fn what_is_attached_while_the_bot_answers_reaches_it() {
+        let mut s = Store::open_in_memory().unwrap();
+        let space = s.create_workspace(None, "q7xk2m").unwrap();
+        let link = format!("malakt-mahoz://workspace/{}", space.id);
+        let told = [work::Told {
+            text: format!("[q7xk2m]({link})\nh8mk45"),
+            files: Vec::new(),
+            kept: true,
+        }];
+        let asked = asked_by_user(&mut s, &told).unwrap();
+        let content = asked[0]["content"].as_str().unwrap();
+        assert!(content.starts_with(&told[0].text));
+        assert!(content.contains("[添えたワークスペース「q7xk2m」]\n{"));
+        assert_eq!(said_by_user(&told).count(), 0);
     }
 
     #[test]
