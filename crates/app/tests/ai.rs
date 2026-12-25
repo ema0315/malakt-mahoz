@@ -5692,6 +5692,43 @@ fn a_task_being_named_waits_for_its_title(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_task_rewritten_while_it_is_arranged_keeps_what_was_written(cx: &mut TestAppContext) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    *world.github.lock().unwrap() = if cfg!(windows) {
+        "; Start-Sleep -Milliseconds 500".into()
+    } else {
+        "; sleep 0.5".into()
+    };
+    let task = new_task(cx, "https://github.com/o/r/pull/7 のレビュー");
+    wait(cx, "AI いる吾輩はこ", |s| !s.arranging.is_empty());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let mut draft = TaskDraft::from(&db.store.task(&task).unwrap());
+            draft.description = "どこで生れたか".into();
+            db.store.update_task(&task, &draft).unwrap();
+            cx.notify();
+        })
+    });
+    let old = json!({"id": task, "title": "ニャーニャー", "description": "一番獰悪な種族"});
+    world.tool("t1", "update_task", old);
+    world.tool(
+        "t2",
+        "update_task",
+        json!({"id": task, "title": "ニャーニャー"}),
+    );
+    world.reply(text_reply("書生という人間"));
+    wait(cx, "AI まだ無いどこ", |s| !s.busy);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[1].2["messages"].to_string().contains("どこで生れたか"));
+    let now = all_tasks(cx).remove(0);
+    assert_eq!(
+        (&*now.title, &*now.description),
+        ("ニャーニャー", "どこで生れたか")
+    );
+}
+
+#[gpui_kit::test]
 fn a_task_being_named_is_arranged_after_the_ai_used_a_tool(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
