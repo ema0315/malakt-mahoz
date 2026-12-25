@@ -220,7 +220,8 @@ fn open_once_free(slot: &Slot, path: &Path, config: &Config) -> u16 {
 
 fn wait_until_refused(port: u16) {
     let deadline = Instant::now() + Duration::from_secs(5);
-    while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    while TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
         assert!(
             Instant::now() < deadline,
             "ポート {port} ニャーニャー泣いていた"

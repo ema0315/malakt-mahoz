@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -276,6 +277,25 @@ fn only_main_saves_the_build_cache_that_the_stack_restores() {
 
 const FIRST: &str = "stack-0a1b2c3d";
 
+const SETTINGS: &str = "[user]
+\tname = t
+\temail = t@q7xk2mvp.example
+[maintenance]
+\tauto = false
+[gc]
+\tauto = 0
+[receive]
+\tautogc = false
+[core]
+\tfsync = none
+\tfscache = true
+";
+
+const REMOTE: &str = "[remote \"origin\"]
+\turl = ../origin
+\tfetch = +refs/heads/*:refs/remotes/origin/*
+";
+
 struct Stack {
     root: tempfile::TempDir,
     bin: tempfile::TempDir,
@@ -301,21 +321,67 @@ case "$*" in
   *"--jq .title") echo w8pz ;;
 esac"#,
         );
-        stack.git(".", &["init", "-q", "--bare", "-b", "main", "origin"]);
-        stack.git(".", &["clone", "-q", "origin", "work"]);
+        std::fs::write(stack.settings(), SETTINGS).unwrap();
+        stack.git(".", &["init", "-q", "-b", "main", "work"]);
+        let config = stack.root.path().join("work/.git/config");
+        let config = std::fs::OpenOptions::new().append(true).open(config);
+        config.unwrap().write_all(REMOTE.as_bytes()).unwrap();
+        let origin = stack.root.path().join("origin");
+        std::fs::create_dir_all(origin.join("objects/info")).unwrap();
+        std::fs::create_dir_all(origin.join("refs/heads")).unwrap();
+        for (file, text) in [
+            ("HEAD", "ref: refs/heads/main\n"),
+            ("config", "[core]\n\tbare = true\n"),
+            ("objects/info/alternates", "../../work/.git/objects\n"),
+        ] {
+            std::fs::write(origin.join(file), text).unwrap();
+        }
         stack.commit("Cargo.toml", "[workspace.package]\nversion = \"0.1.0\"\n");
-        stack.git(
-            "work",
-            &["push", "-q", "origin", "main", &format!("main:{FIRST}")],
-        );
+        stack.publish("main");
+        stack.publish(FIRST);
         stack
     }
 
+    fn settings(&self) -> PathBuf {
+        self.root.path().join("settings")
+    }
+
+    fn clean(&self, program: &str) -> Command {
+        let mut command = clean(program);
+        command
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.settings());
+        command
+    }
+
+    fn head(&self) -> String {
+        let git = self.root.path().join("work/.git");
+        let read = |file: &str| {
+            let text = std::fs::read_to_string(git.join(file)).unwrap();
+            text.trim().to_owned()
+        };
+        let head = read("HEAD");
+        head.strip_prefix("ref: ").map(read).unwrap_or(head)
+    }
+
+    fn publish(&self, branch: &str) {
+        for refs in ["origin/refs/heads", "work/.git/refs/remotes/origin"] {
+            let refs = self.root.path().join(refs);
+            std::fs::create_dir_all(&refs).unwrap();
+            std::fs::write(refs.join(branch), format!("{}\n", self.head())).unwrap();
+        }
+    }
+
+    fn unpublish(&self, branch: &str) {
+        for refs in ["origin/refs/heads", "work/.git/refs/remotes/origin"] {
+            std::fs::remove_file(self.root.path().join(refs).join(branch)).unwrap();
+        }
+    }
+
     fn git(&self, dir: &str, args: &[&str]) -> String {
-        let out = clean("git")
+        let out = self
+            .clean("git")
             .current_dir(self.root.path().join(dir))
-            .args(["-c", "user.name=t", "-c", "user.email=t@q7xk2mvp.example"])
-            .args(["-c", "commit.gpgsign=false"])
             .args(["-c", "core.hooksPath=/dev/null"])
             .args(args)
             .output()
@@ -338,17 +404,19 @@ esac"#,
 
     fn put_on_the_stack(&self, path: &str, body: &str) {
         self.commit(path, body);
-        self.git("work", &["push", "-q", "origin", &format!("HEAD:{FIRST}")]);
+        self.publish(FIRST);
     }
 
     fn tip(&self, branch: &str) -> String {
-        self.git("origin", &["rev-parse", branch])
+        let tip = self.root.path().join("origin/refs/heads").join(branch);
+        std::fs::read_to_string(tip).unwrap().trim().to_owned()
     }
 
     fn run(&self, name: &str, args: &[&str]) -> Vec<String> {
         let log = self.root.path().join("calls");
         std::fs::write(&log, "").unwrap();
-        let out = clean("sh")
+        let out = self
+            .clean("sh")
             .arg(script(name))
             .args(args)
             .current_dir(self.root.path().join("work"))
@@ -358,10 +426,6 @@ esac"#,
             .env("MALAKT_REPO", "q7xk2mvp/zr8w3n")
             .env("MALAKT_STACK_WAIT", "0")
             .env("OPEN_PULLS", "8")
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@q7xk2mvp.example")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@q7xk2mvp.example")
             .output()
             .unwrap();
         assert!(
@@ -408,7 +472,7 @@ fn everything_on_the_stack_lands_on_main_at_once_and_starts_the_ci() {
     stack.commit("crates/app/k3vd", "k3vd");
     stack.put_on_the_stack("crates/app/w8pz", "w8pz");
     assert_eq!(stack.started_by_landing(), ["ci.yml"]);
-    assert_eq!(stack.tip("main"), stack.git("work", &["rev-parse", "HEAD"]));
+    assert_eq!(stack.tip("main"), stack.head());
 }
 
 #[test]
@@ -431,8 +495,8 @@ fn landing_replaces_the_stack_with_one_under_a_new_name() {
 #[test]
 fn landing_replaces_a_stack_without_an_id() {
     let stack = Stack::new();
-    stack.git("work", &["push", "-q", "origin", "main:stack"]);
-    stack.git("work", &["push", "-q", "origin", &format!(":{FIRST}")]);
+    stack.publish("stack");
+    stack.unpublish(FIRST);
     assert!(stack.started_by_landing().is_empty());
     let left = stack.stacks();
     assert_eq!(left.len(), 1, "{left:?}");
@@ -445,7 +509,7 @@ fn landing_again_takes_in_a_stack_that_was_left_behind() {
     stack.put_on_the_stack("crates/app/k3vd", "k3vd");
     stack.git("work", &["checkout", "-q", "-b", "other", "HEAD~1"]);
     stack.commit("crates/app/w8pz", "w8pz");
-    stack.git("work", &["push", "-q", "origin", "HEAD:stack-4e5f6a7b"]);
+    stack.publish("stack-4e5f6a7b");
     stack.run("stack-land.sh", &[]);
     assert_eq!(stack.stacks().len(), 1);
     for file in ["k3vd", "w8pz"] {
@@ -550,10 +614,7 @@ fn stacking_does_not_run_the_checks_before_a_push() {
         &["config", "core.hooksPath", hooks.path().to_str().unwrap()],
     );
     let calls = stack.run("stack.sh", &["7"]);
-    assert_eq!(
-        stack.tip("q7xk2mvp"),
-        stack.git("work", &["rev-parse", "HEAD"])
-    );
+    assert_eq!(stack.tip("q7xk2mvp"), stack.head());
     assert!(calls.iter().any(|call| call.contains("pulls/7/merge")));
 }
 
@@ -567,7 +628,8 @@ fn only_a_commit_that_takes_in_another_branch_skips_the_checks() {
     stack.git("work", &["checkout", "-q", "main"]);
     stack.commit("m4tr", "m4tr");
     let passes = || {
-        clean("sh")
+        stack
+            .clean("sh")
             .arg(script("../.githooks/pre-commit"))
             .current_dir(stack.root.path().join("work"))
             .output()
@@ -700,7 +762,7 @@ fn stacking_takes_in_changes_that_went_straight_to_main() {
     stack.put_on_the_stack("crates/app/k3vd", "k3vd");
     stack.git("work", &["checkout", "-q", "-b", "direct", "origin/main"]);
     stack.commit("crates/app/m4tr", "m4tr");
-    stack.git("work", &["push", "-q", "origin", "direct:main"]);
+    stack.publish("main");
     stack.git("work", &["checkout", "-q", "-b", "q7xk2mvp", "HEAD~1"]);
     stack.commit("crates/app/w8pz", "w8pz");
     let calls = stack.run("stack.sh", &["7"]);

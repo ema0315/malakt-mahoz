@@ -1,8 +1,11 @@
 use std::io::{BufRead, BufReader, Result, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+
+const KNOCK_WAIT: Duration = Duration::from_millis(300);
 
 #[derive(Serialize, Deserialize)]
 pub struct Door {
@@ -34,7 +37,8 @@ pub fn open(path: &Path, token: &str, protocol: u32) -> Result<TcpListener> {
 
 pub fn knock(path: &Path) -> Option<(TcpStream, Door)> {
     let door: Door = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    let stream = TcpStream::connect(("127.0.0.1", door.port)).ok()?;
+    let at = (Ipv4Addr::LOCALHOST, door.port).into();
+    let stream = TcpStream::connect_timeout(&at, KNOCK_WAIT).ok()?;
     stream.set_nodelay(true).ok()?;
     Some((stream, door))
 }
@@ -67,5 +71,15 @@ mod tests {
         drop(stream);
         let heard: Vec<Vec<String>> = hear(listener.accept().unwrap().0).collect();
         assert_eq!(heard, [["吾輩は", "猫である"]]);
+    }
+
+    #[test]
+    fn a_door_left_by_an_ended_app_is_given_up_within_a_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = of_app(&dir.path().join("q7.sqlite3"));
+        drop(open(&path, "m9z4q", 2).unwrap());
+        let start = std::time::Instant::now();
+        assert!(knock(&path).is_none());
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 }

@@ -4487,9 +4487,11 @@ every_place_for_each!(every_place_keeps_still_under_the_pointer, keeps_still_und
     at_rest_above => Pointer::AtRest(1..5),
     at_rest_in_the_middle => Pointer::AtRest(4..9),
     at_rest_below => Pointer::AtRest(8..12),
-    at_work_above => Pointer::AtWork(1..5),
-    at_work_in_the_middle => Pointer::AtWork(4..9),
-    at_work_below => Pointer::AtWork(8..12),
+    at_work_at_the_top => Pointer::AtWork(1..4),
+    at_work_above => Pointer::AtWork(3..6),
+    at_work_in_the_middle => Pointer::AtWork(5..8),
+    at_work_below => Pointer::AtWork(7..10),
+    at_work_at_the_bottom => Pointer::AtWork(9..12),
 });
 
 fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {

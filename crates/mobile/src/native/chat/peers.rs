@@ -252,7 +252,7 @@ mod tests {
 
     struct Room {
         s: Store,
-        dir: tempfile::TempDir,
+        _dir: tempfile::TempDir,
         own: AiBot,
         other: AiBot,
         values: Values,
@@ -278,7 +278,7 @@ mod tests {
         .into();
         Room {
             s,
-            dir,
+            _dir: dir,
             own,
             other,
             values,
