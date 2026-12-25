@@ -1,4 +1,4 @@
-use malakt_core::{timing, NewComment, Role, Status, Store, TaskDraft};
+use malakt_core::{chats, timing, NewComment, Role, Status, Store, TaskDraft};
 use serde_json::{json, Value};
 
 use super::View;
@@ -1657,6 +1657,53 @@ fn the_menu_of_a_page_translates_it_and_goes_back() {
         (&back["name"], &back["to"]),
         (&json!("原文に戻す"), &json!(page))
     );
+}
+
+#[test]
+fn a_thread_opened_before_others_arrive_stays_on_its_message() {
+    let mut s = store();
+    let bot = s.create_ai_bot("q7xk2m", "").unwrap().id;
+    let id = malakt_core::model::new_id();
+    let said = |at: i64, text: &str| json!({"k":"user","t":text,"at":at});
+    let mut save = |items: Value| {
+        let chat = json!({"id":id,"bot":bot,"turns":[],"items":items});
+        s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+            .unwrap();
+        see(&mut s, json!({"view":"talk","bot":bot,"id":id}))
+    };
+    let of_kind = |talk: &Value| -> Vec<Value> {
+        let rows = talk["rows"].as_array().unwrap().iter();
+        rows.filter(|row| row["kind"] == "me").cloned().collect()
+    };
+    let before = of_kind(&save(json!([said(3, "h3nd8w")])));
+    let seat = before[0]["seat"].clone();
+    let now = json!([said(2, "m5zx82"), said(3, "h3nd8w")]);
+    assert_eq!(of_kind(&save(now.clone()))[1]["seat"], seat);
+
+    let open = json!({
+        "view":"talk","bot":bot,"thread":{"chat":id,"at":0,"seat":seat}
+    });
+    let thread = see(&mut s, open.clone());
+    assert_eq!(thread["root"], "h3nd8w");
+    assert_eq!(
+        (&thread["thread"]["at"], &thread["thread"]["seat"]),
+        (&json!(1), &seat)
+    );
+
+    let own = malakt_core::model::new_id();
+    let kept = chats::ThreadInfo {
+        id: own.clone(),
+        of: chats::ThreadOf::new(&id, 1).seated_in(now.as_array().unwrap()),
+        bot: Some(bot.clone()),
+        replies: 2,
+        updated: 1,
+        failed: false,
+    };
+    chats::put_thread(&mut s, kept).unwrap();
+    assert_eq!(see(&mut s, open)["id"], own);
+    let rows = of_kind(&see(&mut s, json!({"view":"talk","bot":bot,"id":id})));
+    assert!(rows[0]["thread"].is_null());
+    assert_eq!(rows[1]["thread"]["text"], "2 件の返信");
 }
 
 #[test]

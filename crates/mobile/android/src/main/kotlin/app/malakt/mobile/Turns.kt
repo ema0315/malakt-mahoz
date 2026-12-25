@@ -45,7 +45,7 @@ fun Turned(m: Mobile, window: Window, talk: Talk, bot: JSONObject, row: JSONObje
         "error" -> Fault(m, row.text("text"))
         "choices" -> Options(m, talk, row)
         "refs" -> Wrap(Modifier.fillMaxWidth().testTag("refs"), s(1), end = true) { for (one in row.rows("rows")) SentRef(m, talk, one) }
-        "files" -> SentFiles(m, talk, row.optInt("at"), row.rows("rows"))
+        "files" -> SentFiles(m, talk, row.optInt("at"), row.rows("rows"), row.text("seat"))
         "agent" -> Continue(m, window, row)
         "talk" -> Replied(m, row.text("title"), "terminal", row, false, "返事をコピー", end = "chevron-right", open = { m.exchange(talk, bot, row, window) }) {
             val last = talk.history.lastOrNull { it.text("kind") == "talk" && it.obj("run").toString() == row.obj("run").toString() }
@@ -95,8 +95,8 @@ private fun Chip(icon: String, name: String, tag: String, tint: Color = C.foregr
 }
 
 @Composable
-fun SentFiles(m: Mobile, talk: Talk, at: Int?, rows: List<JSONObject>) = Wrap(Modifier.fillMaxWidth().testTag("files"), s(1), end = true) {
-    for (one in rows) SentFile(m, talk, at, one)
+fun SentFiles(m: Mobile, talk: Talk, at: Int?, rows: List<JSONObject>, seat: String = "") = Wrap(Modifier.fillMaxWidth().testTag("files"), s(1), end = true) {
+    for (one in rows) SentFile(m, talk, at, one, seat = seat)
 }
 
 @Composable
@@ -110,11 +110,11 @@ fun HeldFile(m: Mobile, talk: Talk, file: Held, drop: () -> Unit) = Line(
 }
 
 @Composable
-private fun SentFile(m: Mobile, talk: Talk, at: Int?, one: JSONObject, size: Dp = PICTURE) {
+private fun SentFile(m: Mobile, talk: Talk, at: Int?, one: JSONObject, size: Dp = PICTURE, seat: String = "") {
     val name = one.text("name")
     val shelf = if (at == null) one.text("path") else ""
-    val key = if (at == null) "${m.profile}.$shelf" else "${m.profile}.${talk.id}.$at.${one.optInt("n")}"
-    val ask = native("chat_file", "id" to talk.id, "bot" to talk.bot, "at" to at, "n" to one.optInt("n"), "shelf" to shelf)
+    val key = if (at == null) "${m.profile}.$shelf" else "${m.profile}.${talk.id}.${seat.ifEmpty { "$at" }}.${one.optInt("n")}"
+    val ask = native("chat_file", "id" to talk.id, "bot" to talk.bot, "at" to at, "seat" to seat, "n" to one.optInt("n"), "shelf" to shelf)
     val open = { choose: Boolean ->
         m.run {
             val file = File(File(File(m.cache, "open").apply { mkdirs() }, UUID.randomUUID().toString()).apply { mkdir() }, name.substringAfterLast('/').ifEmpty { "file" })

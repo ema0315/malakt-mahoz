@@ -14,20 +14,28 @@ struct Later {
 }
 
 struct Rewrite {
-    let at: Int
+    let of: Branch
     let text: String
 }
 
 struct Branch: Equatable {
     let chat: String
     let at: Int
+    var seat = ""
+
+    var key: String { "\(chat)/\(seat.isEmpty ? "\(at)" : seat)" }
+
+    func same(_ other: Branch?) -> Bool {
+        guard let other, chat == other.chat else { return false }
+        return seat.isEmpty || other.seat.isEmpty ? at == other.at : seat == other.seat
+    }
 }
 
 @MainActor final class Talk: ObservableObject {
     private unowned let m: Mobile
     let bot: String
-    let thread: Branch?
-    @Published var branch: Int?
+    private(set) var thread: Branch?
+    @Published var branch: Branch?
     var busy: Bool { (steps + rows.flatMap { $0.rows("steps") }).contains { $0.text("s") == "running" } }
     @Published private(set) var id = ""
     @Published private(set) var form: Record? { didSet { edition += 1 } }
@@ -52,7 +60,7 @@ struct Branch: Equatable {
     @Published private(set) var rows: [Record] = []
     @Published private(set) var later: [Later] = []
     private var offering = false
-    @Published var editing: Int?
+    @Published var editing: Branch?
     private var edits: [Rewrite] = []
     @Published private(set) var reacted: [String] = []
     @Published var writing = ""
@@ -85,10 +93,15 @@ struct Branch: Equatable {
 
     var held: Bool { running || !fault.isEmpty }
     var draft: String {
-        if let thread { return "chat:\(thread.chat)/\(thread.at)" }
+        if let thread { return "chat:\(thread.key)" }
         return Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id)
     }
     var history: [Record] { form?.rows("rows") ?? [] }
+    func of(_ row: Record) -> Branch { Branch(chat: id, at: row.int("at", -1), seat: row.text("seat")) }
+    func branchAt(_ at: Int) -> Branch {
+        let row = history.first { ["me", "bot"].contains($0.text("kind")) && $0.int("at", -1) == at }
+        return row.map(of) ?? Branch(chat: id, at: at)
+    }
     var stamp: String { form?.text("stamp") ?? "" }
     func unsaved(_ face: Record) -> [Record] {
         var rows: [Record] = []
@@ -141,7 +154,7 @@ struct Branch: Equatable {
     private func ask() -> Record {
         screen("talk", [
             "bot": bot, "id": id.isEmpty ? nil : id, "workspace": workspace.isEmpty ? nil : workspace, "routine": routine.isEmpty ? nil : routine,
-            "thread": thread.map { json(["chat": $0.chat, "at": $0.at]) },
+            "thread": thread.map { json(["chat": $0.chat, "at": $0.at, "seat": $0.seat]) },
         ])
     }
 
@@ -189,6 +202,12 @@ struct Branch: Equatable {
         let next = try await m.read(ask())
         guard turn == self.turn else { return }
         let from = shelf
+        let typed = draft
+        if let old = thread {
+            let now = next.obj("thread")
+            thread = Branch(chat: old.chat, at: now.int("at", old.at), seat: old.seat.isEmpty ? now.text("seat") : old.seat)
+            moveDraft(typed)
+        }
         id = next.selfID
         form = next
         carryFiles(from)
@@ -210,21 +229,33 @@ struct Branch: Equatable {
         carryFiles(from)
     }
 
+    private func moveDraft(_ from: String) {
+        let links = m.drafts.about(from)
+        let text = m.drafts[from]
+        guard draft != from, !text.isEmpty || !links.isEmpty else { return }
+        m.drafts[from] = ""
+        m.drafts.hold(from, [])
+        let own = about
+        about = links
+        hold(about: own)
+        m.drafts[draft] = [text, m.drafts[draft]].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
     private func carryFiles(_ from: String) {
         guard shelf != from, let moved = shelves.removeValue(forKey: from) else { return }
         files = moved + files
     }
 
-    func react(_ at: Int, _ emoji: String) {
+    func react(_ of: Branch, _ emoji: String) {
         guard m.writes else { return }
         let chat = id
         let target = m.profile
-        flip(at, emoji)
+        flip(of, emoji)
         m.run { [self] in
             do {
-                _ = try await m.send(native("react", ["id": chat, "bot": bot, "at": at, "emoji": emoji]), target)
+                _ = try await m.send(native("react", ["id": chat, "bot": bot, "at": of.at, "seat": of.seat, "emoji": emoji]), target)
             } catch {
-                if chat == id { flip(at, emoji) }
+                if chat == id { flip(of, emoji) }
                 throw error
             }
             guard chat == id, target == m.profile, !running else { return }
@@ -233,11 +264,11 @@ struct Branch: Equatable {
         }
     }
 
-    private func flip(_ at: Int, _ emoji: String) {
+    private func flip(_ of: Branch, _ emoji: String) {
         guard let form else { return }
         let name = m.bot(bot)?.text("name") ?? ""
         let rows = history.map { row -> Record in
-            guard ["me", "bot"].contains(row.text("kind")), row.int("at", -1) == at else { return row }
+            guard ["me", "bot"].contains(row.text("kind")), of.same(self.of(row)) else { return row }
             var chips = row.rows("reactions")
             if let found = chips.firstIndex(where: { $0.text("emoji") == emoji }) {
                 let chip = chips[found]
@@ -253,12 +284,12 @@ struct Branch: Equatable {
         self.form = form.with(["rows": rows])
     }
 
-    func rewrite(_ at: Int, _ text: String) {
+    func rewrite(_ of: Branch, _ text: String) {
         editing = nil
         let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard m.writes, !said.isEmpty, let old = history.first(where: { $0.text("kind") == "me" && $0.int("at", -1) == at }), old.text("text") != said else { return }
-        edits.removeAll { $0.at == at }
-        edits.append(Rewrite(at: at, text: said))
+        guard m.writes, !said.isEmpty, let old = history.first(where: { $0.text("kind") == "me" && of.same(self.of($0)) }), old.text("text") != said else { return }
+        edits.removeAll { $0.of.same(of) }
+        edits.append(Rewrite(of: of, text: said))
         edits.forEach(rewritten)
         if !running { sendEdit() }
     }
@@ -266,7 +297,7 @@ struct Branch: Equatable {
     private func rewritten(_ edit: Rewrite) {
         guard let form else { return }
         let rows = history.map { row -> Record in
-            guard row.text("kind") == "me", row.int("at", -1) == edit.at else { return row }
+            guard row.text("kind") == "me", edit.of.same(of(row)) else { return row }
             return row.with(["text": edit.text, "prose": [Record](), "edited": true])
         }
         self.form = form.with(["rows": rows])
@@ -466,8 +497,8 @@ struct Branch: Equatable {
     private func follow(_ apart: [Int]) {
         guard home == m.profile else { return }
         for at in apart {
-            let branch = Branch(chat: id, at: at)
-            let talk = m.thread(self, at, m.window)
+            let branch = branchAt(at)
+            let talk = m.thread(self, branch, m.window)
             guard !talk.running else { continue }
             talk.after = { [weak self] in
                 if let self, id == branch.chat, !running { load() }
@@ -541,7 +572,7 @@ struct Branch: Equatable {
                 guard var original = form else { return }
                 if hears { original = original.with(["hears": true]) }
                 if follow { original = original.with(["follow": true]) }
-                if let edit { original = original.with(["edit": json(["at": edit.at, "text": edit.text])]) }
+                if let edit { original = original.with(["edit": json(["at": edit.of.at, "seat": edit.of.seat, "text": edit.text])]) }
                 original = original.with(["files": files])
                 let chat = id
                 watcher = Task { await watch(chat) }
@@ -549,7 +580,7 @@ struct Branch: Equatable {
                 watcher?.cancel()
                 done = true
                 failed = news.text("failed")
-                if let edit { edits.removeAll { $0.at == edit.at && $0.text == edit.text } }
+                if let edit { edits.removeAll { $0.of.same(edit.of) && $0.text == edit.text } }
                 try Task.checkCancellation()
                 guard target == m.profile else { return }
                 routine = ""
@@ -714,11 +745,11 @@ extension Mobile {
         return at.flatMap { talks.removeValue(forKey: $0) }
     }
 
-    func thread(_ talk: Talk, _ at: Int, _ window: Window) -> Talk {
-        let of = Branch(chat: talk.id, at: at)
-        let key = "\(window.key).\(talk.bot)/\(of.chat)/\(at)"
-        if let kept = talks[key] { return kept }
-        let made = talks.values.first { $0.thread == of && $0.running } ?? Talk(self, talk.bot, of)
+    func thread(_ talk: Talk, _ of: Branch, _ window: Window) -> Talk {
+        let room = "\(window.key).\(talk.bot)/"
+        if let kept = talks.first(where: { $0.key.hasPrefix(room) && of.same($0.value.thread) }) { return kept.value }
+        let key = room + of.key
+        let made = talks.values.first { of.same($0.thread) && $0.running } ?? Talk(self, talk.bot, of)
         talks[key] = made
         return made
     }

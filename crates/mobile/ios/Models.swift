@@ -1,5 +1,18 @@
 import SwiftUI
 
+struct Badged {
+    let icon: String
+    let name: String
+    let tint: String
+
+    init?(_ row: Record) {
+        guard !row.text("mark").isEmpty else { return nil }
+        icon = row.text("mark")
+        name = row.text("badge")
+        tint = row.text("tint")
+    }
+}
+
 struct Served {
     let row: Record
     let own: Connection
@@ -11,7 +24,7 @@ struct Served {
     var id: String { row.selfID }
     var kind: String { row.text("kind") }
     var name: String { own.called ?? row.text("name") }
-    var mark: String { row.text("mark") }
+    var mark: Badged? { Badged(row) }
     var spoken: String { [name, row.text("badge")].filter { !$0.isEmpty }.joined(separator: " ") }
     var config: Connection? { ready ? own : nil }
 }

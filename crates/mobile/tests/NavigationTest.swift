@@ -565,7 +565,7 @@ private let turnLimit = 120
             ("settings pages", settingsPages), ("settings scroll", settingsScroll), ("settings search", settingsSearch),
             ("saved theme", themeSaved), ("scene", scenePage), ("text zoom", textZoom),
             ("smaller text", { [self] in try await zoomStep("縮小", "110") }), ("fonts", fonts), ("larger text", { [self] in try await zoomStep("拡大", "125") }),
-            ("key name", keyName), ("key hours", keyHours), ("key expiry", keyExpiry), ("key days", keyDays), ("key revoked", keyRevoked), ("keyless rule", keylessRule),
+            ("key name", keyName), ("key name put back", keyNamePutBack), ("key hours", keyHours), ("key expiry", keyExpiry), ("key days", keyDays), ("key revoked", keyRevoked), ("keyless rule", keylessRule),
             ("changed key", keyChanged), ("keys to go", keyGoes),
             ("tab choices", tabChoices), ("new tab", tabNew), ("menu pull", tabPulls), ("tab name", tabNames), ("restored tabs", tabsRestored),
             ("short pull of a picked list", pullPicked), ("short pull", pullShort), ("pull back", pullBack), ("flick forward", pullFlick), ("flick cancels", pullCancelled),
@@ -588,6 +588,7 @@ private let turnLimit = 120
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
             ("lock", lock), ("profiles", profiles),
             ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen), ("promo of the AI", promo), ("promo with the agents of the PC", promoAgents),
+            ("first look", firstLook), ("first look after the promo", firstLookAfterPromo),
         ]
         for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
             made.append(("still dock on \(place.kind)", { [self] in try await dockStill(place.kind == "bot" ? Place("bot", bot) : place) }))
@@ -1316,6 +1317,19 @@ private let turnLimit = 120
         await wait("name of the key") { await access("keys").first?.text("name") == "x4jm8w" }
     }
 
+    private func keyNamePutBack() async throws {
+        m.settings("AccessKeys")
+        await tap("key-add")
+        await wait("name to write") { field("key-name-input")?.isFirstResponder == true }
+        guard let view = field("key-name-input"), let parent = view.superview else { return flaw("name to put back") }
+        view.removeFromSuperview()
+        parent.addSubview(view)
+        await pause(0.2)
+        check(field("key-name-input") != nil, "name still to write after it was put back")
+        await enter("key-name-input", "x4jm8w", done: true)
+        await wait("name of the key put back") { await access("keys").first?.text("name") == "x4jm8w" }
+    }
+
     private func keyHours() async throws {
         try await openKey()
         await tap("key-hours:weekdays")
@@ -1784,6 +1798,32 @@ private let turnLimit = 120
         await tap("ai-promo-open")
         await wait("local AI from the promo") { m.window.place.kind == "bot" && Seat(m: m).served().id == "local" }
         check(m.talk(m.base.text("mainBotId")).served().id == "local", "local AI in the chat from the promo")
+    }
+
+    private func firstLook() async throws {
+        let worn = try await setting("Themes").rows("choices").first { $0.flag("on") }?.selfID
+        m.offerLook()
+        await wait("first look") { shows("theme:midnight") }
+        check(button("theme-save") == nil, "only themes to choose in the first look")
+        await capture("first-look")
+        await tap("theme:midnight")
+        await wait("chosen theme") { (try? await setting("Themes").rows("choices").first { $0.selfID == "midnight" }?.flag("on")) == true }
+        await tap("first-look-done")
+        await wait("closed first look") { m.layers.stack.isEmpty }
+        m.showLook()
+        check(m.layers.stack.isEmpty, "first look only once")
+        if let worn { try await put("settings", "", "preset", worn) }
+        try await m.load()
+    }
+
+    private func firstLookAfterPromo() async throws {
+        m.dressing = true
+        check(await promoted(), "promo before the first look")
+        check(button("first-look-done") == nil, "first look behind the promo")
+        await tap("ai-promo-cancel")
+        await wait("first look after the promo") { shows("first-look-done") }
+        await tap("first-look-done")
+        await wait("closed first look") { m.layers.stack.isEmpty }
     }
 
     private func promoAgents() async throws {
@@ -2294,15 +2334,15 @@ private let turnLimit = 120
         await hold("said-bot")
         await tap("menu:スレッド")
         await wait("thread") { shows("thread-close") }
-        guard let at = talk.branch else { return check(false, "message of the thread") }
-        let thread = m.thread(talk, at, m.window)
+        guard let of = talk.branch else { return check(false, "message of the thread") }
+        let thread = m.thread(talk, of, m.window)
         await wait("start of the thread") { thread.form?.text("root").isEmpty == false }
         await capture("thread-new")
         thread.send(second)
         await wait("answer in the thread", 60) { !thread.running && thread.history.contains { $0.text("kind") == "bot" } }
         await capture("thread")
         await tap("thread-close")
-        await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(at)") != nil }
+        await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(of.at)") != nil }
         await capture("thread-mark")
     }
 

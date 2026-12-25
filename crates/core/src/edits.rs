@@ -14,7 +14,7 @@ use crate::handover::{name_of, setting, source_of, with_files, FILES, SOUND_FILE
 use crate::held::{own, HEARD};
 use crate::snapshot::{cell, listed, quoted, unzipped, zipped, Held};
 use crate::talks::{chat_of, follow_rows, is_talk, merged, Moved};
-use crate::{botcall, new_id, Actor, Id, Result, Store};
+use crate::{botcall, new_id, roots, Actor, Id, Result, Store};
 
 const BLOBS: &str = "blobs";
 const BLOB_USERS: [&str; 2] = ["attachments", "schedule_files"];
@@ -416,11 +416,24 @@ fn write(
         .filter(|edit| !skipped.contains(&name(edit)))
         .collect();
     let (mut rows, mut moved) = (Vec::new(), Moved::new());
+    let mut talks = Vec::new();
+    for edit in &kept {
+        talks.extend(talk_key(edit)?);
+    }
+    let touched: HashSet<String> = talks
+        .iter()
+        .filter_map(|key| chat_of(key))
+        .map(str::to_owned)
+        .collect();
+    let threads = roots::mark(&tx, &touched)?;
     for edit in kept {
         match talk_key(edit)? {
             Some(key) => put_talk(&tx, &key, edit, &mut moved)?,
             None => rows.push(edit),
         }
+    }
+    if !talks.is_empty() {
+        roots::seat(&tx, &touched, threads.as_deref())?;
     }
     let kept = rows;
     for edit in &kept {
@@ -872,6 +885,94 @@ mod tests {
             let chat = chats::load(s, "k92cvb").unwrap().unwrap();
             assert_eq!(chat, said(&["w5hk8d", "m5zx82", "n4rj9w"]));
         }
+    }
+
+    fn asked(rows: &[(i64, &str)]) -> Value {
+        let both = |(at, reply): &(i64, &str)| {
+            [
+                json!({"k": "user", "t": "吾輩は猫である。", "at": at}),
+                json!({"k": "assistant", "t": reply}),
+            ]
+        };
+        let rows: Vec<Value> = rows.iter().flat_map(both).collect();
+        json!({"id": "k92cvb", "items": rows, "turns": []})
+    }
+
+    fn thread(id: &str, at: usize, chat: &Value) -> chats::ThreadInfo {
+        let of = chats::ThreadOf::new("k92cvb", at);
+        chats::ThreadInfo {
+            id: id.into(),
+            of: of.seated_in(chat["items"].as_array().unwrap()),
+            bot: None,
+            replies: 1,
+            updated: 1,
+            failed: false,
+        }
+    }
+
+    fn thread_asks(s: &Store) -> Vec<(String, Value)> {
+        let chat = chats::load(s, "k92cvb").unwrap().unwrap();
+        let threads = chats::threads(s).unwrap().into_iter();
+        let mut all: Vec<_> = threads
+            .map(|one| (one.id, chat["items"][one.of.at]["at"].clone()))
+            .collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    }
+
+    #[test]
+    fn a_thread_made_on_the_pc_after_its_chat_was_sent_stays_on_its_message() {
+        let mut two = two();
+        let first = asked(&[(1, "h3nd8w")]);
+        chats::save(&mut two.phone, "k92cvb", &first).unwrap();
+        two.sync();
+        let on_phone = asked(&[(1, "h3nd8w"), (2, "m5zx82")]);
+        let on_pc = asked(&[(1, "h3nd8w"), (3, "w5hk8d")]);
+        chats::save(&mut two.phone, "k92cvb", &on_phone).unwrap();
+        chats::save(&mut two.pc, "k92cvb", &on_pc).unwrap();
+        two.send();
+        chats::put_thread(&mut two.pc, thread("t8mz4q", 2, &on_pc)).unwrap();
+        two.sync();
+        two.sync();
+        for s in [&two.phone, &two.pc] {
+            assert_eq!(thread_asks(s), [("t8mz4q".to_owned(), json!(3))]);
+        }
+    }
+
+    #[test]
+    fn a_thread_waiting_to_be_sent_follows_a_chat_that_arrives() {
+        let mut two = two();
+        let on_pc = asked(&[(1, "h3nd8w"), (3, "w5hk8d")]);
+        chats::save(&mut two.pc, "k92cvb", &on_pc).unwrap();
+        two.sync();
+        chats::put_thread(&mut two.pc, thread("t8mz4q", 2, &on_pc)).unwrap();
+        let both = asked(&[(1, "h3nd8w"), (2, "m5zx82"), (3, "w5hk8d")]);
+        chats::save(&mut two.phone, "k92cvb", &both).unwrap();
+        two.feed();
+        assert_eq!(thread_asks(&two.pc), [("t8mz4q".to_owned(), json!(3))]);
+        two.sync();
+        assert_eq!(thread_asks(&two.phone), [("t8mz4q".to_owned(), json!(3))]);
+    }
+
+    #[test]
+    fn a_reply_kept_on_the_pc_after_a_message_arrived_moves_its_threads() {
+        let mut two = two();
+        let first = asked(&[(1, "h3nd8w")]);
+        chats::save(&mut two.phone, "k92cvb", &first).unwrap();
+        two.sync();
+        let on_phone = asked(&[(1, "h3nd8w"), (2, "m5zx82")]);
+        chats::save(&mut two.phone, "k92cvb", &on_phone).unwrap();
+        two.sync();
+        let on_pc = asked(&[(1, "h3nd8w"), (3, "w5hk8d")]);
+        chats::put_thread(&mut two.pc, thread("t8mz4q", 2, &on_pc)).unwrap();
+        let (was, mine) = (first.to_string(), on_pc.to_string());
+        crate::talks::keep(&mut two.pc, &chats::key("k92cvb"), Some(&was), &mine).unwrap();
+        let mut again = thread("t8mz4q", 2, &on_pc);
+        again.replies = 2;
+        chats::put_thread(&mut two.pc, again).unwrap();
+        assert_eq!(thread_asks(&two.pc), [("t8mz4q".to_owned(), json!(3))]);
+        two.sync();
+        assert_eq!(thread_asks(&two.phone), [("t8mz4q".to_owned(), json!(3))]);
     }
 
     #[test]

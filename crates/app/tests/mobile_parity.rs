@@ -9,12 +9,10 @@ const PHONES_JOINED_TO_THE_DESKTOP: &[&str] = &[
     "set_phone_can_edit",
 ];
 
-const CHANGES_FROM_OTHER_WINDOWS: &[&str] = &[
-    "data_version",
-    "task_changes",
-    "tasks_version",
-    "total_changes",
-];
+const PROFILES_HELD_BY_A_PHONE_ON_THE_DESKTOP: &[&str] =
+    &["follow_holder", "holder", "lent", "unsent"];
+
+const CHANGES_FROM_OTHER_WINDOWS: &[&str] = &["task_changes", "tasks_version", "total_changes"];
 
 const BROWSER_EXTENSIONS: &[&str] = &["change_setting"];
 
@@ -119,6 +117,7 @@ fn what_the_desktop_does_with_the_data_is_done_on_the_phone() {
         .collect();
     let known: BTreeSet<&str> = [
         PHONES_JOINED_TO_THE_DESKTOP,
+        PROFILES_HELD_BY_A_PHONE_ON_THE_DESKTOP,
         CHANGES_FROM_OTHER_WINDOWS,
         BROWSER_EXTENSIONS,
         SETTINGS_OF_OLD_DESKTOP_VERSIONS,

@@ -37,7 +37,7 @@ pub use caldav::ties;
 pub use caldav::Ties;
 pub use pcs::chosen as chosen_shell;
 pub use settings::{key as settings_key, switched, STOCK_MONO};
-pub use talk::{thread_root, threads, tracked_label};
+pub use talk::{threads, tracked_label};
 
 const CHIME_MS: i64 = 5000;
 
@@ -135,6 +135,8 @@ pub enum Action {
         at: Option<usize>,
         n: usize,
         #[serde(default)]
+        seat: String,
+        #[serde(default)]
         shelf: String,
         path: String,
     },
@@ -213,6 +215,8 @@ pub enum Action {
         id: String,
         bot: String,
         at: usize,
+        #[serde(default)]
+        seat: String,
         emoji: String,
     },
     Access {
@@ -506,10 +510,12 @@ impl Action {
                 bot,
                 at,
                 n,
+                seat,
                 shelf,
                 path,
             } => {
-                talk::copy_file(s, &id, &bot, (at, n), &shelf, std::path::Path::new(&path))?;
+                let to = std::path::Path::new(&path);
+                talk::copy_file(s, &id, &bot, (at, n, &seat), &shelf, to)?;
                 json!({})
             }
             Self::DeleteChat { id, bot, updated } => {
@@ -529,8 +535,14 @@ impl Action {
                 json!({})
             }
             Self::RunAgain { id } => runs::again(s, &id)?,
-            Self::React { id, bot, at, emoji } => {
-                talk::react(s, &id, &bot, at, &emoji)?;
+            Self::React {
+                id,
+                bot,
+                at,
+                seat,
+                emoji,
+            } => {
+                talk::react(s, &id, &bot, (at, &seat), &emoji)?;
                 json!({})
             }
             Self::Preview { id, values, cache } => {

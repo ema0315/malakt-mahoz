@@ -2,13 +2,17 @@ package app.malakt.mobile
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 fun Mobile.offerAi() {
     promoting = true
@@ -21,6 +25,32 @@ fun Mobile.promoteAi() {
     val unread = runCatching { connections.read(profile) }.isFailure
     if (mirrored || unread || base.optBoolean("aiPromoHidden") || window.place.kind == "bot" || Seat(this).served().ready) return
     layers.dialog("あなただけのボットです") { layer -> Promo(this@promoteAi, layer) }
+}
+
+fun Mobile.offerLook() {
+    dressing = true
+    showLook()
+}
+
+fun Mobile.showLook() {
+    if (!dressing || promoting || locked || base.length() == 0 || layers.stack.isNotEmpty()) return
+    dressing = false
+    if (mirrored) return
+    layers.dialog("見た目を選びましょう", 680.dp) { layer -> FirstLook(this@showLook, layer) }
+}
+
+@Composable
+private fun FirstLook(m: Mobile, layer: DialogLayer) {
+    var row by remember { mutableStateOf(JSONObject()) }
+    LaunchedEffect(m.stamp) {
+        try {
+            val all = m.read(screen("settings", "q" to "")).rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }
+            row = all.first { it.text("id") == "Themes" }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { m.fail(failure, "テーマを読めませんでした") }
+    }
+    Themes(m, row, saves = false)
+    Foot { Btn("始める", fill = Fill.Primary, tag = "first-look-done") { m.layers.close(layer) } }
 }
 
 private suspend fun Mobile.agentsHere(): List<String> = try {
@@ -36,6 +66,7 @@ private fun Promo(m: Mobile, layer: DialogLayer) {
         val untouched = m.standard.isEmpty() && m.wanted.isEmpty() && m.base.obj("seats").obj("bots").length() == 0
         if (untouched) agents.firstOrNull()?.let { Seat(m).service(it) }
     }
+    DisposableEffect(Unit) { onDispose { m.scope.launch { m.showLook() } } }
     val picked = Seat(m).served().id
     val services = m.services()
     val offered = (agents + "local").mapNotNull { id -> services.firstOrNull { it.text("id") == id } }
@@ -45,7 +76,7 @@ private fun Promo(m: Mobile, layer: DialogLayer) {
     }
     for (row in offered) {
         val id = row.text("id")
-        PickRow("ai-promo-$id", m.called(row), picked == id, badge = row.text("badge"), mark = row.text("mark")) { Seat(m).service(id) }
+        PickRow("ai-promo-$id", m.called(row), picked == id, mark = Badged.of(row)) { Seat(m).service(id) }
     }
     Wrap(Modifier.fillMaxWidth(), end = true) {
         Btn("二度と表示しない", tag = "ai-promo-never") {

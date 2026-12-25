@@ -180,9 +180,9 @@ private struct Threaded: View {
         let _ = look
         GeometryReader { room in
             ZStack(alignment: .topTrailing) {
-                if let at = talk.branch {
+                if let of = talk.branch {
                     C.overlay.tap("thread-shade", label: "閉じる") { talk.branch = nil }.ignoresSafeArea().transition(.opacity)
-                    ThreadPanel(m: m, thread: m.thread(talk, at, window), bot: bot) { talk.branch = nil }
+                    ThreadPanel(m: m, thread: m.thread(talk, of, window), bot: bot) { talk.branch = nil }
                         .frame(width: room.size.width * 0.86, height: room.size.height - s(4), alignment: .top)
                         .background(Touch { _ in dismissKeyboard() })
                         .pane(Round.sheet, thick: .sheet, inset: false)
@@ -246,8 +246,8 @@ private struct ThreadMark: View {
 
     var body: some View {
         let _ = look
-        let at = row.int("at")
-        let busy = m.talks.values.contains { $0.running && $0.thread == Branch(chat: talk.id, at: at) }
+        let of = talk.of(row)
+        let busy = m.talks.values.contains { $0.running && of.same($0.thread) }
         let kept = row.maybe("thread")
         if busy || kept != nil {
             HStack(spacing: s(1.5)) {
@@ -263,7 +263,7 @@ private struct ThreadMark: View {
             }
             .padding(.horizontal, s(1.5))
             .frame(height: u(28))
-            .press("thread:\(at)", label: "スレッドを開く", active: C.pressed, corner: Round.md) { talk.branch = at }
+            .press("thread:\(of.at)", label: "スレッドを開く", active: C.pressed, corner: Round.md) { talk.branch = of }
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
             .ink(nil)
             .environment(\.halo, nil)
@@ -615,7 +615,7 @@ private struct Tray: View {
     private func row(_ one: Record) -> some View {
         Apart(m: m, row: one) {
             let branch = m.talks.values.first { $0.id == one.chatID }?.thread
-            if let branch, branch.chat == talk.id { talk.branch = branch.at } else if let branch { m.openChat(bot.selfID, branch.chat) } else {
+            if let branch, branch.chat == talk.id { talk.branch = branch } else if let branch { m.openChat(bot.selfID, branch.chat) } else {
                 m.openChat(one.text("worker").isEmpty ? bot.selfID : one.text("worker"), one.chatID)
             }
         }
@@ -798,8 +798,8 @@ private struct History: View {
             .onChange(of: over) { if $0 { follow(reader, false) } }
             .onAppear { follow(reader, false) }
             .onChange(of: "\(talk.id).\(rows.count + extra).\(talk.steps.count).\(talk.reacted.count + (rows.last?.rows("reactions").count ?? 0))") { _ in follow(reader, true) }
-            .onChange(of: talk.editing) { at in
-                guard let at, let place = talk.history.firstIndex(where: { $0.text("kind") == "me" && $0.int("at", -1) == at }) else { return }
+            .onChange(of: talk.editing) { of in
+                guard let of, let place = talk.history.firstIndex(where: { $0.text("kind") == "me" && of.same(talk.of($0)) }) else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { show(reader, place) }
             }
             .overlay(alignment: .bottom) {
@@ -836,8 +836,9 @@ private struct History: View {
     }
 
     private func jump(_ reader: ScrollViewProxy, _ wait: Double = 0.06) {
+        let lifts = spot.lifts
         DispatchQueue.main.async { settle(reader) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { settle(reader) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if spot.lifts == lifts { settle(reader) } }
     }
 
     private func settle(_ reader: ScrollViewProxy) {
@@ -861,7 +862,7 @@ private struct History: View {
         case "note": Noted(text: row.text("text"))
         case "tools": Tools(talk: talk, row: row)
         case let kind where Turned.kinds.contains(kind): Turned(m: m, talk: talk, bot: bot, row: row)
-        case "me" where talk.editing == row.int("at", -1): Rewriting(talk: talk, row: row, wide: wide)
+        case "me" where talk.of(row).same(talk.editing): Rewriting(talk: talk, row: row, wide: wide)
         case "me": Said(m: m, talk: talk, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable()
         default: Said(m: m, talk: talk, row: row, mark: mark, coat: theirs, mine: false, wide: wide).equatable()
         }
@@ -880,7 +881,7 @@ private struct History: View {
         VStack(alignment: .trailing, spacing: s(1)) {
             if !row.rows("files").isEmpty { SentFiles(m: m, talk: talk, at: nil, rows: row.rows("files")) }
             if !row.text("text").isEmpty { Said(m: m, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable() }
-            if let wait { Waiting(wait: wait, open: { talk.branch = wait.int("thread") }) { talk.waiting(row, $0) } }
+            if let wait { Waiting(wait: wait, open: { talk.branch = talk.branchAt(wait.int("thread")) }) { talk.waiting(row, $0) } }
         }
     }
 
@@ -980,7 +981,7 @@ private struct Rewriting: View {
             HStack(spacing: s(1)) {
                 Orb("x", "取り消す", tag: "rewrite-cancel") { talk.editing = nil }
                 Orb("check", "書き直す", fill: C.primaryFill, line: .clear, tint: C.primaryText, enabled: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, tag: "rewrite-done") {
-                    talk.rewrite(row.int("at"), text)
+                    talk.rewrite(talk.of(row), text)
                 }
             }
         }
@@ -1057,7 +1058,7 @@ private struct Said: View {
     }
 
     private func react(_ emoji: String) {
-        if row.has("at") { talk?.react(row.int("at"), emoji) }
+        if let talk, row.has("at") { talk.react(talk.of(row), emoji) }
     }
 
     private var bubble: some View {
@@ -1092,8 +1093,8 @@ private struct Said: View {
                 }
             }
         }
-        let edit = Choice("編集", "pencil") { talk?.editing = row.int("at") }
-        let branch = talk?.thread == nil && row.has("at") ? [Choice("スレッド", "messages-square") { talk?.branch = row.int("at") }] : []
+        let edit = Choice("編集", "pencil") { talk?.editing = talk?.of(row) }
+        let branch = talk?.thread == nil && row.has("at") ? [Choice("スレッド", "messages-square") { talk?.branch = talk?.of(row) }] : []
         let writes = m.writes && talk != nil && row.has("at")
         m.layers.menu(rect, (writes ? [add] : []) + (writes && mine && row.text("from").isEmpty ? [edit] : []) + branch + items, .free)
     }
@@ -1420,13 +1421,13 @@ private struct Caret: View {
     private let label: String
     private let tag: String
     private let tip: String
-    private let mark: String
+    private let mark: Badged?
     private let spoken: String
     private let busy: Bool
     private let place: (CGRect) -> Void
     @Environment(\.look) private var look
 
-    init(_ label: String, _ tag: String, _ tip: String, mark: String = "", spoken: String? = nil, busy: Bool = false, place: @escaping (CGRect) -> Void) {
+    init(_ label: String, _ tag: String, _ tip: String, mark: Badged? = nil, spoken: String? = nil, busy: Bool = false, place: @escaping (CGRect) -> Void) {
         self.label = label
         self.tag = tag
         self.tip = tip
@@ -1441,7 +1442,7 @@ private struct Caret: View {
         Limit(max: 220) {
             HStack(spacing: s(1)) {
                 Txt(label, color: C.secondaryText, lines: 1, leading: 1.25)
-                if !mark.isEmpty { Mark(mark, "") }
+                if let mark { Mark(mark, named: Mark.roomy).accessibilityHidden(true) }
                 if busy { Spinner(rem(0.875)) } else { Icon("chevron-down", size: rem(0.875), tint: C.secondaryText.opacity(0.75)) }
             }
             .padding(.horizontal, Capped.words(u(28)))
@@ -1517,8 +1518,7 @@ struct PickRow: View {
     let label: String
     let on: Bool
     var hint = ""
-    var badge = ""
-    var mark = ""
+    var mark: Badged?
     let run: () -> Void
     @Environment(\.look) private var look
 
@@ -1528,7 +1528,7 @@ struct PickRow: View {
             ZStack { if on { Icon("check", size: rem(1)) } }.frame(width: rem(1))
             Txt(label, lines: 1).wide().layoutPriority(1)
             if !hint.isEmpty { Limit(max: u(120)) { Quiet(hint, lines: 1) } }
-            if !mark.isEmpty { Mark(mark, badge) }
+            if let mark { Mark(mark) }
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
         .press(tag, base: on ? C.accent : .clear, active: C.pressed, corner: Round.md, on: on, run: run)
@@ -1629,7 +1629,7 @@ struct ServicePick: View {
             ForEach(m.shelved(rows)) { family in
                 Heading(family.id)
                 ForEach(family.rows, id: \.selfID) { row in
-                    PickRow(tag: "service:\(row.selfID)", label: m.called(row), on: row.selfID == on, badge: row.text("badge"), mark: row.text("mark")) { pick(row.selfID) }
+                    PickRow(tag: "service:\(row.selfID)", label: m.called(row), on: row.selfID == on, mark: Badged(row)) { pick(row.selfID) }
                 }
             }
             if rows.isEmpty { Quiet("見つかりません", size: Size.SM).padding(s(2)) }

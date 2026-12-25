@@ -690,6 +690,7 @@ pub struct AiPane {
     reacting: Option<usize>,
     react_query: Entity<InputState>,
     editing: Option<usize>,
+    held_message: Option<ai::ThreadOf>,
     edit_input: Entity<TextareaState>,
     input: Entity<TextareaState>,
     pub settings: Entity<crate::ai_settings::AiSettings>,
@@ -732,6 +733,7 @@ pub struct AiPane {
     chat_bar: Entity<crate::scroll::Bar>,
     tab_scroll: ScrollHandle,
     tab_area: std::rc::Rc<std::cell::Cell<Pixels>>,
+    pills_named: bool,
     tab_shown: std::cell::Cell<Option<Option<u64>>>,
     group_edit: Option<GroupEdit>,
     shell_scroll: UniformListScrollHandle,
@@ -1206,6 +1208,7 @@ impl AiPane {
             reacting: None,
             react_query,
             editing: None,
+            held_message: None,
             edit_input,
             open_tools: std::collections::HashSet::new(),
             talk: None,
@@ -1231,6 +1234,7 @@ impl AiPane {
             chat_bar,
             tab_scroll: ScrollHandle::new(),
             tab_area: Default::default(),
+            pills_named: true,
             tab_shown: std::cell::Cell::new(None),
             group_edit: None,
             shell_scroll: UniformListScrollHandle::new(),
@@ -1290,16 +1294,15 @@ impl AiPane {
         let (of, bot) = {
             let s = self.session.read(cx);
             (
-                ai::ThreadOf {
-                    chat: s.chat_id().to_owned(),
-                    at,
-                },
+                ai::ThreadOf::new(s.chat_id(), at),
                 s.current_bot(cx).ok().map(|b| b.id),
             )
         };
-        let shown = self
-            .branch()
-            .is_some_and(|b| b.read(cx).session.read(cx).thread.as_ref() == Some(&of));
+        let shown = self.branch().is_some_and(|b| {
+            ai::shared(cx)
+                .read(cx)
+                .is_thread_of(&b.read(cx).session, &of, cx)
+        });
         if shown {
             return;
         }
@@ -1628,6 +1631,7 @@ impl AiPane {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.follow_held_message(cx);
         self.drop_stale_branch(cx);
         self.sync_branch_marks(cx);
         self.stream_seen = self.feed_stream(cx);
@@ -2479,8 +2483,33 @@ impl AiPane {
         }
     }
 
+    fn hold_message(&mut self, ix: usize, cx: &App) {
+        let of = ai::ThreadOf::new(self.session.read(cx).chat_id(), ix);
+        self.held_message = Some(ai::shared(cx).read(cx).seated(&of, cx));
+    }
+
+    fn follow_held_message(&mut self, cx: &App) {
+        let Some(held) = self.held_message.take() else {
+            return;
+        };
+        if self.editing.is_none() && self.reacting.is_none() {
+            return;
+        }
+        if held.chat != self.session.read(cx).chat_id() {
+            return;
+        }
+        let now = ai::shared(cx).read(cx).seated(&held, cx);
+        for open in [&mut self.editing, &mut self.reacting] {
+            if *open == Some(held.at) {
+                *open = Some(now.at);
+            }
+        }
+        self.held_message = Some(now);
+    }
+
     fn open_reactions(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.reacting = Some(ix);
+        self.hold_message(ix, cx);
         self.react_query
             .update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
@@ -2513,6 +2542,7 @@ impl AiPane {
         };
         let text = text.to_string();
         self.editing = Some(ix);
+        self.hold_message(ix, cx);
         self.reacting = None;
         self.edit_input.update(cx, |s, cx| {
             let end = text.len();
@@ -4483,15 +4513,12 @@ impl AiPane {
                         })
                         .on_click(move |_, window, cx| {
                             let _ = pane.update(cx, |this, cx| {
-                                let of = ai::ThreadOf {
-                                    chat: this.session.read(cx).chat_id().to_owned(),
-                                    at: ix,
-                                };
-                                let threaded = ai::shared(cx)
-                                    .read(cx)
+                                let of = ai::ThreadOf::new(this.session.read(cx).chat_id(), ix);
+                                let shared = ai::shared(cx).read(cx);
+                                let threaded = shared
                                     .parallel
                                     .iter()
-                                    .any(|p| p.session.read(cx).thread.as_ref() == Some(&of));
+                                    .any(|p| shared.is_thread_of(&p.session, &of, cx));
                                 if threaded {
                                     this.open_branch(ix, window, cx);
                                 } else {
@@ -5211,6 +5238,7 @@ impl AiPane {
                 .tooltip(tip)
                 .tooltip_placement(Placement::Right)
         };
+        let named = self.pills_named;
         let mut pills = Vec::new();
         let usage_key = session.key.clone();
         let agent_profile = session.agent_profile.clone();
@@ -5247,10 +5275,12 @@ impl AiPane {
                     .h(px(28.))
                     .px_1p5()
                     .accessibility_label(provider.full_label())
-                    .child(crate::ai_pick::service_name(provider, cx))
+                    .child(crate::ai_pick::service_name(provider, named))
                     .dropdown_caret(true)
-                    .tooltip(provider.full_label())
-                    .tooltip_placement(Placement::Right),
+                    .when(!named, |b| {
+                        b.tooltip(provider.full_label())
+                            .tooltip_placement(Placement::Right)
+                    }),
             )
             .into_any_element(),
         );
@@ -6047,6 +6077,7 @@ impl AiPane {
         let error = session.error.clone().or(bot_error);
         let tray = self.render_tray(cx);
         let pills = self.render_pills(cx);
+        let pane = cx.entity();
         let attached = self.session.read(cx).attached.clone();
         let files = self.session.read(cx).files.clone();
         let files_loading = self.session.read(cx).files_loading();
@@ -6440,17 +6471,38 @@ impl AiPane {
                     )
                     .child(
                         row()
+                            .id("ai-pills")
+                            .relative()
                             .pt_2p5()
                             .gap_0p5()
                             .min_w_0()
                             .flex_wrap()
-                            .children(pills),
+                            .child(
+                                canvas(
+                                    move |bounds, _, cx| {
+                                        let named =
+                                            crate::ai_pick::pill_names_fit(bounds.size.width);
+                                        pane.update(cx, |this, cx| {
+                                            if this.pills_named != named {
+                                                this.pills_named = named;
+                                                cx.notify();
+                                            }
+                                        });
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
+                            .children(pills)
+                            .test_support(),
                     ),
             );
         let threaded = self.session.read(cx).thread.clone();
         let root = threaded.as_ref().and_then(|of| {
             let host = self.branch_host.as_ref()?.upgrade()?;
-            let text = match host.read(cx).session.read(cx).items.get(of.at)? {
+            let at = ai::shared(cx).read(cx).seated(of, cx).at;
+            let text = match host.read(cx).session.read(cx).items.get(at)? {
                 Item::User(text) | Item::Assistant(text) => text.clone(),
                 _ => return None,
             };
