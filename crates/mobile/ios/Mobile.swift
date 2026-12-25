@@ -1076,6 +1076,14 @@ private let earlierKeys: [String: String] = [
         }
         top.present(page, animated: true)
     }
+
+    func dismiss(_ page: UIViewController?) {
+        guard let page else { return }
+        guard page.isBeingPresented, let opening = page.transitionCoordinator else { return page.dismiss(animated: true) }
+        opening.animate(alongsideTransition: nil) { _ in
+            DispatchQueue.main.async { page.dismiss(animated: true) }
+        }
+    }
 }
 
 func safeName(_ name: String) -> String {
