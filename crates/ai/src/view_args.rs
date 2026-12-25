@@ -1,8 +1,9 @@
 use malakt_core::{
+    columns::{Column, TableColumn, COLUMN_MAX, COLUMN_MIN},
     view::{AssigneeFilter, ListQuery, Priority, Sort, Tab, TimeFilter},
     Status,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 
 pub const SORTS: [(&str, Sort); 12] = [
     ("due", Sort::Due),
@@ -17,6 +18,18 @@ pub const SORTS: [(&str, Sort); 12] = [
     ("last_comment", Sort::LastComment),
     ("comments", Sort::Comments),
     ("manual", Sort::Manual),
+];
+
+pub const COLUMNS: [(&str, Column); 9] = [
+    ("status", Column::Status),
+    ("priority", Column::Priority),
+    ("assignee", Column::Assignee),
+    ("due", Column::Due),
+    ("updated", Column::Updated),
+    ("last_comment", Column::LastComment),
+    ("comments", Column::Comments),
+    ("estimate", Column::Estimate),
+    ("elapsed", Column::Elapsed),
 ];
 
 pub const TIME_FILTERS: [(&str, TimeFilter); 3] = [
@@ -64,6 +77,79 @@ pub fn bool_arg(args: &Value, key: &str) -> Result<Option<bool>, String> {
         Some(Value::Bool(b)) => Ok(Some(*b)),
         Some(other) => Err(format!("{key} が正しくありません: {other}")),
     }
+}
+
+pub fn width_arg(
+    args: &Value,
+    key: &str,
+    min: f32,
+    max: f32,
+) -> Result<Option<Option<f32>>, String> {
+    match args.get(key) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(v) => {
+            let n = v
+                .as_f64()
+                .ok_or_else(|| format!("{key} が正しくありません: {v}"))?
+                as f32;
+            if !(min..=max).contains(&n) {
+                return Err(format!("{key} は {min}〜{max} です: {n}"));
+            }
+            Ok(Some(Some(n.round())))
+        }
+    }
+}
+
+pub fn arrange_columns(columns: &mut [TableColumn], args: &Value) -> Result<(), String> {
+    if let Some(list) = args.get("columns") {
+        let list = list.as_array().ok_or("columns が正しくありません")?;
+        for item in list {
+            let key = item
+                .get("column")
+                .and_then(Value::as_str)
+                .ok_or("column が必要です")?;
+            let column = parse_in(&COLUMNS, key, "column")?;
+            let width = width_arg(item, "width", COLUMN_MIN, COLUMN_MAX)?;
+            let shown = bool_arg(item, "shown")?;
+            let c = columns
+                .iter_mut()
+                .find(|c| c.column == column)
+                .ok_or_else(|| format!("列がありません: {key}"))?;
+            if let Some(shown) = shown {
+                c.hidden = !shown;
+            }
+            if let Some(width) = width {
+                c.width = width.unwrap_or_else(|| column.default_width());
+            }
+        }
+    }
+    if let Some(order) = args.get("order") {
+        let order = order.as_array().ok_or("order が正しくありません")?;
+        let mut wanted = Vec::new();
+        for key in order {
+            let key = key.as_str().ok_or("order が正しくありません")?;
+            let column = parse_in(&COLUMNS, key, "order")?;
+            if !wanted.contains(&column) {
+                wanted.push(column);
+            }
+        }
+        columns.sort_by_key(|c| {
+            wanted
+                .iter()
+                .position(|w| *w == c.column)
+                .unwrap_or(wanted.len())
+        });
+    }
+    Ok(())
+}
+
+pub fn columns_json(columns: &[TableColumn]) -> Value {
+    let rows = columns.iter().map(|c| {
+        json!({"column": key_of(&COLUMNS, c.column), "label": c.column.label(),
+            "shown": !c.hidden, "width": c.width})
+    });
+    rows.collect()
 }
 
 pub fn arrange_list(

@@ -17,7 +17,6 @@ const FOR_WINDOWS_AND_PANES_OF_THE_PC: &[&str] = &[
     "apply_layout",
     "set_appearance.overlay",
     "terminal.group",
-    "set_columns",
 ];
 
 const CHOSEN_IN_THE_SETTINGS_OF_THE_PHONE: &[&str] = &["terminal.shell"];
