@@ -46,14 +46,36 @@ fn read(s: &Store) -> Result<Values> {
     Ok(result)
 }
 
-fn selected(current: &Values) -> Option<&'static Theme> {
-    THEMES.iter().find(|theme| {
-        let expected = themed(theme);
-        KEYS.iter().all(|&key| {
-            (theme.scene.is_none() && matches!(key, "scene.clear" | "scene.blur"))
-                || current.get(key) == expected.get(key)
-        })
+fn worn(s: &Store) -> Result<Preset> {
+    let text = |key: &str| s.setting(key);
+    let color = |i: usize| -> Result<Option<Color>> {
+        Ok(text(COLORS[i].1)?.as_deref().and_then(Color::parse))
+    };
+    Ok(Preset {
+        name: String::new(),
+        mode: Some(Mode::from_key(&text(settings::MODE)?.unwrap_or_default())),
+        scene: Scene::from_key(&text(settings::SCENE)?.unwrap_or_default()),
+        look: Look {
+            fonts: s.fonts()?,
+            accent: color(0)?,
+            light: color(1)?,
+            dark: color(2)?,
+        },
+        clear: CLEAR.of(text(CLEAR.key)?.as_deref()),
+        blur: BLUR.of(text(BLUR.key)?.as_deref()),
+        cards: settings::CARDS.read(s)?,
+        floating: settings::FLOAT.read(s)?,
+        density: Density::from_key(text(settings::DENSITY)?.as_deref()),
+        feel: Feel::from_key(text(settings::FEEL)?.as_deref()),
     })
+}
+
+fn selected(now: &Preset) -> Option<&'static Theme> {
+    let stock = Preset::recommended_with(&now.look.fonts);
+    let mut themes = THEMES.iter().zip(&stock);
+    themes
+        .find(|(_, theme)| theme.same_look(now))
+        .map(|(theme, _)| theme)
 }
 
 fn palette(data: &Values) -> Value {
@@ -77,7 +99,7 @@ fn palette(data: &Values) -> Value {
 
 pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     let current = read(s)?;
-    let active = selected(&current);
+    let active = selected(&worn(s)?);
     let value =
         |key: &str, default: &str| current.get(key).cloned().unwrap_or_else(|| default.into());
     let choices = |list: &[(&str, &str)]| {
@@ -336,4 +358,27 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         s.set_setting("mobile.columns", (value == "three").then_some("3"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stock_theme_is_chosen_until_its_font_or_density_changes() {
+        let mut s = Store::open_in_memory().unwrap();
+        let chosen = |s: &Store| selected(&worn(s).unwrap()).map(|theme| theme.id);
+        for theme in THEMES {
+            crate::native::change_settings(&mut s, "preset", theme.id.into()).unwrap();
+            assert_eq!(chosen(&s), Some(theme.id));
+        }
+        let first = THEMES[0].id;
+        crate::native::change_settings(&mut s, "preset", first.into()).unwrap();
+        s.set_fonts(&["r7qk2m".into()]).unwrap();
+        assert_eq!(chosen(&s), None);
+        s.set_fonts(&[]).unwrap();
+        assert_eq!(chosen(&s), Some(first));
+        s.set_setting(settings::DENSITY, Some("roomy")).unwrap();
+        assert_eq!(chosen(&s), None);
+    }
 }
