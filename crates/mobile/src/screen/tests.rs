@@ -1257,6 +1257,25 @@ fn a_sweep_tells_once_about_the_task_whose_time_has_come() {
 }
 
 #[test]
+fn a_notice_older_than_the_list_is_found_by_its_id() {
+    let mut s = store();
+    let mut told = Vec::new();
+    for n in 0..201 {
+        let text = format!("t4hz9w{n}");
+        s.add_bot_check_in_notice(&text, "", "w9tz4bnc", &text)
+            .unwrap();
+        told.extend(s.take_notices().unwrap());
+    }
+    let listed = see(&mut s, json!({"view":"notices"}));
+    let ids = texts(&listed["rows"], "id");
+    let older = told.iter().find(|n| !ids.contains(&n.id)).unwrap();
+    let shown = see(&mut s, json!({"view":"notices","id":older.id}));
+    assert_eq!(texts(&shown["rows"], "id"), [older.id.as_str()]);
+    assert_eq!(shown["rows"][0]["text"], older.headline());
+    assert!(shown["rows"][0]["go"].is_object());
+}
+
+#[test]
 fn reading_the_reports_leaves_a_due_notice_unread() {
     let mut s = store();
     let draft = TaskDraft {
