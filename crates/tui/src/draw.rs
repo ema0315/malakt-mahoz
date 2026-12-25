@@ -548,12 +548,14 @@ fn tasks(
         Span::styled(name.to_owned(), style)
     };
     let mut line = vec![
-        tab("未完了", !list.closed),
+        tab("未完了", list.query.tab == view::Tab::Open),
         Span::raw("  "),
-        tab("完了", list.closed),
+        tab("完了", list.query.tab == view::Tab::Closed),
+        Span::raw("  "),
+        tab("担当外", list.query.tab == view::Tab::Others),
     ];
-    if !list.query.is_empty() {
-        line.push(Span::styled(format!("  検索: {}", list.query), ink(GOLD)));
+    if !list.query.q.is_empty() {
+        line.push(Span::styled(format!("  検索: {}", list.query.q), ink(GOLD)));
     }
     put(frame, head, Line::from(line));
     if list.typing != Typing::None {
@@ -1047,7 +1049,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("Enter", "詳細"),
                 ("/", "検索"),
                 ("o", "アプリで開く"),
-                ("Tab", "未完了・完了"),
+                ("Tab", "未完了・完了・担当外"),
             ],
             Some(Pane::Bot { link: Some(_), .. }) => &[
                 ("Enter", "リンクを開く"),

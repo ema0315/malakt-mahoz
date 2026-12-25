@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use malakt_core::{door, home, lock, Store};
+use malakt_core::prefs::TaskPref;
+use malakt_core::{door, home, lock, Store, TaskDefaults, TaskFilter};
 use malakt_term::{style, Action, Button, Key, Options, Terminal};
 use serde_json::{json, Value};
 
@@ -444,12 +445,9 @@ fn the_ai_settings_are_those_of_the_bot_talked_to_last() {
         &bot.id: {"provider": "claude", "model": "k3v8x1", "effort": "high"},
         "b5": {"provider": "openai", "model": "w5t2n6", "effort": "low"},
     });
-    let save = |store: &mut Store, value: &Value| {
-        store
-            .set_setting("ai.bot.ai", Some(&value.to_string()))
-            .unwrap();
-    };
-    save(&mut store, &own);
+    store
+        .set_setting("ai.bot.ai", Some(&own.to_string()))
+        .unwrap();
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
@@ -470,4 +468,46 @@ fn the_ai_settings_are_those_of_the_bot_talked_to_last() {
     let saved: Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved[&bot.id]["model"], "m9z4q");
     assert_eq!(saved["b5"], own["b5"]);
+}
+
+#[test]
+fn a_task_added_here_takes_the_workspace_defaults_and_shows_in_its_tab() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let space = store.create_workspace(None, "w5r8k").unwrap();
+    let who = store.create_person("n2f7d", false).unwrap();
+    store
+        .set_task_defaults(&TaskDefaults {
+            workspace_id: space.id.clone(),
+            assignee_ids: vec![who.id.clone()],
+            priority: Some(1),
+            ..TaskDefaults::default()
+        })
+        .unwrap();
+    store
+        .set_task_pref(&TaskPref::Workspace(Some(space.id.clone())))
+        .unwrap();
+    assert!(desk.run(&["add", "g6p1s"]));
+    let terminal = desk.open();
+    wait(&terminal, "一覧が出る", |s| s.contains("担当外"));
+    press(&terminal, &["a", "z4m9c", "\r"]);
+    wait(&terminal, "担当外のタブに出る", |s| {
+        s.contains("z4m9c") && s.contains("g6p1s")
+    });
+    let tasks = store.tasks(&*space.id, &TaskFilter::default()).unwrap();
+    assert_eq!(tasks.len(), 2);
+    for task in &tasks {
+        assert_eq!(task.assignee_ids, std::slice::from_ref(&who.id));
+        assert_eq!(task.priority, 1);
+    }
+    store.add_comment(&tasks[0].id, None, "y7b3t").unwrap();
+    press(&terminal, &["/", "y7b3t"]);
+    let (hit, other) = (tasks[0].title.clone(), tasks[1].title.clone());
+    wait(&terminal, "コメントの言葉で絞る", |s| {
+        s.contains(&hit) && !s.contains(&other)
+    });
+    press(&terminal, &["\x1b", "\t"]);
+    wait(&terminal, "未完了のタブに戻る", |s| {
+        !s.contains(&hit)
+    });
 }
