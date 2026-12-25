@@ -1007,7 +1007,6 @@ impl App {
         let (name, _) = SETTINGS[*at];
         let provider = self.seat().provider;
         let bot = self.ai_bot().map_or(String::new(), |b| b.id.clone());
-        let bots = self.bots.clone();
         if let Some(open) = editor {
             match key.code {
                 KeyCode::Esc => *editor = None,
@@ -1015,7 +1014,7 @@ impl App {
                     let text = open.take();
                     let value = Some(text.trim()).filter(|t| !t.is_empty());
                     let done = self.write(|s| match name {
-                        "ai.model" => seat::choose_model(s, &bots, &bot, value),
+                        "ai.model" => seat::choose_model(s, &bot, value),
                         _ => s.set_setting(name, value),
                     });
                     self.note(done);
@@ -1060,7 +1059,7 @@ impl App {
                             OpenAi => Local,
                             _ => Claude,
                         };
-                        let done = self.write(|s| seat::choose_provider(s, &bots, &bot, next));
+                        let done = self.write(|s| seat::choose_provider(s, &bot, next));
                         self.note(done);
                         return;
                     }

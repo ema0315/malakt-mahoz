@@ -437,6 +437,12 @@ impl Seats {
         Ok(())
     }
 
+    pub fn forget_model(&mut self, store: &mut Store, provider: Provider) -> Result<(), String> {
+        put(store, &model_key(provider), None)?;
+        self.models.remove(provider.as_str());
+        Ok(())
+    }
+
     pub fn keep_effort(&mut self, provider: Provider, model: &str, effort: Effort) {
         let key = effort_key(provider, model);
         if effort == Effort::Default {
@@ -536,8 +542,7 @@ impl Seats {
     }
 
     pub fn forget_service(&mut self, store: &mut Store, provider: Provider) -> Result<(), String> {
-        put(store, &model_key(provider), None)?;
-        self.models.remove(provider.as_str());
+        self.forget_model(store, provider)?;
         for (key, choices) in [(BOTS, &mut self.bots), (ROUTINES, &mut self.routines)] {
             let mut kept = choices.clone();
             kept.retain(|_, c| c.provider != provider.as_str());

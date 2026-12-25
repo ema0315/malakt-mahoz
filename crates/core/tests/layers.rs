@@ -67,11 +67,7 @@ const CHATS: Rule = Rule {
         "THREADS_SETTING",
         "chat_key(",
     ],
-    allowed: &[
-        ("crates/app/src/ai.rs", 30),
-        ("crates/tui/src/app.rs", 2),
-        ("crates/tui/src/bot.rs", 5),
-    ],
+    allowed: &[("crates/app/src/ai.rs", 20)],
 };
 
 const PHONE: Rule = Rule {
