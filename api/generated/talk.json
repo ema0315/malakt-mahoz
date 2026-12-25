@@ -277,7 +277,7 @@
     },
     {
       "name": "decide",
-      "description": "道具の確認に答える。もう終わった確認なら失敗する。",
+      "description": "ツールの確認に答える。もう終わった確認なら失敗する。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -520,7 +520,7 @@
                       "state"
                     ]
                   },
-                  "description": "使った道具"
+                  "description": "使ったツール"
                 },
                 "wait": {
                   "type": "object",
