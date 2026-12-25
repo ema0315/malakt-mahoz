@@ -6492,6 +6492,7 @@ dependencies = [
  "malakt-ai",
  "malakt-caldav",
  "malakt-core",
+ "malakt-plugins",
  "p12-keystore",
  "polling",
  "regex",
@@ -6531,6 +6532,7 @@ version = "0.1.0"
 dependencies = [
  "dirs 5.0.1",
  "extism",
+ "malakt-core",
  "serde",
  "serde_json",
  "sha2 0.10.9",

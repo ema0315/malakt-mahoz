@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use malakt_ai::keys::KeyStore;
 use malakt_core::folders::Home;
 use malakt_core::Store;
-use malakt_mobile::plugins::{Shelf, ShelfChange};
+use malakt_plugins::{Plugins, ShelfChange};
 
 use super::{shelf, Note, Remote};
 use crate::artifact_net::PASSWORD_WHAT;
@@ -77,8 +77,8 @@ impl Ties for Tied {
         homes.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    fn shelf(&self, store: &Store) -> Result<Shelf, String> {
-        shelf::shelf(store)
+    fn shelf(&self, store: &Store) -> Result<Plugins, String> {
+        crate::plugins::load(store).opened()
     }
 
     fn change_shelf(&self, store: &mut Store, change: ShelfChange) -> Result<(), String> {

@@ -6,14 +6,13 @@ mod gh;
 pub mod link;
 pub mod studio;
 
-#[path = "../../plugins/src/manifest.rs"]
-pub mod manifest;
 pub mod mcp;
 mod native;
 pub mod page;
 pub mod pair;
 pub mod pc;
 pub mod plugins;
+pub use malakt_plugins::manifest;
 mod programs;
 mod screen;
 #[cfg(all(unix, not(target_os = "ios")))]
@@ -134,6 +133,7 @@ impl Client {
         let _one_at_a_time = OPENING.lock().unwrap_or_else(|e| e.into_inner());
         let mut store = Store::open(path)?;
         store.ensure_self()?;
+        plugins::unpack_zips(&mut store);
         Ok(Self {
             store,
             stage: Stage::Idle,
