@@ -57,7 +57,6 @@ impl Release {
             repo: tempfile::tempdir().unwrap(),
             bin: tempfile::tempdir().unwrap(),
         };
-        fake_command(release.bin.path(), "date", "echo 202612");
         fake_command(
             release.bin.path(),
             "gh",
@@ -112,6 +111,7 @@ esac"#,
             .env("PATH", path_with(self.bin.path()))
             .env("GITHUB_REPOSITORY", "q7xk2mvp/zr8w3n")
             .env("FEATURES", "7")
+            .env("MALAKT_MONTH", "202612")
             .envs(env.iter().copied())
             .output()
             .unwrap();

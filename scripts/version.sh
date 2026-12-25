@@ -4,7 +4,7 @@ set -eu
 major=1
 feature=機能
 
-month() { TZ=JST-9 date +%Y%m; }
+month() { echo "${MALAKT_MONTH:-$(TZ=JST-9 date +%Y%m)}"; }
 last() {
   git ls-remote --tags origin |
     sed -nE 's#^[^[:space:]]+[[:space:]]+refs/tags/v([0-9]+\.[0-9]+\.[0-9]{8})$#\1#p' |
