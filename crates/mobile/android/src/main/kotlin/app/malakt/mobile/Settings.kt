@@ -62,7 +62,7 @@ private val broad = setOf(
 )
 private val gathered = setOf("AlertTimed", "AlertDate")
 private val folded = setOf("DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiUsageShell", "AiAgentShell", "AiCoordinator")
-private val fromPc = setOf("custom", "plan", "key")
+private val fromPc = setOf("custom", "server", "plan", "key")
 private val apple = setOf("reminders")
 
 fun Mobile.settings(section: String = "", about: String = "") {
@@ -446,7 +446,6 @@ private fun TextSetting(m: Mobile, row: JSONObject, modifier: Modifier) {
     var text by remember(value) { mutableStateOf(value) }
     val hint = when (row.text("id")) {
         "AppName" -> "Malakt Mahoz"
-        "AiServer" -> "http://"
         else -> row.text("hint").ifEmpty { "sh -lc" }
     }
     val save = { if (text != value) m.put(row, text.trim()) }

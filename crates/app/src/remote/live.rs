@@ -4,6 +4,7 @@ use std::time::Duration;
 use gpui_kit::*;
 use malakt_ai::chatgpt;
 use malakt_ai::keys::{self, KeyStore, Source};
+use malakt_ai::local;
 use malakt_ai::provider::Shape;
 use malakt_ai::Provider;
 use malakt_mobile::link::host::Line;
@@ -94,7 +95,14 @@ fn drawn(id: &str, session: &Session, cx: &App) -> Value {
             shells(session.agent_profile.as_deref(), &same, cx)
         }
         "AiCoordinator" => coordinator(ai::shared(cx).read(cx)),
-        "AiServer" => json!({"look": "text", "value": session.local_url}),
+        "AiServer" => {
+            let root = ai::shared(cx).read(cx);
+            json!({
+                "look": "server", "value": root.local_url, "busy": root.local_searching,
+                "fault": root.local_error.as_deref().filter(|_| !root.local_searching),
+                "servers": local::choices(&root.local_found, root.local_server.as_ref()),
+            })
+        }
         "AiAccount" => {
             let text = match ai::shared(cx).read(cx).github() {
                 GithubAccount::Login(login) => format!("@{login}"),
@@ -199,7 +207,10 @@ impl Remote {
         if let Err(why) = self.change(&ask["ask"], cx) {
             return line.answer(&ask, Err(why));
         }
-        let waiting = match ask["ask"]["key"] == "AiAccount" {
+        let waiting = match ["AiAccount", "AiServer"]
+            .iter()
+            .any(|id| ask["ask"]["key"] == *id)
+        {
             true => {
                 line.answer(&ask, Ok(json!({})));
                 None
@@ -253,7 +264,10 @@ impl Remote {
                 };
             }
             "AiAccount" => root.update(cx, |s, cx| s.read_github(cx)),
-            "AiServer" => root.update(cx, |s, cx| s.set_local_url(&value, cx)),
+            "AiServer" => root.update(cx, |s, cx| match local::normalize(&value) == s.local_url {
+                true => s.search_local(cx),
+                false => s.set_local_url(&value, cx),
+            }),
             "AiCoordinator" => root.update(cx, |s, cx| s.set_coordinator(picked, cx)),
             _ => {
                 let place = ask["id"].as_str().and_then(|id| id.split_once('/'));

@@ -250,7 +250,7 @@ enum Lane {
     Own,
 }
 
-const SLOW: [&str; 17] = [
+const SLOW: [&str; 18] = [
     "answer",
     "account",
     "acp",
@@ -261,6 +261,7 @@ const SLOW: [&str; 17] = [
     "console",
     "gh",
     "job",
+    "local_servers",
     "mcp",
     "models",
     "page_net",
