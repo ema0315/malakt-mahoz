@@ -3,6 +3,7 @@ use std::io::Write;
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{
@@ -12,8 +13,7 @@ use malakt_core::bots::AiBot;
 use malakt_core::folders::Home;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::{
-    door, home, lock, view, Comment, Person, Scope, Status, Store, Task, TaskDraft, TaskFilter,
-    Workspace,
+    door, home, lock, search, view, Comment, Person, Scope, Status, Store, Task, Workspace,
 };
 use malakt_term::keys::{Action as Press, Button};
 use malakt_term::Terminal;
@@ -28,7 +28,7 @@ use crate::dots::{Album, Grain};
 use crate::editor::Editor;
 use crate::head::{self, Head};
 use crate::wire::{self, Refusal, Sent};
-use crate::{draw, link, shell};
+use crate::{draw, link, shell, tasks};
 
 pub enum Msg {
     Join(u64, TcpStream, (u16, u16), f32),
@@ -78,10 +78,10 @@ pub enum Typing {
 
 pub struct TaskList {
     pub place: Place,
-    pub tasks: Vec<Task>,
+    pub tasks: Vec<Arc<Task>>,
     pub at: usize,
-    pub closed: bool,
-    pub query: String,
+    pub query: view::ListQuery,
+    index: search::Index,
     pub typing: Typing,
     pub editor: Editor,
     pub open: Option<(Task, Vec<Comment>)>,
@@ -811,7 +811,7 @@ impl App {
             match key.code {
                 KeyCode::Esc => {
                     if list.typing == Typing::Search {
-                        list.query.clear();
+                        list.query.q.clear();
                     }
                     list.editor.take();
                     list.typing = Typing::None;
@@ -820,7 +820,7 @@ impl App {
                 _ => {
                     edit(&mut list.editor, key);
                     if list.typing == Typing::Search {
-                        list.query = list.editor.text();
+                        list.query.q = list.editor.text();
                         list.at = 0;
                     }
                 }
@@ -844,12 +844,16 @@ impl App {
                 return;
             }
             KeyCode::Tab => {
-                list.closed = !list.closed;
+                list.query.tab = match list.query.tab {
+                    view::Tab::Open => view::Tab::Closed,
+                    view::Tab::Closed => view::Tab::Others,
+                    view::Tab::Others => view::Tab::Open,
+                };
                 list.at = 0;
             }
             KeyCode::Enter => {
                 if let Some(task) = list.tasks.get(list.at).cloned() {
-                    list.open = Some((task, Vec::new()));
+                    list.open = Some(((*task).clone(), Vec::new()));
                 }
             }
             KeyCode::Char(c @ (' ' | 's')) => {
@@ -863,7 +867,9 @@ impl App {
                 };
                 let me = self.me();
                 let id = task.id.clone();
-                let done = self.write(|s| s.set_status_as(&id, status, me.as_deref()));
+                let done = self
+                    .write(|s| s.set_status_as(&id, status, me.as_deref()))
+                    .map(|_| ());
                 self.note(done);
             }
             _ => {}
@@ -878,8 +884,8 @@ impl App {
     fn write<T>(
         &mut self,
         write: impl FnOnce(&mut Store) -> malakt_core::Result<T>,
-    ) -> malakt_core::Result<()> {
-        write(&mut self.store).map(|_| ())
+    ) -> malakt_core::Result<T> {
+        tasks::write(&mut self.store, write)
     }
 
     fn enter(&mut self, list: &mut TaskList) {
@@ -895,17 +901,23 @@ impl App {
                     return;
                 };
                 self.write(|s| s.add_comment(&id, me.as_deref(), &text))
+                    .map(|_| ())
             }
             _ => {
                 let place = match &list.place {
-                    Place::Workspace(id) => Some(id.clone()),
-                    _ => None,
+                    Place::Workspace(id) => Ok(Some(id.clone())),
+                    Place::Unfiled => Ok(None),
+                    Place::All => self.store.task_prefs().map(|p| p.workspace_id),
                 };
-                let mut draft = TaskDraft::titled(text.trim());
-                draft.assignee_ids = me.iter().cloned().collect();
-                self.write(|s| s.create_task(place.as_deref(), &draft))
+                place
+                    .and_then(|place| self.write(|s| tasks::add(s, place.as_deref(), text.trim())))
+                    .map(|task| list.query.tab = view::tab_of(&task, me.as_deref()))
             }
         };
+        if done.is_err() {
+            list.editor = Editor::with(&text);
+            list.typing = typing;
+        }
         self.note(done.and_then(|()| list.read(&self.store, me.as_deref())));
     }
 
@@ -1263,8 +1275,8 @@ impl TaskList {
             place,
             tasks: Vec::new(),
             at: 0,
-            closed: false,
-            query: String::new(),
+            query: view::ListQuery::default(),
+            index: search::Index::default(),
             typing: Typing::None,
             editor: Editor::default(),
             open: None,
@@ -1274,7 +1286,7 @@ impl TaskList {
     fn open_chosen(&mut self) {
         if let (Some((open, _)), Some(task)) = (&mut self.open, self.tasks.get(self.at)) {
             if open.id != task.id {
-                *open = task.clone();
+                *open = (**task).clone();
             }
         }
     }
@@ -1285,17 +1297,30 @@ impl TaskList {
             Place::Unfiled => Scope::Unfiled,
             Place::Workspace(id) => Scope::Workspace(id),
         };
-        let filter = TaskFilter {
-            include_descendants: true,
-            query: Some(self.query.clone()).filter(|q| !q.is_empty()),
-            ..TaskFilter::default()
+        let tasks = store.listed_tasks(scope)?;
+        let people = store.people()?;
+        let name = |id: &str| {
+            let person = people.iter().find(|p| p.id == id);
+            person.map_or_else(String::new, |p| p.name.clone())
         };
-        self.tasks = store.tasks(scope, &filter)?;
-        let closed = self.closed;
-        self.tasks
-            .retain(|t| (view::tab_of(t, me) == view::Tab::Open) != closed);
-        self.tasks
-            .sort_by_key(|t| (t.due.is_none(), t.due.clone(), t.position));
+        let texts = match self.query.q.trim() {
+            "" => None,
+            _ => Some(self.index.texts(
+                &tasks,
+                &store.inner_texts()?,
+                search::people_key(&people),
+                &name,
+            )),
+        };
+        let workspaces = store.workspaces()?;
+        let timing = view::Timing {
+            workspaces: &workspaces,
+            standard: store.time_basis_standard()?,
+            now: malakt_core::now_ms(),
+        };
+        let texts = texts.as_deref().map(Vec::as_slice);
+        let hits = view::apply_timed(&tasks, &self.query, me, &name, &timing, texts);
+        self.tasks = hits.into_iter().map(|i| tasks[i].clone()).collect();
         self.at = self.at.min(self.tasks.len().saturating_sub(1));
         if let Some((task, comments)) = &mut self.open {
             *comments = store.comments(&task.id)?;
