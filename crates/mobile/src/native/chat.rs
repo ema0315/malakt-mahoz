@@ -1131,12 +1131,15 @@ mod tests {
         let id = chat["id"].as_str().unwrap().to_owned();
         let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let open_gate = gate.clone();
+        let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reaching = reached.clone();
         let (asked, later) = std::sync::mpsc::channel();
         let asked = std::sync::Mutex::new(asked);
         host::played(&dir.path().join("h2m9xw"), move |_, body| {
             if body["messages"][0]["content"] == route::PROMPT {
                 return Ok("NEW".into());
             }
+            reaching.fetch_add(1, Ordering::SeqCst);
             if open_gate.load(Ordering::SeqCst) {
                 let sent = body["messages"].to_string();
                 asked.lock().unwrap().send(sent).unwrap();
@@ -1149,7 +1152,9 @@ mod tests {
         let run = sent_from_a_screen(&dir, &chat, values);
         until(&id, |news| news["running"] == true);
         steer(&id, "m9z4q", "名前はまだ無い。", &Value::Null).unwrap();
-        until(&id, |news| news["apart"] == json!([1]));
+        until(&id, |news| {
+            news["apart"] == json!([1]) && reached.load(Ordering::SeqCst) == 2
+        });
         waiting(&id, "m9z4q", "back").unwrap();
         let news = until(&id, |news| news["apart"] == json!([]));
         assert_eq!(news["rows"][0]["wait"]["text"], "送信待ち");
