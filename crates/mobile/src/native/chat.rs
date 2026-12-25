@@ -712,14 +712,12 @@ fn sent(
     use malakt_ai::provider::Wire;
     let destination = services::destination(v, payload)?;
     let url = destination.as_ref().map_or(url, |d| d.url.as_str());
-    let wire = destination.as_ref().map_or_else(
-        || match url {
-            CLAUDE => Wire::Messages,
-            crate::account::RESPONSES_URL => Wire::Responses,
-            _ => Wire::Chat,
-        },
-        |d| d.wire,
-    );
+    let wire = match (&destination, url) {
+        (Some(d), _) => d.wire,
+        (None, CLAUDE) => Wire::Messages,
+        (None, crate::account::RESPONSES_URL) => Wire::Responses,
+        (None, _) => Wire::Chat,
+    };
     let plan = destination.is_none() && wire == Wire::Responses;
     let streamed = plan || wire == Wire::Messages;
     let asked = payload;

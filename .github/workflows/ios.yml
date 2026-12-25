@@ -34,7 +34,7 @@ jobs:
           cache-on-failure: true
       - name: 取り消されたときはキャッシュを残さない
         run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"
-      - run: sh crates/mobile/ios/build.sh device
+      - run: sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh device
       - run: ditto -c -k --keepParent target/aarch64-apple-ios/Malakt.app Malakt-device.zip
       - uses: actions/upload-artifact@v6
         with:
@@ -69,11 +69,11 @@ jobs:
       - if: matrix.xcode
         run: echo "DEVELOPER_DIR=${{ matrix.xcode }}" >> "$GITHUB_ENV"
       - run: sudo mdutil -a -i off || true
-      - run: sh crates/mobile/ios/build.sh simulator
+      - run: sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh simulator
       - id: simulator_tests
         run: |
-          sh crates/mobile/ios/build.sh simulator-test
-          bash crates/mobile/ios/finger-test.sh ${{ matrix.ios }} build
+          sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh simulator-test
+          sh crates/mobile/ios/report.sh bash crates/mobile/ios/finger-test.sh ${{ matrix.ios }} build
       - run: ditto -c -k --keepParent target/ios-simulator/Malakt.app Malakt.zip
       - uses: actions/upload-artifact@v6
         with:

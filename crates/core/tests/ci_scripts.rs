@@ -519,6 +519,22 @@ esac"#,
     std::fs::read_to_string(&log).unwrap()
 }
 
+#[cfg(unix)]
+#[test]
+fn a_phone_build_that_fails_reports_its_errors_on_the_run() {
+    let build = "echo 'q7xk2m.swift:3:5: error: k92cvb'; echo 'w5hk8d'; exit 4";
+    let ran = clean("sh")
+        .arg(script("../crates/mobile/ios/report.sh"))
+        .args(["sh", "-c", build])
+        .output()
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(4));
+    assert_eq!(
+        String::from_utf8(ran.stdout).unwrap(),
+        "q7xk2m.swift:3:5: error: k92cvb\nw5hk8d\n::error::q7xk2m.swift:3:5: error: k92cvb\n"
+    );
+}
+
 #[test]
 fn a_job_that_got_no_mac_runs_again() {
     assert_eq!(

@@ -278,7 +278,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         .chain([(last, ("設定".into(), String::new(), Some(Go::Settings)))])
         .map(|(y, (line, note, go))| {
             let area = row(inner, y);
-            let on = go.as_ref().is_some_and(&shown);
+            let on = go.as_ref().is_some_and(shown);
             if on {
                 frame.render_widget(Block::new().style(Style::new().bg(RAISED)), area);
             }
