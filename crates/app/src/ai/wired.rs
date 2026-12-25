@@ -646,6 +646,16 @@ impl Line for Wired {
         if let Some(cli) = Cli::of(self.provider) {
             return self.ask_cli(cli, body, on_text);
         }
+        if self.lacks().contains(&Lack::Tools) && self.desk.apart(&self.chat) {
+            let model = self.model.clone();
+            let label = self.ask(async move |live, _, cx| {
+                live.read_with(cx, |s, _| s.model_label(&model))
+                    .map_err(gone)
+            })?;
+            return Err(format!(
+                "{label} はツールを使えないモデルなので、タスクを読み書きできません。ツールを使えるモデルを「設定」で選んでください"
+            ));
+        }
         let ticket = match crate::warm::key(&endpoint.url, body) {
             Some(key) => self.ask(async move |_, config, cx| {
                 Ok(Session::wait_warm(&config.warming, key, cx).await)
@@ -713,6 +723,9 @@ impl Line for Wired {
     }
 
     fn lack_notice(&self, lack: Lack) -> Option<String> {
+        if self.desk.apart(&self.chat) {
+            return None;
+        }
         let model = self.model.clone();
         let notice = self.ask(async move |live, _, cx| {
             live.update(cx, |s, _| {
