@@ -200,6 +200,29 @@ private let earlierKeys: [String: String] = [
         values.text("provider") == "chatgpt" && values.text("endpoint") == planEndpoint && values.text("token").isEmpty
     }
 
+    private func plans(_ request: Record) -> Bool {
+        ["answer", "ask", "route", "arrange", "job", "models", "usage"].contains(request.text("action")) && unpaid(request.obj("values"))
+    }
+
+    private func bots(_ request: Record) -> Record {
+        request.text("action") == "job" ? ((try? parsed(request.obj("values").text("bots"))) ?? [:]) : [:]
+    }
+
+    private func planning(_ request: Record) -> [String] {
+        let bots = self.bots(request)
+        return bots.keys.filter { unpaid(bots.obj($0)) }
+    }
+
+    func signed(_ request: Record, _ token: String) -> Record {
+        var filled = request.obj("values")
+        if plans(request) { filled["token"] = token }
+        let (bots, planning) = (self.bots(request), self.planning(request))
+        if !planning.isEmpty {
+            filled["bots"] = line(planning.reduce(into: bots) { $0[$1] = bots.obj($1).with(["token": token]) })
+        }
+        return request.with(["values": filled])
+    }
+
     private func renewed(_ target: String) async throws -> String {
         try await Mobile.renewal.pass {
             guard !locked, profile == target, let saved = try connections.plan(target) else { throw Failure("ChatGPT にサインインしていません") }
@@ -212,11 +235,8 @@ private let earlierKeys: [String: String] = [
 
     func send(_ request: Record, _ target: String? = nil) async throws -> Record {
         let target = target ?? profile
-        let values = request.obj("values")
-        let planned = ["answer", "ask", "route", "arrange", "job", "models", "usage"].contains(request.text("action")) && unpaid(values)
-        let bots: Record = request.text("action") == "job" ? ((try? parsed(values.text("bots"))) ?? [:]) : [:]
-        let planning = bots.keys.filter { unpaid(bots.obj($0)) }
-        guard planned || !planning.isEmpty else {
+        let planned = plans(request)
+        guard planned || !planning(request).isEmpty else {
             let reply = try await call(request, target)
             if let account = reply["github"] as? Record { try github.keep(account, target) }
             return reply
@@ -228,11 +248,7 @@ private let earlierKeys: [String: String] = [
             return try await call(request, target)
         }
         guard !locked, profile == target else { throw CancellationError() }
-        var filled = planned ? values.with(["token": token]) : values
-        if !planning.isEmpty {
-            filled["bots"] = line(planning.reduce(into: bots) { $0[$1] = bots.obj($1).with(["token": token]) })
-        }
-        return try await call(request.with(["values": filled]), target)
+        return try await call(signed(request, token), target)
     }
 
     func read(_ ask: Record) async throws -> Record { try await call(ask, profile) }
