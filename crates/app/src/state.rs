@@ -625,9 +625,8 @@ pub struct MainView {
     pub visible: Rc<Vec<usize>>,
     pub rows: Rc<Vec<ListRow>>,
     pub homes: Vec<Option<usize>>,
-    filtered: Option<Filtered>,
+    listing: view::Listing,
     inner_texts: Option<malakt_core::search::InnerTexts>,
-    search: malakt_core::search::Index,
     pub row_sizes: [(Rc<Vec<Size<Pixels>>>, Pixels); 2],
     pub row_density: crate::theme::Rows,
     pub counts: view::Counts,
@@ -820,15 +819,6 @@ pub struct MainView {
     pub inputs: Inputs,
     pub forgotten: bool,
     _subscriptions: Vec<Subscription>,
-}
-
-struct Filtered {
-    tasks: malakt_core::Tasks,
-    query: ListQuery,
-    self_id: Option<String>,
-    counts: view::Counts,
-    hits: Vec<usize>,
-    texts: Option<Arc<Vec<Arc<str>>>>,
 }
 
 impl MainView {
@@ -1361,9 +1351,8 @@ impl MainView {
             rows: Rc::new(Vec::new()),
             homes: Vec::new(),
             row_sizes: Default::default(),
-            filtered: None,
+            listing: Default::default(),
             inner_texts: None,
-            search: Default::default(),
             row_density: Default::default(),
             counts: view::Counts::default(),
             due: Rc::new(Vec::new()),
@@ -1705,9 +1694,8 @@ impl MainView {
         self.visible = Rc::default();
         self.rows = Rc::default();
         self.homes = Vec::new();
-        self.filtered = None;
+        self.listing = Default::default();
         self.inner_texts = None;
-        self.search = Default::default();
         self.counts = Default::default();
         self.due = Rc::default();
         self.detail = None;
@@ -1759,11 +1747,7 @@ impl MainView {
             Nav::Unfiled => store.listed_tasks(Scope::Unfiled)?,
             Nav::Workspace(id) => store.listed_tasks(id.as_str())?,
         };
-        self.inner_texts = if self.searching() {
-            Some(store.inner_texts()?)
-        } else {
-            None
-        };
+        self.inner_texts = store.searched_texts(&self.query)?;
         let until = view::add_days(&self.today, view::HOME_DUE_DAYS);
         let mine = if self.due_mine {
             self.self_id.as_deref()
@@ -1829,147 +1813,35 @@ impl MainView {
         self.timing().span(task, self.self_id.as_deref())
     }
 
-    fn patch_filtered(
-        &mut self,
-        texts: Option<&Arc<Vec<Arc<str>>>>,
-    ) -> Option<(view::Counts, Vec<usize>)> {
-        const MAX_PATCH: usize = 64;
-        let old = self.filtered.take()?;
-        if old.query != self.query
-            || old.self_id != self.self_id
-            || self.query.sort == view::Sort::Assignee
-            || old.tasks.len() != self.tasks.len()
-            || old.texts.is_some() != texts.is_some()
-        {
-            return None;
-        }
-        let mut changed: Vec<usize> = Vec::new();
-        let same_texts = match (&old.texts, texts) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            _ => true,
-        };
-        if !Arc::ptr_eq(&old.tasks, &self.tasks) || !same_texts {
-            for i in 0..self.tasks.len() {
-                let same = Arc::ptr_eq(&old.tasks[i], &self.tasks[i])
-                    && match (&old.texts, texts) {
-                        (Some(a), Some(b)) => Arc::ptr_eq(&a[i], &b[i]),
-                        _ => true,
-                    };
-                if !same {
-                    if changed.len() == MAX_PATCH {
-                        return None;
-                    }
-                    changed.push(i);
-                }
-            }
-        }
-        let me = self.self_id.as_deref();
-        let mut counts = old.counts;
-        for &i in &changed {
-            match view::tab_of(&old.tasks[i], me) {
-                view::Tab::Open => counts.open -= 1,
-                view::Tab::Closed => counts.closed -= 1,
-                view::Tab::Others => counts.others -= 1,
-            }
-            match view::tab_of(&self.tasks[i], me) {
-                view::Tab::Open => counts.open += 1,
-                view::Tab::Closed => counts.closed += 1,
-                view::Tab::Others => counts.others += 1,
-            }
-        }
-        let mut hits = old.hits;
-        let timing = self.timing();
-        view::patch_timed(
-            &self.tasks,
-            &self.query,
-            me,
-            &|id| self.person_name(id).to_owned(),
-            &timing,
-            texts.map(|t| t.as_slice()),
-            &mut hits,
-            &changed,
-        )
-        .then_some((counts, hits))
-    }
-
-    fn searching(&self) -> bool {
-        !self.query.q.trim().is_empty()
-    }
-
     pub fn load_inner_texts(&mut self, cx: &App) {
-        if !self.searching() {
-            self.inner_texts = None;
-            self.search = Default::default();
+        if self.inner_texts.is_some() && self.query.searching() {
             return;
         }
-        if self.inner_texts.is_some() {
-            return;
-        }
-        match self.db.read(cx).store.inner_texts() {
-            Ok(texts) => self.inner_texts = Some(texts),
+        match self.db.read(cx).store.searched_texts(&self.query) {
+            Ok(texts) => self.inner_texts = texts,
             Err(error) => self.error = Some(error.to_string().into()),
         }
     }
 
-    fn search_texts(&mut self) -> Option<Arc<Vec<Arc<str>>>> {
-        if !self.searching() {
-            return None;
-        }
-        let comments = self.inner_texts.as_ref()?;
-        let people = &self.people;
-        let name = |id: &str| {
-            people
-                .iter()
-                .find(|p| p.id == id)
-                .map_or_else(String::new, |p| p.name.clone())
-        };
-        Some(self.search.texts(
-            &self.tasks,
-            comments,
-            malakt_core::search::people_key(people),
-            &name,
-        ))
-    }
-
     pub fn refilter(&mut self) {
-        let texts = self.search_texts();
-        let (counts, hits) = match self.patch_filtered(texts.as_ref()) {
-            Some(patched) => patched,
-            None => {
-                let timing = self.timing();
-                (
-                    view::counts(&self.tasks, self.self_id.as_deref()),
-                    view::apply_timed(
-                        &self.tasks,
-                        &self.query,
-                        self.self_id.as_deref(),
-                        &|id| self.person_name(id).to_owned(),
-                        &timing,
-                        texts.as_deref().map(Vec::as_slice),
-                    ),
-                )
-            }
-        };
-        self.counts = counts;
-        self.filtered = Some(Filtered {
-            tasks: self.tasks.clone(),
-            query: self.query.clone(),
-            self_id: self.self_id.clone(),
-            counts,
-            hits: hits.clone(),
-            texts,
+        let (counts, outline) = self.listing.read(&view::Source {
+            tasks: &self.tasks,
+            inner_texts: self.inner_texts.as_ref(),
+            people: &self.people,
+            self_id: self.self_id.as_deref(),
+            timing: view::Timing {
+                workspaces: &self.workspaces,
+                standard: self.time_standard,
+                now: malakt_core::now_ms(),
+            },
+            query: &self.query,
+            root: match &self.nav {
+                Nav::Workspace(id) => Some(id),
+                _ => None,
+            },
+            open: &self.list_open,
         });
-        let outline = match &self.nav {
-            Nav::Workspace(id) => view::outline(
-                &self.tasks,
-                &hits,
-                &self.workspaces,
-                id,
-                &self.list_open,
-                self.query.active_count() > 0,
-            ),
-            _ => view::Outline::flat(hits),
-        };
+        self.counts = counts;
         self.visible = Rc::new(outline.visible);
         self.homes = outline.homes;
         if *self.rows != outline.rows {
@@ -2216,10 +2088,7 @@ impl MainView {
     }
 
     pub fn person_name(&self, id: &str) -> &str {
-        self.people
-            .iter()
-            .find(|p| p.id == id)
-            .map_or("（不明）", |p| p.name.as_str())
+        view::person_name(&self.people, id)
     }
 
     pub fn assignee_label(&self, ids: &[Id]) -> SharedString {
