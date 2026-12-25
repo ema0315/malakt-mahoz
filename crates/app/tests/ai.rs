@@ -171,6 +171,15 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
     let forge_watch = world.forge_watch.clone();
     let slack = world.slack.clone();
     let account = world.account.clone();
+    let printer = Printer::default();
+    let (gh, forge, forge_login, forge_progress, whoami, gh_progress) = (
+        printer.clone(),
+        printer.clone(),
+        printer.clone(),
+        printer.clone(),
+        printer.clone(),
+        printer,
+    );
     let config = AiConfig {
         keys: world.keys.clone(),
         env: Arc::new(|_| None),
@@ -332,21 +341,29 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         }),
         gh: Arc::new(move |link| {
             let state = github.lock().unwrap().clone();
-            Spec::shell(&format!("echo 'fetched {}'{state}", link.url()))
+            let text = format!("fetched {}", link.url());
+            let shell = Spec::shell(&format!("echo '{text}'{state}"));
+            if state.is_empty() {
+                gh.print(&text, shell)
+            } else {
+                shell
+            }
         }),
-        forge: Arc::new(|link, login| match link.service {
+        forge: Arc::new(move |link, login| match link.service {
             forge::Service::Svn => vec![Spec::direct("malakt-mahoz-no-such-program", Vec::new())],
-            _ => vec![Spec::shell(&format!(
-                "echo 'fetched {} as {}'",
-                link.url(),
-                login.unwrap_or("-")
-            ))],
+            _ => {
+                let text = format!("fetched {} as {}", link.url(), login.unwrap_or("-"));
+                vec![forge.print(&text, Spec::shell(&format!("echo '{text}'")))]
+            }
         }),
-        forge_login: Arc::new(|link| match link.service {
-            forge::Service::Gitea => Some(Spec::shell(
-                r#"echo '[{"name":"cb","url":"https://codeberg.org","default":"false"}]'"#,
+        forge_login: Arc::new(move |link| match link.service {
+            forge::Service::Gitea => Some(forge_login.print(
+                r#"[{"name":"cb","url":"https://codeberg.org","default":"false"}]"#,
+                Spec::default(),
             )),
-            forge::Service::Bitbucket => Some(Spec::shell("echo username=k; echo password=tok")),
+            forge::Service::Bitbucket => {
+                Some(forge_login.print("username=k\npassword=tok", Spec::default()))
+            }
             _ => None,
         }),
         forge_progress: Arc::new(move |link, login| {
@@ -357,13 +374,11 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 }
                 Value::Array(outputs) => {
                     for (spec, output) in specs.iter_mut().zip(outputs.iter()) {
-                        let display = spec.display.clone();
-                        *spec = print_json(output);
-                        spec.display = display;
+                        *spec = forge_progress.print(&output.to_string(), spec.clone());
                     }
                     specs
                 }
-                _ => vec![Spec::shell("exit 1")],
+                _ => vec![fails()],
             }
         }),
         slack_wait: SLACK_WAIT.get(),
@@ -392,24 +407,21 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             }
         }),
         whoami: Arc::new(move |_| match &*account.lock().unwrap() {
-            Some(login) => vec![Spec::shell("exit 1"), Spec::shell(&format!("echo {login}"))],
-            None => vec![Spec::shell("exit 1")],
+            Some(login) => vec![fails(), whoami.print(login, Spec::default())],
+            None => vec![fails()],
         }),
         gh_progress: Arc::new(move |link| {
-            let print = print_json;
             let mut specs = malakt_ai::watch::commands(link);
             let value = progress.lock().unwrap().clone();
             match value {
-                Value::Null => vec![Spec::shell("exit 1")],
+                Value::Null => vec![fails()],
                 Value::String(s) if s == "missing" => {
                     vec![Spec::direct("malakt-mahoz-no-such-program", Vec::new())]
                 }
                 value => {
                     let outputs = [value, inline.lock().unwrap().clone()];
                     for (spec, output) in specs.iter_mut().zip(outputs.iter()) {
-                        let display = spec.display.clone();
-                        *spec = print(output);
-                        spec.display = display;
+                        *spec = gh_progress.print(&output.to_string(), spec.clone());
                     }
                     specs
                 }
@@ -431,13 +443,48 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
     world
 }
 
-fn print_json(value: &Value) -> Spec {
-    let json = value.to_string();
-    Spec::shell(&if cfg!(windows) {
-        format!("Write-Output '{json}'")
+#[derive(Clone)]
+struct Printer {
+    dir: Arc<tempfile::TempDir>,
+    printed: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Default for Printer {
+    fn default() -> Self {
+        Self {
+            dir: Arc::new(tempfile::tempdir().unwrap()),
+            printed: Arc::default(),
+        }
+    }
+}
+
+impl Printer {
+    fn print(&self, text: &str, shown_as: Spec) -> Spec {
+        let n = self
+            .printed
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path = self.dir.path().join(n.to_string());
+        std::fs::write(&path, format!("{text}\n")).unwrap();
+        let path = path.to_string_lossy();
+        let light = if cfg!(windows) {
+            Spec::direct("cmd", vec!["/C".into(), format!("type \"{path}\"")])
+        } else {
+            Spec::direct("cat", vec![path.into_owned()])
+        };
+        Spec {
+            display: shown_as.display,
+            mark: shown_as.mark,
+            ..light
+        }
+    }
+}
+
+fn fails() -> Spec {
+    if cfg!(windows) {
+        Spec::direct("cmd", vec!["/C".into(), "exit 1".into()])
     } else {
-        format!("printf '%s\\n' '{json}'")
-    })
+        Spec::direct("false", Vec::new())
+    }
 }
 
 fn ref_names(cx: &mut TestAppContext, ix: usize) -> Vec<String> {
@@ -9599,8 +9646,14 @@ fn a_failed_routine_is_reported_in_a_notice(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
-fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
+fn system_text(world: &World, n: usize) -> String {
+    world.sent()[n].2["system"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn store_with_a_helper() -> (Store, malakt_core::AiBot, malakt_core::AiBot) {
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
     let helper = store
@@ -9609,15 +9662,15 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
     store
         .remember_ai_bot(&helper.id, "掌に載せられてぷうわりと浮")
         .unwrap();
+    (store, first, helper)
+}
+
+#[gpui_kit::test]
+fn a_chat_without_a_bot_goes_to_the_bot_picked_as_main(cx: &mut TestAppContext) {
+    let (store, first, helper) = store_with_a_helper();
     let (world, window, _view, pane) = chat_with(cx, store, "sk-ant-1");
     let main = |cx: &mut TestAppContext| {
         cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap().id)
-    };
-    let system = |n: usize| {
-        world.sent()[n].2["system"][0]["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
     };
     assert_eq!(main(cx), first.id);
     assert_eq!(read(cx, |s| s.bot.clone()), None);
@@ -9655,8 +9708,15 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
     world.reply(text_reply("別段恐ろ。"));
     say(cx, window, &pane, "泣いていた");
     wait(cx, "生れたかと", |s| !s.busy);
-    assert!(system(0).contains("「たば」という名前"), "{}", system(0));
+    let system = system_text(&world, 0);
+    assert!(system.contains("「たば」という名前"), "{system}");
+}
 
+#[gpui_kit::test]
+fn a_new_task_is_arranged_by_the_main_bot(cx: &mut TestAppContext) {
+    let (mut store, _first, helper) = store_with_a_helper();
+    store.set_main_ai_bot(&helper.id).unwrap();
+    let (world, window, _view, _pane) = chat_with(cx, store, "sk-ant-1");
     *world.github.lock().unwrap() = if cfg!(windows) {
         "; Start-Sleep -Milliseconds 500".into()
     } else {
@@ -9687,32 +9747,31 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
                 .contains("## タスク（id: ")
         })
         .expect("の書生というのは時");
-    assert!(
-        system(arrange).contains("「たば」という名前"),
-        "{}",
-        system(arrange)
-    );
-    assert!(system(arrange).contains("一番獰「です」時は何という考もな"));
-    assert!(!system(arrange).contains("「AI bot」という名前"));
+    let system = system_text(&world, arrange);
+    assert!(system.contains("「たば」という名前"), "{system}");
+    assert!(system.contains("一番獰「です」時は何という考もな"));
+    assert!(!system.contains("「AI bot」という名前"));
     let message = sent[arrange].2["messages"][0]["content"].to_string();
     assert!(message.contains("掌に載せられてぷうわりと浮"), "{message}");
+}
 
+#[gpui_kit::test]
+fn a_new_task_goes_to_the_main_bot_while_another_bot_is_open(cx: &mut TestAppContext) {
+    let (mut store, first, helper) = store_with_a_helper();
+    store.set_main_ai_bot(&helper.id).unwrap();
+    let (world, _window, _view, _pane) = chat_with(cx, store, "sk-ant-1");
     let id = first.id.clone();
     session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
     cx.run_until_parked();
     let before = world.sent().len();
     world.reply(text_reply("考もなかったから別。"));
-    let task = new_task(cx, "https://github.com/o/r/pull/8 のレビュー");
+    new_task(cx, "https://github.com/o/r/pull/8 のレビュー");
     wait(cx, "もう一度整える", |_| world.sent().len() > before);
     wait(cx, "だ無いどこ", |s| {
         !s.busy && s.autos_running().is_empty()
     });
-    assert!(
-        system(before).contains("「たば」という名前"),
-        "{}",
-        system(before)
-    );
-    let _ = task;
+    let system = system_text(&world, before);
+    assert!(system.contains("「たば」という名前"), "{system}");
 }
 
 #[gpui_kit::test]
