@@ -738,10 +738,10 @@ impl Inner {
             self.start_next(room, chat);
             self.touched(room);
         }
-        self.told(rooms, chat);
         if let Some(gone) = gone {
             self.host.halted(&gone);
         }
+        self.told(rooms, chat);
         if let Some(why) = why {
             self.host.warn(chat, &why);
         }
@@ -797,9 +797,9 @@ impl Rooms {
         let id = said.id;
         room.next.push_back(said);
         room.halt();
+        self.0.host.halted(chat);
         self.0.touched(room);
         self.0.told(rooms, chat);
-        self.0.host.halted(chat);
         Ok(SentAs::Started.with(Some(id)))
     }
 
@@ -853,24 +853,23 @@ impl Rooms {
         if let Some(room) = rooms.get_mut(chat) {
             self.0.touched(room);
         }
-        self.0.told(rooms, chat);
         if let Some(gone) = gone {
             self.0.host.halted(&gone);
         }
+        self.0.told(rooms, chat);
         Ok(sent)
     }
 
     pub fn waiting(&self, chat: &str, id: u64, act: WaitingAct) -> Result<(), String> {
         let mut rooms = open(&self.0.rooms);
         let room = self.0.room(&mut rooms, chat, None)?;
-        let mut gone = None;
         match act {
             WaitingAct::Now => {
                 let said = room.queue.interrupt_with(id).ok_or(ALREADY_SENT)?;
                 room.next.push_front(said);
                 room.halt();
+                self.0.host.halted(chat);
                 self.0.start_next(room, chat);
-                gone = Some(chat.to_owned());
             }
             WaitingAct::Cancel => {
                 let said = room.queue.cancel(id).ok_or(ALREADY_SENT)?;
@@ -883,7 +882,9 @@ impl Rooms {
             }
             WaitingAct::Back => {
                 let shift = room.queue.to_queued(id).ok_or(ALREADY_SENT)?;
-                gone = self.0.shift(&mut rooms, chat, shift);
+                if let Some(gone) = self.0.shift(&mut rooms, chat, shift) {
+                    self.0.host.halted(&gone);
+                }
                 if let Some(room) = rooms.get_mut(chat) {
                     self.0.start_next(room, chat);
                 }
@@ -893,9 +894,6 @@ impl Rooms {
             self.0.touched(room);
         }
         self.0.told(rooms, chat);
-        if let Some(gone) = gone {
-            self.0.host.halted(&gone);
-        }
         Ok(())
     }
 
@@ -911,12 +909,12 @@ impl Rooms {
             room.queue.put_unread(said);
         }
         room.halt();
+        self.0.host.halted(chat);
         if room.run.is_none() {
             room.keep(chat, &*self.0.store);
         }
         self.0.touched(room);
         self.0.told(rooms, chat);
-        self.0.host.halted(chat);
     }
 
     pub fn decide(&self, chat: &str, ask: u64, answer: Decision) -> Result<(), String> {
@@ -1092,11 +1090,10 @@ impl Rooms {
             }
             None => false,
         });
-        self.0.wake.notify_all();
-        drop(rooms);
         for id in ids {
             self.0.host.halted(&id);
         }
+        self.0.wake.notify_all();
         Ok(())
     }
 

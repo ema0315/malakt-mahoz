@@ -3,22 +3,44 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use malakt_ai::permit;
-use malakt_ai::talk::{self, ChatStream, Line, Setup, Start};
+use malakt_ai::talk::{
+    self, ChatStream, Coordinator, Host, Line, Message, Read, Rooms, Setup, Start,
+};
 use malakt_ai::toolbox;
 
+use super::reports::Reports;
 use super::*;
 
 const CLOSED: &str = "チャットが閉じられました";
+const NO_CHAT: &str = "";
 
 type Work = Pin<Box<dyn Future<Output = ()>>>;
 type Job = Box<dyn FnOnce(AsyncApp) -> Work + Send>;
 
+type Clean = Box<dyn FnOnce(&mut AsyncApp) + Send>;
+
 enum Order {
-    Do(String, Job),
-    Halt(String),
+    Do(Ticket, Job),
+    Halt(String, Clean),
+}
+
+#[derive(Clone)]
+struct Ticket {
+    chat: String,
+    turn: u64,
+}
+
+type Turns = Arc<Mutex<HashMap<String, u64>>>;
+
+fn open<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn turn_of(turns: &HashMap<String, u64>, chat: &str) -> u64 {
+    turns.get(chat).copied().unwrap_or_default()
 }
 
 enum Heard<T> {
@@ -27,21 +49,30 @@ enum Heard<T> {
 }
 
 #[derive(Clone)]
-pub struct Bridge(async_channel::Sender<Order>);
+pub struct Bridge {
+    orders: async_channel::Sender<Order>,
+    turns: Turns,
+}
 
 impl Bridge {
     pub fn open(cx: &mut App) -> Self {
         let (orders, inbox) = async_channel::unbounded();
+        let turns = Turns::default();
+        let now = turns.clone();
         cx.spawn(async move |cx| {
             let held: Rc<RefCell<HashMap<String, HashMap<u64, Task<()>>>>> = Rc::default();
             let mut last = 0;
             while let Ok(order) = inbox.recv().await {
                 match order {
-                    Order::Halt(chat) => {
+                    Order::Halt(chat, clean) => {
                         let gone = held.borrow_mut().remove(&chat);
                         drop(gone);
+                        clean(cx);
                     }
-                    Order::Do(chat, job) => {
+                    Order::Do(Ticket { chat, turn }, job) => {
+                        if turn != turn_of(&open(&now), &chat) {
+                            continue;
+                        }
                         last += 1;
                         let (id, own, chats) = (last, chat.clone(), held.clone());
                         let work = job(cx.clone());
@@ -64,22 +95,32 @@ impl Bridge {
             }
         })
         .detach();
-        Self(orders)
+        Self { orders, turns }
     }
 
-    pub fn halt(&self, chat: &str) {
-        drop(self.0.send_blocking(Order::Halt(chat.to_owned())));
+    pub fn halt(&self, chat: &str, clean: impl FnOnce(&mut AsyncApp) + Send + 'static) {
+        let mut turns = open(&self.turns);
+        *turns.entry(chat.to_owned()).or_default() += 1;
+        let halt = Order::Halt(chat.to_owned(), Box::new(clean));
+        drop(self.orders.send_blocking(halt));
     }
 
-    fn ask<T, F>(&self, chat: &str, work: F) -> Result<T, String>
+    fn ticket(&self, chat: &str) -> Ticket {
+        Ticket {
+            chat: chat.to_owned(),
+            turn: turn_of(&open(&self.turns), chat),
+        }
+    }
+
+    fn ask<T, F>(&self, ticket: &Ticket, work: F) -> Result<T, String>
     where
         T: Send + 'static,
         F: AsyncFnOnce(&mut AsyncApp) -> Result<T, String> + Send + 'static,
     {
-        self.follow(chat, &|_| {}, async move |_, cx| work(cx).await)
+        self.follow(ticket, &|_| {}, async move |_, cx| work(cx).await)
     }
 
-    fn follow<T, F>(&self, chat: &str, on_text: &dyn Fn(&str), work: F) -> Result<T, String>
+    fn follow<T, F>(&self, ticket: &Ticket, on_text: &dyn Fn(&str), work: F) -> Result<T, String>
     where
         T: Send + 'static,
         F: AsyncFnOnce(Box<dyn Fn(&str)>, &mut AsyncApp) -> Result<T, String> + Send + 'static,
@@ -93,8 +134,8 @@ impl Bridge {
                 drop(tell.send(Heard::Done(done)));
             })
         });
-        self.0
-            .send_blocking(Order::Do(chat.to_owned(), job))
+        self.orders
+            .send_blocking(Order::Do(ticket.clone(), job))
             .map_err(|_| CLOSED)?;
         loop {
             match heard.recv().map_err(|_| CLOSED)? {
@@ -110,37 +151,75 @@ pub struct Desk {
     bridge: Bridge,
     session: WeakEntity<Session>,
     config: AiConfig,
+    agents: Arc<Mutex<HashMap<String, Arc<Reports>>>>,
+    whole: Arc<Mutex<HashSet<String>>>,
+    rooms: Arc<OnceLock<Rooms>>,
+    changes: async_channel::Sender<(String, u64)>,
+    heard: async_channel::Receiver<(String, u64)>,
 }
 
 impl Desk {
     pub fn new(bridge: Bridge, session: &Entity<Session>, cx: &App) -> Self {
+        let (changes, heard) = async_channel::unbounded();
         Self {
             bridge,
             session: session.downgrade(),
             config: session.read(cx).config.clone(),
+            agents: Arc::default(),
+            whole: Arc::default(),
+            rooms: Arc::default(),
+            changes,
+            heard,
         }
     }
 
-    pub fn halt(&self, chat: &str) {
-        self.bridge.halt(chat);
+    pub fn serve(&self, rooms: &Rooms) {
+        drop(self.rooms.set(rooms.clone()));
     }
 
-    pub fn question(&self, chat: &str, call: &ToolCall) -> Result<String, String> {
-        let (live, call) = (self.live(chat), call.clone());
-        self.bridge.ask(chat, async move |cx| {
-            live.read_with(cx, |s, cx| s.confirmation_text(&call, cx))
-                .map_err(gone)
-        })
+    pub fn changes(&self) -> async_channel::Receiver<(String, u64)> {
+        self.heard.clone()
+    }
+
+    fn of_session<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&mut Session, &mut Context<Session>) -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let session = self.session.clone();
+        self.bridge
+            .ask(&self.bridge.ticket(NO_CHAT), async move |cx| {
+                session.update(cx, read).map_err(gone)
+            })
+    }
+
+    fn keep_agents(&self, chat: &str, reports: Arc<Reports>) {
+        if reports.left() == 0 {
+            return;
+        }
+        let rooms = self.rooms.clone();
+        reports.ring(move || {
+            if let Some(rooms) = rooms.get() {
+                rooms.poke();
+            }
+        });
+        open(&self.agents).insert(chat.to_owned(), reports);
     }
 
     fn live(&self, chat: &str) -> Live {
         Live::at(self.session.clone(), chat.to_owned())
     }
+}
 
-    pub fn begin(&self, start: &Start) -> Result<Setup, String> {
+impl Host for Desk {
+    fn begin(&self, start: &Start) -> Result<Setup, String> {
+        let ticket = self.bridge.ticket(start.chat);
+        let said = start.message.text.clone();
         let (live, config) = (self.live(start.chat), self.config.clone());
         let (turns, context) = (start.turns.to_vec(), start.context.clone());
-        let (seat, bot, notes, all, window) = self.bridge.ask(start.chat, async move |cx| {
+        let (seat, bot, notes, all, window) = self.bridge.ask(&ticket, async move |cx| {
+            if let Some(reading) = cx.update(crate::skill_folders::reread) {
+                reading.await;
+            }
             let (provider, model, effort) = live
                 .read_with(cx, |s, _| {
                     let (provider, model) = (s.provider, s.model().to_owned());
@@ -152,6 +231,9 @@ impl Desk {
             let all = cx.update(Session::all_tools);
             let (window, bot, notes) = live
                 .update(cx, |s, cx| {
+                    if said != REACTION_TURN {
+                        s.turn_user = vec![said];
+                    }
                     let plan = chatgpt::Account::from_secret(&key).is_some();
                     let window = s.context_window(provider, &model, plan);
                     let size = context.map(|(used, parts)| {
@@ -165,9 +247,14 @@ impl Desk {
         })?;
         let (provider, model, effort, key) = seat;
         let (all, plugins) = all;
+        match provider.runs_cli() {
+            true => open(&self.whole).insert(start.chat.to_owned()),
+            false => open(&self.whole).remove(start.chat),
+        };
         let wired = Arc::new(Wired {
             desk: self.clone(),
             live: self.live(start.chat),
+            ticket,
             chat: start.chat.to_owned(),
             bot,
             provider,
@@ -196,11 +283,150 @@ impl Desk {
             uses: wired,
         })
     }
+
+    fn coordinator(&self, chat: &str, bot: &str) -> Result<Coordinator, String> {
+        let own = malakt_core::new_id();
+        let ticket = self.bridge.ticket(&own);
+        let (live, config) = (self.live(chat), self.config.clone());
+        let (provider, model, key) = self.bridge.ask(&ticket, async move |cx| {
+            let (provider, model) = live
+                .read_with(cx, |s, _| (s.provider, s.coordinator_model()))
+                .map_err(gone)?;
+            let key = Session::coordinator_key(&config, provider, cx).await?;
+            Ok((provider, model, key))
+        })?;
+        let line = Arc::new(Wired {
+            desk: self.clone(),
+            live: self.live(chat),
+            ticket,
+            chat: own,
+            bot: bot.to_owned(),
+            provider,
+            model: model.clone(),
+            effort: Effort::Default,
+            key,
+            context: Mutex::default(),
+        });
+        Ok(Coordinator { model, line })
+    }
+
+    fn splits(&self, chat: &str, _: &str) -> bool {
+        !open(&self.whole).contains(chat)
+    }
+
+    fn read(&self, chat: &str, message: &Message) -> Result<Read, String> {
+        let (live, config, text) = (self.live(chat), self.config.clone(), message.text.clone());
+        let mut carried: [Vec<(String, SharedString)>; 3] = Default::default();
+        for one in &message.refs {
+            let list = match RefKind::from_key(one["kind"].as_str()) {
+                RefKind::Task => 0,
+                RefKind::Workspace => 1,
+                RefKind::Comment => 2,
+            };
+            let text = |key: &str| one[key].as_str().unwrap_or_default().to_owned();
+            carried[list].push((text("id"), text("name").into()));
+        }
+        let ticket = self.bridge.ticket(chat);
+        self.bridge.ask(&ticket, async move |cx| {
+            let [tasks, workspaces, comments] = carried;
+            let (extra, _) = live
+                .update(cx, |s, cx| {
+                    if text != REACTION_TURN {
+                        s.turn_user.push(text.clone());
+                    }
+                    s.read_attached(&tasks, &workspaces, &comments, cx)
+                })
+                .map_err(gone)??;
+            let mut read = Read {
+                words: format!("{text}{extra}"),
+                failed: Vec::new(),
+            };
+            for link in find_sources(&text) {
+                let (added, failed) = Session::read_source(&live, &config, &link, cx).await;
+                read.words.push_str(&added);
+                read.failed.extend(failed);
+            }
+            Ok(read)
+        })
+    }
+
+    fn asker(&self, bot: &str) -> Option<String> {
+        let bot = bot.to_owned();
+        let name = self.of_session(move |s, cx| {
+            let bot = s.db.read(cx).store.ai_bot_or_main(Some(&bot));
+            bot.map(|bot| bot.name).ok()
+        });
+        name.ok().flatten()
+    }
+
+    fn question(&self, chat: &str, call: &ToolCall) -> (String, Option<String>) {
+        let (live, call) = (self.live(chat), call.clone());
+        let text = self.bridge.ask(&self.bridge.ticket(chat), async move |cx| {
+            live.read_with(cx, |s, cx| s.confirmation_text(&call, cx))
+                .map_err(gone)
+        });
+        (text.unwrap_or_else(|why| why), None)
+    }
+
+    fn summary(&self, call: &ToolCall) -> String {
+        let asked = call.clone();
+        let told = self.of_session(move |s, cx| s.step_summary(&asked, cx));
+        told.unwrap_or_else(|_| tools::summary(&call.name, &call.args))
+    }
+
+    fn opened(&self, call: &ToolCall, output: &str) -> Option<String> {
+        opened_summary(call, output)
+    }
+
+    fn made(&self, _: &str, call: &ToolCall, output: &str) -> Vec<Value> {
+        if call.name != crate::term::bot::TOOL {
+            return Vec::new();
+        }
+        let run = malakt_ai::agent::resume_of(output);
+        run.map(|run| item_json(&Item::Agent(run)))
+            .into_iter()
+            .collect()
+    }
+
+    fn awaits_agents(&self, chat: &str) -> bool {
+        let agents = open(&self.agents);
+        agents.get(chat).is_some_and(|reports| reports.left() > 0)
+    }
+
+    fn take_report(&self, chat: &str, _: bool) -> Option<String> {
+        let reports = open(&self.agents).get(chat).cloned()?;
+        reports.ready(None)
+    }
+
+    fn halted(&self, chat: &str) {
+        let (live, agents, own) = (self.live(chat), self.agents.clone(), chat.to_owned());
+        self.bridge.halt(chat, move |cx| {
+            open(&agents).remove(&own);
+            drop(live.reach(cx, false, |s, cx| {
+                if s.kill_command() | s.kill_agents() {
+                    cx.notify();
+                }
+            }));
+        });
+    }
+
+    fn warn(&self, _: &str, why: &str) {
+        let why: SharedString = why.to_owned().into();
+        drop(self.of_session(move |s, cx| {
+            s.error = Some(why);
+            cx.notify();
+        }));
+    }
+
+    fn changed(&self, chat: &str, version: u64) {
+        drop(self.changes.try_send((chat.to_owned(), version)));
+    }
 }
 
 struct Wired {
     desk: Desk,
     live: Live,
+    ticket: Ticket,
     chat: String,
     bot: String,
     provider: Provider,
@@ -218,7 +444,7 @@ impl Wired {
     {
         let (live, config) = (self.live.clone(), self.desk.config.clone());
         let work = async move |cx: &mut AsyncApp| work(live, config, cx).await;
-        self.desk.bridge.ask(&self.chat, work)
+        self.desk.bridge.ask(&self.ticket, work)
     }
 
     fn ask_cli(&self, cli: Cli, body: &Value, on_text: &dyn Fn(&str)) -> Result<Value, String> {
@@ -227,7 +453,7 @@ impl Wired {
         let (key, model, effort) = (self.key.clone(), self.model.clone(), self.effort);
         self.desk
             .bridge
-            .follow(&self.chat, on_text, async move |tell, cx| {
+            .follow(&self.ticket, on_text, async move |tell, cx| {
                 let told = String::new();
                 let ask = CliAsk {
                     key: &key,
@@ -270,7 +496,7 @@ impl Line for Wired {
             for lack in lacks {
                 self.learn(lack);
             }
-            *self.context.lock().unwrap_or_else(PoisonError::into_inner) = context;
+            *open(&self.context) = context;
             return Ok(local::endpoint(&server, &self.key));
         }
         let (provider, key, effort) = (self.provider, self.key.clone(), self.effort);
@@ -298,7 +524,7 @@ impl Line for Wired {
         };
         let fitted = (endpoint.wire == Wire::Ollama).then(|| {
             let mut body = body.clone();
-            let context = *self.context.lock().unwrap_or_else(PoisonError::into_inner);
+            let context = *open(&self.context);
             local::fit_context(&mut body, context);
             body
         });
@@ -413,6 +639,7 @@ impl talk::Tools for Wired {
 
     fn run(&self, call: &ToolCall) -> Result<String, String> {
         let call = call.clone();
+        let (desk, chat) = (self.desk.clone(), self.chat.clone());
         self.ask(async move |live, config, cx| {
             if call.name == crate::term::bot::TOOL {
                 cx.update(|cx| {
@@ -422,6 +649,8 @@ impl talk::Tools for Wired {
                 });
             }
             let done = Session::run_tool(&live, &config, &call, false, cx).await?;
+            let reports = live.read_with(cx, |s, _| s.agent_wait.reports.clone());
+            desk.keep_agents(&chat, reports.map_err(gone)?);
             done.map_err(|error| match error {
                 ToolError::Denied => "ユーザーが拒否しました".to_owned(),
                 ToolError::Failed(why) => why,
