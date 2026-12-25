@@ -306,14 +306,14 @@ private fun AppIcons(m: Mobile, row: JSONObject) {
 @Composable
 private fun AppCell(name: String, tip: String, on: Boolean, tint: String, run: () -> Unit) = Box(
     Modifier.size(u(52)).press("app-icon:$name", tip, active = C.secondaryHover, corner = Round.md, run = run)
-        .border(1.dp, if (on) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)),
+        .border(1.dp, if (on) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)).semantics { selected = on },
     contentAlignment = Alignment.Center,
 ) { AppFace(name, tint, u(34)) }
 
 @Composable
 private fun Dot(color: Color, on: Boolean, tip: String, run: () -> Unit) = Box(
     Modifier.size(u(40)).press("color:$tip", tip, active = C.secondaryHover, corner = Round.md, run = run)
-        .border(1.dp, if (on) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)),
+        .border(1.dp, if (on) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)).semantics { selected = on },
     contentAlignment = Alignment.Center,
 ) { Box(Modifier.size(u(24)).clip(CircleShape).background(color)) }
 

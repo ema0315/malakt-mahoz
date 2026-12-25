@@ -84,6 +84,9 @@ pub(crate) fn word_range_at(text: &str, offset: usize) -> Option<Range<usize>> {
 
     let offset = clip_offset(text, offset);
     let c = text[offset..].chars().next()?;
+    if let Some(range) = crate::text_boundary::unspaced_word_range_at(text, offset) {
+        return Some(range);
+    }
     Some(word_range_from_chars(
         offset,
         c,
@@ -148,8 +151,8 @@ mod tests {
             (4, Some(" ")),
             (10, Some("abcde")),
             (15, Some(" ")),
-            (16, Some("中")),
-            (19, Some("文")),
+            (16, Some("中文")),
+            (19, Some("中文")),
             (22, Some("🎉")),
             (27, Some("test")),
             (37, Some("[")),

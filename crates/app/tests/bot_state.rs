@@ -3418,11 +3418,10 @@ fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
         })
     };
     let settle = |cx: &mut TestAppContext| {
-        for _ in 0..200 {
+        keep_looking(Duration::from_millis(200), || {
             cx.run_until_parked();
             here.cx(cx).run_until_parked();
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        });
     };
     let shown = |cx: &mut TestAppContext| {
         cx.executor()
@@ -8980,6 +8979,12 @@ fn splits_a_thread_from_a_message_here(cx: &mut TestAppContext, spot: Spot) {
     on.executor()
         .advance_clock(std::time::Duration::from_secs(1));
     on.run_until_parked();
+    let answered = std::time::Instant::now();
+    while !found_here(cx, &here, ("ai-thread-last", row)) {
+        assert!(answered.elapsed() < Duration::from_secs(2), "{spot:?}");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(2));
+    }
     assert!(found_here(cx, &here, ("ai-thread-chip", row)), "{spot:?}");
     assert!(found_here(cx, &here, ("ai-thread-count", row)), "{spot:?}");
     assert!(found_here(cx, &here, ("ai-thread-last", row)), "{spot:?}");
@@ -9940,11 +9945,10 @@ fn continues_the_cli(cx: &mut TestAppContext, spot: Spot, from_reply: bool) {
     let first = cx.update(|cx| terms.read(cx).active_tab().map(|tab| tab.id));
     if from_reply {
         click_here(cx, &here, chip);
-        for _ in 0..100 {
+        keep_looking(Duration::from_millis(500), || {
             cx.run_until_parked();
             on.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        });
         assert_eq!(cx.update(|cx| terms.read(cx).tabs.len()), 1, "{spot:?}");
         assert_eq!(
             cx.update(|cx| terms.read(cx).active_tab().map(|tab| tab.id)),
@@ -11417,6 +11421,44 @@ fn up_and_down_reach_the_ends_of_the_input_here(cx: &mut TestAppContext, spot: S
 every_place!(
     every_place_moves_to_the_ends_of_the_input_on_the_first_and_last_line,
     up_and_down_reach_the_ends_of_the_input_here
+);
+
+fn the_caret_moves_by_japanese_words_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back("という考も");
+    let chat = here.chat.clone();
+    let word = if cfg!(target_os = "macos") {
+        "alt"
+    } else {
+        "ctrl"
+    };
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input("吾輩は猫である", cx);
+        window.press(&format!("{word}-left"), cx);
+        window.press(&format!("{word}-left"), cx);
+        window.input("。", cx);
+        window.press(&format!("{word}-shift-left"), cx);
+        window.press(&format!("{word}-shift-left"), cx);
+        window.input("名前", cx);
+        window.press(&format!("{word}-right"), cx);
+        window.input("、", cx);
+        chat.update(cx, |pane, cx| pane.submit(window, cx));
+    });
+    wait_here(cx, &here, "生れたかと");
+    let items = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().read(cx).items.clone());
+    assert_eq!(
+        items.first(),
+        Some(&Item::User("吾輩は名前で、ある".into())),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_moves_the_caret_by_japanese_words,
+    the_caret_moves_by_japanese_words_here
 );
 
 fn keeps_the_input_open_to_the_ime_while_it_tells_the_caret_here(

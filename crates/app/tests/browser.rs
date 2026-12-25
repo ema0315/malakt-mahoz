@@ -4729,6 +4729,7 @@ fn the_net_panel_keeps_inside_its_round_corners_here(cx: &mut TestAppContext, sp
         })
     });
     page_fetch(world, tab, &page, 1, &api);
+    ui(cx, window, |_, _| {});
     click(cx, window, "net-ask-allow");
     for call in [1, 2] {
         if call == 2 {
