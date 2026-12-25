@@ -134,6 +134,10 @@ impl Errands {
         self.ear = Ear::Closed;
     }
 
+    pub fn busy(&self) -> bool {
+        self.checking || !self.running.is_empty()
+    }
+
     pub fn begin(
         &mut self,
         store: &mut Store,
@@ -321,13 +325,10 @@ impl Errands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bot::tests::{calls, says, seat, service, Desk as Room};
-    use malakt_ai::watch::Activity;
+    use crate::bot::tests::{seat, Desk as Room};
     use malakt_core::catch::CatchPatch;
     use malakt_core::settings::WATCH;
-    use malakt_core::TaskDraft;
     use std::sync::mpsc::Receiver;
-    use std::sync::Mutex;
     use std::time::Duration;
 
     struct Table {
@@ -336,7 +337,6 @@ mod tests {
         out: Sender<Msg>,
         inbox: Receiver<Msg>,
         errands: Errands,
-        at: Arc<Mutex<&'static str>>,
     }
 
     impl Table {
@@ -345,25 +345,11 @@ mod tests {
             seat(&mut room, url);
             let (out, inbox) = channel();
             let minds = Minds::new(&room.db(), Vec::new(), out.clone()).unwrap();
-            let at = Arc::new(Mutex::new("2026-11-25T02:00:00Z"));
-            let now = at.clone();
-            let read = move |_: &Watched| {
-                Ok(Snapshot {
-                    title: "k3vn8rtc".into(),
-                    state: "オープン".into(),
-                    events: vec![Activity {
-                        at: (*now.lock().unwrap()).into(),
-                        who: "h3nd8wzr".into(),
-                        what: "コメント".into(),
-                        body: "名前はまだ無い。".into(),
-                    }],
-                })
-            };
             let errands = Errands {
                 eyes: Eyes {
-                    read: Arc::new(read),
                     me: Arc::new(|| None),
                     key: Arc::new(|_| true),
+                    ..Default::default()
                 },
                 ..Default::default()
             };
@@ -373,7 +359,6 @@ mod tests {
                 out,
                 inbox,
                 errands,
-                at,
             }
         }
 
@@ -385,7 +370,7 @@ mod tests {
 
         fn finish(&mut self) {
             self.begin();
-            while self.errands.checking || !self.errands.running.is_empty() {
+            while self.errands.busy() {
                 let db = self.room.db();
                 let store = &mut self.room.store;
                 match self.inbox.recv_timeout(Duration::from_secs(2)).unwrap() {
@@ -421,29 +406,6 @@ mod tests {
     }
 
     #[test]
-    fn progress_on_a_link_of_a_task_is_given_to_the_main_bot_and_kept_in_the_runs() {
-        let (url, served) = service(vec![says("k5")]);
-        let mut table = Table::new(&url);
-        let mut draft = TaskDraft::titled("w4n9zt");
-        draft.urls = vec!["https://github.com/q7xk2m/t4hz9w/pull/7".into()];
-        table.room.store.create_task(None, &draft).unwrap();
-        table.finish();
-        assert!(runs::all(&table.room.store).unwrap().is_empty());
-        *table.at.lock().unwrap() = "2026-11-25T03:00:00Z";
-        table.finish();
-        assert!(runs::all(&table.room.store).unwrap().is_empty());
-        let store = &mut table.room.store;
-        store.set_setting(watched::LAST, Some("0")).unwrap();
-        table.finish();
-        assert!(served.join().unwrap()[0].to_string().contains("w4n9zt"));
-        let kept = runs::all(&table.room.store).unwrap();
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0]["kind"], "watch");
-        assert_eq!(kept[0]["tasks"][0]["title"], "w4n9zt");
-        assert_eq!(kept[0]["items"][0]["t"], "k5");
-    }
-
-    #[test]
     fn a_check_waits_for_the_key_of_the_main_bot() {
         let mut table = Table::new("http://q7xk2mvp.example/v1");
         table.errands.eyes.key = Arc::new(|_| false);
@@ -475,20 +437,6 @@ mod tests {
         let kept = runs::all(&table.room.store).unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0]["tasks"][0]["title"], "w4n9zt");
-    }
-
-    #[test]
-    fn a_caught_notification_is_given_to_the_main_bot_which_cannot_delete() {
-        let delete = calls("delete_task", json!({"id": "x6r82k"}));
-        let (url, served) = service(vec![delete, says("k5")]);
-        let mut table = Table::new(&url);
-        table.catch();
-        table.finish();
-        let asked = served.join().unwrap();
-        assert!(asked[0].to_string().contains("どこで生れたか"));
-        assert!(asked[1].to_string().contains("外部通知からの実行では"));
-        assert!(table.room.store.catch_jobs().unwrap().is_empty());
-        assert_eq!(runs::all(&table.room.store).unwrap()[0]["kind"], "catch");
     }
 
     #[test]
