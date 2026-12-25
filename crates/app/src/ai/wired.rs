@@ -759,16 +759,17 @@ impl talk::Tools for Wired {
             let borrows = name == crate::term::bot::TOOL
                 && cx.update(|cx| crate::term::bot::foreign(&asked.args, cx).is_some());
             let held = live.read_with(cx, |s, _| {
+                let apart = s.worker && !s.guest;
                 let run = permit::Run {
                     automatic: s.auto,
                     caught: s.auto && s.auto_kind == RunKind::Catch,
                     instructed: s.unattended(),
-                    parallel: s.alone && !s.read_only && !s.routine && !s.bot_talk(),
+                    parallel: apart && !s.auto && !s.read_only && !s.routine && !s.bot_talk(),
                     read_only: s.read_only,
                     auto_run: s.auto_run,
                     ..permit::Run::default()
                 };
-                (run, s.alone)
+                (run, apart)
             });
             Ok((reads, borrows, held.map_err(gone)?))
         });
