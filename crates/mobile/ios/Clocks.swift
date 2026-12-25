@@ -1094,7 +1094,7 @@ struct PomodoroPage: View {
             } else { Spacer(minLength: 0) }
             FocusTask(m: m, id: state.text("task")) { page = "tasks" }
             controls
-            MusicRow(music: music)
+            MusicRow(m: m, music: music)
         }
         .padding(s(3))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1231,9 +1231,13 @@ private struct FocusSettings: View {
     @Published private(set) var playing = false
     private var player: MPMusicPlayerController { .systemMusicPlayer }
     private var watches: [NSObjectProtocol] = []
+    private var waiting: Task<Void, Never>?
+    static var patience = 3.0
 
-    init() {
-        guard MPMediaLibrary.authorizationStatus() == .authorized else { return }
+    init() { watch() }
+
+    private func watch() {
+        guard watches.isEmpty, MPMediaLibrary.authorizationStatus() == .authorized else { return }
         player.beginGeneratingPlaybackNotifications()
         for name in [Notification.Name.MPMusicPlayerControllerNowPlayingItemDidChange, .MPMusicPlayerControllerPlaybackStateDidChange] {
             watches.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -1253,12 +1257,35 @@ private struct FocusSettings: View {
         playing = player.playbackState == .playing
     }
 
-    func previous() { player.skipToPreviousItem() }
-    func next() { player.skipToNextItem() }
-    func toggle() { if player.playbackState == .playing { player.pause() } else { player.play() } }
+    func previous(_ m: Mobile) { press(m) { $0.skipToPreviousItem() } }
+    func next(_ m: Mobile) { press(m) { $0.skipToNextItem() } }
+    func toggle(_ m: Mobile) { press(m) { if $0.playbackState == .playing { $0.pause() } else { $0.play() } } }
+
+    private func press(_ m: Mobile, _ send: @escaping (MPMusicPlayerController) -> Void) {
+        waiting?.cancel()
+        waiting = Task { @MainActor in
+            if MPMediaLibrary.authorizationStatus() == .notDetermined {
+                await withCheckedContinuation { done in MPMediaLibrary.requestAuthorization { @Sendable _ in done.resume() } }
+                watch()
+            }
+            if Task.isCancelled { return }
+            let played = player.playbackState == .playing
+            let item = player.nowPlayingItem?.persistentID
+            send(player)
+            if played { return }
+            let end = Date().addingTimeInterval(Music.patience)
+            while Date() < end {
+                if player.playbackState == .playing || player.nowPlayingItem?.persistentID != item { return }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if Task.isCancelled { return }
+            }
+            m.fail("再生中の音楽がありません")
+        }
+    }
 }
 
 private struct MusicRow: View {
+    let m: Mobile
     @ObservedObject var music: Music
 
     var body: some View {
@@ -1284,12 +1311,12 @@ private struct MusicRow: View {
 
     private var buttons: some View {
         HStack(spacing: s(1)) {
-            Btn(icon: "skip-back", fill: .ghost, size: .xs, tip: "前の曲", tint: C.mutedText) { music.previous() }
+            Btn(icon: "skip-back", fill: .ghost, size: .xs, tip: "前の曲", tag: "music-previous", tint: C.mutedText) { music.previous(m) }
             Btn(
                 icon: music.title.isEmpty ? "music" : music.playing ? "pause" : "play", fill: .ghost, size: .xs,
                 tip: music.playing ? "再生中の音楽を一時停止" : "再生中の音楽を再生", tag: "music-toggle", tint: C.mutedText
-            ) { music.toggle() }
-            Btn(icon: "skip-forward", fill: .ghost, size: .xs, tip: "次の曲", tint: C.mutedText) { music.next() }
+            ) { music.toggle(m) }
+            Btn(icon: "skip-forward", fill: .ghost, size: .xs, tip: "次の曲", tag: "music-next", tint: C.mutedText) { music.next(m) }
         }
     }
 }
