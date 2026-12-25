@@ -18,6 +18,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -284,7 +286,7 @@ fun ColumnScope.IconPicker(m: Mobile, first: String, tinted: String, change: (St
             for (name in names) key(name) {
                 Box(
                     Modifier.size(u(52)).press("icon:$name", name, corner = Round.md) { pick(name, color) }
-                        .border(1.dp, if (icon == name) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)),
+                        .border(1.dp, if (icon == name) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)).semantics { selected = icon == name },
                     contentAlignment = Alignment.Center,
                 ) { Icon(name, size = u(36), tint = tint) }
             }
@@ -297,7 +299,7 @@ fun hexOf(color: String): Color = palette.firstOrNull { it.first == color }?.let
 @Composable
 fun Swatch(color: Color, on: Boolean, tip: String, size: Dp = u(24), run: () -> Unit) = Box(
     Modifier.size(u(40)).press("color:$tip", tip, active = C.secondaryHover, corner = Round.md, run = run)
-        .border(1.dp, if (on) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)),
+        .border(1.dp, if (on) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)).semantics { selected = on },
     contentAlignment = Alignment.Center,
 ) { Box(Modifier.size(size).clip(CircleShape).background(color)) }
 

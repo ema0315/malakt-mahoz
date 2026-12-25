@@ -1143,12 +1143,34 @@ open class NativeTest : Screens() {
         on { settings("App") }
         tap("app-icon")
         tap("app-icon:star")
+        ui.onNodeWithTag("app-icon:star").assertIsSelected()
         ui.waitUntil(WAIT) { worn() == listOf("home_star_standard") }
         capture("app-icon")
         tap("color:teal")
         ui.waitUntil(WAIT) { worn() == listOf("home_star_teal") }
         tap("app-icon:")
         ui.waitUntil(WAIT) { worn() == listOf("Home") }
+    }
+
+    @Test fun theIconAndTheColorOfABotAreMarkedAndSavedWhenPicked() {
+        val bot = m.base.text("mainBotId")
+        fun saved() = ask(screen("bot", "id" to bot)).let { it.text("icon") to it.text("color") }
+        on { settings("AiBots", bot) }
+        tap("bot-icon")
+        ui.onNodeWithTag("color:標準").assertIsSelected()
+        tap("icon:folder")
+        ui.onNodeWithTag("icon:folder").assertIsSelected()
+        until { saved() == "folder" to "" }
+        tap("icon:briefcase")
+        ui.onNodeWithTag("icon:briefcase").assertIsSelected()
+        ui.onNodeWithTag("icon:folder").assertIsNotSelected()
+        tap("color:teal")
+        ui.onNodeWithTag("color:teal").assertIsSelected()
+        ui.onNodeWithTag("color:標準").assertIsNotSelected()
+        until { saved() == "briefcase" to "teal" }
+        tap("color:標準")
+        ui.onNodeWithTag("color:標準").assertIsSelected()
+        until { saved() == "briefcase" to "" }
     }
 
     @Test fun conditionsOfTheListStayInTheNextWorkspace() {
