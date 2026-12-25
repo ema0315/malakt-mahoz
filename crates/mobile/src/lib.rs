@@ -1,6 +1,7 @@
 pub mod account;
 mod act;
 mod data_tools;
+mod fetched;
 mod gh;
 pub mod link;
 pub mod studio;
@@ -19,6 +20,7 @@ mod screen;
 mod shell;
 #[cfg(feature = "stage")]
 mod stage;
+mod strip;
 mod suggest;
 #[path = "../../term/src/keys.rs"]
 pub mod terminal_keys;
@@ -280,6 +282,12 @@ fn lane(input: &str) -> Lane {
 pub fn request(path: &str, input: &str) -> String {
     if let Ok(suggest) = serde_json::from_str::<suggest::Suggest>(input) {
         return suggest.run().to_string();
+    }
+    if let Ok(strip) = serde_json::from_str::<strip::Strip>(input) {
+        return strip.run().to_string();
+    }
+    if let Ok(fetched) = serde_json::from_str::<fetched::Fetched>(input) {
+        return fetched.run().to_string();
     }
     if let Some(said) = pc::far::request(Path::new(path), input) {
         return said

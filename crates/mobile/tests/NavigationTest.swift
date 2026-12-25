@@ -1156,7 +1156,41 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("pane:0")
         check(shell.panes.map { ($0 as? Console)?.input } == ["", "k92cvb"], "input of each pane")
         await capture("terminal")
-        shell.close(1)
+        await hold("pane:1")
+        await tap("menu:新しいグループに追加")
+        m.naming = ""
+        guard let group = shell.strip.groups.first?.int("id") else { throw Failure("group of terminals") }
+        await hold("pane:0")
+        await tap("menu:グループに追加")
+        await tap("menu:グループ 1")
+        check(shell.strip.groups.first?.strings("tabs").count == 2, "terminals in a group")
+        await capture("terminal-group")
+        await hold("pane:0")
+        await tap("menu:グループから外す")
+        check(shell.strip.groups.first?.strings("tabs").count == 1, "terminal out of the group")
+        let inside = shell.strip.groups.first?.strings("tabs") ?? []
+        await tap("group:\(group)")
+        check(!inside.contains(shell.pane.id) && shell.strip.hides(inside.first ?? ""), "folded group")
+        await tap("group:\(group)")
+        await hold("group:\(group)")
+        await tap("menu:グループを解除")
+        check(shell.strip.groups.isEmpty && shell.panes.count == 2, "group let go")
+        let typed = shell.panes.firstIndex { ($0 as? Console)?.input == "k92cvb" } ?? 1
+        let waiting = shell.panes[typed]
+        await hold("pane:\(typed)")
+        await tap("menu:新しいグループに追加")
+        m.naming = ""
+        await hold("group:\(shell.strip.groups.first?.int("id") ?? 0)")
+        await tap("menu:グループを閉じる")
+        check(shell.panes.count == 1 && shell.background.contains { $0 === waiting }, "closed terminal in the background")
+        await tap("pane-background")
+        await capture("terminal-background")
+        await tap("background:0")
+        check(shell.pane === waiting && shell.background.isEmpty, "terminal back from the background")
+        shell.close(shell.index)
+        await tap("pane-background")
+        await tap("background-end:0")
+        check(shell.background.isEmpty && shell.panes.count == 1, "ended terminal")
         await tap("terminal-menu")
         await tap("menu:画面を消す")
         await wait("cleared terminal") { shell.console.parts.isEmpty && button("terminal-menu") == nil }
@@ -1194,6 +1228,21 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await enter("browser-find", "名前")
         await wait("found words") { !web.missing }
         await tap("browser-find-close")
+        for name in ["k92c.bin", "w3p8.bin"] {
+            let id = m.fetched.run(m.profile, ["fetched": "start", "url": "https://q7xk2mvp.example/k92c", "name": name])
+            m.fetched.run(m.profile, ["fetched": "done", "id": id, "name": name, "size": 2048, "place": ""])
+        }
+        await tap("downloads")
+        await capture("downloads")
+        await tap("download-remove:1")
+        check(m.fetched.shown(m.profile).rows("rows").map { $0.text("name") } == ["w3p8.bin"], "removed download")
+        await tap("downloads-settings")
+        await seek("download-folder")
+        await tap("dialog-close")
+        await tap("downloads")
+        await tap("downloads-clear")
+        check(!m.fetched.has(m.profile), "cleared downloads")
+        m.layers.closeMenus()
     }
 
     private func clocks() async throws {
