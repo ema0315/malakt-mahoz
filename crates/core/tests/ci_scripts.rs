@@ -732,23 +732,25 @@ fn stacking_does_not_run_the_checks_before_a_push() {
 #[test]
 fn only_a_commit_that_takes_in_another_branch_skips_the_checks() {
     let stack = Stack::new();
-    stack.commit(".githooks/checked", "#!/bin/sh\nexit 1\n");
     stack.commit(".githooks/compile", "#!/bin/sh\nexit 1\n");
     stack.git("work", &["checkout", "-q", "-b", "other"]);
     stack.commit("k3vd", "k3vd");
     stack.git("work", &["checkout", "-q", "main"]);
-    stack.commit("m4tr", "m4tr");
+    let work = stack.root.path().join("work");
+    std::fs::write(work.join("m4tr"), "m4tr").unwrap();
+    stack.git("work", &["add", "m4tr"]);
     let passes = || {
         stack
             .clean("sh")
             .arg(script("../.githooks/pre-commit"))
-            .current_dir(stack.root.path().join("work"))
+            .current_dir(&work)
             .output()
             .unwrap()
             .status
             .success()
     };
     assert!(!passes());
+    stack.git("work", &["commit", "-q", "-m", "m4tr"]);
     stack.git("work", &["merge", "-q", "--no-ff", "--no-commit", "other"]);
     assert!(passes());
 }
