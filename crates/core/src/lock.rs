@@ -136,11 +136,20 @@ pub fn write_while_unlocked<T>(
     store: &mut Store,
     write: impl FnOnce(&mut Store) -> Result<T>,
 ) -> Result<T> {
-    store.conn.execute_batch("BEGIN IMMEDIATE")?;
-    let result = (|| {
+    write_together(store, |store| {
         if !allows_outside(store, crate::now_ms() / 1000)? {
             return Err(crate::Error::Invalid("ロック中です".into()));
         }
+        write(store)
+    })
+}
+
+pub fn write_together<T>(
+    store: &mut Store,
+    write: impl FnOnce(&mut Store) -> Result<T>,
+) -> Result<T> {
+    store.conn.execute_batch("BEGIN IMMEDIATE")?;
+    let result = (|| {
         let value = write(store)?;
         store.conn.execute_batch("COMMIT")?;
         Ok(value)

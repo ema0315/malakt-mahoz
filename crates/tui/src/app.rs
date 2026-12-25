@@ -13,6 +13,7 @@ use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::folders::Home;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
+use malakt_core::pulse::Pulse;
 use malakt_core::{
     door, home, lock, search, view, Comment, Person, Scope, Status, Store, Task, Workspace,
 };
@@ -39,6 +40,7 @@ pub enum Msg {
     Unlock(u64, Result<(), Refusal>),
     Shell,
     Bot(String, Step),
+    Repeated(Result<(), String>),
     Desk(Value),
     DeskGone,
     Stop,
@@ -184,6 +186,9 @@ pub struct App {
     dragged: Option<Vec<bool>>,
     pub tick: usize,
     seen: i64,
+    pulse: Pulse,
+    minute: String,
+    repeats: Option<std::thread::JoinHandle<()>>,
 }
 
 impl App {
@@ -233,6 +238,9 @@ impl App {
             dragged: None,
             tick: 0,
             seen: -1,
+            pulse: Pulse::default(),
+            minute: String::new(),
+            repeats: None,
         };
         app.panes
             .insert(0, Pane::Tasks(Box::new(TaskList::of(Place::All))));
@@ -569,8 +577,7 @@ impl App {
         }
         let now = malakt_core::now_ms();
         chat.push("items", json!({"k": "user", "t": text, "at": now}));
-        let note = malakt_ai::tools::turn_note(&view::now_for_ai(), "", "");
-        chat.push("turns", json!({"k": "user", "t": format!("{text}{note}")}));
+        chat.push("turns", bot::asked(&text, ""));
         chat.state = State::Thinking;
         chat.since = now;
         let work = Work {
@@ -579,11 +586,69 @@ impl App {
             bot: bot.clone(),
             saved: chat.saved.clone(),
             homes: self.homes.clone(),
+            run: None,
         };
         let saved = chat.save(&mut self.store, &self.db);
         bot::start(work, self.out.clone());
         self.saved(saved);
         None
+    }
+
+    fn beat(&mut self, now: &str) {
+        if self.minute == now {
+            return;
+        }
+        self.minute = now.to_owned();
+        let closed = home::while_app_closed(&self.db);
+        let Ok(Some(_closed)) = closed else {
+            return;
+        };
+        let seconds = malakt_core::now_ms() / 1000;
+        let beat = self.pulse.beat(&mut self.store, now, seconds);
+        let begun = self.begin_jobs(now);
+        let repeats = self.begin_repeats();
+        let done = beat.map(|_| ()).and(begun).and(repeats);
+        self.note(done);
+    }
+
+    fn begin_jobs(&mut self, now: &str) -> malakt_core::Result<()> {
+        while let Some(job) = self.store.begin_job(now, bot::runs_here)? {
+            let routine = job.routine.as_ref().map(|r| r.id.as_str());
+            let (_, ai) = Seat::of_job(&self.store, &job.bot.id, routine);
+            let place = job.place(&self.store)?;
+            let id = malakt_core::new_id();
+            let (bot, run) = (job.bot.clone(), bot::run_of(&job));
+            let mut chat = Chat::begin(&id, job, ai, &place);
+            let saved = chat.save(&mut self.store, &self.db);
+            let work = Work {
+                db: self.db.clone(),
+                chat: id.clone(),
+                bot,
+                saved: chat.saved.clone(),
+                homes: self.homes.clone(),
+                run: Some(run),
+            };
+            self.chats.insert(id, chat);
+            bot::start(work, self.out.clone());
+            self.saved(saved);
+        }
+        Ok(())
+    }
+
+    fn begin_repeats(&mut self) -> malakt_core::Result<()> {
+        let running = self.repeats.as_ref().is_some_and(|run| !run.is_finished());
+        let main = self.store.main_ai_bot()?;
+        if running
+            || self.store.repeat_ai_jobs()?.iter().all(|job| job.failed)
+            || !bot::runs_here(&self.store, &main.id, None)
+        {
+            return Ok(());
+        }
+        let (db, homes, out) = (self.db.clone(), self.homes.clone(), self.out.clone());
+        self.repeats = Some(std::thread::spawn(move || {
+            let _ = out.send(Msg::Repeated(bot::repeats(&db, &homes)));
+        }));
+        Ok(())
     }
 
     fn give_back(&mut self, id: &str, text: &str) {
@@ -669,6 +734,11 @@ impl App {
                 chat.writing.clear();
                 chat.state = State::Failed(malakt_ai::brief(&error).to_owned());
             }
+        }
+        let ended = self.chats.get_mut(id).filter(|c| c.job.is_some());
+        if let Some(chat) = ended.filter(|c| !c.busy()) {
+            let told = chat.end_job(&mut self.store);
+            self.note(told);
         }
     }
 
@@ -1481,6 +1551,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
             _ => Duration::from_secs(1),
         };
         let first = inbox.recv_timeout(wait).ok();
+        app.beat(&view::now());
         if first.is_none() {
             app.tick += 1;
             let changed = app.store.data_version().is_ok_and(|v| v != app.seen);
@@ -1552,6 +1623,12 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 }
                 Msg::Shell => {}
                 Msg::Bot(id, step) => app.step(&id, step),
+                Msg::Repeated(done) => {
+                    app.note(Ok(()));
+                    if let Err(error) = done {
+                        app.notice = Some(format!("定期実行ができませんでした。{error}"));
+                    }
+                }
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Stop => {

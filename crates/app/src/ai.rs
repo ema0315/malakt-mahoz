@@ -65,11 +65,8 @@ const BOT_SETTING: &str = "ai.bot";
 const RUNS_SETTING: &str = "ai.runs";
 const RUN_LOG_LINES: usize = 40;
 
-pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と明日が期限のタスク、期限を過ぎたタスク、\
-進んでいないタスクをツールで読み、ユーザーに今日伝えたいことを 3 文までで書いてください。\
-タスクは変えず、したほうがよいことは「〜しましょうか」と提案してください。ユーザーが答えたら、この会話で実行します。";
-
-pub const CHECK_IN_TITLE: &str = "毎日の声かけ";
+use malakt_core::pulse;
+pub use malakt_core::pulse::{CHECK_IN_PROMPT, CHECK_IN_TITLE};
 
 use malakt_ai::queue::{unread_note, STOPPED_NOTE};
 pub use malakt_ai::route::{is_stop, reroute, Moved};
@@ -375,12 +372,8 @@ impl After {
 
     fn notice(&self, failed: bool) -> String {
         match (self, failed) {
-            (After::CheckIn(bot), false) => format!("{bot} から"),
-            (After::CheckIn(bot), true) => format!("{bot} の声かけに失敗しました"),
-            (After::Routine { bot, name, .. }, false) => format!("{bot} のルーティン「{name}」"),
-            (After::Routine { bot, name, .. }, true) => {
-                format!("{bot} のルーティン「{name}」に失敗しました")
-            }
+            (After::CheckIn(bot), failed) => pulse::check_in_notice(bot, failed),
+            (After::Routine { bot, name, .. }, failed) => pulse::routine_notice(bot, name, failed),
             (After::Comment(call), false) => {
                 format!("{} が「{}」のコメントに答えました", call.bot, call.title)
             }
@@ -411,16 +404,6 @@ fn comment_prompt(task: &str, thread: Option<&str>, named: bool) -> String {
         ));
     }
     text
-}
-
-const UNATTENDED_RUNS: &str = "コマンドとエージェントの CLI は、確認なしで使えます。\
-     どのツールで動かすかは、ユーザーが決めたスキルに従ってください。削除はできません。";
-
-fn routine_prompt(name: &str, prompt: &str) -> String {
-    format!(
-        "ルーティン「{name}」の時間です（アプリが時刻どおりに始めました）。ユーザーは見ていないので、\
-         質問せずに最後まで実行してください。{UNATTENDED_RUNS}終わったら、したことを 3 文までで書いてください。\n\n{prompt}"
-    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7078,17 +7061,7 @@ impl Session {
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
         let config = this.read_with(cx, |s, _| s.config.clone()).map_err(gone)?;
-        let message = format!(
-            "（アプリの定期実行からの自動のメッセージです）\n\
-             繰り返しのタスク「{title}」（id: {id}）の新しい回を、アプリが作りました。\
-             次の指示を実行して、結果を add_comment でこのタスクにコメントしてください。\
-             タスクの中身は get_task で、前の回は list_tasks で同じタイトルを探して読めます。\
-             {UNATTENDED_RUNS}\n\n\
-             指示: {prompt}\n",
-            title = job.title,
-            id = job.task_id,
-            prompt = job.prompt,
-        );
+        let message = job.message(true);
         this.update(cx, |s, cx| {
             s.items.push(Item::Notice(
                 format!(
@@ -7101,13 +7074,7 @@ impl Session {
             cx.notify();
         })
         .map_err(gone)?;
-        Self::converse(
-            this,
-            &config,
-            "定期実行（ユーザーは画面を見ていないことがあります）",
-            cx,
-        )
-        .await
+        Self::converse(this, &config, pulse::REPEAT_PLACE, cx).await
     }
 
     pub fn set_watch(&mut self, watch: Watch, cx: &mut Context<Self>) {
@@ -7190,7 +7157,7 @@ impl Session {
                     continue;
                 }
             }
-            if !self.save_setting(&malakt_core::pulse::check_in_key(&bot.id), day, cx) {
+            if !self.save_setting(&pulse::check_in_key(&bot.id), day, cx) {
                 continue;
             }
             let queued = Queued {
@@ -7274,29 +7241,19 @@ impl Session {
                     Some(id) => Some(store.workspace(id)?),
                     None => None,
                 };
-                Ok((bot, workspace))
+                Ok((bot, workspace, routine.place(store)?))
             })
         };
-        let (bot, workspace) = match read {
+        let (bot, workspace, place) = match read {
             Ok(read) => read,
             Err(e) => {
                 self.routine_failed(&routine.name, &e.to_string(), cx);
                 return false;
             }
         };
-        let place = match &workspace {
-            Some(w) => format!(
-                "ルーティン「{}」の実行（アプリが始めました）。ワークスペース「{}」（ID {}）",
-                routine.name, w.name, w.id
-            ),
-            None => format!(
-                "ルーティン「{}」の実行（アプリが始めました）。ワークスペースは決めていません",
-                routine.name
-            ),
-        };
         let queued = Queued {
             seq: 0,
-            text: routine_prompt(&routine.name, &routine.prompt),
+            text: routine.message(true),
             place,
             attached: Vec::new(),
             attached_workspaces: workspace

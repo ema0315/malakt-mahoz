@@ -24,6 +24,11 @@ pub(super) mod usage;
 pub(crate) mod work;
 
 const PLACE: &str = "スマホ";
+const AT: &str = "jobPlace";
+
+pub(super) fn commands(s: &Store) -> Result<bool> {
+    Ok(!work::choice(s)?.pc.is_empty())
+}
 const NO_TEXT: &str = "bot から返事が届きませんでした。もう一度送ってください";
 
 pub(crate) fn threads(s: &Store) -> Result<Vec<Value>> {
@@ -374,18 +379,19 @@ pub(super) fn open(
         None => workspace.filter(|v| !v.is_empty() && *v != "unfiled"),
     };
     let skills = skills(s, workspace, Told::Whole)?;
-    let message = run.as_ref().map_or("", |r| r.prompt.as_str());
+    let on = work::choice(s)?;
+    let message = run.as_ref().map(|r| r.message(!on.pc.is_empty()));
+    let shown = run.as_ref().map(|r| r.title());
     let due = run.as_ref().filter(|r| r.enabled);
     let due = due.map(|r| r.next_at.as_str());
     let id = id.unwrap_or_else(new_id);
     let actor = s.ai_bot(bot)?;
     let items = history(s, &id, bot)?;
-    let on = work::choice(s)?;
     let noted = !heard(&saved_chat(s, &id)?, &items).is_empty();
     Ok(
         json!({"id":id,"bot":bot,"look":layers::render(s,&actor),"instructions":actor.instructions,"botModel":s.setting(&format!("mobile.model.{bot}"))?,
-        "pending":pending(s,&id)?,"routine":routine,"due":due,"workspace":workspace,"rules":skills,"history":items,"noted":noted,
-        "values":{"pc":on.pc,"pcShell":on.shell,"endpoint":"","model":"","token":"","tools":"false","expanded_read":"false","propose":"false","expanded_write":"false","style":"false","policy":"false","include":"false","message":message}}),
+        "pending":pending(s,&id)?,"routine":routine,"shown":shown,"due":due,"workspace":workspace,"rules":skills,"history":items,"noted":noted,
+        "values":{"pc":on.pc,"pcShell":on.shell,"endpoint":"","model":"","token":"","tools":"false","expanded_read":"false","propose":"false","expanded_write":"false","style":"false","policy":"false","include":"false","message":message.unwrap_or_default()}}),
     )
 }
 
@@ -1550,7 +1556,12 @@ fn respond_with(
         messages.push(json!({"role":"system","content":told}));
         let memory = tools::bot_memory_note(&actor);
         let now = malakt_core::view::now_for_ai();
-        asked.push_str(&tools::turn_note(&now, PLACE, &memory));
+        let at = match routine {
+            Some(id) => Some(s.routine(id)?.place(s)?),
+            None => v.get(AT).cloned(),
+        };
+        let place = at.map_or(PLACE.to_owned(), |at| format!("{PLACE}\n{at}"));
+        asked.push_str(&tools::turn_note(&now, &place, &memory));
     }
     if v.get("policy").is_some_and(|v| v == "true") {
         let current = skills(s, workspace, Told::Whole)?;
@@ -2969,7 +2980,8 @@ mod tests {
             )
             .unwrap();
         let draft = open(&s, &bot.id, None, None, Some(&r.id)).unwrap();
-        assert_eq!(draft["values"]["message"], "b2m6tc");
+        assert_eq!(draft["values"]["message"], r.message(false));
+        assert_eq!(draft["shown"], "ルーティン「xf84kn」");
         assert_eq!(draft["values"]["policy"], "false");
         let expected = format!(
             "{}\n\n次の説明に合う作業のときだけ従うスキル「j8kx5h」（m5zg7q）:\nm5zg7q",
@@ -2983,7 +2995,7 @@ mod tests {
         let reply = respond(&mut s, draft, values, |_, body| {
             assert_eq!(
                 body["messages"],
-                json!([{"role":"system","content":expected},{"role":"user","content":"b2m6tc"}])
+                json!([{"role":"system","content":expected},{"role":"user","content":r.message(false)}])
             );
             Ok("mv83bz".into())
         })
