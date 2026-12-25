@@ -1,7 +1,7 @@
 use super::Values;
 use crate::gh;
 use anyhow::{ensure, Context, Result};
-use malakt_ai::{reply, route, tools};
+use malakt_ai::{reply, route, tools, wire};
 use malakt_core::chats::{self, key};
 use malakt_core::{lock, new_id, now_ms, reactions, track::Tracked, Store};
 use serde_json::{json, Value};
@@ -601,7 +601,9 @@ fn messages_request(payload: &Value) -> Value {
             messages.push(message);
         }
     }
-    let mut body = json!({"messages":messages,"model":payload["model"],"max_tokens":4096});
+    let cap = wire::output_cap(payload["model"].as_str().unwrap_or_default());
+    let mut body =
+        json!({"messages":messages,"model":payload["model"],"max_tokens":cap,"stream":true});
     if let Some(value) = payload["reasoning_effort"].as_str() {
         body["output_config"] = json!({"effort":value});
     }
@@ -633,6 +635,7 @@ fn assistant_text(reply: &Value, claude: bool) -> Result<String> {
 
 const CONNECT: Duration = Duration::from_secs(30);
 const WHOLE: Duration = Duration::from_secs(15 * 60);
+const STREAMED: Duration = Duration::from_secs(60 * 60);
 const LIMIT: u64 = 16 * 1024 * 1024;
 
 fn short(why: &str) -> anyhow::Error {
@@ -675,12 +678,14 @@ fn complete(
     payload: &Value,
     turn: Option<&Turn>,
 ) -> Result<String> {
-    let (reply, tokens) = sent(place, agent, v, payload, turn)?;
-    usage::spent(place, v, payload, tokens);
-    reply
+    cut::whole(payload, turn, |payload, more| {
+        let (reply, tokens) = sent(place, agent, v, payload, turn, more)?;
+        usage::spent(place, v, payload, tokens);
+        reply
+    })
 }
 
-type Sent = (Result<String>, Option<malakt_ai::usage::Tokens>);
+type Sent = (Result<cut::Part>, Option<malakt_ai::usage::Tokens>);
 
 fn sent(
     place: Option<&agent::Place>,
@@ -688,6 +693,7 @@ fn sent(
     v: &Values,
     payload: &Value,
     turn: Option<&Turn>,
+    more: bool,
 ) -> Result<Sent> {
     #[cfg(feature = "stage")]
     if let Some(reply) = crate::stage::reply(v, payload, &|text| {
@@ -695,11 +701,12 @@ fn sent(
             work::write(turn, Some(text));
         }
     }) {
-        return Ok((Ok(reply?), None));
+        return Ok((Ok(cut::Part::Whole(reply?)), None));
     }
     let url = v["endpoint"].trim();
     if agent::is_agent(v) {
-        return Ok((Ok(agent::reply(place, v, payload, turn)?), None));
+        let reply = agent::reply(place, v, payload, turn)?;
+        return Ok((Ok(cut::Part::Whole(reply)), None));
     }
     use malakt_ai::provider::Wire;
     let destination = services::destination(v, payload)?;
@@ -713,6 +720,8 @@ fn sent(
         |d| d.wire,
     );
     let plan = destination.is_none() && wire == Wire::Responses;
+    let streamed = plan || wire == Wire::Messages;
+    let asked = payload;
     let payload = &attached::sent(payload, wire);
     let open = v.get("provider").is_some_and(|id| services::plain(id));
     let uri = url
@@ -731,7 +740,7 @@ fn sent(
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_connect(Some(CONNECT))
-        .timeout_global(Some(WHOLE))
+        .timeout_global(Some(if streamed { STREAMED } else { WHOLE }))
         .build();
     if let Some(dest) = &destination {
         for (name, value) in &dest.headers {
@@ -762,7 +771,7 @@ fn sent(
         }
         _ => payload,
     };
-    if let Some(turn) = turn {
+    if let Some(turn) = turn.filter(|_| !more) {
         work::write(turn, None);
     }
     let mut response = request.send_json(payload).map_err(unsent)?;
@@ -778,27 +787,44 @@ fn sent(
         } else {
             reply::describe(status, &body)
         };
+        let model = asked["model"].as_str().unwrap_or_default();
+        if wire == Wire::Messages && wire::learn_output_cap(model, &why) {
+            return sent(place, agent, v, asked, turn, more);
+        }
         return Err(short(&why));
     }
-    let body = response.body_mut().with_config().limit(LIMIT).reader();
-    let reply: Value = if plan {
+    let events = response
+        .headers()
+        .get("content-type")
+        .and_then(|kind| kind.to_str().ok())
+        .is_some_and(|kind| kind.starts_with("text/event-stream"));
+    let events = plan || streamed && events;
+    let told = |part: &str| {
+        if let Some(turn) = turn {
+            work::write(turn, Some(part));
+        }
+    };
+    let reply: Value = if events {
+        let body = response.body_mut().as_reader();
         let body = std::io::BufReader::new(Heard { body, turn });
-        let told = |part: &str| {
-            if let Some(turn) = turn {
-                work::write(turn, Some(part));
-            }
-        };
         reply::read_events(body, &told).map_err(|why| short(&why))?
     } else {
+        let body = response.body_mut().with_config().limit(LIMIT).reader();
         serde_json::from_reader(body).map_err(|e| short(&reply::unreadable(e)))?
     };
     let tokens = malakt_ai::usage::tokens(wire, &reply);
+    if let Some(part) = wire::parse(wire, &reply).ok().filter(|reply| reply.cut) {
+        if !events {
+            told(&part.text);
+        }
+        return Ok((Ok(cut::Part::Cut(part.text)), tokens));
+    }
     let text = match wire {
         Wire::Responses => crate::account::answer(&reply),
         Wire::Gemini => services::gemini_answer(&reply),
         _ => assistant_text(&reply, wire == Wire::Messages),
     };
-    Ok((text, tokens))
+    Ok((text.map(cut::Part::Whole), tokens))
 }
 
 fn styled_reply(raw: String) -> (String, Option<malakt_core::bots::BotPatch>) {
@@ -835,6 +861,7 @@ fn styled_reply(raw: String) -> (String, Option<malakt_core::bots::BotPatch>) {
 }
 
 mod app_tools;
+mod cut;
 pub(super) mod proposal;
 
 fn pending(s: &Store, id: &str) -> Result<Value> {
@@ -1299,30 +1326,32 @@ pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent
         if agent::is_agent(values) {
             return complete(place.as_ref(), agent, values, payload, Some(&turn));
         }
-        let (tell, told) = mpsc::channel();
-        let job = (
-            place.clone(),
-            agent.clone(),
-            values.clone(),
-            payload.clone(),
-        );
-        let own = turn.clone();
-        std::thread::spawn(move || {
-            let (place, agent, values, payload) = job;
-            let said = sent(place.as_ref(), &agent, &values, &payload, Some(&own));
-            let _ = tell.send(said);
-        });
-        loop {
-            match told.recv_timeout(LOOK) {
-                Ok(said) => {
-                    let (reply, tokens) = said?;
-                    usage::spent(place.as_ref(), values, payload, tokens);
-                    return reply;
+        cut::whole(payload, Some(&turn), |payload, more| {
+            let (tell, told) = mpsc::channel();
+            let job = (
+                place.clone(),
+                agent.clone(),
+                values.clone(),
+                payload.clone(),
+            );
+            let own = turn.clone();
+            std::thread::spawn(move || {
+                let (place, agent, values, payload) = job;
+                let said = sent(place.as_ref(), &agent, &values, &payload, Some(&own), more);
+                let _ = tell.send(said);
+            });
+            loop {
+                match told.recv_timeout(LOOK) {
+                    Ok(said) => {
+                        let (reply, tokens) = said?;
+                        usage::spent(place.as_ref(), values, payload, tokens);
+                        return reply;
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => turn.check()?,
+                    Err(_) => anyhow::bail!("返事を受け取れませんでした"),
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => turn.check()?,
-                Err(_) => anyhow::bail!("返事を受け取れませんでした"),
             }
-        }
+        })
     })
 }
 
@@ -3790,6 +3819,65 @@ mod tests {
         assert_eq!(last["k"], "error");
         let why = last["t"].as_str().unwrap();
         assert!(why.starts_with("返事が途中で切れました") && !why.contains('\n'));
+    }
+
+    fn claude_part(text: &str, stop: &str) -> Vec<String> {
+        vec![
+            event(json!({"type":"message_start","message":{"content":[]}})),
+            event(
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            ),
+            event(
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}),
+            ),
+            event(json!({"type":"message_delta","delta":{"stop_reason":stop}})),
+            event(json!({"type":"message_stop"})),
+        ]
+    }
+
+    #[test]
+    fn a_long_claude_answer_goes_on_where_it_was_cut_and_stays_one_message() {
+        let stream = "text/event-stream";
+        let (first, agent, begun) = https_reply(
+            false,
+            "200 OK",
+            stream,
+            claude_part("名前は", "max_tokens"),
+            None,
+        );
+        let (second, _, ended) = https_reply(
+            false,
+            "200 OK",
+            stream,
+            claude_part("まだ無い。", "end_turn"),
+            None,
+        );
+        let payload =
+            json!({"model":"rsv9ct","messages":[{"role":"user","content":"吾輩は猫である。"}]});
+        let turn = Turn::begin("k3vn8rtc");
+        let _speaking = work::Speaking::begin(&turn);
+        let text = cut::whole(&payload, Some(&turn), |payload, more| {
+            let address = if more { second } else { first };
+            let values = Values::from([
+                ("provider".into(), "custom-claude".into()),
+                ("endpoint".into(), format!("https://{address}/y64ncr")),
+                ("token".into(), "f8m4pk".into()),
+            ]);
+            sent(None, &agent, &values, payload, Some(&turn), more)?.0
+        })
+        .unwrap();
+        assert_eq!(text, "名前はまだ無い。");
+        assert_eq!(work::written(&turn), "名前はまだ無い。");
+        let (_, asked) = begun.join().unwrap();
+        assert_eq!(asked["max_tokens"], 128_000);
+        assert_eq!(asked["stream"], true);
+        let (_, again) = ended.join().unwrap();
+        let messages = again["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[1]["role"], "assistant");
+        assert!(messages[1].to_string().contains("名前は"));
+        assert_eq!(messages[2]["role"], "user");
+        assert!(messages[2].to_string().contains(wire::CONTINUE));
     }
 
     #[test]
