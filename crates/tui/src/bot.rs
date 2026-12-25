@@ -535,10 +535,14 @@ impl Minds {
 
     fn send(&self, id: &str, chat: &mut Chat, text: &str, place: String) -> Result<(), String> {
         if !self.running(id) {
-            let mut saved = chat.saved.clone();
-            saved["bot"] = json!(chat.bot);
-            chats::save(&mut open(&self.mind.rooms), id, &saved).map_err(|e| e.to_string())?;
-            chat.heard = Some(saved.to_string());
+            let mut store = open(&self.mind.rooms);
+            let kept = store.setting(&chats::key(id)).map_err(|e| e.to_string())?;
+            if kept.is_none() || chat.heard.is_none() || kept == chat.heard {
+                let mut saved = chat.saved.clone();
+                saved["bot"] = json!(chat.bot);
+                chats::save(&mut store, id, &saved).map_err(|e| e.to_string())?;
+                chat.heard = Some(saved.to_string());
+            }
         }
         let message = Message {
             text: text.to_owned(),
@@ -861,6 +865,26 @@ mod tests {
         assert_eq!(said, ["m9z4q", "k5"]);
         assert!(chat.queued.is_empty());
         assert!(served.join().unwrap()[1].to_string().contains("w5t2"));
+    }
+
+    #[test]
+    fn a_message_sent_before_the_screen_hears_the_answer_keeps_the_answer() {
+        let mut desk = Desk::new();
+        let (url, served) = service(vec![says("m9z4q"), says("k5")]);
+        let bot = seat(&mut desk, &url);
+        let (out, inbox) = channel();
+        let minds = Minds::new(&desk.db(), Vec::new(), out).unwrap();
+        let mut chat = Chat::new("c4", &bot.id);
+        minds.say("c4", &mut chat, "k3").unwrap();
+        while minds.running("c4") {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        minds.say("c4", &mut chat, "w5t2").unwrap();
+        until_answered(&mut desk, &minds, &inbox, &mut chat, true);
+        let said = chat.items().iter().filter(|item| item["k"] == "assistant");
+        let said: Vec<_> = said.map(|item| item["t"].as_str().unwrap()).collect();
+        assert_eq!(said, ["m9z4q", "k5"]);
+        assert!(served.join().unwrap()[1].to_string().contains("m9z4q"));
     }
 
     fn add_task(desk: &mut Desk, description: String) -> String {
