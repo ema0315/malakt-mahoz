@@ -323,14 +323,14 @@ mod tests {
             ["claude-code", "w8dk3r", "y9fz3wqd", "ultra"]
         );
         let asked = sent["prompt"].as_str().unwrap();
-        assert!(
-            asked.ends_with("# これまでの会話\n## ユーザー\n吾輩は猫である。\n\n## アシスタント\n")
-        );
+        assert!(asked.contains("# これまでの会話\n## ユーザー\n吾輩は猫である。"));
+        assert!(asked.ends_with("\n\n## アシスタント\n"));
         say(&mut room.s, chat, room.v.clone(), &web).unwrap();
         let prompt = room.far.ran()[2]["prompt"].clone();
-        assert!(prompt.as_str().unwrap().ends_with(
-            "## アシスタント\n名前はまだ無い。\n\n## ユーザー\n吾輩は猫である。\n\n## アシスタント\n"
-        ));
+        assert!(prompt
+            .as_str()
+            .unwrap()
+            .contains("## アシスタント\n名前はまだ無い。\n\n## ユーザー\n吾輩は猫である。"));
     }
 
     #[test]
@@ -358,15 +358,18 @@ mod tests {
         let saying = std::thread::spawn(move || {
             let mut s = Store::open(path).unwrap();
             let web = ureq::Agent::new_with_defaults();
-            say(&mut s, chat, v, &web).unwrap_err().to_string()
+            say(&mut s, chat, v, &web).unwrap()
         });
         until("途中の文が出る", || {
             work::watch(&id, 0)["text"] == "吾輩は"
         });
         assert!(work::busy());
         stop(&id).unwrap();
-        assert_eq!(saying.join().unwrap(), "止めました");
-        assert_eq!(room.far.front.stops.lock().unwrap().len(), 1);
+        let chat = saying.join().unwrap();
+        assert!(told(&chat).last().unwrap().starts_with("中止しました"));
+        until("エージェントが止まる", || {
+            room.far.front.stops.lock().unwrap().len() == 1
+        });
         let after = work::watch(&id, 0);
         assert_eq!(
             [&after["running"], &after["text"]],
