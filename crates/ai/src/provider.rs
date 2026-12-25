@@ -161,26 +161,26 @@ impl Compat {
     pub const AGENTS: [Compat; 10] = [
         Compat::agent(
             "acp-claude",
-            "Claude Code (ACP)",
+            "Claude Code",
             "npx -y @agentclientprotocol/claude-agent-acp@latest",
         ),
         Compat::agent(
             "acp-codex",
-            "Codex (ACP)",
+            "Codex",
             "npx -y @agentclientprotocol/codex-acp@latest",
         ),
-        Compat::agent("acp-agy", "Antigravity (ACP)", "agy acp"),
-        Compat::agent("acp-copilot", "GitHub Copilot (ACP)", "copilot --acp"),
-        Compat::agent("acp-cursor", "Cursor (ACP)", "cursor-agent acp"),
+        Compat::agent("acp-agy", "Antigravity", "agy acp"),
+        Compat::agent("acp-copilot", "GitHub Copilot", "copilot --acp"),
+        Compat::agent("acp-cursor", "Cursor", "cursor-agent acp"),
         Compat::agent(
             "acp-grok",
-            "Grok Build (ACP)",
+            "Grok Build",
             "npx -y @xai-official/grok@latest agent stdio",
         ),
-        Compat::agent("acp-opencode", "OpenCode (ACP)", "opencode acp"),
-        Compat::agent("acp-goose", "goose (ACP)", "goose acp"),
-        Compat::agent("acp-qwen", "Qwen Code (ACP)", "qwen --acp"),
-        Compat::agent("acp-pi", "pi (ACP)", "npx -y pi-acp@latest"),
+        Compat::agent("acp-opencode", "OpenCode", "opencode acp"),
+        Compat::agent("acp-goose", "goose", "goose acp"),
+        Compat::agent("acp-qwen", "Qwen Code", "qwen --acp"),
+        Compat::agent("acp-pi", "pi", "npx -y pi-acp@latest"),
     ];
 
     const fn agent(id: &'static str, name: &'static str, command: &'static str) -> Compat {
@@ -361,12 +361,13 @@ impl Provider {
         }
     }
 
-    pub fn short_label(self) -> &'static str {
-        let label = self.label();
-        [" (ACP)", " (API)"]
-            .iter()
-            .find_map(|tail| label.strip_suffix(tail))
-            .unwrap_or(label)
+    pub fn full_label(self) -> String {
+        let (label, badge) = (self.label(), self.access().badge());
+        if label.contains(badge) {
+            label.to_owned()
+        } else {
+            format!("{label} · {badge}")
+        }
     }
 
     pub fn runs_cli(self) -> bool {
@@ -394,7 +395,7 @@ impl Provider {
         match self {
             Provider::Claude => "Claude",
             Provider::ChatGpt => "ChatGPT",
-            Provider::OpenAi => "ChatGPT (API)",
+            Provider::OpenAi => "ChatGPT",
             Provider::OpenCode => "OpenCode",
             Provider::OpenCodeGo => "OpenCode Go",
             Provider::Cursor => "Cursor",
@@ -528,6 +529,15 @@ impl Access {
             Access::Api => "API",
             Access::Acp => "ACP",
             Access::Local => "ローカル",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Access::Plan => "credit-card",
+            Access::Api => "key-round",
+            Access::Acp => "bot",
+            Access::Local => "monitor",
         }
     }
 }
@@ -1210,7 +1220,7 @@ mod tests {
             [
                 ("claude", "Claude", "ANTHROPIC_API_KEY", "claude-opus-5-6"),
                 ("chatgpt", "ChatGPT", "", "gpt-6.3-astra"),
-                ("openai", "ChatGPT (API)", "OPENAI_API_KEY", "gpt-6.3-astra"),
+                ("openai", "ChatGPT", "OPENAI_API_KEY", "gpt-6.3-astra"),
                 (
                     "opencode",
                     "OpenCode",
@@ -1226,16 +1236,16 @@ mod tests {
                 ("deepseek", "DeepSeek", "DEEPSEEK_API_KEY", ""),
                 ("groq", "Groq", "GROQ_API_KEY", ""),
                 ("mistral", "Mistral", "MISTRAL_API_KEY", ""),
-                ("acp-claude", "Claude Code (ACP)", "", ""),
-                ("acp-codex", "Codex (ACP)", "", ""),
-                ("acp-agy", "Antigravity (ACP)", "", ""),
-                ("acp-copilot", "GitHub Copilot (ACP)", "", ""),
-                ("acp-cursor", "Cursor (ACP)", "", ""),
-                ("acp-grok", "Grok Build (ACP)", "", ""),
-                ("acp-opencode", "OpenCode (ACP)", "", ""),
-                ("acp-goose", "goose (ACP)", "", ""),
-                ("acp-qwen", "Qwen Code (ACP)", "", ""),
-                ("acp-pi", "pi (ACP)", "", ""),
+                ("acp-claude", "Claude Code", "", ""),
+                ("acp-codex", "Codex", "", ""),
+                ("acp-agy", "Antigravity", "", ""),
+                ("acp-copilot", "GitHub Copilot", "", ""),
+                ("acp-cursor", "Cursor", "", ""),
+                ("acp-grok", "Grok Build", "", ""),
+                ("acp-opencode", "OpenCode", "", ""),
+                ("acp-goose", "goose", "", ""),
+                ("acp-qwen", "Qwen Code", "", ""),
+                ("acp-pi", "pi", "", ""),
             ]
         );
         assert_eq!(Provider::Claude.models().len(), 4);
@@ -1355,7 +1365,7 @@ mod tests {
     #[test]
     fn services_are_grouped_by_how_they_are_paid_for() {
         let of = |id: &str| Provider::parse(id).unwrap();
-        let rows: Vec<(&str, Access, &str)> = [
+        let rows: Vec<(&str, Access, String)> = [
             "claude",
             "chatgpt",
             "openai",
@@ -1366,30 +1376,36 @@ mod tests {
             "acp-claude",
         ]
         .iter()
-        .map(|id| (*id, of(id).access(), of(id).short_label()))
+        .map(|id| (*id, of(id).access(), of(id).full_label()))
         .collect();
         assert_eq!(
             rows,
             [
-                ("claude", Access::Api, "Claude"),
-                ("chatgpt", Access::Plan, "ChatGPT"),
-                ("openai", Access::Api, "ChatGPT"),
-                ("opencode-go", Access::Plan, "OpenCode Go"),
-                ("cursor", Access::Plan, "Cursor"),
-                ("local", Access::Local, "ローカル AI"),
-                ("gemini", Access::Api, "Gemini"),
-                ("acp-claude", Access::Acp, "Claude Code"),
+                ("claude", Access::Api, "Claude · API".to_owned()),
+                ("chatgpt", Access::Plan, "ChatGPT · サブスク".to_owned()),
+                ("openai", Access::Api, "ChatGPT · API".to_owned()),
+                (
+                    "opencode-go",
+                    Access::Plan,
+                    "OpenCode Go · サブスク".to_owned()
+                ),
+                ("cursor", Access::Plan, "Cursor · サブスク".to_owned()),
+                ("local", Access::Local, "ローカル AI".to_owned()),
+                ("gemini", Access::Api, "Gemini · API".to_owned()),
+                ("acp-claude", Access::Acp, "Claude Code · ACP".to_owned()),
             ]
         );
-        let groups: Vec<(&str, &str)> =
-            Access::ALL.iter().map(|a| (a.group(), a.badge())).collect();
+        let groups: Vec<(&str, &str, &str)> = Access::ALL
+            .iter()
+            .map(|a| (a.group(), a.badge(), a.icon()))
+            .collect();
         assert_eq!(
             groups,
             [
-                ("サブスクリプション", "サブスク"),
-                ("API", "API"),
-                ("ACP エージェント", "ACP"),
-                ("ローカル", "ローカル"),
+                ("サブスクリプション", "サブスク", "credit-card"),
+                ("API", "API", "key-round"),
+                ("ACP エージェント", "ACP", "bot"),
+                ("ローカル", "ローカル", "monitor"),
             ]
         );
     }

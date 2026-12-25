@@ -7490,7 +7490,7 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
         .unwrap();
     reveal_settings(cx, window, "ai-bot-service", -120.);
     click(cx, window, "ai-bot-service");
-    pick_menu_item(cx, window, other.label());
+    pick_menu_item(cx, window, &other.full_label());
     assert_eq!(
         read(cx, |s| s.bot_choice(&world.a.id)).provider,
         other.as_str()
@@ -12032,6 +12032,36 @@ fn the_wheel_moves_only_the_open_list(
     ui(cx, window, |_, _| {});
     wheel(cx, open.into(), f32::from(opened - behind));
 }
+
+fn the_service_button_shows_how_the_service_is_paid_for_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    for (query, provider, badge) in [
+        ("ChatGPT API", "openai", "key-round"),
+        ("ChatGPT サブスク", "chatgpt", "credit-card"),
+        ("Claude Code ACP", "acp-claude", "bot"),
+        ("ローカル AI", "local", "monitor"),
+    ] {
+        click_here(cx, &here, "ai-pick-provider");
+        type_here(cx, &here, query);
+        press_here(cx, &here, "enter");
+        let on = here.cx(cx);
+        let chosen = on.update(|cx| here.chat.read(cx).session().read(cx).provider.as_str());
+        assert_eq!(chosen, provider, "{spot:?}");
+        for shown in ["key-round", "credit-card", "bot", "monitor"] {
+            assert_eq!(
+                found_here(cx, &here, shown),
+                shown == badge,
+                "{spot:?}: {provider} {shown}"
+            );
+        }
+    }
+}
+
+every_place!(
+    the_service_button_shows_how_the_service_is_paid_for,
+    the_service_button_shows_how_the_service_is_paid_for_here
+);
 
 const OPEN_LISTS: [(&str, &str); 2] = [
     ("ai-model-open", "ai-model"),

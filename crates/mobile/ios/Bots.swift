@@ -372,7 +372,7 @@ private struct Mind: View {
         let agentic = served.own.agent
         VStack(alignment: .leading, spacing: s(1)) {
             Wrap(gap: s(2)) {
-                Plain(served.name, tag: "bot-service", tip: "サービス", more: true) { service($0, seat, served) }
+                Plain(served.name, mark: served.mark, tag: "bot-service", tip: "サービス", spoken: served.spoken, more: true) { service($0, seat, served) }
                 Plain(m.modelName(served.own, served.model), tag: "bot-model", tip: "モデル", more: true) { model($0, seat, served) }
                 if let tuned = m.tuned(served) {
                     Plain(tuned, tag: "bot-effort", tip: m.tunedTip(served), more: true) { rect in m.layers.menu(rect, m.tuning(seat.served(), seat)) }

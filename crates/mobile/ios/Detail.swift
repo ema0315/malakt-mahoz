@@ -319,6 +319,27 @@ struct Badge: View {
     }
 }
 
+struct Mark: View {
+    let icon: String
+    let name: String
+    @Environment(\.look) private var look
+
+    init(_ icon: String, _ name: String) {
+        self.icon = icon
+        self.name = name
+    }
+
+    var body: some View {
+        let _ = look
+        Icon(icon, size: rem(0.75), tint: C.mutedText).padding(s(0.5) + 1)
+            .overlay(Frame(color: C.border, corner: Round.md))
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: name))
+            .allowsHitTesting(false)
+    }
+}
+
 private struct Prop: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window

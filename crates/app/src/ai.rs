@@ -7259,17 +7259,6 @@ impl Session {
         parts.join(" · ").into()
     }
 
-    pub fn service_label(&self) -> &'static str {
-        let short = self.provider.short_label();
-        let same = self.providers();
-        let same = same.iter().filter(|p| p.short_label() == short).count();
-        if same > 1 {
-            self.provider.label()
-        } else {
-            short
-        }
-    }
-
     pub fn default_model_label(&self) -> SharedString {
         agents::default_label(self.agent_models())
     }

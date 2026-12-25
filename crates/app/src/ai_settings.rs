@@ -1106,7 +1106,8 @@ impl AiSettings {
                         .small()
                         .w_full()
                         .justify_between()
-                        .label(provider.label())
+                        .accessibility_label(provider.full_label())
+                        .child(crate::ai_pick::service_name(provider, cx))
                         .dropdown_caret(true)
                         .selected(open)
                         .on_click(cx.listener(|this, _, window, cx| {

@@ -20,7 +20,7 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
     val served = seat.served()
     val name = row.text("name")
     when (row.text("look")) {
-        "service" -> Plain(served.name, tag = "service", tip = name, wide = true, more = true) { at ->
+        "service" -> Plain(served.name, tag = "service", tip = name, wide = true, more = true, mark = served.mark, badge = served.badge) { at ->
             m.layers.popup(at) { layer ->
                 ServicePick(m, served.id) {
                     m.layers.close(layer)
