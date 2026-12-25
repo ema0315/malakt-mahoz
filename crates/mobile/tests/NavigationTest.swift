@@ -503,7 +503,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
             ("lock", lock), ("profiles", profiles),
-            ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("model search", modelSearch), ("chosen server", serverChosen),
+            ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen),
         ]
         for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
             made.append(("still dock on \(place.kind)", { [self] in try await dockStill(place.kind == "bot" ? Place("bot", bot) : place) }))
@@ -1589,6 +1589,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(sent.text("token") == "fx52zk" && line(bots.obj("k92cvb")) == line(own), "other connections of the job")
         check(bots.obj("r5mt28").text("token") == "d5jg7r", "account of the bot on the plan")
         check(m.signed(native("ask", ["values": lacking]), "d5jg7r").obj("values").text("token") == "d5jg7r", "account of the talk")
+    }
+
+    private func jobWithoutPlan() async throws {
+        let own: Record = ["provider": "openai", "endpoint": planEndpoint, "model": "xn3v7k", "token": "fx52zk"]
+        let lacking = own.with(["provider": "chatgpt", "token": ""])
+        let job = native("job", ["values": own.with(["bots": line(["r5mt28": lacking, "k92cvb": own] as Record)])])
+        check(try m.connections.plan(m.profile) == nil, "no account of the plan")
+        let going = job.with(["command": "settings"])
+        check(try await m.send(going)["auto"] is Bool, "a job on another service goes on without the plan")
+        do {
+            _ = try await m.send(native("job", ["command": "settings", "values": lacking]))
+            flaw("a job on the plan went on without an account")
+        } catch { check(error.localizedDescription == "ChatGPT にサインインしていません", "a job on the plan needs the account") }
     }
 
     private func modelSearch() async throws {
