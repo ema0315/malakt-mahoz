@@ -95,6 +95,8 @@ final class FingerTest: XCTestCase {
         app.launch()
         guard wait("dock", 40, { dock.exists && dock.isHittable }) else { return }
 
+        let add = thing("fab").frame
+        XCTAssert(add.width > 0 && add.width < 80 && add.height < 80, "shadow read as a part of the button \(add)")
         touch("fab")
         write("title-input", "吾輩は猫である。")
         aboveKeyboard("title-input")

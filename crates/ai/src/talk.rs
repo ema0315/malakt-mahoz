@@ -6,10 +6,12 @@ use crate::api::ToolDef;
 use crate::provider::{Effort, Endpoint, Wire};
 use crate::usage::{self, Tokens};
 use crate::wire::{self, Media, Reply, Request, ToolCall, Turn};
-use crate::{reply, toolbox};
+use crate::{compact, reply, toolbox};
 
+mod fitting;
 mod using;
 
+pub use fitting::COMPACT;
 pub use using::{options, ToolState, Tools, CHOICE, REACT};
 
 pub trait Line {
@@ -21,6 +23,8 @@ pub trait Line {
         body: &Value,
         on_text: &dyn Fn(&str),
     ) -> Result<Value, String>;
+
+    fn fresh_artifacts(&self, turns: &[Turn]) -> Option<String>;
 
     fn stopped(&self) -> bool {
         false
@@ -39,6 +43,8 @@ pub struct Ask<'a> {
     pub effort: Effort,
     pub system: &'a str,
     pub tools: &'a [ToolDef],
+    pub plugins: &'a [String],
+    pub window: Option<u64>,
     pub media: Media,
     pub chat_stream: ChatStream,
     pub show_writing: bool,
@@ -54,6 +60,10 @@ pub enum Step {
     },
     Notice(String),
     Used(Tokens),
+    Context {
+        used: u64,
+        parts: Vec<u64>,
+    },
     Tool {
         at: usize,
         call: ToolCall,
@@ -76,6 +86,9 @@ pub enum Halt {
 
 pub struct Talk {
     pub turns: Vec<Turn>,
+    pub squeezed: usize,
+    system: String,
+    skills_held: Vec<compact::HeldSkill>,
     thinking_stripped: bool,
 }
 
@@ -83,6 +96,9 @@ impl Talk {
     pub fn new(turns: Vec<Turn>) -> Self {
         Self {
             turns,
+            squeezed: 0,
+            system: String::new(),
+            skills_held: Vec::new(),
             thinking_stripped: false,
         }
     }
@@ -99,7 +115,8 @@ impl Talk {
             let sent = if line.stopped() {
                 Err(Halt::Stopped)
             } else {
-                let sent = request(ask, &self.turns, line, tell, &written);
+                self.tell_fresh_artifacts(line);
+                let sent = self.send_fitted(ask, line, tell, &written);
                 if line.stopped() {
                     Err(Halt::Stopped)
                 } else {
@@ -174,17 +191,17 @@ fn said(reply: &Reply, joining: bool) -> &str {
 fn request(
     ask: &Ask,
     turns: &[Turn],
+    endpoint: &Endpoint,
     line: &dyn Line,
     tell: &dyn Fn(Step),
     written: &RefCell<String>,
 ) -> Result<(Wire, Reply), String> {
-    let endpoint = line.endpoint()?;
     let wire = endpoint.wire;
     let send = |effort| {
         written.borrow_mut().clear();
         tell(Step::Sending);
-        let body = body(ask, effort, turns, &endpoint);
-        line.send(&endpoint, &body, &|text| {
+        let body = body(ask, effort, turns, endpoint);
+        line.send(endpoint, &body, &|text| {
             if ask.show_writing && !text.is_empty() {
                 written.borrow_mut().push_str(text);
                 tell(Step::Writing(text.to_owned()));
@@ -293,6 +310,10 @@ mod tests {
             answer
         }
 
+        fn fresh_artifacts(&self, _: &[Turn]) -> Option<String> {
+            None
+        }
+
         fn stopped(&self) -> bool {
             self.bodies.borrow().len() >= self.stop_after.get()
         }
@@ -304,6 +325,8 @@ mod tests {
             effort: Effort::High,
             system: "y9fz3wqd",
             tools: &[],
+            plugins: &[],
+            window: None,
             media: Media::None,
             chat_stream: ChatStream::Off,
             show_writing: true,
@@ -332,7 +355,7 @@ mod tests {
     }
 
     fn shown(steps: Vec<Step>) -> Vec<Step> {
-        let own = |s: &Step| !matches!(s, Step::Sending | Step::Writing(_));
+        let own = |s: &Step| !matches!(s, Step::Sending | Step::Writing(_) | Step::Context { .. });
         steps.into_iter().filter(own).collect()
     }
 
@@ -361,7 +384,8 @@ mod tests {
         assert_eq!(done.unwrap().used, Some(10));
         assert_eq!(steps[..2], [Step::Sending, Step::Writing(TEXT.into())]);
         assert!(matches!(steps[2], Step::Used(t) if (t.input, t.output) == (7, 3)));
-        assert_eq!(steps[3..], [said_step(TEXT, false)]);
+        assert!(matches!(steps[3], Step::Context { used: 10, .. }));
+        assert_eq!(steps[4..], [said_step(TEXT, false)]);
         assert_eq!(talk.turns[1..], [assistant(TEXT)]);
         assert_eq!(mock.bodies.borrow()[0]["reasoning_effort"], "high");
     }

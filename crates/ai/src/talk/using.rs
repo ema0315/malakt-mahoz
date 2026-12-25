@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
+use super::fitting::is_pool;
 use super::{Ask, Halt, Line, Step, Talk};
 use crate::api::ToolDef;
 use crate::peers::{self, ASK_BOT};
@@ -67,7 +68,7 @@ impl Talk {
             match &step {
                 Step::Said { .. } => after_words.set(true),
                 Step::Notice(_) | Step::Tool { .. } | Step::Choices(_) => after_words.set(false),
-                Step::Sending | Step::Writing(_) | Step::Used(_) => {}
+                Step::Sending | Step::Writing(_) | Step::Used(_) | Step::Context { .. } => {}
             }
             tell(step);
         };
@@ -155,6 +156,9 @@ impl Talk {
                     })
                 } else if lone == Some(at) {
                     Err(Fault::Failed(peers::LONE_SPLIT.into()))
+                } else if is_pool(&call.name) {
+                    allow(tools, call)
+                        .and_then(|()| self.use_pool(&call.name, &call.args).map_err(Fault::Failed))
                 } else {
                     match asked {
                         Some(asked) => asked
@@ -195,8 +199,7 @@ impl Talk {
         let output = match done {
             Ok(output) if call.name == TERMINAL => compact::clip_terminal_output(output),
             Ok(output) => {
-                let held = compact::skills_in(&self.turns);
-                let output = compact::skills_once(&held, &call.name, output);
+                let output = compact::skills_once(&self.skills_held, &call.name, output);
                 clip_tail(&output, MAX_TOOL_OUTPUT_CHARS)
             }
             Err(error) => {
@@ -224,23 +227,25 @@ fn attempt(tools: &dyn Tools, call: &ToolCall) -> Outcome {
     if call.name == toolbox::READ_TOOLS {
         return toolbox::read(&tools.all(), &call.args).map_err(Fault::Failed);
     }
+    allow(tools, call)?;
+    tools.run(call).map_err(Fault::Failed)
+}
+
+fn allow(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
     let (run, asked) = tools.permit(call);
-    let verdict = permit::judge(run, asked);
-    if let Verdict::Refuse(why) = verdict {
-        return Err(Fault::Failed(why.into()));
-    }
     #[cfg(feature = "desktop")]
-    if let Some(cli) = (call.name == tools::RUN_SHELL)
+    if let Some(cli) = (call.name == tools::RUN_SHELL && !run.read_only)
         .then(|| call.args["command"].as_str())
         .flatten()
         .and_then(crate::agent::shell_work)
     {
         return Err(Fault::Failed(crate::agent::shell_work_refusal(cli)));
     }
-    if verdict == Verdict::Ask && !tools.confirm(call) {
-        return Err(Fault::Denied);
+    match permit::judge(run, asked) {
+        Verdict::Refuse(why) => Err(Fault::Failed(why.into())),
+        Verdict::Ask if !tools.confirm(call) => Err(Fault::Denied),
+        Verdict::Ask | Verdict::Run => Ok(()),
     }
-    tools.run(call).map_err(Fault::Failed)
 }
 
 pub fn options(args: &Value) -> Result<Vec<String>, String> {
