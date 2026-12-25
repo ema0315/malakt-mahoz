@@ -284,7 +284,12 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
         "shell" => {
             json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()
         }
-        "offer" => offer(said["content"].as_str()?),
+        "offer" => {
+            while HOLDS.load(Ordering::SeqCst) {
+                std::thread::sleep(LETTER);
+            }
+            offer(said["content"].as_str()?)
+        }
         _ => "吾輩は猫である。".to_owned(),
     }))
 }
