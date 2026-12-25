@@ -35,14 +35,7 @@ pub fn put(s: &mut Store, kind: Kind, id: &str, key: &str, value: Value) -> Resu
             let model = Some(model.trim()).filter(|model| !model.is_empty());
             s.set_setting(&native::bot_model(id), model)?;
         }
-        (Kind::Shared(kind), _) => {
-            let daily = matches!(kind, put::Kind::Bot) && key == "checkIn";
-            let on = !value.is_null();
-            put::put(s, kind, id, key, value)?;
-            if daily && !native::on_desktop() {
-                s.set_setting(&native::bot_daily(id), on.then_some("1"))?;
-            }
-        }
+        (Kind::Shared(kind), _) => put::put(s, kind, id, key, value)?,
     }
     done()
 }

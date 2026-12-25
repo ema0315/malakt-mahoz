@@ -6727,36 +6727,20 @@ impl Session {
         if self.worker {
             return 0;
         }
-        let bots = match self.db.read(cx).store.ai_bots() {
-            Ok(bots) => bots,
-            Err(e) => {
-                self.error = Some(format!("bot の声かけの時刻を読めませんでした: {e}").into());
-                cx.notify();
-                return 0;
-            }
-        };
         let mut started = 0;
-        for bot in bots {
-            let due = self
+        loop {
+            let begun = self
                 .db
-                .update(cx, |db, _| db.store.check_in_due(&bot, day, time));
-            match due {
-                Ok(true) => {}
-                Ok(false) => continue,
+                .update(cx, |db, _| db.store.take_check_in(day, time, |_, _| true));
+            let bot = match begun {
+                Ok(Some(bot)) => bot,
+                Ok(None) => break,
                 Err(e) => {
-                    self.error = Some(
-                        format!(
-                            "「{}」の声かけを最後にした日を読めませんでした: {e}",
-                            bot.name
-                        )
-                        .into(),
-                    );
-                    continue;
+                    self.error = Some(format!("bot の声かけを始められませんでした: {e}").into());
+                    cx.notify();
+                    break;
                 }
-            }
-            if !self.save_setting(&pulse::check_in_key(&bot.id), day, cx) {
-                continue;
-            }
+            };
             let queued = Queued {
                 seq: 0,
                 text: CHECK_IN_PROMPT.to_owned(),
