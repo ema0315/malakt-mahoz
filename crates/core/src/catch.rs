@@ -9,6 +9,8 @@ use crate::{Error, Result, Store};
 const MAX_APP_CHARS: usize = 100;
 pub const MAX_CAUGHT_CHARS: usize = 4000;
 pub const NEW_NAME: &str = "新規ルール";
+pub const PLACE: &str = "外部通知（ユーザーは画面を見ていないことがあります）";
+
 pub fn prompt(job: &CatchJob) -> String {
     let prompt = if job.prompt.is_empty() {
         DEFAULT_PROMPT
@@ -268,6 +270,22 @@ impl CatchRule {
     }
 }
 
+impl CatchJob {
+    pub fn failure(&self, why: &str) -> String {
+        format!(
+            "外部通知のルール「{}」（{}）: {why}",
+            self.rule, self.caught.app
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hearing {
+    Empty,
+    Fits(CatchRule),
+    Missed(Caught),
+}
+
 fn job_from_row(r: &Row) -> rusqlite::Result<CatchJob> {
     let source: String = r.get(3)?;
     Ok(CatchJob {
@@ -376,6 +394,18 @@ impl Store {
             }
         }
         Ok(None)
+    }
+
+    pub fn hear_catch(&mut self, caught: &Caught) -> Result<Hearing> {
+        let caught = caught.clean();
+        if caught.title.is_empty() && caught.body.is_empty() {
+            return Ok(Hearing::Empty);
+        }
+        let Some(rule) = self.catch_match(&caught)? else {
+            return Ok(Hearing::Missed(caught));
+        };
+        self.push_catch(&rule, &caught)?;
+        Ok(Hearing::Fits(rule))
     }
 
     pub fn push_catch(&mut self, rule: &CatchRule, caught: &Caught) -> Result<CatchJob> {

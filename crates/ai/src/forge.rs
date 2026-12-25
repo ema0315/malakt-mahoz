@@ -46,6 +46,42 @@ impl Link {
         }
     }
 
+    pub fn bodies(
+        &self,
+        urls: &[String],
+        credential: Option<(String, String)>,
+        get: &dyn Fn(&str, &[(&'static str, String)]) -> Result<String, String>,
+    ) -> Result<Vec<String>, String> {
+        if urls.is_empty() {
+            return Err(format!("{} は API を直接読めません", self.service.name()));
+        }
+        let mut auths: Vec<Option<String>> = credential
+            .map(|(user, password)| auth_headers(&user, &password))
+            .unwrap_or_default()
+            .into_iter()
+            .map(Some)
+            .collect();
+        auths.push(None);
+        let mut bodies = Vec::new();
+        for url in urls {
+            let mut last = String::new();
+            let found = auths.iter().find_map(|auth| {
+                let header = auth.iter().map(|value| ("authorization", value.clone()));
+                match get(url, &header.collect::<Vec<_>>()) {
+                    Ok(body) => Some((auth.clone(), body)),
+                    Err(e) => {
+                        last = e;
+                        None
+                    }
+                }
+            });
+            let (auth, body) = found.ok_or(last)?;
+            auths = vec![auth];
+            bodies.push(body);
+        }
+        Ok(bodies)
+    }
+
     pub fn commands(&self, login: Option<&str>) -> Vec<Spec> {
         match self.service {
             Service::GitLab => self.glab(),

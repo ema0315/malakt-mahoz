@@ -177,6 +177,7 @@ pub(super) fn begin(
     shake(builder.build_initiator()?, stream, refused)
 }
 
+#[cfg(any(feature = "host", not(any(target_os = "ios", target_os = "android"))))]
 pub(super) fn refuse(stream: &mut TcpStream) {
     if stream.write_all(&[0, 0]).is_ok() {
         drain(stream);
@@ -206,6 +207,7 @@ pub(super) fn kind(stream: &TcpStream) -> Result<Kind> {
         .context("PC と通信できませんでした。PC とスマホのアプリを更新してください")
 }
 
+#[cfg(any(feature = "host", not(any(target_os = "ios", target_os = "android"))))]
 pub(super) fn accept_join(stream: TcpStream, keys: &Keys, once: &Key) -> Result<Shaken> {
     let builder = Builder::new(JOIN.parse()?)
         .prologue(JOIN_PROLOGUE)?
@@ -214,6 +216,7 @@ pub(super) fn accept_join(stream: TcpStream, keys: &Keys, once: &Key) -> Result<
     shake(builder.build_responder()?, stream, OVER)
 }
 
+#[cfg(any(feature = "host", not(any(target_os = "ios", target_os = "android"))))]
 pub(super) fn accept_typed(stream: TcpStream, keys: &Keys, typed: &Key) -> Result<Shaken> {
     let builder = Builder::new(TYPED.parse()?)
         .prologue(TYPED_PROLOGUE)?
@@ -234,6 +237,7 @@ pub(super) fn accept_knock(stream: TcpStream, keys: &Keys) -> Result<Shaken> {
     shake(builder.build_responder()?, stream, OVER)
 }
 
+#[cfg(any(feature = "host", not(any(target_os = "ios", target_os = "android"))))]
 pub(super) fn accept_open(
     mut stream: TcpStream,
     keys: &Keys,

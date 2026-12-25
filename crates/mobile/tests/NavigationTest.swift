@@ -3334,7 +3334,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("page watched") { web.web.window === window && web.web.configuration.userContentController.userScripts.contains { $0.source.contains("const ON = \(on);") } }
         web.web.loadHTMLString(html, baseURL: URL(string: "https://\(host)/"))
         await wait("page of \(host)", 90) { web.host == host && web.title == "m5zx82" && !web.loading }
-        web.web.evaluateJavaScript("ring()") { _, _ in }
+        _ = try? await web.web.evaluateJavaScript("ring(); 0")
         await wait("notice of \(host)") { web.title == "q5m38g" }
     }
 

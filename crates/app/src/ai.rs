@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::*;
 use malakt_ai::ansi;
 use malakt_ai::chatgpt;
+use malakt_ai::check;
 use malakt_ai::files::{FilePart, Shelf};
 use malakt_ai::forge;
 use malakt_ai::github::{self, Link};
@@ -956,8 +957,6 @@ pub enum GithubAccount {
     Missing,
 }
 
-const WHOAMI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-
 const SLACK_CLI_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 const SLACK_CLI_RETRY: std::time::Duration = std::time::Duration::from_secs(600);
@@ -988,37 +987,6 @@ fn slack_cli_failure(link: &slack::Link, output: &Output) -> String {
             clip_tail(output.all.trim(), 1000)
         ),
     )
-}
-
-pub(crate) fn read_login(specs: &[Spec]) -> Option<String> {
-    specs
-        .iter()
-        .find_map(|spec| quiet_stdout(spec).and_then(|out| github::parse_login(&out)))
-}
-
-fn quiet_stdout(spec: &Spec) -> Option<String> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let handle = shell::spawn(spec, move |event| {
-        let _ = tx.send(event);
-    })
-    .ok()?;
-    let until = std::time::Instant::now() + WHOAMI_TIMEOUT;
-    let mut stdout = String::new();
-    loop {
-        match rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
-            Ok(shell::Event::Stdout(line)) => {
-                stdout.push_str(&line);
-                stdout.push('\n');
-            }
-            Ok(shell::Event::Stderr(_)) => {}
-            Ok(shell::Event::Exit(Some(0))) => return Some(stdout),
-            Ok(shell::Event::Exit(_)) => return None,
-            Err(_) => {
-                let _ = handle.kill();
-                return None;
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -6835,10 +6803,7 @@ impl Session {
     }
 
     fn catch_failed(&mut self, job: &malakt_core::catch::CatchJob, error: String) {
-        let full = format!(
-            "外部通知のルール「{}」（{}）: {error}",
-            job.rule, job.caught.app
-        );
+        let full = job.failure(&error);
         let note = brief_note(&full);
         self.auto_error = Some(full.into());
         self.items.push(Item::Error(note));
@@ -6863,13 +6828,7 @@ impl Session {
             cx.notify();
         })
         .map_err(gone)?;
-        Self::converse(
-            this,
-            &config,
-            "外部通知（ユーザーは画面を見ていないことがあります）",
-            cx,
-        )
-        .await
+        Self::converse(this, &config, malakt_core::catch::PLACE, cx).await
     }
 
     fn repeat_jobs(&mut self, cx: &mut Context<Self>) {
@@ -7285,7 +7244,7 @@ impl Session {
     fn check_github_now(&mut self, cx: &mut Context<Self>) -> bool {
         let now = self.watch_now(cx);
         let last = self.watch_last(cx);
-        if !self.save_setting(watched::LAST, &now.to_string(), cx) {
+        if !self.keep(cx, |store| watched::start(store, now).map(drop)) {
             return false;
         }
         self.begin_auto(RunKind::Watch, Vec::new());
@@ -7347,133 +7306,18 @@ impl Session {
         }
     }
 
-    async fn watch_read(
-        this: &Live,
-        config: &AiConfig,
-        link: &Link,
-        cx: &mut AsyncApp,
-    ) -> Result<watch::Snapshot, WatchError> {
-        let mut outputs = Vec::new();
-        for spec in (config.gh_progress)(link) {
-            let program = spec.display.clone();
-            match Self::run_command(this, spec, cx).await {
-                Ok(output) if output.code == Some(0) => outputs.push(output.stdout),
-                Ok(output) => {
-                    return Err(WatchError::Link(malakt_ai::fault(
-                        "gh が失敗しました。",
-                        format!(
-                            "終了コード {}\n{}",
-                            output.code.map_or("なし".to_owned(), |c| c.to_string()),
-                            clip_tail(output.all.trim(), 500)
-                        ),
-                    )))
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Err(WatchError::NoGh);
-                }
-                Err(e) => {
-                    return Err(WatchError::Link(malakt_ai::fault(
-                        &format!("{program} を起動できませんでした。"),
-                        e,
-                    )))
-                }
-            }
-        }
-        watch::read(link, &outputs).map_err(WatchError::Link)
-    }
-
-    async fn watch_read_forge(
-        this: &Live,
-        config: &AiConfig,
-        link: &forge::Link,
-        cx: &mut AsyncApp,
-    ) -> Result<watch::Snapshot, String> {
-        let cli = link.service.cli();
-        let login = match (config.forge_login)(link) {
-            Some(spec) => {
-                cx.background_executor()
-                    .spawn(async move { quiet_stdout(&spec) })
-                    .await
-            }
-            None => None,
-        };
-        let credential = match link.service {
-            forge::Service::Bitbucket | forge::Service::BitbucketServer => {
-                login.as_deref().and_then(forge::parse_credential)
-            }
-            _ => None,
-        };
-        let tea_login = match link.service {
-            forge::Service::Gitea => login
-                .as_deref()
-                .and_then(|out| forge::parse_tea_login(out, link)),
-            _ => None,
-        };
-        let specs = (config.forge_progress)(link, tea_login.as_deref());
-        let bodies = if specs.is_empty() {
-            Self::forge_api_bodies(config, link, link.watch_requests(), credential, cx).await?
-        } else {
-            let mut outputs = Vec::new();
-            let mut missing = false;
-            for (i, spec) in specs.into_iter().enumerate() {
-                match Self::run_command(this, spec, cx).await {
-                    Ok(output) if output.code == Some(0) => outputs.push(output.stdout),
-                    Ok(output) => {
-                        return Err(malakt_ai::fault(
-                            &format!("{cli} が失敗しました。"),
-                            format!(
-                                "終了コード {}\n{}",
-                                output.code.map_or("なし".to_owned(), |c| c.to_string()),
-                                clip_tail(output.all.trim(), 500)
-                            ),
-                        ))
-                    }
-                    Err(e) if i == 0 && e.kind() == std::io::ErrorKind::NotFound => {
-                        missing = true;
-                        break;
-                    }
-                    Err(e) => {
-                        return Err(malakt_ai::fault(
-                            &format!("{cli} を起動できませんでした。"),
-                            e,
-                        ))
-                    }
-                }
-            }
-            if missing {
-                let urls = link.watch_requests();
-                if urls.is_empty() {
-                    return Err(format!("{cli} コマンドが見つかりませんでした"));
-                }
-                Self::forge_api_bodies(config, link, urls, None, cx)
-                    .await
-                    .map_err(|e| {
-                        format!("{cli} コマンドがなく、公開の API も読めませんでした: {e}")
-                    })?
-            } else {
-                outputs
-            }
-        };
-        link.watch_snapshot(&bodies)
-    }
-
     async fn watch_run(
         this: &Live,
         last: Option<i64>,
         cx: &mut AsyncApp,
     ) -> Result<String, String> {
-        let (config, provider, instruction, me) = this
+        let (config, provider, me) = this
             .read_with(cx, |s, cx| {
                 let me = match &s.github {
                     GithubAccount::Login(login) => Some(login.to_string()),
                     _ => None,
                 };
-                (
-                    s.config.clone(),
-                    s.auto_provider(cx),
-                    s.watch.instruction.clone(),
-                    me,
-                )
+                (s.config.clone(), s.auto_provider(cx), me)
             })
             .map_err(gone)?;
         let has_key = {
@@ -7490,72 +7334,13 @@ impl Session {
                 now_label()
             ));
         }
-        let mut round = this
-            .read_with(cx, |s, cx| Round::begin(&s.db.read(cx).store, last))
-            .map_err(gone)??;
-        let targets = round.targets.clone();
-        let only_github = targets
-            .iter()
-            .all(|(link, _)| matches!(link, Watched::GitHub(_)));
-        let mut no_gh = false;
-        for target in &targets {
-            let read = match &target.0 {
-                Watched::GitHub(_) if no_gh => Err(WatchError::NoGh),
-                Watched::GitHub(link) => Self::watch_read(this, &config, link, cx).await,
-                Watched::Forge(link) => Self::watch_read_forge(this, &config, link, cx)
-                    .await
-                    .map_err(WatchError::Link),
-            };
-            let read = match read {
-                Err(WatchError::NoGh) if only_github => return Err(NO_GH.into()),
-                Err(WatchError::NoGh) => {
-                    no_gh = true;
-                    Err(NO_GH.to_owned())
-                }
-                Err(WatchError::Link(error)) => Err(error),
-                Ok(snapshot) => Ok(snapshot),
-            };
-            round.told(target, read);
-        }
-        this.update(cx, |s, cx| {
-            s.db.update(cx, |db, _| round.keep_unhandled(&mut db.store))
-        })
-        .map_err(gone)??;
-
-        let status = round.status(&now_label());
-        let Some(message) = round.message(me.as_deref(), &instruction) else {
-            return Ok(status);
-        };
-        this.update(cx, |s, cx| {
-            s.watch_status = Some(status.clone().into());
-            s.auto_tasks = round
-                .tasks()
-                .into_iter()
-                .map(|(id, title)| (id, title.into()))
-                .collect();
-            s.items.push(Item::Notice(
-                format!(
-                    "定期チェック: {} に進展がありました。AI がタスクにコメントします。",
-                    round.urls().join("、")
-                )
-                .into(),
-            ));
-            s.turns.push(Turn::User(message));
-            cx.notify();
-        })
-        .map_err(gone)?;
-        Self::converse(
+        let mut desk = Checking {
             this,
-            &config,
-            "定期チェック（ユーザーは画面を見ていないことがあります）",
+            config: &config,
+            me,
             cx,
-        )
-        .await?;
-        this.update(cx, |s, cx| {
-            s.db.update(cx, |db, _| round.keep(&mut db.store))
-        })
-        .map_err(gone)??;
-        Ok(status)
+        };
+        check::check(&mut desk, last).await
     }
 
     pub fn recommended_models(&self) -> Vec<SharedString> {
@@ -8550,7 +8335,7 @@ impl Session {
         cx.spawn(async move |this, cx| {
             let login = cx
                 .background_executor()
-                .spawn(async move { read_login(&specs) })
+                .spawn(async move { github::read_login(&specs) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.github_read != read {
@@ -12820,7 +12605,7 @@ impl Session {
         let login = match (config.forge_login)(link) {
             Some(spec) => {
                 cx.background_executor()
-                    .spawn(async move { quiet_stdout(&spec) })
+                    .spawn(async move { shell::quiet_stdout(&spec) })
                     .await
             }
             None => None,
@@ -12951,52 +12736,9 @@ impl Session {
         credential: Option<(String, String)>,
         cx: &mut AsyncApp,
     ) -> Result<Vec<String>, String> {
-        if urls.is_empty() {
-            return Err(format!("{} は API を直接読めません", link.service.name()));
-        }
-        let mut auths: Vec<Option<String>> = credential
-            .map(|(user, password)| forge::auth_headers(&user, &password))
-            .unwrap_or_default()
-            .into_iter()
-            .map(Some)
-            .collect();
-        auths.push(None);
-        let get = config.get.clone();
+        let (link, get) = (link.clone(), config.get.clone());
         cx.background_executor()
-            .spawn(async move {
-                let fetch = |url: &str, auth: &Option<String>| {
-                    let headers: Vec<(&'static str, String)> = auth
-                        .iter()
-                        .map(|value| ("authorization", value.clone()))
-                        .collect();
-                    get(url, &headers)
-                };
-                let mut bodies = Vec::new();
-                let mut chosen: Option<Option<String>> = None;
-                for url in &urls {
-                    let body = match &chosen {
-                        Some(auth) => fetch(url, auth)?,
-                        None => {
-                            let mut last = String::new();
-                            let mut found = None;
-                            for auth in &auths {
-                                match fetch(url, auth) {
-                                    Ok(body) => {
-                                        found = Some((auth.clone(), body));
-                                        break;
-                                    }
-                                    Err(e) => last = e,
-                                }
-                            }
-                            let (auth, body) = found.ok_or(last)?;
-                            chosen = Some(auth);
-                            body
-                        }
-                    };
-                    bodies.push(body);
-                }
-                Ok(bodies)
-            })
+            .spawn(async move { link.bodies(&urls, credential, &*get) })
             .await
     }
 
@@ -13398,13 +13140,93 @@ fn unix_now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-enum WatchError {
-    NoGh,
-    Link(String),
+struct Checking<'a> {
+    this: &'a Live,
+    config: &'a AiConfig,
+    me: Option<String>,
+    cx: &'a mut AsyncApp,
 }
 
-const NO_GH: &str =
-    "gh コマンドが見つかりませんでした。GitHub CLI を入れて、gh auth login でログインしてください";
+impl check::Desk for Checking<'_> {
+    async fn store<T>(
+        &mut self,
+        work: impl FnOnce(&mut malakt_core::Store) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.this
+            .update(self.cx, |s, cx| {
+                s.db.update(cx, |db, _| work(&mut db.store))
+            })
+            .map_err(gone)?
+    }
+
+    async fn read(&mut self, link: &Watched) -> Result<watch::Snapshot, check::Missed> {
+        check::read_by(self, link).await
+    }
+
+    async fn me(&mut self) -> Option<String> {
+        self.me.clone()
+    }
+
+    async fn ask(&mut self, round: &Round, status: &str, message: String) -> Result<(), String> {
+        self.this
+            .update(self.cx, |s, cx| {
+                s.watch_status = Some(status.to_owned().into());
+                s.auto_tasks = round
+                    .tasks()
+                    .into_iter()
+                    .map(|(id, title)| (id, title.into()))
+                    .collect();
+                s.items.push(Item::Notice(
+                    format!(
+                        "定期チェック: {} に進展がありました。AI がタスクにコメントします。",
+                        round.urls().join("、")
+                    )
+                    .into(),
+                ));
+                s.turns.push(Turn::User(message));
+                cx.notify();
+            })
+            .map_err(gone)?;
+        Session::converse(self.this, self.config, check::PLACE, self.cx).await
+    }
+}
+
+impl check::Commands for Checking<'_> {
+    fn gh(&self, link: &Link) -> Vec<Spec> {
+        (self.config.gh_progress)(link)
+    }
+
+    fn login(&self, link: &forge::Link) -> Option<Spec> {
+        (self.config.forge_login)(link)
+    }
+
+    fn forge(&self, link: &forge::Link, login: Option<&str>) -> Vec<Spec> {
+        (self.config.forge_progress)(link, login)
+    }
+
+    async fn quiet(&mut self, spec: Spec) -> Option<String> {
+        let work = async move { shell::quiet_stdout(&spec) };
+        self.cx.background_executor().spawn(work).await
+    }
+
+    async fn run(&mut self, spec: Spec) -> std::io::Result<check::Ran> {
+        let ran = Session::run_command(self.this, spec, self.cx).await?;
+        Ok(check::Ran {
+            code: ran.code,
+            stdout: ran.stdout,
+            all: ran.all,
+        })
+    }
+
+    async fn bodies(
+        &mut self,
+        link: &forge::Link,
+        urls: Vec<String>,
+        credential: Option<(String, String)>,
+    ) -> Result<Vec<String>, String> {
+        Session::forge_api_bodies(self.config, link, urls, credential, self.cx).await
+    }
+}
 
 fn now_label() -> String {
     let ms = std::time::SystemTime::now()

@@ -24,7 +24,7 @@ runs:
       if: runner.os == 'Windows'
       shell: bash
       run: choco install unzip -y --no-progress
-    - uses: jdx/mise-action@v2
+    - uses: jdx/mise-action@v4
     - name: rustfmt と clippy を入れる
       shell: bash
       run: mise exec -- rustup component add rustfmt clippy

@@ -57,7 +57,7 @@ union WaitingAct {
   "back",
 }
 
-@doc("道具の確認への答え。allow=この 1 回を実行、always=この会話では以後も確認せずに実行、deny=実行しない")
+@doc("ツールの確認への答え。allow=この 1 回を実行、always=この会話では以後も確認せずに実行、deny=実行しない")
 union Answer {
   "allow",
   "always",
@@ -97,7 +97,7 @@ union StepState {
   "failed",
 }
 
-@doc("bot が使った道具 1 回")
+@doc("bot が使ったツール 1 回")
 model Step {
   @doc("したことの短い説明")
   text: string;
@@ -108,7 +108,7 @@ model Step {
   detail?: string;
 }
 
-@doc("行の種類。user=ユーザーの発言、bot=bot の返事、steps=続けて使った道具、notice=知らせ、error=失敗")
+@doc("行の種類。user=ユーザーの発言、bot=bot の返事、steps=続けて使ったツール、notice=知らせ、error=失敗")
 union RowKind {
   "user",
   "bot",
@@ -136,7 +136,7 @@ model Row {
   @doc("添えたファイル")
   files?: TalkFile[];
 
-  @doc("使った道具")
+  @doc("使ったツール")
   steps?: Step[];
 
   @doc("まだ読んでいない発言だけにある")
@@ -149,7 +149,7 @@ model Row {
   bot_reactions?: string[];
 }
 
-@doc("答えを待っている道具の確認")
+@doc("答えを待っているツールの確認")
 model Ask {
   @doc("確認の番号。decide に渡す")
   id: int64;
@@ -215,7 +215,7 @@ op waiting(
 @doc("実行を止める。送信待ちの発言は読まれずに残り、次の発言のときに bot に伝わる。")
 op stop(@doc("会話の ID") chat: string): void;
 
-@doc("道具の確認に答える。もう終わった確認なら失敗する。")
+@doc("ツールの確認に答える。もう終わった確認なら失敗する。")
 op decide(
   @doc("会話の ID") chat: string,
   @doc("確認の番号") ask: int64,

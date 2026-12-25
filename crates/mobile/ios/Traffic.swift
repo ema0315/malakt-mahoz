@@ -55,13 +55,13 @@ func sends(_ text: String) -> Bool { (try? parsed(text))?.text("name") == "fetch
         if said.has("script") { return answer(said.text("script")) }
         let cert = said.text("cert")
         let password = cert.isEmpty || far ? nil : try m.connections.secret(kept(cert))
-        let done = try await ask("fetch", ["text": text, "password": password])
+        let done = try await ask("fetch", json(["text": text, "password": password]))
         log[n] = done.obj("row")
         answer(done.text("script"))
     }
 
     func decide(_ origin: String, _ allowed: Bool, _ cert: String, only: String? = nil) async throws {
-        told = try await ask("decide", ["origin": origin, "allowed": allowed, "cert": cert.isEmpty ? nil : cert, "only": only])
+        told = try await ask("decide", json(["origin": origin, "allowed": allowed, "cert": cert.isEmpty ? nil : cert, "only": only]))
         let ready = waits.filter { $0.origin == origin }
         waits.removeAll { $0.origin == origin }
         for wait in ready { m.run { [self] in try await go(wait.n, wait.text, wait.answer) } }

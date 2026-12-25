@@ -30,8 +30,11 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 pub(crate) type Values = BTreeMap<String, String>;
+#[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
+pub(crate) use caldav::tie_this_thread;
+pub(crate) use caldav::ties;
+#[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
 pub use caldav::Ties;
-pub(crate) use caldav::{tie_this_thread, ties};
 pub(crate) use chat::work::chosen as chosen_shell;
 pub(crate) use chat::work::shown as files_shown;
 pub(crate) use chat::{thread_root, threads, tracked_label};

@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::shell::Spec;
+use crate::shell::{quiet_stdout, Spec};
 
 pub use crate::link::github::*;
 pub use crate::pr::*;
@@ -91,6 +91,12 @@ pub fn parse_login(output: &str) -> Option<String> {
         .map(str::trim)
         .find(|l| !l.is_empty())?;
     (is_name(line, &[]) && line.len() <= 39).then(|| line.to_owned())
+}
+
+pub fn read_login(specs: &[Spec]) -> Option<String> {
+    specs
+        .iter()
+        .find_map(|spec| quiet_stdout(spec).and_then(|out| parse_login(&out)))
 }
 
 pub fn account_note(login: &str) -> String {
