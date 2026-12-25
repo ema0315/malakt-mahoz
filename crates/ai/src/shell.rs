@@ -302,7 +302,7 @@ fn unix_name(program: &str) -> String {
 fn powershell_script(command: &str) -> String {
     format!(
         "$ProgressPreference = 'SilentlyContinue'\n\
-         try {{ $OutputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }} catch {{ }}\n\
+         try {{ $OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) }} catch {{ }}\n\
          {command}\n\
          if (-not $?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}\n"
     )
@@ -1655,6 +1655,8 @@ mod tests {
         let script = powershell_script("gh pr list");
         assert!(script.contains("\ngh pr list\n"));
         assert!(script.contains("exit $LASTEXITCODE"));
+        assert!(script.contains("[System.Text.UTF8Encoding]::new($false)"));
+        assert!(!script.contains("New-Object"));
     }
 
     #[test]
