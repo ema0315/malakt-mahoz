@@ -51,6 +51,17 @@ struct Live {
 }
 
 impl Live {
+    fn new(desk: &'static Desk, base: usize, workspace: Option<String>) -> Self {
+        Self {
+            desk,
+            base,
+            workspace,
+            files: Vec::new(),
+            hands: Vec::new(),
+            goes: Vec::new(),
+        }
+    }
+
     fn collect_moves(&mut self) -> bool {
         let before = self.goes.len();
         let made = self.hands.iter().flat_map(|hands| hands.moves());
@@ -150,8 +161,21 @@ pub(crate) fn before(chat: &str) -> Option<Vec<Value>> {
 
 pub(crate) fn branch(chat: &str, at: usize) -> Option<String> {
     let desks: Vec<&'static Desk> = held(&DESKS).values().copied().collect();
-    let found = desks.iter().find_map(|desk| desk.rooms.branch(chat, at))?;
-    speaks(&found).then_some(found)
+    let (desk, found) = desks
+        .into_iter()
+        .find_map(|desk| Some((desk, desk.rooms.branch(chat, at)?)))?;
+    if desk.rooms.rests(&found) {
+        return None;
+    }
+    let items = desk.rooms.items(&found).ok()?;
+    let own = items.iter().position(|item| item["k"] == "user");
+    let base = own.map_or(items.len(), |at| at + 1);
+    let mut lives = held(&LIVE);
+    let workspace = lives.get(chat).and_then(|live| live.workspace.clone());
+    lives
+        .entry(found.clone())
+        .or_insert_with(|| Live::new(desk, base, workspace));
+    Some(found)
 }
 
 pub(super) fn asks_on(chat: &str, asker: &str) {
@@ -369,14 +393,10 @@ fn put(desk: &'static Desk, original: &Value, v: &Values) -> Result<()> {
     held(&desk.phone.seats).insert(id.to_owned(), seat);
     let thread: Option<ThreadOf> = serde_json::from_value(original["thread"].clone()).ok();
     let mut lives = held(&LIVE);
-    lives.entry(id.to_owned()).or_insert(Live {
-        desk,
-        base: kept + if anew { own } else { 0 },
-        workspace: message.workspace.clone(),
-        files: Vec::new(),
-        hands: Vec::new(),
-        goes: Vec::new(),
-    });
+    let base = kept + if anew { own } else { 0 };
+    lives
+        .entry(id.to_owned())
+        .or_insert_with(|| Live::new(desk, base, message.workspace.clone()));
     let sent = if original["hears"] == true {
         desk.rooms.answer_reactions(id, PLACE).map(drop)
     } else if anew {
@@ -579,14 +599,11 @@ impl Phone {
             let desk = *held(&DESKS).get(&self.path).context("会話を開けません")?;
             let files = usize::from(!start.message.files.is_empty());
             let base = files + usize::from(!text.trim().is_empty());
-            held(&LIVE).entry(chat.to_owned()).or_insert(Live {
-                desk,
-                base,
-                workspace: start.message.workspace.clone(),
-                files: Vec::new(),
-                hands: Vec::new(),
-                goes: Vec::new(),
-            });
+            let workspace = start.message.workspace.clone();
+            held(&LIVE)
+                .entry(chat.to_owned())
+                .or_insert_with(|| Live::new(desk, base, None))
+                .workspace = workspace;
             work::nudge();
         }
         let turn = Turn::in_room(chat, start.stop.clone());
@@ -723,5 +740,37 @@ impl Host for Phone {
         if let Err(why) = gh::stop(chat) {
             eprintln!("{why}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_talk_split_off_opens_before_it_is_ready_to_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("h2m9xw")).unwrap();
+        let bot = s.create_ai_bot("q7xk2m", "").unwrap().id;
+        let desk = Desk::of(&s, &ureq::Agent::new_with_defaults()).unwrap();
+        let id = "k3vn8rtc";
+        let not_ready = held(desk.phone.store);
+        let say = |text| desk.rooms.say(id, &bot, message(&s, text, &[]), None);
+        say("吾輩は猫である。").unwrap();
+        let split = say("名前はまだ無い。").unwrap().id.unwrap();
+        let seat = Seat {
+            values: Values::from([("provider".into(), "local".into())]),
+            place: None,
+        };
+        held(&desk.phone.seats).insert(id.into(), seat);
+        say("どこで生れたか").unwrap();
+        desk.rooms.waiting(id, split, WaitingAct::Parallel).unwrap();
+        let own = branch(id, 1).unwrap();
+        assert_eq!(items(&own).unwrap()[0]["t"], "名前はまだ無い。");
+        assert_eq!(before(&own).unwrap().len(), 1);
+        assert_eq!(watch(&own, 0).unwrap()["running"], true);
+        assert!(stop(&own));
+        desk.rooms.stop(id);
+        drop(not_ready);
     }
 }
