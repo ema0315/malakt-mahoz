@@ -2228,6 +2228,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let talk = try await talking("cat")
         await lengthen(talk)
         guard let page = chatPage else { return check(false, "page of the chat") }
+        await wait("end of the new answer") { page.contentOffset.y >= page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height - 4 }
+        await settle(1)
         page.contentOffset.y = max(0, page.contentOffset.y - 300)
         await wait("button to the end of the chat") { shows("to-bottom") }
         await capture("to-bottom")

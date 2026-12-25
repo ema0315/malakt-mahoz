@@ -294,7 +294,7 @@ struct Script {
     var high: CGFloat { rem(size) * leading }
     var font: UIFont { Look.face(rem(size), bold: bold) }
 
-    var plain: String { spans.map { $0.obj("chip").text("text") + $0.text("t") }.joined() }
+    var plain: String { spans.map { $0.maybe("chip")?.text("text") ?? $0.text("t") }.joined() }
 
     func text() -> NSAttributedString {
         let made = NSMutableAttributedString()

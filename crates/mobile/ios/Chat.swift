@@ -751,7 +751,9 @@ private struct History: View {
     private var over: Bool { high > space }
     private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.sentFiles.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.steps.isEmpty ? 0 : 1) + (talk.asker == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
 
-    private var ended: Bool { edge.tail <= edge.floor + s(6) }
+    private var ended: Bool { edge.tail <= edge.floor + s(6) || edge.whole && spot.unmoved }
+    private var answered: Bool { talk.running && (talk.sent.isEmpty || !talk.writing.isEmpty) }
+    private var fits: Bool { spot.unmoved && (answered ? edge.status : edge.tail) <= edge.floor + s(2) }
 
     var body: some View {
         let _ = look
@@ -782,7 +784,7 @@ private struct History: View {
                     ForEach(Array(now.indices), id: \.self) { live(now[$0], mine, theirs) }
                     ForEach(talk.later, id: \.mark) { followed(["text": $0.text, "files": $0.files], $0.mark, Record.waiting, mine) }
                     if let asker = talk.asker, let asks = asker.asks { PcAsk(talk: asker, asks: asks) }
-                    if talk.running { working }
+                    if talk.running { working.background { Brink { edge.status = $0 } }.onDisappear { edge.status = .infinity } }
                     Color.clear.frame(height: 1 + s(3)).id("end").background { Brink { edge.tail = $0 } }.onDisappear { edge.tail = .infinity }
                 }
                 .padding([.horizontal, .top], s(3))
@@ -799,7 +801,7 @@ private struct History: View {
             }
             .overlay(alignment: .bottom) {
                 if spot.away {
-                    Orb("arrow-down", "一番下へ", fill: C.raised, tag: "to-bottom") { spot.end(); jump(reader) }
+                    Orb("arrow-down", "一番下へ", fill: C.raised, tag: "to-bottom") { spot.end(); land(reader) }
                         .padding(.bottom, s(3))
                         .transition(.opacity)
                 }
@@ -811,6 +813,7 @@ private struct History: View {
     }
 
     private func follow(_ reader: ScrollViewProxy, _ grew: Bool) {
+        edge.whole = false
         guard !talk.history.isEmpty || extra > 0 else { return spot.leave() }
         let opened = spot.open(talk.id, "spot.\(m.profile).\(talk.id)", m.prefs)
         if grew && !opened || talk.running { spot.end() }
@@ -835,6 +838,16 @@ private struct History: View {
     }
 
     private func settle(_ reader: ScrollViewProxy) {
+        edge.whole = over && fits
+        if edge.whole { spot.recheck() } else { bottom(reader) }
+    }
+
+    private func land(_ reader: ScrollViewProxy) {
+        DispatchQueue.main.async { bottom(reader) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { bottom(reader) }
+    }
+
+    private func bottom(_ reader: ScrollViewProxy) {
         if over { reader.scrollTo("end", anchor: .bottom) }
     }
 
@@ -917,8 +930,10 @@ private struct Waiting: View {
 }
 
 private final class Edge {
-    var tail: CGFloat = 0
+    var tail: CGFloat = .infinity
+    var status: CGFloat = .infinity
     var floor: CGFloat = 0
+    var whole = false
 }
 
 private struct Brink: View {

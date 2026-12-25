@@ -30,6 +30,10 @@ struct Held: Equatable {
 
     func end() { held = nil }
 
+    var unmoved: Bool { page.map { $0.contentOffset.y <= 1 - $0.adjustedContentInset.top } ?? false }
+
+    func recheck() { if away { moved() } }
+
     func leave() {
         chat = ""
         key = ""
@@ -83,7 +87,7 @@ struct Held: Equatable {
     private func rested() {
         guard let page, page.window != nil, !key.isEmpty else { return }
         let left = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height - page.contentOffset.y
-        let next = left > 4
+        let next = left > s(6)
         if away != next { away = next }
         guard next else {
             held = nil
