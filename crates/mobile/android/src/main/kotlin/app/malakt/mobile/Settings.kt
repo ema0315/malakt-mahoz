@@ -63,7 +63,7 @@ private val broad = setOf(
     "keyless", "http", "devices", "calendar", "caldav", "area", "pattern",
 )
 private val gathered = setOf("AlertTimed", "AlertDate")
-private val folded = setOf("DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiUsageShell", "AiAgentShell", "AiCoordinator")
+private val folded = setOf("DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiAcpShell", "AiUsageShell", "AiAgentShell", "AiCoordinator")
 private val fromPc = setOf("custom", "server", "plan", "key")
 private val apple = setOf("reminders")
 

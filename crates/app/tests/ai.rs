@@ -13032,6 +13032,42 @@ fn the_shell_of_an_acp_agent_is_chosen_in_the_model_settings(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn acp_agents_start_outside_wsl_until_a_shell_is_chosen_for_them(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::term;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_with(a, Store::open(&path).unwrap());
+    let names = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            (
+                term::ai_shell(cx).name(),
+                term::agent_shell(None, cx).name(),
+                term::agent_shell(Some("wsl:h3nd8wzr"), cx).name(),
+            )
+        })
+    };
+    let standard = malakt_ai::shell::Shell::standard().name();
+    a.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx);
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx);
+        })
+    });
+    assert_eq!(names(a), ("q7xk2mvp".into(), standard, "h3nd8wzr".into()));
+    a.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_acp_profile(Some("wsl:q7xk2mvp"), cx)
+        })
+    });
+    assert_eq!(names(a).1, "q7xk2mvp");
+    start_with(b, Store::open(&path).unwrap());
+    assert_eq!(names(b).1, "q7xk2mvp");
+}
+
+#[gpui_kit::test]
 fn each_bot_keeps_the_shell_of_its_acp_agent_across_a_restart(
     a: &mut TestAppContext,
     b: &mut TestAppContext,

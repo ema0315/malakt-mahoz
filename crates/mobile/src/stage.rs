@@ -589,7 +589,7 @@ impl Room {
             "PcDownload0": {"look": "text", "value": "/n4rj9w/w5hk8d", "hint": "~/"},
             "PcBrowserData": {"look": "wipe", "text": "8 MB"},
             "PaneKeys": menu("PaneKeys"),
-            "AiShell": menu("AiShell"), "AiUsageShell": menu("AiUsageShell"),
+            "AiShell": menu("AiShell"), "AiAcpShell": menu("AiAcpShell"), "AiUsageShell": menu("AiUsageShell"),
             "AiAgentShell": menu("AiAgentShell"), "AiCoordinator": menu("AiCoordinator"),
             "AiServer": {"look": "server", "value": kept("AiServer"), "servers": near(kept("AiServer"))},
             "AiAccount": {"look": "account", "text": "@w8r3kd"},

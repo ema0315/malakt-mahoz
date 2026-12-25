@@ -55,6 +55,17 @@ fn models_are_listed_by_starting_the_agent() {
     let missing = launch("k3vn8rtc", "y9fz3wqd-p2wd7ksn-absent", dir.path(), &here).unwrap();
     assert_eq!(
         list_models("k3vn8rtc", &missing, "", Duration::from_secs(5)).unwrap_err(),
-        "k3vn8rtc のコマンド y9fz3wqd-p2wd7ksn-absent が見つかりません。入れてから送り直してください"
+        "k3vn8rtc のコマンド y9fz3wqd-p2wd7ksn-absent が sh に見つかりません。入れるか、シェルを変えてください"
+    );
+    let inside = dir.path().join("w8dz-acp");
+    std::fs::write(&inside, "#!/bin/sh\nread a\nexit 127\n").unwrap();
+    std::fs::set_permissions(&inside, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let inside = inside.display().to_string();
+    let ended = launch("k3vn8rtc", &inside, dir.path(), &here).unwrap();
+    assert_eq!(
+        list_models("k3vn8rtc", &ended, "", Duration::from_secs(5)).unwrap_err(),
+        format!(
+            "k3vn8rtc のコマンド {inside} が sh に見つかりません。入れるか、シェルを変えてください"
+        )
     );
 }

@@ -723,6 +723,7 @@ pub fn window(command: &str) -> Option<u64> {
 pub struct Launch {
     pub spec: Spec,
     pub dir: PathBuf,
+    pub missing: String,
 }
 
 pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<Launch, String> {
@@ -732,6 +733,10 @@ pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<La
             "{name} のコマンドが入っていません。「設定」の「名前と接続先」に入れてください"
         ));
     };
+    let missing = format!(
+        "{name} のコマンド {program} が {} に見つかりません。入れるか、シェルを変えてください",
+        shell.name()
+    );
     let (mut spec, agent_dir) = if shell.is_wsl() {
         let text = dir.display().to_string();
         (
@@ -746,19 +751,21 @@ pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<La
     Ok(Launch {
         spec,
         dir: agent_dir,
+        missing,
     })
 }
 
-pub fn start_failure(name: &str, program: &str, error: &std::io::Error) -> String {
+pub fn start_failure(name: &str, missing: &str, error: &std::io::Error) -> String {
     if error.kind() == std::io::ErrorKind::NotFound {
-        return format!(
-            "{name} のコマンド {program} が見つかりません。入れてから送り直してください"
-        );
+        return missing.to_owned();
     }
     crate::fault(&format!("{name} を起動できませんでした。"), error)
 }
 
-pub fn ended_early(name: &str, output: &str) -> String {
+pub fn ended_early(name: &str, missing: &str, code: Option<i32>, output: &str) -> String {
+    if code == Some(shell::NOT_FOUND_CODE) {
+        return missing.to_owned();
+    }
     crate::fault(&format!("{name} が返事の途中で終わりました。"), output)
 }
 
@@ -784,7 +791,7 @@ fn list_models_via(
     let (tx, rx) = std::sync::mpsc::channel::<Event>();
     let sink = move |event| drop(tx.send(event));
     let handle = shell::spawn_via(via, &spec, sink, &shell::WSL_RETRY_WAITS)
-        .map_err(|e| start_failure(name, &spec.program, &e))?;
+        .map_err(|e| start_failure(name, &launch.missing, &e))?;
     let until = Instant::now() + wait;
     let mut said: Vec<String> = Vec::new();
     let ended = loop {
@@ -797,15 +804,20 @@ fn list_models_via(
                     .iter()
                     .find_map(|write| handle.write_line(write).err());
                 if let Some(e) = unsent {
-                    break Some(start_failure(name, &spec.program, &e));
+                    break Some(start_failure(name, &launch.missing, &e));
                 }
                 if turn.done() {
                     break None;
                 }
             }
             Ok(Event::Stderr(line)) => said.push(line),
-            Ok(Event::Exit(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                break Some(ended_early(name, &crate::clip_tail(&said.join("\n"), 2000)));
+            Ok(Event::Exit(code)) => {
+                let tail = crate::clip_tail(&said.join("\n"), 2000);
+                break Some(ended_early(name, &launch.missing, code, &tail));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                let tail = crate::clip_tail(&said.join("\n"), 2000);
+                break Some(ended_early(name, &launch.missing, None, &tail));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 break Some(format!(

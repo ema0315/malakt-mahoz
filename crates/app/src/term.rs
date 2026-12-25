@@ -22,6 +22,7 @@ pub(crate) mod phone;
 const PROFILE_SETTING: &str = "term.profile";
 const AI_SHELL_SETTING: &str = "ai.shell";
 const USAGE_SHELL_SETTING: &str = "ai.usage_shell";
+const ACP_SHELL_SETTING: &str = "ai.acp_shell";
 
 pub const RETRIES: u32 = 3;
 pub const RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -175,6 +176,7 @@ pub struct Terms {
     pub profile: Option<String>,
     pub ai_profile: Option<String>,
     pub usage_profile: Option<String>,
+    pub acp_profile: Option<String>,
     pub(crate) next: u64,
     pub place: Option<(usize, usize)>,
     pub error: Option<SharedString>,
@@ -255,17 +257,24 @@ pub fn profile_shell(id: Option<&str>, cx: &App) -> Shell {
     }
 }
 
-pub fn profile_label(id: Option<&str>, cx: &App) -> String {
+pub fn agent_shell(id: Option<&str>, cx: &App) -> Shell {
+    match (cx.try_global::<SharedTerms>(), id) {
+        (Some(terms), None) => terms.0.read(cx).acp_shell(),
+        _ => profile_shell(id, cx),
+    }
+}
+
+pub fn agent_shell_label(id: Option<&str>, cx: &App) -> String {
     let named = id.and_then(|id| {
         let terms = cx.try_global::<SharedTerms>()?.0.read(cx);
         let profile = terms.profiles().iter().find(|p| p.id == id)?;
         Some(profile.name.clone())
     });
-    named.unwrap_or_else(|| profile_shell(id, cx).name())
+    named.unwrap_or_else(|| agent_shell(id, cx).name())
 }
 
-pub fn shell_choices(cx: &App) -> Vec<(String, Option<String>)> {
-    let mut out = vec![(format!("AI のタブと同じ（{}）", ai_shell(cx).name()), None)];
+pub fn agent_shell_choices(cx: &App) -> Vec<(String, Option<String>)> {
+    let mut out = vec![(format!("標準（{}）", agent_shell(None, cx).name()), None)];
     if let Some(terms) = cx.try_global::<SharedTerms>() {
         out.extend(
             terms
@@ -312,6 +321,11 @@ impl Terms {
             .store
             .setting(USAGE_SHELL_SETTING)
             .unwrap_or_default();
+        let acp_profile = db
+            .read(cx)
+            .store
+            .setting(ACP_SHELL_SETTING)
+            .unwrap_or_default();
         let (page_events, events) = async_channel::unbounded();
         cx.spawn(async move |this, cx| {
             while let Ok((id, event)) = events.recv().await {
@@ -336,6 +350,7 @@ impl Terms {
             profile,
             ai_profile,
             usage_profile,
+            acp_profile,
             next: 1,
             place: None,
             error: None,
@@ -449,6 +464,19 @@ impl Terms {
         }
     }
 
+    pub fn acp_shell(&self) -> Shell {
+        match self.acp_profile.as_deref() {
+            Some(id) => self.shell_of_profile_id(id),
+            None => self.standard_acp_shell(),
+        }
+    }
+
+    pub fn standard_acp_shell(&self) -> Shell {
+        Some(self.ai_shell())
+            .filter(|shell| !shell.is_wsl())
+            .unwrap_or_else(Shell::standard)
+    }
+
     fn shell_of_profile_id(&self, id: &str) -> Shell {
         match self.profiles().iter().find(|p| p.id == id) {
             Some(profile) => Shell::of_profile(profile),
@@ -477,6 +505,28 @@ impl Terms {
         }
     }
 
+    pub fn set_acp_profile(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || mirror::Cmd::SetAcpProfile {
+            id: id.map(str::to_owned),
+        }) {
+            return;
+        }
+        if self.acp_profile.as_deref() == id {
+            return;
+        }
+        let saved = self
+            .db
+            .update(cx, |db, _| db.store.set_setting(ACP_SHELL_SETTING, id));
+        match saved {
+            Ok(()) => {
+                self.acp_profile = id.map(str::to_owned);
+                crate::ai::agents::standard_shell_moved(cx);
+                cx.notify();
+            }
+            Err(e) => self.fail(format!("ACP のシェルを保存できませんでした: {e}"), cx),
+        }
+    }
+
     pub fn command_shell(&self) -> (Shell, bool) {
         match self.active_tab() {
             Some(tab) => (Shell::of_profile(&tab.profile), true),
@@ -499,6 +549,7 @@ impl Terms {
         match saved {
             Ok(()) => {
                 self.ai_profile = id.map(str::to_owned);
+                crate::ai::agents::standard_shell_moved(cx);
                 cx.notify();
             }
             Err(e) => self.fail(format!("AI のタブのシェルを保存できませんでした: {e}"), cx),

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use chrono::Datelike;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -24,7 +25,7 @@ pub use malakt_ai::usage::{GAP, SETTLE};
 use malakt_ai::Provider;
 use malakt_core::ai_usage::UsageRow;
 
-use crate::ai::{AiConfig, KeyState};
+use crate::ai::{AiConfig, KeyState, Session};
 use crate::fonts::MonoFont;
 use crate::press::button;
 use crate::render::app_icon;
@@ -55,6 +56,7 @@ pub struct Usage {
     rows: HashMap<&'static str, Result<Vec<UsageRow>, SharedString>>,
     prices: PriceList,
     codex_profile: Option<String>,
+    acp_shell: Option<malakt_ai::shell::Shell>,
     _codex_watch: Option<Subscription>,
     agent_profiles: HashMap<Plan, Option<String>>,
     credentials: Arc<CredentialsFn>,
@@ -84,6 +86,7 @@ pub fn init(config: AiConfig, cx: &mut App) {
         rows: HashMap::new(),
         prices: PriceList::default(),
         codex_profile: None,
+        acp_shell: None,
         agent_profiles: HashMap::new(),
         credentials: Arc::new(|sign_in: &meter::SignIn, shell: &malakt_ai::shell::Shell| {
             sign_in.read(shell)
@@ -169,9 +172,12 @@ pub fn start(cx: &mut App) {
     usage.update(cx, |usage, cx| {
         if let Some(terms) = terms {
             usage.codex_profile = codex_profile(terms.read(cx));
+            usage.acp_shell = Some(terms.read(cx).acp_shell());
             usage._codex_watch = Some(cx.observe(&terms, |usage, terms, cx| {
                 let wanted = codex_profile(terms.read(cx));
-                usage.follow_codex_shell(wanted, cx)
+                usage.follow_codex_shell(wanted, cx);
+                let standard = terms.read(cx).acp_shell();
+                usage.follow_acp_shell(standard, cx)
             }));
         }
         for plan in plans {
@@ -404,6 +410,25 @@ impl Usage {
         }
     }
 
+    fn follow_acp_shell(&mut self, standard: malakt_ai::shell::Shell, cx: &mut Context<Self>) {
+        if self.acp_shell.as_ref() == Some(&standard) {
+            return;
+        }
+        self.acp_shell = Some(standard);
+        if crate::ipc::is_child(cx) {
+            return;
+        }
+        let moved: Vec<Plan> = self
+            .agent_profiles
+            .iter()
+            .filter(|(plan, profile)| profile.is_none() && self.meters.contains_key(plan))
+            .map(|(plan, _)| *plan)
+            .collect();
+        for plan in moved {
+            self.fetch(plan, Duration::ZERO, cx);
+        }
+    }
+
     fn took(&mut self, plan: Plan, read: Result<Meter, String>) {
         let read = read.map_err(|e| {
             let note = malakt_ai::shell::wsl_refusal_note_in(&e);
@@ -444,7 +469,7 @@ impl Usage {
         let run = self.run.clone();
         let shell = if plan.runs_agent() {
             let profile = self.agent_profiles.get(&plan).cloned().flatten();
-            crate::term::profile_shell(profile.as_deref(), cx)
+            crate::term::agent_shell(profile.as_deref(), cx)
         } else {
             crate::term::usage_shell(cx)
         };
@@ -480,7 +505,7 @@ impl Usage {
         let (config, talk) = (self.config.clone(), self.talk.clone());
         let (credentials, run) = (self.credentials.clone(), self.run.clone());
         let shell = match plan.runs_agent() {
-            true => crate::term::profile_shell(profile, cx),
+            true => crate::term::agent_shell(profile, cx),
             false => crate::term::usage_shell(cx),
         };
         cx.background_executor().spawn(async move {
@@ -588,20 +613,39 @@ fn source_of(key: &KeyState) -> Option<Source> {
     }
 }
 
-fn shell_line(shell: &str, cx: &App) -> impl IntoElement {
-    line(
-        SHELL_LABEL,
-        div()
-            .text_color(cx.theme().foreground)
-            .child(shell.to_owned()),
-        cx,
-    )
-    .id("ai-context-shell")
-    .aria_label(format!("{SHELL_LABEL} {shell}"))
-    .test_support()
+fn shell_line(shell: &AgentShell, talk: &WeakEntity<Session>, cx: &App) -> impl IntoElement {
+    let label = format!("{SHELL_LABEL} {}", shell.label);
+    let (talk, chosen) = (talk.clone(), shell.profile.clone());
+    let menu = button("ai-context-shell-pick")
+        .outline()
+        .xsmall()
+        .max_w(px(200.))
+        .label(shell.label.clone())
+        .accessibility_label(label.clone())
+        .dropdown_caret(true)
+        .pop_menu_at(Anchor::BottomRight, move |mut menu, _, cx| {
+            for (label, id) in crate::term::agent_shell_choices(cx) {
+                let talk = talk.clone();
+                menu = menu.item(PopupMenuItem::new(label).checked(id == chosen).on_click(
+                    move |_, _, cx| {
+                        let _ = talk.update(cx, |s, cx| s.set_agent_profile(id.as_deref(), cx));
+                    },
+                ));
+            }
+            menu
+        });
+    line(SHELL_LABEL, menu, cx)
+        .id("ai-context-shell")
+        .aria_label(label)
+        .test_support()
 }
 
-fn context_pill(context: ContextSize, shell: Option<String>, cx: &App) -> AnyElement {
+fn context_pill(
+    context: ContextSize,
+    shell: Option<AgentShell>,
+    talk: WeakEntity<Session>,
+    cx: &App,
+) -> AnyElement {
     let text = context.text();
     let label = format!("{CONTEXT_LABEL} {text}");
     gpui_kit::component::popover::Popover::new("ai-context-menu")
@@ -635,7 +679,9 @@ fn context_pill(context: ContextSize, shell: Option<String>, cx: &App) -> AnyEle
                 .flex_col()
                 .gap_3()
                 .child(context_gauge(&context, cx))
-                .when_some(shell.as_deref(), |d, shell| d.child(shell_line(shell, cx)))
+                .when_some(shell.as_ref(), |d, shell| {
+                    d.child(shell_line(shell, &talk, cx))
+                })
                 .into_any_element()
         })
         .into_any_element()
@@ -750,7 +796,7 @@ impl Watched {
             key: session.key.clone(),
             context: session.context_meter(),
             agent: session.provider.is_agent().then(|| AgentShell {
-                label: crate::term::profile_label(profile.as_deref(), cx),
+                label: crate::term::agent_shell_label(profile.as_deref(), cx),
                 profile,
             }),
         }
@@ -815,13 +861,13 @@ pub fn pill(
     key: &KeyState,
     context: Option<ContextSize>,
     agent: Option<AgentShell>,
+    talk: WeakEntity<Session>,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let source = source_of(key);
     let billing = billing(provider);
-    let shell = agent.as_ref().map(|a| a.label.clone());
     if source.is_none() || billing == Billing::Free {
-        return context.map(|context| context_pill(context, shell, cx));
+        return context.map(|context| context_pill(context, agent, talk, cx));
     }
     let usage = present(cx)?;
     follow_agent(&usage, billing, agent.as_ref(), cx);
@@ -903,7 +949,14 @@ pub fn pill(
                             .on_click(|_, _, _| {}),
                     )
                     .content(move |_, _, cx| {
-                        panel(provider, billing, context.clone(), shell.clone(), cx)
+                        panel(
+                            provider,
+                            billing,
+                            context.clone(),
+                            agent.as_ref(),
+                            &talk,
+                            cx,
+                        )
                     }),
             )
             .into_any_element(),
@@ -1088,7 +1141,8 @@ fn panel(
     provider: Provider,
     billing: Billing,
     context: Option<ContextSize>,
-    shell: Option<String>,
+    shell: Option<&AgentShell>,
+    talk: &WeakEntity<Session>,
     cx: &App,
 ) -> AnyElement {
     let usage = usage_panel(provider, billing, cx);
@@ -1109,7 +1163,7 @@ fn panel(
                 .border_t_1()
                 .border_color(cx.theme().border)
                 .when_some(context, |d, context| d.child(context_gauge(&context, cx)))
-                .when_some(shell, |d, shell| d.child(shell_line(&shell, cx))),
+                .when_some(shell, |d, shell| d.child(shell_line(shell, talk, cx))),
         )
         .into_any_element()
 }

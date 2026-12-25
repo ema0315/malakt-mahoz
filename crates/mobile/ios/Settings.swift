@@ -10,7 +10,7 @@ private let broad: Set<String> = [
     "keyless", "http", "devices", "calendar", "reminders", "caldav", "area", "pattern",
 ]
 private let gathered: Set<String> = ["AlertTimed", "AlertDate"]
-private let folded: Set<String> = ["DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiUsageShell", "AiAgentShell", "AiCoordinator"]
+private let folded: Set<String> = ["DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiAcpShell", "AiUsageShell", "AiAgentShell", "AiCoordinator"]
 private let roomed: Set<String> = [
     "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",
     "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",

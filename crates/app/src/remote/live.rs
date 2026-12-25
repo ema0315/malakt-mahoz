@@ -15,7 +15,7 @@ use crate::ai::{self, EnvFn, GithubAccount, Session};
 use crate::ai_settings::AiRow;
 use crate::term;
 
-const ROWS: [(&str, AiRow); 9] = [
+const ROWS: [(&str, AiRow); 10] = [
     ("AiCustom", AiRow::Custom),
     ("AiServer", AiRow::Server),
     ("AiChatGpt", AiRow::ChatGpt),
@@ -24,6 +24,7 @@ const ROWS: [(&str, AiRow); 9] = [
     ("AiAgentShell", AiRow::AgentShell),
     ("AiCoordinator", AiRow::Coordinator),
     ("AiShell", AiRow::Shell),
+    ("AiAcpShell", AiRow::AcpShell),
     ("AiAccount", AiRow::Account),
 ];
 type KeyConfig = (Arc<dyn KeyStore>, Arc<EnvFn>);
@@ -56,7 +57,7 @@ fn shells(chosen: Option<&str>, standard: &str, cx: &App) -> Value {
     let mut choices = vec![choice("", standard)];
     choices.extend(terms.profiles().iter().map(|p| choice(&p.id, &p.name)));
     if let Some(gone) = chosen.filter(|id| terms.profiles().iter().all(|p| p.id != *id)) {
-        choices.push(choice(gone, &term::profile_label(Some(gone), cx)));
+        choices.push(choice(gone, &term::agent_shell_label(Some(gone), cx)));
     }
     menu(chosen.unwrap_or_default(), choices)
 }
@@ -90,8 +91,12 @@ fn drawn(id: &str, session: &Session, cx: &App) -> Value {
             let same = format!("AI のタブと同じ（{}）", terms.ai_shell().name());
             shells(terms.usage_profile.as_deref(), &same, cx)
         }
+        "AiAcpShell" => {
+            let standard = format!("標準（{}）", terms.standard_acp_shell().name());
+            shells(terms.acp_profile.as_deref(), &standard, cx)
+        }
         "AiAgentShell" => {
-            let same = format!("AI のタブと同じ（{}）", terms.ai_shell().name());
+            let same = format!("標準（{}）", terms.acp_shell().name());
             shells(session.agent_profile.as_deref(), &same, cx)
         }
         "AiCoordinator" => coordinator(ai::shared(cx).read(cx)),
@@ -248,15 +253,23 @@ impl Remote {
         let root = ai::shared(cx);
         root.update(cx, |s, _| s.error = None);
         match key {
-            "AiShell" | "AiUsageShell" => {
+            "AiShell" | "AiUsageShell" | "AiAcpShell" => {
                 let kept = term::shared(cx).update(cx, |terms, cx| {
-                    if key == "AiShell" {
-                        terms.set_ai_profile(picked, cx);
-                        terms.ai_profile.as_deref() == picked
-                    } else {
-                        terms.set_usage_profile(picked, cx);
-                        terms.usage_profile.as_deref() == picked
-                    }
+                    let kept = match key {
+                        "AiShell" => {
+                            terms.set_ai_profile(picked, cx);
+                            &terms.ai_profile
+                        }
+                        "AiAcpShell" => {
+                            terms.set_acp_profile(picked, cx);
+                            &terms.acp_profile
+                        }
+                        _ => {
+                            terms.set_usage_profile(picked, cx);
+                            &terms.usage_profile
+                        }
+                    };
+                    kept.as_deref() == picked
                 });
                 return match kept {
                     true => Ok(()),

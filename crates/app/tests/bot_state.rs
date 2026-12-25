@@ -3632,7 +3632,13 @@ fn runs_an_acp_agent_in_the_shell_chosen_beside_the_model_here(
     let agent = add_acp_agent(cx, dir.path());
     cx.update(|cx| {
         malakt_mahoz::term::shared(cx).update(cx, |terms, cx| {
-            terms.set_profiles(vec![profile("q7xk2mvp", "/bin/sh")], cx)
+            terms.set_profiles(
+                vec![
+                    profile("q7xk2mvp", "/bin/sh"),
+                    profile("h3nd8wzr", "/bin/sh"),
+                ],
+                cx,
+            )
         })
     });
     let here = place(cx, &world, spot, &world.a.id.clone());
@@ -3668,6 +3674,13 @@ fn runs_an_acp_agent_in_the_shell_chosen_beside_the_model_here(
     );
     click_here(cx, &here, "ai-context");
     assert!(found_here(cx, &here, "ai-context-shell"), "{spot:?}");
+    click_here(cx, &here, "ai-context-shell-pick");
+    pick_menu_item_here(cx, &here, "h3nd8wzr");
+    here.cx(cx).run_until_parked();
+    let chosen = here.cx(cx).update(|cx| talk.read(cx).choice());
+    assert_eq!(chosen.shell.as_deref(), Some("h3nd8wzr"), "{spot:?}");
+    let bot = cx.update(|cx| ai::shared(cx).read(cx).bot_choice(&world.a.id));
+    assert_eq!(bot.shell.as_deref(), Some("h3nd8wzr"), "{spot:?}");
     assert_eq!(
         here.cx(cx).update(|cx| talk.read(cx).items.last().cloned()),
         Some(Item::Assistant("名前はまだ無い。".into())),

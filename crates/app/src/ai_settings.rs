@@ -167,6 +167,7 @@ pub enum AiRow {
     BrowserLinks,
     SlackBrowser,
     Shell,
+    AcpShell,
     Account,
     Watch,
     WatchMinutes,
@@ -178,7 +179,7 @@ pub enum AiRow {
 }
 
 impl AiRow {
-    pub const ALL: [AiRow; 28] = [
+    pub const ALL: [AiRow; 29] = [
         AiRow::Bots,
         AiRow::Service,
         AiRow::Custom,
@@ -196,6 +197,7 @@ impl AiRow {
         AiRow::BrowserLinks,
         AiRow::SlackBrowser,
         AiRow::Shell,
+        AiRow::AcpShell,
         AiRow::Skills,
         AiRow::Routines,
         AiRow::Schedules,
@@ -227,7 +229,8 @@ impl AiRow {
             | AiRow::Track
             | AiRow::BrowserLinks
             | AiRow::SlackBrowser
-            | AiRow::Shell => AiGroup::Behavior,
+            | AiRow::Shell
+            | AiRow::AcpShell => AiGroup::Behavior,
             AiRow::Skills => AiGroup::Skills,
             AiRow::Routines => AiGroup::Routines,
             AiRow::Schedules => AiGroup::Schedules,
@@ -262,6 +265,7 @@ impl AiRow {
             AiRow::BrowserLinks => "リンクのブラウザ取得",
             AiRow::SlackBrowser => "Slack をブラウザで読む",
             AiRow::Shell => "AI のタブのシェル",
+            AiRow::AcpShell => "ACP のシェル",
             AiRow::Account => "アカウント",
             AiRow::Watch => "定期チェック",
             AiRow::WatchMinutes => "間隔",
@@ -292,6 +296,7 @@ impl AiRow {
                 "Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む"
             }
             AiRow::Shell => "AI のコマンドを動かすシェル",
+            AiRow::AcpShell => "ACP エージェントを起動する標準のシェル",
             AiRow::UsageShell => "使用量を読む codex を動かすシェル",
             AiRow::AgentShell => "ACP エージェントを起動するシェル",
             AiRow::Account => "gh でログインしているアカウント",
@@ -321,6 +326,7 @@ impl AiRow {
             AiRow::ChatGpt => "AI ChatGPT OpenAI サインイン ログイン プラン SSO",
             AiRow::Key => "AI キー 鍵",
             AiRow::Shell => "ターミナル シェル",
+            AiRow::AcpShell => "AI ACP エージェント ターミナル シェル WSL PowerShell",
             AiRow::UsageShell => "AI ChatGPT codex 使用量 ターミナル シェル WSL",
             AiRow::Account => "gh ログイン",
             AiRow::BrowserLinks => "AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得",
@@ -1603,6 +1609,7 @@ impl AiSettings {
                 cx,
             ),
             AiRow::Shell => self.shell_choice(cx).into_any_element(),
+            AiRow::AcpShell => self.acp_shell_choice(cx).into_any_element(),
             AiRow::UsageShell => self.usage_shell_choice(cx).into_any_element(),
             AiRow::AgentShell => self.agent_shell_choice(cx).into_any_element(),
             AiRow::Account => {
@@ -1907,15 +1914,36 @@ impl AiSettings {
         )
     }
 
+    fn acp_shell_choice(&self, cx: &mut Context<Self>) -> Div {
+        let terms = crate::term::shared(cx).read(cx);
+        let chosen = terms.acp_profile.clone();
+        let standard = format!("標準（{}）", terms.standard_acp_shell().name());
+        let shown = match chosen {
+            Some(_) => terms.acp_shell().name(),
+            None => standard.clone(),
+        };
+        profile_choice(
+            "acp-shell-choice",
+            chosen,
+            standard,
+            shown,
+            "標準に戻す",
+            Rc::new(|id, cx| {
+                crate::term::shared(cx).update(cx, |terms, cx| terms.set_acp_profile(id, cx))
+            }),
+            cx,
+        )
+    }
+
     fn agent_shell_choice(&self, cx: &mut Context<Self>) -> Div {
         let chosen = self.pick.read(cx).agent_profile.clone();
-        let follow = crate::term::shell_choices(cx)
+        let follow = crate::term::agent_shell_choices(cx)
             .into_iter()
             .next()
             .map(|(label, _)| label)
             .unwrap_or_default();
         let shown = match chosen {
-            Some(_) => crate::term::profile_label(chosen.as_deref(), cx),
+            Some(_) => crate::term::agent_shell_label(chosen.as_deref(), cx),
             None => follow.clone(),
         };
         let pick = self.pick.downgrade();
@@ -1924,7 +1952,7 @@ impl AiSettings {
             chosen,
             follow,
             shown,
-            "AI のタブと同じにする",
+            "標準に戻す",
             Rc::new(move |id, cx| {
                 let _ = pick.update(cx, |s, cx| s.set_agent_profile(id, cx));
             }),

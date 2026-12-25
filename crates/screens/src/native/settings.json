@@ -106,7 +106,8 @@
       {"id": "AiTrack", "name": "コメントから進捗を更新する", "look": "switch", "note": "タスクにコメントを書くと、AI が進捗・状態・期限を更新する"},
       {"id": "AiBrowserLinks", "name": "リンクのブラウザ取得", "look": "switch", "words": "AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得", "note": "gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む"},
       {"id": "AiSlackBrowser", "name": "Slack をブラウザで読む", "look": "switch", "words": "AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web", "note": "Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む"},
-      {"id": "AiShell", "name": "AI のタブのシェル", "look": "shell", "words": "ターミナル シェル PC パソコン リモート", "note": "AI のコマンドを動かすシェル", "phone": "シェル"}
+      {"id": "AiShell", "name": "AI のタブのシェル", "look": "shell", "words": "ターミナル シェル PC パソコン リモート", "note": "AI のコマンドを動かすシェル", "phone": "シェル"},
+      {"id": "AiAcpShell", "name": "ACP のシェル", "look": "text", "words": "AI ACP エージェント ターミナル シェル WSL PowerShell", "note": "ACP エージェントを起動する標準のシェル", "phoneHidden": true}
     ]},
     {"id": "AiRules", "name": "スキル", "icon": "scroll-text", "rows": [
       {"id": "AiRules", "name": "スキル", "look": "rule", "words": "AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース", "note": "AI が従う指示と手順"}
