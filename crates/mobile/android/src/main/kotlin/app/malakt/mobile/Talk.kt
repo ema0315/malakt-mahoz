@@ -113,7 +113,6 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     }
 
     private var minds = emptyList<JSONObject>()
-    private var lent: Map<String, String>? = null
     val waits get() = minds.isNotEmpty()
 
     private fun settlePick() {
@@ -579,7 +578,6 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         }
 
     private fun asking(): Map<String, String> {
-        if (m.locked) lent?.let { return it }
         val served = served()
         return fields(served, served.config ?: error("${served.name} の接続を設定してください"))
     }
@@ -704,7 +702,6 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     private fun home() = m.windows.firstOrNull { window -> m.talks.any { (key, talk) -> talk === this && key.startsWith("${window.key}.") } }
 
     private suspend fun settle(approve: Boolean) {
-        if (approve && !m.mirrored && !m.locked) lent = runCatching { asking() }.getOrNull()
         val done = m.send(native("review_proposal", "id" to id, "bot" to bot, "expected" to pending, "approve" to approve, "values" to m.github.values() + ("id" to id)))
         output = done.text("output")
         made = made + output

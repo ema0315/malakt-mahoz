@@ -117,7 +117,6 @@ struct Branch: Equatable {
     }
 
     private var minds: [Record] = []
-    private var lent: [String: String]?
     var waits: Bool { !minds.isEmpty }
 
     private func settlePick() {
@@ -627,7 +626,6 @@ struct Branch: Equatable {
     }
 
     private func asking() throws -> [String: String] {
-        if m.locked, let lent { return lent }
         let served = served()
         guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
         return fields(served, config)
@@ -754,7 +752,6 @@ struct Branch: Equatable {
     private var holder: Window? { m.windows.first { window in m.talks.contains { $0.value === self && $0.key.hasPrefix("\(window.key).") } } }
 
     private func settle(_ approve: Bool) async throws {
-        if approve, !m.mirrored, !m.locked { lent = try? asking() }
         let github = try m.github.values()
         let done = try await m.send(native("review_proposal", ["id": id, "bot": bot, "expected": pending, "approve": approve, "values": github.merging(["id": id]) { _, next in next }]))
         output = done.text("output")

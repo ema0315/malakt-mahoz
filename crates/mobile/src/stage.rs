@@ -285,10 +285,11 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
             json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()
         }
         "offer" => {
-            while HOLDS.load(Ordering::SeqCst) {
+            let said = said["content"].as_str()?;
+            while HOLDS.load(Ordering::SeqCst) && !said.contains("ニャーニャー泣いて") {
                 std::thread::sleep(LETTER);
             }
-            offer(said["content"].as_str()?)
+            offer(said)
         }
         _ => "吾輩は猫である。".to_owned(),
     }))
@@ -321,9 +322,6 @@ fn offer(said: &str) -> String {
     } else if said.contains("吾輩は猫である。") {
         call("find_icons", json!({"query": "cat"}))
     } else {
-        while HOLDS.load(Ordering::SeqCst) {
-            std::thread::sleep(LETTER);
-        }
         "とんと見当がつかぬ。".to_owned()
     }
 }
