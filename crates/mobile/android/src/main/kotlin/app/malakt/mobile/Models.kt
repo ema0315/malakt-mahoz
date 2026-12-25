@@ -88,7 +88,40 @@ fun Mobile.services() = if (mirrored) minds.values.firstOrNull { it.known }?.sai
 
 fun Mobile.connection(row: JSONObject): Connection {
     val id = row.text("id")
-    return unsaved["$id.$profile"] ?: runCatching { connections.option(profile, id, services()) }.getOrNull() ?: Connection.make(row)
+    return modelled(id, unsaved["$id.$profile"] ?: runCatching { connections.option(profile, id, services()) }.getOrNull() ?: Connection.make(row))
+}
+
+private fun Mobile.modelled(id: String, config: Connection): Connection {
+    val model = if (mirrored) "" else base.obj("seats").obj("models").text(id)
+    return if (model.isEmpty()) config else config.copy(model = model)
+}
+
+val Mobile.standard: String
+    get() {
+        val seats = base.obj("seats")
+        if (seats.optBoolean("settled")) return seats.text("standard")
+        return runCatching { connections.read(profile) }.getOrNull()?.selection(services()).orEmpty()
+    }
+
+fun Mobile.standing(): Connection? {
+    val id = standard.ifEmpty { return null }
+    return connections.option(profile, id, services())?.let { modelled(id, it) }
+}
+
+fun Mobile.stand(next: Connection?) {
+    connections.choose(profile, services(), next)
+    val id = next?.selection(services()).orEmpty()
+    remember(id, if (next == null) JSONObject() else json(id to next.model))
+}
+
+private fun Mobile.remember(service: String?, models: JSONObject) {
+    if (mirrored) return
+    val seats = base.obj("seats")
+    val kept = seats.obj("models")
+    val stands = service == null || seats.optBoolean("settled") && service == seats.text("standard")
+    if (stands && models.keys().asSequence().all { kept.text(it) == models.text(it) }) return
+    val next = seats.with("models" to kept.merged(models))
+    changeSeats(seatAsk("standing" to json("service" to service, "models" to models)), if (service == null) next else next.with("standard" to service, "settled" to true))
 }
 
 fun Mobile.called(row: JSONObject): String = (if (row.text("kind") == "custom") connection(row).called else null) ?: row.text("name")
@@ -252,13 +285,16 @@ fun Mobile.keep(row: JSONObject, next: Connection) = attempt {
     val key = "$id.$profile"
     if (!ready(row, next)) {
         unsaved[key] = next
+        if (next.model.isNotEmpty()) remember(null, json(id to next.model))
         listModels(next)
     } else {
-        val current = runCatching { connections.read(profile) }.getOrNull()
-        if (current == null || wanted == id || current.selection(services()) == id) {
-            connections.choose(profile, services(), next)
+        if (standard.isEmpty() || wanted == id || standard == id) {
+            stand(next)
             wanted = ""
-        } else connections.write("option.$id.$profile", next)
+        } else {
+            connections.write("option.$id.$profile", next)
+            remember(null, json(id to next.model))
+        }
         unsaved.remove(key)
         listModels(next)
     }
@@ -266,8 +302,10 @@ fun Mobile.keep(row: JSONObject, next: Connection) = attempt {
 
 fun Mobile.forget(row: JSONObject) = attempt {
     val id = row.text("id")
+    val stood = standard == id
     connections.write("option.$id.$profile", null)
     if (runCatching { connections.read(profile) }.getOrNull()?.selection(services()) == id) connections.write(profile, null)
+    remember(if (stood) "" else null, json(id to ""))
     unsaved.remove("$id.$profile")
 }
 
@@ -299,7 +337,11 @@ fun Mobile.seatAsk(vararg entries: Pair<String, Any?>): JSONObject {
 fun Mobile.choosePick(bot: String, chat: String, pick: JSONObject) {
     val ask = seatAsk("chosen" to pick.with("bot" to bot, "chat" to chat))
     val seats = base.obj("seats")
-    keepSeats(seats.with("bots" to seats.obj("bots").with(bot to pick)))
+    changeSeats(ask, seats.with("bots" to seats.obj("bots").with(bot to pick)))
+}
+
+private fun Mobile.changeSeats(ask: JSONObject, next: JSONObject) {
+    keepSeats(next)
     val target = profile
     val before = picking
     picking = run {
@@ -325,15 +367,26 @@ suspend fun Mobile.seatsMoved(target: String): JSONObject? {
         for (key in listOf("service", "model", "effort")) if (!kept.isNull(key)) pick.put(key, kept.text(key))
         picks.put(name.removePrefix(head), pick)
     }
-    if (picks.length() == 0 && !(base.obj("seats").optBoolean("moves") && Seat(this).served().ready)) return null
+    val stood = unsettled()
+    if (picks.length() == 0 && stood == null && !(base.obj("seats").optBoolean("moves") && Seat(this).served().ready)) return null
     return try {
-        val seats = send(seatAsk("picks" to picks), target)
+        val seats = send(seatAsk("picks" to picks, "standing" to stood), target)
         val editor = prefs.edit()
         for (name in picks.keys()) editor.remove(head + name)
         editor.apply()
         seats
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { null }
+}
+
+private fun Mobile.unsettled(): JSONObject? {
+    if (base.obj("seats").optBoolean("settled") || runCatching { connections.read(profile) }.isFailure) return null
+    val models = JSONObject()
+    for (row in services()) {
+        val id = row.text("id")
+        runCatching { connections.option(profile, id, services()) }.getOrNull()?.let { models.put(id, it.model) }
+    }
+    return json("service" to standard, "models" to models, "moved" to true)
 }
 
 fun Mobile.usable(config: Connection) = services().firstOrNull { it.text("id") == config.selection(services()) }?.let { ready(it, config) } ?: true
@@ -353,9 +406,8 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val mi
     fun served(): Served {
         if (m.mirrored) return m.servedByPc(place)
         val services = m.services()
-        val saved = runCatching { m.connections.read(m.profile) }.getOrNull()
         val chosen = talk?.asked?.text("service").orEmpty()
-        val standard = m.wanted.ifEmpty { saved?.selection(services).orEmpty() }.ifEmpty { FIRST }
+        val standard = m.wanted.ifEmpty { m.standard }.ifEmpty { FIRST }
         val row = services.firstOrNull { it.text("id") == chosen.ifEmpty { standard } } ?: services.firstOrNull() ?: JSONObject()
         val own = m.connection(row)
         val model = talk?.asked?.text("model").orEmpty().ifEmpty { own.model }

@@ -91,9 +91,45 @@ extension Mobile {
 
     func connection(_ row: Record) -> Connection {
         let id = row.selfID
-        if let kept = unsaved["\(id).\(profile)"] { return kept }
-        if let saved = try? connections.option(profile, id, services()) { return saved }
-        return Connection.make(row)
+        let saved = unsaved["\(id).\(profile)"] ?? (try? connections.option(profile, id, services())) ?? nil
+        return modelled(id, saved ?? Connection.make(row))
+    }
+
+    private func modelled(_ id: String, _ config: Connection) -> Connection {
+        let model = mirrored ? "" : base.obj("seats").obj("models").text(id)
+        var own = config
+        if !model.isEmpty { own.model = model }
+        return own
+    }
+
+    var standard: String {
+        let seats = base.obj("seats")
+        if seats.flag("settled") { return seats.text("standard") }
+        let saved = (try? connections.read(profile)) ?? nil
+        return saved?.selection(services()) ?? ""
+    }
+
+    func standing() throws -> Connection? {
+        let id = standard
+        guard !id.isEmpty, let saved = try connections.option(profile, id, services()) else { return nil }
+        return modelled(id, saved)
+    }
+
+    func stand(_ next: Connection?) throws {
+        try connections.choose(profile, services(), next)
+        let id = next?.selection(services()) ?? ""
+        remember(id, next.map { [id: $0.model] } ?? [:])
+    }
+
+    private func remember(_ service: String?, _ models: [String: String]) {
+        guard !mirrored else { return }
+        let seats = base.obj("seats")
+        let kept = seats.obj("models")
+        let same = models.allSatisfy { kept.text($0.key) == $0.value } && (service == nil || seats.flag("settled") && service == seats.text("standard"))
+        guard !same else { return }
+        var next = seats.with(["models": kept.merged(models)])
+        if let service { next = next.with(["standard": service, "settled": true]) }
+        changeSeats(seatAsk(["standing": json(["service": service, "models": models])]), next)
     }
 
     func called(_ row: Record) -> String {
@@ -281,14 +317,17 @@ extension Mobile {
             let key = "\(id).\(profile)"
             if !ready(row, next) {
                 unsaved[key] = next
+                if !next.model.isEmpty { remember(nil, [id: next.model]) }
                 listModels(next)
                 return
             }
-            let current = (try? connections.read(profile)) ?? nil
-            if current == nil || wanted == id || current?.selection(services()) == id {
-                try connections.choose(profile, services(), next)
+            if standard.isEmpty || wanted == id || standard == id {
+                try stand(next)
                 wanted = ""
-            } else { try connections.write("option.\(id).\(profile)", next) }
+            } else {
+                try connections.write("option.\(id).\(profile)", next)
+                remember(nil, [id: next.model])
+            }
             unsaved[key] = nil
             listModels(next)
         }
@@ -297,8 +336,10 @@ extension Mobile {
     func forget(_ row: Record) {
         attempt {
             let id = row.selfID
+            let stood = standard == id
             try connections.write("option.\(id).\(profile)", nil)
             if let current = try? connections.read(profile), current.selection(services()) == id { try connections.write(profile, nil) }
+            remember(stood ? "" : nil, [id: ""])
             unsaved["\(id).\(profile)"] = nil
         }
     }
@@ -335,7 +376,11 @@ extension Mobile {
     func choosePick(_ bot: String, _ chat: String, _ pick: Record) {
         let ask = seatAsk(["chosen": pick.with(["bot": bot, "chat": chat])])
         let seats = base.obj("seats")
-        keepSeats(seats.with(["bots": seats.obj("bots").with([bot: pick])]))
+        changeSeats(ask, seats.with(["bots": seats.obj("bots").with([bot: pick])]))
+    }
+
+    private func changeSeats(_ ask: Record, _ next: Record) {
+        keepSeats(next)
         let target = profile
         let before = picking
         picking = run { [self] in
@@ -357,10 +402,22 @@ extension Mobile {
         for (name, saved) in prefs.dictionaryRepresentation() where name.hasPrefix(head) {
             if let text = saved as? String, let pick = try? parsed(text) { picks[String(name.dropFirst(head.count))] = pick.compactMapValues { $0 as? String } }
         }
-        guard !picks.isEmpty || base.obj("seats").flag("moves") && Seat(m: self).served().ready else { return nil }
-        guard let seats = try? await send(seatAsk(["picks": picks]), target) else { return nil }
+        let stood = unsettled()
+        guard !picks.isEmpty || stood != nil || base.obj("seats").flag("moves") && Seat(m: self).served().ready else { return nil }
+        guard let seats = try? await send(seatAsk(["picks": picks, "standing": stood]), target) else { return nil }
         for name in picks.keys { prefs.removeObject(forKey: head + name) }
         return seats
+    }
+
+    private func unsettled() -> Record? {
+        guard !base.obj("seats").flag("settled") else { return nil }
+        do { _ = try connections.read(profile) } catch { return nil }
+        var models: Record = [:]
+        for row in services() {
+            let saved = (try? connections.option(profile, row.selfID, services())) ?? nil
+            if let saved { models[row.selfID] = saved.model }
+        }
+        return ["service": standard, "models": models, "moved": true]
     }
 
     func usable(_ config: Connection) -> Bool {
@@ -388,9 +445,8 @@ extension Mobile {
     func served() -> Served {
         if m.mirrored { return m.servedByPc(place) }
         let services = m.services()
-        let saved = (try? m.connections.read(m.profile)) ?? nil
         let chosen = talk?.chosen.text("service") ?? ""
-        let current = saved?.selection(services) ?? ""
+        let current = m.standard
         let standard = !m.wanted.isEmpty ? m.wanted : current.isEmpty ? FIRST : current
         let wanted = chosen.isEmpty ? standard : chosen
         let row = services.first { $0.selfID == wanted } ?? services.first ?? [:]

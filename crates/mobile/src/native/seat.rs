@@ -1,11 +1,12 @@
 use super::{Error, Result, Values};
 use malakt_ai::provider::Effort;
-use malakt_ai::seat::{Choice, Choices, Seats};
+use malakt_ai::seat::{Choice, Choices, Seats, PROVIDER};
 use malakt_core::{chats, lock, Store};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
+const SETTLED: &str = "mobile.ai.standard";
 pub(super) const EARLIER_EFFORT: &str = "mobile.ai.effort";
 
 #[derive(Deserialize)]
@@ -44,15 +45,62 @@ pub struct Chosen {
     pick: Pick,
 }
 
+#[derive(Deserialize)]
+pub struct Standing {
+    service: Option<String>,
+    #[serde(default)]
+    models: BTreeMap<String, String>,
+    #[serde(default)]
+    moved: bool,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Change {
+    standing: Option<Standing>,
     standard: String,
     service: String,
     known: Vec<Place>,
     picked: Option<Picked>,
     chosen: Option<Chosen>,
     picks: BTreeMap<String, Pick>,
+}
+
+fn model_key(service: &str) -> String {
+    format!("ai.model.{service}")
+}
+
+fn settled(s: &Store) -> Result<bool> {
+    Ok(s.setting(SETTLED)?.is_some())
+}
+
+fn stand(s: &mut Store, standing: Standing) -> Result<()> {
+    if standing.moved && settled(s)? {
+        return Ok(());
+    }
+    for (service, model) in &standing.models {
+        let model = Some(model.trim()).filter(|model| !model.is_empty());
+        s.set_setting(&model_key(service), model)?;
+    }
+    if let Some(service) = &standing.service {
+        let service = Some(service.as_str()).filter(|service| !service.is_empty());
+        s.set_setting(PROVIDER, service)?;
+        s.set_setting(SETTLED, Some("1"))?;
+    }
+    Ok(())
+}
+
+fn standard_models(s: &Store) -> Result<Map<String, Value>> {
+    let services = super::chat::services::listed(s);
+    let services = services.map_err(|e| super::invalid(&format!("{e:#}")))?;
+    let mut models = Map::new();
+    let rows = services.as_array().into_iter().flatten();
+    for id in rows.filter_map(|row| row["id"].as_str()) {
+        if let Some(model) = s.setting(&model_key(id))? {
+            models.insert(id.to_owned(), model.into());
+        }
+    }
+    Ok(models)
 }
 
 pub(crate) fn earlier_model(bot: &str) -> String {
@@ -131,7 +179,15 @@ pub(super) fn shown(s: &Store) -> Result<Value> {
         bots.entry(id)
             .or_insert_with(|| json!({"service": "", "model": model}));
     }
+    let settled = settled(s)?;
+    let (standard, models) = match settled {
+        true => (s.setting(PROVIDER)?, standard_models(s)?),
+        false => (None, Map::new()),
+    };
     Ok(json!({
+        "settled": settled,
+        "standard": standard.unwrap_or_default(),
+        "models": models,
         "bots": bots,
         "efforts": seats.efforts,
         "earlier": effort.map(Effort::as_str).unwrap_or_default(),
@@ -141,6 +197,7 @@ pub(super) fn shown(s: &Store) -> Result<Value> {
 
 pub(super) fn save(s: &mut Store, change: Change) -> Result<()> {
     let Change {
+        standing,
         standard,
         service,
         known,
@@ -149,6 +206,9 @@ pub(super) fn save(s: &mut Store, change: Change) -> Result<()> {
         picks,
     } = change;
     lock::write_while_unlocked(s, |s| {
+        if let Some(standing) = standing {
+            stand(s, standing)?;
+        }
         let loaded = Seats::load(s);
         if let Some(why) = loaded.error {
             return Err(Error::Invalid(why));
@@ -609,6 +669,36 @@ mod tests {
             json!({&bot: seat("claude", "fj48a6", "high")})
         );
         assert_eq!(told["moves"], false);
+    }
+
+    #[test]
+    fn the_standard_service_and_models_are_kept_where_the_desktop_keeps_them() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.set_setting(PROVIDER, Some("claude")).unwrap();
+        let told = |s: &Store| {
+            let told = shown(s).unwrap();
+            [&told["settled"], &told["standard"], &told["models"]].map(Value::clone)
+        };
+        assert_eq!(told(&s), [json!(false), json!(""), json!({})]);
+        let stand = |service: Value, models: Value, moved: bool| json!({"standing": {"service": service, "models": models, "moved": moved}});
+        let first = json!({"openai": "q7xk2mvp", "custom": "m4rt8zkc"});
+        change(&mut s, stand(json!("openai"), first.clone(), true));
+        assert_eq!(told(&s), [json!(true), json!("openai"), first.clone()]);
+        let seats = Seats::load(&s).seats;
+        assert_eq!(
+            (&*seats.last.provider, &*seats.last.model),
+            ("openai", "q7xk2mvp")
+        );
+        change(
+            &mut s,
+            stand(json!("claude"), json!({"openai": "y9fz3wqd"}), true),
+        );
+        assert_eq!(told(&s), [json!(true), json!("openai"), first]);
+        change(&mut s, stand(Value::Null, json!({"custom": ""}), false));
+        let left = json!({"openai": "q7xk2mvp"});
+        assert_eq!(told(&s), [json!(true), json!("openai"), left.clone()]);
+        change(&mut s, stand(json!(""), json!({}), false));
+        assert_eq!(told(&s), [json!(true), json!(""), left]);
     }
 
     #[test]

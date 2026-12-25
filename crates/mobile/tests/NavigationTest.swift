@@ -381,7 +381,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func answering(_ how: String) throws -> Connection {
         let still = Connection("https://r5mt28.example/" + how, "default", provider: "custom")
-        try m.connections.choose(key, m.services(), still)
+        try m.stand(still)
         return still
     }
 
@@ -2679,7 +2679,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("progress before the comment") { await percent() == old && !shows("tracked-undo") }
         await tap("detail-close")
         try await put("settings", "", "AiTrack", false)
-        try m.connections.choose(key, m.services(), before)
+        try m.stand(before)
         try await m.load()
     }
 
@@ -3293,7 +3293,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("menu:m2c7yd8r")
         await seek("github-read")
         await rest()
-        try m.connections.choose(key, m.services(), nil)
+        try m.stand(nil)
         talk.send(first)
         m.lock()
         await wait("failed answer") { !talk.running }
@@ -3301,7 +3301,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("message kept over the lock") { !m.locked && m.drafts[talk.draft] == first }
         m.drafts[talk.draft] = ""
         try await pcAgent(own)
-        try m.connections.choose(key, m.services(), before)
+        try m.stand(before)
         m.settings("Remote")
         await tap("pc-menu")
         await tap("menu:登録を取り消す")
@@ -3613,7 +3613,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("deleted key") { (try? m.connections.read(key))?.token == "" }
         check(try m.connections.read(key)?.model == "z8c5rt", "model kept without its key")
         await rest()
-        try m.connections.choose(key, m.services(), before)
+        try m.stand(before)
     }
 
     private func issue(_ held: Bool) async throws -> Record {
