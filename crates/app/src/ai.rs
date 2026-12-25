@@ -159,6 +159,7 @@ fn changed_on(bot: &malakt_core::bots::AiBot, day: &str) -> bool {
         .is_some_and(|d| d == day)
 }
 
+use malakt_ai::queue::{unread_note, STOPPED_NOTE};
 pub use malakt_ai::route::{is_stop, reroute, Moved};
 use malakt_ai::route::{Route, PROMPT as ROUTE_PROMPT};
 
@@ -350,10 +351,6 @@ pub fn stopped_parts(text: &str) -> Option<(&'static str, Option<&str>)> {
     let elapsed = text.strip_prefix(STOPPED_AFTER)?;
     Some(("中止しました", Some(elapsed)))
 }
-const STOPPED_NOTE: &str =
-    "ユーザーが、この前の依頼の実行を途中で止めました（会話には「中止しました。」と出ています）。\
-     その依頼の発言と、止めるまでに読んだ中身やツールの結果は、この会話に残っています。\
-     「さっきの」「読めてた？」のように前の依頼を指す発言には、それを読んで答えてください。";
 
 pub struct Parallel {
     pub session: Entity<Session>,
@@ -12125,13 +12122,7 @@ impl Session {
                 unread.sort_unstable();
                 for ix in unread {
                     if let Some(what) = s.items.get(ix).and_then(sent_words) {
-                        s.reaction_notes.push((
-                            usize::MAX,
-                            format!(
-                                "ユーザーが前に送った発言「{}」は、止めたので読んでいません。",
-                                clip_chars(&what, MAX_EDIT_OLD_CHARS)
-                            ),
-                        ));
+                        s.reaction_notes.push((usize::MAX, unread_note(&what)));
                     }
                 }
                 if !s.reaction_notes.is_empty() {
