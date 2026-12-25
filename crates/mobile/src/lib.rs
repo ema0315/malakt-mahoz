@@ -11,7 +11,6 @@ pub mod pair;
 pub mod pc;
 pub mod plugins;
 pub use malakt_plugins::manifest;
-mod programs;
 mod screen;
 #[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
 pub mod serve;

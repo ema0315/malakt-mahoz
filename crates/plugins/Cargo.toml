@@ -1,26 +1,30 @@
 [package]
 name = "malakt-plugins"
-description = "malakt-mahoz のプラグイン（UI 非依存）。フォルダーからの読み込み、マニフェスト、WASM（Extism）の実行"
+description = "malakt-mahoz のプラグイン（UI 非依存）。フォルダーからの読み込み、マニフェスト、ツールの許可、WASM の実行（Extism、JIT を使えない端末は wasmi）"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["run"]
-run = ["dep:extism", "dep:wasmtime"]
+default = ["compiled"]
+compiled = ["dep:extism", "dep:wasmtime"]
 
 [dependencies]
 extism = { version = "1.41.0", default-features = false, optional = true }
+malakt-ai = { path = "../ai", default-features = false }
 malakt-core.workspace = true
 dirs = "5"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
+wasmi = { version = "0.46", default-features = false, features = ["std"] }
+wasmi_wasi = "0.46"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 wasmtime = { version = "49", default-features = false, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+wat = "1"

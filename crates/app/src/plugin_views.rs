@@ -138,7 +138,7 @@ impl MainView {
     fn start_plugin_field(&mut self, key: (String, String), task: Id, cx: &mut Context<Self>) {
         let started = self.plugin_settings_of(&key.0, cx).and_then(|settings| {
             let input = json!({"field": key.1, "task_id": task, "settings": settings});
-            self.launch_plugin(&key.0, malakt_plugins::EXPORT_FIELD, input, true, cx)
+            self.launch_plugin(&key.0, malakt_plugins::EXPORT_FIELD, input, cx)
         });
         let ran = match started {
             Ok(ran) => ran,
@@ -171,7 +171,7 @@ impl MainView {
     fn start_plugin_column(&mut self, key: (String, String), ids: Vec<Id>, cx: &mut Context<Self>) {
         let started = self.plugin_settings_of(&key.0, cx).and_then(|settings| {
             let input = json!({"column": key.1, "task_ids": ids, "settings": settings});
-            self.launch_plugin(&key.0, malakt_plugins::EXPORT_COLUMN, input, true, cx)
+            self.launch_plugin(&key.0, malakt_plugins::EXPORT_COLUMN, input, cx)
         });
         let ran = match started {
             Ok(ran) => ran,
