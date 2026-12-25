@@ -9,6 +9,10 @@ enum NavigationTest {
     static func run(window: UIWindow, m: Mobile) async {
         m.owner = { _ in false }
         let hand = Hand(window, m)
+        if ProcessInfo.processInfo.environment["MALAKT_FINGER_CHAT"] != nil {
+            do { try await hand.leaveLongChat() } catch { hand.flaw("long chat for the finger: \(error.localizedDescription)") }
+            return
+        }
         for (name, step) in hand.steps {
             hand.say("Step \(name)")
             let began = Date()
@@ -522,7 +526,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("message sent now", heldNow), ("new chat while thinking", heldBehind), ("message in its own thread", heldApart), ("menu to attach", attachMenu), ("attached files", attachedFiles),
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
             ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
-            ("end of a long chat", longChat), ("thread", threaded), ("first message", firstMessage), ("answer being written", writing), ("models of chats", modelsOfChats),
+            ("end of a long chat", longChat), ("thread", threaded), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
             ("words to select", selectWords), ("group of services", serviceGroup), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
@@ -2192,12 +2196,22 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(said(talk, "me").first?.flag("edited") == true, "mark of the rewritten message")
     }
 
-    private func longChat() async throws {
-        let talk = try await talking("cat")
+    private func lengthen(_ talk: Talk) async {
         for count in 1...3 {
             talk.send(Array(repeating: first, count: 12).joined(separator: "\n"))
             await wait("long chat", 60) { !talk.running && talk.fault.isEmpty && said(talk, "bot").count == count }
         }
+    }
+
+    func leaveLongChat() async throws {
+        await wait("main bot", 60) { !m.base.text("mainBotId").isEmpty }
+        await lengthen(try await talking("cat", m.base.text("mainBotId")))
+        m.window.go(Place("list", "all"))
+    }
+
+    private func longChat() async throws {
+        let talk = try await talking("cat")
+        await lengthen(talk)
         guard let page = chatPage else { return check(false, "page of the chat") }
         page.contentOffset.y = max(0, page.contentOffset.y - 300)
         await wait("button to the end of the chat") { shows("to-bottom") }
@@ -2235,6 +2249,22 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await wait("answer to the first message", 120) { !talk.running && talk.history.last?.text("text") == first }
             await pause(0.5)
         }
+    }
+
+    private func firstMessageWithFile() async throws {
+        let talk = try await talking("cat")
+        talk.attach(Data(third.utf8), "w8dk3r.txt")
+        await wait("file kept for the first message") { talk.files.count == 1 && talk.files.allSatisfy { $0.part != nil } }
+        await enter("message", second)
+        await pause(0.6)
+        await still("first message with a file") {
+            await still("file of the first message", "file:w8dk3r.txt") {
+                await tap("送信")
+                await wait("answer to the first message with a file", 120) { !talk.running && talk.history.last?.text("text") == first }
+                await pause(0.5)
+            }
+        }
+        check(talk.history.map { $0.text("kind") } == ["time", "files", "me", "bot"], "time, file, message and answer in the chat")
     }
 
     private func writing() async throws {
@@ -2881,9 +2911,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(try await values(whole).text("body").contains(part), "whole after its part came back")
     }
 
-    private func still(_ label: String, _ work: () async -> Void) async {
+    private func still(_ label: String, _ tag: String = "said-me", _ work: () async -> Void) async {
         let film = Film { [self] in
-            views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-me" }.map { $0.convert($0.bounds, to: window).minY }
+            views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == tag }.map { $0.convert($0.bounds, to: window).minY }
         }
         await work()
         film.stop()

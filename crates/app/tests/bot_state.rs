@@ -5884,6 +5884,7 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
     wait(cx, "ワした感じがあった", |s| {
         s.parallel.len() == 1 && s.parallel[0].done
     });
+    wait_for_the_last_reply_here(cx, &here, ix);
     assert!(
         found_here(cx, &here, ("ai-thread-chip", ix)),
         "{spot:?}: 種族であったそうだこの書生という"
@@ -8970,6 +8971,18 @@ fn thread_here(cx: &mut TestAppContext, here: &Here) -> Option<Here> {
     })
 }
 
+fn wait_for_the_last_reply_here(cx: &mut TestAppContext, here: &Here, at: usize) {
+    let on = here.cx(cx);
+    let answered = std::time::Instant::now();
+    while !found_here(cx, here, ("ai-thread-last", at)) {
+        assert!(answered.elapsed() < Duration::from_secs(2));
+        cx.run_until_parked();
+        on.run_until_parked();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!found_here(cx, here, ("ai-thread-busy", at)));
+}
+
 fn splits_a_thread_from_a_message_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
@@ -8990,6 +9003,8 @@ fn splits_a_thread_from_a_message_here(cx: &mut TestAppContext, spot: Spot) {
     world.say_back("とんと見当がつかぬ");
     say_here(cx, &thread, "何でも薄暗い");
     wait_here(cx, &thread, "じめじめした所で");
+    wait_for_the_last_reply_here(cx, &here, row);
+    assert!(thread_here(cx, &here).is_some(), "{spot:?}");
     assert_eq!(items_here(cx, &here), before, "{spot:?}: 元の会話");
     assert_eq!(items_here(cx, &thread), 2, "{spot:?}");
     let sent = world.sent.lock().unwrap()[asked].to_string();
@@ -9020,16 +9035,10 @@ fn splits_a_thread_from_a_message_here(cx: &mut TestAppContext, spot: Spot) {
     on.executor()
         .advance_clock(std::time::Duration::from_secs(1));
     on.run_until_parked();
-    let answered = std::time::Instant::now();
-    while !found_here(cx, &here, ("ai-thread-last", row)) {
-        assert!(answered.elapsed() < Duration::from_secs(2), "{spot:?}");
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    wait_for_the_last_reply_here(cx, &here, row);
     assert!(found_here(cx, &here, ("ai-thread-chip", row)), "{spot:?}");
     assert!(found_here(cx, &here, ("ai-thread-count", row)), "{spot:?}");
     assert!(found_here(cx, &here, ("ai-thread-last", row)), "{spot:?}");
-    assert!(!found_here(cx, &here, ("ai-thread-busy", row)), "{spot:?}");
     assert!(
         !found_here(cx, &here, ("ai-thread-failed", row)),
         "{spot:?}"
