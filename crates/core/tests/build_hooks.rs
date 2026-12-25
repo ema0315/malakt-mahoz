@@ -41,7 +41,7 @@ impl Repo {
             dir: tempfile::tempdir().unwrap(),
         };
         let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.githooks");
-        for name in ["build-inputs", "checked", "pre-commit", "pre-push"] {
+        for name in ["pre-commit", "pre-push"] {
             let text = std::fs::read_to_string(hooks.join(name)).unwrap();
             repo.script(name, &text);
         }
@@ -156,12 +156,11 @@ fn a_commit_that_builds_the_same_code_as_main_is_not_checked() {
 }
 
 #[test]
-fn code_that_compiled_is_not_compiled_again_on_the_next_commit() {
+fn code_that_compiled_is_not_compiled_again_before_it_is_committed() {
     let repo = Repo::new();
     repo.write("crates/q7xk2mvp/src/lib.rs", "pub fn w5tn8xj() {}\n");
     repo.git(&["add", "-A"]);
     assert!(repo.hook("pre-commit", "").status.success());
-    repo.commit();
     repo.ran();
     repo.write("docs/q7xk2mvp.md", "w5tn8xj\n");
     repo.git(&["add", "-A"]);

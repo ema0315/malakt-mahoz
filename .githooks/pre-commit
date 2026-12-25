@@ -1,15 +1,21 @@
 #!/bin/sh
 set -e
 cd "$(git rev-parse --show-toplevel)"
-git rev-parse -q --verify MERGE_HEAD >/dev/null && exit 0
+dir=$(git rev-parse --absolute-git-dir)
+[ -f "$dir/MERGE_HEAD" ] && exit 0
 git diff --cached --quiet --diff-filter=d -- '*.rs' ':(exclude)vendor' || .githooks/format
-tree=$(git write-tree)
-.githooks/checked "$tree" malakt-verified && exit 0
-same=no
-if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then
-  same=yes
-fi
+builds_the_same_as() {
+  git diff --cached --quiet "$@" -- . ':(exclude).github' ':(exclude).githooks' \
+    ':(exclude).claude' ':(exclude)docs' ':(exclude,glob)*.md' \
+    ':(exclude,glob)crates/*/tests/**' ':(exclude,glob)crates/*/benches/**' 2>/dev/null
+}
+builds_the_same_as HEAD && exit 0
+builds_the_same_as --merge-base "${MALAKT_MAIN:-origin/main}" && exit 0
+mark="$dir/malakt-verified"
+[ -f "$mark" ] && builds_the_same_as "$(cat "$mark")" && exit 0
+tree=
+[ -n "$(git ls-files --others --modified --exclude-standard)" ] || tree=$(git write-tree)
 .githooks/compile
-if [ "$same" = yes ]; then
-  .githooks/build-inputs "$tree" > "$(git rev-parse --git-dir)/malakt-verified"
+if [ -n "$tree" ]; then
+  echo "$tree" > "$mark"
 fi
