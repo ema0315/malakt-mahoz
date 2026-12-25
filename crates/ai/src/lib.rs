@@ -6,6 +6,7 @@ pub mod agent;
 #[cfg(feature = "desktop")]
 pub mod ansi;
 pub mod api;
+pub mod app_summary;
 #[cfg(feature = "desktop")]
 pub mod chatgpt;
 pub mod cli;

@@ -65,13 +65,34 @@ pub fn ui(
     cx.run_until_parked();
 }
 
+pub fn act(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+) {
+    cx.update_window(window, |_, window, cx| f(window, cx))
+        .unwrap();
+    cx.run_until_parked();
+}
+
+pub fn look(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+) {
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        f(window, cx);
+    });
+}
+
 pub fn visible(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
 ) -> bool {
     let mut shown = false;
-    ui(cx, window, |window, _| shown = window.find(id).visible());
+    look(cx, window, |window, _| shown = window.find(id).visible());
     shown
 }
 
@@ -81,14 +102,54 @@ pub fn found(
     id: impl Into<gpui_kit::ElementId>,
 ) -> bool {
     let mut there = false;
-    ui(cx, window, |window, _| {
+    look(cx, window, |window, _| {
         there = window.try_find(id).is_some()
     });
     there
 }
 
+pub fn key_down(window: &mut gpui_kit::Window, key: &str, cx: &mut gpui_kit::App) {
+    let key = gpui_kit::Keystroke::parse_with_os(key, cx.platform_info().os).expect("キー");
+    window.dispatch_keystroke(key, cx);
+}
+
+pub fn retype(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str, text: &str) {
+    click(cx, window, id);
+    act(cx, window, |window, cx| {
+        key_down(window, "secondary-a", cx);
+        type_text(window, text, cx);
+    });
+}
+
+pub fn copy_all(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+    act(cx, window, |window, cx| {
+        key_down(window, "secondary-a", cx);
+        key_down(window, "secondary-c", cx);
+    });
+    cx.read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default()
+}
+
+pub fn type_text(window: &mut gpui_kit::Window, text: &str, cx: &mut gpui_kit::App) {
+    type_keys(window, text, cx);
+    window.render_frame(cx);
+}
+
+fn type_keys(window: &mut gpui_kit::Window, text: &str, cx: &mut gpui_kit::App) {
+    window.render_frame(cx);
+    for character in text.chars() {
+        let text = character.to_string();
+        let mut key =
+            gpui_kit::Keystroke::parse_with_os(&text, cx.platform_info().os).expect("1 文字のキー");
+        key.key_char = Some(text);
+        window.dispatch_keystroke(key, cx);
+    }
+}
+
 pub fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpui_kit::ElementId>) {
-    ui(cx, window, |window, cx| window.click(id, cx));
+    act(cx, window, |window, cx| window.click(id, cx));
 }
 
 pub fn double_click(
@@ -96,19 +157,19 @@ pub fn double_click(
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
 ) {
-    ui(cx, window, |window, cx| window.double_click(id, cx));
+    act(cx, window, |window, cx| window.double_click(id, cx));
 }
 
 pub fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-    ui(cx, window, |window, cx| window.press(key, cx));
+    act(cx, window, |window, cx| window.press(key, cx));
 }
 
 pub fn input(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
-    ui(cx, window, |window, cx| window.input(text, cx));
+    act(cx, window, |window, cx| type_text(window, text, cx));
 }
 
 pub fn press_keys(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &[&str]) {
-    ui(cx, window, |window, cx| {
+    act(cx, window, |window, cx| {
         for key in keys {
             window.press(key, cx);
         }
@@ -116,8 +177,8 @@ pub fn press_keys(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &[&str
 }
 
 pub fn input_and_press(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str, key: &str) {
-    ui(cx, window, |window, cx| {
-        window.input(text, cx);
+    act(cx, window, |window, cx| {
+        type_text(window, text, cx);
         window.press(key, cx);
     });
 }
@@ -128,9 +189,9 @@ pub fn click_input(
     id: impl Into<gpui_kit::ElementId>,
     text: &str,
 ) {
-    ui(cx, window, |window, cx| {
+    act(cx, window, |window, cx| {
         window.click(id, cx);
-        window.input(text, cx);
+        type_text(window, text, cx);
     });
 }
 
@@ -141,9 +202,9 @@ pub fn click_input_press(
     text: &str,
     key: &str,
 ) {
-    ui(cx, window, |window, cx| {
+    act(cx, window, |window, cx| {
         window.click(id, cx);
-        window.input(text, cx);
+        type_text(window, text, cx);
         window.press(key, cx);
     });
 }
@@ -163,7 +224,7 @@ pub fn open_section(
 }
 
 pub fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    ui(cx, window, |window, cx| {
+    look(cx, window, |window, cx| {
         let center = window.find_by_label(label).bounds().center();
         window.pointer_move(center, None, cx);
         window.pointer_down(center, MouseButton::Left, cx);
@@ -234,7 +295,7 @@ pub fn round_corners_show_what_is_around(
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
         cx.simulate_window_scale(window, scale);
         cx.run_until_parked();
-        ui(cx, window, |_, _| {});
+        look(cx, window, |_, _| {});
         let leaks = cx
             .update_window(window, |_, window, _| window.corner_leaks())
             .unwrap();
@@ -317,9 +378,9 @@ pub fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
 }
 
 pub fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, text: &str) {
-    ui(cx, window, |window, cx| {
+    act(cx, window, |window, cx| {
         pane.update(cx, |pane, cx| pane.focus_input(window, cx));
-        window.input(text, cx);
+        type_keys(window, text, cx);
         window.click("ai-send", cx);
     });
 }

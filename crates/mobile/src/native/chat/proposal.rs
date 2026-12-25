@@ -603,6 +603,11 @@ mod tests {
                 json!({"id":bot,"color":"teal"}),
                 ("set_bot_icon", json!({"id":bot,"color":"blue"})),
             ),
+            (
+                "set_columns",
+                json!({"columns":[{"column":"due","shown":false}]}),
+                ("set_columns", json!({"order":["comments"]})),
+            ),
         ] {
             let change = json!({"tool":tool,"args":args});
             let pending = extended(&mut s, &bot, change.clone());

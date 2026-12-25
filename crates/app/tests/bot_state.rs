@@ -200,6 +200,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
         forge_login: Arc::new(|_| None),
         forge_progress: Arc::new(|_, _| Vec::new()),
         slack_wait: Duration::from_secs(20),
+        turn_grace: malakt_ai::agent::TURN_GRACE,
         files: std::env::temp_dir().join(format!("malakt-bot-state-{}", std::process::id())),
         staged: std::env::temp_dir().join(format!("malakt-bot-staged-{}", std::process::id())),
         warming: Default::default(),
@@ -328,25 +329,11 @@ fn close_open_bot(
     }
 }
 
-fn retype(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str, text: &str) {
-    click(cx, window, id);
-    press(cx, window, "secondary-a");
-    input(cx, window, text);
-}
-
 fn shown(cx: &mut TestAppContext, window: AnyWindowHandle) -> (String, String) {
-    fn copy(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> String {
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
-        click(cx, window, id);
-        press(cx, window, "secondary-a");
-        press(cx, window, "secondary-c");
-        cx.read_from_clipboard()
-            .and_then(|item| item.text())
-            .unwrap_or_default()
-    }
-    let name = copy(cx, window, "ai-bot-name");
-    let text = copy(cx, window, "ai-bot-text");
-    (name, text)
+    click(cx, window, "ai-bot-name");
+    let name = copy_all(cx, window);
+    click(cx, window, "ai-bot-text");
+    (name, copy_all(cx, window))
 }
 
 fn open_chat_pane(
@@ -374,6 +361,20 @@ fn current_bot(cx: &mut TestAppContext) -> String {
 enum Place {
     Customize,
     Pane,
+}
+
+macro_rules! each_case {
+    ($name:ident, $body:ident, { $($case:ident => ($($arg:expr),+)),+ $(,)? }) => {
+        mod $name {
+            use super::*;
+            $(
+                #[gpui_kit::test]
+                fn $case(cx: &mut TestAppContext) {
+                    $body(cx, $($arg),+)
+                }
+            )+
+        }
+    };
 }
 
 const PLACES: [Place; 2] = [Place::Customize, Place::Pane];
@@ -414,117 +415,121 @@ fn close_place(
     }
 }
 
-#[gpui_kit::test]
-fn opening_and_closing_settings_changes_no_bot(cx: &mut TestAppContext) {
+fn settings_opened_and_closed_change_no_bot(cx: &mut TestAppContext, place: Place) {
     start(cx);
     let (window, view) = open(cx);
     let before = bots(cx);
     assert_eq!(before.len(), 3);
-    for place in PLACES {
-        open_place(cx, window, &view, place);
+    open_place(cx, window, &view, place);
+    close_place(cx, window, &view, place);
+    assert_eq!(bots(cx), before, "{place:?}: あるしかしそ");
+    open_place(cx, window, &view, place);
+    for ix in 0..3 {
+        close_open_bot(cx, window, &view, place);
+        press_row(cx, window, &view, place, ix);
+        press_row(cx, window, &view, place, ix);
+        assert_eq!(bots(cx), before, "{place:?}: bot {ix} かフワフワした");
+        press_row(cx, window, &view, place, ix);
+        click(cx, window, "ai-bot-name");
+        click(cx, window, "ai-bot-text");
+        press(cx, window, "escape");
+        assert_eq!(bots(cx), before, "{place:?}: bot {ix} を Esc で閉じる");
+        assert_eq!(
+            open_bot_of(cx, &view, place),
+            None,
+            "{place:?}: Esc で bot が閉じる"
+        );
+        press_row(cx, window, &view, place, ix);
+        press_row(cx, window, &view, place, (ix + 1) % 3);
+        assert_eq!(bots(cx), before, "{place:?}: bot {ix} から次を開く");
         close_place(cx, window, &view, place);
-        assert_eq!(bots(cx), before, "{place:?}: あるしかしそ");
+        assert_eq!(bots(cx), before, "{place:?}: bot 名前はまだ無いどこ");
         open_place(cx, window, &view, place);
-        for ix in 0..3 {
-            close_open_bot(cx, window, &view, place);
-            press_row(cx, window, &view, place, ix);
-            press_row(cx, window, &view, place, ix);
-            assert_eq!(bots(cx), before, "{place:?}: bot {ix} かフワフワした");
-            press_row(cx, window, &view, place, ix);
-            click(cx, window, "ai-bot-name");
-            click(cx, window, "ai-bot-text");
-            press(cx, window, "escape");
-            assert_eq!(bots(cx), before, "{place:?}: bot {ix} を Esc で閉じる");
-            assert_eq!(
-                open_bot_of(cx, &view, place),
-                None,
-                "{place:?}: Esc で bot が閉じる"
-            );
-            press_row(cx, window, &view, place, ix);
-            press_row(cx, window, &view, place, (ix + 1) % 3);
-            assert_eq!(bots(cx), before, "{place:?}: bot {ix} から次を開く");
-            close_place(cx, window, &view, place);
-            assert_eq!(bots(cx), before, "{place:?}: bot 名前はまだ無いどこ");
-            open_place(cx, window, &view, place);
-            assert_eq!(bots(cx), before, "{place:?}: たから別");
-        }
-        close_place(cx, window, &view, place);
+        assert_eq!(bots(cx), before, "{place:?}: たから別");
     }
+    close_place(cx, window, &view, place);
     assert_eq!(bots(cx), before);
 }
+each_case!(opening_and_closing_settings_changes_no_bot, settings_opened_and_closed_change_no_bot, {
+    customize => (Place::Customize),
+    pane => (Place::Pane),
+});
 
-#[gpui_kit::test]
-fn an_open_bot_shows_its_own_name_and_instructions(cx: &mut TestAppContext) {
+fn an_open_bot_shows_its_own_texts_in(cx: &mut TestAppContext, place: Place) {
     let world = start(cx);
     let (window, view) = open(cx);
-    for place in PLACES {
-        open_place(cx, window, &view, place);
-        for round in 0..2 {
-            close_open_bot(cx, window, &view, place);
-            for (ix, bot) in [&world.first, &world.a, &world.b].into_iter().enumerate() {
-                press_row(cx, window, &view, place, ix);
-                assert_eq!(
-                    shown(cx, window),
-                    (bot.name.clone(), bot.instructions.clone()),
-                    "{place:?} {round} かし: bot {ix}"
-                );
-            }
+    open_place(cx, window, &view, place);
+    for round in 0..2 {
+        close_open_bot(cx, window, &view, place);
+        for (ix, bot) in [&world.first, &world.a, &world.b].into_iter().enumerate() {
+            press_row(cx, window, &view, place, ix);
+            assert_eq!(
+                shown(cx, window),
+                (bot.name.clone(), bot.instructions.clone()),
+                "{place:?} {round} かし: bot {ix}"
+            );
         }
-        close_place(cx, window, &view, place);
     }
+    close_place(cx, window, &view, place);
     assert_eq!(
         bots(cx),
         vec![world.first.clone(), world.a.clone(), world.b.clone()]
     );
 }
+each_case!(an_open_bot_shows_its_own_name_and_instructions, an_open_bot_shows_its_own_texts_in, {
+    customize => (Place::Customize),
+    pane => (Place::Pane),
+});
 
-#[gpui_kit::test]
-fn what_is_written_in_settings_is_saved_to_that_bot_and_read_back(cx: &mut TestAppContext) {
+fn what_is_written_is_saved_to_that_bot_in(cx: &mut TestAppContext, place: Place) {
     let world = start(cx);
     let (window, view) = open(cx);
-    for (n, place) in PLACES.into_iter().enumerate() {
-        open_place(cx, window, &view, place);
-        let (a_name, a_text) = (format!("たば {n}"), format!("た時ばかりは {n}\n2 行目"));
-        let (b_name, b_text) = (format!("開発 {n}"), format!("コードだけ {n}"));
-        let first = bot(cx, &world.first.id);
+    let n = 0;
+    open_place(cx, window, &view, place);
+    let (a_name, a_text) = (format!("たば {n}"), format!("た時ばかりは {n}\n2 行目"));
+    let (b_name, b_text) = (format!("開発 {n}"), format!("コードだけ {n}"));
+    let first = bot(cx, &world.first.id);
 
-        press_row(cx, window, &view, place, 1);
-        retype(cx, window, "ai-bot-name", &a_name);
-        press(cx, window, "enter");
-        assert_eq!(bot(cx, &world.a.id).name, a_name, "{place:?}");
-        retype(cx, window, "ai-bot-text", &a_text);
-        press_row(cx, window, &view, place, 2);
-        let a = bot(cx, &world.a.id);
-        assert_eq!(
-            (a.name.as_str(), a.instructions.as_str()),
-            (&*a_name, &*a_text)
-        );
-        let b = bot(cx, &world.b.id);
-        assert_eq!(shown(cx, window), (b.name.clone(), b.instructions.clone()));
+    press_row(cx, window, &view, place, 1);
+    retype(cx, window, "ai-bot-name", &a_name);
+    press(cx, window, "enter");
+    assert_eq!(bot(cx, &world.a.id).name, a_name, "{place:?}");
+    retype(cx, window, "ai-bot-text", &a_text);
+    press_row(cx, window, &view, place, 2);
+    let a = bot(cx, &world.a.id);
+    assert_eq!(
+        (a.name.as_str(), a.instructions.as_str()),
+        (&*a_name, &*a_text)
+    );
+    let b = bot(cx, &world.b.id);
+    assert_eq!(shown(cx, window), (b.name.clone(), b.instructions.clone()));
 
-        retype(cx, window, "ai-bot-name", &b_name);
-        retype(cx, window, "ai-bot-text", &b_text);
-        press_row(cx, window, &view, place, 2);
-        let b = bot(cx, &world.b.id);
-        assert_eq!(
-            (b.name.as_str(), b.instructions.as_str()),
-            (&*b_name, &*b_text)
-        );
-        assert_eq!(bot(cx, &world.a.id), a, "{place:?}");
-        assert_eq!(bot(cx, &world.first.id), first, "{place:?}");
-        assert_eq!(b.memory, world.b.memory);
-        assert_eq!(a.memory, world.a.memory);
+    retype(cx, window, "ai-bot-name", &b_name);
+    retype(cx, window, "ai-bot-text", &b_text);
+    press_row(cx, window, &view, place, 2);
+    let b = bot(cx, &world.b.id);
+    assert_eq!(
+        (b.name.as_str(), b.instructions.as_str()),
+        (&*b_name, &*b_text)
+    );
+    assert_eq!(bot(cx, &world.a.id), a, "{place:?}");
+    assert_eq!(bot(cx, &world.first.id), first, "{place:?}");
+    assert_eq!(b.memory, world.b.memory);
+    assert_eq!(a.memory, world.a.memory);
 
-        press_row(cx, window, &view, place, 1);
-        assert_eq!(shown(cx, window), (a_name.clone(), a_text.clone()));
-        press_row(cx, window, &view, place, 2);
-        assert_eq!(shown(cx, window), (b_name.clone(), b_text.clone()));
-        press_row(cx, window, &view, place, 2);
-        close_place(cx, window, &view, place);
-        assert_eq!(bot(cx, &world.a.id), a, "{place:?}");
-        assert_eq!(bot(cx, &world.b.id), b, "{place:?}");
-    }
+    press_row(cx, window, &view, place, 1);
+    assert_eq!(shown(cx, window), (a_name.clone(), a_text.clone()));
+    press_row(cx, window, &view, place, 2);
+    assert_eq!(shown(cx, window), (b_name.clone(), b_text.clone()));
+    press_row(cx, window, &view, place, 2);
+    close_place(cx, window, &view, place);
+    assert_eq!(bot(cx, &world.a.id), a, "{place:?}");
+    assert_eq!(bot(cx, &world.b.id), b, "{place:?}");
 }
+each_case!(what_is_written_in_settings_is_saved_to_that_bot_and_read_back, what_is_written_is_saved_to_that_bot_in, {
+    customize => (Place::Customize),
+    pane => (Place::Pane),
+});
 
 #[gpui_kit::test]
 fn what_is_written_is_saved_when_the_settings_close(cx: &mut TestAppContext) {
@@ -557,72 +562,64 @@ fn what_is_written_is_saved_when_the_settings_close(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui_kit::test]
-fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContext) {
+type Leave = fn(&mut TestAppContext, AnyWindowHandle, &Entity<MainView>, Place);
+
+const CLOSE_THE_SETTINGS: Leave = close_place;
+const CLOSE_THE_ROW: Leave = |cx, window, view, place| press_row(cx, window, view, place, 1);
+const OPEN_ANOTHER_BOT: Leave = |cx, window, view, place| press_row(cx, window, view, place, 2);
+const ADD_A_BOT: Leave = |cx, window, _, _| {
+    reveal_settings(cx, window, "ai-bot-add", 120.);
+    click(cx, window, "ai-bot-add");
+};
+const MOVE_BETWEEN_THE_FIELDS: Leave = |cx, window, view, place| {
+    click(cx, window, "ai-bot-text");
+    click(cx, window, "ai-bot-name");
+    click(cx, window, "ai-bot-text");
+    press_row(cx, window, view, place, 1);
+};
+
+fn open_settings_keep_a_bot_changed_elsewhere(cx: &mut TestAppContext, place: Place, leave: Leave) {
     let world = start(cx);
     let (window, view) = open(cx);
-    type Leave = fn(&mut TestAppContext, AnyWindowHandle, &Entity<MainView>, Place);
-    let leaves: [(&str, Leave); 5] = [
-        ("設定を閉じる", |cx, window, view, place| {
-            close_place(cx, window, view, place)
-        }),
-        ("行を閉じる", |cx, window, view, place| {
-            press_row(cx, window, view, place, 1)
-        }),
-        ("ほかの bot を開く", |cx, window, view, place| {
-            press_row(cx, window, view, place, 2)
-        }),
-        ("bot はここ", |cx, window, _, _| {
-            reveal_settings(cx, window, "ai-bot-add", 120.);
-            click(cx, window, "ai-bot-add");
-        }),
-        (
-            "始めて人間とい、吾輩はここで始",
-            |cx, window, view, place| {
-                click(cx, window, "ai-bot-text");
-                click(cx, window, "ai-bot-name");
-                click(cx, window, "ai-bot-text");
-                press_row(cx, window, view, place, 1);
-            },
-        ),
-    ];
-    let mut n = 0;
-    for place in PLACES {
-        for (what, leave) in leaves {
-            n += 1;
-            let case = format!("{place:?}: {what}");
-            open_place(cx, window, &view, place);
-            close_open_bot(cx, window, &view, place);
-            press_row(cx, window, &view, place, 1);
-            let (name, text) = (
-                format!("AI 時ばかりは何 {n}"),
-                format!("AI たそうだこの {n}"),
-            );
-            let written = write_bot(
-                cx,
-                &world.a.id,
-                BotPatch {
-                    name: Some(name.clone()),
-                    instructions: Some(text.clone()),
-                    background: Some(Some(format!("tint text:#{:06x}", n * 0x0f0f0f))),
-                    ..Default::default()
-                },
-            );
-            let b = bot(cx, &world.b.id);
-            leave(cx, window, &view, place);
-            assert_eq!(bot(cx, &world.a.id), written, "{case}");
-            assert_eq!(bot(cx, &world.b.id), b, "{case}: ほかの bot");
-            close_place(cx, window, &view, place);
-            open_place(cx, window, &view, place);
-            close_open_bot(cx, window, &view, place);
-            press_row(cx, window, &view, place, 1);
-            assert_eq!(shown(cx, window), (name, text), "{case}");
-            press_row(cx, window, &view, place, 1);
-            close_place(cx, window, &view, place);
-            assert_eq!(bot(cx, &world.a.id), written, "{case}: ャーニャー泣いて");
-        }
-    }
+    open_place(cx, window, &view, place);
+    close_open_bot(cx, window, &view, place);
+    press_row(cx, window, &view, place, 1);
+    let (name, text) = ("AI 時ばかりは何".to_owned(), "AI たそうだこの".to_owned());
+    let written = write_bot(
+        cx,
+        &world.a.id,
+        BotPatch {
+            name: Some(name.clone()),
+            instructions: Some(text.clone()),
+            background: Some(Some("tint text:#0f0f0f".into())),
+            ..Default::default()
+        },
+    );
+    let b = bot(cx, &world.b.id);
+    leave(cx, window, &view, place);
+    assert_eq!(bot(cx, &world.a.id), written);
+    assert_eq!(bot(cx, &world.b.id), b, "ほかの bot");
+    close_place(cx, window, &view, place);
+    open_place(cx, window, &view, place);
+    close_open_bot(cx, window, &view, place);
+    press_row(cx, window, &view, place, 1);
+    assert_eq!(shown(cx, window), (name, text));
+    press_row(cx, window, &view, place, 1);
+    close_place(cx, window, &view, place);
+    assert_eq!(bot(cx, &world.a.id), written);
 }
+each_case!(open_settings_do_not_overwrite_a_bot_changed_elsewhere, open_settings_keep_a_bot_changed_elsewhere, {
+    customize_closed => (Place::Customize, CLOSE_THE_SETTINGS),
+    customize_row_closed => (Place::Customize, CLOSE_THE_ROW),
+    customize_another_bot_opened => (Place::Customize, OPEN_ANOTHER_BOT),
+    customize_bot_added => (Place::Customize, ADD_A_BOT),
+    customize_fields_visited => (Place::Customize, MOVE_BETWEEN_THE_FIELDS),
+    pane_closed => (Place::Pane, CLOSE_THE_SETTINGS),
+    pane_row_closed => (Place::Pane, CLOSE_THE_ROW),
+    pane_another_bot_opened => (Place::Pane, OPEN_ANOTHER_BOT),
+    pane_bot_added => (Place::Pane, ADD_A_BOT),
+    pane_fields_visited => (Place::Pane, MOVE_BETWEEN_THE_FIELDS),
+});
 
 #[gpui_kit::test]
 fn open_settings_neither_restore_nor_empty_instructions(cx: &mut TestAppContext) {
@@ -1057,41 +1054,42 @@ fn what_is_being_typed_survives_a_change_elsewhere(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui_kit::test]
-fn typing_the_old_text_back_does_not_overwrite_a_change_elsewhere(cx: &mut TestAppContext) {
+fn typing_the_old_text_back_keeps_a_change_elsewhere_in(cx: &mut TestAppContext, place: Place) {
     let world = start(cx);
     let (window, view) = open(cx);
     let mut n = 0;
-    for place in PLACES {
-        for field in ["ai-bot-name", "ai-bot-text"] {
-            n += 1;
-            let case = format!("{place:?}: {field}");
-            open_place(cx, window, &view, place);
-            close_open_bot(cx, window, &view, place);
-            press_row(cx, window, &view, place, 1);
-            let before = bot(cx, &world.a.id);
-            let old = if field == "ai-bot-name" {
-                before.name.clone()
-            } else {
-                before.instructions.clone()
-            };
-            retype(cx, window, field, "た時ばか");
-            let written = write_bot(
-                cx,
-                &world.a.id,
-                BotPatch {
-                    name: Some(format!("AI の名前 {n}")),
-                    instructions: Some(format!("AI の指示 {n}")),
-                    ..Default::default()
-                },
-            );
-            retype(cx, window, field, &old);
-            press_row(cx, window, &view, place, 1);
-            close_place(cx, window, &view, place);
-            assert_eq!(bot(cx, &world.a.id), written, "{case}");
-        }
+    for field in ["ai-bot-name", "ai-bot-text"] {
+        n += 1;
+        let case = format!("{place:?}: {field}");
+        open_place(cx, window, &view, place);
+        close_open_bot(cx, window, &view, place);
+        press_row(cx, window, &view, place, 1);
+        let before = bot(cx, &world.a.id);
+        let old = if field == "ai-bot-name" {
+            before.name.clone()
+        } else {
+            before.instructions.clone()
+        };
+        retype(cx, window, field, "た時ばか");
+        let written = write_bot(
+            cx,
+            &world.a.id,
+            BotPatch {
+                name: Some(format!("AI の名前 {n}")),
+                instructions: Some(format!("AI の指示 {n}")),
+                ..Default::default()
+            },
+        );
+        retype(cx, window, field, &old);
+        press_row(cx, window, &view, place, 1);
+        close_place(cx, window, &view, place);
+        assert_eq!(bot(cx, &world.a.id), written, "{case}");
     }
 }
+each_case!(typing_the_old_text_back_does_not_overwrite_a_change_elsewhere, typing_the_old_text_back_keeps_a_change_elsewhere_in, {
+    customize => (Place::Customize),
+    pane => (Place::Pane),
+});
 
 #[gpui_kit::test]
 fn an_emptied_name_keeps_the_name_without_an_error(cx: &mut TestAppContext) {
@@ -1816,6 +1814,20 @@ macro_rules! every_place {
     };
 }
 
+macro_rules! every_place_for_each {
+    ($name:ident, $body:ident, { $($case:ident => $arg:expr),+ $(,)? }) => {
+        mod $name {
+            use super::*;
+            $(
+                fn $case(cx: &mut TestAppContext, spot: Spot) {
+                    $body(cx, spot, $arg)
+                }
+                every_place!($case, $case);
+            )+
+        }
+    };
+}
+
 fn open_bots_window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<AiPane>) {
     let bots = cx
         .update(|cx| malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap());
@@ -1947,7 +1959,7 @@ fn found_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::Elem
     let cx = &mut here.cx(cx);
     let id = id.into();
     let mut found = false;
-    ui(cx, here.window, |window, _| {
+    look(cx, here.window, |window, _| {
         found = match here.pane {
             Some(pane) => window
                 .within(("pane", pane as usize))
@@ -1967,7 +1979,7 @@ fn bounds_here(
     let cx = &mut here.cx(cx);
     let id = id.into();
     let mut bounds = gpui_kit::Bounds::default();
-    ui(cx, here.window, |window, _| {
+    look(cx, here.window, |window, _| {
         bounds = match here.pane {
             Some(pane) => window
                 .within(("pane", pane as usize))
@@ -1982,7 +1994,7 @@ fn bounds_here(
 fn click_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) {
     let cx = &mut here.cx(cx);
     let id = id.into();
-    ui(cx, here.window, |window, cx| match here.pane {
+    act(cx, here.window, |window, cx| match here.pane {
         Some(pane) => window.within(("pane", pane as usize)).click(id.clone(), cx),
         None => window.click(id.clone(), cx),
     });
@@ -2004,7 +2016,7 @@ fn say_here(cx: &mut TestAppContext, here: &Here, text: &str) {
     let chat = here.chat.clone();
     ui(cx, here.window, |window, cx| {
         chat.update(cx, |pane, cx| pane.focus_input(window, cx));
-        window.input(text, cx);
+        type_text(window, text, cx);
         chat.update(cx, |pane, cx| pane.submit(window, cx));
     });
 }
@@ -2656,7 +2668,7 @@ fn keys_here(cx: &mut TestAppContext, here: &Here, text: Option<&str>, key: Opti
     let cx = &mut here.cx(cx);
     ui(cx, here.window, |window, cx| {
         if let Some(text) = text {
-            window.input(text, cx);
+            type_text(window, text, cx);
         }
         if let Some(key) = key {
             window.press(key, cx);
@@ -3921,10 +3933,16 @@ every_place!(
 );
 
 #[cfg(unix)]
-fn takes_the_models_of_an_updated_acp_agent_here(cx: &mut TestAppContext, spot: Spot) {
+fn takes_the_models_of_an_updated_acp_agent_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    corners: bool,
+) {
     let world = start(cx);
     let dir = tempfile::tempdir().unwrap();
     let command = common::fake_acp_agent(dir.path());
+    let script = std::fs::read_to_string(&command).unwrap();
+    std::fs::write(&command, script.replace("sleep 1;", "")).unwrap();
     let agent = common::add_agent_command(cx, &command);
     let here = place(cx, &world, spot, &world.a.id.clone());
     let talk = here
@@ -3951,18 +3969,23 @@ fn takes_the_models_of_an_updated_acp_agent_here(cx: &mut TestAppContext, spot: 
     pick_menu_item_here(cx, &here, "設定");
     rest_here(cx, &here);
     until(cx, "はじめの版", "0.1.0", "y9fz3wqd");
-    reveal_here(cx, &here, "ai-agent-version");
-    for choice in [
-        malakt_mahoz::theme::Choice::Light,
-        malakt_mahoz::theme::Choice::Dark,
-    ] {
-        let on = &mut here.cx(cx);
-        ui(on, here.window, |window, cx| {
-            malakt_mahoz::theme::set(choice, window, cx).unwrap()
-        });
-        common::round_corners_show_what_is_around(on, here.window, &format!("{spot:?} {choice:?}"));
-        on.simulate_window_scale(here.window, 1.);
-        on.run_until_parked();
+    if corners {
+        reveal_here(cx, &here, "ai-agent-version");
+        for choice in [
+            malakt_mahoz::theme::Choice::Light,
+            malakt_mahoz::theme::Choice::Dark,
+        ] {
+            let on = &mut here.cx(cx);
+            ui(on, here.window, |window, cx| {
+                malakt_mahoz::theme::set(choice, window, cx).unwrap()
+            });
+            common::round_corners_show_what_is_around(
+                on,
+                here.window,
+                &format!("{spot:?} {choice:?}"),
+            );
+        }
+        return;
     }
     click_here(cx, &here, "ai-settings-toggle");
     rest_here(cx, &here);
@@ -3999,10 +4022,10 @@ fn takes_the_models_of_an_updated_acp_agent_here(cx: &mut TestAppContext, spot: 
     until(cx, "更新ボタンで聞き直した一覧", "0.4.0", "b6rn2kwf");
 }
 #[cfg(unix)]
-every_place!(
-    every_place_takes_the_models_of_an_updated_acp_agent_here,
-    takes_the_models_of_an_updated_acp_agent_here
-);
+every_place_for_each!(every_place_takes_the_models_of_an_updated_acp_agent_here, takes_the_models_of_an_updated_acp_agent_here, {
+    listed => false,
+    inside_the_round_corners => true,
+});
 
 fn offers_the_newest_listed_models_in_the_service_search_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
@@ -4111,11 +4134,16 @@ fn starts_an_agent_once_for_its_models_here(cx: &mut TestAppContext, spot: Spot)
     let mut on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
     let settle = |cx: &mut TestAppContext, on: &mut TestAppContext| {
-        for _ in 0..50 {
-            cx.run_until_parked();
-            on.run_until_parked();
+        for _ in 0..1500 {
+            pump(cx, on);
+            let busy = cx.update(|cx| owner.read(cx).models_busy())
+                || on.update(|cx| talk.read(cx).models_busy());
+            if !busy {
+                return;
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
+        panic!("{spot:?}: 一覧を聞き終わらない");
     };
     settle(cx, &mut on);
     let before = started();
@@ -4217,7 +4245,13 @@ fn faded(before: &[Painted], now: &[Painted], skip: Bounds<gpui_kit::Pixels>) ->
         .collect()
 }
 
-fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
+#[derive(PartialEq)]
+enum Pointer {
+    AtRest,
+    AtWork(std::ops::Range<i32>),
+}
+
+fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot, phase: Pointer) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
     let cx = &mut here.cx(cx);
@@ -4274,7 +4308,11 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
         )
     };
     let mut points = Vec::new();
-    for row in 1..12 {
+    let rows = match &phase {
+        Pointer::AtRest => 1..12,
+        Pointer::AtWork(rows) => rows.clone(),
+    };
+    for row in rows {
         for col in 1..12 {
             let col = if row % 2 == 0 { 12 - col } else { col };
             points.push(gpui_kit::point(
@@ -4310,7 +4348,11 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
             last = at;
         }
     };
-    sweep(cx, &still, "うだこの書生");
+    if phase == Pointer::AtRest {
+        sweep(cx, &still, "うだこの書生");
+        assert!(checked > 0);
+        return;
+    }
 
     world.hang_gh();
     say_here(
@@ -4345,10 +4387,12 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
     sweep(cx, &busy, "bot んと見当がつか");
     assert!(checked > 0);
 }
-every_place!(
-    every_place_keeps_still_under_the_pointer,
-    keeps_still_under_the_pointer
-);
+every_place_for_each!(every_place_keeps_still_under_the_pointer, keeps_still_under_the_pointer, {
+    at_rest => Pointer::AtRest,
+    at_work_above => Pointer::AtWork(1..5),
+    at_work_in_the_middle => Pointer::AtWork(4..9),
+    at_work_below => Pointer::AtWork(8..12),
+});
 
 fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
@@ -4416,6 +4460,9 @@ fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext,
     };
     for _ in 0..200 {
         wheel(cx, -300.);
+        if cx.update(|cx| view.read(cx).appearance_scroll.is_scrolled_to_end()) == Some(true) {
+            break;
+        }
     }
     wheel(cx, 100_000.);
     frame(cx);
@@ -4847,38 +4894,33 @@ every_place!(
     jumps_to_a_section_from_a_search_here
 );
 
-fn keeps_the_settings_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
+fn keeps_the_settings_inside_the_round_corners_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    section: CustomizeSection,
+) {
     use malakt_mahoz::theme::{self, Choice};
     let world = start(cx);
     let (here, mut on, view) = settings_here(cx, &world, spot);
     let cx = &mut on;
     let window = here.window;
-    for section in [
-        CustomizeSection::ALL[0],
-        CustomizeSection::AiGithub,
-        CustomizeSection::Remote,
-    ] {
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.show_appearance_section(section, window, cx))
+    });
+    settle_settings(cx, window);
+    for choice in [Choice::Light, Choice::Dark] {
         ui(cx, window, |window, cx| {
-            view.update(cx, |v, cx| v.show_appearance_section(section, window, cx))
+            theme::set(choice, window, cx).unwrap()
         });
         settle_settings(cx, window);
-        for choice in [Choice::Light, Choice::Dark] {
-            ui(cx, window, |window, cx| {
-                theme::set(choice, window, cx).unwrap()
-            });
-            settle_settings(cx, window);
-            round_corners_show_what_is_around(
-                cx,
-                window,
-                &format!("{spot:?} {section:?} {choice:?}"),
-            );
-        }
+        round_corners_show_what_is_around(cx, window, &format!("{spot:?} {section:?} {choice:?}"));
     }
 }
-every_place!(
-    every_place_keeps_the_settings_inside_the_round_corners,
-    keeps_the_settings_inside_the_round_corners_here
-);
+every_place_for_each!(every_place_keeps_the_settings_inside_the_round_corners, keeps_the_settings_inside_the_round_corners_here, {
+    first => CustomizeSection::ALL[0],
+    github => CustomizeSection::AiGithub,
+    remote => CustomizeSection::Remote,
+});
 
 fn keeps_the_usage_shell_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
     use malakt_mahoz::theme::{self, Choice};
@@ -5477,7 +5519,7 @@ fn say_in(
 ) {
     ui(cx, window, |window, cx| {
         pane.update(cx, |pane, cx| pane.focus_input(window, cx));
-        window.input(text, cx);
+        type_text(window, text, cx);
         window.within(("pane", id as usize)).click("ai-send", cx);
     });
 }
@@ -5753,7 +5795,7 @@ fn send_now_here(cx: &mut TestAppContext, here: &Here, text: &str) {
     ui(cx, here.window, |window, cx| {
         chat.update(cx, |pane, cx| pane.focus_input(window, cx));
         if !text.is_empty() {
-            window.input(text, cx);
+            type_text(window, text, cx);
         }
     });
     cx.simulate_keystrokes(here.window, "secondary-enter");
@@ -8070,33 +8112,37 @@ every_place!(
     a_plugin_background_and_its_swatches_stay_inside_the_round_corners
 );
 
-fn a_moving_bot_background_stays_inside_the_round_corners(cx: &mut TestAppContext, spot: Spot) {
+fn a_moving_bot_background_stays_inside_the_round_corners(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    effect: usize,
+) {
     use malakt_mahoz::theme::{self, Choice};
     let world = start(cx);
     cx.update(|cx| theme::set_floating(true, cx).unwrap());
     let (_, right) = two_places(cx, &world, spot);
     click_here(cx, &right, "ai-empty-face");
     click_here(cx, &right, "ai-bot-backdrop-vivid");
-    for effect in [0usize, 1, 2, 3] {
-        click_here(cx, &right, ("ai-bot-backdrop-effect", effect));
-        assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
-        let mut on = right.cx(cx);
-        for choice in [Choice::Light, Choice::Dark] {
-            ui(&mut on, right.window, |window, cx| {
-                theme::set(choice, window, cx).unwrap()
-            });
-            round_corners_show_what_is_around(
-                &mut on,
-                right.window,
-                &format!("{spot:?} {effect} {choice:?}"),
-            );
-        }
+    click_here(cx, &right, ("ai-bot-backdrop-effect", effect));
+    assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
+    let mut on = right.cx(cx);
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(&mut on, right.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(
+            &mut on,
+            right.window,
+            &format!("{spot:?} {effect} {choice:?}"),
+        );
     }
 }
-every_place!(
-    every_place_keeps_a_moving_background_inside_the_round_corners,
-    a_moving_bot_background_stays_inside_the_round_corners
-);
+every_place_for_each!(every_place_keeps_a_moving_background_inside_the_round_corners, a_moving_bot_background_stays_inside_the_round_corners, {
+    effect_0 => 0,
+    effect_1 => 1,
+    effect_2 => 2,
+    effect_3 => 3,
+});
 
 fn a_background_keeps_the_chat_readable_over_it_and_its_moving_shapes_under_it(
     cx: &mut TestAppContext,
@@ -8540,7 +8586,9 @@ fn press_here(cx: &mut TestAppContext, here: &Here, key: &str) {
 
 fn type_here(cx: &mut TestAppContext, here: &Here, text: &str) {
     let mut on = here.cx(cx);
-    ui(&mut on, here.window, |window, cx| window.input(text, cx));
+    ui(&mut on, here.window, |window, cx| {
+        type_text(window, text, cx)
+    });
 }
 
 fn pick_menu_item_here(cx: &mut TestAppContext, here: &Here, label: &str) {
@@ -8554,7 +8602,7 @@ fn pane_flag(cx: &mut TestAppContext, here: &Here, f: impl FnOnce(&AiPane) -> bo
     on.update(|cx| f(chat.read(cx)))
 }
 
-fn escape_closes_one_thing_at_a_time_here(cx: &mut TestAppContext, spot: Spot) {
+fn escape_closes_the_looks_one_at_a_time_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
     let name = bot(cx, &world.first.id).name;
@@ -8587,6 +8635,15 @@ fn escape_closes_one_thing_at_a_time_here(cx: &mut TestAppContext, spot: Spot) {
         !found_here(cx, &here, "ai-empty-looks"),
         "{spot:?}: アイコン"
     );
+}
+every_place!(
+    every_place_closes_the_looks_one_at_a_time_by_escape,
+    escape_closes_the_looks_one_at_a_time_here
+);
+
+fn escape_closes_one_thing_at_a_time_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
 
     click_here(cx, &here, "ai-menu");
     pick_menu_item_here(cx, &here, "設定");
@@ -10173,7 +10230,18 @@ fn settle(cx: &mut TestAppContext, on: &TestAppContext) {
     }
 }
 
-fn keeps_the_terminal_with_the_bot_that_asked_here(cx: &mut TestAppContext, spot: Spot) {
+#[derive(Clone, Copy, PartialEq)]
+enum ShellAt {
+    Beside,
+    Pane,
+    Window,
+}
+
+fn keeps_the_terminal_with_the_bot_that_asked_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    shell: ShellAt,
+) {
     let world = start(cx);
     let (elsewhere, view) = open(cx);
     let (left, right) = two_places(cx, &world, spot);
@@ -10228,158 +10296,167 @@ fn keeps_the_terminal_with_the_bot_that_asked_here(cx: &mut TestAppContext, spot
         settle(cx, &on);
     };
 
-    let menu = matches!(spot, Spot::Right | Spot::Window | Spot::Child);
-    for (at, ai_tab, what) in [
-        (1, true, "サブの bot のコマンドの行"),
-        (0, true, "隣の bot のコマンドの行"),
-        (1, false, "サブの bot のターミナルの行"),
-        (0, false, "隣の bot のターミナルの行"),
-        (1, true, "サブの bot に戻る"),
-    ] {
-        let (here, other) = (sides[at], sides[1 - at]);
-        front(cx, here);
-        let row = if ai_tab { rows[at].0 } else { rows[at].1 };
-        click_here(cx, here, ("ai-tools-shell", row));
-        settle(cx, &on);
-        assert_eq!(docked_talks(cx), [talks[at].clone()], "{spot:?}: {what}");
-        assert_eq!(owner(cx), talks[at], "{spot:?}: {what}");
-        assert!(found_here(cx, here, "ai-shell"), "{spot:?}: {what}");
-        if other.pane.is_some() {
-            assert!(!found_here(cx, other, "ai-shell"), "{spot:?}: {what}");
-        }
-        let shown = on.update(|cx| malakt_mahoz::term::shared(cx).read(cx).ai_label(cx));
-        assert_eq!(shown.as_ref(), label_of(&names[at]), "{spot:?}: {what}");
-        assert!(found_here(cx, here, "term-tab-ai"), "{spot:?}: {what}");
-        assert_eq!(
-            on.update(|cx| cx.active_window()),
-            Some(here.window),
-            "{spot:?}: {what}"
-        );
-    }
-    if menu {
-        front(cx, &left);
-        let mut at = left.cx(cx);
-        ui(&mut at, left.window, |window, cx| match left.pane {
-            Some(pane) => window.within(("pane", pane as usize)).click("ai-menu", cx),
-            None => window.within("ai-pane-in").click("ai-menu", cx),
-        });
-        pick_menu_item_here(cx, &left, "シェルを開く");
-        settle(cx, &on);
-        assert_eq!(docked_talks(cx), [talks[0].clone()], "{spot:?}: メニュー");
-        assert_eq!(owner(cx), talks[0], "{spot:?}: メニュー");
-    }
-    close(cx);
-    assert_eq!(docked_talks(cx).len(), 0, "{spot:?}");
-
-    let term_pane = cx
-        .update_window(elsewhere, |_, window, cx| {
-            view.update(cx, |v, cx| {
-                let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
-                v.pane_pick = None;
-                v.put_term_in_pane(id, window, cx);
-                id
-            })
-        })
-        .unwrap();
-    ui(cx, elsewhere, |_, _| {});
-    settle(cx, &on);
-    let placed = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
-    assert!(matches!(placed, ai::ShellPlace::Pane(_)), "{placed:?}");
-    for (at, ai_tab) in [(1, true), (0, true), (1, false), (1, true)] {
-        let here = sides[at];
-        front(cx, here);
-        let row = if ai_tab { rows[at].0 } else { rows[at].1 };
-        click_here(cx, here, ("ai-tools-shell", row));
-        settle(cx, &on);
-        let what = format!("ターミナルのペイン {at} {ai_tab}");
-        assert_eq!(
-            cx.update(|cx| ai::shared(cx).read(cx).shell_place),
-            placed,
-            "{spot:?}: {what}"
-        );
-        assert_eq!(docked_talks(cx).len(), 0, "{spot:?}: {what}");
-        assert_eq!(owner(cx), talks[at], "{spot:?}: {what}");
-        assert_eq!(
-            cx.update(|cx| cx.active_window()),
-            Some(elsewhere),
-            "{spot:?}: {what}"
-        );
-        let home = cx.update(|cx| {
-            let pane = view.read(cx).children[&term_pane].read(cx).bot_pane.clone();
-            pane.expect("ターミナルのペイン").read(cx).session().clone()
-        });
-        assert_eq!(home, talks[at], "{spot:?}: {what}");
-        let shown = cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).ai_label(cx));
-        assert_eq!(shown.as_ref(), label_of(&names[at]), "{spot:?}: {what}");
-        ui(cx, elsewhere, |window, _| {
-            assert!(
-                window
-                    .within(("pane", term_pane as usize))
-                    .try_find("term-tab-ai")
-                    .is_some(),
+    if shell == ShellAt::Beside {
+        let menu = matches!(spot, Spot::Right | Spot::Window | Spot::Child);
+        for (at, ai_tab, what) in [
+            (1, true, "サブの bot のコマンドの行"),
+            (0, true, "隣の bot のコマンドの行"),
+            (1, false, "サブの bot のターミナルの行"),
+            (0, false, "隣の bot のターミナルの行"),
+            (1, true, "サブの bot に戻る"),
+        ] {
+            let (here, other) = (sides[at], sides[1 - at]);
+            front(cx, here);
+            let row = if ai_tab { rows[at].0 } else { rows[at].1 };
+            click_here(cx, here, ("ai-tools-shell", row));
+            settle(cx, &on);
+            assert_eq!(docked_talks(cx), [talks[at].clone()], "{spot:?}: {what}");
+            assert_eq!(owner(cx), talks[at], "{spot:?}: {what}");
+            assert!(found_here(cx, here, "ai-shell"), "{spot:?}: {what}");
+            if other.pane.is_some() {
+                assert!(!found_here(cx, other, "ai-shell"), "{spot:?}: {what}");
+            }
+            let shown = on.update(|cx| malakt_mahoz::term::shared(cx).read(cx).ai_label(cx));
+            assert_eq!(shown.as_ref(), label_of(&names[at]), "{spot:?}: {what}");
+            assert!(found_here(cx, here, "term-tab-ai"), "{spot:?}: {what}");
+            assert_eq!(
+                on.update(|cx| cx.active_window()),
+                Some(here.window),
                 "{spot:?}: {what}"
             );
-        });
-        for side in sides {
-            if side.window != elsewhere {
-                assert!(!found_here(cx, side, "ai-shell"), "{spot:?}: {what}");
+        }
+        if menu {
+            front(cx, &left);
+            let mut at = left.cx(cx);
+            ui(&mut at, left.window, |window, cx| match left.pane {
+                Some(pane) => window.within(("pane", pane as usize)).click("ai-menu", cx),
+                None => window.within("ai-pane-in").click("ai-menu", cx),
+            });
+            pick_menu_item_here(cx, &left, "シェルを開く");
+            settle(cx, &on);
+            assert_eq!(docked_talks(cx), [talks[0].clone()], "{spot:?}: メニュー");
+            assert_eq!(owner(cx), talks[0], "{spot:?}: メニュー");
+        }
+        close(cx);
+        assert_eq!(docked_talks(cx).len(), 0, "{spot:?}");
+    }
+
+    if shell == ShellAt::Pane {
+        let term_pane = cx
+            .update_window(elsewhere, |_, window, cx| {
+                view.update(cx, |v, cx| {
+                    let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                    v.pane_pick = None;
+                    v.put_term_in_pane(id, window, cx);
+                    id
+                })
+            })
+            .unwrap();
+        ui(cx, elsewhere, |_, _| {});
+        settle(cx, &on);
+        let placed = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+        assert!(matches!(placed, ai::ShellPlace::Pane(_)), "{placed:?}");
+        for (at, ai_tab) in [(1, true), (0, true), (1, false), (1, true)] {
+            let here = sides[at];
+            front(cx, here);
+            let row = if ai_tab { rows[at].0 } else { rows[at].1 };
+            click_here(cx, here, ("ai-tools-shell", row));
+            settle(cx, &on);
+            let what = format!("ターミナルのペイン {at} {ai_tab}");
+            assert_eq!(
+                cx.update(|cx| ai::shared(cx).read(cx).shell_place),
+                placed,
+                "{spot:?}: {what}"
+            );
+            assert_eq!(docked_talks(cx).len(), 0, "{spot:?}: {what}");
+            assert_eq!(owner(cx), talks[at], "{spot:?}: {what}");
+            assert_eq!(
+                cx.update(|cx| cx.active_window()),
+                Some(elsewhere),
+                "{spot:?}: {what}"
+            );
+            let home = cx.update(|cx| {
+                let pane = view.read(cx).children[&term_pane].read(cx).bot_pane.clone();
+                pane.expect("ターミナルのペイン").read(cx).session().clone()
+            });
+            assert_eq!(home, talks[at], "{spot:?}: {what}");
+            let shown = cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).ai_label(cx));
+            assert_eq!(shown.as_ref(), label_of(&names[at]), "{spot:?}: {what}");
+            ui(cx, elsewhere, |window, _| {
+                assert!(
+                    window
+                        .within(("pane", term_pane as usize))
+                        .try_find("term-tab-ai")
+                        .is_some(),
+                    "{spot:?}: {what}"
+                );
+            });
+            for side in sides {
+                if side.window != elsewhere {
+                    assert!(!found_here(cx, side, "ai-shell"), "{spot:?}: {what}");
+                }
             }
         }
     }
 
-    let shell = cx.update(|cx| {
-        let shell = malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ShellWindow, cx).unwrap();
-        let at = malakt_mahoz::ipc::win_ref(shell, cx);
-        ai::shared(cx).update(cx, |s, cx| {
-            s.put_shell(ai::ShellPlace::Window(at), None, cx)
+    if shell == ShellAt::Window {
+        let shell = cx.update(|cx| {
+            let shell =
+                malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ShellWindow, cx).unwrap();
+            let at = malakt_mahoz::ipc::win_ref(shell, cx);
+            ai::shared(cx).update(cx, |s, cx| {
+                s.put_shell(ai::ShellPlace::Window(at), None, cx)
+            });
+            shell
         });
-        shell
-    });
-    ui(cx, shell, |_, _| {});
-    settle(cx, &on);
-    let placed = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
-    assert!(matches!(placed, ai::ShellPlace::Window(_)), "{placed:?}");
-    assert_eq!(owner(cx), cx.update(|cx| ai::shared(cx)), "{spot:?}");
-    for (at, ai_tab) in [(1, true), (0, true), (1, false), (1, true)] {
-        let here = sides[at];
-        front(cx, here);
-        let row = if ai_tab { rows[at].0 } else { rows[at].1 };
-        click_here(cx, here, ("ai-tools-shell", row));
+        ui(cx, shell, |_, _| {});
         settle(cx, &on);
-        let what = format!("ターミナルのウィンドウ {at} {ai_tab}");
-        assert_eq!(
-            cx.update(|cx| ai::shared(cx).read(cx).shell_place),
-            placed,
-            "{spot:?}: {what}"
-        );
-        assert_eq!(docked_talks(cx).len(), 0, "{spot:?}: {what}");
-        assert_eq!(owner(cx), talks[at], "{spot:?}: {what}");
-        assert_eq!(
-            cx.update(|cx| cx.active_window()),
-            Some(shell),
-            "{spot:?}: {what}"
-        );
-        let home = cx
-            .update_window(shell, |_, window, cx| {
-                let pane = malakt_mahoz::window_pane(window, cx).expect("ターミナルのウィンドウ");
-                pane.read(cx).session().clone()
-            })
-            .unwrap();
-        assert_eq!(home, talks[at], "{spot:?}: {what}");
-        let shown = cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).ai_label(cx));
-        assert_eq!(shown.as_ref(), label_of(&names[at]), "{spot:?}: {what}");
-        ui(cx, shell, |window, _| {
-            assert!(window.try_find("term-tab-ai").is_some(), "{spot:?}: {what}");
-        });
-        for side in sides {
-            assert!(!found_here(cx, side, "ai-shell"), "{spot:?}: {what}");
+        let placed = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+        assert!(matches!(placed, ai::ShellPlace::Window(_)), "{placed:?}");
+        assert_eq!(owner(cx), cx.update(|cx| ai::shared(cx)), "{spot:?}");
+        for (at, ai_tab) in [(1, true), (0, true), (1, false), (1, true)] {
+            let here = sides[at];
+            front(cx, here);
+            let row = if ai_tab { rows[at].0 } else { rows[at].1 };
+            click_here(cx, here, ("ai-tools-shell", row));
+            settle(cx, &on);
+            let what = format!("ターミナルのウィンドウ {at} {ai_tab}");
+            assert_eq!(
+                cx.update(|cx| ai::shared(cx).read(cx).shell_place),
+                placed,
+                "{spot:?}: {what}"
+            );
+            assert_eq!(docked_talks(cx).len(), 0, "{spot:?}: {what}");
+            assert_eq!(owner(cx), talks[at], "{spot:?}: {what}");
+            assert_eq!(
+                cx.update(|cx| cx.active_window()),
+                Some(shell),
+                "{spot:?}: {what}"
+            );
+            let home = cx
+                .update_window(shell, |_, window, cx| {
+                    let pane =
+                        malakt_mahoz::window_pane(window, cx).expect("ターミナルのウィンドウ");
+                    pane.read(cx).session().clone()
+                })
+                .unwrap();
+            assert_eq!(home, talks[at], "{spot:?}: {what}");
+            let shown = cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).ai_label(cx));
+            assert_eq!(shown.as_ref(), label_of(&names[at]), "{spot:?}: {what}");
+            ui(cx, shell, |window, _| {
+                assert!(window.try_find("term-tab-ai").is_some(), "{spot:?}: {what}");
+            });
+            for side in sides {
+                assert!(!found_here(cx, side, "ai-shell"), "{spot:?}: {what}");
+            }
         }
     }
 }
-every_place!(
-    every_place_keeps_the_terminal_with_the_bot_that_asked,
-    keeps_the_terminal_with_the_bot_that_asked_here
-);
+every_place_for_each!(every_place_keeps_the_terminal_with_the_bot_that_asked, keeps_the_terminal_with_the_bot_that_asked_here, {
+    beside => ShellAt::Beside,
+    pane => ShellAt::Pane,
+    window => ShellAt::Window,
+});
 
 #[cfg(unix)]
 fn a_terminal_opened_by_a_bot_stays_with_that_bot_here(cx: &mut TestAppContext, spot: Spot) {
@@ -10549,7 +10626,7 @@ fn retype_here(cx: &mut TestAppContext, here: &Here, text: &str) {
         window.press("secondary-a", cx);
         window.press("backspace", cx);
         if !text.is_empty() {
-            window.input(text, cx);
+            type_text(window, text, cx);
         }
     });
 }
@@ -11525,32 +11602,34 @@ const OPEN_LISTS: [(&str, &str); 2] = [
     ("ai-service-open", "ai-service-row"),
 ];
 
-fn the_wheel_stays_in_the_open_list_of_the_bot_settings_here(cx: &mut TestAppContext, spot: Spot) {
+fn the_wheel_stays_in_the_open_list_of_the_bot_settings_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    list: (&'static str, &'static str),
+) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
     let on = &mut here.cx(cx);
     list_sixty_models(on, Some(&here.chat));
     click_here(cx, &here, "ai-menu");
     pick_menu_item_here(cx, &here, "設定");
-    for list in OPEN_LISTS {
-        click_here(cx, &here, list.0);
-        on.executor()
-            .advance_clock(std::time::Duration::from_secs(1));
-        the_wheel_moves_only_the_open_list(
-            on,
-            here.window,
-            here.pane,
-            "ai-chat",
-            list,
-            &format!("{spot:?}"),
-        );
-        click_here(cx, &here, list.0);
-    }
+    click_here(cx, &here, list.0);
+    on.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    the_wheel_moves_only_the_open_list(
+        on,
+        here.window,
+        here.pane,
+        "ai-chat",
+        list,
+        &format!("{spot:?}"),
+    );
+    click_here(cx, &here, list.0);
 }
-every_place!(
-    every_place_keeps_the_wheel_in_the_open_list_of_the_bot_settings,
-    the_wheel_stays_in_the_open_list_of_the_bot_settings_here
-);
+every_place_for_each!(every_place_keeps_the_wheel_in_the_open_list_of_the_bot_settings, the_wheel_stays_in_the_open_list_of_the_bot_settings_here, {
+    models => OPEN_LISTS[0],
+    services => OPEN_LISTS[1],
+});
 
 #[gpui_kit::test]
 fn the_wheel_stays_in_the_open_list_of_the_settings(cx: &mut TestAppContext) {
@@ -11635,7 +11714,6 @@ impl SettingsHere {
 
     fn settle(&mut self) {
         pump(&mut self.host, &mut self.on);
-        ui(&mut self.on, self.window, |_, _| {});
     }
 
     fn click(&mut self, id: impl Into<gpui_kit::ElementId>) {
@@ -11668,7 +11746,11 @@ impl SettingsHere {
     }
 }
 
-fn a_catch_rule_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: Spot) {
+fn a_catch_rule_changed_elsewhere_is_kept_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    (n, field): (usize, &'static str),
+) {
     use malakt_core::catch::CatchPatch;
     let world = start(cx);
     let id = cx.update(|cx| {
@@ -11703,34 +11785,28 @@ fn a_catch_rule_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: Sp
         here.click("catch-app");
         here.click(("catch-fold", 0usize));
     };
-    let fields = [
-        "catch-name",
-        "catch-app",
-        "catch-text",
-        "catch-skip",
-        "catch-prompt",
-    ];
-    for (n, field) in fields.into_iter().enumerate() {
-        here.click(("catch-fold", 0usize));
-        let written = ["h4vz", "p7yc", "w5jz", "k3vn", "b8kt"].map(|t| format!("{t}{n}"));
-        change(&mut here, &written);
-        here.click(field);
-        fold(&mut here);
-        assert_eq!(saved(&mut here), written, "{spot:?} {field}");
+    here.click(("catch-fold", 0usize));
+    let written = ["h4vz", "p7yc", "w5jz", "k3vn", "b8kt"].map(|t| format!("{t}{n}"));
+    change(&mut here, &written);
+    here.click(field);
+    fold(&mut here);
+    assert_eq!(saved(&mut here), written, "{spot:?} {field}");
 
-        here.click(("catch-fold", 0usize));
-        here.retype(field, "吾輩は猫である");
-        let mut later = ["g4xp", "w3hj", "y9fz", "n3vy", "z6qm"].map(|t| format!("{t}{n}"));
-        change(&mut here, &later);
-        fold(&mut here);
-        later[n] = "吾輩は猫である".into();
-        assert_eq!(saved(&mut here), later, "{spot:?} {field}");
-    }
+    here.click(("catch-fold", 0usize));
+    here.retype(field, "吾輩は猫である");
+    let mut later = ["g4xp", "w3hj", "y9fz", "n3vy", "z6qm"].map(|t| format!("{t}{n}"));
+    change(&mut here, &later);
+    fold(&mut here);
+    later[n] = "吾輩は猫である".into();
+    assert_eq!(saved(&mut here), later, "{spot:?} {field}");
 }
-every_place!(
-    every_place_keeps_an_open_catch_rule_changed_elsewhere,
-    a_catch_rule_changed_elsewhere_is_kept_here
-);
+every_place_for_each!(every_place_keeps_an_open_catch_rule_changed_elsewhere, a_catch_rule_changed_elsewhere_is_kept_here, {
+    name => (0, "catch-name"),
+    app => (1, "catch-app"),
+    text => (2, "catch-text"),
+    skip => (3, "catch-skip"),
+    prompt => (4, "catch-prompt"),
+});
 
 fn the_watch_instruction_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
@@ -11883,10 +11959,47 @@ every_place!(
     the_chat_settings_show_the_own_service_of_the_chat_here
 );
 
-fn a_long_text_is_saved_and_a_refused_one_stays_in_its_row_here(
+fn a_long_text_is_saved_here(
     cx: &mut TestAppContext,
     spot: Spot,
+    (n, field, other): (usize, &'static str, &'static str),
 ) {
+    let world = start(cx);
+    let long = "吾輩".repeat(5000);
+
+    let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiBots);
+    here.click(("ai-bot-fold", 1usize));
+    here.click(field);
+    here.press("secondary-a");
+    let pasted = gpui_kit::ClipboardItem::new_string(long.clone());
+    here.on.write_to_clipboard(pasted);
+    here.press("secondary-v");
+    if n == 0 {
+        here.click(other);
+    }
+    here.click(("ai-bot-fold", 1usize));
+    let saved = bot(cx, &world.a.id);
+    assert_eq!(
+        [saved.name, saved.instructions][n],
+        long,
+        "{spot:?} {field}"
+    );
+    here.click(("ai-bot-fold", 1usize));
+    let kept = format!("書生{n}");
+    here.retype(field, &kept);
+    if n == 0 {
+        here.click(other);
+    }
+    here.click(("ai-bot-fold", 1usize));
+    let saved = bot(cx, &world.a.id);
+    assert_eq!([saved.name, saved.instructions][n], kept, "{spot:?}");
+}
+every_place_for_each!(every_place_saves_a_long_text, a_long_text_is_saved_here, {
+    name => (0, "ai-bot-name", "ai-bot-text"),
+    instructions => (1, "ai-bot-text", "ai-bot-name"),
+});
+
+fn a_refused_text_stays_in_its_row_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -11896,57 +12009,9 @@ fn a_long_text_is_saved_and_a_refused_one_stays_in_its_row_here(
     });
     let shown = |here: &mut SettingsHere, id: &'static str| {
         here.click(id);
-        here.press("secondary-a");
-        here.press("secondary-c");
-        let copied = here.on.read_from_clipboard().and_then(|item| item.text());
-        copied.unwrap_or_default()
+        copy_all(&mut here.on, here.window)
     };
-    let long = "吾輩".repeat(5000);
-
-    let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiBots);
-    for (n, (field, other)) in [
-        ("ai-bot-name", "ai-bot-text"),
-        ("ai-bot-text", "ai-bot-name"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        here.click(("ai-bot-fold", 1usize));
-        here.click(field);
-        here.press("secondary-a");
-        let pasted = gpui_kit::ClipboardItem::new_string(long.clone());
-        here.on.write_to_clipboard(pasted);
-        here.press("secondary-v");
-        if n == 0 {
-            here.click(other);
-        }
-        here.click(("ai-bot-fold", 1usize));
-        let saved = bot(cx, &world.a.id);
-        assert_eq!(
-            [saved.name, saved.instructions][n],
-            long,
-            "{spot:?} {field}"
-        );
-        here.click(("ai-bot-fold", 1usize));
-        let kept = format!("書生{n}");
-        here.retype(field, &kept);
-        if n == 0 {
-            here.click(other);
-        }
-        here.click(("ai-bot-fold", 1usize));
-        let saved = bot(cx, &world.a.id);
-        assert_eq!([saved.name, saved.instructions][n], kept, "{spot:?}");
-    }
-
-    let window = here.window;
-    ui(&mut here.on, window, |window, cx| {
-        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
-        let view = root.read(cx).view().clone().downcast::<MainView>().unwrap();
-        view.update(cx, |v, cx| {
-            v.show_appearance_section(CustomizeSection::AiCatch, window, cx)
-        });
-    });
-    settle_settings(&mut here.on, window);
+    let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiCatch);
     here.click(("catch-fold", 0usize));
     here.retype("catch-text", "(");
     here.retype("catch-prompt", "吾輩は猫である");
@@ -11962,8 +12027,8 @@ fn a_long_text_is_saved_and_a_refused_one_stays_in_its_row_here(
     assert_eq!(saved.prompt, "吾輩は猫である");
 }
 every_place!(
-    every_place_saves_a_long_text_and_keeps_a_refused_one,
-    a_long_text_is_saved_and_a_refused_one_stays_in_its_row_here
+    every_place_keeps_a_refused_text_in_its_row,
+    a_refused_text_stays_in_its_row_here
 );
 
 fn edits_a_message_here(cx: &mut TestAppContext, world: &World, here: &Here, text: &str) {
