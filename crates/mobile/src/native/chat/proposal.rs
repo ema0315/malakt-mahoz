@@ -170,7 +170,8 @@ pub(super) fn batch(s: &Store, actions: &Value) -> Result<Value> {
             .context("変更案を読めませんでした。bot にもう一度頼んでください")?;
         ensure!(
             (crate::data_tools::allowed(name, true) || app_tools::writes(name))
-                && !destructive(name),
+                && !destructive(name)
+                && !app_tools::PLUGINS.contains(&name),
             "{ALONE}"
         );
         let checked = preview(s, name, &row["args"])?;
@@ -349,6 +350,7 @@ fn decide(
             outputs.push(output);
         }
         result["jobs"] = json!(jobs);
+        goes.sort_by_key(|go| go["go"] != "lock");
         result["goes"] = json!(goes);
         result["output"] = json!(if name == "batch" {
             json!(outputs).to_string()
@@ -539,6 +541,36 @@ mod tests {
         assert_eq!(refused.to_string(), ALONE);
         let alone = preview(&s, "set_ai_settings", &json!({"auto_run":true})).unwrap();
         assert_eq!(alone["confirm"], true);
+    }
+
+    #[test]
+    fn plugins_are_changed_only_by_a_proposal_of_their_own() {
+        let s = Store::open_in_memory().unwrap();
+        for name in app_tools::PLUGINS {
+            let args = json!({"plugin_id":"task-markdown","enabled":false});
+            let refused = batch(&s, &json!([{"tool":name,"args":args}])).unwrap_err();
+            assert_eq!(refused.to_string(), ALONE);
+        }
+    }
+
+    #[test]
+    fn a_lock_in_a_batch_comes_before_the_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("w4k9tz")).unwrap();
+        let bot = s.create_ai_bot("j3v7hd", "").unwrap().id;
+        let chat = extended(
+            &mut s,
+            &bot,
+            json!({"changes":[
+                {"tool":"open_dialog","args":{"name":"notices"}},
+                {"tool":"lock","args":{"action":"lock_now"}}
+            ]}),
+        );
+        let id = chat["id"].as_str().unwrap();
+        let done = review(&mut s, id, &bot, &chat["pending"], true).unwrap();
+        let goes = done["goes"].as_array().unwrap();
+        let goes: Vec<_> = goes.iter().map(|go| go["go"].as_str().unwrap()).collect();
+        assert_eq!(goes, ["lock", "dialog"]);
     }
 
     #[test]

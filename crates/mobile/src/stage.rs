@@ -285,7 +285,8 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
             json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()
         }
         "offer" => {
-            while HOLDS.load(Ordering::SeqCst) {
+            let moves = said["content"].as_str()?.contains("ニャーニャー泣いて");
+            while HOLDS.load(Ordering::SeqCst) && !moves {
                 std::thread::sleep(LETTER);
             }
             offer(said["content"].as_str()?)
@@ -306,6 +307,12 @@ fn offer(said: &str) -> String {
             change("set_ai_settings", json!({"model": "xn3v7k"})),
             change("open_dialog", json!({"name": "notices"})),
         ];
+        json!({ "changes": changes }).to_string()
+    } else if said.contains("書生という") {
+        let changes = json!([
+            {"tool": "open_dialog", "args": {"name": "notices"}},
+            {"tool": "lock", "args": {"action": "lock_now"}},
+        ]);
         json!({ "changes": changes }).to_string()
     } else if said.contains("薄暗い") {
         let args = json!({"plugin_id": "task-markdown", "enabled": true});
