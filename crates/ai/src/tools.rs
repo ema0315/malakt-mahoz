@@ -27,7 +27,6 @@ pub const TERMINAL: &str = "terminal";
 pub const STAGE_FILES: &str = "stage_files";
 #[cfg(feature = "desktop")]
 pub const IMPORT_STAGED: &str = crate::stage::IMPORT;
-#[cfg(feature = "desktop")]
 pub use crate::peers::ASK_BOT;
 pub const RUN_AGENT: &str = "run_agent";
 pub const RUN_AGENTS: &str = "run_agents";
@@ -3907,7 +3906,6 @@ pub fn summary(name: &str, args: &Value) -> String {
             let name = crate::agent::Cli::from_key(&agent).map_or(agent.as_str(), |c| c.label());
             format!("{name} に頼む: {}", head_line(&arg("prompt")))
         }
-        #[cfg(feature = "desktop")]
         ASK_BOT => format!("ほかの bot に送る: {}", head_line(&arg("message"))),
         RUN_AGENTS => {
             let count = args

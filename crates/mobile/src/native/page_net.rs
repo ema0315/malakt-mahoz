@@ -36,6 +36,8 @@ pub enum Net {
         origin: String,
         allowed: bool,
         cert: Option<String>,
+        #[serde(default)]
+        only: Option<Only>,
     },
     Forget {
         artifact: String,
@@ -48,6 +50,13 @@ pub enum Net {
     RemoveCert {
         cert: String,
     },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Only {
+    Allowed,
+    Cert,
 }
 
 pub(crate) fn sends(ask: &Value) -> bool {
@@ -75,7 +84,9 @@ impl Net {
     pub fn run(self, s: &mut Store) -> Result<Value> {
         match self {
             Self::Look { artifact } => look(s, &artifact),
-            Self::Ask { artifact, text } => ask(s, &artifact, &text),
+            Self::Ask { artifact, text } => {
+                Ok(ask(s, &artifact, &text).unwrap_or_else(|e| failed(&text, format!("{e:#}"))))
+            }
             Self::Fetch {
                 artifact,
                 text,
@@ -87,9 +98,19 @@ impl Net {
                 origin,
                 allowed,
                 cert,
+                only,
             } => {
                 lock::write_while_unlocked(s, |s| {
-                    s.set_artifact_host(&artifact, &origin, allowed, cert.as_deref())
+                    let (allowed, cert) = match only {
+                        None => (allowed, cert),
+                        Some(only) => match (only, s.artifact_host(&artifact, &origin)?) {
+                            (_, None) => return Ok(()),
+                            (Only::Allowed, Some(now)) => (allowed, now.cert_id),
+                            (Only::Cert, Some(now)) => (now.allowed, cert),
+                        },
+                    };
+                    s.set_artifact_host(&artifact, &origin, allowed, cert.as_deref())?;
+                    Ok(())
                 })?;
                 look(s, &artifact)
             }

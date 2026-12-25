@@ -1223,12 +1223,8 @@ impl AiSettings {
                     .into_any_element()
             }
             AiRow::Server => {
-                let mut servers: Vec<malakt_ai::local::Server> = session.local_found.clone();
-                if let Some(used) = &session.local_server {
-                    if !servers.contains(used) {
-                        servers.push(used.clone());
-                    }
-                }
+                let servers =
+                    malakt_ai::local::offered(&session.local_found, session.local_server.as_ref());
                 let mut chips = row().gap_1().flex_wrap();
                 for (ix, server) in servers.into_iter().enumerate() {
                     let active = session.local_server.as_ref() == Some(&server);

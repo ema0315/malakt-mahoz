@@ -60,8 +60,8 @@ func sends(_ text: String) -> Bool { (try? parsed(text))?.text("name") == "fetch
         answer(done.text("script"))
     }
 
-    func decide(_ origin: String, _ allowed: Bool, _ cert: String) async throws {
-        told = try await ask("decide", ["origin": origin, "allowed": allowed, "cert": cert.isEmpty ? nil : cert])
+    func decide(_ origin: String, _ allowed: Bool, _ cert: String, only: String? = nil) async throws {
+        told = try await ask("decide", ["origin": origin, "allowed": allowed, "cert": cert.isEmpty ? nil : cert, "only": only])
         let ready = waits.filter { $0.origin == origin }
         waits.removeAll { $0.origin == origin }
         for wait in ready { m.run { [self] in try await go(wait.n, wait.text, wait.answer) } }
@@ -258,18 +258,20 @@ private struct Panel: View {
             }
             HStack(spacing: s(2)) {
                 Spacer(minLength: 0)
-                CertButton(m: m, traffic: traffic, chosen: host.text("cert"), tag: "net-cert:\(origin)", add: pick) { decide(origin, open, $0) }
+                CertButton(m: m, traffic: traffic, chosen: host.text("cert"), tag: "net-cert:\(origin)", add: pick) { decide(origin, open, $0, only: "cert") }
                 Btn(
                     open ? "許可" : "拒否", fill: .ghost, size: .s, tip: open ? "拒否にする" : "許可にする", tag: "net-state:\(origin)", enabled: m.writes,
                     tint: open ? nil : C.danger
-                ) { decide(origin, !open, host.text("cert")) }
+                ) { decide(origin, !open, host.text("cert"), only: "allowed") }
             }
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
         .pane(Round.md)
     }
 
-    private func decide(_ origin: String, _ allowed: Bool, _ cert: String) { m.run { try await traffic.decide(origin, allowed, cert) } }
+    private func decide(_ origin: String, _ allowed: Bool, _ cert: String, only: String) {
+        m.run { try await traffic.decide(origin, allowed, cert, only: only) }
+    }
 
     private func cert(_ cert: Record) -> some View {
         HStack(spacing: s(2)) {

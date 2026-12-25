@@ -554,9 +554,8 @@ fn ours(ask: &Value) -> bool {
             is("act") == "put" && ask["kind"] == "settings" && whose::key(is("key")) == Whose::Phone
         }
         _ => match is("action") {
-            "models" | "acp" | "model_param" | "account" | "gh" | "shell" | "tui" | "page_menu" => {
-                true
-            }
+            "models" | "local_servers" | "acp" | "model_param" | "account" | "gh" | "shell"
+            | "tui" | "page_menu" => true,
             "job" => matches!(is("command"), "release" | "release_auto" | "github"),
             _ => false,
         },
@@ -745,9 +744,14 @@ fn typed(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
     at_home(path, &here.to_string())
 }
 
+fn asks_to_send(ask: &Value) -> bool {
+    let asks = ask["action"] == "page_net" && ask["command"] == "ask";
+    asks || native::page_net::sends(ask)
+}
+
 fn from_copy(path: &Path, far: &Far, input: &str) -> Result<Value> {
     let ask: Value = serde_json::from_str(input)?;
-    ensure!(!native::page_net::sends(&ask), UNREACHED);
+    ensure!(!asks_to_send(&ask), UNREACHED);
     ensure!(!far.bare, PC_NEEDS_LOCK);
     ensure!(far.at > 0, NOT_COPIED);
     let said: Value =
@@ -801,7 +805,7 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         "native:page_open" | "native:page_body" => {
             pass(path, far.clone(), ask, input).or_else(|_| from_copy(path, &far, input))
         }
-        "native:page_net" if native::page_net::sends(&ask) => {
+        "native:page_net" if asks_to_send(&ask) => {
             let text = is("text");
             Ok(pass(path, far, ask, input)
                 .unwrap_or_else(|e| native::page_net::failed(&text, format!("{e:#}"))))

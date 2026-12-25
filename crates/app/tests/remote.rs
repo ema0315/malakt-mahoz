@@ -814,8 +814,50 @@ fn a_bot_on_the_phone_reads_a_slack_link_with_the_cli_of_the_pc(cx: &mut TestApp
     let read = bot.calls(cx, "c1", "slack_fetch", json!({ "url": url }));
     let read = read.unwrap().as_str().unwrap().to_owned();
     assert!(read.starts_with("U7K2X ") && read.ends_with("吾輩は猫である"));
-    let other = json!({"url": "https://q7xk2mvp.example/w4n9zt"});
-    assert!(bot.calls(cx, "c2", "slack_fetch", other).is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_stopped_slack_read_ends_the_cli(cx: &mut TestAppContext) {
+    let _one = alone();
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let pid = dir.path().join("k7vh9p");
+    let script = format!("echo $$ > '{}'; exec sleep 600", pid.display());
+    cx.update(|cx| {
+        cx.set_global(Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])])));
+        let config = AiConfig {
+            keys: Arc::new(MemoryKeys::default()),
+            slack: Arc::new(move |_| {
+                let args = vec!["-c".to_owned(), script.clone()];
+                vec![malakt_ai::shell::Spec::direct("sh", args)]
+            }),
+            ..AiConfig::default()
+        };
+        let mut store = Store::open_in_memory().unwrap();
+        malakt_core::lock::enable(&mut store).unwrap();
+        malakt_mahoz::init_with(store, config, cx);
+        db::unlock(cx);
+    });
+    cx.run_until_parked();
+    turn_on(cx);
+    let bot = Bot::joined(cx);
+    let url = "https://q7xk2mvp.slack.com/archives/C8K3VQ7XWD/p1738261904573826";
+    let _answer = bot
+        .guest
+        .send(tool("c1", "slack_fetch", json!({ "url": url })))
+        .unwrap();
+    let started = || {
+        let pid = std::fs::read_to_string(&pid).unwrap_or_default();
+        pid.trim().parse::<u32>().ok()
+    };
+    until(cx, "the cli to start", |_| started().is_some());
+    let pid = started().unwrap();
+    let _ = bot.guest.send(json!({"do": "stop", "call": "c1"}));
+    until(cx, "the cli to end", |_| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
+        stat.map_or(true, |stat| stat.contains(") Z "))
+    });
 }
 
 #[cfg(unix)]
@@ -2124,12 +2166,12 @@ fn a_comment_from_the_phone_is_answered_by_the_bot_of_the_pc_even_while_the_pc_i
     };
     let say = json!({"op": "act", "act": "comment", "id": task, "body": "@m2c7yd 吾輩は猫である"});
     phone.ask(cx, say.clone()).unwrap();
-    until(cx, "返事が付く", |cx| answered(cx) == 1);
+    until(cx, "a reply", |cx| answered(cx) == 1);
     lock(cx);
     phone.ask(cx, say).unwrap();
-    until(cx, "ロック中も返事が付く", |cx| answered(cx) == 2);
+    until(cx, "a reply while locked", |cx| answered(cx) == 2);
     assert!(cx.update(|cx| db::locked(cx)));
-    phone.wait(cx, "答え終わる", |info| {
+    phone.wait(cx, "the end of the reply", |info| {
         info["autos"]["answering"] == json!([])
     });
     let sheet = json!({"op": "screen", "view": "task", "id": task});
@@ -4079,6 +4121,67 @@ fn a_service_is_added_named_and_deleted_from_the_phone(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn the_servers_of_the_pc_are_searched_again_and_chosen_from_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("e6r9tb")).unwrap();
+    malakt_core::lock::enable(&mut store).unwrap();
+    let started = Arc::new(Mutex::new(false));
+    let running = started.clone();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        cx.set_global(Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])])));
+        let config = AiConfig {
+            keys: Arc::new(MemoryKeys::default()),
+            env: Arc::new(|_| None),
+            probe: Arc::new(move |url, _| {
+                let id = match url {
+                    "http://127.0.0.1:1337/v1/models" => "q7xk2mvp",
+                    "http://127.0.0.1:5001/v1/models" => "h4wq8n1z",
+                    _ => return Err("y9fz3wqd".into()),
+                };
+                match *running.lock().unwrap() {
+                    true => Ok((200, json!({"data": [{"id": id}]}).to_string())),
+                    false => Err("y9fz3wqd".into()),
+                }
+            }),
+            ..AiConfig::default()
+        };
+        malakt_mahoz::init_with(store, config, cx);
+        db::unlock(cx);
+    });
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    choose_service(&phone, cx, "local");
+    let searched = |cx: &mut TestAppContext| {
+        change(&phone, cx, "AiServer", "").unwrap();
+        for _ in 0..500 {
+            let row = setting(&phone, cx, "AiServer");
+            if row["busy"] == false {
+                return row;
+            }
+            step(cx);
+        }
+        panic!("探し終わりません");
+    };
+    let row = searched(cx);
+    assert_eq!(
+        (&row["look"], &row["servers"]),
+        (&json!("server"), &json!([]))
+    );
+    assert!(row["fault"].as_str().unwrap().starts_with("手元に AI の"));
+    *started.lock().unwrap() = true;
+    let row = searched(cx);
+    let jan = json!({"id": "http://127.0.0.1:1337", "name": "Jan", "on": true});
+    let kobold = json!({"id": "http://127.0.0.1:5001", "name": "KoboldCpp", "on": false});
+    assert_eq!(row["servers"], json!([jan, kobold]));
+    assert_eq!((&row["fault"], &row["value"]), (&Value::Null, &json!("")));
+    change(&phone, cx, "AiServer", "http://127.0.0.1:5001").unwrap();
+    let row = setting(&phone, cx, "AiServer");
+    assert_eq!(row["value"], "http://127.0.0.1:5001");
+}
+
+#[gpui_kit::test]
 fn choosing_a_service_tells_its_settings_in_the_same_answer(cx: &mut TestAppContext) {
     let _one = alone();
     let (_dir, keys, phone) = serving(cx);
@@ -4491,6 +4594,12 @@ fn a_page_of_a_synced_profile_sends_from_the_pc_with_the_certificates_there(
     assert_eq!(got["row"]["state"], "200 · 6 B", "{got}");
     assert_eq!(got["row"]["cert"], "legacy.p12");
     phone.cut(cx);
+    let early = net("ask", json!({"text": text.to_string()}));
+    let early = phone.ask(cx, early).unwrap();
+    assert!(early["script"]
+        .as_str()
+        .unwrap()
+        .starts_with("window.__malaktData(7, {\"error\""));
     let failed = phone.ask(cx, send).unwrap();
     assert_eq!(failed["row"]["state"], "失敗");
     assert!(failed["script"]

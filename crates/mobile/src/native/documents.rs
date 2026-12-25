@@ -66,7 +66,7 @@ pub(super) fn fields(s: &Store, id: Option<&str>, f: &mut Form, details: bool) -
     f.set("body", a.map_or("", |a| &a.body));
     f.add("parts", "", "multi", parts);
     if let Some(a) = a {
-        f.values.insert("stamp".into(), a.updated_at.to_string());
+        f.values.insert("stamp".into(), stamp(s, a)?);
         let mut versions = vec![option("", "編集中の内容")];
         if details {
             let now = now_ms();
@@ -153,9 +153,21 @@ impl Version {
     }
 }
 
-pub(super) fn check(s: &Store, id: &str, stamp: &str) -> Result<Artifact> {
+fn stamp(s: &Store, a: &Artifact) -> Result<String> {
+    let mut stamp = a.updated_at.to_string();
+    if a.kind == Kind::Composed {
+        for part in Composition::parse(&a.body)?.parts {
+            if let Ok(part) = s.artifact(&part.id) {
+                stamp.push_str(&format!(".{}", part.updated_at));
+            }
+        }
+    }
+    Ok(stamp)
+}
+
+pub(super) fn check(s: &Store, id: &str, seen: &str) -> Result<Artifact> {
     let a = s.artifact(id)?;
-    if a.updated_at.to_string() != stamp {
+    if stamp(s, &a)? != seen {
         return Err(invalid("版が変わりました。開き直してください"));
     }
     Ok(a)
