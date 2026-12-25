@@ -23,8 +23,7 @@ pub const REPO_FETCH: &str = "repo_fetch";
 pub const SLACK_FETCH: &str = "slack_fetch";
 pub const RUN_SHELL: &str = "run_shell";
 pub const TERMINAL: &str = "terminal";
-#[cfg(feature = "desktop")]
-pub const STAGE_FILES: &str = crate::stage::TOOL;
+pub const STAGE_FILES: &str = "stage_files";
 #[cfg(feature = "desktop")]
 pub const IMPORT_STAGED: &str = crate::stage::IMPORT;
 #[cfg(feature = "desktop")]
@@ -195,105 +194,7 @@ fn stats_json(stats: &malakt_core::timing::Stats) -> Value {
 
 #[cfg(feature = "desktop")]
 pub fn confirmation_text(store: &Store, name: &str, args: &Value, shell: &Shell) -> String {
-    match name {
-        "delete_task" => {
-            let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
-            match store.task(id) {
-                Ok(task) => format!("タスク「{}」を削除します。元に戻せません。", task.title),
-                Err(_) => format!("タスク（ID: {id}）を削除します。元に戻せません。"),
-            }
-        }
-        "delete_workspace" => {
-            let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
-            match store.workspace(id) {
-                Ok(w) => format!(
-                    "ワークスペース「{}」を、サブワークスペースとタスクごと削除します。元に戻せません。",
-                    w.name
-                ),
-                Err(_) => format!("ワークスペース（ID: {id}）を削除します。元に戻せません。"),
-            }
-        }
-        "delete_person" => {
-            let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
-            match person_by_id(store, id) {
-                Ok(p) => format!("担当者「{}」を削除します。元に戻せません。", p.name),
-                Err(_) => format!("担当者（ID: {id}）を削除します。元に戻せません。"),
-            }
-        }
-        "delete_comment" => {
-            let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
-            match store.comment(id) {
-                Ok(c) => format!(
-                    "コメント「{}」を削除します。元に戻せません。",
-                    short(&c.body, 40)
-                ),
-                Err(_) => format!("コメント（ID: {id}）を削除します。元に戻せません。"),
-            }
-        }
-        "delete_attachment" => {
-            let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
-            match store.attachment(id) {
-                Ok(a) => format!("添付「{}」を削除します。元に戻せません。", a.name),
-                Err(_) => format!("添付（ID: {id}）を削除します。元に戻せません。"),
-            }
-        }
-        "revoke_tickets" => {
-            let id = args
-                .get("task_id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            match store.task(id) {
-                Ok(t) => format!(
-                    "タスク「{}」の、使われていない完了チケットをすべて取り消します。元に戻せません。",
-                    t.title
-                ),
-                Err(_) => format!("タスク（ID: {id}）の完了チケットを取り消します。元に戻せません。"),
-            }
-        }
-        RUN_SHELL => {
-            let command = args
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            format!("次のコマンドを {} で実行します。\n{command}", shell.label())
-        }
-        RUN_AGENT => {
-            let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
-            let name =
-                crate::agent::Cli::from_key(text("agent")).map_or(text("agent"), |c| c.label());
-            let mut lines = format!("{name} に {} で次の作業を頼みます。", shell.label());
-            for (label, value) in [("フォルダー", text("dir")), ("オプション", text("options"))]
-            {
-                if !value.trim().is_empty() {
-                    lines.push_str(&format!("\n{label}: {}", value.trim()));
-                }
-            }
-            if !text("session_id").is_empty() {
-                lines.push_str("\n前の会話の続きです。");
-            }
-            format!("{lines}\n{}", text("prompt"))
-        }
-        RUN_AGENTS => match crate::agent::jobs(args) {
-            Ok(jobs) => {
-                let mut lines = format!(
-                    "{} 件の作業を、エージェントに {} で並列に頼みます。",
-                    jobs.len(),
-                    shell.label()
-                );
-                for job in &jobs {
-                    lines.push_str(&format!("\n・{}（{}）", job.title, job.cli.label()));
-                }
-                let new = jobs.iter().filter(|j| j.task_id.is_none()).count();
-                if new > 0 {
-                    lines.push_str(&format!("\nタスクを {new} 件作ります。"));
-                }
-                lines.push_str("\n結果は、それぞれのタスクのコメントに書きます。");
-                lines
-            }
-            Err(_) => "いくつかの作業を、エージェントに並列で頼みます。".to_owned(),
-        },
-        other => format!("{other} を実行します。"),
-    }
+    crate::permit::question(store, name, args, &shell.label())
 }
 
 pub fn read_import(args: &Value) -> Result<malakt_core::intake::Batch, String> {
@@ -380,8 +281,7 @@ fn strings(v: &Value, key: &str) -> Result<Vec<String>, String> {
         .ok_or_else(|| format!("{key} が正しくありません: {v}"))
 }
 
-#[cfg(feature = "desktop")]
-fn short(text: &str, max: usize) -> String {
+pub(crate) fn short(text: &str, max: usize) -> String {
     let line = text.lines().next().unwrap_or_default();
     let cut: String = line.chars().take(max).collect();
     if cut.chars().count() < text.chars().count() {
@@ -391,7 +291,7 @@ fn short(text: &str, max: usize) -> String {
     }
 }
 
-fn person_by_id(store: &Store, id: &str) -> Result<Person, String> {
+pub(crate) fn person_by_id(store: &Store, id: &str) -> Result<Person, String> {
     store
         .people()
         .map_err(|e| e.to_string())?
@@ -3827,7 +3727,6 @@ pub fn summary(name: &str, args: &Value) -> String {
     let arg = |key: &str| optional(args, key).unwrap_or_default().to_owned();
     match name {
         "list_workspaces" => "ワークスペース一覧を取得".into(),
-        #[cfg(feature = "desktop")]
         crate::toolbox::READ_TOOLS => format!(
             "ツールの説明を読む: {}",
             args["names"]
