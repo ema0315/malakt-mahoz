@@ -12,8 +12,11 @@ use malakt_core::{archive, Status};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::ai::{Session, WATCH_MINUTES};
+use crate::ai::Session;
 use crate::state::{MainView, Modal, Nav};
+use malakt_ai::settings_patch::SettingsPatch;
+use malakt_core::settings::{self, Switch};
+
 use crate::theme::{self, Choice, Density, Feel, Layout, Preset, Scene, Slot};
 
 fn mark(name: &str, pick: fn(&api::Tool) -> bool) -> bool {
@@ -1568,6 +1571,37 @@ impl Session {
         })
     }
 
+    pub(crate) fn put_settings(&mut self, patch: &SettingsPatch, cx: &mut Context<Self>) {
+        for (switch, on) in &patch.switches {
+            match *switch {
+                settings::ARRANGE => self.set_arrange(*on, cx),
+                settings::TRACK => self.set_track(*on, cx),
+                settings::BROWSER_LINKS => self.set_browser_links(*on, cx),
+                settings::SLACK_BROWSER => self.set_slack_browser(*on, cx),
+                _ => {}
+            }
+        }
+        let watch = patch.watch(&self.watch);
+        if watch != self.watch {
+            self.set_watch(watch, cx);
+        }
+    }
+
+    pub(crate) fn holds_settings(&self, patch: &SettingsPatch) -> bool {
+        let kept = |(switch, on): &(Switch, bool)| {
+            let now = match *switch {
+                settings::ARRANGE => self.arrange,
+                settings::TRACK => self.track,
+                settings::BROWSER_LINKS => self.browser_links,
+                settings::SLACK_BROWSER => self.slack_browser,
+                settings::AUTO_RUN => self.auto_run,
+                _ => return true,
+            };
+            now == *on
+        };
+        patch.switches.iter().all(kept) && patch.watch(&self.watch) == self.watch
+    }
+
     fn in_app_settings(
         &mut self,
         cx: &mut Context<Self>,
@@ -1626,36 +1660,7 @@ impl Session {
             })
             .transpose()?;
         let routing = str_arg(args, "routing_model").map(str::trim);
-        let arrange = bool_arg(args, "arrange")?;
-        let track = bool_arg(args, "track")?;
-        let browser_links = bool_arg(args, "browser_links")?;
-        let slack_browser = bool_arg(args, "slack_browser")?;
-        let auto_run = bool_arg(args, "auto_run")?;
-        let catch_os = bool_arg(args, "catch_os")?;
-        let catch_browser = bool_arg(args, "catch_browser")?;
-        let mut watch = match self.worker {
-            true => crate::ai::shared(cx).read(cx).watch.clone(),
-            false => self.watch.clone(),
-        };
-        if let Some(on) = bool_arg(args, "watch_enabled")? {
-            watch.enabled = on;
-        }
-        if let Some(v) = args.get("watch_minutes") {
-            let minutes = v
-                .as_u64()
-                .and_then(|n| u32::try_from(n).ok())
-                .filter(|n| WATCH_MINUTES.contains(n))
-                .ok_or_else(|| {
-                    format!("watch_minutes は 60 / 180 / 360 / 720 / 1440 のどれかです: {v}")
-                })?;
-            watch.minutes = minutes;
-        }
-        if let Some(text) = str_arg(args, "watch_instruction") {
-            if text.trim().is_empty() {
-                return Err("watch_instruction が空です".into());
-            }
-            watch.instruction = text.to_owned();
-        }
+        let patch = SettingsPatch::from_args(args)?;
         self.error = None;
         if let Some(provider) = provider {
             self.set_provider(provider, cx);
@@ -1671,29 +1676,19 @@ impl Session {
             if let Some(routing) = routing {
                 app.keep_coordinator(provider, (!routing.is_empty()).then_some(routing), cx);
             }
-            if let Some(on) = arrange {
-                app.set_arrange(on, cx);
-            }
-            if let Some(on) = track {
-                app.set_track(on, cx);
-            }
-            if let Some(on) = browser_links {
-                app.set_browser_links(on, cx);
-            }
-            if let Some(on) = slack_browser {
-                app.set_slack_browser(on, cx);
-            }
-            if watch != app.watch {
-                app.set_watch(watch, cx);
-            }
+            app.put_settings(&patch, cx);
         });
-        if let Some(on) = auto_run {
+        if let Some(on) = patch.on(settings::AUTO_RUN) {
             self.set_auto_run(on, cx);
         }
         let catcher = crate::catch::shared(cx);
         for cmd in [
-            catch_os.map(|on| crate::catch::Cmd::SetOs { on }),
-            catch_browser.map(|on| crate::catch::Cmd::SetBrowser { on }),
+            patch
+                .on(settings::CATCH_OS)
+                .map(|on| crate::catch::Cmd::SetOs { on }),
+            patch
+                .on(settings::CATCH_BROWSER)
+                .map(|on| crate::catch::Cmd::SetBrowser { on }),
         ]
         .into_iter()
         .flatten()

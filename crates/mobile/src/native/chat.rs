@@ -715,7 +715,7 @@ fn system(
     let on = |key: &str| v.get(key).is_some_and(|value| value == "true");
     let mut parts = Vec::new();
     if on("include") {
-        let app = tools::app_prompt_with(crate::data_tools::known);
+        let app = tools::app_prompt_with(malakt_ai::api::is_data_only);
         parts.push(format!("{app}{}", tools::bot_prompt(actor)));
     }
     if on("policy") {
@@ -2887,11 +2887,15 @@ mod tests {
             "{headers:?}"
         );
         assert!(headers.contains(&"POST /v1/responses HTTP/1.1".to_owned()));
+        assert_eq!(payload["model"], "rsv9ct");
         assert_eq!(
-            payload,
-            json!({"model":"rsv9ct","input":[{"role":"user","content":"吾輩は猫である。"}],
-                "store":false,"stream":true,"reasoning":{"effort":"high"}})
+            payload["input"],
+            json!([{"role":"user","content":"吾輩は猫である。"}])
         );
+        assert_eq!(payload["instructions"], "");
+        assert_eq!(payload["store"], false);
+        assert_eq!(payload["stream"], true);
+        assert_eq!(payload["reasoning"]["effort"], "high");
         assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
         let after = work::watch(answered["id"].as_str().unwrap(), 0);
         assert_eq!(after["running"], false);

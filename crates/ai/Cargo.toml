@@ -8,7 +8,7 @@ repository.workspace = true
 
 [features]
 default = ["desktop"]
-reach = ["dep:ureq", "dep:rustls"]
+reach = ["dep:p12-keystore", "dep:ureq", "dep:rustls"]
 files = ["dep:base64", "dep:encoding_rs", "dep:roxmltree", "dep:zip"]
 desktop = ["reach", "files", "dep:getrandom", "dep:keyring", "dep:malakt-term", "dep:sha2", "dep:libc"]
 
@@ -24,6 +24,7 @@ getrandom = { version = "0.3", optional = true }
 keyring = { version = "4", optional = true }
 malakt-core.workspace = true
 malakt-term = { workspace = true, optional = true }
+p12-keystore = { version = "0.4.2", optional = true }
 resvg = { version = "0.45", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 serde.workspace = true
@@ -35,4 +36,5 @@ ureq = { version = "3", features = ["json", "platform-verifier"], optional = tru
 libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
+regex = "1"
 tempfile = "3"

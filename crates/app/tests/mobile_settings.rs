@@ -37,7 +37,7 @@ fn desktop_and_mobile_have_the_same_settings_navigation_and_ai_rows() {
         assert_eq!(desktop.clear, mobile.clear);
         assert_eq!(desktop.blur, mobile.blur);
         assert_eq!(
-            desktop.scene.bundled(true).is_some(),
+            malakt_mahoz::theme::bundled(&desktop.scene, true).is_some(),
             mobile.scene.is_some()
         );
     }

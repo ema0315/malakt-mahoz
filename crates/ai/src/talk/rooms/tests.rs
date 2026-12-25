@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use malakt_core::Store;
+
 use super::*;
 use crate::permit;
 use crate::provider::{Endpoint, Wire};
@@ -21,6 +23,8 @@ struct World {
     awaits: bool,
     report: Option<String>,
     route: Option<Result<&'static str, String>>,
+    unread_link: Option<String>,
+    contexts: Vec<Option<(u64, Vec<u64>)>>,
 }
 
 #[derive(Default, Clone)]
@@ -140,7 +144,8 @@ impl Tools for Mock {
 }
 
 impl Host for Mock {
-    fn begin(&self, _: &Start) -> Result<Setup, String> {
+    fn begin(&self, start: &Start) -> Result<Setup, String> {
+        self.with(|world| world.contexts.push(start.context.clone()));
         Ok(Setup {
             model: "q7xk2mvp".into(),
             effort: Effort::Default,
@@ -163,6 +168,20 @@ impl Host for Mock {
             model: "k3vn8rtc".into(),
             line: Arc::new(Router(route.unwrap_or(Ok("CONTINUE")))),
         })
+    }
+
+    fn read(&self, _: &str, message: &Message) -> Result<Read, String> {
+        Ok(Read {
+            words: message.text.clone(),
+            failed: self
+                .with(|world| world.unread_link.take())
+                .into_iter()
+                .collect(),
+        })
+    }
+
+    fn asker(&self, bot: &str) -> Option<String> {
+        Some(format!("{bot}-name"))
     }
 
     fn question(&self, _: &str, call: &ToolCall) -> (String, Option<String>) {
@@ -353,6 +372,22 @@ fn a_chat_changed_elsewhere_is_read_again_before_the_next_message() {
 }
 
 #[test]
+fn a_reaction_put_elsewhere_during_an_answer_stays() {
+    let (rooms, mock, store) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    say(&rooms, SECOND);
+    until(&rooms, |state| state.writing == "m9z4q");
+    chats::react(&mut open(&store), CHAT, 1, "🎉").unwrap();
+    mock.answers(SECOND, reply(REPLY, &[]));
+    assert_eq!(ended(&rooms).rows[1].reactions, ["🎉"]);
+    let kept = saved(&store, CHAT);
+    assert_eq!(kept["notes"], json!([{"at": 1, "emoji": "🎉"}]));
+    assert_eq!(kept["items"].as_array().unwrap().len(), 4);
+}
+
+#[test]
 fn a_follow_up_is_read_right_after_the_tools() {
     let (rooms, mock, _) = rooms();
     thinking(&rooms);
@@ -500,6 +535,51 @@ fn another_request_runs_in_parallel_as_a_thread_and_does_not_wait() {
 }
 
 #[test]
+fn every_message_to_a_parallel_chat_is_shown() {
+    let (rooms, mock, _) = rooms();
+    thinking(&rooms);
+    follow(&rooms, SECOND);
+    let id = follow(&rooms, THIRD);
+    rooms.waiting(CHAT, id, WaitingAct::Parallel).unwrap();
+    let state = waits(&rooms, id, WaitState::Parallel);
+    let branch = wait_of(&state, id).unwrap().chat.clone().unwrap();
+    until_in(&rooms, &branch, |state| state.writing == "m9z4q");
+    for text in ["薄暗いじめじめした所", "記憶している"] {
+        let sent = rooms.say(&branch, BOT, message(text), None).unwrap();
+        until_in(&rooms, &branch, |state| {
+            wait_of(state, sent.id.unwrap()).is_some_and(|own| own.state == WaitState::Queued)
+        });
+    }
+    let state = rooms.state(&branch).unwrap();
+    let said = [THIRD, "薄暗いじめじめした所", "記憶している"];
+    assert_eq!(texts(&state), said.map(|text| ("user", text)));
+    mock.answers(FIRST, reply(REPLY, &[]));
+}
+
+#[test]
+fn deleting_a_chat_ends_the_parallel_requests_of_its_threads() {
+    let (rooms, mock, _) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    let of = ThreadOf {
+        chat: CHAT.into(),
+        at: 1,
+    };
+    let thread = "t4hz9w";
+    rooms.say(thread, BOT, message(SECOND), Some(of)).unwrap();
+    until_in(&rooms, thread, |state| !state.writing.is_empty());
+    mock.with(|world| world.route = Some(Ok("NEW")));
+    let id = rooms.say(thread, BOT, message(THIRD), None).unwrap().id;
+    until_in(&rooms, thread, |state| {
+        wait_of(state, id.unwrap()).is_some_and(|own| own.state == WaitState::Parallel)
+    });
+    assert_eq!(rooms.running().len(), 2);
+    rooms.delete_chat(CHAT).unwrap();
+    assert!(rooms.running().is_empty());
+}
+
+#[test]
 fn a_parallel_request_of_a_thread_tells_its_result_to_the_thread() {
     let (rooms, mock, _) = rooms();
     say(&rooms, FIRST);
@@ -592,6 +672,89 @@ fn a_tool_waits_for_the_answer_and_always_is_not_asked_again() {
 }
 
 #[test]
+fn what_was_said_and_done_is_saved_while_the_answer_goes_on() {
+    let (rooms, mock, store) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(SECOND, &[("list_tasks", json!({}))]));
+    until(&rooms, |state| {
+        state.running && state.rows.len() == 3 && state.writing == "m9z4q"
+    });
+    let kept = saved(&store, CHAT);
+    assert_eq!(kept["items"][1]["t"], SECOND);
+    assert_eq!(kept["items"][2]["s"], "done");
+    assert_eq!(kept["turns"].as_array().unwrap().len(), 3);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+}
+
+#[test]
+fn a_parallel_request_asks_on_the_chat_it_came_from() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.route = Some(Ok("NEW")));
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    let state = waits(&rooms, id, WaitState::Parallel);
+    let branch = wait_of(&state, id).unwrap().chat.clone().unwrap();
+    let delete = || reply("", &[("delete_task", json!({"id": "x5"}))]);
+    mock.answers(SECOND, delete());
+    let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    assert_eq!(ask.text, "b7m2q-name: delete_task");
+    assert_eq!(rooms.state(&branch).unwrap().ask, None);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    let state = until(&rooms, |state| !state.running);
+    assert_eq!(state.ask.unwrap().id, ask.id);
+    rooms.decide(CHAT, ask.id, Decision::Always).unwrap();
+    mock.answers(SECOND, delete());
+    mock.answers(SECOND, reply(REPLY, &[]));
+    let state = until(&rooms, |state| {
+        wait_of(state, id).unwrap().done == Some(true)
+    });
+    assert_eq!(state.ask, None);
+    assert_eq!(mock.with(|world| world.ran.len()), 2);
+}
+
+#[test]
+fn a_parallel_request_put_back_takes_away_its_question() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.route = Some(Ok("NEW")));
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    waits(&rooms, id, WaitState::Parallel);
+    mock.answers(SECOND, reply("", &[("delete_task", json!({"id": "x5"}))]));
+    until(&rooms, |state| state.ask.is_some());
+    rooms.waiting(CHAT, id, WaitingAct::Back).unwrap();
+    until(&rooms, |state| state.ask.is_none());
+    assert!(mock.with(|world| world.ran.is_empty()));
+    rooms.stop(CHAT);
+}
+
+#[test]
+fn a_link_that_could_not_be_read_is_shown_and_the_answer_goes_on() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.unread_link = Some("z8c1r".into()));
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    assert_eq!(
+        texts(&ended(&rooms)),
+        [("user", FIRST), ("error", "z8c1r"), ("bot", REPLY)]
+    );
+}
+
+#[test]
+fn the_next_answer_begins_with_the_size_of_the_context() {
+    let (rooms, mock, _) = rooms();
+    for text in [FIRST, SECOND] {
+        mock.answers(text, reply(REPLY, &[]));
+        say(&rooms, text);
+        ended(&rooms);
+    }
+    let used = rooms.0.rooms.lock().unwrap()[CHAT].context.clone();
+    let begun = mock.with(|world| world.contexts.clone());
+    assert_eq!(begun[0], None);
+    assert!(begun[1].is_some() && used.is_some());
+}
+
+#[test]
 fn stopping_takes_away_the_question() {
     let (rooms, mock, _) = rooms();
     mock.answers(FIRST, reply("", &[("delete_task", json!({"id": "x5"}))]));
@@ -654,6 +817,25 @@ fn a_rewritten_message_is_answered_again() {
     assert_eq!(texts(&state), rows);
     assert!(mock.sent()[1].contains("書き直したものです"));
     assert_eq!(saved(&store, CHAT)["items"][0]["ed"], true);
+}
+
+#[test]
+fn two_messages_rewritten_during_an_answer_are_both_told() {
+    let (rooms, mock, _) = rooms();
+    for text in [FIRST, SECOND] {
+        say(&rooms, text);
+        mock.answers(text, reply(REPLY, &[]));
+        ended(&rooms);
+    }
+    say(&rooms, THIRD);
+    until(&rooms, |state| state.writing == "m9z4q");
+    rooms.edit(CHAT, 0, SECOND).unwrap();
+    rooms.edit(CHAT, 2, "薄暗いじめじめした所").unwrap();
+    mock.answers(THIRD, reply(REPLY, &[]));
+    mock.answers(SECOND, reply(REPLY, &[]));
+    mock.answers("薄暗いじめじめした所", reply(REPLY, &[]));
+    ended(&rooms);
+    assert_eq!(mock.sent().len(), 5);
 }
 
 #[test]

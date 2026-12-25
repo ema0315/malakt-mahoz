@@ -14,6 +14,7 @@ stage = ["dep:polling"]
 [dependencies]
 malakt-caldav.workspace = true
 malakt-ai = { path = "../ai", default-features = false, features = ["reach", "files"] }
+malakt-plugins = { path = "../plugins", default-features = false }
 url = "2"
 wasmi = {version = "0.46",default-features = false,features = ["std"]}
 wasmi_wasi = "0.46"
@@ -33,8 +34,6 @@ anyhow = "1"
 ureq = { version = "3", features = ["json"] }
 base64 = "0.22"
 polling = { version = "3", optional = true }
-p12-keystore = "0.4.2"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 polling = "3"
@@ -43,8 +42,9 @@ polling = "3"
 jni = "0.21"
 
 [dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+p12-keystore = "0.4.2"
 image = { version = "0.25", default-features = false, features = ["png"] }
-regex = "1"
 serde_json = { workspace = true, features = ["preserve_order"] }
 wat = "1"
 tempfile = "3"

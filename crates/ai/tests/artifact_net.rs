@@ -1,4 +1,4 @@
-use malakt_mobile::page::net::{identity, send, Asked};
+use malakt_ai::artifact::net::{identity, send, Asked};
 
 const PASSWORD: &str = "w8dz3nq7";
 

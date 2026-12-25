@@ -436,14 +436,14 @@ fn data_call(
         }
         _ => {}
     }
-    if !(crate::data_tools::known(name) && (name.starts_with("list_") || name.starts_with("get_")))
+    if !(crate::api::is_data_only(name) && (name.starts_with("list_") || name.starts_with("get_")))
     {
         return Err(format!(
             "{name} は使えません。アーティファクトのページから使えるのは、list_ と get_ で始まる読むツールです"
         ));
     }
     let text = store
-        .read_only(|store| malakt_ai::tools::execute(store, None, name, &args))
+        .read_only(|store| crate::tools::execute(store, None, name, &args))
         .map_err(|e| e.to_string())??;
     let read = serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text));
     Ok((read, Wrote::Nothing))

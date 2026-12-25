@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use chrono::{Datelike, TimeZone, Timelike};
@@ -6,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::context::{short_count, ContextSize, Part};
 use crate::provider::Provider;
-use crate::usage::{self as meter, Meter, Prices, Tokens};
+use crate::usage::{self as meter, How, Meter, Prices, Tokens};
 
 pub const PRICES_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 pub const PRICES_FILE: &str = "model-prices.json";
@@ -240,6 +241,41 @@ pub fn read_prices(path: &std::path::Path, get: &meter::GetDyn<'_>) -> Result<Pr
         }
         (Err(_), Some(prices)) => Ok(prices),
         (Err(_), None) => Err("モデルの単価を読めませんでした".to_owned()),
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PriceList {
+    kept: Option<Arc<Prices>>,
+    loading: bool,
+    fault: Option<String>,
+}
+
+impl PriceList {
+    pub fn wants(&mut self, rows: &[UsageRow], how: How) -> bool {
+        if matches!(how, How::Open | How::Retry) {
+            self.fault = None;
+        }
+        rows.iter().any(counted) && self.kept.is_none() && !self.loading && self.fault.is_none()
+    }
+
+    pub fn begin(&mut self) {
+        self.loading = true;
+    }
+
+    pub fn took(&mut self, read: Result<Prices, String>) {
+        self.loading = false;
+        match read {
+            Ok(prices) => (self.kept, self.fault) = (Some(Arc::new(prices)), None),
+            Err(why) => self.fault = Some(why),
+        }
+    }
+
+    pub fn bill(&self, rows: &[UsageRow], today: &str) -> Result<Option<Bill>, String> {
+        match (bill(rows, self.kept.as_deref(), today), &self.fault) {
+            (None, Some(why)) => Err(why.clone()),
+            (bill, _) => Ok(bill),
+        }
     }
 }
 
@@ -585,6 +621,32 @@ mod tests {
         let only = super::bill(&reported, None, "2026-12-09").unwrap();
         assert!(!only.estimated);
         assert_eq!(money(only.month, only.estimated), "$0.25");
+    }
+
+    #[test]
+    fn prices_are_read_once_and_a_failure_waits_until_the_panel_opens() {
+        let rows = [row("2026-12-09", "q7xk2mvp", 500_000, 0.)];
+        let reported = [row("2026-12-09", "r4tn", 0, 0.25)];
+        let mut list = PriceList::default();
+        assert!(!list.wants(&reported, How::See));
+        assert!(list.wants(&rows, How::See));
+        list.begin();
+        assert!(!list.wants(&rows, How::Open));
+        assert_eq!(list.bill(&rows, "2026-12-09"), Ok(None));
+        list.took(Err("h3nd8wzr".into()));
+        assert!(!list.wants(&rows, How::See));
+        assert_eq!(list.bill(&rows, "2026-12-09"), Err("h3nd8wzr".into()));
+        assert!(list.bill(&reported, "2026-12-09").unwrap().is_some());
+        assert!(list.wants(&rows, How::Open));
+        let price = crate::usage::Price {
+            input: 2.,
+            ..Default::default()
+        };
+        let models = [("q7xk2mvp".to_owned(), price)].into();
+        list.took(Ok([("anthropic".to_owned(), models)].into()));
+        assert!(!list.wants(&rows, How::Retry));
+        let bill = list.bill(&rows, "2026-12-09").unwrap().unwrap();
+        assert!((bill.today - 1.).abs() < 1e-9);
     }
 
     #[test]

@@ -11,8 +11,9 @@ use malakt_core::{
 use serde_json::{json, Value};
 
 use crate::manifest::{Manifest, Resource};
-use crate::plugins::{self, Assets};
+use crate::plugins;
 use crate::screen::menus::{heading, item, line, Entry};
+use malakt_plugins::discover::Assets;
 
 const DRAWING_PX: u32 = 2048;
 const SOUND_MOST: u64 = 32 * 1024 * 1024;
@@ -101,7 +102,7 @@ fn lookup(s: &Store, key: &str, sound: bool) -> Result<Option<(Resource, Option<
             continue;
         };
         let data = match assets {
-            Some(assets) => assets.get(&item.file).cloned(),
+            Some(assets) => assets.get(&item.file).map(|data| data.to_vec()),
             None => clip(&item.file).map(<[u8]>::to_vec),
         };
         return Ok(Some((item.clone(), data)));

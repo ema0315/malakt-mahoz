@@ -1,37 +1,35 @@
 mod runtime;
-mod shelf;
-use crate::manifest::{Manifest, Permission, Place, SettingKind, FILE};
+use crate::manifest::{self, Manifest, Permission, FILE};
 use crate::native::ties;
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Error, Result};
 use malakt_core::{Scope, Store, TaskFilter};
+use malakt_plugins::discover::Assets;
+use malakt_plugins::shelf::{self, values, values_key, CHANGED};
+use malakt_plugins::{Found, OfferedTool, Plugins, ShelfChange, State};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-pub use shelf::{Shelf, ShelfChange, Shelved};
 use std::{
     collections::BTreeMap,
     fs,
     io::{Cursor, Read},
-    path::Path,
+    path::{Path, PathBuf},
 };
 type Values = BTreeMap<String, String>;
+type Files = Vec<(String, Vec<u8>)>;
 const MAX: u64 = 12 * 1024 * 1024;
 
-pub(crate) type Assets = BTreeMap<String, Vec<u8>>;
-
-struct Package {
-    manifest: Manifest,
-    assets: Assets,
-    wasm: Vec<u8>,
-    hash: String,
-    shelved: Option<Shelved>,
-}
-
-impl Package {
-    fn run(&self, s: &mut Store, export: &str, input: Value, chat: bool) -> Result<Value> {
-        match ties().filter(|_| self.shelved.is_some()) {
-            Some(ties) => shelf::run(&*ties, s, &self.hash, export, &input),
-            None => runtime::run(s, &self.manifest, &self.wasm, export, input, chat),
-        }
+fn run(s: &mut Store, plugin: &Found, export: &str, input: Value, chat: bool) -> Result<Value> {
+    let Some(ties) = ties() else {
+        let wasm = plugin.code(&plugin.hash).map_err(Error::msg)?;
+        return runtime::run(s, &plugin.manifest, &wasm, export, input, chat);
+    };
+    let text = ties.run_plugin(s, &plugin.hash, export, &input);
+    let text = text.map_err(Error::msg)?;
+    if text.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    match serde_json::from_str(&text) {
+        Err(_) if export == "tool" => Ok(Value::String(text)),
+        said => Ok(said?),
     }
 }
 
@@ -97,12 +95,14 @@ fn parts(manifest: &Manifest) -> Vec<String> {
 }
 
 pub(crate) fn packs(s: &Store) -> Result<Vec<(Manifest, Assets)>> {
-    let active = active(s)?.into_iter();
-    let packs = active.filter(|pkg| pkg.manifest.is_pack());
-    Ok(packs.map(|pkg| (pkg.manifest, pkg.assets)).collect())
+    let plugins = plugins(s)?;
+    let packs = plugins.active().filter(|p| p.manifest.is_pack());
+    Ok(packs
+        .map(|p| (p.manifest.clone(), p.assets.clone()))
+        .collect())
 }
 
-fn package(data: &[u8]) -> Result<Package> {
+fn package(data: &[u8]) -> Result<(Manifest, Files)> {
     let mut zip = zip::ZipArchive::new(Cursor::new(data))?;
     ensure!(zip.len() <= 256, "ファイル数が多すぎます");
     let entry = zip
@@ -110,100 +110,132 @@ fn package(data: &[u8]) -> Result<Package> {
         .find(|name| *name == FILE || name.ends_with("/plugin.toml"))
         .context("plugin.toml がありません")?
         .to_string();
-    let manifest = parse(&read(zip.by_name(&entry)?, 128 * 1024)?)?;
+    let toml = read(zip.by_name(&entry)?, 128 * 1024)?;
+    let manifest = parse(&toml)?;
     let root = entry.trim_end_matches(FILE);
-    let mut assets = Assets::new();
-    for name in parts(&manifest) {
-        let data = read(zip.by_name(&format!("{root}{name}"))?, MAX)?;
-        assets.insert(name, data);
+    let mut files = vec![(FILE.to_owned(), toml)];
+    for part in parts(&manifest) {
+        let name = part.trim_start_matches("./").to_owned();
+        ensure!(
+            !name.contains(['\\', ':']) && name.split('/').all(|p| !matches!(p, "" | "." | "..")),
+            "フォルダー内のファイルを指定してください"
+        );
+        let data = read(zip.by_name(&format!("{root}{part}"))?, MAX)?;
+        ensure!(
+            manifest.is_pack() || data.starts_with(b"\0asm"),
+            "Wasm ファイルを確認してください"
+        );
+        files.push((name, data));
     }
-    let wasm = match manifest.is_pack() {
-        true => Vec::new(),
-        false => assets.remove(&manifest.wasm).unwrap_or_default(),
-    };
-    ensure!(
-        manifest.is_pack() || wasm.starts_with(b"\0asm"),
-        "Wasm ファイルを確認してください"
-    );
-    Ok(Package {
-        manifest,
-        assets,
-        wasm,
-        hash: format!("{:x}", Sha256::digest(data)),
-        shelved: None,
-    })
-}
-
-fn shelved(shelf: Shelf) -> Result<Vec<Package>> {
-    let plugins = shelf.plugins.into_iter().map(|held| {
-        Ok(Package {
-            manifest: parse(held.toml.as_bytes())?,
-            assets: held.assets.clone(),
-            wasm: Vec::new(),
-            hash: held.hash.clone(),
-            shelved: Some(held),
-        })
-    });
-    plugins.collect()
+    Ok((manifest, files))
 }
 
 fn of_a_pc(s: &Store) -> bool {
     s.path().is_some_and(crate::pc::far::is_far)
 }
 
-fn all(s: &Store) -> Result<Vec<Package>> {
-    match shelf::shelf(s)? {
-        Some(shelf) => shelved(shelf),
-        None if of_a_pc(s) => Ok(Vec::new()),
-        None => installed(&folder(s)?),
+fn plugins(s: &Store) -> Result<Plugins> {
+    if let Some(ties) = ties() {
+        return ties.shelf(s).map_err(Error::msg);
     }
+    if of_a_pc(s) {
+        return Ok(Plugins::default());
+    }
+    let bundled = Found::bundled(
+        include_str!("../../../examples/plugins/task-markdown/plugin.toml"),
+        include_bytes!("../../../examples/plugins/task-markdown/plugin.wasm"),
+    );
+    let bundled = bundled.map_err(Error::msg)?;
+    let plugins = shelf::load_own(s, folder(s), vec![bundled]);
+    plugins.opened().map_err(Error::msg)
 }
 
-fn installed(dir: &Path) -> Result<Vec<Package>> {
-    let mut all = vec![Package {
-        manifest: parse(include_bytes!(
-            "../../../examples/plugins/task-markdown/plugin.toml"
-        ))?,
-        assets: Assets::new(),
-        wasm: include_bytes!("../../../examples/plugins/task-markdown/plugin.wasm").to_vec(),
-        hash: "bundled".to_owned(),
-        shelved: None,
-    }];
-    if dir.is_dir() {
-        for entry in fs::read_dir(dir)? {
-            let path = entry?.path();
-            if path.extension().and_then(|s| s.to_str()) != Some("zip") {
-                continue;
-            }
-            let pkg = package(&read(fs::File::open(&path)?, MAX)?)?;
-            ensure!(
-                path.file_stem() == Some(pkg.hash.as_ref()),
-                "プラグインが変更されています"
-            );
-            all.push(pkg);
-            ensure!(
-                all.len() <= 16
-                    && all.iter().map(|p| p.wasm.len()).sum::<usize>() <= 48 * 1024 * 1024,
-                "プラグインが多すぎます"
-            );
+fn change(s: &mut Store, change: ShelfChange) -> Result<()> {
+    let changed = match ties() {
+        Some(ties) => ties.change_shelf(s, change),
+        None => shelf::change(s, &plugins(s)?, change),
+    };
+    changed.map_err(Error::msg)
+}
+
+fn move_values(s: &mut Store, old: &str, id: &str) -> Result<()> {
+    let key = format!("mobile.plugin.{old}");
+    if let Some(values) = s.setting(&key)? {
+        s.set_setting(&values_key(id), Some(&values))?;
+        s.set_setting(&key, None)?;
+    }
+    Ok(())
+}
+
+fn unpack(s: &mut Store, path: &Path) -> Result<()> {
+    let old = path.file_stem().and_then(|name| name.to_str());
+    let old = old.context("ファイル名を読めません")?;
+    let grant = path.with_extension("enabled");
+    let bundled = old == malakt_plugins::discover::BUNDLED;
+    let id = if bundled {
+        plugins(s)?
+            .by_hash(old)
+            .map_err(Error::msg)?
+            .manifest
+            .id
+            .clone()
+    } else {
+        let (manifest, files) = package(&read(fs::File::open(path)?, MAX)?)?;
+        let id = manifest.id;
+        if plugins(s)?.plugin(&id).is_none() {
+            let id = id.clone();
+            change(s, ShelfChange::Add { id, files })?;
+        }
+        id
+    };
+    move_values(s, old, &id)?;
+    if grant.is_file() {
+        let now = plugins(s)?;
+        let hash = now.plugin(&id).context("プラグインが見つかりません")?;
+        let hash = hash.hash.clone();
+        change(s, ShelfChange::Enable { hash })?;
+        fs::rename(&grant, grant.with_extension("enabled.moved"))?;
+    }
+    if !bundled {
+        fs::rename(path, path.with_extension("zip.moved"))?;
+    }
+    Ok(())
+}
+
+fn zips(dir: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    let paths = entries.map(|entry| entry.path());
+    let mut zips: Vec<_> = paths
+        .filter(|path| path.extension().is_some_and(|end| end == "zip"))
+        .collect();
+    zips.sort();
+    zips
+}
+
+pub(crate) fn unpack_zips(s: &mut Store) {
+    let Some(dir) = folder(s).filter(|_| ties().is_none() && !of_a_pc(s)) else {
+        return;
+    };
+    let bundled = dir.join(malakt_plugins::discover::BUNDLED);
+    let kept = s.setting("mobile.plugin.bundled").ok().flatten().is_some();
+    let mut old = zips(&dir);
+    if kept || bundled.with_extension("enabled").is_file() {
+        old.push(bundled);
+    }
+    for path in old {
+        if let Err(error) = unpack(s, &path) {
+            eprintln!("{}: {error}", path.display());
         }
     }
-    Ok(all)
 }
 
-fn describe(s: &Store, pkg: &Package) -> Result<Value> {
-    let m = &pkg.manifest;
-    let settings = match &pkg.shelved {
-        Some(held) => held.settings.clone(),
-        None => s
-            .setting(&format!("mobile.plugin.{}", pkg.hash))?
-            .and_then(|v| serde_json::from_str(&v).ok())
-            .unwrap_or(Value::Null),
-    };
-    let values = m.values(&settings);
+fn describe(s: &Store, plugins: &Plugins, plugin: &Found) -> Result<Value> {
+    let m = &plugin.manifest;
+    let state = plugins.state(plugin);
+    let values = values(s, plugin).map_err(Error::msg)?;
     let mut commands = Vec::new();
     for c in &m.commands {
-        commands.push(json!({"id":c.id,"name":c.title,"export":"command","on":if c.on==Place::Task{"task"}else{"workspace"}}));
+        commands.push(json!({"id":c.id,"name":c.title,"export":"command","on":c.on.code()}));
     }
     for f in &m.fields {
         commands.push(json!({"id":f.id,"name":f.title,"export":"field","on":"task"}));
@@ -214,53 +246,28 @@ fn describe(s: &Store, pkg: &Package) -> Result<Value> {
     for t in &m.tools {
         commands.push(json!({"id":t.name,"name":t.description,"export":"tool","on":"task","input":t.input.to_string()}));
     }
-    let fields=m.settings.iter().map(|f|json!({"id":f.id,"name":f.title,"toggle":f.kind==SettingKind::Toggle,"options":f.options,"value":values[&f.id]})).collect::<Vec<_>>();
-    Ok(json!({"id":pkg.hash,"enabled":enabled(s,pkg),
-    "changed":pkg.shelved.as_ref().is_some_and(|held| held.changed).then_some(CHANGED),"name":m.name,"version":m.version,"folder":m.id,"description":m.description,
+    let fields=m.settings.iter().map(|f|json!({"id":f.id,"name":f.title,"toggle":f.kind==manifest::SettingKind::Toggle,"options":f.options,"value":values[&f.id]})).collect::<Vec<_>>();
+    Ok(json!({"id":plugin.hash,"enabled":state==State::On,
+    "changed":(state==State::Changed).then_some(CHANGED),"name":m.name,"version":m.version,"folder":m.id,"description":m.description,
     "permissions":m.permissions.iter().map(|p|p.label()).collect::<Vec<_>>(),"commands":commands,"fields":fields,"settings":values}))
 }
 
-const CHANGED: &str = "有効にしたあとでファイルが変わりました。もう一度有効にするまで動きません";
-
-fn checked(s: &Store, pkg: &Package, v: &Values) -> Result<Value> {
+fn checked(s: &Store, plugin: &Found, v: &Values) -> Result<Value> {
     let raw: Value = serde_json::from_str(v.get("settings").map_or("", String::as_str))?;
     if let Some(old) = v.get("original") {
         ensure!(
-            describe(s, pkg)?["settings"] == serde_json::from_str::<Value>(old)?,
+            values(s, plugin).map_err(Error::msg)? == serde_json::from_str::<Value>(old)?,
             "設定が変わりました。開き直してください"
         );
     }
-    for f in &pkg.manifest.settings {
+    for f in &plugin.manifest.settings {
         f.check(&raw[&f.id]).map_err(anyhow::Error::msg)?;
     }
-    Ok(pkg.manifest.values(&raw))
-}
-
-fn unpacked(data: &[u8], pkg: &Package) -> Result<Vec<(String, Vec<u8>)>> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(data))?;
-    let entry = zip
-        .file_names()
-        .find(|name| *name == FILE || name.ends_with("/plugin.toml"))
-        .context("plugin.toml がありません")?
-        .to_owned();
-    let toml = read(zip.by_name(&entry)?, 128 * 1024)?;
-    let mut files = vec![(FILE.to_owned(), toml)];
-    for part in parts(&pkg.manifest) {
-        let name = part.trim_start_matches("./").to_owned();
-        ensure!(
-            !name.contains(['\\', ':']) && name.split('/').all(|p| !matches!(p, "" | "." | "..")),
-            "フォルダー内のファイルを指定してください"
-        );
-        let data = pkg.assets.get(&part).unwrap_or(&pkg.wasm).clone();
-        files.push((name, data));
-    }
-    Ok(files)
+    Ok(plugin.manifest.values(&raw))
 }
 
 pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
-    let dir = folder(s)?;
-    let mut all = all(s)?;
-    let shelved = ties();
+    let now = plugins(s)?;
     let mut result = Value::Null;
     let get = |key: &str| v.get(key).map_or("", String::as_str);
     match command {
@@ -276,86 +283,46 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
             } else {
                 read(fs::File::open(root)?, MAX)?
             };
-            let pkg = package(&data)?;
-            ensure!(
-                all.len() < 16
-                    && all.iter().map(|p| p.wasm.len()).sum::<usize>() + pkg.wasm.len()
-                        <= 48 * 1024 * 1024,
-                "空き容量を確保してください"
-            );
-            ensure!(
-                !all.iter().any(|p| p.manifest.id == pkg.manifest.id),
-                "同じ ID のプラグインが登録されています"
-            );
-            if let Some(ties) = &shelved {
-                let files = unpacked(&data, &pkg)?;
-                let id = pkg.manifest.id.clone();
-                ties.change_shelf(s, ShelfChange::Add { id, files })
-                    .map_err(anyhow::Error::msg)?;
-                return manage(s, "list", v);
-            }
-            fs::create_dir_all(&dir)?;
-            let dest = dir.join(format!("{}.zip", pkg.hash));
-            fs::write(dest.with_extension("tmp"), data)?;
-            fs::rename(dest.with_extension("tmp"), dest)?;
-            all.push(pkg);
+            let (manifest, files) = package(&data)?;
+            let id = manifest.id;
+            change(s, ShelfChange::Add { id, files })?;
         }
         "add_folder" | "remove_folder" | "default_folder" => {
-            let ties = shelved.context("この操作はできません。アプリを更新してください")?;
-            let path = get("path").to_owned();
-            let change = match command {
-                "add_folder" => ShelfChange::AddFolder { path },
-                "remove_folder" => ShelfChange::RemoveFolder { path },
-                _ => ShelfChange::DefaultFolder {
-                    on: get("on") == "true",
+            ensure!(
+                ties().is_some(),
+                "この操作はできません。アプリを更新してください"
+            );
+            let path = PathBuf::from(get("path"));
+            change(
+                s,
+                match command {
+                    "add_folder" => ShelfChange::AddFolder { path },
+                    "remove_folder" => ShelfChange::RemoveFolder { path },
+                    _ => ShelfChange::DefaultFolder {
+                        on: get("on") == "true",
+                    },
                 },
-            };
-            ties.change_shelf(s, change).map_err(anyhow::Error::msg)?;
-            return manage(s, "list", v);
+            )?;
         }
         "enable" | "disable" | "remove" | "save" | "run" => {
-            let pkg = all
-                .iter()
-                .find(|p| p.hash == get("id"))
-                .context("プラグインが見つかりません")?;
-            let m = &pkg.manifest;
-            let key = format!("mobile.plugin.{}", pkg.hash);
-            let grant = dir.join(format!("{}.enabled", pkg.hash));
-            let hash = pkg.hash.clone();
-            let change = match command {
+            let plugin = now.by_hash(get("id")).map_err(Error::msg)?;
+            let m = &plugin.manifest;
+            let hash = plugin.hash.clone();
+            let asked = match command {
                 "enable" => Some(ShelfChange::Enable { hash }),
                 "disable" => Some(ShelfChange::Disable { hash }),
                 "remove" => Some(ShelfChange::Remove { hash }),
                 "save" => Some(ShelfChange::Save {
-                    settings: checked(s, pkg, &v)?,
+                    settings: checked(s, plugin, &v)?,
                     hash,
                 }),
                 _ => None,
             };
-            if let Some((ties, change)) = shelved.zip(change) {
-                ties.change_shelf(s, change).map_err(anyhow::Error::msg)?;
-                return manage(s, "list", v);
-            }
-            if command == "enable" {
-                fs::create_dir_all(&dir)?;
-                fs::write(grant, [])?;
-            } else if command == "disable" {
-                if grant.exists() {
-                    fs::remove_file(grant)?;
-                }
-            } else if command == "remove" {
-                ensure!(pkg.hash != "bundled", "同梱のプラグインは削除できません");
-                if grant.exists() {
-                    fs::remove_file(grant)?;
-                }
-                fs::remove_file(dir.join(format!("{}.zip", pkg.hash)))?;
-                s.set_setting(&key, None)?;
-                all.retain(|p| p.hash != get("id"));
-            } else if command == "save" {
-                let settings = checked(s, pkg, &v)?;
-                s.set_setting(&key, Some(&settings.to_string()))?;
+            if let Some(asked) = asked {
+                change(s, asked)?;
             } else {
-                let details = describe(s, pkg)?;
+                now.approved_hash(plugin).map_err(Error::msg)?;
+                let details = describe(s, &now, plugin)?;
                 let export = get("export");
                 let id = get("command");
                 let target = get("target");
@@ -382,7 +349,7 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                         serde_json::from_str(get("args"))?
                     };
                 }
-                let run = |s: &mut Store| pkg.run(s, export, input, false);
+                let run = |s: &mut Store| run(s, plugin, export, input, false);
                 result = if m.allows(Permission::Write) && matches!(export, "command" | "tool") {
                     run(s)?
                 } else {
@@ -392,13 +359,29 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
         }
         _ => bail!("この操作はできません。アプリを更新してください"),
     }
-    let (folders, problems) = match shelf::shelf(s)? {
-        Some(shelf) => (shelf.folders, shelf.problems),
-        None => (json!([]), Vec::new()),
+    let now = plugins(s)?;
+    let folders = match ties() {
+        Some(_) => now.shown_folders(),
+        None => Vec::new(),
     };
-    let packages = all
+    let folders: Vec<_> = folders
         .iter()
-        .map(|p| describe(s, p))
+        .map(|(f, on)| json!({"path":f.path,"from":f.from.code(),"on":on}))
+        .collect();
+    let problems = now.found.problems.iter();
+    let mut problems: Vec<_> = problems
+        .map(|p| format!("{}: {}", p.path.display(), p.text))
+        .collect();
+    if ties().is_none() {
+        let left = folder(s).map(|dir| zips(&dir)).unwrap_or_default();
+        problems.extend(
+            left.iter()
+                .map(|zip| format!("{} を読み込めません", zip.display())),
+        );
+    }
+    let packages = now.found.plugins.iter();
+    let packages = packages
+        .map(|p| describe(s, &now, p))
         .collect::<Result<Vec<_>>>()?;
     let spaces = s
         .workspaces()?
@@ -428,34 +411,8 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
     )
 }
 
-fn folder(s: &Store) -> Result<std::path::PathBuf> {
-    Ok(s.path()
-        .context("プロファイルを開いてください")?
-        .with_extension("plugins"))
-}
-
-fn enabled(s: &Store, pkg: &Package) -> bool {
-    if let Some(held) = &pkg.shelved {
-        return held.enabled;
-    }
-    folder(s).is_ok_and(|dir| dir.join(format!("{}.enabled", pkg.hash)).is_file())
-}
-
-fn active(s: &Store) -> Result<Vec<Package>> {
-    if let Some(shelf) = shelf::shelf(s)? {
-        let on = shelved(shelf)?;
-        return Ok(on.into_iter().filter(|pkg| enabled(s, pkg)).collect());
-    }
-    let Ok(dir) = folder(s) else {
-        return Ok(vec![]);
-    };
-    if !dir.is_dir() {
-        return Ok(vec![]);
-    }
-    Ok(installed(&dir)?
-        .into_iter()
-        .filter(|pkg| enabled(s, pkg))
-        .collect())
+fn folder(s: &Store) -> Option<PathBuf> {
+    Some(s.path()?.with_extension("plugins"))
 }
 
 pub(super) fn columns(s: &mut Store, rows: &mut [Value]) -> Result<Vec<String>> {
@@ -464,10 +421,10 @@ pub(super) fn columns(s: &mut Store, rows: &mut [Value]) -> Result<Vec<String>> 
         return Ok(faults);
     }
     let ids: Vec<Value> = rows.iter().map(|row| row["id"].clone()).collect();
-    for pkg in active(s)? {
-        let name = &pkg.manifest.name;
-        for field in &pkg.manifest.columns {
-            let cells = match cells(s, &pkg, &field.id, &ids) {
+    for plugin in plugins(s)?.active() {
+        let name = &plugin.manifest.name;
+        for field in &plugin.manifest.columns {
+            let cells = match cells(s, plugin, &field.id, &ids) {
                 Ok(cells) => cells,
                 Err(error) => {
                     let title = &field.title;
@@ -494,15 +451,15 @@ pub(super) fn columns(s: &mut Store, rows: &mut [Value]) -> Result<Vec<String>> 
 
 fn cells(
     s: &mut Store,
-    pkg: &Package,
+    plugin: &Found,
     column: &str,
     ids: &[Value],
 ) -> Result<BTreeMap<String, String>> {
-    let settings = describe(s, pkg)?["settings"].clone();
+    let settings = values(s, plugin).map_err(Error::msg)?;
     let mut cells = BTreeMap::new();
     for batch in ids.chunks(48) {
         let input = json!({"column":column,"task_ids":batch,"settings":settings});
-        let out = s.read_only(|s| pkg.run(s, "column", input, false))??;
+        let out = s.read_only(|s| run(s, plugin, "column", input, false))??;
         for id in batch.iter().filter_map(Value::as_str) {
             if let Some(cell) = out["values"][id].as_str().filter(|c| !c.is_empty()) {
                 ensure!(
@@ -516,9 +473,9 @@ fn cells(
     Ok(cells)
 }
 
-fn field(s: &mut Store, pkg: &Package, field: &str, id: &str, settings: &Value) -> Result<String> {
+fn field(s: &mut Store, plugin: &Found, field: &str, id: &str, settings: &Value) -> Result<String> {
     let input = json!({"field":field,"task_id":id,"settings":settings});
-    let out = s.read_only(|s| pkg.run(s, "field", input, false))??;
+    let out = s.read_only(|s| run(s, plugin, "field", input, false))??;
     let markdown = out["markdown"].as_str().unwrap_or_default();
     ensure!(
         markdown.chars().count() <= 100_000,
@@ -529,13 +486,14 @@ fn field(s: &mut Store, pkg: &Package, field: &str, id: &str, settings: &Value) 
 
 pub(super) fn details(s: &mut Store, kind: &str, id: &str) -> Result<Value> {
     let mut sections = vec![];
-    for pkg in active(s)? {
-        let m = &pkg.manifest;
-        let info = describe(s, &pkg)?;
+    let now = plugins(s)?;
+    for plugin in now.active() {
+        let m = &plugin.manifest;
+        let info = describe(s, &now, plugin)?;
         let mut fields = vec![];
         if kind == "task" {
             for part in &m.fields {
-                let shown = match field(s, &pkg, &part.id, id, &info["settings"]) {
+                let shown = match field(s, plugin, &part.id, id, &info["settings"]) {
                     Ok(markdown) if markdown.is_empty() => continue,
                     Ok(markdown) => json!({"id":part.id,"name":part.title,"markdown":markdown}),
                     Err(error) => {
@@ -554,7 +512,7 @@ pub(super) fn details(s: &mut Store, kind: &str, id: &str) -> Result<Value> {
             .filter(|c| c["on"] == kind && c["export"] == "command")
             .collect::<Vec<_>>();
         if !fields.is_empty() || !actions.is_empty() {
-            sections.push(json!({"id":pkg.hash,"name":m.name,"permissions":info["permissions"],"fields":fields,"actions":actions}));
+            sections.push(json!({"id":plugin.hash,"name":m.name,"permissions":info["permissions"],"fields":fields,"actions":actions}));
         }
     }
     Ok(json!(sections))
@@ -569,31 +527,24 @@ pub(super) fn write_tools(s: &Store) -> Result<Vec<Value>> {
 }
 
 fn tool_list(s: &Store, writable: Option<bool>) -> Result<Vec<Value>> {
-    let mut tools = vec![];
-    for pkg in active(s)? {
-        let m = &pkg.manifest;
-        if writable.is_some_and(|flag| flag != m.allows(Permission::Write)) {
-            continue;
-        }
-        for t in &m.tools {
-            tools.push(json!({"name":crate::manifest::tool_name(&m.id,&t.name),"description":t.description,"inputSchema":t.input}));
-        }
-    }
-    Ok(tools)
+    let tools = plugins(s)?.tools();
+    let tools = tools
+        .iter()
+        .filter(|tool| writable.is_none_or(|flag| flag == tool.writes));
+    Ok(tools.map(OfferedTool::mcp).collect())
 }
 
 pub(super) fn invoke(s: &mut Store, name: &str, args: &Value, read_only: bool) -> Result<Value> {
-    let (id, name) =
-        crate::manifest::split_tool_name(name).context("ツール名を確認してください")?;
-    let pkg = active(s)?
-        .into_iter()
-        .find(|p| p.manifest.id == id && p.manifest.tools.iter().any(|t| t.name == name))
-        .context("プラグインが有効ではありません")?;
-    let m = &pkg.manifest;
-    let write = m.allows(Permission::Write);
+    let now = plugins(s)?;
+    let (plugin, tool) = now
+        .tool(name)
+        .with_context(|| format!("{name} というツールはありません"))?;
+    now.approved_hash(plugin).map_err(Error::msg)?;
+    let write = plugin.manifest.allows(Permission::Write);
     ensure!(!read_only || !write, "読み取り専用です");
-    let input = json!({"tool":name,"args":args,"settings":describe(s,&pkg)?["settings"]});
-    let run = |s: &mut Store| pkg.run(s, "tool", input, read_only);
+    let settings = values(s, plugin).map_err(Error::msg)?;
+    let input = json!({"tool":tool,"args":args,"settings":settings});
+    let run = |s: &mut Store| run(s, plugin, "tool", input, read_only);
     if write {
         run(s)
     } else {
@@ -602,76 +553,44 @@ pub(super) fn invoke(s: &mut Store, name: &str, args: &Value, read_only: bool) -
 }
 
 pub(super) fn tool_label(s: &Store, name: &str) -> Option<String> {
-    let (id, tool) = crate::manifest::split_tool_name(name)?;
-    let found = active(s).ok()?.into_iter().find(|p| p.manifest.id == id)?;
-    Some(format!("プラグイン「{}」: {tool}", found.manifest.name))
+    plugins(s).ok()?.tool_label(name)
 }
 
-fn chosen(s: &Store, args: &Value) -> Result<Package> {
+fn chosen<'a>(plugins: &'a Plugins, args: &Value) -> Result<&'a Found> {
     let id = args["plugin_id"].as_str().context("plugin_id が必要です")?;
-    let mut all = all(s)?.into_iter();
-    all.find(|pkg| pkg.manifest.id == id)
+    plugins
+        .plugin(id)
         .with_context(|| format!("プラグイン {id} が見つかりません"))
 }
 
 pub(super) fn listed(s: &Store) -> Result<Value> {
-    let mut list = Vec::new();
-    for pkg in all(s)? {
-        let m = &pkg.manifest;
-        let values = &describe(s, &pkg)?["settings"];
-        let state = match &pkg.shelved {
-            Some(held) if held.changed => "changed",
-            _ if enabled(s, &pkg) => "on",
-            _ => "off",
-        };
-        let parts = |rows: Vec<(&String, &String)>| -> Value {
-            rows.into_iter()
-                .map(|(id, title)| json!({"id":id,"title":title}))
-                .collect()
-        };
-        list.push(json!({
-            "id":m.id,"name":m.name,"version":m.version,"description":m.description,"state":state,
-            "permissions":m.permissions.iter().map(|p| p.code()).collect::<Vec<_>>(),
-            "commands":m.commands.iter().map(|c| json!({
-                "id":c.id,"title":c.title,"on":if c.on == Place::Task { "task" } else { "workspace" }
-            })).collect::<Vec<_>>(),
-            "settings":m.settings.iter().map(|f| json!({
-                "id":f.id,"title":f.title,"type":kind(f.kind),"options":f.options,"value":values[&f.id]
-            })).collect::<Vec<_>>(),
-            "fields":parts(m.fields.iter().map(|f| (&f.id, &f.title)).collect()),
-            "columns":parts(m.columns.iter().map(|c| (&c.id, &c.title)).collect()),
-            "tools":m.tools.iter().map(|t| crate::manifest::tool_name(&m.id, &t.name)).collect::<Vec<_>>(),
-        }));
+    let mut listed = plugins(s)?.listed(s);
+    for (key, sound) in [("styles", false), ("sounds", true)] {
+        let choices = crate::studio::choices(s, sound)?.into_iter();
+        listed[key] = choices
+            .map(|(id, title)| json!({"id":id,"title":title}))
+            .collect();
     }
-    let problems = shelf::shelf(s)?.map(|shelf| shelf.problems);
-    Ok(json!({"plugins":list,"problems":problems.unwrap_or_default()}))
-}
-
-fn kind(kind: SettingKind) -> &'static str {
-    match kind {
-        SettingKind::Text => "text",
-        SettingKind::Toggle => "toggle",
-        SettingKind::Select => "select",
-    }
+    Ok(listed)
 }
 
 pub(super) fn command(s: &mut Store, args: &Value) -> Result<Value> {
-    let pkg = chosen(s, args)?;
-    ensure!(enabled(s, &pkg), "プラグインが有効ではありません");
+    let now = plugins(s)?;
+    let plugin = chosen(&now, args)?;
     let id = args["command_id"]
         .as_str()
         .context("command_id が必要です")?;
-    let mut commands = pkg.manifest.commands.iter();
+    let mut commands = plugin.manifest.commands.iter();
     let found = commands.find(|c| c.id == id);
     let on = match found.context("操作が見つかりません")?.on {
-        Place::Task => "task_id",
-        Place::Workspace => "workspace_id",
+        manifest::Place::Task => "task_id",
+        manifest::Place::Workspace => "workspace_id",
     };
     let target = args[on]
         .as_str()
         .with_context(|| format!("{on} が必要です"))?;
     let values = [
-        ("id", &*pkg.hash),
+        ("id", &*plugin.hash),
         ("command", id),
         ("export", "command"),
         ("target", target),
@@ -685,7 +604,7 @@ pub(super) fn switch(s: &mut Store, args: &Value) -> Result<Value> {
     let on = args["enabled"]
         .as_bool()
         .context("enabled（true か false）が必要です")?;
-    let hash = chosen(s, args)?.hash;
+    let hash = chosen(&plugins(s)?, args)?.hash.clone();
     if on {
         return Ok(json!({"approval_shown":true,"go":{"go":"approve_plugin","id":hash}}));
     }
@@ -694,35 +613,65 @@ pub(super) fn switch(s: &mut Store, args: &Value) -> Result<Value> {
 }
 
 pub(super) fn set(s: &mut Store, args: &Value) -> Result<Value> {
-    let pkg = chosen(s, args)?;
+    let now = plugins(s)?;
+    let plugin = chosen(&now, args)?;
     let id = args["setting_id"]
         .as_str()
         .context("setting_id が必要です")?;
-    let mut fields = pkg.manifest.settings.iter();
+    let mut fields = plugin.manifest.settings.iter();
     let field = fields.find(|f| f.id == id);
     let field = field.with_context(|| format!("設定の項目 {id} はありません"))?;
     let mut value = args.get("value").cloned().context("value が必要です")?;
-    if field.kind == SettingKind::Toggle {
+    if field.kind == manifest::SettingKind::Toggle {
         value = match value.as_str() {
             Some("true") => json!(true),
             Some("false") => json!(false),
             _ => value,
         };
     }
-    let mut settings = describe(s, &pkg)?["settings"].clone();
-    settings[id] = value;
-    let values = [("id", pkg.hash.clone()), ("settings", settings.to_string())];
-    manage(
-        s,
-        "save",
-        Values::from(values.map(|(key, value)| (key.to_owned(), value))),
-    )?;
+    shelf::set_value(s, plugin, id, value).map_err(Error::msg)?;
     listed(s)
 }
 
 #[cfg(test)]
 mod folder_tests {
     use super::*;
+
+    fn kept(s: &Store) -> String {
+        plugins(s).unwrap().plugin("q7xk2mvp").unwrap().hash.clone()
+    }
+
+    #[test]
+    fn plugins_kept_as_zips_move_to_folders_with_their_state_and_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = dir.path().join("made");
+        fs::create_dir(&made).unwrap();
+        let body = include_str!("../../../examples/plugins/task-markdown/plugin.toml")
+            .replace("id = \"task-markdown\"", "id = \"q7xk2mvp\"");
+        fs::write(made.join(FILE), body).unwrap();
+        fs::write(made.join("plugin.wasm"), b"\0asm").unwrap();
+        let mut s = Store::open(dir.path().join("k3vn8rtc")).unwrap();
+        let shelf = folder(&s).unwrap();
+        fs::create_dir(&shelf).unwrap();
+        fs::write(shelf.join("h3nd8wzr.zip"), from_folder(&made).unwrap()).unwrap();
+        for name in ["h3nd8wzr", "bundled"] {
+            fs::write(shelf.join(format!("{name}.enabled")), []).unwrap();
+            let key = format!("mobile.plugin.{name}");
+            s.set_setting(&key, Some(r#"{"due":false}"#)).unwrap();
+        }
+        unpack_zips(&mut s);
+        let now = plugins(&s).unwrap();
+        assert_eq!(now.active().count(), 2);
+        for plugin in now.active() {
+            assert_eq!(values(&s, plugin).unwrap()["due"], false);
+        }
+        assert!(zips(&shelf).is_empty());
+        let hash = kept(&s);
+        change(&mut s, ShelfChange::Remove { hash }).unwrap();
+        unpack_zips(&mut s);
+        assert_eq!(plugins(&s).unwrap().active().count(), 1);
+    }
+
     #[test]
     fn folder_import_takes_only_the_module_and_manifest_and_starts_disabled() {
         let dir = tempfile::tempdir().unwrap();
@@ -739,10 +688,10 @@ mod folder_tests {
         let data = from_folder(root).unwrap();
         assert_eq!(zip::ZipArchive::new(Cursor::new(&data)).unwrap().len(), 2);
         let mut s = Store::open(root.join("t5vgx")).unwrap();
-        let pack = package(&data).unwrap();
         let values = Values::from([("path".into(), root.display().to_string())]);
         manage(&mut s, "install", values.clone()).unwrap();
-        assert!(!enabled(&s, &pack));
+        let now = plugins(&s).unwrap();
+        assert_eq!(now.state(now.plugin("j4uaqv").unwrap()), State::Off);
         assert!(manage(&mut s, "install", values).is_err());
         assert!(selected_file(root, "../v9cd", MAX).is_err());
         #[cfg(unix)]
@@ -767,7 +716,6 @@ mod folder_tests {
             include_bytes!("../../../examples/plugins/task-markdown/plugin.wasm"),
         )
         .unwrap();
-        let pack = package(&from_folder(root).unwrap()).unwrap();
         let mut s = Store::open(root.join("k3vn8rtc")).unwrap();
         let task = s.add_task_in(None, "吾輩は猫である").unwrap();
         s.create_task(
@@ -780,7 +728,7 @@ mod folder_tests {
         .unwrap();
         let path = Values::from([("path".into(), root.display().to_string())]);
         manage(&mut s, "install", path).unwrap();
-        let id = Values::from([("id".into(), pack.hash.clone())]);
+        let id = Values::from([("id".into(), kept(&s))]);
         manage(&mut s, "enable", id).unwrap();
         let sections = details(&mut s, "task", &task.id).unwrap();
         assert_eq!(sections.as_array().unwrap().len(), 1, "{sections}");
@@ -801,7 +749,6 @@ mod folder_tests {
             .map(|name| format!(r#"(func (export "{name}") (result i32) unreachable)"#));
         let wasm = wat::parse_str(format!("(module {})", calls.concat())).unwrap();
         fs::write(broken.join("plugin.wasm"), wasm).unwrap();
-        let hash = package(&from_folder(&broken).unwrap()).unwrap().hash;
         let mut s = Store::open(dir.path().join("k3vn8rtc")).unwrap();
         let task = s.add_task_in(None, "吾輩は猫である").unwrap();
         s.create_task(
@@ -814,6 +761,7 @@ mod folder_tests {
         .unwrap();
         let path = Values::from([("path".into(), broken.display().to_string())]);
         manage(&mut s, "install", path).unwrap();
+        let hash = kept(&s);
         for id in [hash.clone(), "bundled".into()] {
             manage(&mut s, "enable", Values::from([("id".into(), id)])).unwrap();
         }
