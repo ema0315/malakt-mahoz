@@ -5814,10 +5814,7 @@ fn a_task_being_named_is_arranged_after_the_ai_used_a_tool(cx: &mut TestAppConte
     click(cx, window, "nav-all");
     cx.run_until_parked();
     click(cx, window, "new-task-open");
-    for _ in 0..20 {
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    keep_looking(Duration::from_millis(200), || cx.run_until_parked());
     cx.update(|cx| assert!(view.read(cx).naming_task.is_some()));
 
     world.tool("t1", "create_task", json!({"title": "たそうだこ"}));
@@ -5835,10 +5832,7 @@ fn a_task_being_named_is_arranged_after_the_ai_used_a_tool(cx: &mut TestAppConte
 
     world.reply(text_reply("間中で一番獰悪な種。"));
     input_and_press(cx, window, "食うという話で", "enter");
-    for _ in 0..50 {
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    keep_looking(Duration::from_millis(500), || cx.run_until_parked());
     wait(cx, "AI まだ無いどこ", |s| !s.busy);
     let sent = world.sent();
     assert_eq!(sent.len(), before + 1, "段恐ろしいとも思わなかっ");
@@ -12139,12 +12133,12 @@ fn resume_info_is_noted_as_soon_as_an_agent_starts(cx: &mut TestAppContext) {
 fn quitting_kills_the_agents_of_background_chats(cx: &mut TestAppContext) {
     let world = start(cx);
     let dir = tempfile::tempdir().unwrap();
-    let (chat, log) = two_agents_running(cx, &world, dir.path(), "2");
+    let (chat, log) = two_agents_running(cx, &world, dir.path(), "1");
     session(cx).update(cx, |s, cx| s.clear(cx));
     cx.run_until_parked();
     assert!(read(cx, |s| s.chat_running(&chat)));
     cx.update(ai::kill_all);
-    std::thread::sleep(Duration::from_millis(2500));
+    std::thread::sleep(Duration::from_millis(2000));
     cx.run_until_parked();
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "start\nstart\n");
 }
@@ -16682,8 +16676,9 @@ fn wait_ticking(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> boo
         if read(cx, &f) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(5));
-        cx.executor().advance_clock(Duration::from_millis(100));
+        let slept = sleep_and_measure(Duration::from_millis(5));
+        let passed = (slept * 20).clamp(Duration::from_millis(100), Duration::from_millis(500));
+        cx.executor().advance_clock(passed);
     }
     panic!("輩は猫である名前はまだ無: {what}");
 }

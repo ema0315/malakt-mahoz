@@ -1,4 +1,5 @@
 import EventKit
+import QuickLook
 import SwiftUI
 import UIKit
 import WebKit
@@ -484,7 +485,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("sort page", sortPage), ("earlier pins", earlierPins), ("every stop", everyStop), ("dock window", dockWindow), ("dock choices", dockChoices), ("dock home off", dockHomeOff),
             ("pinned rows", pinnedRows), ("pin taken off", pinOff), ("bots all pinned", pinnedAll),
             ("detail top", detailTop), ("detail middle", detailMiddle), ("detail end", detailEnd), ("detail status", detailStatus), ("detail due", detailDue), ("detail history", detailHistory),
-            ("undo bot", undoBot), ("undo file", undoFile), ("open picture", openPicture), ("undo by the menu", { [self] in try await undoStatus { m.headerMenu(.zero) } }),
+            ("undo bot", undoBot), ("undo file", undoFile), ("open picture", openPicture), ("open file by its link", openLinkedFile), ("undo by the menu", { [self] in try await undoStatus { m.headerMenu(.zero) } }),
             ("undo by the key", { [self] in try await undoStatus { m.shortcut("元に戻す") } }), ("rows upside down", rowsTurned), ("pick every row", pickAll), ("redo", redo),
             ("notice page", noticePage), ("notice row", noticeRow), ("pressed notification", noticePressed), ("notification behind the lock", noticeLocked),
             ("timer", { [self] in try await clockPage("timer", "running") }), ("pomodoro", { [self] in try await clockPage("pomodoro", "active") }), ("worked time", clockTip), ("clock sounds", clockSounds), ("music that is not there", musicAbsent),
@@ -985,6 +986,26 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("sheet of the picture closed") { window.rootViewController?.presentedViewController == nil }
         await tap("file-delete:m5r8xc.png")
         await wait("deleted picture") { await sheet(late).rows("files").map(\.selfID) == [file] }
+    }
+
+    private func openLinkedFile() async throws {
+        let file = try await attach(Data(second.utf8), "g3k4v.txt")
+        try await act("comment", ["id": late, "body": "[g3k4v.txt](malakt-mahoz://attachment/\(file))", "review": false])
+        await openTask(late)
+        func link() -> ProseView? { views(window).compactMap { $0 as? ProseView }.last { $0.accessibilityLabel == "g3k4v.txt" } }
+        await wait("link to a file") { link() != nil }
+        guard let link = link() else { return }
+        if !reachable(link) { reveal(link) }
+        await settle()
+        check(reachable(link), "link to a file in sight")
+        check(link.picked(CGPoint(x: min(link.bounds.midX, 20), y: link.bounds.midY)), "press on the link to a file")
+        await wait("file opened by its link") { window.rootViewController?.presentedViewController is QLPreviewController }
+        let page = window.rootViewController?.presentedViewController as? QLPreviewController
+        let shown = page.flatMap { $0.dataSource?.previewController($0, previewItemAt: 0) as? URL }
+        check(shown?.lastPathComponent == "g3k4v.txt", "name of the opened file")
+        check(shown.flatMap { try? Data(contentsOf: $0) } == Data(second.utf8), "text of the opened file")
+        window.rootViewController?.dismiss(animated: false)
+        await wait("opened file closed") { window.rootViewController?.presentedViewController == nil }
     }
 
     private func undoStatus(_ again: () -> Void) async throws {

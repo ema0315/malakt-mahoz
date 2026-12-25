@@ -997,7 +997,7 @@ mod tests {
 
     #[test]
     fn large_images_are_shrunk_to_the_long_edge() {
-        let prepared = prepare("big.png", png(3000, 1000, false)).unwrap();
+        let prepared = prepare("big.png", png(3000, 100, false)).unwrap();
         assert_eq!(prepared.kind, Kind::Image);
         let (w, h) = image::ImageReader::new(Cursor::new(&prepared.bytes))
             .with_guessed_format()
@@ -1005,8 +1005,8 @@ mod tests {
             .into_dimensions()
             .unwrap();
         assert_eq!(w, IMAGE_EDGE);
-        assert!(h < 1000);
-        assert!(prepared.note.unwrap().contains("3000×1000"));
+        assert!(h < 100);
+        assert!(prepared.note.unwrap().contains("3000×100 "));
     }
 
     #[test]
