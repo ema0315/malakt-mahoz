@@ -5901,7 +5901,7 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
 
     let shared = session(cx);
     let thread = cx
-        .update(|cx| shared.update(cx, |s, cx| s.thread_guest(of, None, String::new(), cx)))
+        .update(|cx| shared.update(cx, |s, cx| s.thread_guest(of, None, cx)))
         .unwrap();
     let items = cx.update(|cx| thread.read(cx).items.clone());
     assert!(items.contains(&Item::Assistant("ぷうわ 200 した所。".into())));
