@@ -244,7 +244,10 @@ private fun Prop(m: Mobile, window: Window, task: JSONObject, prop: JSONObject) 
                     Select(prop.text("text"), Modifier.spill(s(3)), "p-${prop.text("id")}", prop.text("name"), prop.text("icon"), true, open = menu)
                     if (!prop.isNull("note")) Quiet(prop.text("note"))
                 }
-                "words" -> Inline(prop.text("text"), "未設定", "p-${prop.text("id")}") { m.act("repeat_ai", "id" to id, "text" to it) }
+                "words" -> Line(gap = s(1)) {
+                    Box(Modifier.weight(1f, fill = false)) { Inline(prop.text("text"), "未設定", "p-${prop.text("id")}") { m.act("repeat_ai", "id" to id, "text" to it) } }
+                    if (prop.text("text").isNotEmpty()) RemoveX("AI への指示を外す", "p-${prop.text("id")}-remove") { m.act("repeat_ai", "id" to id, "text" to "") }
+                }
                 "percent" -> Wrap(gap = s(1.5f)) {
                     val value = prop.optInt("value")
                     Line(Modifier.padding(end = s(1))) {
@@ -255,7 +258,10 @@ private fun Prop(m: Mobile, window: Window, task: JSONObject, prop: JSONObject) 
                     for (at in 0 until choices.length()) Chip("${choices.getInt(at)}%", choices.getInt(at) == value, tag = "p-percent:${choices.getInt(at)}") { m.act("percent", "id" to id, "value" to choices.getInt(at)) }
                     val state = m.handed(id)
                     val tracked = if (m.mirrored) state.text("tracked") else task.text("tracked")
-                    if (state.optBoolean("busy") && state.text("kind") == "track") Spinner(rem(.875f))
+                    if (state.optBoolean("busy") && state.text("kind") == "track") Line {
+                        Spinner(rem(.875f))
+                        Shimmer("AI がコメントから更新中")
+                    }
                     else if (tracked.isNotEmpty()) Btn(icon = "undo-2", fill = Fill.Ghost, size = Big.S, tip = "AI の更新（$tracked）を元に戻す", tag = "tracked-undo") { m.hand("undo", id) }
                 }
                 "estimate" -> Cell("p-estimate", { m.pickEstimate(it, id, prop.text("text")) }) {

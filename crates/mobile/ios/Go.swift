@@ -43,7 +43,7 @@ extension Mobile {
         rows.map { row in
             Choice(
                 row.text("name"), row.text("icon"), row.has("checked") ? row.flag("checked") : nil, kind: row.text("kind"),
-                danger: row.text("name") == "削除", menu: row.has("menu") ? choices(row.rows("menu"), set) : nil
+                tint: row.text("tint").isEmpty ? nil : hex(row.text("tint")), danger: row.text("name") == "削除", menu: row.has("menu") ? choices(row.rows("menu"), set) : nil
             ) { [self] in
                 if let next = row.maybe("act") { act(next) { [self] done in made(next.text("act"), done) } }
                 if let next = row.maybe("go") { go(next) }
@@ -78,6 +78,11 @@ extension Mobile {
         case "rules": automation("rule", to.text("workspace"))
         case "routines": automation("routine", to.text("workspace"))
         case "schedules": automation("schedule", to.text("workspace"))
+        case "carry":
+            window.menu = false
+            let own = window.place.kind == "bot" ? window.place.id : base.text("mainBotId")
+            if window.place.kind != "bot" { openChat(own) }
+            carry(to.text("text"), own)
         case "chat": openChat(to.text("bot"), id, to.text("workspace"))
         case "bot": if to.flag("here") { window.swap(Place("bot", id)) } else { window.go(Place("bot", id)) }
         case "bot_settings":
