@@ -12970,9 +12970,7 @@ fn keeps_services_without_settings_below_and_opens_their_settings_here(
     for _ in 0..200 {
         cx.run_until_parked();
         on.run_until_parked();
-        if rows(&mut on, "")
-            .iter()
-            .any(|row| *row == Entry::Service(Provider::OpenAi))
+        if rows(&mut on, "").contains(&Entry::Service(Provider::OpenAi))
             && rows(&mut on, "openai").first() == Some(&unset)
         {
             break;
