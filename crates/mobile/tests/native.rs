@@ -754,19 +754,31 @@ fn edit_preview_compose_restore_and_export_artifacts_offline() {
     );
     let now = send(&mut m, json!({"action":"page_open","id":parent}));
     assert_ne!(shown["host"], now["host"]);
+    let stamp = |m: &mut Client| {
+        send(m, json!({"action":"edit","kind":"artifact","id":parent}))["values"]["stamp"].clone()
+    };
     for (n, body) in [(3, "<b>名前はまだ無い。</b>"), (2, "# 吾輩は猫である。")] {
-        send(
-            &mut m,
-            json!({
-                "action":"restore","id":parent,"n":format!("{id}:{n}"),"stamp":form["values"]["stamp"]
-            }),
-        );
+        let seen = stamp(&mut m);
+        let back = json!({
+            "action":"restore","id":parent,"n":format!("{id}:{n}"),"stamp":seen
+        });
+        send(&mut m, back.clone());
         assert_eq!(edit(&mut m)["body"], body);
+        let between = json!({"format":"markdown","body":"どこで生れたか"});
+        save(&mut m, "artifact", Some(&id), between);
+        let mut late = back.clone();
+        late["op"] = json!("native");
+        assert!(m.call(&late.to_string()).contains("版が変わりました"));
+        assert_eq!(edit(&mut m)["body"], "どこで生れたか");
+        let mut again = back;
+        again["stamp"] = stamp(&mut m);
+        send(&mut m, again);
     }
     let zip = root.path().join("rpa4w7.zip");
+    let last = stamp(&mut m);
     send(
         &mut m,
-        json!({"action":"bundle","id":parent,"path":zip,"stamp":form["values"]["stamp"]}),
+        json!({"action":"bundle","id":parent,"path":zip,"stamp":last}),
     );
     let made = view(&mut m, json!({"view":"artifacts"}));
     assert_eq!(made["rows"].as_array().unwrap().len(), 2);
