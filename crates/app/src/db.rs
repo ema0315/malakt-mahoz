@@ -637,8 +637,12 @@ mod tests {
             .set_setting(malakt_core::handover::AWAY, Some(&away))
             .unwrap();
         store.follow_holder().unwrap();
-        store.set_setting(LENT, Some("1")).unwrap();
         cx.update(|cx| crate::init(store, cx));
+        cx.update(|cx| {
+            super::shared(cx).update(cx, |db, _| {
+                db.store.set_setting(LENT, Some("1")).unwrap();
+            })
+        });
         cx.update(super::watch);
         cx.run_until_parked();
         let notified = std::rc::Rc::new(std::cell::Cell::new(0));
