@@ -54,6 +54,7 @@ struct ClockDress {
 @MainActor enum Chime {
     private(set) static var players: [String: AVAudioPlayer] = [:]
     private static var rung = Set<String>()
+    private static var turns: [String: Int] = [:]
 
     static func heard(_ m: Mobile, _ state: Record) {
         for chime in state.rows("chimes") where rung.insert(chime.selfID).inserted { ring(m, chime) }
@@ -64,18 +65,34 @@ struct ClockDress {
             let owner = sound.text("owner")
             let ask = native("clock_sound", ["owner": owner, "field": sound.text("field")])
             let data = try await m.copied(ask) { file, _ in try Data(contentsOf: file) }
-            try AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
-            let next = try AVAudioPlayer(data: data)
-            players[owner]?.stop()
+            let turn = turns[owner, default: 0] + 1
+            turns[owner] = turn
+            let next = try await started(data)
+            guard turns[owner] == turn else { return stop(next) }
+            if let last = players[owner] { stop(last) }
             players[owner] = next
-            next.play()
             try await Task.sleep(nanoseconds: 10_000_000_000)
             if players[owner] === next {
-                next.stop()
                 players[owner] = nil
+                stop(next)
             }
         }
     }
+
+    private static func started(_ data: Data) async throws -> AVAudioPlayer {
+        try await withCheckedThrowingContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
+                    let next = try AVAudioPlayer(data: data)
+                    next.play()
+                    done.resume(returning: next)
+                } catch { done.resume(throwing: error) }
+            }
+        }
+    }
+
+    private static func stop(_ player: AVAudioPlayer) { DispatchQueue.global(qos: .userInitiated).async { player.stop() } }
 }
 
 struct Moment {

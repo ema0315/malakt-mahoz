@@ -565,7 +565,7 @@ private let turnLimit = 120
             ("settings pages", settingsPages), ("settings scroll", settingsScroll), ("settings search", settingsSearch),
             ("saved theme", themeSaved), ("scene", scenePage), ("text zoom", textZoom),
             ("smaller text", { [self] in try await zoomStep("縮小", "110") }), ("fonts", fonts), ("larger text", { [self] in try await zoomStep("拡大", "125") }),
-            ("key name", keyName), ("key hours", keyHours), ("key expiry", keyExpiry), ("key days", keyDays), ("key revoked", keyRevoked), ("keyless rule", keylessRule),
+            ("key name", keyName), ("key name put back", keyNamePutBack), ("key hours", keyHours), ("key expiry", keyExpiry), ("key days", keyDays), ("key revoked", keyRevoked), ("keyless rule", keylessRule),
             ("changed key", keyChanged), ("keys to go", keyGoes),
             ("tab choices", tabChoices), ("new tab", tabNew), ("menu pull", tabPulls), ("tab name", tabNames), ("restored tabs", tabsRestored),
             ("short pull of a picked list", pullPicked), ("short pull", pullShort), ("pull back", pullBack), ("flick forward", pullFlick), ("flick cancels", pullCancelled),
@@ -1314,6 +1314,19 @@ private let turnLimit = 120
         await wait("name still to write") { field("key-name-input")?.isFirstResponder == true }
         await enter("key-name-input", "x4jm8w", done: true)
         await wait("name of the key") { await access("keys").first?.text("name") == "x4jm8w" }
+    }
+
+    private func keyNamePutBack() async throws {
+        m.settings("AccessKeys")
+        await tap("key-add")
+        await wait("name to write") { field("key-name-input")?.isFirstResponder == true }
+        guard let view = field("key-name-input"), let parent = view.superview else { return flaw("name to put back") }
+        view.removeFromSuperview()
+        parent.addSubview(view)
+        await pause(0.2)
+        check(field("key-name-input") != nil, "name still to write after it was put back")
+        await enter("key-name-input", "x4jm8w", done: true)
+        await wait("name of the key put back") { await access("keys").first?.text("name") == "x4jm8w" }
     }
 
     private func keyHours() async throws {
