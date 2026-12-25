@@ -542,7 +542,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
             asks = news.optJSONObject("asks")
             reacted = news.strings("reacted")
             writing = news.text("text")
-            if (home == m.profile) move(news.rows("goes"))
+            if (home == m.profile) show(news.rows("goes"))
             offer()
         }
     }
@@ -591,6 +591,12 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     }
 
     private fun home() = m.windows.firstOrNull { window -> m.talks.any { (key, talk) -> talk === this && key.startsWith("${window.key}.") } }
+
+    private suspend fun show(goes: List<JSONObject>) {
+        if (goes.none { it.optLong("n") > (m.shownMoves[id] ?: 0) }) return
+        try { m.load() } catch (_: IllegalStateException) {}
+        if (home == m.profile) move(goes)
+    }
 
     private fun move(goes: List<JSONObject>) {
         for (to in goes) {

@@ -39,6 +39,7 @@ private struct Promo: View {
                     m.layers.close(layer)
                     Seat(m: m).service("local")
                     m.openChat("")
+                    Seat(m: m, talk: m.talk(m.base.text("mainBotId"))).service("local")
                 }
                 Btn("bots を開く", "bot", fill: .primary, tag: "ai-promo-open") {
                     m.layers.close(layer)

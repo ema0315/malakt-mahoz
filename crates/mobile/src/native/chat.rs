@@ -1275,14 +1275,85 @@ mod tests {
     }
 
     #[test]
+    fn a_message_in_its_own_thread_keeps_the_workspace_and_the_service() {
+        let (dir, mut s, mut chat, mut values) = talking("吾輩は猫である。");
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let space = s.create_workspace(None, "t4hz9w").unwrap().id;
+        s.create_ai_skill(Some(&space), "j8kx5h", "m5zg7q").unwrap();
+        chat["workspace"] = json!(space);
+        values.insert("policy".into(), "true".into());
+        let gates = [(); 2].map(|()| Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let shut = gates.clone();
+        host::played(&dir.path().join("h2m9xw"), move |_, body| {
+            let system = body["messages"][0]["content"].as_str().unwrap();
+            if system == route::PROMPT {
+                return Ok("NEW".into());
+            }
+            assert!(system.contains("j8kx5h"), "{system}");
+            let own = last_said(body).contains("名前はまだ無い。");
+            while !shut[usize::from(own)].load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let said = ["書生という人間", "とんと見当がつかぬ"];
+            Ok(said[usize::from(own)].into())
+        });
+        let run = sent_from_a_screen(&dir, &chat, values);
+        until(&id, |news| news["running"] == true);
+        steer(&id, "m9z4q", "名前はまだ無い。", &Value::Null).unwrap();
+        until(&id, |news| news["apart"] == json!([1]));
+        gates[0].store(true, Ordering::SeqCst);
+        assert!(run.join().unwrap()["failed"].is_null());
+        let own = host::branch(&id, 1).unwrap();
+        gates[1].store(true, Ordering::SeqCst);
+        until(&own, |news| news["running"] == false);
+        let bot = chat["bot"].as_str().unwrap();
+        let items = history(&s_of(&dir), &own, bot).unwrap();
+        assert_eq!(items.last().unwrap()["t"], "とんと見当がつかぬ");
+    }
+
+    #[test]
+    fn a_thread_saved_without_the_talk_before_it_is_told_it_when_it_goes_on() {
+        let (dir, mut s, chat, mut values) = talking("吾輩は猫である。");
+        let bot = chat["bot"].as_str().unwrap().to_owned();
+        let chat = respond(&mut s, chat, values.clone(), |_, _| {
+            Ok("名前はまだ無い。".into())
+        })
+        .unwrap();
+        let mut thread = open(&s, &bot, None, None, None).unwrap();
+        thread["thread"] = json!({"chat": chat["id"], "at": 1});
+        values.insert("message".into(), "どこで生れたか".into());
+        let thread = respond(&mut s, thread, values.clone(), |_, _| {
+            Ok("とんと見当がつかぬ".into())
+        })
+        .unwrap();
+        host::played(&dir.path().join("h2m9xw"), |_, body| {
+            let system = body["messages"][0]["content"].as_str().unwrap();
+            assert!(
+                system.contains("スレッドの元の発言:\nあなた: 名前はまだ無い。"),
+                "{system}"
+            );
+            Ok("書生という人間".into())
+        });
+        values.insert("message".into(), "薄暗い".into());
+        let done = sent_from_a_screen(&dir, &thread, values).join().unwrap();
+        assert_eq!(kinds(&done).last().unwrap().1, "書生という人間");
+    }
+
+    #[test]
     fn a_message_in_its_own_thread_comes_back_to_the_chat() {
         let (dir, s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();
         let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let open_gate = gate.clone();
+        let (asked, later) = std::sync::mpsc::channel();
+        let asked = std::sync::Mutex::new(asked);
         host::played(&dir.path().join("h2m9xw"), move |_, body| {
             if body["messages"][0]["content"] == route::PROMPT {
                 return Ok("NEW".into());
+            }
+            if open_gate.load(Ordering::SeqCst) {
+                let sent = body["messages"].to_string();
+                asked.lock().unwrap().send(sent).unwrap();
             }
             while !open_gate.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(5));
@@ -1299,13 +1370,15 @@ mod tests {
         gate.store(true, Ordering::SeqCst);
         let done = run.join().unwrap();
         let told = kinds(&done);
-        for kind in ["user", "assistant"] {
-            assert_eq!(
-                told.iter().filter(|(k, _)| k == kind).count(),
-                2,
-                "{told:?}"
-            );
-        }
+        let of = |kind: &str| {
+            let own = told.iter().filter(|(k, _)| k == kind);
+            own.map(|(_, text)| text.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(of("user"), ["吾輩は猫である。", "名前はまだ無い。"]);
+        assert_eq!(of("assistant"), ["書生という人間"; 2]);
+        let asked: Vec<String> = later.try_iter().collect();
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].contains("吾輩は猫である。") && asked[0].contains("名前はまだ無い。"));
         assert!(threads(&s).unwrap().is_empty());
     }
 
