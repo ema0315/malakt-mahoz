@@ -805,6 +805,8 @@ pub type ForgeLoginFn = dyn Fn(&forge::Link) -> Option<Spec> + Send + Sync;
 
 pub type SlackFn = dyn Fn(&slack::Link) -> Vec<Spec> + Send + Sync;
 
+pub type AgentsFn = dyn Fn(&Shell) -> Vec<String> + Send + Sync;
+
 #[derive(Clone)]
 pub struct AiConfig {
     pub keys: Arc<dyn KeyStore>,
@@ -819,7 +821,7 @@ pub struct AiConfig {
     pub slack: Arc<SlackFn>,
     pub slack_wait: std::time::Duration,
     pub turn_grace: std::time::Duration,
-    pub agents: Arc<dyn Fn(&Shell) -> Vec<String> + Send + Sync>,
+    pub agents: Arc<AgentsFn>,
     pub whoami: Arc<dyn Fn(bool) -> Vec<Spec> + Send + Sync>,
     pub gh_progress: Arc<ProgressFn>,
     pub forge_progress: Arc<ForgeFn>,
