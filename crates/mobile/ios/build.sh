@@ -3,11 +3,11 @@ set -eu
 cd "$(dirname "$0")/../../.."
 case "${1:-simulator}" in
     simulator|simulator-test)
-        sdk=iphonesimulator; place=ios-simulator; rust=aarch64-apple-ios-sim; triple=arm64-apple-ios16.0-simulator; profile=dev; made=debug; speed=-Onone ;;
-    device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; triple=arm64-apple-ios16.0; profile=phone; made=phone; speed=-O ;;
+        sdk=iphonesimulator; place=ios-simulator; rust=aarch64-apple-ios-sim; triple=arm64-apple-ios26.0-simulator; profile=dev; made=debug; speed=-Onone ;;
+    device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; triple=arm64-apple-ios26.0; profile=phone; made=phone; speed=-O ;;
     *) exit 2 ;;
 esac
-export IPHONEOS_DEPLOYMENT_TARGET=16.0
+export IPHONEOS_DEPLOYMENT_TARGET=26.0
 features=
 if [ "${1:-simulator}" = simulator-test ]; then features=stage; fi
 cargo rustc --locked --lib -p malakt-mobile --target "$rust" --profile "$profile" --features "$features" --crate-type staticlib
@@ -63,15 +63,11 @@ ls crates/mobile/ios/*.swift > "$work/sources"
 echo "$work/Malakt.swiftconstvalues" > "$work/values"
 xcrun appintentsmetadataprocessor --output "$out" --module-name Malakt --binary-file "$out/Malakt" \
     --toolchain-dir "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" --sdk-root "$(xcrun --sdk "$sdk" --show-sdk-path)" \
-    --xcode-version "$(xcodebuild -version | awk '/Build version/ { print $3 }')" --platform-family iOS --deployment-target 16.0 \
+    --xcode-version "$(xcodebuild -version | awk '/Build version/ { print $3 }')" --platform-family iOS --deployment-target 26.0 \
     --bundle-identifier "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$out/Info.plist")" --target-triple "$triple" \
     --source-file-list "$work/sources" --swift-const-vals-list "$work/values" --compile-time-extraction
 if ! grep -q AskBot "$out/Metadata.appintents/extract.actionsdata"; then
     echo "ショートカットのアクションがアプリに入っていません" >&2
-    exit 1
-fi
-if xcrun otool -L "$out/Malakt" | grep libswiftWebKit | grep -v weak; then
-    echo "iOS 18 にないライブラリを必須で読み込んでいます" >&2
     exit 1
 fi
 if [ "$sdk" = iphonesimulator ]; then

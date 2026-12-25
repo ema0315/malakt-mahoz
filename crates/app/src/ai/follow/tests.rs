@@ -56,6 +56,7 @@ impl Room {
                 Ok(ready[own].pop_front().unwrap())
             }),
             get: Arc::new(|_, _| Err("m9z4q".into())),
+            agents: Arc::new(|_| Vec::new()),
             whoami: Arc::new(|_| Vec::new()),
             ..AiConfig::default()
         };

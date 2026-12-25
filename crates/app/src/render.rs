@@ -7859,6 +7859,56 @@ impl MainView {
         )
     }
 
+    fn promo_agents(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let session = self.ai_session.read(cx);
+        let (agents, current) = (session.agents_here(), session.provider);
+        if agents.is_empty() {
+            return None;
+        }
+        let theme = cx.theme().clone();
+        let rows: Vec<AnyElement> = agents
+            .into_iter()
+            .map(|agent| {
+                let chosen = agent == current;
+                row()
+                    .id(SharedString::from(format!("ai-promo-{}", agent.as_str())))
+                    .w_full()
+                    .gap_2()
+                    .px_2()
+                    .py_1p5()
+                    .items_center()
+                    .rounded(feel::md())
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(chosen, |d| d.bg(theme.accent))
+                    .lit(theme.muted, cx)
+                    .active(|s| s.opacity(0.6))
+                    .child(
+                        div()
+                            .w_4()
+                            .flex_none()
+                            .when(chosen, |d| d.child(app_icon("check").size_4())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(agent.label()),
+                    )
+                    .child(crate::ai_pick::access_badge(agent.access(), cx))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.ai_session
+                            .update(cx, |s, cx| s.pick_first_service(agent, cx));
+                        cx.notify();
+                    }))
+                    .test_support()
+                    .into_any_element()
+            })
+            .collect();
+        Some(col().gap_1().children(rows))
+    }
+
     pub(crate) fn dialog(
         &self,
         title: impl Into<SharedString>,
@@ -11345,6 +11395,7 @@ impl MainView {
                 self.dialog(format!("「{name}」を本当に削除していいですか？"), body, cx)
             }
             Modal::AiPromo => {
+                let agents = self.promo_agents(cx);
                 let body = col()
                     .gap_4()
                     .child(
@@ -11367,6 +11418,7 @@ impl MainView {
                                 "頼むだけで、AI がタスクの追加・整理・更新をします。".to_owned(),
                             )),
                     )
+                    .children(agents)
                     .child(
                         Checkbox::new("ai-promo-never")
                             .py(px(4.))
@@ -11400,7 +11452,7 @@ impl MainView {
                                     })),
                             )),
                     );
-                self.dialog("AI で楽々タスク管理", body, cx)
+                self.dialog("あなただけのボットです", body, cx)
             }
             Modal::DeleteWorkspace(id) => {
                 let name = self.workspace_name(Some(id));

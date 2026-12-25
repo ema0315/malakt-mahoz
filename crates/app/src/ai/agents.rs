@@ -60,9 +60,20 @@ pub struct News {
     changes: u64,
     asking: Vec<(String, String)>,
     faults: std::collections::BTreeMap<String, SharedString>,
+    #[serde(default)]
+    found: Vec<String>,
 }
 
 impl News {
+    pub fn is_here(&self, provider: Provider) -> bool {
+        self.found.iter().any(|id| id == provider.as_str())
+    }
+
+    pub fn place(&self, provider: Provider) -> usize {
+        let place = self.found.iter().position(|id| id == provider.as_str());
+        place.unwrap_or(self.found.len())
+    }
+
     pub fn busy(&self, target: &Target) -> bool {
         let key = target.key();
         self.asking.iter().any(|(asking, _)| *asking == key)
@@ -214,6 +225,10 @@ pub fn news(cx: &App) -> News {
     cx.try_global::<Agents>()
         .map(|agents| agents.0.borrow().news.clone())
         .unwrap_or_default()
+}
+
+pub fn found_here(found: Vec<String>, cx: &mut App) {
+    cx.default_global::<Agents>().0.borrow_mut().news.found = found;
 }
 
 pub fn ask_again(target: &Target, cx: &mut App) {

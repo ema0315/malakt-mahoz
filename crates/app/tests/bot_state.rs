@@ -194,6 +194,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
             move |_| Spec::shell(&gh.lock().unwrap())
         }),
         slack: Arc::new(|_| Vec::new()),
+        agents: Arc::new(|_| Vec::new()),
         whoami: Arc::new(|_| vec![Spec::shell("exit 1")]),
         gh_progress: Arc::new(|_| vec![Spec::shell("exit 1")]),
         forge: Arc::new(|_, _| vec![Spec::shell("exit 1")]),

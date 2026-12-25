@@ -57,6 +57,7 @@ struct World {
     shows: Arc<Mutex<std::collections::HashMap<String, Value>>>,
     probed: Arc<Mutex<Vec<String>>>,
     config: Option<AiConfig>,
+    agents: Arc<Mutex<Vec<String>>>,
 }
 
 impl World {
@@ -158,6 +159,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         shows: Arc::default(),
         probed: Arc::default(),
         config: None,
+        agents: Arc::default(),
     };
     let (local, shows, probed) = (
         world.local.clone(),
@@ -188,6 +190,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         printer.clone(),
         printer,
     );
+    let agents = world.agents.clone();
     let config = AiConfig {
         keys: world.keys.clone(),
         env: Arc::new(|_| None),
@@ -420,6 +423,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 ],
             }
         }),
+        agents: Arc::new(move |_| agents.lock().unwrap().clone()),
         whoami: Arc::new(move |_| match &*account.lock().unwrap() {
             Some(login) => vec![fails(), whoami.print(login, Spec::default())],
             None => vec![fails()],
@@ -8557,6 +8561,64 @@ fn the_ai_promo_opens_the_chat_without_a_key(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| pane.read(cx).settings_open));
     assert!(world.sent().is_empty());
     assert!(world.fetched.lock().unwrap().is_empty());
+}
+
+fn agents_here(world: &World, ids: &[&str]) {
+    *world.agents.lock().unwrap() = ids.iter().map(|id| (*id).to_owned()).collect();
+}
+
+#[gpui_kit::test]
+fn the_first_start_takes_the_agent_in_use_and_lists_it_first(cx: &mut TestAppContext) {
+    let world = start(cx);
+    agents_here(&world, &["acp-codex", "acp-claude"]);
+    let (window, view) = open(cx, wide());
+    offer_ai(cx, &view);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-promo-acp-codex").visible());
+        assert!(window.find("ai-promo-acp-claude").visible());
+    });
+    assert_eq!(read(cx, |s| s.provider.as_str()), "acp-codex");
+    let saved = store(cx, |s| s.setting("ai.provider").unwrap());
+    assert_eq!(saved.as_deref(), Some("acp-codex"));
+    let listed = read(cx, |s| s.providers());
+    let first: Vec<&str> = listed.iter().take(3).map(|p| p.as_str()).collect();
+    assert_eq!(first, ["acp-codex", "acp-claude", "claude"]);
+    assert_eq!(listed.len(), Provider::ALL.len());
+    assert!(!read(cx, |s| s.models_loading()));
+    assert!(world.sent().is_empty());
+
+    click(cx, window, "ai-promo-acp-claude");
+    assert_eq!(read(cx, |s| s.provider.as_str()), "acp-claude");
+    let saved = store(cx, |s| s.setting("ai.provider").unwrap());
+    assert_eq!(saved.as_deref(), Some("acp-claude"));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
+}
+
+#[gpui_kit::test]
+fn an_agent_in_use_leaves_the_service_already_chosen(cx: &mut TestAppContext) {
+    let mut saved = Store::open_in_memory().unwrap();
+    saved.set_setting("ai.provider", Some("openai")).unwrap();
+    let world = start_with(cx, saved);
+    agents_here(&world, &["acp-codex"]);
+    let (_window, view) = open(cx, wide());
+    offer_ai(cx, &view);
+    assert_eq!(read(cx, |s| s.provider), Provider::OpenAi);
+    assert_eq!(read(cx, |s| s.providers()[0].as_str()), "acp-codex");
+}
+
+#[gpui_kit::test]
+fn an_agent_in_use_leaves_the_service_with_a_saved_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world
+        .keys
+        .set(Provider::Claude, "sk-ant-test-12345678")
+        .unwrap();
+    agents_here(&world, &["acp-codex"]);
+    let (_window, view) = open(cx, wide());
+    offer_ai(cx, &view);
+    assert_eq!(read(cx, |s| s.provider), Provider::Claude);
+    assert_eq!(store(cx, |s| s.setting("ai.provider").unwrap()), None);
 }
 
 #[gpui_kit::test]
