@@ -47,7 +47,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { ios: 18, suffix: '-18' }
           - { ios: 26, suffix: '-26' }
           - { ios: 27, suffix: '' }
     runs-on: [self-hosted, macOS]
