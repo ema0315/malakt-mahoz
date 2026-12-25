@@ -90,7 +90,10 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
         warming: Default::default(),
         refreshed: Default::default(),
     };
-    cx.update(|cx| malakt_mahoz::init_with(store, config, cx));
+    cx.update(|cx| {
+        malakt_mahoz::init_with(store, config, cx);
+        wait_for_rooms(cx);
+    });
     world
 }
 

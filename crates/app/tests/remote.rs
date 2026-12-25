@@ -82,6 +82,7 @@ fn start_unlocked(cx: &mut TestAppContext, store: Store, keys: Arc<dyn KeyStore>
             ..AiConfig::default()
         };
         malakt_mahoz::init_with(store, config, cx);
+        wait_for_rooms(cx);
         term::shared(cx).update(cx, |terms, cx| {
             terms.set_profiles(vec![profile("sh", "/bin/sh"), profile("r8", "/bin/sh")], cx)
         });
@@ -845,6 +846,7 @@ fn a_bot_on_the_phone_reads_a_slack_link_with_the_cli_of_the_pc(cx: &mut TestApp
         let mut store = Store::open_in_memory().unwrap();
         malakt_core::lock::enable(&mut store).unwrap();
         malakt_mahoz::init_with(store, config, cx);
+        wait_for_rooms(cx);
         db::unlock(cx);
     });
     cx.run_until_parked();
@@ -879,6 +881,7 @@ fn a_stopped_slack_read_ends_the_cli(cx: &mut TestAppContext) {
         let mut store = Store::open_in_memory().unwrap();
         malakt_core::lock::enable(&mut store).unwrap();
         malakt_mahoz::init_with(store, config, cx);
+        wait_for_rooms(cx);
         db::unlock(cx);
     });
     cx.run_until_parked();
@@ -1995,6 +1998,7 @@ fn start_after(
             ..AiConfig::default()
         };
         malakt_mahoz::init_with(store, config, cx);
+        wait_for_rooms(cx);
         db::unlock(cx);
     });
     (dir, bot)
@@ -2592,6 +2596,7 @@ fn the_phone_shows_why_the_pc_cannot_reach_a_local_server(cx: &mut TestAppContex
             ..AiConfig::default()
         };
         malakt_mahoz::init_with(store, config, cx);
+        wait_for_rooms(cx);
         db::unlock(cx);
     });
     turn_on(cx);
@@ -4406,6 +4411,7 @@ fn the_servers_of_the_pc_are_searched_again_and_chosen_from_the_phone(cx: &mut T
             ..AiConfig::default()
         };
         malakt_mahoz::init_with(store, config, cx);
+        wait_for_rooms(cx);
         db::unlock(cx);
     });
     turn_on(cx);

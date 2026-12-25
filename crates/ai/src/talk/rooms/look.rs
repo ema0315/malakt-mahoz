@@ -1,6 +1,8 @@
 use malakt_core::chats::ThreadOf;
 use serde_json::Value;
 
+use std::sync::atomic::Ordering;
+
 use super::shown::pending;
 use super::{open, Message, Pending, Room, Rooms, NOTES};
 use crate::queue::{Said, Wait};
@@ -8,6 +10,7 @@ use crate::wire::Turn;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {
+    pub rests: bool,
     pub since: Option<i64>,
     pub writing: String,
     pub ask: Option<Asks>,
@@ -51,7 +54,34 @@ fn since(room: &Room) -> Option<i64> {
     (!run.stopping || !room.next.is_empty()).then_some(run.since)
 }
 
+impl Room {
+    pub(super) fn rests(&self) -> bool {
+        self.run.is_none() && self.next.is_empty() && self.queue.waits() == 0
+    }
+}
+
 impl Rooms {
+    pub fn working(&self, asks: &dyn Fn(&str) -> bool, routes: &dyn Fn(&str) -> usize) -> bool {
+        let rooms = open(&self.0.rooms);
+        if self.0.telling.load(Ordering::SeqCst) > 0 {
+            return true;
+        }
+        let open_ask = |room: &&Room| room.ask.as_ref().is_some_and(|ask| ask.answer.is_none());
+        let asking: Vec<&str> = rooms
+            .values()
+            .filter(open_ask)
+            .filter_map(|room| room.ask.as_ref()?.by.as_deref())
+            .collect();
+        rooms.iter().any(|(chat, room)| {
+            let thinks = room.run.as_ref().is_some_and(|run| {
+                let waits = run.awaiting || open_ask(&room) || asking.contains(&chat.as_str());
+                run.stop.listens() || !waits && !asks(chat)
+            });
+            let routing = room.queue.waiting();
+            let routing = routing.filter(|(_, wait)| *wait == Wait::Routing).count();
+            thinks || routing > routes(chat)
+        })
+    }
     pub fn origin(&self, chat: &str) -> Option<String> {
         let rooms = open(&self.0.rooms);
         let (origin, _) = rooms.get(chat)?.branch.as_ref()?;
@@ -92,6 +122,7 @@ impl Rooms {
             }
         });
         Some(Look {
+            rests: room.rests(),
             since: since(room),
             writing: room.writing.clone(),
             ask,

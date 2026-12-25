@@ -206,7 +206,10 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
         warming: Default::default(),
         refreshed: Default::default(),
     };
-    cx.update(|cx| malakt_mahoz::init_with(store, config.clone(), cx));
+    cx.update(|cx| {
+        malakt_mahoz::init_with(store, config.clone(), cx);
+        wait_for_rooms(cx);
+    });
     World {
         sent,
         replies,

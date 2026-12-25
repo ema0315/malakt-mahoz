@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::TestAppContext;
 use malakt_ai::keys::MemoryKeys;
+use malakt_ai::route::PROMPT as ROUTE_PROMPT;
 use malakt_ai::talk::WaitingAct;
 use malakt_core::Store;
 use serde_json::json;
@@ -67,9 +68,9 @@ impl Room {
         cx.update(|cx| {
             crate::init_with(Store::open_in_memory().unwrap(), config, cx);
             let root = shared(cx);
-            let rooms = serve(&root, cx);
             let chat = root.read(cx).conversation.clone();
             let talks = cx.global::<Talks>().clone();
+            let rooms = talks.rooms.clone();
             let bot = db::shared(cx).update(cx, |db, _| {
                 talks.store.read(&mut db.store, &[&chat]).unwrap();
                 db.store.ai_bot_or_main(None).unwrap().id

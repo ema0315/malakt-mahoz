@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -30,6 +30,7 @@ type Bells = HashMap<u64, Box<dyn Fn() + Send>>;
 #[derive(Default)]
 pub(super) struct Stop {
     rung: AtomicBool,
+    unheard: Arc<AtomicUsize>,
     bells: Mutex<(u64, Bells)>,
 }
 
@@ -63,6 +64,10 @@ impl Stop {
         bells.1.values().for_each(|bell| bell());
     }
 
+    pub(super) fn listens(&self) -> bool {
+        self.unheard.load(Ordering::SeqCst) > 0
+    }
+
     fn rung(&self) -> bool {
         self.rung.load(Ordering::SeqCst)
     }
@@ -85,15 +90,23 @@ impl Stop {
             bells.1.insert(own, Box::new(ring));
             own
         };
+        let texts = self.unheard.clone();
         std::thread::spawn(move || {
-            let write = |text: &str| drop(tell.send(Event::Text(text.to_owned())));
+            let write = |text: &str| {
+                texts.fetch_add(1, Ordering::SeqCst);
+                drop(tell.send(Event::Text(text.to_owned())));
+            };
             let done = catch_unwind(AssertUnwindSafe(|| work(&write)));
             drop(tell.send(Event::Done(done.unwrap_or_else(|_| Err(BROKEN.into())))));
         });
         let done = loop {
             match events.recv() {
-                Ok(Event::Text(text)) if !self.rung() => on_text(&text),
-                Ok(Event::Text(_)) => {}
+                Ok(Event::Text(text)) => {
+                    if !self.rung() {
+                        on_text(&text);
+                    }
+                    self.unheard.fetch_sub(1, Ordering::SeqCst);
+                }
                 Ok(Event::Done(done)) => break done,
                 Ok(Event::Stopped) | Err(_) => break Err(String::new()),
             }
@@ -393,11 +406,7 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
         }
         inner.touched(room);
     }
-    let versions = [chat, &origin].map(|id| Some((id, rooms.get(id)?.version)));
-    drop(rooms);
-    for (id, version) in versions.into_iter().flatten() {
-        inner.host.changed(id, version);
-    }
+    inner.told_both(rooms, [chat, &origin]);
 }
 
 fn result(room: &Room, chat: &str, ms: i64) -> Value {
