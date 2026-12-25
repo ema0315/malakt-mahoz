@@ -1,4 +1,6 @@
 use super::agent::Place;
+use super::hands::{Letter, Reach};
+use super::line::Web;
 use super::{alone, answer, complete, effort, open, peers, usage, Result, Store, Values};
 use crate::gh;
 use crate::native::runs;
@@ -6,6 +8,8 @@ use anyhow::{anyhow, bail, ensure, Context};
 use malakt_ai::{
     link::github::parse_link,
     pr,
+    provider::{Effort, Endpoint},
+    usage::Tokens,
     watch::{self, Snapshot},
     watched::{self, Round, Watched},
 };
@@ -255,12 +259,7 @@ fn in_flight(s: &Store, claim: &str) -> malakt_core::Result<bool> {
         .is_some_and(|at| now_ms() - at < CLAIM_MS))
 }
 
-fn daily(
-    s: &mut Store,
-    now: &str,
-    mut v: Values,
-    send: impl FnMut(&Values, &Value) -> Result<String>,
-) -> Result<Value> {
+fn daily(s: &mut Store, now: &str, mut v: Values, reach: &dyn Reach) -> Result<Value> {
     let (day, time) = now.split_once(' ').context("時刻を取得できません")?;
     for bot in s.ai_bots()? {
         let key = check_in_key(&bot.id);
@@ -289,7 +288,7 @@ fn daily(
         if !claimed {
             return Ok(json!({}));
         }
-        let answered = answer::alone(s, draft, &v, CHECK_IN_PROMPT.into(), None, send);
+        let answered = answer::alone(s, draft, &v, CHECK_IN_PROMPT.into(), None, reach);
         if answered.is_ok() {
             s.set_setting(&key, Some(day))?;
         }
@@ -311,6 +310,43 @@ fn daily(
         return Ok(json!({"changed":true,"message":title}));
     }
     Ok(json!({}))
+}
+
+struct Whichever<'a> {
+    place: Result<Place>,
+    agent: &'a ureq::Agent,
+}
+
+impl Whichever<'_> {
+    fn web(&self, v: &Values) -> Result<Web<'_>, String> {
+        let place = match (super::agent::is_agent(v), &self.place) {
+            (false, _) => None,
+            (true, Ok(place)) => Some(place.clone()),
+            (true, Err(why)) => return Err(why.to_string()),
+        };
+        Ok(Web {
+            place,
+            agent: self.agent,
+        })
+    }
+}
+
+impl Reach for Whichever<'_> {
+    fn endpoint(&self, v: &Values, model: &str, effort: Effort) -> Result<Endpoint> {
+        self.web(v)
+            .map_err(anyhow::Error::msg)?
+            .endpoint(v, model, effort)
+    }
+
+    fn send(&self, letter: &Letter, says: &dyn Fn(&str)) -> Result<Value, String> {
+        self.web(letter.values)?.send(letter, says)
+    }
+
+    fn spent(&self, v: &Values, model: &str, tokens: Option<Tokens>) {
+        if let Ok(web) = self.web(v) {
+            web.spent(v, model, tokens);
+        }
+    }
 }
 
 fn placed(v: &Values, place: &str) -> Values {
@@ -406,7 +442,7 @@ pub(super) fn check_now(s: &Store, v: &Values) -> Result<Value> {
 
 fn alone_values(v: &Values) -> Values {
     let mut v = v.clone();
-    for key in [peers::ASKER, peers::NOTE, peers::USER, "style"] {
+    for key in [peers::ASKER, peers::NOTE, peers::USER] {
         v.remove(key);
     }
     v.insert("unattended".into(), "true".into());
@@ -458,20 +494,16 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             select_icon(
                 s,
                 id,
-                |body| complete(place.as_ref(), &agent, &v, body, None),
+                |body| complete(place.as_ref(), &agent, &v, body),
                 &model,
             )
         }
         "daily" => {
-            let place = Place::find(s, &v);
-            daily(s, &view::now(), v, |values, body| {
-                let place = match (super::agent::is_agent(values), &place) {
-                    (false, _) => None,
-                    (true, Ok(place)) => Some(place),
-                    (true, Err(why)) => bail!("{why}"),
-                };
-                complete(place, &agent, values, body, None)
-            })
+            let reach = Whichever {
+                place: Place::find(s, &v),
+                agent: &agent,
+            };
+            daily(s, &view::now(), v, &reach)
         }
         "routine" => {
             let now = view::now();

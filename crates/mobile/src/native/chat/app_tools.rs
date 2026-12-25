@@ -2,15 +2,12 @@ use anyhow::{bail, ensure, Context, Result};
 use malakt_ai::{
     api::{self, Group},
     app_summary,
-    tools::{MAX_CHOICES, MAX_CHOICE_CHARS},
     view_args::{arrange_columns, columns_json},
 };
 use malakt_core::{bots::BotPatch, columns, glyph, icon, Store};
 use serde_json::{json, Value};
 
 use crate::native::{appearance_form, change_settings};
-
-pub(super) const CHOICE: &str = "ask_choice";
 
 mod screens;
 
@@ -119,10 +116,6 @@ pub(super) fn write_definitions() -> Vec<Value> {
     definitions(&WRITES)
 }
 
-pub(super) fn choice_definition() -> Option<Value> {
-    definitions(&[CHOICE]).pop()
-}
-
 pub(super) fn label(s: &Store, name: &str, args: &Value) -> String {
     match name {
         "gh" => format!(
@@ -133,83 +126,6 @@ pub(super) fn label(s: &Store, name: &str, args: &Value) -> String {
             .or_else(|| crate::plugins::tool_label(s, name))
             .unwrap_or_else(|| malakt_ai::tools::summary(name, args)),
     }
-}
-
-pub(super) const PLUGINS: [&str; 3] = [
-    "run_plugin_command",
-    "set_plugin_enabled",
-    "set_plugin_setting",
-];
-
-pub(super) fn confirms(name: &str, args: &Value) -> bool {
-    name == "delete_theme" || name == "set_ai_settings" && args["auto_run"] == true
-}
-
-pub(super) fn target(s: &Store, name: &str, args: &Value) -> Result<String> {
-    let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
-    Ok(match name {
-        "set_workspace_icon" => s.workspace(&text("id"))?.name,
-        "set_bot_icon" => s.ai_bot(&text("id"))?.name,
-        "open_task" => s.task(&text("id"))?.title,
-        "navigate" => match text("to").as_str() {
-            "home" => "ホーム".into(),
-            "all" => "すべてのタスク".into(),
-            "unfiled" => "未所属".into(),
-            id => s.workspace(id)?.name,
-        },
-        "apply_theme" | "save_theme" | "rename_theme" | "delete_theme" => text("name"),
-        name if PLUGINS.contains(&name) => crate::plugins::target(s, args)?,
-        _ => String::new(),
-    })
-}
-
-pub(super) fn state(s: &Store, name: &str, args: &Value) -> Result<Option<Value>> {
-    let id = args["id"].as_str().unwrap_or_default();
-    Ok(Some(match name {
-        "set_workspace_icon" => {
-            let now = s.workspace(id)?;
-            json!([now.icon, now.color])
-        }
-        "set_bot_icon" => {
-            let now = s.ai_bot(id)?;
-            json!([now.icon, now.color])
-        }
-        "apply_theme" | "save_theme" | "rename_theme" | "delete_theme" | "set_appearance" => {
-            json!([
-                values(s, &LOOKS)?,
-                values(s, &[SHOWN])?,
-                appearance_form(s)?["choices"]
-            ])
-        }
-        "set_ai_settings" => values(s, &MINDS)?,
-        "set_app_icon" => face(s)?,
-        "set_columns" => columns_json(&columns::saved(s)?),
-        "lock" => values(s, &screens::LOCKS)?,
-        "run_plugin_command" | "set_plugin_enabled" | "set_plugin_setting" => {
-            crate::plugins::stamp(s, args)?
-        }
-        _ => return Ok(None),
-    }))
-}
-
-pub(super) fn options(args: &Value) -> Result<Vec<String>> {
-    let options = args["options"].as_array().context("options が必要です")?;
-    let options: Vec<String> = options
-        .iter()
-        .filter_map(|option| Some(option.as_str()?.trim().to_owned()))
-        .filter(|option| !option.is_empty())
-        .collect();
-    ensure!(
-        (2..=MAX_CHOICES).contains(&options.len()),
-        "選択肢は 2〜{MAX_CHOICES} 個にしてください"
-    );
-    ensure!(
-        options
-            .iter()
-            .all(|o| o.chars().count() <= MAX_CHOICE_CHARS),
-        "選択肢は 1 つ {MAX_CHOICE_CHARS} 文字までにしてください"
-    );
-    Ok(options)
 }
 
 fn themes(s: &Store) -> Result<Vec<(String, String)>> {
@@ -257,14 +173,6 @@ fn change(s: &mut Store, rows: &[(&str, &str)], args: &Value) -> Result<()> {
         change_settings(s, key, value)?;
     }
     Ok(())
-}
-
-fn face(s: &Store) -> Result<Value> {
-    let mut face = json!({});
-    for (arg, key) in FACE {
-        face[arg] = json!(s.setting(key)?);
-    }
-    Ok(face)
 }
 
 fn picked(args: &Value, key: &str, now: Option<String>) -> Option<String> {
@@ -384,7 +292,9 @@ pub(super) fn write(s: &mut Store, name: &str, args: &Value) -> Result<Value> {
         }
         "navigate" => {
             let to = text("to")?;
-            target(s, name, args)?;
+            if !matches!(to.as_str(), "home" | "all" | "unfiled") {
+                s.workspace(&to)?;
+            }
             let go = match to.as_str() {
                 "home" => json!({"go":"home"}),
                 _ => json!({"go":"list","scope":to}),

@@ -5,13 +5,8 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{anyhow, bail, ensure, Context, Result};
-use malakt_ai::{
-    api::{self, Group},
-    peers::{self, ASK_BOT, LONE_SPLIT},
-    tools,
-    wire::ToolCall,
-};
+use anyhow::{anyhow, bail, ensure, Result};
+use malakt_ai::peers;
 use malakt_core::{
     bots::AiBot,
     chats::{self, TITLE_CHARS},
@@ -19,14 +14,16 @@ use malakt_core::{
 };
 use serde_json::{json, Value};
 
-use super::{jobs, open, saved_chat, stop, usage, work, Turn, Values, STOPPED};
+use super::{
+    hands::{held, Shared},
+    jobs, open, saved_chat, stop, usage, work, Turn, Values, STOPPED,
+};
 
 pub(super) const ASKER: &str = "asker";
 pub(super) const NOTE: &str = "askNote";
 pub(super) const USER: &str = "askUser";
+pub(super) const INSTRUCTED: &str = "askInstructed";
 
-const TOGETHER: &str =
-    "このアプリでは、いくつもの bot に同時に送るとき、args をオブジェクトの配列にして 1 回で返す。";
 const STEP: Duration = Duration::from_millis(100);
 
 const WAITS_FOR_YOU: &str =
@@ -44,13 +41,6 @@ pub(super) struct Peers {
     pub workspace: Option<String>,
     pub values: Values,
     pub user: Option<String>,
-}
-
-#[derive(Default)]
-pub(super) struct Asked {
-    pub rows: Vec<Value>,
-    pub output: Value,
-    pub worked: bool,
 }
 
 struct Job {
@@ -111,16 +101,6 @@ impl Drop for Hold {
         let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
         held.remove(&self.0);
     }
-}
-
-pub(super) fn definition() -> Option<Value> {
-    api::tool(Group::Data, ASK_BOT).map(|t| {
-        json!({"name":t.name,"description":format!("{}{TOGETHER}", t.description),"inputSchema":t.schema})
-    })
-}
-
-fn row(args: &Value, state: &str, why: Option<&str>, span: Value) -> Value {
-    json!({"k":"tool","t":tools::summary(ASK_BOT, args),"s":state,"d":why,"span":span})
 }
 
 impl Job {
@@ -199,7 +179,6 @@ impl Peers {
         };
         let mut values = self.values.clone();
         jobs::as_bot(&mut values, &bot.id)?;
-        values.remove("style");
         values.entry(ASKER.into()).or_insert(turn.chat.clone());
         let note = peers::asked_note(&self.bot.name, self.user.as_deref());
         values.insert(NOTE.into(), note);
@@ -218,108 +197,46 @@ impl Peers {
         })
     }
 
-    pub fn ask(&self, s: &Store, turn: &Turn, args: &Value) -> Result<Asked> {
-        let wanted = match args {
-            Value::Array(list) => list.clone(),
-            one => vec![one.clone()],
-        };
-        ensure!(!wanted.is_empty(), "message が必要です");
-        let path = s.path().context("プロファイルを開いてください")?;
-        let calls: Vec<ToolCall> = wanted
-            .iter()
-            .map(|args| ToolCall {
-                id: String::new(),
-                name: ASK_BOT.into(),
-                args: args.clone(),
-            })
-            .collect();
-        let lone = peers::lone_split(&calls, &self.bot.id);
-        let jobs: Vec<Result<Job>> = wanted
-            .iter()
-            .enumerate()
-            .map(|(at, args)| match lone == Some(at) {
-                true => Err(anyhow!(LONE_SPLIT)),
-                false => self.job(s, turn, args),
-            })
-            .collect();
+    pub fn ask(
+        &self,
+        store: &Shared,
+        turn: &Turn,
+        args: &Value,
+        keep: &dyn Fn(Value),
+    ) -> Result<String, String> {
         let from = now_ms();
-        let steps: Vec<usize> = wanted
-            .iter()
-            .map(|args| work::step(turn, None, &row(args, "running", None, Value::Null)))
-            .collect();
-        let mut asked = Asked::default();
-        let mut outputs = Vec::new();
-        std::thread::scope(|scope| {
+        let (path, job) = {
+            let s = held(store);
+            let path = s.path().ok_or("プロファイルを開いてください")?.to_owned();
+            let job = self.job(&s, turn, args).map_err(|why| why.to_string())?;
+            (path, job)
+        };
+        let ended = std::thread::scope(|scope| {
             let (tell, told) = mpsc::channel();
-            let mut left = 0;
-            let mut ends: Vec<Option<(Result<String>, i64)>> = Vec::new();
-            for (at, job) in jobs.iter().enumerate() {
-                ends.push(None);
-                match job {
-                    Err(why) => ends[at] = Some((Err(anyhow!("{why}")), now_ms())),
-                    Ok(job) => {
-                        left += 1;
-                        let tell = tell.clone();
-                        scope.spawn(move || {
-                            let ended = job.run(path, &self.talks, turn);
-                            let _ = tell.send((at, ended.and_then(|ended| reply_in(&ended))));
-                        });
-                    }
-                }
-            }
-            drop(tell);
-            while left > 0 {
+            let (job, path) = (&job, &path);
+            scope.spawn(move || {
+                let ended = job.run(path, &self.talks, turn);
+                let _ = tell.send(ended.and_then(|ended| reply_in(&ended)));
+            });
+            loop {
                 match told.recv_timeout(STEP) {
-                    Ok((at, end)) => {
-                        left -= 1;
-                        let why = end.as_ref().err().map(ToString::to_string);
-                        let state = if why.is_some() { "failed" } else { "done" };
-                        let shown =
-                            row(&wanted[at], state, why.as_deref(), json!([from, now_ms()]));
-                        work::step(turn, Some(steps[at]), &shown);
-                        ends[at] = Some((end, now_ms()));
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) if !turn.going() => {
-                        for job in jobs.iter().flatten() {
-                            job.stop();
-                        }
-                    }
+                    Ok(ended) => break ended,
+                    Err(mpsc::RecvTimeoutError::Timeout) if !turn.going() => job.stop(),
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break Err(anyhow!(STOPPED)),
                 }
-            }
-            for (at, end) in ends.into_iter().enumerate() {
-                let (end, until) = end.unwrap_or_else(|| (Err(anyhow!(STOPPED)), now_ms()));
-                let why = end.as_ref().err().map(|why| {
-                    let why = why.to_string();
-                    malakt_ai::brief(&why).to_owned()
-                });
-                asked.worked |= why.is_none();
-                let state = if why.is_some() { "failed" } else { "done" };
-                let shown = row(&wanted[at], state, why.as_deref(), json!([from, until]));
-                work::step(turn, Some(steps[at]), &shown);
-                asked.rows.push(shown);
-                let Ok(job) = &jobs[at] else {
-                    outputs.push(json!({ "error": why }));
-                    continue;
-                };
-                let reply = end.as_deref().unwrap_or_default();
-                asked.rows.push(json!({
-                    "k":"thread","chat":job.chat,"t":job.title(),"reply":reply,
-                    "e":why,"ms":until - from,"told":true,
-                }));
-                let told = peers::answer_of(reply, why.as_deref(), &job.chat);
-                outputs.push(match told {
-                    Ok(text) => json!(text),
-                    Err(text) => json!({ "error": text }),
-                });
             }
         });
-        asked.output = match outputs.len() {
-            1 => outputs.remove(0),
-            _ => json!(outputs),
-        };
-        Ok(asked)
+        let why = ended.as_ref().err().map(|why| {
+            let why = why.to_string();
+            malakt_ai::brief(&why).to_owned()
+        });
+        let reply = ended.unwrap_or_default();
+        keep(json!({
+            "k":"thread","chat":job.chat,"t":job.title(),"reply":reply,
+            "e":why,"ms":now_ms() - from,"told":true,
+        }));
+        peers::answer_of(&reply, why.as_deref(), &job.chat)
     }
 }
 

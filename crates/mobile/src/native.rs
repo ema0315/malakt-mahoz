@@ -194,14 +194,6 @@ pub enum Action {
         bot: String,
         updated: i64,
     },
-    ReviewProposal {
-        id: String,
-        bot: String,
-        expected: Value,
-        approve: bool,
-        #[serde(default)]
-        values: Values,
-    },
     Ask {
         original: Value,
         values: Values,
@@ -211,7 +203,6 @@ pub enum Action {
     },
     Steer {
         id: String,
-        bot: String,
         text: String,
         #[serde(default)]
         mark: String,
@@ -626,13 +617,6 @@ impl Action {
                 chat::react(s, &id, &bot, at, &emoji)?;
                 json!({})
             }
-            Self::ReviewProposal {
-                id,
-                bot,
-                expected,
-                approve,
-                values,
-            } => return chat::proposal::settle(s, &id, &bot, &expected, approve, &values),
             Self::Ask { original, values } => return chat::ask(s, original, values, &crate::web()),
             Self::Answer {
                 comment,
@@ -645,12 +629,11 @@ impl Action {
             }
             Self::Steer {
                 id,
-                bot,
                 text,
                 mark,
                 files,
                 routes,
-            } => return chat::steer(s, &id, &bot, &mark, &text, &files, routes),
+            } => return chat::steer(&id, &mark, &text, &files, routes),
             Self::Route { id, mark, values } => {
                 return chat::route(s, &id, &mark, &values, &crate::web())
             }

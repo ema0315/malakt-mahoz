@@ -46,7 +46,6 @@ struct Branch: Equatable {
     }
     private var shelf: String { form == nil && thread == nil ? "chat:\(id)" : draft }
     @Published var fault = ""
-    @Published private(set) var output = ""
     @Published private(set) var steps: [Record] = []
     @Published private(set) var asks: Record?
     @Published private(set) var rows: [Record] = []
@@ -64,9 +63,7 @@ struct Branch: Equatable {
     @Published private(set) var pick: Record
     private var workspace = ""
     private(set) var routine = ""
-    private var always: Set<String> = []
     private var fresh = false
-    private var made: [String] = []
     private var turn = 0
     private var rescued: (before: String, after: String)?
     private var job: Task<Void, Never>?
@@ -94,7 +91,6 @@ struct Branch: Equatable {
     }
     var history: [Record] { form?.rows("rows") ?? [] }
     var stamp: String { form?.text("stamp") ?? "" }
-    var pending: Record? { form?.maybe("pending") }
     var pc: String { form?.obj("values").text("pc") ?? "" }
 
     private static func kept(_ m: Mobile, _ name: String) -> Record { (m.prefs.string(forKey: name).flatMap { try? parsed($0) }) ?? [:] }
@@ -145,10 +141,7 @@ struct Branch: Equatable {
         workspace = space
         routine = ""
         fresh = chat.isEmpty
-        made = []
-        always = []
         fault = ""
-        output = ""
         opened = []
         editing = nil
         edits = []
@@ -192,7 +185,6 @@ struct Branch: Equatable {
         form = nil
         rows = []
         steps = []
-        output = ""
         sent = ""
         sentFiles = []
         carryFiles(from)
@@ -248,7 +240,7 @@ struct Branch: Equatable {
         edits.removeAll { $0.at == at }
         edits.append(Rewrite(at: at, text: said))
         edits.forEach(rewritten)
-        if !running && pending == nil { sendEdit() }
+        if !running { sendEdit() }
     }
 
     private func rewritten(_ edit: Rewrite) {
@@ -275,7 +267,7 @@ struct Branch: Equatable {
         let target = m.profile
         hearing = Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard !Task.isCancelled, chat == id, target == m.profile, !m.locked, !running, pending == nil, served().config != nil else { return }
+            guard !Task.isCancelled, chat == id, target == m.profile, !m.locked, !running, served().config != nil else { return }
             start(hears: true) { "" }
         }
     }
@@ -287,7 +279,6 @@ struct Branch: Equatable {
         self.workspace = workspace
         self.routine = routine
         pick = Talk.kept(m, key)
-        always = []
         fault = ""
         form = nil
         start { [self] in form?.obj("values").text("message") ?? "" }
@@ -352,7 +343,7 @@ struct Branch: Equatable {
         let message = [links, text.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "\n")
         guard !message.isEmpty || !parts.isEmpty else { return }
         m.drafts[draft] = ""
-        if running || pending != nil {
+        if running {
             about = []
             later.append(Later(text: message, files: parts))
             offer()
@@ -375,7 +366,7 @@ struct Branch: Equatable {
     }
 
     func pick(_ option: String) {
-        guard !running, pending == nil else { return }
+        guard !running else { return }
         sent = option
         start { option }
     }
@@ -411,7 +402,7 @@ struct Branch: Equatable {
 
     private func settled(_ target: String) {
         if target == m.profile { sit() }
-        if !fault.isEmpty || target != m.profile || m.locked { giveBack(target) } else if !missed.isEmpty { catchUp(); settled(target) } else if pending != nil { offer() } else if !edits.isEmpty { sendEdit() } else { sendNext() }
+        if !fault.isEmpty || target != m.profile || m.locked { giveBack(target) } else if !missed.isEmpty { catchUp(); settled(target) } else if !edits.isEmpty { sendEdit() } else { sendNext() }
     }
 
     private func offer() {
@@ -421,12 +412,11 @@ struct Branch: Equatable {
         Task {
             while target == m.profile, let next = later.first(where: { !$0.taken }) {
                 do {
-                    let said = try await m.send(native("steer", ["id": id, "bot": bot, "text": next.text, "mark": next.mark, "files": next.files, "routes": routes]), target)
+                    let said = try await m.send(native("steer", ["id": id, "text": next.text, "mark": next.mark, "files": next.files, "routes": routes]), target)
                     guard said.flag("taken") else { break }
-                    if said.flag("kept"), target == m.profile { try await read() }
                     moved(said)
                     if said.flag("routing") { route(next.mark, target) }
-                    let hidden = said.flag("kept") || said["shown"] as? Bool == false
+                    let hidden = said["shown"] as? Bool == false
                     if hidden { later.removeAll { $0.mark == next.mark } }
                     if let at = later.firstIndex(where: { $0.mark == next.mark }) { later[at].taken = true }
                 } catch {
@@ -543,8 +533,6 @@ struct Branch: Equatable {
         running = true
         since = Date()
         fault = ""
-        output = ""
-        made = []
         steps = []
         asks = nil
         reacted = []
@@ -579,7 +567,7 @@ struct Branch: Equatable {
                 original = original.with(["files": files])
                 let chat = id
                 watcher = Task { await watch(chat) }
-                try await ask(original, target)
+                let news = try await ask(original, target)
                 watcher?.cancel()
                 done = true
                 if let edit { edits.removeAll { $0.at == edit.at && $0.text == edit.text } }
@@ -595,11 +583,8 @@ struct Branch: Equatable {
                 reacted = []
                 writing = ""
                 rows = []
-                if granted {
-                    try await settle(true)
-                    try await follow(target)
-                }
                 try await m.load()
+                took(news)
             } catch {
                 if error is CancellationError || Task.isCancelled { return }
                 fault = m.why(error)
@@ -620,49 +605,24 @@ struct Branch: Equatable {
         putBack([text])
     }
 
-    private var granted: Bool {
-        guard !m.mirrored, let asked = pending else { return false }
-        return !asked.flag("confirm") || always.contains(asked.text("name")) || m.base.obj("jobs").flag("auto")
-    }
-
     private func asking() throws -> [String: String] {
         let served = served()
         guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
         return fields(served, config)
     }
 
-    private func ask(_ original: Record, _ target: String) async throws {
+    private func ask(_ original: Record, _ target: String) async throws -> Record {
         var values = original.map("values")
         if !m.mirrored {
             values.merge(try asking()) { _, next in next }
-            for name in ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"] { values[name] = "true" }
+            for name in ["include", "policy"] { values[name] = "true" }
             values["bots"] = line(m.ownChoices())
         }
         values["message"] = original.maybe("edit")?.text("text") ?? sent
         if m.mirrored || !pc.isEmpty { values["pcSecret"] = m.pcSecret() }
-        _ = try await m.send(native("ask", ["original": original, "values": values]), target)
-    }
-
-    private func follow(_ target: String) async throws {
-        while !m.mirrored {
-            try Task.checkCancellation()
-            guard target == m.profile, let original = form else { return }
-            let chat = id
-            let watcher = Task { await watch(chat) }
-            defer { watcher.cancel() }
-            try await ask(original.with(["follow": made]), target)
-            watcher.cancel()
-            try Task.checkCancellation()
-            guard target == m.profile else { return }
-            try await read()
-            settlePick()
-            steps = []
-            asks = nil
-            writing = ""
-            rows = []
-            guard granted else { return }
-            try await settle(true)
-        }
+        let news = try await m.send(native("ask", ["original": original, "values": values]), target)
+        if !m.mirrored, let account = news["github"] as? Record { try m.github.keep(account, target) }
+        return news
     }
 
     private func watch(_ chat: String) async {
@@ -718,51 +678,13 @@ struct Branch: Equatable {
         giveBack(m.profile)
     }
 
-    func answer(_ approve: Bool, keep: Bool = false) {
-        guard !running else { return }
-        if keep, let name = pending?.text("name") { always.insert(name) }
-        let target = m.profile
-        running = true
-        since = Date()
-        fault = ""
-        rows = []
-        job = Task {
-            defer {
-                m.remote.ease()
-                if !Task.isCancelled {
-                    steps = []
-                    asks = nil
-                    writing = ""
-                    rows = []
-                    running = false
-                    settled(target)
-                }
-            }
-            do {
-                try await settle(approve)
-                try await follow(target)
-                try await m.load()
-            } catch {
-                if error is CancellationError || Task.isCancelled { return }
-                fault = m.why(error)
-            }
-        }
-    }
-
     private var holder: Window? { m.windows.first { window in m.talks.contains { $0.value === self && $0.key.hasPrefix("\(window.key).") } } }
 
-    private func settle(_ approve: Bool) async throws {
-        let github = try m.github.values()
-        let done = try await m.send(native("review_proposal", ["id": id, "bot": bot, "expected": pending, "approve": approve, "values": github.merging(["id": id]) { _, next in next }]))
-        output = done.text("output")
-        made.append(output)
-        try await read()
-        if output.contains("\"ticket\""), let last = history.last(where: { $0.text("kind") == "tools" }) { opened.append(last.int("at")) }
-        try await m.load()
-        for next in done.rows("goes") {
+    private func took(_ news: Record) {
+        for next in news.rows("goes") {
             if next.text("go") == "mind" { minds.append(next) } else if let holder { m.wish(next, holder) }
         }
-        for job in done.rows("jobs") { m.arrange(job.selfID, comment: job.flag("comment")) }
+        for job in news.rows("jobs") { m.arrange(job.selfID, comment: job.flag("comment")) }
     }
 }
 

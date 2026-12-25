@@ -607,44 +607,11 @@ pub(super) fn tool_label(s: &Store, name: &str) -> Option<String> {
     Some(format!("プラグイン「{}」: {tool}", found.manifest.name))
 }
 
-pub(super) fn write_identity(s: &Store, name: &str) -> Result<(String, String)> {
-    let (id, name) = crate::manifest::split_tool_name(name).context("未対応の操作です")?;
-    let pkg = active(s)?
-        .into_iter()
-        .find(|p| {
-            p.manifest.id == id
-                && p.manifest.allows(Permission::Write)
-                && p.manifest.tools.iter().any(|t| t.name == name)
-        })
-        .context("有効なプラグインがありません")?;
-    let digest = Sha256::digest(json!([pkg.hash, describe(s, &pkg)?["settings"]]).to_string());
-    Ok((pkg.manifest.name, format!("{digest:x}")))
-}
-
 fn chosen(s: &Store, args: &Value) -> Result<Package> {
     let id = args["plugin_id"].as_str().context("plugin_id が必要です")?;
     let mut all = all(s)?.into_iter();
     all.find(|pkg| pkg.manifest.id == id)
         .with_context(|| format!("プラグイン {id} が見つかりません"))
-}
-
-pub(super) fn target(s: &Store, args: &Value) -> Result<String> {
-    let name = chosen(s, args)?.manifest.name;
-    let part = |key: &str| args[key].as_str().map(str::to_owned);
-    let switch = args["enabled"]
-        .as_bool()
-        .map(|on| if on { "有効" } else { "無効" }.to_owned());
-    let part = part("command_id").or_else(|| part("setting_id")).or(switch);
-    Ok(part.map_or(name.clone(), |part| format!("{name}: {part}")))
-}
-
-pub(super) fn stamp(s: &Store, args: &Value) -> Result<Value> {
-    let pkg = chosen(s, args)?;
-    Ok(json!([
-        pkg.hash,
-        enabled(s, &pkg),
-        describe(s, &pkg)?["settings"]
-    ]))
 }
 
 pub(super) fn listed(s: &Store) -> Result<Value> {
