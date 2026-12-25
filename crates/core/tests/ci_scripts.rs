@@ -242,6 +242,15 @@ fn only_changed_vendored_crates_are_built_again() {
 }
 
 #[test]
+fn a_benchmark_that_fails_fails_its_job() {
+    let workflow = checked_out(script("../.github/workflows/ci.yml"));
+    let (_, bench) = workflow.split_once("\n  bench:\n").unwrap();
+    assert!(bench.contains(
+        "        shell: bash\n        run: cargo bench -p malakt-core --locked --bench store -- "
+    ));
+}
+
+#[test]
 fn only_main_saves_the_build_cache_that_the_stack_restores() {
     let setup = checked_out(script("../.github/actions/setup/action.yml"));
     assert!(setup.contains("        save-if: ${{ github.ref == 'refs/heads/main' }}\n"));
