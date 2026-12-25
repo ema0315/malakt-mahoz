@@ -967,6 +967,10 @@ impl App {
     }
 
     fn remember_bot(&mut self) {
+        let editing = |pane: &Pane| matches!(pane, Pane::Settings { at, editor: Some(_) } if SETTINGS[*at].0 == "ai.model");
+        if self.panes.values().any(editing) {
+            return;
+        }
         if let Some(Pane::Bot { chat, .. }) = self.panes.get(&self.layout.focus()) {
             self.talked = self.chats.get(chat).map(|c| c.bot.clone());
         }

@@ -511,3 +511,39 @@ fn a_task_added_here_takes_the_workspace_defaults_and_shows_in_its_tab() {
         !s.contains(&hit)
     });
 }
+
+#[test]
+fn a_model_being_typed_goes_to_the_bot_it_was_opened_for() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let second = store.create_ai_bot("w5t2n6", "").unwrap();
+    let own = json!({
+        &first.id: {"provider": "claude", "model": "k3v8x1", "effort": "default"},
+        &second.id: {"provider": "claude", "model": "h3vz8n", "effort": "default"},
+    });
+    store
+        .set_setting("ai.bot.ai", Some(&own.to_string()))
+        .unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains("w5t2n6"));
+    click(&terminal, place(&terminal, &first.name));
+    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    click(&terminal, place(&terminal, "設定"));
+    wait(&terminal, "設定が出る", |s| s.contains("k3v8x1"));
+    click(&terminal, place(&terminal, "k3v8x1"));
+    press(&terminal, &["m9z4q", PREFIX, "v"]);
+    click(&terminal, place(&terminal, "w5t2n6"));
+    wait(&terminal, "別の bot が開く", |s| {
+        s.contains("メッセージ")
+    });
+    click(&terminal, place(&terminal, "ターミナル版"));
+    press(&terminal, &["\r"]);
+    let shown = format!("k3v8x1m9z4q · {}", first.name);
+    wait(&terminal, "開いたときの bot に入る", |s| {
+        s.contains(&shown)
+    });
+    let saved = store.setting("ai.bot.ai").unwrap().unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved[&second.id], own[&second.id]);
+}
