@@ -157,9 +157,7 @@ class Remote(private val m: Mobile) {
         if (users == 0 || !m.awake) rest(false)
     }
 
-    fun rest(now: Boolean) {
-        m.scope.launch { m.send(link("rest", "now" to now)) }
-    }
+    fun rest(now: Boolean) = m.scope.launch { m.send(link("rest", "now" to now)) }
 
     fun push(pc: String, what: String, vararg entries: Pair<String, Any?>) = boxes.getOrPut(pc) { Outbox(m, pc) }.push(json("do" to what, *entries))
 

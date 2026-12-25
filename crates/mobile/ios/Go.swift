@@ -3,13 +3,15 @@ import SwiftUI
 struct Reading<Content: View>: View {
     @ObservedObject private var m: Mobile
     private let ask: Record
+    private let left: () async -> Bool
     private let lost: () -> Void
     private let content: (Record) -> Content
     @State private var shown: Record?
 
-    init(_ m: Mobile, _ ask: Record, lost: @escaping () -> Void = {}, @ViewBuilder content: @escaping (Record) -> Content) {
+    init(_ m: Mobile, _ ask: Record, left: @escaping () async -> Bool = { false }, lost: @escaping () -> Void = {}, @ViewBuilder content: @escaping (Record) -> Content) {
         self.m = m
         self.ask = ask
+        self.left = left
         self.lost = lost
         self.content = content
     }
@@ -24,6 +26,8 @@ struct Reading<Content: View>: View {
                 if !Task.isCancelled { shown = next }
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
+                let gone = await left()
+                guard !gone, !Task.isCancelled else { return }
                 m.fail(error.localizedDescription)
                 lost()
             }

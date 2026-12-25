@@ -17,7 +17,7 @@ extension Mobile {
         let until = Date().addingTimeInterval(15)
         while !news.flag("open"), news.flag("bare") ? news.text("why").isEmpty : news.int("at") == 0, news.text("state") != "refused", Date() < until {
             try await Task.sleep(nanoseconds: 200_000_000)
-            news = try await send(distant("info"), key)
+            news = try await send(news.text("state") == "closed" ? distant("open", ["secret": pcSecret(), "lock": true]) : distant("info"), key)
         }
     }
 
