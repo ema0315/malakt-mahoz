@@ -278,31 +278,43 @@ impl Store {
     }
 
     pub fn next_routine(&mut self, now: &str) -> Result<Option<Next>> {
-        let asked: Option<Id> = self
+        self.next_routine_of(now, |_, _| true)
+    }
+
+    pub(crate) fn next_routine_of(
+        &mut self,
+        now: &str,
+        runs: impl Fn(&Store, &Routine) -> bool,
+    ) -> Result<Option<Next>> {
+        let asked: Vec<Id> = self
             .conn
-            .prepare_cached("SELECT routine_id FROM routine_now ORDER BY created_at LIMIT 1")?
-            .query_row([], |r| r.get(0))
-            .optional()?;
-        if let Some(id) = asked {
-            return Ok(Some(Next::Asked(self.routine(&id)?)));
+            .prepare_cached("SELECT routine_id FROM routine_now ORDER BY created_at")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in asked {
+            let routine = self.routine(&id)?;
+            if runs(self, &routine) {
+                return Ok(Some(Next::Asked(routine)));
+            }
         }
-        loop {
-            let due: Option<Routine> = self
-                .conn
-                .prepare_cached(&format!(
-                    "SELECT {COLUMNS} FROM bot_routines WHERE enabled = 1 AND next_at <= ?1 \
-                     ORDER BY next_at, id LIMIT 1"
-                ))?
-                .query_row(params![now], from_row)
-                .optional()?;
-            let Some(routine) = due else {
-                return Ok(None);
-            };
+        let due: Vec<Routine> = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT {COLUMNS} FROM bot_routines WHERE enabled = 1 AND next_at <= ?1 \
+                 ORDER BY next_at, id"
+            ))?
+            .query_map(params![now], from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        for routine in due {
+            if !runs(self, &routine) {
+                continue;
+            }
             if self.round(&routine, now)?.run {
                 return Ok(Some(Next::Due(routine)));
             }
             self.advance_unmarked(routine, now)?;
         }
+        Ok(None)
     }
 
     pub fn take_asked_routine(&mut self, id: &str) -> Result<bool> {
@@ -331,7 +343,11 @@ impl Store {
         }
     }
 
-    fn advance_unmarked(&mut self, routine: Routine, now: &str) -> Result<Option<Routine>> {
+    pub(crate) fn advance_unmarked(
+        &mut self,
+        routine: Routine,
+        now: &str,
+    ) -> Result<Option<Routine>> {
         self.undo_mark()?;
         let claimed = self.advance_routine(routine, now);
         self.undo_skip()?;

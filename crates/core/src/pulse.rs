@@ -1,8 +1,122 @@
 use crate::bots::AiBot;
 use crate::notice::{AlertBasis, Sweep};
+use crate::repeat::AiJob;
+use crate::routine::{Next, Routine};
 use crate::{Changes, Error, Id, Result, Store};
 
 pub const EXPIRE_EVERY: i64 = 60 * 60;
+
+pub const CHECK_IN_TITLE: &str = "毎日の声かけ";
+
+pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と明日が期限のタスク、期限を過ぎたタスク、\
+進んでいないタスクをツールで読み、ユーザーに今日伝えたいことを 3 文までで書いてください。\
+タスクは変えず、したほうがよいことは「〜しましょうか」と提案してください。ユーザーが答えたら、この会話で実行します。";
+
+pub const REPEAT_PLACE: &str = "定期実行（ユーザーは画面を見ていないことがあります）";
+
+fn alone(commands: bool) -> &'static str {
+    if commands {
+        "コマンドとエージェントの CLI は、確認なしで使えます。\
+         どのツールで動かすかは、ユーザーが決めたスキルに従ってください。削除はできません。"
+    } else {
+        "どのツールで動かすかは、ユーザーが決めたスキルに従ってください。削除はできません。"
+    }
+}
+
+pub fn check_in_notice(bot: &str, failed: bool) -> String {
+    match failed {
+        false => format!("{bot} から"),
+        true => format!("{bot} の声かけに失敗しました"),
+    }
+}
+
+impl Routine {
+    pub fn title(&self) -> String {
+        format!("ルーティン「{}」", self.name)
+    }
+
+    pub fn message(&self, commands: bool) -> String {
+        format!(
+            "ルーティン「{}」の時間です（アプリが時刻どおりに始めました）。ユーザーは見ていないので、\
+             質問せずに最後まで実行してください。{}終わったら、したことを 3 文までで書いてください。\n\n{}",
+            self.name,
+            alone(commands),
+            self.prompt
+        )
+    }
+
+    pub fn place(&self, store: &Store) -> Result<String> {
+        let space = match &self.workspace_id {
+            Some(id) => {
+                let space = store.workspace(id)?;
+                format!("ワークスペース「{}」（ID {}）", space.name, space.id)
+            }
+            None => "ワークスペースは決めていません".to_owned(),
+        };
+        Ok(format!(
+            "{}の実行（アプリが始めました）。{space}",
+            self.title()
+        ))
+    }
+}
+
+pub fn routine_notice(bot: &str, name: &str, failed: bool) -> String {
+    let failed = if failed { "に失敗しました" } else { "" };
+    format!("{bot} のルーティン「{name}」{failed}")
+}
+
+impl AiJob {
+    pub fn message(&self, commands: bool) -> String {
+        format!(
+            "（アプリの定期実行からの自動のメッセージです）\n\
+             繰り返しのタスク「{title}」（id: {id}）の新しい回を、アプリが作りました。\
+             次の指示を実行して、結果を add_comment でこのタスクにコメントしてください。\
+             タスクの中身は get_task で、前の回は list_tasks で同じタイトルを探して読めます。\
+             {alone}\n\n\
+             指示: {prompt}\n",
+            title = self.title,
+            id = self.task_id,
+            alone = alone(commands),
+            prompt = self.prompt,
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Begun {
+    pub bot: AiBot,
+    pub routine: Option<Routine>,
+}
+
+impl Begun {
+    pub fn title(&self) -> String {
+        match &self.routine {
+            Some(routine) => routine.title(),
+            None => CHECK_IN_TITLE.to_owned(),
+        }
+    }
+
+    pub fn message(&self, commands: bool) -> String {
+        match &self.routine {
+            Some(routine) => routine.message(commands),
+            None => CHECK_IN_PROMPT.to_owned(),
+        }
+    }
+
+    pub fn place(&self, store: &Store) -> Result<String> {
+        match &self.routine {
+            Some(routine) => routine.place(store),
+            None => Ok(String::new()),
+        }
+    }
+
+    pub fn notice(&self, failed: bool) -> String {
+        match &self.routine {
+            Some(routine) => routine_notice(&self.bot.name, &routine.name, failed),
+            None => check_in_notice(&self.bot.name, failed),
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct Pulse {
@@ -108,6 +222,38 @@ impl Store {
         made
     }
 
+    pub fn begin_job(
+        &mut self,
+        now: &str,
+        runs: impl Fn(&Store, &str, Option<&str>) -> bool,
+    ) -> Result<Option<Begun>> {
+        let (day, time) = now
+            .split_once(' ')
+            .ok_or_else(|| Error::Invalid(format!("日時が正しくありません: {now}")))?;
+        for bot in self.ai_bots()? {
+            if self.check_in_due(&bot, day, time)? && runs(self, &bot.id, None) {
+                self.set_setting(&check_in_key(&bot.id), Some(day))?;
+                return Ok(Some(Begun { bot, routine: None }));
+            }
+        }
+        let next = self.next_routine_of(now, |s, r| runs(s, &r.bot_id, Some(&r.id)))?;
+        let routine = match next {
+            Some(Next::Asked(routine)) => {
+                self.take_asked_routine(&routine.id)?;
+                routine
+            }
+            Some(Next::Due(routine)) => match self.advance_unmarked(routine, now)? {
+                Some(routine) => routine,
+                None => return Ok(None),
+            },
+            None => return Ok(None),
+        };
+        Ok(Some(Begun {
+            bot: self.ai_bot(&routine.bot_id)?,
+            routine: Some(routine),
+        }))
+    }
+
     pub fn check_in_due(&mut self, bot: &AiBot, day: &str, time: &str) -> Result<bool> {
         let Some(at) = bot.check_in.as_deref().filter(|at| *at <= time) else {
             return Ok(false);
@@ -181,6 +327,65 @@ mod tests {
             .unwrap();
         assert!(!s.check_in_due(&bot, "2026-07-11", "10:00").unwrap());
         assert!(s.check_in_due(&bot, "2026-07-12", "09:00").unwrap());
+    }
+
+    #[test]
+    fn a_job_begins_once_and_only_for_a_bot_that_can_run_here() {
+        let mut s = Store::open_in_memory().unwrap();
+        let near = timed(&mut s, "09:00");
+        let far = s.create_ai_bot("h8mk45", "").unwrap();
+        let space = s.create_workspace(None, "v5hd3ylz").unwrap();
+        let start = "2026-07-10 08:00";
+        let rule = Rule {
+            time: Some("09:00".into()),
+            ..Rule::daily("2026-07-11")
+        };
+        for (bot, name) in [(&far, "c4wn8rtd"), (&near, "m2kx9pqa")] {
+            let made = s
+                .create_routine(Some(&space.id), Some(&bot.id), name, Some(&rule), start)
+                .unwrap();
+            let patch = crate::routine::RoutinePatch {
+                prompt: Some("吾輩は猫である。".into()),
+                ..Default::default()
+            };
+            s.update_routine(&made.id, &patch, start).unwrap();
+        }
+        let here = |_: &Store, bot: &str, _: Option<&str>| bot == near.id;
+        assert_eq!(s.begin_job("2026-07-11 08:59", here).unwrap(), None);
+        let now = "2026-07-11 09:00";
+        let check_in = s.begin_job(now, here).unwrap().unwrap();
+        assert_eq!(check_in.title(), CHECK_IN_TITLE);
+        assert_eq!(check_in.message(false), CHECK_IN_PROMPT);
+        assert_eq!(check_in.notice(false), "q7xk2mvp から");
+        let routine = s.begin_job(now, here).unwrap().unwrap();
+        assert_eq!(routine.title(), "ルーティン「m2kx9pqa」");
+        assert!(routine.message(false).ends_with("吾輩は猫である。"));
+        assert!(routine.place(&s).unwrap().contains(&space.id));
+        assert_eq!(
+            routine.notice(true),
+            "q7xk2mvp のルーティン「m2kx9pqa」に失敗しました"
+        );
+        assert_eq!(s.begin_job(now, here).unwrap(), None);
+        let left = s.begin_job(now, |_, _, _| true).unwrap().unwrap();
+        assert_eq!(left.bot.id, far.id);
+        assert_eq!(s.begin_job(now, |_, _, _| true).unwrap(), None);
+    }
+
+    #[test]
+    fn only_a_bot_that_has_commands_is_told_that_it_can_use_them() {
+        let job = AiJob {
+            task_id: "x6r82k".into(),
+            title: "w4n9zt".into(),
+            prompt: "名前はまだ無い。".into(),
+            failed: false,
+        };
+        assert!(job.message(true).contains("コマンドとエージェントの CLI"));
+        assert!(!job.message(false).contains("コマンドとエージェントの CLI"));
+        for told in [job.message(true), job.message(false)] {
+            assert!(told.contains("「w4n9zt」（id: x6r82k）"));
+            assert!(told.contains("add_comment") && told.contains("削除はできません"));
+            assert!(told.ends_with("指示: 名前はまだ無い。\n"));
+        }
     }
 
     #[test]
