@@ -1190,15 +1190,24 @@ fn current_choice(cx: &mut TestAppContext, world: &World, id: &ElementId) -> boo
     .unwrap()
 }
 
-fn more_buttons(cx: &mut TestAppContext, _: &()) -> BTreeSet<String> {
+fn press_and_see(
+    cx: &mut TestAppContext,
+    w: &World,
+    name: &'static str,
+    pressed: &mut BTreeSet<String>,
+) {
+    let id = ElementId::Name(name.into());
+    let before = fingerprint(cx, w);
+    assert!(click(cx, w, &id), "{name}");
+    assert!(before != fingerprint(cx, w), "{name}");
+    pressed.insert(name.to_owned());
+}
+
+fn task_buttons(cx: &mut TestAppContext, _: &()) -> BTreeSet<String> {
     let wide = window_size(1600., 2400.);
     let mut pressed = BTreeSet::new();
     let mut press = |cx: &mut TestAppContext, w: &World, name: &'static str| {
-        let id = ElementId::Name(name.into());
-        let before = fingerprint(cx, w);
-        assert!(click(cx, w, &id), "{name}");
-        assert!(before != fingerprint(cx, w), "{name}");
-        pressed.insert(name.to_owned());
+        press_and_see(cx, w, name, &mut pressed)
     };
     let w = fresh(cx, wide);
     with_view(cx, &w, |v, _, cx| {
@@ -1239,6 +1248,15 @@ fn more_buttons(cx: &mut TestAppContext, _: &()) -> BTreeSet<String> {
         });
         press(cx, &w, name);
     }
+    pressed
+}
+
+fn dialog_and_pane_buttons(cx: &mut TestAppContext, _: &()) -> BTreeSet<String> {
+    let wide = window_size(1600., 2400.);
+    let mut pressed = BTreeSet::new();
+    let mut press = |cx: &mut TestAppContext, w: &World, name: &'static str| {
+        press_and_see(cx, w, name, &mut pressed)
+    };
     for name in ["browser-clear-cancel", "browser-clear-confirm"] {
         let w = fresh(cx, wide);
         with_view(cx, &w, |v, window, cx| {
@@ -1297,8 +1315,13 @@ fn more_buttons(cx: &mut TestAppContext, _: &()) -> BTreeSet<String> {
 }
 
 #[test]
+fn further_buttons_of_a_task_respond() {
+    assert_eq!(pool(&[()], task_buttons)[0].len(), 5);
+}
+
+#[test]
 fn further_dialogs_and_panes_respond() {
-    assert_eq!(pool(&[()], more_buttons)[0].len(), 13);
+    assert_eq!(pool(&[()], dialog_and_pane_buttons)[0].len(), 8);
 }
 
 fn press_first(
@@ -1507,7 +1530,8 @@ fn every_button_responds() {
             second.extend(missing.into_iter().zip(results));
             continue;
         }
-        pressed.extend(pool(&[()], more_buttons).pop().unwrap());
+        pressed.extend(pool(&[()], task_buttons).pop().unwrap());
+        pressed.extend(pool(&[()], dialog_and_pane_buttons).pop().unwrap());
         return finish(dead, pressed, overlaps, small, stuck, outside);
     }
 }
