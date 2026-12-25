@@ -1,3 +1,5 @@
+use crate::weblink::is_web;
+
 pub const TRANSLATE_LABEL: &str = "ページを翻訳";
 pub const ORIGINAL_LABEL: &str = "原文に戻す";
 
@@ -48,7 +50,7 @@ pub fn toggled(url: &str) -> Option<String> {
 
 pub fn translated(url: &str) -> Option<String> {
     let url = url.trim();
-    if !super::is_web(url) || original(url).is_some() {
+    if !is_web(url) || original(url).is_some() {
         return None;
     }
     Some(format!(
@@ -69,7 +71,7 @@ pub fn original(url: &str) -> Option<String> {
             .split('&')
             .find_map(|pair| pair.strip_prefix("u="))
             .map(decode)
-            .filter(|u| super::is_web(u));
+            .filter(|u| is_web(u));
     }
     let rest = strip_prefix_ignore_case(url, "https://")?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());

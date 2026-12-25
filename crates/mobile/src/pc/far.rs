@@ -537,6 +537,13 @@ fn put(live: &Live, path: &str) -> Result<Value> {
     }
 }
 
+fn reads_notices(ask: &Value) -> bool {
+    matches!(
+        ask["act"].as_str(),
+        Some("read_reports" | "read_task" | "read_chat")
+    )
+}
+
 fn ours(ask: &Value) -> bool {
     let is = |key: &str| ask[key].as_str().unwrap_or_default();
     match is("op") {
@@ -546,7 +553,9 @@ fn ours(ask: &Value) -> bool {
             is("act") == "put" && ask["kind"] == "settings" && whose::key(is("key")) == Whose::Phone
         }
         _ => match is("action") {
-            "models" | "acp" | "model_param" | "account" | "gh" | "shell" | "tui" => true,
+            "models" | "acp" | "model_param" | "account" | "gh" | "shell" | "tui" | "page_menu" => {
+                true
+            }
             "job" => matches!(is("command"), "release" | "release_auto" | "github"),
             _ => false,
         },
@@ -870,7 +879,7 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
     let carried = carry(&ask);
     let far = follow(path, far)?;
     let live = live(&far).filter(|live| live.link().open());
-    if ask["act"] == "read_reports" && (live.is_none() || !far.edit) {
+    if reads_notices(&ask) && (live.is_none() || !far.edit) {
         return Ok(json!({}));
     }
     let Some(live) = live else {

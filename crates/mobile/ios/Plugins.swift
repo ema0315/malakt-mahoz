@@ -38,6 +38,10 @@ struct Plugins: View {
             HStack(spacing: s(2)) {
                 Txt(name, lines: 1)
                 Quiet(row.text("version"), size: Size.SM, lines: 1).fixedSize()
+                if !row.text("changed").isEmpty {
+                    Txt("変更あり", size: Size.SM, color: C.danger, lines: 1).fixedSize()
+                        .tap("plugin-changed:\(row.selfID)", hold: { m.layers.tip(row.text("changed"), $0) }, at: { m.layers.tip(row.text("changed"), $0) })
+                }
             }
             .wide()
         } tail: {

@@ -48,6 +48,7 @@ pub(super) fn shelf(store: &Store) -> Result<Shelf, String> {
                     .map(|(name, data)| (name.clone(), data.to_vec()))
                     .collect(),
                 enabled: plugins.state(found) == State::On,
+                changed: plugins.state(found) == State::Changed,
                 settings: values(store, found)?,
             }),
             Err(error) => problems.push(format!("{}: {error}", found.dir.display())),

@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.provider.DocumentsContract
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -46,6 +48,7 @@ import java.util.WeakHashMap
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 val HEARS by lazy { listOf(WebViewFeature.WEB_MESSAGE_LISTENER, WebViewFeature.DOCUMENT_START_SCRIPT).all(WebViewFeature::isFeatureSupported) }
 
@@ -192,6 +195,11 @@ class Browsing(app: Context) {
         if (url.isNotEmpty()) show(url)
     }
 
+    fun print(activity: Context) {
+        val name = title.ifEmpty { page.orEmpty() }
+        activity.getSystemService(PrintManager::class.java).print(name, web.createPrintDocumentAdapter(name), PrintAttributes.Builder().build())
+    }
+
     fun offer(url: String?) {
         signed = false
         offer = url
@@ -290,7 +298,12 @@ fun BrowserPage(m: Mobile, window: Window) {
                 manager.clearFocus()
             }
             Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = "ブラウザで開く", tag = "browser-external", enabled = browsing.page != null) { browsing.page?.let(m::browse) }
-            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "操作", tag = "browser-menu", enabled = browsing.page != null, place = { m.layers.menu(it, choices(m, browsing), Corner.TopRight) }) {}
+            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "操作", tag = "browser-menu", enabled = browsing.page != null, place = { at ->
+                m.run {
+                    val translation = m.send(native("page_menu", "url" to browsing.page.orEmpty()))
+                    m.layers.menu(at, choices(m, browsing, context, translation), Corner.TopRight)
+                }
+            }) {}
         }
         val progress by animateFloatAsState(if (browsing.loading) browsing.progress else 0f, if (Look.still || !browsing.loading) snap() else tween(200), label = "progress")
         Box(Modifier.fillMaxWidth().height(2.dp)) { Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(C.primary)) }
@@ -327,8 +340,10 @@ fun BrowserPage(m: Mobile, window: Window) {
     }
 }
 
-private fun choices(m: Mobile, browsing: Browsing) = listOf(
+private fun choices(m: Mobile, browsing: Browsing, context: Context, translation: JSONObject) = listOf(
     Choice("ページ内を検索", "search") { browsing.finding = true },
+    Choice(translation.text("name"), "languages") { browsing.go(translation.text("to")) },
+    Choice("印刷", "printer") { m.attempt { browsing.print(context) } },
     Choice("URL をコピー", "copy") { m.copy(browsing.page.orEmpty(), "コピーしました") },
     Choice("保存", "file-down") { browsing.offer(browsing.page) },
 )

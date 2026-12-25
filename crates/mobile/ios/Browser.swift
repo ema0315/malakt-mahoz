@@ -115,6 +115,15 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
         if let url = page ?? asked { show(url) }
     }
 
+    func print() {
+        let printer = UIPrintInteractionController.shared
+        let info = UIPrintInfo(dictionary: nil)
+        info.jobName = title.isEmpty ? host : title
+        printer.printInfo = info
+        printer.printFormatter = web.viewPrintFormatter()
+        printer.present(animated: true)
+    }
+
     func hold(_ url: URL?) {
         signed = false
         offer = url
@@ -309,15 +318,25 @@ private struct Browser: View {
             Btn(icon: "external-link", fill: .ghost, size: .s, tip: "ブラウザで開く", tag: "browser-external", enabled: browsing.page != nil) {
                 if let url = browsing.page { m.browse(url.absoluteString) }
             }
-            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "browser-menu", enabled: browsing.page != nil, place: { m.layers.menu($0, choices, .topRight) })
+            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "browser-menu", enabled: browsing.page != nil, place: menu)
         }
         .padding(.horizontal, Capped.buttons)
         .frame(height: BAR)
     }
 
-    private var choices: [Choice] {
+    private func menu(_ rect: CGRect) {
+        guard let page = browsing.page?.absoluteString else { return }
+        m.run { [m] in
+            let translation = try await m.send(native("page_menu", ["url": page]))
+            m.layers.menu(rect, choices(translation), .topRight)
+        }
+    }
+
+    private func choices(_ translation: Record) -> [Choice] {
         [
             Choice("ページ内を検索", "search") { browsing.finding = true },
+            Choice(translation.text("name"), "languages") { browsing.go(translation.text("to")) },
+            Choice("印刷", "printer") { browsing.print() },
             Choice("URL をコピー", "copy") { m.copy(browsing.page?.absoluteString ?? "", "コピーしました") },
             Choice("保存", "file-down") { browsing.hold(browsing.page) },
         ]

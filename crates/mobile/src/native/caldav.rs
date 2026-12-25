@@ -22,6 +22,9 @@ pub trait Ties: Send + Sync {
     fn skill_homes(&self) -> Vec<Home> {
         Vec::new()
     }
+    fn resume_command(&self, _run: &malakt_core::AgentRun) -> Option<String> {
+        None
+    }
     fn shelf(&self, store: &Store) -> Result<Shelf, String>;
     fn change_shelf(&self, store: &mut Store, change: ShelfChange) -> Result<(), String>;
     fn run_plugin(

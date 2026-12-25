@@ -1,6 +1,7 @@
 use anyhow::Result;
 use malakt_core::{
     alert::TaskAlerts,
+    catch::Caught,
     folders::FolderSkill,
     repeat::{next_label, Rule},
     routine::Routine,
@@ -578,17 +579,25 @@ fn caught_rules(ctx: &Ctx<'_>) -> Result<Vec<Value>> {
 }
 
 pub fn caught(ctx: &Ctx<'_>) -> Result<Value> {
-    let rows: Vec<Value> = ctx
-        .s
-        .catch_jobs()?
-        .iter()
-        .rev()
-        .map(|job| {
-            json!({
-                "id":job.id,"app":job.caught.app,"title":job.caught.title,"body":job.caught.body,
-                "rule":job.rule,"failed":job.failed,"time":view::format_datetime(job.created_at)
-            })
+    let row = |id: &str, at: i64, caught: &Caught| {
+        json!({
+            "id":id,"app":caught.app,"title":caught.title,"body":caught.body,
+            "at":at,"time":view::format_datetime(at)
         })
-        .collect();
+    };
+    let mut rows: Vec<Value> = Vec::new();
+    for job in ctx.s.catch_jobs()? {
+        let mut row = row(&job.id, job.created_at, &job.caught);
+        row["held"] = json!(true);
+        row["rule"] = json!(job.rule);
+        row["failed"] = json!(job.failed);
+        rows.push(row);
+    }
+    for one in crate::native::incoming::missed(ctx.s) {
+        let mut row = row(&one.id, one.at, &one.caught);
+        row["rule"] = json!(ctx.s.catch_match(&one.caught)?.map(|rule| rule.name));
+        rows.push(row);
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row["at"].as_i64()));
     Ok(json!({"rows":rows}))
 }

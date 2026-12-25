@@ -11,7 +11,6 @@ use serde_json::{Map, Value};
 use crate::db;
 
 pub const KEY: &str = "catch";
-pub const RECENT: usize = 20;
 const LOGO: &[u8] = include_bytes!("../assets/icon/icon.png");
 
 static BROWSER_ON: AtomicBool = AtomicBool::new(false);
@@ -462,9 +461,14 @@ impl Catcher {
         }
         let result = db::shared(cx).update(cx, |db, cx| {
             let rule = db.store.catch_match(&caught)?;
-            if let Some(rule) = &rule {
-                db.store.push_catch(rule, &caught)?;
-                cx.notify();
+            match &rule {
+                Some(rule) => {
+                    db.store.push_catch(rule, &caught)?;
+                    cx.notify();
+                }
+                None => {
+                    malakt_mobile::missed_notice(&db.store, &caught);
+                }
             }
             Ok::<_, malakt_core::Error>(rule)
         });
@@ -484,7 +488,6 @@ impl Catcher {
                 rule,
             },
         );
-        self.recent.truncate(RECENT);
         cx.notify();
     }
 }

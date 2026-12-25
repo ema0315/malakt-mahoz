@@ -1001,6 +1001,7 @@ private struct Said: View {
                 Limit(max: wide > 0 ? wide * 0.85 : .infinity) { bubble }.frame(maxWidth: .infinity, alignment: .trailing)
             } else { bubble.frame(maxWidth: .infinity) }
             if row.flag("edited") { Quiet("（編集済み）") }
+            if let wait = row.maybe("wait"), talk != nil { Waiting(wait: wait) { _ in } }
             if !chips.isEmpty { reactions }
             if let talk, talk.thread == nil, row.has("at") { ThreadMark(m: m, talk: talk, row: row, mine: mine) }
         }

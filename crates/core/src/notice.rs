@@ -314,6 +314,22 @@ impl Store {
         )?)
     }
 
+    pub fn unread_task_notices(&self, task_id: &str) -> Result<Vec<NoticeKind>> {
+        let sql = format!("SELECT {COLUMNS} FROM notices WHERE task_id = ?1 AND read_at IS NULL");
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map([task_id], |r| Ok(from_row(r)?.kind))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn unread_chat_notices(&self, chat_id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT 1 FROM notices WHERE chat_id = ?1 AND chat_id <> '' AND read_at IS NULL",
+            )?
+            .exists([chat_id])?)
+    }
+
     pub fn mark_task_bot_notices_read(&mut self, task_id: &str) -> Result<usize> {
         Ok(self.conn.execute(
             "UPDATE notices SET read_at = ?2 WHERE task_id = ?1 AND kind = 'bot_check_in' \

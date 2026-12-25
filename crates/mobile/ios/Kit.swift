@@ -491,6 +491,7 @@ struct Btn: View {
     private let whole: Bool
     private let run: (CGRect) -> Void
     private var reach = EdgeInsets()
+    private var held: ((CGRect) -> Void)?
     @State private var down = false
     @State private var anchor = Anchor()
     @Environment(\.layers) private var layers
@@ -560,6 +561,12 @@ struct Btn: View {
         return made
     }
 
+    func holding(_ show: @escaping (CGRect) -> Void) -> Btn {
+        var made = self
+        made.held = show
+        return made
+    }
+
     var body: some View {
         let _ = look
         let off = !enabled && !busy
@@ -596,7 +603,9 @@ struct Btn: View {
         }
     }
 
-    private func hint(_ rect: CGRect) { layers?.tip(tip, rect) }
+    private func hint(_ rect: CGRect) {
+        if let held { held(rect) } else { layers?.tip(tip, rect) }
+    }
 }
 
 private struct Afloat: ViewModifier {

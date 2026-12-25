@@ -278,6 +278,17 @@ pub enum Act {
     },
     ReadNotices,
     ReadReports,
+    ReadTask {
+        id: Id,
+        #[serde(default)]
+        all: bool,
+    },
+    ReadChat {
+        id: Id,
+    },
+    TaskOrder {
+        ids: Vec<Id>,
+    },
     CheckNotice {
         id: Id,
     },
@@ -408,7 +419,9 @@ impl Act {
                 s.undo_mark()?;
                 s.sweep_repeats(&now)?;
                 s.sweep_schedules(&now)?;
-                s.sweep_due_alerts(malakt_core::now_ms() / 1000)?;
+                let seconds = malakt_core::now_ms() / 1000;
+                s.sweep_due_alerts(seconds)?;
+                s.expire_notices(seconds)?;
                 s.undo_skip()?;
                 return Ok(json!({}));
             }
@@ -810,6 +823,22 @@ impl Act {
             }
             Act::ReadReports => {
                 s.mark_bot_notices_read()?;
+                done()
+            }
+            Act::ReadTask { id, all } => {
+                if all {
+                    s.mark_task_notices_read(&id)?;
+                } else {
+                    s.mark_task_bot_notices_read(&id)?;
+                }
+                done()
+            }
+            Act::ReadChat { id } => {
+                s.mark_chat_notices_read(&id)?;
+                done()
+            }
+            Act::TaskOrder { ids } => {
+                s.set_task_order(&ids)?;
                 done()
             }
             Act::CheckNotice { id } => check_notice(s, &id),
