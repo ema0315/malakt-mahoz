@@ -78,4 +78,4 @@ GOCACHE=$kept/go-build
 END
 echo "$kept/cargo/bin" >>"$GITHUB_PATH"
 
-caffeinate -ims -w "$PPID" >/dev/null 2>&1 &
+sh scripts/mac-awake.sh
