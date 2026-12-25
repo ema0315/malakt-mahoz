@@ -2776,7 +2776,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.lock()
         await wait("locked") { m.locked && m.layers.stack.isEmpty && shows("unlock") }
         await wait("content gone behind the lock", 2) { button("メニュー") == nil && button("detail-close") == nil && field("composer") == nil }
-        check(m.shell.isEmpty && m.base.isEmpty && m.minds.isEmpty, "names forgotten behind the lock")
+        check(m.shell.isEmpty && m.base["mainBot"] == nil && m.base.obj("jobs")["waiting"] == nil && !m.base.rows("services").isEmpty && m.minds.isEmpty, "names forgotten behind the lock")
         check(!m.talks.values.contains { !$0.held && $0.thread == nil && $0.editing == nil && $0.routine.isEmpty && $0.later.isEmpty && !$0.history.isEmpty }, "still chats forgotten behind the lock")
         check(Mobile().locked, "lock of the next start")
         await capture("lock")
@@ -2784,7 +2784,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(await answers(server, open), "key allowed while locked")
         let film = Film { [self] in [button("unlock") == nil ? 0 : 1, button("メニュー") == nil ? 0 : 1] }
         m.verified()
-        await wait("unlocked") { !m.locked && m.window.task == task && typed("composer") == "k92cvb" && !m.shell.isEmpty && !m.base.isEmpty }
+        await wait("unlocked") { !m.locked && m.window.task == task && typed("composer") == "k92cvb" && !m.shell.isEmpty && m.base["mainBot"] != nil }
         await wait("lock faded away") { button("unlock") == nil }
         film.stop()
         check(film.frames.contains([1, 1]), "lock fades over the screen behind it")

@@ -60,6 +60,7 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var stamp = 0
     @Published private(set) var shell = Record()
     @Published private(set) var base = Record()
+    private var spaces: Set<String> = []
     @Published private(set) var far = Record()
     @Published private(set) var nudges = 0
     private var sending: [String: Traffic] = [:]
@@ -237,7 +238,9 @@ private let earlierKeys: [String: String] = [
         let nextBase = try await call(screen("base"), target)
         guard target == profile, !locked else { return }
         Look.read(look)
-        let gone = Set(shell.rows("workspaces").map(\.selfID)).subtracting(nextShell.rows("workspaces").map(\.selfID))
+        let nextSpaces = Set(nextShell.rows("workspaces").map(\.selfID))
+        let gone = spaces.subtracting(nextSpaces)
+        spaces = nextSpaces
         shell = nextShell
         if !gone.isEmpty { for window in windows { window.leave(gone) } }
         let changed = base.text("autoLock") != nextBase.text("autoLock")
@@ -495,9 +498,18 @@ private let earlierKeys: [String: String] = [
         forget()
     }
 
+    private static func answerable(_ base: Record) -> Record {
+        var kept = base
+        var jobs = base.obj("jobs")
+        jobs["waiting"] = nil
+        kept["jobs"] = jobs
+        kept["mainBot"] = nil
+        return kept
+    }
+
     private func forget() {
         shell = [:]
-        base = [:]
+        base = Self.answerable(base)
         minds = [:]
         for talk in talks.values { talk.forget() }
         Pictures.forget()
@@ -860,6 +872,7 @@ private let earlierKeys: [String: String] = [
         restoreWindows()
         base = [:]
         shell = [:]
+        spaces = []
         if let look { Look.read(look) }
         dress()
         if !locked {

@@ -108,6 +108,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         private set
     var base by mutableStateOf(JSONObject())
         private set
+    private var spaces = emptySet<String>()
     var far by mutableStateOf(JSONObject())
         private set
     private var following: Job? = null
@@ -278,8 +279,9 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val nextBase = call(screen("base"), target)
         if (target != profile || locked) return
         Look.read(look)
-        val spaces = { of: JSONObject -> of.rows("workspaces").map { it.text("id") }.toSet() }
-        val gone = spaces(shell) - spaces(nextShell)
+        val nextSpaces = nextShell.rows("workspaces").map { it.text("id") }.toSet()
+        val gone = spaces - nextSpaces
+        spaces = nextSpaces
         shell = nextShell
         if (gone.isNotEmpty()) for (window in windows) window.leave(gone)
         val changed = base.text("autoLock") != nextBase.text("autoLock")
@@ -534,9 +536,11 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         forget()
     }
 
+    private fun answerable(base: JSONObject) = base.with("jobs" to base.obj("jobs").with().also { it.remove("waiting") }).also { it.remove("mainBot") }
+
     private fun forget() {
         shell = JSONObject()
-        base = JSONObject()
+        base = answerable(base)
         minds.clear()
         for (talk in talks.values) talk.forget()
         Pictures.forget()
@@ -886,6 +890,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         restoreWindows()
         base = JSONObject()
         shell = JSONObject()
+        spaces = emptySet()
         look?.let(Look::read)
         if (!locked) {
             drafts.load(key)
