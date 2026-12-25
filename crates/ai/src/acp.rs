@@ -750,9 +750,16 @@ fn ways(command: &str) -> Vec<String> {
         .unwrap_or_else(|| vec![command.to_owned()])
 }
 
+fn program(way: &str) -> String {
+    command_words(way).into_iter().next().unwrap_or_default()
+}
+
+pub fn programs(command: &str) -> Vec<String> {
+    ways(command).iter().map(|way| program(way)).collect()
+}
+
 fn agent_spec(command: &str, shell: &Shell, installed: impl Fn(&str) -> bool) -> Spec {
     let ways = ways(command);
-    let program = |way: &str| command_words(way).into_iter().next().unwrap_or_default();
     if shell.is_wsl() {
         let tries: String = match ways.as_slice() {
             [_] => String::new(),

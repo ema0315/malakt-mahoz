@@ -819,6 +819,7 @@ pub struct AiConfig {
     pub slack: Arc<SlackFn>,
     pub slack_wait: std::time::Duration,
     pub turn_grace: std::time::Duration,
+    pub agents: Arc<dyn Fn(&Shell) -> Vec<String> + Send + Sync>,
     pub whoami: Arc<dyn Fn(bool) -> Vec<Spec> + Send + Sync>,
     pub gh_progress: Arc<ProgressFn>,
     pub forge_progress: Arc<ForgeFn>,
@@ -889,6 +890,7 @@ impl Default for AiConfig {
             slack: Arc::new(slack::Link::commands),
             slack_wait: SLACK_CLI_WAIT,
             turn_grace: malakt_ai::agent::TURN_GRACE,
+            agents: Arc::new(malakt_ai::agents_here::find),
             whoami: Arc::new(github::whoami),
             gh_progress: Arc::new(malakt_ai::watch::commands),
             forge_progress: Arc::new(|link, login| link.watch_commands(login)),
@@ -6786,7 +6788,96 @@ impl Session {
     }
 
     pub fn providers(&self) -> Vec<Provider> {
-        self.seats.providers()
+        let mut all = self.seats.providers();
+        all.sort_by_key(|p| self.agents_news.place(*p));
+        all
+    }
+
+    fn untouched(&mut self, cx: &mut Context<Self>) -> bool {
+        let store = &self.db.read(cx).store;
+        let untouched = self.seats.untouched(store).and_then(|untouched| {
+            let chats = chats::index(store).map_err(|e| format!("会話を読めませんでした: {e}"))?;
+            Ok(untouched && chats.chats.is_empty() && self.items.is_empty())
+        });
+        untouched.unwrap_or_else(|e| {
+            self.error = Some(e.into());
+            cx.notify();
+            false
+        })
+    }
+
+    pub fn find_agents(&mut self, cx: &mut Context<Self>) -> Task<bool> {
+        let shell = crate::term::agent_shell(None, cx);
+        let first = self.untouched(cx);
+        if shell.is_wsl() && !first {
+            return Task::ready(false);
+        }
+        let config = self.config.clone();
+        cx.spawn(async move |this, cx| {
+            let (found, keyed) = cx
+                .background_executor()
+                .spawn(async move {
+                    let found = (config.agents)(&shell);
+                    let keyed = first
+                        && !found.is_empty()
+                        && matches!(
+                            keys::lookup(&*config.keys, Provider::Claude, |_| None),
+                            Ok(Some(_))
+                        );
+                    (found, keyed)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let best = found.first().cloned();
+                agents::found_here(found, cx);
+                this.agents_news = agents::news(cx);
+                cx.notify();
+                match best {
+                    Some(best) if first && !keyed && this.untouched(cx) => {
+                        this.start_with_agent(&best, cx)
+                    }
+                    _ => false,
+                }
+            })
+            .unwrap_or(false)
+        })
+    }
+
+    pub fn agents_here(&self) -> Vec<Provider> {
+        let found = |p: &Provider| self.agents_news.is_here(*p);
+        self.providers().into_iter().filter(found).collect()
+    }
+
+    pub fn pick_first_service(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        if self.provider == provider {
+            return;
+        }
+        if self.seats.bots.is_empty() && self.items.is_empty() {
+            self.start_with_agent(provider.as_str(), cx);
+        } else {
+            self.set_provider(provider, cx);
+        }
+    }
+
+    fn start_with_agent(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(provider) = self.provider_named(id) else {
+            return false;
+        };
+        let saved = self.with_seats(cx, |seats, store| seats.start_with(store, provider));
+        if self.kept(saved, cx).is_none() {
+            return false;
+        }
+        let shown = self.open || self.key != KeyState::Unknown;
+        self.provider = provider;
+        self.effort = self.saved_effort();
+        self.key = KeyState::Unknown;
+        self.listed.clear();
+        self.restore_listed(cx);
+        if shown {
+            self.refresh_key(cx);
+        }
+        cx.notify();
+        true
     }
 
     pub fn custom(&self, provider: Provider) -> Option<Provider> {
