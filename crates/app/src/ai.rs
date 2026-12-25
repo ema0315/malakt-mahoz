@@ -20,6 +20,7 @@ use malakt_ai::wire::{self, Media, Reply, ToolCall, Turn, Wire};
 use malakt_ai::{clip_tail, tools, Effort, Provider, MAX_TOOL_OUTPUT_CHARS};
 use malakt_core::botcall::{not_for_me, NOT_FOR_ME};
 use malakt_core::bots::AiBot;
+use malakt_core::carried;
 use malakt_core::chats::{self, clip as clip_chars, key as chat_key, TITLE_CHARS};
 pub use malakt_core::chats::{ThreadInfo, ThreadOf};
 use serde_json::Value;
@@ -9653,63 +9654,27 @@ impl Session {
     ) -> Result<(String, Vec<ShownRef>), String> {
         let mut extra = String::new();
         let mut refs = Vec::new();
-        for (id, title) in attached {
-            let read = self.db.update(cx, |db, _| {
-                tools::execute(
-                    &mut db.store,
-                    None,
-                    "get_task",
-                    &serde_json::json!({"id": id}),
-                )
-            });
-            match read {
-                Ok(task) => {
-                    extra.push_str(&format!("\n\n[添えたタスク「{title}」]\n{task}"));
-                    refs.push(ShownRef {
-                        kind: RefKind::Task,
-                        id: id.clone(),
-                        name: title.clone(),
-                    });
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "添えたタスク「{title}」を読めませんでした: {error}"
-                    ))
-                }
-            }
-        }
-        for (id, name) in workspaces {
-            match tools::workspace_context(&self.db.read(cx).store, id, false) {
-                Ok(context) => {
-                    extra.push_str(&format!("\n\n[添えたワークスペース「{name}」]\n{context}"));
-                    refs.push(ShownRef {
-                        kind: RefKind::Workspace,
-                        id: id.clone(),
-                        name: name.clone(),
-                    });
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "添えたワークスペース「{name}」を読めませんでした: {error}"
-                    ))
-                }
-            }
-        }
-        for (id, name) in comments {
-            match tools::comment_context(&self.db.read(cx).store, id) {
-                Ok(context) => {
-                    extra.push_str(&format!("\n\n[添えたコメント「{name}」]\n{context}"));
-                    refs.push(ShownRef {
-                        kind: RefKind::Comment,
-                        id: id.clone(),
-                        name: name.clone(),
-                    });
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "添えたコメント「{name}」を読めませんでした: {error}"
-                    ))
-                }
+        let kinds = [
+            (carried::Kind::Task, RefKind::Task, attached),
+            (carried::Kind::Workspace, RefKind::Workspace, workspaces),
+            (carried::Kind::Comment, RefKind::Comment, comments),
+        ];
+        for (kind, shown, list) in kinds {
+            for (id, name) in list {
+                let one = carried::Carried {
+                    kind,
+                    id: id.clone(),
+                    name: name.to_string(),
+                };
+                let read = self
+                    .db
+                    .update(cx, |db, _| tools::carried_context(&mut db.store, &one));
+                extra.push_str(&read?);
+                refs.push(ShownRef {
+                    kind: shown,
+                    id: id.clone(),
+                    name: name.clone(),
+                });
             }
         }
         Ok((extra, refs))

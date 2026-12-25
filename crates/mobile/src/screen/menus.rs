@@ -294,7 +294,7 @@ fn workspace(space: &Workspace) -> Vec<Entry> {
         item("ルーティン").go(json!({"go":"routines","workspace":id})),
         item("定時タスク").go(json!({"go":"schedules","workspace":id})),
         line(),
-        item("AI bot に添える").go(json!({"go":"chat","workspace":id})),
+        item("AI bot に添える").go(json!({"go":"carry","text":malakt_core::wslink::url(id)})),
         item("コピー").go(json!({
             "go":"copy","text":malakt_core::wslink::url(id),"notice":"リンクをコピーしました。"
         })),
