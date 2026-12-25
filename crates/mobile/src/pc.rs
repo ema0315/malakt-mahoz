@@ -453,7 +453,15 @@ impl Now {
 }
 
 pub(crate) fn tools() -> Vec<Value> {
-    serde_json::from_str(include_str!("pc/tools.json")).unwrap_or_default()
+    let mut tools: Vec<Value> =
+        serde_json::from_str(include_str!("pc/tools.json")).unwrap_or_default();
+    let shared = malakt_ai::api::tools().iter();
+    tools.extend(
+        shared
+            .filter(|t| t.name == malakt_ai::tools::SLACK_FETCH)
+            .map(|t| json!({"name":t.name,"description":t.description,"input_schema":t.schema})),
+    );
+    tools
 }
 
 pub(crate) struct Caller<'a> {
@@ -462,6 +470,7 @@ pub(crate) struct Caller<'a> {
     pub secret: &'a str,
     pub bot: &'a str,
     pub name: &'a str,
+    pub runs: &'a [malakt_core::AgentRun],
 }
 
 fn ready(caller: &Caller, going: &dyn Fn() -> bool, until: Instant) -> Result<Arc<Live>> {
@@ -521,6 +530,7 @@ pub(crate) fn tool(
         "args": args,
         "shell": caller.shell,
         "bot": {"id": caller.bot, "name": caller.name},
+        "runs": caller.runs,
     });
     done(caller, ask, going, &|_| {})
 }

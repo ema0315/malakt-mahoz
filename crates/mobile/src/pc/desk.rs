@@ -52,7 +52,15 @@ impl Desk for Front {
                 }
                 match ask["name"].as_str() {
                     Some("run_shell") => json!({"code": 0, "output": "名前はまだ無い。"}),
-                    _ => json!("{\"id\":4}"),
+                    Some("slack_fetch") => json!("薄暗いじめじめした所"),
+                    _ => match ask["args"]["session"].as_str() {
+                        Some(session) => {
+                            let run = json!({"cli": "codex", "id": session, "shell": "r8",
+                                "dir": "/q7xk2m"});
+                            json!(json!({"id": 4, "agent_run": run}).to_string())
+                        }
+                        None => json!("{\"id\":4}"),
+                    },
                 }
             }
             Some("agent_file") => {

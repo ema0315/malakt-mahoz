@@ -283,6 +283,7 @@ fn run_on(pc: &Pc, args: &[String], input: &str, v: &Values) -> Result<Told> {
         secret: part(v, "pcSecret"),
         bot: "",
         name: "",
+        runs: &[],
     };
     let ask = json!({
         "do": "tool",
