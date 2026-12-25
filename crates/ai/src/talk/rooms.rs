@@ -58,8 +58,16 @@ pub struct Message {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+pub struct AskedBy {
+    pub name: String,
+    pub note: String,
+    pub chat: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Errand {
-    pub shown: String,
+    pub shown: Option<String>,
+    pub asked: Option<AskedBy>,
     pub title: String,
     pub task: Option<String>,
     pub may_pass: bool,
@@ -482,6 +490,11 @@ impl Room {
         (last["k"] == "error").then(|| last["t"].as_str().unwrap_or_default())
     }
 
+    fn asker(&self) -> Option<&String> {
+        let origin = self.branch.as_ref().map(|(origin, _)| origin);
+        origin.or_else(|| self.errand.as_ref()?.asked.as_ref()?.chat.as_ref())
+    }
+
     fn passed(&self) -> bool {
         let mut last = self.items.iter().rev();
         let last = last.find(|item| item["k"] == "assistant");
@@ -528,10 +541,15 @@ impl Room {
                 .collect();
             self.items.push(json!({"k": "files", "f": files}));
         }
-        if let Some(errand) = &message.errand {
-            self.items.push(json!({"k": "notice", "t": errand.shown}));
+        let errand = message.errand.as_ref();
+        if let Some(shown) = errand.and_then(|errand| errand.shown.as_ref()) {
+            self.items.push(json!({"k": "notice", "t": shown}));
         } else if !said.text.is_empty() {
-            self.items.push(json!({"k": "user", "t": said.text}));
+            let mut item = json!({"k": "user", "t": said.text});
+            if let Some(asked) = errand.and_then(|errand| errand.asked.as_ref()) {
+                item["from"] = asked.name.as_str().into();
+            }
+            self.items.push(item);
         }
         let last = self.items.len() - 1;
         self.items[first]["at"] = now_ms().into();

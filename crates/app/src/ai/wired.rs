@@ -304,6 +304,8 @@ impl Host for Desk {
     fn begin(&self, start: &Start) -> Result<Setup, String> {
         let ticket = self.bridge.ticket(start.chat);
         let said = start.message.text.clone();
+        let errand = start.message.errand.as_ref();
+        let by_bot = errand.is_some_and(|errand| errand.asked.is_some());
         let (root, chat) = (self.session.clone(), start.chat.to_owned());
         let desk = self.clone();
         let (live, config) = (self.live(start.chat), self.config.clone());
@@ -327,7 +329,10 @@ impl Host for Desk {
                 let (room, bot, notes) = live
                     .update(cx, |s, cx| {
                         if said != REACTION_TURN {
-                            s.turn_user = vec![said];
+                            s.turn_user = match by_bot {
+                                true => s.asked_user.clone().into_iter().collect(),
+                                false => vec![said],
+                            };
                         }
                         s.desk = Some(desk);
                         let plan = chatgpt::Account::from_secret(&key).is_some();
@@ -706,7 +711,7 @@ impl talk::Tools for Wired {
             let held = live.read_with(cx, |s, _| {
                 let run = permit::Run {
                     instructed: s.unattended(),
-                    parallel: s.alone && !s.read_only && !s.routine,
+                    parallel: s.alone && !s.read_only && !s.routine && !s.bot_talk(),
                     read_only: s.read_only,
                     auto_run: s.auto_run,
                     ..permit::Run::default()

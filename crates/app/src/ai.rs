@@ -305,6 +305,24 @@ pub struct ThreadResult {
 }
 
 impl ThreadResult {
+    fn of(
+        chat: String,
+        title: SharedString,
+        error: Option<&SharedString>,
+        reply: Option<SharedString>,
+        ms: i64,
+    ) -> Self {
+        let empty = reply.is_none().then(|| "返事が空でした".into());
+        Self {
+            chat,
+            title,
+            error: error.cloned().or(empty),
+            reply: reply.unwrap_or_default(),
+            ms,
+            told: false,
+        }
+    }
+
     fn note(&self) -> String {
         match &self.error {
             Some(error) => format!(
@@ -323,14 +341,24 @@ impl ThreadResult {
 
 const MAX_RESULT_NOTE_CHARS: usize = 2000;
 const MAX_KEPT_PARALLEL: usize = 12;
+const ASKED_STOPPED: &str = "ユーザーが、相手の bot の会話を止めました";
 
 impl Parallel {
     pub fn elapsed(&self, now: i64) -> i64 {
         (self.ended.unwrap_or(now) - self.started).max(0)
     }
 
+    fn restart(&mut self) {
+        (self.done, self.delivered, self.error, self.queued) = (false, false, None, None);
+        (self.started, self.ended) = (malakt_core::now_ms(), None);
+    }
+
     pub fn movable(&self) -> bool {
         !self.done && self.queued.is_some()
+    }
+
+    fn branched(&self) -> bool {
+        self.in_room && self.after.is_none() && self.asked_by.is_none()
     }
 
     pub fn origin(&self) -> &str {
@@ -367,7 +395,8 @@ impl After {
             _ => None,
         };
         malakt_ai::talk::Errand {
-            shown: self.title(),
+            shown: Some(self.title()),
+            asked: None,
             title: title.to_owned(),
             task: call.map(|call| call.task.clone()),
             may_pass: call.is_some_and(|call| !call.named),
@@ -3486,12 +3515,7 @@ impl Session {
         if worker.read(cx).busy {
             let p = &mut self.parallel[ix];
             if p.done {
-                p.done = false;
-                p.error = None;
-                p.delivered = false;
-                p.started = malakt_core::now_ms();
-                p.ended = None;
-                p.queued = None;
+                p.restart();
             }
             cx.notify();
             return;
@@ -3610,21 +3634,10 @@ impl Session {
         if stopped {
             p.delivered = true;
             for tx in asking {
-                let _ = tx.try_send(Err("ユーザーが、相手の bot の会話を止めました".to_owned()));
+                let _ = tx.try_send(Err(ASKED_STOPPED.to_owned()));
             }
         } else if after.is_none() {
-            let result = ThreadResult {
-                chat: id,
-                title,
-                error: match (&error, &reply) {
-                    (Some(e), _) => Some(e.clone()),
-                    (None, None) => Some("返事が空でした".into()),
-                    (None, Some(_)) => None,
-                },
-                reply: reply.unwrap_or_default(),
-                ms: p.elapsed(now),
-                told: false,
-            };
+            let result = ThreadResult::of(id, title, error.as_ref(), reply, p.elapsed(now));
             if asking.is_empty() {
                 self.results.push((p.origin.clone(), result));
                 self.deliver_results(cx);
@@ -3811,13 +3824,32 @@ impl Session {
         };
         let (from_id, from) = (from.id.clone(), from.name.as_str());
         let note = malakt_ai::agent::asked_note(from, user);
+        let head = clip_chars(message.lines().next().unwrap_or_default(), TITLE_CHARS);
+        let title = format!("{}: {head}", bot.name);
+        let errand = self
+            .asks_in_room(origin, cx)
+            .map(|chat| malakt_ai::talk::Errand {
+                asked: Some(malakt_ai::talk::AskedBy {
+                    name: from.to_owned(),
+                    note: note.clone(),
+                    chat,
+                }),
+                title: title.clone(),
+                ..Default::default()
+            });
+        let in_room = errand.is_some();
         let at = worker.read(cx).items.len();
         let sent = worker.update(cx, |w, cx| {
             w.ask_note = Some(note);
             w.asked_user = user.map(str::to_owned);
             w.ask_unattended = unattended;
-            (w.roomed, w.alone) = (false, false);
+            (w.roomed, w.alone) = (in_room, in_room);
+            w.errand = errand;
             let sent = w.send(message, place.to_owned(), cx);
+            w.errand = None;
+            if in_room {
+                w.ask_note = None;
+            }
             if sent {
                 let ix = w
                     .items
@@ -3851,7 +3883,10 @@ impl Session {
         };
         match self.parallel.iter_mut().find(|p| p.session == worker) {
             Some(p) => {
-                p.in_room = false;
+                p.in_room = in_room;
+                if in_room && p.done {
+                    p.restart();
+                }
                 p.origin = origin.to_owned();
                 p.asked_by = Some(from_id);
                 p.asking.push(tx);
@@ -3861,10 +3896,9 @@ impl Session {
                 let observe = cx.observe(&worker, |this, worker, cx| {
                     this.parallel_changed(&worker, cx)
                 });
-                let head = clip_chars(message.lines().next().unwrap_or_default(), TITLE_CHARS);
                 self.parallel.push(Parallel {
                     session: worker,
-                    title: format!("{}: {head}", bot.name).into(),
+                    title: title.into(),
                     done: false,
                     error: None,
                     origin: origin.to_owned(),
@@ -3873,7 +3907,7 @@ impl Session {
                     ended: None,
                     after: None,
                     queued: None,
-                    in_room: false,
+                    in_room,
                     asking: vec![tx],
                     asking_watch: vec![watch],
                     asked_by: Some(from_id),
@@ -4345,7 +4379,7 @@ impl Session {
         }
         if ix < self.parallel.len() {
             let p = self.parallel.remove(ix);
-            let errand = p.in_room && p.after.is_some();
+            let errand = p.in_room && !p.branched();
             if errand && !p.done {
                 self.leave_errand(&p.session, cx);
             } else if p.in_room {
@@ -6194,10 +6228,9 @@ impl Session {
         }
         if in_room {
             let p = &mut self.parallel[ix];
-            p.in_room = true;
+            (p.in_room, p.asked_by) = (true, None);
             if p.done {
-                (p.done, p.delivered, p.error, p.queued) = (false, false, None, None);
-                (p.started, p.ended) = (malakt_core::now_ms(), None);
+                p.restart();
             }
             cx.notify();
             return true;

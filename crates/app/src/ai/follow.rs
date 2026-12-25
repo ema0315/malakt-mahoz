@@ -213,7 +213,10 @@ impl Session {
 
     fn room_talks(&self, cx: &App) -> Option<Talks> {
         let shared = !self.worker || self.guest || self.roomed;
-        let own = shared && !self.auto && !self.own_command && self.ask_note.is_none();
+        let own = shared
+            && !self.auto
+            && !self.own_command
+            && (self.ask_note.is_none() || self.errand.is_some());
         talks(cx).filter(|_| own && !self.is_mirror())
     }
 
@@ -484,7 +487,7 @@ impl Session {
         })?;
         let mut left = Vec::new();
         for p in std::mem::take(&mut self.parallel) {
-            match p.in_room && p.after.is_none() && p.origin == id {
+            match p.branched() && p.origin == id {
                 true => p.session.update(cx, |s, _| {
                     s.kill_command();
                     s.kill_agents();
@@ -698,8 +701,7 @@ impl Session {
         }
         let gone = |p: &Parallel, cx: &App| {
             let chat = &p.session.read(cx).conversation;
-            let branch = p.in_room && p.after.is_none() && p.origin == origin;
-            branch && !p.done && !going.contains(chat)
+            p.branched() && p.origin == origin && !p.done && !going.contains(chat)
         };
         let stopped = self.parallel.iter().filter(|p| gone(p, cx));
         let stopped: Vec<_> = stopped.map(|p| p.session.clone()).collect();
@@ -725,7 +727,7 @@ impl Session {
         p.done = !live;
         if live {
             (p.error, p.queued, p.started, p.ended) = (None, None, now, None);
-            p.delivered &= p.after.is_none();
+            p.delivered &= p.branched();
         } else {
             p.ended = Some(now);
             let items = &holder.read(cx).items;
@@ -737,12 +739,57 @@ impl Session {
                 Item::Error(why) => Some(why.clone()),
                 _ => None,
             });
-            if let Some(after) = p.after.clone() {
+            if p.asked_by.is_some() {
+                self.answer_asker(holder, cx);
+            } else if let Some(after) = p.after.clone() {
                 self.end_errand(holder, &after, cx);
             }
             self.trim_parallel(cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn asks_in_room(&self, origin: &str, cx: &App) -> Option<Option<String>> {
+        let talks = talks(cx)?;
+        let runs = talks.rooms.running().iter().any(|chat| chat == origin);
+        let mut parallel = self.parallel.iter();
+        let errand =
+            parallel.any(|p| p.after.is_some() && p.session.read(cx).conversation == origin);
+        runs.then(|| (!errand).then(|| origin.to_owned()))
+    }
+
+    fn answer_asker(&mut self, worker: &Entity<Session>, cx: &mut Context<Self>) {
+        let Some(p) = self.parallel.iter_mut().find(|p| p.session == *worker) else {
+            return;
+        };
+        let w = worker.read(cx);
+        let said = w
+            .items
+            .iter()
+            .rposition(|item| matches!(item, Item::User(_)));
+        let made = &w.items[said.map_or(0, |at| at + 1)..];
+        let reply = made.iter().rev().find_map(|item| match item {
+            Item::Assistant(text) => Some(text.clone()),
+            _ => None,
+        });
+        let stopped =
+            matches!(made.last(), Some(Item::Notice(text)) if stopped_parts(text).is_some());
+        let (chat, title) = (w.conversation.clone(), p.title.clone());
+        let ms = p.elapsed(malakt_core::now_ms());
+        let told = ThreadResult {
+            told: true,
+            ..ThreadResult::of(chat, title, p.error.as_ref(), reply, ms)
+        };
+        let answer = match stopped {
+            true => Err(ASKED_STOPPED.to_owned()),
+            false => Ok(told),
+        };
+        for tx in std::mem::take(&mut p.asking) {
+            drop(tx.try_send(answer.clone()));
+        }
+        p.asking_watch.clear();
+        (p.delivered, p.in_room) = (true, false);
+        worker.update(cx, |w, _| (w.roomed, w.alone) = (false, false));
     }
 
     fn end_errand(&mut self, worker: &Entity<Session>, after: &After, cx: &mut Context<Self>) {

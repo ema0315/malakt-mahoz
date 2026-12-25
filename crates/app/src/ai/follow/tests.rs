@@ -354,3 +354,45 @@ fn an_errand_closed_while_it_runs_ends_without_a_chat(cx: &mut TestAppContext) {
         assert!(s.parallel.is_empty() && s.chats.is_empty());
     });
 }
+
+#[gpui_kit::test]
+fn a_bot_asked_by_a_bot_answers_in_its_own_room_and_confirms_on_the_asking_chat(
+    cx: &mut TestAppContext,
+) {
+    let room = Room::open(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft::titled("k3vd9wqa");
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    room.say(FIRST);
+    room.answer(used(
+        "ask_bot",
+        json!({"bot_id": room.bot, "message": SECOND}),
+    ));
+    room.until(cx, |s, cx| {
+        let writes = |p: &Parallel| p.session.read(cx).streaming.is_some();
+        s.parallel.first().is_some_and(writes)
+    });
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        let worker = s.parallel[0].session.read(cx);
+        assert!(worker.room.is_some() && worker.asked.contains_key(&0));
+        assert_eq!(worker.items, [Item::User(SECOND.into())]);
+    });
+    room.answer(used("delete_task", json!({"id": task})));
+    room.until(cx, |s, _| s.pending.is_some());
+    room.root.update(cx, |s, cx| s.answer(Decision::Deny, cx));
+    room.answer(said(REPLY));
+    room.answer(said(FIRST));
+    room.until(cx, |s, _| !s.busy && s.items.len() == 4);
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        assert!(matches!(&s.items[2], Item::Thread(result) if result.reply == REPLY));
+        assert!(s.parallel[0].done && s.parallel[0].delivered);
+        let theirs = s.parallel[0].session.read(cx).chat_id();
+        assert!(s.chats.iter().any(|chat| chat.id == theirs));
+        assert!(s.db.read(cx).store.task(&task).is_ok());
+    });
+}
