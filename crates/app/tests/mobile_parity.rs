@@ -42,11 +42,23 @@ const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
     ("sweep_repeats", "make_due_tasks"),
 ];
 
-const DONE_IN_SHARED_CODE: &[(&str, &str, &[&str])] = &[(
-    "../ai/src/runs.rs",
-    "runs::repeat(",
-    &["fail_repeat_ai", "finish_repeat_ai", "take_repeat_ai"],
-)];
+const DONE_IN_SHARED_CODE: &[(&str, &str, &[&str])] = &[
+    (
+        "../ai/src/runs.rs",
+        "runs::repeat(",
+        &["fail_repeat_ai", "finish_repeat_ai", "take_repeat_ai"],
+    ),
+    (
+        "../core/src/put.rs",
+        "put::drop(",
+        &[
+            "delete_ai_skill",
+            "delete_catch_rule",
+            "delete_routine",
+            "delete_schedule",
+        ],
+    ),
+];
 
 fn sources(dir: &Path, out: &mut String) {
     for entry in std::fs::read_dir(dir).unwrap() {
