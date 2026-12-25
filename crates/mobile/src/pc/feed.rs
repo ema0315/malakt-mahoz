@@ -6,7 +6,7 @@ use malakt_core::edits::{self, Called};
 use malakt_core::feed::Have;
 use malakt_core::handover::PC;
 use malakt_core::Store;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -30,6 +30,8 @@ pub(crate) enum Command {
     Wait {
         #[serde(default)]
         after: u64,
+        #[serde(default)]
+        took: u64,
     },
 }
 
@@ -44,7 +46,7 @@ fn pc_of(store: &Store) -> Result<Option<Pc>> {
 impl Command {
     pub(crate) fn run(self, path: &Path) -> Result<Value> {
         let (secret, lock) = match self {
-            Self::Wait { after } => return Ok(WROTE.wait(path, after, POLL)),
+            Self::Wait { after, took } => return Ok(WROTE.wait(path, after, took, POLL)),
             Self::Open { secret, lock } => (secret, lock),
         };
         let Some(pc) = pc_of(&Store::open(path)?)? else {
@@ -195,7 +197,14 @@ fn take_edits(path: &Path, live: &Live, have: &mut Have) -> Result<()> {
 #[derive(Default)]
 struct News {
     at: u64,
-    called: Vec<Called>,
+    called: Vec<Call>,
+}
+
+#[derive(Clone, Serialize)]
+struct Call {
+    at: u64,
+    #[serde(flatten)]
+    called: Called,
 }
 
 struct Wrote {
@@ -213,19 +222,25 @@ impl Wrote {
         let mut news = held(&self.news);
         let one = news.entry(path.to_owned()).or_default();
         one.at += 1;
-        one.called.extend(called);
+        let at = one.at;
+        one.called
+            .extend(called.into_iter().map(|called| Call { at, called }));
         self.more.notify_all();
     }
 
-    fn wait(&self, path: &Path, after: u64, most: Duration) -> Value {
+    fn wait(&self, path: &Path, after: u64, took: u64, most: Duration) -> Value {
+        let mut news = held(&self.news);
+        if let Some(one) = news.get_mut(path) {
+            one.called.retain(|call| call.at > took);
+        }
         let quiet = |news: &mut BTreeMap<PathBuf, News>| {
             news.get(path)
                 .is_none_or(|one| one.at <= after && one.called.is_empty())
         };
-        let waited = self.more.wait_timeout_while(held(&self.news), most, quiet);
+        let waited = self.more.wait_timeout_while(news, most, quiet);
         let mut news = waited.unwrap_or_else(|e| e.into_inner()).0;
         let one = news.entry(path.to_owned()).or_default();
-        json!({"at": one.at, "called": std::mem::take(&mut one.called)})
+        json!({"at": one.at, "called": one.called})
     }
 }
 
@@ -249,21 +264,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_screen_hears_of_the_changes_of_the_pc_and_takes_each_call_once() {
+    fn a_screen_hears_of_the_changes_of_the_pc_and_of_each_call_until_it_took_it() {
         let path = Path::new("t8mz4q.sqlite3");
-        let called = Called {
+        let call = |comment: &str| Called {
             task: "w5hk8d".into(),
-            comment: "m5zx82".into(),
+            comment: comment.into(),
             bot: "h3nd8w".into(),
         };
-        WROTE.told(path, vec![called.clone()]);
-        assert_eq!(
-            WROTE.wait(path, 0, Duration::ZERO),
-            json!({"at": 1, "called": [called]})
-        );
-        assert_eq!(
-            WROTE.wait(path, 1, Duration::ZERO),
-            json!({"at": 1, "called": []})
-        );
+        let told = |at: u64, comment: &str| json!({"at": at, "task": "w5hk8d", "comment": comment, "bot": "h3nd8w"});
+        let wait = |after, took| WROTE.wait(path, after, took, Duration::ZERO);
+        WROTE.told(path, vec![call("m5zx82")]);
+        let first = json!({"at": 1, "called": [told(1, "m5zx82")]});
+        assert_eq!(wait(0, 0), first);
+        assert_eq!(wait(0, 0), first);
+        WROTE.told(path, vec![call("n4rj9w")]);
+        assert_eq!(wait(1, 1), json!({"at": 2, "called": [told(2, "n4rj9w")]}));
+        assert_eq!(wait(2, 2), json!({"at": 2, "called": []}));
     }
 }
