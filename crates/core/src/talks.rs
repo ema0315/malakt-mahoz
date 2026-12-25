@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
-use crate::chats::{INDEX, THREADS};
+use crate::chats::{self, Index, Row, ThreadInfo, INDEX, THREADS};
 use crate::handover::PC;
 use crate::{roots, Result, Store};
 
@@ -324,9 +324,171 @@ pub fn keep(store: &mut Store, key: &str, was: Option<&str>, mine: &str) -> Resu
     }
 }
 
+#[derive(Debug, Default)]
+pub struct Known(HashMap<String, String>);
+
+impl Known {
+    fn know(&mut self, store: &Store, key: &str, text: Option<String>) {
+        let held = store.holder().is_ok_and(|holder| holder.is_some());
+        match text.filter(|_| held) {
+            Some(text) => self.0.insert(key.to_owned(), text),
+            None => self.0.remove(key),
+        };
+    }
+
+    fn keep(&self, store: &mut Store, key: &str, mine: &str) -> Result<String> {
+        let was = match self.0.get(key) {
+            Some(known) => Some(known.clone()),
+            None => store.setting(key)?,
+        };
+        keep(store, key, was.as_deref(), mine)
+    }
+
+    pub fn read(&mut self, store: &Store, id: &str) -> Result<Option<String>> {
+        let key = chats::key(id);
+        let text = store.setting(&key)?;
+        self.know(store, &key, text.clone());
+        Ok(text)
+    }
+
+    pub fn read_changed(&mut self, store: &Store, id: &str) -> Result<Option<Option<Value>>> {
+        let known = self.0.get(&chats::key(id)).cloned();
+        let now = self.read(store, id)?;
+        if now == known {
+            return Ok(None);
+        }
+        let chat = now.map(|text| serde_json::from_str(&text)).transpose()?;
+        Ok(Some(chat))
+    }
+
+    pub fn know_lists(
+        &mut self,
+        store: &Store,
+        chats: Vec<Row>,
+        threads: &[ThreadInfo],
+    ) -> Result<()> {
+        if store.holder()?.is_none() {
+            return Ok(());
+        }
+        let index = Index {
+            current: None,
+            chats,
+        };
+        self.know(store, INDEX, Some(serde_json::to_string(&index)?));
+        self.know(store, THREADS, Some(serde_json::to_string(threads)?));
+        Ok(())
+    }
+
+    pub fn save(&mut self, store: &mut Store, id: &str, chat: &str) -> Result<()> {
+        let key = chats::key(id);
+        if store.holder()?.is_none() {
+            return store.set_setting(&key, Some(chat));
+        }
+        self.keep(store, &key, chat)?;
+        self.know(store, &key, Some(chat.to_owned()));
+        Ok(())
+    }
+
+    pub fn save_index(&self, store: &mut Store, index: &Index) -> Result<Vec<Row>> {
+        let kept = self.keep(store, INDEX, &serde_json::to_string(index)?)?;
+        let mut all: Index = serde_json::from_str(&kept)?;
+        if all.current != index.current {
+            all.current.clone_from(&index.current);
+            chats::save_index(store, &all)?;
+        }
+        Ok(all.chats)
+    }
+
+    pub fn save_threads(
+        &self,
+        store: &mut Store,
+        threads: &[ThreadInfo],
+    ) -> Result<Vec<ThreadInfo>> {
+        let kept = self.keep(store, THREADS, &serde_json::to_string(threads)?)?;
+        Ok(serde_json::from_str(&kept)?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{handover::AWAY, held::LENT};
+
+    fn held_by_a_phone() -> Store {
+        let mut store = Store::open_in_memory().unwrap();
+        let holder = json!({"phone": {"key": "h3nd8w", "name": "b3xv7t"}}).to_string();
+        store.set_setting(AWAY, Some(&holder)).unwrap();
+        store.set_setting(LENT, Some("1")).unwrap();
+        store
+    }
+
+    #[test]
+    fn a_chat_is_read_again_only_after_it_changed_elsewhere() {
+        let (mut store, mut known) = (held_by_a_phone(), Known::default());
+        let first = talk(&[said(1, "q7xk2mvp", "h3nd8w")]);
+        known
+            .save(&mut store, "k92cvb", &first.to_string())
+            .unwrap();
+        assert_eq!(known.read_changed(&store, "k92cvb").unwrap(), None);
+        let more = talk(&[said(1, "q7xk2mvp", "h3nd8w"), said(2, "b3xv7t", "m5zx82")]);
+        chats::save(&mut store, "k92cvb", &more).unwrap();
+        let changed = known.read_changed(&store, "k92cvb").unwrap();
+        assert_eq!(changed, Some(Some(more)));
+        assert_eq!(known.read_changed(&store, "k92cvb").unwrap(), None);
+    }
+
+    #[test]
+    fn a_chat_saved_after_the_phone_continued_it_keeps_both() {
+        let (mut store, mut known) = (held_by_a_phone(), Known::default());
+        let first = said(1, "q7xk2mvp", "h3nd8w");
+        let phone = said(2, "b3xv7t", "m5zx82");
+        let pc = said(3, "n4rj9w", "w5hk8d");
+        let was = talk(std::slice::from_ref(&first));
+        known.save(&mut store, "k92cvb", &was.to_string()).unwrap();
+        let theirs = talk(&[first.clone(), phone.clone()]);
+        chats::save(&mut store, "k92cvb", &theirs).unwrap();
+        let mine = talk(&[first.clone(), pc.clone()]).to_string();
+        known.save(&mut store, "k92cvb", &mine).unwrap();
+        let kept = chats::load(&store, "k92cvb").unwrap();
+        assert_eq!(kept, Some(talk(&[first, phone, pc])));
+    }
+
+    #[test]
+    fn the_list_saved_on_the_pc_keeps_a_chat_of_the_phone_and_opens_its_own() {
+        let (mut store, mut known) = (held_by_a_phone(), Known::default());
+        let row = |id: &str, updated: i64| Row {
+            id: id.to_owned(),
+            updated,
+            ..Default::default()
+        };
+        known.know_lists(&store, Vec::new(), &[]).unwrap();
+        chats::touch(&mut store, row("b3xv7t", 1)).unwrap();
+        let mine = Index {
+            current: Some("n4rj9w".to_owned()),
+            chats: vec![row("n4rj9w", 2)],
+        };
+        let all = known.save_index(&mut store, &mine).unwrap();
+        assert_eq!(all, [row("n4rj9w", 2), row("b3xv7t", 1)]);
+        let kept = chats::index(&store).unwrap();
+        assert_eq!((kept.current, kept.chats), (mine.current, all));
+    }
+
+    #[test]
+    fn a_thread_saved_on_the_pc_is_listed_with_one_of_the_phone() {
+        let (mut store, mut known) = (held_by_a_phone(), Known::default());
+        let thread = |id: &str| ThreadInfo {
+            id: id.to_owned(),
+            of: chats::ThreadOf::new("k92cvb", 1),
+            bot: None,
+            replies: 1,
+            updated: 1,
+            failed: false,
+        };
+        known.know_lists(&store, Vec::new(), &[]).unwrap();
+        chats::save_threads(&mut store, &[thread("b3xv7t")]).unwrap();
+        let all = known.save_threads(&mut store, &[thread("n4rj9w")]);
+        assert_eq!(all.unwrap(), [thread("b3xv7t"), thread("n4rj9w")]);
+    }
 
     fn said(at: i64, ask: &str, reply: &str) -> [Value; 2] {
         [

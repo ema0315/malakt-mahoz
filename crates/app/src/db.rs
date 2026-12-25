@@ -8,7 +8,7 @@ pub struct Db {
     pub opened_dir: std::path::PathBuf,
     data_version: i64,
     pub outside: u64,
-    pub(crate) talks: std::collections::HashMap<String, String>,
+    pub(crate) talks: malakt_core::talks::Known,
     gate: lock::Gate,
     marked: Option<bool>,
     pub last_input: i64,

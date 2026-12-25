@@ -207,10 +207,8 @@ fn part(conn: &Connection, table: &str, before: &Rows) -> Result<(Part, Rows)> {
     let mut now = Rows::new();
     let mut rows = Vec::new();
     each(conn, table, &shape, |id, hash, cells| {
-        if settings {
-            if own(cells[0].as_str().unwrap_or_default()) {
-                return Ok(());
-            }
+        if settings && own(cells[0].as_str().unwrap_or_default()) {
+            return Ok(());
         }
         if before.get(&id) != Some(&hash) {
             rows.push(cells);

@@ -208,21 +208,37 @@ fn tested_on_phones() -> (Release, String) {
     (release, format!("success {phone}"))
 }
 
-#[test]
-fn main_is_released_once_when_every_ci_passed() {
+fn decided_after_every_ci_passed(switch: &str, released: Option<&str>) -> String {
     let (release, phone) = tested_on_phones();
     let head = format!("success {}", release.commit("crates/app/w8pz", "w8pz"));
-    let runs = [head.as_str(), &phone, &phone];
+    if let Some(tag) = released {
+        release.git(&["tag", tag]);
+    }
+    release.decide(switch, [&head, &phone, &phone])
+}
+
+#[test]
+fn main_is_released_when_every_ci_passed() {
     assert_eq!(
-        release.decide("on", runs),
+        decided_after_every_ci_passed("on", None),
         "version=1.0.20261201\nrelease=true\n"
     );
+}
+
+#[test]
+fn main_is_not_released_while_the_switch_is_off() {
     assert_eq!(
-        release.decide("off", runs),
+        decided_after_every_ci_passed("off", None),
         "version=1.0.20261201\nrelease=false\n"
     );
-    release.git(&["tag", "v1.0.20261201"]);
-    assert_eq!(release.decide("on", runs), "release=false\n");
+}
+
+#[test]
+fn main_is_not_released_twice() {
+    assert_eq!(
+        decided_after_every_ci_passed("on", Some("v1.0.20261201")),
+        "release=false\n"
+    );
 }
 
 #[test]
