@@ -680,17 +680,25 @@ fn open_acp_shell(
     reveal_settings(cx, window, "acp-shell-choice", -120.);
 }
 
-fn acp_shell_shown(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+fn shell_shown(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    name: &'static str,
+) -> Vec<String> {
     let mut shown = Vec::new();
     ui(cx, window, |window, _| {
         shown = window
             .elements()
             .iter()
-            .filter(|e| e.visible() && e.path().contains(&"acp-shell-choice-name".into()))
+            .filter(|e| e.visible() && e.path().contains(&name.into()))
             .filter_map(|e| e.label().map(str::to_owned))
             .collect();
     });
     shown
+}
+
+fn acp_shell_shown(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+    shell_shown(cx, window, "acp-shell-choice-name")
 }
 
 fn start_with_shells(cx: &mut TestAppContext) -> World {
@@ -760,6 +768,26 @@ fn open_settings_keep_an_acp_shell_chosen_elsewhere(cx: &mut TestAppContext, pla
     );
 }
 each_case!(open_settings_do_not_overwrite_an_acp_shell_chosen_elsewhere, open_settings_keep_an_acp_shell_chosen_elsewhere, {
+    customize => (Place::Customize),
+    pane => (Place::Pane),
+});
+
+fn settings_show_the_name_of_the_ai_shell(cx: &mut TestAppContext, place: Place) {
+    let _world = start_with_shells(cx);
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .update(cx, |terms, cx| terms.set_ai_profile(Some("q7xk2mvp"), cx))
+    });
+    let (window, view) = open(cx);
+    open_acp_shell(cx, window, &view, place);
+    reveal_settings(cx, window, "shell-choice", -120.);
+    assert_eq!(
+        shell_shown(cx, window, "shell-choice-name"),
+        ["q7xk2mvp"],
+        "{place:?}"
+    );
+}
+each_case!(settings_show_the_chosen_ai_shell_by_its_name, settings_show_the_name_of_the_ai_shell, {
     customize => (Place::Customize),
     pane => (Place::Pane),
 });

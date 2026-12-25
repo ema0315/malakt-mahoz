@@ -1900,7 +1900,10 @@ impl AiSettings {
         let terms = crate::term::shared(cx).read(cx);
         let chosen = terms.ai_profile.clone();
         let standard = format!("標準（{}）", malakt_ai::shell::Shell::standard().name());
-        let shown = terms.ai_shell().name();
+        let shown = match chosen {
+            Some(_) => crate::term::agent_shell_label(chosen.as_deref(), cx),
+            None => terms.ai_shell().name(),
+        };
         profile_choice(
             "shell-choice",
             chosen,
@@ -1919,7 +1922,7 @@ impl AiSettings {
         let chosen = terms.acp_profile.clone();
         let standard = format!("標準（{}）", terms.standard_acp_shell().name());
         let shown = match chosen {
-            Some(_) => terms.acp_shell().name(),
+            Some(_) => crate::term::agent_shell_label(chosen.as_deref(), cx),
             None => standard.clone(),
         };
         profile_choice(
@@ -1965,7 +1968,7 @@ impl AiSettings {
         let chosen = terms.usage_profile.clone();
         let follow = format!("AI のタブと同じ（{}）", terms.ai_shell().name());
         let shown = match chosen {
-            Some(_) => terms.usage_shell().name(),
+            Some(_) => crate::term::agent_shell_label(chosen.as_deref(), cx),
             None => follow.clone(),
         };
         profile_choice(
