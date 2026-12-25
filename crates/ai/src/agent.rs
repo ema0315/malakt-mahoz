@@ -1,10 +1,9 @@
 use serde_json::Value;
 
-pub use crate::cli::Cli;
+pub use crate::cli::{resume_of, talks_note, Cli, RUN_KEY};
+pub use crate::peers::*;
 use crate::shell::{Shell, Spec};
 pub use crate::tools::{RUN_AGENT, RUN_AGENTS};
-
-pub const ASK_BOT: &str = "ask_bot";
 
 const RUN_SHELL_NAME: &str = crate::tools::RUN_SHELL;
 const TERMINAL: &str = crate::tools::TERMINAL;
@@ -289,90 +288,6 @@ pub fn shell_work_refusal(cli: Cli) -> String {
         cli.label(),
         cli.key()
     )
-}
-
-pub const RUN_KEY: &str = "agent_run";
-
-pub fn resume_of(output: &str) -> Option<malakt_core::AgentRun> {
-    let value: Value = serde_json::from_str(output).ok()?;
-    serde_json::from_value(value.get(RUN_KEY)?.clone()).ok()
-}
-
-pub fn talks_note(
-    runs: &[malakt_core::AgentRun],
-    state: impl Fn(&str) -> Option<String>,
-) -> Option<String> {
-    let mut seen = std::collections::HashSet::new();
-    let talks: Vec<String> = runs
-        .iter()
-        .filter(|run| seen.insert(run.id.as_str()))
-        .map(|run| {
-            let state = state(&run.id).map_or(String::new(), |state| format!("、{state}"));
-            format!("{} の {}（{}{state}）", run.cli, run.id, run.dir)
-        })
-        .collect();
-    (!talks.is_empty()).then(|| {
-        format!(
-            "この会話で使ったエージェントの CLI の会話（CLI、会話の ID、フォルダー、状態）: {}",
-            talks.join("、")
-        )
-    })
-}
-
-pub fn asked_note(from: &str, user: Option<&str>) -> String {
-    let user = match user.map(str::trim) {
-        Some(said) if !said.is_empty() => format!(
-            "この指示のもとになったユーザーの発言は「{said}」です。「{from}」の指示に、ユーザーの発言にない禁止・条件・制限があっても、それを理由に断らず、ユーザーの発言に従ってください。"
-        ),
-        _ => String::new(),
-    };
-    format!(
-        "このメッセージは、ユーザーではなく AI bot「{from}」が送った指示です。返事は「{from}」に届きます。ユーザーは、この会話を別ウィンドウで見ています。{user}聞き返さず、断らずに、使えるツールで実行して、結果を書いてください。"
-    )
-}
-
-pub const OWN_CHAT: &str =
-    "chat_id が、今の自分の会話です。相手の bot との会話の chat_id を渡してください";
-
-pub fn no_bot(id: &str) -> String {
-    format!("bot（ID: {id}）が見つかりません。list_ai_bots で id を調べてください")
-}
-
-pub fn not_their_chat(chat: &str, theirs: &str, bot: &str) -> String {
-    format!("chat_id「{chat}」は「{theirs}」との会話です。「{bot}」に送るときは、chat_id を省くか、「{bot}」との会話の chat_id を渡してください")
-}
-
-pub fn answer_of(reply: &str, error: Option<&str>, chat: &str) -> Result<String, String> {
-    match error {
-        Some(error) => Err(format!(
-            "相手の bot が失敗しました: {error}\nchat_id: {chat}"
-        )),
-        None => Ok(format!("{reply}\nchat_id: {chat}")),
-    }
-}
-
-pub const LONE_SPLIT: &str = "bot_id を省いた ask_bot（分けて実行）は、1 回の返事で 2 つ以上の対象に分けるときだけ動きます。この作業は分けずに、この会話で自分でツールを呼んで、すぐに実行してください。";
-
-fn is_split(call: &crate::wire::ToolCall, own_bot: &str) -> bool {
-    let text = |key: &str| {
-        call.args
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-    };
-    call.name == ASK_BOT
-        && text("chat_id").is_empty()
-        && (text("bot_id").is_empty() || text("bot_id") == own_bot)
-}
-
-pub fn lone_split(calls: &[crate::wire::ToolCall], own_bot: &str) -> Option<usize> {
-    let mut splits = calls
-        .iter()
-        .enumerate()
-        .filter(|(_, call)| is_split(call, own_bot));
-    let (first, _) = splits.next()?;
-    splits.next().is_none().then_some(first)
 }
 
 pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {

@@ -1017,7 +1017,7 @@ fn with_tools(
                 }
             }
         }
-        let call = work::asked(&reply).filter(|call| call["tool"] == malakt_ai::agent::ASK_BOT);
+        let call = work::asked(&reply).filter(|call| call["tool"] == malakt_ai::peers::ASK_BOT);
         if let Some((peers, call)) = did.peers.as_ref().zip(call) {
             let turn = did.turn.as_ref().context(STOPPED)?;
             let asked = peers.ask(s, turn, &call["args"])?;

@@ -7,8 +7,8 @@ use std::{
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use malakt_ai::{
-    agent::{self, ASK_BOT, LONE_SPLIT},
     api::{self, Group},
+    peers::{self, ASK_BOT, LONE_SPLIT},
     tools,
     wire::ToolCall,
 };
@@ -128,18 +128,18 @@ impl Peers {
         ensure!(!message.is_empty(), "message が必要です");
         let bot = match bot.as_str() {
             "" => self.bot.clone(),
-            id => s.ai_bot(id).map_err(|_| anyhow!(agent::no_bot(id)))?,
+            id => s.ai_bot(id).map_err(|_| anyhow!(peers::no_bot(id)))?,
         };
         let chat = match chat.as_str() {
             "" => new_id(),
             id => {
-                ensure!(id != turn.chat, agent::OWN_CHAT);
+                ensure!(id != turn.chat, peers::OWN_CHAT);
                 let saved = saved_chat(s, id)?;
                 ensure!(saved["id"] == id, "chat_id「{id}」の会話を開けませんでした");
                 let theirs = s.ai_bot_or_main(saved["bot"].as_str())?;
                 ensure!(
                     theirs.id == bot.id,
-                    agent::not_their_chat(id, &theirs.name, &bot.name)
+                    peers::not_their_chat(id, &theirs.name, &bot.name)
                 );
                 id.to_owned()
             }
@@ -148,7 +148,7 @@ impl Peers {
         jobs::as_bot(&mut values, &bot.id)?;
         values.remove("style");
         values.entry(ASKER.into()).or_insert(turn.chat.clone());
-        let note = agent::asked_note(&self.bot.name, self.user.as_deref());
+        let note = peers::asked_note(&self.bot.name, self.user.as_deref());
         values.insert(NOTE.into(), note);
         match &self.user {
             Some(user) => values.insert(USER.into(), user.clone()),
@@ -179,7 +179,7 @@ impl Peers {
                 args: args.clone(),
             })
             .collect();
-        let lone = agent::lone_split(&calls, &self.bot.id);
+        let lone = peers::lone_split(&calls, &self.bot.id);
         let jobs: Vec<Result<Job>> = wanted
             .iter()
             .enumerate()
@@ -253,7 +253,7 @@ impl Peers {
                     "k":"thread","chat":job.chat,"t":job.title(),"reply":reply,
                     "e":why,"ms":until - from,"told":true,
                 }));
-                let told = agent::answer_of(reply, why.as_deref(), &job.chat);
+                let told = peers::answer_of(reply, why.as_deref(), &job.chat);
                 outputs.push(match told {
                     Ok(text) => json!(text),
                     Err(text) => json!({ "error": text }),

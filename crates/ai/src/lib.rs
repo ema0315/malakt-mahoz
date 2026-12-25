@@ -37,6 +37,7 @@ pub mod link;
 pub mod local;
 #[cfg(feature = "desktop")]
 pub mod page;
+pub mod peers;
 pub mod permit;
 pub mod picture;
 pub mod pr;
@@ -47,6 +48,7 @@ pub mod reach;
 pub mod reply;
 pub mod route;
 pub mod script;
+pub mod seat;
 #[cfg(feature = "desktop")]
 pub mod shell;
 #[cfg(feature = "desktop")]

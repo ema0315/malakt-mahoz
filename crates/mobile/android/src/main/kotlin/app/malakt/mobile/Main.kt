@@ -1,6 +1,7 @@
 package app.malakt.mobile
 
 import android.app.KeyguardManager
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
@@ -84,6 +85,16 @@ class Main : ComponentActivity() {
             App(client)
         }
         reachEdges()
+        if (savedInstanceState == null) ring(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        ring(intent)
+    }
+
+    private fun ring(intent: Intent?) {
+        Alerts.told(intent)?.let { (profile, id) -> client.opens(profile, id) }
     }
 
     override fun onConfigurationChanged(now: Configuration) {

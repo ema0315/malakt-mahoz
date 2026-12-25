@@ -111,21 +111,6 @@ const ISSUE_FIELDS: &str =
 const PULL_FIELDS: &str = "number,title,state,isDraft,author,body,labels,assignees,baseRefName,headRefName,reviewDecision,mergedAt,closedAt,additions,deletions,changedFiles,url,comments,reviews";
 
 impl Link {
-    fn slug(&self) -> String {
-        format!("{}/{}", self.owner, self.repo)
-    }
-
-    pub fn url(&self) -> String {
-        let base = format!("{HOST}{}", self.slug());
-        match &self.kind {
-            Kind::Repo => base,
-            Kind::Issue(n) => format!("{base}/issues/{n}"),
-            Kind::Pull(n) => format!("{base}/pull/{n}"),
-            Kind::File { reference, path } => format!("{base}/blob/{reference}/{path}"),
-            Kind::Commit(sha) => format!("{base}/commit/{sha}"),
-        }
-    }
-
     fn api(&self) -> (String, &'static str) {
         let base = format!("repos/{}", self.slug());
         match &self.kind {
