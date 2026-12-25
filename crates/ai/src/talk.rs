@@ -10,6 +10,8 @@ use crate::{compact, reply, toolbox};
 
 mod fitting;
 mod rooms;
+#[cfg(feature = "desktop")]
+mod service;
 mod using;
 
 pub use fitting::COMPACT;
@@ -17,6 +19,8 @@ pub use rooms::{
     ChatState, Coordinator, Decision, Host, Message, Pending, Rooms, Row, RowStep, RowWait, Sent,
     SentAs, Setup, Start, StepState, WaitState, WaitingAct,
 };
+#[cfg(feature = "desktop")]
+pub use service::Service;
 pub use using::{options, ToolState, Tools, CHOICE, REACT};
 
 pub trait Line {
