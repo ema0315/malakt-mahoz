@@ -7264,10 +7264,6 @@ fn a_pane_in_another_process_shows_the_picked_bot_before_the_owner_answers(
     assert_eq!(shown_here(cx, &left).1, Some(world.a.id.clone()));
 }
 
-fn pick_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    ui(cx, window, |window, cx| click_menu_item(window, label, cx));
-}
-
 fn hover(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpui_kit::ElementId>) {
     use gpui_kit::test::TestEventExt;
     let id = id.into();
