@@ -56,7 +56,7 @@ pub fn tick(cx: &mut App) {
         .last
         .is_none_or(|last| now - last >= timing::PR_REFRESH_MS)
         || sync.dirty.is_some_and(|at| now - at >= SETTLE_MS);
-    if due && !sync.running {
+    if due && !sync.running && !crate::db::at_phone(cx) {
         run(None, cx);
     }
 }

@@ -88,6 +88,7 @@ impl Store {
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         let mut store = Self::init(conn)?;
         store.path = Some(path.to_owned());
+        store.follow_holder()?;
         Ok(store)
     }
 
