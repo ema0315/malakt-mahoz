@@ -9,9 +9,14 @@ use crate::wire::{self, Media, Reply, Request, ToolCall, Turn};
 use crate::{compact, reply, toolbox};
 
 mod fitting;
+mod rooms;
 mod using;
 
 pub use fitting::COMPACT;
+pub use rooms::{
+    ChatState, Coordinator, Decision, Host, Message, Pending, Rooms, Row, RowStep, RowWait, Sent,
+    SentAs, Setup, Start, StepState, WaitState, WaitingAct,
+};
 pub use using::{options, ToolState, Tools, CHOICE, REACT};
 
 pub trait Line {
@@ -28,6 +33,18 @@ pub trait Line {
 
     fn stopped(&self) -> bool {
         false
+    }
+
+    fn steered(&self) -> Vec<Turn> {
+        Vec::new()
+    }
+
+    fn awaits(&self) -> bool {
+        false
+    }
+
+    fn awaited(&self) -> Vec<Turn> {
+        Vec::new()
     }
 }
 
@@ -59,6 +76,7 @@ pub enum Step {
         joined: bool,
     },
     Notice(String),
+    Failed(String),
     Used(Tokens),
     Context {
         used: u64,
