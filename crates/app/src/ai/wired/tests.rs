@@ -224,3 +224,22 @@ fn a_cli_tells_only_the_text_added_since_the_last_line() {
     }
     assert_eq!(*heard.borrow(), ["吾輩は", "猫である。"]);
 }
+
+#[test]
+fn a_running_job_keeps_its_state_on_the_way_to_the_shared_room() {
+    for state in [JobState::Waiting, JobState::Running, JobState::Done] {
+        let batch = Item::Agents(AgentBatch {
+            id: "w5t2hx8b".into(),
+            jobs: vec![AgentJob {
+                title: TITLE.into(),
+                cli: "codex".into(),
+                task: "k3vd9wqa".into(),
+                state,
+                started: Some(1),
+                ended: None,
+                run: None,
+            }],
+        });
+        assert_eq!(item_from(&live_json(&batch)), batch);
+    }
+}

@@ -573,6 +573,22 @@ pub fn item_json(item: &Item) -> Value {
     }
 }
 
+fn live_json(item: &Item) -> Value {
+    let mut shown = item_json(item);
+    if let Item::Agents(batch) = item {
+        for (at, job) in batch.jobs.iter().enumerate() {
+            let state = match job.state {
+                JobState::Waiting => "waiting",
+                JobState::Running => "running",
+                JobState::Done | JobState::Failed(_) => continue,
+            };
+            shown["jobs"][at]["s"] = state.into();
+            shown["jobs"][at]["d"] = Value::Null;
+        }
+    }
+    shown
+}
+
 pub fn item_from(v: &Value) -> Item {
     let t: SharedString = v["t"].as_str().unwrap_or_default().to_owned().into();
     match v["k"].as_str() {
@@ -644,6 +660,8 @@ pub fn item_from(v: &Value) -> Item {
                         task: text("task"),
                         state: match job["s"].as_str() {
                             Some("done") => JobState::Done,
+                            Some("waiting") => JobState::Waiting,
+                            Some("running") => JobState::Running,
                             _ => JobState::Failed(text("d").into()),
                         },
                         started: job["span"][0].as_i64(),
@@ -659,6 +677,7 @@ pub fn item_from(v: &Value) -> Item {
             state: match v["s"].as_str() {
                 Some("done") => ToolState::Done,
                 Some("denied") => ToolState::Denied,
+                Some("running") => ToolState::Running,
                 _ => ToolState::Failed(v["d"].as_str().unwrap_or_default().to_owned().into()),
             },
         },
@@ -1282,6 +1301,7 @@ pub struct Session {
     cli_thinking: bool,
     agent_handles: Vec<shell::Handle>,
     agent_wait: AgentWait,
+    desk: Option<wired::Desk>,
     pub own_command: bool,
     pub allowed: Vec<String>,
     pub turn_shell: Shell,
@@ -2122,6 +2142,7 @@ impl Session {
             cli_thinking: false,
             agent_handles: Vec::new(),
             agent_wait: AgentWait::new(),
+            desk: None,
             own_command: false,
             allowed: Vec::new(),
             turn_shell: Shell::standard(),
@@ -10173,37 +10194,53 @@ impl Session {
         }
     }
 
+    fn show_row(&mut self, row: &str, item: Item) {
+        self.tell_row(row, live_json(&item));
+        self.items.push(item);
+    }
+
+    fn tell_row(&self, row: &str, item: Value) {
+        if let Some(desk) = &self.desk {
+            desk.show(&self.conversation, row, item);
+        }
+    }
+
     async fn talk_agent(this: &Live, plan: AgentPlan, cx: &mut AsyncApp) -> Result<String, String> {
         use malakt_ai::agent;
         let gone = |_| "チャットが閉じられました".to_owned();
         let cli = plan.cli;
+        let row = malakt_core::new_id();
         let early = match &plan.run.session {
             Some(session) => {
                 let run = plan.agent_run(session);
-                let at = this
-                    .update(cx, |s, cx| {
-                        s.items.push(Item::AgentTalk {
-                            run: run.clone(),
-                            prompt: plan.asked.clone().into(),
-                            reply: "".into(),
-                        });
-                        cx.notify();
-                        s.items.len() - 1
-                    })
-                    .map_err(gone)?;
-                Some((at, run))
+                this.update(cx, |s, cx| {
+                    let item = Item::AgentTalk {
+                        run: run.clone(),
+                        prompt: plan.asked.clone().into(),
+                        reply: "".into(),
+                    };
+                    s.show_row(&row, item);
+                    cx.notify();
+                })
+                .map_err(gone)?;
+                Some(run)
             }
             None => None,
         };
         let answer = |text: String, cx: &mut AsyncApp| {
-            let Some((at, early)) = &early else {
+            let Some(early) = &early else {
                 return Ok(false);
             };
             this.update(cx, |s, cx| {
-                if let Some(Item::AgentTalk { run, reply, .. }) = s.items.get_mut(*at) {
-                    if run == early {
+                let talk = s.items.iter_mut().rev().find_map(|item| match item {
+                    Item::AgentTalk { run, reply, .. } if run == early => {
                         *reply = clip_tail(&text, MAX_TOOL_OUTPUT_CHARS).into();
+                        Some(live_json(item))
                     }
+                    _ => None,
+                });
+                if let Some(talk) = talk {
+                    s.tell_row(&row, talk);
                 }
                 cx.notify();
                 true
@@ -10237,13 +10274,14 @@ impl Session {
         let read = agent::outcome(cli, &output.stdout, &output.all);
         let Some(session) = plan.run.session.clone().or(read.session) else {
             this.update(cx, |s, cx| {
-                s.items.push(Item::Error(
+                let why = Item::Error(
                     format!(
                         "{} の出力から会話の ID を読めませんでした。この会話は、ボタンからは続けられません。",
                         cli.label()
                     )
                     .into(),
-                ));
+                );
+                s.show_row(&row, why);
                 cx.notify();
             })
             .map_err(gone)?;
@@ -10257,11 +10295,12 @@ impl Session {
             ));
         }
         this.update(cx, |s, cx| {
-            s.items.push(Item::AgentTalk {
+            let item = Item::AgentTalk {
                 run: plan.agent_run(&session),
                 prompt: plan.asked.clone().into(),
                 reply: clip_tail(&reply, MAX_TOOL_OUTPUT_CHARS).into(),
-            });
+            };
+            s.show_row(&row, item);
             cx.notify();
         })
         .map_err(gone)?;
@@ -10412,7 +10451,7 @@ impl Session {
             }
         }
         let id = malakt_core::new_id();
-        self.items.push(Item::Agents(AgentBatch {
+        let batch = Item::Agents(AgentBatch {
             id: id.clone(),
             jobs: jobs
                 .iter()
@@ -10427,7 +10466,8 @@ impl Session {
                     run: None,
                 })
                 .collect(),
-        }));
+        });
+        self.show_row(&id, batch);
         cx.notify();
         let jobs = jobs.into_iter().zip(tasks);
         let begun = plans.into_iter().zip(jobs);
@@ -10467,23 +10507,27 @@ impl Session {
         match wrote {
             Ok(id) => Some(id),
             Err(e) => {
-                self.items.push(Item::Error(
+                let why = Item::Error(
                     format!("「{title}」の続きを開くための情報を、タスクのコメントに書けませんでした: {e}")
                         .into(),
-                ));
+                );
+                self.show_row(&malakt_core::new_id(), why);
                 None
             }
         }
     }
 
     fn update_job(&mut self, batch: &str, ix: usize, change: impl FnOnce(&mut AgentJob)) {
-        let job = self.items.iter_mut().rev().find_map(|item| match item {
-            Item::Agents(b) if b.id == batch => b.jobs.get_mut(ix),
-            _ => None,
-        });
-        if let Some(job) = job {
-            change(job);
+        let own = |item: &Item| matches!(item, Item::Agents(b) if b.id == batch);
+        let Some(at) = self.items.iter().rposition(own) else {
+            return;
+        };
+        if let Item::Agents(b) = &mut self.items[at] {
+            if let Some(job) = b.jobs.get_mut(ix) {
+                change(job);
+            }
         }
+        self.tell_row(batch, live_json(&self.items[at]));
     }
 
     async fn run_job(
