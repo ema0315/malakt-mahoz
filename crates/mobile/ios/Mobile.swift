@@ -307,7 +307,7 @@ private let earlierKeys: [String: String] = [
             guard !locked, pressed?.id == wanted.id else { return }
             pressed = nil
             if shell.isEmpty { try await load() }
-            guard let row = try await read(screen("notices", ["id": wanted.id])).rows("rows").first else { return }
+            guard let row = try await read(screen("notices", ["id": wanted.id])).rows("rows").first(where: { $0.selfID == wanted.id }) else { return }
             layers.clear()
             act("read_notice", ["id": wanted.id])
             if let next = row.maybe("go") { go(next) }
