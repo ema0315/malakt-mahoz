@@ -20,6 +20,8 @@ trap 'rm -rf "$tmp"' EXIT
 : >"$tmp/found"
 for ahead in "$main" $MALAKT_STACK; do
   base=$(git merge-base "$ahead" HEAD) || continue
+  git -c core.quotePath=false log -m --name-only --format= --since-as-filter="@$((start + 1))" "$base" >"$tmp/touched"
+  [ -s "$tmp/touched" ] || continue
   git -c core.quotePath=false diff -M -U0 --no-color --no-ext-diff "$base" HEAD -- . ':(exclude)Cargo.lock' >"$tmp/diff"
 
   awk '
@@ -36,6 +38,7 @@ for ahead in "$main" $MALAKT_STACK; do
   ' "$tmp/diff" >"$tmp/ranges"
 
   while IFS="	" read -r old new from count; do
+    grep -Fxq -- "$old" "$tmp/touched" || continue
     if [ "$new" = /dev/null ]; then
       : >"$tmp/now"
     else
