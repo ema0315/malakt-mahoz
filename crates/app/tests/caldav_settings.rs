@@ -1,0 +1,253 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use malakt_caldav::http::{Discovery, Found};
+use malakt_core::Store;
+use malakt_mahoz::caldav::{CalDav, MemorySecrets};
+use malakt_mahoz::state::CustomizeSection;
+use malakt_mahoz::{db, MainView};
+
+mod common;
+use common::{
+    click, click_input, click_input_press, look, open_section, pick, store, visible, win,
+};
+
+const URL: &str = "https://v8ne3qjd.example/";
+
+fn start(cx: &mut TestAppContext) -> Arc<AtomicUsize> {
+    cx.update(|cx| malakt_mahoz::init(Store::open_in_memory().unwrap(), cx));
+    let server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let caldav = CalDav {
+        secrets: Arc::new(MemorySecrets::default()),
+        discover: Arc::new(move |_, _, _| {
+            let n = count.fetch_add(1, Ordering::SeqCst);
+            let mut calendars = vec![Found {
+                href: "/dav/a/".into(),
+                name: "h4xq7mzd".into(),
+                read_only: false,
+            }];
+            if n > 0 {
+                calendars.push(Found {
+                    href: "/dav/b/".into(),
+                    name: "t9wk2ncs".into(),
+                    read_only: true,
+                });
+            }
+            Ok(Discovery {
+                base: format!("{URL}dav/"),
+                addresses: Vec::new(),
+                calendars,
+                user: None,
+            })
+        }),
+        connect: Arc::new(move |_, _, _| Box::new(server.clone())),
+    };
+    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
+    asked
+}
+
+fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
+    let opened = common::open(cx, win(1280., 800.));
+    cx.run_until_parked();
+    opened
+}
+
+fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    look(cx, window, |_, _| {});
+}
+
+fn add(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    id: &'static str,
+) {
+    open_section(cx, window, view, CustomizeSection::Sync);
+    click(cx, window, "caldav-add");
+    click(cx, window, id);
+}
+
+fn fill(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    click_input(cx, window, "caldav-url", "v8ne3qjd.example/");
+    click_input(cx, window, "caldav-user", "p2rf6yla");
+    click_input_press(cx, window, "caldav-password", "g7bn4ksw", "enter");
+}
+
+fn add_other(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
+    add(cx, window, view, "caldav-pick-other");
+    fill(cx, window);
+}
+
+fn is_adding(cx: &mut TestAppContext, view: &Entity<MainView>) -> bool {
+    cx.update(|cx| view.read(cx).caldav_settings.read(cx).is_adding())
+}
+
+fn shown(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> String {
+    let mut label = String::new();
+    look(cx, window, |window, _| {
+        label = window.find(id).label().unwrap().to_owned()
+    });
+    label
+}
+
+#[gpui_kit::test]
+fn the_phone_catalog_contains_every_visible_desktop_setting(cx: &mut TestAppContext) {
+    start(cx);
+    let (_, view) = open(cx);
+    let catalog = malakt_mobile::settings_catalog();
+    let named = |list: &serde_json::Value, name: &str| {
+        let list = list.as_array().unwrap();
+        list.iter().find(|one| one["name"] == name).cloned()
+    };
+    for (page, section, name) in cx.update(|cx| view.read(cx).current_settings(cx)) {
+        let page_there = named(&catalog, page).unwrap();
+        let section_there = named(&page_there["sections"], section).unwrap();
+        assert!(
+            named(&section_there["rows"], name).is_some(),
+            "{page} / {section} / {name}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn the_import_form_picks_its_mode_and_target_from_menus(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let top = db.store.create_workspace(None, "k1dq8wmv").unwrap();
+            let middle = db
+                .store
+                .create_workspace(Some(&top.id), "z6pt3hrc")
+                .unwrap();
+            db.store
+                .create_workspace(Some(&middle.id), "n5yx2gje")
+                .unwrap();
+        })
+    });
+    add(cx, window, &view, "intake-pick-redmine");
+    click(cx, window, "intake-target");
+    pick(cx, window, "k1dq8wmv / z6pt3hrc / n5yx2gje");
+    assert_eq!(
+        shown(cx, window, "intake-target"),
+        "k1dq8wmv / z6pt3hrc / n5yx2gje"
+    );
+
+    click(cx, window, "intake-file");
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from("/q3vm9tkc/r8hw1zpe.csv")]));
+    cx.run_until_parked();
+    assert_eq!(shown(cx, window, "intake-file"), "r8hw1zpe.csv");
+
+    click(cx, window, "intake-mode");
+    pick(cx, window, "同期する");
+    look(cx, window, |window, _| {
+        assert!(window.try_find("intake-file").is_none());
+        assert!(window.find("caldav-url").visible());
+    });
+    click(cx, window, "intake-mode");
+    pick(cx, window, "ファイルから取り込む");
+    look(cx, window, |window, _| {
+        assert!(window.find("intake-file").visible());
+        assert!(window.try_find("caldav-url").is_none());
+    });
+
+    click(cx, window, "intake-server");
+    common::press(cx, window, "escape");
+    assert!(!is_adding(cx, &view));
+}
+
+#[gpui_kit::test]
+fn the_slack_import_picks_its_kind_and_cancel_closes_it(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx);
+    add(cx, window, &view, "intake-pick-slack");
+    look(cx, window, |window, _| {
+        assert!(window.try_find("intake-list").is_none())
+    });
+    click(cx, window, "intake-slack-kind");
+    pick(cx, window, "Slack リスト");
+    assert!(visible(cx, window, "intake-list"));
+    assert!(is_adding(cx, &view));
+    click(cx, window, "caldav-cancel");
+    assert!(!is_adding(cx, &view));
+}
+
+#[gpui_kit::test]
+fn sync_now_reads_the_calendars_again(cx: &mut TestAppContext) {
+    let asked = start(cx);
+    let (window, view) = open(cx);
+    add_other(cx, window, &view);
+    click(cx, window, "caldav-finish");
+    settle(cx, window);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    let calendars = |cx: &mut TestAppContext| {
+        store(cx, |s| {
+            let account = s.caldav_accounts().unwrap().remove(0);
+            let mut found: Vec<_> = s
+                .caldav_calendars(&account.id)
+                .unwrap()
+                .into_iter()
+                .map(|c| (c.name, c.read_only))
+                .collect();
+            found.sort();
+            found
+        })
+    };
+    assert_eq!(calendars(cx), [("h4xq7mzd".to_owned(), false)]);
+
+    click(cx, window, "caldav-sync");
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        calendars(cx),
+        [
+            ("h4xq7mzd".to_owned(), false),
+            ("t9wk2ncs".to_owned(), true)
+        ]
+    );
+    assert!(visible(cx, window, ("caldav-calendar", 1usize)));
+}
+
+#[gpui_kit::test]
+fn cancel_on_the_calendar_list_adds_nothing(cx: &mut TestAppContext) {
+    let asked = start(cx);
+    asked.fetch_add(1, Ordering::SeqCst);
+    let (window, view) = open(cx);
+    add_other(cx, window, &view);
+    look(cx, window, |window, _| {
+        for (at, name) in ["h4xq7mzd", "t9wk2ncs"].into_iter().enumerate() {
+            assert_eq!(window.find(("caldav-new-on", at)).label(), Some(name));
+        }
+        assert!(window.try_find(("caldav-new-locked", 0usize)).is_none());
+        assert!(window.find(("caldav-new-locked", 1usize)).visible());
+    });
+    click(cx, window, "caldav-cancel");
+    settle(cx, window);
+    look(cx, window, |window, _| {
+        assert!(window.try_find(("caldav-new-on", 0usize)).is_none())
+    });
+    assert!(store(cx, |s| s.caldav_accounts().unwrap().is_empty()));
+}
+
+#[gpui_kit::test]
+fn the_same_account_is_not_added_twice(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx);
+    add_other(cx, window, &view);
+    click(cx, window, "caldav-finish");
+    settle(cx, window);
+    click(cx, window, "caldav-add");
+    click(cx, window, "caldav-pick-other");
+    fill(cx, window);
+    assert_eq!(
+        shown(cx, window, "caldav-add-error"),
+        "このアカウントは、もう追加しています"
+    );
+    assert_eq!(store(cx, |s| s.caldav_accounts().unwrap().len()), 1);
+}

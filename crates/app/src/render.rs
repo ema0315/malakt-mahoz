@@ -8819,11 +8819,7 @@ impl MainView {
             .collect()
     }
 
-    #[cfg(test)]
-    pub(crate) fn current_settings(
-        &self,
-        cx: &App,
-    ) -> Vec<(&'static str, &'static str, &'static str)> {
+    pub fn current_settings(&self, cx: &App) -> Vec<(&'static str, &'static str, &'static str)> {
         self.customize_settings(cx)
             .into_iter()
             .map(|s| (s.section.page().label(), s.section.label(), s.name))
