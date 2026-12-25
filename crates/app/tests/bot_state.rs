@@ -12238,9 +12238,9 @@ every_place!(
     servers_typed_before_the_window_closes_are_saved_here
 );
 
-type Leave = fn(&mut MainView, u32, &mut gpui_kit::Window, &mut gpui_kit::Context<MainView>);
+type GoAway = fn(&mut MainView, u32, &mut gpui_kit::Window, &mut gpui_kit::Context<MainView>);
 
-fn a_message_edited_before_its_pane_goes_away_is_saved(cx: &mut TestAppContext, leave: Leave) {
+fn a_message_edited_before_its_pane_goes_away_is_saved(cx: &mut TestAppContext, leave: GoAway) {
     let world = start(cx);
     let here = place(cx, &world, Spot::MainPane, &world.a.id.clone());
     world.say_back("書生");
