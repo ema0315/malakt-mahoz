@@ -2844,7 +2844,7 @@ open class NativeTest : Screens() {
     }
 
     @Test fun theProfileOfThePcNeedsTheLockOfThePhone() {
-        joinPc()
+        havePc()
         on { window.go(Place("list", "all")) }
         until { ui.onAllNodesWithText(CAT).fetchSemanticsNodes().isNotEmpty() }
         await("fab")
