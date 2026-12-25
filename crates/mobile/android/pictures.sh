@@ -15,6 +15,6 @@ for attempt in 1 2 3 4 5; do
         done
         exit 0
     fi
-    sleep 3
+    sleep "${MALAKT_PICTURE_WAIT:-3}"
 done
 echo "::warning::adb root につながらず、画面の画像を取り出せませんでした"
