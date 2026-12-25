@@ -5173,42 +5173,117 @@ fn a_profile_stays_on_the_pc_until_the_phone_says_yes(cx: &mut TestAppContext) {
     assert_eq!(leaving.away(), None);
 }
 
+struct Lending {
+    leaving: Leaving,
+    own: String,
+    held: Store,
+}
+
+impl Lending {
+    fn new(cx: &mut TestAppContext) -> Self {
+        let leaving = Leaving::new(cx);
+        assert_eq!(door(cx).feed, None);
+        let turn = leaving.offered(cx);
+        let said = leaving.take(cx, turn).unwrap();
+        until(cx, "PC が閲覧のみになる", |cx| {
+            door(cx)
+                .feed
+                .is_some_and(|feed| feed.signal == Signal::Offline)
+        });
+        let own = leaving.taken(&said);
+        let held = Store::open(&own).unwrap();
+        Self { leaving, own, held }
+    }
+
+    fn ask(&self, input: Value) -> Value {
+        let told = malakt_mobile::request(&self.own, &input.to_string());
+        let told: Value = serde_json::from_str(&told).unwrap();
+        assert!(told.get("error").is_none(), "{told}");
+        told
+    }
+
+    fn connect(&self, cx: &mut TestAppContext) {
+        let secret = &self.leaving.phone.secret;
+        self.ask(json!({"feed": "open", "secret": secret, "lock": true}));
+        until(cx, "PC で編集できる", |cx| {
+            door(cx).feed.unwrap().edits
+        });
+    }
+}
+
+fn titled(cx: &mut TestAppContext, title: &str) -> bool {
+    cx.update(|cx| {
+        let tasks = db::shared(cx).read(cx).store.all_tasks().unwrap();
+        tasks.iter().any(|task| task.title == title)
+    })
+}
+
+fn add_on_the_pc(cx: &mut TestAppContext, title: &str) -> Result<String, String> {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = malakt_core::TaskDraft::titled(title);
+            let made = db.store.create_task(None, &draft);
+            cx.notify();
+            made.map(|task| task.id).map_err(|e| e.to_string())
+        })
+    })
+}
+
+fn blocked_on_the_pc(cx: &mut TestAppContext) -> Option<&'static str> {
+    let session = cx.update(|cx| malakt_mahoz::ai::shared(cx));
+    session.read_with(cx, |s, cx| s.send_blocked("m5zx82", cx))
+}
+
 #[gpui_kit::test]
 fn a_profile_held_by_the_phone_is_edited_on_the_pc_only_while_connected(cx: &mut TestAppContext) {
     if ran_in_its_own_process() {
         return;
     }
-    let leaving = Leaving::new(cx);
-    assert_eq!(door(cx).feed, None);
-    let turn = leaving.offered(cx);
-    let said = leaving.take(cx, turn).unwrap();
-    until(cx, "PC が閲覧のみになる", |cx| {
-        door(cx)
-            .feed
-            .is_some_and(|feed| feed.signal == Signal::Offline)
+    let lending = Lending::new(cx);
+    lending.connect(cx);
+    let made = add_on_the_pc(cx, "k92cvb").unwrap();
+    until(cx, "PC のタスクがスマホに届く", |_| {
+        let task = lending.held.task(&made);
+        task.is_ok_and(|task| task.title == "k92cvb")
     });
-    let own = leaving.taken(&said);
-    let mut held = Store::open(&own).unwrap();
-    held.create_task(None, &malakt_core::TaskDraft::titled("q7xk2mvp"))
-        .unwrap();
-    let phone = &leaving.phone;
-    let ask = |input: Value| {
-        let told = malakt_mobile::request(&own, &input.to_string());
-        let told: Value = serde_json::from_str(&told).unwrap();
-        assert!(told.get("error").is_none(), "{told}");
-        told
-    };
-    let base = ask(json!({"op": "screen", "view": "base"}));
+    let news = lending.ask(json!({"feed": "wait"}));
+    assert!(news["at"].as_u64().unwrap() > 0);
+    assert_ne!(
+        blocked_on_the_pc(cx),
+        Some(malakt_mahoz::ai::UNSENT_AT_PHONE)
+    );
+
+    lending.ask(json!({"link": "rest", "now": true}));
+    until(cx, "切れるとオフラインになる", |cx| {
+        door(cx).feed.unwrap().signal == Signal::Offline
+    });
+    assert!(titled(cx, "k92cvb"));
+    assert!(!door(cx).feed.unwrap().edits);
+    assert_eq!(
+        blocked_on_the_pc(cx),
+        Some(malakt_mahoz::ai::UNSENT_AT_PHONE)
+    );
+    assert_eq!(
+        add_on_the_pc(cx, "m5zx82").unwrap_err(),
+        malakt_core::held::REFUSED
+    );
+}
+
+#[gpui_kit::test]
+fn tasks_added_on_the_phone_that_holds_the_profile_reach_the_pc(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let mut lending = Lending::new(cx);
+    let task = malakt_core::TaskDraft::titled;
+    lending.held.create_task(None, &task("q7xk2mvp")).unwrap();
+    let base = lending.ask(json!({"op": "screen", "view": "base"}));
     assert_eq!(base["feeds"], true);
-    ask(json!({"feed": "open", "secret": phone.secret, "lock": true}));
-    let titled = |cx: &mut TestAppContext, title: &str| {
-        cx.update(|cx| {
-            let tasks = db::shared(cx).read(cx).store.all_tasks().unwrap();
-            tasks.iter().any(|task| task.title == title)
-        })
-    };
+    lending.connect(cx);
     until(cx, "PC にタスクが届く", |cx| titled(cx, "q7xk2mvp"));
-    held.create_task(None, &malakt_core::TaskDraft::titled("名前はまだ無い"))
+    lending
+        .held
+        .create_task(None, &task("名前はまだ無い"))
         .unwrap();
     until(cx, "あとの変更も届く", |cx| {
         titled(cx, "名前はまだ無い")
@@ -5217,26 +5292,15 @@ fn a_profile_held_by_the_phone_is_edited_on_the_pc_only_while_connected(cx: &mut
         let feed = door(cx).feed.unwrap();
         feed.at.is_some() && feed.signal != Signal::Offline
     });
-    until(cx, "PC で編集できる", |cx| {
-        door(cx).feed.unwrap().edits
-    });
-    let add = |cx: &mut TestAppContext, title: &str| {
-        cx.update(|cx| {
-            db::shared(cx).update(cx, |db, cx| {
-                let draft = malakt_core::TaskDraft::titled(title);
-                let made = db.store.create_task(None, &draft);
-                cx.notify();
-                made.map(|task| task.id).map_err(|e| e.to_string())
-            })
-        })
-    };
-    let made = add(cx, "k92cvb").unwrap();
-    until(cx, "PC のタスクがスマホに届く", |_| {
-        held.task(&made).is_ok_and(|task| task.title == "k92cvb")
-    });
-    let news = ask(json!({"feed": "wait"}));
-    assert!(news["at"].as_u64().unwrap() > 0);
+}
 
+#[gpui_kit::test]
+fn a_chat_of_the_phone_that_holds_the_profile_goes_on_on_the_pc(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    use malakt_core::chats;
+    let mut lending = Lending::new(cx);
     let talk = |rows: &[&str]| {
         let rows: Vec<Value> = rows
             .iter()
@@ -5244,43 +5308,32 @@ fn a_profile_held_by_the_phone_is_edited_on_the_pc_only_while_connected(cx: &mut
             .collect();
         json!({"id": "c5drx9", "items": rows, "turns": []})
     };
-    let row = |id: &str, updated: i64| malakt_core::chats::Row {
+    let row = |id: &str, updated: i64| chats::Row {
         id: id.into(),
         updated,
         ..Default::default()
     };
     let session = cx.update(|cx| malakt_mahoz::ai::shared(cx));
     let shown = |cx: &mut TestAppContext| session.read_with(cx, |s, _| s.items.len());
-    malakt_core::chats::save(&mut held, "c5drx9", &talk(&["w5hk8d"])).unwrap();
-    malakt_core::chats::touch(&mut held, row("c5drx9", 1)).unwrap();
+    chats::save(&mut lending.held, "c5drx9", &talk(&["w5hk8d"])).unwrap();
+    chats::touch(&mut lending.held, row("c5drx9", 1)).unwrap();
+    lending.connect(cx);
     until(cx, "スマホの会話が PC の一覧に出る", |cx| {
         session.read_with(cx, |s, _| s.chats.iter().any(|chat| chat.id == "c5drx9"))
     });
     session.update(cx, |s, cx| s.open_chat("c5drx9", cx));
     assert_eq!(shown(cx), 1);
-    malakt_core::chats::save(&mut held, "c5drx9", &talk(&["w5hk8d", "n4rj9w"])).unwrap();
+    chats::save(&mut lending.held, "c5drx9", &talk(&["w5hk8d", "n4rj9w"])).unwrap();
     until(cx, "開いている会話に続きが出る", |cx| {
         shown(cx) == 2
     });
-    malakt_core::chats::save(&mut held, "z6qp3n", &talk(&["b3xv7t"])).unwrap();
-    malakt_core::chats::touch(&mut held, row("z6qp3n", 2)).unwrap();
+    chats::save(&mut lending.held, "z6qp3n", &talk(&["b3xv7t"])).unwrap();
+    chats::touch(&mut lending.held, row("z6qp3n", 2)).unwrap();
     session.update(cx, |s, cx| s.toggle_reaction(0, "👍", cx));
     until(cx, "PC の変更がスマホに届く", |_| {
-        let chat = malakt_core::chats::load(&held, "c5drx9").unwrap().unwrap();
+        let chat = chats::load(&lending.held, "c5drx9").unwrap().unwrap();
         chat["items"][0]["r"][0]["e"] == "👍" && chat["items"][1]["t"] == "n4rj9w"
     });
-    let listed = malakt_core::chats::index(&held).unwrap().chats;
+    let listed = chats::index(&lending.held).unwrap().chats;
     assert!(listed.iter().any(|chat| chat.id == "z6qp3n"));
-    let blocked =
-        |cx: &mut TestAppContext| session.read_with(cx, |s, cx| s.send_blocked("m5zx82", cx));
-    assert_ne!(blocked(cx), Some(malakt_mahoz::ai::UNSENT_AT_PHONE));
-
-    ask(json!({"link": "rest", "now": true}));
-    until(cx, "切れるとオフラインになる", |cx| {
-        door(cx).feed.unwrap().signal == Signal::Offline
-    });
-    assert!(titled(cx, "名前はまだ無い"));
-    assert!(!door(cx).feed.unwrap().edits);
-    assert_eq!(blocked(cx), Some(malakt_mahoz::ai::UNSENT_AT_PHONE));
-    assert_eq!(add(cx, "m5zx82").unwrap_err(), malakt_core::held::REFUSED);
 }

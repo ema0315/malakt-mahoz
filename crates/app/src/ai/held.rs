@@ -1,4 +1,4 @@
-use malakt_core::talks;
+use malakt_core::{talks, Store};
 
 use super::*;
 
@@ -12,35 +12,14 @@ impl Session {
         views
     }
 
-    fn know(&self, key: &str, text: Option<String>, cx: &mut Context<Self>) {
-        self.db.update(cx, |db, _| {
-            match text.filter(|_| db.at_phone()) {
-                Some(text) => db.talks.insert(key.to_owned(), text),
-                None => db.talks.remove(key),
-            };
-        });
-    }
-
-    fn index_text(&self) -> Result<String, String> {
-        let index = chats::Index {
-            current: None,
-            chats: self.chats.iter().map(chats::Row::from).collect(),
-        };
-        serde_json::to_string(&index).map_err(|e| e.to_string())
-    }
-
     pub(super) fn know_lists(&mut self, cx: &mut Context<Self>) {
-        if !self.db.read(cx).at_phone() {
-            return;
-        }
-        let threads = serde_json::to_string(&self.threads).map_err(|e| e.to_string());
-        for (key, text) in [(chats::INDEX, self.index_text()), (chats::THREADS, threads)] {
-            match text {
-                Ok(text) => self.know(key, Some(text), cx),
-                Err(why) => {
-                    self.error = Some(format!("会話の一覧を読めませんでした: {why}").into())
-                }
-            }
+        let rows = self.chats.iter().map(chats::Row::from).collect();
+        let threads = &self.threads;
+        let known = self
+            .db
+            .update(cx, |db, _| db.talks.know_lists(&db.store, rows, threads));
+        if let Err(why) = known {
+            self.error = Some(format!("会話の一覧を読めませんでした: {why}").into());
         }
     }
 
@@ -57,38 +36,28 @@ impl Session {
         id: &str,
         cx: &mut Context<Self>,
     ) -> malakt_core::Result<Option<String>> {
-        let key = chat_key(id);
-        let text = self.db.read(cx).store.setting(&key)?;
-        if self.db.read(cx).at_phone() {
-            self.know(&key, text.clone(), cx);
-        }
-        Ok(text)
+        self.db.update(cx, |db, _| db.talks.read(&db.store, id))
     }
 
-    fn keep_talk(&mut self, key: &str, mine: &str, cx: &mut Context<Self>) -> Option<String> {
-        let known = self.db.read(cx).talks.get(key).cloned();
+    fn keep_talk<T>(
+        &mut self,
+        cx: &mut Context<Self>,
+        save: impl FnOnce(&mut talks::Known, &mut Store) -> malakt_core::Result<T>,
+    ) -> Option<T> {
+        let saved = self
+            .db
+            .update(cx, |db, _| save(&mut db.talks, &mut db.store));
         let mut kept = None;
-        self.keep(cx, |store| {
-            let was = match known {
-                Some(known) => Some(known),
-                None => store.setting(key)?,
-            };
-            kept = Some(talks::keep(store, key, was.as_deref(), mine)?);
+        self.keep(cx, |_| {
+            kept = Some(saved?);
             Ok(())
         });
         kept
     }
 
     pub(super) fn save_talk(&mut self, id: &str, json: &str, cx: &mut Context<Self>) -> bool {
-        let key = chat_key(id);
-        if !self.db.read(cx).at_phone() {
-            return self.save_setting(&key, json, cx);
-        }
-        let kept = self.keep_talk(&key, json, cx).is_some();
-        if kept {
-            self.know(&key, Some(json.to_owned()), cx);
-        }
-        kept
+        self.keep_talk(cx, |known, store| known.save(store, id, json))
+            .is_some()
     }
 
     pub(super) fn save_index_at_phone(
@@ -96,26 +65,10 @@ impl Session {
         index: &chats::Index,
         cx: &mut Context<Self>,
     ) -> bool {
-        let saved = serde_json::to_string(index).map_err(|e| e.to_string());
-        let Some(kept) = saved
-            .ok()
-            .and_then(|mine| self.keep_talk(chats::INDEX, &mine, cx))
-        else {
+        let Some(all) = self.keep_talk(cx, |known, store| known.save_index(store, index)) else {
             return false;
         };
-        let current = index.current.clone();
-        if let Ok(all) = serde_json::from_str::<chats::Index>(&kept) {
-            if all.current != current {
-                let open = chats::Index {
-                    current,
-                    chats: all.chats.clone(),
-                };
-                if !self.keep(cx, |store| chats::save_index(store, &open)) {
-                    return false;
-                }
-            }
-            self.chats = all.chats.into_iter().map(ChatInfo::from).collect();
-        }
+        self.chats = all.into_iter().map(ChatInfo::from).collect();
         self.know_lists(cx);
         true
     }
@@ -125,16 +78,36 @@ impl Session {
         threads: &[ThreadInfo],
         cx: &mut Context<Self>,
     ) -> bool {
-        let mine = serde_json::to_string(threads).map_err(|e| e.to_string());
-        let Some(kept) = mine
-            .ok()
-            .and_then(|mine| self.keep_talk(chats::THREADS, &mine, cx))
+        let Some(all) = self.keep_talk(cx, |known, store| known.save_threads(store, threads))
         else {
             return false;
         };
-        self.threads = serde_json::from_str(&kept).unwrap_or_else(|_| threads.to_vec());
+        self.threads = all;
         self.know_lists(cx);
         true
+    }
+
+    fn seat_open_threads(&mut self, cx: &mut Context<Self>) {
+        let guests = self.guests.iter().map(|guest| &guest.session);
+        let parallel = self.parallel.iter().map(|one| &one.session);
+        let open: Vec<Entity<Session>> = guests.chain(parallel).cloned().collect();
+        for session in open {
+            let one = session.read(cx);
+            let Some(shown) = &one.thread else {
+                continue;
+            };
+            let listed = self.threads.iter().find(|t| t.id == one.conversation);
+            let of = match listed.filter(|t| t.of.root.is_some()) {
+                Some(listed) => listed.of.clone(),
+                None => self.seated(shown, cx),
+            };
+            if *shown != of || shown.root != of.root {
+                session.update(cx, |one, cx| {
+                    one.thread = Some(of);
+                    cx.notify();
+                });
+            }
+        }
     }
 
     pub(super) fn follow_phone_talks(&mut self, cx: &mut Context<Self>) {
@@ -155,6 +128,7 @@ impl Session {
                 self.error = Some(format!("会話の一覧を読めませんでした: {why}").into());
             }
         }
+        self.seat_open_threads(cx);
         self.read_again(cx);
         let guests: Vec<Entity<Session>> = self.guests.iter().map(|g| g.session.clone()).collect();
         for guest in guests {
@@ -185,24 +159,16 @@ impl Session {
             return false;
         }
         let id = self.conversation.clone();
-        let known = self.db.read(cx).talks.get(&chat_key(&id)).cloned();
-        let now = match self.read_talk(&id, cx) {
-            Ok(now) => now,
+        let read = self
+            .db
+            .update(cx, |db, _| db.talks.read_changed(&db.store, &id));
+        let chat = match read {
+            Ok(Some(chat)) => chat,
+            Ok(None) => return false,
             Err(why) => {
                 self.error = Some(format!("会話を読めませんでした: {why}").into());
                 return false;
             }
-        };
-        if now == known {
-            return false;
-        }
-        let chat = match now.as_deref().map(serde_json::from_str::<Value>) {
-            Some(Ok(chat)) => Some(chat),
-            Some(Err(why)) => {
-                self.error = Some(format!("会話を読めませんでした: {why}").into());
-                return false;
-            }
-            None => None,
         };
         let task = self.chat_task.clone();
         let composer = (
