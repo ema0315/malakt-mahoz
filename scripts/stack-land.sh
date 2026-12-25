@@ -32,9 +32,6 @@ start() {
 changed() {
   ! git diff --quiet "$old" "$new" -- "$@"
 }
-version() {
-  git show "$1:Cargo.toml" | sed -n '/^\[workspace.package\]/,/^\[/s/^version = //p'
-}
 
 if [ "$new" = "$old" ]; then
   echo "スタックした変更はありません。"
@@ -43,7 +40,6 @@ else
   start ci.yml
   if changed crates/mobile crates/ai crates/core crates/link crates/screens crates/home-icons Cargo.lock .github/workflows/mobile.yml; then start mobile.yml; fi
   if changed crates/mobile crates/ai crates/core crates/link crates/screens crates/home-icons Cargo.lock .github/workflows/ios.yml; then start ios.yml; fi
-  if [ "$(version "$old")" != "$(version "$new")" ]; then start release.yml; fi
 fi
 
 for stack in $stacks; do

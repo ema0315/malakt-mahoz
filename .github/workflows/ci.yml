@@ -118,3 +118,16 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/stack.yml/dispatches" -f ref=main -f "inputs[after]=$GITHUB_RUN_ID"
+
+  release:
+    name: リリースするか確かめる
+    needs: [lint, test, bench]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" -f ref=main -f "inputs[after]=$GITHUB_RUN_ID"

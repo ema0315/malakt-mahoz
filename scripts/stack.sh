@@ -3,6 +3,14 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 number=${1:?プルリクエストの番号を渡してください}
+kind=${2:-}
+case "$kind" in
+機能 | 修正) ;;
+*)
+  echo "番号のあとに「機能」か「修正」を付けてください。アプリに機能が付くなら「機能」、ほかは「修正」です。" >&2
+  exit 1
+  ;;
+esac
 repo=${MALAKT_REPO:-$(git remote get-url origin | sed -E 's#\.git$##; s#^.*[/:]([^/:]+/[^/:]+)$#\1#')}
 pull="repos/$repo/pulls/$number"
 branch=$(git branch --show-current)
@@ -10,6 +18,7 @@ if [ "$(gh api "$pull" --jq .head.ref)" != "$branch" ]; then
   echo "プルリクエスト $number のブランチを開いてから実行してください。" >&2
   exit 1
 fi
+gh api -X PUT "repos/$repo/issues/$number/labels" -f "labels[]=$kind" --jq '.[].name' >/dev/null
 
 tries=0
 while [ "$tries" -lt 5 ]; do

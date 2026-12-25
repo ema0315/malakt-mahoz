@@ -52,22 +52,29 @@ struct Release {
 }
 
 impl Release {
-    fn new(published: &[&str]) -> Self {
+    fn new() -> Self {
         let release = Self {
             repo: tempfile::tempdir().unwrap(),
             bin: tempfile::tempdir().unwrap(),
         };
-        let tags = published.join(" ");
+        fake_command(release.bin.path(), "date", "echo 202612");
         fake_command(
             release.bin.path(),
             "gh",
-            &format!("for tag in {tags}; do [ \"$3\" = \"$tag\" ] && exit 0; done\nexit 1"),
+            r#"case "$*" in
+  *workflows/ci.yml/runs*) echo "$CI" ;;
+  *workflows/mobile.yml/runs*) echo "$MOBILE" ;;
+  *workflows/ios.yml/runs*) echo "$IOS" ;;
+  *issues*labels=機能*) echo "$FEATURES" ;;
+  *) exit 1 ;;
+esac"#,
         );
         release.git(&["init", "-q", "-b", "main"]);
+        release.git(&["remote", "add", "origin", "."]);
         release
     }
 
-    fn git(&self, args: &[&str]) {
+    fn git(&self, args: &[&str]) -> String {
         let out = clean("git")
             .current_dir(self.repo.path())
             .args(["-c", "user.name=t", "-c", "user.email=t@q7xk2mvp.example"])
@@ -85,29 +92,27 @@ impl Release {
             "git {args:?}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
-    fn commit(&self, version: &str, dependency: &str) {
-        std::fs::write(
-            self.repo.path().join("Cargo.toml"),
-            format!(
-                "[workspace.package]\nversion = \"{version}\"\n\n[workspace.dependencies]\n{dependency} = \"1\"\n"
-            ),
-        )
-        .unwrap();
+    fn commit(&self, path: &str, title: &str) -> String {
+        let file = self.repo.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, title).unwrap();
         self.git(&["add", "-A"]);
-        self.git(&["commit", "-q", "-m", "c"]);
+        self.git(&["commit", "-q", "-m", title]);
+        self.git(&["rev-parse", "HEAD"])
     }
 
-    fn decide(&self, event: &str) -> String {
-        let output = self.repo.path().join("output");
-        std::fs::write(&output, "").unwrap();
+    fn script(&self, name: &str, args: &[&str], env: &[(&str, &str)]) -> String {
         let out = clean("sh")
-            .arg(script("release-decision.sh"))
+            .arg(script(name))
+            .args(args)
             .current_dir(self.repo.path())
             .env("PATH", path_with(self.bin.path()))
-            .env("EVENT", event)
-            .env("GITHUB_OUTPUT", &output)
+            .env("GITHUB_REPOSITORY", "q7xk2mvp/zr8w3n")
+            .env("FEATURES", "7")
+            .envs(env.iter().copied())
             .output()
             .unwrap();
         assert!(
@@ -115,43 +120,154 @@ impl Release {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn version(&self, which: &str) -> String {
+        self.script("version.sh", &[which], &[])
+    }
+
+    fn decide(&self, switch: &str, [ci, mobile, ios]: [&str; 3]) -> String {
+        let output = self.bin.path().join("output");
+        std::fs::write(&output, "").unwrap();
+        let env = [
+            ("GITHUB_OUTPUT", output.to_str().unwrap()),
+            ("AUTO_RELEASE", switch),
+            ("CI", ci),
+            ("MOBILE", mobile),
+            ("IOS", ios),
+        ];
+        self.script("release-decision.sh", &[], &env);
         std::fs::read_to_string(&output).unwrap()
     }
 }
 
 #[test]
-fn a_push_that_changes_the_version_releases_it() {
-    let release = Release::new(&["v0.1.0"]);
-    release.commit("0.1.0", "k3vd");
-    release.commit("0.1.1", "k3vd");
-    assert_eq!(release.decide("push"), "version=0.1.1\nrelease=true\n");
+fn the_first_release_is_the_first_of_its_month() {
+    let release = Release::new();
+    release.commit("k3vd", "k3vd (#7)");
+    release.git(&["tag", "v0.1.0-rc.7"]);
+    assert_eq!(release.version("next"), "1.0.20261201");
+    assert_eq!(release.version("current"), "1.0.20261200");
 }
 
 #[test]
-fn a_push_that_keeps_the_version_does_not_release() {
-    let release = Release::new(&[]);
-    release.commit("0.1.0", "k3vd");
-    release.commit("0.1.0", "w8pz");
-    assert_eq!(release.decide("push"), "version=0.1.0\nrelease=false\n");
+fn the_middle_number_goes_up_only_when_a_feature_is_in_the_release() {
+    let release = Release::new();
+    release.commit("k3vd", "k3vd (#7)");
+    release.git(&["tag", "v1.4.20261209"]);
+    release.commit("k3vd", "w8pz (#17)");
+    assert_eq!(release.version("next"), "1.4.20261210");
+    release.git(&["tag", "v1.4.20261210"]);
+    release.commit("k3vd", "m4tr (#7)");
+    assert_eq!(release.version("next"), "1.5.20261211");
+    assert_eq!(release.version("current"), "1.4.20261210");
 }
 
 #[test]
-fn a_published_version_is_not_released_again() {
-    let release = Release::new(&["v0.1.0", "v0.1.1"]);
-    release.commit("0.1.0", "k3vd");
-    release.commit("0.1.1", "k3vd");
-    assert_eq!(release.decide("push"), "version=0.1.1\nrelease=false\n");
+fn the_count_starts_over_in_a_new_month() {
+    let release = Release::new();
+    release.commit("k3vd", "k3vd");
+    release.git(&["tag", "v1.4.20261131"]);
+    release.commit("k3vd", "w8pz (#17)");
+    assert_eq!(release.version("next"), "1.4.20261201");
 }
 
 #[test]
-fn a_manual_run_releases_the_unpublished_version() {
-    let release = Release::new(&[]);
-    release.commit("0.1.0", "k3vd");
-    release.commit("0.1.0", "w8pz");
+fn a_release_build_gets_its_version_in_the_manifest_and_the_lock_file() {
+    let release = Release::new();
+    let file = |name: &str| release.repo.path().join(name);
+    std::fs::write(
+        file("Cargo.toml"),
+        "[workspace.package]\nversion = \"0.1.0\"\n\n[workspace.dependencies.k3vd]\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        file("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"k3vd\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"malakt-core\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    release.script("version.sh", &["write", "1.4.20261209"], &[]);
     assert_eq!(
-        release.decide("workflow_dispatch"),
-        "version=0.1.0\nrelease=true\n"
+        std::fs::read_to_string(file("Cargo.toml")).unwrap(),
+        "[workspace.package]\nversion = \"1.4.20261209\"\n\n[workspace.dependencies.k3vd]\nversion = \"0.1.0\"\n"
     );
+    assert_eq!(
+        std::fs::read_to_string(file("Cargo.lock")).unwrap(),
+        "version = 4\n\n[[package]]\nname = \"k3vd\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"malakt-core\"\nversion = \"1.4.20261209\"\n"
+    );
+}
+
+const PHONE_PATHS: &str = "on:\n  push:\n    paths:\n      - crates/mobile/**\n      - Cargo.lock\n  workflow_dispatch:\n";
+
+fn tested_on_phones() -> (Release, String) {
+    let release = Release::new();
+    release.commit(".github/workflows/mobile.yml", PHONE_PATHS);
+    release.commit(".github/workflows/ios.yml", PHONE_PATHS);
+    let phone = release.commit("crates/mobile/k3vd", "k3vd");
+    (release, format!("success {phone}"))
+}
+
+#[test]
+fn main_is_released_once_when_every_ci_passed() {
+    let (release, phone) = tested_on_phones();
+    let head = format!("success {}", release.commit("crates/app/w8pz", "w8pz"));
+    let runs = [head.as_str(), &phone, &phone];
+    assert_eq!(
+        release.decide("on", runs),
+        "version=1.0.20261201\nrelease=true\n"
+    );
+    assert_eq!(
+        release.decide("off", runs),
+        "version=1.0.20261201\nrelease=false\n"
+    );
+    release.git(&["tag", "v1.0.20261201"]);
+    assert_eq!(release.decide("on", runs), "release=false\n");
+}
+
+#[test]
+fn main_is_not_released_when_a_ci_did_not_pass() {
+    let (release, phone) = tested_on_phones();
+    let head = release.commit("crates/app/w8pz", "w8pz");
+    let passed = format!("success {head}");
+    for stopped in ["failure", "cancelled", "null"] {
+        let stopped = format!("{stopped} {head}");
+        assert_eq!(
+            release.decide("on", [&passed, &phone, &stopped]),
+            "release=false\n"
+        );
+    }
+    assert_eq!(
+        release.decide("on", [&phone, &phone, &phone]),
+        "release=false\n"
+    );
+}
+
+#[test]
+fn main_is_not_released_when_the_phone_changed_after_its_last_ci() {
+    let (release, phone) = tested_on_phones();
+    let head = release.commit("crates/mobile/w8pz", "w8pz");
+    let passed = format!("success {head}");
+    assert_eq!(
+        release.decide("on", [&passed, &passed, &phone]),
+        "release=false\n"
+    );
+}
+
+#[test]
+fn every_ci_asks_for_a_release_only_after_all_of_its_jobs_passed() {
+    for (name, jobs) in [
+        ("ci.yml", "lint, test, bench"),
+        ("mobile.yml", "android-device, android"),
+        ("ios.yml", "ios-device, ios"),
+    ] {
+        let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
+        let (_, job) = workflow.split_once("\n  release:\n").unwrap();
+        assert!(job.contains(&format!(
+            "    needs: [{jobs}]\n    if: github.ref == 'refs/heads/main'\n"
+        )));
+        assert!(job.contains("workflows/release.yml/dispatches"));
+    }
 }
 
 #[test]
@@ -192,7 +308,7 @@ fn only_the_pinned_rust_toolchain_is_kept() {
 
 #[test]
 fn only_changed_vendored_crates_are_built_again() {
-    let release = Release::new(&[]);
+    let release = Release::new();
     let root = release.repo.path();
     let kept = release.bin.path().join("kept");
     let source = |name: &str| root.join("vendor").join(name).join("k3vd.rs");
@@ -225,7 +341,7 @@ fn only_changed_vendored_crates_are_built_again() {
         std::fs::write(source(name), "k3vd").unwrap();
     }
     std::fs::write(root.join(".gitignore"), "target\n").unwrap();
-    release.commit("0.1.0", "k3vd");
+    release.commit("k3vd", "k3vd");
 
     checkout_and_restore();
     assert!(!old("q7xk") && !built("q7xk").exists());
@@ -236,7 +352,7 @@ fn only_changed_vendored_crates_are_built_again() {
     assert!(old("q7xk-w8pz") && built("q7xk-w8pz").exists());
 
     std::fs::write(source("q7xk"), "w8pz").unwrap();
-    release.commit("0.1.0", "k3vd");
+    release.commit("k3vd", "w8pz");
     checkout_and_restore();
     assert!(!old("q7xk") && !built("q7xk").exists());
     assert!(old("q7xk-w8pz") && built("q7xk-w8pz").exists());
@@ -551,13 +667,6 @@ fn landing_a_phone_change_starts_the_phone_tests() {
 }
 
 #[test]
-fn landing_a_new_version_starts_the_release() {
-    let stack = Stack::new();
-    stack.put_on_the_stack("Cargo.toml", "[workspace.package]\nversion = \"0.1.1\"\n");
-    assert_eq!(stack.started_by_landing(), ["ci.yml", "release.yml"]);
-}
-
-#[test]
 fn the_stack_lands_only_when_it_is_started_by_hand() {
     let workflow = checked_out(script("../.github/workflows/stack.yml"));
     let (_, rest) = workflow.split_once("\non:\n").unwrap();
@@ -586,12 +695,16 @@ fn stacking_takes_in_the_stack_and_squashes_the_pull_request_into_it() {
     stack.put_on_the_stack("crates/app/k3vd", "k3vd");
     stack.git("work", &["checkout", "-q", "-b", "q7xk2mvp", "HEAD~1"]);
     stack.commit("crates/app/w8pz", "w8pz");
-    let calls = stack.run("stack.sh", &["7"]);
+    let calls = stack.run("stack.sh", &["7", "修正"]);
     let head = stack.tip("q7xk2mvp");
     stack.git(
         "origin",
         &["merge-base", "--is-ancestor", FIRST, "q7xk2mvp"],
     );
+    assert!(calls.contains(
+        &"api -X PUT repos/q7xk2mvp/zr8w3n/issues/7/labels -f labels[]=修正 --jq .[].name"
+            .to_owned()
+    ));
     assert!(calls.contains(&format!(
         "api -X PATCH repos/q7xk2mvp/zr8w3n/pulls/7 -f base={FIRST} --jq .number"
     )));
@@ -611,7 +724,7 @@ fn stacking_does_not_run_the_checks_before_a_push() {
         "work",
         &["config", "core.hooksPath", hooks.path().to_str().unwrap()],
     );
-    let calls = stack.run("stack.sh", &["7"]);
+    let calls = stack.run("stack.sh", &["7", "修正"]);
     assert_eq!(stack.tip("q7xk2mvp"), stack.head());
     assert!(calls.iter().any(|call| call.contains("pulls/7/merge")));
 }
@@ -780,7 +893,7 @@ fn stacking_takes_in_changes_that_went_straight_to_main() {
     stack.publish("main");
     stack.git("work", &["checkout", "-q", "-b", "q7xk2mvp", "HEAD~1"]);
     stack.commit("crates/app/w8pz", "w8pz");
-    let calls = stack.run("stack.sh", &["7"]);
+    let calls = stack.run("stack.sh", &["7", "修正"]);
     stack.git(
         "origin",
         &["merge-base", "--is-ancestor", "main", "q7xk2mvp"],

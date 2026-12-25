@@ -22,7 +22,7 @@ cp "target/gh/$abi.so" "$out/jniLibs/$abi/libgh.so"
 cp crates/app/assets/icon/icon.png "$out/res/drawable/"
 cargo run --locked -p malakt-home-icons -- android "$out"
 "$bin/llvm-strip" -o "$out/jniLibs/$abi/libmalakt_mobile.so" "target/$rust/$made/libmalakt_mobile.so"
-gradle -p crates/mobile/android -Pabi="$abi" assembleDebug
+gradle -p crates/mobile/android -Pabi="$abi" -PappVersion="$(sh scripts/version.sh current)" assembleDebug
 cp "$out/build/outputs/apk/debug/Malakt-debug.apk" "target/malakt-$abi-debug.apk"
 "${BUILD_TOOLS:-$ANDROID_HOME/build-tools/35.0.0}/apksigner" verify --verbose "target/malakt-$abi-debug.apk"
 if [ "$abi" = arm64-v8a ]; then
