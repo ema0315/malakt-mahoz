@@ -159,7 +159,8 @@ fn deleting_a_chat_takes_its_threads_with_it() {
     for id in ["q7xk2m", "p3v8rk", "r1", "r2"] {
         chats::save(&mut s, id, &json!({"id": id})).unwrap();
     }
-    chats::delete(&mut s, "q7xk2m").unwrap();
+    let gone = chats::delete(&mut s, "q7xk2m").unwrap();
+    assert_eq!(gone.iter().map(|t| &*t.id).collect::<Vec<_>>(), ["r1"]);
     assert_eq!(
         s.setting_keys("ai.chat.*").unwrap(),
         ["ai.chat.p3v8rk", "ai.chat.r2"]
