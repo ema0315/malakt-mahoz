@@ -2,7 +2,7 @@ mod common;
 use common::*;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -46,6 +46,7 @@ struct World {
     replies: Arc<Mutex<VecDeque<Result<Value, String>>>>,
     written: Arc<Mutex<VecDeque<String>>>,
     writing: Arc<AtomicBool>,
+    parts: Arc<AtomicUsize>,
     fetched: Arc<Mutex<Vec<String>>>,
     cursor_fails: Arc<Mutex<usize>>,
     lists_down: Arc<Mutex<bool>>,
@@ -148,6 +149,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         replies: Arc::default(),
         written: Arc::default(),
         writing: Arc::default(),
+        parts: Arc::new(AtomicUsize::new(usize::MAX)),
         fetched: Arc::default(),
         cursor_fails: Arc::default(),
         lists_down: Arc::default(),
@@ -173,6 +175,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         world.fetched.clone(),
     );
     let (written, writing) = (world.written.clone(), world.writing.clone());
+    let parts = world.parts.clone();
     let cursor_fails = world.cursor_fails.clone();
     let lists_down = world.lists_down.clone();
     let model_lists = world.model_lists.clone();
@@ -236,7 +239,10 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 for block in reply["content"].as_array().into_iter().flatten() {
                     if let Some(text) = block["text"].as_str() {
                         let chars: Vec<char> = text.chars().collect();
-                        for part in chars.chunks(3) {
+                        for (ix, part) in chars.chunks(3).enumerate() {
+                            while parts.load(Ordering::SeqCst) <= ix {
+                                std::thread::sleep(Duration::from_millis(1));
+                            }
                             on_text(&part.iter().collect::<String>());
                         }
                     }
@@ -14814,8 +14820,18 @@ fn a_mirror_gets_the_reply_while_it_is_written(a: &mut TestAppContext, b: &mut T
         })
     });
     world.reply(text_reply("じめじめした所でニャ。"));
+    world.parts.store(0, Ordering::SeqCst);
     b.update(|cx| mirror.update(cx, |s, cx| s.send("載せら", String::new(), cx)));
-    pump(a, b);
+    for (parts, written) in [(1, "じめじ"), (2, "じめじめした")] {
+        world.parts.store(parts, Ordering::SeqCst);
+        let started = std::time::Instant::now();
+        while read(b, |s| s.streaming.as_deref() != Some(written)) {
+            assert!(started.elapsed() < Duration::from_secs(15), "{written}");
+            pump(a, b);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    world.parts.store(usize::MAX, Ordering::SeqCst);
     wait_both(a, b, "かしその当", |s| !s.busy && s.items.len() >= 2);
     let streamed = streamed.borrow();
     assert!(!streamed.is_empty(), "々我々を捕えて煮、かフワフワし");
