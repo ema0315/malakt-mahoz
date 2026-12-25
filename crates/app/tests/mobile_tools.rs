@@ -56,12 +56,10 @@ const DONE_BY_ANOTHER_TOOL_ON_THE_PHONE: &[(&str, &str)] = &[
 ];
 
 const STILL_MISSING_ON_THE_PHONE: &[&str] = &[
-    "ask_bot",
     "set_ai_settings.browser_links",
     "set_ai_settings.slack_browser",
     "read_context_pool",
     "compact_context",
-    "check_github",
 ];
 
 fn args(schema: &Value) -> BTreeSet<String> {

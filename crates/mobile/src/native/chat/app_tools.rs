@@ -12,11 +12,12 @@ pub(super) const CHOICE: &str = "ask_choice";
 
 mod screens;
 
-const READS: [&str; 4] = [
+const READS: [&str; 5] = [
     "find_icons",
     "get_customization",
     "get_ai_settings",
     "list_plugins",
+    super::jobs::CHECK,
 ];
 const WRITES: [&str; 20] = [
     "undo",
@@ -128,6 +129,7 @@ pub(super) fn label(s: &Store, name: &str, args: &Value) -> String {
         "get_customization" => "カスタマイズを取得".into(),
         "get_ai_settings" => "AI の設定を取得".into(),
         "list_plugins" => "プラグインの一覧を取得".into(),
+        super::jobs::CHECK => "定期チェック".into(),
         "gh" => format!(
             "コマンドを実行: {}",
             crate::gh::line(args).unwrap_or_default()

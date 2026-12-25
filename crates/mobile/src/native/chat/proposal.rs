@@ -397,6 +397,7 @@ fn decide(
     Ok(result)
 }
 
+#[cfg(test)]
 pub(super) fn review(
     s: &mut Store,
     id: &str,
