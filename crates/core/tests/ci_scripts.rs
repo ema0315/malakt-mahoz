@@ -842,6 +842,31 @@ fn a_phone_build_that_fails_reports_its_errors_on_the_run() {
 }
 
 #[test]
+fn the_phone_records_are_kept_before_a_short_cache_save() {
+    let workflow = checked_out(script("../.github/workflows/ios.yml"));
+    let (_, job) = workflow.split_once("\n  ios:\n").unwrap();
+    let (job, _) = job.split_once("\n  next:\n").unwrap();
+    assert!(!job.contains("rust-cache"));
+    let (records, save) = job
+        .split_once("      - name: ビルドのキャッシュを残す\n")
+        .unwrap();
+    for record in [
+        "screen-*.png",
+        "navigation.log",
+        "navigation-errors.log",
+        "fingers.log",
+    ] {
+        assert!(
+            records.contains(&format!("            {record}\n")),
+            "{record}"
+        );
+    }
+    assert!(save.contains("        timeout-minutes: 5\n        continue-on-error: true\n"));
+    assert!(save.contains("actions/cache/save@"));
+    assert!(!save.contains("upload-artifact"));
+}
+
+#[test]
 fn a_job_that_got_no_mac_runs_again() {
     assert_eq!(
         reruns_after(
