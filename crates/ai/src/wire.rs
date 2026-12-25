@@ -999,7 +999,7 @@ fn cursor_parse(response: &Value) -> Result<Reply, String> {
         rest = &after[end + 3..];
     }
     reply.text.push_str(rest);
-    reply.text = reply.text.trim().to_owned();
+    reply.text = crate::fence::without_empty(&reply.text).trim().to_owned();
     Ok(reply)
 }
 
@@ -1680,6 +1680,9 @@ mod tests {
 
         let plain = parse(Wire::Cursor, &json!({"result": "泣いていた"})).unwrap();
         assert_eq!((plain.text.as_str(), plain.calls.len()), ("泣いていた", 0));
+        let wrapped = "```\n```malakt-tool\n{\"name\": \"list_people\"}\n```\n```";
+        let reply = parse(Wire::Cursor, &json!({"result": wrapped})).unwrap();
+        assert_eq!((reply.text.as_str(), reply.calls.len()), ("", 1));
         assert!(parse(Wire::Cursor, &json!({"result": "```malakt-tool\n{"})).is_err());
         assert!(parse(Wire::Cursor, &json!({"result": "```malakt-tool\nx\n```"})).is_err());
         assert!(parse(Wire::Cursor, &json!({})).is_err());

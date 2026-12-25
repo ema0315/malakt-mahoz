@@ -22,6 +22,7 @@ pub mod context;
 pub mod cursor;
 
 #[cfg(feature = "files")]
+pub mod fence;
 pub mod files;
 #[cfg(feature = "desktop")]
 pub mod forge;
