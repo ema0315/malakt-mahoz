@@ -1103,14 +1103,10 @@ fn send_new_shell(key: &str, session: &Entity<Session>, cx: &mut App) {
     }
 }
 
-pub(crate) fn shown_shell_key(session: &WeakEntity<Session>, cx: &App) -> Option<String> {
-    let key = session.upgrade()?.read(cx).shell_key()?;
-    shared(cx)
-        .read(cx)
-        .guests
-        .iter()
-        .any(|guest| guest.views > 0 && guest.session.read(cx).shell_key().as_ref() == Some(&key))
-        .then_some(key)
+pub(crate) fn shows_shell_of(key: &str, cx: &App) -> bool {
+    let shared = shared(cx).read(cx);
+    let mut guests = shared.guests.iter().filter(|guest| guest.views > 0);
+    guests.any(|guest| guest.session.read(cx).mirror_key() == Some(key))
 }
 
 pub(crate) fn forget_child_windows(session: &Entity<Session>, cx: &mut App) {
