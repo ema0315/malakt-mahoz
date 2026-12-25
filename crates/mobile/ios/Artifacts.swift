@@ -209,7 +209,10 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
         m.run { [self] in
             if sends(text) {
                 try await m.traffic(id).hear(text) { web.evaluateJavaScript($0) }
-            } else { web.evaluateJavaScript(try await say(path, text)) }
+            } else {
+                let script = try await say(path, text)
+                web.evaluateJavaScript(script, completionHandler: nil)
+            }
         }
     }
 
