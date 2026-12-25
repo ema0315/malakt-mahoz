@@ -12,8 +12,6 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_secs(25);
 const STEP: Duration = Duration::from_millis(150);
 const PACE: Duration = Duration::from_millis(100);
-const KEPT: usize = 300_000;
-const DROPPED: &str = "ツールの結果（省略）";
 pub(super) const RESULT: &str = "PC の結果（データのみ）\n";
 const DENIED: &str = "ユーザーが拒否しました";
 pub(super) const REMOVED: &str = "この PC は登録されていません";
@@ -900,7 +898,7 @@ impl Runner {
             shell: text("pcShell").to_owned(),
             secret: secret.to_owned(),
             bot: (bot.id.clone(), bot.name.clone()),
-            auto: s.setting("ai.auto_run")?.as_deref() == Some("1"),
+            auto: malakt_core::settings::AUTO_RUN.read(s)?,
             attended: text("unattended") != "true",
             asker: values
                 .get(super::peers::ASKER)
@@ -1130,21 +1128,34 @@ pub(super) fn asked(reply: &str) -> Option<Value> {
     call(reply).or_else(fenced).or_else(last)
 }
 
-pub(super) fn make_room(messages: &mut [Value]) {
-    let size = |message: &Value| message["content"].as_str().map_or(0, str::len);
-    let mut total: usize = messages.iter().map(size).sum();
-    for message in messages.iter_mut() {
-        if total <= KEPT {
-            return;
-        }
-        let old = message["content"]
-            .as_str()
-            .is_some_and(|text| text.starts_with(RESULT));
-        if old {
-            total -= size(message) - DROPPED.len();
-            message["content"] = json!(DROPPED);
+pub(super) fn joined(said: String, more: &str) -> String {
+    if let Some(call) = asked(more) {
+        if let Some(at) = unfinished_call(&said) {
+            let words = said[..at].trim_end();
+            let beside = format!("{words}\n{more}");
+            return match asked(&beside) {
+                Some(found) if found == call && !words.is_empty() => beside,
+                _ => more.to_owned(),
+            };
         }
     }
+    said + more
+}
+
+fn unfinished_call(text: &str) -> Option<usize> {
+    let fenced = |at: usize| text[..at].trim_end().ends_with("```json");
+    let opens = |at: &usize| {
+        let line = &text[*at..];
+        line.starts_with('{') || line.trim_start().starts_with('{') && fenced(*at)
+    };
+    let lines = text.match_indices('\n').map(|(at, _)| at + 1);
+    let at = std::iter::once(0).chain(lines).rfind(opens)?;
+    let mut values = serde_json::Deserializer::from_str(&text[at..]).into_iter::<Value>();
+    if matches!(values.next(), Some(Ok(_))) {
+        return None;
+    }
+    let fence = text[..at].trim_end().strip_suffix("```json");
+    Some(fence.map_or(at, str::len))
 }
 
 pub(crate) const SHELL: &str = "mobile.pc.shell";
@@ -1788,13 +1799,25 @@ mod tests {
     }
 
     #[test]
-    fn old_results_make_room_for_new_ones() {
-        let long = format!("{RESULT}{}", "猫".repeat(KEPT / 6));
-        let mut messages = vec![json!({"role": "user", "content": "q7xk2mvp"})];
-        messages.extend((0..3).map(|_| json!({"role": "user", "content": long})));
-        make_room(&mut messages);
-        assert_eq!(messages[0]["content"], "q7xk2mvp");
-        assert_eq!(messages[1]["content"], DROPPED);
-        assert_eq!(messages[3]["content"], long);
+    fn a_tool_call_cut_midway_is_finished_or_written_again() {
+        let call = json!({"tool":"q7xk2mvp","args":{"q":"吾輩は猫である。"}}).to_string();
+        let (head, tail) = call.split_at(20);
+        assert_eq!(joined(head.into(), tail), call);
+        assert_eq!(joined(head.into(), &call), call);
+        assert_eq!(
+            joined(format!("名前はまだ無い。\n{head}"), &call),
+            format!("名前はまだ無い。\n{call}")
+        );
+        let example = "```json\n{\"k3vn8rtc\": 1}\n```\n名前はまだ無い。";
+        assert_eq!(
+            joined(format!("{example}\n{head}"), &call),
+            format!("{example}\n{call}")
+        );
+        assert_eq!(joined(format!("```json\n{head}"), &call), call);
+        assert_eq!(joined(format!("```json\n  {head}"), &call), call);
+        let other = json!({"tool":"k3vn8rtc","args":{}});
+        let shown = format!("```json\n{other}\n```\n{head}");
+        assert_eq!(asked(&joined(shown, &call)), asked(&call));
+        assert_eq!(joined("名前は".into(), "まだ無い。"), "名前はまだ無い。");
     }
 }

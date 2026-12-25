@@ -39,9 +39,8 @@ const WATCH_TICK: std::time::Duration = std::time::Duration::from_secs(60);
 pub use malakt_ai::watched::Watch;
 use malakt_ai::watched::{self, link_text, Round, Watched};
 
-const BROWSER_LINKS_SETTING: &str = "ai.links.browser";
-const SLACK_BROWSER_SETTING: &str = "ai.links.slack_browser";
 pub use malakt_core::prefs::WATCH_INSTRUCTION as DEFAULT_WATCH_INSTRUCTION;
+use malakt_core::settings;
 
 const UI_SETTING: &str = "ai.ui";
 const UI_VERSION: u64 = 2;
@@ -2181,11 +2180,12 @@ impl Session {
                         .collect(),
                 });
             }
-            auto_run = read("ai.auto_run").as_deref() == Some("1");
-            arrange = read("ai.arrange").as_deref() != Some("0");
-            track = read("ai.track").as_deref() != Some("0");
-            browser_links = read(BROWSER_LINKS_SETTING).as_deref() == Some("1");
-            slack_browser = read(SLACK_BROWSER_SETTING).as_deref() == Some("1");
+            let switched = |row: settings::Switch| row.read(store).unwrap_or(row.standard);
+            auto_run = switched(settings::AUTO_RUN);
+            arrange = switched(settings::ARRANGE);
+            track = switched(settings::TRACK);
+            browser_links = switched(settings::BROWSER_LINKS);
+            slack_browser = switched(settings::SLACK_BROWSER);
             watch = Watch::read(store, true).unwrap_or_default();
             coordinators
         };
@@ -5817,7 +5817,7 @@ impl Session {
         if self.ask_owner(cx, || Cmd::SetArrange { on }) {
             return;
         }
-        if self.arrange == on || !self.save_setting("ai.arrange", if on { "1" } else { "0" }, cx) {
+        if self.arrange == on || !self.save_switch(settings::ARRANGE, on, cx) {
             return;
         }
         self.arrange = on;
@@ -6175,7 +6175,7 @@ impl Session {
         if self.ask_owner(cx, || Cmd::SetTrack { on }) {
             return;
         }
-        if self.track == on || !self.save_setting("ai.track", if on { "1" } else { "0" }, cx) {
+        if self.track == on || !self.save_switch(settings::TRACK, on, cx) {
             return;
         }
         self.track = on;
@@ -6191,9 +6191,7 @@ impl Session {
         if self.ask_owner(cx, || Cmd::SetBrowserLinks { on }) {
             return;
         }
-        if self.browser_links == on
-            || !self.save_setting(BROWSER_LINKS_SETTING, if on { "1" } else { "0" }, cx)
-        {
+        if self.browser_links == on || !self.save_switch(settings::BROWSER_LINKS, on, cx) {
             return;
         }
         self.browser_links = on;
@@ -6204,9 +6202,7 @@ impl Session {
         if self.ask_owner(cx, || Cmd::SetSlackBrowser { on }) {
             return;
         }
-        if self.slack_browser == on
-            || !self.save_setting(SLACK_BROWSER_SETTING, if on { "1" } else { "0" }, cx)
-        {
+        if self.slack_browser == on || !self.save_switch(settings::SLACK_BROWSER, on, cx) {
             return;
         }
         self.slack_browser = on;
@@ -6847,8 +6843,7 @@ impl Session {
         if self.ask_owner(cx, || Cmd::SetAutoRun { on }) {
             return;
         }
-        if self.auto_run == on || !self.save_setting("ai.auto_run", if on { "1" } else { "0" }, cx)
-        {
+        if self.auto_run == on || !self.save_switch(settings::AUTO_RUN, on, cx) {
             return;
         }
         self.auto_run = on;
@@ -7104,12 +7099,9 @@ impl Session {
         if watch == self.watch {
             return;
         }
-        let saved = self.save_setting(
-            "ai.watch.enabled",
-            if watch.enabled { "1" } else { "0" },
-            cx,
-        ) && self.save_setting("ai.watch.minutes", &watch.minutes.to_string(), cx)
-            && self.save_setting("ai.watch.instruction", watch.instruction.trim(), cx);
+        let saved = self.save_switch(settings::WATCH, watch.enabled, cx)
+            && self.save_setting(settings::WATCH_EVERY, &watch.minutes.to_string(), cx)
+            && self.save_setting(settings::WATCH_ASK, watch.instruction.trim(), cx);
         if !saved {
             return;
         }
@@ -7741,6 +7733,10 @@ impl Session {
         self.background
             .iter()
             .position(|conv| conv.own_command && conv.running.is_some())
+    }
+
+    fn save_switch(&mut self, row: settings::Switch, on: bool, cx: &mut Context<Self>) -> bool {
+        self.keep(cx, |store| row.write(store, on))
     }
 
     fn save_setting(&mut self, key: &str, value: &str, cx: &mut Context<Self>) -> bool {

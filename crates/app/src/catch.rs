@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use gpui_kit::*;
 use malakt_catch::{Failure, Heard, Listener, Sink};
-use malakt_core::catch::{Caught, Source, BROWSER_SETTING, OS_SETTING};
+use malakt_core::catch::{Caught, Source};
+use malakt_core::settings::{Switch, CATCH_BROWSER, CATCH_OS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -213,13 +214,9 @@ fn apply_to_pages(on: bool, cx: &mut App) {
     crate::term::shared(cx).update(cx, |terms, cx| terms.set_catching(on, cx));
 }
 
-fn setting_on(key: &str, cx: &App) -> Result<bool, String> {
-    db::shared(cx)
-        .read(cx)
-        .store
-        .setting(key)
-        .map(|v| v.as_deref() == Some("1"))
-        .map_err(|e| e.to_string())
+fn setting_on(switch: Switch, cx: &App) -> Result<bool, String> {
+    let store = &db::shared(cx).read(cx).store;
+    switch.read(store).map_err(|e| e.to_string())
 }
 
 pub fn init(cx: &mut App) {
@@ -254,8 +251,8 @@ pub fn heard(caught: Caught, cx: &mut App) {
 
 impl Catcher {
     fn load(&mut self, cx: &mut Context<Self>) {
-        let loaded = setting_on(OS_SETTING, cx)
-            .and_then(|os| setting_on(BROWSER_SETTING, cx).map(|browser| (os, browser)));
+        let loaded = setting_on(CATCH_OS, cx)
+            .and_then(|os| setting_on(CATCH_BROWSER, cx).map(|browser| (os, browser)));
         match loaded {
             Ok((os, browser)) => {
                 self.os = os && self.supported;
@@ -295,9 +292,9 @@ impl Catcher {
         }
     }
 
-    fn save(&mut self, key: &str, on: bool, cx: &mut Context<Self>) -> bool {
+    fn save(&mut self, switch: Switch, on: bool, cx: &mut Context<Self>) -> bool {
         let saved = db::shared(cx).update(cx, |db, cx| {
-            let saved = db.store.set_setting(key, on.then_some("1"));
+            let saved = switch.write(&mut db.store, on);
             cx.notify();
             saved
         });
@@ -320,7 +317,7 @@ impl Catcher {
             cx.notify();
             return;
         }
-        if self.os == on || !self.save(OS_SETTING, on, cx) {
+        if self.os == on || !self.save(CATCH_OS, on, cx) {
             return;
         }
         self.os = on;
@@ -335,7 +332,7 @@ impl Catcher {
     }
 
     fn set_browser(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.browser == on || !self.save(BROWSER_SETTING, on, cx) {
+        if self.browser == on || !self.save(CATCH_BROWSER, on, cx) {
             return;
         }
         self.browser = on;

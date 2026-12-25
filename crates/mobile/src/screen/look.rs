@@ -1,10 +1,10 @@
 use anyhow::Result;
 use base64::Engine;
+use malakt_core::settings::{self, Density, Feel, Mode, TextZoom};
 use malakt_core::{appearance::scene_colors, drift, glyph, icon, palette, Store, WORKSPACE_COLORS};
 use serde_json::{json, Map, Value};
 
 use super::DEFAULT_WORKSPACE_ICON;
-use crate::native;
 
 pub const OWN_SCENE: &str = "file:";
 
@@ -16,14 +16,14 @@ pub fn scene_named(name: &str) -> bool {
 }
 
 fn scene(s: &Store) -> Result<Option<String>> {
-    Ok(s.setting("scene")?.filter(|name| scene_named(name)))
+    Ok(s.setting(settings::SCENE)?.filter(|name| scene_named(name)))
 }
 
 pub fn tokens(s: &Store) -> Result<[Value; 2]> {
     let colors = palette::Colors {
-        accent: color(s, "color.accent")?,
-        light: color(s, "color.background.light")?,
-        dark: color(s, "color.background.dark")?,
+        accent: color(s, settings::COLORS[0].1)?,
+        light: color(s, settings::COLORS[1].1)?,
+        dark: color(s, settings::COLORS[2].1)?,
     }
     .with_scene(scene(s)?.as_deref());
     let mut themes = palette::overlaid(None, &colors);
@@ -32,44 +32,36 @@ pub fn tokens(s: &Store) -> Result<[Value; 2]> {
 
 pub fn look(s: &Store) -> Result<Value> {
     let [light, dark] = tokens(s)?;
-    let number = |key: &str, fallback: u32| -> Result<u32> {
-        Ok(s.setting(key)?
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(fallback))
-    };
-    let on = |key: &str| -> Result<bool> { Ok(s.setting(key)?.as_deref() == Some("1")) };
-    let (rows, cards) = match s.setting("density")?.as_deref() {
-        Some("roomy") => (1.2, 1.15),
-        Some("compact") => (0.75, 0.85),
-        _ => (1., 1.),
-    };
+    let density = Density::from_key(s.setting(settings::DENSITY)?.as_deref());
+    let share = |of: f32| (f64::from(of) * 100.).round() / 100.;
+    let columns = s.setting("mobile.columns")?;
     let name = s
-        .setting("app.name")?
+        .setting(settings::APP_NAME)?
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty());
-    let icon = s.setting("app.icon")?;
+    let icon = s.setting(settings::APP_ICON)?;
     let tint = s
         .setting("app.icon_color")?
         .as_deref()
         .and_then(palette::tint);
     Ok(json!({
         "light":light,"dark":dark,"settle":SETTLE,"check":CHECK,
-        "theme":s.setting("theme")?.unwrap_or_else(|| "system".into()),
-        "zoom":number("text.zoom", 100)?,
+        "theme":Mode::from_key(&s.setting(settings::MODE)?.unwrap_or_default()).key(),
+        "zoom":TextZoom::from_key(s.setting(settings::TEXT_ZOOM)?.as_deref()).percent(),
         "fonts":s.fonts()?,
-        "monos":native::mono_fonts(s)?,
+        "monos":s.mono_fonts()?,
         "scene":scene(s)?,
-        "clear":number("scene.clear", 40)?.min(70),
-        "blur":number("scene.blur", 30)?.min(100),
-        "floating":on("panels.float")?,
-        "cards":on("list.cards")?,
-        "beside":s.setting("panel.overlay")?.as_deref() == Some("0"),
-        "columns":number("mobile.columns", 2)?,
-        "feel":s.setting("feel")?.unwrap_or_default(),
-        "rows":rows,
-        "cardRows":cards,
+        "clear":settings::CLEAR.read(s)?,
+        "blur":settings::BLUR.read(s)?,
+        "floating":settings::FLOAT.read(s)?,
+        "cards":settings::CARDS.read(s)?,
+        "beside":!settings::OVERLAY.read(s)?,
+        "columns":columns.and_then(|n| n.parse::<u32>().ok()).unwrap_or(2),
+        "feel":Feel::from_key(s.setting(settings::FEEL)?.as_deref()).key().unwrap_or_default(),
+        "rows":share(density.rows()),
+        "cardRows":share(density.cards()),
         "appName":name.unwrap_or_else(|| "Malakt Mahoz".into()),
-        "appNamed":s.setting("app.name_hidden")?.is_none(),
+        "appNamed":!settings::NAME_HIDDEN.read(s)?,
         "homeIcon":icon.as_deref().and_then(|icon| home(icon, tint)),
         "appIcon":icon,
         "appTint":tint

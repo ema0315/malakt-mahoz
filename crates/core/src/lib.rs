@@ -69,6 +69,7 @@ pub mod routine;
 pub mod schedule;
 mod schema;
 pub mod search;
+pub mod settings;
 pub mod skills;
 pub mod snapshot;
 pub mod store;

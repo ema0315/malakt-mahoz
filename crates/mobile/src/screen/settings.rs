@@ -192,7 +192,7 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
         "Font" | "MonoFont" => {
             let (stock, mut fonts) = match id {
                 "Font" => (STOCK_FONT, ctx.s.fonts()?),
-                _ => (native::STOCK_MONO, native::mono_fonts(ctx.s)?),
+                _ => (native::STOCK_MONO, ctx.s.mono_fonts()?),
             };
             if fonts.is_empty() {
                 fonts.push(stock.to_owned());
