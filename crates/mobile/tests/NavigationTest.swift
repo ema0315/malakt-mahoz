@@ -2294,15 +2294,15 @@ private let turnLimit = 120
         await hold("said-bot")
         await tap("menu:スレッド")
         await wait("thread") { shows("thread-close") }
-        guard let at = talk.branch else { return check(false, "message of the thread") }
-        let thread = m.thread(talk, at, m.window)
+        guard let of = talk.branch else { return check(false, "message of the thread") }
+        let thread = m.thread(talk, of, m.window)
         await wait("start of the thread") { thread.form?.text("root").isEmpty == false }
         await capture("thread-new")
         thread.send(second)
         await wait("answer in the thread", 60) { !thread.running && thread.history.contains { $0.text("kind") == "bot" } }
         await capture("thread")
         await tap("thread-close")
-        await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(at)") != nil }
+        await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(of.at)") != nil }
         await capture("thread-mark")
     }
 

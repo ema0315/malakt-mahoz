@@ -61,8 +61,8 @@ fn a_message_sent_while_the_bot_answers_goes_on_or_gets_its_own_thread() {
     assert_eq!(news["rows"][0]["wait"]["thread"], 1);
     assert_eq!(talk.steer("t8k3v", "どこで生れたか")["taken"], true);
     shown(id, |news| news["rows"][1]["wait"]["text"] == "送信待ち");
-    let root = talk::thread_root(&talk.s, id, &talk.bot, 1).unwrap();
-    assert_eq!(root, "名前はまだ無い。");
+    let items = talk::items_now(&talk.s, id, &talk.bot).unwrap();
+    assert_eq!(items[1]["t"], "名前はまだ無い。");
     assert!(own::branch(id, 1).is_some());
     open.store(true, Ordering::SeqCst);
     let done = run.join().unwrap();

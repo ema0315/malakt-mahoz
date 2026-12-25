@@ -49,7 +49,7 @@ struct Turned: View {
         case "error": Fault(m: m, text: row.text("text"))
         case "choices": Options(m: m, talk: talk, row: row)
         case "refs": SentRefs(m: m, talk: talk, rows: row.rows("rows"))
-        case "files": SentFiles(m: m, talk: talk, at: row.has("at") ? row.int("at") : nil, rows: row.rows("rows"))
+        case "files": SentFiles(m: m, talk: talk, at: row.has("at") ? row.int("at") : nil, rows: row.rows("rows"), seat: row.text("seat"))
         case "agent": Continue(m: m, row: row)
         case "talk":
             Replied(m: m, row: row, icon: "terminal", end: "chevron-right", copies: "返事をコピー", open: { m.exchange(talk, bot, row) }) {
@@ -170,10 +170,11 @@ struct SentFiles: View {
     let talk: Talk
     let at: Int?
     let rows: [Record]
+    var seat = ""
 
     var body: some View {
         Wrap(gap: s(1), end: true) {
-            ForEach(Array(rows.indices), id: \.self) { SentFile(m: m, chat: talk.id, bot: talk.bot, at: at, one: rows[$0]) }
+            ForEach(Array(rows.indices), id: \.self) { SentFile(m: m, chat: talk.id, bot: talk.bot, at: at, one: rows[$0], seat: seat) }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -186,12 +187,13 @@ private struct SentFile: View {
     let at: Int?
     let one: Record
     var size = PICTURE
+    var seat = ""
     @State private var image: UIImage?
     @Environment(\.look) private var look
 
     private var name: String { one.text("name") }
-    private var key: String { at.map { "\(m.profile).\(chat).\($0).\(one.place)" } ?? "\(m.profile).\(one.text("path"))" }
-    private var ask: Record { native("chat_file", ["id": chat, "bot": bot, "at": at, "n": one.place, "shelf": at == nil ? one.text("path") : ""]) }
+    private var key: String { at.map { "\(m.profile).\(chat).\(seat.isEmpty ? "\($0)" : seat).\(one.place)" } ?? "\(m.profile).\(one.text("path"))" }
+    private var ask: Record { native("chat_file", ["id": chat, "bot": bot, "at": at, "seat": seat, "n": one.place, "shelf": at == nil ? one.text("path") : ""]) }
 
     var body: some View {
         let _ = look

@@ -25,12 +25,17 @@ class Later(val text: String, val files: List<JSONObject> = emptyList()) {
     var taken = false
 }
 
-class Rewrite(val at: Int, val text: String)
+class Rewrite(val of: Branch, val text: String)
 
-data class Branch(val chat: String, val at: Int)
+data class Branch(val chat: String, val at: Int, val seat: String = "") {
+    val key get() = "$chat/${seat.ifEmpty { "$at" }}"
+    fun same(other: Branch?) = other != null && chat == other.chat && if (seat.isEmpty() || other.seat.isEmpty()) at == other.at else seat == other.seat
+}
 
-class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
-    var branch by mutableStateOf<Int?>(null)
+class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
+    var thread by mutableStateOf(from)
+        private set
+    var branch by mutableStateOf<Branch?>(null)
     val busy get() = (steps + rows.flatMap { it.rows("steps") }).any { it.text("s") == "running" }
     var id by mutableStateOf("")
         private set
@@ -61,7 +66,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     private val shelf get() = if (form == null && thread == null) "chat:$id" else draft
     var sentFiles by mutableStateOf(emptyList<JSONObject>())
         private set
-    var editing by mutableStateOf<Int?>(null)
+    var editing by mutableStateOf<Branch?>(null)
     private val edits = mutableListOf<Rewrite>()
     var reacted by mutableStateOf(emptyList<String>())
         private set
@@ -86,9 +91,13 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         private set
 
     val held get() = running || fault.isNotEmpty()
-    val draft get() = if (thread != null) "chat:${thread.chat}/${thread.at}" else if (form?.rows("history").isNullOrEmpty()) "chat:$bot" else "chat:$id"
+    val draft get() = thread?.let { "chat:${it.key}" } ?: if (form?.rows("history").isNullOrEmpty()) "chat:$bot" else "chat:$id"
     val stamp get() = form?.text("stamp").orEmpty()
     val history get() = form?.rows("rows").orEmpty()
+
+    fun of(row: JSONObject) = Branch(id, row.optInt("at", -1), row.text("seat"))
+
+    fun branchAt(at: Int) = history.firstOrNull { it.text("kind") in listOf("me", "bot") && it.optInt("at", -1) == at }?.let(this::of) ?: Branch(id, at)
 
     private fun picked() = form?.takeIf { owns }?.optJSONObject("ai") ?: m.botPick(bot)
 
@@ -121,7 +130,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     val usage = Usage(m, this)
     fun served() = seat.served()
 
-    private fun ask() = screen("talk", "bot" to bot, "id" to id.ifEmpty { null }, "workspace" to workspace.ifEmpty { null }, "routine" to routine.ifEmpty { null }, "thread" to thread?.let { json("chat" to it.chat, "at" to it.at) })
+    private fun ask() = screen("talk", "bot" to bot, "id" to id.ifEmpty { null }, "workspace" to workspace.ifEmpty { null }, "routine" to routine.ifEmpty { null }, "thread" to thread?.let { json("chat" to it.chat, "at" to it.at, "seat" to it.seat) })
 
     fun open(chat: String, space: String = "") {
         if (running) return
@@ -167,12 +176,25 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         val next = m.read(ask())
         if (turn != this.turn) return
         val from = shelf
+        val typed = draft
+        thread = thread?.let { old -> next.obj("thread").let { Branch(old.chat, it.optInt("at", old.at), old.seat.ifEmpty { it.text("seat") }) } }
+        if (thread != null) moveDraft(typed)
         id = next.text("id")
         form = next
         if (shelf != from) shelves.remove(from)?.let { put(it.toList(), true) }
         edits.forEach(::rewritten)
         if (!running) pick = picked()
         m.askMind(m.mindKey(bot, id))
+    }
+
+    private fun moveDraft(from: String) {
+        val text = m.drafts[from]
+        val links = m.drafts.about(from)
+        if (draft == from || (text.isEmpty() && links.isEmpty())) return
+        m.drafts[from] = ""
+        m.drafts.hold(from, emptyList())
+        about = (links + about).distinctBy { it.text("url") }
+        m.drafts[draft] = listOf(text, m.drafts[draft]).filter { it.isNotEmpty() }.joinToString("\n")
     }
 
     fun forget() {
@@ -189,15 +211,15 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         if (shelf != from) shelves.remove(from)?.let { put(it.toList(), true) }
     }
 
-    fun react(at: Int, emoji: String) {
+    fun react(of: Branch, emoji: String) {
         if (!m.writes) return
         val chat = id
         val target = m.profile
-        flip(at, emoji)
+        flip(of, emoji)
         m.run {
-            try { m.send(native("react", "id" to chat, "bot" to bot, "at" to at, "emoji" to emoji), target) }
+            try { m.send(native("react", "id" to chat, "bot" to bot, "at" to of.at, "seat" to of.seat, "emoji" to emoji), target) }
             catch (failure: Exception) {
-                if (chat == id) flip(at, emoji)
+                if (chat == id) flip(of, emoji)
                 throw failure
             }
             if (chat == id && target == m.profile && !running) {
@@ -207,11 +229,11 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         }
     }
 
-    private fun flip(at: Int, emoji: String) {
+    private fun flip(of: Branch, emoji: String) {
         val now = form ?: return
         val name = m.bot(bot)?.text("name").orEmpty()
         form = now.with("rows" to history.map { row ->
-            if (row.text("kind") !in listOf("me", "bot") || row.optInt("at", -1) != at) return@map row
+            if (row.text("kind") !in listOf("me", "bot") || !of.same(this.of(row))) return@map row
             val chips = row.rows("reactions").toMutableList()
             val found = chips.indexOfFirst { it.text("emoji") == emoji }
             val chip = chips.getOrNull(found)
@@ -227,13 +249,13 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         })
     }
 
-    fun rewrite(at: Int, text: String) {
+    fun rewrite(of: Branch, text: String) {
         editing = null
         val said = text.trim()
-        val old = history.firstOrNull { it.text("kind") == "me" && it.optInt("at", -1) == at }?.text("text")
+        val old = history.firstOrNull { it.text("kind") == "me" && of.same(this.of(it)) }?.text("text")
         if (!m.writes || old == null || said.isEmpty() || said == old) return
-        edits.removeAll { it.at == at }
-        val edit = Rewrite(at, said)
+        edits.removeAll { it.of.same(of) }
+        val edit = Rewrite(of, said)
         edits.add(edit)
         rewritten(edit)
         if (!running) sendEdit()
@@ -242,7 +264,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     private fun rewritten(edit: Rewrite) {
         val now = form ?: return
         form = now.with("rows" to history.map { row ->
-            if (row.text("kind") != "me" || row.optInt("at", -1) != edit.at) row
+            if (row.text("kind") != "me" || !edit.of.same(of(row))) row
             else row.with("text" to edit.text, "prose" to emptyList<Any>(), "edited" to true)
         })
     }
@@ -440,8 +462,8 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     private fun follow(apart: List<Int>) {
         if (home != m.profile) return
         for (at in apart) {
-            val branch = Branch(id, at)
-            val talk = m.thread(this, at, m.window)
+            val branch = branchAt(at)
+            val talk = m.thread(this, branch, m.window)
             if (talk.running) continue
             talk.after = { if (id == branch.chat && !running) load() }
             talk.join()
@@ -467,7 +489,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
                 read()
                 sent = message()
                 val original = checkNotNull(form).let {
-                    if (hears) it.with("hears" to true) else if (follows) it.with("follow" to true) else if (edit != null) it.with("edit" to json("at" to edit.at, "text" to edit.text)) else it
+                    if (hears) it.with("hears" to true) else if (follows) it.with("follow" to true) else if (edit != null) it.with("edit" to json("at" to edit.of.at, "seat" to edit.of.seat, "text" to edit.text)) else it
                 }.with("files" to files)
                 watcher = m.scope.launch { watch(id) }
                 val news = ask(original, target)
@@ -639,9 +661,10 @@ private fun Mobile.left(bot: String, chat: String): Talk? {
     return at?.let(talks::remove)
 }
 
-fun Mobile.thread(talk: Talk, at: Int, window: Window): Talk {
-    val of = Branch(talk.id, at)
-    return talks.getOrPut("${window.key}.${talk.bot}/${of.chat}/$at") { talks.values.firstOrNull { it.thread == of && it.running } ?: Talk(this, talk.bot, of) }
+fun Mobile.thread(talk: Talk, of: Branch, window: Window): Talk {
+    val room = "${window.key}.${talk.bot}/"
+    talks.entries.firstOrNull { it.key.startsWith(room) && of.same(it.value.thread) }?.let { return it.value }
+    return talks.getOrPut(room + of.key) { talks.values.firstOrNull { of.same(it.thread) && it.running } ?: Talk(this, talk.bot, of) }
 }
 
 private fun Mobile.setAside(bot: String) {

@@ -153,8 +153,8 @@ private fun BoxScope.Listing(open: Boolean, close: () -> Unit, content: @Composa
 private fun BoxScope.Threaded(m: Mobile, window: Window, talk: Talk, bot: JSONObject) {
     val time = Look.span(200)
     val open = talk.branch != null
-    var at by remember(talk) { mutableStateOf(talk.branch) }
-    talk.branch?.let { at = it }
+    var of by remember(talk) { mutableStateOf(talk.branch) }
+    talk.branch?.let { of = it }
     val close = { talk.branch = null }
     BackHandler(open, close)
     AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
@@ -164,7 +164,7 @@ private fun BoxScope.Threaded(m: Mobile, window: Window, talk: Talk, bot: JSONOb
         open, Modifier.matchParentSize(),
         slideInHorizontally(tween(time, easing = Quint)) { it }, slideOutHorizontally(tween(time, easing = Quint)) { it },
     ) {
-        val thread = m.thread(talk, at ?: return@AnimatedVisibility, window)
+        val thread = m.thread(talk, of ?: return@AnimatedVisibility, window)
         LaunchedEffect(thread, m.stamp) { thread.load() }
         Box(Modifier.fillMaxSize(), Alignment.CenterEnd) {
             Column(Modifier.fillMaxWidth(.86f).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background).pointerInput(Unit) { detectTapGestures {} }.testTag("thread")) {
@@ -187,12 +187,12 @@ private fun BoxScope.Threaded(m: Mobile, window: Window, talk: Talk, bot: JSONOb
 
 @Composable
 private fun Mark(m: Mobile, talk: Talk, row: JSONObject, modifier: Modifier) {
-    val at = row.optInt("at")
-    val busy = m.talks.values.any { it.running && it.thread == Branch(talk.id, at) }
+    val of = talk.of(row)
+    val busy = m.talks.values.any { it.running && of.same(it.thread) }
     val kept = row.optJSONObject("thread")
     if (kept == null && !busy) return
     Row(
-        modifier.press("thread:$at", "スレッドを開く", active = C.pressed, corner = Round.md) { talk.branch = at }.height(u(28)).padding(horizontal = s(1.5f)),
+        modifier.press("thread:${of.at}", "スレッドを開く", active = C.pressed, corner = Round.md) { talk.branch = of }.height(u(28)).padding(horizontal = s(1.5f)),
         Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
         m.bot(talk.bot)?.let { Face(it, u(20), busy = busy) }
@@ -391,7 +391,7 @@ private fun Tray(m: Mobile, talk: Talk, bot: JSONObject) {
             }
             for (row in apart) Apart(m, row) {
                 val branch = m.talks.values.firstOrNull { it.id == row.text("chat") }?.thread
-                if (branch?.chat == talk.id) talk.branch = branch.at else if (branch != null) m.openChat(own, branch.chat) else m.openChat(row.text("worker").ifEmpty { own }, row.text("chat"))
+                if (branch?.chat == talk.id) talk.branch = branch else if (branch != null) m.openChat(own, branch.chat) else m.openChat(row.text("worker").ifEmpty { own }, row.text("chat"))
             }
             for (row in failed) Column(tray(C.danger.copy(alpha = .12f)).testTag("run-failed")) { Run(m, row, true) }
         }
@@ -475,7 +475,8 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
     LaunchedEffect(spot) { spot.pin() }
     LaunchedEffect(talk.editing) {
         delay(400)
-        val at = rows.indexOfFirst { it.text("kind") == "me" && it.optInt("at", -1) == talk.editing }
+        val of = talk.editing ?: return@LaunchedEffect
+        val at = rows.indexOfFirst { it.text("kind") == "me" && of.same(talk.of(it)) }
         if (at >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.index == at && it.offset >= 0 && it.offset + it.size <= scroll.layoutInfo.viewportEndOffset }) scroll.scrollToItem(at)
     }
     if (talk.form != null && rows.isEmpty() && extra == 0) return Blank(m, talk, bot, modifier)
@@ -489,7 +490,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
                 "time" -> Muted(row.text("text"), Modifier.fillMaxWidth().padding(top = s(2)), mono = true)
                 "note" -> Noted(row.text("text"))
                 "tools" -> Tools(talk, row)
-                "me" -> if (talk.editing == row.optInt("at", -1)) Rewriting(talk, row) else Said(m, row, mine, true, talk)
+                "me" -> if (talk.editing?.same(talk.of(row)) == true) Rewriting(talk, row) else Said(m, row, mine, true, talk)
                 in TURNS -> Turned(m, window, talk, bot, row)
                 else -> Said(m, row, theirs, false, talk)
             }
@@ -536,7 +537,7 @@ private fun Rewriting(talk: Talk, row: JSONObject) = Column(Modifier.fillMaxWidt
     }
     Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
         Orb("x", "取り消す", tag = "rewrite-cancel") { talk.editing = null }
-        Orb("check", "書き直す", fill = C.primary, line = null, tint = C.primaryText, enabled = text.isNotBlank(), tag = "rewrite-done") { talk.rewrite(row.optInt("at"), text) }
+        Orb("check", "書き直す", fill = C.primary, line = null, tint = C.primaryText, enabled = text.isNotBlank(), tag = "rewrite-done") { talk.rewrite(talk.of(row), text) }
     }
 }
 
@@ -557,7 +558,7 @@ private fun Followed(m: Mobile, talk: Talk, row: JSONObject, wait: JSONObject?, 
 private fun Waiting(talk: Talk, row: JSONObject, wait: JSONObject) {
     Row(Modifier.fillMaxWidth().testTag("waiting"), Arrangement.spacedBy(s(1), Alignment.End), Alignment.CenterVertically) {
         if (wait.text("icon").isEmpty()) Shimmer(wait.text("text")) else {
-            val open = if (!wait.has("thread")) Modifier else Modifier.press("waiting-thread", "スレッドを開く", active = C.pressed, corner = Round.md) { talk.branch = wait.optInt("thread") }
+            val open = if (!wait.has("thread")) Modifier else Modifier.press("waiting-thread", "スレッドを開く", active = C.pressed, corner = Round.md) { talk.branch = talk.branchAt(wait.optInt("thread")) }
             Row(open.weight(1f, fill = false).height(u(28)).padding(horizontal = s(1)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
                 Icon(wait.text("icon"), size = s(3.5f), tint = C.mutedText)
                 Quiet(wait.text("text"), Modifier.weight(1f, fill = false), lines = 1)
@@ -587,7 +588,7 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val shape = RoundedCornerShape(CURVE)
     val body = row.text("text")
-    val react = talk?.takeIf { row.has("at") }?.let { talk -> { emoji: String -> talk.react(row.optInt("at"), emoji) } }
+    val react = talk?.takeIf { row.has("at") }?.let { talk -> { emoji: String -> talk.react(talk.of(row), emoji) } }
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1))) {
         if (row.text("from").isNotEmpty()) Muted(row.text("from"), Modifier.align(Alignment.End).padding(horizontal = s(1)))
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
@@ -606,12 +607,12 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
                             }
                         }
                         val edit = talk?.takeIf { mine && m.writes && row.has("at") && row.text("from").isEmpty() }?.let { talk ->
-                            Choice("編集", "pencil") { talk.editing = row.optInt("at") }
+                            Choice("編集", "pencil") { talk.editing = talk.of(row) }
                         }
                         layers.menu(bounds, listOfNotNull(
                             add,
                             edit,
-                            talk?.takeIf { row.has("at") && it.thread == null }?.let { Choice("スレッド", "messages-square") { it.branch = row.optInt("at") } },
+                            talk?.takeIf { row.has("at") && it.thread == null }?.let { Choice("スレッド", "messages-square") { it.branch = it.of(row) } },
                             Choice(if (mine) "発言をコピー" else "回答をコピー", "copy") { m.copy(body, "コピーしました") },
                             Choice("一部を選択", "text-cursor") { m.selectable(body) },
                         ), Corner.Free)

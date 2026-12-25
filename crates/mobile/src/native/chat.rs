@@ -8,7 +8,7 @@ use malakt_ai::{
     wire::Media,
 };
 use malakt_core::chats::{self, key};
-use malakt_core::{lock, now_ms, reactions, Store};
+use malakt_core::{lock, now_ms, reactions, roots, Store};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -29,7 +29,7 @@ pub(super) mod usage;
 pub(crate) mod work;
 
 use malakt_screens::native::talk::{
-    heard, history, open, remember, saved_chat, thread_note, CHANGED,
+    heard, history, items_now, open, remember, saved_chat, thread_note, CHANGED,
 };
 
 const PLACE: &str = "スマホ";
@@ -249,6 +249,18 @@ fn hold_thread(s: &Store, original: &mut Value) -> Result<()> {
     Ok(())
 }
 
+fn hold_edit(s: &Store, original: &mut Value) -> Result<()> {
+    let edit = &original["edit"];
+    let (Some(at), Some(seat)) = (edit["at"].as_u64(), edit["seat"].as_str()) else {
+        return Ok(());
+    };
+    let text = |key: &str| original[key].as_str().unwrap_or_default();
+    let items = items_now(s, text("id"), text("bot"))?;
+    let at = roots::seat_now(&items, at as usize, seat).context(CHANGED)?;
+    original["edit"]["at"] = json!(at);
+    Ok(())
+}
+
 pub(crate) fn ask(
     s: &mut Store,
     mut original: Value,
@@ -256,6 +268,7 @@ pub(crate) fn ask(
     agent: &ureq::Agent,
 ) -> Result<Value> {
     hold_thread(s, &mut original)?;
+    hold_edit(s, &mut original)?;
     if let Some(answered) = host::ask(s, &original, &v, agent)? {
         return Ok(answered);
     }
@@ -937,7 +950,7 @@ mod tests {
             .collect();
         assert_eq!(kinds, ["files", "user", "assistant", "files", "assistant"]);
         let to = dir.path().join("p4r7wd");
-        copy_file(&s, &id, &bot, (Some(0), 0), "", &to).unwrap();
+        copy_file(&s, &id, &bot, (Some(0), 0, ""), "", &to).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), picture());
         done["shown"] = Value::Null;
         respond(&mut s, done, values, |_, body| {
@@ -1665,17 +1678,17 @@ mod tests {
         let said = |_: &Values, _: &Value| Ok("名前はまだ無い。".to_owned());
         let id = says(&mut s, &bot, None, Value::Null, said).unwrap()["id"].clone();
         let id = id.as_str().unwrap();
-        react(&mut s, id, &bot, 0, "🎉").unwrap();
+        react(&mut s, id, &bot, (0, ""), "🎉").unwrap();
         let now = |s: &Store| open(s, &bot, Some(id.to_owned()), None, None).unwrap();
         assert_eq!(now(&s)["history"][0]["r"], json!([{"e":"🎉","bot":false}]));
         assert_eq!(now(&s)["noted"], false);
-        react(&mut s, id, &bot, 1, "👎").unwrap();
-        react(&mut s, id, &bot, 1, "🤔").unwrap();
-        react(&mut s, id, &bot, 1, "👎").unwrap();
+        react(&mut s, id, &bot, (1, ""), "👎").unwrap();
+        react(&mut s, id, &bot, (1, ""), "🤔").unwrap();
+        react(&mut s, id, &bot, (1, ""), "👎").unwrap();
         assert_eq!(now(&s)["history"][1]["r"], json!([{"e":"🤔","bot":false}]));
         assert_eq!(now(&s)["noted"], true);
-        assert!(react(&mut s, id, &bot, 1, "q7xk2m").is_err());
-        assert!(react(&mut s, id, &bot, 9, "👍").is_err());
+        assert!(react(&mut s, id, &bot, (1, ""), "q7xk2m").is_err());
+        assert!(react(&mut s, id, &bot, (9, ""), "👍").is_err());
 
         says(&mut s, &bot, Some(id), json!(true), |_, body| {
             let last = body["messages"].as_array().unwrap().last().unwrap().clone();
@@ -1688,7 +1701,7 @@ mod tests {
         assert_eq!(now(&s)["history"].as_array().unwrap().len(), 2);
         assert_eq!(now(&s)["noted"], false);
 
-        react(&mut s, id, &bot, 1, "❓").unwrap();
+        react(&mut s, id, &bot, (1, ""), "❓").unwrap();
         says(&mut s, &bot, Some(id), json!(true), |_, _| {
             Ok("fj48a6".into())
         })
@@ -1697,8 +1710,8 @@ mod tests {
         assert_eq!(items.as_array().unwrap().len(), 3);
         assert_eq!(items[2]["t"], "fj48a6");
         says(&mut s, &bot, Some(id), json!(true), |_, _| panic!()).unwrap();
-        react(&mut s, id, &bot, 1, "❓").unwrap();
-        react(&mut s, id, &bot, 1, "🤔").unwrap();
+        react(&mut s, id, &bot, (1, ""), "❓").unwrap();
+        react(&mut s, id, &bot, (1, ""), "🤔").unwrap();
         assert_eq!(now(&s)["history"][1].get("r"), None);
     }
 
@@ -1727,11 +1740,47 @@ mod tests {
         assert_eq!(thread["history"].as_array().unwrap().len(), 2);
         assert_eq!(list(&s).unwrap().len(), 1);
         let kept = threads(&s).unwrap();
-        assert_eq!((&kept[0]["id"], &kept[0]["of"]), (&thread["id"], &of));
+        assert_eq!(
+            (&kept[0]["id"], &kept[0]["of"]["at"]),
+            (&thread["id"], &of["at"])
+        );
         assert_eq!(
             (&kept[0]["replies"], &kept[0]["failed"]),
             (&json!(2), &json!(false))
         );
+    }
+
+    #[test]
+    fn what_was_on_the_screen_stays_on_its_message_after_others_arrive() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("m4t7zq", "").unwrap().id;
+        let said = |_: &Values, _: &Value| Ok("名前はまだ無い。".to_owned());
+        let id = says(&mut s, &bot, None, Value::Null, said).unwrap()["id"].clone();
+        let id = id.as_str().unwrap();
+        let mut chat = saved(&s, id);
+        let seats = roots::seat_keys(chat["items"].as_array().unwrap());
+        let arrived = [
+            json!({"k": "user", "t": "h3nd8w", "at": 1}),
+            json!({"k": "assistant", "t": "w5hk8d"}),
+        ];
+        chat["items"].as_array_mut().unwrap().splice(0..0, arrived);
+        chats::save(&mut s, id, &chat).unwrap();
+
+        react(&mut s, id, &bot, (1, &seats[1]), "🎉").unwrap();
+        let items = history(&s, id, &bot).unwrap();
+        assert!(items[1].get("r").is_none());
+        assert_eq!(items[3]["r"][0]["e"], "🎉");
+
+        let mut original = json!({
+            "id": id, "bot": bot, "edit": {"at": 0, "seat": seats[0], "text": "k92cvb"},
+        });
+        hold_edit(&s, &mut original).unwrap();
+        assert_eq!(original["edit"]["at"], 2);
+
+        chat["items"].as_array_mut().unwrap().truncate(2);
+        chats::save(&mut s, id, &chat).unwrap();
+        assert!(react(&mut s, id, &bot, (1, &seats[1]), "🎉").is_err());
+        assert!(hold_edit(&s, &mut original).is_err());
     }
 
     #[test]
