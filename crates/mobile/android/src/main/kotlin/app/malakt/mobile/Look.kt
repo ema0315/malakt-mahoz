@@ -19,6 +19,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -296,11 +297,15 @@ object Art {
         for (name in missing) drawings[name] = drawing(found.getJSONObject(name))
     }
 
-    fun forget() = drawings.keys.removeAll { it.startsWith("custom") }
+    private var turn by mutableIntStateOf(0)
+
+    fun forget() {
+        if (drawings.keys.removeAll { it.startsWith("custom") }) turn++
+    }
 
     @Composable
     fun Show(name: String, size: Dp, tint: Color, modifier: Modifier, round: Boolean) {
-        val art = remember(name) { load(listOf(name)); drawings.getValue(name) }
+        val art = remember(name, turn) { load(listOf(name)); drawings.getValue(name) }
         if (art.image != null) {
             val shaped = if (round) modifier.size(size).clip(CircleShape) else modifier.size(size)
             Image(art.image, null, shaped, contentScale = if (round) ContentScale.Crop else ContentScale.Fit)

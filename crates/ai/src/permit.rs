@@ -76,12 +76,7 @@ pub fn judge(run: Run, call: Call) -> Verdict {
     if !asks {
         return Verdict::Run;
     }
-    let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL) && !call.borrows;
-    if works && run.strict && nobody && !run.auto_run {
-        return Verdict::Refuse(
-            "オート実行がオフなので、ユーザーが見ていない実行ではコマンドを使えません",
-        );
-    }
+    let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
     if works && (run.instructed || (run.parallel && !run.strict)) {
         return Verdict::Run;
     }
@@ -364,16 +359,26 @@ mod tests {
         }
         let on = json!({"auto_run": true});
         assert_eq!(judge(phone, call("set_ai_settings", &on)), Verdict::Ask);
-        let away = Run {
-            instructed: true,
-            ..phone
-        };
-        assert!(refused(judge(away, call(RUN_SHELL, &args))).contains("オート実行がオフ"));
-        let auto = Run {
-            auto_run: true,
-            ..away
-        };
-        assert_eq!(judge(auto, call(RUN_SHELL, &args)), Verdict::Run);
+    }
+
+    #[test]
+    fn a_routine_runs_commands_without_asking_on_the_phone_as_on_the_pc() {
+        let args = json!({"action": "open"});
+        for strict in [false, true] {
+            for automatic in [false, true] {
+                let routine = Run {
+                    automatic,
+                    instructed: true,
+                    strict,
+                    ..Run::default()
+                };
+                for name in [RUN_SHELL, TERMINAL, GH] {
+                    assert_eq!(judge(routine, call(name, &args)), Verdict::Run, "{name}");
+                }
+                let removed = judge(routine, call("delete_task", &args));
+                assert!(refused(removed).contains("ルーティン"));
+            }
+        }
     }
 
     #[test]

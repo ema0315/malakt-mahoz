@@ -5699,7 +5699,10 @@ fn a_task_rewritten_while_it_is_arranged_keeps_what_was_written(cx: &mut TestApp
     } else {
         "; sleep 0.5".into()
     };
-    let task = new_task(cx, "https://github.com/o/r/pull/7 のレビュー");
+    let task = new_task(
+        cx,
+        "https://github.com/q7xk2mvp/zr8w3n/pull/7 吾輩は猫である",
+    );
     wait(cx, "AI いる吾輩はこ", |s| !s.arranging.is_empty());
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -12405,7 +12408,7 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
 
 fn chat_with_helper(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<AiPane>, String) {
     let mut store = Store::open_in_memory().unwrap();
-    let helper = store.create_ai_bot("たば", "かったから").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "かったから").unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
     (world, window, pane, helper.id)
 }
@@ -12445,7 +12448,7 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     assert!(results[0].told);
     assert_eq!(
         read(cx, |s| s.parallel[0].title.to_string()),
-        "たば: 食うという話であるし"
+        "t7xq3hvk: 食うという話であるし"
     );
     let chat = results[0].chat.clone();
     assert!(read(cx, |s| s.chats.iter().any(
@@ -13498,7 +13501,7 @@ fn a_parallel_chat_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn an_asked_bot_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
-    let helper = store.create_ai_bot("たば", "かったから").unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "かったから").unwrap();
     let task = store
         .create_task(None, &TaskDraft::titled("古いメモ"))
         .unwrap();

@@ -978,6 +978,9 @@ pub fn request(path: &Path, input: &str) -> Option<Result<Value>> {
     };
     match ask["link"].as_str() {
         Some("rest" | "deaf") => None,
+        _ if !far.lock && ask["op"] == "screen" && ask["view"] == "draw" => {
+            Some(at_home(path, input))
+        }
         _ if !far.lock => Some(Err(anyhow::anyhow!(NEEDS_LOCK))),
         Some("watch") => Some(Ok(watch(&far, &ask))),
         Some("decide") => Some(decide(&far, &ask)),
@@ -1066,6 +1069,25 @@ mod tests {
                 || drafts_of_an_old_version.contains(&action.as_str());
             assert!(known, "{action}");
         }
+    }
+
+    #[test]
+    fn a_phone_without_a_lock_draws_icons_and_reads_nothing_of_the_pc() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pc-q7xk2mvp.sqlite3");
+        let kept = json!({
+            "pc": {"id": "q7xk2mvp", "name": "t4hz9wqm", "port": 1, "addresses": [], "added": 1},
+            "lock": false,
+        });
+        fs::write(beside(&path, ".pc"), kept.to_string()).unwrap();
+        let ask = |ask: Value| request(&path, &ask.to_string()).unwrap();
+        let names = ["lock", "fingerprint-pattern", "user"];
+        let drawn = ask(json!({"op": "screen", "view": "draw", "names": names})).unwrap();
+        for name in names {
+            assert!(!drawn[name]["outlines"].as_array().unwrap().is_empty());
+        }
+        let refused = ask(json!({"op": "screen", "view": "list", "scope": "all"})).unwrap_err();
+        assert_eq!(refused.to_string(), NEEDS_LOCK);
     }
 
     #[test]

@@ -174,7 +174,10 @@ private let earlierKeys: [String: String] = [
                 guard let self, target == self.profile, !self.locked else { return }
                 do {
                     var news = try await self.hear(distant("wait", ["after": seen]))
-                    if news.text("state") == "closed" { news = try await self.send(distant("open", ["secret": self.pcSecret(), "lock": true]), target) }
+                    if news.text("state") == "closed" {
+                        news = try await self.send(distant("open", ["secret": self.pcSecret(), "lock": true]), target)
+                        Art.forget()
+                    }
                     guard !Task.isCancelled, target == self.profile, !self.locked else { return }
                     seen = news.int("revision")
                     if news.flag("bare"), !self.pcUnguarded { self.layers.clear() }
