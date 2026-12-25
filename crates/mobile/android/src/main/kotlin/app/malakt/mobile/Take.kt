@@ -24,8 +24,9 @@ fun Mobile.heardOffer() {
         taker.layer?.let(layers::close)
         taker.layer = null
     }
-    if (far.optBoolean("taking") && far.optBoolean("open") && taker.layer == null && !taker.busy && !finishedTaking) {
-        finishedTaking = true
+    if (!far.optBoolean("open")) triedTaking = 0
+    else if (far.optBoolean("taking") && taker.layer == null && !taker.busy && triedTaking != far.optInt("opened")) {
+        triedTaking = far.optInt("opened")
         taker.finish()
     }
 }
@@ -67,15 +68,19 @@ class Taker(private val m: Mobile) {
         now = JSONObject()
         val target = m.profile
         m.scope.launch {
-            try {
+            val failure = try {
                 val said = m.hear(taking(what, *entries))
                 if (said.text("profile").isNotEmpty() && target == m.profile && !m.locked) {
                     m.took(said)
                     layer = null
                 }
+                null
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { failed(failure.message ?: "移譲できませんでした") }
+            catch (failure: Exception) { failure }
             finally { busy = false }
+            if (failure == null) return@launch
+            failed(failure.message ?: "移譲できませんでした")
+            if (!m.locked) m.heardOffer()
         }
     }
 

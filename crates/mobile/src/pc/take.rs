@@ -88,8 +88,8 @@ fn start(path: &Path, slip: &Slip) -> Result<u64> {
     let bundle = beside(path, BUNDLE);
     let kept: Option<Slip> = read(&beside(path, SLIP))?;
     if kept.as_ref() == Some(slip) {
-        let have = fs::metadata(&bundle).map_or(0, |now| now.len());
-        if have <= slip.size {
+        let have = fs::metadata(&bundle).map(|now| now.len()).ok();
+        if let Some(have) = have.filter(|have| *have <= slip.size) {
             return Ok(have);
         }
     }
@@ -347,6 +347,32 @@ mod tests {
         .unwrap();
         assert_eq!(asked, [half as u64]);
         assert_eq!(fs::read(beside(&path, BUNDLE)).unwrap(), data);
+    }
+
+    #[test]
+    fn a_broken_bundle_is_received_again_from_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, slip) = packed(dir.path());
+        let path = dir.path().join("pc-w5hk8d.sqlite3");
+        let broken = vec![0; data.len()];
+        fetch(&path, &slip, |_| {
+            Ok(json!({"data": BASE64_STANDARD.encode(&broken)}))
+        })
+        .unwrap();
+        let pc = json!({"id": "m5zx82", "name": "t4hz9w", "port": 1, "addresses": [], "added": 0});
+        let pc: Pc = serde_json::from_value(pc).unwrap();
+        assert_eq!(
+            make(&path, &slip, &pc).err().map(|e| e.to_string()),
+            Some(BROKEN.to_owned())
+        );
+        let mut asked = Vec::new();
+        fetch(&path, &slip, |at| {
+            asked.push(at);
+            Ok(json!({"data": BASE64_STANDARD.encode(&data)}))
+        })
+        .unwrap();
+        assert_eq!(asked, [0]);
+        assert_eq!(make(&path, &slip, &pc).unwrap().name, "k92cvb");
     }
 
     #[test]

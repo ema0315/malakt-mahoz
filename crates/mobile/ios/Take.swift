@@ -13,8 +13,10 @@ extension Mobile {
             if let layer = taker.layer { layers.close(layer) }
             taker.layer = nil
         }
-        if far.flag("taking"), far.flag("open"), taker.layer == nil, !taker.busy, !finishedTaking {
-            finishedTaking = true
+        if !far.flag("open") {
+            triedTaking = 0
+        } else if far.flag("taking"), taker.layer == nil, !taker.busy, triedTaking != far.int("opened") {
+            triedTaking = far.int("opened")
             taker.finish()
         }
     }
@@ -56,14 +58,19 @@ extension Mobile {
         now = [:]
         let target = m.profile
         Task {
-            defer { busy = false }
             do {
                 let said = try await m.hear(taking(what, entries))
                 if !said.text("profile").isEmpty, target == m.profile, !m.locked {
                     try await m.took(said)
                     layer = nil
                 }
-            } catch { if !(error is CancellationError) { failed(error) } }
+                busy = false
+            } catch {
+                busy = false
+                if error is CancellationError { return }
+                failed(error)
+                if !m.locked { m.heardOffer() }
+            }
         }
     }
 

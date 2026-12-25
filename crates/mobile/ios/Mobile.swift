@@ -78,7 +78,7 @@ private let earlierKeys: [String: String] = [
     var finishing = ""
     private(set) lazy var taker = Taker(self)
     var offered = 0
-    var finishedTaking = false
+    var triedTaking = 0
     var talks: [String: Talk] = [:]
     var shownMoves: [String: Int] = [:]
     private var away: [String: [String: Talk]] = [:]
@@ -172,7 +172,7 @@ private let earlierKeys: [String: String] = [
         if fresh {
             far = [:]
             offered = 0
-            finishedTaking = false
+            triedTaking = 0
         }
         guard mirrored, !locked else { return }
         let target = profile

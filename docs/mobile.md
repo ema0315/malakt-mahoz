@@ -432,7 +432,7 @@ rustup target add aarch64-linux-android
 sh crates/mobile/android/build.sh
 ```
 
-iOS は Apple Silicon の Mac と Xcode を使います。アプリは iOS 27.3.1 以降で動きます。シミュレータ用のビルドは iOS 27.3 から動きます。
+iOS は Apple Silicon の Mac と Xcode を使います。アプリは iOS 27.3.1 以降で動きます。シミュレータ用のビルドは iOS 27.3 から動きます。この版は `crates/mobile/ios/least` に書きます。
 
 シミュレータ用は起動済みのシミュレータにインストールできます。実機用の出力は未署名のアプリで、インストールには別途署名とプロビジョニングが必要です。
 

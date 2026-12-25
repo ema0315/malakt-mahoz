@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../../.."
 case "${1:-simulator}" in
     simulator|simulator-test)
-        sdk=iphonesimulator; place=ios-simulator; rust=aarch64-apple-ios-sim; least=27.3; triple=arm64-apple-ios$least-simulator; profile=dev; made=debug; speed=-Onone ;;
+        sdk=iphonesimulator; place=ios-simulator; rust=aarch64-apple-ios-sim; least=$(cat crates/mobile/ios/least); triple=arm64-apple-ios$least-simulator; profile=dev; made=debug; speed=-Onone ;;
     device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; least=27.3.1; triple=arm64-apple-ios$least; profile=phone; made=phone; speed=-O ;;
     *) exit 2 ;;
 esac

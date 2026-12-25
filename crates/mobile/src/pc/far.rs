@@ -244,6 +244,7 @@ fn info(path: &Path, far: Far) -> Result<Value> {
         "told": told(signal, state, when.as_deref(), far.edit),
         "why": link.as_ref().map_or("", |link| &link.why),
         "open": open,
+        "opened": link.as_ref().map_or(0, |link| link.opened),
         "edit": far.edit,
         "can": open && far.edit,
         "ties": link.as_ref().map_or(&Value::Null, |link| &link.ties),
