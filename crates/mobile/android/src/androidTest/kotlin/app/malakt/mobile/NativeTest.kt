@@ -3448,6 +3448,14 @@ open class NativeTest {
         assertFalse(promoted())
         on { window.go(Place("home")) }
         assertTrue(promoted())
+        tap("ai-promo-cancel")
+        assertFalse(m.base.optBoolean("aiPromoHidden"))
+        assertTrue(promoted())
+        change("hide_ai_promo", "on" to true)
+        tap("ai-promo-cancel")
+        until { m.base.optBoolean("aiPromoHidden") }
+        hidePromo(false)
+        assertTrue(promoted())
         tap("ai-promo-never")
         until { m.base.optBoolean("aiPromoHidden") }
         tap("ai-promo-cancel")
@@ -3456,6 +3464,7 @@ open class NativeTest {
         assertTrue(promoted())
         tap("ai-promo-local")
         until { m.window.place.kind == "bot" && Seat(m).served().id == "local" }
+        until { m.talk(m.base.text("mainBotId")).seat.served().id == "local" }
     }
 
     private fun hidePromo(on: Boolean) {

@@ -329,9 +329,14 @@ impl Resolver<'_> {
             provider: service.to_owned(),
             model,
             effort,
-            shell: None,
+            shell: shell_for(own, service),
         })
     }
+}
+
+fn shell_for(kept: Option<&Choice>, service: &str) -> Option<String> {
+    let kept = kept.filter(|kept| kept.provider == service)?;
+    kept.shell.clone()
 }
 
 fn chats_of(s: &Store, bot: &str) -> Result<Vec<String>> {
@@ -373,7 +378,15 @@ fn choose(s: &mut Store, seats: &mut Seats, resolver: &Resolver, chosen: Chosen)
             .save_level(s, &pick.service, &pick.model, effort)
             .map_err(Error::Invalid)?;
     }
-    let next = resolver.choice(s, seats, &bot, &pick)?;
+    let mut next = resolver.choice(s, seats, &bot, &pick)?;
+    let own = chats::load(s, &chat)?;
+    let own = own.and_then(|own| Choice::read(&own["ai"]));
+    if own
+        .as_ref()
+        .is_some_and(|own| own.provider == next.provider)
+    {
+        next.shell = shell_for(own.as_ref(), &next.provider);
+    }
     for id in chats_of(s, &bot)? {
         if id != chat {
             put_chat(s, &id, &before, false)?;
@@ -424,9 +437,13 @@ pub(super) fn sent(v: &Values) -> Option<Choice> {
 }
 
 pub(super) fn settle(s: &mut Store, id: &str, sent: Option<Choice>) -> Result<()> {
-    let Some(choice) = sent else {
+    let Some(mut choice) = sent else {
         return Ok(());
     };
+    if let Some(chat) = chats::load(s, id)? {
+        let bot = s.ai_bot_or_main(chat["bot"].as_str())?.id;
+        choice.shell = shell_for(Seats::load(s).seats.bots.get(&bot), &choice.provider);
+    }
     lock::write_together(s, |s| put_chat(s, id, &choice, false))
 }
 
@@ -691,6 +708,59 @@ mod tests {
         let bots = &shown(&s).unwrap()["bots"];
         assert_eq!(bots[&bot], seat("custom", "q7xk2mvp", "high"));
         assert!(chats::load(&s, "w3pn7f").unwrap().is_none());
+    }
+
+    #[test]
+    fn the_shell_of_an_agent_stays_when_only_its_model_or_effort_changes() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("t4hz9w", "").unwrap().id;
+        chat(&mut s, &bot, "c5drx9");
+        chat(&mut s, &bot, "h8mk45");
+        let kept = |shell: &str| Choice {
+            provider: "codex".into(),
+            model: "q7xk2mvp".into(),
+            effort: Effort::Default,
+            shell: Some(shell.into()),
+        };
+        let mut seats = Seats::load(&s).seats;
+        seats.put_bot(&mut s, &bot, kept("k5bm8r")).unwrap();
+        put_chat(&mut s, "c5drx9", &kept("n6vj3s"), true).unwrap();
+        let shell = |s: &Store, id: &str| {
+            let chat = chats::load(s, id).unwrap().unwrap();
+            Choice::read(&chat["ai"]).unwrap().shell
+        };
+        let chosen = |chat: &str, service: &str| json!({"chosen": {"bot": bot, "chat": chat, "service": service, "model": "y9fz3wqd", "effort": "low"}});
+        change(&mut s, chosen("h8mk45", "codex"));
+        assert_eq!(shell(&s, "h8mk45").as_deref(), Some("k5bm8r"));
+        change(&mut s, chosen("c5drx9", "codex"));
+        assert_eq!(shell(&s, "c5drx9").as_deref(), Some("n6vj3s"));
+        assert_eq!(ai(&s, "c5drx9"), seat("codex", "y9fz3wqd", "low"));
+        let own = Seats::load(&s).seats.bots[&bot].clone();
+        assert_eq!(own.shell.as_deref(), Some("n6vj3s"));
+        change(&mut s, chosen("c5drx9", "claude"));
+        assert_eq!(shell(&s, "c5drx9"), None);
+    }
+
+    #[test]
+    fn the_standard_service_changed_elsewhere_stays_after_the_app_opens_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Store::open(dir.path().join("q7xk2m")).unwrap();
+        let told = |s: &Store| {
+            let told = shown(s).unwrap();
+            [&told["standard"], &told["models"]].map(Value::clone)
+        };
+        let stand = |service: &str, model: &str| json!({"standing": {"service": service, "models": {service: model}}});
+        let mut s = open();
+        change(&mut s, stand("openai", "q7xk2mvp"));
+        drop(s);
+        let (mut s, mut elsewhere) = (open(), open());
+        assert_eq!(told(&s), [json!("openai"), json!({"openai": "q7xk2mvp"})]);
+        change(&mut elsewhere, stand("claude", "m4rt8zkc"));
+        let both = json!({"openai": "q7xk2mvp", "claude": "m4rt8zkc"});
+        change(&mut s, json!({}));
+        assert_eq!(told(&s), [json!("claude"), both.clone()]);
+        drop((s, elsewhere));
+        assert_eq!(told(&open()), [json!("claude"), both]);
     }
 
     #[test]

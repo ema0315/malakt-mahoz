@@ -117,6 +117,28 @@ fn a_shared_talk_sends_and_uses_the_tools_of_the_app(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_read_only_conversation_cannot_change_tasks(cx: &mut TestAppContext) {
+    let (desk, chat, _) = desk(cx, Vec::new());
+    for read_only in [false, true] {
+        cx.update(|cx| shared(cx).update(cx, |s, _| s.read_only = read_only));
+        let (desk, chat) = (desk.clone(), chat.clone());
+        let runs = beside(cx, move || {
+            let setup = begin(&desk, &chat, &[Turn::User("k3".into())]);
+            ["create_task", "list_tasks"].map(|name| {
+                let call = ToolCall {
+                    id: "c1".into(),
+                    name: name.into(),
+                    args: json!({"title": TITLE}),
+                };
+                let (run, asked) = talk::Tools::permit(&*setup.uses, &call);
+                matches!(permit::judge(run, asked), permit::Verdict::Run)
+            })
+        });
+        assert_eq!(runs, [!read_only, true]);
+    }
+}
+
+#[gpui_kit::test]
 fn halting_a_chat_ends_only_what_that_chat_waits_for(cx: &mut TestAppContext) {
     let bridge = cx.update(Bridge::open);
     cx.executor().allow_parking();

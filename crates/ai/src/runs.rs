@@ -3,6 +3,7 @@ use malakt_core::{lock, new_id, now_ms, Result, Store};
 use serde_json::{json, Value};
 
 const SAVED: &str = "ai.runs";
+const HELD: &str = "ai.runs.held";
 
 pub fn title(kind: &str, tasks: &[&str]) -> String {
     let label = match kind {
@@ -29,38 +30,72 @@ pub fn save(s: &mut Store, runs: Vec<Value>) -> Result<()> {
     s.set_setting(SAVED, Some(&Value::Array(runs).to_string()))
 }
 
-pub fn record(
-    s: &mut Store,
-    kind: &str,
-    tasks: &[Value],
-    end: std::result::Result<Vec<Value>, String>,
-) -> Result<()> {
+type End = std::result::Result<Vec<Value>, String>;
+
+fn made(kind: &str, tasks: &[Value], end: End) -> Option<Value> {
     let (items, full) = match end {
         Ok(items) => (items, String::new()),
         Err(why) => (Vec::new(), why),
     };
     if items.is_empty() && full.is_empty() && tasks.is_empty() {
-        return Ok(());
+        return None;
     }
     let error = (!full.is_empty()).then(|| crate::brief(&full));
-    let run = json!({
+    Some(json!({
         "id": new_id(), "kind": kind, "tasks": tasks, "at": now_ms(), "error": error,
         "detail": full, "seen": error.is_none(), "items": items,
-    });
+    }))
+}
+
+fn add(s: &mut Store, run: &Value) -> Result<()> {
     let same = |old: &Value| {
         ["kind", "tasks", "detail", "seen"]
             .iter()
             .all(|key| old[key] == run[key])
     };
+    let mut runs = all(s)?;
+    let failed = !run["error"].is_null();
+    match runs.last_mut().filter(|old| failed && same(old)) {
+        Some(old) => old["at"] = run["at"].clone(),
+        None => runs.push(run.clone()),
+    }
+    save(s, runs)
+}
+
+pub fn record(s: &mut Store, kind: &str, tasks: &[Value], end: End) -> Result<()> {
+    match made(kind, tasks, end) {
+        Some(run) => lock::write_together(s, |s| add(s, &run)),
+        None => Ok(()),
+    }
+}
+
+fn held(s: &Store) -> Result<Vec<Value>> {
+    let held = s.setting(HELD)?;
+    let held = held.map(|runs| serde_json::from_str(&runs)).transpose()?;
+    Ok(held.unwrap_or_default())
+}
+
+pub fn hold(s: &mut Store, kind: &str, tasks: &[Value], end: End) -> Result<()> {
+    let Some(run) = made(kind, tasks, end) else {
+        return Ok(());
+    };
     lock::write_together(s, |s| {
-        let mut runs = all(s)?;
-        match runs.last_mut().filter(|old| error.is_some() && same(old)) {
-            Some(old) => old["at"] = run["at"].clone(),
-            None => runs.push(run.clone()),
+        let mut runs = held(s)?;
+        runs.push(run);
+        s.set_setting(HELD, Some(&Value::Array(runs).to_string()))
+    })
+}
+
+pub fn release(s: &mut Store) -> Result<()> {
+    if s.setting(HELD)?.is_none() {
+        return Ok(());
+    }
+    lock::write_together(s, |s| {
+        for run in held(s)? {
+            add(s, &run)?;
         }
-        save(s, runs)
-    })?;
-    Ok(())
+        s.set_setting(HELD, None)
+    })
 }
 
 pub fn caught(
