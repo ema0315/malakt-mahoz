@@ -56,15 +56,15 @@ fn joined(said: String, more: &str) -> String {
 }
 
 fn unfinished_call(text: &str) -> Option<usize> {
-    let mut at = 0;
-    for line in text.split_inclusive('\n') {
-        let opens = line.starts_with('{') || line.starts_with("```json");
-        if opens && work::asked(&text[at..]).is_none() {
-            return Some(at);
-        }
-        at += line.len();
+    let opens = |at: &usize| text[*at..].starts_with('{');
+    let lines = text.match_indices('\n').map(|(at, _)| at + 1);
+    let at = std::iter::once(0).chain(lines).rfind(opens)?;
+    let mut values = serde_json::Deserializer::from_str(&text[at..]).into_iter::<Value>();
+    if matches!(values.next(), Some(Ok(_))) {
+        return None;
     }
-    None
+    let fence = text[..at].trim_end().strip_suffix("```json");
+    Some(fence.map_or(at, str::len))
 }
 
 #[cfg(test)]
@@ -81,6 +81,12 @@ mod tests {
             joined(format!("名前はまだ無い。\n{head}"), &call),
             format!("名前はまだ無い。\n{call}")
         );
+        let example = "```json\n{\"k3vn8rtc\": 1}\n```\n名前はまだ無い。";
+        assert_eq!(
+            joined(format!("{example}\n{head}"), &call),
+            format!("{example}\n{call}")
+        );
+        assert_eq!(joined(format!("```json\n{head}"), &call), call);
         assert_eq!(joined("名前は".into(), "まだ無い。"), "名前はまだ無い。");
     }
 }
