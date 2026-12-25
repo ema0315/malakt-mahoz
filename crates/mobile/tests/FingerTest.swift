@@ -285,6 +285,9 @@ final class FingerTest: XCTestCase {
             touch("bot-pill")
             touch("menu:下のタブに表示")
             wait("closed menu") { !thing("menu:下のタブに表示").exists }
+            for button in app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dock:bot:'")).allElementsBoundByIndex {
+                XCTAssert(button.frame.width < 80 && button.frame.height < 80, "shadow read as a part of the stop \(button.frame)")
+            }
         }
         let tasks = thing("dock:tasks")
         guard wait("row of the bots", 12, { tasks.exists && row.count == names.count }) else { return }
