@@ -1853,6 +1853,26 @@ open class NativeTest : Screens() {
         }
     }
 
+    @Test fun aKeyIsKeptBeforeAndAfterTheModelsFailToLoad() {
+        val service = services().first { it.text("id") == "gemini" }
+        val entered = Connection.make(service).copy(endpoint = "https://q7xk2mvp.example", token = "h4q9xw")
+        fun reopened() = Connections(prefs).option(mine, "gemini", m.services())
+        assertEquals("", entered.model)
+        on {
+            keep(service, entered)
+            assertEquals(entered, reopened())
+        }
+        until { m.listed(entered)?.fault.orEmpty().isNotEmpty() }
+        assertEquals(entered, reopened())
+        on { addProfile() }
+        on { selectProfile(mine) }
+        assertEquals(entered, m.connection(service))
+        assertFalse(m.unset("gemini"))
+        on { dropKey(Seat(this) { "gemini" }.served()) }
+        assertEquals("", reopened()?.token)
+        assertTrue(m.unset("gemini"))
+    }
+
     @Test fun updatesShowTheVersionAndTheSwitchIsKept() {
         open("Update", "app-version")
         ui.onNodeWithTag("app-version", true).assertTextEquals(m.base.obj("jobs").text("version"))

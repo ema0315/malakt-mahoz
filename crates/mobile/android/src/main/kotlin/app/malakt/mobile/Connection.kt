@@ -143,11 +143,16 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
         write(profile, next)
     }
 
-    fun write(name: String, config: Connection?) {
+    fun hold(profile: String, id: String, options: List<JSONObject>, next: Connection) {
+        val chosen = read(profile)?.selection(options) == id
+        write(if (chosen) profile else "option.$id.$profile", next, unfinished = true)
+    }
+
+    fun write(name: String, config: Connection?, unfinished: Boolean = false) {
         val editor = prefs.edit()
         if (config == null) editor.remove("ai.$name")
         else {
-            config.validate()
+            if (!unfinished) config.validate()
             editor.putString("ai.$name", seal(name, config.json().with("nickname" to config.nickname).toString()))
         }
         check(editor.commit()) { "保存できませんでした" }
