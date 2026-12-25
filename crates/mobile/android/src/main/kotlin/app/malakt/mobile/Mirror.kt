@@ -54,7 +54,7 @@ suspend fun Mobile.reach(key: String) {
 
 fun Mobile.dropMirror(key: String) = layers.confirm("この端末から外す", "「${profiles.text(key)}」をこの端末から外します。PC のデータは残ります。", "外す") {
     run {
-        if (key == profile) change("data", profiles.text("data"))
+        if (key == profile) goHome()
         send(far("forget"), key)
         forgetProfile(key)
     }

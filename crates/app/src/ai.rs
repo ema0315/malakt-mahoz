@@ -795,7 +795,7 @@ pub type PostFn =
 pub type GetFn = dyn Fn(&str, &Headers) -> Result<String, String> + Send + Sync;
 pub type ProbeFn = dyn Fn(&str, &[(&str, String)]) -> Result<(u16, String), String> + Send + Sync;
 
-const LOCAL_URL_SETTING: &str = "ai.local.url";
+const LOCAL_URL_SETTING: &str = malakt_ai::moved::LOCAL_URL;
 
 pub type ProgressFn = dyn Fn(&Link) -> Vec<Spec> + Send + Sync;
 
@@ -804,6 +804,8 @@ pub type ForgeFn = dyn Fn(&forge::Link, Option<&str>) -> Vec<Spec> + Send + Sync
 pub type ForgeLoginFn = dyn Fn(&forge::Link) -> Option<Spec> + Send + Sync;
 
 pub type SlackFn = dyn Fn(&slack::Link) -> Vec<Spec> + Send + Sync;
+
+pub type AgentsFn = dyn Fn(&Shell) -> Vec<String> + Send + Sync;
 
 #[derive(Clone)]
 pub struct AiConfig {
@@ -819,7 +821,7 @@ pub struct AiConfig {
     pub slack: Arc<SlackFn>,
     pub slack_wait: std::time::Duration,
     pub turn_grace: std::time::Duration,
-    pub agents: Arc<dyn Fn(&Shell) -> Vec<String> + Send + Sync>,
+    pub agents: Arc<AgentsFn>,
     pub whoami: Arc<dyn Fn(bool) -> Vec<Spec> + Send + Sync>,
     pub gh_progress: Arc<ProgressFn>,
     pub forge_progress: Arc<ForgeFn>,

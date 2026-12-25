@@ -134,6 +134,28 @@ fn save(path: &Path, far: &Far) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn kept(folder: &Path) -> Vec<Pc> {
+    let all = fs::read_dir(folder).into_iter().flatten().flatten();
+    let all = all.filter_map(|entry| {
+        let name = entry.file_name().into_string().ok()?;
+        let far = saved(&folder.join(name.strip_suffix(".pc")?)).ok()??;
+        far.edit.then_some(far.pc)
+    });
+    let mut all: Vec<Pc> = all.collect();
+    all.sort_by(|a, b| (&a.name, a.added).cmp(&(&b.name, b.added)));
+    all
+}
+
+pub(super) fn adopt(path: &Path, pc: Pc, name: &str, from: &Store) -> Result<()> {
+    Command::Joined { pc }.run(path)?;
+    snapshot::take(path, &from.snapshot(&mut snapshot::Sent::default())?)?;
+    change(path, |far| {
+        far.shown.name = name.to_owned();
+        far.at = now_ms();
+    })?;
+    Ok(())
+}
+
 fn change(path: &Path, change: impl FnOnce(&mut Far)) -> Result<Far> {
     let _one = held(&WRITING);
     let mut far = saved(path)?.context("PC のプロファイルがありません")?;
@@ -494,7 +516,7 @@ fn ours(ask: &Value) -> bool {
 
 fn at_home(path: &Path, input: &str) -> Result<Value> {
     let home = path.with_file_name(HOME);
-    let said = serde_json::from_str::<Value>(&crate::request(&home.to_string_lossy(), input))?;
+    let said = serde_json::from_str::<Value>(&crate::answer(&home.to_string_lossy(), input, true))?;
     match said.get("error").and_then(Value::as_str) {
         Some(error) => bail!(error.to_owned()),
         None => Ok(said),

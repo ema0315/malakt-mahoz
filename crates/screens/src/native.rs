@@ -643,7 +643,9 @@ fn save_settings(s: &mut Store, mut values: Values, before: &Values) -> Result<(
 pub fn base(s: &Store) -> Result<Value> {
     let main = s.main_ai_bot()?;
     let ends = clock_ends(s)?.into_iter().map(|end| end.at).min();
+    let away = s.setting(malakt_core::handover::AWAY)?.is_some();
     Ok(json!({
+        "away":away,
         "clockAt":ends,
         "services":services::listed(s).map_err(|e| invalid(&format!("{e:#}")))?,"agentAt":pcs::at(s).map_err(|e| invalid(&format!("{e:#}")))?,"jobs":jobs(s)?,"autoLock":lock::phone_auto_after(s)?,
         "seats":seat::shown(s)?,"aiPromoHidden":s.setting(saved::AI_PROMO_HIDDEN)?.as_deref() == Some("1"),

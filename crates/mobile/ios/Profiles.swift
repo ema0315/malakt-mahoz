@@ -50,7 +50,15 @@ private struct ProfilePanel: View {
                     m.layers.close(layer)
                     m.syncSheet(key)
                 }
-            } else { Btn(icon: "pencil", fill: .ghost, size: .xs, tip: "名前を変更", tag: "profile-rename:\(key)") { rename(key, name) } }
+            } else {
+                if here {
+                    Btn(icon: "monitor-up", fill: .ghost, size: .xs, tip: "PC に移譲", tag: "profile-hand:\(key)") {
+                        m.layers.close(layer)
+                        m.handSheet()
+                    }
+                }
+                Btn(icon: "pencil", fill: .ghost, size: .xs, tip: "名前を変更", tag: "profile-rename:\(key)") { rename(key, name) }
+            }
         }
         .padding(.leading, s(2)).padding(.trailing, s(1))
         .frame(minHeight: rem(2))

@@ -107,6 +107,16 @@ impl Client {
     }
 
     pub fn call(&mut self, input: &str) -> String {
+        self.called(input, false)
+    }
+
+    fn called(&mut self, input: &str, home: bool) -> String {
+        if !home {
+            let passed = pc::hand::passed(&self.store, input);
+            if let Err(e) = passed {
+                return json!({"error":told(&e)}).to_string();
+            }
+        }
         match self.handle(input) {
             Ok(value) => value.to_string(),
             Err(e) => {
@@ -252,6 +262,10 @@ fn forget(path: &str) -> Result<Value> {
 }
 
 pub fn request(path: &str, input: &str) -> String {
+    answer(path, input, false)
+}
+
+pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
     native::answer_as_a_phone();
     if let Ok(ask) = serde_json::from_str::<Forget>(input) {
         return forget(&ask.forget)
@@ -278,6 +292,12 @@ pub fn request(path: &str, input: &str) -> String {
             })
             .to_string();
     }
+    if let Ok(hand) = serde_json::from_str::<pc::hand::Command>(input) {
+        return hand
+            .run(Path::new(path))
+            .unwrap_or_else(|e| json!({"error":told(&e)}))
+            .to_string();
+    }
     if let Ok(now) = serde_json::from_str::<pc::Now>(input) {
         return match now.run() {
             Ok(value) => value.to_string(),
@@ -288,7 +308,7 @@ pub fn request(path: &str, input: &str) -> String {
         let kept = match lane(input) {
             Lane::Edits => &EDITS,
             Lane::Views => &VIEWS,
-            Lane::Own => return Ok(Client::open(path)?.call(input)),
+            Lane::Own => return Ok(Client::open(path)?.called(input, home)),
         };
         let mut current = kept
             .lock()
@@ -299,7 +319,10 @@ pub fn request(path: &str, input: &str) -> String {
         {
             *current = Some(Client::open(path)?);
         }
-        Ok(current.as_mut().context("データを開けません")?.call(input))
+        Ok(current
+            .as_mut()
+            .context("データを開けません")?
+            .called(input, home))
     };
     run().unwrap_or_else(|e| json!({"error":told(&e)}).to_string())
 }

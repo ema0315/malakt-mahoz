@@ -16,7 +16,7 @@ use crate::feel;
 use crate::mcp_keys::ENTRY_ROW_HEIGHT;
 use crate::passkey::{self, Passkey};
 use crate::press::button;
-use crate::remote::{self, Door, Remote};
+use crate::remote::{self, Door, Handing, Remote};
 use crate::render::{app_icon, col, px, row, Framed};
 use crate::shadow::{Elevate, Elevation};
 use crate::state::MainView;
@@ -370,6 +370,9 @@ impl SyncWindow {
         if !door.on {
             return None;
         }
+        if let Some(handing) = &door.handing {
+            return Some(self.handing(handing, cx));
+        }
         if let Some((name, asked)) = &door.joining {
             return Some(self.question(name, *asked, door.edit, cx));
         }
@@ -397,7 +400,10 @@ impl SyncWindow {
     }
 
     fn add(&self, door: &Door, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let busy = door.joining.is_some() || door.asking.is_some() || door.code.is_some();
+        let busy = door.handing.is_some()
+            || door.joining.is_some()
+            || door.asking.is_some()
+            || door.code.is_some();
         if busy || door.needs_lock || door.port.is_none() || !door.on_lan() {
             return None;
         }
@@ -671,6 +677,77 @@ impl SyncWindow {
                             .primary()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.remote.update(cx, |remote, cx| remote.allow(asked, cx));
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn handing(&self, handing: &Handing, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let asked = handing.asked;
+        let head = col()
+            .items_center()
+            .gap_1()
+            .py_4()
+            .child(
+                app_icon("smartphone")
+                    .size(px(44.))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .id("hand-profile")
+                    .aria_label(handing.profile.clone())
+                    .max_w_full()
+                    .pt_2()
+                    .text_xl()
+                    .truncate()
+                    .child(handing.profile.clone())
+                    .test_support(),
+            )
+            .child(
+                div()
+                    .max_w_full()
+                    .pb_3()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .truncate()
+                    .child(handing.phone.clone()),
+            );
+        if let Some(got) = handing.got {
+            return head
+                .child(
+                    div()
+                        .id("hand-got")
+                        .aria_label(format!("受信中 {got}%"))
+                        .font_family(theme.mono_font_family.clone())
+                        .child(format!("受信中 {got}%"))
+                        .test_support(),
+                )
+                .into_any_element();
+        }
+        head.child("この PC に移譲しますか？")
+            .child(
+                row()
+                    .gap_2()
+                    .pt_3()
+                    .child(
+                        button("hand-no")
+                            .label("いいえ")
+                            .framed(cx)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.remote
+                                    .update(cx, |remote, cx| remote.refuse_profile(cx));
+                            })),
+                    )
+                    .child(
+                        button("hand-yes")
+                            .label("はい")
+                            .primary()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.remote
+                                    .update(cx, |remote, cx| remote.take_profile(asked, cx));
                             })),
                     ),
             )
