@@ -224,6 +224,11 @@ abstract class Screens {
         ready()
     }
 
+    protected fun mainBot(): String {
+        ready()
+        return m.base.text("mainBotId")
+    }
+
     protected fun ask(request: JSONObject) = runBlocking { m.send(request) }
 
     protected fun change(act: String, vararg entries: Pair<String, Any?>): JSONObject {
