@@ -4,6 +4,10 @@ inputs:
   cache-prefix:
     description: Rust のキャッシュのキーの頭。変えると、そのジョブは前のキャッシュを使わずにビルドし直す
     default: v0-rust
+outputs:
+  cache-hit:
+    description: Rust のキャッシュが完全に一致したら true
+    value: ${{ steps.cache.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -27,10 +31,22 @@ runs:
     - name: ランナーに入っているほかの版の Rust を消す
       shell: bash
       run: sh scripts/pin-rust.sh
+    - name: コミットの前の確認を入れておく
+      shell: bash
+      run: git config --local core.hooksPath .githooks
     - uses: Swatinem/rust-cache@v2
+      id: cache
       with:
         prefix-key: ${{ inputs.cache-prefix }}
+        workspaces: |
+          crates -> ../target
+          . -> target/none
+        cache-directories: ~/.vendor-cache
         cache-on-failure: true
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - name: 変わっていないベンダーのクレートを使い回す
+      shell: bash
+      run: sh scripts/vendor-cache.sh
     - name: 取り消されたときはキャッシュを残さない
       shell: bash
       run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"

@@ -22,7 +22,3 @@ jobs:
       - run: cargo build --workspace --locked
       - run: cargo check -p malakt-mobile --locked
       - run: cargo test --workspace --locked --no-fail-fast --lib --bins
-      - name: 落ちたときもキャッシュを残す
-        if: failure()
-        shell: bash
-        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"

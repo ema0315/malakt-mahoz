@@ -189,6 +189,80 @@ fn only_the_pinned_rust_toolchain_is_kept() {
     );
 }
 
+#[test]
+fn only_changed_vendored_crates_are_built_again() {
+    let release = Release::new(&[]);
+    let root = release.repo.path();
+    let kept = release.bin.path().join("kept");
+    let source = |name: &str| root.join("vendor").join(name).join("k3vd.rs");
+    let built = |name: &str| root.join("target/debug/build").join(name);
+    let old = |name: &str| {
+        let age = std::fs::metadata(source(name)).unwrap().modified().unwrap();
+        age.elapsed().unwrap() > std::time::Duration::from_secs(365 * 24 * 60 * 60)
+    };
+    let checkout_and_restore = || {
+        for name in ["q7xk", "q7xk-w8pz"] {
+            let text = std::fs::read(source(name)).unwrap();
+            std::fs::write(source(name), text).unwrap();
+            std::fs::create_dir_all(built(name)).unwrap();
+        }
+        let out = clean("sh")
+            .arg(script("vendor-cache.sh"))
+            .current_dir(root)
+            .env("MALAKT_VENDOR_CACHE", &kept)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    for name in ["q7xk", "q7xk-w8pz"] {
+        std::fs::create_dir_all(source(name).parent().unwrap()).unwrap();
+        std::fs::write(source(name), "k3vd").unwrap();
+    }
+    std::fs::write(root.join(".gitignore"), "target\n").unwrap();
+    release.commit("0.1.0", "k3vd");
+
+    checkout_and_restore();
+    assert!(!old("q7xk") && !built("q7xk").exists());
+    assert!(!old("q7xk-w8pz") && !built("q7xk-w8pz").exists());
+
+    checkout_and_restore();
+    assert!(old("q7xk") && built("q7xk").exists());
+    assert!(old("q7xk-w8pz") && built("q7xk-w8pz").exists());
+
+    std::fs::write(source("q7xk"), "w8pz").unwrap();
+    release.commit("0.1.0", "k3vd");
+    checkout_and_restore();
+    assert!(!old("q7xk") && !built("q7xk").exists());
+    assert!(old("q7xk-w8pz") && built("q7xk-w8pz").exists());
+}
+
+#[test]
+fn only_main_saves_the_build_cache_that_the_stack_restores() {
+    let setup = checked_out(script("../.github/actions/setup/action.yml"));
+    assert!(setup.contains("        save-if: ${{ github.ref == 'refs/heads/main' }}\n"));
+    let job = |name: &str| {
+        let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
+        let (_, rest) = workflow.split_once("\n  test:\n").unwrap();
+        rest.to_string()
+    };
+    let (main, stack) = (job("ci.yml"), job("stack-ci.yml"));
+    assert!(stack.contains("      - uses: ./.github/actions/setup\n"));
+    assert!(!stack.contains("cache-prefix"));
+    assert!(main.contains("cache-prefix: ${{ matrix.cache || 'v0-rust' }}\n"));
+    assert!(main.contains("{ os: ubuntu-latest, name: linux-x86_64 }\n"));
+    for run in [
+        "cargo build --workspace --locked",
+        "cargo check -p malakt-mobile --locked",
+    ] {
+        assert!(main.contains(run) && stack.contains(run), "{run}");
+    }
+}
+
 const FIRST: &str = "stack-0a1b2c3d";
 
 struct Stack {
@@ -208,7 +282,8 @@ impl Stack {
             r#"echo "$*" >> "$GH_LOG"
 case "$*" in
   *git/ref/heads/stack*)
-    name=${*#*git/ref/heads/}
+    call=$*
+    name=${call#*git/ref/heads/}
     git rev-parse "origin/${name%% *}" ;;
   *"pulls?state=open&base="*) echo "$OPEN_PULLS" ;;
   *"--jq .head.ref") echo q7xk2mvp ;;
