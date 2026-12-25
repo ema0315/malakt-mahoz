@@ -890,6 +890,7 @@ pub struct AiConfig {
     pub forge_login: Arc<ForgeLoginFn>,
     pub slack: Arc<SlackFn>,
     pub slack_wait: std::time::Duration,
+    pub turn_grace: std::time::Duration,
     pub whoami: Arc<dyn Fn(bool) -> Vec<Spec> + Send + Sync>,
     pub gh_progress: Arc<ProgressFn>,
     pub forge_progress: Arc<ForgeFn>,
@@ -959,6 +960,7 @@ impl Default for AiConfig {
             forge_login: Arc::new(forge::Link::login_command),
             slack: Arc::new(slack::Link::commands),
             slack_wait: SLACK_CLI_WAIT,
+            turn_grace: malakt_ai::agent::TURN_GRACE,
             whoami: Arc::new(github::whoami),
             gh_progress: Arc::new(malakt_ai::watch::commands),
             forge_progress: Arc::new(|link, login| link.watch_commands(login)),
@@ -10839,14 +10841,16 @@ impl Session {
             },
             spec.display
         );
-        this.update(cx, |s, cx| {
-            s.agent_handles.push(handle.clone());
-            if live {
-                s.push_shell(LineKind::Command, &command);
-            }
-            cx.notify();
-        })
-        .map_err(|_| dropped())?;
+        let grace = this
+            .update(cx, |s, cx| {
+                s.agent_handles.push(handle.clone());
+                if live {
+                    s.push_shell(LineKind::Command, &command);
+                }
+                cx.notify();
+                s.config.turn_grace
+            })
+            .map_err(|_| dropped())?;
         let mut output = Output::default();
         let mut lines: Vec<(LineKind, String)> = Vec::new();
         let mut count = 0usize;
@@ -10863,8 +10867,7 @@ impl Session {
                         if malakt_ai::agent::turn_ended(cli, &line) {
                             let (handle, cut) = (handle.clone(), cut.clone());
                             std::thread::spawn(move || {
-                                let until =
-                                    std::time::Instant::now() + malakt_ai::agent::TURN_GRACE;
+                                let until = std::time::Instant::now() + grace;
                                 while std::time::Instant::now() < until {
                                     if handle.is_done() {
                                         return;
