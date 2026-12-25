@@ -182,18 +182,31 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
         }
         OnOff(row.optBoolean("enabled"), name, "plugin-switch:$id", !busy) { on ->
             if (!on) change("disable")
-            else m.layers.dialog("$name ${row.text("version")}") { layer ->
-                Stack(Modifier.fillMaxWidth(), s(4)) {
-                    PluginAbout(row)
-                    Foot {
-                        Btn("キャンセル", fill = Fill.Ghost, tag = "plugin-approve-cancel") { m.layers.close(layer) }
-                        Btn("有効にする", "puzzle", fill = Fill.Primary, tag = "plugin-approve") {
-                            m.layers.close(layer)
-                            change("enable")
-                        }
-                    }
-                }
+            else m.approvePlugin(row) { change("enable") }
+        }
+    }
+}
+
+private fun Mobile.approvePlugin(row: JSONObject, enable: () -> Unit) = layers.dialog("${row.text("name")} ${row.text("version")}") { layer ->
+    Stack(Modifier.fillMaxWidth(), s(4)) {
+        PluginAbout(row)
+        Foot {
+            Btn("キャンセル", fill = Fill.Ghost, tag = "plugin-approve-cancel") { layers.close(layer) }
+            Btn("有効にする", "puzzle", fill = Fill.Primary, tag = "plugin-approve") {
+                layers.close(layer)
+                enable()
             }
+        }
+    }
+}
+
+fun Mobile.askPlugin(id: String) = run {
+    val shown = send(native("plugin", "command" to "list", "values" to json()))
+    val row = shown.rows("packages").firstOrNull { it.text("id") == id } ?: error("プラグインが見つかりません")
+    approvePlugin(row) {
+        run {
+            send(native("plugin", "command" to "enable", "values" to json("id" to id)))
+            load()
         }
     }
 }

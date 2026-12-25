@@ -1507,6 +1507,33 @@ open class NativeTest {
         capture("offer-after")
     }
 
+    @Test fun aBotNarrowsTheListOpensADialogAndChangesItsModel() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        say(bot, "ニャーニャー泣いて")
+        until { m.layers.open && !talk.running }
+        assertEquals("", talk.fault)
+        assertEquals(Place("list", "all"), m.window.place)
+        assertEquals(1, m.window.query("all").getInt("priority"))
+        assertEquals("xn3v7k", talk.served().model)
+        capture("bot-dialog")
+        on { layers.clear() }
+    }
+
+    @Test fun aPluginTheBotTurnsOnWaitsForTheUser() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, "薄暗い")
+        await("plugin-approve")
+        val on = { ask(native("plugin", "command" to "list", "values" to json())).rows("packages").first { it.text("id") == "bundled" }.optBoolean("enabled") }
+        assertFalse(on())
+        tap("plugin-approve")
+        until { on() }
+    }
+
     @Test fun aBotMovesOnlyTheWindowItWasAskedIn() {
         answering("offer")
         val bot = m.base.text("mainBotId")

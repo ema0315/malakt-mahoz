@@ -621,6 +621,138 @@ pub(super) fn write_identity(s: &Store, name: &str) -> Result<(String, String)> 
     Ok((pkg.manifest.name, format!("{digest:x}")))
 }
 
+fn chosen(s: &Store, args: &Value) -> Result<Package> {
+    let id = args["plugin_id"].as_str().context("plugin_id が必要です")?;
+    let mut all = all(s)?.into_iter();
+    all.find(|pkg| pkg.manifest.id == id)
+        .with_context(|| format!("プラグイン {id} が見つかりません"))
+}
+
+pub(super) fn target(s: &Store, args: &Value) -> Result<String> {
+    let name = chosen(s, args)?.manifest.name;
+    let part = |key: &str| args[key].as_str().map(str::to_owned);
+    let switch = args["enabled"]
+        .as_bool()
+        .map(|on| if on { "有効" } else { "無効" }.to_owned());
+    let part = part("command_id").or_else(|| part("setting_id")).or(switch);
+    Ok(part.map_or(name.clone(), |part| format!("{name}: {part}")))
+}
+
+pub(super) fn stamp(s: &Store, args: &Value) -> Result<Value> {
+    let pkg = chosen(s, args)?;
+    Ok(json!([
+        pkg.hash,
+        enabled(s, &pkg),
+        describe(s, &pkg)?["settings"]
+    ]))
+}
+
+pub(super) fn listed(s: &Store) -> Result<Value> {
+    let mut list = Vec::new();
+    for pkg in all(s)? {
+        let m = &pkg.manifest;
+        let values = &describe(s, &pkg)?["settings"];
+        let state = match &pkg.shelved {
+            Some(held) if held.changed => "changed",
+            _ if enabled(s, &pkg) => "on",
+            _ => "off",
+        };
+        let parts = |rows: Vec<(&String, &String)>| -> Value {
+            rows.into_iter()
+                .map(|(id, title)| json!({"id":id,"title":title}))
+                .collect()
+        };
+        list.push(json!({
+            "id":m.id,"name":m.name,"version":m.version,"description":m.description,"state":state,
+            "permissions":m.permissions.iter().map(|p| p.code()).collect::<Vec<_>>(),
+            "commands":m.commands.iter().map(|c| json!({
+                "id":c.id,"title":c.title,"on":if c.on == Place::Task { "task" } else { "workspace" }
+            })).collect::<Vec<_>>(),
+            "settings":m.settings.iter().map(|f| json!({
+                "id":f.id,"title":f.title,"type":kind(f.kind),"options":f.options,"value":values[&f.id]
+            })).collect::<Vec<_>>(),
+            "fields":parts(m.fields.iter().map(|f| (&f.id, &f.title)).collect()),
+            "columns":parts(m.columns.iter().map(|c| (&c.id, &c.title)).collect()),
+            "tools":m.tools.iter().map(|t| crate::manifest::tool_name(&m.id, &t.name)).collect::<Vec<_>>(),
+        }));
+    }
+    let problems = shelf::shelf(s)?.map(|shelf| shelf.problems);
+    Ok(json!({"plugins":list,"problems":problems.unwrap_or_default()}))
+}
+
+fn kind(kind: SettingKind) -> &'static str {
+    match kind {
+        SettingKind::Text => "text",
+        SettingKind::Toggle => "toggle",
+        SettingKind::Select => "select",
+    }
+}
+
+pub(super) fn command(s: &mut Store, args: &Value) -> Result<Value> {
+    let pkg = chosen(s, args)?;
+    ensure!(enabled(s, &pkg), "プラグインが有効ではありません");
+    let id = args["command_id"]
+        .as_str()
+        .context("command_id が必要です")?;
+    let mut commands = pkg.manifest.commands.iter();
+    let found = commands.find(|c| c.id == id);
+    let on = match found.context("操作が見つかりません")?.on {
+        Place::Task => "task_id",
+        Place::Workspace => "workspace_id",
+    };
+    let target = args[on]
+        .as_str()
+        .with_context(|| format!("{on} が必要です"))?;
+    let values = [
+        ("id", &*pkg.hash),
+        ("command", id),
+        ("export", "command"),
+        ("target", target),
+    ];
+    let values = values.map(|(key, value)| (key.to_owned(), value.to_owned()));
+    let done = manage(s, "run", Values::from(values))?;
+    Ok(json!({"notice":done["notice"],"copied":done["copy"]}))
+}
+
+pub(super) fn switch(s: &mut Store, args: &Value) -> Result<Value> {
+    let on = args["enabled"]
+        .as_bool()
+        .context("enabled（true か false）が必要です")?;
+    let hash = chosen(s, args)?.hash;
+    if on {
+        return Ok(json!({"approval_shown":true,"go":{"go":"approve_plugin","id":hash}}));
+    }
+    manage(s, "disable", Values::from([("id".to_owned(), hash)]))?;
+    Ok(json!({"plugin_id":args["plugin_id"],"state":"off"}))
+}
+
+pub(super) fn set(s: &mut Store, args: &Value) -> Result<Value> {
+    let pkg = chosen(s, args)?;
+    let id = args["setting_id"]
+        .as_str()
+        .context("setting_id が必要です")?;
+    let mut fields = pkg.manifest.settings.iter();
+    let field = fields.find(|f| f.id == id);
+    let field = field.with_context(|| format!("設定の項目 {id} はありません"))?;
+    let mut value = args.get("value").cloned().context("value が必要です")?;
+    if field.kind == SettingKind::Toggle {
+        value = match value.as_str() {
+            Some("true") => json!(true),
+            Some("false") => json!(false),
+            _ => value,
+        };
+    }
+    let mut settings = describe(s, &pkg)?["settings"].clone();
+    settings[id] = value;
+    let values = [("id", pkg.hash.clone()), ("settings", settings.to_string())];
+    manage(
+        s,
+        "save",
+        Values::from(values.map(|(key, value)| (key.to_owned(), value))),
+    )?;
+    listed(s)
+}
+
 #[cfg(test)]
 mod folder_tests {
     use super::*;

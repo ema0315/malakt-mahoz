@@ -1485,8 +1485,25 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.closeWindow(m.active)
         await wait("window of the bot") { m.window === asked }
         await capture("moved")
+        try await arranging()
         try m.connections.choose(key, m.services(), before)
         try await m.load()
+    }
+
+    private func arranging() async throws {
+        m.window.go(Place("bot", bot))
+        let talk = m.talk(bot)
+        await wait("bot page for a narrowed list") { talk.form != nil }
+        await pause(1)
+        await tap("新しいチャット")
+        await wait("new chat for a narrowed list") { talk.form != nil && talk.history.isEmpty }
+        await enter("message", "ニャーニャー泣いて")
+        await tap("送信")
+        await wait("dialog the bot opened", 60) { !talk.running && !m.layers.stack.isEmpty }
+        check(m.window.place.kind == "list" && m.window.query(m.window.place.id).int("priority") == 1, "list the bot narrowed")
+        check(talk.served().model == "xn3v7k", "model the bot chose")
+        talk.choose(["service": nil, "model": nil, "effort": nil])
+        m.layers.clear()
     }
 
     private func reacting() async throws {
