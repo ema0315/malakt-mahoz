@@ -49,6 +49,13 @@ enum Fault {
 
 type Outcome = Result<String, Fault>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Used {
+    Asked,
+    Reacted,
+    Tools,
+}
+
 #[derive(Default)]
 struct Choices {
     later: Option<Vec<String>>,
@@ -67,7 +74,9 @@ impl Talk {
         let tell = |step: Step| {
             match &step {
                 Step::Said { .. } => after_words.set(true),
-                Step::Notice(_) | Step::Tool { .. } | Step::Choices(_) => after_words.set(false),
+                Step::Notice(_) | Step::Failed(_) | Step::Tool { .. } | Step::Choices(_) => {
+                    after_words.set(false)
+                }
                 Step::Sending | Step::Writing(_) | Step::Used(_) | Step::Context { .. } => {}
             }
             tell(step);
@@ -81,8 +90,21 @@ impl Talk {
         };
         let mut choices = Choices::default();
         loop {
-            let calls = self.round(ask, line, &tell)?.calls;
+            let calls = match self.round(ask, line, &tell) {
+                Ok(answer) => answer.calls,
+                Err(Halt::Failed(why)) if line.awaits() => {
+                    tell(Step::Failed(why));
+                    if self.hears(line)? {
+                        continue;
+                    }
+                    return Ok(());
+                }
+                Err(halt) => return Err(halt),
+            };
             if calls.is_empty() {
+                if self.hears(line)? {
+                    continue;
+                }
                 let Some(options) = choices.later.take() else {
                     return Ok(());
                 };
@@ -93,10 +115,33 @@ impl Talk {
                 self.turns.push(Turn::User(CHOICES_NEED_REPLY.into()));
                 continue;
             }
-            if self.use_tools(&calls, line, tools, &tell, &show, &mut choices)? {
+            let used = self.use_tools(&calls, line, tools, &tell, &show, &mut choices)?;
+            let ends = match used {
+                Used::Asked => true,
+                Used::Reacted | Used::Tools => {
+                    let steered = line.steered();
+                    let ends = used == Used::Reacted && steered.is_empty();
+                    self.turns.extend(steered);
+                    ends
+                }
+            };
+            if ends && !self.hears(line)? {
                 return Ok(());
             }
         }
+    }
+
+    fn hears(&mut self, line: &dyn Line) -> Result<bool, Halt> {
+        if !line.awaits() {
+            return Ok(false);
+        }
+        let heard = line.awaited();
+        if line.stopped() {
+            return Err(Halt::Stopped);
+        }
+        let goes_on = !heard.is_empty();
+        self.turns.extend(heard);
+        Ok(goes_on)
     }
 
     fn use_tools(
@@ -107,7 +152,7 @@ impl Talk {
         tell: &dyn Fn(Step),
         show: &dyn Fn(&[String]) -> bool,
         choices: &mut Choices,
-    ) -> Result<bool, Halt> {
+    ) -> Result<Used, Halt> {
         let alone = calls.iter().all(|call| !is_shown(call));
         let state = |at: usize, state: ToolState| {
             if is_shown(&calls[at]) {
@@ -191,7 +236,13 @@ impl Talk {
         if is_stopped() {
             return Err(Halt::Stopped);
         }
-        Ok(waits || (only_reacted && choices.later.is_none()))
+        Ok(if waits {
+            Used::Asked
+        } else if only_reacted && choices.later.is_none() {
+            Used::Reacted
+        } else {
+            Used::Tools
+        })
     }
 
     fn keep_result(&mut self, call: &ToolCall, done: Result<String, String>) {

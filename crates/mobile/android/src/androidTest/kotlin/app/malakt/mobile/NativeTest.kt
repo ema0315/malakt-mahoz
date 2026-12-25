@@ -2624,7 +2624,7 @@ open class NativeTest {
     @Test fun everyControlOfTheWorkspaceSettingsAnswers() = settingsAnswer("Workspaces")
 
     @Test fun everyControlOfTheAiSettingsAnswers() {
-        on { connections.write("option.local.$mine", Connection("https://r5mt28.example/cat", "xn3v7k", provider = "local")) }
+        on { connections.write("option.local.$mine", Connection("https://r5mt28.example/changing", "xn3v7k", provider = "local")) }
         settingsAnswer("Ai")
     }
 

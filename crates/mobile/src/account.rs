@@ -1,4 +1,4 @@
-use anyhow::{ensure, Context};
+use anyhow::Context;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 
@@ -178,53 +178,6 @@ pub(super) fn handle(
     }
 }
 
-pub(super) fn request(payload: &Value, plan: bool) -> Value {
-    let (told, input): (Vec<&Value>, Vec<&Value>) = payload["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .partition(|message| message["role"] == "system");
-    let mut value = json!({"model":payload["model"],"input":input,"store":false});
-    if !told.is_empty() {
-        let told = told.iter().filter_map(|m| m["content"].as_str());
-        value["instructions"] = json!(told.collect::<Vec<_>>().join("\n\n"));
-    }
-    if plan {
-        value["stream"] = json!(true);
-    }
-    if let Some(level) = payload["reasoning_effort"].as_str() {
-        value["reasoning"] = json!({"effort":level});
-    }
-    value
-}
-
-pub(super) fn answer(reply: &Value) -> anyhow::Result<String> {
-    let mut parts = reply["output"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|p| p["type"] == "message")
-        .flat_map(|p| p["content"].as_array().into_iter().flatten())
-        .filter_map(|part| match part["type"].as_str()? {
-            "output_text" => part["text"].as_str().map(str::to_owned),
-            "refusal" => Some(format!(
-                "モデルがこの依頼への回答を断りました。{}",
-                part["refusal"].as_str().unwrap_or_default()
-            )),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    if reply["status"] == "incomplete" {
-        parts.push("返事が途中で終わりました。".into());
-    }
-    let text = parts.join("\n");
-    ensure!(
-        !text.trim().is_empty(),
-        "返事が空でした。もう一度送ってください。"
-    );
-    Ok(text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,31 +197,6 @@ mod tests {
             false
         );
         assert!(s.setting(ENTRY).unwrap().is_none());
-    }
-
-    #[test]
-    fn plan_uses_responses_without_persisting_requests() {
-        let data = json!({"messages":[{"role":"user","content":"q8wp51"}],"model":"u2w7uh","reasoning_effort":"medium"});
-        for plan in [true, false] {
-            let body = request(&data, plan);
-            assert_eq!(body["store"], false);
-            assert_eq!(body["input"], data["messages"]);
-            assert_eq!(body["reasoning"]["effort"], "medium");
-            assert_eq!(body.get("stream").is_some(), plan);
-            assert!(body.get("instructions").is_none());
-        }
-        let reply = json!({"output":[{"type":"message","content":[{"type":"output_text","text":"s12u45"}]}]});
-        assert_eq!(answer(&reply).unwrap(), "s12u45");
-        assert!(answer(&Value::Null).is_err());
-    }
-
-    #[test]
-    fn instructions_leave_the_conversation_because_the_plan_refuses_system_messages() {
-        let data = json!({"model":"u2w7uh","messages":[
-            {"role":"system","content":"v4d8ks"},{"role":"system","content":"n3z6tb"},{"role":"user","content":"q8wp51"}]});
-        let body = request(&data, true);
-        assert_eq!(body["instructions"], "v4d8ks\n\nn3z6tb");
-        assert_eq!(body["input"], json!([{"role":"user","content":"q8wp51"}]));
     }
 
     fn signed(client: &str) -> Session {

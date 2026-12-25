@@ -1,0 +1,1037 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use malakt_core::chats::{self, ThreadInfo, ThreadOf};
+use malakt_core::{new_id, now_ms, reactions};
+use serde_json::{json, Map, Value};
+
+use super::ChatStream;
+use crate::api::ToolDef;
+use crate::files::{FilePart, Shelf};
+use crate::provider::Effort;
+use crate::queue::{self, Bot, Queue, Said, Shift, Wait};
+use crate::route::Route;
+use crate::usage::Tokens;
+use crate::wire::{Media, ToolCall, Turn};
+use crate::{brief, tools};
+
+mod drive;
+mod keep;
+mod shown;
+
+use drive::Stop;
+pub use keep::{Keep, Listed, ScreenStore};
+pub use shown::{
+    ChatState, Pending, Row, RowStep, RowWait, Sent, SentAs, StepState, WaitState, WaitingAct,
+};
+
+const NO_CHAT: &str = "会話が見つかりません";
+const EMPTY: &str = "発言が空です";
+const ALREADY_SENT: &str = "もう送った発言です";
+const ASK_OVER: &str = "もう終わった確認です";
+const CHANGED: &str = "会話が変わりました。開き直してください";
+const INTERRUPTED: &str = "中断しました";
+const MAX_EDIT_OLD_CHARS: usize = 400;
+const MAX_CANCELLED_CHARS: usize = 20;
+const MAX_RESULT_NOTE_CHARS: usize = 2000;
+
+pub type SharedLine = Arc<dyn super::Line + Send + Sync>;
+pub type SharedTools = Arc<dyn super::Tools + Send + Sync>;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Message {
+    pub text: String,
+    pub files: Vec<FilePart>,
+    pub refs: Vec<Value>,
+    pub place: String,
+    pub workspace: Option<String>,
+    pub mark: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Read {
+    pub words: String,
+    pub failed: Vec<String>,
+}
+
+pub struct Start<'a> {
+    pub chat: &'a str,
+    pub bot: &'a str,
+    pub message: &'a Message,
+    pub turns: &'a [Turn],
+    pub parallel: bool,
+    pub context: Option<(u64, Vec<u64>)>,
+}
+
+pub struct Setup {
+    pub model: String,
+    pub effort: Effort,
+    pub system: String,
+    pub note: String,
+    pub tools: Vec<ToolDef>,
+    pub plugins: Vec<String>,
+    pub window: Option<u64>,
+    pub media: Media,
+    pub chat_stream: ChatStream,
+    pub show_writing: bool,
+    pub line: SharedLine,
+    pub uses: SharedTools,
+}
+
+pub struct Coordinator {
+    pub model: String,
+    pub line: SharedLine,
+}
+
+pub trait Host: Send + Sync + 'static {
+    fn begin(&self, start: &Start) -> Result<Setup, String>;
+
+    fn coordinator(&self, chat: &str, bot: &str) -> Result<Coordinator, String>;
+
+    fn splits(&self, _bot: &str) -> bool {
+        true
+    }
+
+    fn words(&self, _chat: &str, message: &Message) -> Result<String, String> {
+        Ok(message.text.clone())
+    }
+
+    fn read(&self, chat: &str, message: &Message) -> Result<Read, String> {
+        let words = self.words(chat, message)?;
+        Ok(Read {
+            words,
+            failed: Vec::new(),
+        })
+    }
+
+    fn asker(&self, _bot: &str) -> Option<String> {
+        None
+    }
+
+    fn question(&self, chat: &str, call: &ToolCall) -> (String, Option<String>);
+
+    fn summary(&self, call: &ToolCall) -> String {
+        tools::summary(&call.name, &call.args)
+    }
+
+    fn opened(&self, _call: &ToolCall, _output: &str) -> Option<String> {
+        None
+    }
+
+    fn made(&self, _call: &ToolCall, _output: &str) -> Vec<Value> {
+        Vec::new()
+    }
+
+    fn awaits_agents(&self, _chat: &str) -> bool {
+        false
+    }
+
+    fn take_report(&self, _chat: &str, _ended: bool) -> Option<String> {
+        None
+    }
+
+    fn used(&self, _chat: &str, _tokens: Tokens) {}
+
+    fn halted(&self, _chat: &str) {}
+
+    fn warn(&self, _chat: &str, _why: &str) {}
+
+    fn changed(&self, _chat: &str, _version: u64) {}
+}
+
+struct Lead {
+    message: Message,
+    after: String,
+}
+
+struct Run {
+    serial: u64,
+    stop: Arc<Stop>,
+    since: i64,
+    stopping: bool,
+    awaiting: bool,
+}
+
+struct Asked {
+    id: u64,
+    by: Option<String>,
+    tool: String,
+    text: String,
+    pc: Option<String>,
+    answer: Option<Decision>,
+}
+
+struct Edit {
+    old: String,
+    new: String,
+    place: String,
+}
+
+struct Room {
+    bot: String,
+    workspace: Option<String>,
+    place: String,
+    rest: Map<String, Value>,
+    items: Vec<Value>,
+    turns: Vec<Turn>,
+    squeezed: usize,
+    context: Option<(u64, Vec<u64>)>,
+    thread: Option<ThreadOf>,
+    thread_note: Option<String>,
+    branch: Option<(String, u64)>,
+    branches: HashMap<u64, String>,
+    shown: HashMap<u64, (usize, usize)>,
+    marks: HashMap<usize, String>,
+    slots: HashMap<usize, usize>,
+    queue: Queue<Message>,
+    next: VecDeque<Said<Message>>,
+    edits: Vec<Edit>,
+    notes: Vec<String>,
+    run: Option<Run>,
+    ask: Option<Asked>,
+    allowed: Vec<String>,
+    writing: String,
+    saved: Option<String>,
+    version: u64,
+}
+
+type All = HashMap<String, Room>;
+
+struct Inner {
+    rooms: Mutex<All>,
+    wake: Condvar,
+    store: Arc<dyn Keep>,
+    shelf: Shelf,
+    host: Arc<dyn Host>,
+    next: AtomicU64,
+}
+
+#[derive(Clone)]
+pub struct Rooms(Arc<Inner>);
+
+fn open<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Room {
+    fn new(bot: &str) -> Self {
+        Self {
+            bot: bot.to_owned(),
+            workspace: None,
+            place: String::new(),
+            rest: Map::new(),
+            items: Vec::new(),
+            turns: Vec::new(),
+            squeezed: 0,
+            context: None,
+            thread: None,
+            thread_note: None,
+            branch: None,
+            branches: HashMap::new(),
+            shown: HashMap::new(),
+            marks: HashMap::new(),
+            slots: HashMap::new(),
+            queue: Queue::new(true),
+            next: VecDeque::new(),
+            edits: Vec::new(),
+            notes: Vec::new(),
+            run: None,
+            ask: None,
+            allowed: Vec::new(),
+            writing: String::new(),
+            saved: None,
+            version: 0,
+        }
+    }
+
+    fn read(saved: String, shelf: &Shelf) -> Result<Self, String> {
+        let chat: Value = serde_json::from_str(&saved)
+            .map_err(|e| crate::fault("保存した会話を読めませんでした。", e))?;
+        let mut room = Self::new(chat["bot"].as_str().unwrap_or_default());
+        room.turns = chats::turns(&chat)
+            .filter_map(|turn| {
+                Turn::restored(turn, |files| {
+                    Some(files.iter().map(|file| shelf.load(file)).collect())
+                })
+            })
+            .collect();
+        room.squeezed = chat["sq"].as_u64().unwrap_or(0) as usize;
+        let parts = chat["ctxp"].as_array().into_iter().flatten();
+        let parts = parts.filter_map(Value::as_u64).collect();
+        room.context = chat["ctx"].as_u64().map(|used| (used, parts));
+        room.items = chat["items"].as_array().cloned().unwrap_or_default();
+        for (at, item) in room.items.iter().enumerate() {
+            if item["un"] == true {
+                let said = said_of(item);
+                let id = room.queue.restore_unread(&said, Message::default());
+                room.shown.insert(id, (at, at));
+            }
+        }
+        if let Value::Object(mut rest) = chat {
+            for key in ["id", "bot", "items", "turns", "sq", "ctx", "ctxp"] {
+                rest.remove(key);
+            }
+            room.rest = rest;
+        }
+        room.saved = Some(saved);
+        Ok(room)
+    }
+
+    fn json(&self, id: &str) -> Value {
+        let turns: Vec<_> = self.turns.iter().map(Turn::saved).collect();
+        let mut items = self.items.clone();
+        for item in &mut items {
+            if let Some(item) = item.as_object_mut() {
+                item.remove("un");
+                if item.get("s").is_some_and(|state| state == "running") {
+                    item.insert("s".into(), "failed".into());
+                    item.insert("d".into(), INTERRUPTED.into());
+                }
+            }
+        }
+        for (said, (_, last)) in &self.shown {
+            let waits = self.queue.wait_of(*said);
+            if matches!(waits, Some(Wait::Routing | Wait::Queued | Wait::Unread)) {
+                items[*last]["un"] = true.into();
+            }
+        }
+        let mut chat = Value::Object(self.rest.clone());
+        chat["id"] = id.into();
+        chat["bot"] = self.bot.clone().into();
+        chat["items"] = items.into();
+        chat["turns"] = json!(chats::from_first_ask(&turns));
+        if let Some((used, parts)) = &self.context {
+            chat["ctx"] = (*used).into();
+            chat["ctxp"] = parts.clone().into();
+        }
+        if self.squeezed > 0 {
+            chat["sq"] = self.squeezed.into();
+        }
+        chat
+    }
+
+    fn save(&mut self, id: &str, store: &dyn Keep) -> Result<(), String> {
+        if self.items.is_empty() || (self.branch.is_some() && self.run.is_some()) {
+            return Ok(());
+        }
+        let chat = self.json(id);
+        let updated = now_ms();
+        if let Some(of) = &self.thread {
+            let said = |item: &&Value| matches!(item["k"].as_str(), Some("user" | "assistant"));
+            let thread = ThreadInfo {
+                id: id.to_owned(),
+                of: of.clone(),
+                bot: Some(self.bot.clone()),
+                replies: self.items.iter().filter(said).count(),
+                updated,
+                failed: self.failure().is_some(),
+            };
+            self.saved = Some(store.save(id, &chat, Listed::Thread(thread))?);
+            return Ok(());
+        }
+        let row = chats::Row {
+            id: id.to_owned(),
+            title: chats::title(&self.items),
+            bot: Some(self.bot.clone()),
+            updated,
+            preview: chats::preview(self.items.iter()),
+            ..chats::Row::default()
+        };
+        self.saved = Some(store.save(id, &chat, Listed::Row(row))?);
+        Ok(())
+    }
+
+    fn keep(&mut self, id: &str, store: &dyn Keep) {
+        if let Err(why) = self.save(id, store) {
+            let why = format!("会話を保存できませんでした: {why}");
+            self.items.push(json!({"k": "error", "t": why}));
+        }
+    }
+
+    fn failure(&self) -> Option<&str> {
+        let ends = |item: &&Value| matches!(item["k"].as_str(), Some("error" | "assistant"));
+        let last = self.items.iter().rev().find(ends)?;
+        (last["k"] == "error").then(|| last["t"].as_str().unwrap_or_default())
+    }
+
+    fn settled(&self) -> bool {
+        self.run.is_none()
+            && self.ask.is_none()
+            && self.next.is_empty()
+            && self.queue.waits() == 0
+            && self.queue.running().next().is_none()
+    }
+
+    fn doing(&self) -> Bot {
+        match &self.run {
+            None => Bot::Idle,
+            Some(run) if run.stopping => Bot::Idle,
+            Some(run) if run.awaiting => Bot::AwaitingAgents,
+            Some(_) => Bot::Thinking,
+        }
+    }
+
+    fn show(&mut self, said: &Said<Message>) {
+        if self.shown.contains_key(&said.id) {
+            return;
+        }
+        let first = self.items.len();
+        let message = &said.body;
+        if !message.refs.is_empty() {
+            self.items.push(json!({"k": "refs", "refs": message.refs}));
+        }
+        if !message.files.is_empty() {
+            let files: Vec<Value> = message
+                .files
+                .iter()
+                .map(|file| {
+                    let mut shown = file.to_json();
+                    shown["image"] = file.is_image().into();
+                    shown
+                })
+                .collect();
+            self.items.push(json!({"k": "files", "f": files}));
+        }
+        if !said.text.is_empty() {
+            self.items.push(json!({"k": "user", "t": said.text}));
+        }
+        let last = self.items.len() - 1;
+        self.items[first]["at"] = now_ms().into();
+        self.shown.insert(said.id, (first, last));
+        if let Some(mark) = &message.mark {
+            self.marks.insert(last, mark.clone());
+        }
+    }
+
+    fn halt(&mut self) {
+        let Some(run) = self.run.as_mut().filter(|run| !run.stopping) else {
+            return;
+        };
+        run.stopping = true;
+        run.stop.ring();
+        self.close_own_ask();
+        for edit in std::mem::take(&mut self.edits) {
+            self.notes.push(format!(
+                "ユーザーが、前に送った発言「{}」を「{}」に書き直しました。",
+                chats::clip(&edit.old, MAX_EDIT_OLD_CHARS),
+                edit.new
+            ));
+        }
+    }
+
+    fn close_own_ask(&mut self) {
+        self.ask.take_if(|ask| ask.by.is_none());
+    }
+
+    fn unsay(&mut self, id: u64, text: &str) {
+        let Some((first, last)) = self.shown.remove(&id) else {
+            return;
+        };
+        let what = match text.is_empty() {
+            true => said_of(&self.items[last]),
+            false => text.to_owned(),
+        };
+        for item in &mut self.items[first..last] {
+            *item = match item["k"] == "files" {
+                true => json!({"k": "files", "f": []}),
+                false => json!({"k": "refs", "refs": []}),
+            };
+        }
+        let what = chats::clip(&what, MAX_CANCELLED_CHARS);
+        self.items[last] = json!({"k": "notice", "t": format!("「{what}」を取り消しました")});
+        self.marks.remove(&last);
+    }
+
+    fn hears_later(&mut self) -> Vec<String> {
+        let mut notes = std::mem::take(&mut self.notes);
+        notes.extend(self.queue.take_notes());
+        let reacted = self.rest.remove("notes").unwrap_or_default();
+        for one in reacted.as_array().into_iter().flatten() {
+            let at = one["at"].as_u64().unwrap_or(u64::MAX) as usize;
+            if let Some((reply, emoji)) = self.items.get(at).zip(one["emoji"].as_str()) {
+                let reply = reply["t"].as_str().unwrap_or_default();
+                notes.push(reactions::note(reply, emoji));
+            }
+        }
+        for item in &mut self.items {
+            if item["k"] == "thread" && item["told"] != true {
+                item["told"] = true.into();
+                notes.push(result_note(item));
+            }
+        }
+        notes.extend(self.thread_note.take());
+        notes
+    }
+}
+
+fn said_of(item: &Value) -> String {
+    let names = item["f"].as_array().into_iter().flatten();
+    let names: Vec<&str> = names.filter_map(|file| file["name"].as_str()).collect();
+    match item["t"].as_str() {
+        Some(text) => text.to_owned(),
+        None => names.join("、"),
+    }
+}
+
+fn result_note(item: &Value) -> String {
+    let text = |key: &str| item[key].as_str().unwrap_or_default();
+    let title = text("t");
+    match item["e"].as_str() {
+        Some(error) => format!(
+            "並列の別の会話「{title}」が失敗しました: {}",
+            chats::clip(error, MAX_RESULT_NOTE_CHARS)
+        ),
+        None => format!(
+            "並列の別の会話「{title}」が終わりました。ユーザーは結果をこの会話で見ています。結果:\n{}",
+            chats::clip(text("reply"), MAX_RESULT_NOTE_CHARS)
+        ),
+    }
+}
+
+fn thread_note(items: &[Value], at: usize) -> String {
+    let said = |item: &Value| {
+        let user = item["k"] == "user";
+        (user || item["k"] == "assistant")
+            .then(|| (user, item["t"].as_str().unwrap_or_default().to_owned()))
+    };
+    let before: Vec<_> = items.iter().take(at).filter_map(said).collect();
+    tools::thread_note(&before, items.get(at).and_then(said))
+}
+
+impl Inner {
+    fn number(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn touched(&self, room: &mut Room) {
+        room.version = self.number();
+        self.wake.notify_all();
+    }
+
+    fn told(&self, rooms: MutexGuard<'_, All>, chat: &str) {
+        let version = rooms.get(chat).map(|room| room.version);
+        drop(rooms);
+        if let Some(version) = version {
+            self.host.changed(chat, version);
+        }
+    }
+
+    fn room<'a>(
+        &self,
+        rooms: &'a mut All,
+        chat: &str,
+        bot: Option<&str>,
+    ) -> Result<&'a mut Room, String> {
+        if rooms.get(chat).is_none_or(Room::settled) {
+            let saved = self.store.chat(chat)?;
+            let held = rooms.get(chat);
+            if held.is_none_or(|room| room.saved != saved) {
+                let mut room = match (saved, bot) {
+                    (Some(saved), _) => Room::read(saved, &self.shelf)?,
+                    (None, Some(bot)) => Room::new(bot),
+                    (None, None) => {
+                        rooms.remove(chat);
+                        return Err(NO_CHAT.into());
+                    }
+                };
+                let threads = self.store.threads()?;
+                let own = threads.into_iter().find(|thread| thread.id == chat);
+                room.thread = own.map(|thread| thread.of);
+                room.version = self.number();
+                rooms.insert(chat.to_owned(), room);
+            }
+        }
+        rooms.get_mut(chat).ok_or_else(|| NO_CHAT.into())
+    }
+
+    fn start(self: &Arc<Self>, room: &mut Room, chat: &str, lead: Lead) {
+        let stop = Arc::new(Stop::default());
+        let serial = self.number();
+        room.run = Some(Run {
+            serial,
+            stop: stop.clone(),
+            since: now_ms(),
+            stopping: false,
+            awaiting: false,
+        });
+        room.workspace.clone_from(&lead.message.workspace);
+        room.place.clone_from(&lead.message.place);
+        room.keep(chat, &*self.store);
+        self.touched(room);
+        let (inner, chat) = (self.clone(), chat.to_owned());
+        std::thread::spawn(move || drive::run(&inner, &chat, serial, stop, lead));
+    }
+
+    fn start_said(self: &Arc<Self>, room: &mut Room, chat: &str, said: Said<Message>) {
+        room.show(&said);
+        let mut message = said.body;
+        message.text = said.text;
+        let after = String::new();
+        self.start(room, chat, Lead { message, after });
+    }
+
+    fn start_next(self: &Arc<Self>, room: &mut Room, chat: &str) -> bool {
+        if room.run.is_some() {
+            return false;
+        }
+        if room.next.is_empty() && !room.edits.is_empty() {
+            let edit = room.edits.remove(0);
+            let message = Message {
+                text: edit.new,
+                place: edit.place,
+                workspace: room.workspace.clone(),
+                ..Message::default()
+            };
+            let after = tools::rewritten_note(&edit.old);
+            self.start(room, chat, Lead { message, after });
+            return true;
+        }
+        let Some(said) = room.next.pop_front().or_else(|| room.queue.take_first()) else {
+            return false;
+        };
+        self.start_said(room, chat, said);
+        true
+    }
+
+    fn shift(self: &Arc<Self>, rooms: &mut All, chat: &str, shift: Shift) -> Option<String> {
+        match shift {
+            Shift::Kept => None,
+            Shift::Start(id) => {
+                let origin = rooms.get_mut(chat)?;
+                let said = origin.queue.parallel(id)?.clone();
+                let own = new_id();
+                let mut branch = Room::new(&origin.bot);
+                branch.rest = origin.rest.clone();
+                branch.rest.remove("notes");
+                branch.thread = origin
+                    .shown
+                    .get(&id)
+                    .filter(|_| origin.thread.is_none())
+                    .map(|(_, at)| ThreadOf {
+                        chat: chat.to_owned(),
+                        at: *at,
+                    });
+                branch.branch = Some((chat.to_owned(), id));
+                origin.branches.insert(id, own.clone());
+                self.start_said(&mut branch, &own, said);
+                rooms.insert(own, branch);
+                None
+            }
+            Shift::Back(id) => {
+                let own = rooms.get_mut(chat)?.branches.remove(&id)?;
+                rooms.remove(&own)?.halt();
+                Some(own)
+            }
+        }
+    }
+
+    fn route(self: &Arc<Self>, room: &Room, chat: &str, id: u64) {
+        let waits: Vec<usize> = room
+            .shown
+            .iter()
+            .filter(|(said, _)| room.queue.wait_of(**said).is_some())
+            .map(|(_, (_, last))| *last)
+            .collect();
+        let recent: Vec<queue::Line> = room
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !waits.contains(at))
+            .filter_map(|(_, item)| {
+                let text = item["t"].as_str().unwrap_or_default();
+                match item["k"].as_str() {
+                    Some("user") => Some(queue::Line::User(text)),
+                    Some("assistant") => Some(queue::Line::Bot(text)),
+                    _ => None,
+                }
+            })
+            .collect();
+        let Some(question) = room.queue.question(id, &recent) else {
+            return;
+        };
+        let (inner, chat, bot) = (self.clone(), chat.to_owned(), room.bot.clone());
+        std::thread::spawn(move || {
+            let route = drive::coordinate(&inner, &chat, &bot, question);
+            inner.routed(&chat, id, route);
+        });
+    }
+
+    fn routed(self: &Arc<Self>, chat: &str, id: u64, route: Result<Route, String>) {
+        let mut rooms = open(&self.rooms);
+        let Some(room) = rooms.get_mut(chat) else {
+            return;
+        };
+        let (shift, why) = room.queue.routed(id, route);
+        let gone = self.shift(&mut rooms, chat, shift);
+        if let Some(room) = rooms.get_mut(chat) {
+            self.start_next(room, chat);
+            self.touched(room);
+        }
+        self.told(rooms, chat);
+        if let Some(gone) = gone {
+            self.host.halted(&gone);
+        }
+        if let Some(why) = why {
+            self.host.warn(chat, &why);
+        }
+    }
+}
+
+impl Rooms {
+    pub fn new(store: Arc<dyn Keep>, shelf: Shelf, host: Arc<dyn Host>) -> Self {
+        Self(Arc::new(Inner {
+            rooms: Mutex::default(),
+            wake: Condvar::new(),
+            store,
+            shelf,
+            host,
+            next: AtomicU64::new(0),
+        }))
+    }
+
+    pub fn say(
+        &self,
+        chat: &str,
+        bot: &str,
+        message: Message,
+        thread: Option<ThreadOf>,
+    ) -> Result<Sent, String> {
+        let message = whole(message)?;
+        let mut rooms = open(&self.0.rooms);
+        if let Some(of) = thread {
+            if self.0.room(&mut rooms, chat, Some(bot))?.items.is_empty() {
+                let note = thread_note(&self.0.room(&mut rooms, &of.chat, None)?.items, of.at);
+                let room = self.0.room(&mut rooms, chat, Some(bot))?;
+                room.thread = Some(of);
+                room.thread_note = Some(note);
+            }
+        }
+        self.0.room(&mut rooms, chat, Some(bot))?;
+        self.send(rooms, chat, message)
+    }
+
+    pub fn steer(&self, chat: &str, message: Message, now: bool) -> Result<Sent, String> {
+        let message = whole(message)?;
+        let mut rooms = open(&self.0.rooms);
+        let room = self.0.room(&mut rooms, chat, None)?;
+        if room.run.is_none() {
+            return Ok(SentAs::Idle.with(None));
+        }
+        let stops = message.files.is_empty() && crate::route::is_stop(&message.text);
+        if !now || stops || room.doing() == Bot::Idle {
+            return self.send(rooms, chat, message);
+        }
+        let text = message.text.clone();
+        let said = room.queue.interrupt_with_new(&text, message);
+        let id = said.id;
+        room.next.push_back(said);
+        room.halt();
+        self.0.touched(room);
+        self.0.told(rooms, chat);
+        self.0.host.halted(chat);
+        Ok(SentAs::Started.with(Some(id)))
+    }
+
+    fn send(
+        &self,
+        mut rooms: MutexGuard<'_, All>,
+        chat: &str,
+        message: Message,
+    ) -> Result<Sent, String> {
+        let room = rooms.get_mut(chat).ok_or(NO_CHAT)?;
+        room.queue.set_splits(self.0.host.splits(&room.bot));
+        let (text, has_files) = (message.text.clone(), !message.files.is_empty());
+        let doing = room.doing();
+        let mut gone = None;
+        let sent = match room.queue.send(&text, message.clone(), has_files, doing) {
+            queue::Sent::Start(said) => {
+                let id = said.id;
+                if room.run.is_some() || !room.next.is_empty() {
+                    room.next.push_back(said);
+                } else {
+                    self.0.start_said(room, chat, said);
+                }
+                SentAs::Started.with(Some(id))
+            }
+            queue::Sent::Stopped => {
+                let item = json!({"k": "user", "t": text, "at": now_ms()});
+                room.items.push(item);
+                if let Some(mark) = message.mark {
+                    room.marks.insert(room.items.len() - 1, mark);
+                }
+                room.halt();
+                gone = Some(chat.to_owned());
+                SentAs::Stopped.with(None)
+            }
+            queue::Sent::Moved(shift) => {
+                gone = self.0.shift(&mut rooms, chat, shift);
+                SentAs::Moved.with(None)
+            }
+            queue::Sent::Routing(id) => {
+                let body = message;
+                room.show(&Said { id, text, body });
+                self.0.route(room, chat, id);
+                SentAs::Routing.with(Some(id))
+            }
+            queue::Sent::Queued(id) => {
+                let body = message;
+                room.show(&Said { id, text, body });
+                SentAs::Queued.with(Some(id))
+            }
+        };
+        if let Some(room) = rooms.get_mut(chat) {
+            self.0.touched(room);
+        }
+        self.0.told(rooms, chat);
+        if let Some(gone) = gone {
+            self.0.host.halted(&gone);
+        }
+        Ok(sent)
+    }
+
+    pub fn waiting(&self, chat: &str, id: u64, act: WaitingAct) -> Result<(), String> {
+        let mut rooms = open(&self.0.rooms);
+        let room = self.0.room(&mut rooms, chat, None)?;
+        let mut gone = None;
+        match act {
+            WaitingAct::Now => {
+                let said = room.queue.interrupt_with(id).ok_or(ALREADY_SENT)?;
+                room.next.push_front(said);
+                room.halt();
+                self.0.start_next(room, chat);
+                gone = Some(chat.to_owned());
+            }
+            WaitingAct::Cancel => {
+                let said = room.queue.cancel(id).ok_or(ALREADY_SENT)?;
+                room.unsay(id, &said.text);
+                room.keep(chat, &*self.0.store);
+            }
+            WaitingAct::Parallel => {
+                let shift = room.queue.to_parallel(id).ok_or(ALREADY_SENT)?;
+                self.0.shift(&mut rooms, chat, shift);
+            }
+            WaitingAct::Back => {
+                let shift = room.queue.to_queued(id).ok_or(ALREADY_SENT)?;
+                gone = self.0.shift(&mut rooms, chat, shift);
+                if let Some(room) = rooms.get_mut(chat) {
+                    self.0.start_next(room, chat);
+                }
+            }
+        }
+        if let Some(room) = rooms.get_mut(chat) {
+            self.0.touched(room);
+        }
+        self.0.told(rooms, chat);
+        if let Some(gone) = gone {
+            self.0.host.halted(&gone);
+        }
+        Ok(())
+    }
+
+    pub fn stop(&self, chat: &str) {
+        let mut rooms = open(&self.0.rooms);
+        let Some(room) = rooms.get_mut(chat) else {
+            return;
+        };
+        let doing = room.doing();
+        room.queue.stop(doing);
+        for said in std::mem::take(&mut room.next) {
+            room.show(&said);
+            room.queue.put_unread(said);
+        }
+        room.halt();
+        if room.run.is_none() {
+            room.keep(chat, &*self.0.store);
+        }
+        self.0.touched(room);
+        self.0.told(rooms, chat);
+        self.0.host.halted(chat);
+    }
+
+    pub fn decide(&self, chat: &str, ask: u64, answer: Decision) -> Result<(), String> {
+        let mut rooms = open(&self.0.rooms);
+        let room = self.0.room(&mut rooms, chat, None)?;
+        let asked = room.ask.as_mut();
+        let asked = asked.filter(|asked| asked.id == ask && asked.answer.is_none());
+        asked.ok_or(ASK_OVER)?.answer = Some(answer);
+        self.0.touched(room);
+        self.0.told(rooms, chat);
+        Ok(())
+    }
+
+    pub fn react(&self, chat: &str, at: usize, emoji: &str) -> Result<(), String> {
+        if !reactions::is_reaction(emoji) {
+            return Err(reactions::unknown(emoji));
+        }
+        let mut rooms = open(&self.0.rooms);
+        let room = self.0.room(&mut rooms, chat, None)?;
+        let item = room.items.get_mut(at).ok_or(CHANGED)?;
+        let reply = item["k"] == "assistant";
+        if !reply && item["k"] != "user" {
+            return Err(CHANGED.into());
+        }
+        let added = chats::with_reactions(item, |list| chats::toggle_reaction(list, emoji));
+        if reply {
+            let note = json!({"at": at, "emoji": emoji});
+            let notes = room.rest.entry("notes").or_insert_with(|| json!([]));
+            if let Some(notes) = notes.as_array_mut() {
+                notes.retain(|one| *one != note);
+                if added {
+                    notes.push(note);
+                }
+            }
+        }
+        room.keep(chat, &*self.0.store);
+        self.0.touched(room);
+        self.0.told(rooms, chat);
+        Ok(())
+    }
+
+    pub fn answer_reactions(&self, chat: &str, place: &str) -> Result<bool, String> {
+        let mut rooms = open(&self.0.rooms);
+        let room = self.0.room(&mut rooms, chat, None)?;
+        let notes = room.rest.get("notes").and_then(Value::as_array);
+        if room.run.is_some() || notes.is_none_or(Vec::is_empty) {
+            return Ok(false);
+        }
+        let message = Message {
+            text: reactions::TURN.into(),
+            place: place.to_owned(),
+            workspace: room.workspace.clone(),
+            ..Message::default()
+        };
+        let after = String::new();
+        self.0.start(room, chat, Lead { message, after });
+        self.0.told(rooms, chat);
+        Ok(true)
+    }
+
+    pub fn edit(&self, chat: &str, at: usize, text: &str) -> Result<(), String> {
+        let mut rooms = open(&self.0.rooms);
+        let room = self.0.room(&mut rooms, chat, None)?;
+        let item = room.items.get_mut(at).ok_or(CHANGED)?;
+        if item["k"] != "user" || item["from"].is_string() {
+            return Err(CHANGED.into());
+        }
+        let old = item["t"].as_str().unwrap_or_default().to_owned();
+        let Some(text) = chats::rewritten(&old, text) else {
+            return Ok(());
+        };
+        let said = room.shown.iter().find(|(_, (_, last))| *last == at);
+        let said = said.map(|(id, _)| *id);
+        let waits = said.and_then(|id| room.queue.wait_of(id));
+        if matches!(waits, Some(Wait::Parallel { .. })) {
+            return Err(ALREADY_SENT.into());
+        }
+        item["t"] = text.into();
+        item["ed"] = true.into();
+        let ahead = room.next.iter_mut().find(|one| Some(one.id) == said);
+        if let Some(ahead) = ahead {
+            text.clone_into(&mut ahead.text);
+        } else if !said.is_some_and(|id| room.queue.edit(id, text)) {
+            let before = room.edits.iter().position(|edit| edit.new == old);
+            let old = before.map_or(old, |at| room.edits.remove(at).old);
+            if old != text {
+                room.edits.push(Edit {
+                    old,
+                    new: text.to_owned(),
+                    place: room.place.clone(),
+                });
+            }
+        }
+        room.keep(chat, &*self.0.store);
+        self.0.start_next(room, chat);
+        self.0.touched(room);
+        self.0.told(rooms, chat);
+        Ok(())
+    }
+
+    pub fn delete_chat(&self, chat: &str) -> Result<(), String> {
+        let mut rooms = open(&self.0.rooms);
+        let gone = self.0.store.delete(chat)?;
+        let mut ids: Vec<String> = gone.into_iter().map(|thread| thread.id).collect();
+        ids.push(chat.to_owned());
+        let branches = rooms.iter().filter(|(_, room)| {
+            let branch = room.branch.as_ref();
+            branch.is_some_and(|(origin, _)| origin == chat)
+        });
+        ids.extend(branches.map(|(id, _)| id.clone()));
+        ids.retain(|id| match rooms.remove(id) {
+            Some(mut room) => {
+                room.halt();
+                true
+            }
+            None => false,
+        });
+        self.0.wake.notify_all();
+        drop(rooms);
+        for id in ids {
+            self.0.host.halted(&id);
+        }
+        Ok(())
+    }
+
+    pub fn poke(&self) {
+        let _rooms = open(&self.0.rooms);
+        self.0.wake.notify_all();
+    }
+
+    pub fn running(&self) -> Vec<String> {
+        let rooms = open(&self.0.rooms);
+        let running = rooms.iter().filter(|(_, room)| room.run.is_some());
+        running.map(|(id, _)| id.clone()).collect()
+    }
+
+    pub fn items(&self, chat: &str) -> Result<Vec<Value>, String> {
+        let mut rooms = open(&self.0.rooms);
+        Ok(self.0.room(&mut rooms, chat, None)?.items.clone())
+    }
+
+    pub fn state(&self, chat: &str) -> Result<ChatState, String> {
+        let mut rooms = open(&self.0.rooms);
+        Ok(shown::state(self.0.room(&mut rooms, chat, None)?, chat))
+    }
+
+    pub fn watch(
+        &self,
+        chat: &str,
+        after: Option<u64>,
+        wait: Duration,
+    ) -> Result<Option<ChatState>, String> {
+        let until = Instant::now() + wait;
+        let mut rooms = open(&self.0.rooms);
+        loop {
+            let room = self.0.room(&mut rooms, chat, None)?;
+            if after.is_none_or(|after| room.version > after) {
+                return Ok(Some(shown::state(room, chat)));
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(None);
+            }
+            let woken = self.0.wake.wait_timeout(rooms, left);
+            rooms = woken.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Decision {
+    Allow,
+    Always,
+    Deny,
+}
+
+fn whole(mut message: Message) -> Result<Message, String> {
+    message.text = message.text.trim().to_owned();
+    match message.text.is_empty() && message.files.is_empty() && message.refs.is_empty() {
+        true => Err(EMPTY.into()),
+        false => Ok(message),
+    }
+}
+
+#[cfg(test)]
+mod tests;

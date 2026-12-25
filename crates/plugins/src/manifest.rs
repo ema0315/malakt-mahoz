@@ -47,6 +47,15 @@ pub enum Place {
     Workspace,
 }
 
+impl Place {
+    pub fn code(self) -> &'static str {
+        match self {
+            Place::Task => "task",
+            Place::Workspace => "workspace",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
@@ -61,6 +70,16 @@ pub enum SettingKind {
     Text,
     Toggle,
     Select,
+}
+
+impl SettingKind {
+    pub fn code(self) -> &'static str {
+        match self {
+            SettingKind::Text => "text",
+            SettingKind::Toggle => "toggle",
+            SettingKind::Select => "select",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

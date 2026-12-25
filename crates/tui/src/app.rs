@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
@@ -15,9 +15,7 @@ use malakt_core::chats;
 use malakt_core::folders::Home;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::pulse::Pulse;
-use malakt_core::{
-    door, home, lock, search, view, Comment, Person, Scope, Status, Store, Task, Workspace,
-};
+use malakt_core::{door, home, lock, view, Comment, Person, Scope, Status, Store, Task, Workspace};
 use malakt_term::keys::{Action as Press, Button};
 use malakt_term::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -25,7 +23,7 @@ use ratatui::layout::Rect;
 use ratatui::{TerminalOptions, Viewport};
 use serde_json::{json, Value};
 
-use crate::bot::{self, Chat, State, Step, Work};
+use crate::bot::{self, Chat, Minds, State};
 use crate::desk::Desk;
 use crate::dots::{Album, Grain};
 use crate::editor::Editor;
@@ -40,7 +38,7 @@ pub enum Msg {
     Input(u64, Event),
     Unlock(u64, Result<(), Refusal>),
     Shell,
-    Bot(String, Step),
+    Bot(String),
     Desk(Value),
     DeskGone,
     Stop,
@@ -80,12 +78,28 @@ pub enum Typing {
     Comment,
 }
 
+pub enum Entry {
+    Folder {
+        id: String,
+        name: String,
+        depth: usize,
+        count: usize,
+        open: bool,
+    },
+    Task {
+        task: Arc<Task>,
+        depth: usize,
+    },
+}
+
 pub struct TaskList {
     pub place: Place,
-    pub tasks: Vec<Arc<Task>>,
+    pub rows: Vec<Entry>,
+    pub empty: &'static str,
+    folded_out: HashSet<String>,
     pub at: usize,
     pub query: view::ListQuery,
-    index: search::Index,
+    listing: view::Listing,
     pub typing: Typing,
     pub editor: Editor,
     pub open: Option<(Task, Vec<Comment>)>,
@@ -147,7 +161,7 @@ pub const SETTINGS: [(&str, &str); 7] = [
 pub struct App {
     pub store: Store,
     db: PathBuf,
-    homes: Vec<Home>,
+    minds: Minds,
     out: Sender<Msg>,
     pub locked: bool,
     pub unlock: Unlock,
@@ -191,14 +205,14 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(db: &Path, out: Sender<Msg>) -> malakt_core::Result<Self> {
+    pub fn new(db: &Path, homes: Vec<Home>, out: Sender<Msg>) -> malakt_core::Result<Self> {
         let mut store = Store::open(db)?;
         store.ensure_self()?;
         let keys = Keys::from_code(&store.setting("panes.keys")?.unwrap_or_default());
         let mut app = Self {
             store,
             db: db.to_owned(),
-            homes: Vec::new(),
+            minds: Minds::new(db, homes, out.clone())?,
             out,
             locked: true,
             unlock: Unlock::Closed(None),
@@ -549,9 +563,9 @@ impl App {
         let Some(chat) = self.chats.get_mut(id) else {
             return Some(text);
         };
-        let Some(bot) = self.bots.iter().find(|b| b.id == chat.bot) else {
+        if !self.bots.iter().any(|b| b.id == chat.bot) {
             return Some(text);
-        };
+        }
         let closed = match home::while_app_closed(&self.db) {
             Ok(closed) => closed,
             Err(error) => {
@@ -560,7 +574,7 @@ impl App {
             }
         };
         self.app_open = closed.is_none();
-        if self.app_open && !chat.waiting {
+        if self.app_open && !chat.waiting && !chat.busy() {
             let ask = json!({"do": "say", "bot": chat.bot, "chat": id, "text": text});
             chat.say_in_app(&text);
             let (db, out) = (&self.db, &self.out);
@@ -568,27 +582,17 @@ impl App {
             self.sent.insert(desk.ask(ask), (id.to_owned(), text));
             return None;
         }
-        chat.writing.clear();
-        if let Err(error) = chat.reread(&self.store) {
-            self.notice = Some(format!("会話を読めませんでした。{error}"));
+        if !chat.busy() {
+            chat.writing.clear();
+            if let Err(error) = chat.reread(&self.store) {
+                self.notice = Some(format!("会話を読めませんでした。{error}"));
+                return Some(text);
+            }
+        }
+        if let Err(error) = self.minds.say(id, chat, &text) {
+            self.notice = Some(format!("送れませんでした。{error}"));
             return Some(text);
         }
-        let now = malakt_core::now_ms();
-        chat.push("items", json!({"k": "user", "t": text, "at": now}));
-        chat.push("turns", bot::asked(&text, ""));
-        chat.state = State::Thinking;
-        chat.since = now;
-        let work = Work {
-            db: self.db.clone(),
-            chat: id.to_owned(),
-            bot: bot.clone(),
-            saved: chat.saved.clone(),
-            homes: self.homes.clone(),
-            run: None,
-        };
-        let saved = chat.save(&mut self.store, &self.db);
-        bot::start(work, self.out.clone());
-        self.saved(saved);
         None
     }
 
@@ -612,20 +616,12 @@ impl App {
         while let Some(job) = self.store.begin_job(now, bot::runs_here)? {
             let place = job.place(&self.store)?;
             let id = malakt_core::new_id();
-            let bot = job.bot.clone();
-            let mut chat = Chat::begin(&id, job, &place);
-            let saved = chat.save(&mut self.store, &self.db);
-            let work = Work {
-                db: self.db.clone(),
-                chat: id.clone(),
-                bot,
-                saved: chat.saved.clone(),
-                homes: self.homes.clone(),
-                run: Some(bot::checks_in()),
-            };
+            let (mut chat, sent) = self.minds.begin(&id, job, place);
+            if let Err(error) = sent {
+                chat.state = State::Failed(error);
+                chat.end_job(&mut self.store)?;
+            }
             self.chats.insert(id, chat);
-            bot::start(work, self.out.clone());
-            self.saved(saved);
         }
         Ok(())
     }
@@ -686,33 +682,14 @@ impl App {
         }
     }
 
-    fn step(&mut self, id: &str, step: Step) {
+    fn heard(&mut self, id: &str) {
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
-        match step {
-            Step::Text(text) if text.is_empty() => chat.writing.clear(),
-            Step::Text(text) => chat.writing.push_str(&text),
-            Step::Said { item, turn } => {
-                chat.writing.clear();
-                if item["k"] != "assistant" || item["t"] != "" {
-                    chat.push("items", item);
-                }
-                if let Some(turn) = turn {
-                    chat.push("turns", turn);
-                }
-                let saved = chat.save(&mut self.store, &self.db);
-                self.saved(saved);
-            }
-            Step::Ask { question, answer } => {
-                chat.state = State::Asking(question);
-                chat.answer = Some(answer);
-            }
-            Step::Done(Ok(())) => chat.state = State::Idle,
-            Step::Done(Err(error)) => {
-                chat.writing.clear();
-                chat.state = State::Failed(malakt_ai::brief(&error).to_owned());
-            }
+        let (store, db) = (&mut self.store, &self.db);
+        let done = self.minds.hear(id, chat, |chat| chat.save(store, db));
+        if done != Ok(false) {
+            self.saved(done.map(|_| ()));
         }
         let ended = self.chats.get_mut(id).filter(|c| c.job.is_some());
         if let Some(chat) = ended.filter(|c| !c.busy()) {
@@ -885,12 +862,12 @@ impl App {
             KeyCode::Char('c') if list.open.is_some() => list.typing = Typing::Comment,
             KeyCode::Up | KeyCode::Char('k') => list.at = list.at.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => {
-                list.at = (list.at + 1).min(list.tasks.len().saturating_sub(1));
+                list.at = (list.at + 1).min(list.rows.len().saturating_sub(1));
             }
             KeyCode::Char('a') => list.typing = Typing::Task,
             KeyCode::Char('/') => list.typing = Typing::Search,
             KeyCode::Char('o') => {
-                if let Some(task) = list.tasks.get(list.at) {
+                if let Some(task) = list.chosen() {
                     let url = malakt_core::tasklink::url(&task.id);
                     self.open_link(&url);
                 }
@@ -905,12 +882,10 @@ impl App {
                 list.at = 0;
             }
             KeyCode::Enter => {
-                if let Some(task) = list.tasks.get(list.at).cloned() {
-                    list.open = Some(((*task).clone(), Vec::new()));
-                }
+                list.enter_row();
             }
             KeyCode::Char(c @ (' ' | 's')) => {
-                let Some(task) = list.tasks.get(list.at) else {
+                let Some(task) = list.chosen() else {
                     return;
                 };
                 let status = match (c, task.status) {
@@ -1006,8 +981,8 @@ impl App {
             if let (Some(answer), Some(desk)) = (chat.app_answer(allow), &mut self.desk) {
                 desk.ask(answer);
             }
-            if let Some(answer) = chat.answer.take() {
-                let _ = answer.send(allow);
+            if let Err(error) = self.minds.decide(id, chat, allow) {
+                self.notice = Some(error);
             }
             return;
         }
@@ -1020,7 +995,7 @@ impl App {
             KeyCode::PageUp => *back += 10,
             KeyCode::PageDown => *back = back.saturating_sub(10),
             KeyCode::Enter if !newline(key) => {
-                if chat.busy() || editor.text().trim().is_empty() {
+                if chat.in_app() || editor.text().trim().is_empty() {
                     return;
                 }
                 *back = 0;
@@ -1218,7 +1193,7 @@ impl App {
                         };
                     }
                     Some(Pane::Tasks(list)) => {
-                        let last = list.tasks.len().saturating_sub(1);
+                        let last = list.rows.len().saturating_sub(1);
                         list.at = if up {
                             list.at.saturating_sub(1)
                         } else {
@@ -1381,20 +1356,43 @@ impl TaskList {
     fn of(place: Place) -> Self {
         Self {
             place,
-            tasks: Vec::new(),
+            rows: Vec::new(),
+            empty: "",
+            folded_out: HashSet::new(),
             at: 0,
             query: view::ListQuery::default(),
-            index: search::Index::default(),
+            listing: view::Listing::default(),
             typing: Typing::None,
             editor: Editor::default(),
             open: None,
         }
     }
 
+    fn chosen(&self) -> Option<Arc<Task>> {
+        match self.rows.get(self.at)? {
+            Entry::Task { task, .. } => Some(task.clone()),
+            Entry::Folder { .. } => None,
+        }
+    }
+
+    fn enter_row(&mut self) {
+        match self.rows.get(self.at) {
+            Some(Entry::Folder { id, open: true, .. }) => {
+                self.folded_out.remove(id);
+            }
+            Some(Entry::Folder { id, .. }) => {
+                self.folded_out.insert(id.clone());
+            }
+            Some(Entry::Task { task, .. }) => self.open = Some(((**task).clone(), Vec::new())),
+            None => {}
+        }
+    }
+
     fn open_chosen(&mut self) {
-        if let (Some((open, _)), Some(task)) = (&mut self.open, self.tasks.get(self.at)) {
+        let chosen = self.chosen();
+        if let (Some((open, _)), Some(task)) = (&mut self.open, chosen) {
             if open.id != task.id {
-                *open = (**task).clone();
+                *open = (*task).clone();
             }
         }
     }
@@ -1407,29 +1405,48 @@ impl TaskList {
         };
         let tasks = store.listed_tasks(scope)?;
         let people = store.people()?;
-        let name = |id: &str| {
-            let person = people.iter().find(|p| p.id == id);
-            person.map_or_else(String::new, |p| p.name.clone())
-        };
-        let texts = match self.query.q.trim() {
-            "" => None,
-            _ => Some(self.index.texts(
-                &tasks,
-                &store.inner_texts()?,
-                search::people_key(&people),
-                &name,
-            )),
-        };
         let workspaces = store.workspaces()?;
-        let timing = view::Timing {
-            workspaces: &workspaces,
-            standard: store.time_basis_standard()?,
-            now: malakt_core::now_ms(),
-        };
-        let texts = texts.as_deref().map(Vec::as_slice);
-        let hits = view::apply_timed(&tasks, &self.query, me, &name, &timing, texts);
-        self.tasks = hits.into_iter().map(|i| tasks[i].clone()).collect();
-        self.at = self.at.min(self.tasks.len().saturating_sub(1));
+        let (_, outline) = self.listing.read(&view::Source {
+            tasks: &tasks,
+            inner_texts: store.searched_texts(&self.query)?.as_ref(),
+            people: &people,
+            self_id: me,
+            timing: view::Timing {
+                workspaces: &workspaces,
+                standard: store.time_basis_standard()?,
+                now: malakt_core::now_ms(),
+            },
+            query: &self.query,
+            root: match &self.place {
+                Place::Workspace(id) => Some(id),
+                _ => None,
+            },
+            open: &self.folded_out,
+        });
+        self.empty = view::empty_text(&tasks, &self.query);
+        self.rows = outline
+            .rows
+            .iter()
+            .map(|row| match *row {
+                view::ListRow::Folder {
+                    workspace,
+                    depth,
+                    count,
+                    open,
+                } => Entry::Folder {
+                    id: workspaces[workspace].id.clone(),
+                    name: workspaces[workspace].name.clone(),
+                    depth,
+                    count,
+                    open,
+                },
+                view::ListRow::Task { index, depth } => Entry::Task {
+                    task: tasks[outline.visible[index]].clone(),
+                    depth,
+                },
+            })
+            .collect();
+        self.at = self.at.min(self.rows.len().saturating_sub(1));
         if let Some((task, comments)) = &mut self.open {
             *comments = store.comments(&task.id)?;
             *task = store.task(&task.id)?;
@@ -1523,8 +1540,8 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
 
 pub fn serve(db: &Path) -> Result<(), String> {
     let (out, inbox) = channel();
-    let mut app = App::new(db, out.clone()).map_err(|e| e.to_string())?;
-    app.homes = malakt_ai::tools::skill_home().into_iter().collect();
+    let homes = malakt_ai::tools::skill_home().into_iter().collect();
+    let mut app = App::new(db, homes, out.clone()).map_err(|e| e.to_string())?;
     let (listener, token) = wire::listen(db)?;
     std::thread::spawn(move || {
         for (id, stream) in (1..).zip(listener.incoming()) {
@@ -1618,7 +1635,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                     }
                 }
                 Msg::Shell => {}
-                Msg::Bot(id, step) => app.step(&id, step),
+                Msg::Bot(id) => app.heard(&id),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Stop => {
@@ -1648,10 +1665,39 @@ mod tests {
     use malakt_core::{repeat::Rule, routine::RoutinePatch, TaskDraft};
 
     #[test]
+    fn enter_opens_and_closes_a_folder_and_opens_a_task() {
+        let mut store = Store::open_in_memory().unwrap();
+        let top = store.create_workspace(None, "k7").unwrap().id;
+        let sub = store.create_workspace(Some(&top), "m3").unwrap().id;
+        for (home, title) in [(&top, "a1"), (&sub, "b2")] {
+            let draft = TaskDraft::titled(title);
+            store.create_task(Some(home), &draft).unwrap();
+        }
+        let mut list = TaskList::of(Place::Workspace(top));
+        let read = |list: &mut TaskList| {
+            list.read(&store, None).unwrap();
+            let rows = list.rows.iter().map(|row| match row {
+                Entry::Folder { name, count, .. } => format!("{name} {count}"),
+                Entry::Task { task, depth } => format!("{depth}:{}", task.title),
+            });
+            rows.collect::<Vec<_>>()
+        };
+        assert_eq!(read(&mut list), ["m3 1", "0:a1"]);
+        assert!(list.chosen().is_none());
+        list.enter_row();
+        assert_eq!(read(&mut list), ["m3 1", "1:b2", "0:a1"]);
+        list.enter_row();
+        assert_eq!(read(&mut list), ["m3 1", "0:a1"]);
+        list.at = 1;
+        list.enter_row();
+        assert_eq!(list.open.as_ref().unwrap().0.title, "a1");
+    }
+
+    #[test]
     fn work_that_may_need_commands_is_left_for_the_app() {
         let dir = tempfile::tempdir().unwrap();
         let (out, _inbox) = channel();
-        let mut app = App::new(&dir.path().join("q7.sqlite3"), out).unwrap();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
         let start = "2026-07-10 08:00";
         let now = "2026-07-11 09:00";
         let rule = Rule {

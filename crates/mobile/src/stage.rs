@@ -3,10 +3,10 @@ use crate::link::knock::knock;
 use crate::link::serve::{self, Serve};
 use crate::link::{key_text, Key, Keys, PC_NEEDS_LOCK};
 use crate::native::Values;
-use crate::plugins::{Shelf, ShelfChange, Shelved};
 use anyhow::{bail, Context, Result};
 use malakt_caldav::http::{Discovery, Found};
 use malakt_core::Store;
+use malakt_plugins::{Approval, Folder, Found as Plugin, Plugins, ShelfChange, Source};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -28,6 +28,7 @@ const LETTER: Duration = Duration::from_millis(60);
 const VIEW_ONLY: &str = "このスマホは閲覧のみです";
 
 static HOLDS: AtomicBool = AtomicBool::new(false);
+static LISTED_MORE: AtomicBool = AtomicBool::new(false);
 
 struct Tab {
     name: String,
@@ -327,9 +328,12 @@ fn offer(said: &str) -> String {
 }
 
 pub fn models(v: &Values) -> Option<Result<Value>> {
-    part(v)?;
-    let row = json!({"id": "xn3v7k", "name": "xn3v7k", "group": "おすすめ", "listed": true});
-    Some(Ok(json!({ "models": [row] })))
+    let row = |id: &str| json!({"id": id, "name": id, "group": "おすすめ", "listed": true});
+    let mut rows = vec![row("xn3v7k")];
+    if part(v)? == "changing" && !LISTED_MORE.fetch_xor(true, Ordering::SeqCst) {
+        rows.push(row("k92cvb"));
+    }
+    Some(Ok(json!({ "models": rows })))
 }
 
 const SERVER: &str = "http://w8r3kd.example:1234";
@@ -737,23 +741,24 @@ impl serve::Ties for Safe {
         Ok(())
     }
 
-    fn shelf(&self, _: &Store) -> Result<Shelf, String> {
+    fn shelf(&self, _: &Store) -> Result<Plugins, String> {
         let toml = include_str!("../../../examples/plugins/task-markdown/plugin.toml");
-        Ok(Shelf {
-            plugins: vec![Shelved {
-                assets: Default::default(),
-                hash: "k92cvb".into(),
-                toml: toml.into(),
-                enabled: self.0.load(Ordering::SeqCst),
-                changed: false,
-                settings: Value::Null,
-            }],
-            folders: json!([
-                {"path": "/n4rj9w/plugins", "from": "default", "on": true},
-                {"path": "/n4rj9w/t8mz4q", "from": "setting", "on": true},
-            ]),
-            problems: Vec::new(),
-        })
+        let mut plugin = Plugin::bundled(toml, b"")?;
+        plugin.hash = "k92cvb".into();
+        let mut plugins = Plugins::default();
+        if self.0.load(Ordering::SeqCst) {
+            let id = plugin.manifest.id.clone();
+            plugins.approved.insert(id, Approval::of(&plugin));
+        }
+        plugins.found.plugins.push(plugin);
+        for (path, from) in [
+            ("/n4rj9w/plugins", Source::Default),
+            ("/n4rj9w/t8mz4q", Source::Setting),
+        ] {
+            let path = path.into();
+            plugins.folders.push(Folder { path, from });
+        }
+        Ok(plugins)
     }
 
     fn change_shelf(&self, _: &mut Store, change: ShelfChange) -> Result<(), String> {
@@ -873,5 +878,16 @@ mod tests {
         let payload = json!({"messages": [{"role": "user", "content": format!("{said}{note}")}]});
         let v = Values::from([("endpoint".to_owned(), format!("{STILL}echo"))]);
         assert_eq!(reply(&v, &payload, &|_| ()).unwrap().unwrap(), said);
+    }
+
+    #[test]
+    fn a_changing_server_lists_other_models_each_time_it_is_asked() {
+        let v = Values::from([("endpoint".to_owned(), format!("{STILL}changing"))]);
+        let listed = || models(&v).unwrap().unwrap()["models"].clone();
+        let (first, second) = (listed(), listed());
+        assert_ne!(first, second);
+        for rows in [first, second] {
+            assert_eq!(rows[0]["id"], "xn3v7k");
+        }
     }
 }

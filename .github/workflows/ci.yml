@@ -46,11 +46,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+        id: setup
         with:
           cache-prefix: ${{ matrix.cache || 'v0-rust' }}
       - name: テストをビルドする
         timeout-minutes: 45
         run: cargo test --workspace --locked --no-run
+      - name: スタックの CI で使うビルドもキャッシュに入れる
+        if: runner.os == 'Linux' && steps.setup.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: |
+          cargo build --workspace --locked
+          cargo check -p malakt-mobile --locked
       - name: テストを実行する
         timeout-minutes: 25
         run: mise run test

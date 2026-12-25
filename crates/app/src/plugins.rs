@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::base::{Disableable, TestSupportExt};
@@ -11,11 +10,14 @@ use gpui_kit::*;
 use malakt_ai::api::{self, Group};
 use malakt_ai::tools;
 use malakt_core::{Actor, Id, Store};
-use malakt_plugins::{
-    discover, folders, run_export, Discovery, Folder, Found, Outcome, Permission, Place, Request,
-    Source, ENV_DIRS,
+pub use malakt_plugins::shelf::{
+    load, read_settings, save_approved, save_dirs, values, SETTING_APPROVED, SETTING_DEFAULT,
+    SETTING_DIRS,
 };
-use serde::{Deserialize, Serialize};
+use malakt_plugins::{
+    run_export, Folder, Found, OfferedTool, Outcome, Permission, Place, Request, Source, ENV_DIRS,
+};
+pub use malakt_plugins::{Approval, Plugins, State};
 use serde_json::{json, Value};
 
 use crate::db::Shared;
@@ -25,73 +27,12 @@ use crate::press::button;
 use crate::render::{app_icon, col, px, remove_x, row, Framed};
 use crate::state::{MainView, SubModal};
 
-pub const SETTING_APPROVED: &str = "plugins.approved";
-pub const SETTING_DIRS: &str = "plugins.dirs";
-pub const SETTING_DEFAULT: &str = "plugins.default";
-
 pub const RUN_TOOL: &str = "run_plugin_command";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Approval {
-    pub hash: String,
-    pub permissions: Vec<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    Off,
-    On,
-    Changed,
-}
-
-impl State {
-    pub fn code(self) -> &'static str {
-        match self {
-            State::Off => "off",
-            State::On => "on",
-            State::Changed => "changed",
-        }
-    }
-}
-
 #[derive(Default)]
-pub struct Plugins {
-    pub folders: Vec<Folder>,
-    pub found: Discovery,
-    pub approved: BTreeMap<String, Approval>,
-    pub error: Option<String>,
-}
+struct Shelved(Plugins);
 
-impl Global for Plugins {}
-
-impl Plugins {
-    pub fn state(&self, plugin: &Found) -> State {
-        match self.approved.get(&plugin.manifest.id) {
-            None => State::Off,
-            Some(a) if a.hash == plugin.hash => State::On,
-            Some(_) => State::Changed,
-        }
-    }
-
-    pub fn plugin(&self, id: &str) -> Option<&Found> {
-        self.found.plugins.iter().find(|p| p.manifest.id == id)
-    }
-
-    pub fn commands(&self, place: Place) -> Vec<(String, String, String)> {
-        self.found
-            .plugins
-            .iter()
-            .filter(|p| self.state(p) == State::On)
-            .flat_map(|p| {
-                p.manifest
-                    .commands
-                    .iter()
-                    .filter(move |c| c.on == place)
-                    .map(move |c| (p.manifest.id.clone(), c.id.clone(), c.title.clone()))
-            })
-            .collect()
-    }
-}
+impl Global for Shelved {}
 
 pub fn init(cx: &mut App) {
     refresh(cx);
@@ -99,40 +40,8 @@ pub fn init(cx: &mut App) {
 
 pub fn get(cx: &App) -> &Plugins {
     static EMPTY: std::sync::LazyLock<Plugins> = std::sync::LazyLock::new(Plugins::default);
-    cx.try_global::<Plugins>().unwrap_or(&EMPTY)
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Settings {
-    use_default: bool,
-    pub(crate) dirs: Vec<PathBuf>,
-    approved: BTreeMap<String, Approval>,
-}
-
-pub(crate) fn read_settings(store: &Store) -> Result<Settings, String> {
-    let use_default = store
-        .setting(SETTING_DEFAULT)
-        .map_err(|e| e.to_string())?
-        .as_deref()
-        != Some("off");
-    let dirs = match store.setting(SETTING_DIRS).map_err(|e| e.to_string())? {
-        Some(text) => serde_json::from_str::<Vec<String>>(&text)
-            .map_err(|e| format!("プラグインのフォルダーの設定を読めませんでした: {e}"))?
-            .into_iter()
-            .map(PathBuf::from)
-            .collect(),
-        None => Vec::new(),
-    };
-    let approved = match store.setting(SETTING_APPROVED).map_err(|e| e.to_string())? {
-        Some(text) => serde_json::from_str(&text)
-            .map_err(|e| format!("プラグインの承認の設定を読めませんでした: {e}"))?,
-        None => BTreeMap::new(),
-    };
-    Ok(Settings {
-        use_default,
-        dirs,
-        approved,
-    })
+    cx.try_global::<Shelved>()
+        .map_or(&EMPTY, |shelved| &shelved.0)
 }
 
 pub fn refresh(cx: &mut App) {
@@ -140,59 +49,11 @@ pub fn refresh(cx: &mut App) {
         return;
     };
     let plugins = load(&shared.0.read(cx).store);
-    cx.set_global(plugins);
-}
-
-pub fn load(store: &Store) -> Plugins {
-    let env = std::env::var_os(ENV_DIRS);
-    match read_settings(store) {
-        Ok(settings) => {
-            let folders = folders(settings.use_default, &settings.dirs, env.as_deref());
-            let mut found = discover(&folders);
-            found.plugins.retain(|pack| {
-                for style in &pack.manifest.styles {
-                    if let Err(error) = malakt_core::clock_style::Paint::default().apply(&style.css)
-                    {
-                        found.problems.push(malakt_plugins::Problem {
-                            path: pack.dir.clone(),
-                            text: format!("{}: {error}", style.title),
-                        });
-                        return false;
-                    }
-                }
-                true
-            });
-            Plugins {
-                found,
-                folders,
-                approved: settings.approved,
-                error: None,
-            }
-        }
-        Err(error) => Plugins {
-            error: Some(error),
-            ..Default::default()
-        },
-    }
+    cx.set_global(Shelved(plugins));
 }
 
 pub fn mcp_tools(store: &Store) -> Vec<Value> {
-    let plugins = load(store);
-    plugins
-        .found
-        .plugins
-        .iter()
-        .filter(|p| plugins.state(p) == State::On)
-        .flat_map(|p| {
-            p.manifest.tools.iter().map(move |t| {
-                json!({
-                    "name": malakt_plugins::tool_name(&p.manifest.id, &t.name),
-                    "description": format!("プラグイン「{}」のツール。{}", p.manifest.name, t.description),
-                    "inputSchema": t.input,
-                })
-            })
-        })
-        .collect()
+    load(store).tools().iter().map(OfferedTool::mcp).collect()
 }
 
 pub enum McpRefused {
@@ -206,30 +67,21 @@ pub fn mcp_call(
     args: &Value,
     read_only: bool,
 ) -> Option<Result<String, McpRefused>> {
-    let (plugin_id, tool) = malakt_plugins::split_tool_name(name)?;
+    malakt_plugins::split_tool_name(name)?;
     let plugins = load(store);
     let failed = |text: String| Some(Err(McpRefused::Failed(text)));
-    let Some(found) = plugins.plugin(plugin_id) else {
+    let Some((found, tool)) = plugins.tool(name) else {
         return failed(format!("{name} というツールはありません"));
     };
-    if !found.manifest.tools.iter().any(|t| t.name == tool) {
-        return failed(format!("{name} というツールはありません"));
-    }
-    let plugin_name = found.manifest.name.clone();
-    let approved = match plugins.state(found) {
-        State::On => plugins.approved[plugin_id].hash.clone(),
-        State::Off => return failed(format!("プラグイン「{plugin_name}」は無効です")),
-        State::Changed => {
-            return failed(format!(
-                "プラグイン「{plugin_name}」のファイルが、有効にしたあとで変わりました。設定の「プラグイン」でもう一度有効にしてください"
-            ))
-        }
+    let approved = match plugins.approved_hash(found) {
+        Ok(hash) => hash,
+        Err(error) => return failed(error),
     };
     let permissions = found.manifest.permissions.clone();
     if read_only && permissions.contains(&Permission::Write) {
         return Some(Err(McpRefused::ReadOnly));
     }
-    let settings = match crate::plugin_views::values(store, found) {
+    let settings = match values(store, found) {
         Ok(settings) => settings,
         Err(error) => return failed(error),
     };
@@ -277,25 +129,6 @@ pub(crate) fn run_in(
     })
 }
 
-pub(crate) fn save_dirs(store: &mut Store, dirs: &[PathBuf]) -> malakt_core::Result<()> {
-    let list: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
-    let text =
-        serde_json::to_string(&list).map_err(|e| malakt_core::Error::Invalid(e.to_string()))?;
-    store.set_setting(SETTING_DIRS, (!list.is_empty()).then_some(text.as_str()))
-}
-
-pub(crate) fn save_approved(
-    store: &mut Store,
-    approved: &BTreeMap<String, Approval>,
-) -> malakt_core::Result<()> {
-    let text =
-        serde_json::to_string(approved).map_err(|e| malakt_core::Error::Invalid(e.to_string()))?;
-    store.set_setting(
-        SETTING_APPROVED,
-        (!approved.is_empty()).then_some(text.as_str()),
-    )
-}
-
 fn allowed_call(tool: &str, args: &Value, permissions: &[Permission]) -> Result<(), String> {
     allowed(tool, permissions)?;
     if tools::reads_image_file(tool, args) {
@@ -325,14 +158,6 @@ pub fn allowed(tool: &str, permissions: &[Permission]) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-pub(crate) fn approval(plugin: &Found) -> Approval {
-    let permissions = plugin.manifest.permissions.iter();
-    Approval {
-        hash: plugin.hash.clone(),
-        permissions: permissions.map(|p| p.code().to_owned()).collect(),
-    }
 }
 
 const POLL: std::time::Duration = std::time::Duration::from_millis(5);
@@ -411,7 +236,7 @@ impl MainView {
         }
         let name = plugin.manifest.name.clone();
         let mut approved = plugins.approved.clone();
-        approved.insert(id, approval(plugin));
+        approved.insert(id, Approval::of(plugin));
         if self.write(cx, |s| save_approved(s, &approved)).is_some() {
             self.plugin_approving = None;
             self.sub_modal = None;
@@ -566,15 +391,7 @@ impl MainView {
             .ok_or_else(|| format!("プラグイン {plugin_id} が見つかりません"))?
             .clone();
         let name = plugin.manifest.name.clone();
-        let approved = match plugins.state(&plugin) {
-            State::On => plugins.approved[plugin_id].hash.clone(),
-            State::Off => return Err(format!("プラグイン「{name}」は無効です")),
-            State::Changed => {
-                return Err(format!(
-                    "プラグイン「{name}」のファイルが、有効にしたあとで変わりました。設定の「プラグイン」でもう一度有効にしてください"
-                ))
-            }
-        };
+        let approved = plugins.approved_hash(&plugin)?;
         let mut permissions = plugin.manifest.permissions.clone();
         if read_only {
             permissions.retain(|p| *p == Permission::Read);
@@ -635,7 +452,7 @@ impl MainView {
         let plugin = get(cx)
             .plugin(plugin_id)
             .ok_or_else(|| format!("プラグイン {plugin_id} が見つかりません"))?;
-        crate::plugin_views::values(&self.db.read(cx).store, plugin)
+        values(&self.db.read(cx).store, plugin)
     }
 
     pub fn start_plugin_command(
@@ -780,57 +597,14 @@ impl MainView {
         refresh(cx);
         let plugins = get(cx);
         let store = &self.db.read(cx).store;
-        let list: Vec<Value> = plugins
-            .found
-            .plugins
-            .iter()
-            .map(|p| {
-                let m = &p.manifest;
-                let values = crate::plugin_views::values(store, p)
-                    .unwrap_or_else(|error| json!({"error": error}));
-                json!({
-                    "id": m.id,
-                    "name": m.name,
-                    "version": m.version,
-                    "description": m.description,
-                    "dir": p.dir.display().to_string(),
-                    "state": plugins.state(p).code(),
-                    "permissions": m.permissions.iter().map(|p| p.code()).collect::<Vec<_>>(),
-                    "commands": m.commands.iter().map(|c| json!({
-                        "id": c.id,
-                        "title": c.title,
-                        "on": match c.on { Place::Task => "task", Place::Workspace => "workspace" },
-                    })).collect::<Vec<_>>(),
-                    "settings": m.settings.iter().map(|s| json!({
-                        "id": s.id,
-                        "title": s.title,
-                        "type": match s.kind {
-                            malakt_plugins::SettingKind::Text => "text",
-                            malakt_plugins::SettingKind::Toggle => "toggle",
-                            malakt_plugins::SettingKind::Select => "select",
-                        },
-                        "options": s.options,
-                        "value": values.get(&s.id),
-                    })).collect::<Vec<_>>(),
-                    "fields": m.fields.iter().map(|f| json!({"id": f.id, "title": f.title})).collect::<Vec<_>>(),
-                    "columns": m.columns.iter().map(|c| json!({"id": c.id, "title": c.title})).collect::<Vec<_>>(),
-                    "tools": m.tools.iter().map(|t| malakt_plugins::tool_name(&m.id, &t.name)).collect::<Vec<_>>(),
-                })
-            })
-            .collect();
-        json!({
-            "plugins": list,
-            "styles":crate::studio::choices(false,cx).into_iter().map(|(id,title)|json!({"id":id,"title":title})).collect::<Vec<_>>(),
-            "sounds":crate::studio::choices(true,cx).into_iter().map(|(id,title)|json!({"id":id,"title":title})).collect::<Vec<_>>(),
-            "folders": plugins.folders.iter().map(|f| json!({
-                "path": f.path.display().to_string(),
-                "from": source_code(f.from),
-            })).collect::<Vec<_>>(),
-            "problems": plugins.found.problems.iter().map(|p| json!({
-                "path": p.path.display().to_string(),
-                "text": p.text,
-            })).collect::<Vec<_>>(),
-        })
+        let mut listed = plugins.listed(store);
+        for (key, sound) in [("styles", false), ("sounds", true)] {
+            let choices = crate::studio::choices(sound, cx).into_iter();
+            listed[key] = choices
+                .map(|(id, title)| json!({"id": id, "title": title}))
+                .collect();
+        }
+        listed
     }
 
     pub(crate) fn ai_plugin_tool(
@@ -1095,16 +869,11 @@ impl MainView {
         let theme = cx.theme().clone();
         let plugins = get(cx);
         let use_default = plugins.folders.iter().any(|f| f.from == Source::Default);
-        let mut shown: Vec<Folder> = Vec::new();
-        if !use_default {
-            if let Some(path) = malakt_plugins::default_dir() {
-                shown.push(Folder {
-                    path,
-                    from: Source::Default,
-                });
-            }
-        }
-        shown.extend(plugins.folders.iter().cloned());
+        let mut shown: Vec<Folder> = plugins
+            .shown_folders()
+            .into_iter()
+            .map(|(f, _)| f)
+            .collect();
         shown.sort_by_key(|f| f.from != Source::Default);
         let mut list = col().gap_1();
         for (ix, folder) in shown.into_iter().enumerate() {
@@ -1315,14 +1084,6 @@ impl MainView {
     }
 }
 
-pub(crate) fn source_code(from: Source) -> &'static str {
-    match from {
-        Source::Default => "default",
-        Source::Setting => "setting",
-        Source::Env => "env",
-    }
-}
-
 pub(crate) fn menu_items(
     mut menu: PopupMenu,
     commands: &[(String, String, String)],
@@ -1388,50 +1149,24 @@ pub fn run_from_ai(
 }
 
 pub fn tool_defs(cx: &App) -> Vec<malakt_ai::wire::ToolDef> {
-    let plugins = get(cx);
-    plugins
-        .found
-        .plugins
-        .iter()
-        .filter(|p| plugins.state(p) == State::On)
-        .flat_map(|p| {
-            p.manifest
-                .tools
-                .iter()
-                .map(move |t| malakt_ai::wire::ToolDef {
-                    name: malakt_plugins::tool_name(&p.manifest.id, &t.name).into(),
-                    description: format!(
-                        "プラグイン「{}」のツール。{}",
-                        p.manifest.name, t.description
-                    )
-                    .into(),
-                    schema: t.input.clone(),
-                })
+    let tools = get(cx).tools().into_iter();
+    tools
+        .map(|t| malakt_ai::wire::ToolDef {
+            name: t.name.into(),
+            description: t.description.into(),
+            schema: t.input,
         })
         .collect()
 }
 
 pub fn plugin_tool(name: &str, cx: &App) -> Option<(String, String, bool)> {
-    let (plugin, tool) = malakt_plugins::split_tool_name(name)?;
-    let found = get(cx).plugin(plugin)?;
-    found
-        .manifest
-        .tools
-        .iter()
-        .any(|t| t.name == tool)
-        .then(|| {
-            (
-                plugin.to_owned(),
-                tool.to_owned(),
-                !found.manifest.permissions.contains(&Permission::Write),
-            )
-        })
+    let (found, tool) = get(cx).tool(name)?;
+    let m = &found.manifest;
+    Some((m.id.clone(), tool, !m.allows(Permission::Write)))
 }
 
 pub fn tool_summary(name: &str, cx: &App) -> Option<String> {
-    let (plugin, tool, _) = plugin_tool(name, cx)?;
-    let found = get(cx).plugin(&plugin)?;
-    Some(format!("プラグイン「{}」: {tool}", found.manifest.name))
+    get(cx).tool_label(name)
 }
 
 pub fn run_tool_from_ai(
@@ -1460,16 +1195,9 @@ pub fn outcome_json(outcome: &Outcome) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-    use std::path::PathBuf;
-
-    use malakt_core::Store;
     use malakt_plugins::Permission;
 
-    use super::{
-        allowed, allowed_call, read_settings, save_approved, save_dirs, Approval, Settings,
-        SETTING_APPROVED, SETTING_DEFAULT, SETTING_DIRS,
-    };
+    use super::{allowed, allowed_call};
 
     #[test]
     fn plugins_call_only_the_tools_their_permissions_allow() {
@@ -1511,38 +1239,5 @@ mod tests {
         )
         .unwrap_err()
         .contains("プラグインからはできません"));
-    }
-
-    #[test]
-    fn settings_are_read_back() {
-        let mut store = Store::open_in_memory().unwrap();
-        assert_eq!(
-            read_settings(&store).unwrap(),
-            Settings {
-                use_default: true,
-                ..Default::default()
-            }
-        );
-        let mut approved = BTreeMap::new();
-        approved.insert(
-            "a".to_owned(),
-            Approval {
-                hash: "h".into(),
-                permissions: vec!["read".into()],
-            },
-        );
-        save_approved(&mut store, &approved).unwrap();
-        save_dirs(&mut store, &[PathBuf::from("/p"), PathBuf::from("/憶して")]).unwrap();
-        store.set_setting(SETTING_DEFAULT, Some("off")).unwrap();
-        let read = read_settings(&store).unwrap();
-        assert!(!read.use_default);
-        assert_eq!(read.dirs, [PathBuf::from("/p"), PathBuf::from("/憶して")]);
-        assert_eq!(read.approved, approved);
-        save_dirs(&mut store, &[]).unwrap();
-        save_approved(&mut store, &BTreeMap::new()).unwrap();
-        assert_eq!(store.setting(SETTING_DIRS).unwrap(), None);
-        assert_eq!(store.setting(SETTING_APPROVED).unwrap(), None);
-        store.set_setting(SETTING_DIRS, Some("{")).unwrap();
-        assert!(read_settings(&store).unwrap_err().contains("フォルダー"));
     }
 }

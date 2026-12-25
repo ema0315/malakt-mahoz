@@ -1,20 +1,23 @@
 use super::{invalid, Form, Result, Store, Value, Values};
 use crate::screen::look::scene_named;
 use malakt_core::appearance::{fonts_text, parse_fonts, scene_colors, Theme, STOCK_FONT, THEMES};
+use malakt_core::palette::Color;
+use malakt_core::settings::{self, Density, Feel, Mode, TextZoom, BLUR, CLEAR, COLORS};
+use malakt_core::themes::{Look, Preset, Scene};
 use serde_json::json;
 
 const KEYS: [&str; 8] = [
-    "scene",
-    "scene.clear",
-    "scene.blur",
-    "color.accent",
-    "color.background.light",
-    "color.background.dark",
-    "feel",
-    "panels.float",
+    settings::SCENE,
+    CLEAR.key,
+    BLUR.key,
+    COLORS[0].1,
+    COLORS[1].1,
+    COLORS[2].1,
+    settings::FEEL,
+    settings::FLOAT.key,
 ];
 
-fn settings(t: &Theme) -> Values {
+fn themed(t: &Theme) -> Values {
     let mut colors = Values::new();
     for (key, value) in [
         ("scene", t.scene),
@@ -45,7 +48,7 @@ fn read(s: &Store) -> Result<Values> {
 
 fn selected(current: &Values) -> Option<&'static Theme> {
     THEMES.iter().find(|theme| {
-        let expected = settings(theme);
+        let expected = themed(theme);
         KEYS.iter().all(|&key| {
             (theme.scene.is_none() && matches!(key, "scene.clear" | "scene.blur"))
                 || current.get(key) == expected.get(key)
@@ -61,19 +64,14 @@ fn palette(data: &Values) -> Value {
             .map(String::as_str)
             .or_else(|| defaults.map(|c| c[i]))
     };
-    let number = |key: &str, fallback: u8, max| {
-        data.get(key)
-            .and_then(|s| s.parse::<u8>().ok())
-            .unwrap_or(fallback)
-            .min(max)
-    };
+    let number = |row: settings::Percent| row.of(data.get(row.key).map(String::as_str));
     json!({
         "scene":Some(name).filter(|name| scene_named(name)),
         "accent":color("color.accent",0),
         "light":color("color.background.light",1),
         "dark":color("color.background.dark",2),
-        "clear":number("scene.clear",40,70),
-        "blur":number("scene.blur",30,100)
+        "clear":number(CLEAR),
+        "blur":number(BLUR)
     })
 }
 
@@ -94,20 +92,15 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
         ("dusk", "夕暮れ"),
     ];
     form.choice("Scene", value("scene", ""), choices(&scenes));
-    for (key, n, default, max) in [
-        ("Clear", "scene.clear", "40", 70),
-        ("Blur", "scene.blur", "30", 100),
-    ] {
-        form.add(key, value(n, default), "range", vec![json!({"max":max})]);
+    for row in [CLEAR, BLUR] {
+        form.add(
+            row.id,
+            value(row.key, &row.standard.to_string()),
+            "range",
+            vec![json!({"max":row.max})],
+        );
     }
-    for (index, (id, key)) in [
-        ("Accent", "color.accent"),
-        ("Light", "color.background.light"),
-        ("Dark", "color.background.dark"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (index, (id, key)) in COLORS.into_iter().enumerate() {
         let defaults = scenes
             .iter()
             .filter_map(|(scene, _)| {
@@ -119,26 +112,22 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     form.choice(
         "Feel",
         value("feel", ""),
-        choices(&[
-            ("", "標準"),
-            ("glass", "ガラス"),
-            ("crisp", "くっきり"),
-            ("tint", "色づく"),
-        ]),
+        Feel::ALL
+            .map(|feel| super::option(feel.key().unwrap_or_default(), feel.label()))
+            .into(),
     );
     form.choice(
         "TextZoom",
-        s.setting("text.zoom")?.unwrap_or_else(|| "100".into()),
-        [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200]
-            .into_iter()
-            .map(|n| super::option(&n.to_string(), &format!("{n}%")))
-            .collect(),
+        TextZoom::from_key(s.setting(settings::TEXT_ZOOM)?.as_deref()).percent(),
+        TextZoom::LEVELS
+            .map(|n| super::option(&n.to_string(), &TextZoom::new(n).label()))
+            .into(),
     );
-    let layout = if s.setting("list.cards")?.as_deref() == Some("1") {
+    let layout = if settings::CARDS.read(s)? {
         "cards"
-    } else if value("panels.float", "") == "1" {
+    } else if settings::FLOAT.read(s)? {
         "float"
-    } else if s.setting("panel.overlay")?.as_deref() != Some("0") {
+    } else if settings::OVERLAY.read(s)? {
         "overlay"
     } else if s.setting("mobile.columns")?.as_deref() == Some("3") {
         "three"
@@ -162,62 +151,47 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     }
     for t in THEMES {
         options.push(json!({
-            "id":t.id,"name":t.name,"palette":palette(&settings(&t)),
+            "id":t.id,"name":t.name,"palette":palette(&themed(&t)),
             "values":{
             "theme":t.mode.unwrap_or("system"),"density":if t.compact { "compact" } else { "standard" },
             "Scene":t.scene.unwrap_or_default(),"Clear":t.clear.to_string(),"Blur":t.blur.to_string(),
             "Accent":t.accent.unwrap_or_default(),"Light":t.light.unwrap_or_default(),"Dark":t.dark.unwrap_or_default(),
-            "Float":t.scene.is_some().to_string(),"Feel":t.feel.unwrap_or_default(),"Cards":"false",
+            "Font":"","Float":t.scene.is_some().to_string(),"Feel":t.feel.unwrap_or_default(),"Cards":"false",
             "Layouts":if t.scene.is_some(){"float"}else{"overlay"}
             }
         }));
     }
-    let saved = s.setting("presets")?.unwrap_or_else(|| "[]".into());
-    let presets: Vec<Value> =
-        serde_json::from_str(&saved).map_err(|_| invalid("保存したテーマを読めません"))?;
-    for (index, theme) in presets.iter().enumerate() {
-        let get = |key: &str| theme[key].as_str().unwrap_or_default();
-        let field = |key: &str, default: &str| theme[key].as_str().unwrap_or(default).to_owned();
-        let scene = get("scene");
-        if !scene.is_empty() && !scene_named(scene) {
-            continue;
-        }
-        let floating = theme["floating"].as_bool().unwrap_or(false);
-        let cards = theme["cards"].as_bool().unwrap_or(false);
+    for (index, theme) in s.own_themes()?.into_iter().enumerate() {
+        let hex = |color: Option<Color>| color.map(Color::hex).unwrap_or_default();
+        let look = &theme.look;
+        let scene = theme.scene.key().unwrap_or_default();
+        let (accent, light, dark) = (hex(look.accent), hex(look.light), hex(look.dark));
+        let (clear, blur) = (theme.clear.to_string(), theme.blur.to_string());
         let mut data = Values::new();
-        for (key, name) in [
-            ("scene", "scene"),
-            ("color.accent", "accent"),
-            ("color.background.light", "light"),
-            ("color.background.dark", "dark"),
+        for (key, value) in [
+            (settings::SCENE, &scene),
+            (COLORS[0].1, &accent),
+            (COLORS[1].1, &light),
+            (COLORS[2].1, &dark),
+            (CLEAR.key, &clear),
+            (BLUR.key, &blur),
         ] {
-            if !get(name).is_empty() {
-                data.insert(key.into(), get(name).into());
+            if !value.is_empty() {
+                data.insert(key.into(), value.clone());
             }
         }
-        let fonts = match theme["fonts"].as_array() {
-            Some(names) => names
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-            None => vec![get("font").to_owned()],
-        };
-        let clear = theme["clear"].as_u64().unwrap_or(40).min(70).to_string();
-        let blur = theme["blur"].as_u64().unwrap_or(30).min(100).to_string();
-        data.insert("scene.clear".into(), clear.clone());
-        data.insert("scene.blur".into(), blur.clone());
         options.push(json!({
-            "id":format!("saved-{index}"),"name":get("name"),"palette":palette(&data),
-            "values":{"theme":field("mode","system"),"density":field("density","standard"),
-                "Scene":scene,"Clear":clear,"Blur":blur,"Accent":get("accent"),"Dark":get("dark"),"Light":get("light"),
-                "Font":fonts_text(&fonts, STOCK_FONT).unwrap_or_default(),
-                "Float":floating.to_string(),"Cards":cards.to_string(),"Feel":get("feel"),
-                "Layouts":if cards {"cards"} else if floating {"float"} else {"overlay"}}
+            "id":format!("saved-{index}"),"name":theme.name,"palette":palette(&data),
+            "values":{"theme":theme.mode.unwrap_or_default().key(),
+                "density":theme.density.key().unwrap_or("standard"),
+                "Scene":scene,"Clear":clear,"Blur":blur,"Accent":accent,"Dark":dark,"Light":light,
+                "Font":fonts_text(&look.fonts, STOCK_FONT).unwrap_or_default(),
+                "Float":theme.floating.to_string(),"Cards":theme.cards.to_string(),
+                "Feel":theme.feel.key().unwrap_or_default(),
+                "Layouts":if theme.cards {"cards"} else if theme.floating {"float"} else {"overlay"}}
         }));
     }
     form.values.insert("presetName".into(), String::new());
-    form.values.insert("savedThemes".into(), saved);
     form.values
         .insert("appearance".into(), serde_json::to_string(&current)?);
     form.add(
@@ -237,25 +211,24 @@ pub(super) fn save_presets(s: &mut Store, v: &mut Values, old: &Values) -> Resul
     if name.is_empty() && !editing {
         return Ok(());
     }
-    let entries: Vec<Value> = serde_json::from_str(&old["savedThemes"])
-        .map_err(|_| invalid("保存したテーマを読めません"))?;
+    let entries = s.own_themes()?;
     let mut presets = Vec::new();
     let mut changed_names = vec![];
     for (index, mut entry) in entries.into_iter().enumerate() {
         let rename = v.remove(&format!("rename.saved-{index}"));
         if let Some(expected) = v.remove(&format!("remove.saved-{index}")) {
-            if entry["name"] != expected {
+            if entry.name != expected {
                 return Err(invalid("削除するテーマを確認してください"));
             }
             continue;
         }
         if let Some(new_name) = rename {
             let next = new_name.trim();
-            if next.is_empty() || !entry["name"].is_string() {
+            if next.is_empty() {
                 return Err(invalid("テーマの名前を入力してください"));
             }
-            if entry["name"] != next {
-                entry["name"] = json!(next);
+            if entry.name != next {
+                entry.name = next.to_owned();
                 changed_names.push(presets.len());
             }
         }
@@ -266,29 +239,38 @@ pub(super) fn save_presets(s: &mut Store, v: &mut Values, old: &Values) -> Resul
     }
     if !name.is_empty() {
         changed_names.push(presets.len());
-        let text = |id: &str| super::optional(v[id].trim());
-        presets.push(json!({"name":name,"mode":v["theme"],"scene":text("Scene"),"fonts":parse_fonts(&v["Font"]),
-            "accent":text("Accent"),"light":text("Light"),"dark":text("Dark"),"clear":v["Clear"].parse::<u8>().unwrap_or(40),
-            "blur":v["Blur"].parse::<u8>().unwrap_or(30),"density":v["density"],"feel":text("Feel"),
-            "cards":v["Cards"]=="true","floating":v["Float"]=="true"}));
+        let color = |id: &str| Color::parse(&v[id]);
+        presets.push(Preset {
+            name,
+            mode: Some(Mode::from_key(&v["theme"])),
+            scene: Scene::from_key(v["Scene"].trim()),
+            look: Look {
+                fonts: parse_fonts(&v["Font"]),
+                accent: color("Accent"),
+                light: color("Light"),
+                dark: color("Dark"),
+            },
+            clear: CLEAR.of(Some(&v["Clear"])),
+            blur: BLUR.of(Some(&v["Blur"])),
+            cards: v["Cards"] == "true",
+            floating: v["Float"] == "true",
+            density: Density::from_key(Some(&v["density"])),
+            feel: Feel::from_key(Some(v["Feel"].trim())),
+        });
     }
     for index in changed_names {
-        let name = presets[index]["name"].as_str().unwrap_or_default();
+        let name = &presets[index].name;
         if presets
             .iter()
             .enumerate()
-            .any(|(i, p)| i != index && p["name"] == name)
-            || name == "カスタム"
-            || THEMES.iter().any(|t| t.name == name)
+            .any(|(i, p)| i != index && &p.name == name)
         {
             return Err(invalid(
                 "同じ名前のテーマがあります。別の名前で保存してください",
             ));
         }
     }
-    let saved = (!presets.is_empty()).then(|| json!(presets).to_string());
-    s.set_setting("presets", saved.as_deref())?;
-    Ok(())
+    s.set_own_themes(&presets)
 }
 
 pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
@@ -298,20 +280,20 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
             .iter()
             .find(|p| p.id == v["preset"])
             .ok_or_else(|| invalid("テーマを選んでください"))?;
-        let values = settings(theme);
+        let values = themed(theme);
         for key in KEYS {
             s.set_setting(key, values.get(key).map(String::as_str))?;
         }
     }
     for (id, key) in [
-        ("Scene", "scene"),
-        ("Clear", "scene.clear"),
-        ("Blur", "scene.blur"),
-        ("Feel", "feel"),
+        ("Scene", settings::SCENE),
+        ("Clear", CLEAR.key),
+        ("Blur", BLUR.key),
+        ("Feel", settings::FEEL),
         ("Accent", "color.accent"),
         ("Dark", "color.background.dark"),
         ("Light", "color.background.light"),
-        ("TextZoom", "text.zoom"),
+        ("TextZoom", settings::TEXT_ZOOM),
     ] {
         if !changed(id) {
             continue;
@@ -319,10 +301,14 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         let text = v[id].trim();
         let valid = match id {
             "Scene" => text.is_empty() || scene_named(text),
-            "Clear" => text.parse::<u8>().is_ok_and(|n| n <= 70),
-            "Blur" => text.parse::<u8>().is_ok_and(|n| n <= 100),
-            "TextZoom" => text.parse::<u16>().is_ok_and(|n| (50..=200).contains(&n)),
-            "Feel" => matches!(text, "" | "glass" | "crisp" | "tint"),
+            "Clear" => text.parse::<u8>().is_ok_and(|n| n <= CLEAR.max),
+            "Blur" => text.parse::<u8>().is_ok_and(|n| n <= BLUR.max),
+            "TextZoom" => text
+                .parse::<u16>()
+                .is_ok_and(|n| (TextZoom::MIN..=TextZoom::MAX).contains(&n)),
+            "Feel" => Feel::ALL
+                .iter()
+                .any(|feel| feel.key().unwrap_or_default() == text),
             _ => {
                 text.is_empty()
                     || (text.len() == 7
@@ -337,17 +323,17 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
                 _ => "背景と表示の設定を確認してください",
             }));
         }
-        s.set_setting(key, super::optional(text).as_deref())?;
+        let kept = match id {
+            "TextZoom" => TextZoom::from_key(Some(text)).key(),
+            _ => super::optional(text),
+        };
+        s.set_setting(key, kept.as_deref())?;
     }
     if changed("Layouts") {
         let value = v["Layouts"].as_str();
-        s.set_setting(
-            "panel.overlay",
-            matches!(value, "split" | "three").then_some("0"),
-        )?;
+        let beside = matches!(value, "split" | "three");
+        s.set_layout(!beside, value == "cards", value == "float")?;
         s.set_setting("mobile.columns", (value == "three").then_some("3"))?;
-        s.set_setting("list.cards", (value == "cards").then_some("1"))?;
-        s.set_setting("panels.float", (value == "float").then_some("1"))?;
     }
     Ok(())
 }

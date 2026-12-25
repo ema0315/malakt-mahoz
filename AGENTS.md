@@ -4,19 +4,19 @@
 
 ## GitHub Actions は main とスタックだけで動かす
 
-- プルリクエストと、main とスタック以外のブランチでは、ワークフローを起動しない。`on:` に `pull_request` やほかのブランチを足さず、ジョブの `if` で飛ばす形にもしない。ビルドとリントと単体テストは手元のフックで確かめる。
-- `stack-<ID>` に変更が入るたびに、Linux のビルドと単体テストが 1 回走る（`.github/workflows/stack-ci.yml`）。次の変更が入ったら、古い実行は取り消す。リントと OS ごとの確認は main で走る。
+- プルリクエストと、main とスタック以外のブランチでは、ワークフローを起動しない。`on:` に `pull_request` やほかのブランチを足さず、ジョブの `if` で飛ばす形にもしない。単体テストはスタックの CI、リントと e2e は main の CI で確かめる。
+- `stack-<ID>` に変更が入るたびに、Linux のビルドと単体テストが 1 回走る（`.github/workflows/stack-ci.yml`）。`crates/*/tests` はビルドだけを確かめる。次の変更が入ったら、古い実行は取り消す。リントと OS ごとの確認は main で走る。
 - main に入ると、リントと、全部の OS のテスト（`mise run test`。e2e も 1 件 3 秒以上は失敗）と、Android の画面のテストが走る。次のマージが入ったら、走っている途中の実行も取り消し、最新の main だけを走らせる。落ちたら、次のプルリクエストで直す。
 - iPhone のビルドとテスト（`.github/workflows/ios.yml`）は、iPhone 版か共通部分を変えたマージで走る。実行中のものは取り消さず、待ちは最新の 1 件だけ残る。Mac が割り当てられずに打ち切られたジョブは、`.github/workflows/stack.yml` がやり直す。
-- コミットの前と push の前に、書式・clippy・API の定義・単体テストの確認（`.githooks/verify`。`mise run verify` と同じ）がフックで走る。
-- 単体テストは `crates/*/src` の中のテスト、e2e は `crates/*/tests` のテスト。フックは単体テストだけを走らせ（`scripts/unit.mjs`。`mise run unit` と同じ）、前に通ったときから変わっていないクレートは飛ばす。3 秒以上かかったテストは、1 件だけで走らせても 3 秒以上なら失敗にする。
+- コミットの前に、変えた Rust のファイルの書式（`.githooks/format`）と、クレートの本体の `cargo check`（`.githooks/compile`。前の確認から変わった分だけ）がフックで走る。リント・単体テスト・`crates/*/tests` のコンパイルは手元で走らせない。スタックの CI が落ちたら、ほかの作業より先に直す。
+- ビルドのキャッシュは main の CI だけが保存し、スタックの CI は読むだけにする。main のブランチのキャッシュはどのブランチからも戻せる。スタックのブランチで保存した分は、次のスタックから戻せない。スタックの CI にビルドのコマンドを足したら、main の CI の「スタックの CI で使うビルドもキャッシュに入れる」にも足す。
+- キャッシュには外部のクレートと `vendor/` のクレートを残す。`crates/` のクレートは毎回ビルドする。`.github/actions/setup` の `workspaces` は、1 行目が残すクレートを決め、2 行目が `Cargo.lock` をキーに入れる。`vendor/` の中身が変わったクレートは `scripts/vendor-cache.sh` がビルドし直す。`vendor/` の中身は、rust-cache がキーに混ぜる `rust-toolchain` という名前のファイル（`target/vendor-key/`）に書き、変わったら main が新しく保存する。
+- 単体テストは `crates/*/src` の中のテスト、e2e は `crates/*/tests` のテスト。`mise run unit`（`scripts/unit.mjs`）は単体テストだけを走らせ、前に通ったときから変わっていないクレートは飛ばす。3 秒以上かかったテストは、1 件だけで走らせても 3 秒以上なら失敗にする。
 - フックは、アプリを 1 回ビルドすると入る（`crates/app/build.rs` が `core.hooksPath` を `.githooks` にする）。`--no-verify` で飛ばさない。スタックに入れるときの push だけは、`scripts/stack.sh` がフックを走らせない。
 - main やスタックを取り込む（rebase、merge）コミットでは、衝突を直したときも、コミットの前の確認は走らない。
 - テストを消す・`#[ignore]` にする・確かめる中身を弱めて通す、はしない。落ちたら原因を直す。
 - push の前に、このブランチを書き始めたあとで main かスタックに入った行を消していないかも確かめる（`.githooks/main-drops`）。衝突を解くときに、先にマージされた PR の変更を自分の古い形で上書きしないため。止まったら消した行を見直し、わざと消したときだけ `MALAKT_MAIN_DROPS=ok` を付けて push する。
-- push の前に、main の CI の最後の結果も確かめる（`.githooks/main-ci`）。落ちていれば、main 向けのプルリクエストが開いているブランチの push だけを止める。スタック向けは止めない。プルリクエストがまだないブランチは、落ちたジョブを表示して通す。main を直すブランチは `MALAKT_MAIN_CI=ok` を付けて push する。
-- push の前に、Windows 向けの `cargo check` も走る（`.githooks/windows-check`。Linux と macOS では mingw-w64 が要る）。`#[cfg(unix)]` の関数をどの OS でも走るテストから呼ぶような、Windows だけのビルドの失敗を止める。
-- ビルドとリントと単体テストの確認は、確かめ済みのコードでは飛ばす。main と同じコード（docs・ワークフロー・フック・直下の Markdown だけの変更）と、前に通ったコードが当たる。push の前の確認は、この OS と Windows を同時に走らせる。
+- `cargo check` は、main と同じコード（docs・ワークフロー・フック・`crates/*/tests`・直下の Markdown だけの変更）と、前に通ったコードでは飛ばす。ビルドの置き場所は `target/check` で、アプリのビルドとは分ける。
 - `cfg!(windows)`・`cfg(target_os = …)` の分岐を足す・変えたときは、マージのあとに main の CI で全部の OS の結果を見る。OS で変わる既定（`extensions::Support` のような global）は、テストで両方の値を置いて確かめる。
 
 ## プルリクエストはスタックに溜める
@@ -103,7 +103,7 @@ bot・タスク・ワークスペース・会話の一覧・ターミナルは�
 
 - 置き場所（`PaneMode`）を機能の分岐に使わない。使ってよい関数は `crates/app/tests/places.rs` の `ALLOWED` だけで、増やすとそのテストで止まる。
 - bot の会話の操作は `AiPane` のメソッドに 1 つずつ書き（会話の入れ物の違いは `holds_own_chat` だけが見る）、`crates/app/tests/bot_state.rs` の `every_place!` で、別のプロセスのウィンドウを含む 5 か所を確かめる。タスク・ワークスペースは `every_task_place!`（`tests/ui.rs`）、ターミナル・ブラウザは `every_shell_place!`（`tests/term.rs`・`tests/browser.rs`）で、別のプロセスのウィンドウを含む 4 か所を確かめる。
-- 機能を足す・作り直す PR では、どの置き場所でも効くことを確かめるテストを一緒に足す。機能のコードを変えてテストを変えないブランチは、push の前に止まる（`.githooks/features`。機能が変わらない変更だけ `MALAKT_FEATURES=ok`）。
+- 機能を足す・作り直す PR では、どの置き場所でも効くことを確かめるテストを一緒に足す。
 
 ## ドキュメントサイトを置かない
 

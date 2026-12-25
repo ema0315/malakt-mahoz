@@ -40,6 +40,16 @@ pub enum Source {
     Env,
 }
 
+impl Source {
+    pub fn code(self) -> &'static str {
+        match self {
+            Source::Default => "default",
+            Source::Setting => "setting",
+            Source::Env => "env",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
     pub path: PathBuf,
@@ -53,9 +63,43 @@ pub struct Found {
     pub dir: PathBuf,
     pub hash: String,
     pub shadowed: Vec<PathBuf>,
+    pub bundled: Option<&'static [u8]>,
 }
 
+pub const BUNDLED: &str = "bundled";
+
 impl Found {
+    pub fn bundled(toml: &str, wasm: &'static [u8]) -> Result<Found, String> {
+        Ok(Found {
+            manifest: Manifest::parse(toml)?,
+            assets: Assets::new(),
+            dir: PathBuf::new(),
+            hash: BUNDLED.to_owned(),
+            shadowed: Vec::new(),
+            bundled: Some(wasm),
+        })
+    }
+
+    pub fn code(&self, approved: &str) -> Result<Vec<u8>, String> {
+        if self.manifest.is_pack() {
+            return Err("素材のプラグインは実行できません".into());
+        }
+        let (now, wasm) = match self.bundled {
+            Some(wasm) => (self.hash.clone(), wasm.to_vec()),
+            None => {
+                let toml = std::fs::read(self.dir.join(manifest::FILE))
+                    .map_err(|e| format!("{} を読めませんでした: {e}", manifest::FILE))?;
+                let wasm = std::fs::read(self.wasm_path())
+                    .map_err(|e| format!("{} を読めませんでした: {e}", self.manifest.wasm))?;
+                (hash(&toml, &wasm), wasm)
+            }
+        };
+        if now != approved {
+            return Err("有効にしたあとで、プラグインのファイルが変わりました。設定の「プラグイン」でもう一度有効にしてください".into());
+        }
+        Ok(wasm)
+    }
+
     pub fn wasm_path(&self) -> PathBuf {
         self.dir.join(&self.manifest.wasm)
     }
@@ -121,6 +165,7 @@ pub fn discover(folders: &[Folder]) -> Discovery {
                             dir,
                             hash,
                             shadowed: Vec::new(),
+                            bundled: None,
                         });
                     }
                 }
@@ -131,7 +176,7 @@ pub fn discover(folders: &[Folder]) -> Discovery {
     found
 }
 
-type Assets = std::collections::BTreeMap<String, std::sync::Arc<[u8]>>;
+pub type Assets = std::collections::BTreeMap<String, std::sync::Arc<[u8]>>;
 
 fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
     let path = dir.join(manifest::FILE);

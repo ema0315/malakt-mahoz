@@ -1,0 +1,837 @@
+use std::collections::BTreeMap;
+
+use malakt_core::Store;
+
+use super::*;
+use crate::permit;
+use crate::provider::{Endpoint, Wire};
+use crate::talk::{Line, Tools, REACT};
+
+const CHAT: &str = "q7xk2mvp";
+const BOT: &str = "b7m2q";
+const FIRST: &str = "吾輩は猫である。";
+const SECOND: &str = "名前はまだ無い。";
+const THIRD: &str = "どこで生れたか";
+const REPLY: &str = "とんと見当がつかぬ。";
+
+#[derive(Default)]
+struct World {
+    answers: BTreeMap<String, VecDeque<Result<Value, String>>>,
+    sent: Vec<Value>,
+    ran: Vec<String>,
+    halted: Vec<String>,
+    awaits: bool,
+    report: Option<String>,
+    route: Option<Result<&'static str, String>>,
+    unread_link: Option<String>,
+    contexts: Vec<Option<(u64, Vec<u64>)>>,
+}
+
+#[derive(Default, Clone)]
+struct Mock(Arc<(Mutex<World>, Condvar)>);
+
+impl Mock {
+    fn with<T>(&self, act: impl FnOnce(&mut World) -> T) -> T {
+        let done = act(&mut open(&self.0 .0));
+        self.0 .1.notify_all();
+        done
+    }
+
+    fn answers(&self, to: &str, answer: Value) {
+        self.with(|world| {
+            let answers = world.answers.entry(to.to_owned()).or_default();
+            answers.push_back(Ok(answer));
+        });
+    }
+
+    fn fails(&self, to: &str, why: &str) {
+        self.with(|world| {
+            let answers = world.answers.entry(to.to_owned()).or_default();
+            answers.push_back(Err(why.to_owned()));
+        });
+    }
+
+    fn sent(&self) -> Vec<String> {
+        self.with(|world| world.sent.iter().map(Value::to_string).collect())
+    }
+}
+
+fn endpoint() -> Endpoint {
+    Endpoint {
+        wire: Wire::Chat,
+        url: "https://q7xk2mvp.example".into(),
+        headers: Vec::new(),
+        fallbacks: false,
+        prefix_ttl: None,
+        plan: false,
+    }
+}
+
+impl Line for Mock {
+    fn endpoint(&self) -> Result<Endpoint, String> {
+        Ok(endpoint())
+    }
+
+    fn send(&self, _: &Endpoint, body: &Value, write: &dyn Fn(&str)) -> Result<Value, String> {
+        let messages = body["messages"].as_array().unwrap();
+        let last = messages.iter().rev().find(|one| one["role"] == "user");
+        let last = last.unwrap().to_string();
+        self.with(|world| world.sent.push(body.clone()));
+        write("m9z4q");
+        let mut world = open(&self.0 .0);
+        loop {
+            let ready = world
+                .answers
+                .iter_mut()
+                .find(|(to, answers)| last.contains(to.as_str()) && !answers.is_empty());
+            if let Some((_, answers)) = ready {
+                return answers.pop_front().unwrap();
+            }
+            world = self.0 .1.wait(world).unwrap();
+        }
+    }
+
+    fn fresh_artifacts(&self, _: &[Turn]) -> Option<String> {
+        None
+    }
+}
+
+struct Router(Result<&'static str, String>);
+
+impl Line for Router {
+    fn endpoint(&self) -> Result<Endpoint, String> {
+        Ok(endpoint())
+    }
+
+    fn send(&self, _: &Endpoint, _: &Value, _: &dyn Fn(&str)) -> Result<Value, String> {
+        self.0.clone().map(|answer| reply(answer, &[]))
+    }
+
+    fn fresh_artifacts(&self, _: &[Turn]) -> Option<String> {
+        None
+    }
+}
+
+impl Tools for Mock {
+    fn bot(&self) -> String {
+        BOT.into()
+    }
+
+    fn all(&self) -> Vec<ToolDef> {
+        Vec::new()
+    }
+
+    fn permit<'a>(&self, call: &'a ToolCall) -> (permit::Run, permit::Call<'a>) {
+        let asked = permit::Call {
+            name: &call.name,
+            args: &call.args,
+            plugin_reads: None,
+            borrows: false,
+            relayed: false,
+            always: false,
+        };
+        (permit::Run::default(), asked)
+    }
+
+    fn confirm(&self, _: &ToolCall) -> bool {
+        unreachable!()
+    }
+
+    fn run(&self, call: &ToolCall) -> Result<String, String> {
+        self.with(|world| world.ran.push(call.name.clone()));
+        Ok("w5t2hx8b".into())
+    }
+}
+
+impl Host for Mock {
+    fn begin(&self, start: &Start) -> Result<Setup, String> {
+        self.with(|world| world.contexts.push(start.context.clone()));
+        Ok(Setup {
+            model: "q7xk2mvp".into(),
+            effort: Effort::Default,
+            system: "y9fz3wqd".into(),
+            note: String::new(),
+            tools: Vec::new(),
+            plugins: Vec::new(),
+            window: None,
+            media: Media::None,
+            chat_stream: ChatStream::Off,
+            show_writing: true,
+            line: Arc::new(self.clone()),
+            uses: Arc::new(self.clone()),
+        })
+    }
+
+    fn coordinator(&self, _: &str, _: &str) -> Result<Coordinator, String> {
+        let route = self.with(|world| world.route.clone());
+        Ok(Coordinator {
+            model: "k3vn8rtc".into(),
+            line: Arc::new(Router(route.unwrap_or(Ok("CONTINUE")))),
+        })
+    }
+
+    fn read(&self, _: &str, message: &Message) -> Result<Read, String> {
+        Ok(Read {
+            words: message.text.clone(),
+            failed: self
+                .with(|world| world.unread_link.take())
+                .into_iter()
+                .collect(),
+        })
+    }
+
+    fn asker(&self, bot: &str) -> Option<String> {
+        Some(format!("{bot}-name"))
+    }
+
+    fn question(&self, _: &str, call: &ToolCall) -> (String, Option<String>) {
+        (call.name.clone(), Some("p4r6t".into()))
+    }
+
+    fn awaits_agents(&self, _: &str) -> bool {
+        self.with(|world| world.awaits)
+    }
+
+    fn take_report(&self, _: &str, ended: bool) -> Option<String> {
+        self.with(|world| {
+            let report = world.report.take_if(|_| ended)?;
+            world.awaits = false;
+            Some(report)
+        })
+    }
+
+    fn halted(&self, chat: &str) {
+        self.with(|world| world.halted.push(chat.to_owned()));
+    }
+}
+
+fn reply(text: &str, calls: &[(&str, Value)]) -> Value {
+    let calls: Vec<Value> = calls
+        .iter()
+        .enumerate()
+        .map(|(at, (name, args))| {
+            json!({"id": format!("c{at}"), "function": {"name": name, "arguments": args.to_string()}})
+        })
+        .collect();
+    let finish = match calls.is_empty() {
+        true => "stop",
+        false => "tool_calls",
+    };
+    json!({"choices": [{"finish_reason": finish,
+        "message": {"content": text, "tool_calls": calls}}]})
+}
+
+fn rooms() -> (Rooms, Mock, Arc<Mutex<Store>>) {
+    let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+    let mock = Mock::default();
+    let shelf = Shelf::new("q7xk2mvp");
+    let rooms = Rooms::new(store.clone(), shelf, Arc::new(mock.clone()));
+    (rooms, mock, store)
+}
+
+fn message(text: &str) -> Message {
+    Message {
+        text: text.into(),
+        ..Message::default()
+    }
+}
+
+fn say(rooms: &Rooms, text: &str) -> Sent {
+    rooms.say(CHAT, BOT, message(text), None).unwrap()
+}
+
+fn until_in(rooms: &Rooms, chat: &str, is: impl Fn(&ChatState) -> bool) -> ChatState {
+    let mut after = None;
+    loop {
+        let state = rooms.watch(chat, after, Duration::from_secs(2)).unwrap();
+        let state = state.unwrap_or_else(|| panic!("{:?}", rooms.state(chat)));
+        if is(&state) {
+            return state;
+        }
+        after = Some(state.version);
+    }
+}
+
+fn until(rooms: &Rooms, is: impl Fn(&ChatState) -> bool) -> ChatState {
+    until_in(rooms, CHAT, is)
+}
+
+fn thinking(rooms: &Rooms) {
+    say(rooms, FIRST);
+    until(rooms, |state| state.writing == "m9z4q");
+}
+
+fn follow(rooms: &Rooms, text: &str) -> u64 {
+    let id = say(rooms, text).id.unwrap();
+    waits(rooms, id, WaitState::Queued);
+    id
+}
+
+fn wait_of(state: &ChatState, id: u64) -> Option<&RowWait> {
+    let row = state.rows.iter().find(|row| row.id == Some(id));
+    row.and_then(|row| row.wait.as_ref())
+}
+
+fn waits(rooms: &Rooms, id: u64, wait: WaitState) -> ChatState {
+    until(rooms, |state| {
+        wait_of(state, id).is_some_and(|own| own.state == wait)
+    })
+}
+
+fn ended(rooms: &Rooms) -> ChatState {
+    until(rooms, |state| !state.running && rooms.running().is_empty());
+    rooms.state(CHAT).unwrap()
+}
+
+fn texts(state: &ChatState) -> Vec<(&str, &str)> {
+    let rows = state.rows.iter();
+    rows.map(|row| (row.kind, row.text.as_str())).collect()
+}
+
+fn saved(store: &Mutex<Store>, chat: &str) -> Value {
+    chats::load(&open(store), chat).unwrap().unwrap()
+}
+
+#[test]
+fn an_answer_is_watched_while_written_and_saved_when_it_ends() {
+    let (rooms, mock, store) = rooms();
+    let marked = Message {
+        mark: Some("m2c7yd".into()),
+        ..message(FIRST)
+    };
+    let sent = rooms.say(CHAT, BOT, marked, None).unwrap();
+    assert_eq!(sent.state, SentAs::Started);
+    let state = until(&rooms, |state| state.writing == "m9z4q");
+    assert!(state.running);
+    assert_eq!(state.rows[0].mark.as_deref(), Some("m2c7yd"));
+    assert_eq!(state.rows[0].id, sent.id);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    let state = ended(&rooms);
+    assert_eq!(texts(&state), [("user", FIRST), ("bot", REPLY)]);
+    assert_eq!(state.writing, "");
+    let chat = saved(&store, CHAT);
+    assert_eq!(
+        (&chat["bot"], &chat["items"][1]["t"]),
+        (&json!(BOT), &json!(REPLY))
+    );
+    assert_eq!(chat["turns"].as_array().unwrap().len(), 2);
+    let index = chats::index(&open(&store)).unwrap();
+    assert_eq!(
+        (
+            index.chats[0].title.as_str(),
+            index.chats[0].preview.as_str()
+        ),
+        (FIRST, REPLY)
+    );
+}
+
+#[test]
+fn watching_from_the_newest_version_waits_for_a_change() {
+    let (rooms, mock, _) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    let state = ended(&rooms);
+    let after = Some(state.version);
+    assert_eq!(rooms.watch(CHAT, after, Duration::ZERO).unwrap(), None);
+    rooms.react(CHAT, 1, "👍").unwrap();
+    let newer = rooms.watch(CHAT, after, Duration::ZERO).unwrap().unwrap();
+    assert!(newer.version > state.version);
+    assert_eq!(newer.rows[1].reactions, ["👍"]);
+}
+
+#[test]
+fn a_reopened_chat_goes_on_from_what_was_saved() {
+    let (rooms, mock, store) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    let reopened = Rooms::new(store, Shelf::new("q7xk2mvp"), Arc::new(mock.clone()));
+    assert_eq!(
+        texts(&reopened.state(CHAT).unwrap()),
+        [("user", FIRST), ("bot", REPLY)]
+    );
+    mock.answers(SECOND, reply(REPLY, &[]));
+    say(&reopened, SECOND);
+    assert_eq!(ended(&reopened).rows.len(), 4);
+    let last = mock.sent().pop().unwrap();
+    assert!(last.contains(FIRST) && last.contains(REPLY) && last.contains(SECOND));
+}
+
+#[test]
+fn a_chat_changed_elsewhere_is_read_again_before_the_next_message() {
+    let (rooms, mock, store) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    chats::react(&mut open(&store), CHAT, 1, "🎉").unwrap();
+    mock.answers(SECOND, reply(REPLY, &[]));
+    say(&rooms, SECOND);
+    assert_eq!(ended(&rooms).rows[1].reactions, ["🎉"]);
+    assert!(mock.sent().pop().unwrap().contains("🎉"));
+    assert_eq!(saved(&store, CHAT)["notes"], Value::Null);
+}
+
+#[test]
+fn a_follow_up_is_read_right_after_the_tools() {
+    let (rooms, mock, _) = rooms();
+    thinking(&rooms);
+    let id = follow(&rooms, SECOND);
+    let acts = [WaitingAct::Now, WaitingAct::Parallel, WaitingAct::Cancel];
+    assert_eq!(wait_of(&rooms.state(CHAT).unwrap(), id).unwrap().acts, acts);
+    mock.answers(FIRST, reply("", &[("list_tasks", json!({}))]));
+    mock.answers(SECOND, reply(REPLY, &[]));
+    let state = ended(&rooms);
+    let kinds: Vec<_> = state.rows.iter().map(|row| row.kind).collect();
+    assert_eq!(kinds, ["user", "user", "steps", "bot"]);
+    assert_eq!(state.rows[2].steps[0].state, StepState::Done);
+    assert_eq!(wait_of(&state, id), None);
+    let sent = mock.sent();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].contains("w5t2hx8b") && sent[1].contains(SECOND));
+}
+
+#[test]
+fn follow_ups_left_at_the_end_are_answered_one_by_one() {
+    let (rooms, mock, _) = rooms();
+    thinking(&rooms);
+    follow(&rooms, SECOND);
+    follow(&rooms, THIRD);
+    for text in [FIRST, SECOND, THIRD] {
+        mock.answers(text, reply(REPLY, &[]));
+    }
+    let state = ended(&rooms);
+    assert_eq!(state.rows.iter().filter(|row| row.kind == "bot").count(), 3);
+    assert_eq!(mock.sent().len(), 3);
+}
+
+#[test]
+fn steering_an_idle_chat_sends_nothing() {
+    let (rooms, mock, _) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    let sent = rooms.steer(CHAT, message(SECOND), false).unwrap();
+    assert_eq!((sent.state, sent.id), (SentAs::Idle, None));
+    assert_eq!(rooms.state(CHAT).unwrap().rows.len(), 2);
+}
+
+#[test]
+fn stopping_ends_a_silent_answer_and_the_next_message_tells_what_was_not_read() {
+    let (rooms, mock, store) = rooms();
+    thinking(&rooms);
+    let id = follow(&rooms, SECOND);
+    rooms.stop(CHAT);
+    let state = ended(&rooms);
+    assert_eq!(
+        texts(&state),
+        [
+            ("user", FIRST),
+            ("user", SECOND),
+            ("bot", "m9z4q"),
+            ("notice", "中止しました。")
+        ]
+    );
+    assert_eq!(wait_of(&state, id).unwrap().state, WaitState::Unread);
+    assert_eq!(saved(&store, CHAT)["items"][1]["un"], true);
+    assert_eq!(mock.with(|world| world.halted.clone()), [CHAT]);
+    mock.answers(THIRD, reply(REPLY, &[]));
+    say(&rooms, THIRD);
+    let state = ended(&rooms);
+    assert_eq!(wait_of(&state, id), None);
+    let last = mock.sent().pop().unwrap();
+    assert!(last.contains("途中で止めました"));
+    assert!(last.contains(&queue::unread_note(SECOND)));
+}
+
+#[test]
+fn a_stop_word_stops_and_stays_in_the_chat() {
+    let (rooms, _, _) = rooms();
+    thinking(&rooms);
+    let sent = say(&rooms, "ストップ");
+    assert_eq!((sent.state, sent.id), (SentAs::Stopped, None));
+    assert_eq!(texts(&ended(&rooms))[1], ("user", "ストップ"));
+}
+
+#[test]
+fn steering_now_stops_and_answers_the_new_message_before_the_waiting_ones() {
+    let (rooms, mock, _) = rooms();
+    thinking(&rooms);
+    follow(&rooms, SECOND);
+    let sent = rooms.steer(CHAT, message(THIRD), true).unwrap();
+    assert_eq!(sent.state, SentAs::Started);
+    mock.answers(THIRD, reply(REPLY, &[]));
+    mock.answers(SECOND, reply(REPLY, &[]));
+    let state = ended(&rooms);
+    let kinds: Vec<_> = state.rows.iter().map(|row| row.kind).collect();
+    assert_eq!(
+        kinds,
+        ["user", "user", "bot", "notice", "user", "bot", "bot"]
+    );
+    let sent = mock.sent();
+    assert!(sent[1].contains(THIRD) && !sent[1].contains(SECOND));
+    assert!(sent[2].contains(SECOND));
+}
+
+#[test]
+fn a_waiting_message_is_sent_now_or_cancelled() {
+    let (rooms, mock, _) = rooms();
+    thinking(&rooms);
+    let second = follow(&rooms, SECOND);
+    let third = follow(&rooms, THIRD);
+    rooms.waiting(CHAT, second, WaitingAct::Cancel).unwrap();
+    assert!(rooms.waiting(CHAT, second, WaitingAct::Cancel).is_err());
+    rooms.waiting(CHAT, third, WaitingAct::Now).unwrap();
+    mock.answers(THIRD, reply(REPLY, &[]));
+    let state = ended(&rooms);
+    assert_eq!(state.rows[1].kind, "notice");
+    assert_eq!(state.rows.last().unwrap().text, REPLY);
+    assert_eq!(mock.sent().len(), 2);
+}
+
+#[test]
+fn another_request_runs_in_parallel_as_a_thread_and_does_not_wait() {
+    let (rooms, mock, store) = rooms();
+    mock.with(|world| world.route = Some(Ok("NEW")));
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    let state = waits(&rooms, id, WaitState::Parallel);
+    let wait = wait_of(&state, id).unwrap();
+    assert_eq!(
+        (wait.title.as_deref(), wait.done),
+        (Some(SECOND), Some(false))
+    );
+    let branch = wait.chat.clone().unwrap();
+    mock.answers(SECOND, reply(REPLY, &[]));
+    let state = until(&rooms, |state| {
+        wait_of(state, id).unwrap().done == Some(true)
+    });
+    assert!(state.running);
+    let own = rooms.state(&branch).unwrap();
+    assert_eq!(texts(&own), [("user", SECOND), ("bot", REPLY)]);
+    let threads = chats::threads(&open(&store)).unwrap();
+    let of = ThreadOf {
+        chat: CHAT.into(),
+        at: 1,
+    };
+    assert_eq!((&threads[0].id, &threads[0].of), (&branch, &of));
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+}
+
+#[test]
+fn a_parallel_request_of_a_thread_tells_its_result_to_the_thread() {
+    let (rooms, mock, _) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    let of = ThreadOf {
+        chat: CHAT.into(),
+        at: 1,
+    };
+    let thread = "t4hz9w";
+    rooms.say(thread, BOT, message(SECOND), Some(of)).unwrap();
+    until_in(&rooms, thread, |state| !state.writing.is_empty());
+    assert!(mock.sent()[1].contains("スレッドの元の発言"));
+    mock.with(|world| world.route = Some(Ok("NEW")));
+    rooms.say(thread, BOT, message(THIRD), None).unwrap();
+    mock.answers(THIRD, reply("薄暗いじめじめした所", &[]));
+    until_in(&rooms, thread, |_| {
+        rooms
+            .items(thread)
+            .unwrap()
+            .iter()
+            .any(|item| item["k"] == "thread")
+    });
+    mock.answers(SECOND, reply(REPLY, &[]));
+    until_in(&rooms, thread, |state| !state.running);
+    mock.answers("記憶している", reply(REPLY, &[]));
+    rooms
+        .say(thread, BOT, message("記憶している"), None)
+        .unwrap();
+    until_in(&rooms, thread, |state| !state.running);
+    let last = mock.sent().pop().unwrap();
+    assert!(last.contains("並列の別の会話") && last.contains("薄暗いじめじめした所"));
+}
+
+#[test]
+fn a_parallel_request_goes_back_to_the_line_and_leaves_no_chat() {
+    let (rooms, mock, store) = rooms();
+    thinking(&rooms);
+    let id = follow(&rooms, SECOND);
+    rooms.waiting(CHAT, id, WaitingAct::Parallel).unwrap();
+    let state = waits(&rooms, id, WaitState::Parallel);
+    let branch = wait_of(&state, id).unwrap().chat.clone().unwrap();
+    rooms.waiting(CHAT, id, WaitingAct::Back).unwrap();
+    waits(&rooms, id, WaitState::Queued);
+    assert!(rooms.state(&branch).is_err());
+    assert_eq!(mock.with(|world| world.halted.clone()), [branch]);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    mock.answers(SECOND, reply(REPLY, &[]));
+    ended(&rooms);
+    assert!(chats::threads(&open(&store)).unwrap().is_empty());
+}
+
+#[test]
+fn a_message_that_could_not_be_routed_waits_as_a_follow_up() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.route = Some(Err("m9z4q".into())));
+    thinking(&rooms);
+    follow(&rooms, SECOND);
+    rooms.stop(CHAT);
+    ended(&rooms);
+}
+
+#[test]
+fn a_tool_waits_for_the_answer_and_always_is_not_asked_again() {
+    let (rooms, mock, _) = rooms();
+    let delete = || reply("", &[("delete_task", json!({"id": "x5"}))]);
+    mock.answers(FIRST, delete());
+    say(&rooms, FIRST);
+    let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    assert_eq!(
+        (ask.tool.as_str(), ask.pc.as_deref()),
+        ("delete_task", Some("p4r6t"))
+    );
+    rooms.decide(CHAT, ask.id, Decision::Deny).unwrap();
+    assert!(rooms.decide(CHAT, ask.id, Decision::Allow).is_err());
+    let state = until(&rooms, |state| {
+        state.rows.last().unwrap().kind == "steps" && state.ask.is_none()
+    });
+    assert!(mock.with(|world| world.ran.is_empty()));
+    assert_eq!(state.rows[1].steps.len(), 1);
+    mock.answers(FIRST, delete());
+    let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    rooms.decide(CHAT, ask.id, Decision::Always).unwrap();
+    mock.answers(FIRST, delete());
+    mock.answers(FIRST, reply(REPLY, &[]));
+    let state = ended(&rooms);
+    let steps: Vec<_> = state.rows[1].steps.iter().map(|step| step.state).collect();
+    assert_eq!(steps, [StepState::Denied, StepState::Done, StepState::Done]);
+    assert_eq!(mock.with(|world| world.ran.len()), 2);
+}
+
+#[test]
+fn a_parallel_request_asks_on_the_chat_it_came_from() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.route = Some(Ok("NEW")));
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    let state = waits(&rooms, id, WaitState::Parallel);
+    let branch = wait_of(&state, id).unwrap().chat.clone().unwrap();
+    let delete = || reply("", &[("delete_task", json!({"id": "x5"}))]);
+    mock.answers(SECOND, delete());
+    let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    assert_eq!(ask.text, "b7m2q-name: delete_task");
+    assert_eq!(rooms.state(&branch).unwrap().ask, None);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    let state = until(&rooms, |state| !state.running);
+    assert_eq!(state.ask.unwrap().id, ask.id);
+    rooms.decide(CHAT, ask.id, Decision::Always).unwrap();
+    mock.answers(SECOND, delete());
+    mock.answers(SECOND, reply(REPLY, &[]));
+    let state = until(&rooms, |state| {
+        wait_of(state, id).unwrap().done == Some(true)
+    });
+    assert_eq!(state.ask, None);
+    assert_eq!(mock.with(|world| world.ran.len()), 2);
+}
+
+#[test]
+fn a_parallel_request_put_back_takes_away_its_question() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.route = Some(Ok("NEW")));
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    waits(&rooms, id, WaitState::Parallel);
+    mock.answers(SECOND, reply("", &[("delete_task", json!({"id": "x5"}))]));
+    until(&rooms, |state| state.ask.is_some());
+    rooms.waiting(CHAT, id, WaitingAct::Back).unwrap();
+    until(&rooms, |state| state.ask.is_none());
+    assert!(mock.with(|world| world.ran.is_empty()));
+    rooms.stop(CHAT);
+}
+
+#[test]
+fn a_link_that_could_not_be_read_is_shown_and_the_answer_goes_on() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.unread_link = Some("z8c1r".into()));
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    assert_eq!(
+        texts(&ended(&rooms)),
+        [("user", FIRST), ("error", "z8c1r"), ("bot", REPLY)]
+    );
+}
+
+#[test]
+fn the_next_answer_begins_with_the_size_of_the_context() {
+    let (rooms, mock, _) = rooms();
+    for text in [FIRST, SECOND] {
+        mock.answers(text, reply(REPLY, &[]));
+        say(&rooms, text);
+        ended(&rooms);
+    }
+    let used = rooms.0.rooms.lock().unwrap()[CHAT].context.clone();
+    let begun = mock.with(|world| world.contexts.clone());
+    assert_eq!(begun[0], None);
+    assert!(begun[1].is_some() && used.is_some());
+}
+
+#[test]
+fn stopping_takes_away_the_question() {
+    let (rooms, mock, _) = rooms();
+    mock.answers(FIRST, reply("", &[("delete_task", json!({"id": "x5"}))]));
+    say(&rooms, FIRST);
+    until(&rooms, |state| state.ask.is_some());
+    rooms.stop(CHAT);
+    let state = ended(&rooms);
+    assert_eq!(state.ask, None);
+    assert_eq!(state.rows[1].steps[0].state, StepState::Failed);
+    assert!(mock.with(|world| world.ran.is_empty()));
+}
+
+#[test]
+fn an_answer_waits_for_the_agents_and_reads_what_comes_first() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.awaits = true);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    until(&rooms, |state| state.rows.len() == 2);
+    mock.answers(SECOND, reply(REPLY, &[]));
+    let sent = loop {
+        let awaiting = open(&rooms.0.rooms)[CHAT].doing() == Bot::AwaitingAgents;
+        if awaiting {
+            break say(&rooms, SECOND);
+        }
+        std::thread::yield_now();
+    };
+    assert_eq!(sent.state, SentAs::Queued);
+    until(&rooms, |state| state.rows.len() == 4);
+    mock.answers("w8k3n", reply(REPLY, &[]));
+    mock.with(|world| world.report = Some("w8k3n".into()));
+    rooms.poke();
+    assert_eq!(ended(&rooms).rows.len(), 5);
+    assert_eq!(mock.sent().len(), 3);
+}
+
+#[test]
+fn a_failed_answer_is_shown_and_the_chat_can_go_on() {
+    let (rooms, mock, store) = rooms();
+    mock.fails(FIRST, "m9z4q\ny9fz3wqd");
+    say(&rooms, FIRST);
+    let state = ended(&rooms);
+    assert_eq!(texts(&state).last(), Some(&("error", "m9z4q")));
+    assert_eq!(saved(&store, CHAT)["items"][2]["k"], "error");
+    mock.answers(SECOND, reply(REPLY, &[]));
+    say(&rooms, SECOND);
+    assert_eq!(texts(&ended(&rooms)).last(), Some(&("bot", REPLY)));
+}
+
+#[test]
+fn a_rewritten_message_is_answered_again() {
+    let (rooms, mock, store) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    mock.answers(SECOND, reply(REPLY, &[]));
+    rooms.edit(CHAT, 0, SECOND).unwrap();
+    let state = ended(&rooms);
+    let rows = [("user", SECOND), ("bot", REPLY), ("bot", REPLY)];
+    assert_eq!(texts(&state), rows);
+    assert!(mock.sent()[1].contains("書き直したものです"));
+    assert_eq!(saved(&store, CHAT)["items"][0]["ed"], true);
+}
+
+#[test]
+fn a_waiting_message_is_read_as_rewritten() {
+    let (rooms, mock, _) = rooms();
+    thinking(&rooms);
+    follow(&rooms, SECOND);
+    rooms.edit(CHAT, 1, THIRD).unwrap();
+    mock.answers(FIRST, reply(REPLY, &[]));
+    mock.answers(THIRD, reply(REPLY, &[]));
+    ended(&rooms);
+    assert!(!mock.sent()[1].contains(SECOND));
+}
+
+#[test]
+fn reactions_are_told_when_the_screen_asks_for_an_answer() {
+    let (rooms, mock, _) = rooms();
+    say(&rooms, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    assert!(!rooms.answer_reactions(CHAT, "").unwrap());
+    rooms.react(CHAT, 1, "🤔").unwrap();
+    mock.answers("リアクションの知らせ", reply(REPLY, &[]));
+    assert!(rooms.answer_reactions(CHAT, "").unwrap());
+    assert_eq!(ended(&rooms).rows.len(), 3);
+    assert!(mock.sent()[1].contains("🤔"));
+    assert!(!rooms.answer_reactions(CHAT, "").unwrap());
+}
+
+#[test]
+fn the_bot_reacts_to_the_message_it_read() {
+    let (rooms, mock, _) = rooms();
+    mock.answers(FIRST, reply("", &[(REACT, json!({"emoji": "👍"}))]));
+    say(&rooms, FIRST);
+    let state = ended(&rooms);
+    assert_eq!(state.rows.len(), 1);
+    assert_eq!(state.rows[0].bot_reactions, ["👍"]);
+}
+
+#[test]
+fn a_deleted_chat_does_not_come_back_when_its_answer_ends() {
+    let (rooms, _, store) = rooms();
+    thinking(&rooms);
+    rooms.delete_chat(CHAT).unwrap();
+    assert!(rooms.running().is_empty());
+    assert!(rooms.state(CHAT).is_err());
+    assert_eq!(chats::load(&open(&store), CHAT).unwrap(), None);
+    assert!(chats::index(&open(&store)).unwrap().chats.is_empty());
+}
+
+#[test]
+fn the_states_are_written_as_the_api_defines_them() {
+    let (rooms, mock, _) = rooms();
+    let file = FilePart {
+        name: "m2c7yd.png".into(),
+        mime: "image/png".into(),
+        kind: crate::files::Kind::Image,
+        size: 7,
+        hash: "k3vn8rtc".into(),
+        path: "q7xk2mvp/m2c7yd.png".into(),
+        data: None,
+        text: None,
+        note: None,
+    };
+    let with_file = Message {
+        files: vec![file],
+        ..message(FIRST)
+    };
+    mock.answers(FIRST, reply(REPLY, &[]));
+    rooms.say(CHAT, BOT, with_file, None).unwrap();
+    let state = serde_json::to_value(ended(&rooms)).unwrap();
+    let file = json!({"name": "m2c7yd.png", "path": "q7xk2mvp/m2c7yd.png", "hash": "k3vn8rtc",
+        "mime": "image/png", "kind": "image", "size": 7});
+    assert_eq!(
+        state["rows"][0],
+        json!({"kind": "user", "at": 1, "text": FIRST, "id": 1, "files": [file]})
+    );
+    assert_eq!(
+        state["rows"][1],
+        json!({"kind": "bot", "at": 2, "text": REPLY})
+    );
+    assert_eq!(
+        (&state["running"], &state["ask"]),
+        (&json!(false), &Value::Null)
+    );
+    assert_eq!(
+        json!([
+            SentAs::Idle,
+            WaitingAct::Now,
+            WaitState::Unread,
+            Decision::Always
+        ]),
+        json!(["idle", "now", "unread", "always"])
+    );
+}
