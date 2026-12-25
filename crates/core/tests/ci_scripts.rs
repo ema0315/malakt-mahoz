@@ -456,14 +456,19 @@ fn every_merge_into_the_stack_builds_and_tests_once_on_linux() {
     assert!(workflow.contains("  cancel-in-progress: true\n"));
     assert_eq!(workflow.matches("runs-on: ").count(), 1);
     assert!(workflow.contains("    runs-on: ubuntu-latest\n"));
-    for run in [
-        "cargo build --workspace --locked",
-        "cargo check -p malakt-mobile --locked",
-        "cargo test --workspace --locked --no-run",
-        "cargo test --workspace --locked --no-fail-fast --lib --bins",
-    ] {
-        assert!(workflow.contains(&format!("      - run: {run}\n")), "{run}");
-    }
+    let runs: Vec<_> = workflow
+        .lines()
+        .filter_map(|line| line.strip_prefix("      - run: "))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            "cargo test --workspace --locked --no-run",
+            "cargo test --workspace --locked --no-fail-fast --lib --bins",
+            "cargo build --workspace --locked",
+            "cargo check -p malakt-mobile --locked",
+        ]
+    );
 }
 
 #[test]
