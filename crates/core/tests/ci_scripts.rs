@@ -253,6 +253,12 @@ fn main_is_not_released_when_a_ci_did_not_pass() {
             "release=false\n"
         );
     }
+}
+
+#[test]
+fn main_is_not_released_before_its_newest_commit_is_tested() {
+    let (release, phone) = tested_on_phones();
+    release.commit("crates/app/w8pz", "w8pz");
     assert_eq!(
         release.decide("on", [&phone, &phone, &phone]),
         "release=false\n"
