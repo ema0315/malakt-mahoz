@@ -448,7 +448,8 @@ pub fn read<R>(cx: &mut TestAppContext, f: impl FnOnce(&Session) -> R) -> R {
 }
 
 pub fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
-    for _ in 0..7500 {
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(15) {
         cx.run_until_parked();
         if read(cx, &f) {
             return;

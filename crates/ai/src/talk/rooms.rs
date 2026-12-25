@@ -179,6 +179,7 @@ struct Run {
     since: i64,
     stopping: bool,
     awaiting: bool,
+    behind: Option<String>,
 }
 
 struct Asked {
@@ -743,6 +744,7 @@ impl Inner {
             since: now_ms(),
             stopping: false,
             awaiting: false,
+            behind: None,
         });
         room.workspace.clone_from(&lead.message.workspace);
         room.place.clone_from(&lead.message.place);
@@ -1238,11 +1240,22 @@ impl Rooms {
         Ok(())
     }
 
+    pub fn delete_chat_only(&self, chat: &str) -> Result<(), String> {
+        let mut rooms = open(&self.0.rooms);
+        let ids = self.delete_saved(chat)?;
+        for room in rooms.values_mut() {
+            let gone = |of: &mut ThreadOf| ids.contains(&of.chat);
+            if room.thread.take_if(gone).is_some() {
+                self.0.touched(room);
+            }
+        }
+        self.end_rooms(&mut rooms, ids);
+        Ok(())
+    }
+
     pub fn delete_chat(&self, chat: &str) -> Result<(), String> {
         let mut rooms = open(&self.0.rooms);
-        let gone = self.0.store.delete(chat)?;
-        let mut ids: Vec<String> = gone.into_iter().map(|thread| thread.id).collect();
-        ids.push(chat.to_owned());
+        let mut ids = self.delete_saved(chat)?;
         let mut at = 0;
         while let Some(gone) = ids.get(at).cloned() {
             let branches = rooms.iter().filter(|(id, room)| {
@@ -1253,6 +1266,18 @@ impl Rooms {
             ids.extend(branches);
             at += 1;
         }
+        self.end_rooms(&mut rooms, ids);
+        Ok(())
+    }
+
+    fn delete_saved(&self, chat: &str) -> Result<Vec<String>, String> {
+        let gone = self.0.store.delete(chat)?;
+        let mut ids: Vec<String> = gone.into_iter().map(|thread| thread.id).collect();
+        ids.push(chat.to_owned());
+        Ok(ids)
+    }
+
+    fn end_rooms(&self, rooms: &mut All, mut ids: Vec<String>) {
         ids.retain(|id| match rooms.remove(id) {
             Some(mut room) => {
                 room.halt();
@@ -1264,7 +1289,6 @@ impl Rooms {
             self.0.host.halted(&id);
         }
         self.0.wake.notify_all();
-        Ok(())
     }
 
     pub fn leave(&self, chat: &str) {
