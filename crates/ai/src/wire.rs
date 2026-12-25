@@ -167,7 +167,7 @@ pub const CONTINUE: &str = "（アプリから: 今の返事は、1 回の返事
 static OUTPUT_CAPS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
     std::sync::LazyLock::new(Default::default);
 
-fn output_cap(model: &str) -> u64 {
+pub fn output_cap(model: &str) -> u64 {
     let caps = OUTPUT_CAPS.lock().unwrap_or_else(|e| e.into_inner());
     caps.get(model).copied().unwrap_or(MAX_TOKENS)
 }

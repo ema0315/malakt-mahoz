@@ -440,8 +440,9 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                 terminal(frame, inner, &tab.terminal, on);
             }
         }
-        Some(Pane::Settings { at, editor }) => {
-            rows = settings(app, frame, padded, *at, editor.as_ref(), on);
+        Some(Pane::Settings { at, bot, editor }) => {
+            let editing = bot.as_deref().filter(|_| editor.is_some());
+            rows = settings(app, frame, padded, *at, (editor.as_ref(), editing), on);
         }
         None => {}
     }
@@ -928,7 +929,7 @@ fn settings(
     frame: &mut Frame,
     area: Rect,
     at: usize,
-    editor: Option<&Editor>,
+    (editor, editing): (Option<&Editor>, Option<&str>),
     on: bool,
 ) -> Vec<(Rect, usize)> {
     put(
@@ -960,11 +961,11 @@ fn settings(
             None => {
                 let asking = *key == crate::head::SETTING && app.choosing_head;
                 let color = if asking { GOLD } else { MUTED };
-                let shown = match (*key, app.ai_bot()) {
+                let shown = match (*key, app.ai_bot(editing)) {
                     ("ai.provider" | "ai.model", Some(bot)) => {
-                        format!("{} · {}", app.setting(key), bot.name)
+                        format!("{} · {}", app.setting(key, editing), bot.name)
                     }
-                    _ => app.setting(key),
+                    _ => app.setting(key, editing),
                 };
                 put(frame, right, Line::styled(shown, ink(color)));
             }
