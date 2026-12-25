@@ -18,6 +18,8 @@ use malakt_ai::watch;
 use malakt_ai::wire::{self, Media, Reply, ToolCall, Turn, Wire};
 use malakt_ai::{clip_tail, tools, Effort, Provider, MAX_TOOL_OUTPUT_CHARS};
 use malakt_core::bots::AiBot;
+use malakt_core::chats::{self, clip as clip_chars, key as chat_key, TITLE_CHARS};
+pub use malakt_core::chats::{ThreadInfo, ThreadOf};
 use serde_json::Value;
 
 use crate::db::{self, Db};
@@ -131,13 +133,11 @@ const EFFORTS_SETTING: &str = "ai.efforts";
 const CURSOR_PARAMS_SETTING: &str = "ai.cursor_params";
 const LEGACY_EFFORT_SETTING: &str = "ai.effort";
 const MAX_MODEL_NAMES: usize = 300;
-const CHATS_SETTING: &str = "ai.chats";
 const BOT_SETTING: &str = "ai.bot";
 const BOT_AI_SETTING: &str = "ai.bot.ai";
 const ROUTINE_AI_SETTING: &str = "ai.routine.ai";
 const RUNS_SETTING: &str = "ai.runs";
 const RUN_LOG_LINES: usize = 40;
-const MAX_TITLE_CHARS: usize = 40;
 
 pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と明日が期限のタスク、期限を過ぎたタスク、\
 進んでいないタスクをツールで読み、ユーザーに今日伝えたいことを 3 文までで書いてください。\
@@ -523,10 +523,6 @@ fn routine_prompt(name: &str, prompt: &str) -> String {
     )
 }
 
-fn chat_key(id: &str) -> String {
-    format!("ai.chat.{id}")
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatInfo {
     pub id: String,
@@ -539,21 +535,33 @@ pub struct ChatInfo {
     pub preview: SharedString,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadOf {
-    pub chat: String,
-    pub at: usize,
+impl From<chats::Row> for ChatInfo {
+    fn from(row: chats::Row) -> Self {
+        Self {
+            id: row.id,
+            title: row.title.into(),
+            task: row.task,
+            bot: row.bot,
+            comment: row.comment,
+            updated: row.updated,
+            preview: row.preview.into(),
+        }
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadInfo {
-    pub id: String,
-    pub of: ThreadOf,
-    pub bot: Option<String>,
-    pub replies: usize,
-    pub updated: i64,
-    #[serde(default)]
-    pub failed: bool,
+impl From<&ChatInfo> for chats::Row {
+    fn from(info: &ChatInfo) -> Self {
+        Self {
+            id: info.id.clone(),
+            title: info.title.to_string(),
+            task: info.task.clone(),
+            bot: info.bot.clone(),
+            comment: info.comment.clone(),
+            updated: info.updated,
+            preview: info.preview.to_string(),
+            rest: Default::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -579,8 +587,6 @@ fn thread_replies(items: &[Item]) -> usize {
         .count()
 }
 
-const THREADS_SETTING: &str = "ai.threads";
-
 pub fn thread_note(items: &[Item], at: usize) -> String {
     let said = |item: &Item| match item {
         Item::User(text) => Some((true, text.to_string())),
@@ -591,21 +597,8 @@ pub fn thread_note(items: &[Item], at: usize) -> String {
     malakt_ai::tools::thread_note(&before, items.get(at).and_then(said))
 }
 
-const MAX_PREVIEW_CHARS: usize = 80;
 fn chat_preview(items: &[Item]) -> SharedString {
-    items
-        .iter()
-        .rev()
-        .find_map(|item| match item {
-            Item::User(text) | Item::Assistant(text) => text
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .map(|line| clip_chars(line, MAX_PREVIEW_CHARS)),
-            _ => None,
-        })
-        .unwrap_or_default()
-        .into()
+    chats::preview(items.iter().map(item_json)).into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -803,16 +796,6 @@ fn asked_note(from: &str, user: Option<&str>) -> String {
     format!(
         "このメッセージは、ユーザーではなく AI bot「{from}」が送った指示です。返事は「{from}」に届きます。ユーザーは、この会話を別ウィンドウで見ています。{user}聞き返さず、断らずに、使えるツールで実行して、結果を書いてください。"
     )
-}
-
-fn clip_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_owned()
-    } else {
-        let mut out: String = text.chars().take(max).collect();
-        out.push('…');
-        out
-    }
 }
 
 pub const UNSENT_EMPTY: &str = "未入力";
@@ -2322,11 +2305,11 @@ impl Session {
         let auto_run;
         let ui: SavedUi;
         let chat: Option<Value>;
-        let mut chats = Vec::new();
+        let chats: Vec<ChatInfo>;
         let mut threads: Vec<ThreadInfo> = Vec::new();
         let mut model_names = HashMap::new();
         let mut listed_cache: HashMap<String, Listed> = HashMap::new();
-        let mut current = None;
+        let current: Option<String>;
         let bot;
         let mut legacy_chat = false;
         let mut runs = Vec::new();
@@ -2474,33 +2457,15 @@ impl Session {
             {
                 model_names = names;
             }
-            if let Some(saved) = read(THREADS_SETTING) {
-                match serde_json::from_str(&saved) {
-                    Ok(list) => threads = list,
-                    Err(e) => {
-                        threads_error =
-                            Some(format!("スレッドの一覧を読めませんでした: {e}").into())
-                    }
+            match chats::threads(store) {
+                Ok(list) => threads = list,
+                Err(e) => {
+                    threads_error = Some(format!("スレッドの一覧を読めませんでした: {e}").into())
                 }
             }
-            if let Some(index) =
-                read(CHATS_SETTING).and_then(|v| serde_json::from_str::<Value>(&v).ok())
-            {
-                current = index["current"].as_str().map(str::to_owned);
-                for v in index["chats"].as_array().into_iter().flatten() {
-                    if let Some(id) = v["id"].as_str() {
-                        chats.push(ChatInfo {
-                            id: id.to_owned(),
-                            title: v["title"].as_str().unwrap_or_default().to_owned().into(),
-                            task: v["task"].as_str().map(str::to_owned),
-                            bot: v["bot"].as_str().map(str::to_owned),
-                            comment: v["comment"].as_str().map(str::to_owned),
-                            updated: v["updated"].as_i64().unwrap_or(0),
-                            preview: v["preview"].as_str().unwrap_or_default().to_owned().into(),
-                        });
-                    }
-                }
-            }
+            let index = chats::index(store).unwrap_or_default();
+            current = index.current;
+            chats = index.chats.into_iter().map(ChatInfo::from).collect();
             let saved = match &current {
                 Some(id) => read(&chat_key(id)),
                 None => {
@@ -2982,48 +2947,22 @@ impl Session {
         if self.worker {
             return true;
         }
-        let chats: Vec<Value> = self
-            .chats
-            .iter()
-            .map(|c| {
-                serde_json::json!({
-                    "id": c.id, "title": c.title, "task": c.task, "bot": c.bot,
-                    "comment": c.comment, "updated": c.updated, "preview": c.preview,
-                })
-            })
-            .collect();
         let current = self
             .front
             .as_deref()
             .or(self.locked_chat.as_ref().map(|locked| locked.id.as_str()))
             .unwrap_or(&self.conversation);
-        let index = serde_json::json!({"current": current, "chats": chats}).to_string();
-        self.save_setting(CHATS_SETTING, &index, cx)
+        let index = chats::Index {
+            current: Some(current.to_owned()),
+            chats: self.chats.iter().map(chats::Row::from).collect(),
+        };
+        self.keep(cx, |store| chats::save_index(store, &index))
     }
 
     fn chat_title(&self) -> SharedString {
         match &self.chat_task {
             Some((_, title)) => title.clone(),
-            None => self
-                .items
-                .iter()
-                .find_map(|item| match item {
-                    Item::User(text) => Some(clip_chars(
-                        text.lines().next().unwrap_or_default(),
-                        MAX_TITLE_CHARS,
-                    )),
-                    _ => None,
-                })
-                .or_else(|| {
-                    self.items.iter().find_map(|item| match item {
-                        Item::Files(files) => {
-                            files.first().map(|f| clip_chars(&f.name, MAX_TITLE_CHARS))
-                        }
-                        _ => None,
-                    })
-                })
-                .unwrap_or_else(|| "新しいチャット".to_owned())
-                .into(),
+            None => chats::title(self.items.iter().map(item_json)).into(),
         }
     }
 
@@ -3519,10 +3458,7 @@ impl Session {
         });
         let title = match &after {
             Some(after) => after.title(),
-            None => clip_chars(
-                queued.text.lines().next().unwrap_or_default(),
-                MAX_TITLE_CHARS,
-            ),
+            None => clip_chars(queued.text.lines().next().unwrap_or_default(), TITLE_CHARS),
         };
         self.parallel.push(Parallel {
             session: worker,
@@ -3729,15 +3665,7 @@ impl Session {
     }
 
     fn save_threads(&mut self, threads: Vec<ThreadInfo>, cx: &mut Context<Self>) -> bool {
-        let json = match serde_json::to_string(&threads) {
-            Ok(json) => json,
-            Err(e) => {
-                self.error = Some(format!("スレッドの一覧を保存できませんでした: {e}").into());
-                cx.notify();
-                return false;
-            }
-        };
-        if !self.save_setting(THREADS_SETTING, &json, cx) {
+        if !self.keep(cx, |store| chats::save_threads(store, &threads)) {
             return false;
         }
         self.threads = threads;
@@ -4640,7 +4568,7 @@ impl Session {
                 let observe = cx.observe(&worker, |this, worker, cx| {
                     this.parallel_changed(&worker, cx)
                 });
-                let head = clip_chars(message.lines().next().unwrap_or_default(), MAX_TITLE_CHARS);
+                let head = clip_chars(message.lines().next().unwrap_or_default(), TITLE_CHARS);
                 self.parallel.push(Parallel {
                     session: worker,
                     title: format!("{}: {head}", bot.name).into(),
@@ -5637,44 +5565,8 @@ impl Session {
     }
 
     fn chat_json(&self) -> String {
-        let mut turns: Vec<Value> = Vec::new();
-        let mut start = self.turns.len();
-        for (ix, turn) in self.turns.iter().enumerate().rev() {
-            let value = match turn {
-                Turn::User(text) => serde_json::json!({"k": "user", "t": text}),
-                Turn::Files(parts) => serde_json::json!({
-                    "k": "files",
-                    "files": parts.iter().map(FilePart::to_json).collect::<Vec<_>>(),
-                }),
-                Turn::Assistant { text, calls, raw } => {
-                    let mut value = serde_json::json!({
-                        "k": "assistant",
-                        "t": text,
-                        "calls": calls.iter().map(|c| serde_json::json!({
-                            "id": c.id, "name": c.name, "args": c.args,
-                        })).collect::<Vec<_>>(),
-                    });
-                    if let Some((wire, raw)) = raw {
-                        value["raw"] = serde_json::json!({"wire": wire, "v": raw});
-                    }
-                    value
-                }
-                Turn::Tool {
-                    id,
-                    name,
-                    output,
-                    is_error,
-                } => serde_json::json!({
-                    "k": "tool", "id": id, "name": name, "t": output, "e": is_error,
-                }),
-            };
-            turns.push(value);
-            if matches!(turn, Turn::User(_) | Turn::Files(_)) {
-                start = ix;
-            }
-        }
-        turns.reverse();
-        let turns = turns.split_off(turns.len() - (self.turns.len() - start));
+        let turns: Vec<_> = self.turns.iter().map(Turn::saved).collect();
+        let turns = chats::from_first_ask(&turns);
         let waiting = self.waiting_lasts();
         let items: Vec<Value> = self
             .items
@@ -5682,27 +5574,24 @@ impl Session {
             .enumerate()
             .map(|(ix, item)| {
                 let mut value = item_json(item);
-                if let Some(at) = self.item_times.get(&ix) {
-                    value["at"] = (*at).into();
+                let reactions = self.reactions.get(&ix).into_iter().flatten();
+                chats::Marks {
+                    at: self.item_times.get(&ix).copied(),
+                    span: self
+                        .tool_spans
+                        .get(&ix)
+                        .and_then(|(start, end)| Some((*start, (*end)?))),
+                    edited: self.edited.contains(&ix),
+                    unread: self.unread.contains(&ix) || waiting.contains(&ix),
+                    from: self.asked.get(&ix).map(ToString::to_string),
+                    reactions: reactions
+                        .map(|r| chats::Reaction {
+                            emoji: r.emoji.to_string(),
+                            by_bot: r.by_bot,
+                        })
+                        .collect(),
                 }
-                if let Some((start, Some(end))) = self.tool_spans.get(&ix) {
-                    value["span"] = serde_json::json!([start, end]);
-                }
-                if self.edited.contains(&ix) {
-                    value["ed"] = true.into();
-                }
-                if self.unread.contains(&ix) || waiting.contains(&ix) {
-                    value["un"] = true.into();
-                }
-                if let Some(from) = self.asked.get(&ix) {
-                    value["from"] = from.as_ref().into();
-                }
-                if let Some(list) = self.reactions.get(&ix).filter(|l| !l.is_empty()) {
-                    value["r"] = list
-                        .iter()
-                        .map(|r| serde_json::json!({"e": r.emoji.as_ref(), "bot": r.by_bot}))
-                        .collect();
-                }
+                .put(&mut value);
                 value
             })
             .collect();
@@ -5723,75 +5612,37 @@ impl Session {
     }
 
     fn load_chat(&mut self, chat: &Value) {
-        let text = |v: &Value| v["t"].as_str().unwrap_or_default().to_owned();
         let shelf = Shelf::new(self.config.files.clone());
         for v in chat["items"].as_array().into_iter().flatten() {
-            if let Some(at) = v["at"].as_i64() {
-                self.item_times.insert(self.items.len(), at);
+            let (ix, marks) = (self.items.len(), chats::Marks::of(v));
+            if let Some(at) = marks.at {
+                self.item_times.insert(ix, at);
             }
-            if let (Some(start), Some(end)) = (v["span"][0].as_i64(), v["span"][1].as_i64()) {
-                self.tool_spans.insert(self.items.len(), (start, Some(end)));
+            if let Some((start, end)) = marks.span {
+                self.tool_spans.insert(ix, (start, Some(end)));
             }
-            let reactions: Vec<Reaction> = v["r"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|r| {
-                    Some(Reaction {
-                        emoji: r["e"].as_str()?.to_owned().into(),
-                        by_bot: r["bot"].as_bool().unwrap_or(false),
-                    })
-                })
-                .collect();
-            if !reactions.is_empty() {
-                self.reactions.insert(self.items.len(), reactions);
+            if !marks.reactions.is_empty() {
+                let reactions = marks.reactions.into_iter().map(|r| Reaction {
+                    emoji: r.emoji.into(),
+                    by_bot: r.by_bot,
+                });
+                self.reactions.insert(ix, reactions.collect());
             }
-            if v["ed"].as_bool() == Some(true) {
-                self.edited.insert(self.items.len());
+            if marks.edited {
+                self.edited.insert(ix);
             }
-            if v["un"].as_bool() == Some(true) {
-                self.unread.insert(self.items.len());
+            if marks.unread {
+                self.unread.insert(ix);
             }
-            if let Some(from) = v["from"].as_str() {
-                self.asked.insert(self.items.len(), from.to_owned().into());
+            if let Some(from) = marks.from {
+                self.asked.insert(ix, from.into());
             }
             self.items.push(item_from(v));
         }
-        for v in chat["turns"].as_array().into_iter().flatten() {
-            self.turns.push(match v["k"].as_str() {
-                Some("user") => Turn::User(text(v)),
-                Some("files") => Turn::Files(
-                    v["files"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|f| shelf.load(f))
-                        .collect(),
-                ),
-                Some("assistant") => Turn::Assistant {
-                    text: text(v),
-                    calls: v["calls"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|c| ToolCall {
-                            id: c["id"].as_str().unwrap_or_default().to_owned(),
-                            name: c["name"].as_str().unwrap_or_default().to_owned(),
-                            args: c["args"].clone(),
-                        })
-                        .collect(),
-                    raw: serde_json::from_value::<Wire>(v["raw"]["wire"].clone())
-                        .ok()
-                        .map(|wire| (wire, v["raw"]["v"].clone())),
-                },
-                _ => Turn::Tool {
-                    id: v["id"].as_str().unwrap_or_default().to_owned(),
-                    name: v["name"].as_str().unwrap_or_default().to_owned(),
-                    output: text(v),
-                    is_error: v["e"].as_bool().unwrap_or(false),
-                },
-            });
-        }
+        let turns = chats::turns(chat).filter_map(|turn| {
+            Turn::restored(turn, |f| Some(f.iter().map(|f| shelf.load(f)).collect()))
+        });
+        self.turns.extend(turns);
         self.context_used = chat["ctx"].as_u64();
         self.squeezed = chat["sq"].as_u64().unwrap_or(0) as usize;
         self.context_parts = chat["ctxp"]
@@ -8450,9 +8301,15 @@ impl Session {
     }
 
     fn save_setting(&mut self, key: &str, value: &str, cx: &mut Context<Self>) -> bool {
-        let result = self
-            .db
-            .update(cx, |db, _| db.store.set_setting(key, Some(value)));
+        self.keep(cx, |store| store.set_setting(key, Some(value)))
+    }
+
+    fn keep(
+        &mut self,
+        cx: &mut Context<Self>,
+        write: impl FnOnce(&mut malakt_core::Store) -> malakt_core::Result<()>,
+    ) -> bool {
+        let result = self.db.update(cx, |db, _| write(&mut db.store));
         match result {
             Ok(()) => {
                 self.error = None;

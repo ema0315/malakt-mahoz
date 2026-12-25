@@ -2,6 +2,7 @@ use super::Values;
 use crate::gh;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::{reply, route, tools};
+use malakt_core::chats::{self, key};
 use malakt_core::{lock, new_id, now_ms, reactions, track::Tracked, Store};
 use serde_json::{json, Value};
 use std::{
@@ -22,22 +23,10 @@ pub(super) mod usage;
 pub(crate) mod work;
 
 const PLACE: &str = "スマホ";
-const INDEX: &str = "ai.chats";
 const NO_TEXT: &str = "bot から返事が届きませんでした。もう一度送ってください";
-const THREADS: &str = "ai.threads";
-
-fn index(s: &Store) -> Result<Value> {
-    let Some(value) = s.setting(INDEX)? else {
-        return Ok(json!({"current":null,"chats":[]}));
-    };
-    let data: Value = serde_json::from_str(&value)?;
-    ensure!(data["chats"].is_array(), "会話一覧を開けません");
-    Ok(data)
-}
 
 pub(crate) fn threads(s: &Store) -> Result<Vec<Value>> {
-    let saved = s.setting(THREADS)?;
-    Ok(serde_json::from_str(saved.as_deref().unwrap_or("[]"))?)
+    Ok(chats::threads(s)?.iter().map(|t| json!(t)).collect())
 }
 
 fn thread_items(s: &Store, of: &Value, bot: &str) -> Result<Vec<Value>> {
@@ -80,51 +69,29 @@ fn owner(s: &Store, chat: &Value) -> malakt_core::Result<String> {
 }
 
 pub(crate) fn list(s: &Store) -> Result<Vec<Value>> {
-    index(s)?["chats"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|c| Ok(json!({"id":c["id"],"bot":owner(s,c)?,"title":c["title"],"preview":c["preview"],"updated":c["updated"],"model":c["model"],"elapsed":c["elapsed"]})))
+    let rows = chats::index(s)?.chats.into_iter();
+    rows.map(|c| Ok(json!({"id":c.id,"bot":s.ai_bot_or_main(c.bot.as_deref())?.id,"title":c.title,"preview":c.preview,"updated":c.updated,"model":c.rest.get("model"),"elapsed":c.rest.get("elapsed")})))
         .collect()
 }
 
 pub(super) fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result<()> {
     lock::write_while_unlocked(s, |s| {
         let invalid = || super::invalid("会話が変更されました。履歴を開き直してください");
-        let mut all = index(s).map_err(|_| invalid())?;
-        let entries = all["chats"].as_array_mut().ok_or_else(invalid)?;
-        let i = entries
-            .iter()
-            .position(|c| c["id"] == id && c["updated"] == updated)
+        let all = chats::index(s).map_err(|_| invalid())?;
+        let mut rows = all.chats.iter();
+        let row = rows
+            .find(|c| c.id == id && c.updated == updated)
             .ok_or_else(invalid)?;
-        if owner(s, &entries[i])? != bot || history(s, id, bot).map_err(|_| invalid())?.is_empty() {
+        if s.ai_bot_or_main(row.bot.as_deref())?.id != bot
+            || history(s, id, bot).map_err(|_| invalid())?.is_empty()
+        {
             return Err(invalid());
         }
-        entries.remove(i);
-        if all["current"] == id {
-            all["current"] = Value::Null;
-        }
-        let saved = s.setting(THREADS)?.unwrap_or_else(|| "[]".into());
-        let threads: Vec<Value> = serde_json::from_str(&saved).map_err(|_| invalid())?;
-        let (gone, kept): (Vec<Value>, Vec<Value>) =
-            threads.into_iter().partition(|t| t["of"]["chat"] == id);
-        for thread in &gone {
-            if let Some(thread) = thread["id"].as_str() {
-                s.set_setting(&key(thread), None)?;
-            }
-        }
-        if !gone.is_empty() {
-            s.set_setting(THREADS, Some(&json!(kept).to_string()))?;
-        }
-        s.set_setting(&key(id), None)?;
-        s.set_setting(&format!("mobile.acp.chat.{id}"), None)?;
-        s.set_setting(INDEX, Some(&all.to_string()))
+        chats::threads(s).map_err(|_| invalid())?;
+        chats::delete(s, id)?;
+        s.set_setting(&format!("mobile.acp.chat.{id}"), None)
     })?;
     Ok(())
-}
-
-fn key(id: &str) -> String {
-    format!("ai.chat.{id}")
 }
 
 fn history(s: &Store, id: &str, bot: &str) -> Result<Vec<Value>> {
@@ -252,10 +219,7 @@ pub(crate) fn bot_of(s: &Store, chat: &str) -> Result<Option<String>> {
 }
 
 fn saved_chat(s: &Store, id: &str) -> Result<Value> {
-    Ok(match s.setting(&key(id))? {
-        Some(saved) => serde_json::from_str(&saved)?,
-        None => Value::Null,
-    })
+    Ok(chats::load(s, id)?.unwrap_or_default())
 }
 
 pub(super) fn react(s: &mut Store, id: &str, bot: &str, at: usize, emoji: &str) -> Result<()> {
@@ -291,7 +255,7 @@ pub(super) fn react(s: &mut Store, id: &str, bot: &str, at: usize, emoji: &str) 
             chat["notes"] = json!(notes);
         }
         chat["items"] = json!(items);
-        s.set_setting(&key(id), Some(&chat.to_string()))
+        chats::save(s, id, &chat)
     })?;
     Ok(())
 }
@@ -318,7 +282,7 @@ fn rewrite(
         item["t"] = json!(text);
         item["ed"] = json!(true);
         chat["items"] = json!(items);
-        s.set_setting(&key(id), Some(&chat.to_string()))?;
+        chats::save(s, id, &chat)?;
         let note = tools::rewritten_note(&old);
         Ok((items, format!("{text}{note}")))
     })?;
@@ -1189,7 +1153,7 @@ pub(super) fn steer(
             let list = chat[list].as_array_mut().ok_or_else(invalid)?;
             list.extend(added);
         }
-        s.set_setting(&key(id), Some(&chat.to_string()))?;
+        chats::save(s, id, &chat)?;
         Ok(true)
     })?;
     Ok(json!({"taken": kept, "kept": kept}))
@@ -1636,19 +1600,8 @@ fn respond(
     for (at, item) in work::parts(&turn) {
         added.insert(at.saturating_sub(before.len()).min(added.len()), item);
     }
-    let first = before.iter().chain(&added);
-    let title = first
-        .filter_map(|first| {
-            let name = first["f"][0]["name"].as_str();
-            first["said"].as_str().or(first["t"].as_str()).or(name)
-        })
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .take(48)
-        .collect::<String>();
-    let preview = if silent { &v["message"] } else { &reply };
-    let preview = preview.chars().take(120).collect::<String>();
+    let title = chats::title(before.iter().chain(&added));
+    let preview = chats::preview(before.iter().chain(&added));
     if change.is_object() {
         change["at"] = json!(end);
     }
@@ -1703,37 +1656,38 @@ fn respond(
             }
         }
         if let Some(of) = branch {
-            let mut all = threads(s).map_err(|_| invalid())?;
-            all.retain(|thread| thread["id"] != id);
-            all.push(json!({
-                "id": id, "of": {"chat": of["chat"], "at": of["at"]}, "bot": bot,
-                "replies": spoken(&items).len(), "updated": end, "failed": failed,
-            }));
-            work::parted(
-                of["chat"].as_str().unwrap_or_default(),
-                of["at"].as_u64().unwrap_or_default() as usize,
-            );
-            s.set_setting(&key(id), Some(&chat.to_string()))?;
-            return s.set_setting(THREADS, Some(&json!(all).to_string()));
+            let thread = chats::ThreadInfo {
+                id: id.to_owned(),
+                of: chats::ThreadOf {
+                    chat: of["chat"].as_str().unwrap_or_default().to_owned(),
+                    at: of["at"].as_u64().unwrap_or_default() as usize,
+                },
+                bot: Some(bot.to_owned()),
+                replies: spoken(&items).len(),
+                updated: end,
+                failed,
+            };
+            work::parted(&thread.of.chat, thread.of.at);
+            chats::save(s, id, &chat)?;
+            return chats::put_thread(s, thread).map_err(|_| invalid());
         }
-        let mut all = index(s).map_err(|_| invalid())?;
-        let chats = all["chats"].as_array_mut().ok_or_else(invalid)?;
-        let mut entry = match chats.iter().position(|entry| entry["id"] == id) {
-            Some(at) => chats.remove(at),
-            None => {
-                json!({"id":id,"bot":bot,"title":title,"task":null,"comment":original["comment"]})
-            }
+        let mut all = chats::index(s).map_err(|_| invalid())?;
+        let mut row = chats::Row {
+            id: id.to_owned(),
+            title,
+            bot: Some(bot.to_owned()),
+            comment: original["comment"].as_str().map(str::to_owned),
+            updated: end,
+            preview,
+            ..Default::default()
         };
-        if !(hears && silent) {
-            entry["preview"] = json!(preview);
-        }
-        entry["updated"] = json!(end);
-        entry["model"] = payload["model"].clone();
-        entry["elapsed"] = json!((end - start).max(0));
-        chats.insert(0, entry);
-        all["current"] = json!(id);
-        s.set_setting(&key(id), Some(&chat.to_string()))?;
-        s.set_setting(INDEX, Some(&all.to_string()))
+        row.rest.insert("model".into(), payload["model"].clone());
+        row.rest
+            .insert("elapsed".into(), json!((end - start).max(0)));
+        all.touch(row);
+        all.current = Some(id.to_owned());
+        chats::save(s, id, &chat)?;
+        chats::save_index(s, &all)
     })?;
     let mut chat = open(s, bot, Some(id.to_owned()), workspace, None)?;
     if broke.is_some() {
@@ -1748,6 +1702,10 @@ pub(super) use jobs::{job, jobs};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn index(s: &Store) -> Result<Value> {
+        Ok(serde_json::from_str(&s.setting(chats::INDEX)?.unwrap())?)
+    }
 
     #[test]
     fn what_a_bot_read_and_offered_stays_in_the_conversation() {
@@ -2807,7 +2765,7 @@ mod tests {
             json!([])
         );
         assert!(!s.setting(&key(id)).unwrap().unwrap().contains("c734yd"));
-        assert!(!s.setting(INDEX).unwrap().unwrap().contains("c734yd"));
+        assert!(!s.setting(chats::INDEX).unwrap().unwrap().contains("c734yd"));
     }
 
     #[test]
@@ -3003,7 +2961,7 @@ mod tests {
             "id":entry["id"],"title":entry["title"],"task":entry["task"],"bot":entry["bot"],
             "comment":entry["comment"],"updated":entry["updated"],"preview":entry["preview"]
         });
-        s.set_setting(INDEX, Some(&all.to_string())).unwrap();
+        s.set_setting(chats::INDEX, Some(&all.to_string())).unwrap();
         let body =
             json!({"id":old["id"],"bot":old["bot"],"items":old["items"],"turns":old["turns"]});
         s.set_setting(&key(&id), Some(&body.to_string())).unwrap();
@@ -3048,7 +3006,7 @@ mod tests {
         let all = json!({"current":id,"chats":[{
             "id":id,"title":"m5zg7q","task":"xf84kn","bot":null,"comment":"b2m6tc","updated":3,"preview":"名前はまだ無い。"
         }]});
-        s.set_setting(INDEX, Some(&all.to_string())).unwrap();
+        s.set_setting(chats::INDEX, Some(&all.to_string())).unwrap();
 
         let row = &list(&s).unwrap()[0];
         assert_eq!(row["bot"], json!(bot.id));
@@ -3086,9 +3044,10 @@ mod tests {
         let chat = open(&s, &bot.id, None, None, None).unwrap();
         let chat = say(&mut s, chat, "吾輩は猫である。", "名前はまだ無い。");
         let id = chat["id"].as_str().unwrap().to_owned();
-        let thread = |id: &str, of: &str| json!({"id":id,"of":{"chat":of,"at":0},"bot":bot.id,"replies":1,"updated":1});
+        let thread = |id: &str, of: &str| json!({"id":id,"of":{"chat":of,"at":0},"bot":bot.id,"replies":1,"updated":1,"failed":false});
         let threads = json!([thread("q7xk2m", &id), thread("t4hz9w", "b8nq3v")]);
-        s.set_setting(THREADS, Some(&threads.to_string())).unwrap();
+        s.set_setting(chats::THREADS, Some(&threads.to_string()))
+            .unwrap();
         for thread in ["q7xk2m", "t4hz9w"] {
             s.set_setting(&key(thread), Some("{}")).unwrap();
         }
@@ -3096,7 +3055,8 @@ mod tests {
         delete(&mut s, &id, &bot.id, updated).unwrap();
         assert!(s.setting(&key("q7xk2m")).unwrap().is_none());
         assert!(s.setting(&key("t4hz9w")).unwrap().is_some());
-        let kept: Value = serde_json::from_str(&s.setting(THREADS).unwrap().unwrap()).unwrap();
+        let kept: Value =
+            serde_json::from_str(&s.setting(chats::THREADS).unwrap().unwrap()).unwrap();
         assert_eq!(kept, json!([thread("t4hz9w", "b8nq3v")]));
     }
 

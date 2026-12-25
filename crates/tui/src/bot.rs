@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
-use malakt_ai::{http, keys, local, provider, tools, wire, Provider, Turn, Wire};
+use malakt_ai::{http, keys, local, provider, tools, wire, Provider, Turn};
 use malakt_core::actor::Actor;
 use malakt_core::bots::AiBot;
+use malakt_core::chats;
 use malakt_core::folders::{self, Home};
 use malakt_core::{home, Store};
 use serde_json::{json, Value};
@@ -150,13 +151,7 @@ impl Chat {
     }
 
     pub fn title(&self) -> String {
-        self.items()
-            .iter()
-            .find(|i| i["k"] == "user")
-            .and_then(|i| i["t"].as_str()?.lines().next())
-            .map_or("新しいチャット".into(), |t| {
-                t.chars().take(40).collect()
-            })
+        chats::title(self.items())
     }
 
     fn id(&self) -> &str {
@@ -193,7 +188,7 @@ impl Chat {
 
     fn write(&mut self, store: &mut Store) -> malakt_core::Result<()> {
         let waiting = waiting_key(self.id());
-        if let Some(mut now) = stored(store, self.id())? {
+        if let Some(mut now) = chats::load(store, self.id())? {
             let list = |v: &Value| v["turns"].as_array().cloned().unwrap_or_default();
             if list(&self.saved).starts_with(&list(&now)) {
                 for key in ["items", "turns"] {
@@ -205,36 +200,18 @@ impl Chat {
             }
         }
         let id = self.id().to_owned();
-        store.set_setting(&chat_key(&id), Some(&self.saved.to_string()))?;
-        let preview = self
-            .items()
-            .iter()
-            .rev()
-            .find(|i| i["k"] == "assistant")
-            .and_then(|i| i["t"].as_str())
-            .unwrap_or_default();
-        let new = json!({
-            "id": id, "title": self.title(), "bot": self.bot,
-            "updated": malakt_core::now_ms(),
-            "preview": preview.chars().take(80).collect::<String>(),
-        });
-        store.change_setting("ai.chats", move |now| {
-            let mut index: Value = now
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_else(|| json!({"current": id, "chats": []}));
-            let chats = index["chats"].as_array_mut()?;
-            let row = match chats.iter().position(|c| c["id"] == new["id"]) {
-                Some(at) => {
-                    let mut row = chats.remove(at);
-                    row["updated"] = new["updated"].clone();
-                    row["preview"] = new["preview"].clone();
-                    row
-                }
-                None => new,
-            };
-            chats.insert(0, row);
-            Some(index.to_string())
-        })?;
+        chats::save(store, &id, &self.saved)?;
+        chats::touch(
+            store,
+            chats::Row {
+                id,
+                title: self.title(),
+                bot: Some(self.bot.clone()),
+                updated: malakt_core::now_ms(),
+                preview: chats::preview(self.items().iter()),
+                ..Default::default()
+            },
+        )?;
         if self.waiting {
             store.set_setting(&waiting, None)?;
             self.waiting = false;
@@ -246,7 +223,7 @@ impl Chat {
         if self.busy() || self.waiting || self.items().is_empty() {
             return Ok(());
         }
-        match stored(store, self.id())? {
+        match chats::load(store, self.id())? {
             Some(saved) if saved != self.saved => {
                 let grown = saved["items"].as_array().map_or(0, Vec::len) > self.items().len();
                 if !self.writing.is_empty() && !grown {
@@ -265,54 +242,13 @@ impl Chat {
     }
 }
 
-fn chat_key(id: &str) -> String {
-    format!("ai.chat.{id}")
-}
-
 fn waiting_key(id: &str) -> String {
     format!("tui.chat.{id}")
 }
 
-fn stored(store: &Store, id: &str) -> malakt_core::Result<Option<Value>> {
-    let saved = store.setting(&chat_key(id))?;
-    Ok(saved.and_then(|v| serde_json::from_str(&v).ok()))
-}
-
 fn turns_of(saved: &Value) -> Vec<Turn> {
-    let text = |v: &Value| v["t"].as_str().unwrap_or_default().to_owned();
-    let word = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-    saved["turns"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| {
-            Some(match v["k"].as_str()? {
-                "user" => Turn::User(text(v)),
-                "assistant" => Turn::Assistant {
-                    text: text(v),
-                    calls: v["calls"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|c| wire::ToolCall {
-                            id: word(&c["id"]),
-                            name: word(&c["name"]),
-                            args: c["args"].clone(),
-                        })
-                        .collect(),
-                    raw: serde_json::from_value::<Wire>(v["raw"]["wire"].clone())
-                        .ok()
-                        .map(|wire| (wire, v["raw"]["v"].clone())),
-                },
-                "tool" => Turn::Tool {
-                    id: word(&v["id"]),
-                    name: word(&v["name"]),
-                    output: text(v),
-                    is_error: v["e"] == true,
-                },
-                _ => return None,
-            })
-        })
+    chats::turns(saved)
+        .filter_map(|turn| Turn::restored(turn, |_| None))
         .collect()
 }
 
@@ -505,7 +441,7 @@ mod tests {
             rows.iter()
                 .map(|row| {
                     let id = row["id"].as_str().unwrap();
-                    let chat = stored(&self.store, id).unwrap().unwrap();
+                    let chat = chats::load(&self.store, id).unwrap().unwrap();
                     (id.to_owned(), chat["turns"].as_array().unwrap().len())
                 })
                 .collect()
@@ -541,7 +477,7 @@ mod tests {
             {"k": "user", "t": "k3"}, {"k": "user", "t": "m8"}, {"k": "user", "t": "m9"},
         ]});
         desk.store
-            .set_setting(&chat_key("c4"), Some(&in_app.to_string()))
+            .set_setting(&chats::key("c4"), Some(&in_app.to_string()))
             .unwrap();
         drop(app);
         let db = desk.db();
@@ -551,7 +487,7 @@ mod tests {
         assert_ne!(chats[0].0, "c4");
         assert_eq!(chats[0].1, 2);
         assert_eq!(chats[1], ("c4".to_owned(), 3));
-        assert_eq!(stored(&desk.store, "c4").unwrap(), Some(in_app));
+        assert_eq!(chats::load(&desk.store, "c4").unwrap(), Some(in_app));
     }
 
     #[test]
@@ -563,7 +499,7 @@ mod tests {
         desk.say(&mut other, "m8");
         chat.reread(&desk.store).unwrap();
         assert_eq!(chat.saved, other.saved);
-        desk.store.set_setting(&chat_key("c4"), None).unwrap();
+        desk.store.set_setting(&chats::key("c4"), None).unwrap();
         chat.reread(&desk.store).unwrap();
         assert!(chat.items().is_empty());
         assert_ne!(chat.id(), "c4");

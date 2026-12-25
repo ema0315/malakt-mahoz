@@ -1,5 +1,6 @@
-use super::{index, open, proposal, respond, Values, DONE};
+use super::{open, proposal, respond, Values, DONE};
 use anyhow::{Context, Result};
+use malakt_core::chats;
 use malakt_core::{
     botcall::{self, Call, Reach},
     Actor, Comment, NewComment, Store, Task,
@@ -115,13 +116,10 @@ pub(in crate::native) fn answer(
         .context("この bot に向けたコメントではありません")?;
     let named = call.reach == Reach::Named;
     let title = format!("「{}」のコメント", task.title);
-    let chat = index(s)?["chats"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|c| c["comment"] == json!(task.id) && c["bot"] == bot)
-        .and_then(|c| c["id"].as_str())
-        .map(str::to_owned);
+    let mut rows = chats::index(s)?.chats.into_iter();
+    let chat = rows
+        .find(|c| c.comment.as_ref() == Some(&task.id) && c.bot.as_deref() == Some(bot))
+        .map(|c| c.id);
     let message = prompt(s, &task, &said, named)?;
     let mut original = open(s, bot, chat, task.workspace_id.as_deref(), None)?;
     original["comment"] = json!(task.id);
