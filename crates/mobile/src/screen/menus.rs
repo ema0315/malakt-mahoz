@@ -89,20 +89,48 @@ impl Entry {
 #[derive(Deserialize)]
 #[serde(tag = "of", rename_all = "snake_case")]
 pub enum Of {
-    Status { id: Id },
-    Priority { id: Id },
-    People { id: Id },
-    Task { id: Id },
-    Workspace { id: Id },
-    Bot { id: Id },
-    Bots { current: Id },
-    Alerts { id: Id },
-    Repeat { id: Id },
-    TaskBasis { id: Id },
-    WorkspaceBasis { id: Id },
+    Status {
+        id: Id,
+    },
+    Priority {
+        id: Id,
+    },
+    People {
+        id: Id,
+    },
+    Task {
+        id: Id,
+        #[serde(default)]
+        among: Vec<Id>,
+    },
+    Workspace {
+        id: Id,
+    },
+    Bot {
+        id: Id,
+    },
+    Bots {
+        current: Id,
+    },
+    Alerts {
+        id: Id,
+    },
+    Repeat {
+        id: Id,
+    },
+    TaskBasis {
+        id: Id,
+    },
+    WorkspaceBasis {
+        id: Id,
+    },
     StandardBasis,
-    Clock { owner: Owner },
-    OtherPeople { id: Id },
+    Clock {
+        owner: Owner,
+    },
+    OtherPeople {
+        id: Id,
+    },
 }
 
 pub fn menu(ctx: &Ctx<'_>, of: Of) -> Result<Vec<Entry>> {
@@ -111,7 +139,12 @@ pub fn menu(ctx: &Ctx<'_>, of: Of) -> Result<Vec<Entry>> {
         Of::Status { id } => status(&id, task(&id)?.status),
         Of::Priority { id } => priority(&id, task(&id)?.priority),
         Of::People { id } => people(ctx, &task(&id)?),
-        Of::Task { id } => task_items(&task(&id)?),
+        Of::Task { id, among } => {
+            let task = task(&id)?;
+            let mut menu = task_items(&task);
+            menu.splice(2..2, moves(ctx, &task, &among)?);
+            menu
+        }
         Of::Workspace { id } => workspace(&ctx.s.workspace(&id)?),
         Of::Bot { id } => bot(&ctx.s.ai_bot(&id)?, ctx),
         Of::Bots { current } => bots(ctx, &current),
@@ -217,6 +250,36 @@ fn task_items(task: &Task) -> Vec<Entry> {
         line(),
         item("削除").go(json!({"go":"delete_tasks","ids":[task.id]})),
     ]
+}
+
+fn moves(ctx: &Ctx<'_>, task: &Task, among: &[Id]) -> Result<Vec<Entry>> {
+    let Some(at) = among.iter().position(|id| *id == task.id) else {
+        return Ok(Vec::new());
+    };
+    let mut beside = Vec::new();
+    for (place, id) in among.iter().enumerate() {
+        let other = ctx.s.task(id)?;
+        if other.parent_id == task.parent_id && other.workspace_id == task.workspace_id {
+            beside.push(place);
+        }
+    }
+    let up = beside.iter().rev().find(|place| **place < at);
+    let down = beside.iter().find(|place| **place > at);
+    let to = |name: &str, place: Option<&usize>| {
+        place.map(|place| {
+            let mut ids = among.to_vec();
+            ids.swap(at, *place);
+            item(name).act(json!({"act":"task_order","ids":ids}))
+        })
+    };
+    let mut out: Vec<Entry> = [to("上へ移動", up), to("下へ移動", down)]
+        .into_iter()
+        .flatten()
+        .collect();
+    if !out.is_empty() {
+        out.insert(0, line());
+    }
+    Ok(out)
 }
 
 fn workspace(space: &Workspace) -> Vec<Entry> {

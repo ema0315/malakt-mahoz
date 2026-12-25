@@ -38,6 +38,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
 
+pub fn missed_notice(s: &Store, caught: &malakt_core::catch::Caught) -> bool {
+    native::incoming::miss(s, caught)
+}
+
 pub fn run_title(kind: &str, tasks: &[&str]) -> String {
     native::runs::title(kind, tasks)
 }

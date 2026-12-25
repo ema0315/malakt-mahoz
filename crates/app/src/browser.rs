@@ -24,7 +24,7 @@ use crate::shadow::{Elevate, Elevation};
 use crate::term::{self, Terms};
 
 pub(crate) mod remote;
-pub mod translate;
+pub use malakt_core::translate;
 
 const POPUP_ECHO: Duration = Duration::from_secs(1);
 const PRESS_WINDOW: Duration = Duration::from_secs(1);
@@ -691,10 +691,7 @@ pub fn host(url: &str) -> Option<&str> {
     (!host.is_empty()).then_some(host)
 }
 
-pub fn is_web(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
-}
+pub use malakt_core::weblink::is_web;
 
 pub fn is_file(url: &str) -> bool {
     url.trim().to_ascii_lowercase().starts_with("file:")

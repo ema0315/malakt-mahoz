@@ -127,14 +127,29 @@ pub(in crate::native) fn answer(
     original["comment"] = json!(task.id);
     original["shown"] = json!(title);
     let ended = alone(s, original, v, message, &mut send)?;
-    let reply = ended["history"]
-        .as_array()
-        .and_then(|rows| rows.last()?["t"].as_str())
+    let last = ended["history"].as_array().and_then(|rows| rows.last());
+    let reply = last
+        .and_then(|row| row["t"].as_str())
         .context("会話に bot の返事がありません。会話を開き直してください")?
         .to_owned();
+    let failed = last.is_some_and(|row| row["k"] == "error");
     if !named && silent(&reply) {
         return Ok(json!({"bot":actor.name}));
     }
+    let told = if failed {
+        "答えられませんでした"
+    } else {
+        "答えました"
+    };
+    let chat = ended["id"].as_str().unwrap_or_default();
+    let excerpt = reply.split_whitespace().collect::<Vec<_>>().join(" ");
+    s.add_bot_comment_notice(
+        &format!("{} が「{}」のコメントに{told}", actor.name, task.title),
+        &excerpt,
+        chat,
+        &format!("comment:{chat}:{comment}"),
+        &task.id,
+    )?;
     let made = s.acting(
         Actor::ai(&v["model"], None).by_bot(&actor.id, &actor.name),
         |s| {
@@ -189,6 +204,9 @@ mod tests {
         assert_eq!(made.body, "ニャーニャー");
         assert_eq!(made.actor.bot_id(), Some(bot.id.as_str()));
         assert_eq!(s.task(&task.id).unwrap().title, "v8kq3m");
+        let told = s.notices(10).unwrap();
+        assert_eq!(told[0].text, "q7xk2mvp が「w4n9zt」のコメントに答えました");
+        assert_eq!(told[0].task_id.as_deref(), Some(task.id.as_str()));
         let chats = crate::native::chat::list(&s).unwrap();
         assert_eq!(chats.len(), 1);
         assert_eq!(chats[0]["title"], "「w4n9zt」のコメント");

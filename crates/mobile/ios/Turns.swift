@@ -230,6 +230,7 @@ struct Continue: View {
                     m.window.go(Place("terminal"))
                 }
             }
+            .holding { m.layers.menu($0, [Choice("再開のコマンドをコピー", "copy") { m.copy(row.text("command"), "コピーしました") }], .free) }
         }
     }
 }

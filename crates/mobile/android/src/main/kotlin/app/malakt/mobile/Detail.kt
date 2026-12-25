@@ -31,6 +31,8 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
     val task = view(m, screen("task", "id" to id)) { if (window.task == id) window.task = "" } ?: return
     val scroll = rememberScrollState()
     val readonly = task.optBoolean("readonly")
+    LaunchedEffect(id) { if (task.optBoolean("unread")) m.act("read_task", "id" to id, "all" to true) }
+    LaunchedEffect(task.optBoolean("answered")) { if (task.optBoolean("answered")) m.act("read_task", "id" to id) }
     Column(Modifier.fillMaxSize().testTag("sheet")) {
         Row(
             Modifier.fillMaxWidth().background(glass(C.popover)).height(s(12)).bottomLine().padding(horizontal = s(4)),

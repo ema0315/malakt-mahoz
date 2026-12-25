@@ -212,7 +212,10 @@ fn a_comment_of_an_agent_offers_to_continue_its_run() {
         .iter()
         .find_map(|row| row.get("agent").or_else(|| row["comment"].get("agent")))
         .unwrap();
-    assert_eq!(said, &json!({"name":"Claude Code","run":run}));
+    assert_eq!(
+        said,
+        &json!({"name":"Claude Code","run":run,"command":null})
+    );
 }
 
 #[test]
@@ -1400,6 +1403,111 @@ fn github_offers_the_registered_pcs_and_this_phone() {
     }
     s.set_setting("mobile.pcs", None).unwrap();
     assert_eq!(account(&mut s)["value"], "");
+}
+
+#[test]
+fn opening_a_task_reads_its_notices_and_a_later_answer_is_read_alone() {
+    let mut s = store();
+    let draft = TaskDraft {
+        due: Some(malakt_core::view::now()),
+        ..TaskDraft::titled("q7xk2m")
+    };
+    let id = s.create_task(None, &draft).unwrap().id;
+    act(&mut s, json!({"act":"sweep"}));
+    let sheet = see(&mut s, json!({"view":"task","id":id}));
+    assert_eq!(
+        (&sheet["unread"], &sheet["answered"]),
+        (&json!(true), &json!(false))
+    );
+    act(&mut s, json!({"act":"read_task","id":id,"all":true}));
+    assert_eq!(see(&mut s, json!({"view":"task","id":id}))["unread"], false);
+    s.add_bot_comment_notice("t4hz9w", "", "w9tz4bnc", "h5pk7qse", &id)
+        .unwrap();
+    let sheet = see(&mut s, json!({"view":"task","id":id}));
+    assert_eq!(sheet["answered"], true);
+    act(&mut s, json!({"act":"read_task","id":id}));
+    assert_eq!(s.unread_notice_count().unwrap(), 0);
+}
+
+#[test]
+fn a_chat_with_an_unread_notice_is_read_when_it_opens_and_shows_what_was_not_sent() {
+    let mut s = store();
+    let rows = desktop_chat(
+        &mut s,
+        json!([{"k":"user","t":"吾輩は猫である。"},{"k":"user","t":"名前はまだ無い。","un":true}]),
+    );
+    assert!(rows[0]["wait"].is_null());
+    assert_eq!(rows[1]["wait"]["text"], "未送信");
+    s.add_bot_check_in_notice("t4hz9w", "", "w9tz4bnc", "h5pk7qse")
+        .unwrap();
+    assert!(s.unread_chat_notices("w9tz4bnc").unwrap());
+    act(&mut s, json!({"act":"read_chat","id":"w9tz4bnc"}));
+    assert!(!s.unread_chat_notices("w9tz4bnc").unwrap());
+}
+
+#[test]
+fn a_task_moves_up_and_down_in_the_order_by_hand() {
+    let mut s = store();
+    let ids: Vec<String> = ["q7xk2m", "w4n9zt", "t8mz4q"]
+        .map(|title| s.add_task_in(None, title).unwrap().id)
+        .into();
+    s.set_task_order(&ids).unwrap();
+    let by_hand = malakt_core::view::Sort::ALL
+        .iter()
+        .position(|sort| *sort == malakt_core::view::Sort::Manual);
+    let list = json!({"view":"list","scope":"all","sort":by_hand});
+    let shown = see(&mut s, list.clone());
+    assert_eq!(shown["byHand"], true);
+    let ask = json!({"view":"menu","of":"task","id":ids[2],"among":shown["visible"]});
+    let menu = see(&mut s, ask)["items"].clone();
+    let rows = menu.as_array().unwrap();
+    assert!(!rows.iter().any(|row| row["name"] == "下へ移動"));
+    let up = rows.iter().find(|row| row["name"] == "上へ移動").unwrap();
+    act(&mut s, up["act"].clone());
+    let shown = see(&mut s, list);
+    assert_eq!(shown["visible"], json!([ids[0], ids[2], ids[1]]));
+}
+
+#[test]
+fn a_notice_without_a_rule_makes_the_rule_of_its_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = crate::Client::open(dir.path().join("k92cvb")).unwrap();
+    m.store
+        .set_setting(malakt_core::catch::BROWSER_SETTING, Some("1"))
+        .unwrap();
+    let mut send =
+        |ask: Value| -> Value { serde_json::from_str(&m.call(&ask.to_string())).unwrap() };
+    let capture = json!({"op":"native","action":"incoming","command":"capture","values":{
+        "source":"browser","app":"c77xj9","title":"d4v4w5","body":"p34p7s"
+    }});
+    let caught = json!({"op":"screen","view":"caught"});
+    send(capture.clone());
+    let row = send(caught.clone())["rows"][0].clone();
+    assert_eq!(
+        (&row["app"], &row["rule"]),
+        (&json!("c77xj9"), &Value::Null)
+    );
+    send(json!({"op":"native","action":"incoming","command":"rule","values":{"id":row["id"]}}));
+    assert_eq!(send(caught)["rows"][0]["rule"], "c77xj9");
+    assert_eq!(send(capture)["changed"], true);
+}
+
+#[test]
+fn the_menu_of_a_page_translates_it_and_goes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = crate::Client::open(dir.path().join("k92cvb")).unwrap();
+    let mut menu = |url: &str| -> Value {
+        let ask = json!({"op":"native","action":"page_menu","url":url});
+        serde_json::from_str(&m.call(&ask.to_string())).unwrap()
+    };
+    let page = "https://q7xk2mvp.example/a";
+    let shown = menu(page);
+    assert_eq!(shown["name"], "ページを翻訳");
+    let back = menu(shown["to"].as_str().unwrap());
+    assert_eq!(
+        (&back["name"], &back["to"]),
+        (&json!("原文に戻す"), &json!(page))
+    );
 }
 
 #[test]

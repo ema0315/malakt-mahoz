@@ -39,6 +39,10 @@ impl Ties for Tied {
         (self.here()?.1)(url, user, password)
     }
 
+    fn resume_command(&self, run: &malakt_core::AgentRun) -> Option<String> {
+        crate::agent_chip::resume_line(run, None).map(|(_, line)| line)
+    }
+
     fn secret(&self, account: &str, url: &str) -> Result<String, String> {
         caldav::password_of(&*self.here()?.0, account, url)
     }
