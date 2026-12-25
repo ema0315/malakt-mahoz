@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -211,6 +211,7 @@ pub struct Remote {
     screens: HashMap<(u64, u64), Screen>,
     jobs: tool::Jobs,
     desks: HashMap<String, Serve>,
+    program: ties::Program,
     talks: Vec<talk::Talking>,
     pieces: HashMap<(u64, String), String>,
     version: (i64, u64),
@@ -308,6 +309,7 @@ impl Remote {
             screens: HashMap::new(),
             jobs: Default::default(),
             desks: HashMap::new(),
+            program: ties::Program::default(),
             talks: Vec::new(),
             pieces: HashMap::new(),
             version: (0, 0),
@@ -907,11 +909,13 @@ impl Remote {
                 return;
             };
             let notes = self.notes.clone();
-            let ties = ties::ties(self.notes.clone(), cx);
+            let ties = ties::ties(self.notes.clone(), self.program.clone(), cx);
             crate::skill_folders::refresh(cx);
             let desk = Serve::open(path, ties, move || notes.send_blocking(Note::Wrote).is_ok());
             self.desks.insert(line.device.clone(), desk);
         }
+        let program = crate::ai::shared(cx).read(cx).agent_program.clone();
+        *self.program.lock().unwrap_or_else(PoisonError::into_inner) = program;
         if let Some(desk) = self.desks.get(&line.device) {
             desk.ask(line, ask, edit);
         }
