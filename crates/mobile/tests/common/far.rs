@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
 use malakt_link::{key_text, Key, Keys};
 use serde_json::{json, Value};
