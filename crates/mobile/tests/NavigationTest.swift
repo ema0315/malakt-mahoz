@@ -1841,13 +1841,16 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("removed profile") { m.profile == "data" && m.profiles[far] == nil }
         check(!FileManager.default.fileExists(atPath: Folder.documents.appendingPathComponent(far + ".sqlite3").path), "files of the removed profile")
         let left = "direct:w6jt3p"
+        let other = "direct:k92cvb"
+        try m.keepDraft(key, other, third)
         try m.keepDraft(key, left, first)
         check(m.drafts[left].isEmpty, "draft of another profile")
         try await m.change(key, m.profiles[key] ?? "")
         m.verified()
         await wait("own profile", 30) { m.profile == key && !m.locked && m.shell.rows("workspaces").first?.selfID == space }
-        check(m.drafts[left] == first, "draft in the profile it was written in")
+        check(m.drafts[left] == first && m.drafts[other] == third, "drafts in the profile they were written in")
         m.drafts[left] = ""
+        m.drafts[other] = ""
     }
 
     private func pcs() async throws {
