@@ -245,6 +245,8 @@ fn only_changed_vendored_crates_are_built_again() {
 fn only_main_saves_the_build_cache_that_the_stack_restores() {
     let setup = checked_out(script("../.github/actions/setup/action.yml"));
     assert!(setup.contains("        save-if: ${{ github.ref == 'refs/heads/main' }}\n"));
+    let (before, _) = setup.split_once("Swatinem/rust-cache").unwrap();
+    assert!(before.contains("git ls-tree HEAD vendor/ > target/vendor-key/rust-toolchain\n"));
     let job = |name: &str| {
         let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
         let (_, rest) = workflow.split_once("\n  test:\n").unwrap();

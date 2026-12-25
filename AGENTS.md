@@ -10,7 +10,7 @@
 - iPhone のビルドとテスト（`.github/workflows/ios.yml`）は、iPhone 版か共通部分を変えたマージで走る。実行中のものは取り消さず、待ちは最新の 1 件だけ残る。Mac が割り当てられずに打ち切られたジョブは、`.github/workflows/stack.yml` がやり直す。
 - コミットの前と push の前に、書式・clippy・API の定義・単体テストの確認（`.githooks/verify`。`mise run verify` と同じ）がフックで走る。
 - ビルドのキャッシュは main の CI だけが保存し、スタックの CI は読むだけにする。main のブランチのキャッシュはどのブランチからも戻せる。スタックのブランチで保存した分は、次のスタックから戻せない。スタックの CI にビルドのコマンドを足したら、main の CI の「スタックの CI で使うビルドもキャッシュに入れる」にも足す。
-- キャッシュには外部のクレートと `vendor/` のクレートを残す。`crates/` のクレートは毎回ビルドする。`.github/actions/setup` の `workspaces` は、1 行目が残すクレートを決め、2 行目が `Cargo.lock` をキーに入れる。`vendor/` の中身が変わったクレートは `scripts/vendor-cache.sh` がビルドし直す。
+- キャッシュには外部のクレートと `vendor/` のクレートを残す。`crates/` のクレートは毎回ビルドする。`.github/actions/setup` の `workspaces` は、1 行目が残すクレートを決め、2 行目が `Cargo.lock` をキーに入れる。`vendor/` の中身が変わったクレートは `scripts/vendor-cache.sh` がビルドし直す。`vendor/` の中身は、rust-cache がキーに混ぜる `rust-toolchain` という名前のファイル（`target/vendor-key/`）に書き、変わったら main が新しく保存する。
 - 単体テストは `crates/*/src` の中のテスト、e2e は `crates/*/tests` のテスト。フックは単体テストだけを走らせ（`scripts/unit.mjs`。`mise run unit` と同じ）、前に通ったときから変わっていないクレートは飛ばす。3 秒以上かかったテストは、1 件だけで走らせても 3 秒以上なら失敗にする。
 - フックは、アプリを 1 回ビルドすると入る（`crates/app/build.rs` が `core.hooksPath` を `.githooks` にする）。`--no-verify` で飛ばさない。スタックに入れるときの push だけは、`scripts/stack.sh` がフックを走らせない。
 - main やスタックを取り込む（rebase、merge）コミットでは、衝突を直したときも、コミットの前の確認は走らない。

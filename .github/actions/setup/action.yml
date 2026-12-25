@@ -34,6 +34,11 @@ runs:
     - name: コミットの前の確認を入れておく
       shell: bash
       run: git config --local core.hooksPath .githooks
+    - name: ベンダーのクレートの中身をキャッシュのキーに入れる
+      shell: bash
+      run: |
+        mkdir -p target/vendor-key
+        git ls-tree HEAD vendor/ > target/vendor-key/rust-toolchain
     - uses: Swatinem/rust-cache@v2
       id: cache
       with:
