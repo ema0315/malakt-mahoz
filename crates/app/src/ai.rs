@@ -6843,6 +6843,22 @@ impl Session {
         })
     }
 
+    pub fn agents_here(&self) -> Vec<Provider> {
+        let found = |p: &Provider| self.agents_news.is_here(*p);
+        self.providers().into_iter().filter(found).collect()
+    }
+
+    pub fn pick_first_service(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        if self.provider == provider {
+            return;
+        }
+        if self.seats.bots.is_empty() && self.items.is_empty() {
+            self.start_with_agent(provider.as_str(), cx);
+        } else {
+            self.set_provider(provider, cx);
+        }
+    }
+
     fn start_with_agent(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let Some(provider) = self.provider_named(id) else {
             return false;

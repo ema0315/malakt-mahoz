@@ -65,6 +65,10 @@ pub struct News {
 }
 
 impl News {
+    pub fn is_here(&self, provider: Provider) -> bool {
+        self.found.iter().any(|id| id == provider.as_str())
+    }
+
     pub fn place(&self, provider: Provider) -> usize {
         let place = self.found.iter().position(|id| id == provider.as_str());
         place.unwrap_or(self.found.len())

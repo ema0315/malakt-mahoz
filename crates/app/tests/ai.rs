@@ -8571,9 +8571,13 @@ fn agents_here(world: &World, ids: &[&str]) {
 fn the_first_start_takes_the_agent_in_use_and_lists_it_first(cx: &mut TestAppContext) {
     let world = start(cx);
     agents_here(&world, &["acp-codex", "acp-claude"]);
-    let (_window, view) = open(cx, wide());
+    let (window, view) = open(cx, wide());
     offer_ai(cx, &view);
-    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-promo-acp-codex").visible());
+        assert!(window.find("ai-promo-acp-claude").visible());
+    });
     assert_eq!(read(cx, |s| s.provider.as_str()), "acp-codex");
     let saved = store(cx, |s| s.setting("ai.provider").unwrap());
     assert_eq!(saved.as_deref(), Some("acp-codex"));
@@ -8583,6 +8587,12 @@ fn the_first_start_takes_the_agent_in_use_and_lists_it_first(cx: &mut TestAppCon
     assert_eq!(listed.len(), Provider::ALL.len());
     assert!(!read(cx, |s| s.models_loading()));
     assert!(world.sent().is_empty());
+
+    click(cx, window, "ai-promo-acp-claude");
+    assert_eq!(read(cx, |s| s.provider.as_str()), "acp-claude");
+    let saved = store(cx, |s| s.setting("ai.provider").unwrap());
+    assert_eq!(saved.as_deref(), Some("acp-claude"));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
 }
 
 #[gpui_kit::test]
