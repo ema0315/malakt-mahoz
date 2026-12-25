@@ -984,10 +984,19 @@ impl AiPane {
                 &picker,
                 window,
                 |this, _, event: &PickerEvent, window, cx| {
-                    this.open_settings(window, cx);
-                    if *event == PickerEvent::Added {
-                        this.settings.update(cx, |s, cx| s.focus_custom(window, cx));
+                    if *event != PickerEvent::Picked {
+                        this.open_settings(window, cx);
                     }
+                    this.settings.update(cx, |s, cx| match event {
+                        PickerEvent::Added => {
+                            s.stop_fitting(cx);
+                            s.focus_custom(window, cx)
+                        }
+                        PickerEvent::Picked => {
+                            s.stop_fitting(cx);
+                        }
+                        PickerEvent::Unset(provider) => s.fit(*provider, cx),
+                    });
                     cx.notify();
                 },
             ),
@@ -2384,7 +2393,10 @@ impl AiPane {
 
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings_open {
-            self.settings.update(cx, |s, cx| s.save_open(window, cx));
+            self.settings.update(cx, |s, cx| {
+                s.save_open(window, cx);
+                s.stop_fitting(cx);
+            });
         }
         self.settings_open = false;
         cx.notify();

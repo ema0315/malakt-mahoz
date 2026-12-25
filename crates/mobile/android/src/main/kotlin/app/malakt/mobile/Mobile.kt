@@ -144,6 +144,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val verdicts = ConcurrentHashMap<String, JSONObject>()
     val agentsHere = mutableStateMapOf<String, List<String>>()
     var picking: Job? = null
+    var fitting by mutableStateOf("")
     private var asked by mutableStateOf(prefs.getString("service.$profile", "")!!)
     var wanted
         get() = asked

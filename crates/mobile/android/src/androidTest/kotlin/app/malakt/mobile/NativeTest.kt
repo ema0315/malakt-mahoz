@@ -1793,12 +1793,21 @@ open class NativeTest : Screens() {
         on { openChat(bot) }
         val last = m.shelved(services()).last()
         assertTrue(last.unset && last.rows.any { it.text("id") == "gemini" })
+        val kept = Seat(m).served().id to m.talk(bot).seat.served().id
         tap("service")
         type("pick-search", "Gemini")
         tap("service:gemini")
         await("settings")
-        until { Seat(m).served().id == "gemini" && shown("key") }
+        until { m.fitting == "gemini" && shown("key") }
+        assertEquals(kept, Seat(m).served().id to m.talk(bot).seat.served().id)
         capture("service-unset")
+        on { layers.clear() }
+        on { settings("AiBots", bot) }
+        tap("bot-service")
+        type("pick-search", "Gemini")
+        tap("service:gemini")
+        until { m.fitting == "gemini" && shown("key") }
+        assertEquals(kept, Seat(m).served().id to m.talk(bot).seat.served().id)
     }
 
     @Test fun updatesShowTheVersionAndTheSwitchIsKept() {
@@ -1909,12 +1918,12 @@ open class NativeTest : Screens() {
         on { settings("AiModel") }
         tap("service")
         tap("service:openai")
-        val before = Seat(m).served().model
+        val before = Seat(m) { m.fitting }.served().model
         tap("model")
         type("pick-search", "q8y3pv")
         ui.onNodeWithTag("model:typed").assertDoesNotExist()
         ui.onNodeWithText("見つかりません").assertExists()
-        assertEquals(before, Seat(m).served().model)
+        assertEquals(before, Seat(m) { m.fitting }.served().model)
     }
 
     @Test fun aLocalServerIsSearchedAndChosen() {
@@ -1929,7 +1938,7 @@ open class NativeTest : Screens() {
         await("server:http://w8r3kd.example:1234")
         capture("server-found")
         tap("server:http://w8r3kd.example:1234")
-        until { Seat(m).served().own.endpoint == "http://w8r3kd.example:1234" }
+        until { Seat(m) { m.fitting }.served().own.endpoint == "http://w8r3kd.example:1234" }
     }
 
     @Test fun aThemeIsSavedAndRemoved() {

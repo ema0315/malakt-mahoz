@@ -57,7 +57,7 @@ struct Mindset {
 private let ON_PC = "pc:"
 
 extension View {
-    func knowsMind(_ m: Mobile, _ key: String) -> some View { task(id: "\(key).\(m.stamp)") { m.askMind(key) } }
+    func knowsMind(_ m: Mobile, _ key: String, when on: Bool = true) -> some View { task(id: "\(key).\(m.stamp)") { if on { m.askMind(key) } } }
 }
 
 extension Mobile {
@@ -107,7 +107,9 @@ extension Mobile {
     }
 
     func services() -> [Record] {
-        mirrored ? minds.values.first { !$0.said.isEmpty }?.said.rows("services") ?? [] : base.rows("services")
+        guard mirrored else { return base.rows("services") }
+        let root = minds[mindKey()].flatMap { $0.said.isEmpty ? nil : $0 }
+        return (root ?? minds.values.first { !$0.said.isEmpty })?.said.rows("services") ?? []
     }
 
     private var agentPlace: String { "\(profile).\(base.text("agentAt"))" }
@@ -137,9 +139,16 @@ extension Mobile {
         shelved(services()).contains { $0.unset && $0.rows.contains { $0.selfID == id } }
     }
 
-    func setUp(_ id: String) {
-        Seat(m: self).service(id)
-        settings("AiModel")
+    func setUp(_ id: String) { settings("AiModel", fitting: id) }
+
+    func fitKey(_ id: String) -> String { mindKey("", "fit:\(id)") }
+
+    func choose(_ id: String, _ seat: Seat) {
+        let bare = id != "add" && unset(id)
+        if seat.isRoot {
+            fitting = bare ? id : ""
+            if !bare { Seat(m: self).service(id) }
+        } else if bare { setUp(id) } else { seat.service(id) }
     }
 
     func connection(_ row: Record) -> Connection {
@@ -200,9 +209,7 @@ extension Mobile {
 
     func ready(_ row: Record, _ config: Connection) -> Bool { judge(row, config).flag("ready") }
 
-    fileprivate func placed(_ talk: Talk?) -> Served {
-        let pick = talk?.pick ?? [:]
-        let insists = talk?.insists ?? false
+    fileprivate func placed(_ pick: Record, _ insists: Bool) -> Served {
         let key = [pick.text("service"), pick.text("model"), pick.text("effort"), "\(insists)"].joined(separator: "\n")
         if let kept = places[key] { return kept }
         let services = services()
@@ -496,10 +503,18 @@ extension Mobile {
     let m: Mobile
     var talk: Talk? = nil
     var mind: String? = nil
+    var fit = ""
 
-    private var place: String { mind ?? talk.map { m.mindKey($0.bot, $0.id) } ?? m.mindKey() }
+    private var fits: Bool { !fit.isEmpty && m.services().contains { $0.selfID == fit } }
 
-    func served() -> Served { m.mirrored ? m.servedByPc(place) : m.placed(talk) }
+    var isRoot: Bool { talk == nil && mind == nil }
+
+    private var place: String { fits ? m.fitKey(fit) : mind ?? talk.map { m.mindKey($0.bot, $0.id) } ?? m.mindKey() }
+
+    func served() -> Served {
+        if m.mirrored { return m.servedByPc(place) }
+        return fits ? m.placed(["service": fit], true) : m.placed(talk?.pick ?? [:], talk?.insists ?? false)
+    }
 
     func service(_ id: String) {
         if m.mirrored { return m.askMind(place, ["service": id]) }

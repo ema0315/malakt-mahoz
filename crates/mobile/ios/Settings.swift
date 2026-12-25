@@ -18,7 +18,8 @@ private let roomed: Set<String> = [
 ]
 
 extension Mobile {
-    func settings(_ section: String = "", _ about: String = "") {
+    func settings(_ section: String = "", _ about: String = "", fitting: String = "") {
+        self.fitting = fitting
         layers.dialog("設定", width: u(860), tall: true, bare: true) { [self] layer in
             SettingsFrame(m: self, section: section, about: about) { [self] in layers.close(layer) }
         }
@@ -77,7 +78,9 @@ extension Mobile {
         let put = row.obj("put")
         let key = row.text("field").isEmpty ? row.selfID : row.text("field")
         act("put", ["kind": put.text("kind"), "id": put.text("id"), "key": key, "value": value]) { [self] done in
-            if put.text("id").contains("/") { askMind(put.text("id")) }
+            let place = put.text("id")
+            if place.contains("/") { askMind(place) }
+            if place.hasPrefix(fitKey("")) { askMind(mindKey()) }
             then(done)
         }
     }
@@ -132,6 +135,7 @@ private struct SettingsFrame: View {
         .environmentObject(access)
         .environmentObject(unsent)
         .knowsMind(m, m.mindKey())
+        .knowsMind(m, m.fitKey(m.fitting), when: !m.fitting.isEmpty)
     }
 }
 
@@ -169,7 +173,7 @@ private struct SettingsBody: View {
         #if NAVIGATION_TEST
         let _ = Drawn.count("settings")
         #endif
-        let seat = Seat(m: m)
+        let seat = Seat(m: m, fit: m.fitting)
         let pages = m.pagesOf(shown, seat, caught)
         let slots = slots(pages)
         GeometryReader { room in

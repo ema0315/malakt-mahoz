@@ -14,7 +14,7 @@ struct AiSetting: View {
                 m.layers.popup(rect) { layer in
                     ServicePick(m: m, on: served.id) { id in
                         m.layers.close(layer)
-                        seat.service(id)
+                        m.choose(id, seat)
                     }
                 }
             }
@@ -157,6 +157,7 @@ private struct CustomSetting: View {
             Btn("いいえ", fill: .ghost, size: .s) { removing = false }
             Btn("はい", fill: .danger, size: .s, tag: "custom-remove-yes") {
                 m.forget(served.row)
+                m.fitting = ""
                 name = ""
                 url = Connection.make(served.row).endpoint
                 removing = false
@@ -214,7 +215,10 @@ private struct CustomOnPc: View {
         Wrap(gap: s(2), end: true) {
             Txt("「\(row.text("name"))」を本当に削除していいですか？")
             Btn("いいえ", fill: .ghost, size: .s) { removing = false }
-            Btn("はい", fill: .danger, size: .s, tag: "custom-remove-yes") { m.put(row, "") }
+            Btn("はい", fill: .danger, size: .s, tag: "custom-remove-yes") {
+                m.put(row, "")
+                m.fitting = ""
+            }
         }
     }
 

@@ -18,6 +18,7 @@ const LOOK: Duration = Duration::from_millis(100);
 const LONGEST: usize = 300;
 const LATE: &str = "モデルの一覧が時間内に届きませんでした。";
 const ADD: &str = "add";
+const FITTING: &str = "fit:";
 const UNKNOWN: &str = "このサービスは PC にありません";
 
 pub(super) struct Seat {
@@ -134,6 +135,10 @@ fn answer(line: Line, ask: Value, mut said: Value, rows: Rows, cx: &App) {
         .detach();
 }
 
+pub(super) fn fitted(ask: &Value) -> Option<&str> {
+    ask["chat"].as_str()?.strip_prefix(FITTING)
+}
+
 pub(super) fn chooses(ask: &Value) -> bool {
     ["service", "model", "effort"]
         .iter()
@@ -158,6 +163,10 @@ impl Remote {
             });
         }
         let session = shared.update(cx, |shared, cx| {
+            if let Some(service) = fitted(ask) {
+                let provider = shared.provider_named(service).ok_or(UNKNOWN)?;
+                return Ok(shared.new_fitting(provider, cx));
+            }
             if shared.chat_known(chat, cx) {
                 return shared.guest_chat(chat, cx);
             }
@@ -228,11 +237,20 @@ impl Remote {
             seat.leave(cx);
             return answer(line, ask, said, rows, cx);
         }
-        seat.session.update(cx, |s, cx| match ask["again"] == true {
-            true => s.fetch_models(cx),
-            false => s.want_models(cx),
-        });
         cx.spawn(async move |_, cx| {
+            let unread = |cx: &App| matches!(seat.session.read(cx).key, KeyState::Unknown);
+            for _ in 0..LONGEST {
+                if fitted(&ask).is_none() || !cx.update(|cx| unread(cx)) {
+                    break;
+                }
+                cx.background_executor().timer(LOOK).await;
+            }
+            cx.update(|cx| {
+                seat.session.update(cx, |s, cx| match ask["again"] == true {
+                    true => s.fetch_models(cx),
+                    false => s.want_models(cx),
+                })
+            });
             for _ in 0..LONGEST {
                 if !cx.update(|cx| seat.session.read(cx).models_loading()) {
                     break;

@@ -294,6 +294,10 @@ pub enum Cmd {
         bot: String,
         key: String,
     },
+    FittingGuest {
+        provider: Provider,
+        key: String,
+    },
     GuestChat {
         chat: String,
         key: String,
@@ -1024,6 +1028,10 @@ impl ipc::Shared for Session {
             }
             Cmd::NewGuest { bot, key } => {
                 let session = self.new_guest(&bot, cx);
+                share_as(&session, key, cx);
+            }
+            Cmd::FittingGuest { provider, key } => {
+                let session = self.new_fitting(provider, cx);
                 share_as(&session, key, cx);
             }
             Cmd::GuestChat { chat, key } => match self.guest_chat(&chat, cx) {

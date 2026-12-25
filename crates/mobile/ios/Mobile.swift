@@ -94,6 +94,7 @@ private let earlierKeys: [String: String] = [
     @Published var dock = Mobile.usual([]) { didSet { prefs.set(dock.map(\.tag), forKey: "dock.\(profile)") } }
     @Published var sorting = false
     var picking: Task<Void, Never>?
+    @Published var fitting = ""
     @Published var wanted: String {
         didSet {
             places = [:]
