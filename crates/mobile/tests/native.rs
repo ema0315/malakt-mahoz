@@ -208,6 +208,10 @@ fn bot_memory_and_clocks_survive_reopening_the_profile() {
     assert_eq!(t["faces"].as_array().unwrap().len(), 10);
     assert_eq!(t["focusFaces"].as_array().unwrap().len(), 10);
     assert_eq!(
+        t["worked"],
+        format!("今日 0 回・{}", malakt_core::pomodoro::duration_label(0))
+    );
+    assert_eq!(
         send(&mut m, json!({"action":"clock","command":"add"}))["length"],
         185
     );
@@ -727,6 +731,31 @@ fn edit_preview_compose_restore_and_export_artifacts_offline() {
         .as_str()
         .unwrap()
         .contains("吾輩は猫である。"));
+    let fields = form["fields"].as_array().unwrap();
+    let versions = fields.iter().find(|f| f["id"] == "version").unwrap()["choices"]
+        .as_array()
+        .unwrap();
+    let old = versions
+        .iter()
+        .find(|v| v["id"] == format!("{id}:1"))
+        .unwrap();
+    let name = old["name"].as_str().unwrap();
+    assert!(name.contains("第 1 版") && name.contains("自分") && name.contains("4mf9ba"));
+    let shown = send(
+        &mut m,
+        json!({"action":"page_open","id":parent,"n":old["id"]}),
+    );
+    let now = send(&mut m, json!({"action":"page_open","id":parent}));
+    assert_ne!(shown["host"], now["host"]);
+    for (n, body) in [(3, "<b>名前はまだ無い。</b>"), (2, "# 吾輩は猫である。")] {
+        send(
+            &mut m,
+            json!({
+                "action":"restore","id":parent,"n":format!("{id}:{n}"),"stamp":form["values"]["stamp"]
+            }),
+        );
+        assert_eq!(edit(&mut m)["body"], body);
+    }
     let zip = root.path().join("rpa4w7.zip");
     send(
         &mut m,

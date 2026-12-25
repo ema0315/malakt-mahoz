@@ -224,7 +224,7 @@ pub enum Action {
     },
     PageOpen {
         id: String,
-        n: Option<i64>,
+        n: Option<documents::Version>,
     },
     PageBody {
         host: String,
@@ -257,7 +257,7 @@ pub enum Action {
     },
     Restore {
         id: String,
-        n: i64,
+        n: documents::Version,
         stamp: String,
     },
     Arrange {
@@ -594,7 +594,7 @@ impl Action {
                     cache.as_deref().map(std::path::Path::new),
                 )
             }
-            Self::PageOpen { id, n } => return pages::open(s, &id, n),
+            Self::PageOpen { id, n } => return pages::open(s, &id, n.as_ref()),
             Self::PageBody { host, at, path } => {
                 return pages::body(s, &host, &at, std::path::Path::new(&path))
             }
@@ -614,7 +614,8 @@ impl Action {
             Self::AddAsset { id, path, stamp } => return documents::add(s, &id, &path, &stamp),
             Self::Restore { id, n, stamp } => lock::write_while_unlocked(s, |s| {
                 documents::check(s, &id, &stamp)?;
-                s.restore_artifact(&id, n)?;
+                let (part, n) = n.of(&id)?;
+                s.restore_artifact(part, n)?;
                 Ok(json!({}))
             })?,
             Self::Arrange {
@@ -1217,6 +1218,9 @@ fn clock(
         units
     };
     let rounds = s.pomodoro_settings()?.rounds;
+    let midnight = pomodoro::day_start(&malakt_core::view::today()).unwrap_or(0);
+    let (worked, spent) = s.work_total_since(midnight)?;
+    let worked = format!("今日 {worked} 回・{}", pomodoro::duration_label(spent));
     let look =
         |owner: Owner| crate::studio::look(s, owner).map_err(|why| Error::Invalid(why.to_string()));
     Ok(
@@ -1226,7 +1230,7 @@ fn clock(
         "kanji":glyphs(seconds),"focusKanji":glyphs(focus_seconds),"status":status,"run":timer.run().as_str(),
         "length":timer.length,"style":look(Owner::Timer)?,"focusStyle":look(Owner::Pomodoro)?,
         "chimes":chimes(s, &timer, &pomo, at)?,
-        "rounds":rounds,"done":pomo.done,"focusRun":pomo.run().as_str(),
+        "rounds":rounds,"worked":worked,"done":pomo.done,"focusRun":pomo.run().as_str(),
         "phase":pomo.phase.label(),"task":pomo.task_id,"focus":pomodoro::clock_label(pomo.remaining_ms(at)),
         "active":pomo.running(),"timer":timer.label(at),"running":timer.running(),"mode":timer.mode.as_str()}),
     )
