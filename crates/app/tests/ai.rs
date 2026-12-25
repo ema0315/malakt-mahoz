@@ -7207,7 +7207,14 @@ fn the_chatgpt_usage_is_read_by_codex_in_the_shell_chosen_in_the_model_settings(
 
 fn agents_do_not_start(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        malakt_mahoz::ai::agents::set_ask(Arc::new(|_, _, _| Err("名前はまだ無い。".into())), cx)
+        malakt_mahoz::ai::agents::set_ask(
+            Arc::new(
+                |_: &malakt_ai::provider::Compat, _: &malakt_ai::shell::Shell, _: &str| {
+                    Err("名前はまだ無い。".into())
+                },
+            ),
+            cx,
+        )
     });
 }
 

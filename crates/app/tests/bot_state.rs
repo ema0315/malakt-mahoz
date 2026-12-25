@@ -11366,7 +11366,9 @@ fn sign_in_chatgpt_with_two_wsl_shells(cx: &mut TestAppContext, world: &World) {
         .collect();
     cx.update(|cx| {
         malakt_mahoz::usage::set_talk(
-            Arc::new(|_, _| Err(std::io::ErrorKind::NotFound.into())),
+            Arc::new(|_: &malakt_ai::shell::Spec, _: &[String]| {
+                Err(std::io::ErrorKind::NotFound.into())
+            }),
             cx,
         );
         term::shared(cx).update(cx, |terms, cx| {
