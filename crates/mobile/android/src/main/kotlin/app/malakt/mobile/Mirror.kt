@@ -115,9 +115,9 @@ fun SyncMark(signal: String, size: Dp, modifier: Modifier = Modifier, tint: Colo
         } while (x < 1f)
         angle = 0f
     }
-    val off by animateFloatAsState(if (signal == "offline" && angle == 0f) 1f else 0f, tween(150), label = "")
+    val off by animateFloatAsState(if (signal == "offline" && angle == 0f) 1f else 0f, tween(Look.span(150)), label = "")
     val done = signal == "synced"
-    val check by animateFloatAsState(if (done) 1f else 0f, tween(if (done) 200 else 300, if (done) settle else 0), label = "")
+    val check by animateFloatAsState(if (done) 1f else 0f, tween(Look.span(if (done) 200 else 300), if (done) Look.span(settle) else 0), label = "")
     Box(modifier.size(size).graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
         if (off < 1f) Icon("refresh-cw", Modifier.rotate(angle).alpha(1f - off), size, tint)
         if (off > 0f) Icon("refresh-cw-off", Modifier.alpha(off), size, tint)

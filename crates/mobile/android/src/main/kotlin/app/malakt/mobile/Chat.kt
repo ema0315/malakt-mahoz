@@ -131,7 +131,7 @@ fun BotPage(m: Mobile, window: Window, place: Place) {
 
 @Composable
 private fun BoxScope.Listing(open: Boolean, close: () -> Unit, content: @Composable () -> Unit) {
-    val time = if (Look.still) 0 else 200
+    val time = Look.span(200)
     BackHandler(open, close)
     AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "chats-shade", label = "閉じる", run = close))
@@ -151,7 +151,7 @@ private fun BoxScope.Listing(open: Boolean, close: () -> Unit, content: @Composa
 
 @Composable
 private fun BoxScope.Threaded(m: Mobile, window: Window, talk: Talk, bot: JSONObject) {
-    val time = if (Look.still) 0 else 200
+    val time = Look.span(200)
     val open = talk.branch != null
     var at by remember(talk) { mutableStateOf(talk.branch) }
     talk.branch?.let { at = it }

@@ -384,7 +384,7 @@ private fun FontChain(list: List<String>, put: (List<String>) -> Unit) {
         list.forEachIndexed { index, name ->
             key(name) {
                 val show = remember { Animatable(0f) }
-                LaunchedEffect(Unit) { show.animateTo(1f, tween(200, easing = Quint)) }
+                LaunchedEffect(Unit) { show.animateTo(1f, tween(Look.span(200), easing = Quint)) }
                 Box(Modifier.graphicsLayer { alpha = show.value; translationY = (show.value - 1) * 7.5.dp.toPx() }) {
                     FontRow(index, name, list.size > 1, from == index, high, {
                         from = index

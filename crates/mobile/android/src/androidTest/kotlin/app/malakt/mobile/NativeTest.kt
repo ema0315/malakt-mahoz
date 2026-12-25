@@ -1863,9 +1863,7 @@ open class NativeTest : Screens() {
     }
 
     @Test fun aThemeIsSavedAndRemoved() {
-        on { settings("Appearance") }
-        await("settings")
-        ui.onNodeWithTag("settings").performScrollToNode(hasTestTag("card:Theme") or hasTestTag("setting:Themes"))
+        open("Theme", "theme-save")
         tap("theme-save")
         name("f8x2kw")
         val saved = setting("Themes").rows("choices").single { it.optBoolean("own") }
@@ -1876,11 +1874,9 @@ open class NativeTest : Screens() {
     }
 
     @Test fun theTextZoomMovesToTheNextStep() {
-        on { settings("Appearance") }
-        await("settings")
+        open("Display", "縮小")
         for ((button, size) in listOf("縮小" to "110", "拡大" to "125")) {
             change("put", "kind" to "settings", "id" to "", "key" to "TextZoom", "value" to "115")
-            ui.onNodeWithTag("settings").performScrollToNode(hasTestTag(button))
             tap(button)
             until { setting("TextZoom").text("value") == size }
         }
@@ -1898,7 +1894,16 @@ open class NativeTest : Screens() {
     private fun open(section: String, tag: String) {
         on { settings(section) }
         await("settings")
-        ui.onNodeWithTag("settings").performScrollToNode(hasTestTag(tag))
+        ui.mainClock.advanceTimeBy(3_000)
+        ready()
+        if (!shown(tag)) ui.onNodeWithTag("settings").performScrollToNode(hasTestTag(tag))
+        ui.onAllNodesWithTag(tag).onFirst().performScrollTo()
+        ready()
+    }
+
+    private fun turnTo(section: String) {
+        ui.onNodeWithTag("settings").performScrollToKey("card:$section")
+        ready()
     }
 
     @Test fun aKeyThatIsNotSavedStaysWhileTheSettingsScroll() {
@@ -1907,11 +1912,10 @@ open class NativeTest : Screens() {
         tap("service:openai")
         until { !shown("service:openai") }
         type("key", "h4q9xw")
-        val list = ui.onNodeWithTag("settings")
         ui.runOnIdle { ui.activity.window.decorView.findFocus()?.clearFocus() }
-        list.performScrollToNode(hasTestTag("plugins-reload"))
+        turnTo("Plugins")
         until { !shown("key") }
-        list.performScrollToNode(hasTestTag("key"))
+        turnTo("AiModel")
         tap("key-save")
         until { shown("key-state") }
         assertEquals("h4q9xw", m.connections.read(m.profile)?.token)
@@ -2745,10 +2749,9 @@ open class NativeTest : Screens() {
 
     private fun tunedChatOfThePc() {
         havePc()
-        on { openChat(base.text("mainBotId")) }
-        await("effort")
         setOnThePc({ effort("high") }) { minds() == "high" }
         setOnThePc({ param("fast", "on") }) { knob("fast") == "on" }
+        on { openChat(base.text("mainBotId")) }
         tuned("high · Fast")
     }
 

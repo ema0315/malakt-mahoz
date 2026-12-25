@@ -70,7 +70,7 @@ fun Modifier.pullsDown(leave: () -> Boolean): Modifier = composed {
     var pulled by remember { mutableFloatStateOf(0f) }
     suspend fun settle(speed: Float) {
         if (density.flung(pulled, speed) && go()) return
-        animate(pulled, 0f, animationSpec = tween(200, easing = Quint)) { value, _ -> pulled = value }
+        animate(pulled, 0f, animationSpec = tween(Look.span(200), easing = Quint)) { value, _ -> pulled = value }
     }
     val inside = remember {
         object : NestedScrollConnection {
