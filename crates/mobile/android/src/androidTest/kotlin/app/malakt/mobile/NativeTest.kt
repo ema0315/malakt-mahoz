@@ -2814,10 +2814,9 @@ open class NativeTest {
     }
 
     @Test fun theDepthsOfALocalModelAreOnlyTheOnesItHas() {
-        val row = json("id" to "local", "kind" to "local", "effort" to true)
-        val own = Connection.make(row)
-        assertEquals(emptyList<Pair<String, String>>(), m.levels(row, own, "q7xk2mvp"))
-        assertEquals(efforts, m.levels(row.with("kind" to "api"), own, "q7xk2mvp"))
+        val (local, api) = listOf("local", "custom").map { id -> services().first { it.text("id") == id } }
+        assertEquals(emptyList<Pair<String, String>>(), m.levels(local, Connection.make(local), "q7xk2mvp"))
+        assertEquals(listOf("default", "low", "medium", "high", "xhigh", "max"), m.levels(api, Connection.make(api), "q7xk2mvp").map { it.first })
     }
 
     private fun state(told: String) =

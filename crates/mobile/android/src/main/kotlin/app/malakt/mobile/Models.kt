@@ -20,13 +20,21 @@ class Served(val row: JSONObject, val own: Connection, val ready: Boolean, val m
 
 class Listed {
     var rows by mutableStateOf(emptyList<JSONObject>())
-    var efforts by mutableStateOf(emptyMap<String, List<String>>())
+    var depths by mutableStateOf(emptyMap<String, List<JSONObject>>())
     var knobs by mutableStateOf(emptyMap<String, List<JSONObject>>())
     val asked = mutableSetOf<String>()
     var next: Connection? = null
     var busy by mutableStateOf(false)
     var fault by mutableStateOf("")
     var current by mutableStateOf("")
+
+    fun take(reply: JSONObject) {
+        fun sorted(key: String) = reply.obj(key).let { all -> all.keys().asSequence().associateWith(all::rows) }
+        depths = sorted("depths")
+        knobs = sorted("knobs")
+        current = reply.text("current")
+        rows = reply.rows("rows")
+    }
 }
 
 data class Mindset(val said: JSONObject = JSONObject(), val fault: String = "", val busy: Boolean = false, val turn: Int = 0) {
@@ -126,13 +134,17 @@ private fun Mobile.remember(service: String?, models: JSONObject) {
 
 fun Mobile.called(row: JSONObject): String = (if (row.text("kind") == "custom") connection(row).called else null) ?: row.text("name")
 
-fun Mobile.levels(row: JSONObject, own: Connection, model: String): List<Pair<String, String>>? {
+fun Mobile.levels(row: JSONObject, own: Connection, model: String): List<Pair<String, String>> {
     if (!row.optBoolean("effort")) return emptyList()
-    val told = listed(own)?.efforts?.get(model) ?: return if (own.agent) null else if (row.text("kind") == "local") emptyList() else efforts
-    return if (told.isEmpty()) emptyList() else listOf(efforts.first()) + told.map { it to it }
+    return (listed(own)?.depths?.get(model) ?: row.rows("depths")).map { it.text("id") to it.text("name") }
 }
 
-fun Mobile.depths(served: Served) = told(served.own) ?: levels(served.row, served.own, served.model) ?: efforts
+private fun Mobile.offers(row: JSONObject, own: Connection, model: String, effort: String): Boolean {
+    if (row.optBoolean("free") && listed(own)?.depths?.get(model) == null) return true
+    return levels(row, own, model).any { it.first == effort }
+}
+
+fun Mobile.depths(served: Served) = told(served.own) ?: levels(served.row, served.own, served.model)
 
 fun Mobile.knobs(served: Served): List<JSONObject> = mind(served.own)?.said?.rows("controls") ?: listed(served.own)?.knobs?.get(served.model).orEmpty()
 
@@ -255,17 +267,8 @@ fun Mobile.listModels(config: Connection, again: Boolean = false) {
         try {
             val values = config.json().with("provider" to id)
             if (agent) {
-                val reply = send(native("acp", "values" to values.with("pcSecret" to pcSecret(), "fresh" to "$again")), target)
-                val models = reply.rows("models")
-                val first = json("id" to "default", "name" to "標準のモデル", "group" to "おすすめ")
-                list.efforts = models.filter { it.has("efforts") }.associate { it.text("id") to it.strings("efforts") } + ("default" to reply.strings("efforts"))
-                list.knobs = models.filter { it.has("controls") }.associate { it.text("id") to it.rows("controls") } + ("default" to reply.rows("controls"))
-                list.current = reply.text("current")
-                list.rows = listOf(first) + models.filter { it.text("id") != "default" }.map { json("id" to it.text("id"), "name" to it.text("name"), "group" to "利用可能なモデル") }
-            } else {
-                list.rows = send(native("models", "values" to values), target).rows("models")
-                list.efforts = list.rows.filter { it.has("efforts") }.associate { it.text("id") to it.strings("efforts") }
-            }
+                list.take(send(native("acp", "values" to values.with("pcSecret" to pcSecret(), "fresh" to "$again")), target))
+            } else list.take(send(native("models", "values" to values), target))
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             list.fault = failure.message.orEmpty()
@@ -412,7 +415,7 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val mi
         val own = m.connection(row)
         val model = talk?.asked?.text("model").orEmpty().ifEmpty { own.model }
         val effort = talk?.asked?.text("effort").orEmpty().ifEmpty { m.depth(row.text("id"), model) }.ifEmpty { "default" }
-        val offered = m.levels(row, own, model)?.any { it.first == effort } ?: true
+        val offered = m.offers(row, own, model, effort)
         return Served(row, own, m.ready(row, own), model, if (offered) effort else "default")
     }
 

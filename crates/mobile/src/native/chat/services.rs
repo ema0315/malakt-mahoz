@@ -1,4 +1,5 @@
 use super::{Result, Values};
+use crate::native::seat::usual_depths;
 use anyhow::{bail, ensure, Context};
 use malakt_ai::provider::{self, Access, Effort, Endpoint, Provider, Wire};
 use malakt_ai::{local, reach, reply};
@@ -40,21 +41,22 @@ pub(crate) fn catalog(added: &[crate::pc::Agent]) -> Value {
             } else {
                 p.default_model()
             };
+            let offers = p.supports_effort() || p.runs_cli();
             rows.push(json!({"id":p.as_str(),"name":p.label(),"short":p.short_label(),"badge":access.badge(),"group":access.group(),"kind":kind,
-                "url":endpoint(p),"model":default,"models":options(Some(p),vec![]),"effort":p.supports_effort() || p.runs_cli()}));
+                "url":endpoint(p),"model":default,"models":options(Some(p),vec![]),"effort":offers,"free":p.runs_cli(),"depths":usual_depths(offers && p != Provider::Local)}));
         }
     }
     for agent in added {
         let access = Access::Acp;
         rows.push(json!({"id":agent.id,"name":agent.name,"short":agent.name,"badge":access.badge(),"group":access.group(),"kind":"agent",
-            "url":super::agent::PC,"model":"default","models":[],"effort":true}));
+            "url":super::agent::PC,"model":"default","models":[],"effort":true,"free":true,"depths":usual_depths(true)}));
     }
     for (id, name) in [
         ("custom", "OpenAI 互換"),
         ("custom-claude", "Claude 互換"),
         ("custom-gemini", "Gemini 互換"),
     ] {
-        rows.push(json!({"id":id,"name":name,"short":name,"badge":Access::Api.badge(),"kind":"custom","group":Access::Api.group(),"url":"","model":"","models":[],"effort":id!="custom-gemini"}));
+        rows.push(json!({"id":id,"name":name,"short":name,"badge":Access::Api.badge(),"kind":"custom","group":Access::Api.group(),"url":"","model":"","models":[],"effort":id!="custom-gemini","free":false,"depths":usual_depths(id!="custom-gemini")}));
     }
     Value::Array(rows)
 }

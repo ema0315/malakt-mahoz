@@ -1,7 +1,5 @@
 import SwiftUI
 
-let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max")]
-
 struct Carried: Identifiable {
     let id = UUID()
     let name: String

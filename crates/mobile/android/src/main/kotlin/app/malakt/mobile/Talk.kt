@@ -15,8 +15,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 
-val efforts = listOf("default" to "標準", "low" to "low", "medium" to "medium", "high" to "high", "xhigh" to "xhigh", "max" to "max")
-
 class Held(val name: String) {
     var part by mutableStateOf<JSONObject?>(null)
 }
