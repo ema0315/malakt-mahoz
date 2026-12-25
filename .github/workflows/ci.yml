@@ -33,7 +33,7 @@ jobs:
         run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
 
   test:
-    name: テスト（${{ matrix.name }}）
+    name: テスト（${{ matrix.os }}）
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
     strategy:
@@ -41,12 +41,10 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest, name: linux-x86_64 }
-          - { os: [self-hosted, macOS], name: macos-aarch64, own: true }
+          - { os: macos-latest, name: macos-aarch64, cache: v1-rust }
           - { os: windows-latest, name: windows-x86_64 }
     steps:
       - uses: actions/checkout@v7
-        with:
-          clean: ${{ !matrix.own }}
       - uses: ./.github/actions/setup
         id: setup
         with:
@@ -61,21 +59,12 @@ jobs:
           cargo build --workspace --locked
           cargo check -p malakt-mobile --locked
       - name: テストを実行する
-        if: ${{ !matrix.own }}
         timeout-minutes: 25
         run: mise run test
-      - name: ホームを分けてテストを実行する
-        if: matrix.own
-        timeout-minutes: 25
-        run: HOME="$MAC_HOME" mise run test
       - name: macOS のクラッシュの記録を出す
         if: failure() && runner.os == 'macOS'
         shell: bash
-        run: |
-          find ~/Library/Logs/DiagnosticReports -name '*.ips' -mmin -70 | while IFS= read -r report; do
-            name=$(basename "$report")
-            if [ -e "target/debug/deps/${name%%-20[0-9][0-9]-*}" ]; then cat "$report"; fi
-          done
+        run: find ~/Library/Logs/DiagnosticReports -name '*.ips' -print -exec cat {} \;
       - name: 配布物を組み立てる
         shell: bash
         env:

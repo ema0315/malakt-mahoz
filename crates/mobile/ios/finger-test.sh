@@ -29,9 +29,9 @@ move() {
     if [ "$still" -ge 150 ]; then
       stage "Stuck"
       uptime
-      pid=$(running)
+      pid=$(pgrep -x Malakt | tail -1 || true)
       if [ -n "$pid" ]; then sample "$pid" 2 -mayDie 2>/dev/null | grep -A70 'com.apple.main-thread' || true; fi
-      pkill -9 -P "$run" -x xcodebuild || kill -9 "$run" || true
+      pkill -9 -x xcodebuild || true
       break
     fi
   done
@@ -46,7 +46,7 @@ if [ "${2:-}" = build ]; then
   exit 0
 fi
 stage "Boot iOS $version"
-software_keyboard
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 xcrun simctl bootstatus "$device" -b
 xcrun simctl ui "$device" appearance light
 xcrun simctl uninstall "$device" "$app" || true
