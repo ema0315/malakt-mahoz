@@ -143,6 +143,7 @@ fn feed(
     if !known {
         let mut ask = step("begin");
         ask["edits"] = json!(true);
+        ask["form"] = json!(edits::FORM);
         let mut said = live.long(ask, LONG)?;
         let have = serde_json::from_value(said["have"].take())?;
         fed.edits = said["edits"] == true;
@@ -187,7 +188,12 @@ fn take_edits(path: &Path, live: &Live, have: &mut Have) -> Result<()> {
         match edits::apply(path, batch, &packed, have) {
             Ok(called) => WROTE.told(path, called),
             Err(e) if e.busy() => return Err(e.into()),
-            Err(e) => ask["refused"] = json!(e.to_string()),
+            Err(e) => {
+                let mut ask = step("edits");
+                ask["refused"] = json!(e.to_string());
+                live.long(ask, LONG)?;
+                return Ok(());
+            }
         }
     }
 }

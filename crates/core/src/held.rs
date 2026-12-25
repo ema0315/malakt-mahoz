@@ -59,7 +59,7 @@ const OWN: [&str; 42] = [
     "theme.changed",
 ];
 const TALKS: [&str; 3] = [INDEX, "ai.chat.*", THREADS];
-const OPEN: [&str; 4] = ["outbox", "phones", "settings", "task_log"];
+const OPEN: [&str; 5] = ["outbox", "outbox_packed", "phones", "settings", "task_log"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Holder {

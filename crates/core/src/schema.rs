@@ -695,6 +695,12 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (batch, name, id)
     ) STRICT, WITHOUT ROWID;
     "#,
+    r#"
+    CREATE TABLE outbox_packed (
+        batch TEXT PRIMARY KEY NOT NULL,
+        packed BLOB NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
