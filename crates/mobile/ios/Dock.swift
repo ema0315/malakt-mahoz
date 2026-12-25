@@ -688,7 +688,7 @@ private struct Pressing: ViewModifier {
                 .accessibilityAction(named: Text("前へ移動")) { if index > 0 { m.moveStop(look.stop, to: index - 1) } }
                 .accessibilityAction(named: Text("後ろへ移動")) { if index < count - 1 { m.moveStop(look.stop, to: index + 1) } }
         } else {
-            content.press(look.stop.tag, label: look.name, active: .clear, on: on) { run(look.stop) }
+            content.accessibilityHidden(true).background(Touch(tag: look.stop.tag, label: look.name, on: on, spoken: true) { _ in run(look.stop) })
         }
     }
 }
