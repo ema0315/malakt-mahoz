@@ -56,6 +56,7 @@ private let earlierKeys: [String: String] = [
     private var clocks: Task<Void, Never>?
     private var rang = 0.0
     private var pressed: (profile: String, id: String)?
+    private var wishes: [(to: Record, window: Window)] = []
 
     @Published private(set) var stamp = 0
     @Published private(set) var shell = Record()
@@ -265,6 +266,23 @@ private let earlierKeys: [String: String] = [
         openPressed()
     }
 
+    func wish(_ to: Record, _ window: Window) {
+        if !locked { go(to, window) } else if to.text("go") != "lock" { wishes.append((to, window)) }
+    }
+
+    private func openWished() {
+        run { [self] in
+            guard !wishes.isEmpty || talks.values.contains(where: { $0.waits }) else { return }
+            let target = profile
+            if shell.isEmpty { try await load() }
+            guard !locked, target == profile else { return }
+            for talk in talks.values where !talk.running { talk.sit() }
+            let due = wishes
+            wishes = []
+            for one in due where windows.contains(where: { $0 === one.window }) { wish(one.to, one.window) }
+        }
+    }
+
     private func openPressed() {
         run { [self] in
             guard let wanted = pressed else { return }
@@ -460,6 +478,7 @@ private let earlierKeys: [String: String] = [
         awake = true
         resetTimer()
         if closed { open() }
+        openWished()
         openPressed()
     }
 
@@ -866,6 +885,7 @@ private let earlierKeys: [String: String] = [
         answers = []
         unsaved = [:]
         minds = [:]
+        wishes = []
         wanted = prefs.string(forKey: "service.\(key)") ?? ""
         dock = dockKept()
         layers.clear()

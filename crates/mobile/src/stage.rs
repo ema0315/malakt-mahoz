@@ -307,6 +307,12 @@ fn offer(said: &str) -> String {
             change("open_dialog", json!({"name": "notices"})),
         ];
         json!({ "changes": changes }).to_string()
+    } else if said.contains("書生という") {
+        let changes = json!([
+            {"tool": "open_dialog", "args": {"name": "notices"}},
+            {"tool": "lock", "args": {"action": "lock_now"}},
+        ]);
+        json!({ "changes": changes }).to_string()
     } else if said.contains("薄暗い") {
         let args = json!({"plugin_id": "task-markdown", "enabled": true});
         call("set_plugin_enabled", args)
@@ -315,6 +321,9 @@ fn offer(said: &str) -> String {
     } else if said.contains("吾輩は猫である。") {
         call("find_icons", json!({"query": "cat"}))
     } else {
+        while HOLDS.load(Ordering::SeqCst) {
+            std::thread::sleep(LETTER);
+        }
         "とんと見当がつかぬ。".to_owned()
     }
 }

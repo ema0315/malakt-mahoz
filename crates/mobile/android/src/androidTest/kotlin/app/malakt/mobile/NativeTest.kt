@@ -1533,6 +1533,38 @@ open class NativeTest {
         on { layers.clear() }
     }
 
+    @Test fun aModelTheBotChoseStaysWhenTheAnswerIsStopped() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        stage("hold")
+        try {
+            type("message", "ニャーニャー泣いて")
+            tap("送信")
+            until { m.layers.open }
+            assertTrue(talk.running)
+            on { talk.stop() }
+        } finally { stage("go") }
+        until { !talk.running }
+        assertEquals("xn3v7k", talk.served().model)
+    }
+
+    @Test fun aDialogTheBotOpensWithALockWaitsForTheOwner() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on {
+            authentication = mine to true
+            verified(true)
+            openChat(bot)
+        }
+        say(bot, "書生という")
+        until { m.locked && !m.talk(bot).running }
+        assertFalse(m.layers.open)
+        unlock()
+        until { m.layers.open }
+    }
+
     @Test fun aPluginTheBotTurnsOnWaitsForTheUser() {
         answering("offer")
         val bot = m.base.text("mainBotId")

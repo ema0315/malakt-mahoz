@@ -117,6 +117,8 @@ struct Branch: Equatable {
     }
 
     private var minds: [Record] = []
+    private var lent: [String: String]?
+    var waits: Bool { !minds.isEmpty }
 
     private func settlePick() {
         if let own { m.prefs.set(line(pick), forKey: own) }
@@ -184,7 +186,7 @@ struct Branch: Equatable {
     }
 
     func forget() {
-        guard !held, !busy, thread == nil, editing == nil, edits.isEmpty, later.isEmpty, routine.isEmpty, !(form?.rows("history").isEmpty ?? true) else { return }
+        guard !held, !busy, !waits, thread == nil, editing == nil, edits.isEmpty, later.isEmpty, routine.isEmpty, !(form?.rows("history").isEmpty ?? true) else { return }
         turn += 1
         hearing?.cancel()
         let from = shelf
@@ -398,7 +400,8 @@ struct Branch: Equatable {
         putBack(left)
     }
 
-    private func sit() {
+    func sit() {
+        guard !m.locked else { return }
         for mind in minds {
             if mind.has("provider") { seat.service(mind.text("provider")) }
             if mind.has("model") { seat.model(mind.text("model")) }
@@ -506,6 +509,7 @@ struct Branch: Equatable {
         sent = ""
         sentFiles = []
         writing = ""
+        sit()
     }
 
     func deliver(_ text: String) {
@@ -623,6 +627,7 @@ struct Branch: Equatable {
     }
 
     private func asking() throws -> [String: String] {
+        if m.locked, let lent { return lent }
         let served = served()
         guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
         return fields(served, config)
@@ -711,6 +716,7 @@ struct Branch: Equatable {
         if !edits.isEmpty { edits = []; load() }
         putBack([asked])
         hold(parts)
+        sit()
         giveBack(m.profile)
     }
 
@@ -748,6 +754,7 @@ struct Branch: Equatable {
     private var holder: Window? { m.windows.first { window in m.talks.contains { $0.value === self && $0.key.hasPrefix("\(window.key).") } } }
 
     private func settle(_ approve: Bool) async throws {
+        if approve, !m.mirrored, !m.locked { lent = try? asking() }
         let github = try m.github.values()
         let done = try await m.send(native("review_proposal", ["id": id, "bot": bot, "expected": pending, "approve": approve, "values": github.merging(["id": id]) { _, next in next }]))
         output = done.text("output")
@@ -756,7 +763,7 @@ struct Branch: Equatable {
         if output.contains("\"ticket\""), let last = history.last(where: { $0.text("kind") == "tools" }) { opened.append(last.int("at")) }
         try await m.load()
         for next in done.rows("goes") {
-            if next.text("go") == "mind" { minds.append(next) } else if let holder { m.go(next, holder) }
+            if next.text("go") == "mind" { minds.append(next) } else if let holder { m.wish(next, holder) }
         }
         for job in done.rows("jobs") { m.arrange(job.selfID, comment: job.flag("comment")) }
     }
