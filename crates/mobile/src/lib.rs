@@ -16,8 +16,8 @@ mod pc;
 pub mod plugins;
 mod programs;
 mod screen;
-#[cfg(any(target_os = "android", all(test, unix)))]
-mod shell;
+#[cfg(all(unix, not(target_os = "ios")))]
+pub mod shell;
 #[cfg(feature = "stage")]
 mod stage;
 mod strip;

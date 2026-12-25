@@ -326,4 +326,24 @@ mod tests {
         let same = check(&mut s, None, Ok(snapshot("2026-11-25T03:00:00Z")));
         assert_eq!(same.message(None, "d8vq5r"), None);
     }
+
+    #[test]
+    fn progress_no_bot_has_handled_is_told_again_after_the_store_is_opened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m5zx82");
+        let mut s = Store::open(&path).unwrap();
+        let mut draft = TaskDraft::titled("w4n9zt");
+        draft.urls = vec![URL.into()];
+        s.create_task(None, &draft).unwrap();
+        check(&mut s, None, Ok(snapshot("2026-11-25T02:00:00Z")));
+        let moved = check(&mut s, None, Ok(snapshot("2026-11-25T03:00:00Z")));
+        moved.keep_unhandled(&mut s).unwrap();
+        let kept = s.setting(SEEN).unwrap();
+        drop(s);
+        let mut s = Store::open(&path).unwrap();
+        Round::begin(&s, None).unwrap();
+        assert_eq!(s.setting(SEEN).unwrap(), kept);
+        let again = check(&mut s, None, Ok(snapshot("2026-11-25T03:00:00Z")));
+        assert_eq!(again.urls(), [URL]);
+    }
 }

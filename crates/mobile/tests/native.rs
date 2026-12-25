@@ -754,19 +754,31 @@ fn edit_preview_compose_restore_and_export_artifacts_offline() {
     );
     let now = send(&mut m, json!({"action":"page_open","id":parent}));
     assert_ne!(shown["host"], now["host"]);
+    let stamp = |m: &mut Client| {
+        send(m, json!({"action":"edit","kind":"artifact","id":parent}))["values"]["stamp"].clone()
+    };
     for (n, body) in [(3, "<b>名前はまだ無い。</b>"), (2, "# 吾輩は猫である。")] {
-        send(
-            &mut m,
-            json!({
-                "action":"restore","id":parent,"n":format!("{id}:{n}"),"stamp":form["values"]["stamp"]
-            }),
-        );
+        let seen = stamp(&mut m);
+        let back = json!({
+            "action":"restore","id":parent,"n":format!("{id}:{n}"),"stamp":seen
+        });
+        send(&mut m, back.clone());
         assert_eq!(edit(&mut m)["body"], body);
+        let between = json!({"format":"markdown","body":"どこで生れたか"});
+        save(&mut m, "artifact", Some(&id), between);
+        let mut late = back.clone();
+        late["op"] = json!("native");
+        assert!(m.call(&late.to_string()).contains("版が変わりました"));
+        assert_eq!(edit(&mut m)["body"], "どこで生れたか");
+        let mut again = back;
+        again["stamp"] = stamp(&mut m);
+        send(&mut m, again);
     }
     let zip = root.path().join("rpa4w7.zip");
+    let last = stamp(&mut m);
     send(
         &mut m,
-        json!({"action":"bundle","id":parent,"path":zip,"stamp":form["values"]["stamp"]}),
+        json!({"action":"bundle","id":parent,"path":zip,"stamp":last}),
     );
     let made = view(&mut m, json!({"view":"artifacts"}));
     assert_eq!(made["rows"].as_array().unwrap().len(), 2);
@@ -2275,6 +2287,19 @@ fn a_page_sends_only_where_it_is_allowed_and_keeps_its_certificates() {
     let cert = added["id"].as_str().unwrap();
     let kept = root.path().join("certs").join(cert).join("w5hk8d.p12");
     assert!(kept.exists());
+    let seen = json!({"origin":origin,"allowed":true,"cert":null});
+    decide(&mut m, false, Value::Null);
+    let mut late = seen.clone();
+    late["cert"] = json!(cert);
+    late["only"] = json!("cert");
+    let told = net(&mut m, "decide", late);
+    assert_eq!(told["hosts"][0]["allowed"], false);
+    assert_eq!(told["hosts"][0]["cert"], json!(cert));
+    let mut late = seen;
+    late["only"] = json!("allowed");
+    let told = net(&mut m, "decide", late);
+    assert_eq!(told["hosts"][0]["allowed"], true);
+    assert_eq!(told["hosts"][0]["cert"], json!(cert));
     let with = decide(&mut m, true, json!(cert));
     assert_eq!(with["certs"], json!([{"id":cert,"name":"w5hk8d.p12"}]));
     assert_eq!(with["hosts"][0]["cert"], cert);

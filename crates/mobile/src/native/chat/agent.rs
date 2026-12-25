@@ -89,7 +89,7 @@ impl Place {
             }
             at = said["held"]
                 .as_u64()
-                .map_or(data.len(), |held| held as usize);
+                .map_or(at + piece.len(), |held| held as usize);
         }
         bail!(
             "「{}」を PC に渡せませんでした",
@@ -525,6 +525,31 @@ mod tests {
         job(&mut room.s, "repeat", v).unwrap();
         assert_eq!(room.far.ran()[0]["model"], "y9fz3wqd");
         assert!(room.s.repeat_ai_jobs().unwrap().is_empty());
+    }
+
+    #[test]
+    fn large_files_reach_a_pc_that_does_not_tell_what_it_holds() {
+        let mut room = room();
+        let mut files = Vec::new();
+        for name in ["m5hq2z.txt", "w8dk3r.txt"] {
+            let path = room.dir.path().join(name);
+            let line = format!("{name}\n");
+            std::fs::write(&path, line.repeat(1024 * 1024)).unwrap();
+            files.push(crate::native::chat::attached::put(&room.s, &path).unwrap());
+        }
+        let mut chat = open(&room.s, &room.bot, None, None, None).unwrap();
+        chat["files"] = json!(files);
+        room.far.front.silent.store(true, Ordering::SeqCst);
+        let web = ureq::Agent::new_with_defaults();
+        say(&mut room.s, chat, room.v.clone(), &web).unwrap();
+        let ran = room.far.ran();
+        let (asked, pieces) = ran.split_last().unwrap();
+        assert!(pieces.len() > 1);
+        assert_eq!(pieces.last().unwrap()["last"], true);
+        assert!(asked["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("q7xk2m/w8dk3r.pdf"));
     }
 
     #[test]

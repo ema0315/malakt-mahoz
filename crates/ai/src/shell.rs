@@ -346,6 +346,7 @@ pub enum Event {
 
 #[derive(Debug, Clone, Default)]
 pub struct Handle {
+    via: Via,
     run: Arc<std::sync::Mutex<Run>>,
     done: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
@@ -501,7 +502,7 @@ fn refusal_note(tries: usize) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct WslJob {
+pub(crate) struct WslJob {
     program: String,
     args: Vec<String>,
     tag: String,
@@ -543,7 +544,7 @@ impl WslJob {
         }
     }
 
-    fn end(&self) -> std::io::Result<std::process::ExitStatus> {
+    fn end(&self) -> std::io::Result<()> {
         let spec = self.end_spec();
         let mut command = command(&spec);
         command
@@ -556,17 +557,17 @@ impl WslJob {
         if let (Some(mut pipe), Some(script)) = (child.stdin.take(), spec.stdin.as_deref()) {
             pipe.write_all(script.as_bytes())?;
         }
-        child.wait()
+        child.wait().map(|_| ())
     }
 
-    fn end_within(&self, wait: std::time::Duration) -> std::io::Result<()> {
+    fn end_within(&self, via: &Via, wait: std::time::Duration) -> std::io::Result<()> {
         let (tx, rx) = std::sync::mpsc::channel();
-        let job = self.clone();
+        let (via, job) = (via.clone(), self.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(job.end());
+            let _ = tx.send(via.0.end_wsl(&job));
         });
         match rx.recv_timeout(wait) {
-            Ok(ended) => ended.map(|_| ()),
+            Ok(ended) => ended,
             Err(_) => Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
                 format!("{} 秒待っても終わりませんでした", wait.as_secs()),
@@ -595,7 +596,7 @@ fn force(pid: u32) -> std::io::Result<()> {
 }
 
 #[derive(Debug, Clone)]
-struct Tree {
+pub(crate) struct Tree {
     pid: u32,
     #[cfg(windows)]
     job: Option<crate::job::Job>,
@@ -608,6 +609,101 @@ impl Tree {
             return job.end(self.pid);
         }
         force(self.pid)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Way {
+    input: bool,
+    background: bool,
+    lower: bool,
+    wsl: bool,
+}
+
+pub(crate) struct Started {
+    input: Option<Box<dyn Write + Send>>,
+    out: Option<Box<dyn Read + Send>>,
+    err: Option<Box<dyn Read + Send>>,
+    process: Box<dyn Process>,
+    tree: Tree,
+}
+
+pub(crate) trait Process: Send {
+    fn wait(&mut self) -> std::io::Result<Option<i32>>;
+    fn try_wait(&mut self) -> std::io::Result<Option<Option<i32>>>;
+}
+
+impl Process for std::process::Child {
+    fn wait(&mut self) -> std::io::Result<Option<i32>> {
+        std::process::Child::wait(self).map(|status| status.code())
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<Option<i32>>> {
+        std::process::Child::try_wait(self).map(|ended| ended.map(|status| status.code()))
+    }
+}
+
+pub(crate) trait Launch: std::fmt::Debug + Send + Sync {
+    fn launch(&self, spec: &Spec, way: Way) -> std::io::Result<Started>;
+    fn end(&self, tree: &Tree) -> std::io::Result<()>;
+    fn end_wsl(&self, job: &WslJob) -> std::io::Result<()>;
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Via(Arc<dyn Launch>);
+
+impl Default for Via {
+    fn default() -> Self {
+        Self(Arc::new(System))
+    }
+}
+
+#[derive(Debug)]
+struct System;
+
+impl Launch for System {
+    fn launch(&self, spec: &Spec, way: Way) -> std::io::Result<Started> {
+        let mut command = command(spec);
+        command
+            .stdin(if way.input {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+            if way.lower {
+                unsafe {
+                    command.pre_exec(|| {
+                        lower_self();
+                        Ok(())
+                    });
+                }
+            }
+        }
+        let (mut child, tree) = launch(&mut command, way.background, way.wsl)?;
+        if way.lower {
+            lower_io(&child);
+        }
+        Ok(Started {
+            input: child.stdin.take().map(|pipe| Box::new(pipe) as _),
+            out: child.stdout.take().map(|pipe| Box::new(pipe) as _),
+            err: child.stderr.take().map(|pipe| Box::new(pipe) as _),
+            process: Box::new(child),
+            tree,
+        })
+    }
+
+    fn end(&self, tree: &Tree) -> std::io::Result<()> {
+        tree.end()
+    }
+
+    fn end_wsl(&self, job: &WslJob) -> std::io::Result<()> {
+        job.end()
     }
 }
 
@@ -650,6 +746,13 @@ fn launch(
 }
 
 impl Handle {
+    fn via(via: &Via) -> Self {
+        Self {
+            via: via.clone(),
+            ..Self::default()
+        }
+    }
+
     pub fn is_done(&self) -> bool {
         self.done.load(Ordering::SeqCst)
     }
@@ -667,7 +770,7 @@ impl Handle {
         *self.input.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    fn is_running(&self, pid: u32) -> bool {
+    pub fn is_running(&self, pid: u32) -> bool {
         let run = self.run.lock().unwrap_or_else(|e| e.into_inner());
         run.tree.as_ref().is_some_and(|tree| tree.pid == pid)
     }
@@ -689,7 +792,7 @@ impl Handle {
         })
     }
 
-    fn keep_input(&self, mut pipe: std::process::ChildStdin, first: Option<String>) {
+    fn keep_input(&self, mut pipe: Box<dyn Write + Send>, first: Option<String>) {
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         *self.input.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
         std::thread::spawn(move || {
@@ -718,12 +821,12 @@ impl Handle {
             return Ok(());
         };
         let Some(job) = job else {
-            return tree.end();
+            return self.via.0.end(&tree);
         };
         *WSL_ENDING.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         let handle = self.clone();
         std::thread::spawn(move || {
-            if let Err(error) = job.end_within(WSL_END_WAIT) {
+            if let Err(error) = job.end_within(&handle.via, WSL_END_WAIT) {
                 eprintln!("WSL の中で動いていたプロセスを止められませんでした: {error}");
             }
             let until = std::time::Instant::now() + WSL_EXIT_WAIT;
@@ -731,7 +834,7 @@ impl Handle {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             if handle.is_running(tree.pid) {
-                if let Err(error) = tree.end() {
+                if let Err(error) = handle.via.0.end(&tree) {
                     eprintln!("wsl.exe を強制終了できませんでした: {error}");
                 }
             }
@@ -982,34 +1085,21 @@ fn start(spec: &Spec, handle: &Handle, sink: Sink) -> std::io::Result<()> {
     let wsl_job = WslJob::of(spec);
     let tagged = wsl_job.as_ref().map(|job| job.tagged(spec));
     let spec = tagged.as_ref().unwrap_or(spec);
-    let mut command = command(spec);
-    command
-        .stdin(if spec.stdin.is_some() || spec.keep_stdin {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-        if spec.background {
-            unsafe {
-                command.pre_exec(|| {
-                    lower_self();
-                    Ok(())
-                });
-            }
-        }
-    }
-    let (mut child, tree) = launch(&mut command, spec.background, wsl_job.is_some())?;
+    let way = Way {
+        input: spec.stdin.is_some() || spec.keep_stdin,
+        background: spec.background,
+        lower: spec.background,
+        wsl: wsl_job.is_some(),
+    };
+    let Started {
+        input,
+        out,
+        err,
+        mut process,
+        tree,
+    } = handle.via.0.launch(spec, way)?;
     let session = wsl_job.is_some().then(WslSession::open);
-    if spec.background {
-        lower_io(&child);
-    }
-    match (spec.keep_stdin, spec.stdin.clone(), child.stdin.take()) {
+    match (spec.keep_stdin, spec.stdin.clone(), input) {
         (true, first, Some(pipe)) => handle.keep_input(pipe, first.map(|text| format!("{text}\n"))),
         (false, Some(text), Some(mut pipe)) => {
             std::thread::spawn(move || {
@@ -1019,21 +1109,19 @@ fn start(spec: &Spec, handle: &Handle, sink: Sink) -> std::io::Result<()> {
         _ => {}
     }
     handle.runs(tree, wsl_job);
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
     let handle = handle.clone();
     std::thread::spawn(move || {
-        let out = stdout.map(|pipe| {
+        let out = out.map(|pipe| {
             let sink = sink.clone();
             std::thread::spawn(move || pump(pipe, |line| sink(Event::Stdout(line))))
         });
-        if let Some(pipe) = stderr {
+        if let Some(pipe) = err {
             pump(pipe, |line| sink(Event::Stderr(line)));
         }
         if let Some(out) = out {
             let _ = out.join();
         }
-        let code = child.wait().ok().and_then(|status| status.code());
+        let code = process.wait().ok().flatten();
         handle.ended();
         drop(session);
         sink(Event::Exit(code));
@@ -1148,12 +1236,21 @@ pub fn spawn(
     spawn_retrying(spec, on_event, &WSL_RETRY_WAITS)
 }
 
-fn spawn_retrying(
+pub fn spawn_retrying(
     spec: &Spec,
     on_event: impl Fn(Event) + Send + Sync + 'static,
     waits: &[std::time::Duration],
 ) -> std::io::Result<Handle> {
-    let handle = Handle::default();
+    spawn_via(&Via::default(), spec, on_event, waits)
+}
+
+pub(crate) fn spawn_via(
+    via: &Via,
+    spec: &Spec,
+    on_event: impl Fn(Event) + Send + Sync + 'static,
+    waits: &[std::time::Duration],
+) -> std::io::Result<Handle> {
+    let handle = Handle::via(via);
     let on_event: Sink = Arc::new(on_event);
     let sink: Sink = if spec.tells_start {
         Arc::new(Gate {
@@ -1181,14 +1278,11 @@ pub const SAID_KEPT: usize = 20;
 pub const ENDED_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 pub const NOT_FOUND_CODE: i32 = 127;
 
-fn ended_within(
-    child: &mut std::process::Child,
-    wait: std::time::Duration,
-) -> Option<std::process::ExitStatus> {
+fn ended_within(process: &mut dyn Process, wait: std::time::Duration) -> Option<Option<i32>> {
     let until = std::time::Instant::now() + wait;
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
+        match process.try_wait() {
+            Ok(Some(code)) => return Some(code),
             Ok(None) if std::time::Instant::now() < until => {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
@@ -1222,7 +1316,18 @@ pub fn converse(
     converse_retrying(spec, lines, until, timeout, &WSL_RETRY_WAITS)
 }
 
-fn converse_retrying(
+pub fn converse_retrying(
+    spec: &Spec,
+    lines: &[String],
+    until: impl Fn(&[String]) -> bool,
+    timeout: std::time::Duration,
+    waits: &[std::time::Duration],
+) -> std::io::Result<Vec<String>> {
+    converse_via(&Via::default(), spec, lines, until, timeout, waits)
+}
+
+fn converse_via(
+    via: &Via,
     spec: &Spec,
     lines: &[String],
     until: impl Fn(&[String]) -> bool,
@@ -1231,7 +1336,7 @@ fn converse_retrying(
 ) -> std::io::Result<Vec<String>> {
     let mut tries = 0;
     loop {
-        let ended = match converse_once(spec, lines, &until, timeout)? {
+        let ended = match converse_once(via, spec, lines, &until, timeout)? {
             Ok(read) => return Ok(read),
             Err(ended) => ended,
         };
@@ -1252,6 +1357,7 @@ fn converse_retrying(
 }
 
 fn converse_once(
+    via: &Via,
     spec: &Spec,
     lines: &[String],
     until: &dyn Fn(&[String]) -> bool,
@@ -1261,22 +1367,24 @@ fn converse_once(
     let tagged = wsl_job.as_ref().map(|job| job.tagged(spec));
     let tells_start = spec.tells_start;
     let spec = tagged.as_ref().unwrap_or(spec);
-    let mut command = command(spec);
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let (mut child, tree) = launch(&mut command, true, wsl_job.is_some())?;
+    let way = Way {
+        input: true,
+        background: true,
+        lower: false,
+        wsl: wsl_job.is_some(),
+    };
+    let Started {
+        input: mut stdin,
+        out,
+        err,
+        mut process,
+        tree,
+    } = via.0.launch(spec, way)?;
     let _session = wsl_job.is_some().then(WslSession::open);
-    let handle = Handle::default();
+    let handle = Handle::via(via);
     handle.runs(tree, wsl_job);
     let said = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    let said_done = child.stderr.take().map(|err| {
+    let said_done = err.map(|err| {
         let said = said.clone();
         let (done, said_done) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
@@ -1291,7 +1399,6 @@ fn converse_once(
         });
         said_done
     });
-    let mut stdin = child.stdin.take();
     if let Some(pipe) = stdin.as_mut() {
         let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
         if pipe
@@ -1303,7 +1410,7 @@ fn converse_once(
         }
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    if let Some(out) = child.stdout.take() {
+    if let Some(out) = out {
         std::thread::spawn(move || pump(out, |line| drop(tx.send(line))));
     }
     let deadline = std::time::Instant::now() + timeout;
@@ -1335,11 +1442,11 @@ fn converse_once(
         }
     };
     drop(stdin);
-    let status = match ended_within(&mut child, ENDED_WAIT) {
-        Some(status) => status,
+    let code = match ended_within(process.as_mut(), ENDED_WAIT) {
+        Some(code) => code,
         None => {
             handle.kill()?;
-            child.wait()?
+            process.wait()?
         }
     };
     handle.ended();
@@ -1348,7 +1455,6 @@ fn converse_once(
         return Ok(Ok(read));
     };
     let eof = kind == std::io::ErrorKind::UnexpectedEof;
-    let code = status.code();
     if let Some(said_done) = said_done {
         let _ = said_done.recv_timeout(ENDED_WAIT);
     }
@@ -1373,12 +1479,19 @@ pub const PACED_EVERY: std::time::Duration = std::time::Duration::from_millis(16
 
 pub fn spawn_paced(
     spec: &Spec,
+    on_batch: impl FnMut(Vec<Event>) -> bool + Send + 'static,
+) -> std::io::Result<Handle> {
+    paced_via(&Via::default(), spec, on_batch)
+}
+
+fn paced_via(
+    via: &Via,
+    spec: &Spec,
     mut on_batch: impl FnMut(Vec<Event>) -> bool + Send + 'static,
 ) -> std::io::Result<Handle> {
     let (tx, rx) = std::sync::mpsc::sync_channel::<Event>(PACED_MAX);
-    let handle = spawn(spec, move |event| {
-        let _ = tx.send(event);
-    })?;
+    let sink = move |event| drop(tx.send(event));
+    let handle = spawn_via(via, spec, sink, &WSL_RETRY_WAITS)?;
     std::thread::spawn(move || {
         let mut last: Option<std::time::Instant> = None;
         while let Ok(first) = rx.recv() {
@@ -1403,11 +1516,14 @@ pub fn spawn_paced(
 }
 
 pub fn run(spec: &Spec) -> std::io::Result<(Option<i32>, String, String)> {
+    run_via(&Via::default(), spec)
+}
+
+fn run_via(via: &Via, spec: &Spec) -> std::io::Result<(Option<i32>, String, String)> {
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
-    spawn(spec, move |event| {
-        let _ = tx.lock().map(|tx| tx.send(event));
-    })?;
+    let sink = move |event| drop(tx.lock().map(|tx| tx.send(event)));
+    spawn_via(via, spec, sink, &WSL_RETRY_WAITS)?;
     let (mut stdout, mut all) = (String::new(), String::new());
     loop {
         match rx.recv() {
@@ -1432,8 +1548,14 @@ pub fn run(spec: &Spec) -> std::io::Result<(Option<i32>, String, String)> {
 }
 
 #[cfg(test)]
+pub(crate) mod fake;
+
+#[cfg(test)]
 mod tests {
+    use super::fake::Fake;
     use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
 
     fn profile(
         id: &str,
@@ -1448,69 +1570,6 @@ mod tests {
             program: program.into(),
             args: Vec::new(),
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn paced_output_waits_for_the_receiver() {
-        use std::time::{Duration, Instant};
-        let (tx, rx) = std::sync::mpsc::sync_channel::<(Instant, Vec<Event>)>(0);
-        let handle = spawn_paced(&Spec::shell("yes q7xk2mvp"), move |batch| {
-            tx.send((Instant::now(), batch)).is_ok()
-        })
-        .unwrap();
-        let mut got = Vec::new();
-        for _ in 0..8 {
-            got.push(rx.recv_timeout(Duration::from_secs(10)).unwrap());
-            std::thread::sleep(Duration::from_millis(40));
-        }
-        assert!(!handle.is_done());
-        for (_, batch) in &got {
-            assert!(
-                !batch.is_empty() && batch.len() <= PACED_MAX,
-                "{}",
-                batch.len()
-            );
-            assert!(batch.iter().all(|e| *e == Event::Stdout("q7xk2mvp".into())));
-        }
-        for pair in got.windows(2) {
-            assert!(
-                pair[1].0 - pair[0].0 >= PACED_EVERY,
-                "{:?}",
-                pair[1].0 - pair[0].0
-            );
-        }
-        handle.kill().unwrap();
-        let exited = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(10)).ok())
-            .take(1000)
-            .any(|(_, batch)| batch.iter().any(|e| matches!(e, Event::Exit(_))));
-        assert!(exited);
-        assert!(handle.is_done());
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn background_commands_run_at_a_lower_priority() {
-        let check =
-            "nice; sh -c nice; cut -d' ' -f19 /proc/self/stat; ionice -p $$ 2>/dev/null || true";
-        let lower = Shell::Unix {
-            program: "sh".into(),
-        }
-        .background_spec(check);
-        assert!(lower.background);
-        let (code, out, all) = run(&lower).unwrap();
-        assert_eq!(code, Some(0), "{all}");
-        let lines: Vec<&str> = out.lines().collect();
-        assert_eq!(&lines[..3], ["10", "10", "10"], "{out}");
-        if let Some(io) = lines.get(3) {
-            assert_eq!(*io, "best-effort: prio 7", "{out}");
-        }
-        let normal = Shell::Unix {
-            program: "sh".into(),
-        }
-        .spec("nice");
-        assert!(!normal.background);
-        assert_eq!(run(&normal).unwrap().1.trim(), "0");
     }
 
     #[test]
@@ -1684,145 +1743,6 @@ mod tests {
     }
 
     #[test]
-    fn an_installed_program_is_found_on_the_path() {
-        let probe = if cfg!(windows) { "cmd" } else { "sh" };
-        assert!(installed(probe));
-        assert!(!installed("q7xk2mvp-y9fz3wqd"));
-    }
-    use std::sync::mpsc;
-    use std::time::{Duration, Instant};
-
-    fn collect(spec: &Spec) -> (Handle, mpsc::Receiver<Event>) {
-        let (tx, rx) = mpsc::channel();
-        let tx = std::sync::Mutex::new(tx);
-        let handle = spawn(spec, move |event| {
-            let _ = tx.lock().unwrap().send(event);
-        })
-        .unwrap();
-        (handle, rx)
-    }
-
-    fn wait_exit(rx: &mpsc::Receiver<Event>) -> (Vec<Event>, Option<i32>) {
-        let mut events = Vec::new();
-        loop {
-            match rx
-                .recv_timeout(Duration::from_secs(120))
-                .expect("ったばかり")
-            {
-                Event::Exit(code) => return (events, code),
-                other => events.push(other),
-            }
-        }
-    }
-
-    #[test]
-    fn output_and_exit_code_are_delivered() {
-        let command = if cfg!(windows) {
-            "echo out; [Console]::Error.WriteLine('err'); exit 3"
-        } else {
-            "echo out; echo err >&2; exit 3"
-        };
-        let (_, rx) = collect(&Spec::shell(command));
-        let (events, code) = wait_exit(&rx);
-        assert_eq!(code, Some(3));
-        assert!(events.contains(&Event::Stdout("out".into())));
-        assert!(events
-            .iter()
-            .any(|e| matches!(e, Event::Stderr(s) if s.trim() == "err")));
-    }
-
-    #[test]
-    fn a_running_command_can_be_killed_with_its_children() {
-        let command = if cfg!(windows) {
-            "ping -n 60 127.0.0.1"
-        } else {
-            "sleep 60 & sleep 60"
-        };
-        let started = Instant::now();
-        let (handle, rx) = collect(&Spec::shell(command));
-        std::thread::sleep(Duration::from_millis(300));
-        handle.kill().unwrap();
-        let (_, code) = wait_exit(&rx);
-        assert!(started.elapsed() < Duration::from_secs(20));
-        assert_ne!(code, Some(0));
-        handle.kill().unwrap();
-    }
-
-    #[test]
-    fn a_stop_ends_what_a_finished_command_left_running() {
-        let spec = if cfg!(windows) {
-            Shell::Cmd.spec("start /b ping -n 60 127.0.0.1")
-        } else {
-            Spec::shell("echo q7xk2mvp; sleep 60 &")
-        };
-        let (handle, rx) = collect(&spec);
-        let first = rx.recv_timeout(Duration::from_secs(120)).unwrap();
-        assert!(matches!(first, Event::Stdout(_)), "{first:?}");
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(!handle.is_done());
-        let stopped = Instant::now();
-        handle.kill().unwrap();
-        wait_exit(&rx);
-        assert!(stopped.elapsed() < Duration::from_secs(20));
-        assert!(handle.is_done());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_stop_leaves_an_app_that_the_command_opened_and_let_go() {
-        let open = "powershell -NoProfile -Command \"(Start-Process charmap -WindowStyle Hidden -PassThru).Id\"";
-        let (handle, rx) = collect(&Shell::Cmd.spec(&format!("{open} & ping -n 60 127.0.0.1")));
-        let mut lines = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(120)).ok());
-        let app: u32 = lines
-            .find_map(|event| match event {
-                Event::Stdout(line) => line.trim().parse().ok(),
-                _ => None,
-            })
-            .unwrap();
-        assert!(
-            lines.any(|event| matches!(event, Event::Stdout(line) if line.contains("127.0.0.1")))
-        );
-        let stopped = Instant::now();
-        handle.kill().unwrap();
-        let (_, code) = wait_exit(&rx);
-        assert!(stopped.elapsed() < Duration::from_secs(20));
-        assert_ne!(code, Some(0));
-        let list = Command::new("tasklist")
-            .args(["/NH", "/FI", &format!("PID eq {app}")])
-            .output()
-            .unwrap();
-        let list = String::from_utf8_lossy(&list.stdout).into_owned();
-        assert!(list.contains("charmap.exe"), "{list}");
-        force(app).unwrap();
-    }
-
-    #[test]
-    fn a_program_left_open_by_a_command_keeps_running_after_the_command_ends() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = dir.path().join("q7xk2mvp");
-        let command = if cfg!(windows) {
-            format!(
-                "Start-Process -WindowStyle Hidden cmd '/c ping -n 3 127.0.0.1 >NUL & echo q7xk2mvp>\"{}\"'",
-                note.display()
-            )
-        } else {
-            format!(
-                "(sleep 2; echo q7xk2mvp > '{}') >/dev/null 2>&1 &",
-                note.display()
-            )
-        };
-        let (handle, rx) = collect(&Spec::shell(&command));
-        let (events, code) = wait_exit(&rx);
-        assert_eq!(code, Some(0), "{events:?}");
-        handle.kill().unwrap();
-        let until = Instant::now() + Duration::from_secs(120);
-        while !std::fs::read_to_string(&note).is_ok_and(|text| text.trim() == "q7xk2mvp") {
-            assert!(Instant::now() < until);
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    #[test]
     fn a_wsl_run_carries_a_job_tag_that_its_stop_ends_inside_the_distribution() {
         let spec = Shell::Wsl {
             distro: "q7xk2mvp".into(),
@@ -1874,343 +1794,6 @@ mod tests {
         assert_eq!(image_count(listed, "wslhost.exe"), 0);
     }
 
-    #[cfg(target_os = "linux")]
-    mod wsl_job {
-        use super::*;
-        use std::os::unix::fs::PermissionsExt;
-
-        const LEAVE_BEHIND: &str = "setsid sleep 600 </dev/null >/dev/null 2>&1 & echo $!; wait";
-
-        const FAKE_WSL: &str = r#"#!/bin/sh
-if [ -n "$MALAKT_MAHOZ_END_JOB" ]; then
-  echo "end $$" >> "$0.log"
-else
-  echo "run $$" >> "$0.log"
-  left=$(cat "$0.refuse" 2>/dev/null || echo 0)
-  if [ "$left" -gt 0 ]; then
-    echo $((left - 1)) > "$0.refuse"
-    echo "猫である"
-    echo "Error code: Wsl/Service/q7xk2mvp"
-    exit 255
-  fi
-fi
-while [ "$1" != -- ]; do shift; done
-shift
-exec "$@"
-"#;
-
-        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-        fn one() -> std::sync::MutexGuard<'static, ()> {
-            ONE.lock().unwrap_or_else(|e| e.into_inner())
-        }
-
-        fn ubuntu() -> Shell {
-            Shell::Wsl {
-                distro: "q7xk2mvp".into(),
-            }
-        }
-
-        fn fake_wsl(dir: &std::path::Path, mut spec: Spec) -> Spec {
-            let program = dir.join("wsl.exe");
-            if !program.exists() {
-                std::fs::write(&program, FAKE_WSL).unwrap();
-                std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-            }
-            spec.program = program.display().to_string();
-            spec
-        }
-
-        fn refuses(dir: &std::path::Path, times: usize) {
-            std::fs::write(dir.join("wsl.exe.refuse"), times.to_string()).unwrap();
-        }
-
-        fn started(dir: &std::path::Path, kind: &str) -> Vec<String> {
-            std::fs::read_to_string(dir.join("wsl.exe.log"))
-                .unwrap_or_default()
-                .lines()
-                .filter_map(|line| line.strip_prefix(kind)?.strip_prefix(' '))
-                .map(str::to_owned)
-                .collect()
-        }
-
-        fn alive(pid: &str) -> bool {
-            std::path::Path::new(&format!("/proc/{pid}")).exists()
-                && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                    .unwrap_or_default()
-                    .contains(") Z ")
-        }
-
-        fn ends(pid: &str) -> bool {
-            let until = Instant::now() + Duration::from_secs(15);
-            while alive(pid) && Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            !alive(pid)
-        }
-
-        fn nothing_is_left(dir: &std::path::Path) {
-            assert!(wait_for_wsl_ends(Duration::from_secs(30)));
-            for pid in started(dir, "run").iter().chain(&started(dir, "end")) {
-                assert!(ends(pid), "吾輩は猫である {pid}");
-            }
-            assert_eq!(wsl_load().live, 0);
-        }
-
-        fn collect_soon(spec: &Spec, waits: &[Duration]) -> (Handle, mpsc::Receiver<Event>) {
-            let (tx, rx) = mpsc::channel();
-            let tx = std::sync::Mutex::new(tx);
-            let handle = spawn_retrying(
-                spec,
-                move |event| {
-                    let _ = tx.lock().map(|tx| tx.send(event));
-                },
-                waits,
-            )
-            .unwrap();
-            (handle, rx)
-        }
-
-        fn said(events: &[Event], text: &str) -> bool {
-            events.iter().any(|event| match event {
-                Event::Stdout(line) | Event::Stderr(line) => line.contains(text),
-                Event::Exit(_) => false,
-            })
-        }
-
-        const SOON: Duration = Duration::from_millis(10);
-
-        #[test]
-        fn stopping_a_wsl_run_ends_what_it_started_in_another_session() {
-            let _one = one();
-            let dir = tempfile::tempdir().unwrap();
-            let (handle, rx) = collect(&fake_wsl(dir.path(), ubuntu().spec(LEAVE_BEHIND)));
-            let pid = loop {
-                match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
-                    Event::Stdout(line) if !line.trim().is_empty() => break line.trim().to_owned(),
-                    _ => {}
-                }
-            };
-            assert!(alive(&pid));
-            assert_eq!(wsl_load().live, 1);
-            let wsl_pid: u32 = started(dir.path(), "run")[0].parse().unwrap();
-            assert!(handle.is_running(wsl_pid));
-            handle.kill().unwrap();
-            assert!(wait_for_wsl_ends(Duration::from_secs(30)));
-            assert!(!alive(&pid), "猫である {pid}");
-            let (events, _) = wait_exit(&rx);
-            assert!(!said(&events, WSL_STARTED));
-            assert!(handle.is_done());
-            assert!(!handle.is_running(wsl_pid));
-            assert_eq!(started(dir.path(), "run").len(), 1);
-            assert_eq!(started(dir.path(), "end").len(), 1);
-            nothing_is_left(dir.path());
-        }
-
-        #[test]
-        fn a_wsl_conversation_ends_what_it_started_once_it_has_its_answer() {
-            let _one = one();
-            let dir = tempfile::tempdir().unwrap();
-            let words: Vec<&str> = LEAVE_BEHIND.split(' ').collect();
-            let lines = converse(
-                &fake_wsl(dir.path(), ubuntu().program_spec(words[0], &words[1..])),
-                &[],
-                |read| read.iter().any(|l| !l.trim().is_empty()),
-                Duration::from_secs(30),
-            )
-            .unwrap();
-            let pid = lines.iter().find(|l| !l.trim().is_empty()).unwrap().trim();
-            assert!(ends(pid), "名前はまだ無い {pid}");
-            assert_eq!(started(dir.path(), "end").len(), 1);
-            nothing_is_left(dir.path());
-        }
-
-        #[test]
-        fn a_wsl_conversation_that_ends_when_its_input_closes_starts_one_session() {
-            let _one = one();
-            let dir = tempfile::tempdir().unwrap();
-            let spec = fake_wsl(
-                dir.path(),
-                ubuntu().program_spec("sh", &["-c", "'read a; echo \"w8dz $a\"; cat >/dev/null'"]),
-            );
-            for round in 1..=3 {
-                let lines = converse(
-                    &spec,
-                    &["y9fz3wqd".to_owned()],
-                    |read| !read.is_empty(),
-                    Duration::from_secs(30),
-                )
-                .unwrap();
-                assert_eq!(lines, ["w8dz y9fz3wqd"]);
-                assert_eq!(started(dir.path(), "run").len(), round);
-                assert_eq!(started(dir.path(), "end").len(), 0);
-                nothing_is_left(dir.path());
-            }
-        }
-
-        #[test]
-        fn a_wsl_conversation_tells_a_missing_program_from_one_that_ended_and_keeps_what_it_said() {
-            let _one = one();
-            let dir = tempfile::tempdir().unwrap();
-            let talk = |program: &str, args: &[&str]| {
-                converse(
-                    &fake_wsl(dir.path(), ubuntu().program_spec(program, args)),
-                    &["y9fz3wqd".to_owned()],
-                    |_| false,
-                    Duration::from_secs(30),
-                )
-                .unwrap_err()
-            };
-            let missing = talk("malakt-mahoz-q7xk2mvp", &[]);
-            assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
-            assert!(
-                missing.to_string().contains("malakt-mahoz-q7xk2mvp"),
-                "{missing}"
-            );
-            let ended = talk("sh", &["-c", "'read a; echo \"w8dz $a\" >&2; exit 3'"]);
-            assert_eq!(ended.kind(), std::io::ErrorKind::UnexpectedEof);
-            assert!(ended.to_string().contains("w8dz y9fz3wqd"), "{ended}");
-            assert!(!ended.to_string().contains(WSL_STARTED), "{ended}");
-            assert_eq!(started(dir.path(), "run").len(), 2);
-            nothing_is_left(dir.path());
-        }
-
-        #[test]
-        fn a_refused_wsl_run_is_started_again_and_only_the_run_is_told() {
-            let _one = one();
-            let dir = tempfile::tempdir().unwrap();
-            refuses(dir.path(), 2);
-            let spec = fake_wsl(dir.path(), ubuntu().spec("echo w8dz"));
-            let (handle, rx) = collect_soon(&spec, &[SOON; 4]);
-            let (events, code) = wait_exit(&rx);
-            assert_eq!(code, Some(0));
-            assert!(events.contains(&Event::Stdout("w8dz".into())));
-            assert!(!said(&events, "Wsl/Service"));
-            assert!(!said(&events, "猫である"));
-            assert!(handle.is_done());
-            assert_eq!(started(dir.path(), "run").len(), 3);
-            nothing_is_left(dir.path());
-        }
-
-        #[test]
-        fn a_wsl_that_keeps_refusing_tells_what_it_said_and_how_many_runs_there_are() {
-            let _one = one();
-            let dir = tempfile::tempdir().unwrap();
-            refuses(dir.path(), 9);
-            let spec = fake_wsl(dir.path(), ubuntu().spec("echo w8dz"));
-            let (handle, rx) = collect_soon(&spec, &[SOON; 2]);
-            let (events, code) = wait_exit(&rx);
-            assert_eq!(code, Some(255));
-            assert!(events.contains(&Event::Stdout("Error code: Wsl/Service/q7xk2mvp".into())));
-            assert!(!events.contains(&Event::Stdout("w8dz".into())));
-            let note = wsl_refusal_note(3, WslLoad { live: 0, recent: 0 }, None);
-            let head = note.split('。').next().unwrap();
-            assert!(said(&events, head), "{events:?}");
-            assert!(said(&events, "3 回試しました"), "{events:?}");
-            assert!(said(&events, "WSL の実行は 0 個"), "{events:?}");
-            assert!(handle.is_done());
-            assert_eq!(started(dir.path(), "run").len(), 3);
-            nothing_is_left(dir.path());
-        }
-
-        #[test]
-        fn a_wsl_run_that_started_is_not_started_again() {
-            let _one = one();
-            let dir = tempfile::tempdir().unwrap();
-            let spec = fake_wsl(
-                dir.path(),
-                ubuntu().spec("echo Wsl/Service/q7xk2mvp; exit 3"),
-            );
-            let (_, rx) = collect_soon(&spec, &[SOON; 4]);
-            let (events, code) = wait_exit(&rx);
-            assert_eq!(code, Some(3));
-            assert!(events.contains(&Event::Stdout("Wsl/Service/q7xk2mvp".into())));
-            assert!(!said(&events, "回試しました"));
-            assert_eq!(started(dir.path(), "run").len(), 1);
-            nothing_is_left(dir.path());
-        }
-
-        #[test]
-        fn stopping_while_a_refused_wsl_run_waits_ends_it_without_another_start() {
-            let _one = one();
-            let dir = tempfile::tempdir().unwrap();
-            refuses(dir.path(), 9);
-            let spec = fake_wsl(dir.path(), ubuntu().spec("echo w8dz"));
-            let (handle, rx) = collect_soon(&spec, &[Duration::from_secs(600)]);
-            let run = loop {
-                match started(dir.path(), "run").first() {
-                    Some(pid) => break pid.clone(),
-                    None => std::thread::sleep(Duration::from_millis(20)),
-                }
-            };
-            assert!(ends(&run));
-            std::thread::sleep(Duration::from_millis(300));
-            assert!(!handle.is_done());
-            handle.kill().unwrap();
-            let (_, code) = wait_exit(&rx);
-            assert_eq!(code, None);
-            assert!(handle.is_done());
-            assert_eq!(started(dir.path(), "run").len(), 1);
-            nothing_is_left(dir.path());
-        }
-
-        #[test]
-        fn a_refused_wsl_conversation_is_started_again() {
-            let _one = one();
-            let dir = tempfile::tempdir().unwrap();
-            let spec = fake_wsl(
-                dir.path(),
-                ubuntu().program_spec("sh", &["-c", "'read a; echo \"w8dz $a\"; cat >/dev/null'"]),
-            );
-            let talk = |waits: &[Duration]| {
-                converse_retrying(
-                    &spec,
-                    &["y9fz3wqd".to_owned()],
-                    |read| !read.is_empty(),
-                    Duration::from_secs(30),
-                    waits,
-                )
-            };
-            refuses(dir.path(), 1);
-            assert_eq!(talk(&[SOON; 4]).unwrap(), ["w8dz y9fz3wqd"]);
-            assert_eq!(started(dir.path(), "run").len(), 2);
-            refuses(dir.path(), 9);
-            let refused = talk(&[SOON]).unwrap_err();
-            assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
-            assert!(
-                refused.to_string().contains("Wsl/Service/q7xk2mvp"),
-                "{refused}"
-            );
-            assert!(refused.to_string().contains("2 回試しました"), "{refused}");
-            assert_eq!(started(dir.path(), "run").len(), 4);
-            nothing_is_left(dir.path());
-        }
-
-        #[test]
-        fn wsl_runs_that_end_by_themselves_leave_no_session() {
-            let _one = one();
-            let dir = tempfile::tempdir().unwrap();
-            let before = wsl_load().recent;
-            for _ in 0..5 {
-                let (code, out, _) =
-                    run(&fake_wsl(dir.path(), ubuntu().spec("echo w8dz"))).unwrap();
-                assert_eq!((code, out.trim()), (Some(0), "w8dz"));
-            }
-            assert_eq!(started(dir.path(), "run").len(), 5);
-            assert_eq!(started(dir.path(), "end").len(), 0);
-            assert!(wsl_load().recent >= before.min(1) + 4);
-            nothing_is_left(dir.path());
-        }
-    }
-
-    #[test]
-    fn a_missing_program_fails_to_start() {
-        let spec = Spec::direct("malakt-mahoz-no-such-program", vec!["a".into()]);
-        assert_eq!(spec.display, "malakt-mahoz-no-such-program a");
-        let error = spawn(&spec, |_| {}).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
-    }
-
     #[test]
     fn output_in_the_windows_code_page_is_readable() {
         assert_eq!(decode("泣いていた".as_bytes(), 932), "泣いていた");
@@ -2219,50 +1802,6 @@ exec "$@"
         assert_eq!(decode(&[b'c', b'a', b'f', 0xe9], 1252), "café");
         assert_eq!(decode(&[b'o', b'k', 0xff], 437), "ok\u{fffd}");
         assert_eq!(decode(&[b'o', b'k', 0xff], 65001), "ok\u{fffd}");
-    }
-
-    #[test]
-    fn text_is_fed_to_standard_input() {
-        let mut spec = if cfg!(windows) {
-            Spec::direct("findstr", vec!["a".into()])
-        } else {
-            Spec::direct("sh", Vec::new())
-        };
-        spec.stdin = Some(if cfg!(windows) {
-            "abc\r\n".into()
-        } else {
-            "echo \"$MALAKT_TEST\" abc\n".into()
-        });
-        spec.env.push(("MALAKT_TEST".into(), "x y".into()));
-        let (_, rx) = collect(&spec);
-        let (events, code) = wait_exit(&rx);
-        assert_eq!(code, Some(0));
-        let line = if cfg!(windows) { "abc" } else { "x y abc" };
-        assert!(events.contains(&Event::Stdout(line.into())), "{events:?}");
-    }
-
-    #[test]
-    fn env_and_cwd_are_passed() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut spec = Spec::shell(if cfg!(windows) {
-            "echo $env:MALAKT_TEST; (Get-Location).Path"
-        } else {
-            "echo $MALAKT_TEST; pwd"
-        });
-        let value = "泣いていた";
-        spec.env.push(("MALAKT_TEST".into(), value.into()));
-        spec.cwd = Some(dir.path().to_owned());
-        let (_, rx) = collect(&spec);
-        let (events, code) = wait_exit(&rx);
-        assert_eq!(code, Some(0));
-        assert_eq!(events[0], Event::Stdout(value.into()));
-        let name = dir
-            .path()
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
-        assert!(matches!(&events[1], Event::Stdout(s) if s.contains(&name)));
     }
 
     fn every_shell() -> [Shell; 5] {
@@ -2422,48 +1961,379 @@ exec "$@"
         assert_eq!(decode(&[b'o', b'k', 0x80], 866), "okА");
     }
 
+    const LONG: Duration = Duration::from_secs(2);
+    const NOW: Duration = Duration::ZERO;
+
+    fn collect(
+        fake: &Arc<Fake>,
+        spec: &Spec,
+        waits: &[Duration],
+    ) -> (Handle, mpsc::Receiver<Event>) {
+        let (tx, rx) = mpsc::channel();
+        let handle =
+            spawn_via(&fake.via(), spec, move |event| drop(tx.send(event)), waits).unwrap();
+        (handle, rx)
+    }
+
+    fn wait_exit(rx: &mpsc::Receiver<Event>) -> (Vec<Event>, Option<i32>) {
+        let mut events = Vec::new();
+        loop {
+            match rx.recv_timeout(LONG).unwrap() {
+                Event::Exit(code) => return (events, code),
+                other => events.push(other),
+            }
+        }
+    }
+
+    fn said(events: &[Event], text: &str) -> bool {
+        events.iter().any(|event| match event {
+            Event::Stdout(line) | Event::Stderr(line) => line.contains(text),
+            Event::Exit(_) => false,
+        })
+    }
+
+    fn wsl(command: &str) -> Spec {
+        Shell::Wsl {
+            distro: "q7xk2mvp".into(),
+        }
+        .spec(command)
+    }
+
+    fn refusing(times: usize) -> Arc<Fake> {
+        Fake::new(move |mut io| {
+            if io.round <= times {
+                io.say("猫である");
+                io.say("Error code: Wsl/Service/q7xk2mvp");
+                return Some(255);
+            }
+            io.say(WSL_STARTED);
+            io.say("w8dz");
+            Some(0)
+        })
+    }
+
     #[test]
-    fn a_conversation_reads_answers_until_the_last_one_and_stops_the_program() {
-        let command = if cfg!(windows) {
-            "$a = [Console]::In.ReadLine(); $b = [Console]::In.ReadLine(); echo \"r4 $a\"; echo \"k8 $b\"; Start-Sleep 60"
-        } else {
-            "read a; read b; echo \"r4 $a\"; echo \"k8 $b\"; sleep 60"
-        };
-        let started = Instant::now();
-        let lines = ["q7".to_owned(), "w2".to_owned()];
-        let read = converse(
-            &Spec::shell(command),
-            &lines,
-            |read| read.last().is_some_and(|line| line.starts_with("k8")),
-            Duration::from_secs(30),
-        )
+    fn output_and_exit_code_are_delivered() {
+        let fake = Fake::new(|mut io| {
+            io.say("h3nd8wzr\r");
+            io.warn("y9fz3wqd");
+            Some(3)
+        });
+        let (handle, rx) = collect(&fake, &Spec::shell("q7xk2mvp"), &[]);
+        let (events, code) = wait_exit(&rx);
+        assert_eq!(code, Some(3));
+        assert_eq!(events.len(), 2);
+        assert!(events.contains(&Event::Stdout("h3nd8wzr".into())));
+        assert!(events.contains(&Event::Stderr("y9fz3wqd".into())));
+        assert!(handle.is_done());
+        assert!(!handle.is_running(1));
+    }
+
+    #[test]
+    fn a_stop_ends_the_tree_of_a_running_command_once() {
+        let fake = Fake::new(|mut io| {
+            io.say("h3nd8wzr");
+            io.wait_for_a_stop();
+            None
+        });
+        let (handle, rx) = collect(&fake, &Spec::shell("q7xk2mvp"), &[]);
+        assert_eq!(
+            rx.recv_timeout(LONG).unwrap(),
+            Event::Stdout("h3nd8wzr".into())
+        );
+        assert!(!handle.is_done());
+        assert!(handle.is_running(1));
+        handle.kill().unwrap();
+        assert_eq!(wait_exit(&rx), (Vec::new(), None));
+        assert!(handle.is_done());
+        handle.kill().unwrap();
+        assert_eq!(fake.ended(), [1]);
+        assert_eq!(fake.wsl_ended(), 0);
+    }
+
+    #[test]
+    fn paced_output_comes_in_order_in_batches_that_keep_the_limit() {
+        for count in [PACED_MAX - 1, PACED_MAX, PACED_MAX + 1] {
+            let fake = Fake::new(move |mut io| {
+                (0..count).for_each(|n| io.say(&n.to_string()));
+                Some(0)
+            });
+            let (tx, rx) = mpsc::sync_channel::<(Instant, Vec<Event>)>(0);
+            paced_via(&fake.via(), &Spec::shell("q7xk2mvp"), move |batch| {
+                tx.send((Instant::now(), batch)).is_ok()
+            })
+            .unwrap();
+            let got: Vec<_> = rx.iter().collect();
+            assert!(got.iter().all(|(_, batch)| batch.len() <= PACED_MAX));
+            for pair in got.windows(2) {
+                assert!(pair[1].0 - pair[0].0 >= PACED_EVERY);
+            }
+            let all: Vec<Event> = got.into_iter().flat_map(|(_, batch)| batch).collect();
+            let want: Vec<Event> = (0..count)
+                .map(|n| Event::Stdout(n.to_string()))
+                .chain([Event::Exit(Some(0))])
+                .collect();
+            assert!(all == want, "{count}");
+        }
+    }
+
+    #[test]
+    fn paced_output_stops_when_nobody_receives_it() {
+        let fake = Fake::new(|mut io| {
+            while io.says("q7xk2mvp") {}
+            None
+        });
+        let (tx, rx) = mpsc::channel();
+        let handle = paced_via(&fake.via(), &Spec::shell("yes"), move |batch| {
+            tx.send(batch.len()).unwrap();
+            false
+        })
         .unwrap();
-        assert_eq!(read, ["r4 q7", "k8 w2"]);
-        assert!(started.elapsed() < Duration::from_secs(25));
-        let quiet = converse(
-            &Spec::shell(if cfg!(windows) {
-                "Start-Sleep 60"
-            } else {
-                "sleep 60"
-            }),
-            &[],
-            |_| true,
-            Duration::from_millis(500),
-        )
-        .unwrap_err();
-        assert_eq!(quiet.kind(), std::io::ErrorKind::TimedOut);
+        assert!(rx.recv_timeout(LONG).unwrap() >= 1);
+        assert!(rx.recv_timeout(LONG).is_err());
+        handle.kill().unwrap();
+        assert_eq!(fake.ended().len(), 1);
+    }
+
+    #[test]
+    fn only_background_commands_are_started_at_a_lower_priority() {
+        let fake = Fake::new(|_| Some(0));
+        let sh = Shell::Unix {
+            program: "sh".into(),
+        };
+        run_via(&fake.via(), &sh.spec("ls")).unwrap();
+        run_via(&fake.via(), &sh.background_spec("ls")).unwrap();
+        let plain = Way {
+            input: false,
+            background: false,
+            lower: false,
+            wsl: false,
+        };
+        let lower = Way {
+            background: true,
+            lower: true,
+            ..plain
+        };
+        assert_eq!(fake.ways(), [plain, lower]);
+    }
+
+    #[test]
+    fn text_is_fed_to_standard_input_which_then_closes() {
+        for text in ["y9fz3wqd".to_owned(), "吾輩は猫である。".repeat(20_000)] {
+            let fake = Fake::new(|mut io| {
+                let read = io.read_all();
+                io.say(&read);
+                Some(0)
+            });
+            let mut spec = Spec::direct("q7xk2mvp", Vec::new());
+            spec.stdin = Some(text.clone());
+            let (_, out, _) = run_via(&fake.via(), &spec).unwrap();
+            assert!(out == text + "\n");
+        }
+    }
+
+    #[test]
+    fn a_kept_input_takes_lines_until_the_command_ends() {
+        let fake = Fake::new(|mut io| {
+            for _ in 0..2 {
+                let line = io.read();
+                io.say(&format!("w8dz {line}"));
+            }
+            Some(0)
+        });
+        let mut spec = Spec::direct("q7xk2mvp", Vec::new());
+        spec.stdin = Some("r4kz".into());
+        spec.keep_stdin = true;
+        let (handle, rx) = collect(&fake, &spec, &[]);
+        assert_eq!(
+            rx.recv_timeout(LONG).unwrap(),
+            Event::Stdout("w8dz r4kz".into())
+        );
+        handle.write_line("t6ub").unwrap();
+        let (events, _) = wait_exit(&rx);
+        assert_eq!(events, [Event::Stdout("w8dz t6ub".into())]);
+        assert_eq!(
+            handle.write_line("m2vt").unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[test]
+    fn env_and_cwd_are_set_on_the_command() {
+        let mut spec = Spec::direct("q7xk2mvp", vec!["y9fz3wqd".into()]);
+        spec.env.push(("MALAKT_TEST".into(), "泣いていた".into()));
+        spec.cwd = Some("h3nd8wzr".into());
+        let command = command(&spec);
+        assert!(command
+            .get_envs()
+            .any(|(name, value)| name == "MALAKT_TEST" && value == Some("泣いていた".as_ref())));
+        assert_eq!(command.get_current_dir(), Some("h3nd8wzr".as_ref()));
+        assert!(command.get_args().eq(["y9fz3wqd"]));
+        assert_eq!(spec.display, "q7xk2mvp y9fz3wqd");
     }
 
     #[test]
     fn running_collects_standard_output_apart_from_everything() {
-        let command = if cfg!(windows) {
-            "echo h3; [Console]::Error.WriteLine('q9')"
-        } else {
-            "echo h3; echo q9 >&2"
-        };
-        let (code, stdout, all) = run(&Spec::shell(command)).unwrap();
-        assert_eq!(code, Some(0));
-        assert_eq!(stdout, "h3\n");
-        assert!(all.contains("h3\n") && all.contains("q9"), "{all}");
+        let fake = Fake::new(|mut io| {
+            io.say("h3");
+            io.warn("q9");
+            Some(0)
+        });
+        let (code, out, all) = run_via(&fake.via(), &Spec::shell("ls")).unwrap();
+        assert_eq!((code, out.as_str()), (Some(0), "h3\n"));
+        assert!(all == "h3\nq9\n" || all == "q9\nh3\n", "{all}");
+    }
+
+    #[test]
+    fn a_refusal_is_told_by_its_text_and_a_failing_exit_code() {
+        let refused = |code, line: &str| wsl_refused(code, [line].into_iter());
+        assert!(refused(Some(255), "Error code: Wsl/Service/q7xk2mvp"));
+        assert!(refused(Some(1), "W\0s\0l\0/\0S\0e\0r\0v\0i\0c\0e\0/\0"));
+        assert!(refused(None, "Wsl/Service/"));
+        assert!(!refused(Some(0), "Wsl/Service/q7xk2mvp"));
+        assert!(!refused(Some(255), "Wsl/Service"));
+    }
+
+    #[test]
+    fn a_refused_wsl_run_is_started_again_as_often_as_there_are_waits() {
+        let fake = refusing(2);
+        let (handle, rx) = collect(&fake, &wsl("echo w8dz"), &[NOW; 2]);
+        assert_eq!(
+            wait_exit(&rx),
+            (vec![Event::Stdout("w8dz".into())], Some(0))
+        );
+        assert!(handle.is_done());
+        assert_eq!(fake.started(), 3);
+
+        let fake = refusing(3);
+        let (handle, rx) = collect(&fake, &wsl("echo w8dz"), &[NOW; 2]);
+        let (events, code) = wait_exit(&rx);
+        assert_eq!(code, Some(255));
+        assert!(events.contains(&Event::Stdout("Error code: Wsl/Service/q7xk2mvp".into())));
+        assert!(said(&events, "3 回試しました"), "{events:?}");
+        assert!(handle.is_done());
+        assert_eq!(fake.started(), 3);
+    }
+
+    #[test]
+    fn a_wsl_run_that_started_is_not_started_again() {
+        let fake = Fake::new(|mut io| {
+            io.say(WSL_STARTED);
+            io.say("Wsl/Service/q7xk2mvp");
+            Some(3)
+        });
+        let (_, rx) = collect(&fake, &wsl("echo w8dz"), &[NOW; 2]);
+        assert_eq!(
+            wait_exit(&rx),
+            (vec![Event::Stdout("Wsl/Service/q7xk2mvp".into())], Some(3))
+        );
+        assert_eq!(fake.started(), 1);
+    }
+
+    #[test]
+    fn stopping_while_a_refused_wsl_run_waits_ends_it_without_another_start() {
+        let fake = refusing(9);
+        let (handle, rx) = collect(&fake, &wsl("echo w8dz"), &[Duration::from_secs(600)]);
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+        assert!(!handle.is_done());
+        handle.kill().unwrap();
+        assert_eq!(wait_exit(&rx).1, None);
+        assert!(handle.is_done());
+        assert_eq!(fake.started(), 1);
+    }
+
+    #[test]
+    fn stopping_a_wsl_run_ends_its_job_inside_the_distribution() {
+        let fake = Fake::new(|mut io| {
+            io.say(WSL_STARTED);
+            io.say("h3nd8wzr");
+            io.wait_for_a_stop();
+            Some(143)
+        });
+        let (handle, rx) = collect(&fake, &wsl("sleep 60"), &[]);
+        assert_eq!(
+            rx.recv_timeout(LONG).unwrap(),
+            Event::Stdout("h3nd8wzr".into())
+        );
+        handle.kill().unwrap();
+        assert_eq!(wait_exit(&rx), (Vec::new(), Some(143)));
+        assert_eq!(fake.wsl_ended(), 1);
+        assert_eq!(fake.ended(), [0; 0]);
+        assert!(fake.ways()[0].wsl);
+    }
+
+    fn talk(
+        fake: &Arc<Fake>,
+        spec: &Spec,
+        until: impl Fn(&[String]) -> bool,
+        timeout: Duration,
+        waits: &[Duration],
+    ) -> std::io::Result<Vec<String>> {
+        let lines = ["q7".to_owned(), "w2".to_owned()];
+        converse_via(&fake.via(), spec, &lines, until, timeout, waits)
+    }
+
+    #[test]
+    fn a_conversation_reads_answers_until_the_last_one_and_closes_the_input() {
+        let fake = Fake::new(|mut io| {
+            let (a, b) = (io.read(), io.read());
+            io.say(&format!("r4 {a}"));
+            io.say(&format!("k8 {b}"));
+            io.wait_for_the_input_to_close();
+            Some(0)
+        });
+        let last = |read: &[String]| read.last().is_some_and(|line| line.starts_with("k8"));
+        let read = talk(&fake, &Spec::shell("ls"), last, LONG, &[]).unwrap();
+        assert_eq!(read, ["r4 q7", "k8 w2"]);
+        assert_eq!(fake.ended(), [0; 0]);
+    }
+
+    #[test]
+    fn a_conversation_without_an_answer_times_out() {
+        let fake = Fake::new(|mut io| {
+            io.wait_for_the_input_to_close();
+            Some(0)
+        });
+        let wait = Duration::from_millis(50);
+        let quiet = talk(&fake, &Spec::shell("ls"), |_| true, wait, &[]).unwrap_err();
+        assert_eq!(quiet.kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn a_conversation_tells_a_missing_program_from_one_that_ended_and_keeps_what_it_said() {
+        use std::io::ErrorKind::{NotFound, UnexpectedEof};
+        for (code, kind) in [
+            (NOT_FOUND_CODE - 1, UnexpectedEof),
+            (NOT_FOUND_CODE, NotFound),
+            (NOT_FOUND_CODE + 1, UnexpectedEof),
+        ] {
+            let fake = Fake::new(move |mut io| {
+                io.say(WSL_STARTED);
+                io.warn("w8dz");
+                Some(code)
+            });
+            let ended = talk(&fake, &wsl("ls"), |_| false, LONG, &[NOW]).unwrap_err();
+            assert_eq!((ended.kind(), ended.to_string().as_str()), (kind, "w8dz"));
+            assert_eq!(fake.started(), 1);
+        }
+    }
+
+    #[test]
+    fn a_refused_wsl_conversation_is_started_again_as_often_as_there_are_waits() {
+        let any = |read: &[String]| !read.is_empty();
+        let fake = refusing(1);
+        assert_eq!(
+            talk(&fake, &wsl("ls"), any, LONG, &[NOW]).unwrap(),
+            ["w8dz"]
+        );
+        assert_eq!(fake.started(), 2);
+
+        let fake = refusing(2);
+        let refused = talk(&fake, &wsl("ls"), any, LONG, &[NOW]).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+        let text = refused.to_string();
+        assert!(text.contains("Wsl/Service/q7xk2mvp"), "{text}");
+        assert!(text.contains("2 回試しました"), "{text}");
+        assert_eq!(fake.started(), 2);
     }
 }

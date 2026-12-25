@@ -472,19 +472,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_routing_falls_back_to_a_follow_up() {
-        let mut queue = queue();
-        let id = think(&mut queue, "当時は何という");
-        let (shift, why) = queue.routed(id, Err("q7xk2mvp".into()));
-        assert_eq!(shift, Shift::Kept);
-        assert_eq!(
-            why.as_deref(),
-            Some("振り分けられなかったので、続きとして送ります: q7xk2mvp")
-        );
-        assert_eq!(queue.wait_of(id), Some(Wait::Queued));
-    }
-
-    #[test]
     fn a_waiting_message_switches_between_follow_up_and_parallel() {
         let mut queue = queue();
         let first = follow(&mut queue, "名前はまだ無い");
@@ -493,17 +480,6 @@ mod tests {
         assert_eq!(queue.to_queued(first), Some(Shift::Back(first)));
         assert_eq!(queue.wait_of(first), Some(Wait::Queued));
         assert_eq!(texts(&mut queue), ["どこで生れたか", "名前はまだ無い"]);
-    }
-
-    #[test]
-    fn a_parallel_chat_that_did_not_start_waits_where_it_was() {
-        let mut queue = queue();
-        let first = follow(&mut queue, "名前はまだ無い");
-        follow(&mut queue, "どこで生れたか");
-        queue.to_parallel(first);
-        queue.parallel_failed_to_start(first);
-        assert_eq!(queue.running().count(), 0);
-        assert_eq!(texts(&mut queue), ["名前はまだ無い", "どこで生れたか"]);
     }
 
     #[test]

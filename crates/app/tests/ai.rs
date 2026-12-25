@@ -18220,3 +18220,36 @@ fn choices_made_in_a_parallel_chat_join_the_ones_of_the_app(cx: &mut TestAppCont
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_long_conversation_starts_the_cursor_cli() {
+    use std::os::unix::fs::PermissionsExt;
+    let prompt = "k3vn8rtc吾輩は猫である。".repeat(20_000);
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("agent");
+    std::fs::write(&program, "#!/bin/sh\nwc -c\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut spec = ai::cursor_spec("cursor-agent", "y9fz3wqd", "q7xk2mvp", prompt.clone()).unwrap();
+    spec.program = program.display().to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    malakt_ai::shell::spawn(&spec, move |event| {
+        let _ = tx.send(event);
+    })
+    .unwrap();
+    let mut out = Vec::new();
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap() {
+            malakt_ai::shell::Event::Exit(code) => {
+                assert_eq!(code, Some(0), "{out:?}");
+                break;
+            }
+            malakt_ai::shell::Event::Stdout(line) => out.push(line),
+            malakt_ai::shell::Event::Stderr(_) => {}
+        }
+    }
+    assert_eq!(
+        out.last().map(|l| l.trim().to_owned()),
+        Some(prompt.len().to_string())
+    );
+}

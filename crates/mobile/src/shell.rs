@@ -29,7 +29,15 @@ fn about(s: &Store, task: Option<&str>) -> Result<Vec<(&'static str, String)>> {
     ])
 }
 
-pub(crate) fn run(s: &Store, line: &str, task: Option<&str>) -> Result<Value> {
+fn said(data: &[u8], failed: Option<&str>) -> Value {
+    let mut output = String::from_utf8_lossy(data).into_owned();
+    if let Some(status) = failed {
+        output.push_str(&format!("\n{status}"));
+    }
+    json!({"output": crate::tui::render(output)})
+}
+
+pub fn run(s: &Store, line: &str, task: Option<&str>) -> Result<Value> {
     ensure!(
         !line.trim().is_empty() && line.len() <= 16384,
         "コマンドの長さを確認してください"
@@ -69,11 +77,8 @@ pub(crate) fn run(s: &Store, line: &str, task: Option<&str>) -> Result<Value> {
             match read.read(&mut bytes) {
                 Ok(0) => {
                     if let Some(status) = child.try_wait()? {
-                        let mut output = String::from_utf8_lossy(&data).into_owned();
-                        if !status.success() {
-                            output.push_str(&format!("\n{status}"));
-                        }
-                        return Ok(json!({"output":crate::tui::render(output)}));
+                        let failed = (!status.success()).then(|| status.to_string());
+                        return Ok(said(&data, failed.as_deref()));
                     }
                 }
                 Ok(n) => {
@@ -98,38 +103,43 @@ pub(crate) fn run(s: &Store, line: &str, task: Option<&str>) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn system_commands_pipe_files_under_the_open_profile() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().join("h2mc47.sqlite3")).unwrap();
-        let run = |store: &Store, line: &str| run(store, line, None);
-        run(&store, "printf 'v9hyr2' > k94wzx").unwrap();
-        assert_eq!(
-            run(&store, "cat k94wzx | tr a-z A-Z").unwrap()["output"],
-            "V9HYR2"
-        );
-        assert_eq!(
-            run(&store, "printf btp5an | tr a-z A-Z").unwrap()["output"],
-            "BTP5AN"
-        );
-        assert!(dir.path().join("h2mc47.shell/k94wzx").exists());
+    fn what_a_command_said_is_followed_by_how_it_failed() {
         let large = "f8jm2y".repeat(100_000);
-        std::fs::write(dir.path().join("h2mc47.shell/q7xk2m"), &large).unwrap();
-        assert_eq!(run(&store, "cat q7xk2m").unwrap()["output"], large);
+        assert_eq!(said(large.as_bytes(), None)["output"], large);
+        assert_eq!(said(b"v9hyr2", None)["output"], "v9hyr2");
+        assert_eq!(
+            said(b"v9hyr2", Some("exit status: 3"))["output"],
+            "v9hyr2\nexit status: 3"
+        );
     }
 
     #[test]
-    fn a_command_opened_from_a_task_knows_the_task() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path().join("q7xk2m.sqlite3")).unwrap();
+    fn a_command_opened_from_a_task_is_told_the_task() {
+        let mut store = Store::open_in_memory().unwrap();
         let space = store.create_workspace(None, "t4hz9w").unwrap();
         let draft = malakt_core::TaskDraft::titled("吾輩は猫である。");
         let task = store.create_task(Some(&space.id), &draft).unwrap();
-        let line = r#"printf "$MALAKT_TASK_ID|$MALAKT_TASK_TITLE|$MALAKT_WORKSPACE""#;
         assert_eq!(
-            run(&store, line, Some(&task.id)).unwrap()["output"],
-            format!("{}|吾輩は猫である。|t4hz9w", task.id)
+            about(&store, Some(&task.id)).unwrap(),
+            [
+                ("MALAKT_TASK_ID", task.id.clone()),
+                ("MALAKT_TASK_TITLE", "吾輩は猫である。".to_owned()),
+                ("MALAKT_WORKSPACE", "t4hz9w".to_owned()),
+            ]
         );
-        assert_eq!(run(&store, line, None).unwrap()["output"], "||");
+        assert!(about(&store, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_command_line_is_taken_up_to_its_limit() {
+        let store = Store::open_in_memory().unwrap();
+        let told = |line: &str| run(&store, line, None).unwrap_err().to_string();
+        let length = "コマンドの長さを確認してください";
+        assert_eq!(told(" "), length);
+        assert_eq!(told(&"a".repeat(16385)), length);
+        assert_eq!(told(&"a".repeat(16384)), "プロファイルを開いてください");
+        assert_eq!(told("a"), "プロファイルを開いてください");
     }
 }

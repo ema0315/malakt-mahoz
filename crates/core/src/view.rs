@@ -999,10 +999,17 @@ pub fn format_relative(at_ms: i64, now_ms: i64) -> String {
 }
 
 pub fn format_chat_time(at_ms: i64, now_ms: i64) -> String {
-    use chrono::{Datelike, TimeZone};
+    chat_time_in(&chrono::Local, at_ms, now_ms)
+}
+
+fn chat_time_in<Zone: chrono::TimeZone>(zone: &Zone, at_ms: i64, now_ms: i64) -> String
+where
+    Zone::Offset: std::fmt::Display,
+{
+    use chrono::Datelike;
     let (Some(at), Some(now)) = (
-        chrono::Local.timestamp_millis_opt(at_ms).single(),
-        chrono::Local.timestamp_millis_opt(now_ms).single(),
+        zone.timestamp_millis_opt(at_ms).single(),
+        zone.timestamp_millis_opt(now_ms).single(),
     ) else {
         return String::new();
     };
@@ -1148,43 +1155,22 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
-    fn chat_times_are_in_the_local_time_zone() {
-        const ZONE: &str = "MALAKT_CHAT_TIME_ZONE";
-        let at = chrono::DateTime::parse_from_rfc3339("2026-11-29T05:10:00Z")
-            .unwrap()
-            .timestamp_millis();
-        let now = at + 50 * 60 * 1000;
-        if let Ok(zone) = std::env::var(ZONE) {
-            let expected = match zone.as_str() {
-                "JST-9" => "今日 14:10",
-                _ => "今日 5:10",
-            };
-            assert_eq!(format_chat_time(at, now), expected, "{zone}");
-            return;
-        }
-        for zone in ["JST-9", "UTC0"] {
-            let run = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "view::tests::chat_times_are_in_the_local_time_zone",
-                    "--test-threads=1",
-                ])
-                .env("TZ", zone)
-                .env(ZONE, zone)
-                .output()
-                .unwrap();
-            assert!(
-                run.status.success(),
-                "{zone}: {}",
-                String::from_utf8_lossy(&run.stdout)
-            );
-            assert!(
-                String::from_utf8_lossy(&run.stdout).contains("1 passed"),
-                "{zone}"
-            );
-        }
+    fn chat_times_follow_the_time_zone_across_midnight() {
+        let ms = |text: &str| {
+            chrono::DateTime::parse_from_rfc3339(text)
+                .unwrap()
+                .timestamp_millis()
+        };
+        let utc = chrono::FixedOffset::east_opt(0).unwrap();
+        let ahead = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+        let now = ms("2026-11-29T16:00:00Z");
+        let before = ms("2026-11-29T14:59:00Z");
+        let after = ms("2026-11-29T15:00:00Z");
+        assert_eq!(chat_time_in(&utc, before, now), "今日 14:59");
+        assert_eq!(chat_time_in(&utc, after, now), "今日 15:00");
+        assert_eq!(chat_time_in(&ahead, before, now), "昨日 23:59");
+        assert_eq!(chat_time_in(&ahead, after, now), "今日 0:00");
     }
 
     #[test]

@@ -147,7 +147,7 @@ pub const DATA_SCRIPT: &str = r#"(() => {
     (/^https?:$/.test(location.protocol) && /^artifact\.a[0-9a-z]+(-v[0-9a-z]+-[0-9]+)?$/i.test(location.hostname));
   if (!here || window.top !== window) return;
   const waiting = new Map();
-  let next = 0;
+  let next = Date.now() * 1000;
   Object.defineProperty(window, "__malaktData", {
     value: (id, reply) => {
       const wait = waiting.get(id);

@@ -239,21 +239,32 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         Dispatchers.IO.asExecutor().execute { next.resumeWith(runCatching { reply(request, target) }) }
     }
 
+    private fun unpaid(values: JSONObject) =
+        values.text("provider") == "chatgpt" && values.text("endpoint") == planEndpoint && values.text("token").isEmpty()
+
+    private suspend fun renewed(target: String): String = renewal.withLock {
+        check(!locked && profile == target)
+        val saved = connections.plan(target) ?: error("ChatGPT にサインインしていません")
+        val next = call(native("account", "command" to "token", "secret" to saved.token), target)
+        connections.savePlan(target, next)
+        check(next.text("signedOut").isEmpty()) { next.text("signedOut") }
+        next.text("token")
+    }
+
     suspend fun send(request: JSONObject, target: String = profile): JSONObject {
         val values = request.optJSONObject("values")
-        val planned = request.text("action") in setOf("answer", "ask", "route", "arrange", "job", "models", "usage") && values?.text("provider") == "chatgpt" &&
-            values.text("endpoint") == planEndpoint && values.text("token").isEmpty()
-        if (!planned) return call(request, target).also { reply -> reply.optJSONObject("github")?.let { github.keep(it, target) } }
-        val token = renewal.withLock {
-            check(!locked && profile == target)
-            val saved = connections.plan(target) ?: error("ChatGPT にサインインしていません")
-            val next = call(native("account", "command" to "token", "secret" to saved.token), target)
-            connections.savePlan(target, next)
-            check(next.text("signedOut").isEmpty()) { next.text("signedOut") }
-            next.text("token")
-        }
+        val planned = request.text("action") in setOf("answer", "ask", "route", "arrange", "job", "models", "usage") && values != null && unpaid(values)
+        val bots = if (request.text("action") == "job") values?.text("bots").orEmpty().ifEmpty { null }?.let(::JSONObject) else null
+        val planning = bots?.keys()?.asSequence()?.filter { unpaid(bots.getJSONObject(it)) }?.toList().orEmpty()
+        if (!planned && planning.isEmpty()) return call(request, target).also { reply -> reply.optJSONObject("github")?.let { github.keep(it, target) } }
+        val token = try { renewed(target) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { if (planned) throw failure else return call(request, target) }
         check(!locked && profile == target)
-        return call(request.with("values" to values!!.with("token" to token)), target)
+        for (bot in planning) bots!!.getJSONObject(bot).put("token", token)
+        var filled = if (planned) values!!.with("token" to token) else values!!
+        if (planning.isNotEmpty()) filled = filled.with("bots" to bots.toString())
+        return call(request.with("values" to filled), target)
     }
 
     suspend fun read(ask: JSONObject): JSONObject = withContext(Dispatchers.Main.immediate) {

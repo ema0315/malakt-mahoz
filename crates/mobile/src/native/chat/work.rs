@@ -844,7 +844,7 @@ impl Drop for Talking<'_> {
 pub(super) fn runs_note(values: &super::Values, before: &[Value]) -> Option<String> {
     let given = |key: &str| values.get(key).is_some_and(|text| !text.is_empty());
     let on = given("pc") && given("pcSecret");
-    on.then(|| malakt_ai::cli::talks_note(&runs_in(before), |_| None))?
+    on.then(|| malakt_ai::cli::talks_note(&runs_in(before, &values["pc"]), |_| None))?
 }
 
 pub(super) struct Runner {
@@ -861,11 +861,12 @@ pub(super) struct Runner {
     runs: Vec<AgentRun>,
 }
 
-fn runs_in(items: &[Value]) -> Vec<AgentRun> {
+fn runs_in(items: &[Value], pc: &str) -> Vec<AgentRun> {
     let jobs = |item: &Value| item["jobs"].as_array().cloned().unwrap_or_default();
     items
         .iter()
         .flat_map(|item| [vec![item.clone()], jobs(item)].concat())
+        .filter(|item| item["pc"].as_str().is_none_or(|at| at == pc))
         .filter_map(|item| serde_json::from_value(item["run"].clone()).ok())
         .collect()
 }
@@ -907,7 +908,7 @@ impl Runner {
                 .clone(),
             routine: None,
             items: Vec::new(),
-            runs: runs_in(before),
+            runs: runs_in(before, id),
         }))
     }
 
@@ -1019,7 +1020,8 @@ impl Runner {
         let output = done.as_ref().ok().and_then(Value::as_str);
         let run = output.and_then(malakt_ai::cli::resume_of);
         if let Some(run) = run.filter(|run| self.runs.iter().all(|had| had.id != run.id)) {
-            self.items.push(json!({"k": "agent", "run": run}));
+            self.items
+                .push(json!({"k": "agent", "run": run, "pc": self.pc.id}));
             self.runs.push(run);
         }
         self.turn.check()?;
@@ -1347,6 +1349,14 @@ mod tests {
         let row = &chat["history"][1];
         assert_eq!(row["t"], format!("Slack から取得: {url}"));
         assert_eq!(row["s"], "done");
+    }
+
+    #[test]
+    fn a_talk_of_an_ai_cli_belongs_to_the_pc_it_ran_on() {
+        let run = json!({"cli": "codex", "id": "h4n8wz2k", "shell": "r8", "dir": "/q7xk2m"});
+        let items = [json!({"k": "agent", "run": run, "pc": "t5vb8n"})];
+        assert_eq!(runs_in(&items, "t5vb8n").len(), 1);
+        assert!(runs_in(&items, "x3kd9w").is_empty());
     }
 
     #[test]
