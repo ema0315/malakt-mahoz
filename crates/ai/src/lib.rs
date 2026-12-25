@@ -4,6 +4,8 @@ pub mod acp_options;
 #[cfg(feature = "desktop")]
 pub mod agent;
 #[cfg(feature = "desktop")]
+pub mod agents_here;
+#[cfg(feature = "desktop")]
 pub mod ansi;
 pub mod api;
 pub mod app_summary;

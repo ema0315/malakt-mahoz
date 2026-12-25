@@ -504,6 +504,27 @@ impl Seats {
         Ok(true)
     }
 
+    pub fn untouched(&self, store: &Store) -> Result<bool, String> {
+        let fail = |e| format!("AI の設定を読めませんでした: {e}");
+        let models = self.providers().into_iter().map(model_key);
+        for key in models.chain([PROVIDER.to_owned(), LEGACY_EFFORT.to_owned()]) {
+            if store.setting(&key).map_err(fail)?.is_some() {
+                return Ok(false);
+            }
+        }
+        Ok(self.customs.is_empty()
+            && self.efforts.is_empty()
+            && self.params.is_empty()
+            && self.bots.is_empty()
+            && self.routines.is_empty())
+    }
+
+    pub fn start_with(&mut self, store: &mut Store, provider: Provider) -> Result<(), String> {
+        Self::save_provider(store, provider)?;
+        self.last = self.choice_of(provider, None);
+        Ok(())
+    }
+
     pub fn save_provider(store: &mut Store, provider: Provider) -> Result<(), String> {
         put(store, PROVIDER, Some(provider.as_str()))
     }
@@ -730,6 +751,35 @@ mod tests {
         assert_eq!(seats.bot("y9fz3wqd"), first);
         assert_eq!(seats.routine("y9fz3wqd"), None);
         assert_eq!(seats.providers(), Provider::ALL.to_vec());
+    }
+
+    #[test]
+    fn a_first_service_is_for_every_bot_until_one_is_chosen() {
+        let mut store = Store::open_in_memory().unwrap();
+        let bot = store.create_ai_bot("q7xk2mvp", "").unwrap().id;
+        let mut seats = reopened(&store);
+        assert_eq!(seats.untouched(&store), Ok(true));
+        let agent = Provider::parse("acp-codex").unwrap();
+        seats.start_with(&mut store, agent).unwrap();
+        assert_eq!(seats.bot(&bot).provider, "acp-codex");
+        let again = reopened(&store);
+        assert_eq!(again.bot(&bot).provider, "acp-codex");
+        assert_eq!(again.untouched(&store), Ok(false));
+    }
+
+    #[test]
+    fn a_chosen_model_or_bot_service_counts_as_touched() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut seats = reopened(&store);
+        seats
+            .save_model(&mut store, Provider::Claude, "q7xk2mvp")
+            .unwrap();
+        assert_eq!(seats.untouched(&store), Ok(false));
+        seats.forget_model(&mut store, Provider::Claude).unwrap();
+        assert_eq!(seats.untouched(&store), Ok(true));
+        let wanted = choice(Provider::Claude, "y9fz3wqd", Effort::Default);
+        seats.set_bot(&mut store, "m4rt8zkc", wanted).unwrap();
+        assert_eq!(seats.untouched(&store), Ok(false));
     }
 
     #[test]
