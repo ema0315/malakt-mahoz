@@ -958,10 +958,15 @@ fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
     assert_eq!(listed["current"], "default");
     assert_eq!(listed["models"][0]["id"], "default");
     let mut kept = Value::Null;
-    for (at, data, last) in [(0, "5ZC+6Lyp", false), (8, "44Gv54yr", true)] {
-        let piece = json!({"do": "agent_file", "call": format!("f{at}"), "file": "m9z4q",
+    for (call, at, data, last, held) in [
+        ("f1", 8, "44Gv54yr", true, json!(0)),
+        ("f2", 0, "5ZC+6Lyp", false, json!(8)),
+        ("f3", 8, "44Gv54yr", true, Value::Null),
+    ] {
+        let piece = json!({"do": "agent_file", "call": call, "file": "m9z4q",
             "name": "w8dk3r.txt", "at": at, "data": data, "last": last});
         kept = during(cx, || bot.guest.ask(piece, WAIT).unwrap());
+        assert_eq!(kept["held"], held);
     }
     let kept = kept["path"].as_str().unwrap().to_owned();
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), "吾輩は猫");

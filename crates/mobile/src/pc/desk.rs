@@ -12,6 +12,7 @@ const DEVICE: &str = "h3n07f";
 pub(crate) struct Front {
     pub removed: AtomicBool,
     pub hold: AtomicBool,
+    pub forgets: AtomicBool,
     pub ran: Mutex<Vec<Value>>,
     pub says: Mutex<Option<String>>,
     pub fails: Mutex<Option<String>>,
@@ -56,9 +57,14 @@ impl Desk for Front {
             }
             Some("agent_file") => {
                 self.ran.lock().unwrap().push(ask.clone());
-                match ask["last"] == true {
-                    true => json!({"path": "q7xk2m/w8dk3r.pdf"}),
-                    false => json!({}),
+                let at = ask["at"].as_u64().unwrap();
+                let data = ask["data"].as_str().unwrap().len() as u64;
+                if at > 0 && self.forgets.swap(false, Ordering::SeqCst) {
+                    json!({"held": 0})
+                } else if ask["last"] == true {
+                    json!({"path": "q7xk2m/w8dk3r.pdf"})
+                } else {
+                    json!({"held": at + data})
                 }
             }
             Some("agent") => {
