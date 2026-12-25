@@ -6,13 +6,6 @@ use malakt_ai::{
 use malakt_core::Store;
 use serde_json::{json, Value};
 
-pub(super) fn chat_read(name: &str) -> bool {
-    matches!(
-        name,
-        "list_tasks" | "get_task" | "list_workspaces" | "list_people"
-    )
-}
-
 pub(super) fn allowed(name: &str, write: bool) -> bool {
     api::tool(Group::Data, name).is_some_and(|t| {
         t.reads_and_writes_only_data()

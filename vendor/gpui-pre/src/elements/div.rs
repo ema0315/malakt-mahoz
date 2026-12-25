@@ -91,6 +91,7 @@ impl<T: 'static> DragMoveEvent<T> {
 
 impl Interactivity {
     #[cfg(any(test, feature = "test-support"))]
+    /// Returns true if at least one click listener is registered on this element.
     pub fn has_click_listener(&self) -> bool {
         !self.click_listeners.is_empty()
     }

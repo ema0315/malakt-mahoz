@@ -450,10 +450,12 @@ impl TestAppContext {
         self.test_platform.opened_url.borrow().clone()
     }
 
+    /// All the paths passed to cx.open_with_system() during this test, in call order.
     pub fn opened_paths(&self) -> Vec<PathBuf> {
         self.test_platform.opened_paths.borrow().clone()
     }
 
+    /// All the paths passed to cx.reveal_path() during this test, in call order.
     pub fn revealed_paths(&self) -> Vec<PathBuf> {
         self.test_platform.revealed_paths.borrow().clone()
     }

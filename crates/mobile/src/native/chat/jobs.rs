@@ -628,7 +628,6 @@ mod tests {
             (peers::ASKER, "c44vwx"),
             (peers::NOTE, "k27bz"),
             (peers::USER, "t6wy8k"),
-            ("style", "true"),
             ("model", "n3v8qd"),
         ]
         .map(|(k, v)| (k.to_owned(), v.to_owned()))

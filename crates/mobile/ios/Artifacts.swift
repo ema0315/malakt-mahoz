@@ -209,12 +209,12 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
 
     func answer(_ web: WKWebView, _ text: String) {
         let path = web.url.map(encoded) ?? "/"
+        let play: (String) -> Void = { web.evaluateJavaScript($0) }
         m.run { [self] in
             if sends(text) {
-                try await m.traffic(id).hear(text) { web.evaluateJavaScript($0) }
+                try await m.traffic(id).hear(text, play)
             } else {
-                let script = try await say(path, text)
-                web.evaluateJavaScript(script, completionHandler: nil)
+                play(try await say(path, text))
             }
         }
     }
