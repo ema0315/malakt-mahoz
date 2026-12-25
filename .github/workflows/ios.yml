@@ -56,6 +56,8 @@ jobs:
           - { runner: xcode-27, ios: 27, suffix: '' }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v6
@@ -63,12 +65,17 @@ jobs:
           go-version-file: crates/mobile/gh/go.mod
           cache-dependency-path: crates/mobile/gh/go.sum
       - run: rustup target add aarch64-apple-ios-sim
-      - uses: Swatinem/rust-cache@v2
+      - id: kept
+        uses: actions/cache/restore@v5
         with:
-          shared-key: mobile-simulator-${{ matrix.ios }}
-          cache-on-failure: true
-      - name: 取り消されたときはキャッシュを残さない
-        run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+            target/aarch64-apple-ios-sim
+          key: ios-simulator-${{ matrix.ios }}-${{ hashFiles('Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml') }}
+          restore-keys: ios-simulator-${{ matrix.ios }}-
       - if: matrix.xcode
         run: echo "DEVELOPER_DIR=${{ matrix.xcode }}" >> "$GITHUB_ENV"
       - run: sudo mdutil -a -i off || true
@@ -104,6 +111,8 @@ jobs:
             launch.png
             dark.png
             screen-*.png
+            navigation.log
+            navigation-errors.log
           if-no-files-found: error
       - name: 指で画面を動かす
         if: always() && !cancelled() && steps.simulator_tests.outcome == 'success'
@@ -117,9 +126,26 @@ jobs:
           path: |
             fingers.mp4
             fingers.log
-      - name: 落ちたときもキャッシュを残す
-        if: failure()
-        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+      - name: シミュレータを止め、毎回ビルドするクレートをキャッシュから外す
+        if: always() && !cancelled() && steps.simulator_tests.outcome == 'success' && steps.kept.outputs.cache-hit != 'true'
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          rm -rf target/debug/deps/*malakt* target/aarch64-apple-ios-sim/debug/*malakt* target/aarch64-apple-ios-sim/debug/deps/*malakt*
+          xcrun simctl shutdown all
+      - name: ビルドのキャッシュを残す
+        if: always() && !cancelled() && steps.simulator_tests.outcome == 'success' && steps.kept.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+            target/aarch64-apple-ios-sim
+          key: ${{ steps.kept.outputs.cache-primary-key }}
   next:
     name: 割り当てられなかったジョブを確かめる
     needs: [ios-device, ios]
