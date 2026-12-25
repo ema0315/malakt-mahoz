@@ -1,5 +1,5 @@
 use super::agent::Place;
-use super::{alone, complete, effort, open, Result, Store, Values};
+use super::{alone, complete, effort, open, peers, usage, Result, Store, Values};
 use crate::gh;
 use crate::native::runs;
 use anyhow::{anyhow, bail, ensure, Context};
@@ -385,7 +385,7 @@ struct Checking;
 impl Checking {
     fn begin() -> Option<Self> {
         let free = !CHECKING.swap(true, Ordering::SeqCst);
-        free.then_some(Self)
+        free.then(|| Self)
     }
 }
 
@@ -404,7 +404,7 @@ pub(super) fn check_now(s: &Store, v: &Values) -> Result<Value> {
     let path = s.path().context("プロファイルを開いてください")?.to_owned();
     let checking =
         Checking::begin().context("今は定期チェックをできません（ほかの処理が動いています）")?;
-    let v = v.clone();
+    let v = alone_values(v);
     std::thread::spawn(move || {
         let _checking = checking;
         let Ok(mut s) = Store::open(path) else {
@@ -413,8 +413,18 @@ pub(super) fn check_now(s: &Store, v: &Values) -> Result<Value> {
         if let Err(why) = watch_links(&mut s, &v) {
             let _ = runs::failed(&mut s, "watch", &[], &why.to_string());
         }
+        usage::record(&s);
     });
     Ok(json!({"started": true}))
+}
+
+fn alone_values(v: &Values) -> Values {
+    let mut v = v.clone();
+    for key in [peers::ASKER, peers::NOTE, peers::USER, "style"] {
+        v.remove(key);
+    }
+    v.insert("unattended".into(), "true".into());
+    v
 }
 
 fn watch_links(s: &mut Store, v: &Values) -> Result<Value> {
@@ -542,8 +552,37 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
 mod tests {
     use super::*;
 
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_check_that_is_refused_leaves_the_running_one_alone() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let running = Checking::begin().unwrap();
+        assert!(Checking::begin().is_none());
+        assert!(Checking::begin().is_none());
+        drop(running);
+        assert!(Checking::begin().is_some());
+    }
+
+    #[test]
+    fn a_check_started_by_an_asked_bot_runs_as_one_nobody_watches() {
+        let v: Values = [
+            (peers::ASKER, "c44vwx"),
+            (peers::NOTE, "k27bz"),
+            (peers::USER, "t6wy8k"),
+            ("style", "true"),
+            ("model", "n3v8qd"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .into();
+        let alone = [("model", "n3v8qd"), ("unattended", "true")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()));
+        assert_eq!(alone_values(&v), alone.into());
+    }
+
     #[test]
     fn a_bot_starts_the_periodic_check_only_while_it_is_on() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::open(dir.path().join("x6r82k")).unwrap();
         s.create_ai_bot("t6wy8k", "").unwrap();
