@@ -2211,6 +2211,33 @@ mod tests {
     }
 
     #[test]
+    fn a_bot_reads_back_what_was_left_out_of_a_long_chat() {
+        let (_dir, mut s, chat, values) = talking("どこで生れたか");
+        let bot = chat["bot"].as_str().unwrap().to_owned();
+        let chat = say(&mut s, chat, "吾輩は猫である。", "名前はまだ無い。");
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let mut kept = saved(&s, &id);
+        kept["sq"] = json!(2);
+        s.set_setting(&key(&id), Some(&kept.to_string())).unwrap();
+        let chat = open(&s, &bot, Some(id.clone()), None, None).unwrap();
+        let mut turn = 0;
+        respond(&mut s, chat, values, |_, body| {
+            turn += 1;
+            if turn == 1 {
+                assert!(body["tools"].to_string().contains("read_context_pool"));
+                return Ok(json!({"tool":"read_context_pool","args":{"from":0}}).to_string());
+            }
+            let read = last_said(body);
+            assert!(read.contains("吾輩は猫である。"), "{read}");
+            assert!(read.contains("名前はまだ無い。"), "{read}");
+            Ok("とんと見当がつかぬ".into())
+        })
+        .unwrap();
+        assert_eq!(turn, 2);
+        assert_eq!(saved(&s, &id)["sq"], 2);
+    }
+
+    #[test]
     fn a_deleted_chat_takes_its_threads_and_leaves_those_of_others() {
         let mut s = Store::open_in_memory().unwrap();
         let bot = s.create_ai_bot("m4t7zq", "").unwrap();
