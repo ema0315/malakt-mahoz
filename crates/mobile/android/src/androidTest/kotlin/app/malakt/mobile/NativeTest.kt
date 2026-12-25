@@ -8,6 +8,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -2765,6 +2766,12 @@ open class NativeTest {
         seen("refs")
         until { ui.onAllNodesWithTag("file:h7wq3z.bmp", true).fetchSemanticsNodes().any { it.size.width == it.size.height } }
         capture("turns")
+        val chooser = InstrumentationRegistry.getInstrumentation().addMonitor(IntentFilter(Intent.ACTION_CHOOSER), null, true)
+        hold("file:h7wq3z.bmp")
+        capture("picture-menu")
+        tap("menu:ほかのアプリで開く")
+        until { chooser.hits == 1 }
+        InstrumentationRegistry.getInstrumentation().removeMonitor(chooser)
         ui.onNodeWithText("（編集済み）", useUnmergedTree = true).assertExists()
         tap("ref:k92cvb")
         until { m.talk(bot).fault == "タスク「k92cvb」は削除されています" }

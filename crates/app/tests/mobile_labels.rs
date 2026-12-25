@@ -177,7 +177,7 @@ const SAID_IN_OTHER_WORDS_ON_THE_PHONE: &[(&str, &str)] = &[
     ("解除", "絞り込みを解除"),
 ];
 
-const STILL_MISSING_ON_THE_PHONE: &[&str] = &["自動で探す", "探し直す", "ほかのアプリで開く"];
+const STILL_MISSING_ON_THE_PHONE: &[&str] = &["自動で探す", "探し直す"];
 
 fn japanese(text: &str) -> bool {
     text.chars()
