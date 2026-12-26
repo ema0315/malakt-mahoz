@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -91,14 +92,14 @@ fn browse(url: &str) -> Result<(), String> {
         ("xdg-open", &[])
     };
     spawn(Command::new(program).args(args).arg(url))
-        .map_err(|e| format!("ブラウザを開けませんでした。{e}"))
+        .map_err(|e| say!("ブラウザを開けませんでした。{e}", e))
 }
 
 pub fn open(db: &Path, url: &str) -> Result<(), String> {
     if !url.starts_with(STARTS[0]) {
         return browse(url);
     }
-    let failed = |e: String| format!("アプリで開けませんでした。{e}");
+    let failed = |e: String| say!("アプリで開けませんでした。{e}", e);
     let dir = db.parent().unwrap_or(Path::new("."));
     home::ask_open(dir, url).map_err(|e| failed(e.to_string()))?;
     if home::held(db) {
@@ -109,7 +110,7 @@ pub fn open(db: &Path, url: &str) -> Result<(), String> {
         .with_file_name(format!("malakt-mahoz{}", std::env::consts::EXE_SUFFIX));
     if !app.is_file() {
         home::take_opens(dir);
-        return Err(failed(format!("{} がありません", app.display())));
+        return Err(failed(say!("{path} がありません", path = app.display())));
     }
     let mut command = Command::new(app);
     if home::usual_database() == db {

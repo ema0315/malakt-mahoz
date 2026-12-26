@@ -10,6 +10,7 @@ repository.workspace = true
 host = ["dep:polling"]
 
 [dependencies]
+malakt-words.workspace = true
 anyhow = "1"
 base64 = "0.22"
 getrandom = "0.3"

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::sync::mpsc;
 
 use block2::RcBlock;
@@ -22,6 +23,6 @@ pub fn verify(request: &Request) -> Result<(), Failure> {
     match receiver.recv() {
         Ok(true) => Ok(()),
         Ok(false) => Err(Failure::Denied),
-        Err(_) => Err(Failure::Os("macOS から答えが返りませんでした".into())),
+        Err(_) => Err(Failure::Os(say!("macOS から答えが返りませんでした").into())),
     }
 }

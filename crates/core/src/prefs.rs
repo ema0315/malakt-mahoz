@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::Serialize;
 
 use crate::model::*;
@@ -41,8 +42,8 @@ impl NewAssignee {
 
     pub fn label(self) -> &'static str {
         match self {
-            NewAssignee::Me => "自分",
-            NewAssignee::Nobody => "なし",
+            NewAssignee::Me => say!("自分"),
+            NewAssignee::Nobody => say!("なし"),
         }
     }
 }
@@ -75,10 +76,10 @@ impl NewDue {
 
     pub fn label(self) -> &'static str {
         match self {
-            NewDue::None => "なし",
-            NewDue::Today => "今日",
-            NewDue::Tomorrow => "明日",
-            NewDue::Week => "1 週間後",
+            NewDue::None => say!("なし"),
+            NewDue::Today => say!("今日"),
+            NewDue::Tomorrow => say!("明日"),
+            NewDue::Week => say!("1 週間後"),
         }
     }
 
@@ -172,8 +173,8 @@ pub const WATCH_MINUTES: [u32; 5] = [60, 180, 360, 720, 1440];
 
 pub fn watch_label(minutes: u32) -> String {
     match minutes {
-        0..60 => format!("{minutes} 分"),
-        _ => format!("{} 時間", minutes / 60),
+        0..60 => say!("{n} 分", n = minutes),
+        _ => say!("{n} 時間", n = minutes / 60),
     }
 }
 
@@ -231,7 +232,7 @@ impl Store {
             TaskPref::Status(status) => {
                 if !NEW_STATUSES.contains(status) {
                     return Err(Error::Invalid(
-                        "新しいタスクの状態は未着手か進行中です".into(),
+                        say!("新しいタスクの状態は未着手か進行中です").into(),
                     ));
                 }
                 let value = (*status != standard.status).then(|| status.as_str());
@@ -239,7 +240,7 @@ impl Store {
             }
             TaskPref::Priority(priority) => {
                 if *priority > 9 {
-                    return Err(Error::Invalid("優先度は 0 から 9 です".into()));
+                    return Err(Error::Invalid(say!("優先度は 0 から 9 です").into()));
                 }
                 let value = Priority::of(*priority).value();
                 let text = value.to_string();

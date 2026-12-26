@@ -1,26 +1,61 @@
+use malakt_words::{say, tell};
 use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+fn db(error: &rusqlite::Error) -> String {
+    say!("データを読み書きできませんでした: {error}", error)
+}
+
+fn io(error: &std::io::Error) -> String {
+    say!("ファイルを読み書きできませんでした: {error}", error)
+}
+
+fn zipped(error: &zip::result::ZipError) -> String {
+    say!("ZIP を読み書きできませんでした: {error}", error)
+}
+
+fn json(error: &serde_json::Error) -> String {
+    say!(
+        "データの形が正しくないため、読めませんでした: {error}",
+        error
+    )
+}
+
+fn not_found(what: &str) -> String {
+    say!("見つかりません: {what}", what)
+}
+
+fn invalid(why: &str) -> String {
+    say!("入力が正しくありません: {why}", why)
+}
+
+fn unsupported(version: &u32) -> String {
+    say!(
+        "対応していないエクスポート形式です（format_version = {version}）",
+        version
+    )
+}
+
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("データを読み書きできませんでした: {0}")]
+    #[error("{}", db(.0))]
     Db(#[source] rusqlite::Error),
-    #[error("ファイルを読み書きできませんでした: {0}")]
+    #[error("{}", io(.0))]
     Io(#[from] std::io::Error),
-    #[error("ZIP を読み書きできませんでした: {0}")]
+    #[error("{}", zipped(.0))]
     Zip(#[from] zip::result::ZipError),
-    #[error("データの形が正しくないため、読めませんでした: {0}")]
+    #[error("{}", json(.0))]
     Json(#[from] serde_json::Error),
-    #[error("見つかりません: {0}")]
+    #[error("{}", not_found(.0))]
     NotFound(String),
-    #[error("{}", crate::held::REFUSED)]
+    #[error("{}", tell(crate::held::REFUSED))]
     Held,
-    #[error("入力が正しくありません: {0}")]
+    #[error("{}", invalid(.0))]
     Invalid(String),
-    #[error("ワークスペースを自分自身やそのサブワークスペースの中には移動できません")]
+    #[error("{}", say!("ワークスペースを自分自身やそのサブワークスペースの中には移動できません"))]
     Cycle,
-    #[error("対応していないエクスポート形式です（format_version = {0}）")]
+    #[error("{}", unsupported(.0))]
     UnsupportedFormat(u32),
 }
 
