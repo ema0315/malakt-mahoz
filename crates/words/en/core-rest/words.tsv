@@ -131,8 +131,8 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 ミニマル	Minimal
 リサイズモード（hjkl・矢印、Esc / Enter で終了）	Resize mode (hjkl or arrows, Esc / Enter to exit)
 リサイズモード（矢印・hjkl、Esc / Enter で終了）	Resize mode (arrows or hjkl, Esc / Enter to exit)
-ロック中アクセス不可	No access while locked
-ロック中アクセス許可	Access while locked
+ロック中アクセス不可	no access while locked
+ロック中アクセス許可	access while locked
 ローマ数字	Roman numerals
 上のペインと入れ替え	Swap with upper pane
 上のペインへ	Go to upper pane
