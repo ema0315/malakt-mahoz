@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::collections::HashMap;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -9,9 +10,9 @@ use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
 const IN_FOLDER: &str =
-    "PC のフォルダにあるスキルは、アプリからは有効と無効だけを変えられます。中身はファイルを直してください";
+    mark!("PC のフォルダにあるスキルは、アプリからは有効と無効だけを変えられます。中身はファイルを直してください");
 
-pub const NEW_SKILL_NAME: &str = "新規スキル";
+pub const NEW_SKILL_NAME: &str = mark!("新規スキル");
 
 macro_rules! direct_edit {
     (key) => {
@@ -218,7 +219,7 @@ fn from_row(r: &Row) -> rusqlite::Result<AiSkill> {
 fn clean_name(name: &str) -> Result<String> {
     let name = normalize_line(name);
     if name.is_empty() {
-        return Err(Error::Invalid("スキルの名前が空です".into()));
+        return Err(Error::Invalid(say!("スキルの名前が空です").into()));
     }
     Ok(name)
 }
@@ -298,7 +299,7 @@ pub(crate) fn read_skill_md(text: &str) -> Written {
 
 pub(crate) fn clean(skill: &AiSkill) -> Result<AiSkill> {
     if skill.id.is_empty() {
-        return Err(Error::Invalid("スキルの ID が空です".into()));
+        return Err(Error::Invalid(say!("スキルの ID が空です").into()));
     }
     Ok(AiSkill {
         name: clean_name(&skill.name)?,
@@ -441,7 +442,7 @@ impl Store {
             .prepare_cached(&format!("SELECT {COLUMNS} FROM ai_skills WHERE id = ?1"))?
             .query_row(params![id], from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("スキル {id}")))
+            .ok_or_else(|| Error::NotFound(say!("スキル {id}", id)))
     }
 
     pub fn create_ai_skill(
@@ -456,7 +457,7 @@ impl Store {
         let written = read_skill_md(body);
         let name = match (name.trim(), written.name) {
             ("", Some(name)) => name,
-            ("", None) => NEW_SKILL_NAME.to_owned(),
+            ("", None) => tell(NEW_SKILL_NAME).to_owned(),
             (given, _) => clean_name(given)?,
         };
         self.add_ai_skill(
@@ -512,7 +513,7 @@ impl Store {
     pub fn restore_default_ai_skill(&mut self, key: &str) -> Result<AiSkill> {
         let missing = self.missing_default_ai_skills()?;
         let Some(preset) = missing.iter().find(|preset| preset.key == key) else {
-            return Err(Error::NotFound(format!("削除した既定のスキル {key}")));
+            return Err(Error::NotFound(say!("削除した既定のスキル {key}", key)));
         };
         self.add_ai_skill(
             None,
@@ -562,7 +563,7 @@ impl Store {
                     body: None,
                     enabled: Some(on),
                 } => self.turn_folder_skill(id, *on),
-                _ => Err(Error::Invalid(IN_FOLDER.into())),
+                _ => Err(Error::Invalid(tell(IN_FOLDER).into())),
             };
         }
         let mut skill = self.ai_skill(id)?;
@@ -612,13 +613,13 @@ impl Store {
 
     pub fn delete_ai_skill(&mut self, id: &str) -> Result<()> {
         if is_folder(id) {
-            return Err(Error::Invalid(IN_FOLDER.into()));
+            return Err(Error::Invalid(tell(IN_FOLDER).into()));
         }
         let n = self
             .conn
             .execute("DELETE FROM ai_skills WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(format!("スキル {id}")));
+            return Err(Error::NotFound(say!("スキル {id}", id)));
         }
         Ok(())
     }

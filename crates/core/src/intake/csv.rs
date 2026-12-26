@@ -1,12 +1,13 @@
+use malakt_words::say;
 pub fn decode(bytes: &[u8]) -> Result<String, String> {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return String::from_utf8(rest.to_vec())
-            .map_err(|_| "の文字コードを読めませんでした".into());
+            .map_err(|_| say!("の文字コードを読めませんでした").into());
     }
     if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
         let (text, _, bad) = encoding_rs::UTF_16LE.decode(bytes);
         if bad {
-            return Err("の文字コードを読めませんでした".into());
+            return Err(say!("の文字コードを読めませんでした").into());
         }
         return Ok(text.into_owned());
     }
@@ -19,7 +20,10 @@ pub fn decode(bytes: &[u8]) -> Result<String, String> {
             return Ok(text.into_owned());
         }
     }
-    Err("の文字コードを読めませんでした（UTF-8・Shift_JIS・EUC-JP のどれでもありません）".into())
+    Err(
+        say!("の文字コードを読めませんでした（UTF-8・Shift_JIS・EUC-JP のどれでもありません）")
+            .into(),
+    )
 }
 
 fn delimiter(text: &str) -> char {

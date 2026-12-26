@@ -1,3 +1,4 @@
+use malakt_words::say;
 use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -59,8 +60,12 @@ fn cert_row(row: &Row) -> rusqlite::Result<Cert> {
 }
 
 fn clean_origin(origin: &str) -> Result<String> {
-    origin_of(origin)
-        .ok_or_else(|| Error::Invalid(format!("{origin} は http か https の送り先ではありません")))
+    origin_of(origin).ok_or_else(|| {
+        Error::Invalid(say!(
+            "{origin} は http か https の送り先ではありません",
+            origin
+        ))
+    })
 }
 
 impl Store {
@@ -135,14 +140,16 @@ impl Store {
             .prepare_cached("SELECT id, name, path, created_at FROM client_certs WHERE id = ?1")?
             .query_row(params![id], cert_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("証明書 {id}")))
+            .ok_or_else(|| Error::NotFound(say!("証明書 {id}", id)))
     }
 
     pub fn add_client_cert(&mut self, id: Option<&str>, name: &str, path: &str) -> Result<Cert> {
         let name = name.trim();
         let path = path.trim();
         if path.is_empty() {
-            return Err(Error::Invalid("証明書のファイルを選んでください".into()));
+            return Err(Error::Invalid(
+                say!("証明書のファイルを選んでください").into(),
+            ));
         }
         let cert = Cert {
             id: id.map_or_else(new_id, str::to_owned),
@@ -162,7 +169,7 @@ impl Store {
             .conn
             .execute("DELETE FROM client_certs WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(format!("証明書 {id}")));
+            return Err(Error::NotFound(say!("証明書 {id}", id)));
         }
         Ok(())
     }

@@ -72,9 +72,9 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
     var linkKey: String
         get() {
             val raw = prefs.getString("link.key", null) ?: return ""
-            return try { unseal("link", raw) } catch (_: Exception) { error("保存した PC の鍵を開けません。PC を追加し直してください") }
+            return try { unseal("link", raw) } catch (_: Exception) { error(tr("保存した PC の鍵を開けません。PC を追加し直してください")) }
         }
-        set(next) = check(prefs.edit().putString("link.key", seal("link", next)).commit()) { "保存できませんでした" }
+        set(next) = check(prefs.edit().putString("link.key", seal("link", next)).commit()) { tr("保存できませんでした") }
 
     private fun unseal(name: String, raw: String): String {
         val bytes = Base64.decode(raw, Base64.NO_WRAP)
@@ -103,7 +103,7 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
                 if (url != pcAgent && (url.startsWith("acp:") || url.startsWith("wss:"))) Connection(pcAgent, "default", provider = part("provider"))
                 else Connection(url, row.text("model"), row.text("token"), part("provider"), part("nickname"))
             } catch (_: Exception) {
-                error("保存した接続を開けません。AI の設定で選び直してください")
+                error(tr("保存した接続を開けません。AI の設定で選び直してください"))
             }
         }
     }
@@ -123,13 +123,13 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
 
     fun secret(name: String): String? {
         val raw = prefs.getString("secret.$name", null) ?: return null
-        return try { unseal(name, raw) } catch (_: Exception) { error("保存したパスワードを開けません。証明書を追加し直してください") }
+        return try { unseal(name, raw) } catch (_: Exception) { error(tr("保存したパスワードを開けません。証明書を追加し直してください")) }
     }
 
     fun keepSecret(name: String, text: String?) {
         val editor = prefs.edit()
         if (text == null) editor.remove("secret.$name") else editor.putString("secret.$name", seal(name, text))
-        check(editor.commit()) { "保存できませんでした" }
+        check(editor.commit()) { tr("保存できませんでした") }
     }
 
     fun option(profile: String, id: String, options: List<JSONObject>): Connection? =
@@ -137,7 +137,7 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
 
     fun choose(profile: String, options: List<JSONObject>, next: Connection?) {
         next?.validate()
-        require(next?.plan != true || plan(profile) != null) { "ChatGPT アカウントでサインインしてください" }
+        require(next?.plan != true || plan(profile) != null) { tr("ChatGPT アカウントでサインインしてください") }
         val old = read(profile)
         if (next != null && old != null && old.selection(options) != next.selection(options)) write("option.${old.selection(options)}.$profile", old)
         write(profile, next)
@@ -155,7 +155,7 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
             if (!unfinished) config.validate()
             editor.putString("ai.$name", seal(name, config.json().with("nickname" to config.nickname).toString()))
         }
-        check(editor.commit()) { "保存できませんでした" }
+        check(editor.commit()) { tr("保存できませんでした") }
         opened.clear()
         stamp++
     }
