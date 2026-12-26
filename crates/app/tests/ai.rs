@@ -19498,3 +19498,150 @@ fn a_task_removed_while_its_deletion_waits_fails_the_bot_call_and_the_reply_goes
     );
     assert!(all_tasks(cx).is_empty());
 }
+
+#[gpui_kit::test]
+fn a_reply_left_behind_by_a_new_chat_finishes_and_opens_whole(cx: &mut TestAppContext) {
+    let (world, window, _view, _pane) = chat(cx, "k");
+    let session = session(cx);
+    world.parts.store(1, Ordering::SeqCst);
+    world.reply(text_reply("吾輩は猫である。名前はまだ無い。どこで生れたか"));
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            assert!(s.send("書生という人間中で", String::new(), cx))
+        })
+    });
+    for _ in 0..1000 {
+        while cx.executor().tick() {}
+        if read(cx, |s| s.streaming.is_some()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("ai-new-chat", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert!(read(cx, |s| !s.busy && s.items.is_empty()));
+    let left = read(cx, |s| {
+        s.chats.iter().map(|c| c.id.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(left.len(), 1);
+
+    world.parts.store(usize::MAX, Ordering::SeqCst);
+    for _ in 0..1000 {
+        while cx.executor().tick() {}
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    cx.update(|cx| session.update(cx, |s, cx| s.open_chat(&left[0], cx)));
+    wait(cx, "どこで生れたか", |s| {
+        !s.busy && s.items.len() >= 2
+    });
+    assert_eq!(
+        read(cx, |s| s.items.clone()),
+        vec![
+            Item::User("書生という人間中で".into()),
+            Item::Assistant("吾輩は猫である。名前はまだ無い。どこで生れたか".into()),
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn deleting_a_background_chat_leaves_the_new_chat_thinking_and_finishing(cx: &mut TestAppContext) {
+    let (world, window, _view, _pane) = chat(cx, "k");
+    let session = session(cx);
+    world.parts.store(1, Ordering::SeqCst);
+    world.reply(text_reply("吾輩は猫である。名前はまだ無い。どこで生れたか"));
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            assert!(s.send("書生という人間中で", String::new(), cx))
+        })
+    });
+    for _ in 0..1000 {
+        while cx.executor().tick() {}
+        if read(cx, |s| s.streaming.is_some()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("ai-new-chat", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    world.reply(text_reply("ここで始めて人間というものを見た"));
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            assert!(s.send("じめじめした所", String::new(), cx))
+        })
+    });
+    for _ in 0..1000 {
+        while cx.executor().tick() {}
+        if read(cx, |s| s.streaming.is_some()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let chats = read(cx, |s| s.chats.clone());
+    let old = chats
+        .iter()
+        .find(|c| c.title == "書生という人間中で")
+        .expect("chat listed")
+        .id
+        .clone();
+    cx.update(|cx| session.update(cx, |s, cx| s.delete_chat(&old, cx)));
+    for _ in 0..200 {
+        while cx.executor().tick() {}
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(read(cx, |s| s.busy && s.streaming.is_some()));
+    assert_eq!(read(cx, |s| s.items.len()), 1);
+
+    world.parts.store(usize::MAX, Ordering::SeqCst);
+    wait(cx, "ここで始めて人間", |s| !s.busy);
+    assert_eq!(
+        read(cx, |s| s.items.clone()),
+        vec![
+            Item::User("じめじめした所".into()),
+            Item::Assistant("ここで始めて人間というものを見た".into()),
+        ]
+    );
+    assert_eq!(
+        read(cx, |s| s
+            .chats
+            .iter()
+            .map(|c| c.title.to_string())
+            .collect::<Vec<_>>()),
+        vec!["じめじめした所".to_string()]
+    );
+}
+
+#[gpui_kit::test]
+fn a_waiting_message_stays_with_the_chat_it_was_sent_in_after_a_new_chat(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "一番獰悪な種族");
+    wait(cx, "感じがあったば", |s| s.queued.len() == 1);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("ai-new-chat", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(read(cx, |s| s.queued.len()), 0);
+    assert!(!read(cx, |s| s.items.iter().any(
+        |i| matches!(i, Item::User(t) if t.as_ref() == "一番獰悪な種族")
+    )));
+
+    let shared = session(cx);
+    let old = read(cx, |s| {
+        s.chats.iter().map(|c| c.id.clone()).collect::<Vec<_>>()
+    });
+    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&old[0], cx)));
+    wait(cx, "一番獰悪な種族", |s| s.queued.len() == 1);
+    assert!(read(cx, |s| s.items.iter().any(
+        |i| matches!(i, Item::User(t) if t.as_ref() == "一番獰悪な種族")
+    )));
+}

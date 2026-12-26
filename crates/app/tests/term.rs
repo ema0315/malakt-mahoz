@@ -2941,3 +2941,33 @@ fn a_typed_half_line_waits_in_its_tab_while_another_tab_runs(cx: &mut TestAppCon
     );
     assert!(!tab_text(cx, 1).contains("q7xk2mvp"), "{}", tab_text(cx, 1));
 }
+
+#[gpui_kit::test]
+fn closing_a_tab_with_a_running_command_keeps_the_other_tab_and_its_output(
+    cx: &mut TestAppContext,
+) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    run(cx, window, "sh -c 'echo began-$((1+1)); exec sleep 60'");
+    wait_text(cx, "began-2");
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    run(cx, window, "echo other-$((3+3))");
+    wait_text(cx, "other-6");
+    assert_eq!(terms(cx, |t| t.order()), [1, 2]);
+    assert_eq!(terms(cx, |t| t.active), Some(2));
+
+    ui(cx, window, |window, cx| {
+        show_tab(window, ("term-tab", 1usize), cx);
+        window.click(("term-tab", 1usize), cx)
+    });
+    click(cx, window, ("term-close", 1usize));
+    assert_eq!(terms(cx, |t| t.order()), [2]);
+    assert_eq!(terms(cx, |t| t.active), Some(2));
+    assert!(screen(cx).text().contains("other-6\n"));
+    assert!(!screen(cx).text().contains("began-2"));
+
+    run(cx, window, "echo still-$((4+4))");
+    wait_text(cx, "still-8");
+    assert_eq!(terms(cx, |t| t.order()), [2]);
+}

@@ -1353,3 +1353,61 @@ fn two_phone_tasks_moved_to_another_workspace_sync_to_the_pc_and_a_pc_due_change
         malakt_core::Status::NeedsAction
     );
 }
+
+#[test]
+fn a_phone_move_that_hits_a_task_another_phone_deleted_moves_nothing_and_the_rest_moves_after() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("m4tz8yqe");
+    let mut phone = Client::open(&path).unwrap();
+    let space = made(&mut phone, json!({"act":"new_workspace"}));
+    act(
+        &mut phone,
+        json!({"act":"rename_workspace","id":space,"text":"c2nw6ud0"}),
+    );
+    let other = made(&mut phone, json!({"act":"new_workspace"}));
+    act(
+        &mut phone,
+        json!({"act":"rename_workspace","id":other,"text":"j9ks1fra"}),
+    );
+    let first = made(
+        &mut phone,
+        json!({"act":"add_task","scope":space,"title":"吾輩は猫である。"}),
+    );
+    let second = made(
+        &mut phone,
+        json!({"act":"add_task","scope":space,"title":"名前はまだ無い。"}),
+    );
+    let third = made(
+        &mut phone,
+        json!({"act":"add_task","scope":space,"title":"どこで生れたか"}),
+    );
+    let mut other_phone = Client::open(&path).unwrap();
+    act(
+        &mut other_phone,
+        json!({"act":"delete_tasks","ids":[second.clone()]}),
+    );
+    let refused: Value = serde_json::from_str(
+        &phone.call(
+            &json!({"op":"act","act":"move","ids":[first.clone(), second.clone(), third.clone()],"workspace":other})
+                .to_string(),
+        ),
+    )
+    .unwrap();
+    assert!(refused.get("error").is_some(), "{refused}");
+    assert_eq!(
+        listed(&mut phone, json!({"scope":other})),
+        Vec::<String>::new()
+    );
+    let mut both = vec![first.clone(), third.clone()];
+    both.sort();
+    assert_eq!(listed(&mut phone, json!({"scope":space})), both);
+    act(
+        &mut phone,
+        json!({"act":"move","ids":[first.clone(), third.clone()],"workspace":other}),
+    );
+    assert_eq!(listed(&mut phone, json!({"scope":other})), both);
+    assert_eq!(
+        listed(&mut phone, json!({"scope":space})),
+        Vec::<String>::new()
+    );
+}
