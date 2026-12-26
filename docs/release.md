@@ -12,7 +12,7 @@
 
 - ラベルは `sh scripts/stack.sh <番号> 機能` か `修正` で付きます
 - 番号はリリースのタグから計算します。`Cargo.toml` は変えず、リリースのビルドの中だけで `scripts/version.sh write` が書き換えます
-- Android と iPhone のビルドには、最新のリリースの番号が入ります。リリースがなければ連番は 00 です。Android の `versionCode` と iPhone の `CFBundleVersion` は 3 つ目の番号です
+- Android と iPhone の CI のビルドには、最新のリリースの番号が入ります。リリースに入れる IPA には、そのリリースの番号が入ります。リリースがなければ連番は 00 です。Android の `versionCode` と iPhone の `CFBundleVersion` は 3 つ目の番号です
 
 ## 自動の公開
 
@@ -25,3 +25,15 @@ CI・Mobile・iPhone のどれかが main で通ると `.github/workflows/releas
 失敗、キャンセル、Mac が割り当てられなかった実行は、通過として扱いません。
 
 `release.yml` の `AUTO_RELEASE` が `'on'` のときだけ公開します。`'off'` のときは、公開するはずの番号をログに出します。
+
+## 配布物
+
+| ファイル | 中身 |
+| --- | --- |
+| `malakt-mahoz-v<番号>-linux-x86_64.tar.gz` | Linux |
+| `malakt-mahoz-v<番号>-macos-aarch64.tar.gz` | macOS |
+| `malakt-mahoz-v<番号>-windows-x86_64.zip` | Windows |
+| `malakt-mahoz-v<番号>-ios-arm64.ipa` | iPhone。未署名なので、入れる前に署名します |
+| `SHA256SUMS` | 全部のファイルのハッシュ |
+
+IPA は GitHub の `xcode-27` のランナーでビルドし、`scripts/ipa.sh` でまとめます。ビルドが失敗したときは、ログにエラーを出して IPA なしで公開します。
