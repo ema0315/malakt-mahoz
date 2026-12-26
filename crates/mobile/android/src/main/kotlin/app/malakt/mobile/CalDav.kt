@@ -364,6 +364,7 @@ private fun Places(m: Mobile, layer: Layer, form: Adding, what: String, found: J
 @Composable
 private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service) {
     val context = LocalContext.current
+    val lan = rememberLan()
     val pick = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) form.file = it }
     fun way(on: Boolean) = if (on) tr("同期する") else if (service.slack) tr("取り込む") else tr("ファイルから取り込む")
     fun missing(): String {
@@ -374,14 +375,15 @@ private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service)
         )
         return if (gaps.isEmpty()) "" else tr("{names}を入れてください", "names" to gaps.joinToString(tr("・", "list")))
     }
-    fun submit() {
+    fun submit(asked: Boolean = false) {
         val gap = missing()
         if (gap.isNotEmpty()) {
             form.fault = gap
             return
         }
+        val target = if (service.slack) form.host.trim() else whole(form.host)
         form.work(m) {
-            val target = if (service.slack) form.host.trim() else whole(form.host)
+            if (!asked && context.needsLan(listOf(target))) return@work lan { submit(asked = true) }
             if (form.syncs) form.found = m.accounts.discover(service.id, target, form.user, form.secret.trim())
             else {
                 val reply = if (service.slack) m.accounts.send(

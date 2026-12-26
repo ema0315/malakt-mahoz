@@ -41,7 +41,9 @@ fun reachesLan(url: String, look: (String) -> List<String> = ::addresses): Boole
 private fun addresses(host: String): List<String> =
     runCatching { InetAddress.getAllByName(host).mapNotNull { it.hostAddress?.substringBefore('%') } }.getOrDefault(emptyList())
 
-private fun Context.mayUseLan() = checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+fun Context.mayUseLan() = checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+
+suspend fun Context.needsLan(urls: List<String>) = !mayUseLan() && offMain { urls.any { reachesLan(it) } }
 
 @Composable
 fun AskWhenOnLan(m: Mobile) {
@@ -49,8 +51,7 @@ fun AskWhenOnLan(m: Mobile) {
     val context = LocalContext.current
     val saved = m.connections.endpoints
     LaunchedEffect(saved) {
-        if (context.mayUseLan()) return@LaunchedEffect
-        if (m.connections.paired || offMain { saved.any { reachesLan(it) } }) lan {}
+        if (m.connections.paired && !context.mayUseLan() || context.needsLan(saved)) lan {}
     }
 }
 
