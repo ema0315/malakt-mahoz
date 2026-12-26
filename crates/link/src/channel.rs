@@ -1,5 +1,6 @@
 use super::{code::short, key, Key, Keys, SHAKE, TEXT, WRITE};
 use anyhow::{ensure, Context, Result};
+use malakt_words::{mark, say, tell};
 use snow::{Builder, HandshakeState, StatelessTransportState};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -14,8 +15,8 @@ const TYPED_PROLOGUE: &[u8] = b"malakt.link.v1/typed";
 const OPEN_PROLOGUE: &[u8] = b"malakt.link.v1/open";
 const KNOCK: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
 const KNOCK_PROLOGUE: &[u8] = b"malakt.link.v1/knock";
-const OVER: &str = "登録の受け付けが終わっています。PC でコードを出し直してください";
-pub const UNKNOWN: &str = "この PC に登録されていません。登録し直してください";
+const OVER: &str = mark!("登録の受け付けが終わっています。PC でコードを出し直してください");
+pub const UNKNOWN: &str = mark!("この PC に登録されていません。登録し直してください");
 const PART: usize = 60_000;
 const FRAME: usize = 65_535;
 const LINGER: std::time::Duration = std::time::Duration::from_secs(2);
@@ -80,7 +81,7 @@ fn frame(stream: &mut impl Read, most: usize) -> Result<Vec<u8>> {
     let length = usize::from(u16::from_be_bytes(length));
     ensure!(
         length <= most,
-        "PC と通信できませんでした。PC とスマホのアプリを更新してください"
+        say!("PC と通信できませんでした。PC とスマホのアプリを更新してください")
     );
     let mut bytes = vec![0; length];
     stream.read_exact(&mut bytes)?;
@@ -117,13 +118,13 @@ fn shake(
             ensure!(!got.is_empty(), refused);
             ensure!(
                 state.read_message(&got, &mut buf)? == 0,
-                "PC と通信できませんでした。PC とスマホのアプリを更新してください"
+                say!("PC と通信できませんでした。PC とスマホのアプリを更新してください")
             );
         }
     }
     let remote = key(state
         .get_remote_static()
-        .context("相手の鍵を確認できません")?)?;
+        .context(say!("相手の鍵を確認できません"))?)?;
     let state = Arc::new(state.into_stateless_transport_mode()?);
     stream.set_read_timeout(Some(SHAKE))?;
     Ok(Shaken {
@@ -159,10 +160,10 @@ pub(super) fn begin(
 ) -> Result<Shaken> {
     ready(&stream)?;
     let (name, prologue, refused) = match kind {
-        Kind::Join => (JOIN, JOIN_PROLOGUE, OVER),
+        Kind::Join => (JOIN, JOIN_PROLOGUE, tell(OVER)),
         Kind::Open => (OPEN, OPEN_PROLOGUE, UNKNOWN),
-        Kind::Typed => (TYPED, TYPED_PROLOGUE, OVER),
-        Kind::Knock => (KNOCK, KNOCK_PROLOGUE, OVER),
+        Kind::Typed => (TYPED, TYPED_PROLOGUE, tell(OVER)),
+        Kind::Knock => (KNOCK, KNOCK_PROLOGUE, tell(OVER)),
     };
     let mut builder = Builder::new(name.parse()?)
         .prologue(prologue)?
@@ -204,7 +205,9 @@ pub(super) fn kind(stream: &TcpStream) -> Result<Kind> {
     [Kind::Join, Kind::Open, Kind::Typed, Kind::Knock]
         .into_iter()
         .find(|kind| kind.byte() == first[0])
-        .context("PC と通信できませんでした。PC とスマホのアプリを更新してください")
+        .context(say!(
+            "PC と通信できませんでした。PC とスマホのアプリを更新してください"
+        ))
 }
 
 #[cfg(any(feature = "host", not(any(target_os = "ios", target_os = "android"))))]
@@ -213,7 +216,7 @@ pub(super) fn accept_join(stream: TcpStream, keys: &Keys, once: &Key) -> Result<
         .prologue(JOIN_PROLOGUE)?
         .local_private_key(&keys.secret)?
         .psk(3, once)?;
-    shake(builder.build_responder()?, stream, OVER)
+    shake(builder.build_responder()?, stream, tell(OVER))
 }
 
 #[cfg(any(feature = "host", not(any(target_os = "ios", target_os = "android"))))]
@@ -222,19 +225,19 @@ pub(super) fn accept_typed(stream: TcpStream, keys: &Keys, typed: &Key) -> Resul
         .prologue(TYPED_PROLOGUE)?
         .local_private_key(&keys.secret)?
         .psk(0, typed)?;
-    shake(builder.build_responder()?, stream, OVER)
+    shake(builder.build_responder()?, stream, tell(OVER))
 }
 
 pub(super) fn accept_knock(stream: TcpStream, keys: &Keys) -> Result<Shaken> {
     ready(&stream)?;
     ensure!(
         kind(&stream)? == Kind::Knock,
-        "PC と通信できませんでした。PC とスマホのアプリを更新してください"
+        say!("PC と通信できませんでした。PC とスマホのアプリを更新してください")
     );
     let builder = Builder::new(KNOCK.parse()?)
         .prologue(KNOCK_PROLOGUE)?
         .local_private_key(&keys.secret)?;
-    shake(builder.build_responder()?, stream, OVER)
+    shake(builder.build_responder()?, stream, tell(OVER))
 }
 
 #[cfg(any(feature = "host", not(any(target_os = "ios", target_os = "android"))))]
@@ -257,11 +260,11 @@ pub(super) fn accept_open(
     let mut buf = vec![0; 1024];
     ensure!(
         state.read_message(&first, &mut buf)? == 0,
-        "PC と通信できませんでした。PC とスマホのアプリを更新してください"
+        say!("PC と通信できませんでした。PC とスマホのアプリを更新してください")
     );
     let remote = key(state
         .get_remote_static()
-        .context("相手の鍵を確認できません")?)?;
+        .context(say!("相手の鍵を確認できません"))?)?;
     if !known(&remote) {
         refuse(&mut stream);
         anyhow::bail!(UNKNOWN);
@@ -317,10 +320,13 @@ impl Receiver {
             };
             let len = self.state.read_message(self.nonce, &got, &mut plain)?;
             self.nonce += 1;
-            let (last, part) = plain[..len]
-                .split_first()
-                .context("PC と通信できませんでした。PC とスマホのアプリを更新してください")?;
-            ensure!(all.len() + part.len() <= TEXT, "届いた内容が大きすぎます");
+            let (last, part) = plain[..len].split_first().context(say!(
+                "PC と通信できませんでした。PC とスマホのアプリを更新してください"
+            ))?;
+            ensure!(
+                all.len() + part.len() <= TEXT,
+                say!("届いた内容が大きすぎます")
+            );
             all.extend_from_slice(part);
             if *last == 1 {
                 return Ok(all);
@@ -341,7 +347,7 @@ impl Receiver {
 pub(super) fn named(value: &serde_json::Value) -> String {
     let name = short(value["name"].as_str().unwrap_or_default());
     if name.is_empty() {
-        "スマホ".to_owned()
+        say!("スマホ").to_owned()
     } else {
         name
     }

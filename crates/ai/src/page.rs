@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde_json::Value;
 
 use crate::{forge, github, slack};
@@ -23,7 +24,6 @@ pub fn github(link: &github::Link) -> Read {
 
 const GITHUB_SCRIPT: &str = r##"(() => {
   const login = document.querySelector('meta[name="user-login"]');
-  // リポジトリのメニューを除いた、ページの中身。なければページ全体
   const main = document.querySelector("#repo-content-pjax-container, #repo-content-turbo-frame")
     || document.querySelector("main")
     || document.body;
@@ -60,7 +60,7 @@ pub fn forge_text(link: &forge::Link, page: &Value) -> Result<String, String> {
     let text = |key: &str| page.get(key).and_then(Value::as_str).unwrap_or_default();
     let (url, title, body) = (text("url"), text("title"), text("text").trim());
     let name = link.service.name();
-    let signed_out = format!("アプリ内ブラウザで {name} にログインしていません");
+    let signed_out = say!("アプリ内ブラウザで {name} にログインしていません", name);
     let host = |u: &str| {
         u.split_once("://")
             .map(|(_, rest)| {
@@ -83,7 +83,7 @@ pub fn forge_text(link: &forge::Link, page: &Value) -> Result<String, String> {
         return Err(signed_out);
     }
     if body.is_empty() {
-        return Err(format!("{name} のページに文字がありませんでした"));
+        return Err(say!("{name} のページに文字がありませんでした", name));
     }
     let total = body.chars().count();
     let mut out = format!("{title}\n{url}\n\n");
@@ -154,22 +154,28 @@ pub fn github_text(link: &github::Link, page: &Value) -> Result<String, String> 
         .strip_prefix("https://github.com")
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let signed_out = "アプリ内ブラウザで GitHub にログインしていません".to_owned();
+    let signed_out = say!(
+        "アプリ内ブラウザで {name} にログインしていません",
+        name = "GitHub"
+    );
     if !url.starts_with("https://github.com/") {
-        return Err(format!("GitHub ではないページに移りました: {url}"));
+        return Err(say!("GitHub ではないページに移りました: {url}", url));
     }
     if path.starts_with("/login") || path.starts_with("/session") {
         return Err(signed_out);
     }
     if title.starts_with("Page not found") {
         return Err(if signed_in {
-            format!("GitHub にページがありませんでした: {}", link.url())
+            say!("GitHub にページがありませんでした: {url}", url = link.url())
         } else {
             signed_out
         });
     }
     if body.is_empty() {
-        return Err("GitHub のページに文字がありませんでした".into());
+        return Err(say!(
+            "{name} のページに文字がありませんでした",
+            name = "GitHub"
+        ));
     }
     let total = body.chars().count();
     let mut out = format!("{title}\n{url}\n\n");
@@ -192,21 +198,28 @@ pub fn slack_text(
         "" => {}
         "signed_out" => {
             return Err(crate::fault(
-                "アプリ内ブラウザで Slack にログインしてください",
-                format!("アプリ内ブラウザで {} にログインしていません", link.host),
+                say!("アプリ内ブラウザで Slack にログインしてください"),
+                say!(
+                    "アプリ内ブラウザで {name} にログインしていません",
+                    name = link.host
+                ),
             ))
         }
         "moved" => {
             return Err(crate::fault(
-                "Slack ではないページに移りました",
+                say!("Slack ではないページに移りました"),
                 text("url"),
             ))
         }
-        "network" => return Err("Slack に接続できませんでした".into()),
-        _ => return Err("Slack を読むスクリプトが失敗しました".into()),
+        "network" => return Err(say!("Slack に接続できませんでした").into()),
+        _ => return Err(say!("Slack を読むスクリプトが失敗しました").into()),
     }
-    link.format_response(text("body"), time)
-        .map_err(|e| e.replace("Slack CLI の出力", "Slack の返事"))
+    link.format_response(text("body"), time).map_err(|e| {
+        match e == say!("Slack CLI の出力を読めませんでした") {
+            true => say!("Slack の返事を読めませんでした").into(),
+            false => e,
+        }
+    })
 }
 
 #[cfg(test)]

@@ -145,7 +145,7 @@ impl Judge {
                 let groups = shelve(services, |row| row.group.clone(), set).into_iter();
                 let groups = groups.map(|(name, rows)| {
                     let ids: Vec<_> = rows.into_iter().map(|row| row.id).collect();
-                    json!({"unset": name == UNSET, "name": name, "ids": ids})
+                    json!({"unset": name == malakt_words::tell(UNSET), "name": name, "ids": ids})
                 });
                 json!({ "groups": groups.collect::<Vec<_>>() })
             }

@@ -3,6 +3,7 @@ use malakt_core::panes::{Action, PaneId};
 use malakt_core::view::{self, DueFormat, DueTone, Priority};
 use malakt_core::{Status, Task};
 use malakt_term::{style, BACKGROUND};
+use malakt_words::say;
 use ratatui::layout::{Alignment, Constraint, Layout as Split, Margin, Offset, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -94,18 +95,18 @@ pub fn all(app: &mut App, frame: &mut Frame) {
         ])
         .areas(whole);
         let state = match &app.unlock {
-            Unlock::Asking => Line::styled("パスキーを確認中", ink(INK)),
+            Unlock::Asking => Line::styled(say!("パスキーを確認中"), ink(INK)),
             Unlock::Closed(Some(Refusal::NoPasskey)) => Line::styled(
-                "この端末にはパスキーがありません。アプリで解除してください",
+                say!("この端末にはパスキーがありません。アプリで解除してください"),
                 ink(RED),
             ),
             Unlock::Closed(Some(Refusal::Other(why))) => Line::styled(why.clone(), ink(RED)),
-            _ => Line::styled("何かキーを押すとパスキーで解除", ink(INK)),
+            _ => Line::styled(say!("何かキーを押すとパスキーで解除"), ink(INK)),
         };
         let lines = vec![
-            Line::styled("ロック中", ink(GOLD)),
+            Line::styled(say!("ロック中"), ink(GOLD)),
             state,
-            Line::styled("Ctrl+Q で閉じる", ink(MUTED)),
+            Line::styled(say!("Ctrl+Q で閉じる"), ink(MUTED)),
         ];
         frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), middle);
         return;
@@ -159,9 +160,9 @@ fn portrait(app: &App, frame: &mut Frame, area: Rect, bot: &AiBot, ground: Color
 
 fn word(chat: Option<&Chat>) -> &'static str {
     match chat.map(|c| &c.state) {
-        Some(State::Thinking) => "考え中",
-        Some(State::Asking(_)) => "返事待ち",
-        Some(State::Failed(_)) => "失敗",
+        Some(State::Thinking) => say!("考え中"),
+        Some(State::Asking(_)) => say!("返事待ち"; "side"),
+        Some(State::Failed(_)) => say!("失敗"),
         _ => "",
     }
 }
@@ -209,16 +210,16 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         ));
     };
     rows.push((
-        "すべてのタスク".into(),
+        say!("すべてのタスク").into(),
         String::new(),
         Some(Go::Tasks(Place::All)),
     ));
     rows.push((
-        "未所属".into(),
+        say!("未所属").into(),
         String::new(),
         Some(Go::Tasks(Place::Unfiled)),
     ));
-    head(&mut rows, "ワークスペース");
+    head(&mut rows, say!("ワークスペース"));
     let mut tree = Vec::new();
     branch(app, None, 0, &mut tree);
     for (depth, id, name) in tree {
@@ -252,7 +253,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             }
         }
     }
-    head(&mut rows, "ターミナル");
+    head(&mut rows, say!("ターミナル"));
     for (id, tab) in &app.shells {
         let seen = app
             .panes
@@ -260,12 +261,16 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             .any(|p| matches!(p, Pane::Shell(held) if held == id));
         rows.push((
             format!("{} {id}", tab.name).into(),
-            if seen { String::new() } else { "裏".into() },
+            if seen {
+                String::new()
+            } else {
+                say!("裏"; "side").into()
+            },
             Some(Go::Shell(*id)),
         ));
     }
     rows.push((
-        Line::styled("+ 新規", ink(MUTED)),
+        Line::styled(say!("+ 新規"), ink(MUTED)),
         String::new(),
         Some(Go::NewShell),
     ));
@@ -277,7 +282,10 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         .take(last.saturating_sub(1) as usize)
         .enumerate()
         .map(|(y, row)| (y as u16, row))
-        .chain([(last, ("設定".into(), String::new(), Some(Go::Settings)))])
+        .chain([(
+            last,
+            (say!("設定").into(), String::new(), Some(Go::Settings)),
+        )])
         .map(|(y, (line, note, go))| {
             let area = row(inner, y);
             let on = go.as_ref().is_some_and(shown);
@@ -354,8 +362,8 @@ fn branch(app: &App, parent: Option<&str>, depth: usize, out: &mut Vec<(usize, S
 fn name_of(app: &App, id: PaneId) -> String {
     match app.panes.get(&id) {
         Some(Pane::Tasks(list)) => match &list.place {
-            Place::All => "すべてのタスク".into(),
-            Place::Unfiled => "未所属".into(),
+            Place::All => say!("すべてのタスク").into(),
+            Place::Unfiled => say!("未所属").into(),
             Place::Workspace(id) => app
                 .workspaces
                 .iter()
@@ -367,12 +375,11 @@ fn name_of(app: &App, id: PaneId) -> String {
             .get(chat)
             .and_then(|c| app.bots.iter().find(|b| b.id == c.bot))
             .map_or("bot".into(), |b| b.name.clone()),
-        Some(Pane::Shell(id)) => app
-            .shells
-            .get(id)
-            .map_or("ターミナル".into(), |t| format!("{} {id}", t.name)),
-        Some(Pane::Settings { .. }) => "設定".into(),
-        _ => "中身を選ぶ".into(),
+        Some(Pane::Shell(id)) => app.shells.get(id).map_or(say!("ターミナル").into(), |t| {
+            format!("{} {id}", t.name)
+        }),
+        Some(Pane::Settings { .. }) => say!("設定").into(),
+        _ => say!("中身を選ぶ").into(),
     }
 }
 
@@ -485,7 +492,7 @@ fn pick(
 ) -> Vec<(Rect, usize)> {
     let mut rows = Vec::new();
     let [top, list] = Split::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
-    field(frame, top, query, "検索", on);
+    field(frame, top, query, say!("検索"), on);
     let choices = app.choices(&query.text());
     let skip = (at + 1).saturating_sub(list.height as usize);
     let shown = choices.into_iter().enumerate().skip(skip);
@@ -558,14 +565,17 @@ fn tasks(
         tab(view::Tab::Others),
     ];
     if !list.query.q.is_empty() {
-        line.push(Span::styled(format!("  検索: {}", list.query.q), ink(GOLD)));
+        line.push(Span::styled(
+            format!("  {}", say!("検索: {query}", query = list.query.q)),
+            ink(GOLD),
+        ));
     }
     put(frame, head, Line::from(line));
     if list.typing != Typing::None {
         let hint = match list.typing {
-            Typing::Search => "キーワード",
-            Typing::Comment => "コメント",
-            _ => "タスクを追加",
+            Typing::Search => say!("キーワード"),
+            Typing::Comment => say!("コメント"),
+            _ => say!("タスクを追加"),
         };
         field(frame, bottom, &list.editor, hint, on);
     }
@@ -624,12 +634,15 @@ fn tasks(
         let mut right = vec![pad, due, Span::raw(" ")];
         if roomy {
             let (word, color) = match Priority::of(task.priority) {
-                Priority::High => ("高", RED),
-                Priority::Mid => ("中", ORANGE),
-                Priority::Low => ("低", MUTED),
-                Priority::None => ("  ", MUTED),
+                Priority::High => (say!("高"), RED),
+                Priority::Mid => (say!("中"), ORANGE),
+                Priority::Low => (say!("低"), MUTED),
+                Priority::None => ("", MUTED),
             };
-            right.insert(0, Span::styled(format!("{word}  "), ink(color)));
+            let widths = [say!("高"), say!("中"), say!("低")].map(UnicodeWidthStr::width);
+            let widest = widths.into_iter().max().unwrap_or(0);
+            let gap = " ".repeat(widest - word.width() + 2);
+            right.insert(0, Span::styled(format!("{word}{gap}"), ink(color)));
         }
         let right = Line::from(right);
         let side = (right.width() as u16).min(area.width / 2);
@@ -690,7 +703,7 @@ fn detail(
         status_mark(task.status),
         Span::raw(format!(" {}  ", task.status.label())),
         due(task),
-        Span::styled(format!("  {}", people.join("・")), ink(MUTED)),
+        Span::styled(format!("  {}", people.join(say!("・"; "list"))), ink(MUTED)),
     ]));
     if !task.description.is_empty() {
         lines.push(Line::default());
@@ -807,11 +820,11 @@ fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
         "notice" => vec![Line::styled(cut(text, width), ink(MUTED))],
         kind => {
             let kind = match kind {
-                "files" => "添付",
-                "refs" => "参照",
-                "agent" | "agents" | "talk" => "エージェント",
-                "thread" => "スレッド",
-                "choices" => "選択肢",
+                "files" => say!("添付"),
+                "refs" => say!("参照"),
+                "agent" | "agents" | "talk" => say!("エージェント"),
+                "thread" => say!("スレッド"),
+                "choices" => say!("選択肢"),
                 _ => return vec![Line::styled(cut(text, width), ink(MUTED))],
             };
             vec![Line::styled(
@@ -888,7 +901,7 @@ fn talk(
             lines.extend(said(item, width).into_iter().map(Row::from));
         }
         if chat.queued.contains(&at) {
-            let line = Line::styled("送信待ち", ink(MUTED));
+            let line = Line::styled(say!("送信待ち"), ink(MUTED));
             lines.push(line.alignment(Alignment::Right).into());
         }
         before = kind;
@@ -906,7 +919,10 @@ fn talk(
             lines.push(
                 Line::from(vec![
                     mark(app, Some(chat)),
-                    Span::styled(format!(" 考え中 {}", past.unwrap_or_default()), ink(BLUE)),
+                    Span::styled(
+                        format!(" {} {}", say!("考え中"), past.unwrap_or_default()),
+                        ink(BLUE),
+                    ),
                 ])
                 .into(),
             );
@@ -921,9 +937,9 @@ fn talk(
             lines.push(
                 Line::from(vec![
                     Span::styled(" y ", Style::new().bg(GOLD).fg(PAGE)),
-                    Span::raw(" 許可   "),
+                    Span::raw(format!(" {}   ", say!("許可"))),
                     Span::styled(" n ", Style::new().bg(RAISED).fg(INK)),
-                    Span::raw(" 拒否"),
+                    Span::raw(format!(" {}", say!("拒否"))),
                 ])
                 .into(),
             );
@@ -954,7 +970,7 @@ fn talk(
     }
     frame.render_widget(Paragraph::new(shown), body);
     let typing = on && !matches!(chat.state, State::Asking(_));
-    let hint = "メッセージ";
+    let hint = say!("メッセージ");
     field(frame, bottom, editor, hint, typing);
     spots
 }
@@ -970,10 +986,14 @@ fn settings(
     put(
         frame,
         row(area, 0),
-        Line::styled("ターミナル版", ink(MUTED)),
+        Line::styled(say!("ターミナル版"), ink(MUTED)),
     );
     let common = OWN_SETTINGS as u16 + 2;
-    put(frame, row(area, common), Line::styled("共通", ink(MUTED)));
+    put(
+        frame,
+        row(area, common),
+        Line::styled(say!("共通"), ink(MUTED)),
+    );
     let mut rows = Vec::new();
     for (ix, (key, name)) in SETTINGS.iter().enumerate() {
         let y = ix as u16 + if ix < OWN_SETTINGS { 1 } else { 3 };
@@ -984,7 +1004,11 @@ fn settings(
         }
         let [left, right] =
             Split::horizontal([Constraint::Length(22), Constraint::Fill(1)]).areas(area);
-        put(frame, left, Line::raw(format!(" {name}")));
+        put(
+            frame,
+            left,
+            Line::raw(format!(" {}", malakt_words::tell(name))),
+        );
         match editor.filter(|_| ix == at) {
             Some(editor) => {
                 let (rows, (x, _)) = editor.rows(usize::MAX);
@@ -1052,56 +1076,63 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
         put(frame, area, Line::styled(notice.clone(), ink(RED)));
         return;
     }
-    let keys: &[(&str, &str)] = if app.prefix {
-        &[
-            ("v", "右に分割"),
-            ("-", "下に分割"),
-            ("hjkl", "移動"),
-            ("Space", "中身を変える"),
-            ("t", "タブ"),
-            ("z", "拡大"),
-            ("x", "閉じる"),
-            ("r", "リサイズ"),
-            ("q", "画面を閉じる"),
-            ("?", "一覧"),
+    let keys: Vec<(&str, &str)> = if app.prefix {
+        vec![
+            ("v", say!("右に分割")),
+            ("-", say!("下に分割")),
+            ("hjkl", say!("移動")),
+            ("Space", say!("中身を変える")),
+            ("t", say!("タブ")),
+            ("z", say!("拡大")),
+            ("x", say!("閉じる")),
+            ("r", say!("リサイズ")),
+            ("q", say!("画面を閉じる")),
+            ("?", say!("一覧"; "keys")),
         ]
     } else if app.resizing {
-        &[("hjkl", "リサイズ"), ("Enter", "終了")]
+        vec![
+            ("hjkl", say!("リサイズ")),
+            ("Enter", say!("終了"; "terminal")),
+        ]
     } else {
         match app.panes.get(&app.layout.focus()) {
             Some(Pane::Tasks(list)) if list.typing != Typing::None => {
-                &[("Enter", "決定"), ("Alt+Enter", "改行"), ("Esc", "やめる")]
+                vec![
+                    ("Enter", say!("決定")),
+                    ("Alt+Enter", say!("改行")),
+                    ("Esc", say!("やめる"; "cancel")),
+                ]
             }
-            Some(Pane::Tasks(list)) if list.open.is_some() => &[
-                ("c", "コメント"),
-                ("Space", "完了"),
-                ("s", "進行中"),
-                ("Esc", "閉じる"),
+            Some(Pane::Tasks(list)) if list.open.is_some() => vec![
+                ("c", say!("コメント")),
+                ("Space", say!("完了")),
+                ("s", say!("進行中")),
+                ("Esc", say!("閉じる")),
             ],
-            Some(Pane::Tasks(_)) => &[
-                ("a", "追加"),
-                ("Space", "完了"),
-                ("s", "進行中"),
-                ("Enter", "詳細"),
-                ("/", "検索"),
-                ("o", "アプリで開く"),
-                ("Tab", "未完了・完了・担当外"),
+            Some(Pane::Tasks(_)) => vec![
+                ("a", say!("追加")),
+                ("Space", say!("完了")),
+                ("s", say!("進行中")),
+                ("Enter", say!("詳細")),
+                ("/", say!("検索")),
+                ("o", say!("アプリで開く")),
+                ("Tab", say!("未完了・完了・担当外")),
             ],
-            Some(Pane::Bot { link: Some(_), .. }) => &[
-                ("Enter", "リンクを開く"),
-                ("Tab", "前のリンク"),
-                ("Esc", "やめる"),
+            Some(Pane::Bot { link: Some(_), .. }) => vec![
+                ("Enter", say!("リンクを開く")),
+                ("Tab", say!("前のリンク")),
+                ("Esc", say!("やめる"; "cancel")),
             ],
-            Some(Pane::Bot { .. }) => &[
-                ("Enter", "送信"),
-                ("Alt+Enter", "改行"),
-                ("Ctrl+N", "新しいチャット"),
-                ("PageUp", "さかのぼる"),
-                ("Tab", "リンク"),
+            Some(Pane::Bot { .. }) => vec![
+                ("Enter", say!("送信")),
+                ("Alt+Enter", say!("改行")),
+                ("Ctrl+N", say!("新しいチャット")),
+                ("PageUp", say!("さかのぼる")),
+                ("Tab", say!("リンク")),
             ],
-            Some(Pane::Settings { .. }) => &[("Enter", "変更")],
-            Some(Pane::Pick { .. }) => &[("↑↓", "選ぶ"), ("Enter", "開く")],
-            _ => &[],
+            Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
+            Some(Pane::Pick { .. }) => vec![("↑↓", say!("選ぶ")), ("Enter", say!("開く"))],
+            _ => vec![],
         }
     };
     let look = if app.prefix {
@@ -1126,12 +1157,13 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
         !matches!(action, Some(Action::Presets | Action::PopOut))
     });
     for (_, about) in &mut keys {
-        *about = about.split('（').next().unwrap_or(about);
+        let told = malakt_words::tell(about);
+        *about = told.split(['（', '(']).next().unwrap_or(told).trim_end();
     }
-    keys.push(("Space".into(), "中身を変える"));
-    keys.push(("s".into(), "左のメニュー"));
-    keys.push(("Ctrl+L".into(), "ロック"));
-    keys.push(("q / Ctrl+Q".into(), "画面を閉じる"));
+    keys.push(("Space".into(), say!("中身を変える")));
+    keys.push(("s".into(), say!("左のメニュー")));
+    keys.push(("Ctrl+L".into(), say!("ロック")));
+    keys.push(("q / Ctrl+Q".into(), say!("画面を閉じる")));
     let (w, h) = (
         64.min(whole.width),
         (keys.len() as u16 + 2).min(whole.height),
@@ -1151,7 +1183,7 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
         .border_type(BorderType::Rounded)
         .border_style(ink(GOLD))
         .style(Style::new().bg(CARD).fg(INK))
-        .title(" キー ");
+        .title(format!(" {} ", say!("キー"; "help")));
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
@@ -1168,6 +1200,16 @@ mod tests {
         let text = shown(&mut app);
         assert!(text.contains("右に分割") && text.contains("画面を閉じる"));
         assert!(!text.contains("プリセット") && !text.contains("別ウィンドウ"));
+    }
+
+    #[test]
+    fn the_keys_are_told_in_english() {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, _inbox) = std::sync::mpsc::channel();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
+        app.prefix = true;
+        let text = malakt_words::within(malakt_words::Lang::En, || shown(&mut app));
+        assert!(text.contains("Changecontent") && text.contains("?Shortcuts"));
     }
 
     fn shown(app: &mut App) -> String {

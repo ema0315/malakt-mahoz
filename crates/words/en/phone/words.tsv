@@ -1,4 +1,3 @@
-ChatGPT にサインインしてください	Sign in to ChatGPT
 GitHub にサインインできません	Couldn't sign in to GitHub
 GitHub にサインインできません。{last}	Couldn't sign in to GitHub. {last}
 GitHub に接続していません	Not connected to GitHub
@@ -6,8 +5,6 @@ GitHub に接続できません。ネットワーク、権限と利用上限を�
 GitHub の PR の時刻を読めませんでした: {urls}	Couldn't read the times of these GitHub PRs: {urls}
 PC から返事がありませんでした	No reply from the PC
 PC で登録が取り消されました	Registration revoked on the PC
-PC との接続が切れて、結果を確認できません	Lost the connection to the PC, so the result is unknown
-PC との接続が切れました	Lost the connection to the PC
 PC につながっていないので、変更できません	Can't make changes while not connected to the PC
 PC につながっていないので、送れません	Can't send while not connected to the PC
 PC につながっていません	Not connected to the PC
@@ -26,26 +23,22 @@ PC の変更を受け取れません	Couldn't receive changes from the PC
 PC の情報を読めません	Couldn't read the PC's information
 PC の返事を読めません	Couldn't read the reply from the PC
 PC を登録し直してください	Register the PC again
-PR のリンクとして読めません	Not a valid PR link
 bot から返事が届きませんでした。もう一度送ってください	No reply from the bot. Send your message again
 bot の返事が終わってから移譲してください	Wait for the bot to finish replying, then transfer
 bot を選択してください	Select a bot
 gh を開けません	Couldn't open gh
 {output}\n-R 所有者/リポジトリ を付けてください。	{output}\nAdd -R owner/repository.
 {output}\n-R 所有者/リポジトリ を付けてください。git を使う操作は PC で実行できます。	{output}\nAdd -R owner/repository. Run commands that use git on the PC.
-{service} は API を直接読めません	The {service} API can't be read directly
 「{name}」を PC に渡せませんでした	Couldn't send "{name}" to the PC
 「{name}」を実行しました。bot で会話を確認できます	Ran "{name}". See the chat in Bots
 この PC は登録されていません	This PC isn't registered
 この bot に向けたコメントではありません	This comment isn't for this bot
 このサービスは PC で動きます。設定の「シェル」で PC を選んでください	This service runs on a PC. Select a PC under Shell in Settings
-このツールは PC にありません	The PC doesn't have this tool
 このプロファイルの持ち主は PC です	This profile belongs to the PC
 このプロファイルは閲覧のみです	This profile is view only
 このルーティンは、すでに実行されています	This routine has already been run
 この操作はできません	This action isn't available
 この操作はできません。アプリを更新してください	This action isn't available. Update the app
-この発言は送信済みです	This message has already been sent
 アイコンの自動選択が無効です	Automatic icon selection is disabled
 アイコンは選択済みです	An icon is already selected
 アイコンを設定しました	Icon set
@@ -61,10 +54,8 @@ gh を開けません	Couldn't open gh
 スマホからサーバーに接続できませんでした。{why}。	Couldn't connect to the server from your phone. {why}.
 ファイルを開けません	Couldn't open the file
 プロファイルに接続できません	Couldn't connect to the profile
-プロファイルのデータを読めませんでした	Couldn't read the profile's data
 プロファイルの名前を入力してください	Enter a profile name
 プロファイルを開いてください	Open a profile
-ポートを指定してください	Specify a port
 メッセージを入力してください	Enter a message
 モデルとメッセージを入力してください	Enter a model and a message
 モデルの一覧を読めませんでした。もう一度開いてください	Couldn't read the model list. Open it again
@@ -79,9 +70,7 @@ gh を開けません	Couldn't open gh
 会話を取得できません	Couldn't get the chat
 会話を読めませんでした。会話を開き直してください	Couldn't read the chat. Reopen the chat
 会話を開けません	Couldn't open the chat
-入力した内容を読めませんでした。入力し直してください	Couldn't read what you entered. Enter it again
 公開されたリリースはありません	No published releases
-同期完了	Synced
 変更するコマンドは単独で実行してください	Run commands that make changes on their own
 実行時間が15秒を超えました	The command ran for more than 15 seconds
 接続していません	Not connected
@@ -90,18 +79,13 @@ gh を開けません	Couldn't open gh
 時刻を取得できません	Couldn't get the time
 最新の公開版　{tag}	Latest release: {tag}
 最終同期 {when}	Last synced {when}
-止めて送信	Stop and send
-止めました	Stopped
 照合コードが一致しません	The verification codes don't match
 状態が変わりました。設定画面を開き直してください	The status has changed. Reopen Settings
-登録を中止しました	Registration canceled
 相手の端末からデータが届いていません。つなぎ直してください	No data received from the other device. Connect again
 相手の端末でコードを承認してください	Approve the code on the other device
 相手の端末とコードを見比べてください	Compare the code with the one on the other device
-確認は終わっています	This request has already been answered
 移譲しています	Transferring
 移譲している間に変更が続きました。もう一度移譲してください	Changes kept being made during the transfer. Transfer again
-移譲を始め直してください	Start the transfer again
 自動処理を有効にしてください	Enable automatic processing
 設定の AI で接続先を登録してください	Register a service under AI in Settings
 設定の「シェル」で PC を選んでください	Select a PC under Shell in Settings
@@ -111,6 +95,4 @@ gh を開けません	Couldn't open gh
 認証情報を保存できません	Couldn't save the credentials
 認証情報を開けません	Couldn't open the credentials
 認証結果を取得できません	Couldn't get the authentication result
-返事が時間内に届きませんでした。もう一度送ってください。	The reply didn't arrive in time. Send your message again.
 返事を受け取れませんでした	Couldn't receive the reply
-「{title}」のコメント	Comment on "{title}"

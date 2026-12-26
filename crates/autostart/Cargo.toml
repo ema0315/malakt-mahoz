@@ -10,5 +10,8 @@ repository.workspace = true
 windows-registry = "0.6"
 windows-result = "0.4"
 
+[dependencies]
+malakt-words.workspace = true
+
 [dev-dependencies]
 tempfile = "3"

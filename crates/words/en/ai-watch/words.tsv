@@ -1,0 +1,111 @@
+ 取得できなかったもの: {failed}	 Couldn't fetch: {failed}
+AI の答え「{said}」に合うアイコンがありません	No icon matches the AI's answer "{said}"
+CLI の変更をアーティファクトに取り込む	Import CLI changes into artifacts
+CLI の変更をアーティファクトに取り込む: {count} 件	Import CLI changes into {count} {count|artifact|artifacts}
+GitHub ではないページに移りました: {url}	Moved to a page that isn't on GitHub: {url}
+GitHub にページがありませんでした: {url}	The page wasn't found on GitHub: {url}
+PR を作った時刻（createdAt）がありません	The PR has no creation time (createdAt)
+SVG を読めませんでした。{error}	Couldn't read the SVG. {error}
+Slack CLI が失敗しました（終了コード {code}）: {output}	The Slack CLI failed (exit code {code}): {output}
+Slack CLI を起動できませんでした: {e}	Couldn't start the Slack CLI: {e}
+Slack CLI（slack-cli）が見つかりませんでした	The Slack CLI (slack-cli) wasn't found
+Slack が読み取りを断りました	Slack refused the read
+Slack ではないページに移りました	Moved to a page that isn't on Slack
+Slack にサインインし直してください	Sign in to Slack again
+Slack に接続できませんでした	Couldn't connect to Slack
+Slack のチャンネルが見つかりません	The Slack channel wasn't found
+Slack のチャンネルに参加していません	Not a member of the Slack channel
+Slack のトークンにメッセージを読む権限がありません	The Slack token doesn't have permission to read messages
+Slack のメッセージが空でした	The Slack message was empty
+Slack のメッセージが見つかりません	The Slack message wasn't found
+Slack の担当者の名前を読めませんでした（{names}）。トークンに users:read の権限があるか確かめてください	Couldn't read the names of the Slack assignees ({names}). Check that the token has the users:read scope
+Slack の読み取りが多すぎて断られました	Slack refused because there were too many reads
+Slack の返事を読めませんでした	Couldn't read the response from Slack
+Slack を読むスクリプトが失敗しました	The script that reads Slack failed
+Slack リストを読めませんでした	Couldn't read the Slack list
+Subversion のリンクは定期チェックで見ません	Subversion links aren't checked automatically
+args はオブジェクトにしてください	args must be an object
+at が必要です	at is required
+blocks の中身は keep か html にしてください	blocks must contain keep or html
+body は base64 の文字にしてください	body must be a base64 string
+body を読めませんでした: {e}	Couldn't read body: {e}
+content が必要です	content is required
+gh の出力が JSON のオブジェクトではありませんでした	The output of gh wasn't a JSON object
+gh の出力がありません	gh returned no output
+gh の出力を JSON として読めませんでした: {e}	Couldn't read the output of gh as JSON: {e}
+gh コマンドが見つかりませんでした。GitHub CLI を入れて、gh auth login でログインしてください	The gh command wasn't found. Install the GitHub CLI and sign in with gh auth login
+headers は [名前, 値] の並びにしてください	headers must be a list of [name, value] pairs
+html か blocks が必要です	html or blocks is required
+id が必要です	id is required
+markdown が必要です	markdown is required
+name は文字にしてください	name must be a string
+p12 に秘密鍵と組になる証明書がありません	The p12 has no certificate that matches the private key
+p12 に秘密鍵と証明書の組がありません	The p12 has no private key and certificate pair
+p12 のファイルを読めませんでした	Couldn't read the p12 file
+p12 の秘密鍵を読めませんでした: {e}	Couldn't read the private key in the p12: {e}
+parts が必要です	parts is required
+url が必要です	url is required
+{at} にチェックしました。リンク {links} 件中、進展 {moved} 件。	Checked at {at}. {moved} of {links} {links|link|links} had updates.
+{cli} コマンドがなく、公開の API も読めませんでした: {e}	The {cli} command isn't installed, and the public API couldn't be read: {e}
+{key} の時刻を読めませんでした: {s}	Couldn't read the time of {key}: {s}
+{method} は送れるメソッドではありません: {e}	{method} isn't a method that can be sent: {e}
+{name} のページに文字がありませんでした	The {name} page had no text
+{name} の返事を読めませんでした: {e}	Couldn't read the response from {name}: {e}
+{name} は、ファイルに書き出せない名前です	{name} can't be used as a file name
+{name} は使えません。アーティファクトのページから使えるのは、list_ と get_ で始まる読むツールです	{name} can't be used. Artifact pages can only use read tools that start with list_ or get_
+{n} バイトのデータ	{n} {n|byte|bytes} of data
+{path} に保存できませんでした: {e}	Couldn't save to {path}: {e}
+{path} に書き出せませんでした: {error}	Couldn't write to {path}: {error}
+{path} はフォルダーではありません	{path} isn't a folder
+{path} を消せませんでした: {error}	Couldn't delete {path}: {error}
+{service} の返事に中身がありませんでした	The response from {service} was empty
+{service} の返事を JSON として読めませんでした: {e}	Couldn't read the response from {service} as JSON: {e}
+{service} は API を直接読めません	The {service} API can't be read directly
+{url} に送れませんでした: {e}	Couldn't send to {url}: {e}
+{url} は http か https の URL ではありません	{url} isn't an http or https URL
+{url} を読み込めませんでした: {why}	Couldn't load {url}: {why}
+「{name}」はフォルダなので添えられません	Couldn't attach "{name}" because it's a folder
+「{name}」を読めませんでした: {e}	Couldn't read "{name}": {e}
+「{target}」は Slack リストの URL ではありません	"{target}" isn't a Slack list URL
+「{title}」が、書いている間にほかの場所で書き換えられました。ページを読み直してください	"{title}" was changed elsewhere while you were writing. Reload the page
+ここには、表示の上で書き換えられる文がありません	Nothing here can be edited in place
+この p12 の暗号の形式は読めません	The encryption format of this p12 isn't supported
+この名前のファイルは取り込めません: {path}	Files with this name can't be imported: {path}
+アプリ内ブラウザで Slack にログインしてください	Sign in to Slack in the in-app browser
+アプリ内ブラウザで {name} にログインしていません	Not signed in to {name} in the in-app browser
+アーティファクト {id} は、この会話で書き出していません	Artifact {id} wasn't exported in this chat
+アーティファクトが見つかりません	Artifact not found
+クリップボードは読めません	The clipboard can't be read
+コードへのコメント（gh api）の出力が一覧ではありませんでした	The output of code comments (gh api) wasn't a list
+コードへのコメント（gh api）の出力を JSON として読めませんでした: {e}	Couldn't read the output of code comments (gh api) as JSON: {e}
+チェック結果を保存できませんでした: {e}	Couldn't save the check results: {e}
+パスワードが違います	Wrong password
+ファイルに書き出す: {count} 件	Export to files: {count} {count|item|items}
+ページから書けるのは markdown と html の部品です。「{title}」は組み合わせです	A page can only write markdown and html parts. "{title}" is a composition
+リンクは取り込めません: {path}	Links can't be imported: {path}
+今は定期チェックをできません（ほかの処理が動いています）	Can't check right now (another process is running)
+会話を短くまとめても、モデルが一度に読める量に収まりませんでした。新しい会話で続けてください。	Even after compacting, the chat is too long for the model to read at once. Continue in a new chat.
+前回の結果を読めませんでした: {e}	Couldn't read the previous results: {e}
+呼び出しを作れませんでした	Couldn't create the call
+変更が破棄されますがよろしいでしょうか？	Discard your changes?
+定期チェックがオフです。set_ai_settings の watch_enabled でオンにできます	Automatic checks are off. Turn them on with watch_enabled in set_ai_settings
+文言を編集	Edit text
+更新時刻	modification time
+書いている間にほかの場所で書き換えられました	Changed elsewhere while you were writing
+書き出したファイルの一覧を取得	List exported files
+書き出したファイルを消す	Delete exported files
+画像 {name} が大きすぎて取り込めませんでした。	Couldn't import the image {name} because it's too large.
+画像 {name} が大きすぎます（{max} MB まで）。	The image {name} is too large ({max} MB max).
+画像 {name} を読めませんでした。{error}	Couldn't read the image {name}. {error}
+画像 {name} を開けませんでした。{error}	Couldn't open the image {name}. {error}
+画像 {name} を開けませんでした（PNG・JPEG・SVG を選んでください）。{error}	Couldn't open the image {name} (select a PNG, JPEG or SVG). {error}
+画像として読めませんでした: {e}	Couldn't read it as an image: {e}
+画像の大きさが正しくありません	The image size is invalid
+相手の bot が失敗しました: {error}\nchat_id: {chat}	The other bot failed: {error}\nchat_id: {chat}
+表示の上の編集は、編集を開いたページからだけ保存できます	In-place edits can only be saved from a page opened for editing
+許可待ち	Waiting for permission
+証明書 {path} を読めませんでした: {e}	Couldn't read the certificate {path}: {e}
+証明書のパスワード	the certificate password
+読めませんでした	Couldn't read it
+送信中	Sending
+（長いので先頭の {n} 文字を省略）\n{tail}	(first {n} {n|character|characters} omitted)\n{tail}

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -79,26 +80,39 @@ fn set_aside(path: &Path) -> Result<PathBuf, std::io::Error> {
 }
 
 fn replace(new: &Path, current: &Path) -> Result<(), String> {
-    let fail = |what: &str, error: std::io::Error| format!("{}{what}: {error}", current.display());
+    let path = current.display();
+    let fail = |what: String, error: std::io::Error| format!("{what}: {error}");
     let incoming = beside(current, ".new");
-    remove(&incoming).map_err(|e| fail(" の隣の古い一時ファイルを消せませんでした", e))?;
-    let outgoing = set_aside(current).map_err(|e| fail(" の隣の前の版を消せませんでした", e))?;
+    remove(&incoming).map_err(|e| {
+        fail(
+            say!("{path} の隣の古い一時ファイルを消せませんでした", path),
+            e,
+        )
+    })?;
+    let outgoing = set_aside(current)
+        .map_err(|e| fail(say!("{path} の隣の前の版を消せませんでした", path), e))?;
     if let Err(error) = bring(new, &incoming) {
         let _ = remove(&incoming);
-        return Err(fail(" の隣に新しい版を置けませんでした", error));
+        return Err(fail(
+            say!("{path} の隣に新しい版を置けませんでした", path),
+            error,
+        ));
     }
     match std::fs::rename(current, &outgoing) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && is_companion(current) => {}
         Err(error) => {
             let _ = remove(&incoming);
-            return Err(fail(" を退けられませんでした", error));
+            return Err(fail(say!("{path} を退けられませんでした", path), error));
         }
         Ok(()) => {}
     }
     if let Err(error) = std::fs::rename(&incoming, current) {
         let _ = std::fs::rename(&outgoing, current);
         let _ = remove(&incoming);
-        return Err(fail(" に新しい版を置けませんでした", error));
+        return Err(fail(
+            say!("{path} に新しい版を置けませんでした", path),
+            error,
+        ));
     }
     let _ = remove(&outgoing);
     Ok(())
@@ -113,10 +127,11 @@ fn is_companion(path: &Path) -> bool {
 pub fn install(staged: &Staged, exe: &Path) -> Result<(), String> {
     let (new, current) = pair(staged, exe);
     let lock = lock(&staged.dir).map_err(|e| {
-        format!(
-            "v{} に更新できませんでした。新しい版を置いた場所（{}）を使えませんでした: {e}",
-            staged.version,
-            staged.dir.display()
+        say!(
+            "v{version} に更新できませんでした。新しい版を置いた場所（{dir}）を使えませんでした: {e}",
+            version = staged.version,
+            dir = staged.dir.display(),
+            e
         )
     })?;
     let Some(_lock) = lock else {
@@ -125,7 +140,13 @@ pub fn install(staged: &Staged, exe: &Path) -> Result<(), String> {
     if !still_staged(staged) {
         return Ok(());
     }
-    let fail = |why: String| format!("v{} に更新できませんでした。{why}", staged.version);
+    let fail = |why: String| {
+        say!(
+            "v{version} に更新できませんでした。{why}",
+            version = staged.version,
+            why
+        )
+    };
     for name in COMPANIONS {
         let new = new.with_file_name(name);
         if new.is_file() && !staged.payload.is_dir() {

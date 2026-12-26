@@ -2,10 +2,15 @@ use anyhow::Result;
 use malakt_core::{
     alert, appearance::STOCK_FONT, palette, prefs::watch_label, prefs::WATCH_MINUTES,
 };
+use malakt_words::{say, tell, Lang};
 use serde_json::{json, Value};
 
 use super::{list::tree, menus, space_look, Ctx};
 use crate::native::{self, pcs, Values};
+
+const LISTS: [&str; 7] = [
+    "rule", "routine", "schedule", "catch", "people", "keys", "plugins",
+];
 
 pub fn settings(ctx: &Ctx<'_>, q: &str) -> Result<Value> {
     let (values, fields) = native::settings_fields(ctx.s)?;
@@ -37,6 +42,42 @@ pub fn settings(ctx: &Ctx<'_>, q: &str) -> Result<Value> {
         }
     }
     Ok(json!({ "pages": pages }))
+}
+
+fn heading(ja: &str) -> String {
+    let several = format!("{ja}@all");
+    match tell(&several) {
+        same if same == several => tell(ja).to_owned(),
+        en => en.to_owned(),
+    }
+}
+
+pub(crate) fn worded(mut catalog: Value) -> Value {
+    if malakt_words::lang() == Lang::Ja {
+        return catalog;
+    }
+    fn each(value: &mut Value) -> impl Iterator<Item = &mut Value> {
+        value.as_array_mut().into_iter().flatten()
+    }
+    for page in each(&mut catalog) {
+        page["name"] = json!(heading(text(&page["name"])));
+        for section in each(&mut page["sections"]) {
+            section["name"] = json!(heading(text(&section["name"])));
+            for row in each(&mut section["rows"]) {
+                let list = LISTS.contains(&text(&row["look"]));
+                for key in ["name", "note", "words", "phone", "phoneNote"] {
+                    let Some(ja) = row[key].as_str().map(str::to_owned) else {
+                        continue;
+                    };
+                    row[key] = match list && key == "name" {
+                        true => json!(heading(&ja)),
+                        false => json!(tell(&ja)),
+                    };
+                }
+            }
+        }
+    }
+    catalog
 }
 
 fn rows(value: &Value) -> &[Value] {
@@ -106,7 +147,7 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
     let key = native::settings_key(id);
     let Some(field) = fields.iter().find(|f| f["id"] == key) else {
         if id == "WorkspaceSettings" {
-            line["text"] = json!("ワークスペースを選択");
+            line["text"] = json!(say!("ワークスペースを選択"));
         }
         return Ok(Some(line));
     };
@@ -123,13 +164,19 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
     let pair = |id: &str, name: &str| json!({"id":id,"name":name});
     match id {
         "AppNameShown" => {
-            line["choices"] = json!([pair("true", "表示"), pair("false", "非表示")]);
+            line["choices"] = json!([
+                pair("true", say!("表示"; "show")),
+                pair("false", say!("非表示"))
+            ]);
         }
         "TaskAllDone" => {
-            line["choices"] = json!([pair("true", "タスクを完了"), pair("false", "変更なし")]);
+            line["choices"] = json!([
+                pair("true", say!("タスクを完了")),
+                pair("false", say!("変更なし"))
+            ]);
         }
         "WorkspaceFirst" => {
-            line["choices"] = json!([pair("false", "末尾"), pair("true", "先頭")]);
+            line["choices"] = json!([pair("false", say!("末尾")), pair("true", say!("先頭"))]);
         }
         "AlertHour" => {
             let mut hours = alert::HOUR_CHOICES.to_vec();
@@ -159,7 +206,7 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
             line["usual"] = json!(pcs::usual(&pcs).map(|pc| &pc.id));
             if !pcs.is_empty() {
                 let mut places: Vec<Value> = pcs.iter().map(|pc| pair(&pc.id, &pc.name)).collect();
-                places.push(pair(pcs::PHONE, "このスマホ"));
+                places.push(pair(pcs::PHONE, say!("このスマホ")));
                 line["choices"] = json!(places);
             }
         }
@@ -205,8 +252,8 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
                 .as_deref()
                 .and_then(palette::tint));
             line["text"] = json!(match value.as_str() {
-                "" => "標準",
-                name if malakt_core::icon::is_custom(name) => "画像",
+                "" => say!("標準"),
+                name if malakt_core::icon::is_custom(name) => say!("画像"),
                 _ => "",
             });
         }
@@ -274,7 +321,7 @@ fn themes(line: &mut Value, values: &Values, field: &Value) {
 
 fn except(ctx: &Ctx<'_>, id: &str, line: &mut Value) -> Result<()> {
     let notices = ctx.s.done_notices()?;
-    let (choices, muted, text): (Vec<Value>, usize, _) = if id == "DonePeople" {
+    let (choices, text): (Vec<Value>, String) = if id == "DonePeople" {
         let people = ctx.people.iter().filter(|p| !p.is_self);
         (
             people
@@ -283,8 +330,10 @@ fn except(ctx: &Ctx<'_>, id: &str, line: &mut Value) -> Result<()> {
                     json!({"id":p.id,"name":p.name,"depth":0,"on":on})
                 })
                 .collect(),
-            notices.muted_people.len(),
-            ("全員", "人を除く"),
+            match notices.muted_people.len() {
+                0 => say!("全員").to_owned(),
+                n => say!("{n} 人を除く", n),
+            },
         )
     } else {
         (
@@ -303,14 +352,34 @@ fn except(ctx: &Ctx<'_>, id: &str, line: &mut Value) -> Result<()> {
                     row
                 })
                 .collect(),
-            notices.muted_workspaces.len(),
-            ("すべて", "個を除く"),
+            match notices.muted_workspaces.len() {
+                0 => say!("すべて").to_owned(),
+                n => say!("{n} 個を除く", n),
+            },
         )
     };
     line["choices"] = json!(choices);
-    line["text"] = json!(match muted {
-        0 => text.0.to_owned(),
-        n => format!("{n} {}", text.1),
-    });
+    line["text"] = json!(text);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_are_listed_in_english_and_found_by_english_words() {
+        malakt_words::within(Lang::En, || {
+            let s = malakt_core::Store::open_in_memory().unwrap();
+            let ctx = Ctx::new(&s).unwrap();
+            let whole = settings(&ctx, "").unwrap();
+            assert_eq!(whole["pages"][0]["name"], "Appearance");
+            let found = settings(&ctx, "wallpaper").unwrap();
+            let row = &found["pages"][0]["sections"][0]["rows"][0];
+            assert_eq!(
+                (&row["name"], &row["text"]),
+                (&json!("Background image"), &json!("None"))
+            );
+        });
+    }
 }

@@ -1,3 +1,5 @@
+use malakt_words::say;
+
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -45,9 +47,9 @@ pub fn disable(app: App) -> io::Result<()> {
 
 #[cfg_attr(windows, allow(dead_code))]
 fn write_file(path: &Path, text: &str) -> io::Result<()> {
-    let dir = path
-        .parent()
-        .ok_or_else(|| io::Error::other(format!("{} の置き場がありません", path.display())))?;
+    let dir = path.parent().ok_or_else(|| {
+        io::Error::other(say!("{path} の置き場がありません", path = path.display()))
+    })?;
     std::fs::create_dir_all(dir)?;
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
@@ -80,7 +82,9 @@ fn home() -> io::Result<PathBuf> {
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
-        .ok_or_else(|| io::Error::other("ホームフォルダーがわかりません（HOME がありません）"))
+        .ok_or_else(|| {
+            io::Error::other(say!("ホームフォルダーがわかりません（HOME がありません）"))
+        })
 }
 
 #[cfg(target_os = "macos")]
@@ -141,7 +145,7 @@ mod os {
     fn unsupported() -> io::Error {
         io::Error::new(
             io::ErrorKind::Unsupported,
-            "この OS ではスタートアップに登録できません",
+            say!("この OS ではスタートアップに登録できません"),
         )
     }
 

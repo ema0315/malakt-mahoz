@@ -1,5 +1,4 @@
 use anyhow::Context;
-use malakt_words::say;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -139,5 +140,5 @@ pub fn now_playing() -> Result<Option<NowPlaying>, Failure> {
         get(dispatch_get_global_queue(0, 0), &block);
     }
     rx.recv_timeout(Duration::from_secs(3))
-        .map_err(|_| Failure::Os("再生中の曲の問い合わせに答えがありません".into()))
+        .map_err(|_| Failure::Os(say!("再生中の曲の問い合わせに答えがありません").into()))
 }

@@ -2,6 +2,7 @@ use super::channel::{self, Kind, Sender, Shaken};
 use super::tailnet;
 use super::{typed, Code, Key, Keys, APPROVAL, NEEDS_LOCK, PING, SILENCE};
 use anyhow::{ensure, Context, Result};
+use malakt_words::say;
 use polling::{Event, Events, Poller};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -207,7 +208,7 @@ impl Doors {
 
     fn add(&mut self, ip: IpAddr, port: u16, poller: &Poller) -> Result<()> {
         let listener = TcpListener::bind(SocketAddr::new(ip, port))
-            .with_context(|| format!("ポート {port} を開けませんでした"))?;
+            .with_context(|| say!("ポート {port} を開けませんでした", port))?;
         listener.set_nonblocking(true)?;
         self.next += 1;
         unsafe { poller.add(&listener, Event::readable(self.next))? };
@@ -275,11 +276,11 @@ impl Host {
         addresses.retain(|ip| !tailnet(*ip));
         ensure!(
             !addresses.is_empty(),
-            "Wi-Fi か有線のネットワークに接続していません"
+            say!("Wi-Fi か有線のネットワークに接続していません")
         );
         let mut once = [0; 32];
         getrandom::fill(&mut once)
-            .map_err(|_| anyhow::anyhow!("登録のコードを作れませんでした"))?;
+            .map_err(|_| anyhow::anyhow!(say!("登録のコードを作れませんでした")))?;
         let text = self.type_in(&addresses)?;
         *locked(&self.shared.offer) = Some(Offer {
             once,
@@ -301,11 +302,11 @@ impl Host {
         self.withdraw();
         let mut addresses = self.addresses();
         addresses.retain(|ip| tailnet(*ip) || ip.is_loopback());
-        ensure!(!addresses.is_empty(), "Tailscale に接続していません");
+        ensure!(!addresses.is_empty(), say!("Tailscale に接続していません"));
         let (mut once, mut typed) = ([0; 32], [0; 32]);
         getrandom::fill(&mut once)
             .and_then(|()| getrandom::fill(&mut typed))
-            .map_err(|_| anyhow::anyhow!("登録のコードを作れませんでした"))?;
+            .map_err(|_| anyhow::anyhow!(say!("登録のコードを作れませんでした")))?;
         *locked(&self.shared.offer) = Some(Offer {
             once,
             typed,
@@ -344,7 +345,7 @@ impl Host {
             }
             return Ok(text);
         }
-        anyhow::bail!("登録のコードを作れませんでした")
+        anyhow::bail!(say!("登録のコードを作れませんでした"))
     }
 
     pub fn worn(&self) -> bool {
@@ -481,9 +482,9 @@ fn welcome(shared: &Arc<Shared>, stream: TcpStream, from: IpAddr) {
                 shared.desk.device(key).is_some()
             })
             .map(|shaken| (None, shaken)),
-            Kind::Knock => Err(anyhow::anyhow!(
+            Kind::Knock => Err(anyhow::anyhow!(say!(
                 "PC と通信できませんでした。PC とスマホのアプリを更新してください"
-            )),
+            ))),
         });
         drop(shaking);
         let _ = match shaken {
@@ -501,13 +502,13 @@ fn shake_join(shared: &Shared, mut stream: TcpStream) -> Result<(Key, Shaken)> {
         .map(|offer| offer.once);
     let Some(once) = once else {
         channel::refuse(&mut stream);
-        anyhow::bail!("登録を受け付けていません");
+        anyhow::bail!(say!("登録を受け付けていません"));
     };
     let shaken = channel::accept_join(stream, &shared.keys, &once)?;
     let mut offer = locked(&shared.offer);
     ensure!(
         offer.as_ref().is_some_and(|offer| offer.once == once),
-        "このコードは使い終わっています"
+        say!("このコードは使い終わっています")
     );
     offer.take();
     Ok((once, shaken))
@@ -518,11 +519,11 @@ fn shake_typed(shared: &Shared, stream: TcpStream) -> Result<(Key, Shaken)> {
         .as_ref()
         .filter(|offer| Instant::now() < offer.until && offer.wrong < WRONG)
         .map(|offer| (offer.once, offer.typed));
-    let (once, typed) = open.context("登録を受け付けていません")?;
+    let (once, typed) = open.context(say!("登録を受け付けていません"))?;
     let shaken = channel::accept_typed(stream, &shared.keys, &typed);
     let mut offer = locked(&shared.offer);
     let mine = offer.as_mut().filter(|offer| offer.once == once);
-    let mine = mine.context("このコードは使い終わっています")?;
+    let mine = mine.context(say!("このコードは使い終わっています"))?;
     match shaken {
         Ok(mut shaken) => {
             offer.take();
@@ -615,7 +616,7 @@ fn serve(shared: &Shared, shaken: Shaken) -> Result<()> {
     let device = shared
         .desk
         .device(&shaken.remote)
-        .context("登録していないスマホです")?;
+        .context(say!("登録していないスマホです"))?;
     let (out, queued) = mpsc::channel();
     let socket = receiver.socket()?;
     let line = Line {

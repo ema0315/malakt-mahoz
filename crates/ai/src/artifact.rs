@@ -1,3 +1,4 @@
+use malakt_words::{mark, say};
 use std::borrow::Cow;
 
 use malakt_core::artifact as core;
@@ -44,7 +45,7 @@ fn alphanumeric(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-pub const EDIT_LABEL: &str = "編集";
+pub const EDIT_LABEL: &str = mark!("編集");
 
 pub fn page_menu_edit(url: &str) -> bool {
     id_in(url).is_some() && !editing(url)
@@ -127,25 +128,42 @@ pub struct Reply {
 
 const HTML: &str = "text/html; charset=utf-8";
 
-const NOT_FOUND: &str = "<!doctype html><meta charset=\"utf-8\"><title>アーティファクト</title>\
-<style>:root{color-scheme:light dark}body{font:15px system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;opacity:.7}</style>\
-<p>アーティファクトが見つかりません</p>";
+const NOTE_STYLE: &str = "<style>:root{color-scheme:light dark}body{font:15px system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;opacity:.7}</style>";
+
+fn note(style: &str, text: &str) -> Vec<u8> {
+    format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>{}</title>{style}<p>{text}</p>",
+        say!("アーティファクト")
+    )
+    .into_bytes()
+}
 
 fn not_found() -> Reply {
     Reply {
         status: 404,
         content_type: HTML,
-        body: NOT_FOUND.as_bytes().to_vec(),
+        body: note(NOTE_STYLE, say!("アーティファクトが見つかりません")),
         inert: false,
     }
 }
 
 pub const DATA_PREFIX: &str = "data:";
 
-pub const DATA_SCRIPT: &str = r#"(() => {
+pub fn data_script() -> String {
+    let says = serde_json::json!({
+        "unread": say!("読めませんでした"),
+        "name": say!("name は文字にしてください"),
+        "stopped": say!("中止しました"),
+        "clipboard": say!("クリップボードは読めません"),
+    });
+    DATA_SCRIPT.replace("__SAYS__", &says.to_string())
+}
+
+const DATA_SCRIPT: &str = r#"(() => {
   const here = location.protocol === "artifact:" ||
     (/^https?:$/.test(location.protocol) && /^artifact\.a[0-9a-z]+(-v[0-9a-z]+-[0-9]+)?$/i.test(location.hostname));
   if (!here || window.top !== window) return;
+  const says = __SAYS__;
   const waiting = new Map();
   let next = Date.now() * 1000;
   Object.defineProperty(window, "__malaktData", {
@@ -154,11 +172,11 @@ pub const DATA_SCRIPT: &str = r#"(() => {
       if (!wait) return;
       waiting.delete(id);
       if (reply && "ok" in reply) wait.resolve(reply.ok);
-      else wait.reject(new Error((reply && reply.error) || "読めませんでした"));
+      else wait.reject(new Error((reply && reply.error) || says.unread));
     },
   });
   const call = (name, args) => new Promise((resolve, reject) => {
-    if (typeof name !== "string") { reject(new TypeError("name は文字にしてください")); return; }
+    if (typeof name !== "string") { reject(new TypeError(says.name)); return; }
     const id = ++next;
     waiting.set(id, { resolve, reject });
     try {
@@ -221,7 +239,7 @@ pub const DATA_SCRIPT: &str = r#"(() => {
     const url = new URL(request.url, location.href);
     const web = url.protocol === "https:" || url.protocol === "http:";
     if (!web || url.origin === location.origin) return pageFetch(input, init);
-    if (request.signal && request.signal.aborted) throw new DOMException("中止しました", "AbortError");
+    if (request.signal && request.signal.aborted) throw new DOMException(says.stopped, "AbortError");
     const sends = request.method !== "GET" && request.method !== "HEAD";
     const body = sends ? new Uint8Array(await request.arrayBuffer()) : null;
     const headers = [];
@@ -250,7 +268,7 @@ pub const DATA_SCRIPT: &str = r#"(() => {
   if (!(navigator.clipboard && navigator.clipboard.writeText)) {
     const clipboard = Object.freeze({
       writeText: (text) => call("copy_text", { text: String(text) }).then(() => undefined),
-      readText: () => Promise.reject(new DOMException("クリップボードは読めません", "NotAllowedError")),
+      readText: () => Promise.reject(new DOMException(says.clipboard, "NotAllowedError")),
     });
     Object.defineProperty(navigator, "clipboard", { value: clipboard, configurable: true });
   }
@@ -362,23 +380,20 @@ fn save_part(
 ) -> Result<(serde_json::Value, Wrote), String> {
     let core = |e: malakt_core::Error| e.to_string();
     let text = |name: &str| args.get(name).and_then(serde_json::Value::as_str);
-    let id = text("id").ok_or("id が必要です")?;
-    let content = text("content").ok_or("content が必要です")?;
+    let id = text("id").ok_or(say!("id が必要です"))?;
+    let content = text("content").ok_or(say!("content が必要です"))?;
     if !store.artifact_has_part(page, id).map_err(core)? {
-        return Err("このページの部品ではないので、書けません".into());
+        return Err(say!("このページの部品ではないので、書けません").into());
     }
     let part = store.artifact(id).map_err(core)?;
     if part.kind == core::Kind::Composed {
-        return Err(format!(
-            "ページから書けるのは markdown と html の部品です。「{}」は組み合わせです",
-            part.title
+        return Err(say!(
+            "ページから書けるのは markdown と html の部品です。「{title}」は組み合わせです",
+            title = part.title
         ));
     }
     if args.get("at").and_then(serde_json::Value::as_i64) != Some(part.updated_at) {
-        return Err(format!(
-            "「{}」が、書いている間にほかの場所で書き換えられました。ページを読み直してください",
-            part.title
-        ));
+        return Err(say!("「{title}」が、書いている間にほかの場所で書き換えられました。ページを読み直してください", title = part.title));
     }
     let patch = core::Patch {
         body: Some(content.to_owned()),
@@ -408,16 +423,16 @@ fn data_call(
     unlocked: bool,
 ) -> Result<(serde_json::Value, Wrote), String> {
     if !unlocked {
-        return Err("アプリがロックされています".into());
+        return Err(say!("アプリがロックされています").into());
     }
     let name = asked
         .get("name")
         .and_then(serde_json::Value::as_str)
-        .ok_or("name が必要です")?;
+        .ok_or(say!("name が必要です"))?;
     let args = match asked.get("args") {
         None | Some(serde_json::Value::Null) => serde_json::json!({}),
         Some(args) if args.is_object() => args.clone(),
-        Some(_) => return Err("args はオブジェクトにしてください".into()),
+        Some(_) => return Err(say!("args はオブジェクトにしてください").into()),
     };
     match name {
         PARTS => {
@@ -431,16 +446,14 @@ fn data_call(
             let markdown = args
                 .get("markdown")
                 .and_then(serde_json::Value::as_str)
-                .ok_or("markdown が必要です")?;
+                .ok_or(say!("markdown が必要です"))?;
             return Ok((core::markdown_html(markdown).into(), Wrote::Nothing));
         }
         _ => {}
     }
     if !(crate::api::is_data_only(name) && (name.starts_with("list_") || name.starts_with("get_")))
     {
-        return Err(format!(
-            "{name} は使えません。アーティファクトのページから使えるのは、list_ と get_ で始まる読むツールです"
-        ));
+        return Err(say!("{name} は使えません。アーティファクトのページから使えるのは、list_ と get_ で始まる読むツールです", name));
     }
     let text = store
         .read_only(|store| crate::tools::execute(store, None, name, &args))
@@ -470,12 +483,13 @@ fn failed(error: &malakt_core::Error) -> Reply {
     Reply {
         status: 500,
         content_type: HTML,
-        body: format!(
-            "<!doctype html><meta charset=\"utf-8\"><title>アーティファクト</title>\
-             <p>アーティファクトを読めませんでした: {}</p>",
-            error.to_string().replace('&', "&amp;").replace('<', "&lt;")
-        )
-        .into_bytes(),
+        body: note(
+            "",
+            &say!(
+                "アーティファクトを読めませんでした: {error}",
+                error = error.to_string().replace('&', "&amp;").replace('<', "&lt;")
+            ),
+        ),
         inert: false,
     }
 }
