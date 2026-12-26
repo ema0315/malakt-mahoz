@@ -1619,3 +1619,46 @@ fn link_chips_are_dragged_to_a_window_of_another_process(
         assert!(!cx.has_active_drag());
     });
 }
+
+#[gpui_kit::test]
+fn a_task_deleted_while_it_is_carried_is_not_dropped_or_moved_on_release(cx: &mut TestAppContext) {
+    let seed = start(cx);
+    let (window, view) = open(
+        cx,
+        Point::default(),
+        win(1600., 1000.),
+        Nav::Workspace(seed.festival.clone()),
+    );
+    let before = titles(cx, &view);
+    assert_eq!(before.len(), 3);
+    let carried = task(cx, &before[0]);
+    let from = center(cx, window, ("title", 0usize));
+    let third = center(cx, window, ("title", 2usize));
+
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    for step in 1..=2 {
+        let t = step as f32 / 2.;
+        let at = point(
+            from.x + (third.x - from.x) * t,
+            from.y + (third.y - from.y) * t,
+        );
+        v.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+    }
+    cx.update(|cx| {
+        assert!(view.read(cx).task_drag.is_some());
+        db::shared(cx).update(cx, |db, _| db.store.delete_task(&carried.id).unwrap());
+        view.update(cx, |v, cx| v.reload(cx));
+    });
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_up(third, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    ui(cx, window, |_, _| {});
+
+    let after = titles(cx, &view);
+    assert_eq!(after, before[1..].to_vec());
+    cx.update(|cx| assert!(view.read(cx).task_drag.is_none()));
+    assert_eq!(all_tasks(cx).len(), 4);
+}
