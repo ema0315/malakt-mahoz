@@ -34,6 +34,8 @@ pub struct Origin {
     #[serde(default)]
     pub landed: Option<String>,
     pub hash: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
 }
 
 impl Origin {
@@ -441,6 +443,7 @@ pub fn fetch(send: Send, url: &str, version: &str) -> Result<Fetched, String> {
             revision: opened.revision,
             landed: opened.landed,
             hash: read.hash,
+            left: Vec::new(),
         },
         manifest: read.manifest,
         assets: read.assets,

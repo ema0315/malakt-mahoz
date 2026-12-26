@@ -2,6 +2,8 @@ pub mod discover;
 pub mod fetch;
 pub mod languages;
 pub mod manifest;
+#[cfg(feature = "net")]
+pub mod net;
 pub mod permit;
 pub mod run;
 pub mod shelf;
