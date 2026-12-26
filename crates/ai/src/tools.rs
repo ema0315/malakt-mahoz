@@ -4533,13 +4533,13 @@ mod tests {
     fn every_tool_is_told_in_english() {
         let told_elsewhere = ["stage_files", "import_staged_artifacts"];
         for tool in api::tools() {
-            if told_elsewhere.contains(&&*tool.name) {
+            if told_elsewhere.contains(&tool.name) {
                 continue;
             }
             let args = json!({"roles": ["R"], "person": "q7xk2mvp"});
             let shown = within(Lang::En, || {
-                crate::app_summary::summary(&tool.name, &args)
-                    .unwrap_or_else(|| summary(&tool.name, &args))
+                crate::app_summary::summary(tool.name, &args)
+                    .unwrap_or_else(|| summary(tool.name, &args))
             });
             assert!(!japanese(&shown), "{}: {shown}", tool.name);
         }

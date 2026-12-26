@@ -1249,7 +1249,7 @@ open class NativeTest : Screens() {
         on { settings("AiBots") }
         tap("bot-row:$bot")
         until { shown("bot-instructions") && shown("bot-name-input") }
-        tap("bot-row:$bot")
+        reach("bot-row:$bot").performTouchInput { click(percentOffset(.05f, .5f)) }
         until { !shown("bot-instructions") && !shown("bot-name-input") }
     }
 
