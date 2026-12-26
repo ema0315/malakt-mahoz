@@ -1,0 +1,12 @@
+crates/app/src/ai.rs
+crates/app/src/ai/agents.rs
+crates/app/src/ai/follow.rs
+crates/app/src/ai/held.rs
+crates/app/src/ai/mirror.rs
+crates/app/src/ai/reports.rs
+crates/app/src/ai/wired.rs
+crates/app/src/ai_pick.rs
+crates/app/src/ai_view.rs
+crates/app/src/bot_look.rs
+crates/app/src/chats_pane.rs
+crates/app/src/studio.rs

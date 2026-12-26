@@ -1,0 +1,11 @@
+[package]
+name = "malakt-words"
+description = "malakt-mahoz の画面の文言の英語訳と、表示する言語"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+sys-locale = "0.3"

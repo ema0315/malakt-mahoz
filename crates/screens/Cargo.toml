@@ -10,6 +10,7 @@ repository.workspace = true
 serve = ["malakt-link/host"]
 
 [dependencies]
+malakt-words.workspace = true
 anyhow = "1"
 base64 = "0.22"
 malakt-ai = { path = "../ai", default-features = false, features = ["reach", "files"] }

@@ -1,0 +1,16 @@
+crates/core/src/act.rs
+crates/core/src/appearance.rs
+crates/core/src/archive.rs
+crates/core/src/bulk.rs
+crates/core/src/error.rs
+crates/core/src/handover.rs
+crates/core/src/history.rs
+crates/core/src/model.rs
+crates/core/src/palette.rs
+crates/core/src/prefs.rs
+crates/core/src/put.rs
+crates/core/src/settings.rs
+crates/core/src/snapshot.rs
+crates/core/src/store.rs
+crates/core/src/themes.rs
+crates/core/src/ticket.rs

@@ -898,7 +898,9 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
             ask["file"] = put(&live, photo)?;
         }
     }
-    let answer = live.send(json!({"do": "call", "ask": ask}));
+    let answer = live.send(json!({
+        "do": "call", "ask": ask, "lang": malakt_words::lang().code(),
+    }));
     let answer = answer.and_then(|answer| Ok(answer.recv_timeout(LONG)?));
     let mut said = match answer {
         Ok(said) => said.map_err(anyhow::Error::msg)?,

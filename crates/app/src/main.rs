@@ -56,7 +56,11 @@ fn main() {
         let code = malakt_mahoz::cli::run(
             &args,
             key,
-            || malakt_core::Store::open(&path),
+            || {
+                let store = malakt_core::Store::open(&path)?;
+                malakt_core::settings::speak(&store, malakt_words::os_locale().as_deref());
+                Ok(store)
+            },
             &mut std::io::stdin().lock(),
             &mut std::io::stdout(),
             &mut std::io::stderr(),

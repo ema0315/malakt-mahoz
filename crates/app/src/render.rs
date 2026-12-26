@@ -23,6 +23,7 @@ use gpui_kit::*;
 use malakt_core::bulk::{BulkOp, ListMode};
 use malakt_core::view::{self, AssigneeFilter, DueTone, ListRow, Priority as Prio, Sort, Tab};
 use malakt_core::{Comment, DueRule, Role as Raci, Status, Task as Todo, WORKSPACE_COLORS};
+use malakt_words::say;
 
 use crate::ai::ShellPlace;
 use crate::ai_view::{docked_width, PaneMode, TASKS_MIN};
@@ -11138,7 +11139,7 @@ impl MainView {
         let cancel = |cx: &mut Context<Self>| {
             feel::gloss(
                 button("modal-cancel")
-                    .label("キャンセル")
+                    .label(say!("キャンセル"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.modal = Modal::None;
                         this.issued_ticket = None;
@@ -11404,14 +11405,14 @@ impl MainView {
                     .child(
                         row().flex_none().justify_end().child(feel::gloss(
                             button("first-look-done")
-                                .label("始める")
+                                .label(say!("始める"))
                                 .primary()
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.close_top_dialog(window, cx)
                                 })),
                         )),
                     );
-                self.dialog_as("dialog", px(680.), "見た目を選びましょう", body, cx)
+                self.dialog_as("dialog", px(680.), say!("見た目を選びましょう"), body, cx)
             }
             Modal::AiPromo => {
                 let about = row()
@@ -11428,7 +11429,7 @@ impl MainView {
                         ),
                     )
                     .child(muted(
-                        "ボットがタスクの追加・管理・更新をしてくれます。".to_owned(),
+                        say!("ボットがタスクの追加・管理・更新をしてくれます。").to_owned(),
                     ));
                 let scroll = self.ai_promo_scroll.clone();
                 let body = col()
@@ -11457,7 +11458,7 @@ impl MainView {
                             .justify_end()
                             .child(feel::gloss(
                                 button("ai-promo-never")
-                                    .label("二度と表示しない")
+                                    .label(say!("二度と表示しない"))
                                     .ghost()
                                     .on_click(cx.listener(|this, _, _, cx| this.hide_ai_promo(cx))),
                             ))
@@ -11465,14 +11466,14 @@ impl MainView {
                             .child(feel::gloss(
                                 button("ai-promo-open")
                                     .icon(app_icon("bot"))
-                                    .label("botsを開く")
+                                    .label(say!("botsを開く"))
                                     .primary()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_ai_from_promo(window, cx)
                                     })),
                             )),
                     );
-                self.dialog("あなただけのボットです", body, cx)
+                self.dialog(say!("あなただけのボットです"), body, cx)
             }
             Modal::DeleteWorkspace(id) => {
                 let name = self.workspace_name(Some(id));

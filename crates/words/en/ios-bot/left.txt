@@ -1,0 +1,16 @@
+crates/mobile/ios/AiPanel.swift
+crates/mobile/ios/Answers.swift
+crates/mobile/ios/Artifacts.swift
+crates/mobile/ios/Bots.swift
+crates/mobile/ios/Browser.swift
+crates/mobile/ios/Chat.swift
+crates/mobile/ios/Composer.swift
+crates/mobile/ios/Device.swift
+crates/mobile/ios/Github.swift
+crates/mobile/ios/Incoming.swift
+crates/mobile/ios/Models.swift
+crates/mobile/ios/Plan.swift
+crates/mobile/ios/Prose.swift
+crates/mobile/ios/Talk.swift
+crates/mobile/ios/Terminal.swift
+crates/mobile/ios/Turns.swift

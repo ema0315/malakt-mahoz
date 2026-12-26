@@ -11,6 +11,7 @@ name = "malakt"
 path = "src/main.rs"
 
 [dependencies]
+malakt-words.workspace = true
 malakt-core.workspace = true
 malakt-ai.workspace = true
 malakt-catch.workspace = true

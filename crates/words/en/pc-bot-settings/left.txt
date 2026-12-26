@@ -1,0 +1,13 @@
+crates/app/src/ai_settings.rs
+crates/app/src/ai_settings/bots.rs
+crates/app/src/ai_settings/catch.rs
+crates/app/src/ai_settings/choice.rs
+crates/app/src/ai_settings/routines.rs
+crates/app/src/ai_settings/schedules.rs
+crates/app/src/ai_settings/skills.rs
+crates/app/src/ai_tools.rs
+crates/app/src/mcp.rs
+crates/app/src/mcp_http.rs
+crates/app/src/mcp_keys.rs
+crates/app/src/mcp_register.rs
+crates/app/src/usage.rs

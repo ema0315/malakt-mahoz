@@ -1,0 +1,16 @@
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/AiPanel.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Alerts.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Answers.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Artifacts.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Bots.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Browser.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Chat.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Composer.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Github.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Incoming.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Models.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Plan.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Prose.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Talk.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Terminal.kt
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Turns.kt

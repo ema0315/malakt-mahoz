@@ -4,6 +4,7 @@ use crate::{Result, Store};
 
 pub const MODE: &str = "theme";
 pub const SCENE: &str = "scene";
+pub const LANGUAGE: &str = "language";
 pub const AI_PROMO_HIDDEN: &str = "ai.promo.hidden";
 pub const PRESETS: &str = "presets";
 pub const DENSITY: &str = "density";
@@ -15,6 +16,12 @@ pub const APP_NAME: &str = "app.name";
 pub const APP_ICON: &str = "app.icon";
 pub const WATCH_EVERY: &str = "ai.watch.minutes";
 pub const WATCH_ASK: &str = "ai.watch.instruction";
+
+pub fn speak(store: &Store, locale: Option<&str>) {
+    let saved = store.setting(LANGUAGE).ok().flatten();
+    let open = malakt_words::ENGLISH_IS_OPEN;
+    malakt_words::show(malakt_words::choose(saved.as_deref(), locale, open));
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Switch {

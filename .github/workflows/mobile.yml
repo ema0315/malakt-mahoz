@@ -9,6 +9,7 @@ on:
       - crates/link/**
       - crates/screens/**
       - crates/home-icons/**
+      - crates/words/**
       - Cargo.lock
       - .github/workflows/mobile.yml
   workflow_dispatch:

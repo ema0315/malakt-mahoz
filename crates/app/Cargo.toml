@@ -15,6 +15,7 @@ name = "malakt-mahoz"
 path = "src/main.rs"
 
 [dependencies]
+malakt-words.workspace = true
 malakt-core.workspace = true
 malakt-link.workspace = true
 malakt-screens.workspace = true

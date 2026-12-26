@@ -8689,6 +8689,37 @@ fn the_first_look_follows_the_ai_promo(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_ai_promo_and_the_first_look_are_told_in_both_languages(cx: &mut TestAppContext) {
+    use malakt_words::{within, Lang};
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    let told = |cx: &mut TestAppContext, lang: Lang, ids: &[&'static str]| {
+        within(lang, || {
+            cx.update(|cx| view.update(cx, |_, cx| cx.notify()));
+            cx.run_until_parked();
+            let mut labels = Vec::new();
+            ui(cx, window, |window, _| {
+                for id in ids {
+                    labels.extend(window.find(*id).label().map(str::to_owned));
+                }
+            });
+            labels
+        })
+    };
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_first_look(cx)));
+    offer_ai(cx, &view);
+    let promo = ["ai-promo-never", "modal-cancel", "ai-promo-open"];
+    let japanese = ["二度と表示しない", "キャンセル", "botsを開く"];
+    let english = ["Don't show again", "Cancel", "Open bots"];
+    assert_eq!(told(cx, Lang::En, &promo), english);
+    assert_eq!(told(cx, Lang::Ja, &promo), japanese);
+    click(cx, window, "modal-cancel");
+    let done = ["first-look-done"];
+    assert_eq!(told(cx, Lang::En, &done), ["Get started"]);
+    assert_eq!(told(cx, Lang::Ja, &done), ["始める"]);
+}
+
+#[gpui_kit::test]
 fn the_first_look_comes_alone_when_the_ai_promo_stays_hidden(cx: &mut TestAppContext) {
     let world = start(cx);
     world
