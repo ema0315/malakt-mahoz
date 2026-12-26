@@ -7396,8 +7396,8 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
     use malakt_mahoz::term;
     use malakt_mahoz::usage::Plan;
 
-    let _world = start(cx);
     agents_do_not_start(cx);
+    let _world = start(cx);
     let spawned: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
     let seen = spawned.clone();
     let read_in: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -13174,8 +13174,8 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_shell_of_an_acp_agent_is_chosen_in_the_model_settings(cx: &mut TestAppContext) {
     use malakt_mahoz::term;
-    let _world = start(cx);
     agents_do_not_start(cx);
+    let _world = start(cx);
     cx.update(|cx| {
         term::shared(cx).update(cx, |terms, cx| {
             terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx)
@@ -13343,8 +13343,8 @@ fn each_bot_keeps_the_shell_of_its_acp_agent_across_a_restart(
     let first = store.ai_bots().unwrap().remove(0);
     let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     drop(store);
-    let _world = start_with(a, Store::open(&path).unwrap());
     agents_do_not_start(a);
+    let _world = start_with(a, Store::open(&path).unwrap());
     let codex = *Provider::ALL
         .iter()
         .find(|p| p.as_str() == "acp-codex")
@@ -13377,8 +13377,8 @@ fn each_bot_keeps_the_shell_of_its_acp_agent_across_a_restart(
     a.update(|cx| shared.update(cx, |s, cx| s.set_bot_choice(&helper.id, claude, cx)));
     assert_eq!(read(a, |s| s.bot_choice(&helper.id)).shell, None);
 
-    let _again = start_with(b, Store::open(&path).unwrap());
     agents_do_not_start(b);
+    let _again = start_with(b, Store::open(&path).unwrap());
     let shared = session(b);
     assert_eq!(
         read(b, |s| s.bot_choice(&first.id)),

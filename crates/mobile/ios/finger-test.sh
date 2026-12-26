@@ -40,6 +40,7 @@ move() {
 if [ "${2:-}" = build ]; then
   stage "Build"
   fingers build-for-testing "generic/platform=iOS Simulator" > fingers.log || {
+    grep 'error:' fingers.log | sort -u || true
     tail -60 fingers.log
     exit 1
   }
