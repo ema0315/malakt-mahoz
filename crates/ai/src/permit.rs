@@ -521,8 +521,8 @@ mod tests {
                 ask("delete_theme"),
                 "Delete the theme \"q7xk2mvp\"? This can't be undone."
             );
-            for tool in api::tools().iter().filter(|tool| removes(&tool.name)) {
-                assert!(ask(&tool.name).is_ascii(), "{}", tool.name);
+            for tool in api::tools().iter().filter(|tool| removes(tool.name)) {
+                assert!(ask(tool.name).is_ascii(), "{}", tool.name);
             }
         });
     }

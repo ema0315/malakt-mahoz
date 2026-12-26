@@ -8706,8 +8706,13 @@ fn the_ai_promo_and_the_first_look_are_told_in_both_languages(cx: &mut TestAppCo
             labels
         })
     };
-    cx.update(|cx| view.update(cx, |view, cx| view.offer_first_look(cx)));
-    offer_ai(cx, &view);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.offer_first_look(cx);
+            view.offer_ai(cx);
+        })
+    });
+    cx.run_until_parked();
     let promo = ["ai-promo-never", "modal-cancel", "ai-promo-open"];
     let japanese = ["二度と表示しない", "キャンセル", "botsを開く"];
     let english = ["Don't show again", "Cancel", "Open bots"];
