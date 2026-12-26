@@ -121,11 +121,11 @@ fun LockScreen(m: Mobile, locked: Boolean) {
 
 @Composable
 private fun AppMark(size: Float) {
-    val icon = Look.data.text("appIcon")
+    val icon = Look.mark.text("appIcon")
     val name = Look.data.text("appName").takeIf { Look.data.optBoolean("appNamed") }.orEmpty()
     if (icon.isEmpty() && name.isEmpty()) return
     Line(Modifier.testTag("app-mark")) {
-        if (icon.isNotEmpty()) Icon(icon, size = rem(1.25f), tint = tint(Look.data.text("appTint"), C.foreground))
+        if (icon.isNotEmpty()) Icon(icon, size = rem(1.25f), tint = tint(Look.mark.text("appTint"), C.foreground))
         if (name.isNotEmpty()) Txt(name, size = size, lines = 1)
     }
 }

@@ -1233,6 +1233,7 @@ open class NativeTest : Screens() {
         fun worn() = app.packageManager.queryIntentActivities(front, 0).map { it.activityInfo.name.substringAfterLast('.') }
         assertEquals(listOf("Home"), worn())
         on { settings("App") }
+        val colors = Look.colors
         tap("app-icon")
         tap("app-icon:star")
         ui.onNodeWithTag("app-icon:star").assertIsSelected()
@@ -1242,6 +1243,20 @@ open class NativeTest : Screens() {
         ui.waitUntil(WAIT) { worn() == listOf("home_star_teal") }
         tap("app-icon:")
         ui.waitUntil(WAIT) { worn() == listOf("Home") }
+        assertSame("the page is not drawn again for the icon of the app", colors, Look.colors)
+    }
+
+    @Test fun iconsPastTheFirstOnesAppearWhenScrolledAndArePicked() {
+        val names = ask(screen("glyphs", "q" to "", "category" to null, "limit" to 240)).strings("icons")
+        var picked = ""
+        on { iconDialog("k6cs3n", "", "") { icon, _ -> picked = icon } }
+        for (at in listOf(119, 200)) {
+            await("icons")
+            until { runCatching { ui.onNodeWithTag("icons").performScrollToNode(hasTestTag("icon:${names[at]}")) }.isSuccess }
+            tap("icon:${names[at]}")
+            assertEquals(names[at], picked)
+            ui.onNodeWithTag("icon:${names[at]}").assertIsSelected()
+        }
     }
 
     @Test fun aBotOpensAndClosesInTheSettings() {

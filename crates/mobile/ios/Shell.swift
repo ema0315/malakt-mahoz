@@ -15,6 +15,7 @@ struct App: View {
             if Look.ready { Shown(m: m) } else { hex(scheme == .dark ? "#09090b" : "#f4f3f4").ignoresSafeArea() }
         }
         .environment(\.look, Look.signature)
+        .environment(\.mark, line(Look.mark))
         .onChange(of: Look.signature) { _ in m.stage?.rootViewController?.setNeedsStatusBarAppearanceUpdate() }
         .onChange(of: scheme) { _ in m.objectWillChange.send() }
         .onChange(of: letters) { _ in m.objectWillChange.send() }
@@ -126,14 +127,15 @@ struct LockScreen: View {
 private struct AppMark: View {
     let size: CGFloat
     @Environment(\.look) private var look
+    @Environment(\.mark) private var mark
 
     var body: some View {
-        let _ = look
-        let icon = Look.data.text("appIcon")
+        let _ = (look, mark)
+        let icon = Look.mark.text("appIcon")
         let name = Look.data.flag("appNamed") ? Look.data.text("appName") : ""
         if !icon.isEmpty || !name.isEmpty {
             HStack(spacing: s(2)) {
-                if !icon.isEmpty { Icon(icon, size: rem(1.25), tint: hue(Look.data.text("appTint"), C.foreground)) }
+                if !icon.isEmpty { Icon(icon, size: rem(1.25), tint: hue(Look.mark.text("appTint"), C.foreground)) }
                 if !name.isEmpty { Txt(name, size: size, lines: 1).accessibilityIdentifier("app-mark") }
             }
         }

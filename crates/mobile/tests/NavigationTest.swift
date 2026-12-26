@@ -1414,6 +1414,13 @@ private let turnLimit = 120
         check(m.shell.rows("workspaces").contains { $0.text("icon") == "squirrel" } && Art.kept("squirrel", 24) != nil, "icon drawn together with its workspace")
         try await act("delete_workspace", ["id": made])
         try await m.load()
+        let drawn = Look.stamp
+        try await act("app_icon", ["icon": "star", "color": "teal"])
+        try await m.load()
+        check(Look.mark.text("appIcon") == "star" && Look.mark.text("homeIcon") == "home_star_teal", "icon of the app is read")
+        check(Look.stamp == drawn, "page is not drawn again for the icon of the app")
+        try await act("app_icon", ["icon": nil, "color": nil])
+        try await m.load()
     }
 
     private func everyService() async throws {
