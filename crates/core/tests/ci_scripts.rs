@@ -67,6 +67,7 @@ impl Release {
   *runs/27/artifacts*) echo 17 ;;
   *runs/*/artifacts*) ;;
   *issues*labels=機能*) echo "$FEATURES" ;;
+  *issues*labels=改善*) echo 17 ;;
   *) exit 1 ;;
 esac"#,
         );
@@ -172,7 +173,7 @@ fn the_first_release_is_the_first_of_its_month() {
 }
 
 #[test]
-fn the_middle_number_goes_up_only_when_a_feature_is_in_the_release() {
+fn the_middle_number_goes_up_for_a_feature_and_stays_for_an_improvement() {
     let release = Release::new();
     release.commit("k3vd", "k3vd (#7)");
     release.git(&["tag", "v1.4.20261209"]);
@@ -887,14 +888,14 @@ fn stacking_takes_in_the_stack_and_squashes_the_pull_request_into_it() {
     stack.put_on_the_stack("crates/app/k3vd", "k3vd");
     stack.git("work", &["checkout", "-q", "-b", "q7xk2mvp", "HEAD~1"]);
     stack.commit("crates/app/w8pz", "w8pz");
-    let calls = stack.run("stack.sh", &["7", "修正"]);
+    let calls = stack.run("stack.sh", &["7", "改善"]);
     let head = stack.tip("q7xk2mvp");
     stack.git(
         "origin",
         &["merge-base", "--is-ancestor", FIRST, "q7xk2mvp"],
     );
     assert!(calls.contains(
-        &"api -X PUT repos/q7xk2mvp/zr8w3n/issues/7/labels -f labels[]=修正 --jq .[].name"
+        &"api -X PUT repos/q7xk2mvp/zr8w3n/issues/7/labels -f labels[]=改善 --jq .[].name"
             .to_owned()
     ));
     assert!(calls.contains(&format!(
@@ -918,6 +919,7 @@ fn stacking_does_not_run_the_checks_before_a_push() {
     );
     let calls = stack.run("stack.sh", &["7", "修正"]);
     assert_eq!(stack.tip("q7xk2mvp"), stack.head());
+    assert!(calls.iter().any(|call| call.contains("labels[]=修正")));
     assert!(calls.iter().any(|call| call.contains("pulls/7/merge")));
 }
 
@@ -1371,7 +1373,7 @@ fn stacking_takes_in_changes_that_went_straight_to_main() {
     stack.publish("main");
     stack.git("work", &["checkout", "-q", "-b", "q7xk2mvp", "HEAD~1"]);
     stack.commit("crates/app/w8pz", "w8pz");
-    let calls = stack.run("stack.sh", &["7", "修正"]);
+    let calls = stack.run("stack.sh", &["7", "機能"]);
     stack.git(
         "origin",
         &["merge-base", "--is-ancestor", "main", "q7xk2mvp"],
@@ -1380,6 +1382,7 @@ fn stacking_takes_in_changes_that_went_straight_to_main() {
         "origin",
         &["merge-base", "--is-ancestor", FIRST, "q7xk2mvp"],
     );
+    assert!(calls.iter().any(|call| call.contains("labels[]=機能")));
     assert!(calls.iter().any(|call| call.contains("merge_method=merge")));
 }
 
