@@ -7965,3 +7965,77 @@ fn a_folder_pattern_changed_in_another_window_is_kept(cx: &mut TestAppContext) {
         assert_eq!(rules(cx).subfolder.as_deref(), expected);
     }
 }
+
+#[gpui_kit::test]
+fn a_downloaded_file_is_attached_to_a_task_and_opened_again_from_the_attachment(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, view) = start_with_chat(cx);
+    let task = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_task(None, &TaskDraft::titled("んと見"))
+                .unwrap()
+                .id
+        })
+    });
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("吾輩は猫.pdf");
+    let url = "https://ij8nrifm.example/吾輩は猫.pdf".to_owned();
+    world.send(
+        tab,
+        Event::Download(Note::Started {
+            url: url.clone(),
+            path: path.clone(),
+            ask: false,
+        }),
+    );
+    cx.run_until_parked();
+    std::fs::write(&path, b"%PDF-1.4 q7xk2mvp").unwrap();
+    world.send(
+        tab,
+        Event::Download(Note::Finished {
+            url,
+            path: Some(path.clone()),
+            ok: true,
+        }),
+    );
+    cx.run_until_parked();
+    let item = cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
+    assert_eq!(item.state, downloads::State::Done);
+
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.attach_paths_to(&task, std::slice::from_ref(&path), cx)
+        })
+    });
+    cx.run_until_parked();
+    let attached = store(cx, |s| s.attachments(&task).unwrap());
+    assert_eq!(attached.len(), 1);
+    assert_eq!(attached[0].name, "吾輩は猫.pdf");
+    let id = attached[0].id.clone();
+    let url = malakt_mahoz::attachment_page::page_url(&id, &attached[0].name);
+
+    for _ in 0..2 {
+        click(cx, window, "browser-new");
+        let opened = terms(cx, |t| t.active_page().map(|p| p.id)).expect("吾輩は猫である");
+        input_and_press(cx, window, &malakt_core::attachmentlink::url(&id), "enter");
+        assert!(
+            world
+                .fake(opened)
+                .calls
+                .borrow()
+                .contains(&format!("load {url}")),
+            "{:?}",
+            world.fake(opened).calls.borrow()
+        );
+        assert_eq!(
+            terms(cx, |t| t.page(opened).map(|p| p.label())),
+            Some("吾輩は猫.pdf".into())
+        );
+        assert!(found(cx, window, "browser-attachment-app"));
+        click(cx, window, ("term-close", opened as usize));
+    }
+    assert_eq!(store(cx, |s| s.attachments(&task).unwrap()).len(), 1);
+}

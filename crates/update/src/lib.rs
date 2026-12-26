@@ -1,4 +1,5 @@
 mod fetch;
+mod os;
 mod place;
 
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ pub use place::{clear_leftovers, install};
 pub struct Source {
     pub latest: String,
     pub downloads: String,
+    pub os: Option<String>,
 }
 
 impl Source {
@@ -17,6 +19,7 @@ impl Source {
         Self {
             latest: "https://api.github.com/repos/ema0315/malakt-mahoz/releases/latest".into(),
             downloads: "https://github.com/ema0315/malakt-mahoz/releases/download/".into(),
+            os: os::version(),
         }
     }
 }

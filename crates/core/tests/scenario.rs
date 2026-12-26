@@ -932,3 +932,1252 @@ fn a_person_in_two_workspaces_keeps_both_after_a_round_trip_and_leaving_one_keep
         [guest.id.clone()]
     );
 }
+
+#[test]
+fn a_repeating_task_keeps_the_comments_of_its_round_and_the_next_round_starts_without_them() {
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "名前はまだ無い").unwrap();
+    let me = s.create_person("自分", true).unwrap();
+    let mut first = draft("とんと見当がつかぬ");
+    first.due = Some("2026-12-20".into());
+    let round = s.create_task(Some(&ws.id), &first).unwrap();
+    s.add_comment(&round.id, Some(&me.id), "薄暗いじめじめした所")
+        .unwrap();
+    let weekly = malakt_core::repeat::Rule::weekly("2026-12-20");
+    s.set_repeat(&round.id, Some(&weekly), "2026-11-27 12:00")
+        .unwrap();
+
+    let made = s.sweep_repeats("2026-12-27 00:00").unwrap();
+    assert_eq!(made.len(), 1);
+    assert_eq!(s.task(&made[0]).unwrap().due.as_deref(), Some("2026-12-27"));
+    assert_eq!(s.comments(&round.id).unwrap().len(), 1);
+    assert!(s.comments(&made[0]).unwrap().is_empty());
+}
+
+#[test]
+fn work_time_stays_with_its_task_through_a_move_a_delete_undo_and_an_archive() {
+    use malakt_core::pomodoro::Op;
+    let mut s = Store::open_in_memory().unwrap();
+    let home = s.create_workspace(None, "吾輩は猫である").unwrap();
+    let away = s.create_workspace(None, "名前はまだ無い").unwrap();
+    let first = s
+        .create_task(Some(&home.id), &draft("どこで生れたか"))
+        .unwrap();
+    let second = s
+        .create_task(Some(&home.id), &draft("とんと見当がつかぬ"))
+        .unwrap();
+    let minute: i64 = 60_000;
+
+    s.pomodoro(
+        Op::Start {
+            task: Some(Some(first.id.clone())),
+        },
+        0,
+    )
+    .unwrap();
+    s.pomodoro_now(25 * minute).unwrap();
+    s.pomodoro(Op::Skip, 30 * minute).unwrap();
+    s.pomodoro(
+        Op::Start {
+            task: Some(Some(second.id.clone())),
+        },
+        30 * minute,
+    )
+    .unwrap();
+    s.pomodoro(Op::Stop, 33 * minute).unwrap();
+
+    assert_eq!(s.work_total(&first.id).unwrap(), (1, 25 * 60));
+    assert_eq!(s.work_total(&second.id).unwrap(), (1, 3 * 60));
+
+    s.move_task(&first.id, Some(&away.id)).unwrap();
+    assert_eq!(s.work_total(&first.id).unwrap(), (1, 25 * 60));
+
+    s.undo_mark().unwrap();
+    s.delete_task(&first.id).unwrap();
+    s.undo_mark().unwrap();
+    assert_eq!(s.work_total(&first.id).unwrap(), (0, 0));
+    assert!(s.undo().unwrap());
+    assert_eq!(s.work_total(&first.id).unwrap(), (1, 25 * 60));
+
+    let mut zip = Cursor::new(Vec::new());
+    archive::export(&s, &mut zip).unwrap();
+    let mut b = Store::open_in_memory().unwrap();
+    zip.set_position(0);
+    archive::import(&mut b, &mut zip).unwrap();
+    assert_eq!(b.work_total(&first.id).unwrap(), (1, 25 * 60));
+    assert_eq!(b.work_total(&second.id).unwrap(), (1, 3 * 60));
+}
+
+#[test]
+fn due_alerts_are_read_per_task_and_postponed_tasks_alert_again_only_once_moved() {
+    use chrono::TimeZone;
+    use malakt_core::bulk::BulkOp;
+    use malakt_core::notice::NoticeKind;
+    let at = |text: &str| -> i64 {
+        let t = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap();
+        chrono::Local
+            .from_local_datetime(&t)
+            .earliest()
+            .unwrap()
+            .timestamp()
+    };
+    let mut s = Store::open_in_memory().unwrap();
+    let me = s.create_person("自分", true).unwrap();
+    let due_today = |s: &mut Store, title: &str| {
+        let mut d = draft(title);
+        d.due = Some("2026-12-24".into());
+        d.assignee_ids = vec![me.id.clone()];
+        s.create_task(None, &d).unwrap()
+    };
+    let done = due_today(&mut s, "どこで生れたか");
+    let first = due_today(&mut s, "とんと見当がつかぬ");
+    let second = due_today(&mut s, "薄暗いじめじめした所");
+
+    assert_eq!(s.sweep_due_alerts(at("2026-12-24 09:00")).unwrap().made, 3);
+    assert_eq!(s.unread_notice_count().unwrap(), 3);
+
+    assert_eq!(s.mark_task_notices_read(&first.id).unwrap(), 1);
+    assert_eq!(s.unread_notice_count().unwrap(), 2);
+    assert_eq!(s.mark_task_notices_read(&done.id).unwrap(), 1);
+    assert_eq!(s.mark_task_notices_read(&second.id).unwrap(), 1);
+    assert_eq!(s.unread_notice_count().unwrap(), 0);
+
+    s.set_task_status(&done.id, Status::Completed).unwrap();
+    s.bulk_apply(
+        &[first.id.clone(), second.id.clone()],
+        &BulkOp::Due(Some("2026-12-25".into())),
+    )
+    .unwrap();
+
+    assert_eq!(s.sweep_due_alerts(at("2026-12-24 18:00")).unwrap().made, 0);
+    assert_eq!(s.unread_notice_count().unwrap(), 0);
+
+    assert_eq!(s.sweep_due_alerts(at("2026-12-25 09:00")).unwrap().made, 2);
+    assert_eq!(s.unread_notice_count().unwrap(), 2);
+    let mut unread: Vec<String> = s
+        .notices(20)
+        .unwrap()
+        .into_iter()
+        .filter(|n| n.is_unread() && n.kind == NoticeKind::Due)
+        .filter_map(|n| n.task_id)
+        .collect();
+    unread.sort();
+    let mut expected = vec![first.id.clone(), second.id.clone()];
+    expected.sort();
+    assert_eq!(unread, expected);
+}
+
+#[test]
+fn a_ticket_finishes_each_round_and_every_next_round_starts_with_its_subtasks_open() {
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "吾輩は猫である").unwrap();
+    let me = s.create_person("自分", true).unwrap();
+    let mut first = draft("煮て食うという話");
+    first.assignee_ids = vec![me.id.clone()];
+    first.due = Some("2026-12-20".into());
+    let round = s.create_task(Some(&ws.id), &first).unwrap();
+    let mut finished_sub = draft("薄暗いじめじめした所");
+    finished_sub.parent_id = Some(round.id.clone());
+    let finished_sub = s.create_task(Some(&ws.id), &finished_sub).unwrap();
+    s.set_task_status(&finished_sub.id, Status::Completed)
+        .unwrap();
+    let mut open_sub = draft("ニャーニャー泣いていた");
+    open_sub.parent_id = Some(round.id.clone());
+    let open_sub = s.create_task(Some(&ws.id), &open_sub).unwrap();
+    let weekly = malakt_core::repeat::Rule::weekly("2026-12-20");
+    s.set_repeat(&round.id, Some(&weekly), "2026-11-27 12:00")
+        .unwrap();
+
+    let ticket = s.issue_ticket(&round.id, Some(&me.id)).unwrap();
+    let report = s
+        .redeem_ticket(&ticket.secret, "吾輩はここで始めて人間というものを見た")
+        .unwrap();
+    assert!(report.is_completion_report());
+    assert_eq!(report.author_id.as_deref(), Some(me.id.as_str()));
+    assert_eq!(s.task(&round.id).unwrap().status, Status::Completed);
+    assert_eq!(s.comments(&round.id).unwrap(), vec![report.clone()]);
+    assert_eq!(s.task(&finished_sub.id).unwrap().status, Status::Completed);
+    assert_eq!(s.task(&open_sub.id).unwrap().status, Status::NeedsAction);
+    assert_eq!(
+        s.changes(&round.id).unwrap().last().unwrap().actor,
+        malakt_core::actor::Actor::Ticket(Some(me.id.clone()))
+    );
+    assert_eq!(s.unread_notice_count().unwrap(), 0);
+    assert_eq!(
+        s.redeem_ticket(&ticket.secret, "ニャーニャー泣いていた事")
+            .unwrap(),
+        report
+    );
+
+    let made = s.sweep_repeats("2026-12-27 00:00").unwrap();
+    assert_eq!(made.len(), 1);
+    let next = s.task(&made[0]).unwrap();
+    assert_eq!(next.due.as_deref(), Some("2026-12-27"));
+    assert_eq!(next.status, Status::NeedsAction);
+    assert_eq!(next.assignee_ids, [me.id.clone()]);
+    assert!(s.comments(&next.id).unwrap().is_empty());
+    let next_subs = s.subtasks(&next.id).unwrap();
+    assert_eq!(next_subs.len(), 2);
+    assert!(next_subs.iter().all(|t| t.status == Status::NeedsAction));
+    assert_eq!(s.comments(&round.id).unwrap().len(), 1);
+
+    let second = s.issue_ticket(&next.id, Some(&me.id)).unwrap();
+    s.redeem_ticket(&second.secret, "薄暗いじめじめした所で")
+        .unwrap();
+    assert_eq!(s.task(&next.id).unwrap().status, Status::Completed);
+    assert_eq!(s.comments(&next.id).unwrap().len(), 1);
+    let later = s.sweep_repeats("2027-01-03 00:00").unwrap();
+    assert_eq!(later.len(), 1);
+    let third = s.task(&later[0]).unwrap();
+    assert_eq!(third.due.as_deref(), Some("2027-01-03"));
+    assert_eq!(third.status, Status::NeedsAction);
+    assert!(s.comments(&third.id).unwrap().is_empty());
+    assert_eq!(s.comments(&next.id).unwrap().len(), 1);
+}
+
+#[test]
+fn two_assignees_in_different_roles_finish_separately_then_the_task_is_reopened_and_one_leaves() {
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "吾輩は猫である").unwrap();
+    let me = s.create_person("自分", true).unwrap();
+    let guest = s.create_person("q7xk2mvp", false).unwrap();
+    let mut d = draft("名前はまだ無い");
+    d.assignee_ids = vec![me.id.clone(), guest.id.clone()];
+    let task = s.create_task(Some(&ws.id), &d).unwrap();
+    s.set_assignee_roles(
+        &task.id,
+        &me.id,
+        malakt_core::model::Roles::of(&[malakt_core::model::Role::R, malakt_core::model::Role::A]),
+    )
+    .unwrap();
+    let task = s
+        .set_assignee_roles(
+            &task.id,
+            &guest.id,
+            malakt_core::model::Roles::of(&[
+                malakt_core::model::Role::R,
+                malakt_core::model::Role::C,
+            ]),
+        )
+        .unwrap();
+    assert_eq!(
+        task.roles_of(&me.id),
+        Some(malakt_core::model::Roles::of(&[
+            malakt_core::model::Role::R,
+            malakt_core::model::Role::A,
+        ]))
+    );
+    assert_eq!(task.done_count(), (0, 2));
+    s.set_task_status(&task.id, Status::InProcess).unwrap();
+
+    let after_me = s.set_assignee_done(&task.id, &me.id, true).unwrap();
+    assert_eq!(after_me.done_count(), (1, 2));
+    assert_eq!(after_me.status, Status::InProcess);
+    assert!(after_me.is_done_by(&me.id));
+    assert!(!after_me.is_done_by(&guest.id));
+
+    let finished = s.set_assignee_done(&task.id, &guest.id, true).unwrap();
+    assert_eq!(finished.done_count(), (2, 2));
+    assert_eq!(finished.status, Status::Completed);
+
+    let reopened = s.set_task_status(&task.id, Status::InProcess).unwrap();
+    assert_eq!(reopened.status, Status::InProcess);
+    assert_eq!(reopened.done_count(), (0, 2));
+
+    let mut shrunk = TaskDraft::from(&reopened);
+    shrunk.assignee_ids = vec![me.id.clone()];
+    let left = s.update_task(&task.id, &shrunk).unwrap();
+    assert_eq!(left.assignee_ids, [me.id.clone()]);
+    assert_eq!(left.roles_of(&guest.id), None);
+    assert_eq!(left.done_count(), (0, 1));
+    assert_eq!(left.status, Status::InProcess);
+
+    let fields: Vec<String> = s
+        .changes(&task.id)
+        .unwrap()
+        .iter()
+        .map(|c| c.field.clone())
+        .collect();
+    assert_eq!(fields.iter().filter(|f| *f == "assignee_roles").count(), 2);
+    assert!(fields.iter().any(|f| f == "assignee_done"));
+    assert!(fields.iter().any(|f| f == "status"));
+}
+
+#[test]
+fn a_daily_schedule_takes_the_workspace_defaults_and_a_bulk_change_undone_leaves_the_next_day_on_them(
+) {
+    use malakt_core::bulk::BulkOp;
+    use malakt_core::defaults::WorkspaceSettings;
+    use malakt_core::repeat::Rule;
+    use malakt_core::{DueRule, TaskDefaults};
+
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "吾輩は猫である").unwrap();
+    let guest = s.create_person("q7xk2mvp", false).unwrap();
+    let opened = s.workspace_settings(&ws.id).unwrap();
+    let input = WorkspaceSettings {
+        date: Some("2026-12-20".into()),
+        defaults: TaskDefaults {
+            workspace_id: ws.id.clone(),
+            assignee_ids: vec![guest.id.clone()],
+            due: DueRule::Relative { days: -1 },
+            priority: Some(2),
+            categories: vec!["吾輩".into()],
+            ..TaskDefaults::default()
+        },
+    };
+    s.save_workspace_settings(&opened, &input).unwrap();
+    assert_eq!(
+        s.workspace_settings(&ws.id).unwrap().defaults.priority,
+        Some(2)
+    );
+
+    let rule = Rule::daily("2026-11-27");
+    s.create_schedule(
+        Some(&ws.id),
+        "ニャーニャー泣いていた",
+        Some(&rule),
+        "2026-11-27 12:00",
+    )
+    .unwrap();
+    let day_one = s.sweep_schedules("2026-11-28 00:00").unwrap();
+    assert_eq!(day_one.len(), 1);
+    let first = s.task(&day_one[0]).unwrap();
+    assert_eq!(first.priority, 2);
+    assert_eq!(first.assignee_ids, [guest.id.clone()]);
+    assert_eq!(first.categories, ["吾輩"]);
+    assert_eq!(first.due.as_deref(), Some("2026-12-19"));
+
+    let day_two = s.sweep_schedules("2026-11-29 00:00").unwrap();
+    assert_eq!(day_two.len(), 1);
+    let both = [day_one[0].clone(), day_two[0].clone()];
+    assert_eq!(s.tasks(&ws.id, &TaskFilter::default()).unwrap().len(), 2);
+
+    s.undo_mark().unwrap();
+    let changed = s
+        .bulk_apply(&both, &BulkOp::Due(Some("2026-12-25".into())))
+        .unwrap();
+    assert_eq!(changed, 2);
+    s.undo_mark().unwrap();
+    let changed = s.bulk_apply(&both, &BulkOp::Priority(4)).unwrap();
+    assert_eq!(changed, 2);
+    for id in &both {
+        let t = s.task(id).unwrap();
+        assert_eq!(t.due.as_deref(), Some("2026-12-25"));
+        assert_eq!(t.priority, 4);
+    }
+
+    assert!(s.undo().unwrap());
+    for id in &both {
+        let t = s.task(id).unwrap();
+        assert_eq!(t.due.as_deref(), Some("2026-12-25"));
+        assert_eq!(t.priority, 2);
+    }
+    assert!(s.undo().unwrap());
+    for id in &both {
+        let t = s.task(id).unwrap();
+        assert_eq!(t.due.as_deref(), Some("2026-12-19"));
+        assert_eq!(t.priority, 2);
+        assert_eq!(t.assignee_ids, [guest.id.clone()]);
+    }
+
+    let day_three = s.sweep_schedules("2026-11-30 00:00").unwrap();
+    assert_eq!(day_three.len(), 1);
+    let third = s.task(&day_three[0]).unwrap();
+    assert_eq!(third.priority, 2);
+    assert_eq!(third.due.as_deref(), Some("2026-12-19"));
+    assert_eq!(third.assignee_ids, [guest.id.clone()]);
+    assert_eq!(third.categories, ["吾輩"]);
+    assert_eq!(s.tasks(&ws.id, &TaskFilter::default()).unwrap().len(), 3);
+}
+
+#[test]
+fn two_stores_on_one_file_each_undo_only_its_own_changes_and_see_each_others_lists() {
+    use malakt_core::Changes;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("q7xk2mvp.db");
+    let mut app = Store::open(&path).unwrap();
+    let ws = app.create_workspace(None, "吾輩は猫である").unwrap();
+    let me = app.create_person("自分", true).unwrap();
+    let guest = app.create_person("q7xk2mvp", false).unwrap();
+    let mut first_draft = draft("名前はまだ無い");
+    first_draft.assignee_ids = vec![me.id.clone(), guest.id.clone()];
+    let first = app.create_task(Some(&ws.id), &first_draft).unwrap();
+
+    let mut term = Store::open(&path).unwrap();
+    term.undo_mark().unwrap();
+    assert_eq!(term.all_tasks().unwrap().len(), 1);
+    app.all_tasks().unwrap();
+    let seen = app.tasks_version();
+
+    app.undo_mark().unwrap();
+    let added = app
+        .create_task(Some(&ws.id), &draft("どこで生れたかとんと見当がつかぬ"))
+        .unwrap();
+    let ticket = app.issue_ticket(&first.id, Some(&guest.id)).unwrap();
+    term.undo_mark().unwrap();
+    let report = term
+        .redeem_ticket(&ticket.secret, "ニャーニャー泣いていた")
+        .unwrap();
+    assert_eq!(report.body, "ニャーニャー泣いていた");
+    assert_eq!(term.task(&first.id).unwrap().done_count(), (1, 2));
+
+    let (_, changes) = app.task_changes(seen).unwrap();
+    match changes {
+        Changes::Tasks(ids) => assert!(ids.contains(&added.id) && ids.contains(&first.id)),
+        Changes::All => {}
+    }
+    assert_eq!(app.all_tasks().unwrap().len(), 2);
+    assert!(app
+        .all_tasks()
+        .unwrap()
+        .iter()
+        .any(|t| t.id == first.id && t.done_count() == (1, 2)));
+
+    let unread = term.unread_notice_count().unwrap();
+    assert_eq!(app.unread_notice_count().unwrap(), unread);
+    assert!(unread >= 1);
+    let notice = term.notices(10).unwrap()[0].id.clone();
+    term.mark_notice_read(&notice).unwrap();
+    assert_eq!(app.unread_notice_count().unwrap(), unread - 1);
+
+    assert!(app.undo().unwrap());
+    assert!(app.task(&added.id).is_err());
+    assert_eq!(app.task(&first.id).unwrap().done_count(), (1, 2));
+    assert_eq!(term.all_tasks().unwrap().len(), 1);
+
+    assert!(term.undo().unwrap());
+    assert_eq!(term.task(&first.id).unwrap().done_count(), (0, 2));
+    assert!(term.comments(&first.id).unwrap().is_empty());
+    assert_eq!(app.task(&first.id).unwrap().done_count(), (0, 2));
+    assert_eq!(app.all_tasks().unwrap().len(), 1);
+}
+
+#[test]
+fn a_routine_that_was_missed_while_the_app_was_closed_runs_once_then_follows_its_times_and_run_now_and_disable(
+) {
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "吾輩は猫である").unwrap();
+    let daily = malakt_core::repeat::Rule {
+        time: Some("09:00".into()),
+        ..malakt_core::repeat::Rule::daily("2026-11-27")
+    };
+    let routine = s
+        .create_routine(
+            Some(&ws.id),
+            None,
+            "ニャーニャー泣いていた",
+            Some(&daily),
+            "2026-11-27 08:00",
+        )
+        .unwrap();
+    assert_eq!(routine.next_at, "2026-11-27 09:00");
+    assert!(s.claim_routine("2026-11-27 08:30").unwrap().is_none());
+    s.update_routine(
+        &routine.id,
+        &malakt_core::routine::RoutinePatch {
+            prompt: Some("薄暗いじめじめした所".into()),
+            ..Default::default()
+        },
+        "2026-11-27 08:30",
+    )
+    .unwrap();
+
+    let claimed = s.claim_routine("2026-11-29 10:00").unwrap().unwrap();
+    assert_eq!(claimed.id, routine.id);
+    assert_eq!(claimed.prompt, "薄暗いじめじめした所");
+    let after_missed = s.routine(&routine.id).unwrap();
+    assert_eq!(after_missed.next_at, "2026-11-30 09:00");
+    assert!(s.claim_routine("2026-11-29 10:00").unwrap().is_none());
+
+    let now_run = s.run_routine_now(&routine.id).unwrap();
+    assert_eq!(now_run.next_at, "2026-11-30 09:00");
+    let asked = s.claim_routine("2026-11-29 10:05").unwrap().unwrap();
+    assert_eq!(asked.id, routine.id);
+    assert!(s.claim_routine("2026-11-29 10:05").unwrap().is_none());
+
+    assert!(!s
+        .finish_due_routine(&routine.id, "2026-11-29 09:00", "2026-11-30 09:00")
+        .unwrap());
+    assert!(s
+        .finish_due_routine(&routine.id, "2026-11-30 09:00", "2026-11-30 09:00")
+        .unwrap());
+    assert_eq!(s.routine(&routine.id).unwrap().next_at, "2026-12-01 09:00");
+
+    s.update_routine(
+        &routine.id,
+        &malakt_core::routine::RoutinePatch {
+            enabled: Some(false),
+            ..Default::default()
+        },
+        "2026-11-30 10:00",
+    )
+    .unwrap();
+    assert!(s.claim_routine("2026-12-05 10:00").unwrap().is_none());
+    assert!(!s.routine(&routine.id).unwrap().enabled);
+
+    let resumed = s
+        .update_routine(
+            &routine.id,
+            &malakt_core::routine::RoutinePatch {
+                enabled: Some(true),
+                ..Default::default()
+            },
+            "2026-12-05 10:00",
+        )
+        .unwrap();
+    assert!(resumed.enabled);
+    assert_eq!(resumed.next_at, "2026-12-06 09:00");
+    assert!(s.claim_routine("2026-12-06 09:00").unwrap().is_some());
+}
+
+#[test]
+fn caught_notices_go_to_their_rule_and_a_fixed_rule_takes_the_next_notice_while_a_retried_job_comes_back(
+) {
+    use malakt_core::catch::{CatchPatch, Caught, Hearing, Source};
+
+    let mut s = Store::open_in_memory().unwrap();
+    let first = s.create_catch_rule("吾輩は猫である").unwrap();
+    s.update_catch_rule(
+        &first.id,
+        &CatchPatch {
+            app: Some("q7xk2mvp".into()),
+            text: Some("煮て食う".into()),
+            prompt: Some("た感じがあったばかり".into()),
+            ..CatchPatch::default()
+        },
+    )
+    .unwrap();
+    let second = s.create_catch_rule("書生").unwrap();
+    s.update_catch_rule(
+        &second.id,
+        &CatchPatch {
+            text: Some("書生".into()),
+            ..CatchPatch::default()
+        },
+    )
+    .unwrap();
+
+    let notice = |app: &str, title: &str, body: &str| Caught {
+        source: Source::Os,
+        app: app.into(),
+        title: title.into(),
+        body: body.into(),
+    };
+    let hit = s
+        .hear_catch(&notice(
+            "q7xk2mvp",
+            "吾輩は猫である",
+            "煮て食うという話である",
+        ))
+        .unwrap();
+    assert!(matches!(hit, Hearing::Fits(ref r) if r.id == first.id));
+    let hit = s
+        .hear_catch(&notice("", "書生", "時々我々を捕えて"))
+        .unwrap();
+    assert!(matches!(hit, Hearing::Fits(ref r) if r.id == second.id));
+    let miss = s
+        .hear_catch(&notice("q7xk2mvp", "名前", "まだ無い"))
+        .unwrap();
+    assert!(matches!(miss, Hearing::Missed(_)));
+    let jobs = s.catch_jobs().unwrap();
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[0].rule, "吾輩は猫である");
+    assert_eq!(jobs[0].prompt, "た感じがあったばかり");
+    assert_eq!(jobs[1].rule, "書生");
+
+    let taken = s.take_catch().unwrap().unwrap();
+    assert_eq!(taken.caught.title, "吾輩は猫である");
+    s.finish_catch(&taken.id).unwrap();
+    assert_eq!(s.catch_jobs().unwrap().len(), 1);
+
+    let stuck = s.take_catch().unwrap().unwrap();
+    assert_eq!(stuck.rule, "書生");
+    assert!(s.take_catch().unwrap().is_none());
+    assert!(s.catch_jobs().unwrap()[0].failed);
+    assert_eq!(s.retry_catches().unwrap(), 1);
+    let again = s.take_catch().unwrap().unwrap();
+    assert_eq!(again.id, stuck.id);
+    assert_eq!(s.catch_jobs().unwrap().len(), 1);
+
+    s.update_catch_rule(
+        &first.id,
+        &CatchPatch {
+            text: Some("書生という人間".into()),
+            ..CatchPatch::default()
+        },
+    )
+    .unwrap();
+    let before = s.catch_jobs().unwrap().len();
+    let old_text = s
+        .hear_catch(&notice(
+            "q7xk2mvp",
+            "吾輩は猫である",
+            "煮て食うという話である",
+        ))
+        .unwrap();
+    assert!(matches!(old_text, Hearing::Missed(_)));
+    assert_eq!(s.catch_jobs().unwrap().len(), before);
+    let new_text = s
+        .hear_catch(&notice("q7xk2mvp", "吾輩は猫である", "書生という人間"))
+        .unwrap();
+    assert!(matches!(new_text, Hearing::Fits(ref r) if r.id == first.id));
+    let jobs = s.catch_jobs().unwrap();
+    assert_eq!(jobs.len(), before + 1);
+    assert_eq!(jobs.last().unwrap().caught.body, "書生という人間");
+}
+
+#[test]
+fn an_attachment_follows_a_linked_task_through_a_workspace_delete_undo_and_an_archive_round_trip() {
+    let mut s = Store::open_in_memory().unwrap();
+    let home = s.create_workspace(None, "吾輩は猫である").unwrap();
+    let other = s.create_workspace(None, "名前はまだ無い").unwrap();
+    let me = s.create_person("自分", true).unwrap();
+    let task = s
+        .create_task(Some(&home.id), &draft("どこで生れたかとんと見当がつかぬ"))
+        .unwrap();
+    s.undo_mark().unwrap();
+    let first = s
+        .add_attachment(
+            &task.id,
+            Some(&me.id),
+            "a8f3k1zq.txt",
+            "薄暗いじめじめした所".as_bytes(),
+        )
+        .unwrap();
+    let second = s
+        .add_attachment(
+            &task.id,
+            Some(&me.id),
+            "m2v9ld4r.txt",
+            "ニャーニャー泣いていた".as_bytes(),
+        )
+        .unwrap();
+    let linked = s.link_task(&task.id, &other.id).unwrap();
+    assert_eq!(linked.linked_workspace_ids, [other.id.clone()]);
+    assert_eq!(s.tasks(&other.id, &TaskFilter::default()).unwrap().len(), 1);
+    assert_eq!(s.attachments(&task.id).unwrap().len(), 2);
+
+    s.undo_mark().unwrap();
+    s.delete_workspace(&other.id).unwrap();
+    assert!(s.workspace(&other.id).is_err());
+    assert_eq!(
+        s.task(&task.id).unwrap().linked_workspace_ids,
+        Vec::<String>::new()
+    );
+    assert_eq!(s.attachments(&task.id).unwrap().len(), 2);
+
+    assert!(s.undo().unwrap());
+    assert_eq!(s.workspace(&other.id).unwrap().name, "名前はまだ無い");
+    assert_eq!(
+        s.task(&task.id).unwrap().linked_workspace_ids,
+        [other.id.clone()]
+    );
+    assert_eq!(s.tasks(&other.id, &TaskFilter::default()).unwrap().len(), 1);
+    assert_eq!(
+        s.attachment_data(&second.id).unwrap(),
+        "ニャーニャー泣いていた".as_bytes()
+    );
+
+    let mut zip = Cursor::new(Vec::new());
+    let manifest = archive::export(&s, &mut zip).unwrap();
+    assert_eq!(manifest.counts.tasks, 1);
+    let mut moved = Store::open_in_memory().unwrap();
+    zip.set_position(0);
+    archive::import(&mut moved, &mut zip).unwrap();
+    assert_eq!(
+        moved.attachments(&task.id).unwrap(),
+        s.attachments(&task.id).unwrap()
+    );
+    assert_eq!(
+        moved.attachment_data(&first.id).unwrap(),
+        "薄暗いじめじめした所".as_bytes()
+    );
+    assert_eq!(
+        moved.attachment_data(&second.id).unwrap(),
+        "ニャーニャー泣いていた".as_bytes()
+    );
+    assert_eq!(
+        moved.task(&task.id).unwrap().linked_workspace_ids,
+        [other.id.clone()]
+    );
+    assert_eq!(
+        moved
+            .tasks(&other.id, &TaskFilter::default())
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_review_thread_is_answered_resolved_edited_and_a_status_comment_reopens_the_task() {
+    let mut s = Store::open_in_memory().unwrap();
+    let event = s.create_workspace(None, "k3vw9d1r").unwrap();
+    let me = s.create_person("n8qe2tj6", true).unwrap();
+    let reviewer = s.create_person("c5xr7bm0", false).unwrap();
+    let task = s
+        .create_task(Some(&event.id), &draft("吾輩は猫である"))
+        .unwrap();
+    s.set_task_status(&task.id, Status::InProcess).unwrap();
+
+    let root = s
+        .add_comment_with(
+            &task.id,
+            Some(&reviewer.id),
+            &malakt_core::NewComment {
+                body: "名前はまだ無い".into(),
+                review: true,
+                anchor: Some(malakt_core::Anchor {
+                    exact: "どこで生れた".into(),
+                    prefix: String::new(),
+                    suffix: String::new(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let reply = s
+        .add_comment_with(
+            &task.id,
+            Some(&me.id),
+            &malakt_core::NewComment {
+                body: "どこで生れたかとんと見当がつかぬ".into(),
+                reply_to: Some(root.id.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(root.is_thread_root());
+    assert!(!reply.is_thread_root());
+    assert_eq!(s.comments(&task.id).unwrap().len(), 2);
+
+    let resolved = s.set_comment_resolved(&root.id, true).unwrap();
+    assert!(resolved.resolved_at.is_some());
+    s.set_comment_pinned(&root.id, true).unwrap();
+    let listed = s.comments(&task.id).unwrap();
+    assert_eq!(listed[0].id, root.id);
+    assert!(listed[0].pinned && listed[0].resolved_at.is_some());
+
+    let edited = s
+        .update_comment(&reply.id, "薄暗いじめじめした所でニャーニャー泣いていた")
+        .unwrap();
+    assert_eq!(edited.body, "薄暗いじめじめした所でニャーニャー泣いていた");
+    assert_eq!(s.latest_comment_time().unwrap(), edited.updated_at);
+
+    let done = s
+        .comment_with_status(
+            &task.id,
+            Some(&me.id),
+            "ニャーニャー泣いていた事だけは記憶している",
+            Status::Completed,
+        )
+        .unwrap();
+    assert_eq!(done.status, Status::Completed);
+    assert_eq!(s.open_task_counts().unwrap().get(&event.id), None);
+    let report = s
+        .comments(&task.id)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.is_completion_report())
+        .unwrap();
+    assert_eq!(report.body, "ニャーニャー泣いていた事だけは記憶している");
+    assert_eq!(s.comments(&task.id).unwrap().len(), 3);
+
+    let reopened = s
+        .comment_with_status(&task.id, Some(&reviewer.id), "", Status::NeedsAction)
+        .unwrap();
+    assert_eq!(reopened.status, Status::NeedsAction);
+    assert_eq!(s.comments(&task.id).unwrap().len(), 3);
+    assert_eq!(s.open_task_counts().unwrap().get(&event.id), Some(&1));
+
+    s.undo_mark().unwrap();
+    s.delete_comment(&reply.id).unwrap();
+    assert_eq!(s.comments(&task.id).unwrap().len(), 2);
+    assert!(s.undo().unwrap());
+    assert_eq!(s.comment(&reply.id).unwrap().body, edited.body);
+    assert_eq!(s.comments(&task.id).unwrap().len(), 3);
+    assert_eq!(s.task(&task.id).unwrap().status, Status::NeedsAction);
+    assert_eq!(s.open_task_counts().unwrap().get(&event.id), Some(&1));
+}
+
+#[test]
+fn a_local_person_shared_to_a_second_workspace_is_mentioned_renamed_and_deleted_then_undo_brings_back_the_assignments(
+) {
+    let mut s = Store::open_in_memory().unwrap();
+    let venue = s.create_workspace(None, "t2rb8ulk").unwrap();
+    let print = s.create_workspace(None, "h7jm4xcw").unwrap();
+    let me = s.create_person("s1qz9wno", true).unwrap();
+    let helper = s.create_local_person("g4ve8kpy", &venue.id).unwrap();
+    s.share_person(&helper.id, &print.id).unwrap();
+
+    let at_venue = s
+        .create_task(
+            Some(&venue.id),
+            &TaskDraft {
+                title: "どこで生れたか".into(),
+                assignee_ids: vec![me.id.clone(), helper.id.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let at_print = s
+        .create_task(
+            Some(&print.id),
+            &TaskDraft {
+                title: "名前はまだ無い".into(),
+                assignee_ids: vec![helper.id.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mention = s
+        .add_comment(&at_print.id, Some(&me.id), "@g4ve8kpy 薄暗いじめじめした所")
+        .unwrap();
+    assert_eq!(mention.mentions, [helper.id.clone()]);
+
+    let by_helper = TaskFilter {
+        assignee_id: Some(helper.id.clone()),
+        ..Default::default()
+    };
+    let helper_tasks = |s: &Store| {
+        let mut ids: Vec<String> = [&venue.id, &print.id]
+            .into_iter()
+            .flat_map(|w| s.tasks(w, &by_helper).unwrap())
+            .map(|t| t.id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    let mut both = vec![at_venue.id.clone(), at_print.id.clone()];
+    both.sort();
+    assert_eq!(helper_tasks(&s), both);
+    assert_eq!(s.people().unwrap().len(), 2);
+
+    s.update_person(&helper.id, "b5nx3hqa", "").unwrap();
+    let renamed = s
+        .people()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == helper.id)
+        .unwrap();
+    assert_eq!(renamed.name, "b5nx3hqa");
+    assert_eq!(renamed.workspace_ids.len(), 2);
+    let after_rename = s
+        .add_comment(
+            &at_venue.id,
+            Some(&me.id),
+            "@b5nx3hqa 何でも薄暗いじめじめした所",
+        )
+        .unwrap();
+    assert_eq!(after_rename.mentions, [helper.id.clone()]);
+    assert_eq!(
+        s.comments(&at_print.id).unwrap()[0].mentions,
+        [helper.id.clone()]
+    );
+
+    s.undo_mark().unwrap();
+    s.delete_person(&helper.id).unwrap();
+    assert_eq!(s.people().unwrap().len(), 1);
+    assert!(helper_tasks(&s).is_empty());
+    assert_eq!(s.task(&at_venue.id).unwrap().assignee_ids, [me.id.clone()]);
+
+    assert!(s.undo().unwrap());
+    assert_eq!(s.people().unwrap().len(), 2);
+    assert_eq!(s.task(&at_venue.id).unwrap().assignee_ids.len(), 2);
+    assert_eq!(helper_tasks(&s), both);
+    assert_eq!(
+        s.comments(&at_print.id).unwrap()[0].mentions,
+        [helper.id.clone()]
+    );
+}
+
+#[test]
+fn a_search_and_its_counts_follow_edits_completion_and_a_move_then_undo_brings_the_task_back() {
+    use malakt_core::view::{apply, counts, ListQuery, Tab};
+
+    let mut s = Store::open_in_memory().unwrap();
+    let work = s.create_workspace(None, "q2zk7wrm").unwrap();
+    let other = s.create_workspace(None, "x8lp0dse").unwrap();
+    let me = s.create_person("m9vt3fah", true).unwrap();
+    let t1 = s
+        .create_task(
+            Some(&work.id),
+            &TaskDraft {
+                title: "吾輩は猫である".into(),
+                assignee_ids: vec![me.id.clone()],
+                categories: vec!["p4cx1ld8".into()],
+                due: Some("2026-12-24".into()),
+                priority: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let t2 = s
+        .create_task(
+            Some(&work.id),
+            &TaskDraft {
+                title: "名前はまだ無い".into(),
+                categories: vec!["p4cx1ld8".into()],
+                due: Some("2026-12-30".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let t3 = s
+        .create_task(Some(&work.id), &draft("どこで生れたか"))
+        .unwrap();
+
+    let me_id = Some(me.id.as_str());
+    let run = |s: &Store, query: &ListQuery| {
+        let tasks = s.listed_tasks(&work.id).unwrap();
+        let hits: Vec<String> = apply(&tasks[..], query, me_id)
+            .into_iter()
+            .map(|i| tasks[i].title.clone())
+            .collect();
+        (hits, counts(&tasks[..], me_id))
+    };
+    let by_category = ListQuery {
+        category: Some("p4cx1ld8".into()),
+        ..Default::default()
+    };
+    let neko = ListQuery {
+        q: "猫".into(),
+        ..Default::default()
+    };
+    let closed_neko = ListQuery {
+        tab: Tab::Closed,
+        q: "猫".into(),
+        ..Default::default()
+    };
+
+    let (hits, open) = run(&s, &by_category);
+    assert_eq!(hits, ["吾輩は猫である", "名前はまだ無い"]);
+    assert_eq!((open.open, open.closed), (3, 0));
+    assert_eq!(run(&s, &neko).0, ["吾輩は猫である"]);
+
+    s.set_task_status(&t1.id, Status::Completed).unwrap();
+    assert!(run(&s, &neko).0.is_empty());
+    assert_eq!(run(&s, &closed_neko).0, ["吾輩は猫である"]);
+    let (_, open) = run(&s, &by_category);
+    assert_eq!((open.open, open.closed), (2, 1));
+    assert_eq!(s.listed_open_counts().unwrap().get(&work.id), Some(&2));
+
+    s.update_task(
+        &t3.id,
+        &TaskDraft {
+            title: "ニャーニャー泣いていた".into(),
+            ..TaskDraft::from(&s.task(&t3.id).unwrap())
+        },
+    )
+    .unwrap();
+    let (hits, _) = run(
+        &s,
+        &ListQuery {
+            q: "ニャー".into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(hits, ["ニャーニャー泣いていた"]);
+
+    s.undo_mark().unwrap();
+    s.move_task(&t2.id, Some(&other.id)).unwrap();
+    let (hits, open) = run(&s, &by_category);
+    assert!(hits.is_empty());
+    assert_eq!((open.open, open.closed), (1, 1));
+    assert_eq!(s.listed_open_counts().unwrap().get(&other.id), Some(&1));
+    assert_eq!(s.listed_open_counts().unwrap().get(&work.id), Some(&1));
+
+    assert!(s.undo().unwrap());
+    let (hits, open) = run(&s, &by_category);
+    assert_eq!(hits, ["名前はまだ無い"]);
+    assert_eq!((open.open, open.closed), (2, 1));
+    assert_eq!(
+        s.task(&t2.id).unwrap().workspace_id.as_deref(),
+        Some(work.id.as_str())
+    );
+    assert!(s.listed_tasks(&other.id).unwrap().is_empty());
+}
+
+#[test]
+fn a_replaced_schedule_file_reaches_only_the_rounds_after_the_change_and_survives_an_archive() {
+    use malakt_core::repeat::Rule;
+
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "b4tn0vhe").unwrap();
+    let rule = Rule::daily("2026-11-27");
+    let daily = s
+        .create_schedule(
+            Some(&ws.id),
+            "ニャーニャー泣いていた",
+            Some(&rule),
+            "2026-11-27 12:00",
+        )
+        .unwrap();
+    let first_file = s
+        .add_schedule_file(&daily.id, "q7xk2mvp.txt", b"abc")
+        .unwrap();
+
+    let round_one = s.sweep_schedules("2026-11-28 00:00").unwrap();
+    assert_eq!(round_one.len(), 1);
+    let first_attached = s.attachments(&round_one[0]).unwrap();
+    assert_eq!(first_attached.len(), 1);
+    assert_eq!(first_attached[0].name, "q7xk2mvp.txt");
+    assert_eq!(s.attachment_data(&first_attached[0].id).unwrap(), b"abc");
+
+    s.undo_mark().unwrap();
+    s.delete_schedule_file(&first_file.id).unwrap();
+    let second_file = s
+        .add_schedule_file(&daily.id, "w3rc9yfa.txt", b"defg")
+        .unwrap();
+    assert_eq!(
+        s.schedule_files(&daily.id).unwrap(),
+        vec![second_file.clone()]
+    );
+
+    let round_two = s.sweep_schedules("2026-11-29 00:00").unwrap();
+    assert_eq!(round_two.len(), 1);
+    let second_attached = s.attachments(&round_two[0]).unwrap();
+    assert_eq!(second_attached.len(), 1);
+    assert_eq!(second_attached[0].name, "w3rc9yfa.txt");
+    assert_eq!(s.attachment_data(&second_attached[0].id).unwrap(), b"defg");
+    assert_eq!(s.attachments(&round_one[0]).unwrap(), first_attached);
+
+    let mut zip = Cursor::new(Vec::new());
+    archive::export(&s, &mut zip).unwrap();
+    let mut moved = Store::open_in_memory().unwrap();
+    zip.set_position(0);
+    archive::import(&mut moved, &mut zip).unwrap();
+    assert_eq!(
+        moved.schedule_files(&daily.id).unwrap(),
+        vec![second_file.clone()]
+    );
+    assert_eq!(moved.attachments(&round_two[0]).unwrap(), second_attached);
+    assert_eq!(moved.attachments(&round_one[0]).unwrap(), first_attached);
+}
+
+#[test]
+fn workspace_skills_follow_disabling_a_move_and_an_archive_round_trip() {
+    let mut s = Store::open_in_memory().unwrap();
+    let event = s.create_workspace(None, "e5hs1gqd").unwrap();
+    let venue = s.create_workspace(Some(&event.id), "o2ka8wzt").unwrap();
+    let other = s.create_workspace(None, "u6yd3rbm").unwrap();
+    let outer = s
+        .create_ai_skill(Some(&event.id), "k3fj9xts", "吾輩は猫である")
+        .unwrap();
+    let inner = s
+        .create_ai_skill(Some(&venue.id), "l8bq2nme", "名前はまだ無い")
+        .unwrap();
+
+    let names = |s: &Store| -> Vec<(String, String)> {
+        s.ai_skills_in(&venue.id)
+            .unwrap()
+            .into_iter()
+            .map(|(place, skill)| (place, skill.name))
+            .collect()
+    };
+    assert_eq!(
+        names(&s),
+        [
+            ("e5hs1gqd".to_owned(), "k3fj9xts".to_owned()),
+            ("o2ka8wzt".to_owned(), "l8bq2nme".to_owned())
+        ]
+    );
+
+    s.update_ai_skill(
+        &outer.id,
+        &malakt_core::skills::SkillPatch {
+            enabled: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(names(&s), [("o2ka8wzt".to_owned(), "l8bq2nme".to_owned())]);
+
+    s.undo_mark().unwrap();
+    s.move_workspace(&venue.id, Some(&other.id)).unwrap();
+    assert_eq!(names(&s), [("o2ka8wzt".to_owned(), "l8bq2nme".to_owned())]);
+    assert_eq!(s.ai_skills_in(&venue.id).unwrap()[0].0, "o2ka8wzt");
+    assert!(s
+        .workspace_path(&venue.id)
+        .unwrap()
+        .iter()
+        .all(|w| w.id != event.id));
+
+    let mut zip = Cursor::new(Vec::new());
+    archive::export(&s, &mut zip).unwrap();
+    let mut moved = Store::open_in_memory().unwrap();
+    zip.set_position(0);
+    archive::import(&mut moved, &mut zip).unwrap();
+    assert_eq!(
+        moved.ai_skills_in(&venue.id).unwrap(),
+        s.ai_skills_in(&venue.id).unwrap()
+    );
+    assert_eq!(
+        moved.ai_skills(Some(&event.id)).unwrap(),
+        s.ai_skills(Some(&event.id)).unwrap()
+    );
+    assert!(!moved.ai_skills(Some(&event.id)).unwrap()[0].enabled);
+
+    s.undo_mark().unwrap();
+    s.delete_ai_skill(&inner.id).unwrap();
+    assert!(names(&s).is_empty());
+    assert!(s.undo().unwrap());
+    assert_eq!(names(&s), [("o2ka8wzt".to_owned(), "l8bq2nme".to_owned())]);
+}
+
+#[test]
+fn a_repeating_task_with_its_own_alerts_fires_its_next_round_a_week_later_and_the_moved_round_keeps_them(
+) {
+    use malakt_core::alert::TaskAlerts;
+    use malakt_core::repeat::Rule;
+
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "c9ls4xoa").unwrap();
+    let other = s.create_workspace(None, "j1tw6rmz").unwrap();
+    let mut d = draft("薄暗いじめじめした所");
+    d.due = Some("2026-12-24 18:00".into());
+    let round = s.create_task(Some(&ws.id), &d).unwrap();
+    s.set_task_alerts(&TaskAlerts {
+        task_id: round.id.clone(),
+        timed: Some(vec![0, 60]),
+        date: None,
+    })
+    .unwrap();
+    let first_fires = s.task_fire_times(&round.id, round.due.as_deref()).unwrap();
+    assert_eq!(first_fires.len(), 2);
+    assert_eq!(first_fires[1] - first_fires[0], 3600);
+
+    s.set_repeat(
+        &round.id,
+        Some(&Rule::weekly("2026-12-24")),
+        "2026-12-20 12:00",
+    )
+    .unwrap();
+    let made = s.sweep_repeats("2026-12-31 00:00").unwrap();
+    assert_eq!(made.len(), 1);
+    let next = s.task(&made[0]).unwrap();
+    let next_fires = s.task_fire_times(&next.id, next.due.as_deref()).unwrap();
+    assert_eq!(next_fires.len(), 2);
+    assert_eq!(
+        next_fires.iter().map(|t| t - 7 * 86400).collect::<Vec<_>>(),
+        first_fires
+    );
+
+    s.undo_mark().unwrap();
+    s.move_task(&next.id, Some(&other.id)).unwrap();
+    assert_eq!(
+        s.task_fire_times(&next.id, next.due.as_deref()).unwrap(),
+        next_fires
+    );
+
+    let at_first = s.sweep_due_alerts(first_fires[0]).unwrap();
+    assert_eq!(at_first.made, 1);
+    assert_eq!(at_first.next, Some(first_fires[1]));
+    let at_second = s.sweep_due_alerts(first_fires[1]).unwrap();
+    assert_eq!(at_second.made, 1);
+    let moved_first = s.sweep_due_alerts(next_fires[0]).unwrap();
+    assert_eq!(moved_first.made, 1);
+    assert_eq!(moved_first.next, Some(next_fires[1]));
+    let moved_second = s.sweep_due_alerts(next_fires[1]).unwrap();
+    assert_eq!(moved_second.made, 1);
+    assert_eq!(moved_second.next, None);
+}
+
+#[test]
+fn estimate_totals_follow_a_completion_a_move_and_a_task_becoming_a_subtask_then_undo() {
+    use malakt_core::timing::{stats, Basis, Item, Stats};
+
+    const HOUR_MS: i64 = 3_600_000;
+    let mut s = Store::open_in_memory().unwrap();
+    let event = s.create_workspace(None, "t8wq5ja0").unwrap();
+    let venue = s.create_workspace(Some(&event.id), "m3rv7fdx").unwrap();
+    let print = s.create_workspace(None, "h6xn2sek").unwrap();
+    let long = s
+        .create_task(
+            Some(&venue.id),
+            &TaskDraft {
+                title: "吾輩は猫である".into(),
+                estimate: malakt_core::estimate::parse("27:00"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let short = s
+        .create_task(
+            Some(&event.id),
+            &TaskDraft {
+                title: "名前はまだ無い".into(),
+                estimate: malakt_core::estimate::parse("1:30"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let plain = s
+        .create_task(Some(&event.id), &draft("どこで生れたか"))
+        .unwrap();
+
+    let summary = |s: &Store| -> (Stats, usize) {
+        let filter = TaskFilter {
+            include_descendants: true,
+            ..Default::default()
+        };
+        let tasks: Vec<_> = [&event.id, &print.id]
+            .into_iter()
+            .flat_map(|w| s.tasks(w, &filter).unwrap())
+            .collect();
+        let items: Vec<Item> = tasks
+            .iter()
+            .map(|task| Item {
+                task,
+                basis: Basis::STANDARD,
+            })
+            .collect();
+        (
+            stats(&items, None, malakt_core::model::now_ms(), None),
+            tasks.len(),
+        )
+    };
+
+    assert_eq!(long.estimate.map(|e| e.total_ms()), Some(27 * HOUR_MS));
+    let (before, count) = summary(&s);
+    assert_eq!(count, 3);
+    assert_eq!((before.done, before.estimated), (0, 0));
+    assert_eq!((before.open, before.open_estimated), (3, 2));
+    assert_eq!(before.open_estimate_ms, 27 * HOUR_MS + 5_400_000);
+
+    s.set_task_status(&short.id, Status::Completed).unwrap();
+    let (done, _) = summary(&s);
+    assert_eq!((done.done, done.estimated), (1, 1));
+    assert_eq!(done.estimated_ms, 5_400_000);
+    assert_eq!((done.open, done.open_estimated), (2, 1));
+    assert_eq!(done.open_estimate_ms, 27 * HOUR_MS);
+
+    s.undo_mark().unwrap();
+    s.move_task(&long.id, Some(&print.id)).unwrap();
+    let (moved, count) = summary(&s);
+    assert_eq!(count, 3);
+    assert_eq!((moved.done, moved.estimated), (1, 1));
+    assert_eq!(moved.estimated_ms, 5_400_000);
+    assert_eq!((moved.open, moved.open_estimated), (2, 1));
+    assert_eq!(moved.open_estimate_ms, 27 * HOUR_MS);
+
+    s.undo_mark().unwrap();
+    let mut nested_draft = TaskDraft::from(&s.task(&plain.id).unwrap());
+    nested_draft.parent_id = Some(short.id.clone());
+    nested_draft.estimate = malakt_core::estimate::parse("336:00");
+    s.update_task(&plain.id, &nested_draft).unwrap();
+    let (nested, count) = summary(&s);
+    assert_eq!(count, 3);
+    assert_eq!((nested.done, nested.estimated), (1, 1));
+    assert_eq!(nested.estimated_ms, 5_400_000);
+    assert_eq!((nested.open, nested.open_estimated), (2, 2));
+    assert_eq!(nested.open_estimate_ms, 27 * HOUR_MS + 336 * HOUR_MS);
+
+    assert!(s.undo().unwrap());
+    let (restored, _) = summary(&s);
+    assert_eq!((restored.done, restored.estimated), (1, 1));
+    assert_eq!((restored.open, restored.open_estimated), (2, 1));
+    assert_eq!(s.task(&plain.id).unwrap().parent_id, None);
+}

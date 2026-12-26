@@ -1,8 +1,13 @@
+mod common;
+
+use common::service::{talking, web, Talking};
 use malakt_core::{chats, Store};
 use malakt_mobile::account::RESPONSES_URL;
+use malakt_mobile::Client;
 use malakt_mobile::{ask, conversation, request};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 type Values = BTreeMap<String, String>;
@@ -375,4 +380,64 @@ fn a_gemini_compatible_server_is_asked_and_answered_in_its_own_form() {
         "吾輩は猫である。"
     );
     assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
+}
+
+#[test]
+fn a_bot_makes_a_task_the_phone_fixes_it_and_the_next_message_reads_the_fix() {
+    let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let log = sent.clone();
+    let mut talk = talking(move |body| {
+        log.lock().unwrap().push(body["messages"].clone());
+        let last = body["messages"].as_array().unwrap().last().unwrap().clone();
+        if last["role"] == "tool" {
+            return json!("書生という人間");
+        }
+        let said = last["content"].as_str().unwrap_or_default();
+        if said.contains("名前はまだ無い。") {
+            json!([{"tool":"list_tasks","args":{}}])
+        } else {
+            json!([{"tool":"create_task","args":{"title":"吾輩は猫である。"}}])
+        }
+    });
+    let run = talk.sent();
+    let first = run.join().unwrap();
+    assert!(first["failed"].is_null(), "{first}");
+    let path = talk.dir.path().join("h2m9xw");
+    let task = talk.s.all_tasks().unwrap();
+    assert_eq!(task.len(), 1);
+    assert_eq!(task[0].title, "吾輩は猫である。");
+    let task_id = task[0].id.clone();
+    let mut phone = Client::open(&path).unwrap();
+    let edit = json!({"op":"act","act":"title","id":task_id,"text":"8d4hgf"});
+    let edited: Value = serde_json::from_str(&phone.call(&edit.to_string())).unwrap();
+    assert!(edited.get("error").is_none(), "{edited}");
+    drop(phone);
+
+    let mut values = talk.values.clone();
+    values.insert("message".into(), "名前はまだ無い。".into());
+    let chat = malakt_mobile::conversation(&talk.s, &talk.bot, Some(&talk.id)).unwrap();
+    let next = ask(&mut talk.s, chat, values, &web()).unwrap();
+    assert_eq!(
+        next["history"][next["history"].as_array().unwrap().len() - 1]["t"],
+        "書生という人間"
+    );
+    let seen_fix = sent.lock().unwrap().iter().any(|messages| {
+        messages.as_array().unwrap().iter().any(|m| {
+            m["role"] == "tool" && m["content"].as_str().unwrap_or_default().contains("8d4hgf")
+        })
+    });
+    assert!(seen_fix);
+
+    let history = next["history"].clone();
+    let Talking {
+        dir, s, bot, id, ..
+    } = talk;
+    drop(s);
+    let s = Store::open(dir.path().join("h2m9xw")).unwrap();
+    assert_eq!(
+        malakt_mobile::conversation(&s, &bot, Some(&id)).unwrap()["history"],
+        history
+    );
+    let kept = s.all_tasks().unwrap();
+    assert_eq!((kept.len(), kept[0].title.as_str()), (1, "8d4hgf"));
 }

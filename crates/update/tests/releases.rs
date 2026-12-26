@@ -107,6 +107,7 @@ fn release_server(version: &str, archive: &str, data: Vec<u8>, sums: Option<Stri
     Source {
         latest: format!("{base}/latest"),
         downloads,
+        os: None,
     }
 }
 
@@ -218,11 +219,42 @@ fn the_same_or_an_older_release_is_ignored() {
 }
 
 #[test]
+fn a_release_that_needs_a_newer_os_is_left_alone() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let assets = [LINUX, "SHA256SUMS", "minimum-os"].map(
+        |name| serde_json::json!({ "name": name, "browser_download_url": format!("{base}/{name}") }),
+    );
+    let json = serde_json::json!({ "tag_name": "v0.2.0", "assets": assets });
+    serve_on(
+        listener,
+        HashMap::from([
+            ("/latest".to_owned(), json.to_string().into_bytes()),
+            (
+                "/minimum-os".to_owned(),
+                b"linux-x86_64 2.43\nmacos-aarch64 27.3.1\n".to_vec(),
+            ),
+        ]),
+    );
+    let on = |os: &str| {
+        let source = Source {
+            latest: format!("{base}/latest"),
+            downloads: format!("{base}/"),
+            os: Some(os.into()),
+        };
+        latest(&source, "0.1.0", "linux-x86_64").unwrap()
+    };
+    assert_eq!(on("2.42"), None);
+    assert_eq!(on("2.43").unwrap().version, "0.2.0");
+}
+
+#[test]
 fn no_release_yet_is_not_an_error() {
     let base = serve(HashMap::new());
     let source = Source {
         latest: format!("{base}/latest"),
         downloads: format!("{base}/download/"),
+        os: None,
     };
     assert_eq!(latest(&source, "0.1.0", "linux-x86_64"), Ok(None));
 }
@@ -237,6 +269,7 @@ fn being_offline_is_quiet() {
     let source = Source {
         latest: format!("http://127.0.0.1:{port}/latest"),
         downloads: format!("http://127.0.0.1:{port}/download/"),
+        os: None,
     };
     assert!(matches!(
         latest(&source, "0.1.0", "linux-x86_64"),
@@ -255,6 +288,7 @@ fn drafts_prereleases_and_files_from_elsewhere_are_ignored() {
         let source = Source {
             latest: format!("{base}/latest"),
             downloads: "https://releases.example/download/".into(),
+            os: None,
         };
         latest(&source, "0.1.0", "linux-x86_64").unwrap()
     };

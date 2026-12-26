@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+use crate::os::{runs, MINIMUM};
 use crate::{lock, newer, staged, write_ready, Error, Release, Source, Staged};
 
 const SUMS: &str = "SHA256SUMS";
@@ -92,6 +93,19 @@ pub fn latest(source: &Source, current: &str, platform: &str) -> Result<Option<R
             .filter(|url| url.starts_with(&source.downloads))
             .map(str::to_owned)
     };
+    if let Some(url) = url_of(MINIMUM) {
+        let (status, minimums) = text(&url)?;
+        if !(200..300).contains(&status) {
+            return Err(Error::Offline(say!(
+                "{url} が {status} を返しました",
+                url,
+                status
+            )));
+        }
+        if !runs(&minimums, platform, source.os.as_deref()) {
+            return Ok(None);
+        }
+    }
     Ok(match (url_of(&archive), url_of(SUMS)) {
         (Some(archive_url), Some(sums_url)) => Some(Release {
             version: version.to_owned(),

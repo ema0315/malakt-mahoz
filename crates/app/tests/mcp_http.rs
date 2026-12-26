@@ -359,3 +359,295 @@ fn a_taken_port_is_refused_soon_after_closing_another() {
     );
     assert!(started.elapsed() < Duration::from_secs(3));
 }
+
+#[test]
+fn a_key_renamed_limited_or_revoked_takes_effect_on_the_next_call_of_the_same_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut app = Store::open(&path).unwrap();
+    let http = Http::start(path.clone(), 0).unwrap();
+    let port = http.port();
+    let (_, headers, _) = post(
+        port,
+        "",
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18",
+                           "clientInfo": {"name": "q7xk2mvp", "version": "1"}}}),
+    );
+    let session = format!(
+        "Mcp-Session-Id: {}\r\n",
+        header(&headers, "mcp-session-id").unwrap()
+    );
+    let rule = app.keyless_rules().unwrap().remove(0);
+    app.remove_keyless_rule(&rule.id).unwrap();
+    let reader = app.issue_access_key("q7xk2mvp", true, false).unwrap();
+    let writer = app.issue_access_key("r3ntb9zs", false, false).unwrap();
+    let as_key = |secret: &str| format!("{session}Authorization: Bearer {secret}\r\n");
+    let reader_auth = as_key(&reader.secret);
+    let writer_auth = as_key(&writer.secret);
+    let text_of = |body: &str| -> (bool, String) {
+        let reply: Value = serde_json::from_str(body).unwrap();
+        (
+            reply["result"]["isError"].as_bool().unwrap(),
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        )
+    };
+
+    let (code, _, body) = post(
+        port,
+        &reader_auth,
+        &call("create_task", json!({"title": "x"})),
+    );
+    let (is_error, text) = text_of(&body);
+    assert_eq!(code, 200);
+    assert!(is_error);
+    assert!(
+        text.contains("q7xk2mvp") && text.contains("読み取りのみ"),
+        "{text}"
+    );
+    let (_, _, body) = post(port, &reader_auth, &call("list_tasks", json!({})));
+    assert!(!text_of(&body).0, "{body}");
+
+    let (_, _, body) = post(
+        port,
+        &writer_auth,
+        &call("create_task", json!({"title": "x"})),
+    );
+    assert!(!text_of(&body).0, "{body}");
+    assert_eq!(
+        app.tasks(malakt_core::Scope::All, &Default::default())
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let patch = malakt_core::access::KeyPatch {
+        name: Some("a9kd2wq5".to_owned()),
+        read_only: Some(true),
+        ..Default::default()
+    };
+    app.update_access_key(&writer.key.id, &patch).unwrap();
+    let (_, _, body) = post(
+        port,
+        &writer_auth,
+        &call("create_task", json!({"title": "y"})),
+    );
+    let (is_error, text) = text_of(&body);
+    assert!(is_error);
+    assert!(
+        text.contains("a9kd2wq5") && text.contains("読み取りのみ"),
+        "{text}"
+    );
+    assert_eq!(
+        app.tasks(malakt_core::Scope::All, &Default::default())
+            .unwrap()
+            .len(),
+        1
+    );
+
+    app.revoke_access_key(&writer.key.id).unwrap();
+    let (code, _, body) = post(port, &writer_auth, &call("list_tasks", json!({})));
+    assert_eq!(code, 200);
+    assert_eq!(
+        text_of(&body),
+        (true, malakt_mahoz::mcp::BAD_KEY.to_owned())
+    );
+    let (_, _, body) = post(
+        port,
+        &reader_auth,
+        &call("list_tasks", json!({"include_done": true})),
+    );
+    assert!(!text_of(&body).0, "{body}");
+    drop(http);
+}
+
+#[test]
+fn an_agent_writes_a_task_and_artifact_and_the_app_edits_them_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut app = Store::open(&path).unwrap();
+    app.ensure_self().unwrap();
+    let mine = app.create_workspace(None, "q7xk2mvp").unwrap();
+    let other = app.create_workspace(None, "r3ntb9zs").unwrap();
+    let elsewhere = app
+        .create_task(Some(&other.id), &malakt_core::TaskDraft::titled("a9kd2wq5"))
+        .unwrap();
+    let rule = app.keyless_rules().unwrap().remove(0);
+    app.remove_keyless_rule(&rule.id).unwrap();
+    let issued = app.issue_access_key("e5hz1ufn", false, false).unwrap();
+    let http = Http::start(path.clone(), 0).unwrap();
+    let port = http.port();
+    let (_, headers, _) = post(
+        port,
+        "",
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18",
+                           "clientInfo": {"name": "e5hz1ufn", "version": "1"}}}),
+    );
+    let auth = format!(
+        "Mcp-Session-Id: {}\r\nAuthorization: Bearer {}\r\n",
+        header(&headers, "mcp-session-id").unwrap(),
+        issued.secret
+    );
+    let result = |body: &str| -> Value {
+        let reply: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(reply["result"]["isError"], false, "{body}");
+        serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call(
+            "create_task",
+            json!({"title": "y7ms2cpk", "workspace_id": mine.id, "status": "in_process"}),
+        ),
+    );
+    let task = result(&body)["id"].as_str().unwrap().to_owned();
+    post(
+        port,
+        &auth,
+        &call(
+            "add_comment",
+            json!({"task_id": task, "body": "吾輩は猫である"}),
+        ),
+    );
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call("list_tasks", json!({"workspace_id": other.id})),
+    );
+    let listed = result(&body);
+    assert_eq!(listed["total"], 1, "{listed}");
+    assert_eq!(listed["tasks"][0]["id"], elsewhere.id.as_str());
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call("update_task", json!({"id": task, "status": "completed"})),
+    );
+    assert_eq!(result(&body)["status"], "completed");
+
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call(
+            "create_artifact",
+            json!({"title": "b4qw8rtz", "kind": "markdown", "content": "# 名前はまだ無い", "task_id": task}),
+        ),
+    );
+    let page = result(&body)["id"].as_str().unwrap().to_owned();
+    app.update_artifact(
+        &page,
+        &malakt_core::artifact::Patch {
+            body: Some("# 書生という人間".to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call(
+            "update_artifact",
+            json!({"id": page, "content": "# 煮て食うという話"}),
+        ),
+    );
+    assert_eq!(result(&body)["id"], page.as_str());
+    let (_, _, body) = post(port, &auth, &call("get_artifact", json!({"id": page})));
+    assert_eq!(result(&body)["content"], "# 煮て食うという話");
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call("list_artifact_versions", json!({"id": page})),
+    );
+    let versions = result(&body);
+    assert_eq!(versions.as_array().unwrap().len(), 3, "{versions}");
+    assert_eq!(versions[0]["n"], 3);
+    assert_eq!(versions[0]["latest"], true);
+    assert_eq!(versions[0]["by"], "e5hz1ufn");
+    assert_eq!(
+        app.artifact(&page).unwrap().task_id.as_deref(),
+        Some(task.as_str())
+    );
+    assert_eq!(
+        app.comments(&task).unwrap()[0].actor,
+        malakt_core::Actor::agent("e5hz1ufn")
+    );
+    drop(http);
+}
+
+#[test]
+fn undo_in_the_app_takes_back_only_the_apps_own_changes_after_an_agent_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut app = Store::open(&path).unwrap();
+    app.ensure_self().unwrap();
+    let rule = app.keyless_rules().unwrap().remove(0);
+    app.remove_keyless_rule(&rule.id).unwrap();
+    let issued = app.issue_access_key("n6zjh3kc", false, false).unwrap();
+    app.create_task(None, &malakt_core::TaskDraft::titled("吾輩は猫である"))
+        .unwrap();
+    app.undo_mark().unwrap();
+    let http = Http::start(path.clone(), 0).unwrap();
+    let port = http.port();
+    let (_, headers, _) = post(
+        port,
+        "",
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18",
+                           "clientInfo": {"name": "n6zjh3kc", "version": "1"}}}),
+    );
+    let auth = format!(
+        "Mcp-Session-Id: {}\r\nAuthorization: Bearer {}\r\n",
+        header(&headers, "mcp-session-id").unwrap(),
+        issued.secret
+    );
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call("create_task", json!({"title": "名前はまだ無い"})),
+    );
+    let reply: Value = serde_json::from_str(&body).unwrap();
+    let agent_task =
+        serde_json::from_str::<Value>(reply["result"]["content"][0]["text"].as_str().unwrap())
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    post(
+        port,
+        &auth,
+        &call(
+            "add_comment",
+            json!({"task_id": agent_task, "body": "書生という人間"}),
+        ),
+    );
+    app.create_task(None, &malakt_core::TaskDraft::titled("煮て食うという話"))
+        .unwrap();
+    app.undo_mark().unwrap();
+
+    let titles = |app: &Store| -> Vec<String> {
+        let mut titles: Vec<String> = app
+            .tasks(malakt_core::Scope::All, &Default::default())
+            .unwrap()
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        titles.sort();
+        titles
+    };
+    assert_eq!(
+        titles(&app),
+        vec!["名前はまだ無い", "吾輩は猫である", "煮て食うという話"]
+    );
+    assert!(app.undo().unwrap());
+    assert_eq!(titles(&app), vec!["名前はまだ無い", "吾輩は猫である"]);
+    assert_eq!(app.comments(&agent_task).unwrap()[0].body, "書生という人間");
+    assert!(app.undo().unwrap());
+    assert_eq!(titles(&app), vec!["名前はまだ無い"]);
+    assert_eq!(app.comments(&agent_task).unwrap()[0].body, "書生という人間");
+    drop(http);
+}
