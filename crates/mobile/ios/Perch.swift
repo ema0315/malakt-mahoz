@@ -30,6 +30,8 @@ enum Glide {
     private var sizes: NSKeyValueObservation?
     private var pinned = false
     private var snapped = false
+    private var fell = Date.distantPast
+    private var stood: CGFloat = 0
     private var rest: Task<Void, Never>?
     private(set) var lifts = 0
     private(set) var touches = 0
@@ -128,8 +130,10 @@ enum Glide {
     }
 
     private func returnToEnd() {
-        guard pinned, snapped, held == nil, let page, !page.isTracking, left(page) > s(6) else { return }
-        put(page, end(page))
+        guard pinned, snapped, held == nil, Date().timeIntervalSince(fell) < 0.3, let page, !page.isTracking else { return }
+        let goal = min(stood, end(page))
+        if page.contentOffset.y < goal - 0.5 { put(page, goal) }
+        if link == nil { glide() }
     }
 
     private func followed() {
@@ -137,6 +141,8 @@ enum Glide {
         let before = last.y
         if !moving, Glide.snapped(from: before, to: page.contentOffset.y, top: -page.adjustedContentInset.top) {
             snapped = true
+            fell = Date()
+            stood = before
             last = page.contentOffset
             high = page.contentSize.height
             return returnToEnd()
@@ -146,6 +152,7 @@ enum Glide {
         }
         if !moving, page.contentSize.height == high, page.contentOffset.y < before - 1, left(page) > s(6) {
             lifts += 1
+            snapped = false
             lifted = Date()
             halt()
         }
