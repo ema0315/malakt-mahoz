@@ -16,6 +16,7 @@ pub const USAGE: &str = mark!(
   malakt-mahoz task <ID>                         タスク 1 件と、コメント、サブタスク
   malakt-mahoz call <ツール> [<引数の JSON>]        MCP と同じツールを 1 回呼ぶ
   malakt-mahoz api                               ツールの一覧（JSON）を出す
+  malakt-mahoz language <コード> <名前> <フォルダー>  表示言語のプラグインを作る
   malakt-mahoz api tsp <フォルダー>                API の定義（TypeSpec）を書き出す
   malakt-mahoz redeem <チケット> --message <本文>   完了チケットを引き換えて、完了報告を書く
   malakt-mahoz redeem <チケット> --message-file <ファイル>
@@ -137,6 +138,25 @@ fn execute(
             [sub, dir] if sub == "tsp" => write_api_files(std::path::Path::new(dir), out),
             [sub] if sub == "tsp" => Err(usage(say!("書き出すフォルダーを指定してください"))),
             [other, ..] => Err(Failure::Usage(say!("知らない指定です: {other}", other))),
+        },
+        "language" => match rest {
+            [code, name, dir] => {
+                let files =
+                    malakt_plugins::languages::started(code, name).map_err(Failure::Usage)?;
+                let dir = std::path::Path::new(dir).join(format!("language-{code}"));
+                if let Some(parent) = dir.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::create_dir(&dir)?;
+                for (file, text) in files {
+                    std::fs::write(dir.join(file), text)?;
+                }
+                writeln!(out, "{}", dir.display())?;
+                Ok(())
+            }
+            _ => Err(Failure::Usage(
+                say!("言語のコード、名前、フォルダーを指定してください").into(),
+            )),
         },
         "workspaces" | "people" | "tasks" | "task" | "call" => {
             let (tool, tool_args) = tool_call(command, rest)?;
@@ -518,6 +538,23 @@ mod tests {
         assert_eq!(code, 2, "{err}");
         let (code, _, _) = call(&path, &["api", "other"]);
         assert_eq!(code, 2);
+    }
+
+    #[test]
+    fn a_language_plugin_is_started_and_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let target = dir.path().join("plugins");
+        let args = ["language", "fr", "Q7xk2mvp", target.to_str().unwrap()];
+        assert_eq!(call(&path, &args).0, 0);
+        let words = target.join("language-fr/words.tsv");
+        assert!(std::fs::read_to_string(&words)
+            .unwrap()
+            .contains("一覧\tList\t\n"));
+        std::fs::write(&words, "").unwrap();
+        assert_eq!(call(&path, &args).0, 1);
+        assert_eq!(std::fs::read_to_string(&words).unwrap(), "");
+        assert_eq!(call(&path, &args[..3]).0, 2);
     }
 
     #[test]

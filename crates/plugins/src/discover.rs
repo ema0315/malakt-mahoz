@@ -1,4 +1,5 @@
 use malakt_words::say;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -66,6 +67,8 @@ pub struct Found {
     pub shadowed: Vec<PathBuf>,
     pub bundled: Option<&'static [u8]>,
 }
+
+const MAX_TOML: u64 = 32 * 1024 * 1024;
 
 pub const BUNDLED: &str = "bundled";
 
@@ -187,8 +190,13 @@ pub type Assets = std::collections::BTreeMap<String, std::sync::Arc<[u8]>>;
 
 fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
     let path = dir.join(manifest::FILE);
-    let text = std::fs::read(&path)
+    let mut text = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|file| file.take(MAX_TOML + 1).read_to_end(&mut text))
         .map_err(|e| say!("{name} を読めませんでした: {e}", name = manifest::FILE, e))?;
+    if text.len() as u64 > MAX_TOML {
+        return Err(say!("素材が大きすぎます").into());
+    }
     let source = String::from_utf8(text.clone())
         .map_err(|_| say!("{name} が UTF-8 ではありません", name = manifest::FILE))?;
     let manifest = Manifest::parse(&source)
@@ -198,7 +206,7 @@ fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
         let mut budget = 32 * 1024 * 1024;
         let mut hasher = Sha256::new();
         hasher.update(b"resources");
-        for item in manifest.styles.iter().chain(&manifest.sounds) {
+        for item in manifest.materials() {
             if item.file.is_empty() || assets.contains_key(&item.file) {
                 continue;
             }
@@ -212,7 +220,10 @@ fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
                     file = item.file
                 ));
             }
-            let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", item.file))?;
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .and_then(|file| file.take(budget + 1).read_to_end(&mut bytes))
+                .map_err(|e| format!("{}: {e}", item.file))?;
             budget = budget
                 .checked_sub(bytes.len() as u64)
                 .ok_or(say!("素材が大きすぎます"))?;
@@ -220,6 +231,7 @@ fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
             hasher.update(&bytes);
             assets.insert(item.file.clone(), bytes.into());
         }
+        crate::languages::read(&manifest, &assets)?;
         return Ok((manifest, hash(&text, &hasher.finalize()), assets));
     }
     let wasm = std::fs::read(dir.join(&manifest.wasm))

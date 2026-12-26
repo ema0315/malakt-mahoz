@@ -64,7 +64,7 @@ fn main() {
             key,
             || {
                 let store = malakt_core::Store::open(&path)?;
-                malakt_core::settings::speak(&store, malakt_words::os_locale().as_deref());
+                malakt_plugins::languages::speak_own(&store, malakt_words::os_locale().as_deref());
                 Ok(store)
             },
             &mut std::io::stdin().lock(),

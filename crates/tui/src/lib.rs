@@ -16,7 +16,7 @@ use std::path::Path;
 
 pub use app::Msg;
 use malakt_core::act::{self, Act};
-use malakt_core::{home, settings, Store};
+use malakt_core::{home, Store};
 pub use wire::replaced_whole;
 
 fn usage() -> &'static str {
@@ -48,7 +48,7 @@ fn add(db: &Path, words: &[String]) -> Result<(), String> {
     }
     let text = |e: malakt_core::Error| e.to_string();
     let mut store = Store::open(db).map_err(text)?;
-    settings::speak(&store, malakt_words::os_locale().as_deref());
+    malakt_plugins::languages::speak_own(&store, malakt_words::os_locale().as_deref());
     let scope = match place {
         Some(name) => {
             store
@@ -76,7 +76,7 @@ fn add(db: &Path, words: &[String]) -> Result<(), String> {
 fn prefix(db: &Path, name: Option<&String>) -> Result<(), String> {
     let text = |e: malakt_core::Error| e.to_string();
     let mut store = Store::open(db).map_err(text)?;
-    settings::speak(&store, malakt_words::os_locale().as_deref());
+    malakt_plugins::languages::speak_own(&store, malakt_words::os_locale().as_deref());
     if let Some(name) = name {
         let head = head::Head::named(name)?;
         act::from_outside(&mut store, |s| {
@@ -92,13 +92,14 @@ fn prefix(db: &Path, name: Option<&String>) -> Result<(), String> {
 fn speak(db: &Path) {
     let locale = malakt_words::os_locale();
     match db.exists().then(|| Store::open(db)) {
-        Some(Ok(store)) => settings::speak(&store, locale.as_deref()),
+        Some(Ok(store)) => malakt_plugins::languages::speak_own(&store, locale.as_deref()),
         _ => malakt_words::show(malakt_words::choose(
             None,
             locale.as_deref(),
+            &[],
             malakt_words::ENGLISH_IS_OPEN,
         )),
-    }
+    };
 }
 
 pub fn main() {

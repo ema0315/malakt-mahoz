@@ -1,0 +1,12 @@
+言語のコードを確認してください	Check the language code
+言語の名前を確認してください	Check the language name
+翻訳のファイルが大きすぎます	The translation file is too large
+タブで区切った 3 列にしてください	Use 3 columns separated by tabs
+見えない文字か制御文字があります	It has an invisible or control character
+波括弧の中の名前が元の文と違います	The names in braces do not match the source text
+元の文にないリンクか記号があります	It has a link or symbol that is not in the source text
+訳が長すぎます	The translation is too long
+{file} がありません	{file} is missing
+{file} の {line} 行目: {why}	{file}, line {line}: {why}
+表示言語「{title}」	Display language "{title}"
+言語のコード、名前、フォルダーを指定してください	Specify the language code, name and folder

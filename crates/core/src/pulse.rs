@@ -3,7 +3,7 @@ use crate::notice::{AlertBasis, Sweep};
 use crate::repeat::AiJob;
 use crate::routine::{Next, Routine};
 use crate::{Changes, Error, Id, Result, Store};
-use malakt_words::{lang, mark, say, tell, Lang};
+use malakt_words::{mark, say, shown, tell, Lang, Shown};
 
 pub const EXPIRE_EVERY: i64 = 60 * 60;
 
@@ -18,10 +18,15 @@ pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と
 const IN_ENGLISH: &str = "返事は英語で書いてください。";
 
 pub fn in_shown_language(message: String) -> String {
-    match lang() {
-        Lang::Ja => message,
-        Lang::En => format!("{}\n\n{IN_ENGLISH}", message.trim_end()),
-    }
+    let asked = match shown() {
+        Shown::BuiltIn(Lang::Ja) => return message,
+        Shown::BuiltIn(Lang::En) => IN_ENGLISH.to_owned(),
+        Shown::Added(tongue) => format!(
+            "返事は、言語コード {} の言語で書いてください。",
+            tongue.code
+        ),
+    };
+    format!("{}\n\n{asked}", message.trim_end())
 }
 
 pub fn check_in_message() -> String {

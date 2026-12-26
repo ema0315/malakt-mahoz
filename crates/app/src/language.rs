@@ -1,6 +1,6 @@
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::*;
-use malakt_core::settings::{self, LANGUAGE};
+use malakt_core::settings::LANGUAGE;
 use malakt_words::tell;
 
 use crate::db;
@@ -83,18 +83,21 @@ pub fn choose(code: Option<&str>, cx: &mut App) -> malakt_core::Result<()> {
 }
 
 fn follow(cx: &mut App) {
-    let before = malakt_words::lang();
     let store = &db::shared(cx).read(cx).store;
-    settings::speak(store, malakt_words::os_locale().as_deref());
+    let locale = malakt_words::os_locale();
+    let changed = malakt_plugins::languages::speak_own(store, locale.as_deref());
     let saved = chosen(cx);
     cx.global_mut::<Hints>().saved = saved;
-    if malakt_words::lang() != before {
-        gpui_kit::component::set_locale(malakt_words::lang().code());
+    if changed {
+        gpui_kit::component::set_locale(malakt_words::shown().code());
         retell(cx);
     }
 }
 
 pub fn retell(cx: &mut App) {
+    if !cx.has_global::<Hints>() {
+        return;
+    }
     crate::show_menus(cx);
     crate::app_look::retitle_all(cx);
     let hints = std::mem::take(&mut cx.global_mut::<Hints>().all);

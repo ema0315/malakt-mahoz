@@ -77,7 +77,7 @@ fn selected_file(root: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
 
 pub fn from_folder(root: &Path) -> Result<Vec<u8>> {
     use std::io::Write;
-    let raw = selected_file(root, FILE, 128 * 1024)?;
+    let raw = selected_file(root, FILE, MAX)?;
     let manifest = parse(&raw)?;
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opt =
@@ -100,8 +100,8 @@ fn parts(manifest: &Manifest) -> Vec<String> {
     if !manifest.is_pack() {
         return vec![manifest.wasm.clone()];
     }
-    let items = manifest.styles.iter().chain(&manifest.sounds);
-    let files = items
+    let files = manifest
+        .materials()
         .map(|item| item.file.clone())
         .filter(|f| !f.is_empty());
     let files: std::collections::BTreeSet<String> = files.collect();
@@ -124,7 +124,7 @@ fn package(data: &[u8]) -> Result<(Manifest, Files)> {
         .find(|name| *name == FILE || name.ends_with("/plugin.toml"))
         .context(say!("plugin.toml がありません"))?
         .to_string();
-    let toml = read(zip.by_name(&entry)?, 128 * 1024)?;
+    let toml = read(zip.by_name(&entry)?, MAX)?;
     let manifest = parse(&toml)?;
     let root = entry.trim_end_matches(FILE);
     let mut files = vec![(FILE.to_owned(), toml)];
@@ -141,6 +141,9 @@ fn package(data: &[u8]) -> Result<(Manifest, Files)> {
         );
         files.push((name, data));
     }
+    let assets = files.iter();
+    let assets = assets.map(|(name, data)| (name.clone(), data.as_slice().into()));
+    malakt_plugins::languages::read(&manifest, &assets.collect()).map_err(Error::msg)?;
     Ok((manifest, files))
 }
 
@@ -162,6 +165,11 @@ fn plugins(s: &Store) -> Result<Plugins> {
     let bundled = bundled.map_err(Error::msg)?;
     let plugins = shelf::load_own(s, folder(s), vec![bundled]);
     plugins.opened().map_err(Error::msg)
+}
+
+pub fn speak(s: &Store, locale: Option<&str>, open: bool) -> Result<bool> {
+    let plugins = plugins(s)?;
+    Ok(malakt_plugins::languages::speak(s, &plugins, locale, open))
 }
 
 fn change(s: &mut Store, change: ShelfChange) -> Result<()> {
@@ -294,7 +302,7 @@ pub fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
     match command {
         "list" => {}
         "module_path" => {
-            let manifest = parse(&selected_file(Path::new(get("path")), FILE, 128 * 1024)?)?;
+            let manifest = parse(&selected_file(Path::new(get("path")), FILE, MAX)?)?;
             return Ok(json!({"files":parts(&manifest)}));
         }
         "install" => {
