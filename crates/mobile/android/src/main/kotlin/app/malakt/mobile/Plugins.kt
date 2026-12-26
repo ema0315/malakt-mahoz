@@ -83,7 +83,9 @@ fun Plugins(m: Mobile) {
         val reply = m.send(native("plugin", "command" to command, "values" to json(*values)), target)
         if (m.locked || m.profile != target) return
         catalog = reply
-        if (command != "list") m.load()
+        if (command == "list") return
+        Words.load(m.getApplication())
+        m.load()
     }
     val folder = rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
         if (uri != null) run { m.stagedPlugin(context, uri) { change("install", "path" to it.absolutePath) } }
@@ -206,6 +208,7 @@ fun Mobile.askPlugin(id: String) = run {
     approvePlugin(row) {
         run {
             send(native("plugin", "command" to "enable", "values" to json("id" to id)))
+            Words.load(getApplication())
             load()
         }
     }

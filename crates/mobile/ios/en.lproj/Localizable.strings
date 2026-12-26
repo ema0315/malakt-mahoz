@@ -1,0 +1,4 @@
+"bot に送る" = "Send to a bot";
+"bot に文を送り、返事を受け取ります。" = "Sends text to a bot and gets the reply.";
+"文" = "Text";
+"${bot} に ${text} を送る" = "Send ${text} to ${bot}";

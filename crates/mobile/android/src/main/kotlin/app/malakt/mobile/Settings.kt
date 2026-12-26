@@ -54,7 +54,7 @@ private val PAGES_WIDE get() = u(760)
 private const val SETTLE = 3_000L
 private val unnamed = setOf("themes", "layouts", "people", "keys", "plugins")
 private val roomed = setOf(
-    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",
+    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "Density", "Feel", "Cards", "Float", "Language", "AppNameShown", "AppName", "AppIcon",
     "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
     "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
 )
@@ -143,6 +143,7 @@ private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boole
     if (mirrored && row.text("look") in fromPc) return true
     return when (row.text("look")) {
         "lock_now" -> lockEnabled
+        "language" -> Words.languages.isNotEmpty()
         "caught" -> caught
         "custom" -> kind == "custom"
         "server" -> kind == "local"
@@ -159,12 +160,18 @@ private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boole
     }
 }
 
+private fun spoken(row: JSONObject): JSONObject {
+    if (row.text("look") != "language") return row
+    val system = json("id" to "", "name" to tr("システムに合わせる"))
+    return row.with("look" to "chips", "value" to Words.chosen, "choices" to listOf(system) + Words.languages)
+}
+
 private fun Mobile.pagesOf(shown: JSONObject, seat: Seat, caught: Boolean): List<JSONObject> {
     val served = seat.served()
     stamp
     return shown.rows("pages").mapNotNull { page ->
         val sections = page.rows("sections").mapNotNull { section ->
-            section.rows("rows").mapNotNull { seated(it, served) }.filter { fits(it, served, caught) }.takeIf { it.isNotEmpty() }?.let { section.with("rows" to it) }
+            section.rows("rows").mapNotNull { seated(it, served) }.filter { fits(it, served, caught) }.map(::spoken).takeIf { it.isNotEmpty() }?.let { section.with("rows" to it) }
         }
         if (sections.isEmpty()) null else page.with("sections" to sections)
     }
@@ -284,6 +291,7 @@ private fun Mobile.backOf(row: JSONObject): (() -> Unit)? {
 }
 
 fun Mobile.put(row: JSONObject, value: Any?, then: (JSONObject) -> Unit = {}) {
+    if (row.text("id") == "Language") return speak(value as? String ?: "")
     val put = row.obj("put")
     act("put", "kind" to put.text("kind"), "id" to put.text("id"), "key" to row.text("field").ifEmpty { row.text("id") }, "value" to value) { done ->
         if ("/" in put.text("id")) askMind(put.text("id"))

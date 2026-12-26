@@ -1,0 +1,8 @@
+"NSAppleMusicUsageDescription" = "Play music and skip songs from the music button in Pomodoro.";
+"NSCalendarsUsageDescription" = "Match the calendar you choose with your tasks and keep them in sync.";
+"NSCalendarsFullAccessUsageDescription" = "Match the calendar you choose with your tasks and keep them in sync.";
+"NSRemindersUsageDescription" = "Match the list you choose with your tasks and keep them in sync.";
+"NSRemindersFullAccessUsageDescription" = "Match the list you choose with your tasks and keep them in sync.";
+"NSFaceIDUsageDescription" = "Unlock the profiles on this device.";
+"NSCameraUsageDescription" = "Scan the QR code shown in the settings of a PC to add the PC.";
+"NSLocalNetworkUsageDescription" = "Sync workspaces, tasks and bots directly with the devices you choose.";

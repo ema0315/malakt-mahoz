@@ -1,11 +1,26 @@
 import Foundation
 
 enum Words {
+    private static let key = "language"
     private static var english: [String: String] = [:]
+    private(set) static var lang = "ja"
+    private(set) static var languages: [Record] = []
+    static var chosen: String { UserDefaults.standard.string(forKey: key) ?? "" }
 
     static func load() {
-        let asked: Record = ["speak": Locale.preferredLanguages.first ?? ""]
-        english = (try? Rust.call("", asked))?.map("words") ?? [:]
+        let current = UserDefaults.standard.string(forKey: "current") ?? "data"
+        let profile = Folder.documents.appendingPathComponent("\(current).sqlite3").path
+        var asked: Record = ["speak": Locale.preferredLanguages.first ?? "", "profile": profile]
+        if !chosen.isEmpty { asked["chosen"] = chosen }
+        let said = (try? Rust.call("", asked)) ?? [:]
+        english = said.map("words")
+        lang = said.text("lang")
+        languages = said.rows("languages")
+    }
+
+    static func choose(_ code: String) {
+        if code.isEmpty { UserDefaults.standard.removeObject(forKey: key) } else { UserDefaults.standard.set(code, forKey: key) }
+        load()
     }
 
     static func told(_ ja: String, _ of: String) -> String {

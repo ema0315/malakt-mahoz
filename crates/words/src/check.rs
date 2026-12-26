@@ -357,3 +357,34 @@ fn a_text_inside_a_blank_of_a_phone_is_read_too() {
         assert!(found[1].translated() && found[2].translated());
     }
 }
+
+#[test]
+fn what_ios_shows_for_the_app_has_an_english_text() {
+    let ios = root().join("crates/mobile/ios");
+    let told = |name: &str| fs::read_to_string(ios.join("en.lproj").join(name)).unwrap();
+    let keys = |text: &str| -> BTreeSet<String> {
+        text.lines()
+            .filter_map(|line| line.strip_prefix('"')?.split_once("\" = \""))
+            .filter(|(_, en)| en.ends_with("\";") && en.len() > 2)
+            .map(|(key, _)| key.to_owned())
+            .collect()
+    };
+    let plist = fs::read_to_string(ios.join("Info.plist")).unwrap();
+    let asked: BTreeSet<String> = plist
+        .split("<key>")
+        .filter_map(|rest| rest.split_once("</key>"))
+        .map(|(key, _)| key.to_owned())
+        .filter(|key| key.ends_with("UsageDescription"))
+        .collect();
+    assert_eq!(asked, keys(&told("InfoPlist.strings")));
+    let shortcut: BTreeSet<String> = KEPT
+        .iter()
+        .flat_map(|(_, kept)| pairs(kept))
+        .filter(|(file, _)| *file == "crates/mobile/ios/Shortcut.swift")
+        .map(|(_, text)| {
+            text.replacen('\u{fffc}', "${bot}", 1)
+                .replacen('\u{fffc}', "${text}", 1)
+        })
+        .collect();
+    assert_eq!(shortcut, keys(&told("Localizable.strings")));
+}
