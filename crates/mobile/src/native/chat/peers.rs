@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::{
     collections::BTreeSet,
     path::Path,
@@ -210,7 +211,10 @@ impl Peers {
         let from = now_ms();
         let (path, job) = {
             let s = held(store);
-            let path = s.path().ok_or("プロファイルを開いてください")?.to_owned();
+            let path = s
+                .path()
+                .ok_or(say!("プロファイルを開いてください"))?
+                .to_owned();
             let job = self.job(&s, turn, args).map_err(|why| why.to_string())?;
             (path, job)
         };
@@ -226,7 +230,9 @@ impl Peers {
                     Ok(ended) => break ended,
                     Err(mpsc::RecvTimeoutError::Timeout) if !turn.going() => job.stop(),
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break Err(anyhow!(STOPPED)),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        break Err(anyhow!(malakt_words::tell(STOPPED)))
+                    }
                 }
             }
         });

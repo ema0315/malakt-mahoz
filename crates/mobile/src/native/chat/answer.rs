@@ -5,6 +5,7 @@ use malakt_core::{
     botcall::{called_by, not_for_me, Reach, NOT_FOR_ME},
     Actor, Comment, NewComment, Store, Task,
 };
+use malakt_words::say;
 use serde_json::{json, Value};
 
 pub(super) const READS: &str = "reads";
@@ -72,9 +73,9 @@ pub(in crate::native) fn answer(
     let call = called_by(s, &said)?
         .into_iter()
         .find(|c| c.bot == bot)
-        .context("この bot に向けたコメントではありません")?;
+        .context(say!("この bot に向けたコメントではありません"))?;
     let named = call.reach == Reach::Named;
-    let title = format!("「{}」のコメント", task.title);
+    let title = say!("「{title}」のコメント", title = task.title);
     let mut rows = chats::index(s)?.chats.into_iter();
     let chat = rows
         .find(|c| c.comment.as_ref() == Some(&task.id) && c.bot.as_deref() == Some(bot))
@@ -90,21 +91,32 @@ pub(in crate::native) fn answer(
         .find(|row| matches!(row["k"].as_str(), Some("assistant" | "error" | "notice")));
     let reply = last
         .and_then(|row| row["t"].as_str())
-        .context("会話に bot の返事がありません。会話を開き直してください")?
+        .context(say!(
+            "会話に bot の返事がありません。会話を開き直してください"
+        ))?
         .to_owned();
     let failed = last.is_some_and(|row| row["k"] != "assistant");
     if !named && not_for_me(&reply) {
         return Ok(json!({"bot":actor.name}));
     }
+    let (name, title) = (&actor.name, &task.title);
     let told = if failed {
-        "答えられませんでした"
+        say!(
+            "{bot} が「{title}」のコメントに答えられませんでした",
+            bot = name,
+            title
+        )
     } else {
-        "答えました"
+        say!(
+            "{bot} が「{title}」のコメントに答えました",
+            bot = name,
+            title
+        )
     };
     let chat = ended["id"].as_str().unwrap_or_default();
     let excerpt = reply.split_whitespace().collect::<Vec<_>>().join(" ");
     s.add_bot_comment_notice(
-        &format!("{} が「{}」のコメントに{told}", actor.name, task.title),
+        &told,
         &excerpt,
         chat,
         &format!("comment:{chat}:{comment}"),

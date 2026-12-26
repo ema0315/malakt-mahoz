@@ -6,6 +6,7 @@ use malakt_ai::{
     view_args::{arrange_columns, columns_json},
 };
 use malakt_core::{bots::BotPatch, columns, glyph, icon, Store};
+use malakt_words::say;
 use serde_json::{json, Value};
 
 use crate::native::{appearance_form, change_settings};
@@ -120,9 +121,9 @@ pub(super) fn write_definitions() -> Vec<Value> {
 
 pub(super) fn label(s: &Store, name: &str, args: &Value) -> String {
     match name {
-        "gh" => format!(
-            "コマンドを実行: {}",
-            crate::gh::line(args).unwrap_or_default()
+        "gh" => say!(
+            "コマンドを実行: {command}",
+            command = crate::gh::line(args).unwrap_or_default()
         ),
         _ => app_summary::summary(name, args)
             .or_else(|| crate::plugins::tool_label(s, name))
