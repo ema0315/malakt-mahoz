@@ -420,7 +420,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
     val value = row.text("value")
     val reset: @Composable () -> Unit = {
         val back = m.backOf(row)
-        if (back != null) Reset { back() } else if (id in roomed) Spacer(Modifier.size(TOUCH))
+        if (back != null) Reset { back() } else if (id in roomed) Spacer(Modifier.size(TOUCH, if (row.text("look") == "chips" && id !in folded) 0.dp else TOUCH))
     }
     when (row.text("look")) {
         "chips" -> if (id in folded) Kept(reset) {

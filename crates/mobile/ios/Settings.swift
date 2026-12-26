@@ -719,9 +719,10 @@ private struct Kept<Content: View>: View {
 private struct Back: View {
     @ObservedObject var m: Mobile
     let row: Record
+    var high = TOUCH
 
     var body: some View {
-        if let back = m.backOf(row) { Reset(run: back) } else if roomed.contains(row.selfID) { Color.clear.frame(width: TOUCH, height: TOUCH) }
+        if let back = m.backOf(row) { Reset(run: back) } else if roomed.contains(row.selfID) { Color.clear.frame(width: TOUCH, height: high) }
     }
 }
 
@@ -898,7 +899,7 @@ private struct Picks: View {
                     m.put(row, many ? turned(chosen, own) : own)
                 }
             }
-            if kept { Back(m: m, row: row) }
+            if kept { Back(m: m, row: row, high: 0) }
         }
     }
 
