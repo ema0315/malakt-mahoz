@@ -1357,7 +1357,7 @@ fn two_phone_tasks_moved_to_another_workspace_sync_to_the_pc_and_a_pc_due_change
 }
 
 #[test]
-fn a_phone_move_that_hits_a_task_another_phone_deleted_moves_nothing_and_the_rest_moves_after() {
+fn a_phone_move_that_hits_a_task_another_phone_deleted_moves_the_rest() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("m4tz8yqe");
     let mut phone = Client::open(&path).unwrap();
@@ -1388,25 +1388,12 @@ fn a_phone_move_that_hits_a_task_another_phone_deleted_moves_nothing_and_the_res
         &mut other_phone,
         json!({"act":"delete_tasks","ids":[second.clone()]}),
     );
-    let refused: Value = serde_json::from_str(
-        &phone.call(
-            &json!({"op":"act","act":"move","ids":[first.clone(), second.clone(), third.clone()],"workspace":other})
-                .to_string(),
-        ),
-    )
-    .unwrap();
-    assert!(refused.get("error").is_some(), "{refused}");
-    assert_eq!(
-        listed(&mut phone, json!({"scope":other})),
-        Vec::<String>::new()
+    act(
+        &mut phone,
+        json!({"act":"move","ids":[first.clone(), second.clone(), third.clone()],"workspace":other}),
     );
     let mut both = vec![first.clone(), third.clone()];
     both.sort();
-    assert_eq!(listed(&mut phone, json!({"scope":space})), both);
-    act(
-        &mut phone,
-        json!({"act":"move","ids":[first.clone(), third.clone()],"workspace":other}),
-    );
     assert_eq!(listed(&mut phone, json!({"scope":other})), both);
     assert_eq!(
         listed(&mut phone, json!({"scope":space})),

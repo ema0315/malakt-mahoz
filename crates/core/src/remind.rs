@@ -105,6 +105,34 @@ impl Store {
         Ok(links)
     }
 
+    pub fn take_reminder_turns(&mut self, outcome: &mut Outcome) -> (bool, Vec<String>) {
+        let turns: Vec<(Id, bool)> = (outcome.completed.iter().map(|id| (id.clone(), true)))
+            .chain(outcome.reopened.iter().map(|id| (id.clone(), false)))
+            .collect();
+        let mut changed = false;
+        let mut errors = Vec::new();
+        for (id, done) in turns {
+            let status = if done {
+                Status::Completed
+            } else {
+                Status::NeedsAction
+            };
+            match self.acting(crate::Actor::Reminders, |s| s.set_task_status(&id, status)) {
+                Ok(_) => changed = true,
+                Err(crate::Error::NotFound(_)) => {}
+                Err(error) => {
+                    errors.push(error.to_string());
+                    for link in &mut outcome.links {
+                        if link.kind == Kind::Item && link.key == id {
+                            link.done = !done;
+                        }
+                    }
+                }
+            }
+        }
+        (changed, errors)
+    }
+
     pub fn replace_reminder_links(&mut self, links: &[Link]) -> Result<()> {
         let tx = crate::store::writing(&mut self.conn)?;
         tx.execute("DELETE FROM reminder_links", [])?;
@@ -141,19 +169,51 @@ mod tests {
     }
 
     fn run(store: &mut Store, os: &mut Memory) -> Outcome {
-        let out = sync(
+        let (out, errors) = try_run(store, os);
+        assert!(errors.is_empty());
+        out
+    }
+
+    fn try_run(store: &mut Store, os: &mut Memory) -> (Outcome, Vec<String>) {
+        let mut out = sync(
             os,
             &store.reminder_snapshot().unwrap(),
             &store.reminder_links().unwrap(),
         );
+        let (_, errors) = store.take_reminder_turns(&mut out);
         store.replace_reminder_links(&out.links).unwrap();
-        for id in &out.completed {
-            store.set_task_status(id, Status::Completed).unwrap();
+        (out, errors)
+    }
+
+    #[test]
+    fn a_turn_the_app_could_not_save_stays_in_reminders_and_is_taken_next_time() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut os = Memory::default();
+        let task = store.create_task(None, &draft("q7xk2mvp", None)).unwrap();
+        run(&mut store, &mut os);
+        for (done, status) in [(true, Status::Completed), (false, Status::NeedsAction)] {
+            let before = store.task(&task.id).unwrap().status;
+            os.set_done("q7xk2mvp", done);
+            store
+                .conn
+                .execute_batch(
+                    "CREATE TEMP TRIGGER refuse_saves BEFORE UPDATE ON main.tasks \
+                     BEGIN SELECT RAISE(ABORT, 'z3pk'); END;",
+                )
+                .unwrap();
+            for _ in 0..2 {
+                assert_eq!(try_run(&mut store, &mut os).1.len(), 1);
+                assert_eq!(os.find("q7xk2mvp").unwrap().done, done);
+                assert_eq!(store.task(&task.id).unwrap().status, before);
+            }
+            store
+                .conn
+                .execute_batch("DROP TRIGGER refuse_saves")
+                .unwrap();
+            run(&mut store, &mut os);
+            assert_eq!(os.find("q7xk2mvp").unwrap().done, done);
+            assert_eq!(store.task(&task.id).unwrap().status, status);
         }
-        for id in &out.reopened {
-            store.set_task_status(id, Status::NeedsAction).unwrap();
-        }
-        out
     }
 
     #[test]

@@ -324,7 +324,7 @@ impl Store {
             |r| r.get(0),
         )?;
         if !exists {
-            return Err(Error::NotFound(say!("タスク {id}", id = alerts.task_id)));
+            return Err(self.missing_task(&alerts.task_id));
         }
         save(&self.conn, &alerts)
     }

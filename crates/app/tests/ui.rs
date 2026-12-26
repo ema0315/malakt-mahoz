@@ -4553,7 +4553,7 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
 
     let place = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| {
-            ["cards-switch", "float-switch", "nav-home"].map(|id| window.find(id).bounds())
+            ["cards-switch", "float-switch"].map(|id| window.find(id).bounds())
         })
         .unwrap()
     };
@@ -4571,13 +4571,31 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
         })
         .unwrap()
     };
+    let home_room = |cx: &mut TestAppContext, gap: f32| {
+        cx.update_window(window, |_, window, _| {
+            let side = window.find("sidebar").bounds();
+            let home = window.find("nav-home").bounds();
+            [
+                home.top() - side.top() - px(gap / 2.),
+                side.right() - home.right() - px(gap / 2.),
+                home.left() - side.left() - px(gap),
+            ]
+            .map(f32::from)
+        })
+        .unwrap()
+    };
     let flat = place(cx);
+    let flat_room = home_room(cx, 0.);
     let centers = bar_centers(cx);
     assert!(centers.iter().all(|y| *y == centers[0]), "{centers:?}");
     click(cx, window, "float-switch");
     assert_eq!(saved(cx, "panels.float").as_deref(), Some("1"));
     assert!(cx.update(|cx| theme::floating(cx)));
     assert_eq!(place(cx), flat);
+    let card_room = home_room(cx, 8. * malakt_mahoz::UI_SCALE);
+    for (card, flat) in card_room.into_iter().zip(flat_room) {
+        assert!(card >= flat - 0.5, "{card_room:?} {flat_room:?}");
+    }
     let centers = bar_centers(cx);
     assert!(centers.iter().all(|y| *y == centers[0]), "{centers:?}");
     click(cx, window, "float-switch");

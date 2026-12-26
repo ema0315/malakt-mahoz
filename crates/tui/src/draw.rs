@@ -13,7 +13,7 @@ use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Entry, Go, Pane, Place, Spot, TaskList, Typing, Unlock, OWN_SETTINGS, SETTINGS,
+    App, Cursor, Entry, Go, Pane, Place, Spot, TaskList, Typing, Unlock, OWN_SETTINGS, SETTINGS,
 };
 use crate::bot::{Chat, State};
 use crate::dots;
@@ -431,7 +431,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
     let mut rows = Vec::new();
     let mut spots = Vec::new();
     match app.panes.get(&id) {
-        Some(Pane::Pick { query, at }) => rows = pick(app, frame, padded, query, *at, on),
+        Some(Pane::Pick { query, cursor }) => rows = pick(app, frame, padded, query, cursor, on),
         Some(Pane::Tasks(list)) => rows = tasks(app, frame, padded, list, on),
         Some(Pane::Bot {
             chat,
@@ -487,19 +487,20 @@ fn pick(
     frame: &mut Frame,
     area: Rect,
     query: &Editor,
-    at: usize,
+    cursor: &Cursor<Go>,
     on: bool,
 ) -> Vec<(Rect, usize)> {
     let mut rows = Vec::new();
     let [top, list] = Split::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
     field(frame, top, query, say!("検索"), on);
     let choices = app.choices(&query.text());
-    let skip = (at + 1).saturating_sub(list.height as usize);
+    let chosen = cursor.on(&app.picks(&query.text()));
+    let skip = (chosen.unwrap_or(cursor.at) + 1).saturating_sub(list.height as usize);
     let shown = choices.into_iter().enumerate().skip(skip);
     for (y, (ix, (kind, name, _))) in shown.take(list.height as usize).enumerate() {
         let area = row(list, y as u16);
         rows.push((area, ix));
-        if ix == at {
+        if chosen == Some(ix) {
             frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
         }
         let pad = " ".repeat(11usize.saturating_sub(kind.width()));
@@ -599,14 +600,14 @@ fn tasks(
         Entry::Folder { .. } => 0,
     });
     let due_width = dues.max().unwrap_or(0);
-    let skip = (list.at + 2).saturating_sub(body.height as usize);
+    let skip = (list.at() + 2).saturating_sub(body.height as usize);
     for (y, (ix, entry)) in list.rows.iter().enumerate().skip(skip).enumerate() {
         let area = row(body, y as u16 + 1);
         if area.height == 0 {
             break;
         }
         rows.push((area, ix));
-        if ix == list.at {
+        if list.chosen_row() == Some(ix) {
             let back = if on { CHOSEN } else { RAISED };
             frame.render_widget(Block::new().style(Style::new().bg(back)), area);
         }
@@ -1274,7 +1275,7 @@ mod tests {
         ];
         list.open = Some((task, Vec::new()));
         for (width, at, folder) in [(79, 0, true), (79, 1, false), (80, 0, true), (80, 1, true)] {
-            list.at = at;
+            list.choose(at);
             let backend = ratatui::backend::TestBackend::new(width, 20);
             let mut screen = ratatui::Terminal::new(backend).unwrap();
             screen

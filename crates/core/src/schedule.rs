@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::Actor;
 use crate::alert;
+use crate::lock::write_together;
 use crate::model::*;
 use crate::repeat::{clean_ai, date, ymd, Rule};
 use crate::store::{clean_draft, insert_task, record_created};
@@ -607,9 +608,8 @@ impl Store {
         self.undo_mark()?;
         let mut made = Vec::new();
         let mut errors = Vec::new();
-        for s in due {
-            let title = s.title.clone();
-            match self.run_schedule(s, now) {
+        for Schedule { id, title, .. } in due {
+            match write_together(self, |s| s.run_schedule(&id, now)) {
                 Ok(Some(id)) => made.push(id),
                 Ok(None) => {}
                 Err(e) => errors.push(say!("「{title}」: {e}", title, e)),
@@ -622,7 +622,17 @@ impl Store {
         Ok(made)
     }
 
-    fn run_schedule(&mut self, mut s: Schedule, now: &str) -> Result<Option<Id>> {
+    fn run_schedule(&mut self, id: &str, now: &str) -> Result<Option<Id>> {
+        let current = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT {COLUMNS} FROM schedules WHERE id = ?1 AND enabled = 1 AND next_at <= ?2"
+            ))?
+            .query_row(params![id, now], from_row)
+            .optional()?;
+        let Some(mut s) = current else {
+            return Ok(None);
+        };
         let rule = &s.rule;
         let Some(mut day) = date(date_of(&s.next_at)) else {
             return Err(Error::Invalid(say!(

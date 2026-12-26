@@ -388,6 +388,39 @@ mod tests {
     }
 
     #[test]
+    fn two_apps_beating_at_once_make_each_next_task_only_once() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("k3vz8wqd");
+        let (mut a, mut b) = (Store::open(&path).unwrap(), Store::open(&path).unwrap());
+        let task = a.create_task(None, &TaskDraft::titled("w4n9zt")).unwrap();
+        let start = "2026-11-30 12:00";
+        let daily = Rule::daily("2026-11-30");
+        a.set_repeat(&task.id, Some(&daily), start).unwrap();
+        a.create_schedule(None, "h8mk45", Some(&daily), start)
+            .unwrap();
+        let count = |s: &Store, title: &str| {
+            let tasks = s.tasks(crate::Scope::All, &crate::TaskFilter::default());
+            tasks.unwrap().iter().filter(|t| t.title == title).count()
+        };
+        for round in 1..=5 {
+            let now = format!("2026-12-0{round} 08:00");
+            let gate = &std::sync::Barrier::new(2);
+            let now = now.as_str();
+            std::thread::scope(|threads| {
+                for store in [&mut a, &mut b] {
+                    threads.spawn(move || {
+                        gate.wait();
+                        Pulse::default().beat(store, now, at(now)).unwrap();
+                    });
+                }
+            });
+            assert_eq!(count(&a, "w4n9zt"), 1 + round);
+            assert_eq!(count(&a, "h8mk45"), round);
+        }
+        assert_eq!(count(&b, "w4n9zt"), 6);
+    }
+
+    #[test]
     fn a_check_in_is_due_from_its_time_until_that_day_is_kept() {
         let mut s = Store::open_in_memory().unwrap();
         let bot = timed(&mut s, "09:00");

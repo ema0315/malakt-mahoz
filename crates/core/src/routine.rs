@@ -172,7 +172,7 @@ impl Store {
         }
         let bot_id = self.ai_bot_or_main(bot)?.id;
         if bot.is_some_and(|id| id != bot_id) {
-            return Err(Error::NotFound(format!("bot {}", bot.unwrap_or_default())));
+            return Err(self.missing_bot(bot.unwrap_or_default()));
         }
         let name = if name.trim().is_empty() {
             tell(NEW_NAME).to_owned()
