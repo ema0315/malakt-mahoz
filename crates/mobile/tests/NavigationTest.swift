@@ -1554,6 +1554,8 @@ private let turnLimit = 120
             check(Look.big == big, "room for letters at \(system)")
             check(abs(Look.rem / rem - 1.3) < 0.001, "gaps at \(system)")
             check(abs(Look.letters(Size.SM) / (Size.SM * rem) - system) < 0.001, "letters at \(system)")
+            check(badgeHeight(small: false, snug: false) >= Look.letters(0.75) * 1.25, "count inside its badge at \(system)")
+            check(badgeHeight(small: true, snug: true) == Look.rem * 1.125, "badge in the header at \(system)")
         }
         check(Look.letters(Size.XL) / Look.letters(Size.SM) < Size.XL / Size.SM, "headings grow less")
     }
@@ -2560,6 +2562,14 @@ private let turnLimit = 120
         m.openChat(main, chat)
         let other = m.window
         await wait("chat of the deleted bot in the other tab") { m.talk(main, other).gone }
+        m.addWindow(Place("bot", main))
+        m.openChat(main, chat)
+        let away = m.window
+        await wait("chat of the deleted bot in the third tab") { m.talk(main, away).gone }
+        m.openChat(next)
+        m.talk(next, away).send(first)
+        await wait("another chat in the third tab", 60) { !m.talk(next, away).running && said(m.talk(next, away), "bot").count == 1 }
+        let apart = m.talk(next, away).id
         m.select(0)
         await wait("first tab again") { button("bot-again") != nil }
         await enter("message", second)
@@ -2570,6 +2580,8 @@ private let turnLimit = 120
         await wait("chat of the chosen bot") { m.window.place.id == next && m.talk(next).id == chat && m.talk(next).form != nil && button("bot-again") == nil }
         check(m.drafts[m.talk(next).draft] == second, "draft in the chat of the chosen bot")
         await wait("chosen bot in the other tab") { other.place.id == next && m.talk(next, other).id == chat && !m.talk(next, other).gone }
+        check(!apart.isEmpty && apart != chat && m.talk(next, away).id == apart && away.place.id == next, "other chat still in the third tab")
+        m.closeWindow(2)
         m.closeWindow(1)
         await tap("送信")
         await wait("answer of the chosen bot", 60) { !m.talk(next).running && said(m.talk(next), "bot").count == 2 }
@@ -2696,6 +2708,24 @@ private let turnLimit = 120
             small = orb
         }
         await capture("buttons-largest")
+        for (room, orbs) in [(355, 4), (355, 3), (600, 4)] as [(CGFloat, Int)] {
+            let orb = orbThatFits(room, orbs: orbs, pill: 61, most: 64)
+            check(orb >= TOUCH && CGFloat(orbs) * (orb + u(4)) + 61 + Capped.words(orb) <= room, "buttons of \(orb) in \(room)")
+            check((orb == 64) == (room == 600 || orbs == 3), "buttons of \(orb) as large as chosen in \(room)")
+        }
+        m.resize(100)
+        m.settings("Display")
+        await seek("choice:ButtonSize:100")
+        m.resize(140)
+        await settle(0.5)
+        m.layers.clear()
+        await settle(0.5)
+        check(Buttons.chosen == 140, "size chosen elsewhere while the settings were open, not \(Buttons.chosen)")
+        m.settings("Display")
+        await seek("choice:ButtonSize:140")
+        m.layers.clear()
+        await settle(0.5)
+        check(Buttons.chosen == 140, "size after opening and closing the settings, not \(Buttons.chosen)")
         m.settings("Display")
         await tap("choice:ButtonSize:\(Buttons.standard)")
         check(Buttons.chosen == Buttons.standard && UserDefaults.standard.object(forKey: Buttons.key) == nil, "usual size of the buttons")

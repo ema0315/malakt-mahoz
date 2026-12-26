@@ -903,10 +903,16 @@ struct PriorityLabel: View {
     }
 }
 
+func badgeHeight(small: Bool, snug: Bool) -> CGFloat {
+    let size: CGFloat = small ? 0.6875 : 0.75
+    return max(rem(small ? 1.125 : 1.25), (snug ? rem(size) : letters(size)) * 1.25)
+}
+
 struct Count: View {
     let value: Int
     let small: Bool
     @Environment(\.look) private var look
+    @Environment(\.snug) private var snug
 
     init(_ value: Int, small: Bool = false) {
         self.value = value
@@ -916,7 +922,7 @@ struct Count: View {
     var body: some View {
         let _ = look
         if value > 0 {
-            let high = rem(small ? 1.125 : 1.25)
+            let high = badgeHeight(small: small, snug: snug)
             Txt(value > 99 ? "99+" : String(value), size: small ? 0.6875 : 0.75, color: C.dangerText, bold: true, lines: 1, leading: 1.25)
                 .padding(.horizontal, rem(small ? 0.25 : 0.375))
                 .frame(minWidth: high, minHeight: high, maxHeight: high)
