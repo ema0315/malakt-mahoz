@@ -140,6 +140,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val lists = mutableStateMapOf<String, Listed>()
     val unsaved = mutableStateMapOf<String, Connection>()
     val minds = mutableStateMapOf<String, Mindset>()
+    val catalog = derivedStateOf { offers() }
     val usual = derivedStateOf { placed(null) }
     val verdicts = ConcurrentHashMap<String, JSONObject>()
     val agentsHere = mutableStateMapOf<String, List<String>>()
@@ -317,9 +318,12 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         return call(signed(request, token), target)
     }
 
-    suspend fun read(ask: JSONObject): JSONObject = withContext(Dispatchers.Main.immediate) {
+    suspend fun read(ask: JSONObject, shown: JSONObject? = null): JSONObject = withContext(Dispatchers.Main.immediate) {
         reading++
-        try { call(ask, profile) } finally { reading-- }
+        try {
+            val next = call(ask, profile)
+            if (shown != null && withContext(Dispatchers.Default) { next.toString() == shown.toString() }) shown else next
+        } finally { reading-- }
     }
 
     fun run(block: suspend () -> Unit): Job = runUncounted {
@@ -466,7 +470,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val doors = app.packageManager
         val front = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
         val shown = doors.queryIntentActivities(front, 0).map { it.activityInfo.name }
-        val next = "app.malakt.mobile." + Look.data.text("homeIcon").ifEmpty { "Home" }
+        val next = "app.malakt.mobile." + Look.mark.text("homeIcon").ifEmpty { "Home" }
         val turn = { name: String, state: Int ->
             doors.setComponentEnabledSetting(ComponentName(app.packageName, name), state, PackageManager.DONT_KILL_APP)
         }
@@ -1007,6 +1011,12 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         change(key ?: UUID.randomUUID().toString(), if (key == null) tr("デフォルト") else profiles.text(key))
     }
 
+    fun addProfile(name: String) {
+        if (adding) return
+        adding = true
+        run { try { change(UUID.randomUUID().toString(), name) } finally { adding = false } }
+    }
+
     fun addProfile() {
         val names = profiles.keys().asSequence().map { profiles.text(it) }.toSet()
         val name = generateSequence(1) { it + 1 }.map { if (it == 1) tr("新しいプロファイル") else tr("新しいプロファイル {n}", "n" to it) }.first { it !in names }
@@ -1015,12 +1025,15 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     fun selectProfile(key: String, name: String = profiles.text(key)) = run { change(key, name) }
 
+    private var adding = false
+
     suspend fun change(key: String, name: String, proven: Boolean = false) {
         if (proven && mirrors(key)) reach(key)
         layers.blur()
         if (proven || !mirrors(key)) call(screen("base"), key)
         val look = runCatching { call(screen("look"), key) }.getOrNull()
         look?.let { prepareBackdrop(getApplication(), it) }
+        val words = Words.heard(getApplication(), key)
         keep()
         nameProfile(key, name)
         prefs.edit().putString("current", key).apply()
@@ -1034,7 +1047,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         following?.cancel()
         far = JSONObject()
         profile = key
-        Words.load(getApplication())
+        Words.take(words)
         Look.path = path
         Art.expire()
         lockEnabled = prefs.getBoolean("lock.$key", false)

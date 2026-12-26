@@ -479,6 +479,8 @@ private let turnLimit = 120
         }
         await wait("dark appearance") { window.traitCollection.userInterfaceStyle == .dark }
         await wait("first page", 30) { shows("プロファイル") && !m.shell.rows("bots").isEmpty }
+        await wait("keyboard loaded before the first field") { Keyboard.ready }
+        check(field("profile-name") == nil && UIResponder.writing == nil, "nothing to write after the keyboard was loaded")
     }
 
     private func profileAdded() async throws {
@@ -490,6 +492,28 @@ private let turnLimit = 120
         key = m.profile
         m.forgetProfile(left)
         await wait("dark appearance of a new profile") { window.traitCollection.userInterfaceStyle == .dark }
+    }
+
+    private func profileOnce() async throws {
+        let before = Set(m.profiles.keys)
+        m.addProfile("c7wq2n")
+        m.addProfile("c7wq2n")
+        await wait("profile added once") { m.profiles[m.profile] == "c7wq2n" && !m.shell.rows("bots").isEmpty }
+        await settle()
+        let made = Set(m.profiles.keys).subtracting(before)
+        check(made == [m.profile], "profiles added by two presses, \(made.count)")
+        for old in before.intersection([key]) { m.forgetProfile(old) }
+        key = m.profile
+    }
+
+    private func keyOnce() async throws {
+        m.settings("AccessKeys")
+        await seek("key-add")
+        let add = button("key-add")
+        add?.fire()
+        add?.fire()
+        await wait("name of the key issued once") { field("key-name-input")?.isFirstResponder == true }
+        check(await access("keys").count == 1, "keys issued by two presses")
     }
 
     private func lightTheme() async throws {
@@ -586,7 +610,7 @@ private let turnLimit = 120
 
     func tests() async throws -> [(String, @MainActor () async throws -> Void)] {
         var made: [(String, @MainActor () async throws -> Void)] = [
-            ("new profile", profileAdded), ("light theme", lightTheme), ("new workspace", spaceAdded), ("new bot", botAdded), ("new task", taskAdded), ("new comment", commentAdded),
+            ("new profile", profileAdded), ("profile added once", profileOnce), ("light theme", lightTheme), ("new workspace", spaceAdded), ("new bot", botAdded), ("new task", taskAdded), ("new comment", commentAdded),
             ("title kept by the close", titleKept), ("comment kept by the close", commentKept), ("long task", longTask), ("sought comment", soughtComment), ("bot by romaji", botByRomaji),
             ("unfinished text dropped", leftDropped), ("unfinished task", leftTask), ("unfinished workspace", leftSpace), ("unfinished links", leftLinks), ("open workspace deleted", openSpaceDeleted),
             ("new artifact", artifactAdded), ("written artifact", artifactWritten), ("artifact page", artifactShown), ("tone of an artifact", artifactTone), ("answer to an artifact", artifactAnswer),
@@ -622,7 +646,7 @@ private let turnLimit = 120
             ("settings pages", settingsPages), ("settings scroll", settingsScroll), ("settings search", settingsSearch),
             ("saved theme", themeSaved), ("scene", scenePage), ("text zoom", textZoom),
             ("smaller text", { [self] in try await zoomStep("縮小", "110") }), ("fonts", fonts), ("larger text", { [self] in try await zoomStep("拡大", "125") }),
-            ("key name", keyName), ("key name put back", keyNamePutBack), ("key hours", keyHours), ("key expiry", keyExpiry), ("key days", keyDays), ("key revoked", keyRevoked), ("keyless rule", keylessRule),
+            ("key name", keyName), ("key issued once", keyOnce), ("key name put back", keyNamePutBack), ("key hours", keyHours), ("key expiry", keyExpiry), ("key days", keyDays), ("key revoked", keyRevoked), ("keyless rule", keylessRule),
             ("changed key", keyChanged), ("keys to go", keyGoes),
             ("tab choices", tabChoices), ("new tab", tabNew), ("menu pull", tabPulls), ("tab name", tabNames), ("restored tabs", tabsRestored),
             ("short pull of a picked list", pullPicked), ("short pull", pullShort), ("pull back", pullBack), ("flick forward", pullFlick), ("flick cancels", pullCancelled),
@@ -1389,6 +1413,13 @@ private let turnLimit = 120
         try await m.load()
         check(m.shell.rows("workspaces").contains { $0.text("icon") == "squirrel" } && Art.kept("squirrel", 24) != nil, "icon drawn together with its workspace")
         try await act("delete_workspace", ["id": made])
+        try await m.load()
+        let drawn = Look.stamp
+        try await act("app_icon", ["icon": "star", "color": "teal"])
+        try await m.load()
+        check(Look.mark.text("appIcon") == "star" && Look.mark.text("homeIcon") == "home_star_teal", "icon of the app is read")
+        check(Look.stamp == drawn, "page is not drawn again for the icon of the app")
+        try await act("app_icon", ["icon": nil, "color": nil])
         try await m.load()
     }
 
@@ -4400,10 +4431,15 @@ private let turnLimit = 120
     }
 
     private func sight() async -> [String] {
+        let sections = (try? await m.read(screen("settings", ["q": ""])))?.rows("pages") ?? []
+        return meter.aside { seen(sections) }
+    }
+
+    private func seen(_ sections: [Record]) -> [String] {
         let all = views(window)
         let marks = all.compactMap { $0 as? TouchView }.map { "\($0.accessibilityIdentifier ?? "")|\($0.enabled)|\($0.accessibilityTraits.contains(.selected))|\(Int($0.bounds.width))" }
         let words = all.compactMap { ($0 as? UITextField)?.text ?? ($0 as? UITextView)?.text }
-        let kept = (try? await m.read(screen("settings", ["q": ""])))?.rows("pages").map { "\($0.rows("sections"))" } ?? []
+        let kept = sections.map { "\($0.rows("sections"))" }
         let state = ["\(m.layers.stack.count)", "\(m.layers.notice != nil)", "\(m.window.place)", "\(m.window.menu)", "\(window.rootViewController?.presentedViewController != nil)", "\(all.contains { $0.isFirstResponder })"]
         return marks + words + kept + state
     }

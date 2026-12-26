@@ -26,6 +26,7 @@ fun wrap(value: Any?): Any = when (value) {
 
 fun json(vararg entries: Pair<String, Any?>) = JSONObject().also { for ((key, value) in entries) it.put(key, wrap(value)) }
 fun JSONObject.with(vararg entries: Pair<String, Any?>) = JSONObject(toString()).also { for ((key, value) in entries) it.put(key, wrap(value)) }
+fun JSONObject.holding(key: String, rows: List<JSONObject>) = JSONObject(this, keys().asSequence().toList().toTypedArray()).put(key, JSONArray(rows))
 fun JSONObject.merged(other: JSONObject) = JSONObject(toString()).also { for (key in other.keys()) it.put(key, other.get(key)) }
 
 fun native(action: String, vararg entries: Pair<String, Any?>) = json("op" to "native", "action" to action, *entries)

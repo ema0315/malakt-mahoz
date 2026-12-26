@@ -68,11 +68,13 @@ private fun stored(): SecretKey {
 class Connections(private val prefs: SharedPreferences, private val key: () -> SecretKey = ::stored) {
     private val opened = HashMap<String, Connection>()
     private var stamp by mutableIntStateOf(0)
+    private var linked = "" to ""
 
     var linkKey: String
         get() {
             val raw = prefs.getString("link.key", null) ?: return ""
-            return try { unseal("link", raw) } catch (_: Exception) { error(tr("保存した PC の鍵を開けません。PC を追加し直してください")) }
+            linked.takeIf { it.first == raw }?.let { return it.second }
+            return try { unseal("link", raw).also { linked = raw to it } } catch (_: Exception) { error(tr("保存した PC の鍵を開けません。PC を追加し直してください")) }
         }
         set(next) = check(prefs.edit().putString("link.key", seal("link", next)).commit()) { tr("保存できませんでした") }
 

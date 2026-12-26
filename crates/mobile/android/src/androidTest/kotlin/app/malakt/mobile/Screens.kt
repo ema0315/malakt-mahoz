@@ -170,7 +170,7 @@ abstract class Screens {
         val at = standing()
         val meter = Meter()
         runner.runOnMainSync { Looper.getMainLooper().setMessageLogging(meter) }
-        try { return work() } finally {
+        try { return Watch.tellingWhereItIsStuck(meter, work) } finally {
             runner.runOnMainSync { Looper.getMainLooper().setMessageLogging(null) }
             val after = standing()
             if (meter.worst >= 100) {

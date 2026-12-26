@@ -255,10 +255,18 @@ fun Mobile.ready(row: JSONObject, config: Connection) = judge(row, config).optBo
 
 fun Mobile.placed(talk: Talk?) = placed(talk?.pick ?: JSONObject(), talk?.insists == true)
 
-fun Mobile.placed(pick: JSONObject, insists: Boolean): Served {
+class Offers(val services: List<JSONObject>, val links: Map<String, Connection>, val rows: JSONArray, val signed: Boolean, val sure: Boolean) {
+    val said = HashMap<String, JSONObject>()
+}
+
+fun Mobile.offers(): Offers {
     val services = services()
+    val sure = runCatching {
+        connections.plan(profile)
+        connections.read(profile)
+        for (row in services) connections.read("option.${row.text("id")}.$profile")
+    }.isSuccess
     val links = services.associate { it.text("id") to connection(it) }
-    val seats = base.obj("seats")
     val rows = services.map { row ->
         val own = links.getValue(row.text("id"))
         val told = JSONObject()
@@ -268,13 +276,19 @@ fun Mobile.placed(pick: JSONObject, insists: Boolean): Served {
             "depths" to row.rows("depths").map { it.text("id") }, "told" to told, "link" to own.link(row.text("kind")),
         )
     }
+    return Offers(services, links, JSONArray(rows), signed(), sure)
+}
+
+fun Mobile.placed(pick: JSONObject, insists: Boolean): Served {
+    val offers = catalog.value.takeIf { it.sure } ?: offers()
+    val seats = base.obj("seats")
     val wish = json(
         "service" to pick.text("service"), "model" to pick.text("model"), "effort" to pick.text("effort"), "insists" to insists,
         "wanted" to wanted, "standard" to standard, "efforts" to seats.obj("efforts"), "earlier" to seats.text("earlier"),
     )
-    val said = JSONObject(Main.call("", json("judge" to "seat", "services" to rows, "signed" to signed(), "wish" to wish).toString()))
-    val row = services.firstOrNull { it.text("id") == said.text("service") } ?: JSONObject()
-    return Served(row, links[row.text("id")] ?: Connection.make(row), said.optBoolean("ready"), said.text("model"), said.text("effort"), said.optBoolean("kept"))
+    val said = offers.said.getOrPut(wish.toString()) { JSONObject(Main.call("", json("judge" to "seat", "services" to offers.rows, "signed" to offers.signed, "wish" to wish).toString())) }
+    val row = offers.services.firstOrNull { it.text("id") == said.text("service") } ?: JSONObject()
+    return Served(row, offers.links[row.text("id")] ?: Connection.make(row), said.optBoolean("ready"), said.text("model"), said.text("effort"), said.optBoolean("kept"))
 }
 
 private fun Mobile.listKey(config: Connection) = "$profile.${config.selection(services())}.${if (config.agent) base.text("agentAt") else config.endpoint}"

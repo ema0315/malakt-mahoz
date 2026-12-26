@@ -47,6 +47,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -934,6 +935,42 @@ open class NativeTest : Screens() {
         return still
     }
 
+    @Test fun aChatIsLaidOutAtItsEndOrAtTheReadingPlaceFromTheFirstFrame() {
+        answering("react")
+        val bot = mainBot()
+        on { openChat(bot) }
+        await("message")
+        for (text in listOf("q7xk2m", "k92cvb", "x84jmw")) say(bot, List(24) { text }.joinToString("\n"))
+        val chat = m.talk(bot).id
+        for ((kept, first) in listOf(null to false, "0.0" to true)) {
+            on { window.go(Place()) }
+            ui.runOnUiThread { prefs.edit().putString("spot.$mine.$chat", kept).commit() }
+            ui.mainClock.autoAdvance = false
+            ui.runOnUiThread { m.openChat(bot, chat) }
+            ui.waitUntil(WAIT) {
+                ui.mainClock.advanceTimeByFrame()
+                shown("history")
+            }
+            assertEquals(first, ui.onAllNodesWithText("q7xk2m", true).fetchSemanticsNodes().isNotEmpty())
+            ui.mainClock.autoAdvance = true
+            ready()
+            assertEquals(first, shown("to-bottom"))
+        }
+    }
+
+    @Test fun theKeyOfThePcIsDecryptedOnceUntilItChanges() {
+        val key = SecretKeySpec(ByteArray(32), "AES")
+        var opened = 0
+        val kept = Connections(prefs) { key.also { opened += 1 } }
+        for (secret in listOf("q7xk2m", "k92cvb")) {
+            kept.linkKey = secret
+            opened = 0
+            repeat(3) { assertEquals(secret, kept.linkKey) }
+            assertEquals(1, opened)
+        }
+        prefs.edit().remove("link.key").commit()
+    }
+
     @Test fun aMessageIsRewrittenInItsBubbleAndTheReadingPlaceIsKept() {
         answering("react")
         val bot = mainBot()
@@ -1253,6 +1290,7 @@ open class NativeTest : Screens() {
         fun worn() = app.packageManager.queryIntentActivities(front, 0).map { it.activityInfo.name.substringAfterLast('.') }
         assertEquals(listOf("Home"), worn())
         on { settings("App") }
+        val colors = Look.colors
         tap("app-icon")
         tap("app-icon:star")
         ui.onNodeWithTag("app-icon:star").assertIsSelected()
@@ -1262,6 +1300,20 @@ open class NativeTest : Screens() {
         ui.waitUntil(WAIT) { worn() == listOf("home_star_teal") }
         tap("app-icon:")
         ui.waitUntil(WAIT) { worn() == listOf("Home") }
+        assertSame("the page is not drawn again for the icon of the app", colors, Look.colors)
+    }
+
+    @Test fun iconsPastTheFirstOnesAppearWhenScrolledAndArePicked() {
+        val names = ask(screen("glyphs", "q" to "", "category" to null, "limit" to 240)).strings("icons")
+        var picked = ""
+        on { iconDialog("k6cs3n", "", "") { icon, _ -> picked = icon } }
+        for (at in listOf(119, 200)) {
+            await("icons")
+            until { runCatching { ui.onNodeWithTag("icons").performScrollToNode(hasTestTag("icon:${names[at]}")) }.isSuccess }
+            tap("icon:${names[at]}")
+            assertEquals(names[at], picked)
+            ui.onNodeWithTag("icon:${names[at]}").assertIsSelected()
+        }
     }
 
     @Test fun aBotOpensAndClosesInTheSettings() {
@@ -2226,6 +2278,17 @@ open class NativeTest : Screens() {
         ui.onNodeWithTag("key:${key.text("id")}").assertTextContains("x4jm8w")
     }
 
+    @Test fun twoPressesIssueOneAccessKey() {
+        open("AccessKeys", "key-add")
+        val press = ui.onNodeWithTag("key-add").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        on {
+            press()
+            press()
+        }
+        until { shown("key-name-input") }
+        assertEquals(1, ask(native("access", "command" to "list")).rows("keys").size)
+    }
+
     @Test fun aRuleWithoutAKeyIsAddedAndRemoved() {
         fun kept(kind: String) = ask(native("access", "command" to "list")).rows(kind)
         val rules = kept("rules").map { it.text("id") }
@@ -2665,6 +2728,16 @@ open class NativeTest : Screens() {
         until { m.shell.length() > 0 }
         until { m.window.back.none { it.id == space } }
         assertEquals(Place("timer"), m.window.place)
+    }
+
+    @Test fun twoPressesAddOneProfile() {
+        val before = m.profiles.keys().asSequence().toSet()
+        on {
+            addProfile("c7wq2n")
+            addProfile("c7wq2n")
+        }
+        until { m.profiles.text(m.profile) == "c7wq2n" && m.shell.length() > 0 }
+        assertEquals(setOf(m.profile), m.profiles.keys().asSequence().toSet() - before)
     }
 
     @Test fun oneUnlockOpensEveryProfile() {

@@ -136,7 +136,10 @@ class Palette(private val tokens: JSONObject, val dark: Boolean) {
 fun tint(text: String, fallback: Color) = if (text.isEmpty()) fallback else hex(text)
 
 object Look {
+    private val marks = setOf("appIcon", "appTint", "homeIcon")
     var data by mutableStateOf(JSONObject())
+        private set
+    var mark by mutableStateOf(JSONObject())
         private set
     var dark by mutableStateOf(false)
     var system by mutableFloatStateOf(1f)
@@ -165,10 +168,14 @@ object Look {
     val cardRows get() = data.optDouble("cardRows", 1.0).toFloat()
 
     fun read(next: JSONObject) {
-        if (next.toString() == data.toString()) return
+        val (marked, rest) = next.keys().asSequence().toList().partition(marks::contains)
+        val nextMark = JSONObject(next, marked.toTypedArray())
+        if (nextMark.toString() != mark.toString()) mark = nextMark
+        val nextData = JSONObject(next, rest.toTypedArray())
+        if (nextData.toString() == data.toString()) return
         light = Palette(next.getJSONObject("light"), false)
         night = Palette(next.getJSONObject("dark"), true)
-        data = next
+        data = nextData
     }
 
     fun load(assets: AssetManager) {
