@@ -376,7 +376,7 @@ private struct Consoles: View {
                     StripRow(m: m, strip: terminal.strip, gap: s(1)) { index in
                         if terminal.panes.indices.contains(index) { PaneTab(m: m, terminal: terminal, pane: terminal.panes[index], index: index) }
                     }
-                    Btn(icon: "plus", fill: .ghost, size: .xs, tip: tr("ペインを追加"), tag: "pane-add", place: add).frame(height: u(26))
+                    Btn(icon: "plus", fill: .ghost, size: .xs, tip: tr("ペインを追加"), tag: "pane-add", place: add)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -391,9 +391,9 @@ private struct Consoles: View {
             }
             Operations(pane: terminal.pane) { m.layers.menu($0, choices(terminal.pane), .topRight) }
         }
-        .padding(.horizontal, Capped.buttons)
-        .frame(height: 38)
-        .pane(19, thick: .menu, inset: false)
+        .padding(.horizontal, 2)
+        .frame(height: TOUCH + 4)
+        .pane(TOUCH / 2 + 2, thick: .menu, inset: false)
     }
 
     private func choices(_ pane: Pane) -> [Choice] {
@@ -566,9 +566,9 @@ private struct PaneTab: View {
             Limit(max: u(160)) { Txt(name, size: Size.XS, color: on ? C.foreground : C.mutedText, lines: 1) }.padding(.horizontal, s(1))
             if many { RemoveX(tr("{name} を閉じる", ["name": name]), tag: "pane-close:\(index)") { terminal.close(index) } }
         }
-        .padding(.leading, many ? s(2) : s(1)).padding(.trailing, s(1))
-        .frame(height: 30)
-        .press("pane:\(index)", label: name, base: lit ? C.accent : .clear, active: C.pressed, corner: 15, on: on, hold: { m.layers.menu($0, terminal.strip.choices(m, tab: pane.id), .free) }) { terminal.select(index) }
+        .padding(.leading, many ? s(3) : s(2)).padding(.trailing, many ? 0 : s(2))
+        .frame(height: TOUCH)
+        .press("pane:\(index)", label: name, base: lit ? C.accent : .clear, active: C.pressed, corner: TOUCH / 2, on: on, hold: { m.layers.menu($0, terminal.strip.choices(m, tab: pane.id), .free) }) { terminal.select(index) }
     }
 }
 

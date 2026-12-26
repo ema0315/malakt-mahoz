@@ -586,7 +586,7 @@ private struct Toast: View {
             HStack(spacing: s(2)) {
                 Txt(notice.text, color: text)
                 if let undo = notice.undo {
-                    Icon("undo-2", size: rem(1), tint: text).frame(width: s(7), height: s(7))
+                    Icon("undo-2", size: grip(rem(1)), tint: text).frame(width: reach(s(7)), height: reach(s(7)))
                         .press("undo", label: tr("元に戻す"), active: text.opacity(0.2), corner: Round.md) {
                             layers.hush()
                             undo()

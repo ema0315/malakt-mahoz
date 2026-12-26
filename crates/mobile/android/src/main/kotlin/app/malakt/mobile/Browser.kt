@@ -302,11 +302,13 @@ fun BrowserPage(m: Mobile, window: Window) {
         }
     }
     Column(Modifier.fillMaxSize().foot().testTag("browser-page")) {
-        Line(Modifier.fillMaxWidth().height(s(9)).padding(horizontal = s(2)), s(.5f)) {
-            Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("戻る"), tag = "browser-back", enabled = browsing.back) { browsing.web.goBack() }
-            Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = tr("進む"), tag = "browser-forward", enabled = browsing.forward) { browsing.web.goForward() }
-            if (browsing.loading) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("読み込みを止める"), tag = "browser-stop") { browsing.web.stopLoading() }
-            else Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = tr("読み込み直す"), tag = "browser-reload", enabled = browsing.page != null || browsing.fault.isNotEmpty()) { browsing.again() }
+        Line(Modifier.fillMaxWidth().height(maxOf(s(9), TOUCH)).padding(horizontal = 4.dp), 0.dp) {
+            if (typing == null) {
+                Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("戻る"), tag = "browser-back", enabled = browsing.back) { browsing.web.goBack() }
+                Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = tr("進む"), tag = "browser-forward", enabled = browsing.forward) { browsing.web.goForward() }
+                if (browsing.loading) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("読み込みを止める"), tag = "browser-stop") { browsing.web.stopLoading() }
+                else Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = tr("読み込み直す"), tag = "browser-reload", enabled = browsing.page != null || browsing.fault.isNotEmpty()) { browsing.again() }
+            }
             Entry(
                 typing ?: browsing.page.orEmpty(), { typing = it }, Modifier.weight(1f).padding(horizontal = s(1)), tr("URL を入力、または検索"), "URL", "browser-url",
                 small = true, focus = focus, all = true, kind = KeyboardType.Uri, action = ImeAction.Go, leave = { typing = null },
@@ -371,7 +373,7 @@ private fun FindBar(browsing: Browsing) {
     val focus = remember { FocusRequester() }
     var text by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    Line(Modifier.fillMaxWidth().height(s(9)).topLine().padding(horizontal = s(2)), s(.5f)) {
+    Line(Modifier.fillMaxWidth().height(maxOf(s(9), TOUCH)).topLine().padding(horizontal = 4.dp), 0.dp) {
         Entry(
             text, {
                 text = it

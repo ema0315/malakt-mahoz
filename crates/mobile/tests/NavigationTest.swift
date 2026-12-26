@@ -641,6 +641,7 @@ private let turnLimit = 120
         m.layers.hush()
         m.sorting = false
         if !Words.chosen.isEmpty { Words.choose("") }
+        if Buttons.chosen != Buttons.standard { m.resize(Buttons.standard) }
         key = UUID().uuidString
         try await m.change(key, "k6cs3n")
         m.forgetProfile(left)
@@ -711,7 +712,7 @@ private let turnLimit = 120
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
             ("chat of a deleted bot", deletedBot), ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
             ("end of a long chat", longChat), ("chat glides to the end", glides), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
-            ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("language kept", languageKept), ("icons before their screen", iconsReady), ("leaps", leaps), ("late contents", lateContents), ("record unfolded", recordUnfolded), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
+            ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("language kept", languageKept), ("size of the buttons", buttonSizes), ("icons before their screen", iconsReady), ("leaps", leaps), ("late contents", lateContents), ("record unfolded", recordUnfolded), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
@@ -1808,7 +1809,7 @@ private let turnLimit = 120
         await wait("icons in front of the glass") { inked("fab") && inked("設定") }
         if let menu = button("メニュー"), let end = button("設定") {
             let (left, right) = (menu.convert(menu.bounds, to: window), end.convert(end.bounds, to: window))
-            check(left.minX >= 16 && window.bounds.maxX - right.maxX >= 16, "room at the ends of the header")
+            check(left.minX + Big.s.margin >= 12 && window.bounds.maxX - right.maxX + Big.s.margin >= 12, "room at the ends of the header")
         }
         await wait("light glass on the open page") { colour(glassy).reduce(0, +) > 600 }
     }
@@ -2651,6 +2652,35 @@ private let turnLimit = 120
             check(Words.chosen == code, "language \(code) after the settings, not \(Words.chosen)")
         }
         Words.choose(before)
+    }
+
+    private func buttonSizes() async throws {
+        try await put("settings", "", "AiAutoRun", true)
+        _ = try await talking("cat")
+        await seek("auto")
+        let header = ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定"], chat = ["会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"], ends = ["ファイルを添付", "送信"]
+        var small: CGFloat = 0
+        for size in Buttons.sizes {
+            m.resize(size)
+            await settle(0.5)
+            check(Buttons.chosen == size, "buttons at \(size) kept, not \(Buttons.chosen)")
+            for bar in [header, chat, ends] {
+                apart(bar)
+                for tag in bar {
+                    let rect = button(tag)?.rect ?? .zero
+                    check(rect.width >= TOUCH - 0.5 && rect.height >= TOUCH - 0.5, "\(tag) at \(size) as large as a finger, not \(rect.size)")
+                }
+            }
+            check(shows("設定"), "settings on the screen at \(size)")
+            let orb = button("送信")?.rect.width ?? 0
+            check(orb >= small, "orb of \(orb) at \(size) after \(small)")
+            small = orb
+        }
+        await capture("buttons-largest")
+        m.settings("Display")
+        await tap("choice:ButtonSize:\(Buttons.standard)")
+        check(Buttons.chosen == Buttons.standard && UserDefaults.standard.object(forKey: Buttons.key) == nil, "usual size of the buttons")
+        m.layers.clear()
     }
 
     private func glides() async throws {

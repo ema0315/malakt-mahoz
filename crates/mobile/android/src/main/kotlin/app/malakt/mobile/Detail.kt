@@ -65,8 +65,8 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
     LaunchedEffect(task.optBoolean("answered")) { if (task.optBoolean("answered")) m.act("read_task", "id" to id) }
     Column(Modifier.fillMaxSize().testTag("sheet")) {
         Row(
-            Modifier.fillMaxWidth().background(glass(C.popover)).height(s(12)).bottomLine().padding(horizontal = s(4)),
-            Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+            Modifier.fillMaxWidth().background(glass(C.popover)).height(maxOf(s(12), TOUCH)).bottomLine().padding(start = s(4), end = s(2)),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Txt(tr("タスクの詳細"), Modifier.weight(1f), bold = true, lines = 1)
             Btn(icon = "link", size = Big.S, tip = tr("リンクをコピー")) { m.copy(task.text("url"), tr("リンクをコピーしました。")) }

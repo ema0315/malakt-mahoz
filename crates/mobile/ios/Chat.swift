@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-private var ORB: CGFloat { u(32) }
+private var ORB: CGFloat { reach(u(32)) }
 private let OUTPUT: CGFloat = 220
 private var LIST: CGFloat { u(320) }
 
@@ -43,7 +43,7 @@ struct Orb: View {
 
     var body: some View {
         let _ = look
-        Icon(icon, size: rem(0.875), tint: enabled ? tint ?? C.secondaryText : C.faint)
+        Icon(icon, size: grip(rem(0.875)), tint: enabled ? tint ?? C.secondaryText : C.faint)
             .frame(width: ORB, height: ORB)
             .press(tag, label: tip, enabled: enabled, active: C.pressed, corner: ORB / 2, hold: { layers?.tip(tip, $0) }, at: place)
             .modifier(Rounded(plain: plain, fill: fill.map { $0.opacity(enabled ? 1 : 0.3) }, line: line))
@@ -219,7 +219,7 @@ private struct ThreadPanel: View {
                     Txt(tr("スレッド"), lines: 1).wide()
                     Orb("x", tr("閉じる"), tag: "thread-close", run: close)
                 }
-                .frame(height: u(44))
+                .frame(height: ORB + 15)
                 if !root.isEmpty {
                     Txt(root, lines: 4)
                         .wide()
@@ -291,6 +291,26 @@ private struct SideBar: View {
     }
 }
 
+private struct Middle: Layout {
+    let gap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let whole = sizes.map(\.width).reduce(0, +) + gap * CGFloat(max(0, sizes.count - 1))
+        return CGSize(width: proposal.width ?? whole, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let wide = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let most = bounds.maxX - wide[2] - gap - wide[1]
+        let middle = max(bounds.minX + wide[0] + gap, min(bounds.midX - wide[1] / 2, most))
+        for (view, x) in zip(subviews, [bounds.minX, middle, bounds.maxX - wide[2]]) {
+            view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        }
+    }
+}
+
 private struct ChatBar: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
@@ -302,20 +322,19 @@ private struct ChatBar: View {
     var body: some View {
         let _ = look
         let warned = m.base.obj("jobs").flag("auto")
-        ZStack {
+        Middle(gap: u(4)) {
+            Orb("history", tr("会話の一覧"), run: list)
+            pill
             HStack(spacing: u(4)) {
-                Orb("history", tr("会話の一覧"), run: list)
-                Push()
                 if warned {
                     Orb("zap", tr("オート実行"), fill: C.warning.opacity(0.16), line: C.warning.opacity(0.4), tint: C.warning, tag: "auto") { talk.page = "settings" }
                 }
                 Orb("message-square-plus", tr("新しいチャット")) { m.startChat(talk.bot) }
                 Orb("ellipsis", tr("メニュー"), tag: "chat-menu", place: { m.layers.menu($0, menu(), .topRight) })
             }
-            pill
         }
         .padding(.horizontal, 10)
-        .frame(height: u(44))
+        .frame(height: ORB + 15)
     }
 
     private var pill: some View {
@@ -565,10 +584,10 @@ private struct Failed: View {
         let _ = look
         HStack(spacing: s(2)) {
             Txt(text, size: Size.XS, color: C.dangerText).wide()
-            Icon("x", size: s(3), tint: C.dangerText).frame(width: s(5), height: s(5))
+            Icon("x", size: grip(s(3)), tint: C.dangerText).frame(width: TOUCH, height: TOUCH)
                 .press("fault-close", label: tr("閉じる"), active: C.dangerPressed, corner: Round.md, run: close)
         }
-        .padding(.leading, s(3)).padding(.trailing, s(1)).padding(.vertical, s(1))
+        .padding(.leading, s(3))
         .background(Touch { _ in })
         .pane(tint: C.dangerFill, inset: false)
         .padding(.horizontal, 10).padding(.bottom, 6)
@@ -1466,8 +1485,8 @@ private struct Abouts: View {
                     Limit(max: 220) { Txt(task.text("title"), size: Size.XS, lines: 1) }
                     RemoveX(task.text("drop"), tag: "drop:\(task.text("url"))") { talk.drop(task) }
                 }
-                .padding(.leading, s(2)).padding(.trailing, s(0.5))
-                .frame(height: s(6))
+                .padding(.leading, s(2))
+                .frame(height: TOUCH)
                 .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.secondary))
             }
         }
@@ -1487,7 +1506,7 @@ private struct Talkbox: View {
 
     var body: some View {
         let _ = look
-        let corner = u(21)
+        let corner = ORB / 2 + s(1)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: s(1)) {
                 if !talk.files.isEmpty {
@@ -1564,10 +1583,10 @@ private struct Caret: View {
                 if busy { Spinner(rem(0.875)) } else { Icon("chevron-down", size: rem(0.875), tint: C.secondaryText.opacity(0.75)) }
             }
             .padding(.horizontal, Capped.words(u(28)))
-            .frame(height: u(28))
+            .frame(height: TOUCH)
         }
-        .press(tag, label: tip == label ? label : "\(tip): \(spoken)", active: C.pressed, corner: u(14), at: place)
-        .pane(u(14), thick: .menu, inset: false)
+        .press(tag, label: tip == label ? label : "\(tip): \(spoken)", active: C.pressed, corner: TOUCH / 2, at: place)
+        .pane(TOUCH / 2, thick: .menu, inset: false)
     }
 }
 
@@ -1707,7 +1726,7 @@ private struct Finder: View {
             Entry(text, hint: tr("検索"), tip: tip, tag: tag, clear: true, bare: true, change: change)
         }
         .padding(.leading, s(2))
-        .frame(height: s(6))
+        .frame(height: TOUCH)
     }
 }
 

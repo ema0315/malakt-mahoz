@@ -471,6 +471,11 @@ private let earlierKeys: [String: String] = [
         }
     }
 
+    func resize(_ size: Int) {
+        Look.resize(size)
+        objectWillChange.send()
+    }
+
     func refresh() {
         run { [self] in
             _ = try await call(edit("sweep"), profile)
