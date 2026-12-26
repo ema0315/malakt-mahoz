@@ -195,7 +195,7 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
         if (busy || m.locked || line.isEmpty()) return
         val shell = line.startsWith("sh ")
         if (shell && !approved) {
-            m.layers.confirm("シェルで実行", line.removePrefix("sh "), "今回だけ実行", false) { run(m, line, true) }
+            m.layers.confirm(tr("シェルで実行"), line.removePrefix("sh "), tr("今回だけ実行"), false) { run(m, line, true) }
             return
         }
         if (input.text.trim() == line) input = TextFieldValue()
@@ -226,7 +226,7 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
                 if (reply.optBoolean("changed")) m.load()
                 if (reply.text("created").isNotEmpty()) m.arrange(reply.text("created"), false)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { if (m.profile == target) put(Kind.Fault, failure.message ?: "実行できませんでした") }
+            catch (failure: Exception) { if (m.profile == target) put(Kind.Fault, failure.message ?: tr("実行できませんでした")) }
             finally {
                 follower?.cancel()
                 busy = false
@@ -244,7 +244,7 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
         val glyph = remember(ink, measurer) { measurer.measure("0000000000", ink).size.width / 10f }
         val edge = with(LocalDensity.current) { u(24).toPx() }
         LaunchedEffect(lines.size) { if (lines.isNotEmpty()) state.scrollToItem(lines.lastIndex) }
-        Box(modifier.onSizeChanged { columns = ((it.width - edge) / glyph).toInt() }.pointerInput(this) { detectTapGestures { focus.requestFocus() } }.testTag("terminal-output").semantics { contentDescription = "出力" }) {
+        Box(modifier.onSizeChanged { columns = ((it.width - edge) / glyph).toInt() }.pointerInput(this) { detectTapGestures { focus.requestFocus() } }.testTag("terminal-output").semantics { contentDescription = tr("出力") }) {
             SelectionContainer {
                 LazyColumn(Modifier.fillMaxSize().fadingBar(state), state, PaddingValues(start = u(12), end = u(12), top = s(2))) {
                     itemsIndexed(lines) { _, line ->
@@ -351,16 +351,16 @@ fun TerminalPage(m: Mobile, window: Window) {
             Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
                 StripRow(m, terminal.strip, s(1)) { index -> terminal.panes.getOrNull(index)?.let { PaneTab(m, terminal, it, index) } }
                 Box(Modifier.height(u(26)), Alignment.Center) {
-                    Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "ペインを追加", tag = "pane-add", place = { at ->
+                    Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("ペインを追加"), tag = "pane-add", place = { at ->
                         if (m.remote.pcs.isEmpty()) terminal.add(Console()) else m.layers.popup(at) { Places(m, terminal) }
                     }) {}
                 }
             }
-            if (terminal.background.isNotEmpty()) Btn(icon = "layers", fill = Fill.Ghost, size = Big.XS, tip = "バックグラウンド", tag = "pane-background", place = { at ->
+            if (terminal.background.isNotEmpty()) Btn(icon = "layers", fill = Fill.Ghost, size = Big.XS, tip = tr("バックグラウンド"), tag = "pane-background", place = { at ->
                 m.layers.popup(at, Corner.TopRight) { Behind(m, terminal) }
             }) {}
-            if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = "分割", tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
-            if (choices(m, terminal.pane).isNotEmpty()) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "操作", tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, terminal.pane), Corner.TopRight) }) {}
+            if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = tr("分割"), tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
+            if (choices(m, terminal.pane).isNotEmpty()) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = tr("操作"), tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, terminal.pane), Corner.TopRight) }) {}
         }
         val shown = if (terminal.split) terminal.panes.indices.toList() else listOf(terminal.index)
         for (index in shown) {
@@ -385,7 +385,7 @@ fun TerminalPage(m: Mobile, window: Window) {
 
 @Composable
 private fun Places(m: Mobile, terminal: Terminal) = Popover(Modifier.width(u(260)), corner = Round.md) {
-    PlaceLine("smartphone", "この端末", "pane-here") { m.layers.closeMenus(); terminal.add(Console()) }
+    PlaceLine("smartphone", tr("この端末"), "pane-here") { m.layers.closeMenus(); terminal.add(Console()) }
     for (row in m.remote.pcs) key(row.text("id")) { PcPlaces(m, terminal, row.text("id"), row.text("name")) }
 }
 
@@ -403,7 +403,7 @@ private fun PcPlaces(m: Mobile, terminal: Terminal, pc: String, name: String) {
         m.layers.closeMenus()
         terminal.add(Far(m, pc, shell = shell))
     }
-    PlaceLine("plus", "新しいターミナル", "pc-new", link.shells.size > 1) { at ->
+    PlaceLine("plus", tr("新しいターミナル"), "pc-new", link.shells.size > 1) { at ->
         if (link.shells.size < 2) add("")
         else m.layers.menu(at, link.shells.map { shell -> Choice(shell.text("name"), checked = shell.text("id") == link.shell) { add(shell.text("id")) } })
     }
@@ -419,7 +419,7 @@ private fun PcPlaces(m: Mobile, terminal: Terminal, pc: String, name: String) {
 private fun Behind(m: Mobile, terminal: Terminal) = Popover(Modifier.width(u(260)), corner = Round.md) {
     terminal.background.forEachIndexed { index, pane ->
         key(pane.id) {
-            val name = pane.title.ifEmpty { "ペイン ${index + 1}" }
+            val name = pane.title.ifEmpty { tr("ペイン {n}", "n" to index + 1) }
             Line(gap = 0.dp) {
                 Box(Modifier.weight(1f)) {
                     PlaceLine(pane.icon, name, "background:$index") {
@@ -427,9 +427,9 @@ private fun Behind(m: Mobile, terminal: Terminal) = Popover(Modifier.width(u(260
                         terminal.bring(pane)
                     }
                 }
-                Btn(icon = "power", fill = Fill.Ghost, size = Big.S, tip = "終了", tag = "background-end:$index") {
+                Btn(icon = "power", fill = Fill.Ghost, size = Big.S, tip = tr("終了", "terminal"), tag = "background-end:$index") {
                     m.layers.closeMenus()
-                    if (pane is Far) m.layers.confirm("ターミナルを終了", "PC の「$name」を終了します。動いているコマンドも止まります。", "終了する") { terminal.end(m, pane) }
+                    if (pane is Far) m.layers.confirm(tr("ターミナルを終了"), tr("PC の「{name}」を終了します。動いているコマンドも止まります。", "name" to name), tr("終了する", "terminal")) { terminal.end(m, pane) }
                     else terminal.end(m, pane)
                 }
             }
@@ -455,17 +455,17 @@ private fun choices(m: Mobile, pane: Pane) = when (pane) {
 
 private fun choices(m: Mobile, pane: Far): List<Choice> = buildList {
     if (pane.terminal == null) return@buildList
-    add(Choice("貼り付け", "clipboard-paste") { pane.paste(m.clipboard()) })
-    if (!pane.sheet.empty) add(Choice("画面をコピー", "copy") { m.copy(pane.sheet.text(), "コピーしました") })
+    add(Choice(tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) })
+    if (!pane.sheet.empty) add(Choice(tr("画面をコピー"), "copy") { m.copy(pane.sheet.text(), tr("コピーしました")) })
     add(Choice(kind = "line"))
-    add(Choice("ターミナルを終了", "power", danger = true) {
-        m.layers.confirm("ターミナルを終了", "PC の「${pane.title}」を終了します。動いているコマンドも止まります。", "終了する") { pane.end() }
+    add(Choice(tr("ターミナルを終了"), "power", danger = true) {
+        m.layers.confirm(tr("ターミナルを終了"), tr("PC の「{name}」を終了します。動いているコマンドも止まります。", "name" to pane.title), tr("終了する", "terminal")) { pane.end() }
     })
 }
 
 private fun choices(m: Mobile, pane: Console): List<Choice> = if (pane.empty) emptyList() else listOf(
-    Choice("出力をコピー", "copy") { m.copy(pane.output, "コピーしました") },
-    Choice("画面を消す", "eraser") { pane.wipe() },
+    Choice(tr("出力をコピー"), "copy") { m.copy(pane.output, tr("コピーしました")) },
+    Choice(tr("画面を消す"), "eraser") { pane.wipe() },
 )
 
 @Composable
@@ -474,7 +474,7 @@ private fun PaneTab(m: Mobile, terminal: Terminal, pane: Pane, index: Int) {
     val on = index == terminal.index
     val tint = if (on) C.foreground else C.mutedText
     val many = terminal.panes.size > 1
-    val name = pane.title.ifEmpty { "ペイン ${index + 1}" }
+    val name = pane.title.ifEmpty { tr("ペイン {n}", "n" to index + 1) }
     val corner = u(7)
     val lit = many && on
     Line(
@@ -487,7 +487,7 @@ private fun PaneTab(m: Mobile, terminal: Terminal, pane: Pane, index: Int) {
     ) {
         if (pane.busy) Spinner(s(3.5f)) else Icon(pane.icon, size = s(3.5f), tint = tint)
         Txt(name, Modifier.widthIn(max = u(160)).padding(horizontal = s(1)), size = Size.XS, color = tint, lines = 1)
-        if (many) RemoveX("$name を閉じる", "pane-close:$index") { terminal.close(index) }
+        if (many) RemoveX(tr("{name} を閉じる", "name" to name), "pane-close:$index") { terminal.close(index) }
     }
 }
 
@@ -499,7 +499,7 @@ private fun ConsoleView(m: Mobile, pane: Console, lowest: Boolean, modifier: Mod
             Txt("$", size = SHELL, color = if (pane.busy) DIM else PROMPT, mono = true)
             BasicTextField(
                 pane.input, { pane.input = it },
-                Modifier.weight(1f).focusRequester(pane.focus).testTag("terminal-input").semantics { contentDescription = "コマンド" }.onPreviewKeyEvent { event ->
+                Modifier.weight(1f).focusRequester(pane.focus).testTag("terminal-input").semantics { contentDescription = tr("コマンド") }.onPreviewKeyEvent { event ->
                     val up = event.key == Key.DirectionUp
                     if (event.type != KeyEventType.KeyDown || !up && event.key != Key.DirectionDown) return@onPreviewKeyEvent false
                     pane.recall(up)
@@ -510,12 +510,12 @@ private fun ConsoleView(m: Mobile, pane: Console, lowest: Boolean, modifier: Mod
                 keyboardActions = KeyboardActions(onSend = { pane.run(m, pane.input.text) }),
             )
             Row {
-                if (pane.past.isNotEmpty()) Btn(icon = "history", fill = Fill.Ghost, size = Big.S, tip = "前に入力したコマンド", tag = "terminal-history", tint = DIM, place = { at ->
+                if (pane.past.isNotEmpty()) Btn(icon = "history", fill = Fill.Ghost, size = Big.S, tip = tr("前に入力したコマンド"), tag = "terminal-history", tint = DIM, place = { at ->
                     m.layers.menu(at, pane.past.reversed().map { line -> Choice(line) { pane.fill(line) } })
                 }) {}
-                if (pane.running.isNotEmpty()) Btn(icon = "square", fill = Fill.Ghost, size = Big.S, tip = "止める", tag = "terminal-stop", tint = INK) { m.github.stop(pane.running) }
+                if (pane.running.isNotEmpty()) Btn(icon = "square", fill = Fill.Ghost, size = Big.S, tip = tr("止める"), tag = "terminal-stop", tint = INK) { m.github.stop(pane.running) }
                 else Btn(
-                    icon = "corner-down-left", fill = Fill.Ghost, size = Big.S, tip = "実行", tag = "terminal-run",
+                    icon = "corner-down-left", fill = Fill.Ghost, size = Big.S, tip = tr("実行"), tag = "terminal-run",
                     enabled = !pane.busy && pane.input.text.isNotBlank(), tint = INK,
                 ) { pane.run(m, pane.input.text) }
             }

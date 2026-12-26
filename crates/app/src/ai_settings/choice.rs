@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::rc::Rc;
 
 use crate::press::button;
@@ -45,7 +46,8 @@ pub fn buttons(
             (group, rows.map(|p| (p, set(&p), to(p))).collect())
         })
         .collect();
-    let service = button(names[0]).accessibility_label(format!("サービス: {service_label}"));
+    let service =
+        button(names[0]).accessibility_label(say!("サービス: {service_label}", service_label));
     let service = match provider {
         Some(p) => service.child(crate::ai_pick::service_name(p, true)),
         None => service.label(service_label),
@@ -54,7 +56,7 @@ pub fn buttons(
         .outline()
         .small()
         .dropdown_caret(true)
-        .tooltip("サービス")
+        .tooltip(say!("サービス"))
         .pop_menu({
             let (pick, chosen) = (pick.clone(), choice.clone());
             move |mut menu, _, _| {
@@ -147,12 +149,12 @@ pub fn buttons(
         .collect();
     let model_label = label(&choice.model);
     let model = button(names[1])
-        .accessibility_label(format!("モデル: {model_label}"))
+        .accessibility_label(say!("モデル: {model_label}", model_label))
         .label(model_label)
         .outline()
         .small()
         .dropdown_caret(true)
-        .tooltip("モデル")
+        .tooltip(say!("モデル"))
         .pop_menu({
             let (pick, chosen) = (pick.clone(), choice.clone());
             move |mut menu, _, _| {
@@ -175,12 +177,12 @@ pub fn buttons(
     if provider.is_agent() {
         let shown = crate::term::agent_shell_label(choice.shell.as_deref(), cx);
         let shell = button(names[3])
-            .accessibility_label(format!("シェル: {shown}"))
+            .accessibility_label(say!("シェル: {shown}", shown))
             .label(shown)
             .outline()
             .small()
             .dropdown_caret(true)
-            .tooltip("シェル")
+            .tooltip(say!("シェル"))
             .pop_menu({
                 let (pick, chosen) = (pick.clone(), choice.clone());
                 move |mut menu, _, cx| {
@@ -214,12 +216,12 @@ pub fn buttons(
             .filter(|e| efforts.contains(e))
             .unwrap_or(Effort::Default);
         let effort = button(names[2])
-            .accessibility_label(format!("考える深さ: {}", shown.label()))
+            .accessibility_label(say!("考える深さ: {value}", value = shown.label()))
             .label(shown.label())
             .outline()
             .small()
             .dropdown_caret(true)
-            .tooltip("考える深さ")
+            .tooltip(say!("考える深さ"))
             .pop_menu({
                 let chosen = choice.clone();
                 move |mut menu, _, _| {

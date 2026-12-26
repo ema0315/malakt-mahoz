@@ -1,3 +1,4 @@
+use malakt_words::{say, tell};
 use std::time::Duration;
 
 use gpui_kit::base::TestSupportExt;
@@ -17,7 +18,7 @@ use crate::term::{self, Terms};
 
 pub(crate) const WIDTH: f32 = 420.;
 pub(crate) const ICON: &str = "history";
-pub(crate) const LABEL: &str = "履歴";
+pub(crate) const LABEL: &str = malakt_words::mark!("履歴");
 
 struct Held {
     artifact: String,
@@ -124,7 +125,8 @@ impl HistoryView {
                     .update(cx, |terms, cx| terms.navigate(id, &latest, cx));
             }
             Err(error) => {
-                self.error = Some(format!("版 {} に戻せませんでした: {error}", entry.n).into());
+                self.error =
+                    Some(say!("版 {n} に戻せませんでした: {error}", n = entry.n, error).into());
             }
         }
         cx.notify();
@@ -137,7 +139,7 @@ impl HistoryView {
         let store = &db.read(cx).store;
         let stamp = store
             .artifact_stamp(artifact)
-            .map_err(|e| format!("履歴を読めませんでした: {e}"))?;
+            .map_err(|e| say!("履歴を読めませんでした: {e}", e))?;
         if let Some(held) = &self.held {
             if held.artifact == artifact && held.stamp == stamp {
                 return Ok(held.entries.clone());
@@ -145,7 +147,7 @@ impl HistoryView {
         }
         let entries = store
             .artifact_history(artifact)
-            .map_err(|e| format!("履歴を読めませんでした: {e}"))?;
+            .map_err(|e| say!("履歴を読めませんでした: {e}", e))?;
         self.held = Some(Held {
             artifact: artifact.to_owned(),
             stamp,
@@ -266,15 +268,15 @@ impl HistoryView {
                     .border_color(theme.border)
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child("最新")
+                    .child(say!("最新"))
                     .test_support()
                     .into_any_element()
             } else {
                 let restore = button(("artifact-version-restore", ix))
                     .icon(app_icon("rotate-ccw"))
-                    .label("戻す")
+                    .label(say!("戻す"))
                     .xsmall()
-                    .tooltip("この版に戻す")
+                    .tooltip(say!("この版に戻す"))
                     .tooltip_placement(Placement::Top)
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
@@ -317,7 +319,7 @@ pub(crate) fn toolbar_button(view: &Entity<HistoryView>, cx: &App) -> Option<Any
         feel::gloss(
             button("browser-artifact-history")
                 .icon(app_icon(ICON))
-                .tooltip(LABEL)
+                .tooltip(tell(LABEL))
                 .tooltip_placement(Placement::Top)
                 .ghost()
                 .small()
@@ -367,11 +369,11 @@ impl Render for HistoryView {
             .text_color(theme.popover_foreground)
             .child(
                 row()
-                    .child(div().flex_1().text_base().child(LABEL))
+                    .child(div().flex_1().text_base().child(tell(LABEL)))
                     .child(feel::gloss(
                         button("artifact-history-close")
                             .icon(app_icon("x"))
-                            .tooltip("閉じる")
+                            .tooltip(say!("閉じる"))
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),

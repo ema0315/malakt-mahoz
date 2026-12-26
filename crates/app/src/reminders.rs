@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -104,17 +105,17 @@ pub fn shared(cx: &App) -> Entity<Mirror> {
 pub fn menu_label(cx: &App) -> Option<&'static str> {
     let on = enabled(cx);
     Some(match (cx.global::<Reminders>().target?, on) {
-        (Target::Reminders, false) => "リマインダーと連携する",
-        (Target::Reminders, true) => "リマインダーとの連携を解除する",
-        (Target::Toasts, false) => "期限の通知を予約する",
-        (Target::Toasts, true) => "期限の通知の予約を解除する",
+        (Target::Reminders, false) => say!("リマインダーと連携する"),
+        (Target::Reminders, true) => say!("リマインダーとの連携を解除する"),
+        (Target::Toasts, false) => say!("期限の通知を予約する"),
+        (Target::Toasts, true) => say!("期限の通知の予約を解除する"),
     })
 }
 
 pub fn setting_label(cx: &App) -> Option<&'static str> {
     Some(match cx.global::<Reminders>().target? {
-        Target::Reminders => "リマインダーと連携",
-        Target::Toasts => "期限の通知を予約",
+        Target::Reminders => say!("リマインダーと連携"),
+        Target::Toasts => say!("期限の通知を予約"),
     })
 }
 
@@ -142,7 +143,7 @@ pub fn connect_system(cx: &mut App) {
 pub fn init(cx: &mut App) {
     cx.set_global(Reminders {
         target: None,
-        run: Arc::new(|_, _| Err("この OS にはリマインダーがありません".into())),
+        run: Arc::new(|_, _| Err(say!("この OS にはリマインダーがありません").into())),
     });
     let db = db::shared(cx);
     let remote = crate::ipc::is_child(cx);
@@ -194,7 +195,7 @@ impl Mirror {
             Ok(())
         } else {
             Err(malakt_core::Error::Invalid(
-                "リマインダーとの連携をアプリに頼めませんでした".into(),
+                say!("リマインダーとの連携をアプリに頼めませんでした").into(),
             ))
         }
     }
@@ -227,7 +228,7 @@ impl Mirror {
             Ok(read) => read,
             Err(error) => {
                 self.failed(
-                    format!("リマインダーに渡すタスクを読めませんでした。{error}").into(),
+                    say!("リマインダーに渡すタスクを読めませんでした。{error}", error).into(),
                     cx,
                 );
                 return;
@@ -275,7 +276,7 @@ impl Mirror {
                 });
                 let text = match saved {
                     Ok(()) => error,
-                    Err(save) => format!("{error}（設定も保存できませんでした。{save}）"),
+                    Err(save) => say!("{error}（設定も保存できませんでした。{save}）", error, save),
                 };
                 self.failed(text.into(), cx);
                 return;
@@ -288,7 +289,7 @@ impl Mirror {
                 Ok(links) if links == outcome.links => {}
                 _ => {
                     if let Err(error) = store.replace_reminder_links(&outcome.links) {
-                        errors.push(format!("連携の控えを保存できませんでした。{error}"));
+                        errors.push(say!("連携の控えを保存できませんでした。{error}", error));
                     }
                 }
             }
@@ -324,10 +325,11 @@ impl Mirror {
 
 fn failure_text(errors: &[String]) -> String {
     match errors {
-        [only] => format!("リマインダーに反映できませんでした。{only}"),
-        [first, ..] => format!(
-            "リマインダーに反映できませんでした（{} 件）。{first}",
-            errors.len()
+        [only] => say!("リマインダーに反映できませんでした。{only}", only),
+        [first, ..] => say!(
+            "リマインダーに反映できませんでした（{n} 件）。{first}",
+            n = errors.len(),
+            first
         ),
         [] => String::new(),
     }

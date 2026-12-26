@@ -9,6 +9,7 @@ use malakt_ai::view_args::{
 use malakt_ai::wire::ToolDef;
 use malakt_core::view::{AssigneeFilter, DueFormat, Tab};
 use malakt_core::{archive, Status};
+use malakt_words::say;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -83,7 +84,7 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
 fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     str_arg(args, key)
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| format!("{key} が必要です"))
+        .ok_or_else(|| say!("{key} が必要です", key))
 }
 
 #[derive(Default)]
@@ -161,7 +162,9 @@ pub fn init(cx: &mut App) {
             let result = match (body.get("ok"), body.get("error")) {
                 (Some(Value::String(text)), _) => Ok(text.clone()),
                 (_, Some(Value::String(error))) => Err(error.clone()),
-                _ => Err("別のウィンドウから、画面のツールの結果を読めませんでした".to_owned()),
+                _ => {
+                    Err(say!("別のウィンドウから、画面のツールの結果を読めませんでした").to_owned())
+                }
             };
             let _ = answer.try_send(result);
         },
@@ -181,9 +184,10 @@ pub fn init(cx: &mut App) {
                 .collect();
             for id in gone {
                 if let Some((_, answer)) = views.pending.remove(&id) {
-                    let _ = answer.try_send(Err(
-                        "画面のツールを動かしていたウィンドウが閉じられました".to_owned(),
-                    ));
+                    let _ = answer.try_send(Err(say!(
+                        "画面のツールを動かしていたウィンドウが閉じられました"
+                    )
+                    .to_owned()));
                 }
             }
         },
@@ -299,13 +303,13 @@ pub fn run_view_tool(
     of: Option<String>,
     cx: &mut App,
 ) -> Result<String, String> {
-    let (window, view) = target(cx).ok_or("タスクのウィンドウが開いていません")?;
+    let (window, view) = target(cx).ok_or(say!("タスクのウィンドウが開いていません"))?;
     cx.default_global::<Views>().asking = Some(of);
     let result = window.update(cx, |_, window, cx| {
         view.update(cx, |this, cx| this.run_ai_tool(name, args, window, cx))
     });
     cx.default_global::<Views>().asking = None;
-    result.map_err(|_| "タスクのウィンドウが閉じられました".to_owned())?
+    result.map_err(|_| say!("タスクのウィンドウが閉じられました").to_owned())?
 }
 
 fn nav_json(nav: &Nav) -> Value {
@@ -357,7 +361,7 @@ impl MainView {
             "open_window" => match str_arg(args, "kind").unwrap_or("main") {
                 "main" => {
                     crate::open_main_window_anywhere(None, cx)
-                        .map_err(|e| format!("ウィンドウを開けませんでした: {e}"))?;
+                        .map_err(|e| say!("ウィンドウを開けませんでした: {e}", e))?;
                     json!({"opened": true})
                 }
                 "pomodoro" => {
@@ -369,13 +373,14 @@ impl MainView {
                     json!({"opened": "timer"})
                 }
                 other => {
-                    return Err(format!(
-                        "kind は main / pomodoro / timer のどれかです: {other}"
+                    return Err(say!(
+                        "kind は main / pomodoro / timer のどれかです: {other}",
+                        other
                     ))
                 }
             },
             "set_on_top" => {
-                let on = bool_arg(args, "on")?.ok_or("on（true か false）が必要です")?;
+                let on = bool_arg(args, "on")?.ok_or(say!("on（true か false）が必要です"))?;
                 let kind = crate::on_top::Kind::parse(str_arg(args, "window").unwrap_or("task"))?;
                 if kind == crate::on_top::Kind::Task {
                     crate::on_top::set(window, on, cx)?;
@@ -408,12 +413,12 @@ impl MainView {
                     json!({"asked": "OS の認証が出ています。通ると無効になります"})
                 }
                 "set_options" => self.ai_set_lock_options(args, cx)?,
-                other => return Err(format!("action が正しくありません: {other}")),
+                other => return Err(say!("action が正しくありません: {other}", other)),
             },
             "set_app_options" => self.ai_set_options(args, cx)?,
             "update_now" => {
                 if crate::update::ready_version(cx).is_none() {
-                    return Err("入れ替えられる新しい版はまだありません".into());
+                    return Err(say!("入れ替えられる新しい版はまだありません").into());
                 }
                 crate::update::install_and_restart(cx)?;
                 json!({"restarting": true})
@@ -423,10 +428,10 @@ impl MainView {
                 let manifest = archive::export_to_path(&self.db.read(cx).store, &path)
                     .map_err(|e| e.to_string())?;
                 self.show_notice(
-                    format!(
-                        "{} 件のタスクを {} に書き出しました。",
-                        manifest.counts.tasks,
-                        path.display()
+                    say!(
+                        "{n} 件のタスクを {path} に書き出しました。",
+                        n = manifest.counts.tasks,
+                        path = path.display()
                     )
                     .into(),
                 );
@@ -437,9 +442,13 @@ impl MainView {
                 let path = malakt_ai::tools::expand_dir(required(args, "path")?);
                 let manifest = self
                     .write(cx, |s| archive::import_from_path(s, &path))
-                    .ok_or_else(|| self.take_error("取り込めませんでした"))?;
+                    .ok_or_else(|| self.take_error(say!("取り込めませんでした")))?;
                 self.show_notice(
-                    format!("{} 件のタスクを取り込みました。", manifest.counts.tasks).into(),
+                    say!(
+                        "{n} 件のタスクを取り込みました。",
+                        n = manifest.counts.tasks
+                    )
+                    .into(),
                 );
                 json!({"tasks": manifest.counts.tasks})
             }
@@ -458,9 +467,9 @@ impl MainView {
                 if done {
                     self.show_notice(
                         if redo {
-                            "やり直しました。"
+                            say!("やり直しました。")
                         } else {
-                            "元に戻しました。"
+                            say!("元に戻しました。")
                         }
                         .into(),
                     );
@@ -494,26 +503,26 @@ impl MainView {
                         Some(Value::Null) => Ok(None),
                         Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
                         Some(Value::String(s)) => Ok(Some(s.trim().to_owned())),
-                        Some(other) => Err(format!("{key} が正しくありません: {other}")),
+                        Some(other) => Err(say!("{key} が正しくありません: {other}", key, other)),
                     }
                 };
                 let mut icon = pick("icon", ws.icon)?;
                 let color = pick("color", ws.color)?;
                 if let Some(path) = str_arg(args, "image_path").filter(|p| !p.trim().is_empty()) {
                     if args.get("icon").is_some() {
-                        return Err("icon と image_path は一緒に渡せません".into());
+                        return Err(say!("icon と image_path は一緒に渡せません").into());
                     }
                     let path = malakt_ai::tools::expand_dir(path.trim());
                     let png = crate::icons::shrink_file(&path)?;
-                    icon = Some(
-                        self.write(cx, |s| s.add_custom_icon(&png))
-                            .ok_or_else(|| self.take_error("画像をアイコンにできませんでした"))?,
-                    );
+                    icon = Some(self.write(cx, |s| s.add_custom_icon(&png)).ok_or_else(|| {
+                        self.take_error(say!("画像をアイコンにできませんでした"))
+                    })?);
                 }
                 if let Some(icon) = &icon {
                     if !malakt_core::icon::is_custom(icon) && crate::icons::svg(icon).is_none() {
-                        return Err(format!(
-                            "アイコン「{icon}」はありません。find_icons で探してください"
+                        return Err(say!(
+                            "アイコン「{icon}」はありません。find_icons で探してください",
+                            icon
                         ));
                     }
                 }
@@ -521,7 +530,7 @@ impl MainView {
                     .write(cx, |s| {
                         s.set_workspace_icon(id, icon.as_deref(), color.as_deref())
                     })
-                    .ok_or_else(|| self.take_error("アイコンを変えられませんでした"))?;
+                    .ok_or_else(|| self.take_error(say!("アイコンを変えられませんでした")))?;
                 json!({"id": saved.id, "icon": saved.icon, "color": saved.color})
             }
             "set_bot_icon" => {
@@ -538,26 +547,26 @@ impl MainView {
                         Some(Value::Null) => Ok(None),
                         Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
                         Some(Value::String(s)) => Ok(Some(s.trim().to_owned())),
-                        Some(other) => Err(format!("{key} が正しくありません: {other}")),
+                        Some(other) => Err(say!("{key} が正しくありません: {other}", key, other)),
                     }
                 };
                 let mut icon = pick("icon", bot.icon)?;
                 let color = pick("color", bot.color)?;
                 if let Some(path) = str_arg(args, "image_path").filter(|p| !p.trim().is_empty()) {
                     if args.get("icon").is_some() {
-                        return Err("icon と image_path は一緒に渡せません".into());
+                        return Err(say!("icon と image_path は一緒に渡せません").into());
                     }
                     let path = malakt_ai::tools::expand_dir(path.trim());
                     let png = crate::icons::shrink_file(&path)?;
-                    icon = Some(
-                        self.write(cx, |s| s.add_custom_icon(&png))
-                            .ok_or_else(|| self.take_error("画像をアイコンにできませんでした"))?,
-                    );
+                    icon = Some(self.write(cx, |s| s.add_custom_icon(&png)).ok_or_else(|| {
+                        self.take_error(say!("画像をアイコンにできませんでした"))
+                    })?);
                 }
                 if let Some(icon) = &icon {
                     if !malakt_core::icon::is_custom(icon) && crate::icons::svg(icon).is_none() {
-                        return Err(format!(
-                            "アイコン「{icon}」はありません。find_icons で探してください"
+                        return Err(say!(
+                            "アイコン「{icon}」はありません。find_icons で探してください",
+                            icon
                         ));
                     }
                 }
@@ -568,7 +577,7 @@ impl MainView {
                 };
                 let saved = self
                     .write(cx, |s| s.update_ai_bot(id, &patch))
-                    .ok_or_else(|| self.take_error("bot のアイコンを変えられませんでした"))?;
+                    .ok_or_else(|| self.take_error(say!("bot のアイコンを変えられませんでした")))?;
                 json!({"id": saved.id, "icon": saved.icon_name(), "color": saved.color})
             }
             "get_customization" => self.customization_json(cx),
@@ -591,7 +600,7 @@ impl MainView {
                 let name = required(args, "name")?.trim().to_owned();
                 let mut presets = theme::own_presets(cx)?;
                 if presets.iter().any(|p| p.name == name) {
-                    return Err(format!("「{name}」という名前のテーマがもうあります"));
+                    return Err(say!("「{name}」という名前のテーマがもうあります", name));
                 }
                 presets.push(theme::current(&name, cx));
                 self.ai_store_presets(presets, cx)?;
@@ -602,12 +611,15 @@ impl MainView {
                 let new_name = required(args, "new_name")?.trim().to_owned();
                 let mut presets = theme::own_presets(cx)?;
                 if presets.iter().any(|p| p.name == new_name) {
-                    return Err(format!("「{new_name}」という名前のテーマがもうあります"));
+                    return Err(say!(
+                        "「{new_name}」という名前のテーマがもうあります",
+                        new_name
+                    ));
                 }
                 let preset = presets
                     .iter_mut()
                     .find(|p| p.name == name)
-                    .ok_or_else(|| format!("自分のテーマに「{name}」はありません"))?;
+                    .ok_or_else(|| say!("自分のテーマに「{name}」はありません", name))?;
                 preset.name = new_name.clone();
                 self.ai_store_presets(presets, cx)?;
                 json!({"renamed": new_name})
@@ -618,7 +630,7 @@ impl MainView {
                 let before = presets.len();
                 presets.retain(|p| p.name != name);
                 if presets.len() == before {
-                    return Err(format!("自分のテーマに「{name}」はありません"));
+                    return Err(say!("自分のテーマに「{name}」はありません", name));
                 }
                 self.ai_store_presets(presets, cx)?;
                 json!({"deleted": name})
@@ -630,7 +642,11 @@ impl MainView {
                     .find(|l| l.name == name || l.name.replace(' ', "") == name.replace(' ', ""))
                     .ok_or_else(|| {
                         let all: Vec<_> = Layout::PATTERNS.iter().map(|l| l.name).collect();
-                        format!("レイアウトは {} のどれかです: {name}", all.join(" / "))
+                        say!(
+                            "レイアウトは {choices} のどれかです: {name}",
+                            choices = all.join(" / "),
+                            name
+                        )
                     })?;
                 theme::apply_layout(layout, cx).map_err(|e| e.to_string())?;
                 if layout
@@ -644,7 +660,7 @@ impl MainView {
             }
             "set_appearance" => self.ai_set_appearance(args, window, cx)?,
             "set_app_icon" => self.ai_set_app_icon(args, cx)?,
-            other => return Err(format!("{other} というツールはありません")),
+            other => return Err(say!("{other} というツールはありません", other)),
         };
         Ok(value.to_string())
     }
@@ -700,7 +716,7 @@ impl MainView {
                 self.ai_set_columns(args, cx)?;
                 columns_json(&self.columns)
             }
-            other => return Err(format!("{other} というツールはありません")),
+            other => return Err(say!("{other} というツールはありません", other)),
         };
         Ok(value.to_string())
     }
@@ -842,13 +858,13 @@ impl MainView {
         let shell = bool_arg(args, "shell")?;
         let mut expanded = Vec::new();
         if let Some(map) = args.get("expanded") {
-            let map = map.as_object().ok_or("expanded が正しくありません")?;
+            let map = map.as_object().ok_or(say!("expanded が正しくありません"))?;
             for (id, open) in map {
                 let open = open
                     .as_bool()
-                    .ok_or_else(|| format!("expanded の {id} が正しくありません"))?;
+                    .ok_or_else(|| say!("expanded の {id} が正しくありません", id))?;
                 if !self.workspaces.iter().any(|w| w.id == *id) {
-                    return Err(format!("ワークスペースが見つかりません: {id}"));
+                    return Err(say!("ワークスペースが見つかりません: {id}", id));
                 }
                 expanded.push((id.clone(), open));
             }
@@ -929,7 +945,7 @@ impl MainView {
             "split_down" => Action::Split(Dir::Down),
             "close" => {
                 if self.layout.panes().len() < 2 {
-                    return Err("ペインが 1 つだけなので閉じられません".into());
+                    return Err(say!("ペインが 1 つだけなので閉じられません").into());
                 }
                 Action::Close
             }
@@ -974,7 +990,7 @@ impl MainView {
                     .chain(self.pane_presets.iter().cloned())
                     .find(|(n, _)| n == name)
                     .map(|(_, text)| text)
-                    .ok_or_else(|| format!("「{name}」という配置はありません"))?;
+                    .ok_or_else(|| say!("「{name}」という配置はありません", name))?;
                 self.apply_pane_layout(&text, window, cx);
                 if let Some(error) = self.error.take() {
                     return Err(error.to_string());
@@ -988,7 +1004,7 @@ impl MainView {
                     json!({"saved_pane_layouts": self.pane_presets.iter().map(|(n, _)| n).collect::<Vec<_>>()}),
                 );
             }
-            other => return Err(format!("action が正しくありません: {other}")),
+            other => return Err(say!("action が正しくありません: {other}", other)),
         };
         self.pane_action(action, window, cx);
         Ok(json!({"panes": self.layout.panes().len(), "zoomed": self.layout.zoomed()}))
@@ -1004,7 +1020,7 @@ impl MainView {
         let workspace = || {
             str_arg(args, "workspace_id")
                 .filter(|id| !id.is_empty())
-                .ok_or_else(|| "workspace_id が必要です".to_owned())
+                .ok_or_else(|| say!("workspace_id が必要です").to_owned())
         };
         match name {
             "people" => self.open_people(window, cx),
@@ -1032,7 +1048,7 @@ impl MainView {
             }
             "history" => {
                 if self.panel.is_none() {
-                    return Err("変更履歴は、タスクを開いているときに出せます".into());
+                    return Err(say!("変更履歴は、タスクを開いているときに出せます").into());
                 }
                 self.modal = Modal::History;
                 self.focus.focus(window, cx);
@@ -1040,12 +1056,12 @@ impl MainView {
             "ticket" => {
                 let id = str_arg(args, "task_id")
                     .filter(|id| !id.is_empty())
-                    .ok_or("task_id が必要です")?;
+                    .ok_or(say!("task_id が必要です"))?;
                 self.db.read(cx).store.task(id).map_err(|e| e.to_string())?;
                 self.open_ticket_dialog(id, cx);
                 self.focus.focus(window, cx);
             }
-            other => return Err(format!("name が正しくありません: {other}")),
+            other => return Err(say!("name が正しくありません: {other}", other)),
         }
         cx.notify();
         Ok(json!({"opened": name}))
@@ -1062,9 +1078,10 @@ impl MainView {
             let terms = crate::term::shared(cx).read(cx);
             if !terms.profiles().is_empty() && !terms.profiles().iter().any(|p| p.id == shell) {
                 let ids: Vec<_> = terms.profiles().iter().map(|p| p.id.clone()).collect();
-                return Err(format!(
-                    "shell は {} のどれかです: {shell}",
-                    ids.join(" / ")
+                return Err(say!(
+                    "shell は {list} のどれかです: {shell}",
+                    list = ids.join(" / "),
+                    shell
                 ));
             }
         }
@@ -1084,7 +1101,7 @@ impl MainView {
             return Err(error.to_string());
         }
         if terms.tabs.len() <= before {
-            return Err("ターミナルを開けませんでした".into());
+            return Err(say!("ターミナルを開けませんでした").into());
         }
         Ok(json!({"terminals": terms.tabs.len()}))
     }
@@ -1107,38 +1124,45 @@ impl MainView {
             Some(value) => {
                 let minutes = value
                     .as_u64()
-                    .ok_or_else(|| format!("auto_lock_minutes は分数です: {value}"))?;
+                    .ok_or_else(|| say!("auto_lock_minutes は分数です: {value}", value))?;
                 let choices = malakt_core::lock::AUTO_CHOICES;
                 match u32::try_from(minutes) {
                     Ok(0) => Some(None),
                     Ok(m) if choices.contains(&m) => Some(Some(m)),
                     _ => {
-                        return Err(format!(
-                            "auto_lock_minutes は 0 / {} のどれかです: {minutes}",
-                            choices.map(|c| c.to_string()).join(" / ")
+                        return Err(say!(
+                            "auto_lock_minutes は 0 / {list} のどれかです: {minutes}",
+                            list = choices.map(|c| c.to_string()).join(" / "),
+                            minutes
                         ))
                     }
                 }
             }
         };
-        let notices =
-            match str_arg(args, "locked_notices") {
-                None => None,
-                Some(code) => Some(malakt_core::lock::LockedNotices::parse(code).ok_or_else(
-                    || format!("locked_notices は title / hidden のどれかです: {code}"),
-                )?),
-            };
+        let notices = match str_arg(args, "locked_notices") {
+            None => None,
+            Some(code) => Some(
+                malakt_core::lock::LockedNotices::parse(code).ok_or_else(|| {
+                    say!(
+                        "locked_notices は title / hidden のどれかです: {code}",
+                        code
+                    )
+                })?,
+            ),
+        };
         if minutes.is_none() && notices.is_none() {
-            return Err("auto_lock_minutes か locked_notices を渡してください".into());
+            return Err(say!("auto_lock_minutes か locked_notices を渡してください").into());
         }
         if let Some(minutes) = minutes {
             if !self.set_auto_lock(minutes, cx) {
-                return Err(self.take_error("自動でロックするまでの時間を保存できませんでした"));
+                return Err(
+                    self.take_error(say!("自動でロックするまでの時間を保存できませんでした"))
+                );
             }
         }
         if let Some(notices) = notices {
             if !self.set_locked_notices(notices, cx) {
-                return Err(self.take_error("ロック中の通知の設定を保存できませんでした"));
+                return Err(self.take_error(say!("ロック中の通知の設定を保存できませんでした")));
             }
         }
         Ok(self.lock_json(cx))
@@ -1154,7 +1178,7 @@ impl MainView {
                 malakt_core::panes::Keys::ALL
                     .into_iter()
                     .find(|k| k.code() == code)
-                    .ok_or_else(|| format!("pane_keys は herdr / tmux のどれかです: {code}"))?,
+                    .ok_or_else(|| say!("pane_keys は herdr / tmux のどれかです: {code}", code))?,
             ),
         };
         if let Some(on) = autostart {
@@ -1162,7 +1186,7 @@ impl MainView {
         }
         if let Some(on) = reminders {
             crate::reminders::set_enabled(on, cx)
-                .map_err(|e| format!("リマインダーの設定を保存できませんでした: {e}"))?;
+                .map_err(|e| say!("リマインダーの設定を保存できませんでした: {e}", e))?;
         }
         if let Some(on) = auto_update {
             crate::update::set_enabled(on, cx)?;
@@ -1170,7 +1194,7 @@ impl MainView {
         if let Some(keys) = keys {
             self.set_pane_keys(keys, cx);
             if self.pane_keys != keys {
-                return Err(self.take_error("キー操作を保存できませんでした"));
+                return Err(self.take_error(say!("キー操作を保存できませんでした")));
             }
         }
         cx.notify();
@@ -1200,7 +1224,11 @@ impl MainView {
                     .chain(&recommended)
                     .map(|p| p.name.clone())
                     .collect();
-                format!("テーマは {} のどれかです: {name}", all.join(" / "))
+                say!(
+                    "テーマは {choices} のどれかです: {name}",
+                    choices = all.join(" / "),
+                    name
+                )
             })
     }
 
@@ -1284,14 +1312,14 @@ impl MainView {
                 Some(Value::Null) => Ok(None),
                 Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
                 Some(Value::String(s)) => Ok(Some(s.trim().to_owned())),
-                Some(other) => Err(format!("{key} が正しくありません: {other}")),
+                Some(other) => Err(say!("{key} が正しくありません: {other}", key, other)),
             }
         };
         let mut icon = pick("icon", now.icon)?;
         let mut color = pick("color", now.color)?;
         if let Some(path) = str_arg(args, "image_path").filter(|p| !p.trim().is_empty()) {
             if args.get("icon").is_some() {
-                return Err("icon と image_path は一緒に渡せません".into());
+                return Err(say!("icon と image_path は一緒に渡せません").into());
             }
             let path = malakt_ai::tools::expand_dir(path.trim());
             icon = Some(crate::app_look::add_image_file(&path, cx)?);
@@ -1322,9 +1350,7 @@ impl MainView {
                 None => {
                     let path = malakt_ai::tools::expand_dir(key);
                     if !path.is_file() {
-                        return Err(format!(
-                            "scene は none / sky / forest / dusk か、画像ファイルの場所です（ファイルが見つかりません: {key}）"
-                        ));
+                        return Err(say!("scene は none / sky / forest / dusk か、画像ファイルの場所です（ファイルが見つかりません: {key}）", key));
                     }
                     Some(Scene::File(path))
                 }
@@ -1337,7 +1363,7 @@ impl MainView {
                     .as_u64()
                     .filter(|n| *n <= max)
                     .map(|n| Some(n as u8))
-                    .ok_or_else(|| format!("{key} は 0〜{max} の整数です: {v}")),
+                    .ok_or_else(|| say!("{key} は 0〜{max} の整数です: {v}", key, max, v)),
             }
         };
         let clear = number("clear", u64::from(theme::MAX_CLEAR))?;
@@ -1358,10 +1384,11 @@ impl MainView {
                     })
                     .map(|n| theme::TextZoom::new(n as u16))
                     .ok_or_else(|| {
-                        format!(
-                            "text_size は {}〜{} の整数です: {v}",
-                            theme::TextZoom::MIN,
-                            theme::TextZoom::MAX
+                        say!(
+                            "text_size は {min}〜{max} の整数です: {v}",
+                            min = theme::TextZoom::MIN,
+                            max = theme::TextZoom::MAX,
+                            v
                         )
                     })?,
             ),
@@ -1381,7 +1408,10 @@ impl MainView {
                 .or_else(|| installed.iter().find(|f| f.eq_ignore_ascii_case(name)))
                 .cloned()
                 .ok_or_else(|| {
-                    format!("書体「{name}」はこの PC にありません。list_fonts で探してください")
+                    say!(
+                        "書体「{name}」はこの PC にありません。list_fonts で探してください",
+                        name
+                    )
                 })
         };
         let list = |key: &str| -> Result<Option<Option<Vec<String>>>, String> {
@@ -1393,12 +1423,12 @@ impl MainView {
                         .iter()
                         .map(|item| match item {
                             Value::String(name) => find(name),
-                            other => Err(format!("{key} が正しくありません: {other}")),
+                            other => Err(say!("{key} が正しくありません: {other}", key, other)),
                         })
                         .collect::<Result<Vec<_>, _>>()?;
                     Ok(Some((!names.is_empty()).then_some(names)))
                 }
-                Some(other) => Err(format!("{key} が正しくありません: {other}")),
+                Some(other) => Err(say!("{key} が正しくありません: {other}", key, other)),
             }
         };
         let mut fonts = list("fonts")?;
@@ -1409,7 +1439,7 @@ impl MainView {
                 fonts = Some(None)
             }
             Some(Value::String(s)) => fonts = Some(Some(vec![find(s)?])),
-            Some(other) => return Err(format!("font が正しくありません: {other}")),
+            Some(other) => return Err(say!("font が正しくありません: {other}", other)),
         }
         let mono_fonts = list("mono_fonts")?;
         let show_app_name = bool_arg(args, "show_app_name")?;
@@ -1417,7 +1447,7 @@ impl MainView {
             None => None,
             Some(Value::Null) => Some(None),
             Some(Value::String(s)) => Some(Some(s.trim().to_owned()).filter(|s| !s.is_empty())),
-            Some(other) => return Err(format!("app_name が正しくありません: {other}")),
+            Some(other) => return Err(say!("app_name が正しくありません: {other}", other)),
         };
         let mut colors = Vec::new();
         for (key, slot) in [
@@ -1432,10 +1462,10 @@ impl MainView {
                     slot,
                     Some(
                         theme::Color::parse(s.trim())
-                            .ok_or_else(|| format!("{key} は #rrggbb の色です: {s}"))?,
+                            .ok_or_else(|| say!("{key} は #rrggbb の色です: {s}", key, s))?,
                     ),
                 )),
-                Some(other) => return Err(format!("{key} が正しくありません: {other}")),
+                Some(other) => return Err(say!("{key} が正しくありません: {other}", key, other)),
             }
         }
         let core = |e: malakt_core::Error| e.to_string();
@@ -1509,7 +1539,7 @@ impl Session {
                 let emoji = args
                     .get("emoji")
                     .and_then(Value::as_str)
-                    .ok_or("emoji が必要です")?;
+                    .ok_or(say!("emoji が必要です"))?;
                 return self.bot_react(emoji, cx);
             }
             "read_context_pool" => {
@@ -1518,7 +1548,7 @@ impl Session {
             "compact_context" => {
                 let point = malakt_ai::compact::squeeze_point(self.pool_turns());
                 if point == 0 {
-                    return Err("詰める前のやり取りがありません".into());
+                    return Err(say!("詰める前のやり取りがありません").into());
                 }
                 self.squeezed = point;
                 return Ok(format!(
@@ -1535,7 +1565,7 @@ impl Session {
                 }
                 return Ok(json!({"started": true}).to_string());
             }
-            other => return Err(format!("{other} というツールはありません")),
+            other => return Err(say!("{other} というツールはありません", other)),
         }
         let mut settings = self.settings_json(cx);
         let catcher = crate::catch::shared(cx).read(cx);
@@ -1545,7 +1575,7 @@ impl Session {
             .state
             .label()
             .or((catcher.state == crate::catch::State::Unsupported)
-                .then_some("この OS では受け取れない")));
+                .then_some(say!("この OS では受け取れない"))));
         Ok(settings.to_string())
     }
 
@@ -1635,13 +1665,17 @@ impl Session {
                     .ok_or_else(|| {
                         let all = self.providers();
                         let all: Vec<_> = all.iter().map(|x| x.as_str()).collect();
-                        format!("provider は {} のどれかです: {p}", all.join(" / "))
+                        say!(
+                            "provider は {choices} のどれかです: {p}",
+                            choices = all.join(" / "),
+                            p
+                        )
                     })
             })
             .transpose()?;
         let model = str_arg(args, "model").map(str::trim);
         if model == Some("") {
-            return Err("model が空です".into());
+            return Err(say!("model が空です").into());
         }
         let effort = str_arg(args, "effort")
             .map(|e| {
@@ -1655,7 +1689,11 @@ impl Session {
                         .then_some(malakt_ai::Effort::Default))
                     .ok_or_else(|| {
                         let all: Vec<_> = offered.iter().map(|x| x.as_str()).collect();
-                        format!("effort は {} のどれかです: {e}", all.join(" / "))
+                        say!(
+                            "effort は {choices} のどれかです: {e}",
+                            choices = all.join(" / "),
+                            e
+                        )
                     })
             })
             .transpose()?;

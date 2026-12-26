@@ -1,4 +1,5 @@
 use gpui_kit::*;
+use malakt_words::say;
 
 use crate::secondary;
 
@@ -266,55 +267,67 @@ fn pick(windows: &'static str, mac: &'static str) -> &'static str {
 
 pub fn browser_help() -> Vec<(&'static str, &'static str)> {
     vec![
-        (pick("Ctrl+R / F5", "⌘R"), "読み込み直す"),
-        (pick("Alt+← / Alt+→", "⌘[ / ⌘]"), "戻る / 進む"),
-        (pick("Ctrl+L / Alt+D / F6", "⌘L"), "URL の欄"),
-        (pick("Ctrl+T", "⌘T"), "新しいタブ"),
-        (pick("Ctrl+W", "⌘W"), "タブを閉じる"),
-        (pick("Ctrl+Shift+T", "⇧⌘T"), "閉じたタブを開き直す"),
+        (pick("Ctrl+R / F5", "⌘R"), say!("読み込み直す")),
+        (pick("Alt+← / Alt+→", "⌘[ / ⌘]"), say!("戻る / 進む")),
+        (pick("Ctrl+L / Alt+D / F6", "⌘L"), say!("URL の欄")),
+        (pick("Ctrl+T", "⌘T"), say!("新しいタブ")),
+        (pick("Ctrl+W", "⌘W"), say!("タブを閉じる")),
+        (pick("Ctrl+Shift+T", "⇧⌘T"), say!("閉じたタブを開き直す")),
         (
             pick("Ctrl+Tab / Ctrl+Shift+Tab", "⌃Tab / ⌃⇧Tab"),
-            "次 / 前のタブ",
+            say!("次 / 前のタブ"),
         ),
         (
             pick("Ctrl+1 〜 Ctrl+9", "⌘1 〜 ⌘9"),
-            "その番号のタブ（9 は最後）",
+            say!("その番号のタブ（9 は最後）"),
         ),
-        (pick("Ctrl+F", "⌘F"), "ページ内を検索"),
-        (pick("Enter / F3", "Enter / ⌘G"), "次を検索"),
-        (pick("Shift+Enter / Shift+F3", "⇧Enter / ⇧⌘G"), "前を検索"),
+        (pick("Ctrl+F", "⌘F"), say!("ページ内を検索")),
+        (pick("Enter / F3", "Enter / ⌘G"), say!("次を検索")),
+        (
+            pick("Shift+Enter / Shift+F3", "⇧Enter / ⇧⌘G"),
+            say!("前を検索"),
+        ),
         (
             pick("Ctrl++ / Ctrl+- / Ctrl+0", "⌘+ / ⌘- / ⌘0"),
-            "拡大 / 縮小 / 100%",
+            say!("拡大 / 縮小 / 100%"),
         ),
-        (pick("Ctrl+P", "⌘P"), "印刷・PDF に保存"),
-        (pick("Ctrl+E", "⌘E"), "アーティファクトを編集"),
-        (crate::artifact_direct::SAVE_KEY, "ページの上の編集を保存"),
-        ("Esc", "ページの上の編集を閉じる"),
-        (pick("Ctrl+J", "⌥⌘L"), "ダウンロード"),
-        (pick("F11", "⌃⌘F"), "全画面"),
+        (pick("Ctrl+P", "⌘P"), say!("印刷・PDF に保存")),
+        (pick("Ctrl+E", "⌘E"), say!("アーティファクトを編集")),
+        (
+            crate::artifact_direct::SAVE_KEY,
+            say!("ページの上の編集を保存"),
+        ),
+        ("Esc", say!("ページの上の編集を閉じる")),
+        (pick("Ctrl+J", "⌥⌘L"), say!("ダウンロード")),
+        (pick("F11", "⌃⌘F"), say!("全画面")),
     ]
 }
 
 pub fn terminal_help() -> Vec<(&'static str, &'static str)> {
     vec![
-        (pick("Ctrl+Shift+C", "⌘C"), "コピー"),
-        (pick("Ctrl+Shift+V / Ctrl+V", "⌘V"), "貼り付け"),
-        (pick("Ctrl+C", "⌃C"), "選んでいればコピー、なければ中断"),
-        (pick("Ctrl+Shift+A", "⌘A"), "すべて選ぶ"),
-        (pick("Ctrl+Shift+T", "⌘T"), "新しいターミナル"),
-        (pick("Ctrl+Shift+W", "⌘W"), "タブを閉じる"),
+        (pick("Ctrl+Shift+C", "⌘C"), say!("コピー")),
+        (pick("Ctrl+Shift+V / Ctrl+V", "⌘V"), say!("貼り付け")),
+        (
+            pick("Ctrl+C", "⌃C"),
+            say!("選んでいればコピー、なければ中断"),
+        ),
+        (pick("Ctrl+Shift+A", "⌘A"), say!("すべて選ぶ")),
+        (pick("Ctrl+Shift+T", "⌘T"), say!("新しいターミナル")),
+        (pick("Ctrl+Shift+W", "⌘W"), say!("タブを閉じる")),
         (
             pick("Ctrl+Tab / Ctrl+Shift+Tab", "⌃Tab / ⌃⇧Tab"),
-            "次 / 前のタブ",
+            say!("次 / 前のタブ"),
         ),
         (
             pick("Ctrl+Alt+1 〜 9", "⌘1 〜 ⌘9"),
-            "その番号のタブ（9 は最後）",
+            say!("その番号のタブ（9 は最後）"),
         ),
-        ("Shift+PageUp / PageDown", "出力をさかのぼる"),
-        (pick("Ctrl+クリック", "⌘クリック"), "リンクをブラウザで開く"),
-        (pick("F11", "⌃⌘F"), "全画面"),
+        ("Shift+PageUp / PageDown", say!("出力をさかのぼる")),
+        (
+            pick(say!("Ctrl+クリック"), say!("⌘クリック")),
+            say!("リンクをブラウザで開く"),
+        ),
+        (pick("F11", "⌃⌘F"), say!("全画面")),
     ]
 }
 

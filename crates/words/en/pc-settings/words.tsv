@@ -1,0 +1,236 @@
+ウィンドウの名前を変えられませんでした: {error}	Couldn't rename the window: {error}
+アプリ名とアイコンを読めませんでした: {error}	Couldn't read the app name and icon: {error}
+アイコン「{icon}」はありません。find_icons で探してください	There is no icon "{icon}". Search with find_icons
+色「{color}」はありません。{colors} から選んでください	There is no color "{color}". Choose from {colors}
+アイコンの画像 {icon} がありません	Icon image {icon} doesn't exist
+アプリ名	App name
+ヘッダー	Header
+表示@show	Show
+非表示	Hide
+表示名	Display name
+タスクバー	Taskbar
+ロゴ	Logo
+アプリ名の表示を保存できませんでした。{error}	Couldn't save the app name visibility. {error}
+表示名を保存できませんでした。{error}	Couldn't save the display name. {error}
+アイコンを変えられませんでした。{error}	Couldn't change the icon. {error}
+アイコンにする	Use as icon
+画像を選べませんでした。{error}	Couldn't choose the image. {error}
+画像を選べませんでした: {error} ({gone})	Couldn't choose the image: {error} ({gone})
+画像を追加する画面が閉じていました: {gone}	The screen for adding images was closed: {gone}
+追加した画像を読めませんでした。{error}	Couldn't read the added images. {error}
+スタートアップの登録を外せませんでした: {e}	Couldn't remove the startup entry: {e}
+この OS ではスタートアップに登録できません	This OS doesn't support opening the app at startup
+動いているアプリの場所がわかりません: {e}	Couldn't find the location of the running app: {e}
+動いているアプリの場所（{exe}）を読めません: {e}	Couldn't read the location of the running app ({exe}): {e}
+ダウンロードしたフォルダーから動かしているので、スタートアップに登録できません。「アプリケーション」フォルダーへ移してから、もう一度オンにしてください。	The app can't be added to startup while it runs from the download folder. Move it to the Applications folder, then turn this on again.
+スタートアップの登録を読めませんでした: {e}	Couldn't read the startup entry: {e}
+スタートアップから外せませんでした: {e}	Couldn't remove the app from startup: {e}
+スタートアップに登録できませんでした: {e}	Couldn't add the app to startup: {e}
+スタートアップの登録を、動かしたアプリの場所（{exe}）に直せませんでした: {e}	Couldn't update the startup entry to the app's current location ({exe}): {e}
+OS のキーチェーンを開けませんでした: {e}	Couldn't open the system keychain: {e}
+パスワードを OS のキーチェーンから読めませんでした: {e}	Couldn't read the password from the system keychain: {e}
+パスワードを OS のキーチェーンに保存できませんでした: {e}	Couldn't save the password to the system keychain: {e}
+パスワードを OS のキーチェーンから消せませんでした: {e}	Couldn't delete the password from the system keychain: {e}
+Slack の呼び出し {method} を作れませんでした	Couldn't create the Slack call {method}
+パスワードが保存されていません。アカウントを追加し直してください	No password is saved. Add the account again
+CalDAV の同期の状態を送れる形にできませんでした: {error}	Couldn't encode the CalDAV sync status: {error}
+CalDAV のアカウントを読めませんでした。{e}	Couldn't read the CalDAV accounts. {e}
+CalDAV の同期をアプリに頼めませんでした	Couldn't ask the app to sync CalDAV
+同期するタスクを読めませんでした。{e}	Couldn't read the tasks to sync. {e}
+同期の結果を保存できませんでした。{e}	Couldn't save the sync results. {e}
+外した CalDAV のアカウントをアプリに知らせられませんでした	Couldn't tell the app about the removed CalDAV account
+{what} の同期に失敗しました。{only}	{what} sync failed. {only}
+{what} の同期に失敗しました（{n} 件）。{first}	{what} sync failed ({n} {n|error|errors}). {first}
+その他の CalDAV アカウント	Other CalDAV account
+redmine.example.com（省略可）	redmine.example.com (optional)
+example.backlog.jp（省略可）	example.backlog.jp (optional)
+インテグレーションのシークレット（ntn_…）	Integration secret (ntn_…)
+個人用 API トークン（pk_…）	Personal API token (pk_…)
+個人設定の API アクセスキー	API access key from your account page
+個人設定の「API」で発行したキー	Key issued under API in personal settings
+CalDAV のアカウントを読めませんでした: {error}	Couldn't read the CalDAV accounts: {error}
+連携を追加	Add integration
+リマインダーとの同期を始められませんでした。{e}	Couldn't start syncing with Reminders. {e}
+{missing}を入れてください	Enter the following: {missing}
+この環境ではサーバーに接続できません	Can't connect to servers in this environment
+このアカウントは、もう追加しています	This account has already been added
+ファイルを選んでください	Choose a file
+Slack リストの URL を入れてください	Enter the Slack list URL
+アカウントを保存できませんでした。{e}	Couldn't save the account. {e}
+{e}（追加したアカウントも外せませんでした。{more}）	{e} (Couldn't remove the added account either. {more})
+このアカウントには、タスクを入れられるカレンダーがありません	This account has no calendars that can hold tasks
+カレンダーをワークスペースにつなげませんでした。{e}	Couldn't link the calendars to workspaces. {e}
+リマインダーとの同期をやめられませんでした。{e}	Couldn't stop syncing with Reminders. {e}
+「{name}」をつなげませんでした。{e}	Couldn't link "{name}". {e}
+カレンダーの一覧を保存できませんでした。{e}	Couldn't save the calendar list. {e}
+カレンダーの一覧を読めませんでした。{e}	Couldn't read the calendar list. {e}
+「{label}」を本当に外していいですか？	Remove "{label}"?
+同期をやめる	Stop syncing
+「{name}」との同期を本当にやめていいですか？	Stop syncing with "{name}"?
+アカウントを外せませんでした。{e}	Couldn't remove the account. {e}
+接続しない	Don't connect
+{at} に同期	Synced {at}
+ファイルから取り込む	Import from file
+取り込む先	Import to
+データベース@several	databases
+リスト@several	lists
+プロジェクト@several	projects
+カレンダー@several	calendars
+・@list	, 
+タスクを入れられる{what}がありません	No {what} can hold tasks
+同期する{what}	Choose {what} to sync
+会話の装飾	Chat appearance
+種類・返信先	Type and reply target
+添付名	Attachment name
+添付内容	Attachment content
+素材	Assets
+接続を待っています	Waiting for a connection
+接続し直してください	Connect again
+相手の承認を待っています	Waiting for approval on the other device
+同期しました	Synced
+範囲	Scope
+待機@listen	Listen
+中止@button	Cancel
+この PC	This PC
+相手@device	Other device
+端末間同期	Peer sync
+変更 {n} 件	{n} {n|change|changes}
+反映	Apply
+プラグインが途中で止まりました	The plugin stopped unexpectedly
+プラグイン「{name}」の列「{title}」を作れませんでした: {error}	Plugin "{name}" couldn't create the column "{title}": {error}
+プラグイン「{name}」の欄を作れませんでした: {error}	Plugin "{name}" couldn't create its field: {error}
+プラグイン「{name}」: {error}	Plugin "{name}": {error}
+プラグイン「{name}」	Plugin "{name}"
+プラグイン {id} が見つかりません	Plugin {id} not found
+プラグイン {plugin} が見つかりません	Plugin {plugin} not found
+プラグイン {plugin_id} が見つかりません	Plugin {plugin_id} not found
+プラグイン {id} が見つかりません。	Plugin {id} not found.
+{name} の設定	{name} settings
+{name} というツールはありません	There is no tool named {name}
+{other} というツールはありません	There is no tool named {other}
+プラグイン「{name}」を有効にする	Enable plugin "{name}"
+承認の画面を出したあとで、プラグインのファイルが変わりました。もう一度開いてください。	The plugin's files changed after the approval screen opened. Open it again.
+プラグイン「{name}」を有効にしました。	Enabled plugin "{name}".
+プラグインのフォルダーにする	Use as plugin folder
+フォルダーを選べませんでした: {error}	Couldn't choose the folder: {error}
+フォルダー {path} を作れませんでした: {error}	Couldn't create folder {path}: {error}
+アプリがロックされています	The app is locked
+アプリのウィンドウが閉じられました	The app window was closed
+プラグイン「{name}」にコマンド {command_id} はありません	Plugin "{name}" has no command {command_id}
+コマンド「{title}」には task_id が要ります	Command "{title}" requires task_id
+コマンド「{title}」には workspace_id が要ります	Command "{title}" requires workspace_id
+「{title}」を実行しました。	Ran "{title}".
+プラグイン「{name}」の「{title}」が失敗しました: {error}	"{title}" from plugin "{name}" failed: {error}
+{key} が必要です	{key} is required
+{key}（true か false）が必要です	{key} (true or false) is required
+path はフォルダーの絶対パスにしてください	path must be the absolute path of a folder
+{path} は設定で追加したフォルダーにありません	{path} is not one of the folders added in settings
+action {other} はありません（add・remove）	There is no action {other} (add, remove)
+value が必要です	value is required
+\n同じ ID で使っていないもの: {dir}	\nUnused, same ID: {dir}
+プラグインを読み直しました	Plugins reloaded
+フォルダーを開く	Open folder
+背景 {styles} 件・通知音 {sounds} 件	{styles} {styles|background|backgrounds}, {sounds} {sounds|notification sound|notification sounds}
+{place}の右クリックに「{title}」	{place} right-click menu: "{title}"
+タスクの詳細に欄「{title}」	Task details field: "{title}"
+タスクの一覧に列「{title}」	Task list column: "{title}"
+AI と MCP にツール「{name}」	AI and MCP tool: "{name}"
+task_id と workspace_id は、どちらか 1 つにしてください	Pass either task_id or workspace_id, not both
+task_id か workspace_id が必要です	task_id or workspace_id is required
+タスクのウィンドウが開いていません	No task window is open
+タスクのウィンドウが閉じられました	The task window was closed
+明日	Tomorrow
+1 週間後	In 1 week
+ホーム・すべてのタスクで追加したとき	When added from Home or All tasks
+追加行の記憶	Remember quick add choices
+前に選んだ状態・優先度・担当	Last used status, priority and assignee
+追加行	Quick add
+覚える	Remember
+担当者全員の完了	When all assignees are done
+自分の分	My part
+期限の表示	Due date display
+一覧の期限の出し方	How due dates appear in lists
+相対	Relative
+あと	Left
+残り	Remaining
+アナリティクス	Analytics
+基準	Basis
+7 日	7 days
+30 日	30 days
+90 日	90 days
+1 年	1 year
+週の区切り	Week boundary
+週	Week
+月曜	Monday
+日曜	Sunday
+直近 7 日	Last 7 days
+追加位置	Position of new items
+位置	Position
+先頭	Top
+末尾	Bottom
+アイコンの自動選択	Automatic icon
+名前から AI が選ぶ	AI picks one from the name
+基準日と既定値	Base date and defaults
+既定値	Defaults
+タスクを完了	Complete task
+ワークスペースを選択	Select workspace
+リマインダーと連携する	Connect to Reminders
+リマインダーとの連携を解除する	Disconnect from Reminders
+期限の通知を予約する	Schedule due date notifications
+期限の通知の予約を解除する	Stop scheduling due date notifications
+リマインダーと連携	Reminders integration
+期限の通知を予約	Scheduled due date notifications
+この OS にはリマインダーがありません	This OS has no reminders
+リマインダーとの連携をアプリに頼めませんでした	Couldn't ask the app to connect to Reminders
+リマインダーに渡すタスクを読めませんでした。{error}	Couldn't read the tasks for Reminders. {error}
+{error}（設定も保存できませんでした。{save}）	{error} (Couldn't save the setting either. {save})
+連携の控えを保存できませんでした。{error}	Couldn't save the integration record. {error}
+リマインダーに反映できませんでした。{only}	Couldn't update Reminders. {only}
+リマインダーに反映できませんでした（{n} 件）。{first}	Couldn't update Reminders ({n} {n|error|errors}). {first}
+最終接続 {at}	Last connected {at}
+ウィンドウを開けませんでした: {error}	Couldn't open the window: {error}
+ロックを有効にする	Enable lock
+ロックを有効にできませんでした: {e}	Couldn't enable the lock: {e}
+ロックをオンにする	Turn on lock
+アプリのロックをオンにする必要があります	App lock must be turned on
+再確認	Check again
+ネットワークに接続していません	Not connected to a network
+端末を追加	Add device
+期限 {time}	Expires {time}
+QR を表示	Show QR code
+コードを表示	Show code
+コピー済み	Copied
+相手の端末で「はい」を押してください	Press Yes on the other device
+同期しますか？	Sync?
+受信中 {got}%	Receiving {got}%
+この PC に移譲しますか？	Transfer to this PC?
+送信中 {got}%	Sending {got}%
+スマホで「はい」を押してください	Press Yes on your phone
+Tailscale で接続	Connect via Tailscale
+プロファイルを移譲	Transfer profile
+登録を取り消す	Remove device
+「{name}」の登録を取り消しますか？	Remove "{name}"?
+同期する端末	Synced devices
+重ねる詳細	Overlay details
+一覧と詳細	List and details
+3 カラム	3 columns
+浮いたパネル	Floating panels
+保存したテーマを読めませんでした。	Couldn't read the saved themes. 
+テーマを保存できませんでした。	Couldn't save the themes. 
+テーマ「{name}」を使えませんでした。{error}	Couldn't use the theme "{name}". {error}
+テーマ「{name}」を保存できませんでした。{error}	Couldn't save the theme "{name}". {error}
+背景の画像の選択を保存できませんでした。{error}	Couldn't save the background image choice. {error}
+ぼかしを保存できませんでした。{error}	Couldn't save the blur. {error}
+背景の画像 {name} を読めませんでした。{error}	Couldn't read the background image {name}. {error}
+背景の画像 {name} を開けませんでした（PNG か JPEG を選んでください）。{error}	Couldn't open the background image {name} (choose a PNG or JPEG). {error}
+アップデートの操作をアプリに頼めませんでした	Couldn't ask the app to handle the update
+ここでは更新できません	Can't update here
+自動アップデートを無効にする	Turn off automatic updates
+自動アップデートを有効にする	Turn on automatic updates
+設定を保存できませんでした。{e}	Couldn't save the settings. {e}
+取ってきた v{version} を消せませんでした（{dir}）: {e}	Couldn't delete the downloaded v{version} ({dir}): {e}
+取ってきた v{version} を消せませんでした（{dir}）: {error}	Couldn't delete the downloaded v{version} ({dir}): {error}
+アプリが動いている印を付け直せませんでした: {error}	Couldn't restore the running marker: {error}
+見送る版を保存できませんでした: {error}	Couldn't save the skipped version: {error}
+{text}（保存できませんでした: {error}）	{text} (Couldn't save: {error})
+更新の失敗の控えを消せませんでした: {error}	Couldn't clear the update failure record: {error}

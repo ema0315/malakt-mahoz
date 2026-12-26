@@ -12,11 +12,12 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::peer::{Packet, Review, Selection};
 use malakt_link::pair::{self, Event, Pair};
+use malakt_words::say;
 use std::time::Duration;
 
 fn review_value(field: &str, value: &str) -> String {
     match (field, value) {
-        (_, "") => "（なし）".into(),
+        (_, "") => say!("（なし）").into(),
         ("status", _) => malakt_core::Status::parse(value)
             .map_or(value, |s| s.label())
             .into(),
@@ -26,37 +27,37 @@ fn review_value(field: &str, value: &str) -> String {
 
 fn field_label(field: &str) -> &str {
     match field {
-        "title" => "タイトル",
-        "name" => "名前",
-        "description" => "説明",
-        "instructions" => "指示",
-        "memory" => "記憶",
-        "design" => "会話の装飾",
-        "due" => "期限",
-        "workspace" => "ワークスペース",
-        "parent" => "親",
-        "status" => "状態",
-        "start" => "開始日",
-        "priority" => "優先度",
-        "percent" => "進捗",
-        "parent_task" => "親タスク",
-        "links" => "副所属",
-        "categories" => "ラベル",
-        "urls" => "リンク",
-        "estimate" => "予想工数",
-        "time_basis" => "所要時間の基準",
-        "repeat" => "繰り返し",
-        "comment" => "コメント",
-        "task_ref" => "関連タスク",
-        "posted" => "作成時刻",
-        "comment_type" => "種類・返信先",
-        "pinned" => "ピン留め",
-        "resolved" => "解決済み",
-        "filename" => "添付名",
-        "bytes" => "添付内容",
-        "format" => "形式",
-        "body" => "本文",
-        "assets" => "素材",
+        "title" => say!("タイトル"),
+        "name" => say!("名前"),
+        "description" => say!("説明"),
+        "instructions" => say!("指示"),
+        "memory" => say!("記憶"),
+        "design" => say!("会話の装飾"),
+        "due" => say!("期限"),
+        "workspace" => say!("ワークスペース"),
+        "parent" => say!("親"),
+        "status" => say!("状態"),
+        "start" => say!("開始日"),
+        "priority" => say!("優先度"),
+        "percent" => say!("進捗"),
+        "parent_task" => say!("親タスク"),
+        "links" => say!("副所属"),
+        "categories" => say!("ラベル"),
+        "urls" => say!("リンク"),
+        "estimate" => say!("予想工数"),
+        "time_basis" => say!("所要時間の基準"),
+        "repeat" => say!("繰り返し"),
+        "comment" => say!("コメント"),
+        "task_ref" => say!("関連タスク"),
+        "posted" => say!("作成時刻"),
+        "comment_type" => say!("種類・返信先"),
+        "pinned" => say!("ピン留め"),
+        "resolved" => say!("解決済み"),
+        "filename" => say!("添付名"),
+        "bytes" => say!("添付内容"),
+        "format" => say!("形式"),
+        "body" => say!("本文"),
+        "assets" => say!("素材"),
         other => other,
     }
 }
@@ -92,7 +93,7 @@ impl Devices {
         });
         Self {
             db,
-            address: cx.new(|cx| InputState::new(window, cx).placeholder("アドレス")),
+            address: cx.new(|cx| InputState::new(window, cx).placeholder(say!("アドレス"))),
             scope: Selection::Tasks,
             stage: Stage::Idle,
             message: String::new(),
@@ -126,9 +127,9 @@ impl Devices {
             Err(e) => return self.fail(e, cx),
         };
         self.message = if local {
-            "接続を待っています"
+            say!("接続を待っています")
         } else {
-            "接続しています"
+            say!("接続しています")
         }
         .into();
         self.failed = false;
@@ -181,7 +182,7 @@ impl Devices {
                 }
                 Err(e) => return self.fail(e, cx),
             },
-            _ => return self.fail("接続し直してください", cx),
+            _ => return self.fail(say!("接続し直してください"), cx),
         };
         cx.notify();
     }
@@ -204,7 +205,7 @@ impl Devices {
             return self.fail(e, cx);
         }
         self.stage = Stage::Sending(pair, packet);
-        self.message = "相手の承認を待っています".into();
+        self.message = say!("相手の承認を待っています").into();
         cx.notify();
     }
 
@@ -227,7 +228,7 @@ impl Devices {
             Ok::<_, malakt_core::Error>(())
         });
         match result {
-            Ok(()) => self.finish("同期しました".into(), cx),
+            Ok(()) => self.finish(say!("同期しました").into(), cx),
             Err(e) => self.fail(e, cx),
         }
     }
@@ -242,7 +243,7 @@ impl Devices {
             .outline()
             .small()
             .max_w_full()
-            .tooltip("範囲")
+            .tooltip(say!("範囲"))
             .disabled(!matches!(self.stage, Stage::Idle))
             .child(
                 row()
@@ -275,7 +276,10 @@ impl Devices {
 
     fn listen_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ips = pair::addresses().ok()?;
-        let listen = button("peer-listen").label("待機").small().outline();
+        let listen = button("peer-listen")
+            .label(say!("待機"; "listen"))
+            .small()
+            .outline();
         if let [ip] = ips.as_slice() {
             let ip = ip.to_string();
             return Some(
@@ -301,7 +305,7 @@ impl Devices {
     fn stop_button(&self, cx: &mut Context<Self>) -> AnyElement {
         feel::gloss(
             button("peer-stop")
-                .label("中止")
+                .label(say!("中止"; "button"))
                 .ghost()
                 .small()
                 .on_click(cx.listener(|this, _, _, cx| this.finish(String::new(), cx))),
@@ -341,7 +345,7 @@ impl Devices {
         if let Some((index, picked)) = choice {
             line = line.child(
                 row().gap_1().ml_auto().children(
-                    [(false, "この PC"), (true, "相手")]
+                    [(false, say!("この PC")), (true, say!("相手"; "device"))]
                         .into_iter()
                         .enumerate()
                         .map(|(side, (remote, label))| {
@@ -374,7 +378,7 @@ impl Render for Devices {
                 .flex_wrap()
                 .gap_x_2()
                 .gap_y_1()
-                .child(div().flex_auto().text_sm().child("端末間同期"))
+                .child(div().flex_auto().text_sm().child(say!("端末間同期")))
                 .child(
                     div()
                         .min_w_0()
@@ -391,13 +395,13 @@ impl Render for Devices {
                         div().flex_1().min_w_0().child(
                             Input::new(&self.address)
                                 .id("peer-address")
-                                .aria_label("アドレス")
+                                .aria_label(say!("アドレス"))
                                 .small(),
                         ),
                     )
                     .child(feel::gloss(
                         button("peer-connect")
-                            .label("接続")
+                            .label(say!("接続"))
                             .framed(cx)
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| this.start(None, cx))),
@@ -452,7 +456,7 @@ impl Render for Devices {
                             div()
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
-                                .child("照合コード"),
+                                .child(say!("照合コード")),
                         )
                         .child(
                             div()
@@ -470,7 +474,7 @@ impl Render for Devices {
                                 .child(self.stop_button(cx))
                                 .child(feel::gloss(
                                     button("peer-approve")
-                                        .label("一致")
+                                        .label(say!("一致"))
                                         .primary()
                                         .small()
                                         .on_click(cx.listener(|this, _, _, cx| this.approve(cx))),
@@ -493,7 +497,7 @@ impl Render for Devices {
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(format!("変更 {} 件", review.changes().len())),
+                            .child(say!("変更 {n} 件", n = review.changes().len())),
                     )
                     .child(list)
                     .child(
@@ -503,7 +507,7 @@ impl Render for Devices {
                             .child(self.stop_button(cx))
                             .child(feel::gloss(
                                 button("peer-apply")
-                                    .label("反映")
+                                    .label(say!("反映"))
                                     .primary()
                                     .small()
                                     .disabled(choices.contains(&None))

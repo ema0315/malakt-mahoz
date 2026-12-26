@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::f32::consts::PI;
 use std::time::Duration;
 
@@ -196,7 +197,7 @@ pub fn with_main(
                 )
                 .child(star(badge * 0.72, main_gold()))
                 .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new("メイン").build(window, cx)
+                    gpui_kit::component::tooltip::Tooltip::new(say!("メイン")).build(window, cx)
                 })
                 .test_support(),
         )

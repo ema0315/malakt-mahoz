@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -274,7 +275,10 @@ pub fn agent_shell_label(id: Option<&str>, cx: &App) -> String {
 }
 
 pub fn agent_shell_choices(cx: &App) -> Vec<(String, Option<String>)> {
-    let mut out = vec![(format!("標準（{}）", agent_shell(None, cx).name()), None)];
+    let mut out = vec![(
+        say!("標準（{name}）", name = agent_shell(None, cx).name()),
+        None,
+    )];
     if let Some(terms) = cx.try_global::<SharedTerms>() {
         out.extend(
             terms
@@ -420,7 +424,7 @@ impl Terms {
             });
         match saved {
             Ok(setup) => self.print_setup = setup,
-            Err(e) => self.fail(format!("前に使った印刷の設定を読めませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("前に使った印刷の設定を読めませんでした: {e}", e), cx),
         }
     }
 
@@ -438,13 +442,13 @@ impl Terms {
             return Ok(());
         }
         let value = serde_json::to_string(&setup)
-            .map_err(|e| format!("印刷の設定を保存できませんでした: {e}"))?;
+            .map_err(|e| say!("印刷の設定を保存できませんでした: {e}", e))?;
         self.db
             .update(cx, |db, _| {
                 db.store
                     .set_setting(crate::print_setup::SETTING, Some(&value))
             })
-            .map_err(|e| format!("印刷の設定を保存できませんでした: {e}"))?;
+            .map_err(|e| say!("印刷の設定を保存できませんでした: {e}", e))?;
         self.print_setup = setup;
         cx.notify();
         Ok(())
@@ -501,7 +505,7 @@ impl Terms {
                 self.usage_profile = id.map(str::to_owned);
                 cx.notify();
             }
-            Err(e) => self.fail(format!("使用量のシェルを保存できませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("使用量のシェルを保存できませんでした: {e}", e), cx),
         }
     }
 
@@ -523,7 +527,7 @@ impl Terms {
                 crate::ai::agents::standard_shell_moved(cx);
                 cx.notify();
             }
-            Err(e) => self.fail(format!("ACP のシェルを保存できませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("ACP のシェルを保存できませんでした: {e}", e), cx),
         }
     }
 
@@ -552,7 +556,7 @@ impl Terms {
                 crate::ai::agents::standard_shell_moved(cx);
                 cx.notify();
             }
-            Err(e) => self.fail(format!("AI のタブのシェルを保存できませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("AI のタブのシェルを保存できませんでした: {e}", e), cx),
         }
     }
 
@@ -601,7 +605,7 @@ impl Terms {
             .read(cx)
             .current_bot(cx)
             .map_or_else(|_| "AI".to_owned(), |bot| bot.name);
-        format!("{bot}（ターミナル）").into()
+        say!("{bot}（ターミナル）", bot).into()
     }
 
     pub fn active_label(&self, cx: &App) -> SharedString {
@@ -785,16 +789,19 @@ impl Terms {
         let known = self.profiles().iter().any(|p| p.id == shell);
         if let Some(distro) = shell.strip_prefix("wsl:").filter(|_| !known) {
             self.fail(
-                format!("会話を開けませんでした: WSL の {distro} が見つかりません。"),
+                say!(
+                    "会話を開けませんでした: WSL の {distro} が見つかりません。",
+                    distro
+                ),
                 cx,
             );
             return None;
         }
         if !dir.is_dir() {
             self.fail(
-                format!(
-                    "会話を開けませんでした: フォルダー {} が見つかりません。",
-                    dir.display()
+                say!(
+                    "会話を開けませんでした: フォルダー {dir} が見つかりません。",
+                    dir = dir.display()
                 ),
                 cx,
             );
@@ -844,7 +851,7 @@ impl Terms {
         }
         let wanted = profile.or(self.profile.as_deref());
         let Some(found) = malakt_term::profile::pick(self.profiles(), wanted).cloned() else {
-            self.fail("開けるシェルが見つかりませんでした。".to_owned(), cx);
+            self.fail(say!("開けるシェルが見つかりませんでした。").to_owned(), cx);
             return None;
         };
         let chosen = profile.filter(|id| remember && self.profile.as_deref() != Some(id));
@@ -855,7 +862,7 @@ impl Terms {
             match saved {
                 Ok(()) => self.profile = Some(chosen.to_owned()),
                 Err(e) => {
-                    self.fail(format!("シェルの選択を保存できませんでした: {e}"), cx);
+                    self.fail(say!("シェルの選択を保存できませんでした: {e}", e), cx);
                 }
             }
         }
@@ -914,7 +921,10 @@ impl Terms {
         let terminal = match self.start(id, 0, &options, cx) {
             Ok(terminal) => terminal,
             Err(e) => {
-                self.fail(format!("{} を起動できませんでした: {e}", found.name), cx);
+                self.fail(
+                    say!("{name} を起動できませんでした: {e}", name = found.name, e),
+                    cx,
+                );
                 return None;
             }
         };
@@ -1008,7 +1018,7 @@ impl Terms {
                     tab.retrying = false;
                     tab.retry_task = None;
                 }
-                self.fail(format!("{name} を起動し直せませんでした: {e}"), cx);
+                self.fail(say!("{name} を起動し直せませんでした: {e}", name, e), cx);
                 return false;
             }
         };
@@ -1279,14 +1289,14 @@ impl Terms {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(Some(true)) => this.show_notice("Cursor に登録しました。".into(), cx),
-                    Ok(Some(false)) => this.show_notice("Cursor に登録済みです。".into(), cx),
+                    Ok(Some(true)) => this.show_notice(say!("Cursor に登録しました。").into(), cx),
+                    Ok(Some(false)) => this.show_notice(say!("Cursor に登録済みです。").into(), cx),
                     Ok(None) => this.show_error(
-                        "Cursor のフォルダー（~/.cursor）が見つかりません。".into(),
+                        say!("Cursor のフォルダー（~/.cursor）が見つかりません。").into(),
                         cx,
                     ),
                     Err(reason) => this.show_error(
-                        format!("Cursor に登録できませんでした: {reason}").into(),
+                        say!("Cursor に登録できませんでした: {reason}", reason).into(),
                         cx,
                     ),
                 }
@@ -1327,7 +1337,7 @@ impl Terms {
                 .background_executor()
                 .spawn(async move {
                     if let Err(reason) = crate::mcp_register::install_command(&profile, &env) {
-                        return vec![format!("malakt-mahoz コマンド: {reason}")];
+                        return vec![say!("malakt-mahoz コマンド: {reason}", reason)];
                     }
                     let mut failed = Vec::new();
                     for (agent, steps) in &steps {
@@ -1346,9 +1356,10 @@ impl Terms {
             if !failed.is_empty() {
                 let _ = this.update(cx, |this, cx| {
                     this.fail(
-                        format!(
-                            "{name} で MCP を登録できませんでした（{}）",
-                            failed.join("、")
+                        say!(
+                            "{name} で MCP を登録できませんでした（{failed}）",
+                            name,
+                            failed = failed.join(say!("、"))
                         ),
                         cx,
                     );
@@ -2446,8 +2457,8 @@ impl Render for TermPane {
             }))
             .when_some(exit, |d, (code, retrying, id)| {
                 let text = match code {
-                    Some(code) => format!("シェルが終了しました（終了コード {code}）"),
-                    None => "シェルがシグナルで終了しました".to_owned(),
+                    Some(code) => say!("シェルが終了しました（終了コード {code}）", code),
+                    None => say!("シェルがシグナルで終了しました").to_owned(),
                 };
                 let terms = self.terms.clone();
                 d.child(
@@ -2491,11 +2502,11 @@ impl Render for TermPane {
                                     .lit(hsla(malakt_term::FOREGROUND).opacity(0.12), cx)
                                     .active(|s| s.opacity(0.6))
                                     .child(crate::render::app_icon("rotate-ccw").size_3())
-                                    .child("再起動")
+                                    .child(say!("再起動"))
                                     .tooltip(|window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(
-                                            "再起動（Enter）",
-                                        )
+                                        gpui_kit::component::tooltip::Tooltip::new(say!(
+                                            "再起動（Enter）"
+                                        ))
                                         .build(window, cx)
                                     })
                                     .on_click(move |_, _, cx| {

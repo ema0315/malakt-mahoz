@@ -1,3 +1,4 @@
+use malakt_words::{say, tell};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -262,9 +263,13 @@ fn previewed_setup(setup: &crate::print_setup::PrintSetup) -> crate::print_setup
 }
 
 fn copy_pdf(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
-    std::fs::copy(from, to)
-        .map(|_| ())
-        .map_err(|e| format!("{} に PDF を書き込めませんでした: {e}", to.display()))
+    std::fs::copy(from, to).map(|_| ()).map_err(|e| {
+        say!(
+            "{path} に PDF を書き込めませんでした: {e}",
+            path = to.display(),
+            e
+        )
+    })
 }
 
 pub type PdfDone = Box<dyn FnOnce(Result<(), String>) + Send + 'static>;
@@ -662,10 +667,10 @@ impl Page {
             return title.clone();
         }
         if self.url == BLANK || self.url.is_empty() {
-            return "新しいタブ".into();
+            return say!("新しいタブ").into();
         }
         if crate::artifact::is_page(&self.url) {
-            return "アーティファクト".into();
+            return say!("アーティファクト").into();
         }
         host(&self.url).unwrap_or(&self.url).to_owned().into()
     }
@@ -989,7 +994,7 @@ impl Terms {
         });
         match saved {
             Ok(()) => self.task_side = on,
-            Err(e) => self.fail(format!("タスクの詳細の表示を保存できませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("タスクの詳細の表示を保存できませんでした: {e}", e), cx),
         }
         cx.notify();
     }
@@ -1012,7 +1017,7 @@ impl Terms {
             db.store.set_setting(TASK_SIDE_WIDTH_SETTING, value)
         });
         if let Err(e) = saved {
-            self.fail(format!("タスクの詳細の幅を保存できませんでした: {e}"), cx);
+            self.fail(say!("タスクの詳細の幅を保存できませんでした: {e}", e), cx);
         }
     }
 
@@ -1031,7 +1036,7 @@ impl Terms {
                     .filter(|w| w.is_finite())
                     .map_or(TASK_SIDE_WIDTH, |w| w.max(TASK_SIDE_MIN));
             }
-            Err(e) => self.fail(format!("タスクの詳細の表示を読めませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("タスクの詳細の表示を読めませんでした: {e}", e), cx),
         }
     }
 
@@ -1166,7 +1171,7 @@ impl Terms {
             }
         };
         if let Some(error) = failed {
-            self.fail(format!("{url} を開けませんでした: {error}"), cx);
+            self.fail(say!("{url} を開けませんでした: {error}", url, error), cx);
         }
         self.save_pages(cx);
         cx.notify();
@@ -1180,7 +1185,7 @@ impl Terms {
             return;
         };
         if let Err(error) = engine.eval(crate::artifact_direct::TOGGLE, Box::new(|_| {})) {
-            self.fail(format!("編集を開けませんでした: {error}"), cx);
+            self.fail(say!("編集を開けませんでした: {error}", error), cx);
         }
     }
 
@@ -1190,7 +1195,7 @@ impl Terms {
         };
         match translate::toggled(&url) {
             Some(to) => self.navigate(id, &to, cx),
-            None => self.fail(format!("{url} は翻訳できないページです"), cx),
+            None => self.fail(say!("{url} は翻訳できないページです", url), cx),
         }
     }
 
@@ -1221,7 +1226,7 @@ impl Terms {
                     page.loading = false;
                 }
             }
-            Err(e) => self.fail(format!("{}できませんでした: {e}", step.label()), cx),
+            Err(e) => self.fail(step.failed(&e), cx),
         }
         cx.notify();
     }
@@ -1236,7 +1241,7 @@ impl Terms {
         let to = zoom_step(page.zoom, step);
         if let Some(engine) = page.engine.clone() {
             if let Err(e) = engine.zoom(to) {
-                self.fail(format!("ページの拡大率を変更できませんでした: {e}"), cx);
+                self.fail(say!("ページの拡大率を変更できませんでした: {e}", e), cx);
                 return;
             }
         }
@@ -1340,8 +1345,13 @@ impl Terms {
             return;
         };
         if let Err(error) = engine.eval(&script, Box::new(|_| {})) {
-            self.error =
-                Some(format!("アーティファクトのページにデータを渡せませんでした: {error}").into());
+            self.error = Some(
+                say!(
+                    "アーティファクトのページにデータを渡せませんでした: {error}",
+                    error
+                )
+                .into(),
+            );
             cx.notify();
         }
     }
@@ -1393,7 +1403,7 @@ impl Terms {
         }
         if let Some(engine) = page.engine.clone() {
             if let Err(e) = engine.focus_parent() {
-                self.fail(format!("キーの入力先を戻せませんでした: {e}"), cx);
+                self.fail(say!("キーの入力先を戻せませんでした: {e}", e), cx);
             }
         }
     }
@@ -1407,7 +1417,7 @@ impl Terms {
         }
         if let Some(engine) = page.engine.clone() {
             if let Err(e) = engine.focus_parent() {
-                self.fail(format!("キーの入力先を戻せませんでした: {e}"), cx);
+                self.fail(say!("キーの入力先を戻せませんでした: {e}", e), cx);
             }
         }
     }
@@ -1461,7 +1471,7 @@ impl Terms {
             let _ = events.try_send((id, Event::Found { turn, found }));
         });
         if let Err(e) = engine.find(query, backwards, again, done) {
-            self.fail(format!("ページの中を検索できませんでした: {e}"), cx);
+            self.fail(say!("ページの中を検索できませんでした: {e}", e), cx);
         }
         cx.notify();
     }
@@ -1471,7 +1481,7 @@ impl Terms {
             return;
         };
         if let Err(e) = engine.print() {
-            self.fail(format!("ページを印刷できませんでした: {e}"), cx);
+            self.fail(say!("ページを印刷できませんでした: {e}", e), cx);
         }
     }
 
@@ -1485,7 +1495,7 @@ impl Terms {
         let dir = match crate::downloads::download_dir(cx) {
             Ok(dir) => dir,
             Err(e) => {
-                self.fail(format!("PDF を保存できませんでした: {e}"), cx);
+                self.fail(say!("PDF を保存できませんでした: {e}", e), cx);
                 return;
             }
         };
@@ -1510,7 +1520,11 @@ impl Terms {
         if let Some(dir) = path.parent() {
             if let Err(e) = std::fs::create_dir_all(dir) {
                 self.fail(
-                    format!("{} に PDF を保存できませんでした: {e}", dir.display()),
+                    say!(
+                        "{path} に PDF を保存できませんでした: {e}",
+                        path = dir.display(),
+                        e
+                    ),
                     cx,
                 );
                 return;
@@ -1632,7 +1646,7 @@ impl Terms {
             };
             let started = match self.page(job.id).and_then(|p| p.engine.clone()) {
                 Some(engine) => self.pdf_pass(&engine, &job),
-                None => Err("PDF にするページが閉じられました".to_owned()),
+                None => Err(say!("PDF にするページが閉じられました").to_owned()),
             };
             match started {
                 Ok(()) => {
@@ -1670,7 +1684,7 @@ impl Terms {
         };
         match hidden {
             Ok(()) => page.parked = printing,
-            Err(e) => self.error = Some(format!("ページを切り替えられませんでした: {e}").into()),
+            Err(e) => self.error = Some(say!("ページを切り替えられませんでした: {e}", e).into()),
         }
     }
 
@@ -1910,7 +1924,7 @@ impl Terms {
                 job.target,
                 &job.path,
                 job.counting,
-                "PDF にするページが閉じられました".to_owned(),
+                say!("PDF にするページが閉じられました").to_owned(),
                 cx,
             );
         }
@@ -1958,7 +1972,7 @@ impl Terms {
             });
             match saved {
                 Ok(()) => self.saved_pages = value,
-                Err(e) => self.fail(format!("ブラウザのタブを保存できませんでした: {e}"), cx),
+                Err(e) => self.fail(say!("ブラウザのタブを保存できませんでした: {e}", e), cx),
             }
         }
         if tasks != self.saved_page_tasks {
@@ -1967,7 +1981,7 @@ impl Terms {
             });
             match saved {
                 Ok(()) => self.saved_page_tasks = tasks,
-                Err(e) => self.fail(format!("ブラウザのタブを保存できませんでした: {e}"), cx),
+                Err(e) => self.fail(say!("ブラウザのタブを保存できませんでした: {e}", e), cx),
             }
         }
         if icons != self.saved_page_icons {
@@ -1977,7 +1991,7 @@ impl Terms {
             match saved {
                 Ok(()) => self.saved_page_icons = icons,
                 Err(e) => self.fail(
-                    format!("ブラウザのタブのアイコンを保存できませんでした: {e}"),
+                    say!("ブラウザのタブのアイコンを保存できませんでした: {e}", e),
                     cx,
                 ),
             }
@@ -1990,7 +2004,7 @@ impl Terms {
             match saved {
                 Ok(()) => self.saved_page_groups = groups,
                 Err(e) => self.fail(
-                    format!("ブラウザのタブグループを保存できませんでした: {e}"),
+                    say!("ブラウザのタブグループを保存できませんでした: {e}", e),
                     cx,
                 ),
             }
@@ -2028,7 +2042,7 @@ impl Terms {
         let saved = match self.db.read(cx).store.setting(TAB_GROUPS_SETTING) {
             Ok(saved) => saved,
             Err(e) => {
-                self.fail(format!("ブラウザのタブグループを読めませんでした: {e}"), cx);
+                self.fail(say!("ブラウザのタブグループを読めませんでした: {e}", e), cx);
                 return;
             }
         };
@@ -2038,13 +2052,13 @@ impl Terms {
         let saved: SavedGroups = match serde_json::from_str(&text) {
             Ok(saved) => saved,
             Err(e) => {
-                self.fail(format!("ブラウザのタブグループを読めませんでした: {e}"), cx);
+                self.fail(say!("ブラウザのタブグループを読めませんでした: {e}", e), cx);
                 return;
             }
         };
         if saved.of.len() != ids.len() {
             self.fail(
-                "ブラウザのタブグループが、タブの数と合わないので読めませんでした".to_owned(),
+                say!("ブラウザのタブグループが、タブの数と合わないので読めませんでした").to_owned(),
                 cx,
             );
             return;
@@ -2091,7 +2105,7 @@ impl Terms {
                 let now = match store.artifact_stamp(&id) {
                     Ok(stamp) => (id, stamp),
                     Err(e) => {
-                        failed = Some(format!("アーティファクトを読めませんでした: {e}"));
+                        failed = Some(say!("アーティファクトを読めませんでした: {e}", e));
                         continue;
                     }
                 };
@@ -2102,7 +2116,7 @@ impl Terms {
                     if let Some(engine) = page.engine.clone() {
                         page.forget_shot();
                         if let Err(e) = engine.reload() {
-                            failed = Some(format!("アーティファクトを読み直せませんでした: {e}"));
+                            failed = Some(say!("アーティファクトを読み直せませんでした: {e}", e));
                         }
                     }
                 }
@@ -2117,7 +2131,7 @@ impl Terms {
         let saved: Option<String> = match self.db.read(cx).store.setting(TABS_SETTING) {
             Ok(saved) => saved,
             Err(e) => {
-                self.fail(format!("ブラウザのタブを読めませんでした: {e}"), cx);
+                self.fail(say!("ブラウザのタブを読めませんでした: {e}", e), cx);
                 return;
             }
         };
@@ -2127,14 +2141,14 @@ impl Terms {
         let urls: Vec<String> = match serde_json::from_str(&saved) {
             Ok(urls) => urls,
             Err(e) => {
-                self.fail(format!("ブラウザのタブを読めませんでした: {e}"), cx);
+                self.fail(say!("ブラウザのタブを読めませんでした: {e}", e), cx);
                 return;
             }
         };
         let saved_tasks = match self.db.read(cx).store.setting(TAB_TASKS_SETTING) {
             Ok(saved) => saved,
             Err(e) => {
-                self.fail(format!("ブラウザのタブのタスクを読めませんでした: {e}"), cx);
+                self.fail(say!("ブラウザのタブのタスクを読めませんでした: {e}", e), cx);
                 None
             }
         };
@@ -2142,7 +2156,7 @@ impl Terms {
             Some(text) => match serde_json::from_str(text) {
                 Ok(tasks) => tasks,
                 Err(e) => {
-                    self.fail(format!("ブラウザのタブのタスクを読めませんでした: {e}"), cx);
+                    self.fail(say!("ブラウザのタブのタスクを読めませんでした: {e}", e), cx);
                     Vec::new()
                 }
             },
@@ -2153,7 +2167,8 @@ impl Terms {
         } else {
             if !tasks.is_empty() {
                 self.fail(
-                    "ブラウザのタブのタスクが、タブの数と合わないので読めませんでした".to_owned(),
+                    say!("ブラウザのタブのタスクが、タブの数と合わないので読めませんでした")
+                        .to_owned(),
                     cx,
                 );
             }
@@ -2163,7 +2178,7 @@ impl Terms {
             Ok(saved) => saved,
             Err(e) => {
                 self.fail(
-                    format!("ブラウザのタブのアイコンを読めませんでした: {e}"),
+                    say!("ブラウザのタブのアイコンを読めませんでした: {e}", e),
                     cx,
                 );
                 None
@@ -2174,7 +2189,7 @@ impl Terms {
                 Ok(icons) => icons,
                 Err(e) => {
                     self.fail(
-                        format!("ブラウザのタブのアイコンを読めませんでした: {e}"),
+                        say!("ブラウザのタブのアイコンを読めませんでした: {e}", e),
                         cx,
                     );
                     Vec::new()
@@ -2396,7 +2411,7 @@ impl Terms {
         };
         if let Some(e) = failed {
             self.fail(
-                format!("メニューの後ろに出すページの画像を作れませんでした: {e}"),
+                say!("メニューの後ろに出すページの画像を作れませんでした: {e}", e),
                 cx,
             );
         }
@@ -2431,9 +2446,9 @@ impl Terms {
         }
         if !failed.is_empty() {
             self.fail(
-                format!(
-                    "ページの通知の受け取りを切り替えられませんでした: {}",
-                    failed.join("、")
+                say!(
+                    "ページの通知の受け取りを切り替えられませんでした: {pages}",
+                    pages = failed.join(say!("、"))
                 ),
                 cx,
             );
@@ -2469,9 +2484,10 @@ impl Terms {
                     if let Some(engine) = &page.engine {
                         let script = malakt_core::catch::page_script(true);
                         if let Err(e) = engine.eval(&script, Box::new(|_| {})) {
-                            script_failed = Some(format!(
-                                "「{}」のページの通知を受け取れませんでした: {e}",
-                                page.url
+                            script_failed = Some(say!(
+                                "「{url}」のページの通知を受け取れませんでした: {e}",
+                                url = page.url,
+                                e
                             ));
                         }
                     }
@@ -2573,7 +2589,7 @@ impl Terms {
                     page.artifact_at = Some((shown, stamp));
                 }
             }
-            Err(e) => self.fail(format!("アーティファクトを読めませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("アーティファクトを読めませんでした: {e}", e), cx),
         }
     }
 
@@ -2600,7 +2616,7 @@ impl Terms {
                     page.bounds = Some(bounds);
                     page.forget_shot();
                     if let Err(e) = engine.place(bounds) {
-                        page.error = Some(format!("ページを置けませんでした: {e}").into());
+                        page.error = Some(say!("ページを置けませんでした: {e}", e).into());
                     }
                 }
             }
@@ -2629,7 +2645,7 @@ impl Terms {
         };
         page.rounded = Some(corners);
         if let Err(e) = engine.round(corners) {
-            page.error = Some(format!("ページの角を丸められませんでした: {e}").into());
+            page.error = Some(say!("ページの角を丸められませんでした: {e}", e).into());
         }
     }
 
@@ -2650,7 +2666,11 @@ impl Terms {
             Ok(token) => token,
             Err(e) => {
                 self.fail(
-                    format!("{url} を開いたページとつないで開けませんでした: {e}"),
+                    say!(
+                        "{url} を開いたページとつないで開けませんでした: {e}",
+                        url,
+                        e
+                    ),
                     cx,
                 );
                 let fallback = match popup && is_web(&url) {
@@ -2791,7 +2811,7 @@ impl Terms {
                 let make = factory.0.clone();
                 make(window, setup)
             }
-            None => Err("このアプリではブラウザを使えません".to_owned()),
+            None => Err(say!("このアプリではブラウザを使えません").to_owned()),
         };
         let build = match ready {
             Ok(build) => build,
@@ -2834,7 +2854,7 @@ impl Terms {
                 if !is_actual_size(page.zoom) {
                     if let Err(e) = engine.zoom(page.zoom) {
                         page.error =
-                            Some(format!("ページの拡大率を変更できませんでした: {e}").into());
+                            Some(say!("ページの拡大率を変更できませんでした: {e}", e).into());
                     }
                 }
                 page.window = Some(window);
@@ -2855,7 +2875,7 @@ impl Terms {
                 self.pump(cx);
                 self.ask_owner(cx, || term::mirror::Cmd::Hosted { page: id, gen });
                 if let Some((url, error)) = failed {
-                    self.fail(format!("{url} を開けませんでした: {error}"), cx);
+                    self.fail(say!("{url} を開けませんでした: {error}", url, error), cx);
                 }
             }
             Some(Err(e)) => {
@@ -2926,8 +2946,9 @@ impl Terms {
             let mut visible = wanted && !covered;
             if wanted && covered && page.shown && page.shot.is_none() && !page.shot_failed {
                 if let Err(e) = page.shoot(&events) {
-                    failed.push(format!(
-                        "メニューの後ろに出すページの画像を作れませんでした: {e}"
+                    failed.push(say!(
+                        "メニューの後ろに出すページの画像を作れませんでした: {e}",
+                        e
                     ));
                 }
                 visible = page
@@ -2939,7 +2960,7 @@ impl Terms {
                 focused_page = true;
                 match engine.focus() {
                     Ok(()) => page.focused = true,
-                    Err(e) => failed.push(format!("ページにキーの入力先を移せませんでした: {e}")),
+                    Err(e) => failed.push(say!("ページにキーの入力先を移せませんでした: {e}", e)),
                 }
             }
             let park = !visible && printing.contains(&page.id);
@@ -2951,7 +2972,7 @@ impl Terms {
                 };
                 match hidden {
                     Ok(()) => page.parked = park,
-                    Err(e) => failed.push(format!("ページを切り替えられませんでした: {e}")),
+                    Err(e) => failed.push(say!("ページを切り替えられませんでした: {e}", e)),
                 }
             }
             if visible == page.shown {
@@ -2960,7 +2981,7 @@ impl Terms {
             if !visible && page.focused {
                 page.focused = false;
                 if let Err(e) = engine.focus_parent() {
-                    failed.push(format!("キーの入力先を戻せませんでした: {e}"));
+                    failed.push(say!("キーの入力先を戻せませんでした: {e}", e));
                 }
             }
             let turned_to = if park {
@@ -2976,18 +2997,18 @@ impl Terms {
                         page.shot = None;
                     }
                 }
-                Err(e) => failed.push(format!("ページを切り替えられませんでした: {e}")),
+                Err(e) => failed.push(say!("ページを切り替えられませんでした: {e}", e)),
             }
             if page.shown && focus_page == Some(page.id) {
                 focused_page = true;
                 match engine.focus() {
                     Ok(()) => page.focused = true,
-                    Err(e) => failed.push(format!("ページにキーの入力先を移せませんでした: {e}")),
+                    Err(e) => failed.push(say!("ページにキーの入力先を移せませんでした: {e}", e)),
                 }
             }
             if let (true, Some(bounds)) = (page.shown, page.bounds) {
                 if let Err(e) = engine.place(bounds) {
-                    failed.push(format!("ページを置けませんでした: {e}"));
+                    failed.push(say!("ページを置けませんでした: {e}", e));
                 }
             }
         }
@@ -3000,7 +3021,7 @@ impl Terms {
                     let cmd = term::mirror::Cmd::HostShown { page, shown };
                     if !crate::ipc::call(term::mirror::KEY, &cmd, cx) {
                         failed.push(
-                            "ページを見せているかを、シェルを動かしているウィンドウに送れませんでした"
+                            say!("ページを見せているかを、シェルを動かしているウィンドウに送れませんでした")
                                 .to_owned(),
                         );
                     }
@@ -3034,7 +3055,7 @@ impl Terms {
             if page.window == Some(window) && std::mem::take(&mut page.focused) {
                 if let Some(engine) = &page.engine {
                     if let Err(e) = engine.focus_parent() {
-                        self.error = Some(format!("キーの入力先を戻せませんでした: {e}").into());
+                        self.error = Some(say!("キーの入力先を戻せませんでした: {e}", e).into());
                     }
                 }
             }
@@ -3052,7 +3073,7 @@ impl Terms {
         };
         self.usage = None;
         cx.notify();
-        result.map_err(|e| format!("ブラウザのデータを消せませんでした: {e}"))
+        result.map_err(|e| say!("ブラウザのデータを消せませんでした: {e}", e))
     }
 }
 
@@ -3065,12 +3086,12 @@ pub enum Step {
 }
 
 impl Step {
-    fn label(self) -> &'static str {
+    fn failed(self, e: &dyn std::fmt::Display) -> String {
         match self {
-            Step::Back => "戻る操作が",
-            Step::Forward => "進む操作が",
-            Step::Reload => "読み込み直しが",
-            Step::Stop => "読み込みの中止が",
+            Step::Back => say!("戻る操作ができませんでした: {e}", e),
+            Step::Forward => say!("進む操作ができませんでした: {e}", e),
+            Step::Reload => say!("読み込み直しができませんでした: {e}", e),
+            Step::Stop => say!("読み込みの中止ができませんでした: {e}", e),
         }
     }
 }
@@ -3254,20 +3275,20 @@ fn show_link_menu(
         let in_app = in_app.clone();
         let web = is_web(&url);
         menu.item(
-            PopupMenuItem::new("リンクを開く")
+            PopupMenuItem::new(say!("リンクを開く"))
                 .icon(app_icon("link"))
                 .on_click(move |_, window, cx| open_link(&inside, task.as_deref(), window, cx)),
         )
         .when(tabs, |menu| {
             menu.item(
-                PopupMenuItem::new("リンクを新しいタブで開く")
+                PopupMenuItem::new(say!("リンクを新しいタブで開く"))
                     .icon(app_icon("plus"))
                     .on_click(move |_, window, cx| {
                         open_new_tab_for(&tab, tab_task.as_deref(), window, cx)
                     }),
             )
             .item(
-                PopupMenuItem::new("リンクを新しいウィンドウで開く")
+                PopupMenuItem::new(say!("リンクを新しいウィンドウで開く"))
                     .icon(app_icon("app-window"))
                     .on_click(move |_, window, cx| {
                         let from = window.window_handle().window_id();
@@ -3277,14 +3298,14 @@ fn show_link_menu(
         })
         .when(web, |menu| {
             menu.item(
-                PopupMenuItem::new("ブラウザで開く")
+                PopupMenuItem::new(say!("ブラウザで開く"))
                     .icon(app_icon("external-link"))
                     .on_click(move |_, _, cx| cx.open_url(&outside)),
             )
         })
         .when_some(in_app, |menu, id| {
             menu.item(
-                PopupMenuItem::new(crate::attachment_page::OPEN_IN_APP)
+                PopupMenuItem::new(tell(crate::attachment_page::OPEN_IN_APP))
                     .icon(app_icon(crate::attachment_page::OPEN_IN_APP_ICON))
                     .on_click(move |_, window, cx| {
                         let op = crate::MainOp::OpenAttachment(id.clone());
@@ -3293,7 +3314,7 @@ fn show_link_menu(
             )
         })
         .item(
-            PopupMenuItem::new("リンクをコピー")
+            PopupMenuItem::new(say!("リンクをコピー"))
                 .icon(app_icon("copy"))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
@@ -3301,7 +3322,7 @@ fn show_link_menu(
         )
         .when(!picked.is_empty(), |menu| {
             menu.separator().item(
-                PopupMenuItem::new("選択をコピー")
+                PopupMenuItem::new(say!("選択をコピー"))
                     .icon(app_icon("clipboard"))
                     .on_click(move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(picked.clone()))
@@ -3371,7 +3392,8 @@ pub struct BrowserPane {
 impl BrowserPane {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let terms = term::shared(cx);
-        let bar = cx.new(|cx| InputState::new(window, cx).placeholder("URL を入力、または検索"));
+        let bar =
+            cx.new(|cx| InputState::new(window, cx).placeholder(say!("URL を入力、または検索")));
         let find = cx.new(|cx| {
             FindBar::new(
                 |cx| term::shared(cx).read(cx).active_page().map(|p| p.id),
@@ -3799,7 +3821,7 @@ impl FindBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let terms = term::shared(cx);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("ページ内を検索"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(say!("ページ内を検索")));
         let subscriptions = vec![
             cx.observe(&terms, |_, _, cx| cx.notify()),
             cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
@@ -3902,7 +3924,7 @@ impl Render for FindBar {
                         Input::new(&self.input)
                             .small()
                             .prefix(app_icon("search").size_3p5())
-                            .aria_label("ページ内を検索"),
+                            .aria_label(say!("ページ内を検索")),
                     )
                     .test_support(),
             )
@@ -3914,7 +3936,7 @@ impl Render for FindBar {
                         .px_1()
                         .text_xs()
                         .text_color(theme.danger)
-                        .child("見つかりません")
+                        .child(say!("見つかりません"))
                         .test_support(),
                 )
             })
@@ -3923,19 +3945,23 @@ impl Render for FindBar {
                     "browser-find-previous",
                     "chevron-up",
                     if cfg!(target_os = "macos") {
-                        "前を検索（⇧Enter）"
+                        say!("前を検索（⇧Enter）")
                     } else {
-                        "前を検索（Shift+Enter）"
+                        say!("前を検索（Shift+Enter）")
                     },
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.step(true, window, cx))),
             ))
             .child(feel::gloss(
-                tool("browser-find-next", "chevron-down", "次を検索（Enter）")
-                    .on_click(cx.listener(|this, _, window, cx| this.step(false, window, cx))),
+                tool(
+                    "browser-find-next",
+                    "chevron-down",
+                    say!("次を検索（Enter）"),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.step(false, window, cx))),
             ))
             .child(feel::gloss(
-                tool("browser-find-close", "x", "閉じる（Esc）").on_click(cx.listener(
+                tool("browser-find-close", "x", say!("閉じる（Esc）")).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.hide(cx);
                     },
@@ -3978,8 +4004,9 @@ impl PrintDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let terms = term::shared(cx);
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("ファイル名"));
-        let ranges = cx.new(|cx| InputState::new(window, cx).placeholder("例: 1-5, 8, 11-13"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(say!("ファイル名")));
+        let ranges =
+            cx.new(|cx| InputState::new(window, cx).placeholder(say!("例: 1-5, 8, 11-13")));
         let scale = cx.new(|cx| InputState::new(window, cx));
         let margins = [(); 4].map(|_| cx.new(|cx| InputState::new(window, cx)));
         let mut subscriptions = vec![
@@ -4052,7 +4079,7 @@ impl PrintDialog {
             let text = to_ascii_digits(self.scale.read(cx).value().trim());
             match text.trim_end_matches('%').trim().parse::<u16>() {
                 Ok(n) => self.setup.scale = Some(n),
-                Err(_) => problem = Some(format!("倍率「{text}」を読めません")),
+                Err(_) => problem = Some(say!("倍率「{text}」を読めません", text)),
             }
         }
         if self.setup.margins == Margins::Custom {
@@ -4062,7 +4089,11 @@ impl PrintDialog {
                     Ok(mm) => self.setup.custom_margins.set(side, mm),
                     Err(_) => {
                         problem.get_or_insert_with(|| {
-                            format!("{}の余白「{text}」を読めません", side.label())
+                            say!(
+                                "{side}の余白「{text}」を読めません",
+                                side = side.label(),
+                                text
+                            )
                         });
                     }
                 }
@@ -4182,7 +4213,7 @@ impl PrintDialog {
         if let Err(e) = engine.print_title(Box::new(move |title: String| {
             let _ = tx.try_send(title);
         })) {
-            self.error = Some(format!("ページの題名を読めませんでした: {e}"));
+            self.error = Some(say!("ページの題名を読めませんでした: {e}", e));
             return;
         }
         let turn = self.title_turn.next();
@@ -4290,11 +4321,12 @@ impl PrintDialog {
                         Ok(Ok(Some(path))) => terms.save_page_pdf_at(id, path, &setup, cx),
                         Ok(Ok(None)) => {}
                         Ok(Err(e)) => {
-                            terms.fail(format!("PDF の保存先を選べませんでした: {e}"), cx)
+                            terms.fail(say!("PDF の保存先を選べませんでした: {e}", e), cx)
                         }
-                        Err(_) => {
-                            terms.fail("PDF の保存先を選ぶ画面が閉じられました".to_owned(), cx)
-                        }
+                        Err(_) => terms.fail(
+                            say!("PDF の保存先を選ぶ画面が閉じられました").to_owned(),
+                            cx,
+                        ),
                     }
                     if !reopened {
                         terms.end_preview(id);
@@ -4469,8 +4501,13 @@ impl PrintDialog {
         );
         let layout = pick(
             "browser-print-layout",
-            if setup.landscape { "横" } else { "縦" }.to_owned(),
-            [(false, "縦"), (true, "横")]
+            if setup.landscape {
+                say!("横"; "page")
+            } else {
+                say!("縦"; "page")
+            }
+            .to_owned(),
+            [(false, say!("縦"; "page")), (true, say!("横"; "page"))]
                 .into_iter()
                 .map(|(landscape, label)| {
                     let f: Box<dyn Fn(&mut crate::print_setup::PrintSetup)> =
@@ -4482,18 +4519,22 @@ impl PrintDialog {
         );
         let mut body = col()
             .gap_2()
-            .child(line("ページ", pages.into_any_element()))
+            .child(line(say!("ページ"; "print"), pages.into_any_element()))
             .when(setup.pages == Pages::Custom, |d| {
                 d.child(line(
                     "",
                     div()
                         .id("browser-print-ranges")
-                        .child(Input::new(&self.ranges).small().aria_label("ページの範囲"))
+                        .child(
+                            Input::new(&self.ranges)
+                                .small()
+                                .aria_label(say!("ページの範囲")),
+                        )
                         .test_support()
                         .into_any_element(),
                 ))
             })
-            .child(line("レイアウト", layout.into_any_element()))
+            .child(line(say!("レイアウト"), layout.into_any_element()))
             .child(
                 row()
                     .id("browser-print-more")
@@ -4504,9 +4545,9 @@ impl PrintDialog {
                     .text_color(theme.muted_foreground)
                     .hover(|s| s.text_color(theme.foreground))
                     .child(if setup.more {
-                        "詳細設定を閉じる"
+                        say!("詳細設定を閉じる")
                     } else {
-                        "詳細設定"
+                        say!("詳細設定")
                     })
                     .child(
                         app_icon(if setup.more {
@@ -4564,12 +4605,12 @@ impl PrintDialog {
             let scale = pick(
                 "browser-print-scale",
                 if setup.scale.is_some() {
-                    "カスタム"
+                    say!("カスタム")
                 } else {
-                    "標準"
+                    say!("標準")
                 }
                 .to_owned(),
-                [(false, "標準"), (true, "カスタム")]
+                [(false, say!("標準")), (true, say!("カスタム"))]
                     .into_iter()
                     .map(|(custom, label)| {
                         let f: Box<dyn Fn(&mut crate::print_setup::PrintSetup)> =
@@ -4607,29 +4648,32 @@ impl PrintDialog {
                         .test_support()
                 }));
             let backgrounds = Checkbox::new("browser-print-backgrounds")
-                .label("背景のグラフィック")
+                .label(say!("背景のグラフィック"))
                 .checked(setup.backgrounds)
                 .on_click(cx.listener(|this, on: &bool, window, cx| {
                     let on = *on;
                     this.change(|s| s.backgrounds = on, window, cx)
                 }));
             let header = Checkbox::new("browser-print-header-footer")
-                .label("ヘッダーとフッター")
+                .label(say!("ヘッダーとフッター"))
                 .checked(setup.header_footer)
                 .on_click(cx.listener(|this, on: &bool, window, cx| {
                     let on = *on;
                     this.change(|s| s.header_footer = on, window, cx)
                 }));
             body = body
-                .child(line("用紙サイズ", paper.into_any_element()))
+                .child(line(say!("用紙サイズ"), paper.into_any_element()))
                 .when(N_UP, |d| {
-                    d.child(line("1 枚あたりのページ数", per_sheet.into_any_element()))
+                    d.child(line(
+                        say!("1 枚あたりのページ数"),
+                        per_sheet.into_any_element(),
+                    ))
                 })
-                .child(line("余白", margins.into_any_element()))
+                .child(line(say!("余白"), margins.into_any_element()))
                 .when(setup.margins == Margins::Custom, |d| {
                     d.child(line("", edges.into_any_element()))
                 })
-                .child(line("倍率", scale.into_any_element()))
+                .child(line(say!("倍率"), scale.into_any_element()))
                 .when(setup.scale.is_some(), |d| {
                     d.child(line(
                         "",
@@ -4639,14 +4683,14 @@ impl PrintDialog {
                                 Input::new(&self.scale)
                                     .small()
                                     .suffix(div().text_xs().text_color(muted).child("%"))
-                                    .aria_label("倍率"),
+                                    .aria_label(say!("倍率")),
                             )
                             .test_support()
                             .into_any_element(),
                     ))
                 })
                 .child(line(
-                    "オプション",
+                    say!("オプション"),
                     col()
                         .gap_1p5()
                         .when(HEADER_FOOTER, |d| d.child(header))
@@ -4704,20 +4748,20 @@ impl Render for PrintDialog {
             .child(
                 row()
                     .gap_2()
-                    .child(div().text_lg().child("印刷"))
+                    .child(div().text_lg().child(say!("印刷")))
                     .child(
                         div()
                             .id("browser-print-sheets")
                             .flex_1()
                             .text_sm()
                             .text_color(theme.muted_foreground)
-                            .children(sheets.map(|n| format!("{n} 枚")))
+                            .children(sheets.map(|n| say!("{n} 枚", n)))
                             .test_support(),
                     )
                     .child(feel::gloss(
                         button("browser-print-close")
                             .icon(app_icon("x"))
-                            .tooltip("閉じる（Esc）")
+                            .tooltip(say!("閉じる（Esc）"))
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -4729,14 +4773,15 @@ impl Render for PrintDialog {
                 row()
                     .gap_1()
                     .child(feel::gloss(
-                        target("browser-print-pdf", "file-down", "PDF に保存", pdf).on_click(
+                        target("browser-print-pdf", "file-down", say!("PDF に保存"), pdf).on_click(
                             cx.listener(|this, _, window, cx| this.choose(true, window, cx)),
                         ),
                     ))
                     .child(feel::gloss(
-                        target("browser-print-printer", "printer", "プリンター", !pdf).on_click(
-                            cx.listener(|this, _, window, cx| this.choose(false, window, cx)),
-                        ),
+                        target("browser-print-printer", "printer", say!("プリンター"), !pdf)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.choose(false, window, cx)),
+                            ),
                     )),
             )
             .when(pdf, |d| {
@@ -4749,7 +4794,7 @@ impl Render for PrintDialog {
                                     .text_color(theme.muted_foreground)
                                     .child(".pdf"),
                             )
-                            .aria_label("ファイル名"),
+                            .aria_label(say!("ファイル名")),
                     ),
                 )
             })
@@ -4782,7 +4827,7 @@ impl Render for PrintDialog {
                     .justify_end()
                     .child(feel::gloss(
                         button("browser-print-cancel")
-                            .label("キャンセル")
+                            .label(say!("キャンセル"))
                             .ghost()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.hide(cx);
@@ -4790,7 +4835,7 @@ impl Render for PrintDialog {
                     ))
                     .child(feel::gloss(
                         button("browser-print-submit")
-                            .label(if pdf { "保存" } else { "印刷" })
+                            .label(if pdf { say!("保存") } else { say!("印刷") })
                             .primary()
                             .disabled(pdf && self.problem.is_some())
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
@@ -4908,7 +4953,7 @@ impl ZoomBadge {
         let button = button("browser-zoom")
             .icon(app_icon(icon))
             .label(zoom_label(self.zoom))
-            .tooltip("100% に戻す")
+            .tooltip(say!("100% に戻す"))
             .tooltip_placement(Placement::Top)
             .ghost()
             .small()
@@ -5136,7 +5181,7 @@ impl Render for BrowserPane {
             .gap_0p5()
             .child(feel::gloss_when(
                 can_back,
-                tool("browser-back", "arrow-left", "戻る")
+                tool("browser-back", "arrow-left", say!("戻る"))
                     .disabled(!can_back)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.step(id, Step::Back, window, cx)
@@ -5144,18 +5189,18 @@ impl Render for BrowserPane {
             ))
             .child(feel::gloss_when(
                 can_forward,
-                tool("browser-forward", "arrow-right", "進む")
+                tool("browser-forward", "arrow-right", say!("進む"))
                     .disabled(!can_forward)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.step(id, Step::Forward, window, cx)
                     })),
             ))
             .child(feel::gloss(if loading {
-                tool("browser-stop", "x", "読み込みを止める").on_click(
+                tool("browser-stop", "x", say!("読み込みを止める")).on_click(
                     cx.listener(move |this, _, window, cx| this.step(id, Step::Stop, window, cx)),
                 )
             } else {
-                tool("browser-reload", "rotate-cw", "読み込み直す").on_click(
+                tool("browser-reload", "rotate-cw", say!("読み込み直す")).on_click(
                     cx.listener(move |this, _, window, cx| this.step(id, Step::Reload, window, cx)),
                 )
             }))
@@ -5203,7 +5248,7 @@ impl Render for BrowserPane {
             }))
             .child(feel::gloss_when(
                 is_web(&url),
-                tool("browser-external", "external-link", "ブラウザで開く")
+                tool("browser-external", "external-link", say!("ブラウザで開く"))
                     .disabled(!is_web(&url))
                     .on_click({
                         let url = url.clone();
@@ -5215,7 +5260,7 @@ impl Render for BrowserPane {
                     tool(
                         "browser-attachment-app",
                         crate::attachment_page::OPEN_IN_APP_ICON,
-                        crate::attachment_page::OPEN_IN_APP,
+                        tell(crate::attachment_page::OPEN_IN_APP),
                     )
                     .on_click(move |_, window, cx| {
                         let op = crate::MainOp::OpenAttachment(attachment.clone());
@@ -5248,7 +5293,7 @@ impl Render for BrowserPane {
                     tool(
                         "browser-artifact-download",
                         crate::artifact_save::ICON,
-                        crate::artifact_save::LABEL,
+                        crate::artifact_save::label(),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.download_artifact(&artifact, window, cx)
@@ -5259,7 +5304,7 @@ impl Render for BrowserPane {
             .children(crate::downloads_ui::toolbar_button(&self.downloads, cx))
             .children(crate::extensions::supported(cx).then(|| {
                 div().flex_none().child(
-                    tool("browser-extensions", "puzzle", "拡張機能")
+                    tool("browser-extensions", "puzzle", say!("拡張機能"))
                         .pop_menu_at(Anchor::TopRight, |menu, _, cx| {
                             crate::extensions::menu(menu, cx)
                         }),
@@ -5267,7 +5312,7 @@ impl Render for BrowserPane {
             }))
             .children(has_task.then(|| {
                 feel::gloss(
-                    tool("browser-task", "panel-right", "タスクの詳細")
+                    tool("browser-task", "panel-right", say!("タスクの詳細"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.terms
                                 .update(cx, |terms, cx| terms.set_task_side(!terms.task_side, cx))
@@ -5291,7 +5336,7 @@ impl Render for BrowserPane {
                 .child(feel::gloss(
                     button("browser-retry")
                         .icon(app_icon("rotate-cw"))
-                        .label("もう一度開く")
+                        .label(say!("もう一度開く"))
                         .ghost()
                         .small()
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -5321,7 +5366,7 @@ impl Render for BrowserPane {
                 .child(feel::gloss(
                     button("browser-here")
                         .icon(app_icon("monitor"))
-                        .label("このウィンドウに表示")
+                        .label(say!("このウィンドウに表示"))
                         .ghost()
                         .small()
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -5474,7 +5519,9 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
                         .read(cx)
                         .error
                         .as_ref()
-                        .map_or("開けませんでした".to_owned(), |e| e.to_string())
+                        .map_or(say!("開けませんでした").to_owned(), |e| {
+                            e.to_string()
+                        })
                 })?;
             let group = args
                 .get("group")
@@ -5498,7 +5545,7 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
                     .and_then(|w| w.update(cx, |_, window, _| window.activate_window()).ok());
                 return match shown {
                     Some(()) => Ok(json!({"tab": id, "window": true})),
-                    None => Err(format!("タブ {id} の小さなウィンドウを開いていません")),
+                    None => Err(say!("タブ {id} の小さなウィンドウを開いていません", id)),
                 };
             }
             terms.update(cx, |terms, cx| terms.activate(Some(id), cx));
@@ -5570,7 +5617,7 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
                 }
             };
             if !is_web(&url) {
-                return Err(format!("Web のページではありません: {url}"));
+                return Err(say!("Web のページではありません: {url}", url));
             }
             cx.open_url(&url);
             Ok(json!({"opened": url}))
@@ -5617,7 +5664,7 @@ pub async fn read_page(
                     )
                 })
             })
-            .ok_or("ページを読む前に、タブが閉じられました")?;
+            .ok_or(say!("ページを読む前に、タブが閉じられました"))?;
         if let Some(engine) = engine {
             break (engine, loading);
         }
@@ -5625,7 +5672,7 @@ pub async fn read_page(
             return Err(error.to_string());
         }
         if waited >= READER_WAIT {
-            return Err(format!("タブ {id} のページを開けませんでした"));
+            return Err(say!("タブ {id} のページを開けませんでした", id));
         }
         if !creating {
             cx.update(|cx| warm_page(id, cx));
@@ -5650,13 +5697,14 @@ pub fn opened_summary(args: &Value, output: &str) -> Option<String> {
         .get("url")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    Some(format!("ブラウザのタブ {id} で開く: {url}"))
+    Some(say!("ブラウザのタブ {id} で開く: {url}", id, url))
 }
 
 pub fn summary_page(summary: &str) -> Option<u64> {
-    summary
-        .strip_prefix("ブラウザのタブ ")?
-        .split(' ')
+    ["ブラウザのタブ ", "Open in browser tab "]
+        .iter()
+        .find_map(|before| summary.strip_prefix(before))?
+        .split([' ', ':'])
         .next()?
         .parse()
         .ok()
@@ -5713,7 +5761,7 @@ pub async fn read_hidden(
             cx.active_window()
                 .or_else(|| crate::recent_windows(cx).into_iter().next())
         })
-        .ok_or("ウィンドウを開いていません")?;
+        .ok_or(say!("ウィンドウを開いていません"))?;
     let id = terms.update(cx, |terms, _| terms.open_reader(&read.url))?;
     cx.spawn({
         let terms = terms.downgrade();
@@ -5761,7 +5809,7 @@ async fn watch_reader(
                     )
                 })
             })
-            .ok_or("読んでいる途中で、ページが閉じられました")?;
+            .ok_or(say!("読んでいる途中で、ページが閉じられました"))?;
         if let Some(error) = error {
             return Err(error.to_string());
         }
@@ -5776,7 +5824,7 @@ async fn watch_reader(
                             terms.create_engine(id, window, cx);
                         })
                     })
-                    .map_err(|_| "読んでいる途中で、ウィンドウが閉じられました".to_owned())?;
+                    .map_err(|_| say!("読んでいる途中で、ウィンドウが閉じられました").to_owned())?;
             }
             continue;
         };
@@ -5808,17 +5856,17 @@ async fn watch_reader(
         )?;
     }
     Err(if loaded.is_some() {
-        READ_UNFINISHED.into()
+        tell(READ_UNFINISHED).into()
     } else {
-        LOAD_UNFINISHED.into()
+        tell(LOAD_UNFINISHED).into()
     })
 }
 
-const READ_UNFINISHED: &str = "ページを読み終わりませんでした";
-const LOAD_UNFINISHED: &str = "ページの読み込みが終わりませんでした";
+const READ_UNFINISHED: &str = malakt_words::mark!("ページを読み終わりませんでした");
+const LOAD_UNFINISHED: &str = malakt_words::mark!("ページの読み込みが終わりませんでした");
 
 pub fn reader_timed_out(error: &str) -> bool {
-    error == READ_UNFINISHED || error == LOAD_UNFINISHED
+    error == tell(READ_UNFINISHED) || error == tell(LOAD_UNFINISHED)
 }
 
 pub fn print_title(raw: &str) -> Option<String> {
@@ -5851,7 +5899,7 @@ pub fn page_text(id: u64, raw: &str, loading: bool, max: usize) -> String {
         Err(_) => Value::Null,
     };
     let Value::Object(mut page) = inner else {
-        return json!({"tab": id, "error": "ページの文字を読めませんでした"}).to_string();
+        return json!({"tab": id, "error": say!("ページの文字を読めませんでした")}).to_string();
     };
     let text = page
         .get("text")
@@ -5977,7 +6025,7 @@ fn remove_profile() -> Result<(), String> {
     if failed.is_empty() {
         Ok(())
     } else {
-        Err(failed.join("、"))
+        Err(failed.join(say!("、")))
     }
 }
 
@@ -6037,6 +6085,16 @@ mod tests {
             super::on_link(&url, &gpui_kit::ClickEvent::default(), window, cx)
         });
         assert_eq!(cx.opened_url().as_deref(), Some(url.as_ref()));
+    }
+
+    #[test]
+    fn a_tab_opened_by_the_bot_is_found_from_its_line_in_both_languages() {
+        let args = serde_json::json!({"action": "open"});
+        let output = serde_json::json!({"tab": 12, "url": LINK}).to_string();
+        for lang in [malakt_words::Lang::Ja, malakt_words::Lang::En] {
+            let line = malakt_words::within(lang, || super::opened_summary(&args, &output));
+            assert_eq!(super::summary_page(&line.unwrap()), Some(12));
+        }
     }
 
     #[test]

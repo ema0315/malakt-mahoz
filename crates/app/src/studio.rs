@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
@@ -175,11 +176,11 @@ fn local_key(owner: Owner, field: &str) -> String {
 fn read_sound(path: &std::path::Path) -> Result<Arc<[u8]>, String> {
     let meta = path.metadata().map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > 32 * 1024 * 1024 {
-        return Err("音声は32 MBまでのファイルを選んでください".into());
+        return Err(say!("音声は32 MBまでのファイルを選んでください").into());
     }
     let data: Arc<[u8]> = std::fs::read(path).map_err(|e| e.to_string())?.into();
     rodio::Decoder::try_from(Cursor::new(data.clone()))
-        .map_err(|e| format!("音声を開けませんでした: {e}"))?;
+        .map_err(|e| say!("音声を開けませんでした: {e}", e))?;
     Ok(data)
 }
 
@@ -202,7 +203,7 @@ pub fn play(owner: Owner, field: &str, key: &str, cx: &mut App) {
         let data = if let Some(path) = local {
             read_sound(path.as_ref())?
         } else {
-            clip.ok_or("通知音がありません。プラグインを確認してください")?
+            clip.ok_or(say!("通知音がありません。プラグインを確認してください"))?
         };
         let source = rodio::Decoder::try_from(Cursor::new(data)).map_err(|e| e.to_string())?;
         let mut stream =
@@ -215,7 +216,7 @@ pub fn play(owner: Owner, field: &str, key: &str, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         if let Err(e) = task.await {
-            cx.update(|cx| fail(owner, format!("通知音を再生できませんでした: {e}"), cx))
+            cx.update(|cx| fail(owner, say!("通知音を再生できませんでした: {e}", e), cx))
         }
     })
     .detach();
@@ -231,7 +232,7 @@ fn pick_file(owner: Owner, field: &'static str, cx: &mut App) {
         files: true,
         directories: false,
         multiple: false,
-        prompt: Some("選択".into()),
+        prompt: Some(say!("選択").into()),
     });
     cx.spawn(async move |cx| {
         let path = match paths.await {
@@ -310,16 +311,16 @@ pub fn menu(
     };
     menu = menu
         .separator()
-        .submenu("背景", window, cx, move |mut m, _, cx| {
+        .submenu(say!("背景"), window, cx, move |mut m, _, cx| {
             m = m.scrollable(true).max_h(crate::clock::px(295.)).item(
-                PopupMenuItem::new("画像ファイルを選択…")
+                PopupMenuItem::new(say!("画像ファイルを選択…"))
                     .on_click(move |_, _, cx| pick_file(owner, "background", cx)),
             );
             for (key, title) in [
-                ("", "盤面の標準"),
-                ("plain", "背景なし"),
-                ("progress", "進捗の塗り"),
-                ("jacket", "再生中のジャケット"),
+                ("", say!("盤面の標準")),
+                ("plain", say!("背景なし")),
+                ("progress", say!("進捗の塗り")),
+                ("jacket", say!("再生中のジャケット")),
             ] {
                 m = m.item(option(
                     owner,
@@ -334,27 +335,33 @@ pub fn menu(
             }
             m
         })
-        .submenu("配色", window, cx, move |mut m, _, _| {
+        .submenu(say!("配色"), window, cx, move |mut m, _, _| {
             m = m.scrollable(true);
             for (key, title) in [
-                ("", "標準"),
-                ("#128BA8", "青磁"),
-                ("#4378DC", "瑠璃"),
-                ("#855BD4", "藤"),
-                ("#DA4775", "木苺"),
-                ("#EC693C", "柿"),
-                ("#DDA520", "琥珀"),
-                ("#249561", "若葉"),
-                ("#8494AA", "銀鼠"),
+                ("", say!("標準")),
+                ("#128BA8", say!("青磁")),
+                ("#4378DC", say!("瑠璃")),
+                ("#855BD4", say!("藤")),
+                ("#DA4775", say!("木苺")),
+                ("#EC693C", say!("柿")),
+                ("#DDA520", say!("琥珀")),
+                ("#249561", say!("若葉")),
+                ("#8494AA", say!("銀鼠")),
             ] {
                 m = m.item(option(owner, "accent", &style.accent, key.into(), title));
             }
             m
         })
-        .submenu("フォント", window, cx, move |mut m, _, _| {
+        .submenu(say!("フォント"), window, cx, move |mut m, _, _| {
             m = m.scrollable(true);
-            for (key, title) in std::iter::once(("", "標準")).chain(FONTS) {
-                m = m.item(option(owner, "font", &style.font, key.into(), title));
+            for (key, title) in std::iter::once(("", say!("標準"))).chain(FONTS) {
+                m = m.item(option(
+                    owner,
+                    "font",
+                    &style.font,
+                    key.into(),
+                    malakt_words::tell(title),
+                ));
             }
             m
         });
@@ -362,13 +369,13 @@ pub fn menu(
         (
             "sound",
             if owner == Owner::Timer {
-                "終了音"
+                say!("終了音")
             } else {
-                "作業終了音"
+                say!("作業終了音")
             },
             style.sound,
         ),
-        ("break_sound", "休憩終了音", style.break_sound),
+        ("break_sound", say!("休憩終了音"), style.break_sound),
     ] {
         if owner == Owner::Timer && field == "break_sound" {
             continue;
@@ -377,9 +384,9 @@ pub fn menu(
             m = m
                 .scrollable(true)
                 .max_h(crate::clock::px(295.))
-                .item(option(owner, field, &current, String::new(), "無音"))
+                .item(option(owner, field, &current, String::new(), say!("無音")))
                 .item(
-                    PopupMenuItem::new("音声ファイルを選択…")
+                    PopupMenuItem::new(say!("音声ファイルを選択…"))
                         .on_click(move |_, _, cx| pick_file(owner, field, cx)),
                 );
             if let Ok(Some(path)) = db::shared(cx)
@@ -406,7 +413,7 @@ pub fn menu(
         })
     }
     menu.separator().item(
-        PopupMenuItem::new("装飾を標準に戻す").on_click(move |_, _, cx| {
+        PopupMenuItem::new(say!("装飾を標準に戻す")).on_click(move |_, _, cx| {
             write(
                 owner,
                 &[

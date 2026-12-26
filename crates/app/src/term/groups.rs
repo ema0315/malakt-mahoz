@@ -1,4 +1,5 @@
 use gpui_kit::*;
+use malakt_words::say;
 
 use super::{mirror::Cmd, Terms};
 
@@ -273,7 +274,7 @@ pub fn run_tool(args: &serde_json::Value, cx: &mut App) -> Result<serde_json::Va
                     let name = text_arg(args, "name").map(str::to_owned);
                     terms
                         .update(cx, |terms, cx| terms.group_tabs(tabs, name, cx))
-                        .ok_or("タブグループを作れませんでした")?
+                        .ok_or(say!("タブグループを作れませんでした"))?
                 }
             };
             if let Some(color) = text_arg(args, "color") {
@@ -281,7 +282,7 @@ pub fn run_tool(args: &serde_json::Value, cx: &mut App) -> Result<serde_json::Va
                     terms.set_group_color(id, color.to_owned(), cx)
                 });
             }
-            found(id, cx).ok_or_else(|| "タブグループを作れませんでした".into())
+            found(id, cx).ok_or_else(|| say!("タブグループを作れませんでした").into())
         }
         "ungroup" => {
             if !tabs.is_empty() {
@@ -338,16 +339,16 @@ pub fn run_tool(args: &serde_json::Value, cx: &mut App) -> Result<serde_json::Va
 pub fn summary(args: &serde_json::Value) -> String {
     let name = text_arg(args, "name").unwrap_or_default();
     match text_arg(args, "action").unwrap_or_default() {
-        "list" => "タブグループの一覧を取得".into(),
-        "group" if name.is_empty() => "タブをグループにまとめる".into(),
-        "group" => format!("タブをグループにまとめる: {name}"),
-        "ungroup" => "タブグループを解除".into(),
-        "close" if name.is_empty() => "タブグループを閉じる".into(),
-        "close" => format!("タブグループを閉じる: {name}"),
-        "rename" => format!("タブグループの名前を変更: {name}"),
-        "color" => "タブグループの色を変更".into(),
-        "collapse" => "タブグループを畳む".into(),
-        "expand" => "タブグループを開く".into(),
-        _ => "タブグループを操作".into(),
+        "list" => say!("タブグループの一覧を取得").into(),
+        "group" if name.is_empty() => say!("タブをグループにまとめる").into(),
+        "group" => say!("タブをグループにまとめる: {name}", name),
+        "ungroup" => say!("タブグループを解除").into(),
+        "close" if name.is_empty() => say!("タブグループを閉じる").into(),
+        "close" => say!("タブグループを閉じる: {name}", name),
+        "rename" => say!("タブグループの名前を変更: {name}", name),
+        "color" => say!("タブグループの色を変更").into(),
+        "collapse" => say!("タブグループを畳む").into(),
+        "expand" => say!("タブグループを開く").into(),
+        _ => say!("タブグループを操作").into(),
     }
 }
