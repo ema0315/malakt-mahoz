@@ -37,3 +37,5 @@ CI・Mobile・iPhone のどれかが main で通ると `.github/workflows/releas
 | `SHA256SUMS` | 全部のファイルのハッシュ |
 
 IPA は GitHub の `xcode-27` のランナーでビルドし、`scripts/ipa.sh` でまとめます。ビルドが失敗したときは、ログにエラーを出して IPA なしで公開します。
+
+Linux 版は Ubuntu 24.04 でビルドします。glibc 2.39 以降で動きます。
