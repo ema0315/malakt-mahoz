@@ -31,7 +31,7 @@ fun Comments(m: Mobile, window: Window, task: JSONObject) {
     val id = task.text("id")
     Card(Modifier.testTag("comments")) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
-            Section("コメント")
+            Section(tr("コメント"))
             Quiet(task.text("commentsText"), lines = 1)
         }
         for (row in task.rows("timeline")) when (row.text("kind")) {
@@ -46,7 +46,7 @@ fun Comments(m: Mobile, window: Window, task: JSONObject) {
                     Txt(bot.text("name"), lines = 1)
                     if (bot.optBoolean("main")) MainStar()
                 }
-                Box(Modifier.clip(RoundedCornerShape(u(4), u(14), u(14), u(14))).background(C.foreground.copy(alpha = .08f)).padding(horizontal = s(3), vertical = s(2))) { Shimmer("答えを書いています") }
+                Box(Modifier.clip(RoundedCornerShape(u(4), u(14), u(14), u(14))).background(C.foreground.copy(alpha = .08f)).padding(horizontal = s(3), vertical = s(2))) { Shimmer(tr("答えを書いています")) }
             }
         }
         if (m.edits) ComposeBox(m, window, task)
@@ -66,9 +66,9 @@ private fun EventRow(m: Mobile, id: String, row: JSONObject) = Row(horizontalArr
         }
         val lead = when {
             who == null -> ""
-            who.optBoolean("main") -> "が"
-            row.optBoolean("san") -> "${who.text("name")} さんが"
-            else -> "${who.text("name")}が"
+            who.optBoolean("main") -> tr("が{text}", "text" to "")
+            row.optBoolean("san") -> tr("{name} さんが{text}", "name" to who.text("name"), "text" to "")
+            else -> tr("{name}が{text}", "name" to who.text("name"), "text" to "")
         }
         androidx.compose.foundation.text.BasicText(
             buildAnnotatedString {
@@ -79,7 +79,7 @@ private fun EventRow(m: Mobile, id: String, row: JSONObject) = Row(horizontalArr
         )
         if (who != null && !who.isNull("badge")) Badge(who.text("badge"))
         Quiet(row.text("time"), lines = 1)
-        if (row.optBoolean("history")) Btn("変更履歴", fill = Fill.Ghost, size = Big.XS) { m.history(id) }
+        if (row.optBoolean("history")) Btn(tr("変更履歴"), fill = Fill.Ghost, size = Big.XS) { m.history(id) }
     }
 }
 
@@ -92,21 +92,21 @@ private fun ThreadBox(m: Mobile, window: Window, task: JSONObject, row: JSONObje
     LaunchedEffect(sought, window.comment) { if (sought) open = true }
     Stack(Modifier.fillMaxWidth().edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(2)), s(1)) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
-            Quiet((if (resolved) "レビュー（解決済み）" else "レビュー") + if (open) "" else "　" + row.text("first"), Modifier.weight(1f), lines = 1)
-            if (resolved) Btn(if (open) "折りたたむ" else "開く", fill = Fill.Ghost, size = Big.XS, tag = "thread-fold:$id") { open = !open }
-            Btn(if (resolved) "再開する" else "解決済みにする", fill = Fill.Ghost, size = Big.XS, tag = "resolve:$id") { m.act("resolve_comment", "id" to id, "on" to !resolved) }
+            Quiet((if (resolved) tr("レビュー（解決済み）") else tr("レビュー", "comment")) + if (open) "" else "　" + row.text("first"), Modifier.weight(1f), lines = 1)
+            if (resolved) Btn(if (open) tr("折りたたむ") else tr("開く"), fill = Fill.Ghost, size = Big.XS, tag = "thread-fold:$id") { open = !open }
+            Btn(if (resolved) tr("再開する") else tr("解決済みにする"), fill = Fill.Ghost, size = Big.XS, tag = "resolve:$id") { m.act("resolve_comment", "id" to id, "on" to !resolved) }
         }
         if (!open) return@Stack
         row.optJSONObject("anchor")?.let { anchor ->
             Column(Modifier.leftLine(2.dp).padding(start = s(2))) {
                 Quiet(anchor.text("text"), size = Size.SM)
-                if (!anchor.optBoolean("found")) Quiet("（説明のこの部分は書き換えられました）")
+                if (!anchor.optBoolean("found")) Quiet(tr("（説明のこの部分は書き換えられました）"))
             }
         }
         Bubble(m, window, task, row.obj("comment"))
         val replies = row.rows("replies")
         if (replies.isNotEmpty()) Stack(Modifier.padding(start = s(4)), s(1)) { for (reply in replies) key(reply.text("id")) { Bubble(m, window, task, reply) } }
-        Btn("返信", fill = Fill.Ghost, size = Big.XS, tag = "reply:$id") { window.compose(task.text("id"), Compose("reply", id)) }
+        Btn(tr("返信"), fill = Fill.Ghost, size = Big.XS, tag = "reply:$id") { window.compose(task.text("id"), Compose("reply", id)) }
     }
 }
 
@@ -131,14 +131,14 @@ fun Bubble(m: Mobile, window: Window, task: JSONObject, row: JSONObject, wide: B
                         run()
                     }
                 }
-                tool("link", "リンク") { m.copy(row.text("url"), "リンクをコピーしました。") }
-                tool("copy", "コピー") { m.copy(row.text("body"), "コピーしました。") }
-                tool("pen", "編集") { editing = true }
+                tool("link", tr("リンク")) { m.copy(row.text("url"), tr("リンクをコピーしました。")) }
+                tool("copy", tr("コピー")) { m.copy(row.text("body"), tr("コピーしました。")) }
+                tool("pen", tr("編集")) { editing = true }
                 if (!row.optBoolean("report")) {
                     val pinned = row.optBoolean("pinned")
-                    tool(if (pinned) "pin-off" else "pin", if (pinned) "ピン留めを外す" else "ピン留め") { m.act("pin_comment", "id" to id, "on" to !pinned) }
+                    tool(if (pinned) "pin-off" else "pin", if (pinned) tr("ピン留めを外す") else tr("ピン留め")) { m.act("pin_comment", "id" to id, "on" to !pinned) }
                 }
-                tool("trash", "削除") { m.act("delete_comment", "id" to id) }
+                tool("trash", tr("削除")) { m.act("delete_comment", "id" to id) }
             }
         }
     }
@@ -155,7 +155,7 @@ fun Bubble(m: Mobile, window: Window, task: JSONObject, row: JSONObject, wide: B
                     if (who.optBoolean("main")) MainStar()
                 }
                 if (!who.isNull("badge")) Badge(who.text("badge"))
-                Quiet(row.text("time") + if (row.optBoolean("edited")) "（編集済み）" else "", lines = 1)
+                Quiet(if (row.optBoolean("edited")) tr("{time}（編集済み）", "time" to row.text("time")) else row.text("time"), lines = 1)
             }
             if (editing) {
                 val close = {
@@ -163,11 +163,11 @@ fun Bubble(m: Mobile, window: Window, task: JSONObject, row: JSONObject, wide: B
                     editing = false
                 }
                 Composer(m, edit, task.rows("mentions"), task.text("id"), start = row.text("body"), lines = 3) {
-                    Btn("保存", fill = Fill.Primary, size = Big.XS, tag = "edit-save") {
+                    Btn(tr("保存"), fill = Fill.Primary, size = Big.XS, tag = "edit-save") {
                         val text = m.drafts[edit]
                         if (text.isEmpty() || text == row.text("body")) close() else m.act("edit_comment", "id" to id, "text" to text) { close() }
                     }
-                    Btn("キャンセル", size = Big.XS, tag = "edit-cancel", run = close)
+                    Btn(tr("キャンセル"), size = Big.XS, tag = "edit-cancel", run = close)
                 }
             } else {
                 val round = u(14)
@@ -236,14 +236,14 @@ private fun ComposeBox(m: Mobile, window: Window, task: JSONObject) {
     val frame = if (report) Modifier.clip(RoundedCornerShape(Round.md)).background(C.success.copy(alpha = .05f)).edge(2.dp, C.success.copy(alpha = .6f), RoundedCornerShape(Round.md)).padding(s(2)) else Modifier
     Stack(Modifier.fillMaxWidth().bringIntoViewRequester(bring).testTag("compose")) {
         if (!plain) Line {
-            Quiet(if (quoting) "「${mode.quote}」にレビューコメントを付けます" else if (report) "完了報告を書く" else "スレッドに返信します", Modifier.weight(1f), lines = 1)
-            Btn("キャンセル", fill = Fill.Ghost, size = Big.XS, tag = "compose-cancel") { window.compose(id, Compose(), false) }
+            Quiet(if (quoting) tr("「{quote}」にレビューコメントを付けます", "quote" to mode.quote) else if (report) tr("完了報告を書く") else tr("スレッドに返信します"), Modifier.weight(1f), lines = 1)
+            Btn(tr("キャンセル"), fill = Fill.Ghost, size = Big.XS, tag = "compose-cancel") { window.compose(id, Compose(), false) }
         }
-        Box(Modifier.fillMaxWidth().then(frame)) { Composer(m, key, task.rows("mentions"), id, "コメントを追加", focus, lines = 5) }
+        Box(Modifier.fillMaxWidth().then(frame)) { Composer(m, key, task.rows("mentions"), id, tr("コメントを追加"), focus, lines = 5) }
         if (plain) for (note in compose.strings("notes")) Quiet(note)
         Wrap {
-            if (!report) Btn(if (mode.mode == "reply") "返信する" else "コメントする", fill = Fill.Primary, size = Big.S, tag = "comment-send", enabled = !blank) { send(false, null) }
-            if (plain) Btn("レビューとしてコメント", size = Big.S, enabled = !blank) { send(true, null) }
+            if (!report) Btn(if (mode.mode == "reply") tr("返信する") else tr("コメントする"), fill = Fill.Primary, size = Big.S, tag = "comment-send", enabled = !blank) { send(false, null) }
+            if (plain) Btn(tr("レビューとしてコメント"), size = Big.S, enabled = !blank) { send(true, null) }
             for (action in compose.obj(if (quoting) "reply" else mode.mode).rows(if (blank) "empty" else "text")) StateBtn(action.text("name"), action.obj("look"), Big.S, !report || !blank) { send(false, action.obj("look").text("id")) }
         }
     }
