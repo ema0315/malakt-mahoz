@@ -1,0 +1,148 @@
+利用時間を選んでください	Select the hours
+時刻を選んでください	Select a time
+操作を選んでください	Select an action
+青い空	Blue sky
+森	Forest
+夕暮れ	Dusk
+削除するテーマを確認してください	Check which theme to delete
+テーマの名前を入力してください	Enter a theme name
+項目が変わりました。開き直してください	The items have changed. Open this again
+同じ名前のテーマがあります。別の名前で保存してください	A theme with this name already exists. Save it under another name
+テーマを選んでください	Select a theme
+文字の大きさは 50〜200% の範囲で指定してください	Text size must be from 50 to 200%
+色を選び直すか、標準に戻してください	Select another color or reset it to default
+背景と表示の設定を確認してください	Check the background and display settings
+見た目	Appearance
+壁紙 ガラス 青い空 森 夕暮れ	wallpaper glass blue sky forest dusk
+透明度	Transparency
+ガラス 透明	glass transparent
+画像の上の面の透け方	How see-through surfaces over the image are
+ぼかし	Blur
+背景の画像のぼかし	Blur of the background image
+色と書体	Colors and fonts
+書体 文字 優先順 フォールバック	typeface text priority fallback
+等幅フォント	Monospace font
+書体 ターミナル コード Nerd Font 優先順 フォールバック	typeface terminal code Nerd Font priority fallback
+ターミナルとコード	Terminal and code
+アクセント	Accent
+色 カラー	color colour
+背景（ライト）	Background (light)
+背景（ダーク）	Background (dark)
+表示@all	Display
+文字の大きさ	Text size
+文字 大きさ 拡大 縮小 ズーム	text size larger smaller zoom
+密度	Density
+一覧の行の間隔	Row spacing in lists
+ホバー	Hover
+乗せたとき・押したときの見え方	How items look when hovered or pressed
+カードで表示	Show as cards
+タスクの一覧	Task list
+パネルを浮かせる	Floating panels
+カード パネル	card panel
+パネルを角丸のカードにする	Shows panels as rounded cards
+アプリ名 名前 ヘッダー タイトル	app name header title
+アイコン タスクバー Dock ロゴ 画像	icon taskbar Dock logo image
+一般	General
+ログインしたときに起動	Open at login
+アップデート	Updates
+自動アップデート	Automatic updates
+更新 バージョン アップデート	update version upgrade
+ウィンドウを閉じたときに新しい版にする	Updates to the new version when you close the window
+新しい版の確認	Check for new versions
+ウィンドウ 開く	window open
+ウィンドウ タイマー 作業時間 休憩 音楽	window timer work time break music
+ウィンドウ カウントダウン ストップウォッチ アラーム	window countdown stopwatch alarm
+ダウンロードの保存先	Download location
+ダウンロード 保存先 フォルダー PDF	download location folder PDF
+アプリ内ブラウザのダウンロードと PDF の保存先	Where in-app browser downloads and PDFs are saved
+保存先を毎回確認する	Ask where to save each time
+ダウンロード 保存先 確認 名前を付けて保存 PDF	download location ask save as PDF
+日付のフォルダ	Date folders
+ダウンロード 日付 フォルダー 形式 yyyy-mm-dd PDF	download date folder format yyyy-mm-dd PDF
+保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）	Creates date folders in the download location (yyyy, yy, mm and dd are the date, / nests folders)
+ブラウザのデータ	Browser data
+ブラウザ Cookie キャッシュ ログイン 使用量 容量	browser cookie cache login usage storage
+アプリ内ブラウザのログインの情報とキャッシュ	Sign-in data and cache of the in-app browser
+書き出し バックアップ 保存	export backup save
+すべてのワークスペースをファイルに書き出す	Exports all workspaces to a file
+読み込み 復元	import restore
+書き出したファイルを読み込む	Imports an exported file
+タスク@all	Tasks
+ワークスペース@all	Workspaces
+担当者@all	Assignees
+プラグイン@all	Plugins
+アクセスキー@all	Access keys
+bot@all	Bots
+タスク 新しいタスク 追加 状態 標準	task new task add status default
+タスク 新しいタスク 追加 優先度	task new task add priority
+タスク 新しいタスク 追加 担当	task new task add assignee
+タスク 新しいタスク 追加 期限	task new task add due date
+タスク 新しいタスク 追加 未所属 ホーム	task new task add no workspace home
+タスク 追加行 覚える 記憶	task quick add remember
+タスク 完了 担当者 全員 自分の分	task done complete assignee everyone my part
+期限 開始 日付 相対 あと 残り	due start date relative left remaining
+統計 アナリティクス 所要時間 基準 開始 完了 PR	statistics analytics time spent basis start done PR
+統計 アナリティクス 期間	statistics analytics period
+統計 アナリティクス 週 月曜 日曜	statistics analytics week Monday Sunday
+ワークスペース 新しいワークスペース 追加 位置	workspace new workspace add position
+ワークスペース アイコン AI 自動	workspace icon AI automatic
+ワークスペースごと	Per workspace
+ワークスペース 設定 基準日 既定値 ターミナル	workspace settings base date defaults terminal
+ターミナル シェル PC パソコン リモート	terminal shell PC computer remote
+gh ログイン PC パソコン リモート	gh login PC computer remote
+GitHub のアカウント	GitHub account
+時刻つきの期限	Due dates with a time
+期限 通知 リマインダー 分前 時間前	due notification reminder minutes before hours before
+日付だけの期限	Due dates without a time
+期限 通知 リマインダー 当日 前日	due notification reminder same day day before
+日付だけの期限の時刻	Time for due dates without a time
+期限 通知 時刻	due notification time
+端末の通知	Device notifications
+リマインダー 期限 通知 予約 コメント bot	reminder due notification schedule comment bot
+ほかの人の完了	Completed by others
+完了を知らせる	Notify on completion
+完了 通知 担当者 完了チケット	done complete notification assignee completion ticket
+知らせるとき	When to notify
+完了 通知 1 人ずつ	done complete notification each person
+完了にした人の役	Role of the person who completed it
+完了 通知 役 RACI	done complete notification role RACI
+完了 通知 担当者 人	done complete notification assignee people
+完了 通知 ワークスペース	done complete notification workspace
+人 名前 追加 削除 自分 ワークスペース	people name add delete me workspace
+連携と同期	Integrations and sync
+同期 端末間同期 スマホ ペアリング 照合コード	sync peer sync phone pairing verification code
+同期 カレンダー 予定	sync calendar events
+同期 リマインダー	sync reminders
+同期 連携 取り込み インポート Notion Redmine Backlog ClickUp Slack CSV CalDAV サーバー カレンダー Fastmail Nextcloud リマインダー アカウント	sync integration import Notion Redmine Backlog ClickUp Slack CSV CalDAV server calendar Fastmail Nextcloud reminders account
+リモート接続	Remote connection
+リモート Tailscale QR 登録 ターミナル bot パソコン	remote Tailscale QR register terminal bot computer
+パスキー Windows Hello Touch ID	passkey Windows Hello Touch ID
+操作がないままこの時間がたつとロックする	Locks after this long without activity
+ロック中の通知	Notifications while locked
+ロック 通知	lock notification
+MCP キー トークン エージェント Claude Code Cursor Codex 期限 時間帯 セキュリティ	MCP key token agent Claude Code Cursor Codex expiry hours security
+MCP アクセスキー エージェント Claude Code ロック 時間帯 セキュリティ	MCP access key agent Claude Code lock hours security
+MCP HTTP ポート URL 自動 固定 Streamable HTTP Claude Code	MCP HTTP port URL automatic fixed Streamable HTTP Claude Code
+この PC のみ	This PC only
+この端末のみ	This device only
+キー ショートカット 一覧	key shortcut list
+ペインのキー	Pane keys
+Ctrl+B のあとに押すキー	Keys to press after Ctrl+B
+拡張 拡張機能 プラグイン WASM 有効 無効	extension plugin WASM enable disable
+選んだものが見つかりません。選び直してください	The selected item wasn't found. Select again
+確認間隔を選んでください	Select a check interval
+時間を選んでください	Select a duration
+通知の設定を選び直してください	Select the notification setting again
+通知時刻を選んでください	Select a notification time
+外観を選んでください	Select an appearance
+状態を選び直してください	Select the status again
+数字で入力してください	Enter a number
+担当者を選んでください	Select an assignee
+期限を選んでください	Select a due date
+計測方法を選んでください	Select how to measure time
+週の始まりを選んでください	Select the first day of the week
+集計期間を選んでください	Select a period
+このスマホ	This phone
+{n} 人を除く	All except {n}
+{n} 個を除く	All except {n}
+{name}・{rule}	{name}, {rule}
