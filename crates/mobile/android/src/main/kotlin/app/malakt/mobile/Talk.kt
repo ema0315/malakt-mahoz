@@ -318,7 +318,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
             try { held.part = m.staged(uri) { m.send(native("chat_attach", "path" to it.absolutePath), target) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                drop(held)
+                (m.talks.values + this@Talk).forEach { it.drop(held) }
                 m.fail(m.why(failure))
             }
         }
@@ -678,7 +678,7 @@ fun Mobile.thread(talk: Talk, of: Branch, window: Window): Talk {
     return talks.getOrPut(room + of.key) { talks.values.firstOrNull { of.same(it.thread) && it.running } ?: Talk(this, talk.bot, of) }
 }
 
-private fun Mobile.setAside(bot: String) {
+private fun Mobile.setAside(bot: String, window: Window = this.window) {
     val key = "${window.key}.${bot(bot)?.text("id") ?: bot}"
     val talk = talks[key]?.takeIf { it.running } ?: return
     talks.remove(key)
@@ -704,14 +704,23 @@ fun Mobile.chooseBot(talk: Talk, bot: String) {
     val chat = talk.thread?.chat ?: talk.id
     run {
         send(native("choose_bot", "id" to chat, "bot" to bot))
-        val left = talks.values.filter { it.thread == null && it.id == chat && it.bot != bot }
-        if (left.isEmpty()) talks.values.filter { it.id == chat || it.thread?.chat == chat }.forEach { it.load() }
-        else {
-            openChat(bot, chat)
-            val next = this@chooseBot.talk(bot, chat = chat)
-            for (old in left) {
+        val left = talks.filterValues { it.thread == null && it.id == chat && it.bot != bot }
+        talks.values.filter { (it.id == chat || it.thread?.chat == chat) && it !in left.values }.forEach { it.load() }
+        val here = window
+        val seated = left.entries.groupBy({ (key, _) -> (windows.firstOrNull { key.startsWith("${it.key}.") } ?: here).key }, { it.value })
+        for (one in windows.toList()) {
+            val olds = seated[one.key] ?: continue
+            val shown = one === here || one.place.kind == "bot" && olds.any { it.bot == (bot(one.place.id)?.text("id") ?: one.place.id) }
+            if (talks["${one.key}.$bot"].let { it != null && it.id != chat }) setAside(bot, one)
+            val next = this@chooseBot.talk(bot, one, chat)
+            if (next.id != chat) next.open(chat)
+            for (old in olds) {
                 old.handFiles(next)
                 old.open("")
+            }
+            if (shown) {
+                next.page = ""
+                one.go(Place("bot", bot))
             }
         }
         load()

@@ -336,6 +336,7 @@ private struct Browser: View {
         }
         .padding(.horizontal, Capped.cells)
         .frame(height: BAR)
+        .snug()
     }
 
     @ViewBuilder private var travel: some View {
@@ -428,6 +429,7 @@ private struct FindBar: View {
         }
         .padding(.horizontal, Capped.cells)
         .frame(height: BAR)
+        .snug()
         .onAppear { focus.request() }
     }
 }

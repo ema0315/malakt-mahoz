@@ -83,7 +83,7 @@ fun style(
     leading: Float = 1.618f,
 ): TextStyle = TextStyle(
     color = color,
-    fontSize = with(LocalDensity.current) { rem(size).toSp() },
+    fontSize = with(LocalDensity.current) { (if (LocalSnug.current) rem(size) else letters(size)).toSp() },
     fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
     fontFamily = if (mono) Look.mono else Look.family,
     textDecoration = if (strike) TextDecoration.LineThrough else null,
@@ -106,10 +106,10 @@ fun Txt(
     lines: Int = Int.MAX_VALUE,
     align: TextAlign = TextAlign.Unspecified,
     leading: Float = LocalLeading.current,
-) = BasicText(
-    text, modifier, style(size, color, bold, mono, strike, align, leading),
-    overflow = TextOverflow.Ellipsis, maxLines = lines, softWrap = lines != 1,
-)
+) {
+    val most = if (grows()) Int.MAX_VALUE else lines
+    BasicText(text, modifier, style(size, color, bold, mono, strike, align, leading), overflow = TextOverflow.Ellipsis, maxLines = most, softWrap = most != 1)
+}
 
 @Composable
 fun Quiet(text: String, modifier: Modifier = Modifier, size: Float = Size.XS, lines: Int = Int.MAX_VALUE) =
@@ -386,7 +386,7 @@ fun Avatar(face: JSONObject, size: Dp = rem(1.5f), modifier: Modifier = Modifier
         modifier.size(size).clip(CircleShape).background(if (icon.isEmpty()) C.secondary else C.muted),
         contentAlignment = Alignment.Center,
     ) {
-        if (icon.isEmpty()) Txt(face.text("initial"), size = size.value / Look.rem * .5f, bold = true, lines = 1, leading = 1.25f)
+        if (icon.isEmpty()) Snug { Txt(face.text("initial"), size = size.value / Look.rem * .5f, bold = true, lines = 1, leading = 1.25f) }
         else Icon(icon, size = size * .6f, tint = C.mutedText)
     }
 }
@@ -644,6 +644,17 @@ fun RowScope.Push() = Spacer(Modifier.weight(1f))
 @Composable
 fun Line(modifier: Modifier = Modifier, gap: Dp = s(2), content: @Composable RowScope.() -> Unit) =
     Row(modifier, Arrangement.spacedBy(gap), Alignment.CenterVertically, content)
+
+@Composable
+fun Ends(gap: Dp, lead: @Composable (Modifier) -> Unit, tail: @Composable () -> Unit) {
+    if (grows()) Stack(Modifier.fillMaxWidth(), 0.dp) {
+        lead(Modifier)
+        tail()
+    } else Line(Modifier.fillMaxWidth(), gap) {
+        lead(Modifier.weight(1f))
+        tail()
+    }
+}
 
 @Composable
 fun Stack(modifier: Modifier = Modifier, gap: Dp = s(2), content: @Composable ColumnScope.() -> Unit) =

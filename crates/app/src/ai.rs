@@ -1,13 +1,14 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use gpui_kit::*;
 use malakt_ai::ansi;
 use malakt_ai::chatgpt;
 use malakt_ai::check;
-use malakt_ai::files::{FilePart, Shelf};
+use malakt_ai::files::{FilePart, Kind, Shelf};
 use malakt_ai::forge;
 use malakt_ai::github::{self, Link};
 use malakt_ai::keys::{self, KeyStore, Source};
@@ -1357,7 +1358,6 @@ pub struct Session {
     pub attached_comments: Vec<(String, SharedString)>,
     pub files: Vec<AttachedFile>,
     left_carried: HashMap<String, Carried>,
-    next_file: u64,
     sending_files: Vec<String>,
     pub workspace: Option<String>,
     pub bot: Option<String>,
@@ -1736,6 +1736,41 @@ pub(crate) struct LockedChat {
 pub struct SharedSession(pub Entity<Session>);
 
 impl Global for SharedSession {}
+
+#[derive(Default)]
+struct LoadedFiles(HashMap<u64, Result<FilePart, String>>);
+
+impl Global for LoadedFiles {}
+
+fn next_file() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn deliver_file(
+    asker: &WeakEntity<Session>,
+    id: u64,
+    result: Result<FilePart, String>,
+    cx: &mut App,
+) {
+    let light = result.clone().map(|part| FilePart {
+        data: None,
+        text: None,
+        ..part
+    });
+    cx.default_global::<LoadedFiles>().0.insert(id, light);
+    let root = shared(cx);
+    let mut holders: Vec<Entity<Session>> = Vec::new();
+    holders.extend(asker.upgrade());
+    holders.extend(root.read(cx).guests.iter().map(|g| g.session.clone()));
+    holders.push(root);
+    let mut told = HashSet::new();
+    for holder in holders {
+        if told.insert(holder.entity_id()) {
+            holder.update(cx, |s, cx| s.file_loaded(id, &result, cx));
+        }
+    }
+}
 
 const CHATGPT_SPLIT_SETTING: &str = "ai.chatgpt_split";
 
@@ -2244,7 +2279,6 @@ impl Session {
             attached_comments: Vec::new(),
             files: Vec::new(),
             left_carried: HashMap::new(),
-            next_file: 0,
             sending_files: Vec::new(),
             workspace: None,
             bot,
@@ -5273,7 +5307,7 @@ impl Session {
         self.attached = carried.tasks;
         self.attached_workspaces = carried.workspaces;
         self.attached_comments = carried.comments;
-        self.files = carried.files;
+        self.files = self.take_loaded(carried.files, cx);
         if self.items.is_empty() && carried.about.is_some() {
             self.chat_task = carried.about;
         }
@@ -9202,8 +9236,7 @@ impl Session {
     }
 
     fn loading_file(&mut self, name: &str) -> u64 {
-        let id = self.next_file;
-        self.next_file += 1;
+        let id = next_file();
         self.files.push(AttachedFile {
             id,
             name: name.to_owned().into(),
@@ -9212,13 +9245,17 @@ impl Session {
         id
     }
 
-    fn file_loaded(&mut self, id: u64, result: Result<FilePart, String>, cx: &mut Context<Self>) {
+    fn file_loaded(&mut self, id: u64, result: &Result<FilePart, String>, cx: &mut Context<Self>) {
+        let left = self.left_carried.values_mut().flat_map(|c| &mut c.files);
+        let mut held = self.files.iter_mut().chain(left).filter(|f| f.id == id);
+        let Some(first) = held.next() else {
+            return;
+        };
         match result {
             Ok(part) => {
-                let left = self.left_carried.values_mut().flat_map(|c| &mut c.files);
-                if let Some(file) = self.files.iter_mut().chain(left).find(|f| f.id == id) {
+                for file in std::iter::once(first).chain(held) {
                     file.name = part.name.clone().into();
-                    file.part = Some(part);
+                    file.part = Some(part.clone());
                 }
             }
             Err(error) => {
@@ -9226,10 +9263,39 @@ impl Session {
                 for left in self.left_carried.values_mut() {
                     left.files.retain(|f| f.id != id);
                 }
-                self.add_error(error);
+                self.add_error(error.clone());
             }
         }
         cx.notify();
+    }
+
+    fn take_loaded(&mut self, files: Vec<AttachedFile>, cx: &App) -> Vec<AttachedFile> {
+        let mut taken = Vec::new();
+        for mut file in files {
+            let loaded = cx.try_global::<LoadedFiles>();
+            let loaded = loaded.and_then(|loaded| loaded.0.get(&file.id).cloned());
+            if file.part.is_none() {
+                match loaded {
+                    Some(Ok(part)) => {
+                        file.name = part.name.clone().into();
+                        file.part = Some(part);
+                    }
+                    Some(Err(error)) => {
+                        self.add_error(error);
+                        continue;
+                    }
+                    None => {}
+                }
+            }
+            if let Some(part) = &mut file.part {
+                let whole = part.kind == Kind::Other || part.hash.is_empty();
+                if !whole && part.data.is_none() && part.text.is_none() {
+                    *part = self.shelf().load(&part.to_json());
+                }
+            }
+            taken.push(file);
+        }
+        taken
     }
 
     fn add_error(&mut self, error: String) {
@@ -9257,7 +9323,7 @@ impl Session {
                 .spawn(async move { shelf.put_path(&path) });
             cx.spawn(async move |this, cx| {
                 let result = read.await;
-                let _ = this.update(cx, |this, cx| this.file_loaded(id, result, cx));
+                cx.update(|cx| deliver_file(&this, id, result, cx));
             })
             .detach();
         }
@@ -9280,7 +9346,7 @@ impl Session {
         });
         cx.spawn(async move |this, cx| {
             let result = read.await;
-            let _ = this.update(cx, |this, cx| this.file_loaded(id, result, cx));
+            cx.update(|cx| deliver_file(&this, id, result, cx));
         })
         .detach();
         cx.notify();
@@ -9391,9 +9457,8 @@ impl Session {
             if part.hash.is_empty() || !kept.is_ok_and(|path| path.starts_with(&root)) {
                 return Err(say!("「{name}」を添えられませんでした", name = part.name));
             }
-            self.next_file += 1;
             chosen.push(AttachedFile {
-                id: self.next_file,
+                id: next_file(),
                 name: part.name.clone().into(),
                 part: Some(part),
             });

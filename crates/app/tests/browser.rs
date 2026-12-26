@@ -8148,7 +8148,8 @@ fn a_changed_download_folder_takes_the_next_download_and_clearing_the_list_keeps
 
     let download = |cx: &mut TestAppContext, name: &str| {
         let url = format!("https://ij8nrifm.example/{name}");
-        let target = downloads::download_target(&url, std::path::Path::new(name));
+        let dir = cx.update(|cx| downloads::download_dir(cx)).unwrap();
+        let target = downloads::target_in(&dir, &url, std::path::Path::new(name));
         std::fs::create_dir_all(target.path.parent().unwrap()).unwrap();
         world.send(
             tab,

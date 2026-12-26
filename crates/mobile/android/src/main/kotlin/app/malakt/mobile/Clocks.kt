@@ -778,10 +778,12 @@ private fun ticker(m: Mobile, focus: Boolean): Ticker {
 
 @Composable
 private fun ClockBar(title: String = "", back: (() -> Unit)? = null, tools: @Composable RowScope.() -> Unit = {}) =
-    Line(Modifier.fillMaxWidth().height(TOUCH).bottomLine().padding(horizontal = s(1)), s(.5f)) {
-        if (back != null) Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.XS, tip = tr("戻る"), run = back)
-        Txt(title, Modifier.weight(1f).padding(horizontal = s(1)), Size.SM, lines = 1)
-        tools()
+    Snug {
+        Line(Modifier.fillMaxWidth().height(TOUCH).bottomLine().padding(horizontal = s(1)), s(.5f)) {
+            if (back != null) Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.XS, tip = tr("戻る"), run = back)
+            Txt(title, Modifier.weight(1f).padding(horizontal = s(1)), Size.SM, lines = 1)
+            tools()
+        }
     }
 
 @Composable
@@ -842,14 +844,16 @@ fun TimerPage(m: Mobile) {
                     state.text("status"), Modifier.weight(1f), flash = clock.flash,
                     change = if (countdown && !clock.running) ({ draft = state.text("timer"); editing = true }) else null,
                     editor = if (!editing) null else ({ look ->
-                        Entry(
-                            draft, { draft = it }, Modifier.width(u(176)), tip = tr("時間"), tag = "timer-input", focus = focus, all = true, kind = KeyboardType.Ascii,
-                            size = minOf(look.font, u(40)) / rem(1f), middle = true, leave = { editing = false },
-                        ) { commit() }
+                        Snug {
+                            Entry(
+                                draft, { draft = it }, Modifier.width(u(176)), tip = tr("時間"), tag = "timer-input", focus = focus, all = true, kind = KeyboardType.Ascii,
+                                size = minOf(look.font, u(40)) / rem(1f), middle = true, leave = { editing = false },
+                            ) { commit() }
+                        }
                         LaunchedEffect(Unit) { focus.requestFocus() }
                     }),
                 )
-                Row(Modifier.height(u(28).coerceAtLeast(32.dp)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
+                Wrap(Modifier.heightIn(min = u(28).coerceAtLeast(32.dp)), s(1)) {
                     if (countdown && !clock.running) for (length in PRESETS) Chip(
                         tr("{n} 分", "n" to length / 60), run == "ready" && state.optInt("length") == length, tag = "preset:$length",
                     ) { clock.tick("length", length = length) }

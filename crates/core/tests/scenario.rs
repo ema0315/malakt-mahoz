@@ -17,7 +17,7 @@ fn plan_work_and_move_to_another_device() {
     let event = a.create_workspace(None, "族であったそ").unwrap();
     let venue = a.create_workspace(Some(&event.id), "会場").unwrap();
     let print = a.create_workspace(Some(&event.id), "と見当").unwrap();
-    let me = a.create_person("自分", true).unwrap();
+    let me = a.create_person("n5rc8wqd", true).unwrap();
     let guest = a.create_person("ニャーニzcqb7stwさん", false).unwrap();
 
     let mut d = draft("んと見当がつかぬ");
@@ -171,14 +171,14 @@ fn plan_work_and_move_to_another_device() {
 fn import_merges_by_id() {
     let mut a = Store::open_in_memory().unwrap();
     let ws = a.create_workspace(None, "れは").unwrap();
-    let me_a = a.create_person("A の自分", true).unwrap();
+    let me_a = a.create_person("m4kz7xpt", true).unwrap();
     let task = a.create_task(Some(&ws.id), &draft("最初の名前")).unwrap();
 
     let mut first = Cursor::new(Vec::new());
     archive::export(&a, &mut first).unwrap();
 
     let mut b = Store::open_in_memory().unwrap();
-    let me_b = b.create_person("B の自分", true).unwrap();
+    let me_b = b.create_person("d9vh3rqs", true).unwrap();
     let own_ws = b.create_workspace(None, "B だけ").unwrap();
     let own_task = b
         .create_task(Some(&own_ws.id), &draft("B のタスク"))
@@ -744,7 +744,7 @@ fn a_pr_link_in_the_url_field_times_the_task_from_opened_to_merged_and_survives_
     let opened: i64 = 1_800_000_000_000;
     let mut a = Store::open_in_memory().unwrap();
     let event = a.create_workspace(None, "族であったそ").unwrap();
-    let me = a.create_person("自分", true).unwrap();
+    let me = a.create_person("n5rc8wqd", true).unwrap();
     let mut d = draft("んと見当がつかぬ");
     d.assignee_ids = vec![me.id.clone()];
     d.urls = vec![pr_url.into()];

@@ -2659,6 +2659,76 @@ every_place!(
     keeps_what_is_being_written_with_its_bot_here
 );
 
+fn attach_file_here(cx: &mut TestAppContext, here: &Here, path: std::path::PathBuf) {
+    here.cx(cx).update(|cx| {
+        let session = here.chat.read(cx).session().clone();
+        session.update(cx, |s, cx| s.attach_paths(vec![path], cx));
+    });
+}
+
+fn files_here(cx: &mut TestAppContext, here: &Here, count: usize) -> Vec<(String, String)> {
+    until_here(cx, here, "見当がつかぬ", |s| {
+        s.files.len() == count && !s.files_loading()
+    });
+    here.cx(cx).update(|cx| {
+        let files = &here.chat.read(cx).session().read(cx).files;
+        let named = files.iter().map(|file| {
+            let part = file.part.as_ref().unwrap();
+            let text = std::fs::read_to_string(&part.path).unwrap();
+            (file.name.to_string(), text)
+        });
+        named.collect()
+    })
+}
+
+fn adds_a_file_beside_the_one_kept_with_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let [first, second] = [
+        ("k3vd.txt", "吾輩は猫である。"),
+        ("w8pz.txt", "名前はまだ無い。"),
+    ];
+    let write = |(name, text): (&str, &str)| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    attach_file_here(cx, &here, write(first));
+    files_here(cx, &here, 1);
+    pick_side_bot_here(cx, &here, &world.b.id);
+    pick_side_bot_here(cx, &here, &world.a.id);
+    attach_file_here(cx, &here, write(second));
+    let kept = [first, second].map(|(name, text)| (name.to_owned(), text.to_owned()));
+    assert_eq!(files_here(cx, &here, 2), kept, "{spot:?}");
+}
+every_place!(
+    every_place_adds_a_file_beside_the_one_kept_with_its_bot,
+    adds_a_file_beside_the_one_kept_with_its_bot_here
+);
+
+#[gpui_kit::test]
+fn a_file_still_loading_when_the_bot_is_switched_arrives_after_coming_back(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx);
+    let here = place(cx, &world, Spot::MainPane, &world.a.id.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("k3vd.txt");
+    std::fs::write(&path, "吾輩は猫である。").unwrap();
+    cx.update(|cx| {
+        here.chat.update(cx, |pane, cx| {
+            let session = pane.session().clone();
+            session.update(cx, |s, cx| s.attach_paths(vec![path], cx));
+            pane.show_bot(&world.b.id, cx);
+            pane.show_bot(&world.a.id, cx);
+            assert!(pane.session().read(cx).files_loading());
+        })
+    });
+    let kept = [("k3vd.txt".to_owned(), "吾輩は猫である。".to_owned())];
+    assert_eq!(files_here(cx, &here, 1), kept);
+}
+
 fn asks_for_another_bot_when_its_bot_is_deleted_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());

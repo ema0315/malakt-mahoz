@@ -709,13 +709,10 @@ impl Session {
             files, refs, place, ..
         } = waits.said.body.clone();
         let [attached, attached_workspaces, attached_comments] = carried_in(&refs);
-        let files = files.into_iter().map(|part| {
-            self.next_file += 1;
-            AttachedFile {
-                id: self.next_file,
-                name: part.name.clone().into(),
-                part: Some(part),
-            }
+        let files = files.into_iter().map(|part| AttachedFile {
+            id: next_file(),
+            name: part.name.clone().into(),
+            part: Some(part),
         });
         Queued {
             seq: waits.said.id,

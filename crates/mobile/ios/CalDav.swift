@@ -277,7 +277,7 @@ struct CalDav: View {
                 Txt(name, size: Size.BASE, lines: 1).wide()
                 if row.flag("read") { Icon("lock", size: s(4), tint: C.mutedText).background(Touch { m.layers.tip(tr("読み取りのみ"), $0) }) }
             }
-            .frame(height: u(32)).padding(.leading, s(6))
+            .frame(minHeight: u(32)).padding(.leading, s(6))
             if let path = spaces.first(where: { $0.selfID == current })?.text("name") {
                 Plain(path, "chevron-down", tag: "caldav-link:\(id)", tip: tr("{name} のワークスペース", ["name": name]), wide: true) { at in
                     let first = [Choice(tr("接続しない")) { accounts.link(account, row, ["workspace": ""]) }, Choice(tr("新しいワークスペース")) { accounts.link(account, row, ["own": "new"]) }]
@@ -434,7 +434,7 @@ private struct AccountForm: View {
                 Tick(on[ix])
                 Txt(row.text("name"), size: Size.BASE, lines: 1)
             }
-            .frame(height: u(32))
+            .frame(minHeight: u(32))
             .press("caldav-new:\(ix)", label: row.text("name"), active: .clear, on: on[ix]) { on[ix].toggle() }
             if row.flag("read") { Icon("lock", size: s(4), tint: C.mutedText) }
         }

@@ -134,6 +134,29 @@ pub fn choose_bot(s: &mut Store, id: &str, bot: &str) -> Result<()> {
     own::reread(id)
 }
 
+pub fn settle_owner(s: &mut Store, id: &str) -> Result<()> {
+    let left = |s: &Store| -> malakt_core::Result<Option<Value>> {
+        let Some(mut chat) = chats::load(s, id)? else {
+            return Ok(None);
+        };
+        let now = held(s, &chat)?;
+        let saved = chat["bot"].as_str().filter(|bot| !bot.is_empty());
+        if now.gone || saved.is_none_or(|bot| bot == now.bot) {
+            return Ok(None);
+        }
+        chat["bot"] = json!(now.bot);
+        Ok(Some(chat))
+    };
+    if own::before(id).is_some() || left(s)?.is_none() {
+        return Ok(());
+    }
+    lock::write_while_unlocked(s, |s| match left(s)? {
+        Some(chat) => chats::save(s, id, &chat),
+        None => Ok(()),
+    })?;
+    own::reread(id)
+}
+
 pub fn list(s: &Store) -> Result<Vec<Value>> {
     let rows = chats::index(s)?.chats.into_iter();
     rows.map(|c| {

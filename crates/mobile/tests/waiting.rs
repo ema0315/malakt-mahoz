@@ -186,6 +186,26 @@ fn a_thread_saved_without_the_talk_before_it_is_told_it_when_it_goes_on() {
 }
 
 #[test]
+fn a_thread_of_a_deleted_bot_goes_on_with_the_bot_chosen_for_its_chat() {
+    let mut talk = talking(|_| json!("名前はまだ無い。"));
+    let chat = ask(&mut talk.s, talk.chat.clone(), talk.values.clone(), &web()).unwrap();
+    let mut thread = conversation(&talk.s, &talk.bot, None).unwrap();
+    thread["thread"] = json!({"chat": chat["id"], "at": 1});
+    let thread = ask(&mut talk.s, thread, talk.values.clone(), &web()).unwrap();
+    let id = thread["id"].as_str().unwrap();
+    let next = talk.s.create_ai_bot("w5t2n6", "").unwrap().id;
+    talk.s.delete_ai_bot(&talk.bot).unwrap();
+    talk::choose_bot(&mut talk.s, chat["id"].as_str().unwrap(), &next).unwrap();
+
+    let mut opened = conversation(&talk.s, &next, Some(id)).unwrap();
+    opened["thread"] = thread["thread"].clone();
+    let done = ask(&mut talk.s, opened, talk.values.clone(), &web()).unwrap();
+    assert!(done["failed"].is_null(), "{done}");
+    assert_eq!(kinds(&done).len(), 4);
+    assert_eq!(talk::saved_chat(&talk.s, id).unwrap()["bot"], json!(next));
+}
+
+#[test]
 fn a_message_in_its_own_thread_comes_back_to_the_chat() {
     let open = gate();
     let shut = open.clone();

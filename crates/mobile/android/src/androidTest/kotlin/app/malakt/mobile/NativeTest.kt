@@ -1086,6 +1086,12 @@ open class NativeTest : Screens() {
         tap("会話の一覧")
         tap("chat:$chat")
         until { m.talk(main).id == chat && m.talk(main).gone }
+        on {
+            addWindow(Place("bot", main))
+            openChat(main, chat)
+        }
+        until { m.talk(main, m.windows[1]).gone }
+        on { active = 0 }
         await("bot-again")
         type("message", "k92cvb")
         ui.onNodeWithTag("送信").performClick()
@@ -1097,6 +1103,7 @@ open class NativeTest : Screens() {
         until { m.window.place.id == next && m.talk(next).id == chat && m.talk(next).form != null }
         assertFalse(shown("bot-again"))
         assertEquals("k92cvb", m.drafts[m.talk(next).draft])
+        until { m.windows[1].place.id == next && m.talk(next, m.windows[1]).id == chat && !m.talk(next, m.windows[1]).gone }
         tap("送信")
         until { !m.talk(next).running && m.talk(next).history.count { it.text("kind") == "bot" } == 2 }
     }
@@ -1286,6 +1293,22 @@ open class NativeTest : Screens() {
         capture("columns")
         tap("detail-close")
         ui.onNodeWithTag("column-task").assertDoesNotExist()
+    }
+
+    @Test fun lettersFollowThePhoneWhileGapsStopAtTheRoomTheyHave() {
+        val before = Look.system
+        try {
+            Look.system = 1f
+            val rem = Look.rem
+            val sizes = listOf(1.3f, 1.4f, 2f, 3.1f).map { system ->
+                Look.system = system
+                Triple(Look.big, Look.rem / rem, Look.letters(Size.SM) / (Size.SM * rem))
+            }
+            assertEquals(listOf(false, true, true, true), sizes.map { it.first })
+            for (size in sizes) assertEquals(1.3f, size.second, .001f)
+            for ((system, size) in listOf(1.3f, 1.4f, 2f, 3.1f).zip(sizes)) assertEquals(system, size.third, .001f)
+            assertTrue(Look.letters(Size.XL) / Look.letters(Size.SM) < Size.XL / Size.SM)
+        } finally { Look.system = before }
     }
 
     @Test fun removingAKeyLeavesTheServiceAndItsModel() {

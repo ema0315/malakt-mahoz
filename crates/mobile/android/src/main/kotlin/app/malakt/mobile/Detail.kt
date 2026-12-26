@@ -64,24 +64,26 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
     LaunchedEffect(id) { if (task.optBoolean("unread")) m.act("read_task", "id" to id, "all" to true) }
     LaunchedEffect(task.optBoolean("answered")) { if (task.optBoolean("answered")) m.act("read_task", "id" to id) }
     Column(Modifier.fillMaxSize().testTag("sheet")) {
-        Row(
-            Modifier.fillMaxWidth().background(glass(C.popover)).height(maxOf(s(12), TOUCH)).bottomLine().padding(start = s(4), end = s(2)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Txt(tr("タスクの詳細"), Modifier.weight(1f), bold = true, lines = 1)
-            Btn(icon = "link", size = Big.S, tip = tr("リンクをコピー")) { m.copy(task.text("url"), tr("リンクをコピーしました。")) }
-            Btn(icon = "bookmark", size = Big.S, tip = tr("完了チケット")) { m.tickets(id) }
-            Btn(icon = "ellipsis", size = Big.S, tip = tr("メニュー"), tag = "detail-menu", place = { at ->
-                m.layers.menu(at, listOf(
-                    Choice(tr("タブで出す"), "panels-top-left") {
-                        val place = window.place
-                        m.addWindow(place)
-                        m.window.task = id
-                    },
-                    Choice(tr("一覧に戻す"), "list-todo") { window.task = "" },
-                ), Corner.TopRight)
-            }) {}
-            Btn(icon = "x", size = Big.S, tip = tr("閉じる"), tag = "detail-close") { window.task = "" }
+        Snug {
+            Row(
+                Modifier.fillMaxWidth().background(glass(C.popover)).height(maxOf(s(12), TOUCH)).bottomLine().padding(start = s(4), end = s(2)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Txt(tr("タスクの詳細"), Modifier.weight(1f), bold = true, lines = 1)
+                Btn(icon = "link", size = Big.S, tip = tr("リンクをコピー")) { m.copy(task.text("url"), tr("リンクをコピーしました。")) }
+                Btn(icon = "bookmark", size = Big.S, tip = tr("完了チケット")) { m.tickets(id) }
+                Btn(icon = "ellipsis", size = Big.S, tip = tr("メニュー"), tag = "detail-menu", place = { at ->
+                    m.layers.menu(at, listOf(
+                        Choice(tr("タブで出す"), "panels-top-left") {
+                            val place = window.place
+                            m.addWindow(place)
+                            m.window.task = id
+                        },
+                        Choice(tr("一覧に戻す"), "list-todo") { window.task = "" },
+                    ), Corner.TopRight)
+                }) {}
+                Btn(icon = "x", size = Big.S, tip = tr("閉じる"), tag = "detail-close") { window.task = "" }
+            }
         }
         Column(
             Modifier.weight(1f).clearOfKeys().fadingBar(scroll).verticalScroll(scroll).foot().padding(s(4)),
@@ -622,11 +624,12 @@ private fun Attachments(m: Mobile, task: JSONObject) {
     val pick = rememberLauncherForActivityResult(OpenMultipleDocuments()) { if (it.isNotEmpty()) m.attach(it, id) }
     val save = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { if (it != null) m.export(it, native("copy_file", "id" to saving)) }
     Card {
-        Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
-            Section(tr("添付"))
-            Quiet(task.text("filesText"), Modifier.weight(1f), lines = 1)
-            Btn(tr("ファイルを追加"), size = Big.S) { pick.launch(arrayOf("*/*")) }
-        }
+        Ends(s(2), { across ->
+            Line(across) {
+                Section(tr("添付"))
+                Quiet(task.text("filesText"), Modifier.weight(1f), lines = 1)
+            }
+        }) { Btn(tr("ファイルを追加"), size = Big.S) { pick.launch(arrayOf("*/*")) } }
         for (file in task.rows("files")) {
             val name = file.text("name")
             val key = file.text("id")
