@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde_json::Value;
 
 use crate::shell::Spec;
@@ -54,7 +55,10 @@ impl Link {
         get: &GetDyn<'_>,
     ) -> Result<Vec<String>, String> {
         if urls.is_empty() {
-            return Err(format!("{} は API を直接読めません", self.service.name()));
+            return Err(say!(
+                "{service} は API を直接読めません",
+                service = self.service.name()
+            ));
         }
         let mut auths: Vec<Option<String>> = credential
             .map(|(user, password)| auth_headers(&user, &password))

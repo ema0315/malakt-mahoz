@@ -63,13 +63,15 @@ impl Ties for Tied {
     }
 
     fn password(&self, name: &str) -> Result<Option<String>, String> {
-        self.keys.read(name, PASSWORD_WHAT)
+        self.keys.read(name, malakt_words::tell(PASSWORD_WHAT))
     }
 
     fn keep_password(&self, name: &str, password: Option<&str>) -> Result<(), String> {
         match password {
-            Some(password) => self.keys.write(name, PASSWORD_WHAT, password),
-            None => self.keys.remove(name, PASSWORD_WHAT),
+            Some(password) => self
+                .keys
+                .write(name, malakt_words::tell(PASSWORD_WHAT), password),
+            None => self.keys.remove(name, malakt_words::tell(PASSWORD_WHAT)),
         }
     }
 

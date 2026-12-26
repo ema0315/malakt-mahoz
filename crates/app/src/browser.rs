@@ -5273,7 +5273,7 @@ impl Render for BrowserPane {
                     tool(
                         "browser-artifact-edit",
                         "pencil",
-                        crate::artifact::EDIT_LABEL,
+                        malakt_words::tell(crate::artifact::EDIT_LABEL),
                     )
                     .selected(editing)
                     .on_click(cx.listener(move |this, _, _, cx| {

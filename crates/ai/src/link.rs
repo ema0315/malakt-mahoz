@@ -48,7 +48,7 @@ pub fn shown(url: &str) -> Shown {
     if url.starts_with(malakt_core::tasklink::PREFIX) {
         return Shown {
             icon: "link",
-            label: "タスク".into(),
+            label: malakt_words::say!("タスク").into(),
         };
     }
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);

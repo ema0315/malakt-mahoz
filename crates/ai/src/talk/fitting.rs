@@ -41,7 +41,7 @@ impl Talk {
             match request(ask, turns, &endpoint, line, tell, written) {
                 Err(error) if !line.stopped() && compact::is_overflow(&error) => {
                     if !compact::retries_left(attempt) {
-                        return Err(compact::TOO_LONG.into());
+                        return Err(malakt_words::tell(compact::TOO_LONG).into());
                     }
                     compact::learn(ask.model, &error, estimate);
                     attempt += 1;
