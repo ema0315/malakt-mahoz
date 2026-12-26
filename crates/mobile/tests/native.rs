@@ -2502,3 +2502,111 @@ fn an_artifact_made_from_its_task_is_restored_to_its_first_version_and_still_ope
         .unwrap()
         .contains("<h1>吾輩は猫である。</h1>"));
 }
+
+#[test]
+fn a_schedule_made_on_the_phone_makes_a_task_each_round_and_stops_when_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w4np8c");
+    let mut m = Client::open(&path).unwrap();
+    let rule = make(
+        &mut m,
+        "schedule",
+        None,
+        json!({"name":"k4bd7w","enabled":true}),
+    );
+    let mut store = Store::open(&path).unwrap();
+    let first = store.schedule(&rule).unwrap().next_at;
+    assert!(store
+        .sweep_schedules("1970-01-01 00:00")
+        .unwrap()
+        .is_empty());
+    let made = store.sweep_schedules(&first).unwrap();
+    assert_eq!(made.len(), 1);
+    assert!(listed(&mut m, "all").iter().any(|row| row["id"] == made[0]));
+    act(
+        &mut m,
+        json!({"act":"status","id":made[0],"status":"completed"}),
+    );
+    let all = store.all_tasks().unwrap();
+    let done = all.iter().find(|t| t.id == made[0]).unwrap();
+    assert_eq!(done.status, Status::Completed);
+
+    let second = store.schedule(&rule).unwrap().next_at;
+    assert_ne!(second, first);
+    let next = store.sweep_schedules(&second).unwrap();
+    assert_eq!(next.len(), 1);
+    assert!(listed(&mut m, "all").iter().any(|row| row["id"] == next[0]));
+
+    put(&mut m, "schedule", &rule, json!({"enabled":false}));
+    assert!(store
+        .sweep_schedules("2099-12-31 23:59")
+        .unwrap()
+        .is_empty());
+    let titled = store
+        .all_tasks()
+        .unwrap()
+        .iter()
+        .filter(|t| t.title == "k4bd7w")
+        .count();
+    assert_eq!(titled, 2);
+}
+
+#[test]
+fn a_csv_imported_on_the_phone_keeps_titles_dues_and_status_through_an_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("k8vd2e");
+    let mut m = Client::open(&source).unwrap();
+    let ws = space(&mut m, "t3hu6g", None);
+    let file = dir.path().join("y4pz7n.csv");
+    std::fs::write(
+        &file,
+        "Task ID,Task Name,Task Content,Status,Priority,Assignees,Due Date,Start Date,Parent ID,Tags,Comments\n\
+         a1k7m2,p3vx8d,,complete,,,1714521600000,,,,\n\
+         b9q4t6,w6zr1c,,to do,,,1717200000000,,,,\n\
+         c2h8y5,m7fn3s,,in progress,,,,,,,\n",
+    )
+    .unwrap();
+    send(
+        &mut m,
+        json!({"action":"caldav","command":"import","values":{"path":file,"workspace":ws,"provider":"clickup"}}),
+    );
+    let before = Store::open(&source).unwrap();
+    let imported = before
+        .tasks(malakt_core::Scope::All, &Default::default())
+        .unwrap();
+    assert_eq!(imported.len(), 3);
+    let middle = imported
+        .iter()
+        .find(|t| t.title == "w6zr1c")
+        .unwrap()
+        .id
+        .clone();
+    act(
+        &mut m,
+        json!({"act":"status","id":middle,"status":"in_process"}),
+    );
+    drop(before);
+    let archive = dir.path().join("g2sw9t.zip");
+    send(&mut m, json!({"action":"export","path":archive}));
+    let mut other = Client::open(dir.path().join("r5ng0u")).unwrap();
+    send(&mut other, json!({"action":"import","path":archive}));
+
+    let kept = |path: &std::path::Path| {
+        let store = Store::open(path).unwrap();
+        let mut rows: Vec<(String, Option<String>, Status)> = store
+            .tasks(malakt_core::Scope::All, &Default::default())
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.title, t.due, t.status))
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows
+    };
+    let here = kept(&source);
+    assert_eq!(here.len(), 3);
+    assert_eq!(here.iter().filter(|row| row.1.is_some()).count(), 2);
+    assert_eq!(kept(&dir.path().join("r5ng0u")), here);
+    assert!(here
+        .iter()
+        .any(|row| row.0 == "w6zr1c" && row.2 == Status::InProcess));
+}

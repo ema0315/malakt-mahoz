@@ -18948,3 +18948,77 @@ fn a_long_conversation_starts_the_cursor_cli() {
         Some(prompt.len().to_string())
     );
 }
+
+#[gpui_kit::test]
+fn a_subtask_finished_by_the_user_is_told_to_the_bot_in_the_next_comment(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store.create_ai_bot("q7xk2mvp", "かったから").unwrap();
+    let task = store
+        .create_task(None, &TaskDraft::titled("名前はまだ無い"))
+        .unwrap()
+        .id;
+    let mut first_draft = TaskDraft::titled("どこで生れた");
+    first_draft.parent_id = Some(task.clone());
+    let first = store.create_task(None, &first_draft).unwrap().id;
+    let mut second_draft = TaskDraft::titled("何でも薄暗いじめじめした");
+    second_draft.parent_id = Some(task.clone());
+    store.create_task(None, &second_draft).unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
+    session(cx).update(cx, |s, cx| s.set_track(false, cx));
+    let (window, view) = open(cx, size(px(2000.), px(2400.)));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
+    let comments = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap())
+    };
+    let subtasks = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.subtasks(&task).unwrap())
+    };
+    assert!(subtasks(cx).iter().all(|t| t.status == Status::NeedsAction));
+
+    comment_on_detail_text(cx, window, &view, "@q7");
+    click(cx, window, ("mention", 0usize));
+    world.tool(
+        "c1",
+        "add_comment",
+        json!({"task_id": task, "body": "吾輩は猫である。名前はまだ無い。"}),
+    );
+    world.reply(text_reply("どこで生れたかとんと見当がつかぬ。"));
+    comment_on_detail(cx, window, &view, "@q7xk2mvp 何でも薄暗いじめじめした所で");
+    wait(cx, "かしその当", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    assert_eq!(world.sent().len(), 2);
+    let list = comments(cx);
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[1].body, "吾輩は猫である。名前はまだ無い。");
+
+    click(cx, window, ("subtask", 0usize));
+    click(cx, window, "to-completed");
+    let after = subtasks(cx);
+    assert_eq!(after[0].id, first);
+    assert_eq!(after[0].status, Status::Completed);
+    assert_eq!(after[1].status, Status::NeedsAction);
+
+    world.tool("g1", "get_task", json!({"id": task}));
+    world.reply(text_reply("何でも薄暗いじめじめした所で"));
+    comment_on_detail(cx, window, &view, "q7xk2mvpさん、ニャーニャー泣いていた事");
+    wait(cx, "でニャーニャー泣い", |s| {
+        !s.busy && world.sent().len() == 4
+    });
+    let sent = world.sent();
+    let result = sent[3].2["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .flat_map(|m| m["content"].as_array().cloned().unwrap_or_default())
+        .find(|c| c["type"] == "tool_result")
+        .unwrap();
+    assert_ne!(result["is_error"], true, "{result}");
+    let got: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+    let seen = got["subtasks"].as_array().unwrap();
+    assert_eq!(seen[0]["id"], first.as_str());
+    assert_eq!(seen[0]["status"], "completed");
+    assert_eq!(seen[1]["status"], "needs_action");
+}

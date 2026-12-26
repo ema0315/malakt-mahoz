@@ -2181,3 +2181,223 @@ fn estimate_totals_follow_a_completion_a_move_and_a_task_becoming_a_subtask_then
     assert_eq!((restored.open, restored.open_estimated), (2, 1));
     assert_eq!(s.task(&plain.id).unwrap().parent_id, None);
 }
+
+#[test]
+fn a_task_over_its_estimate_counts_until_the_estimate_grows_and_a_finished_one_keeps_its_real_time()
+{
+    use malakt_core::timing::{over_estimate, span, stats, Basis, EndBasis, Item, StartBasis};
+    let basis = Basis::new(StartBasis::InProcess, EndBasis::Completed);
+
+    const HOUR_MS: i64 = 3_600_000;
+    let mut s = Store::open_in_memory().unwrap();
+    let w = s.create_workspace(None, "q7xk2mvp").unwrap();
+    let created = s
+        .create_task(
+            Some(&w.id),
+            &TaskDraft {
+                title: "吾輩は猫である".into(),
+                estimate: malakt_core::estimate::parse("2:00"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let task = s.set_task_status(&created.id, Status::InProcess).unwrap();
+    let started = task.started_at.unwrap();
+
+    let over_at = |s: &Store, now: i64| -> (usize, bool) {
+        let t = s.task(&created.id).unwrap();
+        let sp = span(&t, basis, None, now);
+        let items = [Item { task: &t, basis }];
+        (
+            stats(&items, None, now, None).open_over,
+            over_estimate(&t, sp),
+        )
+    };
+
+    assert_eq!(over_at(&s, started + HOUR_MS), (0, false));
+    assert_eq!(over_at(&s, started + 3 * HOUR_MS), (1, true));
+
+    let mut draft = TaskDraft::from(&s.task(&created.id).unwrap());
+    draft.estimate = malakt_core::estimate::parse("4:00");
+    s.update_task(&created.id, &draft).unwrap();
+    assert_eq!(over_at(&s, started + 3 * HOUR_MS), (0, false));
+    assert_eq!(over_at(&s, started + 5 * HOUR_MS), (1, true));
+
+    let done = s.set_task_status(&created.id, Status::Completed).unwrap();
+    let real = done.completed_at.unwrap() - started;
+    let items = [Item { task: &done, basis }];
+    let totals = stats(&items, None, done.completed_at.unwrap(), None);
+    assert_eq!((totals.done, totals.total_ms), (1, real));
+    assert_eq!((totals.estimated, totals.within), (1, 1));
+    assert_eq!(totals.estimated_ms, 4 * HOUR_MS);
+    assert_eq!(totals.estimated_actual_ms, real);
+    assert_eq!((totals.open, totals.open_over), (0, 0));
+}
+
+#[test]
+fn manual_order_survives_a_due_sort_and_a_new_task_goes_last_until_undo() {
+    use malakt_core::view::{apply, ListQuery, Sort};
+
+    let mut s = Store::open_in_memory().unwrap();
+    let w = s.create_workspace(None, "h6xn2sek").unwrap();
+    let a = add_due(&mut s, &w.id, "吾輩は猫である", "2099-03-10");
+    let b = add_due(&mut s, &w.id, "名前はまだ無い", "2099-01-05");
+    let c = add_due(&mut s, &w.id, "どこで生れたか", "2099-02-01");
+    let d = add_due(&mut s, &w.id, "とんと見当がつかぬ", "2099-01-20");
+
+    let titles = |s: &Store, sort: Sort| -> Vec<String> {
+        let tasks = s.tasks(&w.id, &TaskFilter::default()).unwrap();
+        let query = ListQuery {
+            sort,
+            ..Default::default()
+        };
+        apply(&tasks, &query, None)
+            .into_iter()
+            .map(|i| tasks[i].title.clone())
+            .collect()
+    };
+
+    assert_eq!(
+        titles(&s, Sort::Manual),
+        [
+            "吾輩は猫である",
+            "名前はまだ無い",
+            "どこで生れたか",
+            "とんと見当がつかぬ"
+        ]
+    );
+
+    s.set_task_order(&[a.id.clone(), c.id.clone(), b.id.clone(), d.id.clone()])
+        .unwrap();
+    assert_eq!(
+        titles(&s, Sort::Manual),
+        [
+            "吾輩は猫である",
+            "どこで生れたか",
+            "名前はまだ無い",
+            "とんと見当がつかぬ"
+        ]
+    );
+
+    s.set_task_order(&[b.id.clone(), d.id.clone(), a.id.clone(), c.id.clone()])
+        .unwrap();
+    let manual = titles(&s, Sort::Manual);
+    assert_eq!(
+        manual,
+        [
+            "名前はまだ無い",
+            "とんと見当がつかぬ",
+            "吾輩は猫である",
+            "どこで生れたか"
+        ]
+    );
+    assert_eq!(
+        titles(&s, Sort::Due),
+        [
+            "名前はまだ無い",
+            "とんと見当がつかぬ",
+            "どこで生れたか",
+            "吾輩は猫である"
+        ]
+    );
+    assert_eq!(titles(&s, Sort::Manual), manual);
+
+    s.undo_mark().unwrap();
+    let e = add_due(&mut s, &w.id, "薄暗いじめじめした所", "2099-01-10");
+    let mut expected = manual.clone();
+    expected.push(e.title.clone());
+    assert_eq!(titles(&s, Sort::Manual), expected);
+
+    assert!(s.undo().unwrap());
+    assert_eq!(titles(&s, Sort::Manual), manual);
+}
+
+fn add_due(s: &mut Store, workspace_id: &str, title: &str, due: &str) -> malakt_core::Task {
+    s.create_task(
+        Some(workspace_id),
+        &TaskDraft {
+            title: title.into(),
+            due: Some(due.into()),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn two_urls_and_three_description_edits_keep_who_changed_what_and_undo_redo_walk_back_and_forth() {
+    use malakt_core::Actor;
+
+    let mut s = Store::open_in_memory().unwrap();
+    let w = s.create_workspace(None, "k7n3p2vx").unwrap();
+    let task = s
+        .create_task(Some(&w.id), &draft("吾輩は猫である"))
+        .unwrap();
+    let first_url = "https://q7xk2mvp.example/a";
+    let second_url = "https://h3vz8n4c.example/b";
+
+    s.undo_mark().unwrap();
+    let mut d = TaskDraft::from(&task);
+    d.urls = vec![first_url.into()];
+    d.description = "どこで生れたか".into();
+    s.update_task(&task.id, &d).unwrap();
+
+    s.set_actor(Actor::Agent("m4x7v2qc".into()));
+    s.undo_mark().unwrap();
+    let mut d = TaskDraft::from(&s.task(&task.id).unwrap());
+    d.urls.push(second_url.into());
+    d.description = "とんと見当がつかぬ".into();
+    s.update_task(&task.id, &d).unwrap();
+
+    s.set_actor(Actor::Me);
+    s.undo_mark().unwrap();
+    let mut d = TaskDraft::from(&s.task(&task.id).unwrap());
+    d.description = "薄暗いじめじめした所".into();
+    s.update_task(&task.id, &d).unwrap();
+
+    let now = s.task(&task.id).unwrap();
+    assert_eq!(now.urls, [first_url, second_url]);
+    assert_eq!(now.description, "薄暗いじめじめした所");
+    let log: Vec<(String, String)> = s
+        .changes(&task.id)
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.field, c.actor.as_string()))
+        .collect();
+    assert_eq!(
+        log,
+        [
+            ("created".to_string(), Actor::Me.as_string()),
+            ("description".to_string(), Actor::Me.as_string()),
+            ("urls".to_string(), Actor::Me.as_string()),
+            (
+                "description".to_string(),
+                Actor::Agent("m4x7v2qc".into()).as_string()
+            ),
+            (
+                "urls".to_string(),
+                Actor::Agent("m4x7v2qc".into()).as_string()
+            ),
+            ("description".to_string(), Actor::Me.as_string()),
+        ]
+    );
+
+    assert!(s.undo().unwrap());
+    let back = s.task(&task.id).unwrap();
+    assert_eq!(back.description, "とんと見当がつかぬ");
+    assert_eq!(back.urls, [first_url, second_url]);
+
+    assert!(s.undo().unwrap());
+    let back = s.task(&task.id).unwrap();
+    assert_eq!(back.description, "どこで生れたか");
+    assert_eq!(back.urls, [first_url]);
+
+    assert!(s.redo().unwrap());
+    let again = s.task(&task.id).unwrap();
+    assert_eq!(again.urls, [first_url, second_url]);
+    assert_eq!(again.description, "とんと見当がつかぬ");
+
+    assert!(s.redo().unwrap());
+    assert_eq!(s.task(&task.id).unwrap(), now);
+    assert!(!s.redo().unwrap());
+}

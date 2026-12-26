@@ -8039,3 +8039,122 @@ fn a_downloaded_file_is_attached_to_a_task_and_opened_again_from_the_attachment(
     }
     assert_eq!(store(cx, |s| s.attachments(&task).unwrap()).len(), 1);
 }
+
+#[gpui_kit::test]
+fn zoom_stays_with_its_own_tab_and_the_tab_order_is_saved(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let first = open_page(cx, window, "https://ij8nrifm.example/a");
+    world.send(first, Event::Zoom(Zoom::In));
+    ui(cx, window, |_, _| {});
+    press_in_page(cx, &world, window, first, key("ctrl-f", "cmd-f"));
+    input(cx, window, "書生");
+    press(cx, window, "enter");
+    assert!(visible(cx, window, "browser-find"));
+    assert!(world
+        .fake(first)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c == "find 書生 from top"));
+
+    let second = open_page(cx, window, "https://ij8nrifm.example/b");
+    assert_eq!(terms(cx, |t| t.page(second).unwrap().zoom), 1.0);
+    assert_eq!(terms(cx, |t| t.page(first).unwrap().zoom), 1.1);
+    assert!(!world
+        .fake(second)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c.starts_with("find")));
+
+    click(cx, window, ("browser-tab", first as usize));
+    ui(cx, window, |_, _| {});
+    assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(first));
+    assert_eq!(terms(cx, |t| t.page(first).unwrap().zoom), 1.1);
+    assert_eq!(terms(cx, |t| t.page(second).unwrap().zoom), 1.0);
+    assert_eq!(
+        saved_tabs(cx).as_deref(),
+        Some(r#"["https://ij8nrifm.example/a","https://ij8nrifm.example/b"]"#)
+    );
+}
+
+fn saved_tabs(cx: &mut TestAppContext) -> Option<String> {
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx)
+            .read(cx)
+            .store
+            .setting("browser.tabs")
+            .unwrap()
+    })
+}
+
+#[gpui_kit::test]
+fn a_changed_download_folder_takes_the_next_download_and_clearing_the_list_keeps_both_files(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+
+    open_browser_settings(cx, window, &view);
+    click(cx, window, "download-folder");
+    assert!(cx.did_prompt_for_paths());
+    let folder = first.path().to_owned();
+    cx.simulate_path_prompt_response(move |_| Some(vec![folder]));
+    cx.run_until_parked();
+    assert_eq!(rules(cx).folder.as_deref(), Some(first.path()));
+
+    let download = |cx: &mut TestAppContext, name: &str| {
+        let url = format!("https://ij8nrifm.example/{name}");
+        let target = downloads::download_target(&url, std::path::Path::new(name));
+        std::fs::create_dir_all(target.path.parent().unwrap()).unwrap();
+        world.send(
+            tab,
+            Event::Download(Note::Started {
+                url: url.clone(),
+                path: target.path.clone(),
+                ask: target.taken,
+            }),
+        );
+        cx.run_until_parked();
+        std::fs::write(&target.path, b"q7xk2mvp").unwrap();
+        world.send(
+            tab,
+            Event::Download(Note::Finished {
+                url,
+                path: Some(target.path.clone()),
+                ok: true,
+            }),
+        );
+        cx.run_until_parked();
+        target.path
+    };
+    let one = download(cx, "a.zip");
+    assert_eq!(one, first.path().join("a.zip"));
+    assert_eq!(items(cx).len(), 1);
+    assert_eq!(items(cx)[0].state, downloads::State::Done);
+
+    open_browser_settings(cx, window, &view);
+    click(cx, window, "download-folder");
+    let folder = second.path().to_owned();
+    cx.simulate_path_prompt_response(move |_| Some(vec![folder]));
+    cx.run_until_parked();
+    assert_eq!(rules(cx).folder.as_deref(), Some(second.path()));
+
+    let two = download(cx, "b.zip");
+    assert_eq!(two, second.path().join("b.zip"));
+    let mut names: Vec<String> = items(cx).iter().map(|i| i.name()).collect();
+    names.sort();
+    assert_eq!(names, ["a.zip", "b.zip"]);
+
+    click(cx, window, ("browser-tab", tab as usize));
+    click(cx, window, "open-downloads");
+    ui(cx, window, |window, _| {
+        assert!(window.find(("download", 0usize)).visible());
+        assert!(window.find(("download", 1usize)).visible());
+    });
+    click(cx, window, "downloads-clear");
+    assert!(items(cx).is_empty());
+    assert!(one.is_file() && two.is_file());
+}

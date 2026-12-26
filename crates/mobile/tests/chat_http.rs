@@ -441,3 +441,59 @@ fn a_bot_makes_a_task_the_phone_fixes_it_and_the_next_message_reads_the_fix() {
     let kept = s.all_tasks().unwrap();
     assert_eq!((kept.len(), kept[0].title.as_str()), (1, "8d4hgf"));
 }
+
+#[test]
+fn a_task_the_bot_made_and_the_phone_deleted_is_not_listed_by_the_next_message() {
+    let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let log = sent.clone();
+    let mut talk = talking(move |body| {
+        log.lock().unwrap().push(body["messages"].clone());
+        let last = body["messages"].as_array().unwrap().last().unwrap().clone();
+        if last["role"] == "tool" {
+            return json!("書生という人間");
+        }
+        let said = last["content"].as_str().unwrap_or_default();
+        if said.contains("名前はまだ無い。") {
+            json!([{"tool":"list_tasks","args":{}}])
+        } else {
+            json!([{"tool":"create_task","args":{"title":"吾輩は猫である。"}}])
+        }
+    });
+    let first = talk.sent().join().unwrap();
+    assert!(first["failed"].is_null(), "{first}");
+    let path = talk.dir.path().join("h2m9xw");
+    let made = talk.s.all_tasks().unwrap();
+    assert_eq!(made.len(), 1);
+    let task_id = made[0].id.clone();
+
+    let mut phone = Client::open(&path).unwrap();
+    let delete = json!({"op":"act","act":"delete_tasks","ids":[task_id]});
+    let deleted: Value = serde_json::from_str(&phone.call(&delete.to_string())).unwrap();
+    assert!(deleted.get("error").is_none(), "{deleted}");
+    drop(phone);
+    assert!(talk.s.all_tasks().unwrap().is_empty());
+
+    let mut values = talk.values.clone();
+    values.insert("message".into(), "名前はまだ無い。".into());
+    let chat = malakt_mobile::conversation(&talk.s, &talk.bot, Some(&talk.id)).unwrap();
+    let next = ask(&mut talk.s, chat, values, &web()).unwrap();
+    assert_eq!(
+        next["history"][next["history"].as_array().unwrap().len() - 1]["t"],
+        "書生という人間"
+    );
+    let listed = sent
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|m| m["role"] == "tool")
+        .unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!listed.contains("吾輩は猫である。"), "{listed}");
+    assert!(talk.s.all_tasks().unwrap().is_empty());
+}
