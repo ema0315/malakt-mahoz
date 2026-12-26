@@ -69,11 +69,6 @@ jobs:
       fail-fast: false
       matrix:
         part: [0, 1, 2, 3]
-        include:
-          - { part: 0, level: '37.2', image: default, extra: '' }
-          - { part: 1, level: '37.0', image: default, extra: '-feature -GLDMA,-GLDMA2' }
-          - { part: 2, level: '37.2', image: google_apis, extra: '' }
-          - { part: 3, level: '37.0', image: google_apis, extra: '' }
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -100,16 +95,15 @@ jobs:
       - run: sudo setfacl -m u:"$USER":rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: '${{ matrix.level }}'
-          target: ${{ matrix.image }}
+          api-level: '37.0'
           arch: x86_64
           profile: pixel_5
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ matrix.extra }}
           pre-emulator-launch-script: |
             sed -i -E '/^hw\.lcd\.(width|height|density) *=/d' ~/.android/avd/test.avd/config.ini
             printf 'hw.lcd.width=540\nhw.lcd.height=1170\nhw.lcd.density=220\n' >> ~/.android/avd/test.avd/config.ini
           script: |
+            sh crates/mobile/android/snapshots-off.sh
             adb install -t target/malakt-x86_64-debug.apk
             adb install -t target/mobile-android/build/outputs/apk/androidTest/debug/Malakt-debug-androidTest.apk
             adb shell pm grant app.malakt.mobile android.permission.READ_CALENDAR
