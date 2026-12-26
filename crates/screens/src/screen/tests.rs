@@ -1363,6 +1363,63 @@ fn chats_are_found_by_their_words_and_by_the_name_of_the_bot() {
 }
 
 #[test]
+fn a_chat_of_a_deleted_bot_waits_for_another_bot() {
+    let mut s = store();
+    let main = s.main_ai_bot().unwrap().id;
+    let old = s.create_ai_bot("t4hz9w", "").unwrap().id;
+    let next = s.create_ai_bot("q7xk2m", "").unwrap().id;
+    let id = malakt_core::model::new_id();
+    let thread = malakt_core::model::new_id();
+    let items = json!([{"k":"user","t":"吾輩は猫である。","at":1}]);
+    for id in [&id, &thread] {
+        let chat = json!({"id":id,"bot":old,"turns":[],"items":items});
+        s.set_setting(&chats::key(id), Some(&chat.to_string()))
+            .unwrap();
+    }
+    let all = json!({"current":id,"chats":[
+        {"id":id,"title":"c5drx9","bot":old,"updated":1,"preview":""}
+    ]});
+    s.set_setting(chats::INDEX, Some(&all.to_string())).unwrap();
+    let kept = chats::ThreadInfo {
+        id: thread.clone(),
+        of: chats::ThreadOf::new(&id, 0),
+        bot: Some(old.clone()),
+        replies: 1,
+        updated: 1,
+        failed: false,
+    };
+    chats::put_thread(&mut s, kept).unwrap();
+    let talk = |bot: &str| json!({"view":"talk","bot":bot,"id":id});
+    let branch = |bot: &str| json!({"view":"talk","bot":bot,"thread":{"chat":id,"at":0}});
+    let listed = |s: &mut Store| see(s, json!({"view":"chats","q":""}))["rows"][0]["bot"].clone();
+    let choose = |s: &mut Store, bot: &str| {
+        let ask = json!({"action":"choose_bot","id":id,"bot":bot});
+        serde_json::from_value::<crate::native::Action>(ask)
+            .unwrap()
+            .run(s)
+    };
+    assert_eq!(see(&mut s, talk(&old))["gone"], false);
+    assert!(choose(&mut s, &next).is_err());
+
+    s.delete_ai_bot(&old).unwrap();
+    assert_eq!(listed(&mut s)["id"], "");
+    assert_eq!(listed(&mut s)["name"], "bot が削除されました");
+    for ask in [talk(&main), branch(&main)] {
+        let shown = see(&mut s, ask);
+        assert_eq!(shown["gone"], true);
+        assert_eq!(shown["face"]["name"], "bot が削除されました");
+    }
+
+    choose(&mut s, &next).unwrap();
+    assert_eq!(listed(&mut s)["id"], json!(next));
+    for (ask, own) in [(talk(&next), &id), (branch(&next), &thread)] {
+        let shown = see(&mut s, ask);
+        assert_eq!((&shown["gone"], &shown["id"]), (&json!(false), &json!(own)));
+        assert_eq!(shown["face"]["name"], "q7xk2m");
+    }
+}
+
+#[test]
 fn a_photo_of_the_phone_can_be_the_background() {
     let mut s = store();
     let photo = "file:/t4hz9w/q7xk2m.png";

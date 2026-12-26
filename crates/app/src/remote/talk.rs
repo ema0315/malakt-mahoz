@@ -442,6 +442,18 @@ impl Remote {
         })
     }
 
+    pub(super) fn choose_bot(
+        &mut self,
+        ask: &Value,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        let text = |key: &str| ask[key].as_str().unwrap_or_default();
+        ai::shared(cx).update(cx, |shared, cx| {
+            shared.choose_bot_from_phone(text("id"), text("bot"), cx)
+        })?;
+        Ok(json!({}))
+    }
+
     pub(super) fn leave_talks(&mut self, line: u64, cx: &mut Context<Self>) {
         let (gone, kept) = std::mem::take(&mut self.talks)
             .into_iter()

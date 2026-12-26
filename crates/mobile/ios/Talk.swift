@@ -94,6 +94,8 @@ struct Branch: Equatable {
     static func draftKey(_ bot: String, _ id: String) -> String { "chat:\(id.isEmpty ? bot : id)" }
 
     var held: Bool { running || !fault.isEmpty }
+    var gone: Bool { form?.flag("gone") == true }
+    func face(_ bot: Record) -> Record { gone ? form?.maybe("face") ?? bot : bot }
     var draft: String {
         if let thread { return "chat:\(thread.key)" }
         return Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id)
@@ -362,6 +364,12 @@ struct Branch: Equatable {
             try data.write(to: file)
             return try await put(file)
         }
+    }
+
+    func handFiles(_ next: Talk) {
+        let held = files
+        files = []
+        next.files += held
     }
 
     private func hold(_ parts: [Record]) { files += parts.map { Carried(name: $0.text("name"), part: $0) } }
@@ -774,6 +782,23 @@ extension Mobile {
         talk.page = ""
         if id.isEmpty || talk.id != id { talk.open(id, workspace) }
         window.go(Place("bot", own))
+    }
+
+    func chooseBot(_ talk: Talk, _ bot: String) {
+        let chat = talk.thread?.chat ?? talk.id
+        run { [self] in
+            _ = try await send(native("choose_bot", ["id": chat, "bot": bot]))
+            let left = talks.values.filter { $0.thread == nil && $0.id == chat && $0.bot != bot }
+            if left.isEmpty { talks.values.filter { $0.id == chat || $0.thread?.chat == chat }.forEach { $0.load() } } else {
+                openChat(bot, chat)
+                let next = self.talk(bot, chat: chat)
+                for old in left {
+                    old.handFiles(next)
+                    old.open("")
+                }
+            }
+            try await load()
+        }
     }
 
     func runRoutine(_ bot: String, _ routine: String, _ workspace: String) {

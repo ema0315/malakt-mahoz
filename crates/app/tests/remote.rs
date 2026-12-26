@@ -3805,6 +3805,53 @@ fn a_chat_deleted_on_the_phone_does_not_come_back_on_the_pc(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_chat_of_a_deleted_bot_goes_on_with_the_bot_chosen_on_the_phone(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let (_dir, bot, said) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let chat = malakt_core::new_id();
+    let ask = |bot: &str| {
+        json!({"op": "native", "action": "ask",
+            "original": {"id": chat, "bot": bot}, "values": {"message": "吾輩は猫である"}})
+    };
+    phone.ask(cx, ask(&bot)).unwrap();
+    let count = said.lock().unwrap().len();
+    let (main, next) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let next = db.store.create_ai_bot("t4hz9w", "").unwrap().id;
+            db.store.delete_ai_bot(&bot).unwrap();
+            cx.notify();
+            (db.store.main_ai_bot().unwrap().id, next)
+        })
+    });
+    cx.run_until_parked();
+    let mut branch = ask(&main);
+    branch["original"] = json!({"id": malakt_core::new_id(), "bot": main,
+        "thread": {"chat": chat, "at": 0}});
+    for refused in [ask(&main), branch] {
+        assert!(phone
+            .ask(cx, refused)
+            .unwrap_err()
+            .to_string()
+            .contains("bot が削除されました"));
+    }
+    assert_eq!(said.lock().unwrap().len(), count);
+
+    let choose = json!({"op": "native", "action": "choose_bot", "id": chat, "bot": next});
+    phone.ask(cx, choose).unwrap();
+    phone.ask(cx, ask(&next)).unwrap();
+    assert!(said.lock().unwrap().len() > count);
+    let saved = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        malakt_core::chats::load(store, &chat).unwrap().unwrap()
+    });
+    assert_eq!(saved["bot"], next);
+}
+
+#[gpui_kit::test]
 fn a_locked_pc_keeps_the_result_of_a_command_from_a_terminal_until_it_is_unlocked(
     cx: &mut TestAppContext,
 ) {

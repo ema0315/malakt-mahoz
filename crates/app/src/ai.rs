@@ -3101,6 +3101,12 @@ impl Session {
         cx: &mut Context<Self>,
     ) -> Result<Entity<Session>, String> {
         let gone = || say!("会話が変わりました。開き直してください").to_owned();
+        if self
+            .parent_bot(&of.chat)
+            .is_some_and(|id| self.is_deleted(&id, cx))
+        {
+            return Err(tell(UNSENT_BOT_GONE).to_owned());
+        }
         let items = match self.glance(&of.chat) {
             Some(seen) => seen.items.to_vec(),
             None => {
@@ -3119,6 +3125,19 @@ impl Session {
         Ok(guest)
     }
 
+    fn parent_bot(&self, chat: &str) -> Option<String> {
+        self.chats.iter().find(|c| c.id == chat)?.bot.clone()
+    }
+
+    fn follow_parent_bot(&self, thread: &Entity<Session>, bot: &Option<String>, cx: &mut App) {
+        if thread.read(cx).bot_gone(cx) {
+            thread.update(cx, |thread, cx| {
+                thread.bot = bot.clone();
+                cx.notify();
+            });
+        }
+    }
+
     pub fn thread_guest(
         &mut self,
         of: ThreadOf,
@@ -3126,6 +3145,9 @@ impl Session {
         cx: &mut Context<Self>,
     ) -> Result<Entity<Session>, String> {
         let of = self.seated(&of, cx);
+        let bot = bot
+            .filter(|id| !self.is_deleted(id, cx))
+            .or_else(|| self.parent_bot(&of.chat));
         if self.is_mirror() {
             let existing = self
                 .thread_guest_at(&of, cx)
@@ -3142,7 +3164,9 @@ impl Session {
         }
         if let Some(at) = self.thread_guest_at(&of, cx) {
             self.guests[at].views += 1;
-            return Ok(self.guests[at].session.clone());
+            let guest = self.guests[at].session.clone();
+            self.follow_parent_bot(&guest, &bot, cx);
+            return Ok(guest);
         }
         let running = self
             .parallel
@@ -3175,6 +3199,7 @@ impl Session {
             g.conversation = info.id.clone();
             g.thread = Some(info.of.clone());
         });
+        self.follow_parent_bot(&guest, &bot, cx);
         Ok(self.add_guest(guest, cx))
     }
 
@@ -5209,7 +5234,7 @@ impl Session {
     }
 
     pub fn bot_gone(&self, cx: &App) -> bool {
-        !self.shown_items().is_empty()
+        (!self.shown_items().is_empty() || self.thread.is_some())
             && self
                 .bot
                 .as_deref()
@@ -5289,6 +5314,44 @@ impl Session {
             self.saved_chat = self.chat_mark();
         }
         cx.notify();
+    }
+
+    pub(crate) fn choose_bot_from_phone(
+        &mut self,
+        chat: &str,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut open: Vec<Entity<Session>> =
+            self.guests.iter().map(|g| &g.session).cloned().collect();
+        open.retain(|guest| guest.read(cx).conversation == chat);
+        let here = self.conversation == chat;
+        let live = here && self.conv_live() || open.iter().any(|g| g.read(cx).conv_live());
+        if live || self.chat_running(chat) || self.running_session(chat, cx).is_some() {
+            return Err(say!("会話が変わりました。開き直してください").to_owned());
+        }
+        let chosen = self.db.update(cx, |db, cx| {
+            cx.notify();
+            malakt_screens::native::talk::choose_bot(&mut db.store, chat, id)
+        });
+        chosen.map_err(|e| e.to_string())?;
+        if let Some(info) = self.chats.iter_mut().find(|c| c.id == chat) {
+            info.bot = Some(id.to_owned());
+        }
+        if here {
+            self.bot = Some(id.to_owned());
+            self.error = None;
+        }
+        for guest in open {
+            guest.update(cx, |guest, cx| {
+                guest.bot = Some(id.to_owned());
+                guest.error = None;
+                cx.notify();
+            });
+        }
+        self.reread_room(chat, cx);
+        cx.notify();
+        Ok(())
     }
 
     pub fn current_bot(&self, cx: &App) -> Result<AiBot, String> {
