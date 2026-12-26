@@ -47,9 +47,9 @@ Ctrl / ⌘ + Enter で保存、Esc でキャンセル	Ctrl / ⌘ + Enter to save
 タブで出す	Open in tab
 別のウィンドウに出す	Open in another window
 タスクが見つかりません	Task not found
-1 人ずつ	One by one
+1 人ずつ	Each person
 AI がコメントから更新中	AI is updating from comments
-AI が整えています	AI is tidying up
+AI が整えています	AI is organizing
 AI の更新（{tracked}）を元に戻す	Undo AI update ({tracked})
 AI の記録 {n}	AI log {n}
 Ctrl / ⌘ + Enter で送信	Ctrl / ⌘ + Enter to send
@@ -57,13 +57,13 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 {name} ほか {n}	{name} and {n} more
 {name}（自分）	{name} (me)
 {n} 人を除く	All except {n}
-{n} 件のタスクを削除します。元に戻せません。	This deletes {n} {n|task|tasks}. This can't be undone.
+{n} 件のタスクを削除します。元に戻せません。	Delete {n} {n|task|tasks}? This can't be undone.
 {n} 個を除く	All except {n}
 {n} 分	{n} min
-{n} 時間	{n} h
-{status}にする	Set to {status}
+{n} 時間	{n} {n|hour|hours}
+{status}にする	Change to {status}
 {time}（{n} 回）	{time} ({n} {n|time|times})
-「{name}」と、そのサブワークスペースとタスクをすべて削除します。元に戻せません。	This deletes "{name}" with all its subworkspaces and tasks. This can't be undone.
+「{name}」と、そのサブワークスペースとタスクをすべて削除します。元に戻せません。	Delete "{name}" with all its subworkspaces and tasks? This can't be undone.
 「{name}」の スキル	Skills for "{name}"
 「{name}」のアイコン	Icon for "{name}"
 「{name}」のルーティン	Routines for "{name}"
@@ -74,16 +74,16 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 「{title}」を完了にする	Mark "{title}" as done
 この PC にありません	Not on this PC
 この PC のみ	This PC only
-このタスクでターミナルを開く	Open a terminal for this task
+このタスクでターミナルを開く	Open terminal for this task
 このタスクについて AI と話す	Chat with AI about this task
 このタスクを削除	Delete this task
 このワークスペースから外す	Remove from this workspace
 すべてのワークスペースをファイルに書き出す	Export all workspaces to a file
-ほかのワークスペースと同期	Sync with another workspace
+ほかのワークスペースと同期	Sync with other workspaces
 ほかのワークスペースと同期しているタスクがあります。削除すると、すべてのワークスペースから消えます。	Some tasks are synced with other workspaces. Deleting them removes them from every workspace.
 ほかの担当者はいません。	No other assignees.
 ぼかし	Blur
-もう一度整える	Tidy up again
+もう一度整える	Organize again
 もう一度更新する	Update again
 アプリ内ブラウザのダウンロードと PDF の保存先	Where in-app browser downloads and PDFs are saved
 アプリ内ブラウザのログインの情報とキャッシュ	Sign-in data and cache of the in-app browser
@@ -119,7 +119,7 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 ペインのキー	Pane keys
 ホバー	Hover
 ラベル「{label}」を外す	Remove label "{label}"
-ラベルをまとめて変更	Change labels in bulk
+ラベルをまとめて変更	Change labels
 リモート	Remote
 レビューとしてコメント	Comment as review
 レビュー（解決済み）	Review (resolved)
@@ -139,7 +139,7 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 優先順	Priority order
 再開する@reopen	Reopen
 分前	minutes before
-前日	Day before
+前日	The day before
 動かす@count	on
 取り込み	Import
 同期	Sync
@@ -168,9 +168,9 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 復元	Restore
 成果物やエビデンス（スクショ・ファイル）を書いておくと、ここに固定されます。	Results and evidence (screenshots, files) you write are pinned here.
 担当者はまだいません。	No assignees yet.
-担当者をまとめて変更	Change assignees in bulk
+担当者をまとめて変更	Change assignees
 拡張	Add-on
-拡張機能	Extension
+拡張機能	Extensions
 指定しない	Not specified
 操作がないままこの時間がたつとロックする	Lock after this long without activity
 文字	Text
@@ -186,21 +186,21 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 書き出したファイルを読み込む	Import an exported file
 書体	Typeface
 期限なしにする	Clear due date
-期限をまとめて変更	Change due dates in bulk
+期限をまとめて変更	Change due dates
 未使用のチケット: {n} 枚	Unused tickets: {n}
 森	Forest
 画像の上の面の透け方	Transparency of surfaces over the image
-発行しました。チケットは今だけ表示されます。	Issued. The ticket is shown only now.
+発行しました。チケットは今だけ表示されます。	Issued. The ticket is shown only once.
 知らせるとき	When to notify
 知らせるワークスペース	Workspaces to notify about
 知らせる担当者	Assignees to notify about
 確認	Confirm
 端末	Device
-端末間同期	Device sync
+端末間同期	Peer sync
 等幅フォント	Monospace font
-答えを書いています	Writing an answer
+答えを書いています	Writing a reply
 背景の画像のぼかし	Blur of the background image
-自分の分を完了にする	Mark my part as done
+自分の分を完了にする	Finish my part
 自動アップデート	Automatic updates
 自動起動	Auto-start
 見本	Sample
@@ -218,4 +218,4 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 音楽	Music
 （{done}/{all} 件が完了）	({done}/{all} done)
 （未解決のレビュー {n} 件）	({n} unresolved {n|review|reviews})
-（説明のこの部分は書き換えられました）	(This part of the description was rewritten)
+（説明のこの部分は書き換えられました）	(This part of the description has changed)
