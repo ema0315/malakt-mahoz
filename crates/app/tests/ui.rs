@@ -23831,3 +23831,61 @@ fn the_cursor_stays_on_its_task_when_a_row_above_is_deleted_outside(cx: &mut Tes
         ]
     );
 }
+
+#[gpui_kit::test]
+fn a_routine_swept_while_its_detail_is_open_moves_on_once_after_a_rename(cx: &mut TestAppContext) {
+    start(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft {
+                title: "ニャーニャー泣いていた".into(),
+                due: Some("2099-11-30 10:00".into()),
+                ..Default::default()
+            };
+            db.store.create_task(None, &draft).unwrap()
+        })
+    });
+    let (window, view) = open(cx, wide());
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
+    click(cx, window, "task-repeat");
+    pick(cx, window, "毎週 月");
+    let holders = |cx: &mut TestAppContext| store(cx, |s| s.repeating_task_ids().unwrap());
+    let repeat_of = |cx: &mut TestAppContext, id: &str| store(cx, |s| s.repeat(id).unwrap());
+    assert_eq!(
+        repeat_of(cx, &task.id).map(|r| r.next_at),
+        Some("2099-12-07 00:00".to_owned())
+    );
+    let sweep = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                let made = db.sweep_repeats("2099-12-07 09:00");
+                cx.notify();
+                made
+            })
+        })
+    };
+    assert!(sweep(cx));
+    cx.run_until_parked();
+    assert!(repeat_of(cx, &task.id).is_none());
+    assert_eq!(holders(cx).len(), 1);
+    assert_eq!(all_tasks(cx).len(), 2);
+
+    click(cx, window, "detail-title");
+    ui(cx, window, |window, cx| {
+        type_text(window, "事だけは", cx);
+        strike(window, "enter", cx);
+    });
+    assert_eq!(
+        store(cx, |s| s.task(&task.id).unwrap().title),
+        "ニャーニャー泣いていた事だけは"
+    );
+    let holder = holders(cx).into_iter().next().unwrap();
+    assert_eq!(
+        repeat_of(cx, &holder).map(|r| r.next_at),
+        Some("2099-12-14 00:00".to_owned())
+    );
+    assert!(!sweep(cx));
+    assert_eq!(all_tasks(cx).len(), 2);
+    cx.update(|cx| assert_eq!(view.read(cx).error, None));
+}
