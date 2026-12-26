@@ -60,6 +60,25 @@ pub fn choose(saved: Option<&str>, locale: Option<&str>, open: bool) -> Lang {
         .unwrap_or(Lang::Ja)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Language {
+    pub code: String,
+    pub name: String,
+}
+
+pub fn languages() -> Vec<Language> {
+    [(Lang::Ja, "日本語"), (Lang::En, "English")]
+        .map(|(lang, name)| Language {
+            code: lang.code().to_owned(),
+            name: name.to_owned(),
+        })
+        .into()
+}
+
+pub fn open() -> bool {
+    ENGLISH_IS_OPEN || WITHIN.get().is_some()
+}
+
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn os_locale() -> Option<String> {
     sys_locale::get_locale()

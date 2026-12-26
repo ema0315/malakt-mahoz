@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::peer::{Packet, Review, Selection};
 use malakt_link::pair::{self, Event, Pair};
-use malakt_words::say;
+use malakt_words::{mark, say};
 use std::time::Duration;
 
 fn review_value(field: &str, value: &str) -> String {
@@ -93,7 +93,7 @@ impl Devices {
         });
         Self {
             db,
-            address: cx.new(|cx| InputState::new(window, cx).placeholder(say!("アドレス"))),
+            address: cx.new(|cx| InputState::new(window, cx).placeholder(mark!("アドレス"))),
             scope: Selection::Tasks,
             stage: Stage::Idle,
             message: String::new(),

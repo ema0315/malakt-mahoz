@@ -504,6 +504,7 @@ pub(crate) enum SettingKey {
     TextZoom,
     Density,
     DueFormat,
+    Language,
     Feel,
     Cards,
     Float,
@@ -9098,6 +9099,23 @@ impl MainView {
                 list(&[mark!("カード"), mark!("パネル")]),
             ),
         ]);
+        if malakt_words::open() {
+            all.push(Setting::new(
+                Section::Display,
+                SettingKey::Language,
+                say!("言語"),
+                None,
+                format!(
+                    "{} Language {}",
+                    list(&[mark!("言語"), mark!("システムに合わせる")]),
+                    malakt_words::languages()
+                        .into_iter()
+                        .map(|l| l.name)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
+            ));
+        }
         all.extend(crate::app_look_view::settings(list, cx));
         all.extend(crate::prefs_view::settings(list));
         for row_kind in crate::ai_settings::AiRow::ALL {
@@ -9943,6 +9961,28 @@ impl MainView {
                 | SettingKey::WorkspaceSettings => self.pref_control(item.key, cx),
                 SettingKey::AppNameShown | SettingKey::AppName | SettingKey::AppIcon => {
                     self.app_look_control(item.key, cx)
+                }
+                SettingKey::Language => {
+                    let chosen = crate::language::chosen(cx);
+                    let system = (None, say!("システムに合わせる").to_owned());
+                    let each = malakt_words::languages()
+                        .into_iter()
+                        .map(|l| (Some(l.code), l.name));
+                    row()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_1()
+                        .children(std::iter::once(system).chain(each).enumerate().map(
+                            |(ix, (code, name))| {
+                                chip(("language", ix), name, chosen == code, cx)
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.set_language(code.as_deref(), cx)
+                                    }))
+                                    .test_support()
+                            },
+                        ))
+                        .child(reset("language-reset", false).placeholder())
+                        .into_any_element()
                 }
                 SettingKey::DueFormat => {
                     row()

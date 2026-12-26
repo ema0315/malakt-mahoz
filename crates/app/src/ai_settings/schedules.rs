@@ -15,7 +15,7 @@ use malakt_core::schedule::{
 use malakt_core::timing::{self, Basis, EndBasis, StartBasis};
 use malakt_core::view::Priority;
 use malakt_core::{alert, Person, Role, Status, Store, Task, Workspace};
-use malakt_words::say;
+use malakt_words::{mark, say};
 
 use super::skills::workspace_tree;
 use super::{col, delete_button, fold_mark, name_input, newer, px, row, AiSettings, CONTROL_WIDTH};
@@ -117,13 +117,14 @@ impl TemplateInputs {
                 TextareaState::new(window, cx)
                     .submit_on_enter(true)
                     .auto_grow(2, 8)
-                    .placeholder(say!("ワークスペースの設定"))
+                    .placeholder(mark!("ワークスペースの設定"))
             }),
             estimate: cx
-                .new(|cx| InputState::new(window, cx).placeholder(say!("1日3時間、90分、1.5h"))),
-            url: cx.new(|cx| InputState::new(window, cx).placeholder(say!("URL を追加"))),
-            category: cx.new(|cx| InputState::new(window, cx).placeholder(say!("ラベルを追加"))),
-            subtask: cx.new(|cx| InputState::new(window, cx).placeholder(say!("サブタスクを追加"))),
+                .new(|cx| InputState::new(window, cx).placeholder(mark!("1日3時間、90分、1.5h"))),
+            url: cx.new(|cx| InputState::new(window, cx).placeholder(mark!("URL を追加"))),
+            category: cx.new(|cx| InputState::new(window, cx).placeholder(mark!("ラベルを追加"))),
+            subtask: cx
+                .new(|cx| InputState::new(window, cx).placeholder(mark!("サブタスクを追加"))),
         }
     }
 

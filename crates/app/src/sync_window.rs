@@ -150,7 +150,7 @@ pub fn open(cx: &mut App) -> Result<Option<AnyWindowHandle>> {
     crate::guard_close(handle, cx);
     crate::ipc::window_opened(handle, cx);
     crate::profile_icon::opened(handle, cx);
-    crate::app_look::titled_window(handle, Some(tell(TITLE)), cx);
+    crate::app_look::fixed_title(handle, TITLE, cx);
     handle.update(cx, |_, window, _| window.activate_window())?;
     Ok(Some(handle))
 }

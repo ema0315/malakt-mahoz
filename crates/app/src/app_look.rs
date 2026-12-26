@@ -71,7 +71,14 @@ impl AppLook {
 }
 
 #[derive(Default)]
-struct Titles(HashMap<WindowId, Option<SharedString>>);
+struct Titles(HashMap<WindowId, Title>);
+
+#[derive(Clone)]
+enum Title {
+    Main,
+    Own(SharedString),
+    Fixed(&'static str),
+}
 
 impl Global for Titles {}
 
@@ -108,9 +115,16 @@ pub fn window_title(name: &str, cx: &App) -> String {
 }
 
 pub fn titled_window(handle: AnyWindowHandle, label: Option<&str>, cx: &mut App) {
+    cx.default_global::<Titles>().0.insert(
+        handle.window_id(),
+        label.map_or(Title::Main, |l| Title::Own(l.to_owned().into())),
+    );
+}
+
+pub fn fixed_title(handle: AnyWindowHandle, ja: &'static str, cx: &mut App) {
     cx.default_global::<Titles>()
         .0
-        .insert(handle.window_id(), label.map(|l| l.to_owned().into()));
+        .insert(handle.window_id(), Title::Fixed(ja));
 }
 
 pub fn set_title(window: &mut Window, label: &str, cx: &mut App) {
@@ -119,7 +133,7 @@ pub fn set_title(window: &mut Window, label: &str, cx: &mut App) {
     titled_window(window.window_handle(), Some(label), cx);
 }
 
-fn retitle_all(cx: &mut App) {
+pub(crate) fn retitle_all(cx: &mut App) {
     let open: Vec<AnyWindowHandle> = cx.windows();
     let titles = cx.default_global::<Titles>();
     titles
@@ -131,8 +145,9 @@ fn retitle_all(cx: &mut App) {
             continue;
         };
         let title = match label {
-            Some(label) => window_title(label, cx),
-            None => main_title(cx),
+            Title::Own(label) => window_title(label, cx),
+            Title::Fixed(ja) => window_title(malakt_words::tell(ja), cx),
+            Title::Main => main_title(cx),
         };
         if let Err(error) = handle.update(cx, |_, window, _| window.set_window_title(&title)) {
             eprintln!(

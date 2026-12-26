@@ -4,7 +4,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::bots::AiBot;
-use malakt_words::say;
+use malakt_words::{mark, say};
 
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
@@ -146,7 +146,7 @@ impl PanePick {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx
-            .new(|cx| InputState::new(window, cx).placeholder(say!("ペインの名前（Tab で補完）")));
+            .new(|cx| InputState::new(window, cx).placeholder(mark!("ペインの名前（Tab で補完）")));
         let subscriptions = vec![cx.subscribe_in(
             &input,
             window,

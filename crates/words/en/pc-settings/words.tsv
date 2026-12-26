@@ -234,3 +234,5 @@ Tailscale で接続	Connect via Tailscale
 見送る版を保存できませんでした: {error}	Couldn't save the skipped version: {error}
 {text}（保存できませんでした: {error}）	{text} (Couldn't save: {error})
 更新の失敗の控えを消せませんでした: {error}	Couldn't clear the update failure record: {error}
+言語	Language
+言語を保存できませんでした。{error}	Couldn't save the language. {error}

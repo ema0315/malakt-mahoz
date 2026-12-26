@@ -21365,3 +21365,45 @@ file = "y9fz3wqd.wav"
     click(cx, window, ("plugin-switch", 0usize));
     check(cx, false);
 }
+
+#[gpui_kit::test]
+fn the_language_is_picked_in_settings_and_the_hints_follow(cx: &mut TestAppContext) {
+    use malakt_words::{within, Lang};
+    start(cx);
+    let (window, view) = open(cx, win(1600., 900.));
+    let hint = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let input = &view.read(cx).inputs.customize_search;
+            input.read(cx).presentation().placeholder().to_string()
+        })
+    };
+    let saved = |cx: &mut TestAppContext| store(cx, |s| s.setting("language").unwrap());
+    within(Lang::Ja, || {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.open_appearance(window, cx))
+        });
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                v.show_appearance_section(
+                    malakt_mahoz::state::CustomizeSection::Display,
+                    window,
+                    cx,
+                )
+            })
+        });
+        assert_eq!(saved(cx), None);
+        click(cx, window, ("language", 2usize));
+        assert_eq!(saved(cx).as_deref(), Some("en"));
+        click(cx, window, ("language", 1usize));
+        assert_eq!(saved(cx).as_deref(), Some("ja"));
+        click(cx, window, ("language", 0usize));
+        assert_eq!(saved(cx), None);
+    });
+    assert_eq!(hint(cx), "設定を検索");
+    within(Lang::En, || {
+        cx.update(malakt_mahoz::language::retell);
+        assert_eq!(hint(cx), "Search settings");
+    });
+    cx.update(malakt_mahoz::language::retell);
+    assert_eq!(hint(cx), "設定を検索");
+}

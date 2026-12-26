@@ -1,4 +1,4 @@
-use malakt_words::say;
+use malakt_words::{mark, say};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -357,7 +357,7 @@ pub fn open(cx: &mut App) -> Result<AnyWindowHandle> {
     shared(cx).update(cx, |this, _| this.window = Some(handle));
     crate::on_top::opened(handle, crate::on_top::Kind::Pomodoro, None, cx);
     crate::profile_icon::opened(handle, cx);
-    crate::app_look::titled_window(handle, Some(say!("ポモドーロ")), cx);
+    crate::app_look::fixed_title(handle, mark!("ポモドーロ"), cx);
     clock::mark_open(OPEN_KEY, cx)?;
     Ok(handle)
 }
@@ -385,7 +385,7 @@ pub struct PomodoroView {
 impl PomodoroView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let pomodoro = shared(cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(say!("タスクを検索")));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("タスクを検索")));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let music = crate::now_playing::shared(cx);
