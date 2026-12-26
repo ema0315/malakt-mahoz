@@ -8145,7 +8145,7 @@ impl Session {
                             this.refresh_key(cx);
                         }
                     }
-                    Err(e) if e == chatgpt::CANCELED => {}
+                    Err(e) if e == malakt_words::tell(chatgpt::CANCELED) => {}
                     Err(e) => this.chatgpt_error = Some(e.into()),
                 }
                 cx.notify();

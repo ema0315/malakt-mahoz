@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::{HashMap, HashSet};
 
 type Parents = HashMap<u32, u32>;
@@ -162,7 +163,7 @@ mod windows {
                 if Instant::now() >= until {
                     return Err(Error::new(
                         ErrorKind::TimedOut,
-                        format!("{} 個のプロセスが終わりませんでした", doomed.len()),
+                        say!("{n} 個のプロセスが終わりませんでした", n = doomed.len()),
                     ));
                 }
                 let ending: Vec<OwnedHandle> =
