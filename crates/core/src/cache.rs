@@ -76,7 +76,7 @@ pub(crate) struct Cache {
     log: VecDeque<(u64, Option<Vec<Id>>)>,
     by_id: HashMap<Id, Arc<Task>>,
     gone: HashMap<Id, String>,
-    bots: HashMap<Id, String>,
+    names: HashMap<Id, String>,
     derived: Option<Derived>,
     log_seen: Option<i64>,
     pub(crate) inner: crate::search::InnerCache,
@@ -439,22 +439,22 @@ impl Store {
         })
     }
 
-    pub(crate) fn know_bots(&self, bots: &[crate::bots::AiBot]) {
+    pub(crate) fn know<'a>(&self, listed: impl Iterator<Item = (&'a Id, &'a String)>) {
         if let Ok(mut cache) = self.cache.try_borrow_mut() {
-            for bot in bots {
-                if cache.bots.get(&bot.id) != Some(&bot.name) {
-                    cache.bots.insert(bot.id.clone(), bot.name.clone());
+            for (id, name) in listed {
+                if cache.names.get(id) != Some(name) {
+                    cache.names.insert(id.clone(), name.clone());
                 }
             }
         }
     }
 
-    pub(crate) fn missing_bot(&self, id: &str) -> Error {
+    pub(crate) fn missing(&self, id: &str, what: &str) -> Error {
         let cache = self.cache.try_borrow().ok();
-        let name = cache.and_then(|cache| cache.bots.get(id).cloned());
+        let name = cache.and_then(|cache| cache.names.get(id).cloned());
         Error::NotFound(match name {
-            Some(name) => say!("bot「{name}」", name),
-            None => "bot".into(),
+            Some(name) => say!("{what}「{name}」", what, name),
+            None => what.into(),
         })
     }
 
@@ -466,7 +466,7 @@ impl Store {
             cache.tasks = Tasks::default();
             cache.by_id = HashMap::new();
             cache.gone = HashMap::new();
-            cache.bots = HashMap::new();
+            cache.names = HashMap::new();
             cache.derived = None;
             cache.inner.forget();
             cache.note(None);

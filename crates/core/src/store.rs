@@ -218,7 +218,7 @@ impl Store {
             )?
             .query_row(params![id], workspace_from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(say!("ワークスペース"; "in").into()))
+            .ok_or_else(|| self.missing(id, say!("ワークスペース"; "in")))
     }
 
     pub fn workspaces(&self) -> Result<Vec<Workspace>> {
@@ -227,7 +227,9 @@ impl Store {
              FROM workspaces ORDER BY parent_id, position, id",
         )?;
         let rows = stmt.query_map([], workspace_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn rename_workspace(&mut self, id: &str, name: &str) -> Result<()> {
@@ -362,7 +364,7 @@ impl Store {
         let rows = stmt.query_map(params![id], workspace_from_row)?;
         let path: Vec<Workspace> = rows.collect::<rusqlite::Result<_>>()?;
         if path.is_empty() {
-            return Err(Error::NotFound(say!("ワークスペース"; "in").into()));
+            return Err(self.missing(id, say!("ワークスペース"; "in")));
         }
         Ok(path)
     }
@@ -492,7 +494,10 @@ impl Store {
             )
             .optional()?;
         match is_self {
-            None => return Err(Error::NotFound(say!("担当者"; "in").into())),
+            None => {
+                drop(tx);
+                return Err(self.missing(id, say!("担当者"; "in")));
+            }
             Some(true) if !roots.is_empty() => {
                 return Err(Error::Invalid(
                     say!("「自分」は、すべてのワークスペースで使います").into(),
@@ -554,7 +559,9 @@ impl Store {
                 p.workspace_ids.push(workspace);
             }
         }
-        Ok(people)
+        let listed: Vec<_> = people;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn update_person(&mut self, id: &str, name: &str, note: &str) -> Result<()> {

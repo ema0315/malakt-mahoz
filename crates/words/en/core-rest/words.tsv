@@ -65,7 +65,7 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 ほかのサイトからはつなげません。	Connections from other sites aren't accepted.
 ゆらゆら	Sway
 アイコンの画像 {name} が壊れています	The icon image {name} is damaged
-アクセスキー {id}	Access key {id}
+アクセスキー@in	access key
 アクセスキー「{name}」の期限が切れています（{until} まで）。	The access key "{name}" has expired (valid until {until}).
 アクセスキー「{name}」は {from} から使えます。	The access key "{name}" can be used from {from}.
 アクセスキー「{name}」を使える時間帯は {hours} です。	The access key "{name}" can be used only during these hours: {hours}.
@@ -80,7 +80,7 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 アーティファクト {id} の版の中身が壊れています	The version content of artifact {id} is damaged
 アーティファクト {id} の部品 {part}	Part {part} of artifact {id}
 アーティファクト {id} は、自分の中には出せません	Artifact {id} can't be shown inside itself
-アーティファクト {page}	Artifact {page}
+アーティファクト@in	artifact
 アーティファクト {page} の中の {id}	{id} in artifact {page}
 アーティファクト「{title}」の ID が正しくありません	The ID of the artifact "{title}" is invalid
 アーティファクト「{title}」のファイル {path}	File {path} of the artifact "{title}"
@@ -92,17 +92,17 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 アーティファクトの中身は {max} MB までです（今は {size} MB）	Artifact content can be up to {max} MB (currently {size} MB)
 オレンジ	Orange
 キーなし	Keyless
-キーなしの接続の決まり {id}	Keyless access rule {id}
+キーなしの接続の決まり	keyless access rule
 キー必須	Key required
 グループ {n}	Group {n}
 サーバーで消された「{title}」を消せませんでした。{e}	Couldn't delete "{title}", which was deleted on the server. {e}
 サーバーのタスク「{title}」を入れられませんでした。{e}	Couldn't add the server task "{title}". {e}
 サーバーの変更を「{title}」に入れられませんでした。{e}	Couldn't apply the server changes to "{title}". {e}
-スキル {id}	Skill {id}
+スキル@in	skill
 スキル「{name}」の {path} を読めませんでした: {e}	Couldn't read {path} of the skill "{name}": {e}
 スキルの ID が空です	The skill ID is empty
 スキルの名前が空です	The skill name is empty
-スマホ {id}	Phone {id}
+スマホ@in	phone
 スマホ {name}	Phone {name}
 スマホの名前を入力してください	Enter a phone name
 セグメント	Segments
@@ -141,7 +141,7 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 下のペインへ	Go to lower pane
 今日中	Today
 保存先の確認待ち	Waiting for a save location
-削除した既定のスキル {key}	Deleted default skill {key}
+{what}「{name}」	{what} “{name}”
 前のタブへ	Previous tab
 前のペインと入れ替え	Swap with previous pane
 前のペインへ	Go to previous pane
@@ -188,8 +188,7 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 次のタブへ	Next tab
 次のペインと入れ替え	Swap with next pane
 次のペインへ	Go to next pane
-添付 {id}	Attachment {id}
-添付の中身 {hash}	Attachment content {hash}
+添付の中身	attachment content
 添付の中身が壊れています	The attachment content is damaged
 漢数字	Kanji numerals
 灰	Gray
@@ -204,12 +203,12 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 緑	Green
 覚えることが空です	The memory is empty
 設定の形が違います	The settings format is wrong
-証明書 {id}	Certificate {id}
+証明書@in	certificate
 証明書のファイルを選んでください	Choose a certificate file
 赤	Red
 輪	Ring
 途中でアプリを終了しました	The app was closed before it finished
-通知のルール {id}	Notification rule {id}
+通知のルール@in	notification rule
 通知のルール「{name}」が正しくありません	The notification rule "{name}" is invalid
 通知のルールの名前が空です	The notification rule name is empty
 通知の中身から、やることがあればタスクにしてください。同じ中身のタスクがすでにあれば、作らないでください。	If there's a to-do, create a task.\nSkip it if one already exists.
