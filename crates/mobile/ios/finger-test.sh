@@ -2,6 +2,7 @@
 set -euo pipefail
 . crates/mobile/ios/simulator.sh
 if [ "${2:-}" = build ]; then
+  if [ -n "${MALAKT_ENGLISH:-}" ]; then exit 0; fi
   project=target/Fingers.xcodeproj
   mkdir -p "$project/xcshareddata/xcschemes"
   plutil -convert xml1 -o "$project/project.pbxproj" crates/mobile/tests/fingers.json
