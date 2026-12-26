@@ -3,13 +3,12 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use malakt_ai::acp;
-use malakt_ai::acp_options::is_switch;
+use malakt_ai::acp_options::{self, is_switch, MODELS_SETTING};
+pub use malakt_ai::acp_options::{efforts, entry, has_settings};
 use malakt_ai::cursor::{Control, Param};
 use serde::{Deserialize, Serialize};
 
 use super::*;
-
-const MODELS_SETTING: &str = "ai.agent_models";
 
 const FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 
@@ -123,22 +122,8 @@ pub struct Target {
 
 impl Target {
     fn key(&self) -> String {
-        format!(
-            "{}|{}",
-            listed_key(self.provider),
-            self.shell.as_deref().unwrap_or_default()
-        )
+        acp_options::models_key(self.provider, self.shell.as_deref())
     }
-}
-
-pub fn entry<'a>(models: &'a [CatalogModel], model: &str) -> Option<&'a CatalogModel> {
-    models.iter().find(|m| {
-        if model.is_empty() {
-            m.agent.as_ref().is_some_and(|a| a.current)
-        } else {
-            m.id == model
-        }
-    })
 }
 
 pub fn version(models: &[CatalogModel]) -> Option<&str> {
@@ -148,29 +133,7 @@ pub fn version(models: &[CatalogModel]) -> Option<&str> {
 }
 
 pub fn default_label(models: &[CatalogModel]) -> SharedString {
-    entry(models, "")
-        .filter(|m| !["", "default", "auto"].contains(&m.id.as_str()))
-        .map(|m| m.name.clone().unwrap_or_else(|| m.id.clone()).into())
-        .unwrap_or_else(|| say!("標準のモデル").into())
-}
-
-pub fn has_settings(models: &[CatalogModel], model: &str) -> bool {
-    match entry(models, model) {
-        Some(found) => found.agent.as_ref().is_some_and(|a| a.settings.is_some()),
-        None => true,
-    }
-}
-
-pub fn efforts(models: &[CatalogModel], model: &str) -> Vec<Effort> {
-    let Some(found) = entry(models, model).filter(|_| has_settings(models, model)) else {
-        return Effort::ALL.to_vec();
-    };
-    if found.efforts.is_empty() {
-        return Vec::new();
-    }
-    std::iter::once(Effort::Default)
-        .chain(found.efforts.iter().map(|e| Effort::read(e)))
-        .collect()
+    acp_options::default_label(models).into()
 }
 
 pub fn controls(models: &[CatalogModel], model: &str) -> Vec<Control> {

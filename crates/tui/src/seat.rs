@@ -1,6 +1,7 @@
 use malakt_ai::seat::{Choice, Seats};
 use malakt_ai::{Effort, Provider};
 use malakt_core::{Error, Store};
+use malakt_words::say;
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -8,6 +9,7 @@ pub struct Seat {
     pub provider: Provider,
     pub model: String,
     pub effort: Effort,
+    pub shell: Option<String>,
 }
 
 impl Seat {
@@ -17,6 +19,7 @@ impl Seat {
         Some(Self {
             provider,
             model: choice.model,
+            shell: choice.shell,
             effort: effort.unwrap_or(Effort::Default),
         })
     }
@@ -48,6 +51,19 @@ pub fn choose_model(store: &mut Store, bot: &str, model: Option<&str>) -> malakt
             Some(model) => seats.save_model(store, provider, model)?,
             None => seats.forget_model(store, provider)?,
         }
+        Ok(provider)
+    })
+}
+
+pub fn choose_all(store: &mut Store, bot: &str, choice: &Choice) -> malakt_core::Result<()> {
+    choose(store, bot, |seats, store, _| {
+        let provider = seats.provider_named(&choice.provider);
+        let provider = provider.ok_or_else(|| {
+            let service = &choice.provider;
+            say!("サービス {service} がありません", service)
+        })?;
+        seats.save_model(store, provider, &choice.model)?;
+        seats.save_effort(store, provider, &choice.model, choice.effort)?;
         Ok(provider)
     })
 }
@@ -100,6 +116,7 @@ mod tests {
             provider,
             model: model.into(),
             effort,
+            shell: None,
         }
     }
 

@@ -30,6 +30,7 @@ use crate::dots::{Album, Grain};
 use crate::editor::Editor;
 use crate::errand::{Errands, Told};
 use crate::head::{self, Head};
+use crate::model::{self, Around, Chooser, Known, Next};
 use crate::seat::{self, Seat};
 use crate::wire::{self, Refusal, Sent};
 use crate::{draw, link, shell};
@@ -43,6 +44,7 @@ pub enum Msg {
     Bot(String),
     Fault(String),
     Errand(Told),
+    Keyed(Vec<malakt_ai::Provider>),
     Desk(Value),
     DeskGone,
     Busy(TcpStream),
@@ -100,12 +102,12 @@ impl<T: Clone + PartialEq> Cursor<T> {
         all.iter().position(|one| one == held)
     }
 
-    fn choose(&mut self, ix: usize, all: &[T]) {
+    pub fn choose(&mut self, ix: usize, all: &[T]) {
         self.at = ix.min(all.len().saturating_sub(1));
         self.held = all.get(self.at).cloned();
     }
 
-    fn step(&mut self, up: bool, all: &[T]) {
+    pub fn step(&mut self, up: bool, all: &[T]) {
         let next = match (self.on(all), up) {
             (Some(ix), false) => ix + 1,
             (None, false) => self.at,
@@ -170,6 +172,7 @@ pub enum Pane {
         editor: Editor,
         back: usize,
         link: Option<usize>,
+        chooser: Option<Box<Chooser>>,
     },
     Shell(u32),
     Settings {
@@ -237,6 +240,8 @@ pub struct App {
     pub app_open: bool,
     desk: Option<Desk>,
     sent: HashMap<u64, (String, String)>,
+    choosing: HashSet<u64>,
+    keyed: Option<Vec<malakt_ai::Provider>>,
     talked: Option<String>,
     pub layout: Layout,
     pub panes: HashMap<PaneId, Pane>,
@@ -291,6 +296,8 @@ impl App {
             app_open: false,
             desk: None,
             sent: HashMap::new(),
+            choosing: HashSet::new(),
+            keyed: None,
             talked: None,
             layout: Layout::default(),
             panes: HashMap::new(),
@@ -583,6 +590,7 @@ impl App {
                     editor: Editor::default(),
                     back: 0,
                     link: None,
+                    chooser: None,
                 }
             }
             Go::Outside(url) => return self.open_link(url),
@@ -707,6 +715,10 @@ impl App {
                 return Some(text);
             }
         }
+        if !chat.has_own_ai() {
+            let seats = malakt_ai::seat::Seats::load(&self.store).seats;
+            chat.choose(seats.bot(&chat.bot).json());
+        }
         if let Err(error) = self.minds.say(id, chat, &text) {
             self.notice = Some(say!("送信できませんでした。{error}", error));
             return Some(text);
@@ -802,7 +814,11 @@ impl App {
                 }
             }
             _ => {
-                let sent = told["id"].as_u64().and_then(|id| self.sent.remove(&id));
+                let id = told["id"].as_u64();
+                if id.is_some_and(|id| self.choosing.remove(&id)) {
+                    self.notice = told["error"].as_str().map(str::to_owned);
+                }
+                let sent = id.and_then(|id| self.sent.remove(&id));
                 if let (Some((id, text)), Some(why)) = (sent, told["error"].as_str()) {
                     self.give_back(&id, &text);
                     self.notice = Some(why.to_owned());
@@ -814,6 +830,9 @@ impl App {
     fn desk_gone(&mut self) {
         self.desk = None;
         let sent = std::mem::take(&mut self.sent);
+        if !std::mem::take(&mut self.choosing).is_empty() {
+            self.notice = Some(say!("アプリに接続できず、モデルを変更できませんでした").into());
+        }
         if !sent.is_empty() {
             self.notice =
                 Some(say!("アプリに接続できませんでした。もう一度送信してください").into());
@@ -902,6 +921,130 @@ impl App {
         true
     }
 
+    fn asks_model(&self, chat: &str, editor: &Editor) -> bool {
+        let answering = |c: &Chat| matches!(c.state, State::Asking(_));
+        !self.chats.get(chat).is_some_and(answering) && model::asked(&editor.text()).is_some()
+    }
+
+    pub fn around(&self) -> Around<'_> {
+        Around::of(self.app_open, &self.keyed)
+    }
+
+    fn open_chooser(&mut self, chat: &str, query: &str) -> Option<Chooser> {
+        let chat = self.chats.get(chat)?;
+        let known = Known::read(&self.store);
+        let now = Seat::of_chat(&self.store, &chat.bot, &chat.saved);
+        let (services, out) = (known.services(), self.out.clone());
+        let has_key = self.errands.eyes.key.clone();
+        std::thread::spawn(move || {
+            let keyed = services.into_iter().filter(|provider| {
+                has_key(&Seat {
+                    provider: *provider,
+                    model: String::new(),
+                    effort: malakt_ai::Effort::Default,
+                    shell: None,
+                })
+            });
+            let _ = out.send(Msg::Keyed(keyed.collect()));
+        });
+        Some(Chooser::open(now, query, &known, self.around()))
+    }
+
+    fn key_chooser(&mut self, chat: &str, open: &mut Option<Box<Chooser>>, key: KeyEvent) {
+        let Some(chooser) = open else {
+            return;
+        };
+        let known = Known::read(&self.store);
+        let next = match key.code {
+            KeyCode::Up => {
+                chooser.step(true, &known, self.around());
+                Next::Stay
+            }
+            KeyCode::Down => {
+                chooser.step(false, &known, self.around());
+                Next::Stay
+            }
+            KeyCode::Esc => chooser.back(),
+            KeyCode::Enter => chooser.enter(&known, self.around()),
+            _ => {
+                let before = chooser.query().text();
+                edit(chooser.query_mut(), key);
+                if chooser.query().text() != before {
+                    chooser.typed(&known, self.around());
+                }
+                Next::Stay
+            }
+        };
+        match next {
+            Next::Stay => {}
+            Next::Close => *open = None,
+            Next::Look(provider) => {
+                if self.app_open {
+                    let of = format!("fit:{}", provider.as_str());
+                    self.ask_app(json!({"do": "mind", "chat": of, "models": true}));
+                }
+            }
+            Next::Choose(choice) => {
+                *open = None;
+                self.choose_ai(chat, &choice);
+            }
+        }
+    }
+
+    fn ask_app(&mut self, ask: Value) -> u64 {
+        let (db, out) = (&self.db, &self.out);
+        let desk = self.desk.get_or_insert_with(|| Desk::open(db, out.clone()));
+        desk.ask(ask)
+    }
+
+    fn choose_ai(&mut self, id: &str, choice: &malakt_ai::seat::Choice) {
+        let Some(chat) = self.chats.get_mut(id) else {
+            return;
+        };
+        let bot = chat.bot.clone();
+        let closed = match home::while_app_closed(&self.db) {
+            Ok(closed) => closed,
+            Err(error) => {
+                self.notice = Some(say!("モデルを変更できませんでした。{error}", error));
+                return;
+            }
+        };
+        self.app_open = closed.is_none();
+        let ours = chat.waiting || (chat.busy() && !chat.in_app());
+        if self.app_open && !ours {
+            if chat.in_app() {
+                chat.saved["ai"] = choice.json();
+            }
+            let ask = json!({
+                "do": "mind", "chat": id, "bot": bot, "service": choice.provider,
+                "model": choice.model, "effort": choice.effort.as_str(),
+            });
+            let asked = self.ask_app(ask);
+            self.choosing.insert(asked);
+            return;
+        }
+        if !self.app_open {
+            let done = self.write(|s| seat::choose_all(s, &bot, choice));
+            let failed = done.is_err();
+            self.note(done);
+            if failed {
+                return;
+            }
+        }
+        let Some(chat) = self.chats.get_mut(id) else {
+            return;
+        };
+        if chat.items().is_empty() && !chat.busy() {
+            return;
+        }
+        self.minds.choose(id, chat, choice.json());
+        drop(closed);
+        if !chat.busy() {
+            let done = chat.save(&mut self.store, &self.db);
+            self.saved(done);
+        }
+    }
+
     fn open_link(&mut self, url: &str) {
         self.notice = link::open(&self.db, url).err();
     }
@@ -936,7 +1079,17 @@ impl App {
                 editor,
                 back,
                 link,
+                chooser,
             } => match (key.code, *link) {
+                _ if chooser.is_some() => self.key_chooser(chat, chooser, key),
+                (KeyCode::Tab, _) if model::suggested(&editor.text()) => {
+                    *editor = Editor::with(&format!("{} ", model::COMMAND));
+                }
+                (KeyCode::Enter, None) if !newline(key) && self.asks_model(chat, editor) => {
+                    let typed = editor.take();
+                    let query = model::asked(&typed).unwrap_or_default();
+                    *chooser = self.open_chooser(chat, query).map(Box::new);
+                }
                 (KeyCode::Tab, held) => {
                     let all = self.chats.get(chat.as_str()).map_or(0, Chat::links);
                     *link = held.unwrap_or(all).checked_sub(1);
@@ -1347,6 +1500,19 @@ impl App {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = mouse.kind == MouseEventKind::ScrollUp;
                 match under.and_then(|id| self.panes.get_mut(&id)) {
+                    Some(Pane::Bot {
+                        chooser: Some(_), ..
+                    }) => {
+                        let known = Known::read(&self.store);
+                        let around = Around::of(self.app_open, &self.keyed);
+                        if let Some(Pane::Bot {
+                            chooser: Some(chooser),
+                            ..
+                        }) = under.and_then(|id| self.panes.get_mut(&id))
+                        {
+                            chooser.step(up, &known, around);
+                        }
+                    }
                     Some(Pane::Bot { back, link, .. }) => {
                         *link = None;
                         *back = if up {
@@ -1422,6 +1588,14 @@ impl App {
                 cursor.choose(ix, &picks);
                 true
             }
+            Some(Pane::Bot {
+                chooser: Some(chooser),
+                ..
+            }) => {
+                let around = Around::of(self.app_open, &self.keyed);
+                chooser.point(ix, &Known::read(&self.store), around);
+                true
+            }
             Some(Pane::Settings { at, editor, .. }) => {
                 *at = ix;
                 *editor = None;
@@ -1473,6 +1647,14 @@ impl App {
                 if let Some(tab) = self.shells.get(id) {
                     tab.terminal.paste(text);
                 }
+            }
+            Some(Pane::Bot {
+                chooser: Some(chooser),
+                ..
+            }) => {
+                chooser.query_mut().insert(text);
+                let around = Around::of(self.app_open, &self.keyed);
+                chooser.typed(&Known::read(&self.store), around);
             }
             Some(Pane::Bot { editor, link, .. }) => {
                 *link = None;
@@ -1875,6 +2057,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Bot(id) => app.heard(&id),
                 Msg::Fault(why) => app.notice = Some(why),
                 Msg::Errand(told) => app.errand(told),
+                Msg::Keyed(keyed) => app.keyed = Some(keyed),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Busy(mut stream) => {

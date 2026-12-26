@@ -149,3 +149,7 @@ Ctrl か Alt と文字キーの組み合わせにしてください	Use Ctrl or 
 アプリと共通	Shared with the app
 {name} の AI	AI for {name}
 使い方:\n  malakt                                            画面を開く\n  malakt add <タスク名> [--workspace <名前か ID>]   タスクを追加\n  malakt prefix [<キー>]                            プレフィックスキーを表示・変更（例: ctrl+g）\n  malakt stop                                       画面を閉じ、bot とシェルも終了\n  malakt update                                     最新のバージョンに更新\n\n  --profile <ID>                                    プロファイルを指定\n	Usage:\n  malakt                                              Open the screen\n  malakt add <task name> [--workspace <name or ID>]   Add a task\n  malakt prefix [<key>]                               Show or change the prefix key (example: ctrl+g)\n  malakt stop                                         Close the screen and end bots and shells\n  malakt update                                       Update to the latest version\n\n  --profile <ID>                                      Choose a profile\n
+アプリが必要	Needs the app
+アプリに接続できず、モデルを変更できませんでした	Couldn't connect to the app, so the model was not changed
+モデルを変更	Change model
+モデルを変更できませんでした。{error}	Couldn't change the model. {error}

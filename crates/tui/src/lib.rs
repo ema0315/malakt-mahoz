@@ -7,6 +7,7 @@ mod editor;
 pub mod errand;
 mod head;
 mod link;
+mod model;
 mod seat;
 mod shell;
 pub mod update;
