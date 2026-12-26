@@ -9,7 +9,7 @@ mod people;
 pub mod pick;
 mod prose;
 mod runs;
-mod settings;
+pub(crate) mod settings;
 mod sheet;
 mod space;
 mod stats;
@@ -27,6 +27,7 @@ use malakt_core::{
     view::{self, DueFormat, DueTone, Priority},
     Actor, Id, Person, Status, Store, Task, Workspace,
 };
+use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -214,10 +215,10 @@ impl<'a> Ctx<'a> {
 
     pub fn space_name(&self, id: Option<&str>) -> String {
         match id {
-            None => "未所属".into(),
+            None => say!("未所属").into(),
             Some(id) => self
                 .space(id)
-                .map_or_else(|| "（不明）".into(), |w| w.name.clone()),
+                .map_or_else(|| say!("（不明）").into(), |w| w.name.clone()),
         }
     }
 
@@ -321,18 +322,18 @@ impl Names for Ctx<'_> {
         self.people
             .iter()
             .find(|p| p.id == id)
-            .map_or_else(|| "削除した担当者".into(), |p| p.name.clone())
+            .map_or_else(|| say!("削除した担当者").into(), |p| p.name.clone())
     }
 
     fn workspace(&self, id: &str) -> String {
         self.space(id)
-            .map_or_else(|| "削除したワークスペース".into(), |w| w.name.clone())
+            .map_or_else(|| say!("削除したワークスペース").into(), |w| w.name.clone())
     }
 
     fn task(&self, id: &str) -> String {
         self.s
             .task(id)
-            .map_or_else(|_| "削除したタスク".into(), |t| t.title)
+            .map_or_else(|_| say!("削除したタスク").into(), |t| t.title)
     }
 
     fn self_id(&self) -> Option<&str> {

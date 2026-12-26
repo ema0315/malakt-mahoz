@@ -6685,7 +6685,7 @@ impl Session {
             };
             let queued = Queued {
                 seq: 0,
-                text: CHECK_IN_PROMPT.to_owned(),
+                text: pulse::check_in_message(),
                 place: self.place.clone(),
                 attached: Vec::new(),
                 attached_workspaces: Vec::new(),
@@ -8216,7 +8216,7 @@ impl Session {
                             this.refresh_key(cx);
                         }
                     }
-                    Err(e) if e == chatgpt::CANCELED => {}
+                    Err(e) if e == malakt_words::tell(chatgpt::CANCELED) => {}
                     Err(e) => this.chatgpt_error = Some(e.into()),
                 }
                 cx.notify();

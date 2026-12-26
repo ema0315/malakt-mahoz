@@ -1,6 +1,7 @@
 use base64::Engine as _;
 use malakt_core::artifact_net::{origin_of, Cert, Host};
 use malakt_core::view::format_bytes;
+use malakt_words::{mark, say};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use ureq::tls::{Certificate, ClientCert, PrivateKey, RootCerts, TlsConfig};
@@ -101,14 +102,14 @@ impl Net {
 
 pub fn state_label(state: &State) -> (String, bool) {
     match state {
-        State::Waiting => ("許可待ち".into(), false),
-        State::Sending => ("送信中".into(), false),
+        State::Waiting => (say!("許可待ち").into(), false),
+        State::Sending => (say!("送信中").into(), false),
         State::Done { status, received } => (
             format!("{status} · {}", format_bytes(*received as u64)),
             !(200..400).contains(status),
         ),
-        State::Failed { .. } => ("失敗".into(), true),
-        State::Refused => ("拒否".into(), true),
+        State::Failed { .. } => (say!("失敗").into(), true),
+        State::Refused => (say!("拒否"; "state").into(), true),
     }
 }
 
@@ -116,7 +117,7 @@ pub fn password_name(cert: &str) -> String {
     format!("client-cert-{cert}")
 }
 
-pub const PASSWORD_WHAT: &str = "証明書のパスワード";
+pub const PASSWORD_WHAT: &str = mark!("証明書のパスワード");
 
 pub fn fetch_asked(text: &str) -> Option<(u64, Result<Asked, String>)> {
     let asked: Value = serde_json::from_str(text).ok()?;
@@ -131,10 +132,10 @@ fn read_asked(args: &Value) -> Result<Asked, String> {
     let url = args
         .get("url")
         .and_then(Value::as_str)
-        .ok_or("url が必要です")?
+        .ok_or(say!("url が必要です"))?
         .to_owned();
     if origin_of(&url).is_none() {
-        return Err(format!("{url} は http か https の URL ではありません"));
+        return Err(say!("{url} は http か https の URL ではありません", url));
     }
     let method = args
         .get("method")
@@ -149,19 +150,19 @@ fn read_asked(args: &Value) -> Result<Asked, String> {
                 Some([Value::String(name), Value::String(value)]) => {
                     Ok((name.clone(), value.clone()))
                 }
-                _ => Err("headers は [名前, 値] の並びにしてください".to_owned()),
+                _ => Err(say!("headers は [名前, 値] の並びにしてください").to_owned()),
             })
             .collect::<Result<_, _>>()?,
-        Some(_) => return Err("headers は [名前, 値] の並びにしてください".into()),
+        Some(_) => return Err(say!("headers は [名前, 値] の並びにしてください").into()),
     };
     let body = match args.get("body") {
         None | Some(Value::Null) => None,
         Some(Value::String(text)) => Some(
             base64::engine::general_purpose::STANDARD
                 .decode(text)
-                .map_err(|e| format!("body を読めませんでした: {e}"))?,
+                .map_err(|e| say!("body を読めませんでした: {e}", e))?,
         ),
-        Some(_) => return Err("body は base64 の文字にしてください".into()),
+        Some(_) => return Err(say!("body は base64 の文字にしてください").into()),
     };
     Ok(Asked {
         url,
@@ -195,7 +196,7 @@ pub fn shown_body(body: Option<&[u8]>) -> String {
             cut
         }
         Ok(text) => text.to_owned(),
-        Err(_) => format!("{} バイトのデータ", body.len()),
+        Err(_) => say!("{n} バイトのデータ", n = body.len()),
     }
 }
 
@@ -213,11 +214,11 @@ pub fn identity(data: &[u8], password: &str) -> Result<Identity, String> {
     .map_err(p12_error)?;
     let (_, chain) = store
         .private_key_chain()
-        .ok_or("p12 に秘密鍵と証明書の組がありません")?;
+        .ok_or(say!("p12 に秘密鍵と証明書の組がありません"))?;
     let first = chain
         .certs()
         .first()
-        .ok_or("p12 に秘密鍵と組になる証明書がありません")?;
+        .ok_or(say!("p12 に秘密鍵と組になる証明書がありません"))?;
     let certs: Vec<Certificate<'static>> = chain
         .certs()
         .iter()
@@ -228,7 +229,7 @@ pub fn identity(data: &[u8], password: &str) -> Result<Identity, String> {
         base64::engine::general_purpose::STANDARD.encode(chain.key().as_der())
     );
     let key = PrivateKey::from_pem(pem.as_bytes())
-        .map_err(|e| format!("p12 の秘密鍵を読めませんでした: {e}"))?;
+        .map_err(|e| say!("p12 の秘密鍵を読めませんでした: {e}", e))?;
     Ok(Identity {
         cert: ClientCert::new_with_certs(&certs, key),
         subject: first.subject().to_owned(),
@@ -238,16 +239,17 @@ pub fn identity(data: &[u8], password: &str) -> Result<Identity, String> {
 fn p12_error(error: p12_keystore::error::Error) -> String {
     use p12_keystore::error::Error;
     match error {
-        Error::MacError(_) | Error::UnpadError => "パスワードが違います".into(),
+        Error::MacError(_) | Error::UnpadError => say!("パスワードが違います").into(),
         Error::UnsupportedEncryptionScheme | Error::UnsupportedMacAlgorithm => {
-            "この p12 の暗号の形式は読めません".into()
+            say!("この p12 の暗号の形式は読めません").into()
         }
-        _ => "p12 のファイルを読めませんでした".into(),
+        _ => say!("p12 のファイルを読めませんでした").into(),
     }
 }
 
 pub fn read_identity(path: &str, password: &str) -> Result<Identity, String> {
-    let data = std::fs::read(path).map_err(|e| format!("証明書 {path} を読めませんでした: {e}"))?;
+    let data =
+        std::fs::read(path).map_err(|e| say!("証明書 {path} を読めませんでした: {e}", path, e))?;
     identity(&data, password)
 }
 
@@ -262,20 +264,26 @@ pub fn send(asked: &Asked, cert: Option<ClientCert>, roots: RootCerts) -> Result
         .max_redirects(0)
         .build()
         .into();
-    let method = ureq::http::Method::from_bytes(asked.method.as_bytes())
-        .map_err(|e| format!("{} は送れるメソッドではありません: {e}", asked.method))?;
+    let method = ureq::http::Method::from_bytes(asked.method.as_bytes()).map_err(|e| {
+        say!(
+            "{method} は送れるメソッドではありません: {e}",
+            method = asked.method,
+            e
+        )
+    })?;
     let mut request = ureq::http::Request::builder()
         .method(method)
         .uri(&asked.url);
     for (name, value) in &asked.headers {
         request = request.header(name, value);
     }
-    let failed = |e: &dyn std::fmt::Display| format!("{} に送れませんでした: {e}", asked.url);
+    let failed =
+        |e: &dyn std::fmt::Display| say!("{url} に送れませんでした: {e}", url = asked.url, e);
     let unsent = |e: ureq::Error| {
-        format!(
-            "{} に送れませんでした: {}",
-            asked.url,
-            crate::reach::why(&e)
+        say!(
+            "{url} に送れませんでした: {e}",
+            url = asked.url,
+            e = crate::reach::why(&e)
         )
     };
     let response = match &asked.body {
@@ -305,7 +313,7 @@ pub fn send(asked: &Asked, cert: Option<ClientCert>, roots: RootCerts) -> Result
         .with_config()
         .limit(u64::MAX)
         .read_to_vec()
-        .map_err(|e| format!("{} の返事を読めませんでした: {e}", asked.url))?;
+        .map_err(|e| say!("{name} の返事を読めませんでした: {e}", name = asked.url, e))?;
     Ok(Answer {
         status: status.as_u16(),
         status_text: status.canonical_reason().unwrap_or_default().to_owned(),

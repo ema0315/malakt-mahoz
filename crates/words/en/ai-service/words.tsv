@@ -1,0 +1,320 @@
+{name} を止められませんでした。	Couldn't stop {name}.
+{name} がモデルの一覧を {seconds} 秒以内に返しませんでした	{name} did not return its models within {seconds} {seconds|second|seconds}
+{name} が返事の途中で終わりました。	{name} quit before finishing its reply.
+{name} を起動できませんでした。	Couldn't start {name}.
+{name} のコマンド {program} が {shell} に見つかりません。入れるか、シェルを変えてください	{name}: the command {program} was not found in {shell}. Install it or change the shell
+{name} のコマンドが入っていません。「設定」の「名前と接続先」に入れてください	No command is set for {name}. Enter it under "Name and connection" in Settings
+ツールの使用@refused	use a tool
+ファイルの変更@refused	change files
+コマンドの実行@refused	run a command
+{name} が、答えを書く前に 1 回の長さの上限に達しました	{name} reached its length limit before writing an answer
+{name} が返事を断りました	{name} declined to reply
+{name} から返事を受け取れませんでした。	Couldn't get a reply from {name}.
+{name} の設定を変えられませんでした。	Couldn't change the settings of {name}.
+{name} から会話の ID が届きませんでした	{name} did not return a chat ID
+{name} の会話を始められませんでした。	Couldn't start a chat with {name}.
+{name} のサインインを使えませんでした。	Couldn't use the sign-in for {name}.
+不明@version	unknown
+{name} の ACP の版 {version} には対応していません	{name} uses ACP version {version}, which is not supported
+{name} を始められませんでした。	Couldn't start {name}.
+{name} が理由を知らせずに返事を途中でやめました。もう一度送ってください	{name} stopped replying without giving a reason. Send your message again
+{name} は{what}を許可されなかったため、返事を途中でやめました	{name} stopped replying because it was not allowed to {what}
+{name} はモデルを選べません。モデルを空にしてください	{name} does not support choosing a model. Clear the model
+{name} に {model} というモデルがありません。モデルを選び直してください	{name} has no model named {model}. Select another model
+{name} にサインインしていません。ターミナルで {app} を開いてサインインしてください	{name} is not signed in. Open {app} in a terminal and sign in
+Antigravity の作業が {status} で終わりました。	Antigravity ended with {status}.
+Antigravity の作業が途中で止まりました。同じ会話をほかの agy で開くと、Antigravity はこちらの作業を止めます。	Antigravity stopped partway. Opening the same chat in another agy makes Antigravity stop the work here.
+終了コード {code}: {why}	Exit code {code}: {why}
+CLI がこのアプリ以外のプログラムから終了の合図（SIGTERM）を受けて終わりました	The CLI was terminated by a program other than this app (SIGTERM)
+CLI が OS かほかのプログラムに強制終了されました（SIGKILL）。メモリー不足でも起きます	The CLI was force quit by the system or another program (SIGKILL). Running out of memory can also cause this
+CLI が中断の合図（SIGINT）を受けて終わりました	The CLI was interrupted (SIGINT)
+CLI を動かしていたシェルか端末が閉じられました（SIGHUP）	The shell or terminal running the CLI was closed (SIGHUP)
+強制終了	Force quit
+ChatGPT のサインインを確認できません	Couldn't confirm your ChatGPT sign-in
+OpenAI の設定に revocation_endpoint がありません	The OpenAI configuration has no revocation_endpoint
+OpenAI の設定が JSON として読めません: {e}	Couldn't read the OpenAI configuration as JSON: {e}
+サインアウトしました。ChatGPT の側で接続を外せなかったので、ChatGPT の設定から Malakt Mahoz の接続を外してください。{e}	Signed out. The connection couldn't be removed on ChatGPT, so remove Malakt Mahoz in the ChatGPT settings. {e}
+ChatGPT の返事に refresh_token がありません	The ChatGPT response has no refresh_token
+ChatGPT の返事に access_token がありません	The ChatGPT response has no access_token
+ChatGPT のプランを使う許可がありませんでした。もう一度サインインして、許可してください。	You did not allow access to your ChatGPT plan. Sign in again and allow it.
+ChatGPT のトークンを受け取れませんでした（{status}）。もう一度サインインしてください。{code} {detail}	Couldn't get the ChatGPT token ({status}). Sign in again. {code} {detail}
+ChatGPT のトークンを受け取れませんでした: {e}	Couldn't get the ChatGPT token: {e}
+ChatGPT から、保存している登録と違う client_id が返ってきました。もう一度サインインしてください。	ChatGPT returned a client_id that differs from the saved registration. Sign in again.
+ChatGPT からアプリの登録（client_id）が返ってきませんでした。もう一度サインインしてください。	ChatGPT did not return the app registration (client_id). Sign in again.
+サインインの戻りに code がありません	The sign-in result has no code
+ChatGPT でサインインできませんでした（{error}）。{detail}	Couldn't sign in with ChatGPT ({error}). {detail}
+ChatGPT でのサインインが許可されませんでした。	ChatGPT did not allow the sign-in.
+サインインの戻りが、このサインインのものではありません。もう一度サインインしてください。	The sign-in result is not for this sign-in. Sign in again.
+サインインしました。このタブを閉じて、Malakt Mahoz に戻ってください。	You are signed in. Close this tab and return to Malakt Mahoz.
+サインインの戻り先で受け取れませんでした: {e}	Couldn't receive the sign-in result: {e}
+ChatGPT のサインインが時間内に終わりませんでした。もう一度サインインしてください。	The ChatGPT sign-in timed out. Sign in again.
+サインインの戻り先を開けませんでした: {e}	Couldn't open the sign-in return address: {e}
+モデルの一覧に models がありません	The model list has no models
+ChatGPT のトークンの更新の返事に access_token がありません	ChatGPT did not return an access_token when refreshing the token
+ChatGPT のトークンを更新できませんでした。もう一度送ってください。	Couldn't refresh the ChatGPT token. Send your message again.
+ChatGPT のトークンを更新できませんでした。{e}	Couldn't refresh the ChatGPT token. {e}
+ChatGPT にサインインしていません。設定の「ChatGPT アカウント」でサインインしてください。	You are not signed in to ChatGPT. Sign in under "ChatGPT account" in Settings.
+ChatGPT の ID トークンの期限が切れています	The ChatGPT ID token has expired
+ChatGPT の ID トークンが、このサインインのものではありません	The ChatGPT ID token is not for this sign-in
+ChatGPT の ID トークンの宛先が、このアプリではありません	The ChatGPT ID token is not for this app
+ChatGPT の ID トークンの発行元が正しくありません	The ChatGPT ID token has the wrong issuer
+ChatGPT の ID トークンを読めませんでした	Couldn't read the ChatGPT ID token
+サインインをキャンセルしました	Sign-in canceled
+保存されている ChatGPT のサインインの形が正しくありません	The saved ChatGPT sign-in is not valid
+保存されている ChatGPT のサインインを読めませんでした。	Couldn't read the saved ChatGPT sign-in.
+ChatGPT のサインイン	the ChatGPT sign-in
+なし@exit code	none
+Cursor の CLI が失敗しました。	The Cursor CLI failed.
+Cursor ではモデル {model} を使えません。「設定」の「モデル」で選び直してください	The model {model} is not available in Cursor. Select another one under "Model" in Settings
+Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確かめてください	The Cursor CLI couldn't sign in. Check the Cursor API key in Settings
+Cursor の CLI が古いため起動できませんでした。cursor-agent update で更新してください	The Cursor CLI is too old to start. Update it with cursor-agent update
+Cursor の CLI が作業フォルダーを信頼済みにできませんでした	The Cursor CLI couldn't mark the working folder as trusted
+{label} なし	No {label}
+Cursor のモデルの一覧を読めませんでした。	Couldn't read the Cursor model list.
+コンテキスト	Context
+添付ファイル	Attached files
+ツールの結果	Tool results
+アプリの補足	App notes
+会話の索引	Chat index
+プラグインのツール	Plugin tools
+ツール定義	Tool definitions
+スキル@context	Skills
+システムプロンプト	System prompt
+残り {percent}	{percent} left
+モデルの単価を読めませんでした	Couldn't read the model prices
+モデルの単価の一覧を読めませんでした	Couldn't read the model prices
+{month}/{day} ({weekday}) {time} にリセット	Resets {weekday} {month}/{day} at {time}
+{time} にリセット	Resets at {time}
+約 {text}	~{text}
+サーバーの返事を読めませんでした。もう一度試してください。	Couldn't read the server's response. Try again.
+{n} 個のプロセスが終わりませんでした	{n} {n|process|processes} did not end
+OS のキーチェーンから {what}を削除できませんでした。	Couldn't delete {what} from the system keychain.
+OS のキーチェーンに {what}を保存できませんでした。	Couldn't save {what} to the system keychain.
+OS のキーチェーンから {what}を読めませんでした。	Couldn't read {what} from the system keychain.
+OS のキーチェーンを開けませんでした。	Couldn't open the system keychain.
+{service} の API キー	the {service} API key
+AI のサーバーの返事を読めませんでした。	Couldn't read the AI server's response.
+ローカル AI のサーバーからモデルの一覧を読めませんでした。サーバーを起動し直してください。	Couldn't read the model list from the local AI server. Restart the server.
+AI のサーバーが API キーを受け付けませんでした。「設定」で API キーを確かめてください。	The AI server rejected the API key. Check the API key in Settings.
+{name}（{url}）に、チャットに使えるモデルが入っていません	{name} ({url}) has no models that can chat
+{name} のモデルの一覧を読めませんでした: {e}	Couldn't read the model list from {name}: {e}
+手元に AI のサーバーが見つかりません。Ollama や LM Studio などを起動するか、サーバーの URL を入れてください	No AI server was found on this computer. Start Ollama, LM Studio or a similar app, or enter the server URL
+{url} に問い合わせできませんでした	Couldn't contact {url}
+{base}/v1/models がモデルの一覧を返しませんでした（{status}）。	{base}/v1/models did not return a model list ({status}).
+AI のサーバーに問い合わせできませんでした。	Couldn't contact the AI server.
+OpenAI 互換	OpenAI-compatible
+書き出す場所が決まりません。path を渡してください	Couldn't decide where to export. Pass path
+ターミナルに入力します: {typed}	Type in the terminal: {typed}
+ターミナルを開きます。	Open a terminal.
+ターミナルを開いて実行します: {command}	Open a terminal and run: {command}
+ユーザーが開いたターミナル「{label}」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。	Hand over your terminal "{label}" to the bot? The bot will be able to read, type in and close this terminal.
+{other} を実行します。	Run {other}?
+オート実行をオンにします。オンの間、コマンドの実行と削除を確認なしで行います。	Turn on auto-run? While it is on, commands and deletions run without confirmation.
+{path} を上書きします。	Overwrite {path}?
+{path} を取り込みます。ID が同じタスクなどは、ファイルの中身で上書きされます。	Import {path}? Tasks and other items with the same ID will be overwritten with the contents of the file.
+テーマ「{name}」を削除します。元に戻せません。	Delete the theme "{name}"? This can't be undone.
+いくつかの作業を、エージェントに並列で頼みます。	Ask agents to do several jobs in parallel?
+\n結果は、それぞれのタスクのコメントに書きます。	\nThe results will be written in the comments of each task.
+\nタスクを {new} 件作ります。	\n{new} {new|task|tasks} will be created.
+{n} 件の作業を、エージェントに {shell} で並列に頼みます。	Ask agents to do {n} {n|job|jobs} in parallel in {shell}?
+\n前の会話の続きです。	\nThis continues the previous chat.
+{name} に {shell} で次の作業を頼みます。	Ask {name} to do this work in {shell}?
+次のコマンドを {shell} で実行します。\n{command}	Run this command in {shell}?\n{command}
+タスク（ID: {id}）の完了チケットを取り消します。元に戻せません。	Revoke the completion tickets for the task (ID: {id})? This can't be undone.
+タスク「{title}」の、使われていない完了チケットをすべて取り消します。元に戻せません。	Revoke all unused completion tickets for the task "{title}"? This can't be undone.
+添付（ID: {id}）を削除します。元に戻せません。	Delete the attachment (ID: {id})? This can't be undone.
+添付「{name}」を削除します。元に戻せません。	Delete the attachment "{name}"? This can't be undone.
+コメント（ID: {id}）を削除します。元に戻せません。	Delete the comment (ID: {id})? This can't be undone.
+コメント「{text}」を削除します。元に戻せません。	Delete the comment "{text}"? This can't be undone.
+担当者（ID: {id}）を削除します。元に戻せません。	Delete the assignee (ID: {id})? This can't be undone.
+担当者「{name}」を削除します。元に戻せません。	Delete the assignee "{name}"? This can't be undone.
+ワークスペース（ID: {id}）を削除します。元に戻せません。	Delete the workspace (ID: {id})? This can't be undone.
+ワークスペース「{name}」を、サブワークスペースとタスクごと削除します。元に戻せません。	Delete the workspace "{name}" with its sub-workspaces and tasks? This can't be undone.
+タスク（ID: {id}）を削除します。元に戻せません。	Delete the task (ID: {id})? This can't be undone.
+タスク「{title}」を削除します。元に戻せません。	Delete the task "{title}"? This can't be undone.
+定期チェックからは、タスクの削除とコマンドの実行はできません	Regular checks can't delete tasks or run commands
+外部通知からの実行では、削除とコマンドの実行はできません	Runs started by external notifications can't delete or run commands
+定期実行とルーティンからは、削除と取り込みはできません	Scheduled runs and routines can't delete or import
+ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください	Terminals opened by the user can only be used from the chat the user is viewing. Use open to open your own terminal
+アプリが自動で始めた実行からは、画面と設定は変えられません	Runs started automatically by the app can't change the screen or settings
+毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください	Daily check-ins can only use tools that read. Write any changes you recommend as suggestions to the user
+モデルの一覧に data がありません	The model list has no data
+{name} のモデルを選んでください	Select a model for {name}
+{name} は ACP のコマンドで呼び出します	{name} is called with an ACP command
+{name} の URL が入っていません。「設定」の「名前と接続先」に入れてください	No URL is set for {name}. Enter it under "Name and connection" in Settings
+ローカル AI の送り先は、サーバーから決めます	The local AI destination is decided from the server
+Cursor は CLI（agent コマンド）で呼び出します	Cursor is called through its CLI (the agent command)
+OpenCode の送り先は、モデルの一覧から決めます	The OpenCode destination is decided from the model list
+ChatGPT にサインインしてください	Sign in to ChatGPT
+{model} で選べる effort は {efforts} です。effort を選び直してください	{model} supports these effort levels: {efforts}. Select another effort
+{model} は effort を指定できません。effort を「標準」にしてください	{model} does not support effort. Set effort to "Default"
+{model} は、このアプリから呼び出せる形式の API がありません。ほかのモデルを選んでください	{model} has no API that this app can call. Select another model
+{model} というモデルは、OpenCode のモデルの一覧にありません。モデルの名前を確認してください	{model} is not in the OpenCode model list. Check the model name
+ローカル	Local
+サブスク	Plan
+ACP エージェント	ACP agents
+サブスクリプション	Subscription
+ローカル AI	Local AI
+接続先の番号がありません	The service has no number
+知らないサービス「{name}」	Unknown service "{name}"
+ベース URL	Base URL
+Gemini 互換	Gemini-compatible
+Claude 互換	Claude-compatible
+振り分けられなかったので、続きとして送ります: {why}	Couldn't route the message, so it will be sent as a follow-up: {why}
+サーバーに接続できませんでした。{why}。	Couldn't connect to the server. {why}.
+TLS の接続に失敗しました	The TLS connection failed
+サーバーがクライアント証明書を受け付けませんでした	The server rejected the client certificate
+サーバーの証明書が送り先の名前と合いません	The server's certificate does not match its name
+サーバーの証明書の期限が切れています	The server's certificate has expired
+サーバーの証明書の発行元を信頼できません	The issuer of the server's certificate is not trusted
+送り先と通信できませんでした	Couldn't communicate with the server
+接続が切れました	The connection was lost
+送り先が接続を受け付けませんでした	The server refused the connection
+時間内に返事がありませんでした	The server did not respond in time
+送り先のホストが見つかりません	The host was not found
+ChatGPT のプランでの呼び出しが受け付けられませんでした。	The request through your ChatGPT plan was not accepted.
+ChatGPT のプランでは使えない指定があります。「設定」のモデルと考える深さを確かめてください。	The request uses an option that is not available on your ChatGPT plan. Check the model and thinking effort in Settings.
+ChatGPT のプランが一時的に使えません。少し待ってから送り直してください。	Your ChatGPT plan is temporarily unavailable. Wait a moment and send your message again.
+この ChatGPT アカウントのプランでは、ほかのアプリから ChatGPT を使えません。	The plan of this ChatGPT account does not allow using ChatGPT from other apps.
+ChatGPT のプランの利用上限に達しました。使用量は {url} で確認できます。	You have reached the usage limit of your ChatGPT plan. Check your usage at {url}.
+ChatGPT が応答できませんでした。少し待ってから送り直してください。	ChatGPT couldn't respond. Wait a moment and send your message again.
+ChatGPT の利用の上限に達しました。少し待ってから送り直してください。	You have reached the ChatGPT usage limit. Wait a moment and send your message again.
+このモデルは ChatGPT のプランでは使えません。ほかのモデルを選んでください。	This model is not available on your ChatGPT plan. Select another model.
+この ChatGPT アカウントか地域では、ほかのアプリから ChatGPT を使えません。	ChatGPT can't be used from other apps with this ChatGPT account or in this region.
+ChatGPT のサインインが通りませんでした。もう一度送っても直らなければ、設定の「ChatGPT アカウント」でサインインし直してください。	ChatGPT rejected your sign-in. If sending again does not help, sign in again under "ChatGPT account" in Settings.
+ChatGPT が、送った内容を受け付けませんでした。モデルか考える深さを変えて送り直してください。	ChatGPT did not accept the message. Change the model or thinking effort and send your message again.
+返事が途中で切れました。もう一度送ってください。	The reply was cut off. Send your message again.
+AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。	Couldn't read a tool call in the AI's reply. Send your message again.
+サーバーの返事を読めませんでした。もう一度送ってください。	Couldn't read the server's response. Send your message again.
+サーバーの返事が空でした。もう一度送ってください。	The server returned an empty response. Send your message again.
+返事を読めませんでした。もう一度送ってください。	Couldn't read the reply. Send your message again.
+返事が途中で止まりました。もう一度送ってください。	The reply stopped partway. Send your message again.
+モデルが、送った内容を受け付けませんでした。ほかのモデルを選んで送り直してください。	The model did not accept the message. Select another model and send your message again.
+このモデルでは、選んだ考える深さを使えません。考える深さを「標準」にして送り直してください。	This model does not support the selected thinking effort. Set it to "Default" and send your message again.
+返事が時間内に届きませんでした。もう一度送ってください。	The reply did not arrive in time. Send your message again.
+サーバーが応答できませんでした。少し待ってから送り直してください。	The server couldn't respond. Wait a moment and send your message again.
+利用の上限に達しました。少し待ってから送り直してください。	You have reached the usage limit. Wait a moment and send your message again.
+モデルが見つかりませんでした。「設定」でモデルを確かめてください。	The model was not found. Check the model in Settings.
+API キーが通りませんでした。「設定」で API キーを確かめてください。	The API key was rejected. Check the API key in Settings.
+サーバーが混み合っています。少し待ってから送り直してください。	The server is busy. Wait a moment and send your message again.
+サービスの残高が足りません。サービスの支払いの画面で残高を確かめてください。	Your balance with the service is too low. Check it on the service's billing page.
+会話が長すぎて、モデルが一度に読める量を超えました。	The chat is too long for the model to read at once.
+ChatGPT のサインインが切れました。設定の「ChatGPT アカウント」でもう一度サインインしてください。	Your ChatGPT sign-in has expired. Sign in again under "ChatGPT account" in Settings.
+「{title}」の定期実行: {why}	Scheduled run of "{title}": {why}
+定期実行	Scheduled run
+サービス {n}	Service {n}
+サービス {service} がありません	The service {service} does not exist
+サービスごとのシェル@read	the shell for each service
+ルーティンごとの AI @read	the AI settings for each routine
+botごとの AI @read	the AI settings for each bot
+保存したモデルの一覧@read	the saved model lists
+追加したサービス@read	the added services
+Cursor のモデルごとの effort と Fast @read	the effort and Fast settings for each Cursor model
+モデルごとの考える深さ@read	the thinking effort for each model
+コマンドの終わりを受け取れませんでした	Couldn't detect the end of the command
+起動できませんでした: {error}	Couldn't start: {error}
+標準入力が閉じています	Standard input is closed
+標準入力を開いていません	Standard input is not open
+{seconds} 秒待っても終わりませんでした	It did not end after {seconds} {seconds|second|seconds}
+Windows 全体では wsl.exe が {wsl} 個、wslhost.exe が {host} 個です。	 Across Windows, there are {wsl} wsl.exe and {host} wslhost.exe processes.
+{note}{tries} 回試しました。Windows と WSL の間の同時接続が多いと起き、減ると戻ります。このアプリが動かしている WSL の実行は {live} 個、直近 1 分に起こしたのは {recent} 個です。	{note} Tried {tries} {tries|time|times}. This happens when there are too many connections between Windows and WSL at once, and stops when they decrease. This app is running {live} WSL {live|process|processes} and started {recent} in the last minute.
+WSL が新しい実行を受け付けませんでした。	WSL did not accept a new run.
+WSL の {distro}	WSL {distro}
+コマンドプロンプト（cmd.exe）	Command Prompt (cmd.exe)
+「{what}」を取り消しました	Took back "{what}"
+もう終わった確認です	This confirmation has already ended
+もう送った発言です	This message has already been sent
+発言が空です	The message is empty
+会話が見つかりません	The chat was not found
+処理が途中で止まりました	The process stopped partway
+会話を読み込んでいません	The chat has not been loaded
+ローカル AI の URL を設定に入れてください	Enter the local AI URL in Settings
+{service} の API キーがありません	No API key is set for {service}
+選択肢は 1 つ {max} 文字までにしてください: {long}	Keep each choice within {max} characters: {long}
+選択肢は 2〜{max} 個にしてください	Give between 2 and {max} choices
+Antigravity の返事に使用量の枠がありません	The Antigravity response has no usage limits
+Antigravity の使用量の返事を読めませんでした	Couldn't read the Antigravity usage response
+{shell} で {command} が失敗しました	{command} failed in {shell}
+{service} の返事に使用量がありません	The {service} response has no usage
+{service} の使用量はチームが管理しています	The {service} usage is managed by your team
+Grok の使用量の返事を読めませんでした	Couldn't read the Grok usage response
+Grok の使用量を読めません	Couldn't read the Grok usage
+Grok Build のサインインが無効です。Grok Build を一度開いてください	The Grok Build sign-in is not valid. Open Grok Build once
+Grok Build の返事に使用量の枠がありません	The Grok Build response has no usage limits
+Grok Build のサインインの期限が切れています。Grok Build を一度開いてください	The Grok Build sign-in has expired. Open Grok Build once
+Grok Build がサインインしていません。Grok Build を開いてサインインしてください	Grok Build is not signed in. Open Grok Build and sign in
+Grok Build のサインインの情報を読めませんでした	Couldn't read the Grok Build sign-in
+ホームのフォルダーが見つかりません	The home folder was not found
+{place} の{why}	{place}: {why}
+{name} がサインインしていません。{app} を開いてサインインしてください	{name} is not signed in. Open {app} and sign in
+Claude の使用量の返事を読めませんでした	Couldn't read the Claude usage response
+Claude の使用量を読めません	Couldn't read the Claude usage
+Claude Code のサインインが無効です。Claude Code を一度開いてください	The Claude Code sign-in is not valid. Open Claude Code once
+Claude の返事に使用量の枠がありません	The Claude response has no usage limits
+Claude Code のサインインの期限が切れています。Claude Code を一度開いてください	The Claude Code sign-in has expired. Open Claude Code once
+Claude Code が Claude のアカウントでサインインしていません	Claude Code is not signed in with a Claude account
+Claude Code のサインインの情報を読めませんでした	Couldn't read the Claude Code sign-in
+OpenCode Go の使用量の返事を読めませんでした	Couldn't read the OpenCode Go usage response
+OpenCode Go に接続できません	Couldn't connect to OpenCode Go
+OpenCode Go の API キーが無効です	The OpenCode Go API key is not valid
+月間	Monthly
+週間	Weekly
+5 時間	5 hours
+OpenCode Go の返事に使用量がありません	The OpenCode Go response has no usage
+Cursor のサインインの期限が切れています。Cursor の CLI を一度開いてください	The Cursor sign-in has expired. Open the Cursor CLI once
+Cursor がサインインしていません。Cursor の CLI を開いてサインインしてください	Cursor is not signed in. Open the Cursor CLI and sign in
+Cursor のサインインの情報を読めませんでした	Couldn't read the Cursor sign-in
+Cursor の使用量を読めません	Couldn't read the Cursor usage
+Cursor の API キーでログインできません	Couldn't sign in with the Cursor API key
+Cursor に接続できません	Couldn't connect to Cursor
+Cursor の API キーが無効です	The Cursor API key is not valid
+プラン	Plan
+この Cursor のプランでは使用量を読めません	Usage is not available for this Cursor plan
+{place} の codex を起動できません	Couldn't start codex in {place}
+{place} の codex の応答がありません	codex did not respond in {place}
+{place} の codex が途中で終了しました	codex quit unexpectedly in {place}
+{place} を起動できません	Couldn't start {place}
+{place} に codex がありません	codex was not found in {place}
+codex の返事に使用量の枠がありません	The codex response has no usage limits
+上限	Limit
+codex の使用量を読めません	Couldn't read the codex usage
+codex の使用量の応答がありません	codex did not return the usage
+codex のログインが別のアカウントです（{codex}）	codex is signed in to a different account ({codex})
+codex が ChatGPT 未ログインです。codex login でログインしてください	codex is not signed in to ChatGPT. Sign in with codex login
+codex のアカウントを読めません	Couldn't read the codex account
+codex のアカウントの応答がありません	codex did not return the account
+{m} 分	{m} min
+{n} 時間	{n} {n|hour|hours}
+{n} 日	{n} {n|day|days}
+1 日	1 day
+API 料金の記録を読めませんでした: {e}	Couldn't read the API cost records: {e}
+API 料金を記録できませんでした: {e}	Couldn't record the API cost: {e}
+Cursor の返事のツール呼び出しが、途中で切れています	A tool call in the Cursor reply is cut off
+Cursor の出力に result がありません	The Cursor output has no result
+返事に candidates がありません	The reply has no candidates
+返事が途中で終わりました。	The reply ended partway.
+モデルがこの依頼への回答を断りました。{refusal}	The model declined to answer this request. {refusal}
+返事に output がありません	The reply has no output
+tool_calls に function がありません	tool_calls has no function
+返事に message がありません	The reply has no message
+返事に choices がありません	The reply has no choices
+返事が長さの上限に達して、途中で終わりました。	The reply reached the length limit and ended partway.
+モデルがこの依頼への回答を断りました。	The model declined to answer this request.
+返事に content がありません	The reply has no content
+{what}。	{what}.
+タスクを削除する	Delete a task
+ワークスペースを、サブワークスペースとタスクごと削除する	Delete a workspace with its sub-workspaces and tasks
+担当者を削除する	Delete an assignee
+コメントを削除する	Delete a comment
+添付を削除する	Delete an attachment
+タスクの、まだ使われていない完了チケットをすべて取り消す	Revoke all unused completion tickets of a task
+スキルを削除する	Delete a skill
+削除した既定のスキルを戻す	Restore the deleted default skills
+アーティファクトを削除する	Delete an artifact
+AI bot を削除する	Delete an AI bot
+bot が覚えたことを 1 つ消す	Delete one of the bot's memories
+定時タスクの雛形から添付を外す	Remove an attachment from the template of a scheduled task
+定時タスクを削除する	Delete a scheduled task
+bot のルーティンを削除する	Delete a routine of a bot
+外部通知のルールを削除する	Delete an external notification rule
+自分で保存したテーマを削除する	Delete a theme you saved

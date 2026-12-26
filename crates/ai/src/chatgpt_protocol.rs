@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -27,7 +28,7 @@ pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const REFRESH_MARGIN: u64 = 120;
 
 const ENTRY: &str = "chatgpt-account";
-const WHAT: &str = "ChatGPT のサインイン";
+const WHAT: &str = mark!("ChatGPT のサインイン");
 const SECRET_MARK: &str = "malakt-chatgpt";
 
 pub type FormFn = dyn Fn(&str, &[(&str, String)]) -> Result<(u16, Value), String> + Send + Sync;
@@ -101,22 +102,26 @@ impl Account {
     }
 
     pub fn load(store: &dyn KeyStore) -> Result<Option<Self>, String> {
-        let Some(text) = store.read(ENTRY, WHAT)? else {
+        let Some(text) = store.read(ENTRY, tell(WHAT))? else {
             return Ok(None);
         };
-        let value: Value = serde_json::from_str(&text)
-            .map_err(|e| fault("保存されている ChatGPT のサインインを読めませんでした。", e))?;
+        let value: Value = serde_json::from_str(&text).map_err(|e| {
+            fault(
+                say!("保存されている ChatGPT のサインインを読めませんでした。"),
+                e,
+            )
+        })?;
         Self::from_json(&value)
             .map(Some)
-            .ok_or_else(|| "保存されている ChatGPT のサインインの形が正しくありません".into())
+            .ok_or_else(|| say!("保存されている ChatGPT のサインインの形が正しくありません").into())
     }
 
     pub fn save(&self, store: &dyn KeyStore) -> Result<(), String> {
-        store.write(ENTRY, WHAT, &self.to_json().to_string())
+        store.write(ENTRY, tell(WHAT), &self.to_json().to_string())
     }
 }
 
-pub const CANCELED: &str = "サインインをキャンセルしました";
+pub const CANCELED: &str = mark!("サインインをキャンセルしました");
 
 fn now() -> u64 {
     SystemTime::now()
@@ -217,9 +222,9 @@ fn jwt_claims(token: &str) -> Option<Value> {
 }
 
 fn check_id_token(token: &str, client_id: &str, nonce: &str) -> Result<Option<String>, String> {
-    let claims = jwt_claims(token).ok_or("ChatGPT の ID トークンを読めませんでした")?;
+    let claims = jwt_claims(token).ok_or(say!("ChatGPT の ID トークンを読めませんでした"))?;
     if claims.get("iss").and_then(Value::as_str) != Some(ISSUER) {
-        return Err("ChatGPT の ID トークンの発行元が正しくありません".into());
+        return Err(say!("ChatGPT の ID トークンの発行元が正しくありません").into());
     }
     let audience_ok = match claims.get("aud") {
         Some(Value::String(aud)) => aud == client_id,
@@ -227,17 +232,17 @@ fn check_id_token(token: &str, client_id: &str, nonce: &str) -> Result<Option<St
         _ => false,
     };
     if !audience_ok {
-        return Err("ChatGPT の ID トークンの宛先が、このアプリではありません".into());
+        return Err(say!("ChatGPT の ID トークンの宛先が、このアプリではありません").into());
     }
     if claims.get("nonce").and_then(Value::as_str) != Some(nonce) {
-        return Err("ChatGPT の ID トークンが、このサインインのものではありません".into());
+        return Err(say!("ChatGPT の ID トークンが、このサインインのものではありません").into());
     }
     if claims
         .get("exp")
         .and_then(Value::as_u64)
         .is_some_and(|exp| exp < now())
     {
-        return Err("ChatGPT の ID トークンの期限が切れています".into());
+        return Err(say!("ChatGPT の ID トークンの期限が切れています").into());
     }
     Ok(claims
         .get("email")
@@ -300,13 +305,15 @@ fn cached(client_id: &str) -> Option<String> {
 
 pub fn access_token(store: &dyn KeyStore, form: &FormFn) -> Result<String, String> {
     let _one = REFRESH.lock().unwrap_or_else(|e| e.into_inner());
-    let mut account = Account::load(store)?.filter(Account::signed_in).ok_or(
-        "ChatGPT にサインインしていません。設定の「ChatGPT アカウント」でサインインしてください。",
-    )?;
+    let mut account = Account::load(store)?
+        .filter(Account::signed_in)
+        .ok_or(say!(
+        "ChatGPT にサインインしていません。設定の「ChatGPT アカウント」でサインインしてください。"
+    ))?;
     let (Some(client_id), Some(refresh)) =
         (account.client_id.clone(), account.refresh_token.clone())
     else {
-        return Err(SIGNED_OUT.into());
+        return Err(tell(SIGNED_OUT).into());
     };
     if let Some(token) = cached(&client_id) {
         return Ok(token);
@@ -320,7 +327,7 @@ pub fn access_token(store: &dyn KeyStore, form: &FormFn) -> Result<String, Strin
             ("resource", RESOURCE.into()),
         ],
     )
-    .map_err(|e| format!("ChatGPT のトークンを更新できませんでした。{e}"))?;
+    .map_err(|e| say!("ChatGPT のトークンを更新できませんでした。{e}", e))?;
     if !(200..300).contains(&status) {
         let (code, detail) = oauth_error(&body);
         if DEAD_REFRESH.contains(&code.as_str()) || code == "invalid_client" {
@@ -330,17 +337,19 @@ pub fn access_token(store: &dyn KeyStore, form: &FormFn) -> Result<String, Strin
             }
             forget(&client_id);
             account.save(store)?;
-            return Err(SIGNED_OUT.into());
+            return Err(tell(SIGNED_OUT).into());
         }
         return Err(fault(
-            "ChatGPT のトークンを更新できませんでした。もう一度送ってください。",
+            say!("ChatGPT のトークンを更新できませんでした。もう一度送ってください。"),
             format!("{status} {code} {detail}"),
         ));
     }
     let access = body
         .get("access_token")
         .and_then(Value::as_str)
-        .ok_or("ChatGPT のトークンの更新の返事に access_token がありません")?
+        .ok_or(say!(
+            "ChatGPT のトークンの更新の返事に access_token がありません"
+        ))?
         .to_owned();
     let expires_in = body
         .get("expires_in")
@@ -359,8 +368,8 @@ pub fn models(access_token: &str, get: &GetFn) -> Result<Vec<(String, Option<Str
         MODELS_URL,
         &[("authorization", format!("Bearer {access_token}"))],
     )?;
-    let value: Value =
-        serde_json::from_str(&text).map_err(|e| fault("モデルの一覧を読めませんでした。", e))?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|e| fault(say!("モデルの一覧を読めませんでした。"), e))?;
     parse_models(&value)
 }
 
@@ -368,7 +377,7 @@ fn parse_models(value: &Value) -> Result<Vec<(String, Option<String>)>, String> 
     let list = value
         .get("models")
         .and_then(Value::as_array)
-        .ok_or("モデルの一覧に models がありません")?;
+        .ok_or(say!("モデルの一覧に models がありません"))?;
     Ok(list
         .iter()
         .filter(|m| m.get("visibility").and_then(Value::as_str) == Some("list"))
@@ -411,10 +420,10 @@ impl SignIn {
         };
         let listener = TcpListener::bind(("127.0.0.1", PORT))
             .or_else(|_| TcpListener::bind(("127.0.0.1", 0)))
-            .map_err(|e| format!("サインインの戻り先を開けませんでした: {e}"))?;
+            .map_err(|e| say!("サインインの戻り先を開けませんでした: {e}", e))?;
         let port = listener
             .local_addr()
-            .map_err(|e| format!("サインインの戻り先を開けませんでした: {e}"))?
+            .map_err(|e| say!("サインインの戻り先を開けませんでした: {e}", e))?
             .port();
         let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
         let (state, nonce, verifier) = (random_text(), random_text(), random_text());
@@ -459,14 +468,14 @@ impl SignIn {
     pub fn wait(&self, cancel: &AtomicBool, timeout: Duration) -> Result<Callback, String> {
         self.listener
             .set_nonblocking(true)
-            .map_err(|e| format!("サインインの戻り先を開けませんでした: {e}"))?;
+            .map_err(|e| say!("サインインの戻り先を開けませんでした: {e}", e))?;
         let until = Instant::now() + timeout;
         loop {
             if cancel.load(Ordering::Relaxed) {
-                return Err(CANCELED.into());
+                return Err(tell(CANCELED).into());
             }
             if Instant::now() > until {
-                return Err("ChatGPT のサインインが時間内に終わりませんでした。もう一度サインインしてください。".into());
+                return Err(say!("ChatGPT のサインインが時間内に終わりませんでした。もう一度サインインしてください。").into());
             }
             match self.listener.accept() {
                 Ok((stream, _)) => {
@@ -477,7 +486,7 @@ impl SignIn {
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                Err(e) => return Err(format!("サインインの戻り先で受け取れませんでした: {e}")),
+                Err(e) => return Err(say!("サインインの戻り先で受け取れませんでした: {e}", e)),
             }
         }
     }
@@ -504,9 +513,8 @@ impl SignIn {
         let query = parse_query(query);
         let result = self.read_callback(&query);
         let page = match &result {
-            Ok(_) => {
-                "サインインしました。このタブを閉じて、Malakt Mahoz に戻ってください。".to_owned()
-            }
+            Ok(_) => say!("サインインしました。このタブを閉じて、Malakt Mahoz に戻ってください。")
+                .to_owned(),
             Err(e) => e.clone(),
         };
         let html = format!(
@@ -524,15 +532,16 @@ impl SignIn {
 
     fn read_callback(&self, query: &HashMap<String, String>) -> Result<Callback, String> {
         if query.get("state") != Some(&self.state) {
-            return Err("サインインの戻りが、このサインインのものではありません。もう一度サインインしてください。".into());
+            return Err(say!("サインインの戻りが、このサインインのものではありません。もう一度サインインしてください。").into());
         }
         if let Some(error) = query.get("error") {
             return Err(if error == "access_denied" {
-                "ChatGPT でのサインインが許可されませんでした。".into()
+                say!("ChatGPT でのサインインが許可されませんでした。").into()
             } else {
-                format!(
-                    "ChatGPT でサインインできませんでした（{error}）。{}",
-                    query.get("error_description").cloned().unwrap_or_default()
+                say!(
+                    "ChatGPT でサインインできませんでした（{error}）。{detail}",
+                    detail = query.get("error_description").cloned().unwrap_or_default(),
+                    error
                 )
                 .trim_end()
                 .to_owned()
@@ -541,7 +550,7 @@ impl SignIn {
         let code = query
             .get("code")
             .filter(|c| !c.is_empty())
-            .ok_or("サインインの戻りに code がありません")?;
+            .ok_or(say!("サインインの戻りに code がありません"))?;
         Ok(Callback {
             code: code.clone(),
             client_id: query.get("client_id").filter(|c| !c.is_empty()).cloned(),
@@ -558,12 +567,12 @@ impl SignIn {
             (None, Some(issued)) => issued,
             (None, None) => {
                 return Err(
-                    "ChatGPT からアプリの登録（client_id）が返ってきませんでした。もう一度サインインしてください。"
+                    say!("ChatGPT からアプリの登録（client_id）が返ってきませんでした。もう一度サインインしてください。")
                         .into(),
                 )
             }
             (Some(saved), Some(issued)) if *saved != issued => {
-                return Err("ChatGPT から、保存している登録と違う client_id が返ってきました。もう一度サインインしてください。".into())
+                return Err(say!("ChatGPT から、保存している登録と違う client_id が返ってきました。もう一度サインインしてください。").into())
             }
             (Some(saved), _) => saved.clone(),
         };
@@ -578,12 +587,10 @@ impl SignIn {
                 ("resource", RESOURCE.into()),
             ],
         )
-        .map_err(|e| format!("ChatGPT のトークンを受け取れませんでした: {e}"))?;
+        .map_err(|e| say!("ChatGPT のトークンを受け取れませんでした: {e}", e))?;
         if !(200..300).contains(&status) {
             let (code, detail) = oauth_error(&body);
-            return Err(format!(
-                "ChatGPT のトークンを受け取れませんでした（{status}）。もう一度サインインしてください。{code} {detail}"
-            )
+            return Err(say!("ChatGPT のトークンを受け取れませんでした（{status}）。もう一度サインインしてください。{code} {detail}", status, code, detail)
             .trim_end()
             .to_owned());
         }
@@ -591,12 +598,14 @@ impl SignIn {
         let scope = text("scope").unwrap_or_default();
         if !scope.split_whitespace().any(|s| s == PLAN_SCOPE) {
             return Err(
-                "ChatGPT のプランを使う許可がありませんでした。もう一度サインインして、許可してください。"
+                say!("ChatGPT のプランを使う許可がありませんでした。もう一度サインインして、許可してください。")
                     .into(),
             );
         }
-        let access = text("access_token").ok_or("ChatGPT の返事に access_token がありません")?;
-        let refresh = text("refresh_token").ok_or("ChatGPT の返事に refresh_token がありません")?;
+        let access =
+            text("access_token").ok_or(say!("ChatGPT の返事に access_token がありません"))?;
+        let refresh =
+            text("refresh_token").ok_or(say!("ChatGPT の返事に refresh_token がありません"))?;
         let email = match text("id_token") {
             Some(id_token) => check_id_token(&id_token, &client_id, &self.nonce)?,
             None => None,
@@ -631,17 +640,17 @@ pub fn sign_out(store: &dyn KeyStore, form: &FormFn, get: &GetFn) -> Result<(), 
     forget(&client_id);
     account.save(store)?;
     revoked.map_err(|e| {
-        format!("サインアウトしました。ChatGPT の側で接続を外せなかったので、ChatGPT の設定から Malakt Mahoz の接続を外してください。{e}")
+        say!("サインアウトしました。ChatGPT の側で接続を外せなかったので、ChatGPT の設定から Malakt Mahoz の接続を外してください。{e}", e)
     })
 }
 
 fn revoke(client_id: &str, refresh: &str, form: &FormFn, get: &GetFn) -> Result<(), String> {
     let discovery: Value = serde_json::from_str(&get(DISCOVERY_URL, &[])?)
-        .map_err(|e| format!("OpenAI の設定が JSON として読めません: {e}"))?;
+        .map_err(|e| say!("OpenAI の設定が JSON として読めません: {e}", e))?;
     let url = discovery
         .get("revocation_endpoint")
         .and_then(Value::as_str)
-        .ok_or("OpenAI の設定に revocation_endpoint がありません")?;
+        .ok_or(say!("OpenAI の設定に revocation_endpoint がありません"))?;
     let (status, body) = form(
         url,
         &[

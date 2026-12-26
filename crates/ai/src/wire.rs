@@ -1,6 +1,7 @@
 pub use crate::reply::error_message;
 use crate::script::{self, Script};
 use malakt_core::chats;
+use malakt_words::say;
 use serde_json::{json, Map, Value};
 
 use crate::files::{
@@ -409,7 +410,7 @@ fn messages_parse(response: &Value) -> Result<Reply, String> {
     let content = response
         .get("content")
         .and_then(Value::as_array)
-        .ok_or("返事に content がありません")?;
+        .ok_or(say!("返事に content がありません"))?;
     let mut reply = Reply {
         raw: Some(Value::Array(content.clone())),
         ..Default::default()
@@ -426,8 +427,8 @@ fn messages_parse(response: &Value) -> Result<Reply, String> {
         }
     }
     reply.notice = match response.get("stop_reason").and_then(Value::as_str) {
-        Some("refusal") => Some("モデルがこの依頼への回答を断りました。".into()),
-        Some("max_tokens") => Some("返事が長さの上限に達して、途中で終わりました。".into()),
+        Some("refusal") => Some(say!("モデルがこの依頼への回答を断りました。").into()),
+        Some("max_tokens") => Some(say!("返事が長さの上限に達して、途中で終わりました。").into()),
         _ => None,
     };
     reply.cut = response.get("stop_reason").and_then(Value::as_str) == Some("max_tokens");
@@ -504,7 +505,7 @@ fn parse_arguments(name: &str, arguments: Option<&Value>) -> Result<Value, Strin
         Some(Value::String(s)) if s.trim().is_empty() => Ok(json!({})),
         Some(Value::String(s)) => serde_json::from_str(s).map_err(|e| {
             crate::fault(
-                "AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。",
+                say!("AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。"),
                 format!("{name}: {e}"),
             )
         }),
@@ -517,8 +518,10 @@ fn chat_parse(response: &Value) -> Result<Reply, String> {
     let choice = response
         .get("choices")
         .and_then(|c| c.get(0))
-        .ok_or("返事に choices がありません")?;
-    let message = choice.get("message").ok_or("返事に message がありません")?;
+        .ok_or(say!("返事に choices がありません"))?;
+    let message = choice
+        .get("message")
+        .ok_or(say!("返事に message がありません"))?;
     let mut reply = Reply {
         text: text_of(message, "content"),
         ..Default::default()
@@ -531,7 +534,7 @@ fn chat_parse(response: &Value) -> Result<Reply, String> {
     {
         let function = call
             .get("function")
-            .ok_or("tool_calls に function がありません")?;
+            .ok_or(say!("tool_calls に function がありません"))?;
         let name = text_of(function, "name");
         reply.calls.push(ToolCall {
             id: text_of(call, "id"),
@@ -540,9 +543,12 @@ fn chat_parse(response: &Value) -> Result<Reply, String> {
         });
     }
     if let Some(refusal) = message.get("refusal").and_then(Value::as_str) {
-        reply.notice = Some(format!("モデルがこの依頼への回答を断りました。{refusal}"));
+        reply.notice = Some(say!(
+            "モデルがこの依頼への回答を断りました。{refusal}",
+            refusal
+        ));
     } else if choice.get("finish_reason").and_then(Value::as_str) == Some("length") {
-        reply.notice = Some("返事が長さの上限に達して、途中で終わりました。".into());
+        reply.notice = Some(say!("返事が長さの上限に達して、途中で終わりました。").into());
         reply.cut = true;
         reply.cut_in_text = reply.calls.is_empty();
         reply.calls.clear();
@@ -635,7 +641,7 @@ fn responses_parse(response: &Value) -> Result<Reply, String> {
     let output = response
         .get("output")
         .and_then(Value::as_array)
-        .ok_or("返事に output がありません")?;
+        .ok_or(say!("返事に output がありません"))?;
     let mut reply = Reply {
         raw: Some(Value::Array(output.clone())),
         ..Default::default()
@@ -652,9 +658,9 @@ fn responses_parse(response: &Value) -> Result<Reply, String> {
                     match part.get("type").and_then(Value::as_str) {
                         Some("output_text") => reply.text.push_str(&text_of(part, "text")),
                         Some("refusal") => {
-                            reply.notice = Some(format!(
-                                "モデルがこの依頼への回答を断りました。{}",
-                                text_of(part, "refusal")
+                            reply.notice = Some(say!(
+                                "モデルがこの依頼への回答を断りました。{refusal}",
+                                refusal = text_of(part, "refusal")
                             ))
                         }
                         _ => {}
@@ -673,7 +679,7 @@ fn responses_parse(response: &Value) -> Result<Reply, String> {
         }
     }
     if response.get("status").and_then(Value::as_str) == Some("incomplete") {
-        reply.notice = Some("返事が途中で終わりました。".into());
+        reply.notice = Some(say!("返事が途中で終わりました。").into());
         reply.cut = response
             .pointer("/incomplete_details/reason")
             .and_then(Value::as_str)
@@ -757,7 +763,7 @@ fn ollama_body(request: &Request) -> Value {
 fn ollama_parse(response: &Value) -> Result<Reply, String> {
     let message = response
         .get("message")
-        .ok_or("返事に message がありません")?;
+        .ok_or(say!("返事に message がありません"))?;
     let mut reply = Reply {
         text: text_of(message, "content"),
         ..Default::default()
@@ -771,7 +777,7 @@ fn ollama_parse(response: &Value) -> Result<Reply, String> {
     {
         let function = call
             .get("function")
-            .ok_or("tool_calls に function がありません")?;
+            .ok_or(say!("tool_calls に function がありません"))?;
         let name = text_of(function, "name");
         reply.calls.push(ToolCall {
             id: ollama_call_id(index),
@@ -780,7 +786,7 @@ fn ollama_parse(response: &Value) -> Result<Reply, String> {
         });
     }
     if response.get("done_reason").and_then(Value::as_str) == Some("length") {
-        reply.notice = Some("返事が長さの上限に達して、途中で終わりました。".into());
+        reply.notice = Some(say!("返事が長さの上限に達して、途中で終わりました。").into());
         reply.cut = true;
         reply.cut_in_text = reply.calls.is_empty();
         reply.calls.clear();
@@ -863,7 +869,7 @@ fn gemini_call_id(index: usize) -> String {
 
 fn gemini_parse(response: &Value) -> Result<Reply, String> {
     let refused = || Reply {
-        notice: Some("モデルがこの依頼への回答を断りました。".into()),
+        notice: Some(say!("モデルがこの依頼への回答を断りました。").into()),
         ..Default::default()
     };
     if response.pointer("/promptFeedback/blockReason").is_some() {
@@ -871,7 +877,7 @@ fn gemini_parse(response: &Value) -> Result<Reply, String> {
     }
     let candidate = response
         .pointer("/candidates/0")
-        .ok_or("返事に candidates がありません")?;
+        .ok_or(say!("返事に candidates がありません"))?;
     let content = candidate.get("content");
     let parts = content
         .and_then(|c| c.get("parts"))
@@ -891,7 +897,7 @@ fn gemini_parse(response: &Value) -> Result<Reply, String> {
     }
     match candidate.get("finishReason").and_then(Value::as_str) {
         Some("MAX_TOKENS") => {
-            reply.notice = Some("返事が長さの上限に達して、途中で終わりました。".into());
+            reply.notice = Some(say!("返事が長さの上限に達して、途中で終わりました。").into());
             reply.cut = true;
             reply.cut_in_text = reply.calls.is_empty();
             reply.calls.clear();
@@ -975,7 +981,7 @@ fn cursor_parse(response: &Value) -> Result<Reply, String> {
     let result = response
         .get("result")
         .and_then(Value::as_str)
-        .ok_or("Cursor の出力に result がありません")?;
+        .ok_or(say!("Cursor の出力に result がありません"))?;
     let mut reply = Reply::default();
     let mut rest = result;
     let open = format!("```{CURSOR_FENCE}");
@@ -983,11 +989,11 @@ fn cursor_parse(response: &Value) -> Result<Reply, String> {
         reply.text.push_str(&rest[..start]);
         let after = &rest[start + open.len()..];
         let Some(end) = after.find("```") else {
-            return Err("Cursor の返事のツール呼び出しが、途中で切れています".into());
+            return Err(say!("Cursor の返事のツール呼び出しが、途中で切れています").into());
         };
         let block: Value = serde_json::from_str(after[..end].trim()).map_err(|e| {
             crate::fault(
-                "AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。",
+                say!("AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。"),
                 e,
             )
         })?;

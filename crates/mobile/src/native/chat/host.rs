@@ -17,6 +17,7 @@ use malakt_ai::usage::Tokens;
 use malakt_ai::wire::{Media, ToolCall, Turn as Said};
 use malakt_core::chats::{self, ThreadOf};
 use malakt_core::{lock, now_ms, Store};
+use malakt_words::{say, tell};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -110,7 +111,7 @@ impl Desk {
     }
 
     fn of(s: &Store, web: &ureq::Agent) -> Result<&'static Self> {
-        let path = s.path().context("プロファイルを開いてください")?;
+        let path = s.path().context(say!("プロファイルを開いてください"))?;
         let mut desks = held(&DESKS);
         if let Some(desk) = desks.get(path) {
             return Ok(desk);
@@ -244,7 +245,9 @@ pub(super) fn waiting(chat: &str, mark: &str, act: &str) -> Option<Result<Value>
         let state = desk.rooms.state(chat).map_err(anyhow::Error::msg)?;
         let mut rows = state.rows.iter();
         let row = rows.find(|row| row.mark.as_deref() == Some(mark));
-        let id = row.and_then(|row| row.id).context(work::SENT_ALREADY)?;
+        let id = row
+            .and_then(|row| row.id)
+            .context(tell(work::SENT_ALREADY))?;
         let done = desk.rooms.waiting(chat, id, act);
         done.map_err(anyhow::Error::msg)?;
         Ok(json!({}))
@@ -287,21 +290,23 @@ fn wait(row: &Row) -> Option<Value> {
         .acts
         .iter()
         .map(|act| match act {
-            WaitingAct::Now => json!({"id": "now", "icon": "zap", "name": "止めて送信"}),
+            WaitingAct::Now => json!({"id": "now", "icon": "zap", "name": say!("止めて送信")}),
             WaitingAct::Parallel => {
-                json!({"id": "parallel", "icon": "split", "name": "並列にする"})
+                json!({"id": "parallel", "icon": "split", "name": say!("並列にする")})
             }
-            WaitingAct::Cancel => json!({"id": "cancel", "icon": "x", "name": "取り消す"}),
-            WaitingAct::Back => json!({"id": "back", "icon": "merge", "name": "続きにする"}),
+            WaitingAct::Cancel => {
+                json!({"id": "cancel", "icon": "x", "name": say!("取り消す"; "queue")})
+            }
+            WaitingAct::Back => json!({"id": "back", "icon": "merge", "name": say!("続きにする")}),
         })
         .collect();
     let (icon, text) = match wait.state {
-        WaitState::Routing => ("", "振り分け中".to_owned()),
-        WaitState::Queued => ("clock", "送信待ち".to_owned()),
-        WaitState::Unread => ("circle-alert", "未送信".to_owned()),
+        WaitState::Routing => ("", say!("振り分け中").to_owned()),
+        WaitState::Queued => ("clock", say!("送信待ち").to_owned()),
+        WaitState::Unread => ("circle-alert", say!("未送信").to_owned()),
         WaitState::Parallel => {
             let title = wait.title.as_deref().unwrap_or_default();
-            ("messages-square", format!("並列: {title}"))
+            ("messages-square", say!("並列: {title}", title))
         }
     };
     let mut told = json!({"icon": icon, "text": text, "acts": acts});
@@ -369,15 +374,17 @@ fn seen_as(desk: &Desk, chat: &str, state: &ChatState, base: usize) -> Value {
 }
 
 fn put(desk: &'static Desk, original: &Value, v: &Values) -> Result<()> {
-    let id = original["id"].as_str().context("会話を開けません")?;
-    let bot = original["bot"].as_str().context("bot を選択してください")?;
+    let id = original["id"].as_str().context(say!("会話を開けません"))?;
+    let bot = original["bot"]
+        .as_str()
+        .context(say!("bot を選択してください"))?;
     let text = v.get("message").map(String::as_str).unwrap_or_default();
     let files = attached::chosen(&original["files"]);
     let anew = original["hears"] != true && original["edit"].is_null();
     ensure!(
         v.get("model").is_some_and(|model| !model.trim().is_empty())
             && (!anew || !text.trim().is_empty() || !files.is_empty()),
-        "モデルとメッセージを入力してください"
+        say!("モデルとメッセージを入力してください")
     );
     let (mut message, kept, place) = {
         let s = held(desk.phone.store);
@@ -436,7 +443,7 @@ pub(super) fn ask(
     v: &Values,
     web: &ureq::Agent,
 ) -> Result<Option<Value>> {
-    let id = original["id"].as_str().context("会話を開けません")?;
+    let id = original["id"].as_str().context(say!("会話を開けません"))?;
     let follows = original["follow"] == true;
     let old = original["routine"].is_string() || s.path().is_none();
     if !follows && (old || !speaks(id) && work::speaks(id)) {
@@ -519,7 +526,7 @@ impl Line for Voice {
         }
         let open = lock::allows_outside(&held(self.phone.store), now_ms() / 1000);
         if !open.map_err(|why| why.to_string())? {
-            return Err("ロック中です".into());
+            return Err(say!("ロック中です").into());
         }
         let mut turns = self.turns.clone();
         if let Some(live) = held(&LIVE).get(&self.chat) {
@@ -587,7 +594,7 @@ impl Phone {
         let seat = self.seat(chat);
         let mut seat = seat
             .or_else(|| self.seat(start.origin?))
-            .context("サービスを選んでください")?;
+            .context(say!("サービスを選んでください"))?;
         let text = &start.message.text;
         let hears = text == reactions::TURN;
         seat.values.insert("message".into(), text.clone());
@@ -596,7 +603,9 @@ impl Phone {
         }
         held(&self.seats).insert(chat.to_owned(), seat.clone());
         if start.origin.is_some() {
-            let desk = *held(&DESKS).get(&self.path).context("会話を開けません")?;
+            let desk = *held(&DESKS)
+                .get(&self.path)
+                .context(say!("会話を開けません"))?;
             let files = usize::from(!start.message.files.is_empty());
             let base = files + usize::from(!text.trim().is_empty());
             let workspace = start.message.workspace.clone();
@@ -678,7 +687,7 @@ impl Host for Phone {
     }
 
     fn coordinator(&self, chat: &str, _: &str) -> Result<Coordinator, String> {
-        let seat = self.seat(chat).ok_or("サービスを選んでください")?;
+        let seat = self.seat(chat).ok_or(say!("サービスを選んでください"))?;
         let chosen = held(self.store).setting("mobile.ai.coordinator");
         let chosen = chosen.map_err(|why| why.to_string())?;
         let chosen = chosen.filter(|name| !name.trim().is_empty());

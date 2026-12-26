@@ -1,3 +1,5 @@
+use malakt_words::say;
+
 pub fn available() -> bool {
     cfg!(any(target_os = "macos", target_os = "windows"))
 }
@@ -7,7 +9,7 @@ pub fn start() -> Result<(), String> {
     use objc2::runtime::{AnyClass, AnyObject, Sel};
     use objc2::{msg_send, sel};
     let Some(class) = AnyClass::get(c"NSApplication") else {
-        return Err("音声入力を始められませんでした（NSApplication がありません）".into());
+        return Err(say!("音声入力を始められませんでした（NSApplication がありません）").into());
     };
     let nothing: *mut AnyObject = std::ptr::null_mut();
     let action: Sel = sel!(startDictation:);
@@ -18,7 +20,7 @@ pub fn start() -> Result<(), String> {
     if sent {
         Ok(())
     } else {
-        Err("音声入力を始められませんでした。システム設定の「キーボード」で音声入力をオンにしてください".into())
+        Err(say!("音声入力を始められませんでした。システム設定の「キーボード」で音声入力をオンにしてください").into())
     }
 }
 
@@ -52,14 +54,14 @@ pub fn start() -> Result<(), String> {
     if sent as usize == inputs.len() {
         Ok(())
     } else {
-        Err(format!(
-            "音声入力を始められませんでした（{}）",
-            windows::core::Error::from_thread()
+        Err(say!(
+            "音声入力を始められませんでした（{error}）",
+            error = windows::core::Error::from_thread()
         ))
     }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn start() -> Result<(), String> {
-    Err("この OS では音声入力を始められません".into())
+    Err(say!("この OS では音声入力を始められません").into())
 }

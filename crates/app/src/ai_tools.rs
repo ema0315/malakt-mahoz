@@ -9,7 +9,7 @@ use malakt_ai::view_args::{
 use malakt_ai::wire::ToolDef;
 use malakt_core::view::{AssigneeFilter, DueFormat, Tab};
 use malakt_core::{archive, Status};
-use malakt_words::say;
+use malakt_words::{say, tell};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -1558,10 +1558,10 @@ impl Session {
             "set_ai_settings" => self.ai_set_settings(args, cx)?,
             "check_github" => {
                 if !self.watch.enabled {
-                    return Err(malakt_ai::watched::OFF.into());
+                    return Err(tell(malakt_ai::watched::OFF).into());
                 }
                 if !self.check_github(cx) {
-                    return Err(malakt_ai::watched::BUSY.into());
+                    return Err(tell(malakt_ai::watched::BUSY).into());
                 }
                 return Ok(json!({"started": true}).to_string());
             }

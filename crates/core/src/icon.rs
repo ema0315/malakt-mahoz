@@ -1,3 +1,4 @@
+use malakt_words::say;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::model::now_ms;
@@ -36,15 +37,16 @@ fn check(png: &[u8]) -> Result<()> {
         return Ok(());
     }
     Err(Error::Invalid(
-        "画像が PNG・JPEG・SVG のどれでもありません".into(),
+        say!("画像が PNG・JPEG・SVG のどれでもありません").into(),
     ))
 }
 
 pub(crate) fn put(conn: &Connection, name: &str, png: &[u8]) -> Result<()> {
     check(png)?;
     if name != name_of(png) {
-        return Err(Error::Invalid(format!(
-            "アイコンの画像 {name} が壊れています"
+        return Err(Error::Invalid(say!(
+            "アイコンの画像 {name} が壊れています",
+            name
         )));
     }
     conn.prepare_cached(

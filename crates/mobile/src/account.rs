@@ -19,10 +19,17 @@ include!("../../ai/src/chatgpt_protocol.rs");
 struct Session(Mutex<Option<String>>);
 impl KeyStore for Session {
     fn read(&self, _: &str, _: &str) -> Result<Option<String>, String> {
-        Ok(self.0.lock().map_err(|_| "認証情報を開けません")?.clone())
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| say!("認証情報を開けません"))?
+            .clone())
     }
     fn write(&self, _: &str, _: &str, value: &str) -> Result<(), String> {
-        *self.0.lock().map_err(|_| "認証情報を保存できません")? = Some(value.into());
+        *self
+            .0
+            .lock()
+            .map_err(|_| say!("認証情報を保存できません"))? = Some(value.into());
         Ok(())
     }
 }
@@ -42,7 +49,7 @@ static LOGIN: Mutex<Option<Pending>> = Mutex::new(None);
 
 fn submit(url: &str, fields: &[(&str, String)]) -> Result<(u16, Value), String> {
     if !url.starts_with("https://auth.openai.com/") {
-        return Err("認証先を確認できません".into());
+        return Err(say!("認証先を確認できません").into());
     }
     let mut response = crate::web()
         .post(url)
@@ -53,20 +60,20 @@ fn submit(url: &str, fields: &[(&str, String)]) -> Result<(u16, Value), String> 
         .build()
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(form_encode(fields))
-        .map_err(|_| "認証サービスに接続できません")?;
+        .map_err(|_| say!("認証サービスに接続できません"))?;
     let status = response.status().as_u16();
     let data = response
         .body_mut()
         .with_config()
         .limit(128 * 1024)
         .read_to_string()
-        .map_err(|_| "認証結果を取得できません")?;
+        .map_err(|_| say!("認証結果を取得できません"))?;
     Ok((status, serde_json::from_str(&data).unwrap_or(Value::Null)))
 }
 
 fn discovery(url: &str, _: &[(&'static str, String)]) -> Result<String, String> {
     if url != DISCOVERY_URL {
-        return Err("接続先を確認できません".into());
+        return Err(say!("接続先を確認できません").into());
     }
     crate::web()
         .get(url)
@@ -82,7 +89,7 @@ fn discovery(url: &str, _: &[(&'static str, String)]) -> Result<String, String> 
                 .limit(512 * 1024)
                 .read_to_string()
         })
-        .map_err(|_| "認証サービスを確認できません".into())
+        .map_err(|_| say!("認証サービスを確認できません").into())
 }
 
 fn renew(session: &Session, form: &FormFn) -> anyhow::Result<Value> {
@@ -91,7 +98,7 @@ fn renew(session: &Session, form: &FormFn) -> anyhow::Result<Value> {
     let secret = session.read(ENTRY, WHAT).map_err(fail)?;
     match token {
         Ok(token) => Ok(json!({"token":token,"secret":secret})),
-        Err(why) if why == SIGNED_OUT && secret.is_some() => {
+        Err(why) if why == malakt_words::tell(SIGNED_OUT) && secret.is_some() => {
             Ok(json!({"signedOut":why,"secret":secret}))
         }
         Err(why) => Err(fail(why)),
@@ -109,13 +116,15 @@ pub(super) fn handle(
     command: &str,
     secret: String,
 ) -> anyhow::Result<Value> {
-    let path = s.path().context("プロファイルを開いてください")?;
+    let path = s.path().context(say!("プロファイルを開いてください"))?;
     let session = Session(Mutex::new((!secret.is_empty()).then_some(secret)));
     let fail = anyhow::Error::msg;
     match command {
         "begin" => {
             let mut guard = LOGIN.lock().map_err(|_| {
-                anyhow::anyhow!("サインインの途中です。終わってからもう一度試してください")
+                anyhow::anyhow!(say!(
+                    "サインインの途中です。終わってからもう一度試してください"
+                ))
             })?;
             *guard = None;
             let signin = SignIn::begin(&session).map_err(fail)?;
@@ -141,7 +150,9 @@ pub(super) fn handle(
         }
         "status" | "poll" | "cancel" => {
             let mut guard = LOGIN.lock().map_err(|_| {
-                anyhow::anyhow!("サインインの途中です。終わってからもう一度試してください")
+                anyhow::anyhow!(say!(
+                    "サインインの途中です。終わってからもう一度試してください"
+                ))
             })?;
             if guard
                 .as_ref()
@@ -162,7 +173,7 @@ pub(super) fn handle(
             let event = match p.received.try_recv() {
                 Ok(event) => event,
                 Err(mpsc::TryRecvError::Empty) => return Ok(json!({"pending":true})),
-                Err(_) => Err(CANCELED.into()),
+                Err(_) => Err(malakt_words::tell(CANCELED).into()),
             };
             *guard = None;
             drop(guard);
@@ -175,7 +186,7 @@ pub(super) fn handle(
             let revoked = sign_out(&session, &submit, &discovery).is_ok();
             Ok(json!({"revoked":revoked}))
         }
-        _ => anyhow::bail!("この操作はできません。アプリを更新してください"),
+        _ => anyhow::bail!(say!("この操作はできません。アプリを更新してください")),
     }
 }
 

@@ -1,0 +1,12 @@
+接続できませんでした	Couldn't connect
+PC の一覧を読み込めませんでした	Couldn't load the PC list
+PC のプロファイルを開けませんでした	Couldn't open the PC profile
+{name} が見つかりません	{name} not found
+plugin.toml にあるファイルの場所を開けません	Couldn't open a file location in plugin.toml
+変更できませんでした	Couldn't change
+PC に送れませんでした	Couldn't send to the PC
+PC とつながりませんでした	Couldn't connect to the PC
+PC からの登録を待てませんでした	Couldn't wait for registration from the PC
+通知が許可されていません	Notifications are not allowed
+接続が終了しました	The connection ended
+追加できませんでした	Couldn't add

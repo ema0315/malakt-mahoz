@@ -2,6 +2,7 @@ use super::{held, host_key, stops, Agent, Pc, STOPS};
 use crate::screen::look::{CHECK, SETTLE};
 use anyhow::{ensure, Context, Result};
 use malakt_link::{neighbours, Guest, Keys, Said, PC_NEEDS_LOCK, UNKNOWN};
+use malakt_words::say;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -690,12 +691,14 @@ impl Live {
 
     pub fn send(&self, ask: Value) -> Result<mpsc::Receiver<Result<Value, String>>> {
         let guest = held(&self.guest).clone();
-        guest.context("PC につながっていません")?.send(ask)
+        guest.context(say!("PC につながっていません"))?.send(ask)
     }
 
     pub fn long(&self, ask: Value, wait: Duration) -> Result<Value> {
         let guest = held(&self.guest).clone();
-        guest.context("PC につながっていません")?.ask(ask, wait)
+        guest
+            .context(say!("PC につながっていません"))?
+            .ask(ask, wait)
     }
 
     pub fn ask(&self, ask: Value) -> Result<Value> {
@@ -723,8 +726,8 @@ impl Live {
             _ => {}
         }
         let guest = held(&self.guest).clone();
-        let guest = guest.context("PC につながっていません")?;
-        ensure!(guest.live(), "PC につながっていません");
+        let guest = guest.context(say!("PC につながっていません"))?;
+        ensure!(guest.live(), say!("PC につながっていません"));
         guest.ask(ask, ANSWER)
     }
 }

@@ -1,4 +1,5 @@
 use malakt_core::Store;
+use malakt_words::{say, tell};
 use serde_json::Value;
 
 use crate::api::{self, Group};
@@ -62,13 +63,15 @@ pub fn judge(run: Run, call: Call) -> Verdict {
     let Call { name, args, .. } = call;
     let nobody = run.automatic || run.instructed;
     if run.read_only && !reads(name) && call.plugin_reads != Some(true) {
-        return Verdict::Refuse("毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください");
+        return Verdict::Refuse(say!("毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください"));
     }
     if run.automatic && !run.instructed && api::tool(Group::App, name).is_some() {
-        return Verdict::Refuse("アプリが自動で始めた実行からは、画面と設定は変えられません");
+        return Verdict::Refuse(say!(
+            "アプリが自動で始めた実行からは、画面と設定は変えられません"
+        ));
     }
     if call.borrows && (nobody || call.relayed) {
-        return Verdict::Refuse("ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください");
+        return Verdict::Refuse(say!("ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください"));
     }
     let asks = (asks(name, args) && call.plugin_reads != Some(true))
         || call.borrows
@@ -82,11 +85,11 @@ pub fn judge(run: Run, call: Call) -> Verdict {
     }
     if nobody {
         return Verdict::Refuse(if run.instructed {
-            "定期実行とルーティンからは、削除と取り込みはできません"
+            say!("定期実行とルーティンからは、削除と取り込みはできません")
         } else if run.caught {
-            "外部通知からの実行では、削除とコマンドの実行はできません"
+            say!("外部通知からの実行では、削除とコマンドの実行はできません")
         } else {
-            "定期チェックからは、タスクの削除とコマンドの実行はできません"
+            say!("定期チェックからは、タスクの削除とコマンドの実行はできません")
         });
     }
     if !call.borrows && (run.auto_run || call.always) {
@@ -104,42 +107,48 @@ pub fn question(store: &Store, name: &str, args: &Value, shell: &str) -> String 
         "delete_task" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
             match store.task(id) {
-                Ok(task) => format!("タスク「{}」を削除します。元に戻せません。", task.title),
-                Err(_) => format!("タスク（ID: {id}）を削除します。元に戻せません。"),
+                Ok(task) => say!(
+                    "タスク「{title}」を削除します。元に戻せません。",
+                    title = task.title
+                ),
+                Err(_) => say!("タスク（ID: {id}）を削除します。元に戻せません。", id),
             }
         }
         "delete_workspace" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
             match store.workspace(id) {
-                Ok(w) => format!(
-                    "ワークスペース「{}」を、サブワークスペースとタスクごと削除します。元に戻せません。",
-                    w.name
-                ),
-                Err(_) => format!("ワークスペース（ID: {id}）を削除します。元に戻せません。"),
+                Ok(w) => say!("ワークスペース「{name}」を、サブワークスペースとタスクごと削除します。元に戻せません。", name = w.name),
+                Err(_) => say!("ワークスペース（ID: {id}）を削除します。元に戻せません。", id),
             }
         }
         "delete_person" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
             match person_by_id(store, id) {
-                Ok(p) => format!("担当者「{}」を削除します。元に戻せません。", p.name),
-                Err(_) => format!("担当者（ID: {id}）を削除します。元に戻せません。"),
+                Ok(p) => say!(
+                    "担当者「{name}」を削除します。元に戻せません。",
+                    name = p.name
+                ),
+                Err(_) => say!("担当者（ID: {id}）を削除します。元に戻せません。", id),
             }
         }
         "delete_comment" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
             match store.comment(id) {
-                Ok(c) => format!(
-                    "コメント「{}」を削除します。元に戻せません。",
-                    short(&c.body, 40)
+                Ok(c) => say!(
+                    "コメント「{text}」を削除します。元に戻せません。",
+                    text = short(&c.body, 40)
                 ),
-                Err(_) => format!("コメント（ID: {id}）を削除します。元に戻せません。"),
+                Err(_) => say!("コメント（ID: {id}）を削除します。元に戻せません。", id),
             }
         }
         "delete_attachment" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
             match store.attachment(id) {
-                Ok(a) => format!("添付「{}」を削除します。元に戻せません。", a.name),
-                Err(_) => format!("添付（ID: {id}）を削除します。元に戻せません。"),
+                Ok(a) => say!(
+                    "添付「{name}」を削除します。元に戻せません。",
+                    name = a.name
+                ),
+                Err(_) => say!("添付（ID: {id}）を削除します。元に戻せません。", id),
             }
         }
         "revoke_tickets" => {
@@ -148,11 +157,8 @@ pub fn question(store: &Store, name: &str, args: &Value, shell: &str) -> String 
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             match store.task(id) {
-                Ok(t) => format!(
-                    "タスク「{}」の、使われていない完了チケットをすべて取り消します。元に戻せません。",
-                    t.title
-                ),
-                Err(_) => format!("タスク（ID: {id}）の完了チケットを取り消します。元に戻せません。"),
+                Ok(t) => say!("タスク「{title}」の、使われていない完了チケットをすべて取り消します。元に戻せません。", title = t.title),
+                Err(_) => say!("タスク（ID: {id}）の完了チケットを取り消します。元に戻せません。", id),
             }
         }
         RUN_SHELL => {
@@ -160,31 +166,37 @@ pub fn question(store: &Store, name: &str, args: &Value, shell: &str) -> String 
                 .get("command")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            format!("次のコマンドを {} で実行します。\n{command}", shell)
+            say!(
+                "次のコマンドを {shell} で実行します。\n{command}",
+                shell,
+                command
+            )
         }
         #[cfg(feature = "desktop")]
         RUN_AGENT => {
             let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
             let name =
                 crate::agent::Cli::from_key(text("agent")).map_or(text("agent"), |c| c.label());
-            let mut lines = format!("{name} に {} で次の作業を頼みます。", shell);
-            for (label, value) in [("フォルダー", text("dir")), ("オプション", text("options"))]
-            {
+            let mut lines = say!("{name} に {shell} で次の作業を頼みます。", shell, name);
+            for (label, value) in [
+                (say!("フォルダー"), text("dir")),
+                (say!("オプション"), text("options")),
+            ] {
                 if !value.trim().is_empty() {
                     lines.push_str(&format!("\n{label}: {}", value.trim()));
                 }
             }
             if !text("session_id").is_empty() {
-                lines.push_str("\n前の会話の続きです。");
+                lines.push_str(say!("\n前の会話の続きです。"));
             }
             format!("{lines}\n{}", text("prompt"))
         }
         #[cfg(feature = "desktop")]
         RUN_AGENTS => match crate::agent::jobs(args) {
             Ok(jobs) => {
-                let mut lines = format!(
-                    "{} 件の作業を、エージェントに {} で並列に頼みます。",
-                    jobs.len(),
+                let mut lines = say!(
+                    "{n} 件の作業を、エージェントに {shell} で並列に頼みます。",
+                    n = jobs.len(),
                     shell
                 );
                 for job in &jobs {
@@ -192,12 +204,12 @@ pub fn question(store: &Store, name: &str, args: &Value, shell: &str) -> String 
                 }
                 let new = jobs.iter().filter(|j| j.task_id.is_none()).count();
                 if new > 0 {
-                    lines.push_str(&format!("\nタスクを {new} 件作ります。"));
+                    lines.push_str(&say!("\nタスクを {new} 件作ります。", new));
                 }
-                lines.push_str("\n結果は、それぞれのタスクのコメントに書きます。");
+                lines.push_str(say!("\n結果は、それぞれのタスクのコメントに書きます。"));
                 lines
             }
-            Err(_) => "いくつかの作業を、エージェントに並列で頼みます。".to_owned(),
+            Err(_) => say!("いくつかの作業を、エージェントに並列で頼みます。").to_owned(),
         },
         other => app_question(other, args),
     }
@@ -206,38 +218,42 @@ pub fn question(store: &Store, name: &str, args: &Value, shell: &str) -> String 
 pub fn app_question(name: &str, args: &Value) -> String {
     let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
     match name {
-        "delete_theme" => format!("テーマ「{}」を削除します。元に戻せません。", arg("name")),
-        "import_data" => format!(
-            "{} を取り込みます。ID が同じタスクなどは、ファイルの中身で上書きされます。",
-            arg("path")
+        "delete_theme" => say!(
+            "テーマ「{name}」を削除します。元に戻せません。",
+            name = arg("name")
         ),
-        "export_data" => format!(
-            "{} を上書きします。",
-            export_path(args).map_or_else(|e| e, |p| p.display().to_string())
+        "import_data" => say!(
+            "{path} を取り込みます。ID が同じタスクなどは、ファイルの中身で上書きされます。",
+            path = arg("path")
+        ),
+        "export_data" => say!(
+            "{path} を上書きします。",
+            path = export_path(args).map_or_else(|e| e, |p| p.display().to_string())
         ),
         "set_ai_settings" => {
-            "オート実行をオンにします。オンの間、コマンドの実行と削除を確認なしで行います。".into()
+            say!("オート実行をオンにします。オンの間、コマンドの実行と削除を確認なしで行います。")
+                .into()
         }
         other if removes(other) => {
             let about = api::tools().iter().find(|t| t.name == other);
             let about = about.and_then(|t| t.description.split('。').next());
-            format!("{}。", about.unwrap_or(other))
+            say!("{what}。", what = tell(about.unwrap_or(other)))
         }
-        other => format!("{other} を実行します。"),
+        other => say!("{other} を実行します。", other),
     }
 }
 
 pub fn terminal_question(args: &Value, typed: &str, lent: Option<&str>) -> String {
     let lend = lent.map(|label| {
-        format!("ユーザーが開いたターミナル「{label}」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。")
+        say!("ユーザーが開いたターミナル「{label}」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。", label)
     });
     let command = args.get("command").and_then(Value::as_str);
     let does = match action(args) {
         "open" => Some(match command.filter(|c| !c.is_empty()) {
-            Some(command) => format!("ターミナルを開いて実行します: {command}"),
-            None => "ターミナルを開きます。".to_owned(),
+            Some(command) => say!("ターミナルを開いて実行します: {command}", command),
+            None => say!("ターミナルを開きます。").to_owned(),
         }),
-        "send" => Some(format!("ターミナルに入力します: {typed}")),
+        "send" => Some(say!("ターミナルに入力します: {typed}", typed)),
         _ => None,
     };
     lend.into_iter().chain(does).collect::<Vec<_>>().join("\n")
@@ -255,7 +271,7 @@ pub fn export_path(args: &Value) -> Result<std::path::PathBuf, String> {
         }
         _ => Ok(dirs::document_dir()
             .or_else(dirs::home_dir)
-            .ok_or("書き出す場所が決まりません。path を渡してください")?
+            .ok_or(say!("書き出す場所が決まりません。path を渡してください"))?
             .join(default_export_name())),
     }
 }
@@ -476,5 +492,22 @@ mod tests {
         let args = json!({"action": "send"});
         let lent = terminal_question(&args, "y9fz3wqd", Some("q7xk2mvp"));
         assert!(lent.contains("「q7xk2mvp」") && lent.ends_with("入力します: y9fz3wqd"));
+    }
+
+    #[test]
+    fn a_confirmation_is_told_in_the_language_of_the_screen() {
+        let args = json!({"name": "q7xk2mvp"});
+        let ask = |name| app_question(name, &args);
+        assert_eq!(ask("delete_ai_bot"), "AI bot を削除する。");
+        malakt_words::within(malakt_words::Lang::En, || {
+            assert_eq!(ask("delete_ai_bot"), "Delete an AI bot.");
+            assert_eq!(
+                ask("delete_theme"),
+                "Delete the theme \"q7xk2mvp\"? This can't be undone."
+            );
+            for tool in api::tools().iter().filter(|tool| removes(&tool.name)) {
+                assert!(ask(&tool.name).is_ascii(), "{}", tool.name);
+            }
+        });
     }
 }

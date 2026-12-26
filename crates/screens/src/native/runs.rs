@@ -2,6 +2,7 @@ use super::{lock, Store, Value, Values};
 use anyhow::{anyhow, Result};
 pub use malakt_ai::runs::{all, title};
 use malakt_ai::runs::{record, save};
+use malakt_words::say;
 use serde_json::json;
 
 fn named(s: &Store, ids: &[String]) -> Vec<Value> {
@@ -25,7 +26,7 @@ pub fn seen(s: &mut Store, id: &str) -> Result<Value> {
     let run = lock::write_while_unlocked(s, |s| {
         let mut runs = all(s)?;
         let run = runs.iter_mut().find(|run| run["id"] == id);
-        let run = run.ok_or_else(|| super::invalid("実行が見つかりません"))?;
+        let run = run.ok_or_else(|| super::invalid(say!("実行が見つかりません")))?;
         run["seen"] = json!(true);
         let run = run.clone();
         save(s, runs)?;
@@ -44,7 +45,10 @@ pub fn again(s: &mut Store, id: &str) -> Result<Value> {
             for task in run["tasks"].as_array().into_iter().flatten() {
                 let title = task["title"].as_str().unwrap_or_default();
                 if !s.retry_repeat_ai(task["id"].as_str().unwrap_or_default())? {
-                    return Err(anyhow!("「{title}」の AI への指示は、もう残っていません"));
+                    return Err(anyhow!(say!(
+                        "「{title}」の AI への指示は、もう残っていません",
+                        title
+                    )));
                 }
             }
         }

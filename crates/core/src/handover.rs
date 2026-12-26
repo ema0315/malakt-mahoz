@@ -1,3 +1,4 @@
+use malakt_words::mark;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -16,8 +17,9 @@ pub const ID: &str = "owner.id";
 pub const TERM: &str = "owner.term";
 pub const AWAY: &str = "owner.away";
 pub const PC: &str = "owner.pc";
-pub const OLDER: &str = "受け取る端末のアプリが古いので、移譲できません。アプリを更新してください";
-pub const BROKEN: &str = "届いたデータが元のデータと一致しません。もう一度移譲してください";
+pub const OLDER: &str =
+    mark!("受け取る端末のアプリが古いので、移譲できません。アプリを更新してください");
+pub const BROKEN: &str = mark!("届いたデータが元のデータと一致しません。もう一度移譲してください");
 
 pub(crate) const FILES: &str = "handover_files";
 const FILE: &str = "file:";

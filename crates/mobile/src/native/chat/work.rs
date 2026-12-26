@@ -6,6 +6,7 @@ use malakt_ai::fence;
 use malakt_ai::tools::{RUN_SHELL, SLACK_FETCH, TERMINAL};
 use malakt_core::{bots::AiBot, chats::files_shown, lock, now_ms, AgentRun, Store};
 use malakt_screens::native::pcs::{self, choice};
+use malakt_words::{mark, say, tell};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,8 +16,8 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_secs(25);
 const STEP: Duration = Duration::from_millis(150);
 const PACE: Duration = Duration::from_millis(100);
-pub(super) const SENT_ALREADY: &str = "この発言は送信済みです";
-pub(super) const REMOVED: &str = "この PC は登録されていません";
+pub(super) const SENT_ALREADY: &str = mark!("この発言は送信済みです");
+pub(super) const REMOVED: &str = mark!("この PC は登録されていません");
 const CALL: &str = "```malakt-tool";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -166,8 +167,8 @@ impl Work {
                 }),
         );
         rows.extend(self.later.iter().map(|one| {
-            let acts = [act("now", "zap", "止めて送信"), act("cancel", "x", "取り消す")];
-            let wait = json!({"icon": "clock", "text": "送信待ち", "acts": acts});
+            let acts = [act("now", "zap", say!("止めて送信")), act("cancel", "x", say!("取り消す"; "queue"))];
+            let wait = json!({"icon": "clock", "text": say!("送信待ち"), "acts": acts});
             json!({"kind": "me", "text": one.text, "mark": one.mark, "files": files_shown(&one.files), "wait": wait})
         }));
         rows
@@ -199,7 +200,7 @@ pub(super) fn steer(chat: &str, mark: &str, text: &str, files: &[Value]) -> bool
 pub(super) fn waits(chat: &str, mark: &str, act: &str) -> Result<bool> {
     change(chat, |work| {
         let at = work.later.iter().position(|one| one.mark == mark);
-        let at = at.filter(|_| work.goes(chat)).context(SENT_ALREADY)?;
+        let at = at.filter(|_| work.goes(chat)).context(tell(SENT_ALREADY))?;
         let chosen = work.later.remove(at);
         let now = act == "now";
         if now {
@@ -418,7 +419,7 @@ pub(crate) fn decide(chat: &str, ask: u64, answer: Answer) -> Result<()> {
         return done;
     }
     change(chat, |work| {
-        ensure!(work.asks["id"] == ask, "確認は終わっています");
+        ensure!(work.asks["id"] == ask, say!("確認は終わっています"));
         work.asks = Value::Null;
         work.answer = Some(answer);
         Ok(())
@@ -547,11 +548,11 @@ impl Runner {
         keep: &dyn Fn(Value),
     ) -> Result<String, String> {
         if !self.known(store) {
-            return Err(REMOVED.into());
+            return Err(tell(REMOVED).into());
         }
         let open = lock::allows_outside(&held(store), now_ms() / 1000);
         if !open.map_err(|why| why.to_string())? {
-            return Err("ロック中です".into());
+            return Err(say!("ロック中です").into());
         }
         let runs = held(&self.runs).clone();
         let caller = pc::Caller {
@@ -570,7 +571,7 @@ impl Runner {
         }
         let output = ran.map_err(|why| match known {
             true => why.to_string(),
-            false => REMOVED.to_owned(),
+            false => tell(REMOVED).to_owned(),
         })?;
         let output = match output {
             Value::String(text) => text,
@@ -647,7 +648,10 @@ fn command_words(args: &Value) -> String {
 fn told(name: &str, args: &Value) -> String {
     let text = |key: &str| Some(args[key].as_str()?.trim()).filter(|text| !text.is_empty());
     if name == RUN_SHELL {
-        return format!("コマンドを実行: {}", text("command").unwrap_or_default());
+        return say!(
+            "コマンドを実行: {command}",
+            command = text("command").unwrap_or_default()
+        );
     }
     if name == SLACK_FETCH {
         return malakt_ai::tools::summary(name, args);
@@ -655,8 +659,8 @@ fn told(name: &str, args: &Value) -> String {
     let id = args["id"].as_u64().unwrap_or_default() & u64::from(u32::MAX);
     match args["action"].as_str() {
         Some("open") => match text("command").or(text("name")).or(text("resume")) {
-            Some(what) => format!("ターミナルを開く: {what}"),
-            None => "ターミナルを開く".to_owned(),
+            Some(what) => say!("ターミナルを開く: {what}", what),
+            None => say!("ターミナルを開く"; "log").to_owned(),
         },
         Some("send") => {
             let keys = args["keys"].as_array().into_iter().flatten();
@@ -666,11 +670,11 @@ fn told(name: &str, args: &Value) -> String {
                 .into_iter()
                 .chain(keys)
                 .collect();
-            format!("ターミナル {id} に入力: {}", typed.join(" "))
+            say!("ターミナル {id} に入力: {text}", id, text = typed.join(" "))
         }
-        Some("read") => format!("ターミナル {id} を読む"),
-        Some("close") => format!("ターミナル {id} を閉じる"),
-        _ => "ターミナルの一覧を取得".to_owned(),
+        Some("read") => say!("ターミナル {id} を読む", id),
+        Some("close") => say!("ターミナル {id} を閉じる", id),
+        _ => say!("ターミナルの一覧を取得").to_owned(),
     }
 }
 

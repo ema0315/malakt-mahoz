@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::borrow::Borrow;
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,7 @@ pub const INDEX: &str = "ai.chats";
 pub const THREADS: &str = "ai.threads";
 pub const TITLE_CHARS: usize = 40;
 pub const PREVIEW_CHARS: usize = 80;
-pub const UNTITLED: &str = "新しいチャット";
+pub const UNTITLED: &str = mark!("新しいチャット");
 
 pub fn key(id: &str) -> String {
     format!("ai.chat.{id}")
@@ -217,7 +218,7 @@ pub fn rewritten<'a>(old: &str, text: &'a str) -> Option<&'a str> {
 }
 
 fn changed() -> Error {
-    Error::Invalid("会話が変わりました。開き直してください".into())
+    Error::Invalid(say!("会話が変わりました。開き直してください").into())
 }
 
 pub fn with_reactions<T>(item: &mut Value, change: impl FnOnce(&mut Vec<Reaction>) -> T) -> T {
@@ -306,7 +307,7 @@ pub fn title<T: Borrow<Value>>(items: impl IntoIterator<Item = T>) -> String {
             file = item["f"][0]["name"].as_str().map(str::to_owned);
         }
     }
-    file.map_or(UNTITLED.into(), |name| clip(&name, TITLE_CHARS))
+    file.map_or(tell(UNTITLED).into(), |name| clip(&name, TITLE_CHARS))
 }
 
 pub fn preview<T: Borrow<Value>>(items: impl DoubleEndedIterator<Item = T>) -> String {

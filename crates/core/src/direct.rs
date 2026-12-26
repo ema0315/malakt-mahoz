@@ -1,5 +1,6 @@
 use crate::artifact::markdown_html;
 use crate::{Error, Result};
+use malakt_words::say;
 use markdown::mdast::Node;
 use serde::{Deserialize, Serialize};
 
@@ -127,7 +128,7 @@ impl Written<'_> {
 
 pub fn rewritten(source: &str, pieces: &[Piece]) -> Result<String> {
     let blocks = blocks(source).ok_or_else(|| {
-        Error::Invalid("この Markdown は、ページの上では書き換えられません".into())
+        Error::Invalid(say!("この Markdown は、ページの上では書き換えられません").into())
     })?;
     let shown = blocks.iter().filter(|b| b.html.is_some());
     let same = shown
@@ -152,7 +153,8 @@ pub fn rewritten(source: &str, pieces: &[Piece]) -> Result<String> {
                     .position(|b| b.html.is_some() && b.start == *start && b.end == *end)
                     .ok_or_else(|| {
                         Error::Invalid(
-                            "ページの文が、今の Markdown と合いません。読み直してください".into(),
+                            say!("ページの文が、今の Markdown と合いません。読み直してください")
+                                .into(),
                         )
                     })?;
                 written.keep(found);

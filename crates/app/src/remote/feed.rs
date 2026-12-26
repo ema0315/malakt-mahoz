@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -16,9 +17,9 @@ use super::{held, Cmd, Note, Remote};
 
 const LASTS: Duration = Duration::from_millis(600);
 const CHECK: Duration = Duration::from_secs(3);
-const NOT_HELD: &str = "このスマホは持ち主ではありません";
+const NOT_HELD: &str = mark!("このスマホは持ち主ではありません");
 const PIECE: usize = 1024 * 1024;
-const AGAIN: &str = "はじめから送り直してください";
+const AGAIN: &str = mark!("はじめから送り直してください");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,15 +40,19 @@ pub struct Shown {
 impl Shown {
     pub fn told(&self, now: i64) -> String {
         let name = match self.signal {
-            Signal::Offline => "オフライン",
-            Signal::Online => "オンライン",
-            Signal::Updating => "更新中",
-            Signal::Synced => "同期完了",
+            Signal::Offline => say!("オフライン"),
+            Signal::Online => say!("オンライン"),
+            Signal::Updating => say!("更新中"),
+            Signal::Synced => say!("同期完了"),
         };
         let at = self
             .at
-            .map(|at| format!(" · 最終同期 {}", format_chat_time(at, now)));
-        let only = if self.edits { "" } else { " · 閲覧のみ" };
+            .map(|at| say!(" · 最終同期 {time}", time = format_chat_time(at, now)));
+        let only = if self.edits {
+            ""
+        } else {
+            say!(" · 閲覧のみ")
+        };
         format!("{name}{}{only}", at.unwrap_or_default())
     }
 }
@@ -155,7 +160,7 @@ impl Remote {
 
     fn keep_fed_at(&mut self, cx: &mut Context<Self>) {
         self.write(
-            "同期した時刻を保存でき",
+            say!("同期した時刻を保存できませんでした"),
             |s| s.set_setting(FED, Some(&now_ms().to_string())),
             cx,
         );
@@ -164,7 +169,7 @@ impl Remote {
     pub(super) fn lend(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.db.read(cx).store.lent().unwrap_or_default() != on {
             self.write(
-                "編集できる状態を切り替えられ",
+                say!("編集できる状態を切り替えられませんでした"),
                 |s| s.set_setting(LENT, on.then_some("1")),
                 cx,
             );
@@ -208,14 +213,14 @@ impl Remote {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if !self.feeds(line, cx) {
-            return Err(NOT_HELD.into());
+            return Err(tell(NOT_HELD).into());
         }
         let step = ask["step"].as_str().unwrap_or_default();
         if step != "begin" && self.feed.line != Some(line.id) {
-            return Err(AGAIN.into());
+            return Err(tell(AGAIN).into());
         }
         let path = self.db.read(cx).store.path().map(PathBuf::from);
-        let path = path.ok_or("PC のデータベースを開けません")?;
+        let path = path.ok_or(say!("PC のデータベースを開けません"))?;
         let (line, ask) = (line.clone(), ask.clone());
         match step {
             "begin" => {
@@ -234,7 +239,7 @@ impl Remote {
                 if let Some(why) = ask["refused"].as_str() {
                     self.feed.refused = true;
                     self.feed_moves(cx);
-                    self.fail(format!("スマホに保存できませんでした: {why}"), cx);
+                    self.fail(say!("スマホに保存できませんでした: {why}", why), cx);
                     line.answer(&ask, Ok(json!({})));
                     return Ok(());
                 }
@@ -259,7 +264,9 @@ impl Remote {
             "edit" => {
                 let at = ask["at"].as_u64().unwrap_or_default() as usize;
                 let batch = held(&self.feed.batch);
-                let piece = batch.get(at..batch.len().min(at + PIECE)).ok_or(AGAIN)?;
+                let piece = batch
+                    .get(at..batch.len().min(at + PIECE))
+                    .ok_or(tell(AGAIN))?;
                 line.answer(&ask, Ok(json!({"data": BASE64_STANDARD.encode(piece)})));
             }
             "piece" => {
@@ -268,7 +275,7 @@ impl Remote {
                 let data = ask["data"].as_str().unwrap_or_default();
                 let data = BASE64_STANDARD.decode(data).map_err(|e| e.to_string())?;
                 if ask["at"] != pieces.len() {
-                    return Err(AGAIN.into());
+                    return Err(tell(AGAIN).into());
                 }
                 pieces.extend(data);
                 line.answer(&ask, Ok(json!({"held": pieces.len()})));
@@ -286,7 +293,7 @@ impl Remote {
                 self.feed_rests(cx);
                 line.answer(&ask, Ok(json!({})));
             }
-            _ => return Err(AGAIN.into()),
+            _ => return Err(tell(AGAIN).into()),
         }
         Ok(())
     }

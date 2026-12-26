@@ -1,6 +1,7 @@
 use super::chat::services;
 use malakt_ai::seat::{seated, Offered, Wish};
 use malakt_ai::shelf::{is_set, shelve, Needs, Signs, UNSET};
+use malakt_words::{say, tell};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -21,16 +22,16 @@ impl Link {
         let provider = self.provider.as_deref();
         let account = self.endpoint == crate::account::RESPONSES_URL && !self.key;
         if self.model.trim().is_empty() {
-            return Some("モデルを選んでください");
+            return Some(say!("モデルを選んでください"));
         }
         if provider == Some(PLAN) || provider.is_none() && account {
-            return (!account).then_some("ChatGPT アカウントでサインインしてください");
+            return (!account).then_some(say!("ChatGPT アカウントでサインインしてください"));
         }
         if self.endpoint == services::AGENT {
             return None;
         }
         let address = services::address(provider.unwrap_or_default(), &self.endpoint);
-        address.is_none().then_some(services::UNKNOWN_ADDRESS)
+        address.is_none().then_some(tell(services::UNKNOWN_ADDRESS))
     }
 
     fn ready(&self, signed: bool) -> bool {
@@ -144,7 +145,7 @@ impl Judge {
                 let groups = shelve(services, |row| row.group.clone(), set).into_iter();
                 let groups = groups.map(|(name, rows)| {
                     let ids: Vec<_> = rows.into_iter().map(|row| row.id).collect();
-                    json!({"unset": name == UNSET, "name": name, "ids": ids})
+                    json!({"unset": name == malakt_words::tell(UNSET), "name": name, "ids": ids})
                 });
                 json!({ "groups": groups.collect::<Vec<_>>() })
             }

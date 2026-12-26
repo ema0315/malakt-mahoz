@@ -1195,7 +1195,10 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                     COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
                 )?
             };
-            let edit = custom(&HSTRING::from(crate::artifact::EDIT_LABEL), Event::EditPage)?;
+            let edit = custom(
+                &HSTRING::from(malakt_words::tell(crate::artifact::EDIT_LABEL)),
+                Event::EditPage,
+            )?;
             unsafe {
                 items.InsertValueAtIndex(0, &separator)?;
                 items.InsertValueAtIndex(0, &edit)?;
@@ -1422,7 +1425,7 @@ mod mac_menu {
             let edit = unsafe {
                 NSMenuItem::initWithTitle_action_keyEquivalent(
                     NSMenuItem::alloc(mtm),
-                    &NSString::from_str(crate::artifact::EDIT_LABEL),
+                    &NSString::from_str(malakt_words::tell(crate::artifact::EDIT_LABEL)),
                     Some(sel!(malaktEdit:)),
                     &NSString::from_str(""),
                 )
@@ -1489,7 +1492,11 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                 action.connect_activate(move |_, _| send(Event::EditPage));
                 menu.insert(&ContextMenuItem::new_separator(), 0);
                 menu.insert(
-                    &ContextMenuItem::from_gaction(&action, crate::artifact::EDIT_LABEL, None),
+                    &ContextMenuItem::from_gaction(
+                        &action,
+                        malakt_words::tell(crate::artifact::EDIT_LABEL),
+                        None,
+                    ),
                     0,
                 );
             }
@@ -2176,7 +2183,7 @@ fn open_view(
             .with_initialization_script_for_main_only(ZOOM_SCRIPT, false)
             .with_initialization_script_for_main_only(popup_script(), false)
             .with_initialization_script_for_main_only(key_script(), false)
-            .with_initialization_script_for_main_only(crate::artifact::DATA_SCRIPT, true)
+            .with_initialization_script_for_main_only(crate::artifact::data_script(), true)
             .with_initialization_script_for_main_only(
                 malakt_core::catch::page_script(crate::catch::browser_on()),
                 true,

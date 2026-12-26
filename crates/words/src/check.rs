@@ -273,7 +273,10 @@ fn every_japanese_text_on_the_screen_has_an_english_text() {
     let mut used = BTreeSet::new();
     for (file, all) in &sources {
         for said in all {
-            if said.translated() {
+            let whole = kept.get(&(file.as_str(), "*"));
+            if let Some(entry) = whole.filter(|_| file.ends_with(".json")) {
+                used.insert(*entry);
+            } else if said.translated() {
                 let has = english.contains_key(said.key().as_str());
                 if !has && !(file.ends_with(".json") && left.contains(file.as_str())) {
                     without.insert((file, said.key()));

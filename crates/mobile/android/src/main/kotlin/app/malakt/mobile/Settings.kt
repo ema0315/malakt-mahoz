@@ -71,7 +71,7 @@ fun Mobile.settings(section: String = "", about: String = "", fitting: String = 
     this.fitting = fitting
     val access = Access()
     val unsent = mutableStateMapOf<String, String>()
-    layers.dialog("設定", u(860), tall = true, bare = true) { layer ->
+    layers.dialog(tr("設定"), u(860), tall = true, bare = true) { layer ->
         CompositionLocalProvider(LocalAccess provides access, LocalUnsent provides unsent) { SettingsFrame(this@settings, section, about) { layers.close(layer) } }
     }
 }
@@ -124,9 +124,9 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
                 }
             }
             Column(Modifier.weight(1f).fillMaxHeight().leftLine()) {
-                Entry(find, { find = it }, Modifier.fillMaxWidth().padding(start = s(5), end = s(4), bottom = s(4)), "設定を検索", icon = "search", clear = true)
+                Entry(find, { find = it }, Modifier.fillMaxWidth().padding(start = s(5), end = s(4), bottom = s(4)), tr("設定を検索"), icon = "search", clear = true)
                 LazyColumn(Modifier.weight(1f).imePadding().fadingBar(scroll).testTag("settings"), scroll, PaddingValues(start = s(5), end = s(4), bottom = s(4))) {
-                    if (slots.isEmpty()) item { Quiet("見つかりません。", Modifier.padding(horizontal = s(1)), Size.SM) }
+                    if (slots.isEmpty()) item { Quiet(tr("見つかりません。"), Modifier.padding(horizontal = s(1)), Size.SM) }
                     put(slots)
                 }
             }
@@ -293,7 +293,7 @@ fun Mobile.put(row: JSONObject, value: Any?, then: (JSONObject) -> Unit = {}) {
 }
 
 @Composable
-fun Reset(run: () -> Unit) = Btn(icon = "rotate-ccw", fill = Fill.Ghost, size = Big.S, tip = "標準に戻す", run = run)
+fun Reset(run: () -> Unit) = Btn(icon = "rotate-ccw", fill = Fill.Ghost, size = Big.S, tip = tr("標準に戻す"), run = run)
 
 @Composable
 fun Plain(
@@ -382,7 +382,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "place" -> Kept(reset) { Opener(row.text("text"), "", "place", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickPlace(row) } }
         "workspace" -> Kept(reset) { Opener(row.text("text"), "", "workspace", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickSpace(row.text("name")) } }
         "except" -> Kept(reset) { Opener(row.text("text"), "", "except:$id", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickExcept(id) } }
-        "open" -> Plain("開く", when (id) { "NewWindow" -> "app-window"; "Pomodoro" -> "timer"; else -> "alarm-clock" }, tag = "open:$id") {
+        "open" -> Plain(tr("開く"), when (id) { "NewWindow" -> "app-window"; "Pomodoro" -> "timer"; else -> "alarm-clock" }, tag = "open:$id") {
             close()
             when (id) {
                 "NewWindow" -> m.addWindow()
@@ -390,7 +390,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
                 else -> m.window.go(Place("timer"))
             }
         }
-        "shortcuts" -> Plain("開く", "keyboard", tag = "open:$id") { m.keys() }
+        "shortcuts" -> Plain(tr("開く"), "keyboard", tag = "open:$id") { m.keys() }
         "alerts" -> AlertSetting(m, row)
         "update" -> UpdateSetting(m, row)
         "folder" -> FolderSetting(m)
@@ -400,7 +400,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "export" -> ExportSetting(m)
         "import" -> ImportSetting(m)
         "lock" -> LockSetting(m)
-        "lock_now" -> Plain("ロック", "lock", tag = "lock-now") { m.lock() }
+        "lock_now" -> Plain(tr("ロック"), "lock", tag = "lock-now") { m.lock() }
         "service", "custom", "server", "plan", "key", "model", "effort", "coordinator" -> AiSetting(m, seat, row)
         "github", "watch" -> OnlineSetting(m, row)
         "account" -> AccountSetting(m, row)
@@ -442,9 +442,9 @@ private fun Zoom(m: Mobile, row: JSONObject, reset: @Composable () -> Unit) {
     val more = choices.firstOrNull { it.optInt("id") > zoom }
     val step = { next: JSONObject? -> if (next != null) m.put(row, next.text("id")) }
     Kept(reset) {
-        Btn(icon = "minus", size = Big.S, tip = "縮小", enabled = less != null) { step(less) }
+        Btn(icon = "minus", size = Big.S, tip = tr("縮小"), enabled = less != null) { step(less) }
         Txt(at?.text("name") ?: "${row.text("value")}%", Modifier.widthIn(min = u(52)), mono = true, lines = 1, align = androidx.compose.ui.text.style.TextAlign.Center)
-        Btn(icon = "plus", size = Big.S, tip = "拡大", enabled = more != null) { step(more) }
+        Btn(icon = "plus", size = Big.S, tip = tr("拡大"), enabled = more != null) { step(more) }
     }
 }
 
@@ -468,7 +468,7 @@ private fun AreaSetting(m: Mobile, row: JSONObject) {
     val blur = LocalFocusManager.current
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
         Entry(text, { text = it }, Modifier.weight(1f).height(u(72)), row.text("hint"), row.text("name"), "area:${row.text("id")}", lines = 2, leave = save)
-        Btn(icon = "check", fill = Fill.Ghost, size = Big.S, tip = "保存", tag = "area-save:${row.text("id")}") {
+        Btn(icon = "check", fill = Fill.Ghost, size = Big.S, tip = tr("保存"), tag = "area-save:${row.text("id")}") {
             save()
             blur.clearFocus()
         }
@@ -478,7 +478,7 @@ private fun AreaSetting(m: Mobile, row: JSONObject) {
 @Composable
 private fun AlertSetting(m: Mobile, row: JSONObject) {
     val context = LocalContext.current
-    val ask = rememberLauncherForActivityResult(RequestPermission()) { if (it) m.schedule(true) else m.fail("通知が許可されていません") }
+    val ask = rememberLauncherForActivityResult(RequestPermission()) { if (it) m.schedule(true) else m.fail(tr("通知が許可されていません")) }
     OnOff(m.hasAlerts, row.text("name"), "switch:${row.text("id")}") { on ->
         val need = Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         if (on && need) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else m.schedule(on)
@@ -512,7 +512,7 @@ private fun FolderSetting(m: Mobile) {
         }
     }
     Line(gap = s(1)) {
-        Plain(kept.ifEmpty { null }?.let { Uri.parse(it).lastPathSegment?.substringAfterLast(':') } ?: "毎回選ぶ", "folder", Modifier.weight(1f, false), "download-folder", "保存先") { pick.launch(null) }
+        Plain(kept.ifEmpty { null }?.let { Uri.parse(it).lastPathSegment?.substringAfterLast(':') } ?: tr("毎回選ぶ"), "folder", Modifier.weight(1f, false), "download-folder", tr("保存先")) { pick.launch(null) }
         if (kept.isNotEmpty()) Reset {
             m.prefs.edit().remove(key).apply()
             kept = ""
@@ -545,8 +545,8 @@ private fun Dated(m: Mobile, text: String) {
 @Composable
 private fun EraseSetting(m: Mobile) {
     val context = LocalContext.current
-    Plain("消す", tag = "browser-erase") {
-        m.layers.confirm("ブラウザのデータを消す", "アプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。", "消す") {
+    Plain(tr("消す"), tag = "browser-erase") {
+        m.layers.confirm(tr("ブラウザのデータを消す"), tr("アプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。"), tr("消す")) {
             WebStorage.getInstance().deleteAllData()
             WebView(context).apply {
                 clearCache(true)
@@ -555,7 +555,7 @@ private fun EraseSetting(m: Mobile) {
                 destroy()
             }
             CookieManager.getInstance().apply { removeAllCookies { flush() } }
-            m.say("ブラウザのデータを消しました")
+            m.say(tr("ブラウザのデータを消しました"))
         }
     }
 }
@@ -563,9 +563,9 @@ private fun EraseSetting(m: Mobile) {
 @Composable
 private fun WipeSetting(m: Mobile, row: JSONObject) = Line(gap = s(2)) {
     Quiet(row.text("text"), size = Size.SM, lines = 1)
-    Plain("消す", tag = "wipe:${row.text("id")}") {
-        m.layers.confirm("PC のブラウザのデータを消す", "PC のアプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。", "消す") {
-            m.put(row, "") { m.say("ブラウザのデータを消しました") }
+    Plain(tr("消す"), tag = "wipe:${row.text("id")}") {
+        m.layers.confirm(tr("PC のブラウザのデータを消す"), tr("PC のアプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。"), tr("消す")) {
+            m.put(row, "") { m.say(tr("ブラウザのデータを消しました")) }
         }
     }
 }
@@ -573,20 +573,20 @@ private fun WipeSetting(m: Mobile, row: JSONObject) = Line(gap = s(2)) {
 @Composable
 private fun ExportSetting(m: Mobile) {
     val pick = rememberLauncherForActivityResult(CreateDocument("application/zip")) { if (it != null) m.export(it, native("export")) }
-    Plain("エクスポート", tag = "export") { pick.launch("malakt-mahoz-${LocalDate.now()}.zip") }
+    Plain(tr("エクスポート"), tag = "export") { pick.launch("malakt-mahoz-${LocalDate.now()}.zip") }
 }
 
 @Composable
 private fun ImportSetting(m: Mobile) {
     val pick = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) m.import(it) }
-    Plain("インポート", tag = "import") { pick.launch(arrayOf("*/*")) }
+    Plain(tr("インポート"), tag = "import") { pick.launch(arrayOf("*/*")) }
 }
 
 @Composable
 private fun LockSetting(m: Mobile) {
     val activity = LocalContext.current as Main
     Wrap(gap = s(1), end = true) {
-        Chip("なし", !m.lockEnabled, tag = "lock:off") { if (m.lockEnabled) activity.authenticate(false) }
-        Chip("パスキー", m.lockEnabled, tag = "lock:on") { if (!m.lockEnabled) activity.authenticate(true) }
+        Chip(tr("なし"), !m.lockEnabled, tag = "lock:off") { if (m.lockEnabled) activity.authenticate(false) }
+        Chip(tr("パスキー"), m.lockEnabled, tag = "lock:on") { if (!m.lockEnabled) activity.authenticate(true) }
     }
 }

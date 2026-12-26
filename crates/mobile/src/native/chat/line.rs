@@ -7,6 +7,7 @@ use malakt_ai::reply;
 use malakt_ai::talk::{Ask, ChatStream, Halt, Line, Step, Talk};
 use malakt_ai::usage::{asks_usage, Tokens};
 use malakt_ai::wire::{Media, Turn};
+use malakt_words::say;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::sync::mpsc;
@@ -20,14 +21,14 @@ pub(super) const LIMIT: u64 = 16 * 1024 * 1024;
 fn unsent(error: ureq::Error) -> String {
     match error {
         ureq::Error::Timeout(_) => {
-            "返事が時間内に届きませんでした。もう一度送ってください。".to_owned()
+            say!("返事が時間内に届きませんでした。もう一度送ってください。").to_owned()
         }
         ureq::Error::RedirectFailed | ureq::Error::TooManyRedirects => {
-            "サーバーの URL を確かめてください。".to_owned()
+            say!("サーバーの URL を確かめてください。").to_owned()
         }
-        error => format!(
-            "スマホからサーバーに接続できませんでした。{}。",
-            malakt_ai::reach::why(&error)
+        error => say!(
+            "スマホからサーバーに接続できませんでした。{why}。",
+            why = malakt_ai::reach::why(&error)
         ),
     }
 }
@@ -40,7 +41,7 @@ struct Heard<R> {
 impl<R: std::io::Read> std::io::Read for Heard<R> {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
         if self.turn.as_ref().is_some_and(|turn| !turn.going()) {
-            return Err(std::io::Error::other(STOPPED));
+            return Err(std::io::Error::other(malakt_words::tell(STOPPED)));
         }
         self.body.read(into)
     }
@@ -61,13 +62,13 @@ impl Post {
             .endpoint
             .url
             .parse::<ureq::http::Uri>()
-            .context("サーバーの URL を確かめてください")?;
+            .context(say!("サーバーの URL を確かめてください"))?;
         let scheme = uri.scheme_str();
         ensure!(
             (scheme == Some("https") || self.open && scheme == Some("http"))
                 && uri.authority().is_some_and(|a| !a.as_str().contains('@'))
                 && uri.query().is_none(),
-            "サーバーの URL を確かめてください"
+            say!("サーバーの URL を確かめてください")
         );
         Ok(())
     }
@@ -181,11 +182,11 @@ fn sent(
             Err(mpsc::RecvTimeoutError::Timeout)
                 if letter.turn.is_some_and(|turn| !turn.going()) =>
             {
-                return Err(STOPPED.to_owned())
+                return Err(malakt_words::tell(STOPPED).to_owned())
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err("返事を受け取れませんでした".to_owned())
+                return Err(say!("返事を受け取れませんでした").to_owned())
             }
         }
     }
@@ -341,7 +342,7 @@ impl Script {
         let messages = payload["messages"]
             .as_array()
             .filter(|messages| !messages.is_empty())
-            .context("会話を読めませんでした。会話を開き直してください")?;
+            .context(say!("会話を読めませんでした。会話を開き直してください"))?;
         let mut system = Vec::new();
         let mut turns = Vec::new();
         for message in messages {
@@ -394,7 +395,7 @@ pub(super) fn complete(
         values: v,
         model: payload["model"]
             .as_str()
-            .context("モデルを選択してください")?,
+            .context(say!("モデルを選択してください"))?,
         effort: effort(payload),
         turns: &script.turns,
     };
@@ -446,11 +447,11 @@ fn heard(
     };
     match Talk::new(script.turns.clone()).round(&ask, line, &tell) {
         Ok(_) => {}
-        Err(Halt::Stopped) => bail!(STOPPED),
+        Err(Halt::Stopped) => bail!(malakt_words::tell(STOPPED)),
         Err(Halt::Failed(why)) => bail!(malakt_ai::brief(&why).to_owned()),
     }
     let text = said.take();
-    ensure!(!text.trim().is_empty(), NO_TEXT);
+    ensure!(!text.trim().is_empty(), malakt_words::tell(NO_TEXT));
     Ok(text)
 }
 

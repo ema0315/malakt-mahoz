@@ -210,7 +210,11 @@ impl Terms {
         }
         let keys = keys(cx);
         let saved = keys
-            .write(&password_name(id), PASSWORD_WHAT, password)
+            .write(
+                &password_name(id),
+                malakt_words::tell(PASSWORD_WHAT),
+                password,
+            )
             .and_then(|()| {
                 self.db
                     .update(cx, |db, _| db.store.add_client_cert(Some(id), name, path))
@@ -231,7 +235,7 @@ impl Terms {
             .db
             .update(cx, |db, _| db.store.remove_client_cert(id))
             .map_err(|e| say!("証明書を外せませんでした: {e}", e))
-            .and_then(|()| keys(cx).remove(&password_name(id), PASSWORD_WHAT));
+            .and_then(|()| keys(cx).remove(&password_name(id), malakt_words::tell(PASSWORD_WHAT)));
         self.net.error = removed.err();
         self.reload_net(cx);
         cx.notify();
@@ -264,7 +268,7 @@ impl Terms {
             let identity = cert
                 .map(|cert| {
                     let password = keys
-                        .read(&password_name(&cert.id), PASSWORD_WHAT)?
+                        .read(&password_name(&cert.id), malakt_words::tell(PASSWORD_WHAT))?
                         .unwrap_or_default();
                     read_identity(&cert.path, &password).map(|i| i.cert)
                 })

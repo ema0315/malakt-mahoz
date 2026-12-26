@@ -3,6 +3,7 @@ use malakt_core::{
     estimate::elapsed_label,
     timing::{self, Bar, Period, Stats, Survey},
 };
+use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -31,23 +32,24 @@ fn tiles(s: &Stats) -> Value {
     let estimated = s.estimated > 0;
     json!([
         [
-            tile("完了", format!("{} 件", s.done), None),
-            tile("平均", label(s.mean_ms), None),
-            tile("中央値", label(s.median_ms), None),
+            tile(say!("完了"), say!("{n} 件"; "stats", n = s.done), None),
+            tile(say!("平均"), label(s.mean_ms), None),
+            tile(say!("中央値"), label(s.median_ms), None),
             tile(
-                "合計",
+                say!("合計"),
                 label((s.done > 0).then_some(s.total_ms)),
-                s.longest_ms.map(|l| format!("最長 {}", elapsed_label(l))),
+                s.longest_ms
+                    .map(|l| say!("最長 {time}", time = elapsed_label(l))),
             )
         ],
         [
             tile(
-                "予想工数に収まった",
+                say!("予想工数に収まった"),
                 percent(s.within_percent()),
-                estimated.then(|| format!("{} / {} 件", s.within, s.estimated)),
+                estimated.then(|| say!("{part} / {n} 件", part = s.within, n = s.estimated)),
             ),
             tile(
-                "予想工数に対する所要時間",
+                say!("予想工数に対する所要時間"),
                 percent(s.actual_percent()),
                 estimated.then(|| format!(
                     "{} / {}",
@@ -56,13 +58,13 @@ fn tiles(s: &Stats) -> Value {
                 )),
             ),
             tile(
-                "未完了の予想工数",
+                say!("未完了の予想工数"),
                 label((s.open_estimated > 0).then_some(s.open_estimate_ms)),
-                Some(format!("{} / {} 件", s.open_estimated, s.open)),
+                Some(say!("{part} / {n} 件", part = s.open_estimated, n = s.open)),
             ),
             tile(
-                "予想工数を超えて進行中",
-                format!("{} 件", s.open_over),
+                say!("予想工数を超えて進行中"),
+                say!("{n} 件"; "stats", n = s.open_over),
                 None
             )
         ]
@@ -72,7 +74,7 @@ fn tiles(s: &Stats) -> Value {
 fn chart(name: &str, bars: &[Bar]) -> Value {
     let most = bars.iter().map(Bar::total).max().unwrap_or(0);
     json!({
-        "name":name,"most":most,"mostLabel":format!("最大 {most} 件"),
+        "name":name,"most":most,"mostLabel":say!("最大 {n} 件", n = most),
         "bars":bars
             .iter()
             .map(|bar| json!({
@@ -83,7 +85,13 @@ fn chart(name: &str, bars: &[Bar]) -> Value {
 }
 
 fn table(name: &str, rows: &[(String, Stats)]) -> Value {
-    let mut lines = vec![json!([name, "完了", "平均", "中央値", "予想内"])];
+    let mut lines = vec![json!([
+        name,
+        say!("完了"),
+        say!("平均"),
+        say!("中央値"),
+        say!("予想内")
+    ])];
     lines.extend(rows.iter().map(|(name, s)| {
         json!([
             name,
@@ -121,8 +129,8 @@ pub fn stats(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
     let own = scope.and_then(|id| timing::workspace_basis(&ctx.workspaces, id));
     let mut out = json!({
         "title":match scope {
-            Some(id) => format!("「{}」の統計", ctx.space_name(Some(id))),
-            None => "すべてのタスクの統計".into(),
+            Some(id) => say!("「{name}」の統計", name = ctx.space_name(Some(id))),
+            None => say!("すべてのタスクの統計").into(),
         },
         "periods":Period::ALL.map(|p| json!({
             "name":p.label(),"on":p == period,"set":{"period":p.key()}
@@ -136,22 +144,22 @@ pub fn stats(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
     });
     if report.total.done > 0 {
         out["legend"] = json!([
-            {"name":"予想工数に収まった","tone":"success"},
-            {"name":"予想工数を超えた","tone":"danger"},
-            {"name":"予想工数なし","tone":"muted"}
+            {"name":say!("予想工数に収まった"),"tone":"success"},
+            {"name":say!("予想工数を超えた"),"tone":"danger"},
+            {"name":say!("予想工数なし"),"tone":"muted"}
         ]);
         out["charts"] = json!([
-            chart("終わった数の推移", &report.charts.trend),
-            chart("所要時間の分布", &report.charts.spread),
-            chart("予想工数との比", &report.charts.ratio)
+            chart(say!("終わった数の推移"), &report.charts.trend),
+            chart(say!("所要時間の分布"), &report.charts.spread),
+            chart(say!("予想工数との比"), &report.charts.ratio)
         ]);
     }
     let mut tables = Vec::new();
     if !report.people.is_empty() {
-        tables.push(table("担当", &report.people));
+        tables.push(table(say!("担当"), &report.people));
     }
     if !report.groups.is_empty() {
-        tables.push(table("ワークスペース", &report.groups));
+        tables.push(table(say!("ワークスペース"), &report.groups));
     }
     out["tables"] = json!(tables);
     Ok(out)

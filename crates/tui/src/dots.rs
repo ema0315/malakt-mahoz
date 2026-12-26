@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use malakt_core::bots::AiBot;
@@ -27,9 +28,9 @@ impl Grain {
 
     pub fn label(self) -> &'static str {
         match self {
-            Grain::Half => "粗い",
-            Grain::Quarter => "ふつう",
-            Grain::Sixth => "細かい",
+            Grain::Half => say!("粗い"),
+            Grain::Quarter => say!("ふつう"),
+            Grain::Sixth => say!("細かい"),
         }
     }
 

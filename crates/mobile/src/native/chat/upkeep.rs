@@ -8,6 +8,7 @@ use anyhow::{anyhow, ensure};
 use malakt_ai::check::wait;
 use malakt_ai::upkeep::{self, Linked, Missed};
 use malakt_core::{settings, TaskDraft};
+use malakt_words::say;
 use serde_json::{json, Value};
 
 pub(super) const BEGUN: &str = "begun";
@@ -19,9 +20,9 @@ fn read(s: &Store, link: &Linked, v: &Values) -> Result<String, String> {
         Linked::GitHub(link) if gh::connected(s, v).map_err(|why| why.to_string())? => {
             let told = gh::run(s, &link.view_args(), "", v).map_err(|why| why.to_string())?;
             match told.code {
-                0 if told.output.trim().is_empty() => Err("gh の出力が空でした".into()),
+                0 if told.output.trim().is_empty() => Err(say!("gh の出力が空でした").into()),
                 0 => Ok(told.output),
-                _ => Err(malakt_ai::fault("gh が失敗しました。", told.output)),
+                _ => Err(malakt_ai::fault(say!("gh が失敗しました。"), told.output)),
             }
         }
         Linked::GitHub(link) => {
@@ -32,7 +33,10 @@ fn read(s: &Store, link: &Linked, v: &Values) -> Result<String, String> {
         Linked::Forge(link) => {
             let urls = link.public_requests();
             if urls.is_empty() {
-                return Err(format!("{} は API を直接読めません", link.service.name()));
+                return Err(say!(
+                    "{service} は API を直接読めません",
+                    service = link.service.name()
+                ));
             }
             let bodies = urls.iter().map(|url| jobs::public(url, "application/json"));
             Ok(link.format_responses(&bodies.collect::<Result<Vec<_>, _>>()?))
@@ -71,7 +75,7 @@ fn edit_task(
         true => (settings::TRACK, "track", upkeep::TRACK_PLACE),
         false => (settings::ARRANGE, "arrange", upkeep::ARRANGE_PLACE),
     };
-    ensure!(switched(s, row)?, "自動処理を有効にしてください");
+    ensure!(switched(s, row)?, say!("自動処理を有効にしてください"));
     jobs::validate(v)?;
     let task = s.task(id)?;
     let bot = s.main_ai_bot()?;

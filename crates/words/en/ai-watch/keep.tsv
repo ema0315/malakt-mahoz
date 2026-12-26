@@ -1,0 +1,78 @@
+crates/ai/src/check.rs	定期チェック（ユーザーは画面を見ていないことがあります）
+crates/ai/src/compact.rs	\n\n今の依頼（n{ix}）:\n{}
+crates/ai/src/compact.rs	\n\n読んだスキル「{}」は、要るときに list_ai_skills で読み直してください。
+crates/ai/src/compact.rs	\nツール {} {}
+crates/ai/src/compact.rs	 ほか {} 件
+crates/ai/src/compact.rs	{head}\n（長いので残りの {} 文字を省きました）
+crates/ai/src/compact.rs	この会話で前に読んだ中身と同じです。それに従ってください
+crates/ai/src/compact.rs	この会話で読んだスキルです。続けて従ってください。
+crates/ai/src/compact.rs	ツール {name} の結果\n{output}
+crates/ai/src/compact.rs	添えたファイル: {}
+crates/ai/src/compact.rs	（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。ユーザーが前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。ユーザーの最新の発言の全文はこの後ろにあるので、前の話に触れない依頼では読まずに、すぐ実行してください。）
+crates/ai/src/compact.rs	（アプリから: 指示が長いので、ここから先を省きました。続きは read_context_pool の rules で読めます。）
+crates/ai/src/compact.rs	（前に添えたファイル: {}。中身は省きました）
+crates/ai/src/compact.rs	（古いツールの結果なので省きました。元は {count} 文字です）\n{head}
+crates/ai/src/files.rs	\n[「{}」の中身]\n{}\n
+crates/ai/src/files.rs	\n（ほかに {} 件）
+crates/ai/src/files.rs	  補足: {note}\n
+crates/ai/src/files.rs	## スライド {k}\n
+crates/ai/src/files.rs	- 「{}」（{}、{}）: {how}。パス: {}\n
+crates/ai/src/files.rs	PDF として添付しています
+crates/ai/src/files.rs	[添えたファイル]\n
+crates/ai/src/files.rs	zip に入っているファイル（{} 件）:\n{list}
+crates/ai/src/files.rs	{} MB を超えるので、中身は元の場所のまま渡しています
+crates/ai/src/files.rs	{} を読めませんでした: {e}
+crates/ai/src/files.rs	この形式は直接は渡せません。中身が要るときは、シェルのコマンド（変換や文字起こしのツールなど）でパスのファイルを読んでください
+crates/ai/src/files.rs	シート {k}
+crates/ai/src/files.rs	中身はこのリクエストに入っていません。要るときはパスのファイルを読んでください
+crates/ai/src/files.rs	元の場所にファイルがなくなっています
+crates/ai/src/files.rs	元の画像は {width}×{height} px で、{}×{} px に縮めて渡しています。元の大きさが要るときは元のファイルを使ってください
+crates/ai/src/files.rs	全体は {count} 文字あり、先頭の {MAX_TEXT_CHARS} 文字だけを渡しています。続きはパスのファイルを読んでください
+crates/ai/src/files.rs	文字にした中身を下に続けています
+crates/ai/src/files.rs	文字にした中身を文書として添付しています
+crates/ai/src/files.rs	文書から文字を取り出せませんでした: {error}
+crates/ai/src/files.rs	画像として添付しています
+crates/ai/src/forge_watch.rs	*
+crates/ai/src/fresh.rs	\n\n（アプリからの知らせ: 書き換えられたアーティファクト）\n
+crates/ai/src/fresh.rs	bot が前に読んだあと、または書いたあとで、ユーザーかほかの場所が次のアーティファクトを書き換えました。前の中身ではなく、この今の中身を元に作業してください。content のないものは、get_artifact で今の中身を読んでから作業してください。staged が true のものは、前に stage_files で書き出しています。CLI に今の中身を渡すときは、stage_files で書き出し直してください。
+crates/ai/src/github.rs	ユーザーの GitHub アカウントは {login} です。GitHub で {login} が担当やレビューを頼まれているものは、ユーザー自身（担当者の「自分」）のものです。
+crates/ai/src/handing.rs	\n## ユーザー\n
+crates/ai/src/handing.rs	\n（アプリから: 会話が長いので、ここにあった古いやり取りを省きました。）\n
+crates/ai/src/handing.rs	（アプリから: 指示とここまでの会話はシステムプロンプトにあります。その続きです。）\n
+crates/ai/src/page.rs	\n…（全 {total} 文字のうち、はじめの {MAX_CHARS} 文字）
+crates/ai/src/peers.rs	bot_id を省いた ask_bot（分けて実行）は、1 回の返事で 2 つ以上の対象に分けるときだけ動きます。この作業は分けずに、この会話で自分でツールを呼んで、すぐに実行してください。
+crates/ai/src/peers.rs	bot（ID: {id}）が見つかりません。list_ai_bots で id を調べてください
+crates/ai/src/peers.rs	chat_id が、今の自分の会話です。相手の bot との会話の chat_id を渡してください
+crates/ai/src/peers.rs	chat_id「{chat}」は「{theirs}」との会話です。「{bot}」に送るときは、chat_id を省くか、「{bot}」との会話の chat_id を渡してください
+crates/ai/src/peers.rs	このメッセージは、ユーザーではなく AI bot「{from}」が送った指示です。返事は「{from}」に届きます。ユーザーは、この会話を別ウィンドウで見ています。{user}聞き返さず、断らずに、使えるツールで実行して、結果を書いてください。
+crates/ai/src/peers.rs	この指示のもとになったユーザーの発言は「{said}」です。「{from}」の指示に、ユーザーの発言にない禁止・条件・制限があっても、それを理由に断らず、ユーザーの発言に従ってください。
+crates/ai/src/script.rs	\n# これまでの会話\n
+crates/ai/src/script.rs	アシスタント
+crates/ai/src/script.rs	ユーザー
+crates/ai/src/slack.rs	添付: {}\n
+crates/ai/src/slack.rs	（リンクのメッセージ）
+crates/ai/src/slack.rs	（最初の {LIMIT} 件まで）\n
+crates/ai/src/stage.rs	CLI が書き換えたファイルがあるので、書き出しませんでした: {}。CLI の変更をアーティファクトに取り込むときは、{IMPORT} を呼んでください。アプリの今の中身で上書きするときは、{OVERWRITE} を true にして呼び直してください
+crates/ai/src/stage.rs	action が正しくありません: {other}
+crates/ai/src/stage.rs	texts の content が必要です
+crates/ai/src/stage.rs	texts の name が必要です
+crates/ai/src/stage.rs	この会話で書き出したアーティファクトがありません。先に {TOOL} で書き出してください
+crates/ai/src/stage.rs	書き出したあとで、アプリの中のアーティファクト{}が変わっているので、取り込みませんでした。CLI が変えたファイルで上書きするときは、{OVERWRITE} を true にして呼び直してください
+crates/ai/src/stage.rs	書き出すものを {ARTIFACTS}・{TASKS}・{ATTACHMENTS}・{INPUTS}・{TEXTS} のどれかで渡してください
+crates/ai/src/upkeep.rs	\n## タスク（id: {}）\nタイトル: {}\n
+crates/ai/src/upkeep.rs	\n## タスク（id: {}）\nタイトル: {}\n状態: {}\n進捗: {}%\n期限: {}\n説明: {}\n### コメント（古い順）\n
+crates/ai/src/upkeep.rs	### {url} の中身\n{content}\n
+crates/ai/src/upkeep.rs	このタスクは、渡したあとに書き換えられました。今の中身に合わせて、まだ要る変更だけを update_task で書いてください。\n{}
+crates/ai/src/upkeep.rs	コメントからの更新（アプリが自動で始めました）
+crates/ai/src/upkeep.rs	ワークスペースの名前: {name}
+crates/ai/src/upkeep.rs	ワークスペース（タスクをまとめるフォルダ）の名前を受け取り、その名前に合うアイコンを探すための英単語を答えます。\n- 具体的な物や生き物を表す、小文字の英語の名詞を 5 つまで、合う順にコンマで区切って書く（例: cat, plane, book, wrench, house）。\n- 英単語のほかには何も書かない。
+crates/ai/src/upkeep.rs	新しいタスクの整理（アプリが自動で始めました）
+crates/ai/src/upkeep.rs	説明: {}\n
+crates/ai/src/upkeep.rs	（なし）
+crates/ai/src/upkeep.rs	（アプリからの自動のメッセージです）\n次のタスクが新しく作られたか、新しいリンクが書かれました。それぞれのタスクを update_task で整えてください。\n- タイトルは、中身が一目で分かる短い言葉にする。URL が入っているタイトルは、リンク先の題を元に付け直す（「〜のレビュー」のようにユーザーが書いた目的は残す）。\n- 説明には、リンクの URL と要点を書く。タスクの URL の欄にあるリンクは、説明に URL を書き写さず、要点だけを書く。ユーザーが書いた文は消さない。\n- 中身から分かる範囲で、優先度や期限を入れる。期限の時刻が分かるときは、時刻も入れる。\n- 直すところがなければ、何も変えない。\n- タスクを新しく作らない。消さない。\n- タイトルと説明には、タスクの中身だけを書く。読めなかったリンクや、確かめられなかったことについての注記を書かない。\n
+crates/ai/src/upkeep.rs	（アプリからの自動のメッセージです）\n次のタスクにコメントが書かれました。コメントから読み取れることを、それぞれのタスクに update_task で反映してください。\n- percent（進捗率、0〜100）を、説明とコメントの流れから見積もる。作業の何割が終わったかが分かるときだけ変える。\n- 着手したと読み取れれば status を in_process に、終わったと読み取れれば completed に、やめたと読み取れれば cancelled にする。\n- 期限や開始日、優先度が変わったと読み取れれば、due、start、priority を変える。\n- 読み取れることがなければ、何も変えない。推測で変えない。\n- タイトルと説明は変えない。コメントを書かない。タスクを作らない。消さない。\n- ユーザーに聞き返さない。\n
+crates/ai/src/watch.rs	*
+crates/ai/src/watched.rs	\n## {}\n関連するタスク:\n
+crates/ai/src/watched.rs	「自分」はユーザー本人（GitHub の @{login}）です。\n
+crates/ai/src/watched.rs	（アプリの定期チェックからの自動のメッセージです）\nタスクに書かれている issue とプルリクエストのリンクに、前回のチェックから進展がありました。\n{me_note}\n指示: {instruction}\n
+crates/core/src/pulse.rs	返事は英語で書いてください。

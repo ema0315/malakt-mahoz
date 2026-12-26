@@ -34,19 +34,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import org.json.JSONObject
 
-private val titles = mapOf("rule" to "スキル", "routine" to "ルーティン", "schedule" to "定時タスク", "catch" to "ルール")
+private val titles get() = mapOf("rule" to tr("スキル", "all"), "routine" to tr("ルーティン", "all"), "schedule" to tr("定時タスク", "all"), "catch" to tr("ルール", "all"))
 
 fun Mobile.automation(kind: String, workspace: String) {
     val m = this
     val name = space(workspace)?.text("name").orEmpty()
     val title = titles.getValue(kind)
-    layers.dialog(if (name.isEmpty()) title else "「$name」の$title", u(560)) {
+    layers.dialog(if (name.isEmpty()) title else tr("「{name}」の{title}", "name" to name, "title" to title), u(560)) {
         Box(Modifier.padding(bottom = s(1))) { Automation(m, kind, workspace, false) }
     }
 }
 
 fun Mobile.drop(kind: String, id: String, name: String) = act("drop", "kind" to kind, "id" to id) { done ->
-    if (done.text("notice").isEmpty()) say("「$name」を削除しました。") { undo() }
+    if (done.text("notice").isEmpty()) say(tr("「{name}」を削除しました。", "name" to name)) { undo() }
 }
 
 @Composable
@@ -210,7 +210,7 @@ fun Automation(m: Mobile, kind: String, workspace: String, picker: Boolean) {
     Stack(Modifier.fillMaxWidth()) {
         Line(Modifier.fillMaxWidth(), s(1)) {
             Box(Modifier.weight(1f)) {
-                if (picker && chosen.length() > 0) Central(chosen.text("name"), Modifier.widthIn(max = CONTROL).fillMaxWidth(), "$kind-scope", "ワークスペース") { at ->
+                if (picker && chosen.length() > 0) Central(chosen.text("name"), Modifier.widthIn(max = CONTROL).fillMaxWidth(), "$kind-scope", tr("ワークスペース")) { at ->
                     m.setMenu(at, chosen.rows("menu")) {
                         blur.clearFocus()
                         open = ""
@@ -243,7 +243,7 @@ private fun Lost(m: Mobile, row: JSONObject, first: Boolean) = Row(
 ) {
     Icon("trash", size = rem(.875f), tint = C.mutedText)
     Quiet(row.text("name"), Modifier.weight(1f), Size.SM, lines = 1)
-    Btn(icon = "rotate-ccw", fill = Fill.Ghost, size = Big.XS, tip = "戻す", tag = "restore:${row.text("name")}") { m.act(row.obj("act")) }
+    Btn(icon = "rotate-ccw", fill = Fill.Ghost, size = Big.XS, tip = tr("戻す"), tag = "restore:${row.text("name")}") { m.act(row.obj("act")) }
 }
 
 @Composable
@@ -268,13 +268,13 @@ private fun AutoRow(m: Mobile, kind: String, row: JSONObject, workspace: String,
             more = true, place = { m.setMenu(it, state.rows("menu")) {} },
         ) {}
         if (row.optBoolean("run")) {
-            if (m.talks.values.any { it.running && it.routine == id }) Shimmer("実行中")
-            else Btn(icon = "play", fill = Fill.Ghost, size = Big.XS, tip = "今すぐ実行", tag = "routine-run:$id") {
+            if (m.talks.values.any { it.running && it.routine == id }) Shimmer(tr("実行中"))
+            else Btn(icon = "play", fill = Fill.Ghost, size = Big.XS, tip = tr("今すぐ実行"), tag = "routine-run:$id") {
                 blur.clearFocus()
                 m.runRoutine(row.text("bot"), id, workspace)
             }
         }
-        if (open && !fixed) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "削除", tag = "$kind-delete:$id") { m.drop(kind, id, row.text("name")) }
+        if (open && !fixed) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("削除"), tag = "$kind-delete:$id") { m.drop(kind, id, row.text("name")) }
         else Spacer(Modifier.size(rem(1.25f)))
     }, if (kind == "rule") 0.dp else s(1)) {
         Stack(Modifier.fillMaxWidth()) {
@@ -300,7 +300,7 @@ private fun AutoControl(m: Mobile, row: JSONObject, tag: String, tall: Boolean) 
             for (role in row.rows("roles")) Line {
                 Txt(role.text("name"), Modifier.weight(1f, false), lines = 1)
                 Btn(
-                    role.text("text"), "users", fill = Fill.Ghost, size = Big.XS, tip = "${role.text("name")} の役", tag = "$tag-role:${role.text("name")}",
+                    role.text("text"), "users", fill = Fill.Ghost, size = Big.XS, tip = tr("{name} の役", "name" to role.text("name")), tag = "$tag-role:${role.text("name")}",
                     more = true, place = { m.setMenu(it, role.rows("menu")) {} },
                 ) {}
             }
@@ -316,7 +316,7 @@ private fun AutoControl(m: Mobile, row: JSONObject, tag: String, tall: Boolean) 
             ) {
                 Icon(url.text("icon"), size = rem(.875f))
                 Txt(url.text("text"), Modifier.weight(1f, false), lines = 1)
-                RemoveX("URL を外す", "$tag-remove:${url.text("id")}") { drop(url.text("id")) }
+                RemoveX(tr("URL を外す"), "$tag-remove:${url.text("id")}") { drop(url.text("id")) }
             }
             Adding(m, row, tag, Modifier.width(u(220)))
         }
@@ -327,7 +327,7 @@ private fun AutoControl(m: Mobile, row: JSONObject, tag: String, tall: Boolean) 
                 Arrangement.spacedBy(s(.5f)), Alignment.CenterVertically,
             ) {
                 Txt(label.text("text"), color = C.secondaryText, lines = 1)
-                RemoveX("ラベル「${label.text("text")}」を外す", "$tag-remove:${label.text("id")}") { drop(label.text("id")) }
+                RemoveX(tr("ラベル「{name}」を外す", "name" to label.text("text")), "$tag-remove:${label.text("id")}") { drop(label.text("id")) }
             }
             row.optJSONObject("reset")?.let { Btn(it.text("name"), fill = Fill.Ghost, size = Big.XS, tag = "$tag-reset") { m.act(it.obj("act")) } }
             Adding(m, row, tag, Modifier.width(u(168)))
@@ -338,7 +338,7 @@ private fun AutoControl(m: Mobile, row: JSONObject, tag: String, tall: Boolean) 
                 Line(Modifier.fillMaxWidth()) {
                     Icon("circle", size = rem(.875f), tint = C.mutedText)
                     Txt(task.text("text"), Modifier.weight(1f), lines = 1)
-                    RemoveX("サブタスク「${task.text("text")}」を外す", "$tag-remove:$index") { drop(index) }
+                    RemoveX(tr("サブタスク「{name}」を外す", "name" to task.text("text")), "$tag-remove:$index") { drop(index) }
                 }
             }
             Adding(m, row, tag, Modifier.fillMaxWidth())
@@ -385,10 +385,10 @@ private fun Kept(m: Mobile, row: JSONObject, tag: String) {
         for (file in row.rows("rows")) Line(Modifier.fillMaxWidth()) {
             Txt(file.text("text"), Modifier.weight(1f), lines = 1)
             Quiet(file.text("size"), lines = 1)
-            Btn("外す", fill = Fill.Ghost, size = Big.XS, tip = "「${file.text("text")}」を外す", tag = "$tag-remove:${file.text("id")}") {
+            Btn(tr("外す"), fill = Fill.Ghost, size = Big.XS, tip = tr("「{name}」を外す", "name" to file.text("text")), tag = "$tag-remove:${file.text("id")}") {
                 m.detach(file.text("id"), schedule, true)
             }
         }
-        Btn("ファイルを添付", "paperclip", fill = Fill.Ghost, size = Big.XS, tag = "$tag-add") { pick.launch(arrayOf("*/*")) }
+        Btn(tr("ファイルを添付"), "paperclip", fill = Fill.Ghost, size = Big.XS, tag = "$tag-add") { pick.launch(arrayOf("*/*")) }
     }
 }
