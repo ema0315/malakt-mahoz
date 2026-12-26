@@ -323,6 +323,9 @@ final class FingerTest: XCTestCase {
         guard wait("long chat", 120, { thing("list-search").exists && dock.isHittable }) else { return }
         choose("bot")
         wait("end of the long chat") { thing("message").exists && !thing("to-bottom").exists }
+        let said = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'said-'"))
+        let place = { "\(said.allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0) over \(thing("message").frame.minY)" }
+        say("last words at \(place())")
         down()
         wait("button away from the end") { thing("to-bottom").exists && thing("to-bottom").isHittable }
         say("button to the end \(thing("to-bottom").frame)")
@@ -333,7 +336,7 @@ final class FingerTest: XCTestCase {
         wait("no button at the end reached by the finger") { !thing("to-bottom").exists }
         touch("message")
         aboveKeyboard("message")
-        let said = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'said-'"))
+        say("last words with the keyboard at \(place())")
         wait("end of the chat over the keyboard") {
             let last = said.allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0
             return last > 0 && last <= thing("message").frame.minY + 8 && !thing("to-bottom").exists
