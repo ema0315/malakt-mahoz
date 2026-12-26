@@ -24,7 +24,8 @@
 「{title}」の期限は{when}です	“{title}” is due {when}
 「{title}」の期限は {when}です	“{title}” is due {when}
 知らせる時刻は 0〜23 時にしてください: {hour}	The notification hour must be from 0 to 23: {hour}
-タスク {id}	Task {id}
+タスク「{title}」	task “{title}”
+bot「{name}」	bot “{name}”
 1月	Jan
 2月	Feb
 3月	Mar
@@ -85,7 +86,6 @@ css は 2048 バイトまでです	css can be up to 2048 bytes
 期限の日付を YYYY-MM-DD で入れてください	Enter the due date as YYYY-MM-DD
 期限の時刻を HH:MM で入れてください	Enter the due time as HH:MM
 優先度は 0 から 9 です	Priority must be from 0 to 9
-ワークスペース {id}	Workspace {id}
 基準日の日付が正しくありません: {date}	Invalid base date: {date}
 担当者 {id}	Assignee {id}
 1 人ずつ	Each person

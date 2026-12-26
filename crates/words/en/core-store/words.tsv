@@ -164,4 +164,3 @@ URL {urls}を外しました	URLs removed: {urls}
 完了報告の本文が空です	The completion report is empty
 この完了チケットは引き換え済みですが、そのとき書いた完了報告はもうありません	This completion ticket was redeemed, but its completion report no longer exists
 この完了チケットの人は、もうこのタスクの担当者ではありません	The person on this completion ticket is no longer an assignee of this task
-コメント {id}	comment {id}

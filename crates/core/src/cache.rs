@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use malakt_words::say;
 use rusqlite::Connection;
 
 use crate::{Error, Id, Result, Scope, Store, Task, TaskFilter};
@@ -74,6 +75,8 @@ pub(crate) struct Cache {
     version: u64,
     log: VecDeque<(u64, Option<Vec<Id>>)>,
     by_id: HashMap<Id, Arc<Task>>,
+    gone: HashMap<Id, String>,
+    bots: HashMap<Id, String>,
     derived: Option<Derived>,
     log_seen: Option<i64>,
     pub(crate) inner: crate::search::InnerCache,
@@ -364,11 +367,17 @@ impl Store {
                     })
                     .collect();
                 cache.tasks = Arc::new(tasks);
-                cache.by_id = cache
+                let by_id = cache
                     .tasks
                     .iter()
                     .map(|task| (task.id.clone(), task.clone()))
                     .collect();
+                let before = std::mem::replace(&mut cache.by_id, by_id);
+                for (id, task) in before {
+                    if !cache.by_id.contains_key(&id) {
+                        cache.gone.insert(id, task.title.clone());
+                    }
+                }
             }
             Touched::Tasks(ids) if ids.is_empty() => {}
             Touched::Tasks(ids) => {
@@ -389,6 +398,9 @@ impl Store {
                     let Some(old) = cache.by_id.remove(id) else {
                         continue;
                     };
+                    if !fresh.iter().any(|task| task.id == *id) {
+                        cache.gone.insert(id.clone(), old.title.clone());
+                    }
                     let at = tasks.partition_point(|t| order(t) < order(&old));
                     match tasks.get(at) {
                         Some(found) if found.id == *id => {
@@ -416,6 +428,36 @@ impl Store {
         Ok(cache.tasks.clone())
     }
 
+    pub(crate) fn missing_task(&self, id: &str) -> Error {
+        let title = self.cache.try_borrow().ok().and_then(|cache| {
+            let listed = cache.by_id.get(id).map(|task| task.title.clone());
+            listed.or_else(|| cache.gone.get(id).cloned())
+        });
+        Error::NotFound(match title {
+            Some(title) => say!("タスク「{title}」", title),
+            None => say!("タスク"; "in").into(),
+        })
+    }
+
+    pub(crate) fn know_bots(&self, bots: &[crate::bots::AiBot]) {
+        if let Ok(mut cache) = self.cache.try_borrow_mut() {
+            for bot in bots {
+                if cache.bots.get(&bot.id) != Some(&bot.name) {
+                    cache.bots.insert(bot.id.clone(), bot.name.clone());
+                }
+            }
+        }
+    }
+
+    pub(crate) fn missing_bot(&self, id: &str) -> Error {
+        let cache = self.cache.try_borrow().ok();
+        let name = cache.and_then(|cache| cache.bots.get(id).cloned());
+        Error::NotFound(match name {
+            Some(name) => say!("bot「{name}」", name),
+            None => "bot".into(),
+        })
+    }
+
     pub fn forget_in_memory(&mut self) -> Result<()> {
         {
             let mut cache = self.cache.borrow_mut();
@@ -423,6 +465,8 @@ impl Store {
             cache.log_seen = None;
             cache.tasks = Tasks::default();
             cache.by_id = HashMap::new();
+            cache.gone = HashMap::new();
+            cache.bots = HashMap::new();
             cache.derived = None;
             cache.inner.forget();
             cache.note(None);
