@@ -58,8 +58,8 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { os: ubuntu-26.04, name: linux-x86_64 }
-          - { os: xcode-27, name: macos-aarch64 }
+          - { os: ubuntu-24.04, name: linux-x86_64 }
+          - { os: macos-latest, name: macos-aarch64 }
           - { os: windows-latest, name: windows-x86_64 }
     steps:
       - uses: actions/checkout@v7

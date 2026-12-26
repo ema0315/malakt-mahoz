@@ -3,7 +3,8 @@ use std::sync::mpsc;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::Bool;
+use objc2::runtime::{Bool, NSObjectProtocol};
+use objc2::sel;
 use objc2_event_kit::{
     EKAlarm, EKAuthorizationStatus, EKCalendar, EKEntityType, EKEventStore, EKReminder,
 };
@@ -30,7 +31,17 @@ pub fn open() -> Result<Reminders, String> {
     let reply = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
         let _ = sender.send(granted.as_bool());
     });
-    unsafe { store.requestFullAccessToRemindersWithCompletion(RcBlock::as_ptr(&reply)) };
+    unsafe {
+        if store.respondsToSelector(sel!(requestFullAccessToRemindersWithCompletion:)) {
+            store.requestFullAccessToRemindersWithCompletion(RcBlock::as_ptr(&reply));
+        } else {
+            #[allow(deprecated)]
+            store.requestAccessToEntityType_completion(
+                EKEntityType::Reminder,
+                RcBlock::as_ptr(&reply),
+            );
+        }
+    }
     match receiver.recv() {
         Ok(true) => Ok(Reminders { store }),
         Ok(false) => Err(malakt_words::tell(DENIED).into()),

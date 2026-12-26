@@ -1697,7 +1697,7 @@ fn save_pdf(
     use std::ffi::c_void;
 
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, Bool, NSObject};
+    use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol};
     use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
     use objc2_app_kit::{
         NSPaperOrientation, NSPrintHeaderAndFooter, NSPrintInfo, NSPrintJobSavingURL,
@@ -1750,7 +1750,14 @@ fn save_pdf(
         "ページがウィンドウに入っていないので、PDF にできません"
     ))?;
     let preferences = unsafe { webview.configuration().preferences() };
-    unsafe { preferences.setShouldPrintBackgrounds(setup.backgrounds) };
+    if preferences.respondsToSelector(sel!(setShouldPrintBackgrounds:)) {
+        unsafe { preferences.setShouldPrintBackgrounds(setup.backgrounds) };
+    } else if setup.backgrounds {
+        return Err(malakt_words::say!(
+            "この macOS では背景のグラフィックを印刷できません（macOS 13.3 以降で使えます）"
+        )
+        .to_owned());
+    }
     let points = |mm: f32| f64::from(mm) * 72. / 25.4;
     let (width, height) = setup.paper_mm();
     let margins = setup.margins_mm();
