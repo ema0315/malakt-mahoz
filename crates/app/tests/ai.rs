@@ -19645,3 +19645,63 @@ fn a_waiting_message_stays_with_the_chat_it_was_sent_in_after_a_new_chat(cx: &mu
         |i| matches!(i, Item::User(t) if t.as_ref() == "一番獰悪な種族")
     )));
 }
+
+#[gpui_kit::test]
+fn a_bot_renamed_while_it_replies_keeps_the_chat_and_is_named_anew_in_the_next_request(
+    cx: &mut TestAppContext,
+) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("書生", "一番獰").unwrap();
+    let (world, window, _view, pane) = chat_with(cx, store, "sk-ant-1");
+    let session = session(cx);
+    let id = helper.id.clone();
+    session.update(cx, |s, cx| s.set_bot(&id, cx));
+    cx.run_until_parked();
+    world.parts.store(1, Ordering::SeqCst);
+    world.reply(text_reply("吾輩は猫である。名前はまだ無い。どこで生れたか"));
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            assert!(s.send("書生という人間中で", String::new(), cx))
+        })
+    });
+    for _ in 0..1000 {
+        while cx.executor().tick() {}
+        if read(cx, |s| s.streaming.is_some()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let patch = malakt_core::bots::BotPatch {
+                name: Some("獰悪".into()),
+                ..Default::default()
+            };
+            db.store.update_ai_bot(&id, &patch).unwrap();
+            cx.notify();
+        })
+    });
+    world.parts.store(usize::MAX, Ordering::SeqCst);
+    wait(cx, "どこで生れたか", |s| {
+        !s.busy && s.items.len() >= 2
+    });
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+    assert_eq!(
+        read(cx, |s| s.items.clone()),
+        vec![
+            Item::User("書生という人間中で".into()),
+            Item::Assistant("吾輩は猫である。名前はまだ無い。どこで生れたか".into()),
+        ]
+    );
+
+    world.reply(text_reply("しかしその当時は何という考もなかった"));
+    say(cx, window, &pane, "時々我々を捕えて煮て食う");
+    let system = world.sent()[1].2["system"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(system.contains("獰悪"), "{system}");
+    assert!(!system.contains("書生"), "{system}");
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+}

@@ -8199,3 +8199,60 @@ fn a_changed_download_folder_takes_the_next_download_and_clearing_the_list_keeps
     assert!(items(cx).is_empty());
     assert!(one.is_file() && two.is_file());
 }
+
+#[gpui_kit::test]
+fn the_artifact_title_changed_elsewhere_is_reported_and_read_again_on_save(
+    cx: &mut TestAppContext,
+) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let id = make_artifact(cx, None, "q7xk2mvp", "<p>1</p>");
+    click(cx, window, "nav-artifacts");
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", 0usize), cx)
+    });
+    click(cx, window, ("artifact-edit", 0usize));
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
+            let patch = malakt_core::artifact::Patch {
+                title: Some("w3n8c5rd".into()),
+                ..Default::default()
+            };
+            db.store.update_artifact(&id, &patch).unwrap();
+            cx.notify();
+        })
+    });
+    ui(cx, window, |window, cx| {
+        let title = view.read(cx).inputs.artifact_title.clone();
+        title.update(cx, |s, cx| s.set_value("k5p2w9ds".to_owned(), window, cx));
+    });
+    set_editor_body(cx, window, &view, "<p>2</p>");
+    click(cx, window, "artifact-save");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::ArtifactEdit);
+        let error = v.error.clone().expect("title conflict error");
+        assert!(error.contains("題名"), "{error}");
+        assert!(error.contains("w3n8c5rd"), "{error}");
+    });
+    let kept = artifact_now(cx, &id).unwrap();
+    assert_eq!(
+        (kept.title.as_str(), kept.body.as_str()),
+        ("w3n8c5rd", "<p>1</p>")
+    );
+
+    click(cx, window, "artifact-reload");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.error, None);
+        assert_eq!(v.inputs.artifact_title.read(cx).value(), "w3n8c5rd");
+        assert_eq!(v.inputs.artifact_body.read(cx).value(), "<p>1</p>");
+    });
+    set_editor_body(cx, window, &view, "<p>3</p>");
+    click(cx, window, "artifact-save");
+    let now = artifact_now(cx, &id).unwrap();
+    assert_eq!(
+        (now.title.as_str(), now.body.as_str()),
+        ("w3n8c5rd", "<p>3</p>")
+    );
+}

@@ -23889,3 +23889,89 @@ fn a_routine_swept_while_its_detail_is_open_moves_on_once_after_a_rename(cx: &mu
     assert_eq!(all_tasks(cx).len(), 2);
     cx.update(|cx| assert_eq!(view.read(cx).error, None));
 }
+
+#[gpui_kit::test]
+fn a_title_typed_then_another_task_clicked_is_saved_to_its_own_task(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    quick_add(cx, window, "k3v8x1");
+    quick_add(cx, window, "n9zt4q");
+    let row = |cx: &mut TestAppContext, title: &str| {
+        all_tasks(cx)
+            .iter()
+            .position(|task| task.title == title)
+            .unwrap()
+    };
+    let (first, second) = (row(cx, "k3v8x1"), row(cx, "n9zt4q"));
+    click(cx, window, ("title", first));
+
+    click(cx, window, "detail-title");
+    ui(cx, window, |window, cx| {
+        strike(window, "end", cx);
+        type_text(window, "猫である", cx);
+    });
+    click(cx, window, ("title", second));
+
+    let titles = |cx: &mut TestAppContext| {
+        let tasks = all_tasks(cx);
+        ["k3v8x1", "n9zt4q"].map(|title| {
+            tasks
+                .iter()
+                .find(|task| task.title.starts_with(title))
+                .map(|task| task.title.clone())
+                .unwrap()
+        })
+    };
+    assert_eq!(titles(cx), ["k3v8x1猫である", "n9zt4q"]);
+    assert_eq!(all_tasks(cx).len(), 2);
+    cx.update(|cx| assert_eq!(view.read(cx).editing, None));
+}
+
+#[gpui_kit::test]
+fn lines_pasted_into_a_workspace_come_back_in_their_order_on_redo_and_take_a_bulk_change(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let ws = write_store(cx, |s| s.create_workspace(None, "d3hx7k").map(|w| w.id));
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws), cx)));
+    ui(cx, window, |window, cx| {
+        view.read(cx).focus.clone().focus(window, cx)
+    });
+    let shown = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let v = view.read(cx);
+            v.visible
+                .iter()
+                .map(|&ix| (v.tasks[ix].title.clone(), v.tasks[ix].status))
+                .collect::<Vec<_>>()
+        })
+    };
+    let rows = |status: Status| {
+        ["x8wm2c", "b5kt6r", "p9fn4z"]
+            .map(|title| (title.to_owned(), status))
+            .to_vec()
+    };
+    cx.update(|cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            "x8wm2c\nb5kt6r\np9fn4z\n".into(),
+        ))
+    });
+    press(cx, window, "secondary-v");
+    assert_eq!(shown(cx), rows(Status::NeedsAction));
+    press(cx, window, "secondary-z");
+    assert_eq!(shown(cx), []);
+    press(cx, window, "secondary-shift-z");
+    assert_eq!(shown(cx), rows(Status::NeedsAction));
+
+    click(cx, window, "select-all");
+    click(cx, window, ("bulk-status", 1usize));
+    assert_eq!(shown(cx), rows(Status::InProcess));
+    ui(cx, window, |window, cx| {
+        view.read(cx).focus.clone().focus(window, cx)
+    });
+    press(cx, window, "secondary-z");
+    assert_eq!(shown(cx), rows(Status::NeedsAction));
+    press(cx, window, "secondary-z");
+    assert_eq!(shown(cx), []);
+}
