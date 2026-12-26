@@ -20,7 +20,6 @@ const SETTLED: Duration = Duration::from_secs(5);
 const LASTS: Duration = Duration::from_millis(600);
 const CALM: Duration = Duration::from_millis(1200);
 const DONE: Duration = Duration::from_millis(SETTLE + CHECK);
-const DONE_EVERY: Duration = Duration::from_secs(30);
 
 fn app() -> &'static str {
     static APP: OnceLock<String> = OnceLock::new();
@@ -92,20 +91,20 @@ struct Seen {
     writing: usize,
     moving: usize,
     turn: u64,
-    pressed: bool,
     updating: bool,
     done: bool,
     done_at: Option<Instant>,
+    goal: u64,
+    late: bool,
 }
 
 impl Seen {
     fn owe(&mut self) {
         self.owed += 1;
-        self.done = false;
     }
 
-    fn whole(&self) -> bool {
-        self.state == "open" && self.writing == 0 && self.owed == self.copied
+    fn reached(&self) -> bool {
+        self.state == "open" && self.writing == 0 && self.copied >= self.goal
     }
 }
 
@@ -196,10 +195,11 @@ impl Live {
                 writing: 0,
                 moving: 0,
                 turn: 0,
-                pressed: false,
                 updating: false,
                 done: false,
                 done_at: None,
+                goal: 0,
+                late: false,
             }),
             news: Condvar::new(),
             saying: Mutex::default(),
@@ -254,15 +254,19 @@ impl Live {
         let turn = {
             let mut seen = held(&self.seen);
             seen.moving += 1;
+            if seen.moving == 1 && !seen.updating && !seen.late {
+                seen.goal = seen.owed;
+            }
             if what == Move::Write {
                 seen.writing += 1;
                 seen.owe();
                 seen.revision += 1;
             }
             if what == Move::Press {
-                seen.pressed = true;
+                seen.goal = seen.owed;
                 seen.updating = true;
                 seen.done = false;
+                seen.late = false;
                 seen.revision += 1;
             }
             (seen.moving == 1).then(|| {
@@ -275,6 +279,7 @@ impl Live {
             self.after(LASTS, turn, |seen| {
                 seen.updating = true;
                 seen.done = false;
+                seen.late = false;
             });
         }
         Moving(self.clone(), what)
@@ -287,6 +292,7 @@ impl Live {
             if what == Move::Write {
                 seen.writing -= 1;
                 seen.owe();
+                seen.goal = seen.owed;
                 seen.revision += 1;
             }
             (seen.moving == 0).then(|| {
@@ -303,23 +309,23 @@ impl Live {
         }
         let live = self.clone();
         self.after(CALM, turn, move |seen| {
-            let pressed = std::mem::take(&mut seen.pressed);
-            let due = seen
-                .done_at
-                .is_none_or(|at| live.clock.now().duration_since(at) >= DONE_EVERY);
-            let told = stops(&live.pc.id).is_empty();
             seen.updating = false;
-            seen.done = seen.whole() && told && (pressed || due);
-            if seen.done {
-                let at = live.clock.now();
-                seen.done_at = Some(at);
-                live.later(
-                    DONE,
-                    move |seen| seen.done_at == Some(at),
-                    |seen| seen.done = false,
-                );
-            }
+            live.finish(seen);
         });
+    }
+
+    fn finish(self: &Arc<Self>, seen: &mut Seen) {
+        seen.done = seen.reached() && stops(&self.pc.id).is_empty();
+        seen.late = !seen.done;
+        if seen.done {
+            let at = self.clock.now();
+            seen.done_at = Some(at);
+            self.later(
+                DONE,
+                move |seen| seen.done_at == Some(at),
+                |seen| seen.done = false,
+            );
+        }
     }
 
     fn after(
@@ -355,8 +361,13 @@ impl Live {
         );
     }
 
-    pub fn copied(&self, owed: u64) {
-        self.change(|seen| seen.copied = owed);
+    pub fn copied(self: &Arc<Self>, owed: u64) {
+        self.change(|seen| {
+            seen.copied = owed;
+            if seen.late && !seen.updating {
+                self.finish(seen);
+            }
+        });
     }
 
     pub fn hurry(&self) {
@@ -384,6 +395,7 @@ impl Live {
                     held(&self.guest).take();
                     self.change(|seen| {
                         seen.done = false;
+                        seen.late = false;
                         if seen.wanted {
                             seen.state = "opening";
                         }
@@ -819,7 +831,7 @@ mod tests {
     }
 
     #[test]
-    fn done_is_told_for_a_moment_only_when_nothing_is_left_to_copy() {
+    fn done_is_told_for_a_moment_after_what_was_owed_is_copied() {
         let (hand, live) = linked("h2vd6rc");
         drop(live.moves(Move::Press));
         assert!(live.link().updating);
@@ -841,10 +853,8 @@ mod tests {
         assert!(!live.link().done);
         press();
         live.hear(json!({"event": "changed"}));
-        assert!(!live.link().done);
-        press();
         let write = live.moves(Move::Write);
-        assert!(!live.link().done);
+        assert!(live.link().done);
         live.copied(live.link().owed);
         drop(write);
         let link = live.link();
@@ -852,23 +862,41 @@ mod tests {
     }
 
     #[test]
-    fn done_after_an_automatic_copy_is_not_told_again_soon() {
+    fn done_is_told_after_every_transfer_that_was_shown() {
         let (hand, live) = linked("m3kq9zt");
-        let copy = || {
+        for _ in 0..2 {
+            live.hear(json!({"event": "changed"}));
+            let owed = live.link().owed;
             let moving = live.moves(Move::Copy);
             hand.pass(LASTS);
             assert!(live.link().updating);
-            live.copied(live.link().owed);
+            live.hear(json!({"event": "changed"}));
+            live.copied(owed);
             drop(moving);
             hand.pass(CALM);
             assert!(!live.link().updating);
-            live.link().done
-        };
-        assert!(copy());
+            assert!(live.link().done);
+            hand.pass(DONE);
+            assert!(!live.link().done);
+        }
+    }
+
+    #[test]
+    fn done_after_a_write_is_told_once_its_copy_arrives() {
+        let (hand, live) = linked("x4pw7gd");
+        live.copied(live.link().owed);
+        let write = live.moves(Move::Write);
+        hand.pass(LASTS);
+        assert!(live.link().updating);
+        drop(write);
+        hand.pass(CALM);
+        assert!(!live.link().updating);
+        assert!(!live.link().done);
+        let moving = live.moves(Move::Copy);
+        live.copied(live.link().owed);
+        drop(moving);
+        assert!(live.link().done);
         hand.pass(DONE);
         assert!(!live.link().done);
-        assert!(!copy());
-        hand.pass(DONE_EVERY);
-        assert!(copy());
     }
 }
