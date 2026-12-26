@@ -270,7 +270,9 @@ private let turnLimit = 120
         var parent = view.superview
         while let next = parent {
             if let scroll = next as? UIScrollView {
-                scroll.scrollRectToVisible(view.convert(view.bounds, to: scroll).insetBy(dx: 0, dy: -80), animated: false)
+                let place = view.convert(view.bounds, to: scroll).insetBy(dx: 0, dy: -80)
+                if place.minY < scroll.contentOffset.y + scroll.adjustedContentInset.top { climb(scroll, place.minY - scroll.adjustedContentInset.top) }
+                scroll.scrollRectToVisible(place, animated: false)
             }
             parent = next.superview
         }
@@ -321,7 +323,15 @@ private let turnLimit = 120
         let top = -page.adjustedContentInset.top
         let end = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height
         meter.moved()
-        page.setContentOffset(CGPoint(x: 0, y: max(top, min(end, move(top, end)))), animated: false)
+        let goal = max(top, min(end, move(top, end)))
+        climb(page, goal)
+        page.setContentOffset(CGPoint(x: 0, y: goal), animated: false)
+    }
+
+    private func climb(_ page: UIScrollView, _ goal: CGFloat) {
+        let step = min(35, (page.contentOffset.y - max(goal, -page.adjustedContentInset.top)) / 6)
+        guard step > 10 else { return }
+        for _ in 0..<6 { page.setContentOffset(CGPoint(x: page.contentOffset.x, y: page.contentOffset.y - step), animated: false) }
     }
 
     private func lift(_ page: UIScrollView, _ far: CGFloat) async {
