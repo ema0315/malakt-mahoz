@@ -12,6 +12,7 @@ import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
@@ -1095,6 +1096,15 @@ open class NativeTest : Screens() {
             openChat(main, chat)
         }
         until { m.talk(main, m.windows[1]).gone }
+        on {
+            addWindow(Place("bot", main))
+            openChat(main, chat)
+        }
+        until { m.talk(main, m.windows[2]).gone }
+        on { openChat(next) }
+        await("message")
+        say(next, "吾輩は猫である。")
+        val apart = m.talk(next).id
         on { select(0) }
         await("bot-again")
         type("message", "k92cvb")
@@ -1108,6 +1118,9 @@ open class NativeTest : Screens() {
         assertFalse(shown("bot-again"))
         assertEquals("k92cvb", m.drafts[m.talk(next).draft])
         until { m.windows[1].place.id == next && m.talk(next, m.windows[1]).id == chat && !m.talk(next, m.windows[1]).gone }
+        assertNotEquals(chat, apart)
+        assertEquals(apart, m.talk(next, m.windows[2]).id)
+        assertEquals(next, m.windows[2].place.id)
         tap("送信")
         until { !m.talk(next).running && m.talk(next).history.count { it.text("kind") == "bot" } == 2 }
     }
@@ -1312,6 +1325,11 @@ open class NativeTest : Screens() {
             for (size in sizes) assertEquals(1.3f, size.second, .001f)
             for ((system, size) in listOf(1.3f, 1.4f, 2f, 3.1f).zip(sizes)) assertEquals(system, size.third, .001f)
             assertTrue(Look.letters(Size.XL) / Look.letters(Size.SM) < Size.XL / Size.SM)
+            for (system in listOf(1f, 1.3f, 3.1f)) {
+                Look.system = system
+                assertTrue(badgeHeight(small = false, snug = false) >= letters(.75f) * 1.25f)
+                assertEquals(rem(1.125f), badgeHeight(small = true, snug = true))
+            }
         } finally { Look.system = before }
     }
 
@@ -2123,6 +2141,51 @@ open class NativeTest : Screens() {
         assertEquals(saved, m.base.obj("settings").toString())
         tap("choice:ButtonSize:120")
         assertFalse(prefs.contains("buttons"))
+        on { resize(140) }
+        on { layers.clear() }
+        assertEquals(140, Buttons.chosen)
+        on { settings("Display") }
+        reach("choice:ButtonSize:140")
+        on { layers.clear() }
+        on { Buttons.load(app) }
+        assertEquals(140, Buttons.chosen)
+    }
+
+    @Test fun theButtonsAboveAChatShrinkToFitANarrowPhone() {
+        for ((room, orbs) in listOf(337.dp to 4, 337.dp to 3, 600.dp to 4)) {
+            val orb = orbThatFits(room, orbs, 73.dp, 64.dp)
+            assertTrue("$orb in $room", orb >= TOUCH && (orb + u(4)) * orbs + 73.dp <= room)
+            assertEquals("$orb in $room", room == 600.dp || orbs == 3, orb == 64.dp)
+        }
+    }
+
+    @Test fun contrastAndReducedMotionFollowThePhone() {
+        fun phone(command: String) = ParcelFileDescriptor.AutoCloseInputStream(runner.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString().trim() }
+        val names = listOf("global animator_duration_scale", "secure contrast_level")
+        val before = names.map { phone("settings get $it") }
+        fun set(name: String, value: String) = phone(if (value == "null") "settings delete $name" else "settings put $name $value")
+        val (speed, contrast) = names
+        try {
+            on { Look.still = false }
+            set(speed, "1")
+            set(contrast, "0")
+            until { !Look.still }
+            ui.waitForIdle()
+            val plain = C.border
+            set(speed, "0")
+            set(contrast, "1")
+            until { Look.still && C.border != plain }
+            val strong = C.border
+            runner.runOnMainSync { Look.follow(ui.activity)() }
+            assertTrue(Look.still)
+            assertEquals(strong, C.border)
+            set(speed, "1")
+            set(contrast, "0")
+            until { !Look.still && C.border == plain }
+        } finally {
+            names.zip(before).forEach { (name, value) -> set(name, value) }
+            runner.runOnMainSync { Look.still = true }
+        }
     }
 
     @Test fun theButtonsAreWideEnoughForAFingerInEverySize() {

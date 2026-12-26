@@ -708,10 +708,20 @@ fun Mobile.chooseBot(talk: Talk, bot: String) {
         talks.values.filter { (it.id == chat || it.thread?.chat == chat) && it !in left.values }.forEach { it.load() }
         val here = window
         val seated = left.entries.groupBy({ (key, _) -> (windows.firstOrNull { key.startsWith("${it.key}.") } ?: here).key }, { it.value })
-        for (one in windows.toList()) {
+        for (one in listOf(here) + (windows - here)) {
             val olds = seated[one.key] ?: continue
             val shown = one === here || one.place.kind == "bot" && olds.any { it.bot == (bot(one.place.id)?.text("id") ?: one.place.id) }
-            if (talks["${one.key}.$bot"].let { it != null && it.id != chat }) setAside(bot, one)
+            if (talks["${one.key}.$bot"].let { it != null && it.id != chat }) {
+                if (!shown) {
+                    val next = talks.values.firstOrNull { it.thread == null && it.id == chat && it.bot == bot }
+                    for (old in olds) {
+                        next?.let(old::handFiles)
+                        old.open("")
+                    }
+                    continue
+                }
+                setAside(bot, one)
+            }
             val next = this@chooseBot.talk(bot, one, chat)
             if (next.id != chat) next.open(chat)
             for (old in olds) {

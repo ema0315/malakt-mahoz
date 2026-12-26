@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import kotlin.math.floor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -63,13 +64,19 @@ private val ORB get() = reach(u(32))
 private val BAR get() = maxOf(u(48), ORB + 12.dp) + 1.dp
 private val CURVE get() = u(18)
 private val TURNS = setOf("error", "choices", "refs", "files", "agent", "talk", "thread", "agents")
+private val LocalOrb = compositionLocalOf<Dp?> { null }
+
+fun orbThatFits(room: Dp, orbs: Int, pill: Dp, most: Dp): Dp {
+    val share = (room - pill - u(4) * orbs) / orbs
+    return maxOf(TOUCH, minOf(most, floor(share.value).dp))
+}
 
 @Composable
 fun Orb(icon: String, tip: String, fill: Color = C.secondary, line: Color? = C.border, tint: Color = C.secondaryText, enabled: Boolean = true, tag: String = tip, place: (Rect) -> Unit = {}, run: () -> Unit = {}) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val layers = LocalLayers.current
     Box(
-        Modifier.size(ORB).keep { bounds = it }
+        Modifier.size(LocalOrb.current ?: ORB).keep { bounds = it }
             .press(tag, tip, enabled, if (enabled) fill else fill.copy(alpha = fill.alpha * .15f), C.pressed, 99.dp, { layers.tip(tip, bounds) }, "") { place(bounds); run() }
             .then(line?.let { Modifier.border(1.dp, it, CircleShape) } ?: Modifier),
         contentAlignment = Alignment.Center,
@@ -236,32 +243,37 @@ private fun Middle(modifier: Modifier, gap: Dp, content: @Composable () -> Unit)
 }
 
 @Composable
-private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list: () -> Unit) = Middle(
-    Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(2)), u(4),
+private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list: () -> Unit) = BoxWithConstraints(
+    Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(2)),
 ) {
     val layers = LocalLayers.current
     val warned = m.base.obj("jobs").optBoolean("auto")
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    Orb("history", tr("会話の一覧"), run = list)
-    Row(
-        Modifier.keep { bounds = it }.press("bot-pill", tr("bot を選ぶ"), base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, if (talk.gone) m.nextBots(talk) else m.botMenu(window, bot), Corner.TopCenter) }
-            .height(ORB).edge(1.dp, C.border, CircleShape).padding(start = u(4), end = u(10)),
-        Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
-    ) {
-        Face(talk.face(bot), u(24), busy = talk.running)
-        Icon("chevron-down", size = rem(.75f), tint = C.mutedText)
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(u(4)), verticalAlignment = Alignment.CenterVertically) {
-        if (warned) Orb("zap", tr("オート実行"), C.warning.copy(alpha = .16f), C.warning.copy(alpha = .4f), C.warning, tag = "auto") { talk.page = "settings" }
-        Orb("message-square-plus", tr("新しいチャット")) { m.startChat(talk.bot) }
-        Orb("ellipsis", tr("メニュー"), tag = "chat-menu", place = { at ->
-            layers.menu(at, listOf(
-                Choice(tr("設定"), "settings") { talk.page = "settings" },
-                Choice(tr("シェルを開く"), "terminal") { window.go(Place("terminal")) },
-                Choice(tr("新しいタブで開く"), "app-window") { m.addWindow(Place("bot", talk.bot, talk.id)) },
-                Choice(tr("AI の実行履歴"), "list-todo") { talk.page = "runs" },
-            ), Corner.TopRight)
-        })
+    val side = orbThatFits(maxWidth, if (warned) 4 else 3, u(38) + s(1.5f) + rem(.75f), ORB)
+    CompositionLocalProvider(LocalOrb provides side) {
+        Middle(Modifier.fillMaxSize(), u(4)) {
+            Orb("history", tr("会話の一覧"), run = list)
+            Row(
+                Modifier.keep { bounds = it }.press("bot-pill", tr("bot を選ぶ"), base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, if (talk.gone) m.nextBots(talk) else m.botMenu(window, bot), Corner.TopCenter) }
+                    .height(side).edge(1.dp, C.border, CircleShape).padding(start = u(4), end = u(10)),
+                Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
+            ) {
+                Face(talk.face(bot), u(24), busy = talk.running)
+                Icon("chevron-down", size = rem(.75f), tint = C.mutedText)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(u(4)), verticalAlignment = Alignment.CenterVertically) {
+                if (warned) Orb("zap", tr("オート実行"), C.warning.copy(alpha = .16f), C.warning.copy(alpha = .4f), C.warning, tag = "auto") { talk.page = "settings" }
+                Orb("message-square-plus", tr("新しいチャット")) { m.startChat(talk.bot) }
+                Orb("ellipsis", tr("メニュー"), tag = "chat-menu", place = { at ->
+                    layers.menu(at, listOf(
+                        Choice(tr("設定"), "settings") { talk.page = "settings" },
+                        Choice(tr("シェルを開く"), "terminal") { window.go(Place("terminal")) },
+                        Choice(tr("新しいタブで開く"), "app-window") { m.addWindow(Place("bot", talk.bot, talk.id)) },
+                        Choice(tr("AI の実行履歴"), "list-todo") { talk.page = "runs" },
+                    ), Corner.TopRight)
+                })
+            }
+        }
     }
 }
 
