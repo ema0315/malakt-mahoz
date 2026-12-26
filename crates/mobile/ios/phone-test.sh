@@ -168,7 +168,7 @@ first | rest)
   measuring=
   trap 'if [ -n "$measuring" ]; then kill "$measuring" 2>/dev/null || true; fi' EXIT
   if command -v memory_pressure >/dev/null; then
-    measure &
+    measure > /dev/null 2>&1 &
     measuring=$!
   fi
   broken=0

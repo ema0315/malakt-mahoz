@@ -266,12 +266,12 @@ fn chosen_phone_tests_never_pass_on_main() {
 }
 
 #[test]
-fn phone_tests_in_english_leave_out_the_fingers() {
+fn phone_tests_in_english_leave_out_the_fingers_and_the_chosen_ones() {
     let phone = Phone::new();
     phone.write("target/phone-tests/order/navigation", "q7xk2m");
-    assert!(phone
-        .tested("first", &[("MALAKT_ENGLISH", "1")])
-        .status
-        .success());
-    assert_eq!(phone.ran(), ["simulator-test.sh navigation|q7xk2m|"]);
+    let english = [("MALAKT_ENGLISH", "1")];
+    assert!(phone.tested("first", &english).status.success());
+    assert!(!phone.path("crates/ran").exists());
+    phone.tested("rest", &english);
+    assert_eq!(phone.ran(), ["simulator-test.sh navigation||0/1"]);
 }
