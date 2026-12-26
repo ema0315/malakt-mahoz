@@ -8,6 +8,7 @@ use malakt_core::prefs::{
     StatsPref, StatsPrefs, TaskPref, TaskPrefs, WorkspacePref, WorkspacePrefs,
 };
 use malakt_core::Id;
+use malakt_words::say;
 
 use gpui_kit::component::switch::Switch;
 use malakt_core::view;
@@ -22,146 +23,186 @@ pub(crate) fn settings(list: impl Fn(&[&str]) -> String) -> Vec<Setting> {
         Setting::new(
             Section::NewTask,
             SettingKey::TaskStatus,
-            "状態",
+            say!("状態"),
             None,
             list(&[
-                "タスク",
-                "新しいタスク",
-                "追加",
-                "状態",
-                "未着手",
-                "進行中",
-                "標準",
+                say!("タスク"),
+                say!("新しいタスク"),
+                say!("追加"),
+                say!("状態"),
+                say!("未着手"),
+                say!("進行中"),
+                say!("標準"),
             ]),
         ),
         Setting::new(
             Section::NewTask,
             SettingKey::TaskPriority,
-            "優先度",
+            say!("優先度"),
             None,
-            list(&["タスク", "新しいタスク", "追加", "優先度", "高", "中", "低"]),
+            list(&[
+                say!("タスク"),
+                say!("新しいタスク"),
+                say!("追加"),
+                say!("優先度"),
+                say!("高"),
+                say!("中"),
+                say!("低"),
+            ]),
         ),
         Setting::new(
             Section::NewTask,
             SettingKey::TaskAssignee,
-            "担当",
+            say!("担当"),
             None,
-            list(&["タスク", "新しいタスク", "追加", "担当", "自分"]),
+            list(&[
+                say!("タスク"),
+                say!("新しいタスク"),
+                say!("追加"),
+                say!("担当"),
+                say!("自分"),
+            ]),
         ),
         Setting::new(
             Section::NewTask,
             SettingKey::TaskDue,
-            "期限",
+            say!("期限"),
             None,
             list(&[
-                "タスク",
-                "新しいタスク",
-                "追加",
-                "期限",
-                "今日",
-                "明日",
-                "1 週間後",
+                say!("タスク"),
+                say!("新しいタスク"),
+                say!("追加"),
+                say!("期限"),
+                say!("今日"),
+                say!("明日"),
+                say!("1 週間後"),
             ]),
         ),
         Setting::new(
             Section::NewTask,
             SettingKey::TaskWorkspace,
-            "ワークスペース",
-            Some("ホーム・すべてのタスクで追加したとき"),
+            say!("ワークスペース"),
+            Some(say!("ホーム・すべてのタスクで追加したとき")),
             list(&[
-                "タスク",
-                "新しいタスク",
-                "追加",
-                "ワークスペース",
-                "未所属",
-                "ホーム",
+                say!("タスク"),
+                say!("新しいタスク"),
+                say!("追加"),
+                say!("ワークスペース"),
+                say!("未所属"),
+                say!("ホーム"),
             ]),
         ),
         Setting::new(
             Section::NewTask,
             SettingKey::TaskRemember,
-            "追加行の記憶",
-            Some("前に選んだ状態・優先度・担当"),
-            list(&["タスク", "追加行", "覚える", "記憶"]),
+            say!("追加行の記憶"),
+            Some(say!("前に選んだ状態・優先度・担当")),
+            list(&[say!("タスク"), say!("追加行"), say!("覚える"), say!("記憶")]),
         ),
         Setting::new(
             Section::TaskDone,
             SettingKey::TaskAllDone,
-            "担当者全員の完了",
+            say!("担当者全員の完了"),
             None,
-            list(&["タスク", "完了", "担当者", "全員", "自分の分"]),
+            list(&[
+                say!("タスク"),
+                say!("完了"),
+                say!("担当者"),
+                say!("全員"),
+                say!("自分の分"),
+            ]),
         ),
         Setting::new(
             Section::TaskList,
             SettingKey::DueFormat,
-            "期限の表示",
-            Some("一覧の期限の出し方"),
-            list(&["期限", "開始", "日付", "相対", "あと", "残り"]),
+            say!("期限の表示"),
+            Some(say!("一覧の期限の出し方")),
+            list(&[
+                say!("期限"),
+                say!("開始"),
+                say!("日付"),
+                say!("相対"),
+                say!("あと"),
+                say!("残り"),
+            ]),
         ),
         Setting::new(
             Section::Stats,
             SettingKey::TimeBasis,
-            "所要時間の基準",
+            say!("所要時間の基準"),
             None,
             list(&[
-                "統計",
-                "アナリティクス",
-                "所要時間",
-                "基準",
-                "開始",
-                "完了",
+                say!("統計"),
+                say!("アナリティクス"),
+                say!("所要時間"),
+                say!("基準"),
+                say!("開始"),
+                say!("完了"),
                 "PR",
             ]),
         ),
         Setting::new(
             Section::Stats,
             SettingKey::StatsPeriod,
-            "期間",
+            say!("期間"),
             None,
             list(&[
-                "統計",
-                "アナリティクス",
-                "期間",
-                "7 日",
-                "30 日",
-                "90 日",
-                "1 年",
+                say!("統計"),
+                say!("アナリティクス"),
+                say!("期間"),
+                say!("7 日"),
+                say!("30 日"),
+                say!("90 日"),
+                say!("1 年"),
             ]),
         ),
         Setting::new(
             Section::Stats,
             SettingKey::StatsWeek,
-            "週の区切り",
+            say!("週の区切り"),
             None,
-            list(&["統計", "アナリティクス", "週", "月曜", "日曜", "直近 7 日"]),
+            list(&[
+                say!("統計"),
+                say!("アナリティクス"),
+                say!("週"),
+                say!("月曜"),
+                say!("日曜"),
+                say!("直近 7 日"),
+            ]),
         ),
         Setting::new(
             Section::NewWorkspace,
             SettingKey::WorkspaceFirst,
-            "追加位置",
+            say!("追加位置"),
             None,
             list(&[
-                "ワークスペース",
-                "新しいワークスペース",
-                "追加",
-                "位置",
-                "先頭",
-                "末尾",
+                say!("ワークスペース"),
+                say!("新しいワークスペース"),
+                say!("追加"),
+                say!("位置"),
+                say!("先頭"),
+                say!("末尾"),
             ]),
         ),
         Setting::new(
             Section::NewWorkspace,
             SettingKey::WorkspaceAiIcon,
-            "アイコンの自動選択",
-            Some("名前から AI が選ぶ"),
-            list(&["ワークスペース", "アイコン", "AI", "自動"]),
+            say!("アイコンの自動選択"),
+            Some(say!("名前から AI が選ぶ")),
+            list(&[say!("ワークスペース"), say!("アイコン"), "AI", say!("自動")]),
         ),
         Setting::new(
             Section::EachWorkspace,
             SettingKey::WorkspaceSettings,
-            "基準日と既定値",
+            say!("基準日と既定値"),
             None,
-            list(&["ワークスペース", "設定", "基準日", "既定値", "ターミナル"]),
+            list(&[
+                say!("ワークスペース"),
+                say!("設定"),
+                say!("基準日"),
+                say!("既定値"),
+                say!("ターミナル"),
+            ]),
         ),
     ]
 }
@@ -171,7 +212,7 @@ fn reset(id: &'static str, shown: bool) -> Unpressed {
         .icon(app_icon("rotate-ccw"))
         .ghost()
         .small()
-        .tooltip("標準に戻す")
+        .tooltip(say!("標準に戻す"))
         .when(!shown, |b| b.invisible().disabled(true))
 }
 
@@ -320,7 +361,7 @@ impl MainView {
                 let now = self.task_prefs(cx).all_done_completes;
                 pref_chips(
                     "task-all-done",
-                    [("タスクを完了", true), ("変更なし", false)],
+                    [(say!("タスクを完了"), true), (say!("変更なし"), false)],
                     now,
                     cx,
                     |this, on, cx| {
@@ -373,7 +414,7 @@ impl MainView {
                 let now = self.workspace_prefs(cx).new_first;
                 pref_chips(
                     "workspace-first",
-                    [("末尾", false), ("先頭", true)],
+                    [(say!("末尾"), false), (say!("先頭"), true)],
                     now,
                     cx,
                     |this, first, cx| {
@@ -405,17 +446,23 @@ impl MainView {
                     .child(reset("workspace-ai-icon-reset", false).placeholder())
                     .into_any_element()
             }
-            SettingKey::WorkspaceSettings => row()
-                .gap_1()
-                .child(
-                    opener("workspace-settings-open", "ワークスペースを選択".into(), cx)
+            SettingKey::WorkspaceSettings => {
+                row()
+                    .gap_1()
+                    .child(
+                        opener(
+                            "workspace-settings-open",
+                            say!("ワークスペースを選択").into(),
+                            cx,
+                        )
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.open_workspace_pick(true, cx)
                         }))
                         .test_support(),
-                )
-                .child(reset("workspace-settings-reset", false).placeholder())
-                .into_any_element(),
+                    )
+                    .child(reset("workspace-settings-reset", false).placeholder())
+                    .into_any_element()
+            }
 
             _ => unreachable!("prefs_view の設定ではありません"),
         }
@@ -505,7 +552,7 @@ impl MainView {
         let chosen = (!settings).then(|| self.task_prefs(cx).workspace_id);
         let mut items: Vec<(Option<Id>, String, usize)> = Vec::new();
         if !settings {
-            items.push((None, "未所属".to_owned(), 0));
+            items.push((None, say!("未所属").to_owned(), 0));
         }
         for r in build_tree(&self.workspaces, &std::collections::HashSet::new()) {
             let w = &self.workspaces[r.index];
@@ -572,7 +619,7 @@ impl MainView {
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("ワークスペースはありません。"),
+                    .child(say!("ワークスペースはありません。")),
             )
         })
     }

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::{BTreeMap, HashMap};
 
 use gpui_kit::base::TestSupportExt;
@@ -153,7 +154,7 @@ impl MainView {
         cx.spawn(async move |this, cx| {
             let result = match ran.recv().await {
                 Ok(result) => result.and_then(|text| malakt_plugins::field_markdown(&text)),
-                Err(_) => Err("プラグインが途中で止まりました".into()),
+                Err(_) => Err(say!("プラグインが途中で止まりました").into()),
             };
             let _ = this.update(cx, |this, cx| {
                 if let Some(shown) = this.plugin_views.fields.get_mut(&key) {
@@ -183,7 +184,7 @@ impl MainView {
         cx.spawn(async move |this, cx| {
             let result = match ran.recv().await {
                 Ok(result) => result.and_then(|text| malakt_plugins::column_values(&text)),
-                Err(_) => Err("プラグインが途中で止まりました".into()),
+                Err(_) => Err(say!("プラグインが途中で止まりました").into()),
             };
             let _ = this.update(cx, |this, cx| this.plugin_column_done(&key, result, cx));
         })
@@ -216,8 +217,13 @@ impl MainView {
                 if shown.error.as_ref() != Some(&error) {
                     let (name, title) = title.unwrap_or_default();
                     self.error = Some(
-                        format!("プラグイン「{name}」の列「{title}」を作れませんでした: {error}")
-                            .into(),
+                        say!(
+                            "プラグイン「{name}」の列「{title}」を作れませんでした: {error}",
+                            name,
+                            title,
+                            error
+                        )
+                        .into(),
                     );
                 }
                 shown.error = Some(error);
@@ -244,9 +250,10 @@ impl MainView {
                 Some(Ok(Some(text))) => out.push((f.title.clone(), Ok(text.clone()))),
                 Some(Err(error)) => out.push((
                     f.title.clone(),
-                    Err(format!(
-                        "プラグイン「{}」の欄を作れませんでした: {error}",
-                        p.manifest.name
+                    Err(say!(
+                        "プラグイン「{name}」の欄を作れませんでした: {error}",
+                        name = p.manifest.name,
+                        error
                     )),
                 )),
                 _ => {}
@@ -267,8 +274,8 @@ impl MainView {
                     .get(&(plugin, column))
                     .and_then(|c| c.error.clone());
                 let tip: SharedString = match &error {
-                    Some(error) => format!("プラグイン「{name}」: {error}").into(),
-                    None => format!("プラグイン「{name}」").into(),
+                    Some(error) => say!("プラグイン「{name}」: {error}", name, error).into(),
+                    None => say!("プラグイン「{name}」", name).into(),
                 };
                 div()
                     .id(("plugin-col-head", ix))
@@ -329,7 +336,7 @@ impl MainView {
         crate::plugins::refresh(cx);
         let plugin = get(cx)
             .plugin(id)
-            .ok_or_else(|| format!("プラグイン {id} が見つかりません"))?
+            .ok_or_else(|| say!("プラグイン {id} が見つかりません", id))?
             .clone();
         let opened = values(&self.db.read(cx).store, &plugin)?;
         let mut texts = Vec::new();
@@ -372,7 +379,7 @@ impl MainView {
     ) -> Result<(), String> {
         let plugin = get(cx)
             .plugin(id)
-            .ok_or_else(|| format!("プラグイン {id} が見つかりません"))?
+            .ok_or_else(|| say!("プラグイン {id} が見つかりません", id))?
             .clone();
         let saved = self.db.update(cx, |db, cx| {
             let saved = set_value(&mut db.store, &plugin, key, value);
@@ -428,17 +435,15 @@ impl MainView {
     pub(crate) fn plugin_settings_dialog(&self, cx: &mut Context<Self>) -> (String, Div) {
         let theme = cx.theme().clone();
         let Some(edit) = self.plugin_settings.as_ref() else {
-            return ("プラグイン".into(), col());
+            return (say!("プラグイン").into(), col());
         };
         let Some(plugin) = get(cx).plugin(&edit.plugin).cloned() else {
             return (
-                "プラグイン".into(),
-                col().child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.danger)
-                        .child(format!("プラグイン {} が見つかりません", edit.plugin)),
-                ),
+                say!("プラグイン").into(),
+                col().child(div().text_sm().text_color(theme.danger).child(say!(
+                    "プラグイン {plugin} が見つかりません",
+                    plugin = edit.plugin
+                ))),
             );
         };
         let now = values(&self.db.read(cx).store, &plugin);
@@ -537,6 +542,6 @@ impl MainView {
             .when_some(self.error.clone(), |d, e| {
                 d.child(div().text_sm().text_color(theme.danger).child(e))
             });
-        (format!("{} の設定", plugin.manifest.name), body)
+        (say!("{name} の設定", name = plugin.manifest.name), body)
     }
 }
