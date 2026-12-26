@@ -9,6 +9,7 @@ use malakt_core::act::Act;
 use malakt_core::estimate::elapsed_label;
 use malakt_core::timing::{self, Basis, EndBasis, Period, Span, StartBasis, Stats};
 use malakt_core::{view, Id, Scope, Task};
+use malakt_words::say;
 
 use crate::feel;
 use crate::press::button;
@@ -33,10 +34,11 @@ fn estimate_meter(task: &Task, span: &Span, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     let elapsed = span.ms().max(0);
     let percent = elapsed.saturating_mul(100) / est;
-    let tip = format!(
-        "予想工数 {} に対して {}（{percent}%）",
-        elapsed_label(est),
-        elapsed_label(elapsed)
+    let tip = say!(
+        "予想工数 {estimate} に対して {elapsed}（{percent}%）",
+        estimate = elapsed_label(est),
+        elapsed = elapsed_label(elapsed),
+        percent
     );
     let track = row()
         .w_full()
@@ -212,7 +214,7 @@ impl MainView {
                         .max_w_full()
                         .py_0p5()
                         .justify_start()
-                        .tooltip(format!("所要時間の基準: {}", basis.label()))
+                        .tooltip(say!("所要時間の基準: {basis}", basis = basis.label()))
                         .child(
                             row().min_w_0().gap_2().child(value).child(
                                 app_icon("chevron-down")
@@ -227,7 +229,7 @@ impl MainView {
                                 &view,
                                 own,
                                 standard,
-                                "標準に合わせる",
+                                say!("標準に合わせる"),
                                 on.clone(),
                             );
                             if !uses_pr {
@@ -235,7 +237,7 @@ impl MainView {
                             }
                             let id = reread.clone();
                             menu.separator().item(
-                                PopupMenuItem::new("PR の時刻を読み直す")
+                                PopupMenuItem::new(say!("PR の時刻を読み直す"))
                                     .icon(app_icon("refresh-cw"))
                                     .on_click(move |_, _, cx| {
                                         crate::pr_times::read_now(Some(id.clone()), cx)
@@ -307,9 +309,9 @@ impl MainView {
                         own,
                         parent.unwrap_or(self.time_standard),
                         if parent.is_some() {
-                            "親のワークスペースに合わせる"
+                            say!("親のワークスペースに合わせる")
                         } else {
-                            "標準に合わせる"
+                            say!("標準に合わせる")
                         },
                         std::rc::Rc::new(
                             move |this: &mut MainView, basis, cx: &mut Context<MainView>| {
@@ -334,7 +336,7 @@ impl MainView {
             .outline()
             .small()
             .max_w_full()
-            .tooltip("所要時間の基準")
+            .tooltip(say!("所要時間の基準"))
             .child(
                 row()
                     .min_w_0()
@@ -400,7 +402,7 @@ impl MainView {
         let tasks = match tasks {
             Ok(tasks) => tasks,
             Err(e) => {
-                self.error = Some(format!("統計を出すタスクを読めませんでした: {e}").into());
+                self.error = Some(say!("統計を出すタスクを読めませんでした: {e}", e).into());
                 self.stats_view = None;
                 return;
             }
@@ -426,8 +428,8 @@ impl MainView {
     #[inline(never)]
     pub(crate) fn stats_dialog(&self, scope: Option<&str>, cx: &mut Context<Self>) -> Div {
         let title = match scope {
-            Some(id) => format!("「{}」の統計", self.workspace_name(Some(id))),
-            None => "すべてのタスクの統計".to_owned(),
+            Some(id) => say!("「{name}」の統計", name = self.workspace_name(Some(id))),
+            None => say!("すべてのタスクの統計").to_owned(),
         };
         let body = col().flex_1().min_h_0().child(
             div()
@@ -444,7 +446,7 @@ impl MainView {
     pub(crate) fn workspace_basis_setting(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         col()
             .gap_1()
-            .child(div().text_sm().child("所要時間の基準"))
+            .child(div().text_sm().child(say!("所要時間の基準")))
             .child(
                 div()
                     .flex()
@@ -518,18 +520,24 @@ impl MainView {
                     .gap_2()
                     .flex_wrap()
                     .items_stretch()
-                    .child(tile("stats-done", "完了", format!("{} 件", s.done), None))
-                    .child(tile("stats-mean", "平均", ms(s.mean_ms), None))
-                    .child(tile("stats-median", "中央値", ms(s.median_ms), None))
+                    .child(tile(
+                        "stats-done",
+                        say!("完了"),
+                        say!("{n} 件"; "stats", n = s.done),
+                        None,
+                    ))
+                    .child(tile("stats-mean", say!("平均"), ms(s.mean_ms), None))
+                    .child(tile("stats-median", say!("中央値"), ms(s.median_ms), None))
                     .child(tile(
                         "stats-total",
-                        "合計",
+                        say!("合計"),
                         if s.done > 0 {
                             elapsed_label(s.total_ms)
                         } else {
                             "—".into()
                         },
-                        s.longest_ms.map(|l| format!("最長 {}", elapsed_label(l))),
+                        s.longest_ms
+                            .map(|l| say!("最長 {time}", time = elapsed_label(l))),
                     )),
             )
             .child(
@@ -539,13 +547,14 @@ impl MainView {
                     .items_stretch()
                     .child(tile(
                         "stats-within",
-                        "予想工数に収まった",
+                        say!("予想工数に収まった"),
                         within,
-                        (s.estimated > 0).then(|| format!("{} / {} 件", s.within, s.estimated)),
+                        (s.estimated > 0)
+                            .then(|| say!("{part} / {n} 件", part = s.within, n = s.estimated)),
                     ))
                     .child(tile(
                         "stats-ratio",
-                        "予想工数に対する所要時間",
+                        say!("予想工数に対する所要時間"),
                         actual,
                         (s.estimated > 0).then(|| {
                             format!(
@@ -557,18 +566,18 @@ impl MainView {
                     ))
                     .child(tile(
                         "stats-open",
-                        "未完了の予想工数",
+                        say!("未完了の予想工数"),
                         if s.open_estimated > 0 {
                             elapsed_label(s.open_estimate_ms)
                         } else {
                             "—".into()
                         },
-                        Some(format!("{} / {} 件", s.open_estimated, s.open)),
+                        Some(say!("{part} / {n} 件", part = s.open_estimated, n = s.open)),
                     ))
                     .child(tile(
                         "stats-over",
-                        "予想工数を超えて進行中",
-                        format!("{} 件", s.open_over),
+                        say!("予想工数を超えて進行中"),
+                        say!("{n} 件"; "stats", n = s.open_over),
                         None,
                     )),
             );
@@ -590,10 +599,10 @@ impl MainView {
             let mut list = col().id(id).child(
                 line(
                     div().child(head),
-                    "完了".into(),
-                    "平均".into(),
-                    "中央値".into(),
-                    "予想内".into(),
+                    say!("完了").into(),
+                    say!("平均").into(),
+                    say!("中央値").into(),
+                    say!("予想内").into(),
                 )
                 .text_xs()
                 .font_weight(FontWeight::BOLD)
@@ -629,12 +638,12 @@ impl MainView {
                 d.child(charts(&stats.report.charts, cx))
             })
             .when(!stats.report.people.is_empty(), |d| {
-                d.child(table("stats-people", "担当", &stats.report.people))
+                d.child(table("stats-people", say!("担当"), &stats.report.people))
             })
             .when(!stats.report.groups.is_empty(), |d| {
                 d.child(table(
                     "stats-groups",
-                    "ワークスペース",
+                    say!("ワークスペース"),
                     &stats.report.groups,
                 ))
             })
@@ -645,7 +654,7 @@ impl MainView {
         feel::gloss(
             button("open-stats")
                 .icon(app_icon("chart-column"))
-                .tooltip("統計")
+                .tooltip(say!("統計"))
                 .framed(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_stats(scope.clone(), cx))),
         )
@@ -670,14 +679,14 @@ fn basis_items(
     if !reset.is_empty() {
         menu = menu
             .item(
-                PopupMenuItem::new(format!("{reset}（{}）", standard.label()))
+                PopupMenuItem::new(say!("{reset}（{basis}）", reset, basis = standard.label()))
                     .checked(current.is_none())
                     .on_click(pick(None)),
             )
             .separator();
     }
     let shown = current.unwrap_or(standard);
-    menu = menu.label("開始");
+    menu = menu.label(say!("開始"));
     for start in StartBasis::ALL {
         let next = Basis::new(start, shown.end);
         menu = menu.item(
@@ -686,7 +695,7 @@ fn basis_items(
                 .on_click(pick(Some(next))),
         );
     }
-    menu = menu.separator().label("完了");
+    menu = menu.separator().label(say!("完了"));
     for end in EndBasis::ALL {
         let next = Basis::new(shown.start, end);
         menu = menu.item(
@@ -707,7 +716,7 @@ fn charts(charts: &timing::Charts, cx: &App) -> AnyElement {
         .child(legend(cx))
         .child(bar_chart(
             "stats-trend",
-            "終わった数の推移",
+            say!("終わった数の推移"),
             &charts.trend,
             cx,
         ))
@@ -717,13 +726,13 @@ fn charts(charts: &timing::Charts, cx: &App) -> AnyElement {
                 .flex_wrap()
                 .child(bar_chart(
                     "stats-spread",
-                    "所要時間の分布",
+                    say!("所要時間の分布"),
                     &charts.spread,
                     cx,
                 ))
                 .child(bar_chart(
                     "stats-ratio",
-                    "予想工数との比",
+                    say!("予想工数との比"),
                     &charts.ratio,
                     cx,
                 )),

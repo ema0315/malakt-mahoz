@@ -1,5 +1,6 @@
 use gpui_kit::*;
 use malakt_core::{act::Act, Id};
+use malakt_words::say;
 
 use crate::panes::PaneOverlay;
 use malakt_core::view::ListRow;
@@ -131,7 +132,7 @@ fn step_text(step: fn(crate::theme::TextZoom) -> crate::theme::TextZoom, cx: &mu
     if let Err(error) = crate::theme::set_text_zoom(next, cx) {
         crate::ai::shared(cx).update(cx, |s, cx| {
             s.set_error(
-                Some(format!("文字の大きさを保存できませんでした: {error}").into()),
+                Some(say!("文字の大きさを保存できませんでした: {error}", error).into()),
                 cx,
             )
         });
@@ -153,39 +154,45 @@ fn pick(windows: &'static str, mac: &'static str) -> &'static str {
 
 pub fn list_help() -> Vec<(&'static str, &'static str)> {
     vec![
-        (pick("Ctrl+N", "⌘N"), "新しいタスク"),
-        (pick("Ctrl+F", "⌘F"), "検索"),
-        ("↑ ↓", "タスクを選ぶ"),
-        ("Home / End", "最初 / 最後のタスク"),
-        ("PageUp / PageDown", "10 行ずつ動く"),
-        ("Enter", "タスクを開く"),
-        ("F2", "名前を変更"),
-        (pick("Delete", "⌘⌫ / Delete"), "削除"),
-        ("Space", "チェックを付ける / 外す"),
-        ("Shift+↑ ↓", "続けてチェックを付ける"),
-        (pick("Ctrl+A", "⌘A"), "すべてにチェックを付ける"),
-        (pick("Ctrl+C", "⌘C"), "リンクをコピー"),
-        (pick("Ctrl+D", "⌘D"), "複製"),
-        (pick("Ctrl+V", "⌘V"), "貼り付けてタスクを追加"),
-        (pick("Ctrl+Z", "⌘Z"), "元に戻す"),
-        (pick("Ctrl+Y / Ctrl+Shift+Z", "⇧⌘Z"), "やり直す"),
-        ("Esc", "閉じる"),
+        (pick("Ctrl+N", "⌘N"), say!("新しいタスク")),
+        (pick("Ctrl+F", "⌘F"), say!("検索")),
+        ("↑ ↓", say!("タスクを選ぶ")),
+        ("Home / End", say!("最初 / 最後のタスク")),
+        ("PageUp / PageDown", say!("10 行ずつ動く")),
+        ("Enter", say!("タスクを開く")),
+        ("F2", say!("名前を変更")),
+        (pick("Delete", "⌘⌫ / Delete"), say!("削除")),
+        ("Space", say!("チェックを付ける / 外す")),
+        ("Shift+↑ ↓", say!("続けてチェックを付ける")),
+        (pick("Ctrl+A", "⌘A"), say!("すべてにチェックを付ける")),
+        (pick("Ctrl+C", "⌘C"), say!("リンクをコピー")),
+        (pick("Ctrl+D", "⌘D"), say!("複製")),
+        (pick("Ctrl+V", "⌘V"), say!("貼り付けてタスクを追加")),
+        (pick("Ctrl+Z", "⌘Z"), say!("元に戻す")),
+        (pick("Ctrl+Y / Ctrl+Shift+Z", "⇧⌘Z"), say!("やり直す")),
+        ("Esc", say!("閉じる")),
         (pick("Ctrl+J", "⌘J"), "bots"),
-        (pick("Ctrl+,", "⌘,"), "設定"),
-        (pick("F5 / Ctrl+R", "⌘R"), "読み込み直す"),
-        ("Ctrl+B", "ペインの操作"),
+        (pick("Ctrl+,", "⌘,"), say!("設定")),
+        (pick("F5 / Ctrl+R", "⌘R"), say!("読み込み直す")),
+        ("Ctrl+B", say!("ペインの操作")),
     ]
 }
 
 pub fn app_help() -> Vec<(&'static str, &'static str)> {
     vec![
-        (pick("Ctrl+? / Ctrl+/ / F1", "⌘? / ⌘/ / F1"), "キー操作"),
-        (NEW_WINDOW_KEY, "新しいウィンドウ"),
-        (LOCK_KEY, "今すぐロック"),
-        (pick("Ctrl++ / Ctrl+-", "⌘+ / ⌘-"), "文字を大きく / 小さく"),
-        (pick("Ctrl+0", "⌘0"), "文字を標準の大きさに"),
-        (pick("F11", "⌃⌘F"), "全画面"),
-        (pick("Ctrl+Q", "⌘Q"), "終了"),
+        (
+            pick("Ctrl+? / Ctrl+/ / F1", "⌘? / ⌘/ / F1"),
+            say!("キー操作"),
+        ),
+        (NEW_WINDOW_KEY, say!("新しいウィンドウ")),
+        (LOCK_KEY, say!("今すぐロック")),
+        (
+            pick("Ctrl++ / Ctrl+-", "⌘+ / ⌘-"),
+            say!("文字を大きく / 小さく"),
+        ),
+        (pick("Ctrl+0", "⌘0"), say!("文字を標準の大きさに")),
+        (pick("F11", "⌃⌘F"), say!("全画面")),
+        (pick("Ctrl+Q", "⌘Q"), say!("終了")),
     ]
 }
 
@@ -580,9 +587,9 @@ impl MainView {
             .collect();
         cx.write_to_clipboard(ClipboardItem::new_string(links.join("\n")));
         self.show_notice(if ids.len() == 1 {
-            "リンクをコピーしました。".into()
+            say!("リンクをコピーしました。").into()
         } else {
-            format!("{} 件のリンクをコピーしました。", ids.len()).into()
+            say!("{n} 件のリンクをコピーしました。", n = ids.len()).into()
         });
         cx.notify();
         true
@@ -594,7 +601,7 @@ impl MainView {
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(malakt_core::tasklink::url(id)));
-        self.show_notice("リンクをコピーしました。".into());
+        self.show_notice(say!("リンクをコピーしました。").into());
         cx.notify();
     }
 
@@ -630,18 +637,18 @@ impl MainView {
                 self.error = None;
                 self.show_notice(
                     if redo {
-                        "やり直しました。"
+                        say!("やり直しました。")
                     } else {
-                        "元に戻しました。"
+                        say!("元に戻しました。")
                     }
                     .into(),
                 );
             }
             Err(error) => {
                 let what = if redo {
-                    "やり直せませんでした"
+                    say!("やり直せませんでした")
                 } else {
-                    "元に戻せませんでした"
+                    say!("元に戻せませんでした")
                 };
                 self.error = Some(format!("{what}: {error}").into());
             }
@@ -667,9 +674,10 @@ impl MainView {
         }
         if lines.len() > PASTE_MAX {
             self.error = Some(
-                format!(
-                    "貼り付けられるのは {PASTE_MAX} 行までです（クリップボードは {} 行）。",
-                    lines.len()
+                say!(
+                    "貼り付けられるのは {max} 行までです（クリップボードは {n} 行）。",
+                    max = PASTE_MAX,
+                    n = lines.len()
                 )
                 .into(),
             );

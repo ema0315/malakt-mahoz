@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -120,7 +121,7 @@ impl Terms {
         let Some(id) = opened else {
             return Err(match failed {
                 Some(text) => text.to_string(),
-                None => "ロック中は、ターミナルを開けません".to_owned(),
+                None => say!("ロック中は、ターミナルを開けません").to_owned(),
             });
         };
         self.hidden.push(id);
@@ -227,13 +228,13 @@ pub fn summary(args: &Value) -> String {
     let id = args.get("id").and_then(Value::as_u64).unwrap_or_default();
     match action(args) {
         "open" => match text_arg(args, "command").or(text_arg(args, "name")) {
-            Some(what) => format!("ターミナルを開く: {what}"),
-            None => "ターミナルを開く".to_owned(),
+            Some(what) => say!("ターミナルを開く: {what}", what),
+            None => say!("ターミナルを開く"; "log").to_owned(),
         },
-        "send" => format!("ターミナル {id} に入力: {}", typed(args)),
-        "read" => format!("ターミナル {id} を読む"),
-        "close" => format!("ターミナル {id} を閉じる"),
-        _ => "ターミナルの一覧を取得".to_owned(),
+        "send" => say!("ターミナル {id} に入力: {text}", id, text = typed(args)),
+        "read" => say!("ターミナル {id} を読む", id),
+        "close" => say!("ターミナル {id} を閉じる", id),
+        _ => say!("ターミナルの一覧を取得").to_owned(),
     }
 }
 
@@ -246,16 +247,18 @@ pub fn opened_summary(args: &Value, output: &str) -> Option<String> {
         .get("id")?
         .as_u64()?;
     Some(match text_arg(args, "command").or(text_arg(args, "name")) {
-        Some(what) => format!("ターミナル {id} を開く: {what}"),
-        None => format!("ターミナル {id} を開く"),
+        Some(what) => say!("ターミナル {id} を開く: {what}", id, what),
+        None => say!("ターミナル {id} を開く", id),
     })
 }
 
 pub fn summary_tab(summary: &str) -> Option<Option<u64>> {
-    let rest = summary.strip_prefix("ターミナル")?;
+    let rest = summary
+        .strip_prefix("ターミナル")
+        .or_else(|| summary.strip_prefix("Terminal"))?;
     Some(
         rest.trim_start()
-            .split(' ')
+            .split([' ', ':'])
             .next()
             .and_then(|id| id.parse().ok()),
     )
@@ -645,7 +648,10 @@ async fn resume(
     };
     let dir = std::path::PathBuf::from(&run.dir);
     if !dir.is_dir() {
-        return Err(format!("フォルダー {} が見つかりません", dir.display()));
+        return Err(say!(
+            "フォルダー {dir} が見つかりません",
+            dir = dir.display()
+        ));
     }
     let program = cx.update(|cx| crate::ai::shared(cx).read(cx).agent_program.clone());
     let program = program.unwrap_or_else(|| cli.program().to_owned());
@@ -668,7 +674,7 @@ async fn resume(
             .tabs
             .iter_mut()
             .find(|tab| tab.id == id)
-            .ok_or("ターミナルを開けませんでした")?;
+            .ok_or(say!("ターミナルを開けませんでした"))?;
         tab.agent = Some(cli);
         tab.resume = Some(run.clone());
         let shell = malakt_ai::shell::Shell::of_profile(&tab.profile);
@@ -712,7 +718,10 @@ pub async fn run(
                 Some(text) => {
                     let dir = malakt_ai::tools::expand_dir(text);
                     if !dir.is_dir() {
-                        return Err(format!("フォルダー {} が見つかりません", dir.display()));
+                        return Err(say!(
+                            "フォルダー {dir} が見つかりません",
+                            dir = dir.display()
+                        ));
                     }
                     Some(dir)
                 }
@@ -866,6 +875,21 @@ mod tests {
             opened_summary(&json!({"action": "read", "id": 4}), "{\"id\":4}"),
             None
         );
+    }
+
+    #[test]
+    fn the_english_row_of_a_terminal_call_names_its_tab_too() {
+        use malakt_words::{within, Lang};
+        let rows = within(Lang::En, || {
+            [
+                summary(&json!({"action": "send", "id": 7, "text": "q7xk2mvp"})),
+                summary(&json!({"action": "close", "id": 12})),
+                summary(&json!({"action": "open", "command": "q7xk2mvp"})),
+            ]
+        });
+        assert_eq!(rows[0], "Terminal 7: type q7xk2mvp");
+        let tabs = rows.map(|row| summary_tab(&row));
+        assert_eq!(tabs, [Some(Some(7)), Some(Some(12)), Some(None)]);
     }
 
     #[test]

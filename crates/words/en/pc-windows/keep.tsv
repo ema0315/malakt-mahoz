@@ -1,0 +1,66 @@
+crates/app/src/faces.rs	IPA明朝
+crates/app/src/faces.rs	{}分
+crates/app/src/faces.rs	{}時間{}分
+crates/app/src/faces.rs	{}秒
+crates/app/src/faces.rs	ガラスの後ろのジャケットを描けませんでした: {error}
+crates/app/src/faces.rs	ジャケットを描けませんでした: {error}
+crates/app/src/faces.rs	游明朝
+crates/app/src/pane_pick.rs	かいわ
+crates/app/src/pane_pick.rs	すべて
+crates/app/src/pane_pick.rs	たすく
+crates/app/src/pane_pick.rs	たーみなる
+crates/app/src/pane_pick.rs	ほーむ
+crates/app/src/pane_pick.rs	ぼっと
+crates/app/src/pane_pick.rs	みしょぞく
+crates/app/src/pane_pick.rs	りれき
+crates/app/src/pane_pick.rs	シェル
+crates/app/src/pane_pick.rs	チャット
+crates/app/src/pane_pick.rs	ボット
+crates/app/src/pane_pick.rs	一覧
+crates/app/src/pane_pick.rs	会話
+crates/app/src/pane_pick.rs	全部
+crates/app/src/pane_pick.rs	履歴
+crates/app/src/pane_pick.rs	未所属
+crates/app/src/panes.rs	使っていない番号がある
+crates/app/src/term.rs	最初の文字を入れた
+crates/app/src/term/bot.rs	action が正しくありません: {other}
+crates/app/src/term/bot.rs	id が必要です。list で調べて渡してください
+crates/app/src/term/bot.rs	id が正しくありません: {value}
+crates/app/src/term/bot.rs	keys は文字列の配列です: {key}
+crates/app/src/term/bot.rs	keys は文字列の配列です: {other}
+crates/app/src/term/bot.rs	lines は行数です: {value}
+crates/app/src/term/bot.rs	session は会話の ID です
+crates/app/src/term/bot.rs	shell は {} のどれかです: {shell}
+crates/app/src/term/bot.rs	text か keys が必要です
+crates/app/src/term/bot.rs	{TOOL} で使えるターミナル（id と名前）: {}
+crates/app/src/term/bot.rs	{key} は秒数です: {value}
+crates/app/src/term/bot.rs	エージェントの CLI が分かりません: {}
+crates/app/src/term/bot.rs	キー {name} は送れません
+crates/app/src/term/bot.rs	ターミナル
+crates/app/src/term/bot.rs	ターミナル {id} のシェルは終わっています
+crates/app/src/term/bot.rs	ターミナル {id} はありません。list で開いているターミナルを調べてください
+crates/app/src/term/bot.rs	ターミナル {tab} で開いている
+crates/app/src/term/bot.rs	ターミナル {} では、エージェントの CLI を起動していません
+crates/app/src/term/bot.rs	会話 {session} が、このチャットにありません。メッセージの補足にある会話の ID を渡してください
+crates/app/src/term/bot.rs	会話 {session} は、ターミナル {tab} で開いています。同じ会話は 2 か所で開けません。ターミナル {tab} に send で頼んでください
+crates/app/src/term/bot.rs	閉じている
+crates/app/src/term/groups.rs	action が必要です
+crates/app/src/term/groups.rs	action が正しくありません: {other}
+crates/app/src/term/groups.rs	color が必要です
+crates/app/src/term/groups.rs	color は {} のどれかです: {color}
+crates/app/src/term/groups.rs	group か name でタブグループを選んでください
+crates/app/src/term/groups.rs	group で名前を変えるタブグループを選んでください
+crates/app/src/term/groups.rs	name に新しい名前を渡してください
+crates/app/src/term/groups.rs	tabs にまとめるタブの番号を渡してください
+crates/app/src/term/groups.rs	tabs の値が正しくありません: {v}
+crates/app/src/term/groups.rs	tabs はタブの番号の配列です: {v}
+crates/app/src/term/groups.rs	タブ {missing} はありません
+crates/app/src/term/groups.rs	タブグループ {group} はありません
+crates/app/src/term/groups.rs	タブグループ {id} はありません
+crates/app/src/term/groups.rs	タブグループ「{name}」はありません
+crates/app/src/term/mirror.rs	ターミナルの操作を、シェルを動かしているウィンドウに送れませんでした
+crates/app/src/term/mirror.rs	ターミナルの項目「{name}」を別のウィンドウに送れる形にできませんでした: {error}
+crates/app/src/term/mirror.rs	ターミナルへの入力を送れる形にできませんでした: {error}
+crates/app/src/term/mirror.rs	ページが開いたウィンドウを、ページのあるウィンドウで閉じられませんでした
+crates/app/src/term/mirror.rs	ページへの頼みを読めませんでした: {error}
+crates/app/src/term/mirror.rs	別のウィンドウのターミナルのバイト列を読めませんでした: {error}

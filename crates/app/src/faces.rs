@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::cell::RefCell;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
@@ -692,9 +693,9 @@ pub fn backdrop(face: Face, r: &Reading, cx: &App) -> Option<AnyElement> {
                 .inset_0()
                 .overflow_hidden()
                 .aria_label(if jacket.is_some() {
-                    "ジャケット"
+                    say!("ジャケット")
                 } else {
-                    "曲なし"
+                    say!("曲なし")
                 })
                 .test_support();
             Some(match jacket {
@@ -824,7 +825,7 @@ pub fn menu_button(
 ) -> AnyElement {
     button(id)
         .icon(app_icon("palette"))
-        .tooltip("表示テーマ")
+        .tooltip(say!("表示テーマ"))
         .tooltip_placement(Placement::Bottom)
         .ghost()
         .xsmall()
