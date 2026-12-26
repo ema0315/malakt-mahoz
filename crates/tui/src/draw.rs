@@ -470,7 +470,7 @@ fn field(frame: &mut Frame, area: Rect, editor: &Editor, hint: &str, on: bool) {
         .border_style(ink(if on { MUTED } else { LINE }));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
-    if editor.is_empty() {
+    if editor.is_empty() && !on {
         put(frame, inner, Line::styled(hint.to_owned(), ink(MUTED)));
     }
     let (rows, (x, y)) = editor.rows(inner.width as usize);
@@ -1357,6 +1357,20 @@ mod tests {
         let cells = screen.backend().buffer().content();
         let text: String = cells.iter().map(|c| c.symbol()).collect();
         text.replace(' ', "")
+    }
+
+    #[test]
+    fn nothing_is_drawn_where_the_ime_shows_its_letters_while_a_field_is_typed_in() {
+        for (on, hinted) in [(true, false), (false, true)] {
+            let backend = ratatui::backend::TestBackend::new(30, 3);
+            let mut screen = ratatui::Terminal::new(backend).unwrap();
+            screen
+                .draw(|frame| field(frame, frame.area(), &Editor::default(), "k3v8x1", on))
+                .unwrap();
+            let cells = screen.backend().buffer().content();
+            let text: String = cells.iter().map(|c| c.symbol()).collect();
+            assert_eq!(text.contains("k3v8x1"), hinted);
+        }
     }
 
     #[test]
