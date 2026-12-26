@@ -7,10 +7,8 @@ GitHub にページがありませんでした: {url}	The page wasn't found on G
 PR を作った時刻（createdAt）がありません	The PR has no creation time (createdAt)
 SVG を読めませんでした。{error}	Couldn't read the SVG. {error}
 Slack CLI が失敗しました（終了コード {code}）: {output}	The Slack CLI failed (exit code {code}): {output}
-Slack CLI の出力を読めませんでした	Couldn't read the output of the Slack CLI
 Slack CLI を起動できませんでした: {e}	Couldn't start the Slack CLI: {e}
 Slack CLI（slack-cli）が見つかりませんでした	The Slack CLI (slack-cli) wasn't found
-Slack が断りました: {reason}	Slack refused: {reason}
 Slack が読み取りを断りました	Slack refused the read
 Slack ではないページに移りました	Moved to a page that isn't on Slack
 Slack にサインインし直してください	Sign in to Slack again
@@ -72,7 +70,6 @@ url が必要です	url is required
 「{title}」が、書いている間にほかの場所で書き換えられました。ページを読み直してください	"{title}" was changed elsewhere while you were writing. Reload the page
 ここには、表示の上で書き換えられる文がありません	Nothing here can be edited in place
 この p12 の暗号の形式は読めません	The encryption format of this p12 isn't supported
-このページの部品ではないので、書けません	Couldn't write because it isn't a part of this page
 この名前のファイルは取り込めません: {path}	Files with this name can't be imported: {path}
 アプリ内ブラウザで Slack にログインしてください	Sign in to Slack in the in-app browser
 アプリ内ブラウザで {name} にログインしていません	Not signed in to {name} in the in-app browser
@@ -97,7 +94,6 @@ url が必要です	url is required
 書いている間にほかの場所で書き換えられました	Changed elsewhere while you were writing
 書き出したファイルの一覧を取得	List exported files
 書き出したファイルを消す	Delete exported files
-理由なし	no reason given
 画像 {name} が大きすぎて取り込めませんでした。	Couldn't import the image {name} because it's too large.
 画像 {name} が大きすぎます（{max} MB まで）。	The image {name} is too large ({max} MB max).
 画像 {name} を読めませんでした。{error}	Couldn't read the image {name}. {error}
