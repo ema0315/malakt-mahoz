@@ -25,7 +25,7 @@ private val PICTURE get() = u(160)
 
 @Composable
 fun StepLine(text: String, state: String, detail: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
-    Box(Modifier.height(rem(Size.XS * 1.618f)), Alignment.Center) {
+    Box(Modifier.height(letters(Size.XS) * 1.618f), Alignment.Center) {
         when (state) {
             "running" -> Spinner(s(3))
             "done" -> Icon("check", size = s(3), tint = C.success)
@@ -86,7 +86,7 @@ private fun SentRef(m: Mobile, talk: Talk, one: JSONObject) = Chip(one.text("ico
 private fun Chip(icon: String, name: String, tag: String, tint: Color = C.foreground, run: () -> Unit) = BoxWithConstraints {
     Row(
         Modifier.widthIn(max = maxWidth * .9f).press(tag, name, base = C.background, active = C.pressed, corner = Round.lg, run = run)
-            .height(s(8)).edge(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(2)),
+            .heightIn(min = s(8)).edge(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(2)),
         Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
         Icon(icon, size = s(4), tint = tint)

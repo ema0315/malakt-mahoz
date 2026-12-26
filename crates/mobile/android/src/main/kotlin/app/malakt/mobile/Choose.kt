@@ -357,7 +357,7 @@ private fun FontPicker(m: Mobile, first: JSONObject) {
         items(shown, key = { it }) { name ->
             val on = name in list
             Row(
-                Modifier.fillMaxWidth().padding(end = s(4)).height(u(40)).press("font:$name", active = C.primary.copy(alpha = .4f), corner = Round.md) {
+                Modifier.fillMaxWidth().padding(end = s(4)).heightIn(min = u(40)).press("font:$name", active = C.primary.copy(alpha = .4f), corner = Round.md) {
                     if (!on) put(list + name) else if (list.size > 1) put(list - name)
                 }.semantics { selected = on }.padding(horizontal = s(3)),
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,

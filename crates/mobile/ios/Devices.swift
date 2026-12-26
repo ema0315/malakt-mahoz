@@ -41,10 +41,13 @@ struct Devices<Label: View>: View {
     }
 
     private var connect: some View {
-        HStack(spacing: s(2)) {
+        Ends {
             Entry(sync.endpoint, hint: tr("アドレス", of: "peer"), tag: "peer-address", small: true, focus: focus, kind: .numbersAndPunctuation, action: .go, done: start) { sync.endpoint = $0 }
-            Btn(tr("接続"), size: .s, tag: "peer-connect", run: start).fixedSize()
-            Plain(tr("待機", of: "listen"), tag: "peer-listen") { _ in sync.listen() }
+        } tail: {
+            HStack(spacing: s(2)) {
+                Btn(tr("接続"), size: .s, tag: "peer-connect", run: start).fixedSize()
+                Plain(tr("待機", of: "listen"), tag: "peer-listen") { _ in sync.listen() }
+            }
         }
     }
 

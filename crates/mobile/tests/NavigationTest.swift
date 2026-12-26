@@ -1539,6 +1539,21 @@ private let turnLimit = 120
         try await put("settings", "", "TextZoom", "120")
         try await m.load()
         check(abs(Look.rem / size - 1.2) < 0.01, "text zoom")
+        phoneLetters()
+    }
+
+    private func phoneLetters() {
+        let before = Look.system
+        defer { Look.system = before }
+        Look.system = 1
+        let rem = Look.rem
+        for (system, big) in [(1.3, false), (1.4, true), (2, true), (3.1, true)] as [(CGFloat, Bool)] {
+            Look.system = system
+            check(Look.big == big, "room for letters at \(system)")
+            check(abs(Look.rem / rem - 1.3) < 0.001, "gaps at \(system)")
+            check(abs(Look.letters(Size.SM) / (Size.SM * rem) - system) < 0.001, "letters at \(system)")
+        }
+        check(Look.letters(Size.XL) / Look.letters(Size.SM) < Size.XL / Size.SM, "headings grow less")
     }
 
     private func zoomStep(_ button: String, _ size: String) async throws {

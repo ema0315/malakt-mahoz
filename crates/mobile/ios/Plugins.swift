@@ -537,7 +537,7 @@ struct Tucked<Head: View, Tail: View>: View {
     @ViewBuilder let tail: () -> Tail
 
     var body: some View {
-        Shared(gap: s(2), least: u(96)) {
+        Shared(gap: s(2), least: roomy(u(96))) {
             HStack(spacing: s(2)) { head() }
             HStack(spacing: s(2)) { tail() }
         }

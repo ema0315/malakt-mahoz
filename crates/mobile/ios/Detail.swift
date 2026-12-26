@@ -83,6 +83,7 @@ private struct Sheeting: View {
         .background(Touch { _ in })
         .pane(BAR / 2, thick: .menu, inset: false)
         .padding(.horizontal, 6).padding(.bottom, 6)
+        .snug()
     }
 
     private var page: some View {
@@ -982,9 +983,12 @@ private struct Attachments: View {
     var body: some View {
         let id = task.selfID
         Card {
-            HStack(spacing: s(2)) {
-                Section(tr("添付"))
-                Quiet(task.text("filesText"), lines: 1).wide()
+            Ends {
+                HStack(spacing: s(2)) {
+                    Section(tr("添付"))
+                    Quiet(task.text("filesText"), lines: 1).wide()
+                }
+            } tail: {
                 Btn(tr("ファイルを追加"), size: .s) { Picker.files(m, many: true) { urls in m.attach(urls, id) } }
             }
             ForEach(task.rows("files"), id: \.selfID) { file in

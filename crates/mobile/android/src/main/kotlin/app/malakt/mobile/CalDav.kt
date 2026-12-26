@@ -224,7 +224,7 @@ private fun CalendarRow(m: Mobile, accounts: Accounts, spaces: List<JSONObject>,
     val on = current.isNotEmpty()
     val link = { to: Pair<String, String> -> accounts.link(account, row, to) }
     Stack(Modifier.fillMaxWidth(), 0.dp) {
-        Line(Modifier.fillMaxWidth().height(u(32)).padding(start = s(6))) {
+        Line(Modifier.fillMaxWidth().heightIn(min = u(32)).padding(start = s(6))) {
             Check(on, tip = name, tag = "caldav-on:$id") { link(if (on) "workspace" to "" else "own" to "again") }
             Txt(name, Modifier.weight(1f), Size.BASE, lines = 1)
             if (row.optBoolean("read")) Lock()
@@ -341,7 +341,7 @@ private fun Places(m: Mobile, layer: Layer, form: Adding, what: String, found: J
         rows.forEachIndexed { ix, row ->
             val on = ix !in form.off
             Line(
-                Modifier.fillMaxWidth().height(u(32)).semantics { toggleableState = ToggleableState(on) }
+                Modifier.fillMaxWidth().heightIn(min = u(32)).semantics { toggleableState = ToggleableState(on) }
                     .tap(tag = "caldav-new:$ix") { form.off = if (on) form.off + ix else form.off - ix },
             ) {
                 Tick(on)

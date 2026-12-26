@@ -155,6 +155,8 @@ struct Fold: View {
     }
 }
 
+func roomy(_ least: CGFloat) -> CGFloat { Look.big ? letters(Size.BASE) * 8 : least }
+
 struct Shared: Layout {
     let gap: CGFloat
     let least: CGFloat
@@ -217,7 +219,7 @@ struct Folding<Head: View, Trail: View, Inside: View>: View {
     var body: some View {
         let _ = look
         VStack(alignment: .leading, spacing: 0) {
-            Shared(gap: s(1), least: u(60)) {
+            Shared(gap: s(1), least: roomy(u(60))) {
                 HStack(spacing: s(2)) {
                     Fold(open)
                     head
