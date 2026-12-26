@@ -32,6 +32,8 @@ enum Glide {
     private var calm: CFTimeInterval = 0
     private var moving = false
     private var fromEnd = false
+    private var returning = false
+    private var waited: CFTimeInterval = 0
     private var released = Date.distantPast
     private var last = CGPoint.zero
     private var high: CGFloat = 0
@@ -130,12 +132,14 @@ enum Glide {
         return page.isTracking || page.isDecelerating || Date().timeIntervalSince(released) < 0.3
     }
 
-    @discardableResult func glide() -> Bool {
+    @discardableResult func glide(afterFinger: Bool = false) -> Bool {
         guard let page, page.window != nil, abs(end(page) - page.contentOffset.y) <= page.bounds.height else {
             halt()
             return false
         }
         calm = 0
+        returning = afterFinger
+        waited = 0
         guard link == nil else { return true }
         ticked = 0
         let made = CADisplayLink(target: self, selector: #selector(tick))
@@ -175,6 +179,12 @@ enum Glide {
         let passed = ticked == 0 ? link.duration : link.timestamp - ticked
         ticked = link.timestamp
         guard !page.isTracking else { return }
+        if returning {
+            waited += passed
+            guard waited > 0.05 else { return }
+            returning = false
+            guard left(page) <= Fling.far else { return halt() }
+        }
         let now = page.contentOffset.y
         let next = Look.still ? end(page) : Glide.next(from: now, to: end(page), after: passed)
         if next != now || page.isDecelerating {

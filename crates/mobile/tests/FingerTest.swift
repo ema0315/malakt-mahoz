@@ -418,6 +418,7 @@ final class FingerTest: XCTestCase {
         wait("settings") { thing("dialog-title").exists }
         let opener = thing("app-icon")
         for _ in 0..<25 where !(opener.exists && opener.isHittable) { drag(CGVector(dx: 0.6, dy: 0.7), CGVector(dx: 0.6, dy: 0.45), .slow) }
+        XCTAssert(thing("dialog-title").exists, "settings stay open while they scroll")
         touch("app-icon")
         let icons = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'app-icon:' AND identifier != 'app-icon:'"))
         wait("icons") { icons.firstMatch.exists && icons.firstMatch.isHittable }

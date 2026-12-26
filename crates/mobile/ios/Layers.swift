@@ -342,6 +342,7 @@ private struct Show: View {
             .ignoresSafeArea()
             .accessibilityHidden(true)
             inside.environment(\.arrival, layer.arrival)
+            if !layer.shown { Touch { _ in }.ignoresSafeArea().accessibilityHidden(true).transition(.identity) }
         }
         .allowsHitTesting(!layer.leaving)
         .onAppear {
