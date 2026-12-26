@@ -68,7 +68,6 @@ p12 を追加	Add p12
 この WebView2 は PDF を作れません: {e}	This version of WebView2 can't create PDFs: {e}
 この WebView2 はページを選んだり並べたりできません: {e}	This version of WebView2 can't select pages or print several per sheet: {e}
 この WebView2 は印刷の設定を受け取れません: {e}	This version of WebView2 doesn't accept print settings: {e}
-この macOS では背景のグラフィックを印刷できません（macOS 13.3 以降で使えます）	Printing background graphics requires macOS 13.3 or later
 このアプリではブラウザを使えません	The browser isn't available in this app
 このウィンドウに表示	Show in this window
 このページは別のウィンドウで開いています	This page is open in another window
