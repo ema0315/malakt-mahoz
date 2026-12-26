@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -37,7 +38,7 @@ fn key_name(provider: Provider) -> String {
 }
 
 fn key_what(provider: Provider) -> String {
-    format!("{} の API キー", provider.label())
+    say!("{service} の API キー", service = provider.label())
 }
 
 pub struct Keychain;
@@ -47,7 +48,7 @@ pub struct KeychainOf(pub String);
 impl KeychainOf {
     fn entry(&self, name: &str) -> Result<keyring::Entry, String> {
         keyring::Entry::new(&self.0, name)
-            .map_err(|e| crate::fault("OS のキーチェーンを開けませんでした。", e))
+            .map_err(|e| crate::fault(say!("OS のキーチェーンを開けませんでした。"), e))
     }
 }
 
@@ -57,7 +58,7 @@ impl KeyStore for KeychainOf {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(crate::fault(
-                &format!("OS のキーチェーンから {what}を読めませんでした。"),
+                &say!("OS のキーチェーンから {what}を読めませんでした。", what),
                 e,
             )),
         }
@@ -66,7 +67,7 @@ impl KeyStore for KeychainOf {
     fn write(&self, name: &str, what: &str, value: &str) -> Result<(), String> {
         self.entry(name)?.set_password(value).map_err(|e| {
             crate::fault(
-                &format!("OS のキーチェーンに {what}を保存できませんでした。"),
+                &say!("OS のキーチェーンに {what}を保存できませんでした。", what),
                 e,
             )
         })
@@ -76,7 +77,7 @@ impl KeyStore for KeychainOf {
         match self.entry(name)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(crate::fault(
-                &format!("OS のキーチェーンから {what}を削除できませんでした。"),
+                &say!("OS のキーチェーンから {what}を削除できませんでした。", what),
                 e,
             )),
         }

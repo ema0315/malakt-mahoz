@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result, Store};
@@ -112,17 +113,17 @@ impl Face {
 
     pub fn label(self) -> &'static str {
         match self {
-            Face::Ring => "輪",
-            Face::Jacket => "ジャケット",
-            Face::Analog => "アナログ時計",
-            Face::Dots => "ドット",
-            Face::Segments => "セグメント",
-            Face::Flip => "フリップ",
-            Face::Roman => "ローマ数字",
-            Face::Kanji => "漢数字",
-            Face::Minimal => "ミニマル",
-            Face::Hourglass => "砂時計",
-            Face::Tomato => "トマト",
+            Face::Ring => say!("輪"),
+            Face::Jacket => say!("ジャケット"),
+            Face::Analog => say!("アナログ時計"),
+            Face::Dots => say!("ドット"),
+            Face::Segments => say!("セグメント"),
+            Face::Flip => say!("フリップ"),
+            Face::Roman => say!("ローマ数字"),
+            Face::Kanji => say!("漢数字"),
+            Face::Minimal => say!("ミニマル"),
+            Face::Hourglass => say!("砂時計"),
+            Face::Tomato => say!("トマト"),
         }
     }
 }

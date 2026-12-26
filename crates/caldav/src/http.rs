@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::time::Duration;
 
 use base64::Engine;
@@ -55,17 +56,17 @@ fn check_redirect(from: &str, to: &str) -> Result<(), String> {
     };
     let secure = |u: &str| u.to_ascii_lowercase().starts_with("https://");
     if secure(from) && !secure(to) {
-        return Err(format!(
-            "サーバーが暗号化されていない URL（{}）へ案内したので、接続をやめました",
-            origin(to)
+        return Err(say!(
+            "サーバーが暗号化されていない URL（{to}）へ案内したので、接続をやめました",
+            to = origin(to)
         ));
     }
     if host(from) != host(to) {
-        return Err(format!(
-            "サーバーが別のサーバー（{}）へ案内したので、パスワードを送らずに止めました。\
-             そのサーバーを使うときは、URL に {} を入れて追加してください",
-            origin(to),
-            to
+        return Err(say!(
+            "サーバーが別のサーバー（{server}）へ案内したので、パスワードを送らずに止めました。\
+             そのサーバーを使うときは、URL に {url} を入れて追加してください",
+            server = origin(to),
+            url = to
         ));
     }
     Ok(())
@@ -165,21 +166,28 @@ fn entries<'a>(doc: &'a Document<'a>) -> Vec<Entry<'a>> {
 }
 
 fn parse_xml(body: &str) -> Result<Document<'_>, String> {
-    Document::parse(body).map_err(|e| format!("サーバーの返事を読めませんでした（{e}）"))
+    Document::parse(body).map_err(|e| say!("サーバーの返事を読めませんでした（{e}）", e))
 }
 
 fn describe(status: u16) -> String {
     match status {
-        401 => "ユーザー名かパスワードが違います（401）".into(),
-        403 => "このアカウントでは使えません（403）".into(),
-        404 => "URL が見つかりません（404）".into(),
+        401 => say!("ユーザー名かパスワードが違います（401）").into(),
+        403 => say!("このアカウントでは使えません（403）").into(),
+        404 => say!("URL が見つかりません（404）").into(),
         429 => {
-            "短い時間に何度もつないだため、断られました。少し待ってから試してください（429）".into()
+            say!("短い時間に何度もつないだため、断られました。少し待ってから試してください（429）")
+                .into()
         }
         s @ 500..=599 => {
-            format!("同期先のサーバーが応答できませんでした。少し待ってから試してください（{s}）")
+            say!(
+                "同期先のサーバーが応答できませんでした。少し待ってから試してください（{s}）",
+                s
+            )
         }
-        s => format!("同期先のサーバーに断られました。接続の設定を確かめてください（{s}）"),
+        s => say!(
+            "同期先のサーバーに断られました。接続の設定を確かめてください（{s}）",
+            s
+        ),
     }
 }
 
@@ -235,8 +243,13 @@ impl Http {
                     .run(builder.body(b.to_owned()).map_err(|e| e.to_string())?),
                 None => self.agent.run(builder.body(()).map_err(|e| e.to_string())?),
             };
-            let mut response =
-                result.map_err(|e| format!("{} に接続できませんでした（{e}）", origin(&url)))?;
+            let mut response = result.map_err(|e| {
+                say!(
+                    "{name} に接続できませんでした（{e}）",
+                    name = origin(&url),
+                    e
+                )
+            })?;
             let header = |name: &str| {
                 response
                     .headers()
@@ -263,10 +276,10 @@ impl Http {
                 .with_config()
                 .limit(64 * 1024 * 1024)
                 .read_to_string()
-                .map_err(|e| format!("サーバーの返事を読めませんでした（{e}）"))?;
+                .map_err(|e| say!("サーバーの返事を読めませんでした（{e}）", e))?;
             return Ok((Reply { body, ..reply }, url));
         }
-        Err("リダイレクトが多すぎます".into())
+        Err(say!("リダイレクトが多すぎます").into())
     }
 
     fn propfind(&self, url: &str, depth: &str, props: &str) -> Result<(Reply, String), String> {
@@ -335,10 +348,10 @@ impl Http {
                 principal = Some(resolve(&at, &href));
                 break;
             }
-            last_error = Some("CalDAV のサーバーではないようです".into());
+            last_error = Some(say!("CalDAV のサーバーではないようです").into());
         }
         let principal = principal.ok_or_else(|| {
-            last_error.unwrap_or_else(|| "CalDAV のサーバーが見つかりません".into())
+            last_error.unwrap_or_else(|| say!("CalDAV のサーバーが見つかりません").into())
         })?;
         let (reply, _) = http.propfind(
             &principal,
@@ -357,7 +370,7 @@ impl Http {
                     .and_then(|p| child(p, DAV, "href"))
                     .map(text)
             })
-            .ok_or("カレンダーの置き場が見つかりません")?;
+            .ok_or(say!("カレンダーの置き場が見つかりません"))?;
         let mut addresses: Vec<String> = list
             .iter()
             .filter_map(|e| e.prop(CALDAV, "calendar-user-address-set"))

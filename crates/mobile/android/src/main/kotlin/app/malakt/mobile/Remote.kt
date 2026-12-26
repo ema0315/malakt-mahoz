@@ -96,7 +96,7 @@ class Outbox(private val m: Mobile, private val pc: String) {
     private suspend fun deliver(ask: JSONObject) {
         try { m.send(link("ask", "id" to pc, "ask" to ask)) }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { if (ask.text("do") !in setOf("view", "leave", "fit", "scroll")) m.fail(failure.message ?: "PC に送れませんでした") }
+        catch (failure: Exception) { if (ask.text("do") !in setOf("view", "leave", "fit", "scroll")) m.fail(failure.message ?: tr("PC に送れませんでした")) }
     }
 
     private fun joined(ask: JSONObject): Boolean {
@@ -188,7 +188,7 @@ fun rememberLink(m: Mobile, pc: String): Link {
 fun LoadPcs(m: Mobile) = LaunchedEffect(m.stamp, m.profile) {
     try { m.remote.load() }
     catch (cancelled: CancellationException) { throw cancelled }
-    catch (failure: Exception) { m.fail(failure.message ?: "PC の一覧を読み込めませんでした") }
+    catch (failure: Exception) { m.fail(failure.message ?: tr("PC の一覧を読み込めませんでした")) }
 }
 
 @Composable
@@ -197,7 +197,7 @@ fun Pcs(m: Mobile, label: @Composable () -> Unit) {
     Stack(Modifier.fillMaxWidth().testTag("pcs")) {
         label()
         for (row in m.remote.pcs) key(row.text("id")) { PcRow(m, row) }
-        Plain("デバイス間同期", "refresh-cw", tag = "pc-add") { m.addPc() }
+        Plain(tr("デバイス間同期"), "refresh-cw", tag = "pc-add") { m.addPc() }
     }
 }
 
@@ -207,10 +207,10 @@ fun Lamp(color: Color) = Box(Modifier.size(s(2)).clip(CircleShape).background(co
 @Composable
 fun PcState(link: Link) = Line(gap = s(1)) {
     val (word, color) = when {
-        link.state == "refused" -> "登録なし" to C.danger
-        link.state == "open" -> "接続中" to C.success
-        link.state == "opening" && link.error.isEmpty() -> "接続待ち" to null
-        else -> "未接続" to C.mutedText
+        link.state == "refused" -> tr("登録なし") to C.danger
+        link.state == "open" -> tr("接続中") to C.success
+        link.state == "opening" && link.error.isEmpty() -> tr("接続待ち") to null
+        else -> tr("未接続") to C.mutedText
     }
     if (color == null) Spinner(s(2.5f)) else Lamp(color)
     Quiet(word, Modifier.testTag("pc-state"), lines = 1)
@@ -228,11 +228,11 @@ private fun PcRow(m: Mobile, row: JSONObject) {
             PcState(link)
             if (link.error.isNotEmpty() && link.state != "open") Quiet(link.error)
         }
-        Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "$name のメニュー", tag = "pc-menu", place = { at ->
+        Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("{name} のメニュー", "name" to name), tag = "pc-menu", place = { at ->
             m.layers.menu(at, listOf(
-                Choice("名前を変更", "pen") { m.naming = "pc:$id" },
-                Choice("登録を取り消す", "trash", danger = true) {
-                    m.layers.confirm("登録を取り消す", "「$name」の登録を取り消します。使うときは追加し直します。", "取り消す") { m.remote.change(pc("forget", "id" to id)) }
+                Choice(tr("名前を変更"), "pen") { m.naming = "pc:$id" },
+                Choice(tr("登録を取り消す"), "trash", danger = true) {
+                    m.layers.confirm(tr("登録を取り消す"), tr("「{name}」の登録を取り消します。使うときは追加し直します。", "name" to name), tr("取り消す")) { m.remote.change(pc("forget", "id" to id)) }
                 },
             ), Corner.TopRight)
         }) {}
@@ -241,7 +241,7 @@ private fun PcRow(m: Mobile, row: JSONObject) {
 
 fun Mobile.addPc() {
     val join = Joining(this)
-    layers.dialog("デバイス間同期") { layer -> AddPc(this@addPc, join) { layers.close(layer) } }
+    layers.dialog(tr("デバイス間同期")) { layer -> AddPc(this@addPc, join) { layers.close(layer) } }
 }
 
 private fun Mobile.deviceName() = Settings.Global.getString(getApplication<android.app.Application>().contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
@@ -322,7 +322,7 @@ private class Joining(private val m: Mobile) {
                 m.joined(asked.text("profile"), done.obj("pc"))
                 close()
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { if (mine == turn) fault = failure.message ?: "PC とつながりませんでした" }
+            catch (failure: Exception) { if (mine == turn) fault = failure.message ?: tr("PC とつながりませんでした") }
             finally { if (mine == turn) busy = false }
         }
     }
@@ -350,7 +350,7 @@ private fun AddPc(m: Mobile, join: Joining, close: () -> Unit) {
     if (m.lockEnabled && !join.busy) LaunchedEffect(join) {
         try { join.listen() }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { m.fail(failure.message ?: "PC からの登録を待てませんでした") }
+        catch (failure: Exception) { m.fail(failure.message ?: tr("PC からの登録を待てませんでした")) }
     }
     val asked = join.asked
     if (!m.lockEnabled) NeedsLock(m, Modifier.fillMaxWidth().padding(vertical = s(6)))
@@ -361,28 +361,28 @@ private fun AddPc(m: Mobile, join: Joining, close: () -> Unit) {
         if (join.name.isNotEmpty()) Txt(join.name, Modifier.testTag("pc-name"), Size.LG, align = TextAlign.Center)
         Line {
             Spinner()
-            Txt(if (join.name.isEmpty()) "接続しています" else "PC で「はい」を押すと開きます")
+            Txt(if (join.name.isEmpty()) tr("接続しています") else tr("PC で「はい」を押すと開きます"))
         }
-        Btn("中止", tag = "pc-stop") { join.stop() }
+        Btn(tr("中止", "button"), tag = "pc-stop") { join.stop() }
     } else if (asked != null) Column(
         Modifier.fillMaxWidth().padding(vertical = s(8)).testTag("pc-asked"), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally,
     ) {
         Icon("monitor", size = rem(3), tint = C.mutedText)
         Txt(asked.text("name"), Modifier.testTag("pc-name"), Size.LG, align = TextAlign.Center)
-        Txt("同期しますか？")
+        Txt(tr("同期しますか？"))
         Line {
-            Btn("いいえ", tag = "pc-no") { join.answer(false) }
-            Btn("はい", fill = Fill.Primary, tag = "pc-yes") { join.answer(true) }
+            Btn(tr("いいえ"), tag = "pc-no") { join.answer(false) }
+            Btn(tr("はい"), fill = Fill.Primary, tag = "pc-yes") { join.answer(true) }
         }
     } else {
         Scanner(Modifier.fillMaxWidth().aspectRatio(1f)) { join.scan(it) }
         if (join.fault.isNotEmpty()) Line(Modifier.fillMaxWidth()) {
             Txt(join.fault, Modifier.weight(1f).testTag("fault"), color = C.danger)
-            Btn("再試行", "refresh-cw", size = Big.S, tag = "pc-retry") { join.start(join.tried) }
+            Btn(tr("再試行"), "refresh-cw", size = Big.S, tag = "pc-retry") { join.start(join.tried) }
         }
         Stack(Modifier.fillMaxWidth(), s(1)) {
-            Quiet("コード")
-            Field(join.typed, join::type, Modifier.fillMaxWidth(), "XXXX XXXX XXXX XXXX", tip = "コード", tag = "pc-code", mono = true, size = Size.LG)
+            Quiet(tr("コード"))
+            Field(join.typed, join::type, Modifier.fillMaxWidth(), "XXXX XXXX XXXX XXXX", tip = tr("コード"), tag = "pc-code", mono = true, size = Size.LG)
         }
     }
 }

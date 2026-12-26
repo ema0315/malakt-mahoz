@@ -1,3 +1,4 @@
+use malakt_words::say;
 pub const PREFIX: &str = "malakt-mahoz://comment/";
 
 pub fn url(comment_id: &str) -> String {
@@ -21,7 +22,7 @@ pub fn label(body: &str) -> String {
         .find(|line| !line.is_empty())
         .unwrap_or_default();
     if line.is_empty() {
-        return "コメント".to_owned();
+        return say!("コメント").to_owned();
     }
     if line.chars().count() <= LABEL_CHARS {
         return line.to_owned();

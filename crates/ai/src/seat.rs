@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::BTreeMap;
 
 use malakt_core::Store;
@@ -118,7 +119,7 @@ fn text(table: &impl Serialize) -> String {
 fn put(store: &mut Store, key: &str, value: Option<&str>) -> Result<(), String> {
     store
         .set_setting(key, value)
-        .map_err(|e| format!("AI の設定を保存できませんでした: {e}"))
+        .map_err(|e| say!("AI の設定を保存できませんでした: {e}", e))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,7 +320,7 @@ impl Seats {
         let mut error = None;
         let mut read = |key: &str| {
             store.setting(key).unwrap_or_else(|e| {
-                error = Some(format!("AI の設定を読めませんでした: {e}"));
+                error = Some(say!("AI の設定を読めませんでした: {e}", e));
                 None
             })
         };
@@ -341,7 +342,7 @@ impl Seats {
         };
         let mut broken = None;
         let mut fail = |what: &str, e: String| {
-            broken = Some(format!("{what}を読めませんでした: {e}"));
+            broken = Some(say!("{what}を読めませんでした: {e}", what, e));
         };
         fn table<T: Default>(
             saved: Option<String>,
@@ -357,15 +358,27 @@ impl Seats {
         fn plain<T: serde::de::DeserializeOwned>(saved: &str) -> Result<T, String> {
             serde_json::from_str(saved).map_err(|e| e.to_string())
         }
-        let efforts = table(efforts, plain, |e| fail("モデルごとの考える深さ", e));
-        let params = table(params, plain, |e| {
-            fail("Cursor のモデルごとの effort と Fast ", e)
+        let efforts = table(efforts, plain, |e| {
+            fail(say!("モデルごとの考える深さ"; "read"), e)
         });
-        let customs = table(customs, customs_from, |e| fail("追加したサービス", e));
-        let lists: Lists = table(listed, plain, |e| fail("保存したモデルの一覧", e));
-        let bots = table(bots, choices_from, |e| fail("botごとの AI ", e));
-        let routines = table(routines, choices_from, |e| fail("ルーティンごとの AI ", e));
-        let start_shells = table(start_shells, plain, |e| fail("サービスごとのシェル", e));
+        let params = table(params, plain, |e| {
+            fail(say!("Cursor のモデルごとの effort と Fast "; "read"), e)
+        });
+        let customs = table(customs, customs_from, |e| {
+            fail(say!("追加したサービス"; "read"), e)
+        });
+        let lists: Lists = table(listed, plain, |e| {
+            fail(say!("保存したモデルの一覧"; "read"), e)
+        });
+        let bots = table(bots, choices_from, |e| {
+            fail(say!("botごとの AI "; "read"), e)
+        });
+        let routines = table(routines, choices_from, |e| {
+            fail(say!("ルーティンごとの AI "; "read"), e)
+        });
+        let start_shells = table(start_shells, plain, |e| {
+            fail(say!("サービスごとのシェル"; "read"), e)
+        });
         let mut seats = Self {
             customs,
             models: BTreeMap::new(),
@@ -464,7 +477,7 @@ impl Seats {
     fn fit(&self, mut choice: Choice) -> Result<Choice, String> {
         let provider = self
             .provider_named(&choice.provider)
-            .ok_or_else(|| format!("サービス {} がありません", choice.provider))?;
+            .ok_or_else(|| say!("サービス {service} がありません", service = choice.provider))?;
         choice.model = choice.model.trim().to_owned();
         if choice.model.is_empty() {
             choice.model = self.model_of(provider).to_owned();
@@ -482,7 +495,7 @@ impl Seats {
         let mut all = self.bots.clone();
         let bots = store
             .ai_bots()
-            .map_err(|e| format!("AI bot を読めませんでした: {e}"))?;
+            .map_err(|e| say!("AI bot を読めませんでした: {e}", e))?;
         for bot in bots {
             all.entry(bot.id).or_insert_with(|| self.last.clone());
         }
@@ -546,7 +559,7 @@ impl Seats {
     }
 
     pub fn untouched(&self, store: &Store) -> Result<bool, String> {
-        let fail = |e| format!("AI の設定を読めませんでした: {e}");
+        let fail = |e| say!("AI の設定を読めませんでした: {e}", e);
         let models = self.providers().into_iter().map(model_key);
         for key in models.chain([PROVIDER.to_owned(), LEGACY_EFFORT.to_owned()]) {
             if store.setting(&key).map_err(fail)?.is_some() {
@@ -591,7 +604,7 @@ impl Seats {
     pub fn save_start(&mut self, store: &mut Store, choice: &Choice) -> Result<(), String> {
         let provider = self
             .provider_named(&choice.provider)
-            .ok_or_else(|| format!("サービス {} がありません", choice.provider))?;
+            .ok_or_else(|| say!("サービス {service} がありません", service = choice.provider))?;
         let now = self.choice_of(provider, None);
         if (&now.model, now.effort) == (&choice.model, choice.effort) {
             return Ok(());
@@ -786,7 +799,7 @@ impl Seats {
         let numbers = self.customs.iter().filter_map(|p| p.compat()?.number());
         let number = numbers.max().unwrap_or(0) + 1;
         let name = (1..)
-            .map(|n| format!("サービス {n}"))
+            .map(|n| say!("サービス {n}", n))
             .find(|name| self.providers().iter().all(|p| p.label() != name))
             .expect("使っていない番号は必ずある");
         let added = Provider::Compat(Compat::custom_cached(number, &name, "", Shape::OpenAi));
