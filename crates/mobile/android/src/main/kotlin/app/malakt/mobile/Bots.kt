@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 @Composable
@@ -27,6 +28,15 @@ fun BotsEditor(m: Mobile, about: String) {
     var fresh by remember { mutableStateOf("") }
     val blur = LocalFocusManager.current
     val rows = view(m, screen("bots"))?.rows("rows") ?: return
+    val ids = rows.map { it.text("id") }
+    val bodies = remember(m.stamp, m.profile) { mutableStateMapOf<String, JSONObject>() }
+    LaunchedEffect(bodies, ids) {
+        for (id in ids) if (id != open) {
+            try { bodies[id] = m.read(screen("bot", "id" to id)) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { }
+        }
+    }
     Stack(Modifier.fillMaxWidth()) {
         Btn(icon = "plus", modifier = Modifier.align(Alignment.End), fill = Fill.Ghost, size = Big.S, tip = tr("bot を追加"), tag = "bot-add") {
             blur.clearFocus()
@@ -38,14 +48,14 @@ fun BotsEditor(m: Mobile, about: String) {
         Column(Modifier.fillMaxWidth().panel(Color.Transparent, C.border, Round.md)) {
             rows.forEachIndexed { index, bot ->
                 val id = bot.text("id")
-                key(id) { BotRow(m, bot, index == 0, rows.size < 2, open == id, fresh == id) { open = if (open == id) "" else id } }
+                key(id) { BotRow(m, bot, index == 0, rows.size < 2, open == id, fresh == id, bodies[id]) { open = if (open == id) "" else id } }
             }
         }
     }
 }
 
 @Composable
-private fun BotRow(m: Mobile, bot: JSONObject, first: Boolean, single: Boolean, open: Boolean, fresh: Boolean, turn: () -> Unit) {
+private fun BotRow(m: Mobile, bot: JSONObject, first: Boolean, single: Boolean, open: Boolean, fresh: Boolean, body: JSONObject?, turn: () -> Unit) {
     val id = bot.text("id")
     Folding("bot-row:$id", first, open, turn, {
         Face(bot.with("main" to false), u(24), round = false)
@@ -62,7 +72,7 @@ private fun BotRow(m: Mobile, bot: JSONObject, first: Boolean, single: Boolean, 
             turn()
             m.drop("bot", id, bot.text("name"))
         }
-    }, 0.dp) { BotBody(m, id) }
+    }, 0.dp) { BotBody(m, id, body) }
 }
 
 @Composable
@@ -79,8 +89,8 @@ private fun Option(on: Boolean, tip: String, tag: String, width: Dp = u(40), run
 )
 
 @Composable
-private fun BotBody(m: Mobile, id: String) {
-    val bot = view(m, screen("bot", "id" to id)) ?: return
+private fun BotBody(m: Mobile, id: String, ready: JSONObject?) {
+    val bot = view(m, screen("bot", "id" to id), ready) ?: return
     Stack(Modifier.fillMaxWidth(), s(3)) {
         Titled(tr("インストラクション")) {
             val row = bot.obj("instructions")

@@ -118,7 +118,10 @@ class Layers(private val scope: CoroutineScope) {
         tip = null
         if (layer !is MenuLayer) blur()
         stack.add(layer)
-        scope.launch { layer.shown.animateTo(1f, tween(Look.span(time), easing = Quint)) }
+        scope.launch {
+            withFrameNanos { }
+            if (!layer.leaving) layer.shown.animateTo(1f, tween(Look.span(time), easing = Quint))
+        }
     }
 
     fun popup(at: Rect, corner: Corner = Corner.TopLeft, edge: Dp = 8.dp, content: @Composable (MenuLayer) -> Unit) = open(MenuLayer(at, corner, edge, content), 140)

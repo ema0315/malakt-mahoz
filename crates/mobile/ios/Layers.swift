@@ -281,7 +281,12 @@ private struct Show: View {
             inside
         }
         .allowsHitTesting(!layer.leaving)
-        .onAppear { withAnimation(quint(layer is MenuLayer ? 0.14 : 0.2)) { layer.shown = true } }
+        .onAppear {
+            DispatchQueue.main.async {
+                guard !layer.leaving else { return }
+                withAnimation(quint(layer is MenuLayer ? 0.14 : 0.2)) { layer.shown = true }
+            }
+        }
     }
 
     @ViewBuilder private var inside: some View {
