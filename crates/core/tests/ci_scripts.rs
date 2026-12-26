@@ -290,10 +290,59 @@ fn a_release_waits_for_the_phone_app_and_goes_out_without_it_when_it_fails() {
     assert!(job.contains("          run-id: ${{ needs.check.outputs.phone }}\n"));
     assert!(job.contains("scripts/ipa.sh"));
     assert!(publish.contains(
-        "    needs: [check, build, iphone]\n    if: ${{ !cancelled() && needs.build.result == 'success' }}\n"
+        "    needs: [check, build, iphone, android]\n    if: ${{ !cancelled() && needs.build.result == 'success' }}\n"
     ));
     assert!(publish
         .contains("      - if: needs.iphone.result != 'success'\n        run: echo \"::error::"));
+}
+
+#[test]
+fn a_release_waits_for_the_signed_android_app_and_goes_out_without_it_when_it_fails() {
+    let workflow = checked_out(script("../.github/workflows/release.yml"));
+    let (_, job) = workflow.split_once("\n  android:\n").unwrap();
+    let (job, publish) = job.split_once("\n  publish:\n").unwrap();
+    assert!(job.contains("    runs-on: ubuntu-24.04\n"));
+    assert!(job.contains("      MALAKT_VERSION: ${{ needs.check.outputs.version }}\n"));
+    assert!(job.contains("crates/mobile/android/build.sh release\n"));
+    assert!(job.contains("scripts/apk.sh \"$MALAKT_VERSION\" target/malakt-unsigned.apk\n"));
+    assert!(publish
+        .contains("      - if: needs.android.result != 'success'\n        run: echo \"::error::"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_android_app_is_signed_with_the_kept_key() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = tempfile::tempdir().unwrap();
+    let signer = place.path().join("apksigner");
+    std::fs::write(
+        &signer,
+        "#!/bin/sh\n[ \"$1\" = sign ] || exit 0\ncat \"$3\" > \"$9\"\nprintf ' %s ' \"$ANDROID_KEY_PASSWORD\" >> \"$9\"\ncat \"${10}\" >> \"$9\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&signer, PermissionsExt::from_mode(0o755)).unwrap();
+    let app = place.path().join("unsigned.apk");
+    std::fs::write(&app, "w8pz").unwrap();
+    let signed = clean("sh")
+        .arg(script("apk.sh"))
+        .arg("1.4.20261209")
+        .arg(&app)
+        .env("MALAKT_DIST", place.path())
+        .env("BUILD_TOOLS", place.path())
+        .env("ANDROID_KEY", "azN2ZA==\r\n")
+        .env("ANDROID_KEY_PASSWORD", "q7xk\r\n")
+        .status()
+        .unwrap();
+    assert!(signed.success());
+    assert_eq!(
+        std::fs::read_to_string(
+            place
+                .path()
+                .join("malakt-mahoz-v1.4.20261209-android-arm64.apk")
+        )
+        .unwrap(),
+        "k3vd q7xk w8pz"
+    );
 }
 
 const PHONE_PATHS: &str = "on:\n  push:\n    paths:\n      - crates/mobile/**\n      - Cargo.lock\n  workflow_dispatch:\n";
@@ -1029,6 +1078,7 @@ fn builds_for_a_real_phone_are_optimized() {
         ("ios", "device", "phone"),
         ("ios", "simulator", "dev"),
         ("android", "device", "phone"),
+        ("android", "release", "phone"),
         ("android", "emulator", "dev"),
     ] {
         let asked = cargo(phone, kind);
