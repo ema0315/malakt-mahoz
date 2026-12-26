@@ -1,6 +1,12 @@
 package app.malakt.mobile
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,11 +42,11 @@ fun Mobile.showLook() {
     if (!dressing || promoting || locked || base.length() == 0 || layers.stack.isNotEmpty()) return
     dressing = false
     if (mirrored) return
-    layers.dialog("見た目を選びましょう", 680.dp) { layer -> FirstLook(this@showLook, layer) }
+    layers.dialog("見た目を選びましょう", 680.dp, bare = true) { layer -> FirstLook(this@showLook, layer) }
 }
 
 @Composable
-private fun FirstLook(m: Mobile, layer: DialogLayer) {
+private fun ColumnScope.FirstLook(m: Mobile, layer: DialogLayer) {
     var row by remember { mutableStateOf(JSONObject()) }
     LaunchedEffect(m.stamp) {
         try {
@@ -49,8 +55,9 @@ private fun FirstLook(m: Mobile, layer: DialogLayer) {
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { m.fail(failure, "テーマを読めませんでした") }
     }
-    Themes(m, row, saves = false)
-    Foot { Btn("始める", fill = Fill.Primary, tag = "first-look-done") { m.layers.close(layer) } }
+    val scroll = rememberScrollState()
+    Column(Modifier.weight(1f, fill = false).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4))) { Themes(m, row, saves = false) }
+    Box(Modifier.padding(horizontal = s(4))) { Foot { Btn("始める", fill = Fill.Primary, tag = "first-look-done") { m.layers.close(layer) } } }
 }
 
 private suspend fun Mobile.agentsHere(): List<String> = try {

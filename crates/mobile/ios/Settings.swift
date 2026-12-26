@@ -163,6 +163,26 @@ private struct SettingsBody: View {
     let about: String
     let close: () -> Void
     @Binding var find: String
+    let aimed: String
+
+    var body: some View {
+        let seat = Seat(m: m, fit: m.fitting)
+        let pages = m.pagesOf(shown, seat, caught)
+        let rail = all.rows("pages").map { ["id": $0.selfID, "name": $0.text("name"), "icon": $0.text("icon")] as Record }
+        let mark = line(["rail": rail, "pages": pages, "fit": m.fitting, "about": about, "find": find] as Record)
+        SettingsList(m: m, mark: mark, seat: seat, rail: rail, pages: pages, about: about, close: close, find: $find, aimed: aimed).equatable()
+    }
+}
+
+private struct SettingsList: View {
+    let m: Mobile
+    let mark: String
+    let seat: Seat
+    let rail: [Record]
+    let pages: [Record]
+    let about: String
+    let close: () -> Void
+    @Binding var find: String
     @State var aimed: String
     @State private var here = Here()
     @State private var spots = Spots()
@@ -173,14 +193,12 @@ private struct SettingsBody: View {
         #if NAVIGATION_TEST
         let _ = Drawn.count("settings")
         #endif
-        let seat = Seat(m: m, fit: m.fitting)
-        let pages = m.pagesOf(shown, seat, caught)
         let slots = slots(pages)
         GeometryReader { room in
             let wide = room.size.width >= PAGES
             ScrollViewReader { reader in
                 HStack(spacing: 0) {
-                    PageRail(here: here, all: all, pages: pages.map(\.selfID), wide: wide) { jump(reader, "page:\($0)", slots, room.size.height) }.frame(width: (wide ? u(180) : u(36)) + s(6))
+                    PageRail(here: here, rows: rail, pages: pages.map(\.selfID), wide: wide) { jump(reader, "page:\($0)", slots, room.size.height) }.frame(width: (wide ? u(180) : u(36)) + s(6))
                     VStack(alignment: .leading, spacing: 0) {
                         Entry(find, hint: "設定を検索", icon: "search", clear: true) { find = $0 }
                             .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(4), trailing: s(4)))
@@ -294,9 +312,13 @@ private struct SettingsBody: View {
     }
 }
 
+extension SettingsList: Equatable {
+    nonisolated static func == (a: SettingsList, b: SettingsList) -> Bool { a.mark == b.mark }
+}
+
 private struct PageRail: View {
     @ObservedObject var here: Here
-    let all: Record
+    let rows: [Record]
     let pages: [String]
     let wide: Bool
     let go: (String) -> Void
@@ -305,7 +327,7 @@ private struct PageRail: View {
         let now = pages.indices.contains(here.page) ? pages[here.page] : ""
         Scroll(fill: true) {
             VStack(alignment: .leading, spacing: s(1)) {
-                ForEach(all.rows("pages"), id: \.selfID) { row in
+                ForEach(rows, id: \.selfID) { row in
                     let id = row.selfID
                     let hit = pages.contains(id)
                     PageLink(row: row, on: now == id, hit: hit, wide: wide) { if hit { go(id) } }
@@ -338,7 +360,7 @@ private struct PageLink: View {
 }
 
 private struct SlotView: View {
-    @ObservedObject var m: Mobile
+    let m: Mobile
     let seat: Seat
     let slot: Slot
     let about: String
@@ -393,7 +415,7 @@ struct SettingsPanel: View {
 }
 
 private struct SettingRow: View {
-    @ObservedObject var m: Mobile
+    let m: Mobile
     let seat: Seat
     let row: Record
     let first: Bool
