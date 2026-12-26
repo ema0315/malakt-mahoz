@@ -106,6 +106,18 @@ pub fn database_in(base: &Path, id: &str) -> PathBuf {
     dir_in(base, id).join(DATA_FILE)
 }
 
+pub fn databases_in(base: &Path) -> Vec<PathBuf> {
+    let profiles = std::fs::read_dir(base.join(DIR)).into_iter().flatten();
+    let mut found: Vec<PathBuf> = profiles
+        .flatten()
+        .map(|dir| dir.path().join(DATA_FILE))
+        .chain([base.join(DATA_FILE)])
+        .filter(|db| db.exists())
+        .collect();
+    found.sort();
+    found
+}
+
 pub fn never_used(base: &Path, db: &Path) -> bool {
     !db.exists() && !database_in(base, "").exists()
 }
@@ -257,6 +269,20 @@ mod tests {
         std::fs::write(&usual, "").unwrap();
         assert!(!never_used(base.path(), &usual));
         assert!(!never_used(base.path(), &other));
+    }
+
+    #[test]
+    fn the_databases_of_all_profiles_are_listed() {
+        let base = tempfile::tempdir().unwrap();
+        assert!(databases_in(base.path()).is_empty());
+        let mut made = ["", "k9", "w4n8"].map(|id| database_in(base.path(), id));
+        for db in &made {
+            std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+            std::fs::write(db, "").unwrap();
+        }
+        std::fs::create_dir_all(dir_in(base.path(), "z3")).unwrap();
+        made.sort();
+        assert_eq!(databases_in(base.path()), made);
     }
 
     #[test]
