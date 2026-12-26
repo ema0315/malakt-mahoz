@@ -10542,11 +10542,9 @@ fn a_plugin_from_a_url_is_warned_about_kept_off_and_renewed_by_the_button(cx: &m
     start(cx);
     let root = tempfile::tempdir().unwrap();
     let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
-    store(cx, |s| {
-        s.set_setting(plugins::SETTING_DEFAULT, Some("off"))
-            .unwrap();
+    change_store(cx, |s| {
+        s.set_setting(plugins::SETTING_DEFAULT, Some("off"))?;
         s.set_setting(plugins::SETTING_DIRS, Some(&folders))
-            .unwrap();
     });
     let toml = |version: &str, permissions: &str| {
         format!("id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"{version}\"\napi = 1\npermissions = [{permissions}]\nwasm_base64 = \"AGFzbQ==\"\n")
