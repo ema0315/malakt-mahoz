@@ -1,3 +1,4 @@
+use malakt_words::say;
 use rusqlite::{params, Connection};
 
 use crate::model::*;
@@ -81,7 +82,7 @@ impl Store {
         if task.workspace_id.as_deref() == Some(workspace_id) {
             let Some(next) = task.linked_workspace_ids.first() else {
                 return Err(Error::Invalid(
-                    "最後の 1 つは外せません。消すときはタスクを削除してください".into(),
+                    say!("最後の 1 つは外せません。消すときはタスクを削除してください").into(),
                 ));
             };
             tx.execute(

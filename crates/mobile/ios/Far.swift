@@ -267,7 +267,7 @@ struct Pointer {
         let holding = Task { await way.follow() }
         defer { holding.cancel() }
         for _ in 0..<100 where !way.ready && way.state != "refused" { try await Task.sleep(nanoseconds: 200_000_000) }
-        guard way.ready else { throw Failure(way.error.isEmpty ? "PC に接続できませんでした" : way.error) }
+        guard way.ready else { throw Failure(way.error.isEmpty ? tr("PC に接続できませんでした") : way.error) }
         if way.terminals?.contains(where: { $0.int("id") == id }) == true { _ = try await way.ask("end", ["terminal": id]) }
     }
 }
@@ -446,7 +446,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         addSubview(typing)
         isAccessibilityElement = true
         accessibilityIdentifier = "pc-screen"
-        accessibilityLabel = "PC の画面"
+        accessibilityLabel = tr("PC の画面")
         pane.sheet.drawn = { [weak self] in self?.renew() }
         pane.bottom = { [weak self] in self?.follow() }
         pane.focus.view = typing
@@ -740,8 +740,8 @@ struct FarView: View {
 
     private var exited: some View {
         HStack(spacing: s(2)) {
-            Txt("終了しました", color: dimColor, lines: 1).wide()
-            NightKey("再起動", "rotate-cw", tag: "pc-restart") { pane.restart() }
+            Txt(tr("終了しました"), color: dimColor, lines: 1).wide()
+            NightKey(tr("再起動"), "rotate-cw", tag: "pc-restart") { pane.restart() }
         }
         .padding(.horizontal, s(3)).padding(.vertical, s(1.5))
         .background(barColor)
@@ -764,7 +764,7 @@ private struct FarWaiting: View {
     private var again: some View {
         HStack(spacing: s(1)) {
             Spinner(rem(0.75), dimColor)
-            Txt("接続待ち", size: Size.XS, color: dimColor, lines: 1)
+            Txt(tr("接続待ち"), size: Size.XS, color: dimColor, lines: 1)
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
         .pane(Round.md, tint: nightColor.opacity(Look.solid ? 1 : 0.85), line: Color.white.opacity(0.08), inset: false)
@@ -786,17 +786,17 @@ private struct FarWaiting: View {
     @ViewBuilder private var told: some View {
         let link = pane.link
         let name = m.remote.name(pane.pc)
-        if link.state == "refused" { said("link-2-off", "\(name) に登録されていません") }
+        if link.state == "refused" { said("link-2-off", tr("{name} に登録されていません", ["name": name])) }
         else if !joined {
             Spinner(rem(1.25), dimColor)
-            Txt("\(name) に接続しています", color: inkColor, align: .center)
+            Txt(tr("{name} に接続しています", ["name": name]), color: inkColor, align: .center)
             if !link.error.isEmpty { Txt(link.error, size: Size.XS, color: dimColor, align: .center) }
         } else if pane.gone {
-            said("terminal", "終了しました")
-            NightKey("新しいターミナル", "plus", tag: "pc-new") { pane.open() }
+            said("terminal", tr("終了しました"))
+            NightKey(tr("新しいターミナル"), "plus", tag: "pc-new") { pane.open() }
         } else if !pane.fault.isEmpty {
             said("circle-alert", pane.fault)
-            NightKey("再試行", "refresh-cw", tag: "pc-retry") { pane.open() }
+            NightKey(tr("再試行"), "refresh-cw", tag: "pc-retry") { pane.open() }
         } else { Spinner(rem(1.25), dimColor) }
     }
 
@@ -817,15 +817,15 @@ private struct FarKeys: View {
             cap("escape", "Esc") { pane.press("escape") }
             cap("tab", "Tab") { pane.press("tab") }
             cap("ctrl", "Ctrl", on: pane.ctrl) { pane.ctrl.toggle() }
-            cap("up", "上", "arrow-up") { pane.press("up") }
-            cap("down", "下", "arrow-down") { pane.press("down") }
-            cap("left", "左", "arrow-left") { pane.press("left") }
-            cap("right", "右", "arrow-right") { pane.press("right") }
+            cap("up", tr("上"), "arrow-up") { pane.press("up") }
+            cap("down", tr("下"), "arrow-down") { pane.press("down") }
+            cap("left", tr("左"), "arrow-left") { pane.press("left") }
+            cap("right", tr("右"), "arrow-right") { pane.press("right") }
             cap("break", "^C") {
                 pane.ctrl = false
                 pane.press("ctrl+c")
             }
-            cap("paste", "貼り付け", "clipboard-paste") { pane.paste(m.clipboard()) }
+            cap("paste", tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }
         }
         .padding(s(1.5))
         .background(barColor)

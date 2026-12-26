@@ -1,0 +1,37 @@
+crates/core/src/when.rs	*
+crates/core/src/issueref.rs	*
+crates/core/src/agenda.rs	無題
+crates/core/src/estimate.rs	か月
+crates/core/src/estimate.rs	カ月
+crates/core/src/estimate.rs	ケ月
+crates/core/src/estimate.rs	ヵ月
+crates/core/src/estimate.rs	ヶ月
+crates/core/src/estimate.rs	分
+crates/core/src/estimate.rs	分間
+crates/core/src/estimate.rs	日
+crates/core/src/estimate.rs	日間
+crates/core/src/estimate.rs	時
+crates/core/src/estimate.rs	時間
+crates/core/src/estimate.rs	月
+crates/core/src/estimate.rs	箇月
+crates/core/src/estimate.rs	週
+crates/core/src/estimate.rs	週間
+crates/core/src/pulse.rs	どのツールで動かすかは、ユーザーが決めたスキルに従ってください。削除はできません。
+crates/core/src/pulse.rs	コマンドとエージェントの CLI は、確認なしで使えます。どのツールで動かすかは、ユーザーが決めたスキルに従ってください。削除はできません。
+crates/core/src/pulse.rs	ルーティン「{}」の実行（アプリが始めました）。{space}
+crates/core/src/pulse.rs	ルーティン「{}」の時間です（アプリが時刻どおりに始めました）。ユーザーは見ていないので、質問せずに最後まで実行してください。{}終わったら、したことを 3 文までで書いてください。\n\n{}
+crates/core/src/pulse.rs	ワークスペース「{}」（ID {}）
+crates/core/src/pulse.rs	ワークスペースは決めていません
+crates/core/src/pulse.rs	定期実行（ユーザーは画面を見ていないことがあります）
+crates/core/src/pulse.rs	毎日の声かけの時間です。今日と明日が期限のタスク、期限を過ぎたタスク、進んでいないタスクをツールで読み、ユーザーに今日伝えたいことを 3 文までで書いてください。タスクは変えず、したほうがよいことは「〜しましょうか」と提案してください。ユーザーが答えたら、この会話で実行します。
+crates/core/src/pulse.rs	（アプリの定期実行からの自動のメッセージです）\n繰り返しのタスク「{title}」（id: {id}）の新しい回を、アプリが作りました。次の指示を実行して、結果を add_comment でこのタスクにコメントしてください。タスクの中身は get_task で、前の回は list_tasks で同じタイトルを探して読めます。{alone}\n\n指示: {prompt}\n
+crates/core/src/repeat.rs	文字列と数だけの構造体
+crates/core/src/timer.rs	時間
+crates/core/src/view.rs	{} {weekday}曜日 {} UTC{}
+crates/core/src/view.rs	土
+crates/core/src/view.rs	日
+crates/core/src/view.rs	月
+crates/core/src/view.rs	木
+crates/core/src/view.rs	水
+crates/core/src/view.rs	火
+crates/core/src/view.rs	金

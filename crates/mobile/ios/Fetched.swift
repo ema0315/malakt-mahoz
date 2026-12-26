@@ -65,7 +65,7 @@ struct FetchedButton: View {
 
     var body: some View {
         if fetched.has(m.profile) {
-            Btn(icon: "download", fill: .ghost, size: .s, tip: "ダウンロード", tag: "downloads", place: { rect in
+            Btn(icon: "download", fill: .ghost, size: .s, tip: tr("ダウンロード"), tag: "downloads", place: { rect in
                 m.layers.popup(rect, .topRight) { _ in FetchedList(m: m, fetched: fetched) }
             })
         }
@@ -83,17 +83,17 @@ private struct FetchedList: View {
         let rows = shown.rows("rows")
         Popover(width: u(320)) {
             HStack(spacing: s(1)) {
-                Txt("ダウンロード", color: C.popoverText, lines: 1).wide()
+                Txt(tr("ダウンロード"), color: C.popoverText, lines: 1).wide()
                 if shown.flag("clear") {
-                    Btn(icon: "list-x", fill: .ghost, size: .s, tip: "一覧を消去", tag: "downloads-clear") { fetched.run(m.profile, ["fetched": "clear"]) }
+                    Btn(icon: "list-x", fill: .ghost, size: .s, tip: tr("一覧を消去"), tag: "downloads-clear") { fetched.run(m.profile, ["fetched": "clear"]) }
                 }
-                Btn(icon: "settings", fill: .ghost, size: .s, tip: "ダウンロードの設定", tag: "downloads-settings") {
+                Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("ダウンロードの設定"), tag: "downloads-settings") {
                     m.layers.closeMenus()
                     m.settings("Browser")
                 }
             }
             .padding(.leading, s(2))
-            if rows.isEmpty { Quiet("ダウンロードはまだありません。").padding(.horizontal, s(2)).padding(.vertical, s(2)) }
+            if rows.isEmpty { Quiet(tr("ダウンロードはまだありません。")).padding(.horizontal, s(2)).padding(.vertical, s(2)) }
             ForEach(rows, id: \.selfID) { row in line(row) }
         }
     }
@@ -115,7 +115,7 @@ private struct FetchedList: View {
             .press("download:\(id)", label: row.text("name"), enabled: true, active: C.accent, corner: Round.md, hold: { menu($0, row) }, at: { rect in
                 if opens { open(id) } else { menu(rect, row) }
             })
-            if !row.flag("running") { RemoveX("一覧から削除", tag: "download-remove:\(id)") { fetched.run(m.profile, ["fetched": "remove", "id": id]) } }
+            if !row.flag("running") { RemoveX(tr("一覧から削除"), tag: "download-remove:\(id)") { fetched.run(m.profile, ["fetched": "remove", "id": id]) } }
         }
         .padding(.trailing, s(1))
     }
@@ -128,9 +128,9 @@ private struct FetchedList: View {
     private func menu(_ rect: CGRect, _ row: Record) {
         let id = row.int("id")
         var items: [Choice] = []
-        if row.flag("open") { items.append(Choice("開く", "external-link") { open(id) }) }
-        items.append(Choice("リンクをコピー", "link") { m.copy(row.text("url"), "コピーしました") })
-        if !row.flag("running") { items += [.line, Choice("一覧から削除", "x") { fetched.run(m.profile, ["fetched": "remove", "id": id]) }] }
+        if row.flag("open") { items.append(Choice(tr("開く"), "external-link") { open(id) }) }
+        items.append(Choice(tr("リンクをコピー"), "link") { m.copy(row.text("url"), tr("コピーしました")) })
+        if !row.flag("running") { items += [.line, Choice(tr("一覧から削除"), "x") { fetched.run(m.profile, ["fetched": "remove", "id": id]) }] }
         m.layers.menu(rect, items, .free)
     }
 }

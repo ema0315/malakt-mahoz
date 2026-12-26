@@ -1,4 +1,5 @@
 use chrono::Duration;
+use malakt_words::{mark, say, tell};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -7,7 +8,7 @@ use crate::repeat::{date, Rule};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-pub const NEW_NAME: &str = "新規ルーティン";
+pub const NEW_NAME: &str = mark!("新規ルーティン");
 pub const NEW_TIME: &str = "09:00";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +101,7 @@ pub(crate) fn save(conn: &Connection, r: &Routine) -> Result<()> {
 fn clean_name(name: &str) -> Result<String> {
     let name = normalize_line(name);
     if name.is_empty() {
-        return Err(Error::Invalid("ルーティンの名前が空です".into()));
+        return Err(Error::Invalid(say!("ルーティンの名前が空です").into()));
     }
     Ok(name)
 }
@@ -111,9 +112,9 @@ fn clean_prompt(text: &str) -> String {
 
 pub fn clean(r: &Routine) -> Result<Routine> {
     if r.id.is_empty() || r.bot_id.is_empty() || !is_valid_when(&r.next_at) {
-        return Err(Error::Invalid(format!(
-            "ルーティン「{}」が正しくありません",
-            r.name
+        return Err(Error::Invalid(say!(
+            "ルーティン「{name}」が正しくありません",
+            name = r.name
         )));
     }
     Ok(Routine {
@@ -126,11 +127,11 @@ pub fn clean(r: &Routine) -> Result<Routine> {
 
 fn next_at(rule: &Rule, now: &str) -> Result<String> {
     let today = date(date_of(now))
-        .ok_or_else(|| Error::Invalid(format!("日時が正しくありません: {now}")))?;
+        .ok_or_else(|| Error::Invalid(say!("日時が正しくありません: {now}", now)))?;
     let before = today - Duration::days(1);
     rule.upcoming(before, now)
         .map(|d| rule.when(d))
-        .ok_or_else(|| Error::Invalid("次の回が見つかりません".into()))
+        .ok_or_else(|| Error::Invalid(say!("次の回が見つかりません").into()))
 }
 
 impl Store {
@@ -155,7 +156,7 @@ impl Store {
             .prepare_cached(&format!("SELECT {COLUMNS} FROM bot_routines WHERE id = ?1"))?
             .query_row(params![id], from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("ルーティン {id}")))
+            .ok_or_else(|| Error::NotFound(say!("ルーティン {id}", id)))
     }
 
     pub fn create_routine(
@@ -174,7 +175,7 @@ impl Store {
             return Err(Error::NotFound(format!("bot {}", bot.unwrap_or_default())));
         }
         let name = if name.trim().is_empty() {
-            NEW_NAME.to_owned()
+            tell(NEW_NAME).to_owned()
         } else {
             clean_name(name)?
         };
@@ -244,7 +245,7 @@ impl Store {
             .conn
             .execute("DELETE FROM bot_routines WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(format!("ルーティン {id}")));
+            return Err(Error::NotFound(say!("ルーティン {id}", id)));
         }
         Ok(())
     }
@@ -252,9 +253,9 @@ impl Store {
     pub fn run_routine_now(&mut self, id: &str) -> Result<Routine> {
         let r = self.routine(id)?;
         if r.prompt.is_empty() {
-            return Err(Error::Invalid(format!(
-                "ルーティン「{}」は指示が空なので実行できません",
-                r.name
+            return Err(Error::Invalid(say!(
+                "ルーティン「{name}」は指示が空なので実行できません",
+                name = r.name
             )));
         }
         self.undo_mark()?;
@@ -367,9 +368,10 @@ impl Store {
     fn round(&self, r: &Routine, now: &str) -> Result<Round> {
         let rule = &r.rule;
         let Some(mut day) = date(date_of(&r.next_at)) else {
-            return Err(Error::Invalid(format!(
-                "ルーティン「{}」の次の時刻が正しくありません: {}",
-                r.name, r.next_at
+            return Err(Error::Invalid(say!(
+                "ルーティン「{name}」の次の時刻が正しくありません: {at}",
+                name = r.name,
+                at = r.next_at
             )));
         };
         let mut skipped = Vec::new();
@@ -417,14 +419,14 @@ impl Store {
             crate::missed::note(
                 &tx,
                 &crate::missed::Late {
-                    what: "ルーティン",
+                    what: say!("ルーティン"),
                     id: &r.id,
                     name: &r.name,
                     at: &at,
                     skipped: &skipped,
                     now,
-                    done: "始めました",
-                    left: "実行していない回",
+                    done: say!("始めました"; "late"),
+                    left: say!("実行していない回"),
                     task_id: None,
                 },
             )?;
