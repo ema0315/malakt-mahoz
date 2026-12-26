@@ -9,6 +9,7 @@ use malakt_core::{lock, now_ms, Store};
 use malakt_link::{key_of, NEEDS_LOCK};
 use malakt_screens::native::services;
 use malakt_screens::reach::{beside, is_far, kind, Kind};
+use malakt_words::{mark, say, tell};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -25,11 +26,12 @@ const ANSWERED: Duration = Duration::from_secs(180);
 pub(super) const SENT: Duration = Duration::from_secs(60);
 pub(super) const CHECKED: Duration = Duration::from_secs(600);
 pub(super) const TRIES: usize = 5;
-const PASSED: &str = "このプロファイルの持ち主は PC です";
-const TALKING: &str = "bot の返事が終わってから移譲してください";
-const RUNNING: &str = "移譲しています";
-pub(super) const CHANGING: &str = "移譲している間に変更が続きました。もう一度移譲してください";
-const UNFINISHED: &str = "PC につながると移譲が完了します";
+const PASSED: &str = mark!("このプロファイルの持ち主は PC です");
+const TALKING: &str = mark!("bot の返事が終わってから移譲してください");
+const RUNNING: &str = mark!("移譲しています");
+pub(super) const CHANGING: &str =
+    mark!("移譲している間に変更が続きました。もう一度移譲してください");
+const UNFINISHED: &str = mark!("PC につながると移譲が完了します");
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "hand", rename_all = "snake_case")]
@@ -93,7 +95,7 @@ pub(super) struct Running;
 impl Running {
     pub(super) fn start() -> Result<Self> {
         let mut now = held(&NOW);
-        ensure!(!now.running, RUNNING);
+        ensure!(!now.running, tell(RUNNING));
         *now = Progress {
             running: true,
             ..Progress::default()
@@ -133,7 +135,7 @@ pub(crate) fn passed(s: &Store, input: &str) -> Result<()> {
         return Ok(());
     }
     let ask: Value = serde_json::from_str(input).unwrap_or_default();
-    ensure!(kind(&ask) == Some(Kind::Read), PASSED);
+    ensure!(kind(&ask) == Some(Kind::Read), tell(PASSED));
     Ok(())
 }
 
@@ -166,7 +168,7 @@ impl Keys {
 }
 
 pub(super) fn going() -> Result<()> {
-    ensure!(!STOPS.load(Ordering::SeqCst), STOPPED);
+    ensure!(!STOPS.load(Ordering::SeqCst), tell(STOPPED));
     Ok(())
 }
 
@@ -182,7 +184,7 @@ pub(super) fn reach(pc: &Pc, secret: &str) -> Result<Arc<Live>> {
             "refused" => bail!(live.error()),
             _ => {}
         }
-        ensure!(Instant::now() < until, "PC につながっていません");
+        ensure!(Instant::now() < until, say!("PC につながっていません"));
         std::thread::sleep(STEP);
     }
 }
@@ -195,10 +197,13 @@ pub(super) fn ask(live: &Live, step: &str, mut ask: Value, wait: Duration) -> Re
     loop {
         match answer.recv_timeout(STEP) {
             Ok(said) => return said.map_err(anyhow::Error::msg),
-            Err(RecvTimeoutError::Disconnected) => bail!("PC との接続が切れました"),
+            Err(RecvTimeoutError::Disconnected) => bail!(say!("PC との接続が切れました")),
             Err(RecvTimeoutError::Timeout) => {
                 going()?;
-                ensure!(Instant::now() < until, "PC から返事がありませんでした");
+                ensure!(
+                    Instant::now() < until,
+                    say!("PC から返事がありませんでした")
+                );
             }
         }
     }
@@ -234,7 +239,7 @@ fn send(live: &Live, out: &Path, packed: &Packed, keys: &Value) -> Result<Pc> {
     let mut piece = vec![0; PIECE];
     while at < slip.size {
         let filled = from.read(&mut piece)?;
-        ensure!(filled > 0, "プロファイルのデータを読めませんでした");
+        ensure!(filled > 0, say!("プロファイルのデータを読めませんでした"));
         let data = BASE64_STANDARD.encode(&piece[..filled]);
         let said = ask(
             live,
@@ -254,7 +259,7 @@ fn send(live: &Live, out: &Path, packed: &Packed, keys: &Value) -> Result<Pc> {
     )?;
     let mut pc = said["pc"].clone();
     pc["added"] = json!(now_ms());
-    serde_json::from_value(pc).context("PC の返事を読めません")
+    serde_json::from_value(pc).context(say!("PC の返事を読めません"))
 }
 
 fn hand(path: &Path, to: Pc, name: String, secret: &str, keys: &Value) -> Result<Away> {
@@ -265,7 +270,7 @@ fn hand(path: &Path, to: Pc, name: String, secret: &str, keys: &Value) -> Result
     let sent = (|| {
         for _ in 0..TRIES {
             going()?;
-            ensure!(!work::busy(), TALKING);
+            ensure!(!work::busy(), tell(TALKING));
             let packed = handover::pack(path, &out, &name, &plugins)?;
             let pc = send(&live, &out, &packed, keys)?;
             let away = Away {
@@ -281,7 +286,7 @@ fn hand(path: &Path, to: Pc, name: String, secret: &str, keys: &Value) -> Result
                 return Ok(away);
             }
         }
-        bail!(CHANGING)
+        bail!(tell(CHANGING))
     })();
     if out.exists() {
         fs::remove_file(&out)?;
@@ -300,7 +305,7 @@ fn finish(path: &Path, mut away: Away, secret: &str) -> Result<Value> {
         let commit = json!({"profile": away.profile, "hash": away.hash, "pc": away.pc.id});
         reach(&away.via, secret)
             .and_then(|live| ask(&live, "commit", commit, SENT))
-            .with_context(|| UNFINISHED.to_owned())?;
+            .with_context(|| tell(UNFINISHED).to_owned())?;
         let mut store = Store::open(path)?;
         let mirror = folder.join(format!("{profile}.sqlite3"));
         far::adopt(&mirror, away.pc.clone(), &away.name, &store)?;
@@ -334,7 +339,7 @@ impl Command {
                 let store = Store::open(path)?;
                 ensure!(
                     lock::allows_outside(&store, now_ms() / 1000)?,
-                    "ロック中です"
+                    say!("ロック中です")
                 );
                 drop(store);
                 let _running = Running::start()?;
@@ -343,13 +348,13 @@ impl Command {
                 }
                 let mut all = choices(path)?.into_iter();
                 let to = all.find(|pc| pc.id == to);
-                let to = to.context("この PC は登録されていません")?;
+                let to = to.context(say!("この PC は登録されていません"))?;
                 let away = hand(path, to, name, &secret, &keys.packed())?;
                 finish(path, away, &secret)
             }
             Self::Finish { secret } => {
                 let _running = Running::start()?;
-                let away = away(path)?.context("移譲を始め直してください")?;
+                let away = away(path)?.context(say!("移譲を始め直してください"))?;
                 finish(path, away, &secret)
             }
             Self::Look => Ok(look()),

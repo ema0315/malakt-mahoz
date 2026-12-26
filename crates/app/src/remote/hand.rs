@@ -271,7 +271,10 @@ impl Vault {
         }
         let mut certs = Map::new();
         for cert in store.client_certs().map_err(said)? {
-            if let Some(password) = self.keys.read(&password_name(&cert.id), PASSWORD_WHAT)? {
+            if let Some(password) = self
+                .keys
+                .read(&password_name(&cert.id), malakt_words::tell(PASSWORD_WHAT))?
+            {
                 certs.insert(cert.id, json!(password));
             }
         }

@@ -2,6 +2,7 @@ use crate::commands::{definitions, execute};
 use crate::transport::{self, PortMode, Slot};
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::{access, lock, now_ms, Store};
+use malakt_words::say;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -52,12 +53,12 @@ pub fn manage(
     let mut config = transport::config(s)?;
     let mut active = LISTENER
         .lock()
-        .map_err(|_| anyhow::anyhow!("サーバーの状態を確認できません"))?;
+        .map_err(|_| anyhow::anyhow!(say!("サーバーの状態を確認できません")))?;
     match command {
         "start" => {
             ensure!(
                 epoch == Some(active.0),
-                "状態が変わりました。設定画面を開き直してください"
+                say!("状態が変わりました。設定画面を開き直してください")
             );
             config.mode = if fixed.unwrap_or(false) {
                 PortMode::Fixed
@@ -66,8 +67,11 @@ pub fn manage(
             };
             config.port = port
                 .filter(|n| *n != 0)
-                .context("ポートを指定してください")?;
-            let db = s.path().context("プロファイルを開いてください")?.to_owned();
+                .context(say!("ポートを指定してください"))?;
+            let db = s
+                .path()
+                .context(say!("プロファイルを開いてください"))?
+                .to_owned();
             transport::save(s, &config)?;
             active
                 .1
@@ -79,7 +83,7 @@ pub fn manage(
             active.1.close();
         }
         "status" => {}
-        _ => bail!("この操作はできません。アプリを更新してください"),
+        _ => bail!(say!("この操作はできません。アプリを更新してください")),
     }
     Ok(
         json!({"epoch":active.0,"fixed":config.mode==PortMode::Fixed,"port":config.port,"url":active.1.port().map(transport::url)}),
@@ -113,7 +117,7 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
         let s = self
             .store
             .as_mut()
-            .context("プロファイルに接続できません")?;
+            .context(say!("プロファイルに接続できません"))?;
         let now = now_ms() / 1000;
         let unlocked = !held && lock::allows_outside(s, now)?;
         let grant = access::check_while(s, self.key.as_deref(), now, unlocked)?

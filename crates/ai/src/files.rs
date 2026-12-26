@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -273,10 +274,10 @@ fn looks_like_text(text: &str) -> bool {
 }
 
 fn prepare_image(mime: &'static str, bytes: Vec<u8>) -> Result<Prepared, String> {
-    let fail = |e: image::ImageError| format!("画像として読めませんでした: {e}");
+    let fail = |e: image::ImageError| say!("画像として読めませんでした: {e}", e);
     let (width, height) = image::ImageReader::new(Cursor::new(&bytes))
         .with_guessed_format()
-        .map_err(|e| format!("画像として読めませんでした: {e}"))?
+        .map_err(|e| say!("画像として読めませんでした: {e}", e))?
         .into_dimensions()
         .map_err(fail)?;
     let fits = width <= IMAGE_EDGE && height <= IMAGE_EDGE && bytes.len() <= IMAGE_BYTES;
@@ -633,7 +634,13 @@ impl Shelf {
         if !path.exists() {
             std::fs::create_dir_all(&folder)
                 .and_then(|()| std::fs::write(&path, &prepared.bytes))
-                .map_err(|e| format!("{} に保存できませんでした: {e}", path.display()))?;
+                .map_err(|e| {
+                    say!(
+                        "{path} に保存できませんでした: {e}",
+                        path = path.display(),
+                        e
+                    )
+                })?;
         }
         Ok(part_of(name, size, hash, path, prepared))
     }
@@ -643,22 +650,22 @@ impl Shelf {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "file".into());
-        let meta =
-            std::fs::metadata(path).map_err(|e| format!("「{name}」を読めませんでした: {e}"))?;
+        let meta = std::fs::metadata(path)
+            .map_err(|e| say!("「{name}」を読めませんでした: {e}", name, e))?;
         if meta.is_dir() {
-            return Err(format!("「{name}」はフォルダなので添えられません"));
+            return Err(say!("「{name}」はフォルダなので添えられません", name));
         }
         if meta.len() <= MAX_COPY_BYTES {
-            let bytes =
-                std::fs::read(path).map_err(|e| format!("「{name}」を読めませんでした: {e}"))?;
+            let bytes = std::fs::read(path)
+                .map_err(|e| say!("「{name}」を読めませんでした: {e}", name, e))?;
             return self
                 .put(&name, bytes)
-                .map_err(|e| format!("「{name}」を添えられませんでした: {e}"));
+                .map_err(|e| say!("「{name}」を添えられませんでした: {e}", name, e));
         }
         let mut head = vec![0; 16];
         let n = std::fs::File::open(path)
             .and_then(|mut f| f.read(&mut head))
-            .map_err(|e| format!("「{name}」を読めませんでした: {e}"))?;
+            .map_err(|e| say!("「{name}」を読めませんでした: {e}", name, e))?;
         head.truncate(n);
         let mime = image_mime(&head)
             .or_else(|| heif_mime(&head))

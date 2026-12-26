@@ -2,6 +2,7 @@ use malakt_core::{
     palette,
     tab_groups::{self as groups, color_name, TabGroup, COLORS},
 };
+use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -46,7 +47,7 @@ impl Strip {
         let tab = &self.tab;
         let mine = groups::of(&self.groups, tab).map(|group| group.id);
         let mut items = vec![json!({
-            "name":"新しいグループに追加","icon":"folder-plus","set":{"strip":"new","tab":tab}
+            "name":say!("新しいグループに追加"),"icon":"folder-plus","set":{"strip":"new","tab":tab}
         })];
         let others: Vec<Value> = self
             .groups
@@ -60,11 +61,11 @@ impl Strip {
             })
             .collect();
         if !others.is_empty() {
-            items.push(json!({"name":"グループに追加","icon":"group","menu":others}));
+            items.push(json!({"name":say!("グループに追加"),"icon":"group","menu":others}));
         }
         if mine.is_some() {
             items.push(json!({
-                "name":"グループから外す","icon":"folder-minus","set":{"strip":"leave","tab":tab}
+                "name":say!("グループから外す"),"icon":"folder-minus","set":{"strip":"leave","tab":tab}
             }));
         }
         json!({"items":items})
@@ -86,16 +87,16 @@ impl Strip {
             })
             .collect();
         let (fold, icon) = match group.collapsed {
-            true => ("開く", "chevrons-up-down"),
-            false => ("畳む", "chevrons-down-up"),
+            true => (say!("開く"; "group"), "chevrons-up-down"),
+            false => (say!("畳む"), "chevrons-down-up"),
         };
         json!({"items":[
-            {"name":"名前を変更","icon":"pencil","set":{"name":id}},
-            {"name":"色","icon":"palette","menu":colors},
+            {"name":say!("名前を変更"),"icon":"pencil","set":{"name":id}},
+            {"name":say!("色"),"icon":"palette","menu":colors},
             line(),
             {"name":fold,"icon":icon,"set":{"strip":"fold","group":id}},
-            {"name":"グループを解除","icon":"ungroup","set":{"strip":"ungroup","group":id}},
-            {"name":"グループを閉じる","icon":"x","set":{"strip":"close","group":id}},
+            {"name":say!("グループを解除"),"icon":"ungroup","set":{"strip":"ungroup","group":id}},
+            {"name":say!("グループを閉じる"),"icon":"x","set":{"strip":"close","group":id}},
         ]})
     }
 

@@ -5,25 +5,29 @@ struct Reading<Content: View>: View {
     private let ask: Record
     private let left: () async -> Bool
     private let lost: () -> Void
+    private let kept: Binding<Record?>
     private let content: (Record) -> Content
     @State private var shown: Record?
 
-    init(_ m: Mobile, _ ask: Record, left: @escaping () async -> Bool = { false }, lost: @escaping () -> Void = {}, @ViewBuilder content: @escaping (Record) -> Content) {
+    init(_ m: Mobile, _ ask: Record, left: @escaping () async -> Bool = { false }, lost: @escaping () -> Void = {}, kept: Binding<Record?> = .constant(nil), @ViewBuilder content: @escaping (Record) -> Content) {
         self.m = m
         self.ask = ask
         self.left = left
         self.lost = lost
+        self.kept = kept
         self.content = content
     }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            if let shown { content(shown) } else { Color.clear.frame(width: 1, height: 1) }
+            if let now = shown ?? kept.wrappedValue { content(now) } else { Color.clear.frame(width: 1, height: 1) }
         }
         .task(id: "\(m.stamp)|\(m.profile)|\(line(ask))") {
             do {
                 let next = try await m.read(ask)
-                if !Task.isCancelled { shown = next }
+                guard !Task.isCancelled else { return }
+                shown = next
+                kept.wrappedValue = next
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
                 let gone = await left()

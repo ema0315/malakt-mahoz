@@ -7,7 +7,7 @@ import androidx.compose.ui.geometry.Rect
 import org.json.JSONObject
 
 @Composable
-fun view(m: Mobile, ask: JSONObject, lost: () -> Unit = {}): JSONObject? {
+fun view(m: Mobile, ask: JSONObject, ready: JSONObject? = null, lost: () -> Unit = {}): JSONObject? {
     val key = ask.toString()
     var shown by remember { mutableStateOf<JSONObject?>(null) }
     LaunchedEffect(key, m.stamp, m.profile) {
@@ -18,7 +18,7 @@ fun view(m: Mobile, ask: JSONObject, lost: () -> Unit = {}): JSONObject? {
             lost()
         }
     }
-    return shown
+    return shown ?: ready
 }
 
 fun Mobile.menuOf(at: Rect, of: String, vararg entries: Pair<String, Any?>, corner: Corner = Corner.TopLeft) {

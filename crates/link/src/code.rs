@@ -1,6 +1,7 @@
 use super::{key, near, tailnet, Key};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use malakt_words::say;
 use std::net::IpAddr;
 
 pub const HEAD: &str = "malakt-link:";
@@ -23,13 +24,13 @@ impl<'a> Bytes<'a> {
         let (taken, rest) = self
             .0
             .split_at_checked(len)
-            .context("コードが途中で切れています")?;
+            .context(say!("コードが途中で切れています"))?;
         self.0 = rest;
         Ok(taken)
     }
 
     fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
-        self.take(N)?.try_into().context("コードを読めません")
+        self.take(N)?.try_into().context(say!("コードを読めません"))
     }
 }
 
@@ -71,15 +72,15 @@ impl Code {
         let body: String = text.split_whitespace().collect();
         let body = body
             .strip_prefix(HEAD)
-            .context("PC の画面に出ているコードを読み取ってください")?;
+            .context(say!("PC の画面に出ているコードを読み取ってください"))?;
         let bytes = URL_SAFE_NO_PAD
             .decode(body)
             .ok()
-            .context("コードを読めません")?;
+            .context(say!("コードを読めません"))?;
         let mut bytes = Bytes(&bytes);
         ensure!(
             bytes.array::<1>()? == [VERSION],
-            "PC とスマホのアプリの版が違います。両方を新しくしてください"
+            say!("PC とスマホのアプリの版が違います。両方を新しくしてください")
         );
         let host = key(bytes.take(32)?)?;
         let once = key(bytes.take(32)?)?;
@@ -90,21 +91,21 @@ impl Code {
             let ip: IpAddr = match bytes.array::<1>()? {
                 [4] => bytes.array::<4>()?.into(),
                 [6] => bytes.array::<16>()?.into(),
-                _ => anyhow::bail!("コードを読めません"),
+                _ => anyhow::bail!(say!("コードを読めません")),
             };
             ensure!(
                 near(ip) || tailnet(ip) || ip.is_loopback(),
-                "同じネットワークのアドレスではありません"
+                say!("同じネットワークのアドレスではありません")
             );
             addresses.push(ip);
         }
         ensure!(
             port != 0 && !addresses.is_empty(),
-            "PC のアドレスがありません。PC のネットワークを確認してください"
+            say!("PC のアドレスがありません。PC のネットワークを確認してください")
         );
         let name = std::str::from_utf8(bytes.0)
             .ok()
-            .context("コードを読めません")?;
+            .context(say!("コードを読めません"))?;
         Ok(Self {
             host,
             once,

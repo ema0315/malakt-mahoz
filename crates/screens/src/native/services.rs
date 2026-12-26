@@ -2,6 +2,7 @@ use super::pcs::{self, Agent};
 use super::seat::usual_depths;
 use anyhow::Result;
 use malakt_ai::provider::{self, Access, Provider, RESPONSES_URL};
+use malakt_words::say;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,9 +55,9 @@ pub fn catalog(added: &[Agent]) -> Value {
             "url":PC,"model":"default","models":[],"effort":true,"free":true,"depths":usual_depths(true)}));
     }
     for (id, name) in [
-        ("custom", "OpenAI 互換"),
-        ("custom-claude", "Claude 互換"),
-        ("custom-gemini", "Gemini 互換"),
+        ("custom", say!("OpenAI 互換")),
+        ("custom-claude", say!("Claude 互換")),
+        ("custom-gemini", say!("Gemini 互換")),
     ] {
         rows.push(json!({"id":id,"name":name,"badge":Access::Api.badge(),"mark":Access::Api.icon(),"tint":Access::Api.tint(),"kind":"custom","group":Access::Api.group(),"url":"","model":"","models":[],"effort":id!="custom-gemini","free":false,"depths":usual_depths(id!="custom-gemini")}));
     }
@@ -92,14 +93,14 @@ pub fn options(provider: Option<Provider>, list: List) -> Vec<Value> {
             .filter(|v| !v.is_empty() && v.len() <= 256 && !v.contains(char::is_control))
             .unwrap_or_else(|| provider::display_name(id));
         let group = if recommended.contains(id) {
-            "おすすめ".to_string()
+            say!("おすすめ").to_string()
         } else {
             let family = id
                 .chars()
                 .take_while(char::is_ascii_alphabetic)
                 .collect::<String>();
             if family.is_empty() {
-                "その他".into()
+                say!("その他").into()
             } else {
                 family
             }

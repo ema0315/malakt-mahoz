@@ -4,6 +4,7 @@ import UIKit
 struct BotsEditor: View {
     @ObservedObject var m: Mobile
     @State private var open: String
+    @State private var bodies: [String: Record] = [:]
     @State private var focus = Focus()
     @Environment(\.look) private var look
 
@@ -21,13 +22,23 @@ struct BotsEditor: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(rows, id: \.selfID) { bot in
                         let id = bot.selfID
-                        BotRow(m: m, bot: bot, first: id == rows.first?.selfID, single: rows.count < 2, open: open == id, focus: focus) {
+                        BotRow(m: m, bot: bot, first: id == rows.first?.selfID, single: rows.count < 2, open: open == id, focus: focus, kept: $bodies[id]) {
                             open = open == id ? "" : id
                         }
                     }
                 }
                 .panel(.clear, C.border, Round.md)
             }
+            .task(id: "\(m.stamp)|\(m.profile)|\(rows.map(\.selfID).joined(separator: " "))") { await prepare(rows.map(\.selfID)) }
+        }
+    }
+
+    private func prepare(_ ids: [String]) async {
+        bodies = bodies.filter { $0.key == open }
+        for id in ids where id != open {
+            guard let next = try? await m.read(screen("bot", ["id": id])) else { continue }
+            guard !Task.isCancelled else { return }
+            bodies[id] = next
         }
     }
 
@@ -47,6 +58,7 @@ private struct BotRow: View {
     let single: Bool
     let open: Bool
     let focus: Focus
+    @Binding var kept: Record?
     let turn: () -> Void
     @Environment(\.look) private var look
 
@@ -63,7 +75,7 @@ private struct BotRow: View {
                 if open { Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("削除"), tag: "bot-delete:\(id)", run: remove).reaching(EdgeInsets(top: 11, leading: 5, bottom: 11, trailing: 14)) } else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
             }
         } inside: {
-            BotBody(m: m, id: id).id(id)
+            BotBody(m: m, id: id, kept: $kept).id(id)
         }
     }
 
@@ -138,9 +150,13 @@ private struct Option<Content: View>: View {
 private struct BotBody: View {
     @ObservedObject var m: Mobile
     let id: String
+    @Binding var kept: Record?
 
     var body: some View {
-        Reading(m, screen("bot", ["id": id])) { bot in
+        #if NAVIGATION_TEST
+        let _ = Drawn.count(kept == nil ? "bot waiting" : "bot ready")
+        #endif
+        Reading(m, screen("bot", ["id": id]), kept: $kept) { bot in
             VStack(alignment: .leading, spacing: s(3)) {
                 Titled(tr("インストラクション")) { orders(bot.obj("instructions")) }
                 Titled(tr("アイコン")) { Emblem(m: m, id: id, bot: bot) }

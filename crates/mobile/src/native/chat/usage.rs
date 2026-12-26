@@ -7,6 +7,7 @@ use malakt_ai::reply;
 pub use malakt_ai::usage::How;
 use malakt_ai::usage::{self as meter, Meter, Reading, Tokens};
 use malakt_core::Store;
+use malakt_words::{mark, tell};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-const UPDATE_PC: &str = "PC のアプリを更新してください";
+const UPDATE_PC: &str = mark!("PC のアプリを更新してください");
 
 type Paid = (&'static str, String, Tokens);
 
@@ -155,7 +156,7 @@ fn read(s: &Store, v: &Values, plan: Plan) -> Read {
     if let Some(why) = told["error"].as_str() {
         return Err((why.to_owned(), told["note"].as_str().map(str::to_owned)));
     }
-    serde_json::from_value(told["meter"].clone()).map_err(|_| (UPDATE_PC.to_owned(), None))
+    serde_json::from_value(told["meter"].clone()).map_err(|_| (tell(UPDATE_PC).to_owned(), None))
 }
 
 fn plan_seen(s: &Store, v: &Values, plan: Plan, how: How) -> Reading {

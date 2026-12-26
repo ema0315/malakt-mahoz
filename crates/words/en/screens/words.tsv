@@ -1,0 +1,110 @@
+元に戻せる操作がありません。	There's nothing to undo.
+やり直せる操作がありません。	There's nothing to redo.
+{n} 件のタスクを書き出しました。	Exported {n} {n|task|tasks}.
+表示の色を選んでください	Choose a display color
+列がありません: {id}	No such column: {id}
+{n} 枚の完了チケットを取り消しました。	Revoked {n} completion {n|ticket|tickets}.
+コメントを確認してください	Check the comment
+この操作は端末から呼び出せません	This action can't be called from the device
+端末のファイルは選択画面から取り込んでください	Import files on the device from the file picker
+操作を完了できませんでした。アプリを開き直して、もう一度試してください	Couldn't finish. Reopen the app and try again
+別の場所で変更されました。開き直してください	It was changed elsewhere. Reopen it
+添付ファイルが見つかりません。画面を開き直してください	Attachment not found. Reopen the screen
+選択してください	Select an option
+未分類にするには副所属をすべて外してください	To make it uncategorized, remove all other workspaces first
+担当者の役割を選んでください	Select the assignee's roles
+予想工数は 1:30 のように入力してください	Enter the estimate like 1:30
+表示テーマを選んでください	Select a display theme
+時間を入力してください	Enter a time
+繰り返しを選び直してください	Select the repeat again
+繰り返しの間隔は数字で入力してください	Enter the repeat interval as a number
+曜日を選んでください	Select a day of the week
+サーバーの URL を確認してください	Check the server URL
+認証情報やクエリを含まない HTTPS URL を入力してください	Enter an HTTPS URL without credentials or a query
+リストの URL を確認してください	Check the list URL
+リストを指定してください	Specify a list
+接続するサービスを選択してください	Select a service to connect
+接続先を選んでください	Select where to connect
+接続先を確認してください	Check the server
+接続に必要な項目を入力してください	Fill in the fields required to connect
+一覧を取得できません。接続先と認証情報、読み取り権限を確認してください	Couldn't get the list. Check the server, credentials and read permission
+接続先が変更されました	The server changed
+同期対象が見つかりません	Sync target not found
+接続先が変わりました。再認証してください	The server changed. Sign in again
+アカウントが変わりました。新しい接続として追加してください	The account changed. Add it as a new connection
+同期エラーが {n} 件あります。アクセス権限と接続を確認してください	{n} sync {n|error|errors}. Check the permissions and connection
+入力内容を確認してください	Check what you entered
+この操作は利用できません	This action isn't available
+接続とトークンの権限を確認してください	Check the connection and the token's permissions
+応答を取得できません	Couldn't get a response
+リストを取得できません	Couldn't get the list
+項目が多すぎます。リストを分割してください	Too many items. Split the list
+担当者の名前を読み取れません	Couldn't read the assignee's name
+取り込み元を選んでください	Select where to import from
+トークンを入力してください	Enter a token
+gh 引数　GitHub を操作\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nticket チケット　完了チケットのタスクを表示\nredeem チケット --message 本文　完了報告を書く\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\necho 文字列　文字列を出力\n出力の絞り込み　| grep [-i] 検索語　| head 件数　| tail 件数　| sort [-r]　| uniq　| count　| wc -l	gh ARGS  Use GitHub\ntasks  List tasks\nshow ID  Show task details\nadd TITLE  Add a task\nticket TICKET  Show the task of a completion ticket\nredeem TICKET --message TEXT  Write a completion report\nspaces  Workspaces\npeople  Assignees\nfiles  Artifacts\ncat ID  Show the body\nusage  Number of chats and replies on this device\ntools  Available tools\nTOOL JSON  Run any tool\nclear  Clear the screen\necho TEXT  Print text\nFilter output  | grep [-i] TERM  | head COUNT  | tail COUNT  | sort [-r]  | uniq  | count  | wc -l
+コマンドが長すぎます	The command is too long
+引用符を閉じてください	Close the quotation marks
+この端末の会話 {chats} 件　返信 {replies} 件	Chats on this device: {chats}  Replies: {replies}
+ツール一覧を開けません	Couldn't open the tool list
+絞り込みは grep、head、tail、sort、uniq、count、wc -l、gh が使えます	You can filter with grep, head, tail, sort, uniq, count, wc -l and gh
+編集中の内容	Current draft
+第 {n} 版	Version {n}
+第 {n} 版から戻した	Restored from version {n}
+形式を選んでください	Select a format
+版を選んでください	Select a version
+版が変わりました。開き直してください	The version changed. Reopen it
+ファイル名がありません	There is no file name
+同じ名前のファイルがあります。名前を変えてください	A file with the same name exists. Change the name
+プレビューは合計 16 MB までです。ZIP に書き出してください	Previews can be up to 16 MB in total. Export it as a ZIP
+担当者が見つかりません	Assignee not found
+通知元を選択してください	Select a source
+通知が見つかりません	Notification not found
+データの場所が分かりません	The data location is unknown
+ページからの依頼を読めませんでした	Couldn't read the request from the page
+アーティファクトを読めませんでした	Couldn't read the artifact
+登録した PC を読めません	Couldn't read the registered PCs
+実行が見つかりません	Run not found
+利用可能なモデル	Available models
+スレッドの元の発言を読めませんでした	Couldn't read the thread's original message
+ルーティンを開き直してください	Reopen the routine
+「{name}」は {mb} MB を超えるので添付できません	"{name}" is over {mb} MB and can't be attached
+ファイルが大きすぎます	The file is too large
+フォルダー内のファイルを指定してください	Specify a file in the folder
+リンクを経由したファイルは使えません	Linked files can't be used
+選んだフォルダー内のファイルが必要です	A file in the selected folder is required
+フォルダーの容量が大きすぎます	The folder is too large
+ファイル数が多すぎます	Too many files
+plugin.toml がありません	plugin.toml is missing
+Wasm ファイルを確認してください	Check the Wasm file
+ファイル名を読めません	Couldn't read the file name
+入れたあとに中身が変わっています	The contents changed after installation
+設定が変わりました。開き直してください	The settings changed. Reopen them
+操作が見つかりません	Command not found
+{path} を読み込めません	Couldn't load {path}
+読み取り専用です	Read only
+plugin_id が必要です	plugin_id is required
+command_id が必要です	command_id is required
+setting_id が必要です	setting_id is required
+設定の項目 {id} はありません	There is no setting {id}
+失敗 {n}	{n} failed
+列	Columns
+昇順	Ascending
+降順	Descending
+{day}曜	{day}
+が作成 {at}	created {at}
+作成 {at}	Created {at}
+が更新 {at}	updated {at}
+更新 {at}	Updated {at}
+{length}（{n} 回）	{length} ({n} {n|session|sessions})
+最大 {n} 件	Max {n}
+作成@history	Created
+更新@history	Updated
+ファイルをもう一度選んでください	Choose the file again
+PC で開けませんでした	Couldn't open it on the PC
+PC の写しを作れませんでした: {e}	Couldn't create a copy of the PC data: {e}
+画像を保存できませんでした: {e}	Couldn't save the image: {e}
+ファイルを置けませんでした: {e}	Couldn't place the file: {e}
+ファイルを読めませんでした: {e}	Couldn't read the file: {e}
+音声ファイルを選んでください	Choose an audio file
+装飾	Appearance

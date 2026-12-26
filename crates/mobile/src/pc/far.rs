@@ -11,6 +11,7 @@ use malakt_core::notice::HIDDEN_NOTICE;
 use malakt_core::{new_id, now_ms, snapshot, Store};
 use malakt_link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
 use malakt_screens::reach::{beside, carry, kind, Carry, Kind};
+use malakt_words::{mark, say};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -28,19 +29,19 @@ const AGAIN: Duration = Duration::from_secs(10);
 const COPIES: usize = 3;
 const LONG: Duration = Duration::from_secs(120);
 const PIECE: usize = 4 * 1024 * 1024;
-const UNREACHED: &str = "PC につながっていないので、送れません";
-const NOT_COPIED: &str = "PC につながると開けます";
-const VIEW_ONLY: &str = "このプロファイルは閲覧のみです";
+const UNREACHED: &str = mark!("PC につながっていないので、送れません");
+const NOT_COPIED: &str = mark!("PC につながると開けます");
+const VIEW_ONLY: &str = mark!("このプロファイルは閲覧のみです");
 const SCENES: &str = ".scenes";
 const HOME: &str = "data.sqlite3";
-const NOT_HERE: &str = "PC のプロファイルでは使えません";
+const NOT_HERE: &str = mark!("PC のプロファイルでは使えません");
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Away;
 
 impl std::fmt::Display for Away {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PC につながっていないので、変更できません")
+        f.write_str(say!("PC につながっていないので、変更できません"))
     }
 }
 
@@ -119,10 +120,10 @@ pub fn profile_of(host: &Key) -> String {
 fn saved(path: &Path) -> Result<Option<Far>> {
     match fs::read(beside(path, ".pc")) {
         Ok(text) => Ok(Some(
-            serde_json::from_slice(&text).context("PC のプロファイルの情報を読めません")?,
+            serde_json::from_slice(&text).context(say!("PC のプロファイルの情報を読めません"))?,
         )),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).context("PC のプロファイルの情報を読めません"),
+        Err(e) => Err(e).context(say!("PC のプロファイルの情報を読めません")),
     }
 }
 
@@ -147,7 +148,7 @@ pub(super) fn kept(folder: &Path) -> Vec<Pc> {
 }
 
 pub(super) fn pc_of(path: &Path) -> Result<Pc> {
-    let far = saved(path)?.context("PC のプロファイルがありません")?;
+    let far = saved(path)?.context(say!("PC のプロファイルがありません"))?;
     Ok(follow(path, far)?.pc)
 }
 
@@ -163,7 +164,7 @@ pub(super) fn adopt(path: &Path, pc: Pc, name: &str, from: &Store) -> Result<()>
 
 fn change(path: &Path, change: impl FnOnce(&mut Far)) -> Result<Far> {
     let _one = held(&WRITING);
-    let mut far = saved(path)?.context("PC のプロファイルがありません")?;
+    let mut far = saved(path)?.context(say!("PC のプロファイルがありません"))?;
     let before = far.clone();
     change(&mut far);
     if far != before {
@@ -217,15 +218,15 @@ fn signal(link: Option<&Link>) -> &'static str {
 
 fn told(signal: &str, state: &str, when: Option<&str>, edit: bool) -> String {
     let name = match signal {
-        "updating" => "更新中",
-        "synced" => "同期完了",
-        "online" => "オンライン",
-        _ if state == "refused" => "PC で登録が取り消されました",
-        _ => "オフライン",
+        "updating" => say!("更新中"),
+        "synced" => say!("同期完了"),
+        "online" => say!("オンライン"),
+        _ if state == "refused" => say!("PC で登録が取り消されました"),
+        _ => say!("オフライン"),
     };
     let mut parts = vec![name.to_owned()];
-    parts.extend(when.map(|when| format!("最終同期 {when}")));
-    parts.extend((!edit).then(|| "閲覧のみ".to_owned()));
+    parts.extend(when.map(|when| say!("最終同期 {when}", when)));
+    parts.extend((!edit).then(|| say!("閲覧のみ").to_owned()));
     parts.join(" · ")
 }
 
@@ -293,7 +294,7 @@ impl Command {
             super::close(&far.pc.id);
             return info(path, far);
         }
-        let far = saved(path)?.context("PC のプロファイルがありません")?;
+        let far = saved(path)?.context(say!("PC のプロファイルがありません"))?;
         match self {
             Self::Joined { .. } | Self::Info => info(path, far),
             Self::Open { secret, lock } => {
@@ -324,7 +325,7 @@ impl Command {
                 let own = own.trim().to_owned();
                 ensure!(
                     sync || !own.is_empty(),
-                    "プロファイルの名前を入力してください"
+                    say!("プロファイルの名前を入力してください")
                 );
                 info(path, change(path, |far| (far.own, far.sync) = (own, sync))?)
             }
@@ -446,7 +447,7 @@ fn fetch(live: &Live, file: &str, size: usize) -> Result<Vec<u8>> {
         let said = live.ask(json!({"do": "get", "file": file, "at": data.len()}))?;
         let piece = said["data"].as_str().unwrap_or_default();
         let piece = BASE64_STANDARD.decode(piece)?;
-        ensure!(!piece.is_empty(), "PC のファイルを読めませんでした");
+        ensure!(!piece.is_empty(), say!("PC のファイルを読めませんでした"));
         data.extend(piece);
     }
     live.ask(json!({"do": "drop", "file": file}))?;
@@ -461,7 +462,9 @@ fn copy(path: &Path, live: &Arc<Live>) -> Result<()> {
     let have = saved(path)?.map(|far| far.token).unwrap_or_default();
     let said = live.long(json!({"do": "copy", "have": have}), LONG)?;
     let size = said["size"].as_u64().unwrap_or_default() as usize;
-    let file = said["file"].as_str().context("PC の写しを読めません")?;
+    let file = said["file"]
+        .as_str()
+        .context(say!("PC の写しを読めません"))?;
     let packed = fetch(live, file, size)?;
     if saved(path)?.is_none() {
         return Ok(());
@@ -477,7 +480,7 @@ fn copy(path: &Path, live: &Arc<Live>) -> Result<()> {
 fn put(live: &Live, path: &str) -> Result<Value> {
     let name = Path::new(path)
         .file_name()
-        .context("ファイルを開けません")?;
+        .context(say!("ファイルを開けません"))?;
     let file = new_id();
     let mut from = fs::File::open(path)?;
     let mut piece = vec![0; PIECE];
@@ -643,10 +646,10 @@ fn told_here(path: &Path, mut said: Value) -> Result<Value> {
             {
                 continue;
             }
-            alert["title"] = json!(native::HIDDEN_ALERT);
+            alert["title"] = json!(malakt_words::tell(native::HIDDEN_ALERT));
         }
         for told in said["news"].as_array_mut().into_iter().flatten() {
-            told["title"] = json!(HIDDEN_NOTICE);
+            told["title"] = json!(malakt_words::tell(HIDDEN_NOTICE));
             told["body"] = json!("");
         }
     }
@@ -698,7 +701,7 @@ fn typed(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
     if !first.is_empty() {
         ensure!(
             console::reaches(&first) == Some(false),
-            "変更するコマンドは単独で実行してください"
+            say!("変更するコマンドは単独で実行してください")
         );
         let mut there = ask;
         there["line"] = json!(first);
@@ -716,9 +719,9 @@ fn asks_to_send(ask: &Value) -> bool {
 
 fn from_copy(path: &Path, far: &Far, input: &str) -> Result<Value> {
     let ask: Value = serde_json::from_str(input)?;
-    ensure!(!asks_to_send(&ask), UNREACHED);
+    ensure!(!asks_to_send(&ask), malakt_words::tell(UNREACHED));
     ensure!(!far.bare, PC_NEEDS_LOCK);
-    ensure!(far.at > 0, NOT_COPIED);
+    ensure!(far.at > 0, malakt_words::tell(NOT_COPIED));
     let said: Value =
         as_desktop(|| anyhow::Ok(serde_json::from_str(&Client::open(path)?.call(input))?))?;
     match said.get("error").and_then(Value::as_str) {
@@ -852,7 +855,7 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
         }
         _ => {}
     }
-    let kind = kind(&ask).context(NOT_HERE)?;
+    let kind = kind(&ask).context(malakt_words::tell(NOT_HERE))?;
     let mut packed = None;
     if ask["action"] == "caldav" || ask["command"] == "install" {
         ask["path"] = ask["values"]["path"].take();
@@ -877,10 +880,13 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
     }
     let Some(live) = live else {
         ensure!(kind == Kind::Read, Away);
-        ensure!(carried.is_none(), NOT_COPIED);
+        ensure!(carried.is_none(), malakt_words::tell(NOT_COPIED));
         return from_copy(path, &far, input);
     };
-    ensure!(kind == Kind::Read || far.edit, VIEW_ONLY);
+    ensure!(
+        kind == Kind::Read || far.edit,
+        malakt_words::tell(VIEW_ONLY)
+    );
     let _moving = match kind {
         Kind::Write => Some(live.moves(Move::Write)),
         Kind::Read => carried.map(|_| live.moves(Move::Copy)),
@@ -905,7 +911,7 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
     let mut said = match answer {
         Ok(said) => said.map_err(anyhow::Error::msg)?,
         Err(_) if kind == Kind::Read && own.is_null() => return from_copy(path, &far, input),
-        Err(_) => bail!("PC との接続が切れて、結果を確認できません"),
+        Err(_) => bail!(say!("PC との接続が切れて、結果を確認できません")),
     };
     if let Some(own) = own.as_str().filter(|_| said["file"].is_string()) {
         let size = said["size"].as_u64().unwrap_or_default() as usize;
@@ -930,7 +936,7 @@ fn command(far: Far, ask: &Value) -> Result<Value> {
             connect(far.pc, ask["secret"].as_str().unwrap_or_default())?;
             Ok(json!({}))
         }
-        _ => bail!(NOT_HERE),
+        _ => bail!(malakt_words::tell(NOT_HERE)),
     }
 }
 
@@ -942,7 +948,7 @@ fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
         .iter()
         .any(|key| ask[*key].is_string())
         || ask["param"].is_object();
-    ensure!(!chooses || far.edit, VIEW_ONLY);
+    ensure!(!chooses || far.edit, malakt_words::tell(VIEW_ONLY));
     let _moving = chooses.then(|| live.moves(Move::Write));
     let part = |key: &str| ask[key].as_str().unwrap_or_default();
     let place = format!("{}/{}", part("bot"), part("chat"));
@@ -960,7 +966,7 @@ fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
 fn tell(far: &Far, ask: Value) -> Result<Value> {
     let live = live(far).context(Away)?;
     ensure!(live.link().open(), Away);
-    ensure!(far.edit, VIEW_ONLY);
+    ensure!(far.edit, malakt_words::tell(VIEW_ONLY));
     let said = live.ask(ask)?;
     Ok(if said.is_object() { said } else { json!({}) })
 }
@@ -968,7 +974,7 @@ fn tell(far: &Far, ask: Value) -> Result<Value> {
 fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
     let far = follow(path, far)?;
     let original = &ask["original"];
-    let id = original["id"].as_str().context("会話を開けません")?;
+    let id = original["id"].as_str().context(say!("会話を開けません"))?;
     let live = live(&far).context(Away)?;
     live.begin(id);
     let moving = live.moves(Move::Write);

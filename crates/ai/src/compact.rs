@@ -1,3 +1,4 @@
+use malakt_words::mark;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -19,7 +20,7 @@ pub const POOL_TOKENS: u64 = 10_000_000;
 pub const POOL_TOOL: &str = "read_context_pool";
 
 pub const TOO_LONG: &str =
-    "会話を短くまとめても、モデルが一度に読める量に収まりませんでした。新しい会話で続けてください。";
+    mark!("会話を短くまとめても、モデルが一度に読める量に収まりませんでした。新しい会話で続けてください。");
 
 const SUMMARY_HEAD: &str = "（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。ユーザーが前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。ユーザーの最新の発言の全文はこの後ろにあるので、前の話に触れない依頼では読まずに、すぐ実行してください。）";
 

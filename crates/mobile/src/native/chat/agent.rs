@@ -8,6 +8,7 @@ use malakt_screens::native::{
     pcs::{self, on as chosen, Pc},
     services::PC,
 };
+use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -15,7 +16,7 @@ use std::path::PathBuf;
 const PARAMS: &str = "ai.cursor_params";
 const INLINE: usize = 16 * 1024 * 1024;
 const PIECE: usize = 4 * 1024 * 1024;
-pub(super) const NEEDS_PC: &str = "設定の「シェル」で PC を選んでください";
+pub(super) const NEEDS_PC: &str = mark!("設定の「シェル」で PC を選んでください");
 
 #[derive(Clone)]
 pub(super) struct Place {
@@ -40,10 +41,10 @@ impl Place {
     }
 
     pub fn find(s: &Store, v: &Values) -> Result<Self> {
-        let (pc, shell) = chosen(s)?.context(NEEDS_PC)?;
+        let (pc, shell) = chosen(s)?.context(tell(NEEDS_PC))?;
         let secret = v.get("pcSecret").cloned().unwrap_or_default();
-        ensure!(!secret.is_empty(), "PC を登録し直してください");
-        let profile = s.path().context("プロファイルを開いてください")?;
+        ensure!(!secret.is_empty(), say!("PC を登録し直してください"));
+        let profile = s.path().context(say!("プロファイルを開いてください"))?;
         Ok(Self {
             pc,
             shell,
@@ -96,10 +97,10 @@ impl Place {
                 .as_u64()
                 .map_or(at + piece.len(), |held| held as usize);
         }
-        bail!(
-            "「{}」を PC に渡せませんでした",
-            file["name"].as_str().unwrap_or_default()
-        )
+        bail!(say!(
+            "「{name}」を PC に渡せませんでした",
+            name = file["name"].as_str().unwrap_or_default()
+        ))
     }
 
     fn ask(
@@ -113,7 +114,7 @@ impl Place {
         let model = Some(model.trim()).filter(|model| *model != "default");
         let mut ask = json!({
             "do": "agent",
-            "agent": v.get("provider").context("サービスを選んでください")?,
+            "agent": v.get("provider").context(say!("サービスを選んでください"))?,
             "shell": self.shell,
             "model": model.unwrap_or_default(),
         });
@@ -130,11 +131,11 @@ impl Place {
         };
         let s = Store::open(&self.profile)?;
         let known = || pcs::registered(&s, &self.pc.id);
-        ensure!(known(), work::REMOVED);
+        ensure!(known(), tell(work::REMOVED));
         let done = pc::done(&caller, ask, &|| going() && known(), says);
         if !known() {
             pc::close(&self.pc.id);
-            bail!(work::REMOVED);
+            bail!(tell(work::REMOVED));
         }
         done
     }
@@ -222,7 +223,7 @@ pub(super) fn reply(
     shown: &dyn Fn(&str),
 ) -> Result<String> {
     let mut prompt = asked.prompt.to_owned();
-    let place = place.context(NEEDS_PC)?;
+    let place = place.context(tell(NEEDS_PC))?;
     let going = || turn.is_none_or(Turn::going);
     let mut room = INLINE;
     let files = asked.turns.iter().flat_map(|turn| match turn {

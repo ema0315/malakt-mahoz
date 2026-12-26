@@ -11,14 +11,17 @@ mod seat;
 mod shell;
 mod wire;
 
+use malakt_words::say;
 use std::path::Path;
 
 pub use app::Msg;
 use malakt_core::act::{self, Act};
-use malakt_core::{home, Store};
+use malakt_core::{home, settings, Store};
 pub use wire::replaced_whole;
 
-const USAGE: &str = "\
+fn usage() -> &'static str {
+    say!(
+        "\
 使い方:
   malakt                                  画面を開く
   malakt add <題> [--workspace <名前か ID>]   タスクを追加
@@ -26,7 +29,9 @@ const USAGE: &str = "\
   malakt stop                             裏で動く bot とシェルも終える
 
   --profile <ID>                          プロファイルを選ぶ
-";
+"
+    )
+}
 
 fn add(db: &Path, words: &[String]) -> Result<(), String> {
     let mut title = Vec::new();
@@ -39,10 +44,11 @@ fn add(db: &Path, words: &[String]) -> Result<(), String> {
         }
     }
     if title.is_empty() {
-        return Err("タスクの題を書いてください".into());
+        return Err(say!("タスクの題を書いてください").into());
     }
     let text = |e: malakt_core::Error| e.to_string();
     let mut store = Store::open(db).map_err(text)?;
+    settings::speak(&store, malakt_words::os_locale().as_deref());
     let scope = match place {
         Some(name) => {
             store
@@ -50,7 +56,7 @@ fn add(db: &Path, words: &[String]) -> Result<(), String> {
                 .map_err(text)?
                 .into_iter()
                 .find(|w| w.id == name || w.name == name)
-                .ok_or(format!("ワークスペース「{name}」がありません"))?
+                .ok_or(say!("ワークスペース「{name}」がありません", name))?
                 .id
         }
         None => act::ALL.into(),
@@ -70,6 +76,7 @@ fn add(db: &Path, words: &[String]) -> Result<(), String> {
 fn prefix(db: &Path, name: Option<&String>) -> Result<(), String> {
     let text = |e: malakt_core::Error| e.to_string();
     let mut store = Store::open(db).map_err(text)?;
+    settings::speak(&store, malakt_words::os_locale().as_deref());
     if let Some(name) = name {
         let head = head::Head::named(name)?;
         act::from_outside(&mut store, |s| {
@@ -89,6 +96,12 @@ pub fn main() {
         std::process::exit(2);
     });
     malakt_ai::keys::set_service(home::key_service_of(&profile));
+    let locale = malakt_words::os_locale();
+    malakt_words::show(malakt_words::choose(
+        None,
+        locale.as_deref(),
+        malakt_words::ENGLISH_IS_OPEN,
+    ));
     let db = home::database_path();
     let done = match args.first().map(String::as_str) {
         None => wire::attach(&db),
@@ -97,7 +110,7 @@ pub fn main() {
         Some("prefix") => prefix(&db, args.get(1)),
         Some("add") => add(&db, &args[1..]),
         _ => {
-            eprint!("{USAGE}");
+            eprint!("{}", usage());
             std::process::exit(2);
         }
     };

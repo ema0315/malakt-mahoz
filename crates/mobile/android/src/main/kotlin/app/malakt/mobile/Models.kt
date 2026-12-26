@@ -103,7 +103,8 @@ suspend fun Mobile.findAgents() {
     val at = agentPlace
     if (mirrored || base.text("agentAt") == "/") return
     try {
-        agentsHere[at] = send(native("agents_here", "values" to json("pcSecret" to pcSecret()))).strings("agents")
+        val agents = send(native("agents_here", "values" to json("pcSecret" to pcSecret()))).strings("agents")
+        if (agentsHere[at] != agents) agentsHere[at] = agents
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) {}
 }

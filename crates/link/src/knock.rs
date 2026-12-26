@@ -2,6 +2,7 @@ use super::channel::{self, Kind, Shaken};
 use super::guest::reach;
 use super::{Code, Keys, APPROVAL};
 use anyhow::{Context, Result};
+use malakt_words::say;
 use serde_json::{json, Value};
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
@@ -27,7 +28,7 @@ pub fn knock(addresses: &[IpAddr], code: &Code, gone: &AtomicBool) -> Result<Opt
     let stream = reach(addresses, PORT, REACH)
         .recv()
         .ok()
-        .context("相手の端末で「デバイス間同期」を開いてください")?;
+        .context(say!("相手の端末で「デバイス間同期」を開いてください"))?;
     let mut shaken = channel::begin(stream, Kind::Knock, &Keys::generate()?, &[0; 32], None)?;
     let asked = json!({"code": code.text()});
     shaken.sender.send(asked.to_string().as_bytes())?;
@@ -174,7 +175,7 @@ impl Ear {
 
     pub fn answer(&self, yes: bool) -> Result<()> {
         let knock = held(&self.0.heard).knock.take();
-        let mut knock = knock.context("登録を中止しました")?;
+        let mut knock = knock.context(say!("登録を中止しました"))?;
         knock.socket.set_nonblocking(false)?;
         let said = json!({"yes": yes}).to_string();
         knock.shaken.sender.send(said.as_bytes())?;

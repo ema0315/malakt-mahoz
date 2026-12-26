@@ -14,6 +14,7 @@ use malakt_ai::upkeep::Shown;
 use malakt_ai::usage::Tokens;
 use malakt_ai::wire::{ToolCall, Turn};
 use malakt_core::{bots::AiBot, Actor, Error, Store, Task};
+use malakt_words::{mark, say};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -284,8 +285,8 @@ impl<'a, 's> Hands<'a, 's> {
             s.finish_due_routine(id, due, &now)
         })?;
         if !took && *due <= now {
-            held(&self.made).halted = Some(DONE_ALREADY.into());
-            anyhow::bail!(DONE_ALREADY);
+            held(&self.made).halted = Some(malakt_words::tell(DONE_ALREADY).into());
+            anyhow::bail!(malakt_words::tell(DONE_ALREADY));
         }
         *routine = None;
         Ok(())
@@ -386,7 +387,7 @@ impl<'a, 's> Hands<'a, 's> {
     }
 }
 
-const DONE_ALREADY: &str = "このルーティンは、すでに実行されています";
+const DONE_ALREADY: &str = mark!("このルーティンは、すでに実行されています");
 
 impl Tools for Hands<'_, '_> {
     fn bot(&self) -> String {
@@ -624,7 +625,7 @@ impl Line for Speech<'_, '_> {
     ) -> Result<Value, String> {
         let open = lock::allows_outside(&held(self.hands.store), now_ms() / 1000);
         if !open.map_err(|why| why.to_string())? {
-            return Err("ロック中です".into());
+            return Err(say!("ロック中です").into());
         }
         let values = held(&self.hands.values).clone();
         let letter = Letter {
@@ -639,7 +640,7 @@ impl Line for Speech<'_, '_> {
         let sent = self.reach.send(&letter, on_text);
         match self.hands.turn.going() {
             true => sent,
-            false => Err(STOPPED.into()),
+            false => Err(malakt_words::tell(STOPPED).into()),
         }
     }
 

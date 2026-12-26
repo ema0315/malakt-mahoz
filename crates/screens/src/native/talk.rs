@@ -4,6 +4,7 @@ use anyhow::{ensure, Context, Result};
 use malakt_ai::tools;
 use malakt_core::chats::{self, key};
 use malakt_core::{lock, new_id, reactions, roots, track::Tracked, Store};
+use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -49,7 +50,7 @@ pub fn thread_note(s: &Store, of: &Value, bot: &str) -> Result<String> {
     };
     let (root, before) = items
         .split_last()
-        .context("スレッドの元の発言を読めませんでした")?;
+        .context(say!("スレッドの元の発言を読めませんでした"))?;
     let before: Vec<_> = before.iter().filter_map(said).collect();
     Ok(tools::thread_note(&before, said(root)))
 }
@@ -66,7 +67,7 @@ pub fn list(s: &Store) -> Result<Vec<Value>> {
 
 pub fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result<()> {
     lock::write_while_unlocked(s, |s| {
-        let invalid = || super::invalid("会話が変更されました。履歴を開き直してください");
+        let invalid = || super::invalid(say!("会話が変更されました。履歴を開き直してください"));
         let all = chats::index(s).map_err(|_| invalid())?;
         let mut rows = all.chats.iter();
         let row = rows
@@ -89,7 +90,7 @@ pub fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result<()> {
 pub fn history(s: &Store, id: &str, bot: &str) -> Result<Vec<Value>> {
     ensure!(
         id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()),
-        "会話を開けません"
+        say!("会話を開けません")
     );
     let Some(text) = s.setting(&key(id))? else {
         return Ok(Vec::new());
@@ -97,9 +98,9 @@ pub fn history(s: &Store, id: &str, bot: &str) -> Result<Vec<Value>> {
     let data: Value = serde_json::from_str(&text)?;
     ensure!(
         data["id"] == id && owner(s, &data)? == bot,
-        "会話を開けません"
+        say!("会話を開けません")
     );
-    let items = data["items"].as_array().context("会話を開けません")?;
+    let items = data["items"].as_array().context(say!("会話を開けません"))?;
     Ok(items.clone())
 }
 
@@ -116,10 +117,13 @@ pub fn copy_file(
         Some(at) => {
             let items = history(s, id, bot)?;
             let file = roots::seat_now(&items, at, seat).and_then(|at| items.get(at));
-            let file = file.map(|item| &item["f"][n]).context(CHANGED)?;
+            let file = file.map(|item| &item["f"][n]).context(tell(CHANGED))?;
             let name = file["name"].as_str().unwrap_or_default();
             let from = attached::find(s, file);
-            ensure!(from.is_file(), "「{name}」のファイルが見つかりません");
+            ensure!(
+                from.is_file(),
+                say!("「{name}」のファイルが見つかりません", name)
+            );
             from
         }
     };
@@ -155,14 +159,14 @@ pub fn react(
     emoji: &str,
 ) -> Result<()> {
     lock::write_while_unlocked(s, |s| {
-        let items = history(s, id, bot).map_err(|_| super::invalid(CHANGED))?;
-        let at = roots::seat_now(&items, at, seat).ok_or_else(|| super::invalid(CHANGED))?;
+        let items = history(s, id, bot).map_err(|_| super::invalid(tell(CHANGED)))?;
+        let at = roots::seat_now(&items, at, seat).ok_or_else(|| super::invalid(tell(CHANGED)))?;
         chats::react(s, id, at, emoji)
     })?;
     Ok(())
 }
 
-pub const CHANGED: &str = "会話が変わりました。開き直してください";
+pub const CHANGED: &str = mark!("会話が変わりました。開き直してください");
 
 pub fn open(
     s: &Store,
@@ -175,7 +179,7 @@ pub fn open(
     if let Some(run) = &run {
         ensure!(
             run.bot_id == bot && id.is_none(),
-            "ルーティンを開き直してください"
+            say!("ルーティンを開き直してください")
         );
     }
     let workspace = match &run {
@@ -228,7 +232,7 @@ pub fn tracked_label(s: &Store, task: &malakt_core::Task) -> Option<String> {
 }
 
 pub fn handed(s: &mut Store, id: &str, command: &str) -> Result<()> {
-    ensure!(command == "undo", "操作を選んでください");
+    ensure!(command == "undo", say!("操作を選んでください"));
     let kept = tracked().get(&place(s, id)).cloned();
     let Some(kept) = kept else {
         return Ok(());

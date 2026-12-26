@@ -1,6 +1,7 @@
 use crate::own;
 use anyhow::{Context, Result};
 use malakt_core::Store;
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::net::IpAddr;
@@ -26,7 +27,7 @@ pub struct Agent {
 
 pub fn saved(s: &Store) -> Result<Vec<Pc>> {
     Ok(match s.setting(SAVED)? {
-        Some(text) => serde_json::from_str(&text).context("登録した PC を読めません")?,
+        Some(text) => serde_json::from_str(&text).context(say!("登録した PC を読めません"))?,
         None => Vec::new(),
     })
 }
@@ -75,9 +76,9 @@ pub fn chosen(s: &Store) -> Result<Option<Value>> {
     }
     let picked = picked(s, &pcs)?;
     let text = match &picked {
-        None => "自動".to_owned(),
+        None => say!("自動").to_owned(),
         Some(shell) => match pcs.iter().find(|pc| pc.id == shell.pc) {
-            None => "使わない".to_owned(),
+            None => say!("使わない").to_owned(),
             Some(pc) if shell.name.is_empty() => pc.name.clone(),
             Some(pc) => format!("{} · {}", pc.name, shell.name),
         },

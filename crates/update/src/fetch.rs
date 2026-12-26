@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,7 +31,7 @@ fn get(url: &str, timeout: Duration) -> Result<ureq::http::Response<ureq::Body>,
         .get(url)
         .header("accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| Error::Offline(format!("{url} に接続できませんでした: {e}")))
+        .map_err(|e| Error::Offline(say!("{url} に接続できませんでした: {e}", url, e)))
 }
 
 fn text(url: &str) -> Result<(u16, String), Error> {
@@ -39,7 +40,7 @@ fn text(url: &str) -> Result<(u16, String), Error> {
     let body = response
         .body_mut()
         .read_to_string()
-        .map_err(|e| Error::Offline(format!("{url} の返事を読めませんでした: {e}")))?;
+        .map_err(|e| Error::Offline(say!("{url} の返事を読めませんでした: {e}", url, e)))?;
     Ok((status, body))
 }
 
@@ -58,13 +59,19 @@ pub fn latest(source: &Source, current: &str, platform: &str) -> Result<Option<R
         return Ok(None);
     }
     if !(200..300).contains(&status) {
-        return Err(Error::Offline(format!(
-            "{} が {status} を返しました",
-            source.latest
+        return Err(Error::Offline(say!(
+            "{url} が {status} を返しました",
+            url = source.latest,
+            status
         )));
     }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| Error::Offline(format!("{} の返事が読めません: {e}", source.latest)))?;
+    let value: serde_json::Value = serde_json::from_str(&body).map_err(|e| {
+        Error::Offline(say!(
+            "{url} の返事が読めません: {e}",
+            url = source.latest,
+            e
+        ))
+    })?;
     if value["draft"] == true || value["prerelease"] == true {
         return Ok(None);
     }
@@ -104,9 +111,10 @@ pub fn check(
     dir: &Path,
 ) -> Result<Option<Staged>, Error> {
     let lock = lock(dir).map_err(|e| {
-        Error::Failed(format!(
-            "新しい版を置く場所（{}）を使えませんでした: {e}",
-            dir.display()
+        Error::Failed(say!(
+            "新しい版を置く場所（{dir}）を使えませんでした: {e}",
+            dir = dir.display(),
+            e
         ))
     })?;
     let Some(_lock) = lock else {
@@ -136,12 +144,17 @@ fn download(url: &str, to: &Path) -> Result<String, Error> {
     let mut response = get(url, Duration::from_secs(30 * 60))?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
-        return Err(Error::Offline(format!("{url} が {status} を返しました")));
+        return Err(Error::Offline(say!(
+            "{url} が {status} を返しました",
+            url,
+            status
+        )));
     }
     let disk = |e: std::io::Error| {
-        Error::Failed(format!(
-            "新しい版を {} に保存できませんでした: {e}",
-            to.display()
+        Error::Failed(say!(
+            "新しい版を {path} に保存できませんでした: {e}",
+            path = to.display(),
+            e
         ))
     };
     let mut file = std::fs::File::create(to).map_err(disk)?;
@@ -155,7 +168,7 @@ fn download(url: &str, to: &Path) -> Result<String, Error> {
     loop {
         let n = reader
             .read(&mut buffer)
-            .map_err(|e| Error::Offline(format!("{url} を最後まで読めませんでした: {e}")))?;
+            .map_err(|e| Error::Offline(say!("{url} を最後まで読めませんでした: {e}", url, e)))?;
         if n == 0 {
             break;
         }
@@ -202,51 +215,62 @@ pub fn stage(release: &Release, dir: &Path) -> Result<Staged, Error> {
 }
 
 fn stage_into(release: &Release, dir: &Path) -> Result<Staged, Error> {
-    let disk = |what: &str, e: std::io::Error| {
-        Error::Failed(format!(
-            "v{} を入れる準備ができませんでした。{} {what}: {e}",
-            release.version,
-            dir.display()
+    let place = dir.display();
+    let disk = |what: String, e: std::io::Error| {
+        Error::Failed(say!(
+            "v{version} を入れる準備ができませんでした。{what}: {e}",
+            version = release.version,
+            what,
+            e
         ))
     };
     if dir.exists() {
-        std::fs::remove_dir_all(dir).map_err(|e| disk("を空にできませんでした", e))?;
+        std::fs::remove_dir_all(dir)
+            .map_err(|e| disk(say!("{place} を空にできませんでした", place), e))?;
     }
-    std::fs::create_dir_all(dir).map_err(|e| disk("を作れませんでした", e))?;
+    std::fs::create_dir_all(dir).map_err(|e| disk(say!("{place} を作れませんでした", place), e))?;
 
     let (status, sums) = text(&release.sums_url)?;
     if !(200..300).contains(&status) {
-        return Err(Error::Offline(format!(
-            "{} が {status} を返しました",
-            release.sums_url
+        return Err(Error::Offline(say!(
+            "{url} が {status} を返しました",
+            url = release.sums_url,
+            status
         )));
     }
     let expected = expected_hash(&sums, &release.archive).ok_or_else(|| {
-        Error::Failed(format!(
-            "v{} の {SUMS} に {} のハッシュがありません。",
-            release.version, release.archive
+        Error::Failed(say!(
+            "v{version} の {sums} に {file} のハッシュがありません。",
+            version = release.version,
+            sums = SUMS,
+            file = release.archive
         ))
     })?;
     let archive = dir.join("archive");
     let actual = download(&release.archive_url, &archive)?;
     if actual != expected {
-        return Err(Error::Failed(format!(
-            "v{} の {} が {SUMS} と合いません。更新を取りやめました。",
-            release.version, release.archive
+        return Err(Error::Failed(say!(
+            "v{version} の {file} が {sums} と合いません。更新を取りやめました。",
+            version = release.version,
+            file = release.archive,
+            sums = SUMS
         )));
     }
 
     let unpacked = dir.join("unpacked");
     unpack(&archive, &release.archive, &unpacked).map_err(|e| {
-        Error::Failed(format!(
-            "v{} の {} を取り出せませんでした: {e}",
-            release.version, release.archive
+        Error::Failed(say!(
+            "v{version} の {file} を取り出せませんでした: {e}",
+            version = release.version,
+            file = release.archive,
+            e
         ))
     })?;
     let found = find_payload(&unpacked).ok_or_else(|| {
-        Error::Failed(format!(
-            "v{} の {} にアプリが入っていません。",
-            release.version, release.archive
+        Error::Failed(say!(
+            "v{version} の {file} にアプリが入っていません。",
+            version = release.version,
+            file = release.archive
         ))
     })?;
     let name = found
@@ -255,18 +279,23 @@ fn stage_into(release: &Release, dir: &Path) -> Result<Staged, Error> {
         .unwrap_or_default()
         .to_owned();
     let payload = dir.join("payload").join(&name);
-    std::fs::create_dir_all(dir.join("payload")).map_err(|e| disk("に置けませんでした", e))?;
+    std::fs::create_dir_all(dir.join("payload"))
+        .map_err(|e| disk(say!("{place} に置けませんでした", place), e))?;
     for name in COMPANIONS {
         let beside = found.with_file_name(name);
         if beside.is_file() {
             std::fs::rename(&beside, payload.with_file_name(name))
-                .map_err(|e| disk("に置けませんでした", e))?;
+                .map_err(|e| disk(say!("{place} に置けませんでした", place), e))?;
         }
     }
-    std::fs::rename(&found, &payload).map_err(|e| disk("に置けませんでした", e))?;
-    std::fs::remove_file(&archive).map_err(|e| disk("のアーカイブを消せませんでした", e))?;
-    std::fs::remove_dir_all(&unpacked).map_err(|e| disk("を片付けられませんでした", e))?;
-    write_ready(dir, &release.version, &name).map_err(|e| disk("に目印を書けませんでした", e))?;
+    std::fs::rename(&found, &payload)
+        .map_err(|e| disk(say!("{place} に置けませんでした", place), e))?;
+    std::fs::remove_file(&archive)
+        .map_err(|e| disk(say!("{place} のアーカイブを消せませんでした", place), e))?;
+    std::fs::remove_dir_all(&unpacked)
+        .map_err(|e| disk(say!("{place} を片付けられませんでした", place), e))?;
+    write_ready(dir, &release.version, &name)
+        .map_err(|e| disk(say!("{place} に目印を書けませんでした", place), e))?;
     Ok(Staged {
         version: release.version.clone(),
         dir: dir.to_owned(),

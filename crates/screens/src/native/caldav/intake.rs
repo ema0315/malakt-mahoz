@@ -5,6 +5,7 @@ use malakt_core::{
     act,
     intake::{self, Batch, FileOptions, Source},
 };
+use malakt_words::say;
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -42,7 +43,7 @@ impl Cli for Web<'_> {
             | "slackLists.items.create"
             | "slackLists.items.update"
             | "slackLists.items.delete" => {
-                let data = body(args).map_err(|_| "入力内容を確認してください")?;
+                let data = body(args).map_err(|_| say!("入力内容を確認してください"))?;
                 agent
                     .post(&url)
                     .header("Authorization", access)
@@ -55,18 +56,18 @@ impl Cli for Web<'_> {
                 }
                 request.call()
             }
-            _ => return Err("この操作は利用できません".into()),
+            _ => return Err(say!("この操作は利用できません").into()),
         }
-        .map_err(|_| "接続とトークンの権限を確認してください")?;
+        .map_err(|_| say!("接続とトークンの権限を確認してください"))?;
         if !response.status().is_success() {
-            return Err("接続先を確認してください".into());
+            return Err(say!("接続先を確認してください").into());
         }
         response
             .body_mut()
             .with_config()
             .limit(12 * 1024 * 1024)
             .read_to_string()
-            .map_err(|_| "応答を取得できません".into())
+            .map_err(|_| say!("応答を取得できません").into())
     }
 }
 
@@ -79,7 +80,7 @@ fn online(client: &mut impl Cli, source: Source, raw: &str) -> Result<Batch> {
     if source == Source::SlackReminder {
         return Ok(slack::reminders(&read("reminders.list", &[])?));
     }
-    let (id, host) = slack::list_target(raw).context("リストの URL を確認してください")?;
+    let (id, host) = slack::list_target(raw).context(say!("リストの URL を確認してください"))?;
     let mut items = Vec::new();
     let mut all = None;
     let mut cursor = String::new();
@@ -96,7 +97,7 @@ fn online(client: &mut impl Cli, source: Source, raw: &str) -> Result<Batch> {
         items.extend(
             value["items"]
                 .as_array()
-                .context("リストを取得できません")?
+                .context(say!("リストを取得できません"))?
                 .iter()
                 .cloned(),
         );
@@ -112,16 +113,16 @@ fn online(client: &mut impl Cli, source: Source, raw: &str) -> Result<Batch> {
     }
     ensure!(
         cursor.is_empty(),
-        "項目が多すぎます。リストを分割してください"
+        say!("項目が多すぎます。リストを分割してください")
     );
-    let mut all = all.context("リストを取得できません")?;
+    let mut all = all.context(say!("リストを取得できません"))?;
     all["items"] = Value::Array(items);
     let mut names = std::collections::HashMap::new();
     for user in slack::list_users(&all) {
         let person = read("users.info", &[("user", user.clone())])?;
         names.insert(
             user,
-            slack::user_name(&person).context("担当者の名前を読み取れません")?,
+            slack::user_name(&person).context(say!("担当者の名前を読み取れません"))?,
         );
     }
     let url = host.map(|h| {
@@ -137,7 +138,7 @@ fn online(client: &mut impl Cli, source: Source, raw: &str) -> Result<Batch> {
 
 pub fn import(s: &mut Store, v: &Values) -> Result<String> {
     let get = |name: &str| v.get(name).map_or("", String::as_str);
-    let source = Source::parse(get("provider")).context("取り込み元を選んでください")?;
+    let source = Source::parse(get("provider")).context(say!("取り込み元を選んでください"))?;
     let raw = get("endpoint").trim();
     let batch = if source.from_file() {
         let base_url = (source.needs_base_url() && !raw.is_empty()).then(|| raw.to_owned());
@@ -153,7 +154,7 @@ pub fn import(s: &mut Store, v: &Values) -> Result<String> {
         if super::ties().is_some() && token.is_empty() {
             online(&mut malakt_caldav::slack::cli(), source, raw)?
         } else {
-            ensure!(!token.is_empty(), "トークンを入力してください");
+            ensure!(!token.is_empty(), say!("トークンを入力してください"));
             online(&mut Web(token), source, raw)?
         }
     };

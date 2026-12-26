@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde_json::Value;
 
 use crate::link::github::{Kind, Link};
@@ -29,16 +30,16 @@ pub fn pr_times_args(link: &Link) -> Option<Vec<String>> {
 
 pub fn parse_pr_times(output: &str) -> Result<PrTimes, String> {
     let v: Value = serde_json::from_str(output.trim())
-        .map_err(|e| format!("gh の出力を JSON として読めませんでした: {e}"))?;
+        .map_err(|e| say!("gh の出力を JSON として読めませんでした: {e}", e))?;
     let time = |v: &Value, key: &str| -> Result<Option<i64>, String> {
         match v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()) {
             None => Ok(None),
             Some(s) => parse_time(s)
                 .map(|secs| Some(secs * 1000))
-                .ok_or_else(|| format!("{key} の時刻を読めませんでした: {s}")),
+                .ok_or_else(|| say!("{key} の時刻を読めませんでした: {s}", key, s)),
         }
     };
-    let opened = time(&v, "createdAt")?.ok_or("PR を作った時刻（createdAt）がありません")?;
+    let opened = time(&v, "createdAt")?.ok_or(say!("PR を作った時刻（createdAt）がありません"))?;
     let login = |v: &Value| {
         v.get("author")
             .and_then(|a| a.get("login"))
