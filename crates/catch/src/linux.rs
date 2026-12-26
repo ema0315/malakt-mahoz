@@ -1,3 +1,4 @@
+use malakt_words::mark;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -67,7 +68,7 @@ pub fn listen(own: Vec<String>, sink: Sink) -> Result<Listener, Failure> {
             }
             if !seen.load(Ordering::Acquire) {
                 sink(Err(Failure::Os(
-                    "セッション D-Bus から通知が届かなくなりました".to_owned(),
+                    mark!("セッション D-Bus から通知が届かなくなりました").to_owned(),
                 )));
             }
         })

@@ -3,12 +3,13 @@ use crate::notice::{AlertBasis, Sweep};
 use crate::repeat::AiJob;
 use crate::routine::{Next, Routine};
 use crate::{Changes, Error, Id, Result, Store};
+use malakt_words::{mark, say, tell};
 
 pub const EXPIRE_EVERY: i64 = 60 * 60;
 
 const CLAIM_MS: i64 = 15 * 60 * 1000;
 
-pub const CHECK_IN_TITLE: &str = "毎日の声かけ";
+pub const CHECK_IN_TITLE: &str = mark!("毎日の声かけ");
 
 pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と明日が期限のタスク、期限を過ぎたタスク、\
 進んでいないタスクをツールで読み、ユーザーに今日伝えたいことを 3 文までで書いてください。\
@@ -27,14 +28,14 @@ fn alone(commands: bool) -> &'static str {
 
 pub fn check_in_notice(bot: &str, failed: bool) -> String {
     match failed {
-        false => format!("{bot} から"),
-        true => format!("{bot} の声かけに失敗しました"),
+        false => say!("{bot} から", bot),
+        true => say!("{bot} の声かけに失敗しました", bot),
     }
 }
 
 impl Routine {
     pub fn title(&self) -> String {
-        format!("ルーティン「{}」", self.name)
+        say!("ルーティン「{name}」", name = self.name)
     }
 
     pub fn message(&self, commands: bool) -> String {
@@ -56,15 +57,17 @@ impl Routine {
             None => "ワークスペースは決めていません".to_owned(),
         };
         Ok(format!(
-            "{}の実行（アプリが始めました）。{space}",
-            self.title()
+            "ルーティン「{}」の実行（アプリが始めました）。{space}",
+            self.name
         ))
     }
 }
 
 pub fn routine_notice(bot: &str, name: &str, failed: bool) -> String {
-    let failed = if failed { "に失敗しました" } else { "" };
-    format!("{bot} のルーティン「{name}」{failed}")
+    match failed {
+        false => say!("{bot} のルーティン「{name}」", bot, name),
+        true => say!("{bot} のルーティン「{name}」に失敗しました", bot, name),
+    }
 }
 
 impl AiJob {
@@ -94,7 +97,7 @@ impl Begun {
     pub fn title(&self) -> String {
         match &self.routine {
             Some(routine) => routine.title(),
-            None => CHECK_IN_TITLE.to_owned(),
+            None => tell(CHECK_IN_TITLE).to_owned(),
         }
     }
 
@@ -216,12 +219,12 @@ impl Store {
         let mut made = Made::default();
         let mut errors = Vec::new();
         for (result, what) in [
-            (self.sweep_repeats(now), "繰り返しの次の回"),
-            (self.sweep_schedules(now), "定時タスクのタスク"),
+            (self.sweep_repeats(now), say!("繰り返しの次の回")),
+            (self.sweep_schedules(now), say!("定時タスクのタスク")),
         ] {
             match result {
                 Ok(tasks) => made.tasks.extend(tasks),
-                Err(error) => errors.push(format!("{what}を作れませんでした: {error}")),
+                Err(error) => errors.push(say!("{what}を作れませんでした: {error}", what, error)),
             }
         }
         made.error = (!errors.is_empty()).then(|| errors.join("\n"));
@@ -235,7 +238,7 @@ impl Store {
     ) -> Result<Option<Begun>> {
         let (day, time) = now
             .split_once(' ')
-            .ok_or_else(|| Error::Invalid(format!("日時が正しくありません: {now}")))?;
+            .ok_or_else(|| Error::Invalid(say!("日時が正しくありません: {now}", now)))?;
         if let Some(bot) = self.take_check_in(day, time, |s, bot| runs(s, bot, None))? {
             return Ok(Some(Begun { bot, routine: None }));
         }

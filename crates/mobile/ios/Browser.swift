@@ -97,7 +97,7 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
 
     func go(_ text: String) {
         guard let url = typedURL(text) else {
-            fault = "HTTPS の URL を入力してください"
+            fault = tr("HTTPS の URL を入力してください")
             return
         }
         show(url)
@@ -158,7 +158,7 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
             defer { busy = false }
             let target = m.profile
             let id = m.fetched.run(target, ["fetched": "start", "url": url.absoluteString, "name": safeName(url.lastPathComponent)])
-            var failed = "ダウンロードできませんでした"
+            var failed = tr("ダウンロードできませんでした")
             var kept = false
             defer { if !kept { m.fetched.run(target, ["fetched": "failed", "id": id, "why": failed]) } }
             let config = URLSessionConfiguration.ephemeral
@@ -170,12 +170,12 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
                 failed = error.localizedDescription
                 throw error
             }
-            guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https" else { throw Failure("ダウンロードできませんでした") }
+            guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https" else { throw Failure(tr("ダウンロードできませんでした")) }
             guard m.profile == target, !m.locked else { return }
             do {
                 let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
                 try keep(m, file, safeName(response.suggestedFilename ?? url.lastPathComponent)) { name, place in
-                    m.fetched.run(target, name.isEmpty ? ["fetched": "failed", "id": id, "why": "キャンセルしました"] : ["fetched": "done", "id": id, "name": name, "size": size, "place": place])
+                    m.fetched.run(target, name.isEmpty ? ["fetched": "failed", "id": id, "why": tr("キャンセルしました")] : ["fetched": "done", "id": id, "name": name, "size": size, "place": place])
                 }
                 kept = true
             } catch {
@@ -205,7 +205,7 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
             try files.moveItem(at: file, to: copy)
             Share.open(m, copy) { kept in
                 Folder.remove(folder)
-                if kept { m.say("\(name) を保存しました") }
+                if kept { m.say(tr("{name} を保存しました", ["name": name])) }
                 done(kept ? name : "", "")
             }
             return
@@ -228,7 +228,7 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
         }
         try files.copyItem(at: file, to: place)
         done(place.lastPathComponent, Fetched.place(place))
-        m.say("\(place.lastPathComponent) を保存しました")
+        m.say(tr("{name} を保存しました", ["name": place.lastPathComponent]))
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -318,15 +318,15 @@ private struct Browser: View {
 
     private var bar: some View {
         HStack(spacing: s(0.5)) {
-            Btn(icon: "arrow-left", fill: .ghost, size: .s, tip: "戻る", tag: "browser-back", enabled: browsing.back) { browsing.web.goBack() }
-            Btn(icon: "arrow-right", fill: .ghost, size: .s, tip: "進む", tag: "browser-forward", enabled: browsing.forward) { browsing.web.goForward() }
+            Btn(icon: "arrow-left", fill: .ghost, size: .s, tip: tr("戻る"), tag: "browser-back", enabled: browsing.back) { browsing.web.goBack() }
+            Btn(icon: "arrow-right", fill: .ghost, size: .s, tip: tr("進む"), tag: "browser-forward", enabled: browsing.forward) { browsing.web.goForward() }
             if browsing.loading {
-                Btn(icon: "x", fill: .ghost, size: .s, tip: "読み込みを止める", tag: "browser-stop") { browsing.web.stopLoading() }
+                Btn(icon: "x", fill: .ghost, size: .s, tip: tr("読み込みを止める"), tag: "browser-stop") { browsing.web.stopLoading() }
             } else {
-                Btn(icon: "rotate-cw", fill: .ghost, size: .s, tip: "読み込み直す", tag: "browser-reload", enabled: browsing.page != nil || !browsing.fault.isEmpty) { browsing.again() }
+                Btn(icon: "rotate-cw", fill: .ghost, size: .s, tip: tr("読み込み直す"), tag: "browser-reload", enabled: browsing.page != nil || !browsing.fault.isEmpty) { browsing.again() }
             }
             Entry(
-                typing ?? browsing.page?.absoluteString ?? "", hint: "URL を入力、または検索", tip: "URL", tag: "browser-url", small: true, focus: focus, all: true,
+                typing ?? browsing.page?.absoluteString ?? "", hint: tr("URL を入力、または検索"), tip: "URL", tag: "browser-url", small: true, focus: focus, all: true,
                 kind: .webSearch, action: .go, leave: { typing = nil },
                 done: {
                     if let text = typing, !text.isEmpty { browsing.go(text) }
@@ -334,11 +334,11 @@ private struct Browser: View {
                 }
             ) { typing = $0 }
             .padding(.horizontal, s(1))
-            Btn(icon: "external-link", fill: .ghost, size: .s, tip: "ブラウザで開く", tag: "browser-external", enabled: browsing.page != nil) {
+            Btn(icon: "external-link", fill: .ghost, size: .s, tip: tr("ブラウザで開く"), tag: "browser-external", enabled: browsing.page != nil) {
                 if let url = browsing.page { m.browse(url.absoluteString) }
             }
             FetchedButton(m: m, fetched: m.fetched)
-            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "browser-menu", enabled: browsing.page != nil, place: menu)
+            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("操作"), tag: "browser-menu", enabled: browsing.page != nil, place: menu)
         }
         .padding(.horizontal, Capped.buttons)
         .frame(height: BAR)
@@ -354,11 +354,11 @@ private struct Browser: View {
 
     private func choices(_ translation: Record) -> [Choice] {
         [
-            Choice("ページ内を検索", "search") { browsing.finding = true },
+            Choice(tr("ページ内を検索"), "search") { browsing.finding = true },
             Choice(translation.text("name"), "languages") { browsing.go(translation.text("to")) },
-            Choice("印刷", "printer") { browsing.print() },
-            Choice("URL をコピー", "copy") { m.copy(browsing.page?.absoluteString ?? "", "コピーしました") },
-            Choice("保存", "file-down") { browsing.hold(browsing.page) },
+            Choice(tr("印刷"), "printer") { browsing.print() },
+            Choice(tr("URL をコピー"), "copy") { m.copy(browsing.page?.absoluteString ?? "", tr("コピーしました")) },
+            Choice(tr("保存"), "file-down") { browsing.hold(browsing.page) },
         ]
     }
 
@@ -367,9 +367,9 @@ private struct Browser: View {
             Icon("file-down", size: rem(0.875), tint: C.mutedText)
             Txt(url.lastPathComponent.isEmpty || url.lastPathComponent == "/" ? url.host ?? "" : url.lastPathComponent, size: Size.XS, lines: 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if sameSite(browsing.page, url) { Chip("ログインを使う", browsing.signed, tag: "download-signed") { browsing.signed.toggle() } }
-            Btn("保存", fill: .primary, size: .s, tag: "download-save", busy: browsing.busy) { browsing.save(m) }
-            RemoveX("閉じる", tag: "download-close") { browsing.offer = nil }
+            if sameSite(browsing.page, url) { Chip(tr("ログインを使う"), browsing.signed, tag: "download-signed") { browsing.signed.toggle() } }
+            Btn(tr("保存"), fill: .primary, size: .s, tag: "download-save", busy: browsing.busy) { browsing.save(m) }
+            RemoveX(tr("閉じる"), tag: "download-close") { browsing.offer = nil }
         }
         .padding(.leading, Capped.words(BAR)).padding(.trailing, Capped.buttons)
         .frame(minHeight: BAR)
@@ -390,7 +390,7 @@ private struct Browser: View {
             if failed {
                 VStack(spacing: s(2)) {
                     Txt(browsing.fault, color: C.danger, align: .center)
-                    Btn("もう一度開く", "rotate-cw", fill: .ghost, size: .s, tag: "browser-retry") { browsing.again() }
+                    Btn(tr("もう一度開く"), "rotate-cw", fill: .ghost, size: .s, tag: "browser-retry") { browsing.again() }
                 }
                 .padding(s(4))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -409,15 +409,15 @@ private struct FindBar: View {
 
     var body: some View {
         HStack(spacing: s(0.5)) {
-            Entry(text, hint: "ページ内を検索", tag: "browser-find", icon: "search", small: true, focus: focus, action: .search, done: { browsing.find(text) }) {
+            Entry(text, hint: tr("ページ内を検索"), tag: "browser-find", icon: "search", small: true, focus: focus, action: .search, done: { browsing.find(text) }) {
                 text = $0
                 browsing.find($0)
             }
             .padding(.horizontal, s(1))
-            if browsing.missing { Txt("見つかりません", size: Size.XS, color: C.danger) }
-            Btn(icon: "chevron-up", fill: .ghost, size: .s, tip: "前を検索", tag: "browser-find-previous") { browsing.find(text, backwards: true) }
-            Btn(icon: "chevron-down", fill: .ghost, size: .s, tip: "次を検索", tag: "browser-find-next") { browsing.find(text) }
-            Btn(icon: "x", fill: .ghost, size: .s, tip: "閉じる", tag: "browser-find-close") {
+            if browsing.missing { Txt(tr("見つかりません"), size: Size.XS, color: C.danger) }
+            Btn(icon: "chevron-up", fill: .ghost, size: .s, tip: tr("前を検索"), tag: "browser-find-previous") { browsing.find(text, backwards: true) }
+            Btn(icon: "chevron-down", fill: .ghost, size: .s, tip: tr("次を検索"), tag: "browser-find-next") { browsing.find(text) }
+            Btn(icon: "x", fill: .ghost, size: .s, tip: tr("閉じる"), tag: "browser-find-close") {
                 browsing.find("")
                 browsing.finding = false
             }

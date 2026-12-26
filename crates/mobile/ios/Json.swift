@@ -32,7 +32,7 @@ func settled(_ value: Any) -> Any {
 
 func parsed(_ text: String) throws -> Record {
     guard let row = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? Record else {
-        throw Failure("データを読み込めませんでした")
+        throw Failure(tr("データを読み込めませんでした"))
     }
     return settled(row) as? Record ?? [:]
 }

@@ -1245,7 +1245,7 @@ pub(crate) fn open_threads_in(chat: &str, elsewhere: bool, cx: &mut App) -> Resu
         })),
         window_min_size: Some(size(px(320.), px(280.))),
         titlebar: Some(TitlebarOptions {
-            title: Some(window_title(ai_view::THREADS_TITLE, cx).into()),
+            title: Some(window_title(malakt_words::tell(ai_view::THREADS_TITLE), cx).into()),
             ..gpui_kit::component::TitleBar::title_bar_options()
         }),
         #[cfg(target_os = "linux")]
@@ -1261,7 +1261,7 @@ pub(crate) fn open_threads_in(chat: &str, elsewhere: bool, cx: &mut App) -> Resu
     session.update(cx, |s, cx| s.set_threads_window(Some(at), cx));
     on_top::opened(handle, on_top::Kind::Chat, None, cx);
     profile_icon::opened(handle, cx);
-    app_look::titled_window(handle, Some(ai_view::THREADS_TITLE), cx);
+    app_look::titled_window(handle, Some(malakt_words::tell(ai_view::THREADS_TITLE)), cx);
     Ok(())
 }
 

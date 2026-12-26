@@ -1,0 +1,171 @@
+AI と MCP にツール「{name}」	AI and MCP tool: "{name}"
+ChatGPT アカウントでサインインしてください	Sign in with your ChatGPT account
+GitHub で続ける	Continue with GitHub
+GitHub の接続を削除	Remove GitHub connection
+MCP の設定をコピーしました。	MCP configuration copied.
+MCP の設定（JSON）	MCP configuration (JSON)
+PC で「はい」を押してください	Press Yes on your PC
+PC で「はい」を押すと開きます	Press Yes on your PC to open it
+PC につながっていません。PC で Malakt Mahoz を開いてから、もう一度実行してください	Not connected to your PC. Open Malakt Mahoz on the PC, then run this again
+PC に接続できませんでした	Couldn't connect to the PC
+PC のアプリのロックをオンにする必要があります	Turn on app lock on your PC
+PC のアプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。	This clears sign-in data and the cache from the in-app browser on your PC. This can't be undone.
+PC のフォルダー	PC folders
+PC のブラウザのデータを消す	Clear PC browser data
+PC の画面	PC screen
+Slack リストの URL を入れてください	Enter the Slack list URL
+URL をコピーしました。	URL copied.
+Wi-Fi または有線 LAN に接続していません	Not connected to Wi-Fi or a wired LAN
+bot が見つかりません。ショートカットで bot を選び直してください	Bot not found. Select a bot again in the shortcut
+bot が許可を待っています。アプリで確認してください	The bot is waiting for permission. Check the app
+gh から読み直す	Reload from gh
+p12 を追加	Add p12
+{first}（追加したアカウントも外せませんでした。{why}）	{first} (The added account couldn't be removed either. {why})
+{host}（省略可）	{host} (optional)
+{names}を入れてください	Enter: {names}
+{name} に接続しています	Connecting to {name}
+{name} に登録されていません	Not registered with {name}
+{name} のメニュー	{name} menu
+{name} のワークスペース	Workspace for {name}
+{name} の役	Role of {name}
+{name} の操作	Actions for {name}
+{name} の設定	{name} settings
+{name}、読み取りのみ	{name}, read only
+{origin} と通信	Connect to {origin}
+{place}のメニューに「{name}」	"{name}" in the {place} menu
+{port}（空きポートを自動で選択）	{port} (free port chosen automatically)
+{time} に同期	Synced {time}
+「{name}」と設定を削除します。元に戻せません。	This deletes "{name}" and its settings. This can't be undone.
+「{name}」の{title}	{title} in "{name}"
+「{name}」のキー	Key for "{name}"
+「{name}」の登録を取り消します。使うときは追加し直します。	This revokes the registration of "{name}". To use it again, add it again.
+「{name}」をこの端末から外します。PC のデータは残ります。	This removes "{name}" from this device. The data on your PC is kept.
+「{name}」をつなげませんでした。{why}	Couldn't connect "{name}". {why}
+「{name}」を削除しました。	Deleted "{name}".
+「{name}」を外す	Remove "{name}"
+「{name}」を本当に外していいですか？	Remove "{name}"?
+このアカウントには、タスクを入れられるカレンダーがありません	This account has no calendars that can hold tasks
+このキーを失効させる（元に戻せません）	Revoke this key (can't be undone)
+このスマホでの名前	Name on this phone
+この決まりを外す	Remove this rule
+この端末	This device
+この端末からサインアウトします。	This signs you out on this device.
+この端末から外す	Remove from this device
+すべて標準に戻す	Reset all to default
+その他の CalDAV アカウント	Other CalDAV account
+なし（アクセスキー必須）	None (access key required)
+やめる@cancel	Cancel
+アカウントを保存できませんでした。{why}	Couldn't save the account. {why}
+アカウントを外せませんでした。{why}	Couldn't remove the account. {why}
+アクセスを不可能にする	Block access
+アクセスを許可する	Allow access
+アクセスキー「{name}」をローテートしました。	Rotated the access key "{name}".
+アクセスキー「{name}」を失効させました。	Revoked the access key "{name}".
+アクセスキーなし	No access keys
+アクセスキーの名前	Access key name
+アクセスキーをコピーしました。	Access key copied.
+アクセスキーを発行	Issue access key
+アプリのロックをオンにする必要があります	App lock must be turned on
+アプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。	This clears sign-in data and the cache from the in-app browser. This can't be undone.
+インテグレーションのシークレット（ntn_…）	Integration secret (ntn_…)
+キーなしで使える時間を追加	Add hours for keyless access
+コードをコピー	Copy code
+サインイン中	Signing in
+サブタスク「{name}」を外す	Remove subtask "{name}"
+スキル@all	Skills
+タスクと bot	Tasks and bots
+タスクの一覧に列「{name}」	Column "{name}" in the task list
+タスクの詳細に欄「{name}」	Field "{name}" in task details
+タスクを入れられる{what}がありません	No {what} can hold tasks
+タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する	Create, edit and delete tasks, workspaces, assignees and comments
+ダウンロードの設定	Download settings
+ダウンロードはまだありません。	No downloads yet.
+パスワードかトークンを入力し直してください	Enter the password or token again
+パスワード・トークン	Password or token
+ファイルから取り込む	Import from file
+ファイルを選んでください	Choose a file
+ブラウザのデータを消しました	Browser data cleared
+ブラウザのデータを消す	Clear browser data
+プラグインが見つかりません	Plugin not found
+プラグインを削除	Delete plugin
+プラグインを読み直しました	Plugins reloaded
+ページを開く	Open page
+ラベル「{name}」を外す	Remove label "{name}"
+ルーティン@all	Routines
+ルール@all	Rules
+ロックをオンにする	Turn on lock
+ロックを解除して続けます	Unlock to continue
+ロック中@access	While locked
+ロック中です。Malakt Mahoz を開いてロックを解除してください	Locked. Open Malakt Mahoz and unlock it
+ロック中もこのアクセスキーを許可する	Allow this access key while locked
+ロック中もキーなしの接続を許可する	Allow keyless access while locked
+ロック中も使えるアクセスキーをローテートする	Rotate an access key that works while locked
+ワークスペースとタスク	Workspaces and tasks
+・@list	, 
+一覧を消去	Clear list
+中止@button	Cancel
+仕事一式	All work
+会話の装飾	Chat appearance
+使用量のページ	Usage page
+保存した PC の鍵を開けません。PC を追加し直してください	Couldn't open the saved PC key. Add the PC again
+保存したパスワードを開けません。証明書を追加し直してください	Couldn't open the saved password. Add the certificate again
+保存した接続を開けません。AI の設定で選び直してください	Couldn't open the saved connection. Select it again in AI settings
+保存済み	Saved
+個人用 API トークン（pk_…）	Personal API token (pk_…)
+個人設定の API アクセスキー	API access key from your account page
+個人設定の「API」で発行したキー	Key issued under API in personal settings
+再試行	Retry
+利用時間	Hours
+反映	Apply
+取り込む先	Import to
+同期しました	Synced
+同期しますか？	Sync?
+同期する{what}	Choose {what} to sync
+同期する範囲	Sync scope
+名前を PC と同期	Sync name with PC
+変更 {n} 件	{n} {n|change|changes}
+始まりの時刻	Start time
+定時タスク@all	Scheduled tasks
+実行しました	Done
+待機@listen	Listen
+拒否@state	Denied
+拒否にする	Deny
+接続しない	Don't connect
+接続を削除	Remove connection
+接続を待っています	Waiting for a connection
+接続待ち	Waiting to connect
+新しいキーを発行する（今のキーは使えなくなります）	Issue a new key (the current key will stop working)
+毎回選ぶ	Ask every time
+添付内容	Attachment content
+添付名	Attachment name
+無効（{state}）	Disabled ({state})
+照合しています	Verifying
+発行したキー（表示は今回のみ）	Issued key (shown only once)
+発行時	When issued
+登録なし	Not registered
+登録を取り消す	Remove device
+相手@device	Other device
+相手の承認を待っています	Waiting for approval on the other device
+種類・返信先	Type and reply target
+素材	Assets
+終わりの時刻	End time
+終了しました	Ended
+許可@state	Allowed
+許可にする	Allow
+許可を取り消す	Revoke permission
+証明書: {name}	Certificate: {name}
+証明書を外す	Remove certificate
+認証情報を変更	Change credentials
+起動する	Start
+返事がありません	No reply
+返事に時間がかかっています。アプリで続けます	The reply is taking a while. Continuing in the app
+返事に時間がかかっています。アプリの会話で確認してください	The reply is taking a while. Check the chat in the app
+追加時	When added
+送る文がありません	No text to send
+送信中 {n}%	Sending {n}%
+通信 {n} 件	{n} network {n|request|requests}
+連携のアカウントがありません	The integration account is missing
+連携を追加	Add integration
+前のタブ	Previous tab
+次のタブ	Next tab
+タブを複製	Duplicate tab

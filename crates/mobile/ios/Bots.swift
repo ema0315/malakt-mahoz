@@ -17,7 +17,7 @@ struct BotsEditor: View {
         Reading(m, screen("bots")) { shown in
             let rows = shown.rows("rows")
             VStack(alignment: .leading, spacing: s(2)) {
-                Btn(icon: "plus", fill: .ghost, size: .s, tip: "bot を追加", tag: "bot-add", run: add).wide(.trailing)
+                Btn(icon: "plus", fill: .ghost, size: .s, tip: tr("bot を追加"), tag: "bot-add", run: add).wide(.trailing)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(rows, id: \.selfID) { bot in
                         let id = bot.selfID
@@ -60,7 +60,7 @@ private struct BotRow: View {
         } trail: {
             star
             if !single {
-                if open { Btn(icon: "trash", fill: .ghost, size: .xs, tip: "削除", tag: "bot-delete:\(id)", run: remove).reaching(EdgeInsets(top: 11, leading: 5, bottom: 11, trailing: 14)) } else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
+                if open { Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("削除"), tag: "bot-delete:\(id)", run: remove).reaching(EdgeInsets(top: 11, leading: 5, bottom: 11, trailing: 14)) } else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
             }
         } inside: {
             BotBody(m: m, id: id).id(id)
@@ -69,7 +69,7 @@ private struct BotRow: View {
 
     @ViewBuilder private var name: some View {
         if open {
-            Typed(bot.text("name"), tip: "bot の名前", tag: "bot-name-input", small: false, focus: focus, all: true, must: true) { next in
+            Typed(bot.text("name"), tip: tr("bot の名前"), tag: "bot-name-input", small: false, focus: focus, all: true, must: true) { next in
                 m.act("rename_bot", ["id": id, "text": next])
             }
             .padding(.leading, s(1))
@@ -78,9 +78,9 @@ private struct BotRow: View {
 
     @ViewBuilder private var star: some View {
         if bot.flag("main") {
-            MainStar(size: rem(0.875)).frame(width: rem(1.25), height: rem(1.25)).accessibilityElement().accessibilityLabel("メイン")
+            MainStar(size: rem(0.875)).frame(width: rem(1.25), height: rem(1.25)).accessibilityElement().accessibilityLabel(tr("メイン"))
         } else if open {
-            Btn(icon: "star", fill: .ghost, size: .xs, tip: "メインにする", tag: "bot-main:\(id)", tint: C.mutedText) { m.act("main_bot", ["id": id]) }
+            Btn(icon: "star", fill: .ghost, size: .xs, tip: tr("メインにする"), tag: "bot-main:\(id)", tint: C.mutedText) { m.act("main_bot", ["id": id]) }
         } else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
     }
 
@@ -142,29 +142,29 @@ private struct BotBody: View {
     var body: some View {
         Reading(m, screen("bot", ["id": id])) { bot in
             VStack(alignment: .leading, spacing: s(3)) {
-                Titled("インストラクション") { orders(bot.obj("instructions")) }
-                Titled("アイコン") { Emblem(m: m, id: id, bot: bot) }
-                Titled("背景") {
+                Titled(tr("インストラクション")) { orders(bot.obj("instructions")) }
+                Titled(tr("アイコン")) { Emblem(m: m, id: id, bot: bot) }
+                Titled(tr("背景")) {
                     Backings(m: m, rows: bot.rows("backdrops"))
                     Effects(m: m, rows: bot.rows("effects"))
                     Shades(m: m, groups: bot.grid("shadows"))
                 }
-                Titled("吹き出し") {
+                Titled(tr("吹き出し")) {
                     let sides = bot.rows("bubbles")
                     ForEach(Array(sides.indices), id: \.self) { Balloons(m: m, side: sides[$0]) }
                 }
                 Titled("AI") { Mind(m: m, talk: m.talk(id)) }
-                Titled("毎日の声かけ") {
+                Titled(tr("毎日の声かけ")) {
                     let row = bot.obj("checkIn")
                     Central(row.text("text"), tag: "bot-check-in", tip: "\(row.text("name")):") { m.setMenu($0, row.rows("menu")) { _ in } }
                 }
-                if !bot.rows("memories").isEmpty { Titled("覚えたこと") { Facts(m: m, rows: bot.rows("memories")) } }
+                if !bot.rows("memories").isEmpty { Titled(tr("覚えたこと")) { Facts(m: m, rows: bot.rows("memories")) } }
             }
         }
     }
 
     private func orders(_ row: Record) -> some View {
-        Typed(row.text("value"), hint: "例: 敬語で短く答える。タスクの期限には厳しく", tip: row.text("name"), tag: "bot-instructions", lines: 2, small: false, high: u(140)) { m.put(row, $0) }
+        Typed(row.text("value"), hint: tr("例: 敬語で短く答える。タスクの期限には厳しく"), tip: row.text("name"), tag: "bot-instructions", lines: 2, small: false, high: u(140)) { m.put(row, $0) }
     }
 }
 
@@ -184,12 +184,12 @@ private struct Emblem: View {
         let (icon, color) = (bot.text("icon"), bot.text("color"))
         Beside(lead: u(68), gap: s(3), least: u(140)) {
             Face(face.with(["main": false]), u(56), round: false).frame(width: u(68), height: u(68))
-                .press("bot-icon", label: "アイコンを変える", base: C.raised, active: C.secondaryHover, corner: Round.md) {
-                    m.iconDialog("「\(face.text("name"))」のアイコン", icon.isEmpty ? face.text("icon") : icon, color, change: keep)
+                .press("bot-icon", label: tr("アイコンを変える"), base: C.raised, active: C.secondaryHover, corner: Round.md) {
+                    m.iconDialog(tr("「{name}」のアイコン", ["name": face.text("name")]), icon.isEmpty ? face.text("icon") : icon, color, change: keep)
                 }
                 .overlay(Frame(color: C.border, corner: Round.md))
             Wrap(gap: s(1)) {
-                Option(color.isEmpty, "標準", "bot-color:標準", run: { keep(icon, "") }) { dot(C.foreground) }
+                Option(color.isEmpty, tr("標準"), "bot-color:標準", run: { keep(icon, "") }) { dot(C.foreground) }
                 ForEach(palette, id: \.0) { row in Option(color == row.0, row.0, "bot-color:\(row.0)", run: { keep(icon, row.0) }) { dot(hex(row.1)) } }
             }
         }
@@ -372,13 +372,13 @@ private struct Mind: View {
         let agentic = served.own.agent
         VStack(alignment: .leading, spacing: s(1)) {
             Wrap(gap: s(2)) {
-                Plain(served.name, mark: served.mark, tag: "bot-service", tip: "サービス", spoken: served.spoken, more: true) { service($0, seat, served) }
-                Plain(m.modelName(served.own, served.model), tag: "bot-model", tip: "モデル", more: true) { model($0, seat, served) }
+                Plain(served.name, mark: served.mark, tag: "bot-service", tip: tr("サービス"), spoken: served.spoken, more: true) { service($0, seat, served) }
+                Plain(m.modelName(served.own, served.model), tag: "bot-model", tip: tr("モデル"), more: true) { model($0, seat, served) }
                 if let tuned = m.tuned(served) {
                     Plain(tuned, tag: "bot-effort", tip: m.tunedTip(served), more: true) { rect in m.layers.menu(rect, m.tuning(seat.served(), seat)) }
                 }
                 if agentic || m.mirrored {
-                    Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", tag: "bot-models", enabled: m.lists(served.own), busy: list?.busy ?? false) {
+                    Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: tr("モデル一覧を更新"), tag: "bot-models", enabled: m.lists(served.own), busy: list?.busy ?? false) {
                         m.listModels(wanted(served), again: true)
                     }
                 }
@@ -423,7 +423,7 @@ private struct Facts: View {
             ForEach(Array(rows.indices), id: \.self) { index in
                 HStack(alignment: .top, spacing: s(1)) {
                     Txt(rows[index].text("text")).wide()
-                    RemoveX("忘れる", tag: "bot-forget:\(index)") { m.act(rows[index].obj("act")) }
+                    RemoveX(tr("忘れる"), tag: "bot-forget:\(index)") { m.act(rows[index].obj("act")) }
                 }
             }
         }
@@ -441,7 +441,7 @@ struct PeopleEditor: View {
                 VStack(alignment: .leading, spacing: s(1)) {
                     ForEach(shown.rows("rows"), id: \.selfID) { PersonRow(m: m, person: $0) }
                 }
-                Btn("担当者を追加", "plus", tag: "person-add") {
+                Btn(tr("担当者を追加"), "plus", tag: "person-add") {
                     dismissKeyboard()
                     m.act("make", ["kind": "person"]) { m.naming = $0.selfID }
                 }
@@ -464,13 +464,13 @@ private struct PersonRow: View {
                 .padding(.horizontal, s(2) + 1)
                 .frame(minHeight: u(34))
                 .press("person:\(id)", active: C.muted, corner: Round.md) { m.naming = id }
-            if person.flag("self") { Txt("自分", size: Size.XS, color: C.primary).fixedSize() }
+            if person.flag("self") { Txt(tr("自分"), size: Size.XS, color: C.primary).fixedSize() }
             if let scope = person.maybe("scope") {
                 Btn(icon: scope.text("icon"), fill: .ghost, size: .xs, tip: scope.text("text"), tag: "person-scope:\(id)", place: {
                     m.setMenu($0, scope.rows("menu")) { _ in }
                 })
             }
-            Btn("削除", fill: .ghost, size: .xs, tag: "person-delete:\(id)") { m.drop("person", id, name) }.fixedSize()
+            Btn(tr("削除"), fill: .ghost, size: .xs, tag: "person-delete:\(id)") { m.drop("person", id, name) }.fixedSize()
         }
     }
 }

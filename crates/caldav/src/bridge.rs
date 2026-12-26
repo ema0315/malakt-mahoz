@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
@@ -79,7 +80,7 @@ fn split(href: &str) -> Result<(&str, &str), WriteError> {
     href.trim_end_matches('/')
         .rsplit_once('/')
         .filter(|(c, id)| !c.is_empty() && !id.is_empty())
-        .ok_or_else(|| WriteError::Other(format!("タスクの場所 {href} を読めません")))
+        .ok_or_else(|| WriteError::Other(say!("タスクの場所 {href} を読めません", href)))
 }
 
 impl<S: Service> Bridge<S> {
@@ -109,7 +110,7 @@ impl<S: Service> Bridge<S> {
                 }
                 Ok((todo.uid, fields))
             }
-            Ok(None) => Err(WriteError::Other("タスクではありません".into())),
+            Ok(None) => Err(WriteError::Other(say!("タスクではありません").into())),
             Err(e) => Err(WriteError::Other(e)),
         }
     }

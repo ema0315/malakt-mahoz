@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use malakt_core::Store;
@@ -18,7 +19,12 @@ impl Service {
         let key = keys::lookup(&keys::Keychain, provider, |name| std::env::var(name).ok())?
             .map(|(key, _)| key)
             .or_else(|| (!provider.needs_key()).then(String::new))
-            .ok_or_else(|| format!("{} の API キーがありません", provider.label()))?;
+            .ok_or_else(|| {
+                say!(
+                    "{service} の API キーがありません",
+                    service = provider.label()
+                )
+            })?;
         let endpoint = match provider {
             Provider::Local => {
                 let url = store
@@ -26,7 +32,7 @@ impl Service {
                     .unwrap_or_else(PoisonError::into_inner)
                     .setting("ai.local.url")
                     .map_err(|e| e.to_string())?
-                    .ok_or("ローカル AI の URL を設定に入れてください")?;
+                    .ok_or(say!("ローカル AI の URL を設定に入れてください"))?;
                 let probe = |url: &str, headers: &[(&str, String)]| http::probe(url, headers);
                 let server =
                     local::identify(&probe, &url, &key).map_err(|why| brief(&why).to_owned())?;

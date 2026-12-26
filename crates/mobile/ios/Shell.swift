@@ -106,8 +106,8 @@ struct LockScreen: View {
         VStack(spacing: s(3)) {
             AppMark(size: Size.LG)
             if !locked { PcNeedsLock() } else if m.lockEnabled {
-                Txt("ロックされています", size: Size.XL)
-                Btn("パスキーで解除", "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
+                Txt(tr("ロックされています"), size: Size.XL)
+                Btn(tr("パスキーで解除"), "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
             } else { NeedsLock(m: m) }
             if m.profiles.count > 1 {
                 Limit(max: 260) {
@@ -165,21 +165,21 @@ extension Mobile {
     func spot(_ window: Window) -> Spot {
         let place = window.place
         switch place.kind {
-        case "home": return Spot("ホーム", "house")
+        case "home": return Spot(tr("ホーム"), "house")
         case "list":
-            if place.id == "all" { return Spot("すべてのタスク", "list-todo") }
-            if place.id == "unfiled" { return Spot("未所属のタスク", "inbox") }
-            guard let row = space(place.id) else { return Spot("ワークスペース", "folder") }
+            if place.id == "all" { return Spot(tr("すべてのタスク"), "list-todo") }
+            if place.id == "unfiled" { return Spot(tr("未所属のタスク"), "inbox") }
+            guard let row = space(place.id) else { return Spot(tr("ワークスペース"), "folder") }
             return Spot(row.text("name"), row.text("icon"), hue(row.text("tint"), C.foreground))
         case "bot":
             guard let row = bot(place.id) else { return Spot("bot", "bot") }
             return Spot(row.text("name"), face: row)
-        case "artifact": return Spot(window.title.isEmpty ? "アーティファクト" : window.title, "panels-top-left")
-        case "terminal": return Spot("ターミナル", "square-terminal")
-        case "browser": return Spot(window.title.isEmpty ? "ブラウザ" : window.title, "globe")
-        case "timer": return Spot("タイマー", "alarm-clock")
-        case "pomodoro": return Spot("ポモドーロ", "timer")
-        default: return Spot("会話の一覧", "history")
+        case "artifact": return Spot(window.title.isEmpty ? tr("アーティファクト") : window.title, "panels-top-left")
+        case "terminal": return Spot(tr("ターミナル"), "square-terminal")
+        case "browser": return Spot(window.title.isEmpty ? tr("ブラウザ") : window.title, "globe")
+        case "timer": return Spot(tr("タイマー"), "alarm-clock")
+        case "pomodoro": return Spot(tr("ポモドーロ"), "timer")
+        default: return Spot(tr("会話の一覧"), "history")
         }
     }
 }
@@ -231,16 +231,16 @@ private struct HeaderBar: View {
 
     private var buttons: some View {
         HStack(spacing: 1) {
-            Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: "配色", place: { rect in
+            Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: tr("配色"), place: { rect in
                 m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight)
             })
-            Btn(icon: "columns-2", fill: .ghost, size: .s, tip: "タブを追加", run: { m.pickPane() })
+            Btn(icon: "columns-2", fill: .ghost, size: .s, tip: tr("タブを追加"), run: { m.pickPane() })
             Btn(icon: "bot", fill: .ghost, size: .s, tip: "bots", busy: busy) { m.toggleBot() }
-            Btn(icon: "bell", fill: .ghost, size: .s, tip: "通知") { m.notices() }
+            Btn(icon: "bell", fill: .ghost, size: .s, tip: tr("通知")) { m.notices() }
                 .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5, y: -5) }
-            Btn(icon: "user", fill: .ghost, size: .s, tip: "プロファイル", place: { m.profileMenu($0) })
+            Btn(icon: "user", fill: .ghost, size: .s, tip: tr("プロファイル"), place: { m.profileMenu($0) })
             if m.mirrored { SyncButton(m: m).padding(.horizontal, s(0.5)) }
-            Btn(icon: "settings", fill: .ghost, size: .s, tip: "設定") { m.settings() }
+            Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("設定")) { m.settings() }
         }
         .padding(.horizontal, Capped.buttons)
     }
@@ -248,7 +248,7 @@ private struct HeaderBar: View {
     private var title: some View {
         let spot = m.spot(window)
         return HStack(spacing: s(2)) {
-            Btn(icon: "menu", fill: .ghost, size: .s, tip: "メニュー", on: window.menu) { window.menu.toggle() }.padding(.trailing, -s(1))
+            Btn(icon: "menu", fill: .ghost, size: .s, tip: tr("メニュー"), on: window.menu) { window.menu.toggle() }.padding(.trailing, -s(1))
             if let face = spot.face { Face(face, u(18)) } else if spot.tint != nil { SpotIcon(spot, u(18)) }
             Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
         }
@@ -257,19 +257,19 @@ private struct HeaderBar: View {
     private var theme: String { Look.data.text("theme") }
     private var busy: Bool { m.talks.values.contains { $0.running } || m.arranging.values.contains { $0.flag("busy") } }
     private var themes: [(String, String, String)] {
-        [("light", "ライト", "sun"), ("dark", "ダーク", "moon"), ("system", "システムに合わせる", "monitor")]
+        [("light", tr("ライト"), "sun"), ("dark", tr("ダーク"), "moon"), ("system", tr("システムに合わせる"), "monitor")]
     }
 }
 
 extension Mobile {
     func headerMenu(_ rect: CGRect) {
         var items: [Choice] = []
-        if lockEnabled { items.append(Choice("ロックする", "lock") { [self] in lock() }) }
-        items.append(Choice("元に戻す", "undo-2") { [self] in undo() })
-        items.append(Choice("やり直す", "redo-2") { [self] in act("redo") })
-        items.append(Choice("新しいウィンドウ", "app-window") { [self] in pickPane() })
-        items.append(Choice("設定", "settings") { [self] in settings() })
-        items.append(Choice("キー操作", "keyboard") { [self] in keys() })
+        if lockEnabled { items.append(Choice(tr("ロックする"), "lock") { [self] in lock() }) }
+        items.append(Choice(tr("元に戻す"), "undo-2") { [self] in undo() })
+        items.append(Choice(tr("やり直す"), "redo-2") { [self] in act("redo") })
+        items.append(Choice(tr("新しいウィンドウ"), "app-window") { [self] in pickPane() })
+        items.append(Choice(tr("設定"), "settings") { [self] in settings() })
+        items.append(Choice(tr("キー操作"), "keyboard") { [self] in keys() })
         layers.menu(rect, items)
     }
 
@@ -287,7 +287,7 @@ extension Mobile {
 
     func pickPane() {
         let items = panes()
-        layers.dialog("新しいウィンドウ", tall: true, bare: true) { [self] layer in
+        layers.dialog(tr("新しいウィンドウ"), tall: true, bare: true) { [self] layer in
             PanePicker(m: self, items: items.map(\.0)) { index, here in
                 self.layers.close(layer)
                 self.window.menu = false
@@ -301,17 +301,17 @@ extension Mobile {
             (Choice(name, icon, kind: place.preview, tint: tint, face: face) {}, place)
         }
         var items = [
-            open("ホーム", "house", Place()), open("すべてのタスク", "list-todo", Place("list", "all")), open("未所属", "inbox", Place("list", "unfiled")),
+            open(tr("ホーム"), "house", Place()), open(tr("すべてのタスク"), "list-todo", Place("list", "all")), open(tr("未所属"), "inbox", Place("list", "unfiled")),
         ]
         for space in shell.rows("workspaces") {
             items.append(open(space.text("name"), space.text("icon"), Place("list", space.selfID), tint: hue(space.text("tint"), C.foreground)))
         }
         for bot in shell.rows("bots") { items.append(open(bot.text("name"), "", Place("bot", bot.selfID), face: bot)) }
-        items.append(open("ターミナル", "square-terminal", Place("terminal")))
-        items.append(open("ブラウザ", "globe", Place("browser")))
-        items.append(open("会話の一覧", "history", Place("chats")))
-        items.append(open("タイマー", "alarm-clock", Place("timer")))
-        items.append(open("ポモドーロ", "timer", Place("pomodoro")))
+        items.append(open(tr("ターミナル"), "square-terminal", Place("terminal")))
+        items.append(open(tr("ブラウザ"), "globe", Place("browser")))
+        items.append(open(tr("会話の一覧"), "history", Place("chats")))
+        items.append(open(tr("タイマー"), "alarm-clock", Place("timer")))
+        items.append(open(tr("ポモドーロ"), "timer", Place("pomodoro")))
         return items
     }
 }
@@ -319,14 +319,14 @@ extension Mobile {
 private extension Place {
     var preview: String {
         switch kind {
-        case "list": return "タスク一覧・検索・絞り込み"
-        case "bot": return "bot との会話・履歴"
-        case "terminal": return "端末内のコマンド・PC 接続"
-        case "browser": return "Web ページ・ダウンロード"
-        case "chats": return "会話を探して開く"
-        case "timer": return "カウントダウン・ストップウォッチ"
-        case "pomodoro": return "集中と休憩の繰り返し"
-        default: return "期限が近いタスク・ワークスペース"
+        case "list": return tr("タスク一覧・検索・絞り込み")
+        case "bot": return tr("bot との会話・履歴")
+        case "terminal": return tr("端末内のコマンド・PC 接続")
+        case "browser": return tr("Web ページ・ダウンロード")
+        case "chats": return tr("会話を探して開く")
+        case "timer": return tr("カウントダウン・ストップウォッチ")
+        case "pomodoro": return tr("集中と休憩の繰り返し")
+        default: return tr("期限が近いタスク・ワークスペース")
         }
     }
 }
@@ -344,10 +344,10 @@ private struct PanePicker: View {
             Scroll(fill: true) {
                 VStack(spacing: s(1)) {
                     ForEach(rows, id: \.self) { row($0) }
-                    if rows.isEmpty { Quiet("一致する候補がありません") }
+                    if rows.isEmpty { Quiet(tr("一致する候補がありません")) }
                 }.wide()
             }
-            Entry(query, hint: "カラムを検索", tag: "pane-search", icon: "search", clear: true) { query = $0 }
+            Entry(query, hint: tr("カラムを検索"), tag: "pane-search", icon: "search", clear: true) { query = $0 }
         }.padding(.horizontal, s(4))
     }
 
@@ -363,8 +363,8 @@ private struct PanePicker: View {
 
     private func menu(_ index: Int) -> [Choice] {
         [
-            Choice("新しいウィンドウで開く", "app-window") { open(index, false) },
-            Choice("今のウィンドウで開く", "replace") { open(index, true) },
+            Choice(tr("新しいウィンドウで開く"), "app-window") { open(index, false) },
+            Choice(tr("今のウィンドウで開く"), "replace") { open(index, true) },
         ]
     }
 
@@ -384,7 +384,7 @@ private struct Tabs: View {
             Side {
                 HStack(spacing: 0) {
                     StripRow(m: m, strip: m.strip, gap: 0) { index in if m.windows.indices.contains(index) { TabLabel(m: m, window: m.windows[index], index: index) } }
-                    Btn(icon: "plus", fill: .ghost, size: .s, tip: "タブを追加", tag: "tab-add", run: { m.pickPane() }).padding(.horizontal, s(1))
+                    Btn(icon: "plus", fill: .ghost, size: .s, tip: tr("タブを追加"), tag: "tab-add", run: { m.pickPane() }).padding(.horizontal, s(1))
                 }
                 .padding(4)
             }
@@ -413,7 +413,7 @@ private struct TabLabel: View {
                     m.saveWindows()
                 }
             }
-            RemoveX("\(title) を閉じる", tag: "tab-close:\(index)") { m.closeWindow(index) }
+            RemoveX(tr("{title} を閉じる", ["title": title]), tag: "tab-close:\(index)") { m.closeWindow(index) }
         }
         .ink(on ? C.accentText : C.mutedText)
         .padding(.leading, s(3)).padding(.trailing, s(1))
@@ -423,14 +423,14 @@ private struct TabLabel: View {
 
     private func menu() -> [Choice] {
         var items = [
-            Choice("複製", "copy") { m.copyWindow(index) },
-            Choice("名前を変更", "pencil") { m.naming = window.key },
+            Choice(tr("複製"), "copy") { m.copyWindow(index) },
+            Choice(tr("名前を変更"), "pencil") { m.naming = window.key },
         ]
-        if index > 0 { items.append(Choice("左へ移動", "arrow-left") { m.moveWindow(index, index - 1) }) }
-        if index < m.windows.count - 1 { items.append(Choice("右へ移動", "arrow-right") { m.moveWindow(index, index + 1) }) }
+        if index > 0 { items.append(Choice(tr("左へ移動"), "arrow-left") { m.moveWindow(index, index - 1) }) }
+        if index < m.windows.count - 1 { items.append(Choice(tr("右へ移動"), "arrow-right") { m.moveWindow(index, index + 1) }) }
         let shells = ["terminal", "browser"].contains(window.place.kind) || m.strip.group(window.key) != nil
         if shells { items += [.line] + m.strip.choices(m, tab: window.key) }
-        return items + [.line, Choice("閉じる", "x") { m.closeWindow(index) }]
+        return items + [.line, Choice(tr("閉じる"), "x") { m.closeWindow(index) }]
     }
 }
 
@@ -632,17 +632,17 @@ private struct MenuPage: View {
         Scroll(fill: true) {
             VStack(alignment: .leading, spacing: s(1)) {
                 AppMark(size: Size.BASE).padding(.horizontal, s(3)).padding(.vertical, s(1))
-                Heading(name: "ウィンドウ", icon: "app-window")
+                Heading(name: tr("ウィンドウ"), icon: "app-window")
                 ForEach(Array(m.windows.enumerated()), id: \.element.key) { index, item in WindowRow(m: m, window: item, index: index) }
-                NavLink("新しいウィンドウ", "plus", tag: "window-new", hold: pinning(.opener)) { m.pickPane() }
+                NavLink(tr("新しいウィンドウ"), "plus", tag: "window-new", hold: pinning(.opener)) { m.pickPane() }
                 Rectangle().fill(C.border).frame(height: 1).padding(.horizontal, s(3)).padding(.vertical, s(1))
-                NavLink("ホーム", "house", place.kind == "home", hold: pinning(.place(Place()))) { window.go(Place()) }
-                NavLink("通知", "bell", count: m.shell.int("unread"), hold: pinning(.notices)) { m.notices() }
-                NavLink("アーティファクト", "panels-top-left", hold: pinning(.artifacts)) { m.artifacts() }
-                if !m.drafts.left.isEmpty { NavLink("書きかけ", "pen", count: m.drafts.left.count, hold: pinning(.drafts)) { m.unfinished() } }
-                NavLink("すべてのタスク", "list-todo", place == Place("list", "all"), hold: pinning(.place(Place("list", "all")))) { window.go(Place("list", "all")) }
-                NavLink("未所属", "inbox", place == Place("list", "unfiled"), hold: pinning(.place(Place("list", "unfiled")))) { window.go(Place("list", "unfiled")) }
-                Heading(name: "ワークスペース", icon: "layers", add: "ワークスペースを追加", run: { m.act("new_workspace") { m.naming = $0.selfID } })
+                NavLink(tr("ホーム"), "house", place.kind == "home", hold: pinning(.place(Place()))) { window.go(Place()) }
+                NavLink(tr("通知"), "bell", count: m.shell.int("unread"), hold: pinning(.notices)) { m.notices() }
+                NavLink(tr("アーティファクト"), "panels-top-left", hold: pinning(.artifacts)) { m.artifacts() }
+                if !m.drafts.left.isEmpty { NavLink(tr("書きかけ"), "pen", count: m.drafts.left.count, hold: pinning(.drafts)) { m.unfinished() } }
+                NavLink(tr("すべてのタスク"), "list-todo", place == Place("list", "all"), hold: pinning(.place(Place("list", "all")))) { window.go(Place("list", "all")) }
+                NavLink(tr("未所属"), "inbox", place == Place("list", "unfiled"), hold: pinning(.place(Place("list", "unfiled")))) { window.go(Place("list", "unfiled")) }
+                Heading(name: tr("ワークスペース"), icon: "layers", add: tr("ワークスペースを追加"), run: { m.act("new_workspace") { m.naming = $0.selfID } })
                 let spaces = open
                 if !spaces.isEmpty {
                     branch { ForEach(spaces, id: \.selfID) { space in
@@ -650,7 +650,7 @@ private struct MenuPage: View {
                     } }
                 }
                 let folded = window.folded.contains("bots")
-                Heading(name: "bots", icon: folded ? "chevron-right" : "bot", add: "bot を追加", fold: { window.fold("bots") }) {
+                Heading(name: "bots", icon: folded ? "chevron-right" : "bot", add: tr("bot を追加"), fold: { window.fold("bots") }) {
                     m.act("new_bot") { m.naming = $0.selfID }
                 }
                 if !folded {
@@ -730,7 +730,7 @@ private struct TreeRow<Inside: View>: View {
             .padding(.leading, s(3)).padding(.trailing, naming ? s(3) : u(32)).padding(.vertical, naming ? tight : s(2))
             .press(tag, base: lit ? C.accent : .clear, active: C.sidebarAccent, corner: Round.md, on: on, hold: menu, run: go)
             .overlay(alignment: .trailing) {
-                if !naming { Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "メニュー", tag: more, place: menu).padding(.trailing, u(4)) }
+                if !naming { Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("メニュー"), tag: more, place: menu).padding(.trailing, u(4)) }
             }
     }
 }
@@ -767,7 +767,7 @@ private struct WindowRow: View {
             m.select(index)
         }
         .overlay(alignment: .trailing) {
-            if closes { RemoveX("\(title) を閉じる", tag: "window-close:\(index)", run: close).padding(.trailing, u(6)) }
+            if closes { RemoveX(tr("{title} を閉じる", ["title": title]), tag: "window-close:\(index)", run: close).padding(.trailing, u(6)) }
         }
     }
 
@@ -779,16 +779,16 @@ private struct WindowRow: View {
 
     private func menu(_ closes: Bool) -> [Choice] {
         var items = [
-            Choice("複製", "copy") {
+            Choice(tr("複製"), "copy") {
                 m.window.menu = false
                 m.copyWindow(index)
             },
-            Choice("名前を変更", "pencil") { m.naming = "row:" + window.key },
+            Choice(tr("名前を変更"), "pencil") { m.naming = "row:" + window.key },
             m.pinChoice(window),
         ]
-        if index > 0 { items.append(Choice("上へ移動", "arrow-up") { m.moveWindow(index, index - 1) }) }
-        if index < m.windows.count - 1 { items.append(Choice("下へ移動", "arrow-down") { m.moveWindow(index, index + 1) }) }
-        if closes { items += [.line, Choice("閉じる", "x", run: close)] }
+        if index > 0 { items.append(Choice(tr("上へ移動"), "arrow-up") { m.moveWindow(index, index - 1) }) }
+        if index < m.windows.count - 1 { items.append(Choice(tr("下へ移動"), "arrow-down") { m.moveWindow(index, index + 1) }) }
+        if closes { items += [.line, Choice(tr("閉じる"), "x", run: close)] }
         return items
     }
 }
@@ -840,7 +840,7 @@ private struct SpaceRow: View {
     private var caret: some View {
         Icon(folded ? "chevron-right" : "chevron-down", size: rem(0.75), tint: C.mutedText)
             .frame(width: u(22)).frame(maxHeight: .infinity)
-            .press("fold:\(space.selfID)", label: folded ? "開く" : "折りたたむ", active: C.muted, corner: Round.md) { window.fold(space.selfID) }
+            .press("fold:\(space.selfID)", label: folded ? tr("開く") : tr("折りたたむ"), active: C.muted, corner: Round.md) { window.fold(space.selfID) }
     }
 }
 
@@ -908,7 +908,7 @@ private struct Naming: View {
     }
 
     var body: some View {
-        Entry(text, tip: "名前", tag: "name", focus: focus, all: true, bare: !boxed, size: size, bold: bold, leave: done, done: done) { text = $0 }
+        Entry(text, tip: tr("名前"), tag: "name", focus: focus, all: true, bare: !boxed, size: size, bold: bold, leave: done, done: done) { text = $0 }
             .bleed(boxed ? u(8) : 0)
             .onAppear { focus.request() }
     }

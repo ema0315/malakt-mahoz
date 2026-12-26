@@ -348,7 +348,7 @@ impl MainView {
                 Reading::Unreadable => line
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.danger)
-                    .child(say!("解釈できません")),
+                    .child(say!("解釈できません"; "estimate")),
             }
         };
         let mut chips = row().gap_1p5().flex_wrap();

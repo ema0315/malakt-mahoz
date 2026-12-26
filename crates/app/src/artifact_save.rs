@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::notification::Notification;
@@ -9,7 +10,9 @@ use crate::state::MainView;
 
 pub const ICON: &str = "file-down";
 
-pub const LABEL: &str = "ダウンロード";
+pub fn label() -> &'static str {
+    say!("ダウンロード"; "save")
+}
 
 pub type Files = core::Files;
 
@@ -28,18 +31,20 @@ fn whole(artifact: &Artifact, cx: &App) -> Result<(Artifact, Files), String> {
         .store
         .artifact_download(artifact)
         .map_err(|e| {
-            format!(
-                "アーティファクト「{}」のファイルを読めませんでした: {e}",
-                artifact.title
+            say!(
+                "アーティファクト「{title}」のファイルを読めませんでした: {e}",
+                title = artifact.title,
+                e
             )
         })
 }
 
 fn bundle(artifact: &Artifact, files: &Files) -> Result<Vec<u8>, String> {
     core::bundle(artifact, files).map_err(|e| {
-        format!(
-            "アーティファクト「{}」を zip にできませんでした: {e}",
-            artifact.title
+        say!(
+            "アーティファクト「{title}」を zip にできませんでした: {e}",
+            title = artifact.title,
+            e
         )
     })
 }
@@ -49,15 +54,16 @@ pub fn read(id: &str, cx: &App) -> Result<Artifact, String> {
         .read(cx)
         .store
         .artifact(id)
-        .map_err(|e| format!("アーティファクトを読めませんでした: {e}"))
+        .map_err(|e| say!("アーティファクトを読めませんでした: {e}", e))
 }
 
 pub fn write(artifact: &Artifact, files: &Files, path: &Path) -> Result<u64, String> {
     let failed = |e: std::io::Error| {
-        format!(
-            "アーティファクト「{}」を {} に保存できませんでした: {e}",
-            artifact.title,
-            path.display()
+        say!(
+            "アーティファクト「{title}」を {path} に保存できませんでした: {e}",
+            title = artifact.title,
+            path = path.display(),
+            e
         )
     };
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
@@ -73,7 +79,7 @@ pub fn write(artifact: &Artifact, files: &Files, path: &Path) -> Result<u64, Str
 }
 
 pub fn saved_note(path: &Path) -> String {
-    format!("{} に保存しました。", path.display())
+    say!("{path} に保存しました。", path = path.display())
 }
 
 pub fn tell(result: Result<PathBuf, String>, window: &mut Window, cx: &mut App) {
@@ -114,9 +120,10 @@ pub fn download(
     let dir = match crate::downloads::download_dir(cx) {
         Ok(dir) => dir,
         Err(e) => {
-            let failed = format!(
-                "アーティファクト「{}」を保存できませんでした: {e}",
-                artifact.title
+            let failed = say!(
+                "アーティファクト「{title}」を保存できませんでした: {e}",
+                title = artifact.title,
+                e
             );
             return window.defer(cx, move |window, cx| done(Err(failed), window, cx));
         }
@@ -138,13 +145,14 @@ pub fn download(
             let chosen = match chosen.await {
                 Ok(Ok(Some(path))) => Ok(path),
                 Ok(Ok(None)) => return,
-                Ok(Err(e)) => Err(format!(
-                    "アーティファクト「{}」の保存先を選べませんでした: {e}",
-                    artifact.title
+                Ok(Err(e)) => Err(say!(
+                    "アーティファクト「{title}」の保存先を選べませんでした: {e}",
+                    title = artifact.title,
+                    e
                 )),
-                Err(_) => Err(format!(
-                    "アーティファクト「{}」の保存先を選ぶ画面が閉じられました",
-                    artifact.title
+                Err(_) => Err(say!(
+                    "アーティファクト「{title}」の保存先を選ぶ画面が閉じられました",
+                    title = artifact.title
                 )),
             };
             let finished = cx.update(|window, cx| {

@@ -66,13 +66,13 @@ fun DatePicker(m: Mobile, value: String, about: JSONObject, clear: Boolean = tru
     Stack(Modifier.fillMaxWidth(), s(3)) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
             Stack(Modifier.weight(1f), s(1)) {
-                FieldLabel("日付")
-                Entry(date ?: shown, { date = it }, Modifier.fillMaxWidth(), tip = "日付", tag = "date", small = true, done = apply)
+                FieldLabel(tr("日付"))
+                Entry(date ?: shown, { date = it }, Modifier.fillMaxWidth(), tip = tr("日付"), tag = "date", small = true, done = apply)
                 Hint(days.obj("dateHint"))
             }
             Stack(Modifier.width(u(128)), s(1)) {
-                FieldLabel("時刻（任意）")
-                Entry(time ?: clock, { time = it }, Modifier.fillMaxWidth(), tip = "時刻", tag = "time", small = true, enabled = value.isNotEmpty(), done = apply)
+                FieldLabel(tr("時刻（任意）"))
+                Entry(time ?: clock, { time = it }, Modifier.fillMaxWidth(), tip = tr("時刻"), tag = "time", small = true, enabled = value.isNotEmpty(), done = apply)
                 Hint(days.obj("timeHint"))
             }
         }
@@ -90,9 +90,9 @@ fun DatePicker(m: Mobile, value: String, about: JSONObject, clear: Boolean = tru
                     Icon("chevron-down", size = rem(.875f), tint = C.mutedText)
                 }
                 Push()
-                Plain("今日") { month = days.text("now") }
-                Turn("chevron-left", "前の月") { month = days.text("before") }
-                Turn("chevron-right", "次の月") { month = days.text("after") }
+                Plain(tr("今日")) { month = days.text("now") }
+                Turn("chevron-left", tr("前の月")) { month = days.text("before") }
+                Turn("chevron-right", tr("次の月")) { month = days.text("after") }
             }
             Row(Modifier.fillMaxWidth().padding(top = s(1))) {
                 days.strings("weekdays").forEachIndexed { index, name ->
@@ -130,7 +130,7 @@ fun DatePicker(m: Mobile, value: String, about: JSONObject, clear: Boolean = tru
             }
         }
         Wrap(Modifier.fillMaxWidth().topLine().padding(top = s(2.5f)), s(1.5f)) {
-            FieldLabel("時刻", Modifier.padding(end = s(.5f)))
+            FieldLabel(tr("時刻"), Modifier.padding(end = s(.5f)))
             for (at in days.rows("times")) Pill(at.text("name"), at.optBoolean("on"), !at.isNull("value")) { change(at.text("value")) }
         }
     }
@@ -139,7 +139,7 @@ fun DatePicker(m: Mobile, value: String, about: JSONObject, clear: Boolean = tru
 
 @Composable
 private fun ClearRow(modifier: Modifier = Modifier, run: () -> Unit) =
-    Row(modifier.fillMaxWidth().topLine().padding(top = s(2))) { Plain("クリア") { run() } }
+    Row(modifier.fillMaxWidth().topLine().padding(top = s(2))) { Plain(tr("クリア")) { run() } }
 
 @Composable
 private fun Turn(icon: String, tip: String, run: () -> Unit) = Box(
@@ -196,7 +196,7 @@ fun Mobile.pickEstimate(at: Rect, id: String, value: String) = layers.popup(at, 
         Stack(gap = s(3)) {
             Stack(gap = s(1)) {
                 Entry(
-                    text, { text = it }, Modifier.fillMaxWidth(), tip = "予想工数", tag = "estimate", small = true,
+                    text, { text = it }, Modifier.fillMaxWidth(), tip = tr("予想工数"), tag = "estimate", small = true,
                     leave = { if (look?.optBoolean("readable") == true && text != value) save(text) },
                 ) {
                     if (look?.optBoolean("readable") == true) {
@@ -213,9 +213,9 @@ fun Mobile.pickEstimate(at: Rect, id: String, value: String) = layers.popup(at, 
                     val count = unit.optInt("count")
                     FieldLabel(name)
                     Line(gap = s(.5f)) {
-                        Btn(icon = "minus", fill = Fill.Ghost, size = Big.XS, tip = "${name}を減らす", enabled = count > 0) { save(unit.text("less")) }
+                        Btn(icon = "minus", fill = Fill.Ghost, size = Big.XS, tip = tr("{name}を減らす", "name" to name), enabled = count > 0) { save(unit.text("less")) }
                         Txt("$count", Modifier.widthIn(min = u(22)), color = if (count == 0) C.mutedText else ink(), align = TextAlign.Center)
-                        Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "${name}を増やす") { save(unit.text("more")) }
+                        Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("{name}を増やす", "name" to name)) { save(unit.text("more")) }
                     }
                 }
             }
@@ -230,7 +230,7 @@ fun Mobile.pickEstimate(at: Rect, id: String, value: String) = layers.popup(at, 
 fun Mobile.spaceIcon(id: String) {
     val space = space(id) ?: return
     val names = JSONObject().apply { palette.forEach { (name, tint) -> put(tint, name) } }
-    iconDialog("「${space.text("name")}」のアイコン", space.text("icon"), names.text(space.text("tint"))) { icon, color ->
+    iconDialog(tr("「{name}」のアイコン", "name" to space.text("name")), space.text("icon"), names.text(space.text("tint"))) { icon, color ->
         act("workspace_icon", "id" to id, "icon" to icon, "color" to color.ifEmpty { null })
     }
 }
@@ -262,17 +262,17 @@ fun ColumnScope.IconPicker(m: Mobile, first: String, tinted: String, change: (St
     }
     Stack(Modifier.padding(horizontal = s(4)), s(3)) {
         Wrap(gap = s(1)) {
-            Swatch(C.foreground, color.isEmpty(), "標準") { pick(icon, "") }
+            Swatch(C.foreground, color.isEmpty(), tr("標準")) { pick(icon, "") }
             for (choice in found.rows("colors")) Swatch(hex(choice.text("tint")), color == choice.text("name"), choice.text("name")) { pick(icon, choice.text("name")) }
         }
-        Entry(query, { query = it; limit = 120 }, Modifier.fillMaxWidth(), tip = "アイコンを検索", tag = "icon-search", icon = "search", clear = true)
+        Entry(query, { query = it; limit = 120 }, Modifier.fillMaxWidth(), tip = tr("アイコンを検索"), tag = "icon-search", icon = "search", clear = true)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
             for (choice in found.rows("categories")) {
                 val at = choice.optInt("value")
                 Btn(icon = choice.text("icon"), fill = Fill.Ghost, size = Big.L, tip = choice.text("name"), on = category == at) { category = if (category == at) null else at }
             }
             Push()
-            Btn(icon = "image-plus", fill = Fill.Ghost, size = Big.L, tip = "画像を追加") { image.launch(arrayOf("image/*")) }
+            Btn(icon = "image-plus", fill = Fill.Ghost, size = Big.L, tip = tr("画像を追加")) { image.launch(arrayOf("image/*")) }
         }
     }
     val names = found.strings("own") + found.strings("icons")
@@ -280,7 +280,7 @@ fun ColumnScope.IconPicker(m: Mobile, first: String, tinted: String, change: (St
     LaunchedEffect(names) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Art.load(names) } }
     LaunchedEffect(scroll.canScrollForward, names.size) { if (!scroll.canScrollForward && names.size >= limit) limit += 120 }
     Column(Modifier.weight(1f).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4))) {
-        if (names.isEmpty()) Quiet("見つかりません。", size = Size.SM)
+        if (names.isEmpty()) Quiet(tr("見つかりません。"), size = Size.SM)
         Wrap(gap = s(1)) {
             val tint = hexOf(color)
             for (name in names) key(name) {
@@ -303,7 +303,7 @@ fun Swatch(color: Color, on: Boolean, tip: String, size: Dp = u(24), run: () -> 
     contentAlignment = Alignment.Center,
 ) { Box(Modifier.size(size).clip(CircleShape).background(color)) }
 
-fun Mobile.moveTasks(ids: List<String>, done: () -> Unit = {}) = layers.dialog("タスクを移動") { layer ->
+fun Mobile.moveTasks(ids: List<String>, done: () -> Unit = {}) = layers.dialog(tr("タスクを移動")) { layer ->
     val places = view(this@moveTasks, screen("places"))?.rows("rows") ?: return@dialog
     Stack(gap = s(.5f)) {
         for (place in places) PlaceRow(place) {
@@ -316,9 +316,9 @@ fun Mobile.moveTasks(ids: List<String>, done: () -> Unit = {}) = layers.dialog("
     }
 }
 
-fun Mobile.linkTask(id: String) = layers.dialog("ほかのワークスペースと同期") { layer ->
+fun Mobile.linkTask(id: String) = layers.dialog(tr("ほかのワークスペースと同期")) { layer ->
     val places = view(this@linkTask, screen("linkable", "id" to id))?.rows("rows") ?: return@dialog
-    if (places.isEmpty()) Quiet("同期できるワークスペースがありません。", size = Size.SM)
+    if (places.isEmpty()) Quiet(tr("同期できるワークスペースがありません。"), size = Size.SM)
     val same = places.filter { it.optBoolean("same") }
     val rest = places.filter { !it.optBoolean("same") }
     val chips: @Composable (List<JSONObject>) -> Unit = { rows ->
@@ -330,14 +330,14 @@ fun Mobile.linkTask(id: String) = layers.dialog("ほかのワークスペース�
         }
     }
     if (same.isNotEmpty()) {
-        Quiet("基準日が同じ", size = Size.SM)
+        Quiet(tr("基準日が同じ"), size = Size.SM)
         chips(same)
-        if (rest.isNotEmpty()) Quiet("その他", size = Size.SM)
+        if (rest.isNotEmpty()) Quiet(tr("その他"), size = Size.SM)
     }
     if (rest.isNotEmpty()) chips(rest)
 }
 
-fun Mobile.bulkDue(ids: List<String>) = layers.dialog("期限をまとめて変更") { layer ->
+fun Mobile.bulkDue(ids: List<String>) = layers.dialog(tr("期限をまとめて変更")) { layer ->
     var value by remember { mutableStateOf("") }
     val save = { due: String ->
         layers.close(layer)
@@ -346,18 +346,18 @@ fun Mobile.bulkDue(ids: List<String>) = layers.dialog("期限をまとめて変�
     }
     DatePicker(this@bulkDue, value, JSONObject(), clear = false) { value = it }
     Wrap(Modifier.fillMaxWidth(), end = true) {
-        Btn("キャンセル") { layers.close(layer) }
-        Btn("期限なしにする") { save("") }
-        Btn("変更する", fill = Fill.Primary, enabled = value.isNotEmpty()) { save(value) }
+        Btn(tr("キャンセル")) { layers.close(layer) }
+        Btn(tr("期限なしにする")) { save("") }
+        Btn(tr("変更する"), fill = Fill.Primary, enabled = value.isNotEmpty()) { save(value) }
     }
 }
 
-fun Mobile.bulkPeople(ids: List<String>) = layers.dialog("担当者をまとめて変更") { layer ->
+fun Mobile.bulkPeople(ids: List<String>) = layers.dialog(tr("担当者をまとめて変更")) { layer ->
     var mode by remember { mutableIntStateOf(0) }
     val chosen = remember { mutableStateListOf<String>() }
     val scope = window.place.takeIf { it.kind == "list" }?.id ?: "all"
     val people = view(this@bulkPeople, screen("list", "scope" to scope, "limit" to 0))?.rows("everyone").orEmpty()
-    Row(horizontalArrangement = Arrangement.spacedBy(s(1))) { listOf("追加", "外す", "置き換え").forEachIndexed { at, name -> Chip(name, mode == at) { mode = at } } }
+    Row(horizontalArrangement = Arrangement.spacedBy(s(1))) { listOf(tr("追加"), tr("外す"), tr("置き換え")).forEachIndexed { at, name -> Chip(name, mode == at) { mode = at } } }
     Wrap(gap = s(1)) {
         for (person in people) {
             val id = person.text("id")
@@ -365,15 +365,15 @@ fun Mobile.bulkPeople(ids: List<String>) = layers.dialog("担当者をまとめ�
         }
     }
     Foot {
-        Btn("キャンセル") { layers.close(layer) }
-        Btn("変更する", fill = Fill.Primary) {
+        Btn(tr("キャンセル")) { layers.close(layer) }
+        Btn(tr("変更する"), fill = Fill.Primary) {
             layers.close(layer)
             act("bulk", "ids" to ids, "to" to json("people" to json("mode" to mode, "ids" to chosen.toList())))
         }
     }
 }
 
-fun Mobile.bulkLabels(ids: List<String>) = layers.dialog("ラベルをまとめて変更") { layer ->
+fun Mobile.bulkLabels(ids: List<String>) = layers.dialog(tr("ラベルをまとめて変更")) { layer ->
     var add by remember { mutableStateOf(true) }
     var text by remember { mutableStateOf("") }
     val save = {
@@ -382,13 +382,13 @@ fun Mobile.bulkLabels(ids: List<String>) = layers.dialog("ラベルをまとめ�
         Unit
     }
     Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
-        Chip("追加", add) { add = true }
-        Chip("外す", !add) { add = false }
+        Chip(tr("追加"), add) { add = true }
+        Chip(tr("外す"), !add) { add = false }
     }
-    Entry(text, { text = it }, Modifier.fillMaxWidth(), tip = "ラベル", done = save)
+    Entry(text, { text = it }, Modifier.fillMaxWidth(), tip = tr("ラベル"), done = save)
     Foot {
-        Btn("キャンセル") { layers.close(layer) }
-        Btn("変更する", fill = Fill.Primary, enabled = text.isNotBlank(), run = save)
+        Btn(tr("キャンセル")) { layers.close(layer) }
+        Btn(tr("変更する"), fill = Fill.Primary, enabled = text.isNotBlank(), run = save)
     }
 }
 
@@ -412,13 +412,13 @@ fun DateField(value: String, tag: String, open: (Rect) -> Unit) {
         Modifier.keep { bounds = it }.heightIn(min = s(6)).press(tag, active = C.pressed, corner = Round.md) { open(bounds) }.padding(horizontal = s(2)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Txt(value.ifEmpty { "未設定" }.replace('-', '/'), color = if (value.isEmpty()) C.mutedText else ink(), lines = 1)
+        Txt(value.ifEmpty { tr("未設定") }.replace('-', '/'), color = if (value.isEmpty()) C.mutedText else ink(), lines = 1)
     }
 }
 
 fun Mobile.spaceSettings(id: String) {
     val name = space(id)?.text("name") ?: return
-    layers.dialog("「$name」の設定", bare = true) { layer ->
+    layers.dialog(tr("「{name}」の設定", "name" to name), bare = true) { layer ->
         val m = this@spaceSettings
         val shown = view(m, screen("space", "id" to id)) ?: return@dialog
         val scroll = rememberScrollState()
@@ -437,19 +437,19 @@ fun Mobile.spaceSettings(id: String) {
         var folder by remember { mutableStateOf(start.text("folder")) }
         val toggle = { list: MutableList<String>, item: String -> if (item in list) list.remove(item) else list.add(item) }
         Column(Modifier.weight(1f, false).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4)), Arrangement.spacedBy(s(3))) {
-            Part("基準日") { DateField(date, "space-date") { m.pickDate(it, date, JSONObject()) { next -> date = next } } }
+            Part(tr("基準日")) { DateField(date, "space-date") { m.pickDate(it, date, JSONObject()) { next -> date = next } } }
             Box(Modifier.fillMaxWidth().height(1.dp).background(C.border))
-            Part("担当者") {
-                if (start.rows("people").isEmpty()) Quiet("担当者はまだいません。", size = Size.SM)
+            Part(tr("担当者")) {
+                if (start.rows("people").isEmpty()) Quiet(tr("担当者はまだいません。"), size = Size.SM)
                 Wrap(gap = s(1)) { for (person in start.rows("people")) Chip(person.text("name"), person.text("id") in people) { toggle(people, person.text("id")) } }
             }
-            Part("期限") {
+            Part(tr("期限")) {
                 Wrap(gap = s(1)) { for (choice in start.rows("dues")) Chip(choice.text("name"), kind == choice.text("value")) { kind = choice.text("value") } }
                 if (kind != "relative" && kind != "fixed") Spacer(Modifier)
                 if (kind == "relative") {
-                    Quiet("基準日からの日数と時刻", size = Size.SM)
-                    Entry(days, { days = it }, Modifier.fillMaxWidth(), "0", "日数", kind = androidx.compose.ui.text.input.KeyboardType.Text)
-                    Entry(time, { time = it }, Modifier.fillMaxWidth(), "18:00", "時刻")
+                    Quiet(tr("基準日からの日数と時刻"), size = Size.SM)
+                    Entry(days, { days = it }, Modifier.fillMaxWidth(), "0", tr("日数"), kind = androidx.compose.ui.text.input.KeyboardType.Text)
+                    Entry(time, { time = it }, Modifier.fillMaxWidth(), "18:00", tr("時刻"))
                 }
                 if (kind == "fixed") DateField(listOf(fixed, time).filter { it.isNotEmpty() }.joinToString(" "), "space-due") { at ->
                     m.pickDate(at, listOf(fixed, time).filter { it.isNotEmpty() }.joinToString(" "), JSONObject()) { next ->
@@ -458,23 +458,23 @@ fun Mobile.spaceSettings(id: String) {
                     }
                 }
             }
-            Part("優先度") { Wrap(gap = s(1)) { for (choice in start.rows("priorities")) Chip(choice.text("name"), priority == choice.text("value")) { priority = choice.text("value") } } }
-            Part("ラベル") { Entry(labels, { labels = it }, Modifier.fillMaxWidth(), "「、」で区切って入力", "ラベル") }
-            Part("説明の雛形") { Entry(body, { body = it }, Modifier.fillMaxWidth().heightIn(min = u(96)), "説明の雛形", lines = 3) }
-            Part("スキル") { Opener(shown.text("rules"), "scroll-text", "space-rules") { m.automation("rule", id) } }
+            Part(tr("優先度")) { Wrap(gap = s(1)) { for (choice in start.rows("priorities")) Chip(choice.text("name"), priority == choice.text("value")) { priority = choice.text("value") } } }
+            Part(tr("ラベル")) { Entry(labels, { labels = it }, Modifier.fillMaxWidth(), tr("「、」で区切って入力"), tr("ラベル")) }
+            Part(tr("説明の雛形")) { Entry(body, { body = it }, Modifier.fillMaxWidth().heightIn(min = u(96)), tr("説明の雛形"), lines = 3) }
+            Part(tr("スキル")) { Opener(shown.text("rules"), "scroll-text", "space-rules") { m.automation("rule", id) } }
             Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
-                Part("ルーティン", Modifier.weight(1f)) { Opener(shown.text("routines"), "calendar-clock", "space-routines") { m.automation("routine", id) } }
-                Part("定時タスク", Modifier.weight(1f)) { Opener(shown.text("schedules"), "alarm-clock", "space-schedules") { m.automation("schedule", id) } }
+                Part(tr("ルーティン"), Modifier.weight(1f)) { Opener(shown.text("routines"), "calendar-clock", "space-routines") { m.automation("routine", id) } }
+                Part(tr("定時タスク"), Modifier.weight(1f)) { Opener(shown.text("schedules"), "alarm-clock", "space-schedules") { m.automation("schedule", id) } }
             }
-            Part("所要時間の基準") { Select(shown.text("basis"), tag = "space-basis", icon = "timer", small = true) { m.menuOf(it, "workspace_basis", "id" to id) } }
-            if (start.optBoolean("terminal")) Part("ターミナルのフォルダー") { Entry(folder, { folder = it }, Modifier.fillMaxWidth(), "~/work/project", "ターミナルのフォルダー") }
-            if (start.rows("links").isNotEmpty()) Part("同期するワークスペース") {
+            Part(tr("所要時間の基準")) { Select(shown.text("basis"), tag = "space-basis", icon = "timer", small = true) { m.menuOf(it, "workspace_basis", "id" to id) } }
+            if (start.optBoolean("terminal")) Part(tr("ターミナルのフォルダー")) { Entry(folder, { folder = it }, Modifier.fillMaxWidth(), "~/work/project", tr("ターミナルのフォルダー")) }
+            if (start.rows("links").isNotEmpty()) Part(tr("同期するワークスペース")) {
                 Wrap(gap = s(1)) { for (place in start.rows("links")) Chip(place.text("name"), place.text("id") in links) { toggle(links, place.text("id")) } }
             }
         }
         Box(Modifier.padding(horizontal = s(4))) { Foot {
-            Plain("キャンセル", tall = true) { layers.close(layer) }
-            Btn("保存", fill = Fill.Primary) {
+            Plain(tr("キャンセル"), tall = true) { layers.close(layer) }
+            Btn(tr("保存"), fill = Fill.Primary) {
                 act(
                     "save_space", "id" to id, "date" to date, "people" to people.toList(), "links" to links.toList(), "due" to kind, "days" to days,
                     "fixed" to fixed, "time" to time, "priority" to priority.toIntOrNull(), "labels" to labels, "description" to body,
@@ -491,14 +491,14 @@ fun Part(name: String, modifier: Modifier = Modifier, content: @Composable Colum
     content()
 }
 
-fun Mobile.tickets(id: String) = layers.dialog("完了チケット") {
+fun Mobile.tickets(id: String) = layers.dialog(tr("完了チケット")) {
     val m = this@tickets
     val shown = view(m, screen("tickets", "id" to id)) ?: return@dialog
     val who = shown.rows("who")
     var person by remember { mutableStateOf(who.first().text("id")) }
     var made by remember { mutableStateOf<JSONObject?>(null) }
     Stack(gap = s(1)) {
-        Txt("完了にする担当者")
+        Txt(tr("完了にする担当者"))
         Wrap(gap = s(1)) {
             for (one in who) Chip(one.text("name"), person == one.text("id")) {
                 person = one.text("id")
@@ -508,21 +508,21 @@ fun Mobile.tickets(id: String) = layers.dialog("完了チケット") {
     }
     made?.let { ticket ->
         Stack(Modifier.fillMaxWidth().clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(s(2)), s(1)) {
-            Txt("発行しました。チケットは今だけ表示されます。")
+            Txt(tr("発行しました。チケットは今だけ表示されます。"))
             Txt(ticket.text("secret"), Modifier.testTag("ticket"), mono = true)
-            Quiet("使い方: malakt-mahoz redeem <チケット> --message \"完了報告\"　（${ticket.text("until")} まで有効）", size = Size.SM)
-            Btn("コピー", size = Big.S) { m.copy(ticket.text("secret"), "完了チケットをコピーしました。") }
+            Quiet(tr("使い方: malakt-mahoz redeem <チケット> --message \"完了報告\"　（{until} まで有効）", "until" to ticket.text("until")), size = Size.SM)
+            Btn(tr("コピー"), size = Big.S) { m.copy(ticket.text("secret"), tr("完了チケットをコピーしました。")) }
         }
     }
     val active = shown.optInt("active")
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
-        Quiet("未使用のチケット: $active 枚", Modifier.weight(1f), Size.SM)
-        if (active > 0) Btn("すべて取り消す", size = Big.S) { act("revoke_tickets", "id" to id) { made = null } }
-        Btn("発行", fill = Fill.Primary) { act("issue_ticket", "id" to id, "person" to person.ifEmpty { null }) { made = it } }
+        Quiet(tr("未使用のチケット: {n} 枚", "n" to active), Modifier.weight(1f), Size.SM)
+        if (active > 0) Btn(tr("すべて取り消す"), size = Big.S) { act("revoke_tickets", "id" to id) { made = null } }
+        Btn(tr("発行"), fill = Fill.Primary) { act("issue_ticket", "id" to id, "person" to person.ifEmpty { null }) { made = it } }
     }
 }
 
-fun Mobile.notices() = layers.dialog("通知", bare = true) { layer ->
+fun Mobile.notices() = layers.dialog(tr("通知"), bare = true) { layer ->
     val m = this@notices
     val notices = view(m, screen("notices")) ?: return@dialog
     LaunchedEffect(Unit) { if (notices.optBoolean("reports")) m.act("read_reports") }
@@ -544,7 +544,7 @@ fun Mobile.notices() = layers.dialog("通知", bare = true) { layer ->
                 Arrangement.spacedBy(s(1)),
             ) {
                 Box(Modifier.width(s(6))) {
-                    if (!notice.isNull("done")) Check(notice.optBoolean("done"), tip = "完了", tag = "notice-done:$id") { m.act("check_notice", "id" to id) }
+                    if (!notice.isNull("done")) Check(notice.optBoolean("done"), tip = tr("完了"), tag = "notice-done:$id") { m.act("check_notice", "id" to id) }
                 }
                 Column(Modifier.weight(1f), Arrangement.spacedBy(s(.5f))) {
                     Txt(notice.text("text"))
@@ -554,10 +554,10 @@ fun Mobile.notices() = layers.dialog("通知", bare = true) { layer ->
             }
         }
     }
-    if (notices.optInt("unread") > 0) Box(Modifier.padding(horizontal = s(4))) { Foot { Btn("すべて既読にする", size = Big.S) { m.act("read_notices") } } }
+    if (notices.optInt("unread") > 0) Box(Modifier.padding(horizontal = s(4))) { Foot { Btn(tr("すべて既読にする"), size = Big.S) { m.act("read_notices") } } }
 }
 
-fun Mobile.unfinished() = layers.dialog("書きかけ", bare = true) { layer ->
+fun Mobile.unfinished() = layers.dialog(tr("書きかけ"), bare = true) { layer ->
     val m = this@unfinished
     val left = m.drafts.left.toList()
     var shown by remember { mutableStateOf(emptyList<JSONObject>()) }
@@ -580,8 +580,8 @@ fun Mobile.unfinished() = layers.dialog("書きかけ", bare = true) { layer ->
                 }
                 Line {
                     Push()
-                    Btn("破棄", size = Big.S, tag = "draft-drop:$index", enabled = !going) { m.attempt { m.drafts.drop(draft) } }
-                    Btn("続ける", fill = Fill.Primary, size = Big.S, tag = "draft-go:$index", enabled = !going) {
+                    Btn(tr("破棄"), size = Big.S, tag = "draft-drop:$index", enabled = !going) { m.attempt { m.drafts.drop(draft) } }
+                    Btn(tr("続ける"), fill = Fill.Primary, size = Big.S, tag = "draft-go:$index", enabled = !going) {
                         going = true
                         m.run {
                             try {
@@ -595,7 +595,7 @@ fun Mobile.unfinished() = layers.dialog("書きかけ", bare = true) { layer ->
                                     "workspace" -> m.window.go(Place("list", id))
                                     "bot" -> m.window.go(Place("bot", id))
                                     "artifact" -> m.window.go(Place("artifact", id))
-                                    else -> m.say("「${about.text("title")}」を保存しました。")
+                                    else -> m.say(tr("「{title}」を保存しました。", "title" to about.text("title")))
                                 }
                             } finally { going = false }
                         }
@@ -606,7 +606,7 @@ fun Mobile.unfinished() = layers.dialog("書きかけ", bare = true) { layer ->
     }
 }
 
-fun Mobile.history(id: String) = layers.dialog("変更履歴", u(600), bare = true) {
+fun Mobile.history(id: String) = layers.dialog(tr("変更履歴"), u(600), bare = true) {
     val history = view(this@history, screen("history", "id" to id)) ?: return@dialog
     val rows = history.rows("rows")
     val scroll = rememberScrollState()
@@ -665,10 +665,10 @@ private fun DiffBlock(block: JSONObject) {
     }
 }
 
-fun Mobile.changeStatus(id: String) = layers.dialog("状態を変更") { layer ->
+fun Mobile.changeStatus(id: String) = layers.dialog(tr("状態を変更")) { layer ->
     val m = this@changeStatus
     val task = view(m, screen("task", "id" to id)) ?: return@dialog
-    val names = listOf("needs_action" to "未着手", "in_process" to "進行中", "completed" to "完了", "cancelled" to "中止")
+    val names = listOf("needs_action" to tr("未着手"), "in_process" to tr("進行中"), "completed" to tr("完了"), "cancelled" to tr("中止"))
     var next by remember { mutableStateOf(if (task.optBoolean("closed")) names[0].first else names[2].first) }
     val key = "status:$id"
     val send = {
@@ -679,20 +679,20 @@ fun Mobile.changeStatus(id: String) = layers.dialog("状態を変更") { layer -
         }
         Unit
     }
-    Txt("新しい状態", bold = true)
+    Txt(tr("新しい状態"), bold = true)
     Wrap(gap = s(1)) { for ((value, name) in names) Chip(name, next == value) { next = value } }
-    Txt(if (next == names[2].first) "完了報告（任意）" else "コメント（任意）", bold = true)
+    Txt(if (next == names[2].first) tr("完了報告（任意）") else tr("コメント（任意）"), bold = true)
     Composer(m, key, task.rows("mentions"), "")
     Foot {
-        Btn("キャンセル") { layers.close(layer) }
-        Btn(names.first { it.first == next }.second + "にする", fill = Fill.Primary, tag = "status-submit", run = send)
+        Btn(tr("キャンセル")) { layers.close(layer) }
+        Btn(tr("{status}にする", "status" to names.first { it.first == next }.second), fill = Fill.Primary, tag = "status-submit", run = send)
     }
 }
 
 fun Mobile.stats(scope: String) = layers.dialog(when (scope) {
-    "all" -> "すべてのタスクの統計"
-    "unfiled" -> "未所属のタスクの統計"
-    else -> "「${space(scope)?.text("name")}」の統計"
+    "all" -> tr("すべてのタスクの統計")
+    "unfiled" -> tr("未所属のタスクの統計")
+    else -> tr("「{name}」の統計", "name" to space(scope)?.text("name"))
 }, u(760)) {
     val m = this@stats
     var period by remember { mutableStateOf(JSONObject()) }

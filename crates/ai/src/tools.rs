@@ -12,6 +12,7 @@ use malakt_core::{
     when, Comment, DueRule, Person, Role, Roles, Scope, Status, Store, Task, TaskDraft, TaskFilter,
     Workspace,
 };
+use malakt_words::{say, tell, within, Lang};
 use serde_json::{json, Value};
 
 use crate::api::ToolDef;
@@ -244,14 +245,27 @@ pub fn import_json(
         Err(e) => {
             if created {
                 if let Err(more) = store.delete_workspace(&workspace_id) {
-                    return Err(format!(
-                        "{e}（作ったワークスペースも消せませんでした。{more}）"
+                    return Err(say!(
+                        "{e}（作ったワークスペースも消せませんでした。{more}）",
+                        e,
+                        more
                     ));
                 }
             }
             Err(e.to_string())
         }
     }
+}
+
+fn quoted<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let (open, close, between) = match malakt_words::lang() {
+        Lang::Ja => ("「", "」", ""),
+        Lang::En => ("\"", "\"", ", "),
+    };
+    names
+        .map(|name| format!("{open}{name}{close}"))
+        .collect::<Vec<_>>()
+        .join(between)
 }
 
 fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -297,7 +311,7 @@ pub(crate) fn person_by_id(store: &Store, id: &str) -> Result<Person, String> {
         .map_err(|e| e.to_string())?
         .into_iter()
         .find(|p| p.id == id)
-        .ok_or_else(|| format!("担当者が見つかりません: {id}"))
+        .ok_or_else(|| say!("担当者が見つかりません: {id}", id))
 }
 
 fn person_json(p: &Person) -> Value {
@@ -397,14 +411,16 @@ fn artifact_id(text: &str) -> Option<&str> {
 
 pub const MAX_CHOICES: usize = 4;
 pub const MAX_CHOICE_CHARS: usize = 40;
-pub const NO_FRAME: &str = "フレームワークなし";
+pub const NO_FRAME: &str = malakt_words::mark!("フレームワークなし");
 const NO_FRAME_WORDS: [&str; 4] = ["none", "なし", "フレームなし", NO_FRAME];
 
 fn no_frame(text: &str) -> bool {
     let text = text.trim();
-    NO_FRAME_WORDS
-        .iter()
-        .any(|word| word.eq_ignore_ascii_case(text))
+    let english = within(Lang::En, || tell(NO_FRAME));
+    english.eq_ignore_ascii_case(text)
+        || NO_FRAME_WORDS
+            .iter()
+            .any(|word| word.eq_ignore_ascii_case(text))
 }
 
 fn asked_frame(args: &Value) -> Option<&str> {
@@ -430,17 +446,15 @@ fn frame_named(store: &Store, text: &str) -> Result<String, String> {
     }
     match named.as_slice() {
         [frame] => Ok(frame.id.clone()),
-        [] if frames.is_empty() => Err(format!(
-            "フレームワーク「{text}」が見つかりません。フレームワークは、<{}> のある html のアーティファクトです",
-            malakt_core::artifact::SLOT
+        [] if frames.is_empty() => Err(say!(
+            "フレームワーク「{text}」が見つかりません。フレームワークは、<{slot}> のある html のアーティファクトです",
+            text,
+            slot = malakt_core::artifact::SLOT
         )),
-        [] => Err(format!(
-            "フレームワーク「{text}」が見つかりません。あるのは {} です",
-            frames
-                .iter()
-                .map(|frame| format!("「{}」", frame.title))
-                .collect::<Vec<_>>()
-                .join("")
+        [] => Err(say!(
+            "フレームワーク「{text}」が見つかりません。あるのは {frames} です",
+            text,
+            frames = quoted(frames.iter().map(|frame| frame.title.as_str()))
         )),
         several => Err(format!(
             "「{text}」に当たるフレームワークが {} つあります。frame には ID を渡してください: {}",
@@ -473,7 +487,7 @@ fn frame_choices(frames: &[malakt_core::artifact::Frame]) -> Vec<String> {
             options.push(option);
         }
     }
-    options.push(NO_FRAME.to_owned());
+    options.push(tell(NO_FRAME).to_owned());
     options
 }
 
@@ -515,8 +529,9 @@ fn markdown_artifact(store: &mut Store, args: &Value, content: &str) -> Result<V
                 .collect();
             out["options"] = json!(frame_choices(&asking));
             out["next"] = json!(format!(
-                "markdown のまま作りました。markdown を見せるフレームワークの候補が {} つあります。ask_choice に options を渡して、どれで見せるかをユーザーに聞いてください。フレームワークが選ばれたら、create_artifact に title・frame（選ばれた題名）・parts（この id）を渡して、組み合わせのアーティファクトにしてください。「{NO_FRAME}」が選ばれたら、このままにします",
-                asking.len()
+                "markdown のまま作りました。markdown を見せるフレームワークの候補が {} つあります。ask_choice に options を渡して、どれで見せるかをユーザーに聞いてください。フレームワークが選ばれたら、create_artifact に title・frame（選ばれた題名）・parts（この id）を渡して、組み合わせのアーティファクトにしてください。「{}」が選ばれたら、このままにします",
+                asking.len(),
+                tell(NO_FRAME)
             ));
         }
         return Ok(out);
@@ -685,10 +700,13 @@ type ArtifactFiles = Vec<(String, Vec<u8>)>;
 fn artifact_folder(text: &str) -> Result<(String, ArtifactFiles), String> {
     let root = expand_dir(text);
     if !root.is_dir() {
-        return Err(format!("フォルダーではありません: {}", root.display()));
+        return Err(say!(
+            "フォルダーではありません: {path}",
+            path = root.display()
+        ));
     }
     let unreadable = |path: &std::path::Path, e: std::io::Error| {
-        format!("{} を読めませんでした: {e}", path.display())
+        say!("{path} を読めませんでした: {e}", path = path.display(), e)
     };
     let mut files = Vec::new();
     let mut dirs = vec![root.clone()];
@@ -699,9 +717,9 @@ fn artifact_folder(text: &str) -> Result<(String, ArtifactFiles), String> {
             let meta = std::fs::metadata(&path).map_err(|e| unreadable(&path, e))?;
             if meta.is_dir() {
                 if link.file_type().is_symlink() {
-                    return Err(format!(
-                        "リンクのフォルダーは取り込めません: {}",
-                        path.display()
+                    return Err(say!(
+                        "リンクのフォルダーは取り込めません: {path}",
+                        path = path.display()
                     ));
                 }
                 dirs.push(path);
@@ -709,7 +727,7 @@ fn artifact_folder(text: &str) -> Result<(String, ArtifactFiles), String> {
             }
             let relative = path
                 .strip_prefix(&root)
-                .map_err(|_| format!("{} を読めませんでした", path.display()))?
+                .map_err(|_| say!("{path} を読めませんでした", path = path.display()))?
                 .components()
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
@@ -722,18 +740,18 @@ fn artifact_folder(text: &str) -> Result<(String, ArtifactFiles), String> {
         .iter()
         .position(|(path, _)| path.eq_ignore_ascii_case(malakt_core::artifact::INDEX))
         .ok_or_else(|| {
-            format!(
-                "{} に {} がありません",
-                root.display(),
-                malakt_core::artifact::INDEX
+            say!(
+                "{folder} に {file} がありません",
+                folder = root.display(),
+                file = malakt_core::artifact::INDEX
             )
         })?;
     let (_, page) = files.remove(index);
     let page = String::from_utf8(page).map_err(|_| {
-        format!(
-            "{} の {} が UTF-8 の文字ではありません",
-            root.display(),
-            malakt_core::artifact::INDEX
+        say!(
+            "{folder} の {file} が UTF-8 の文字ではありません",
+            folder = root.display(),
+            file = malakt_core::artifact::INDEX
         )
     })?;
     files.sort_by(|a, b| a.0.cmp(&b.0));
@@ -989,8 +1007,10 @@ fn edit_urls(urls: &mut Vec<String>, args: &Value) -> Result<(), String> {
             .filter(|r| !urls.iter().any(|u| same(u, r)))
             .collect();
         if !missing.is_empty() {
-            let names: Vec<String> = missing.iter().map(|m| format!("「{m}」")).collect();
-            return Err(format!("タスクに付いていない URL です: {}", names.join("")));
+            return Err(say!(
+                "タスクに付いていない URL です: {urls}",
+                urls = quoted(missing.iter().map(|url| url.as_str()))
+            ));
         }
         urls.retain(|u| !remove.iter().any(|r| same(u, r)));
     }
@@ -1027,10 +1047,12 @@ fn find_person(people: &[Person], key: &str, root: Option<&str>) -> Result<Who, 
             id: p.id.clone(),
             share: !usable(p, root),
         }),
-        many => Err(format!(
-            "「{key}」という担当者が {} 人います。ID で指定してください: {}",
-            many.len(),
-            many.iter()
+        many => Err(say!(
+            "「{name}」という担当者が {n} 人います。ID で指定してください: {ids}",
+            name = key,
+            n = many.len(),
+            ids = many
+                .iter()
                 .map(|p| p.id.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -1100,7 +1122,7 @@ fn plan_assignees(store: &Store, args: &Value, root: Option<&str>) -> Result<Opt
             _ => false,
         });
         if same {
-            return Err(format!("担当者 {key} が 2 回あります"));
+            return Err(say!("担当者 {name} が 2 回あります", name = key));
         }
         plan.push((who, roles));
     }
@@ -1115,7 +1137,7 @@ fn plan_assignees(store: &Store, args: &Value, root: Option<&str>) -> Result<Opt
             let person = people
                 .iter()
                 .find(|p| p.id == id)
-                .ok_or_else(|| format!("担当者が見つかりません: {id}"))?;
+                .ok_or_else(|| say!("担当者が見つかりません: {id}", id))?;
             plan.push((
                 Who::Known {
                     id: id.clone(),
@@ -1130,7 +1152,7 @@ fn plan_assignees(store: &Store, args: &Value, root: Option<&str>) -> Result<Opt
         .filter(|(_, r)| r.is_some_and(|r| r.contains(Role::A)))
         .count();
     if accountable > 1 {
-        return Err("A（説明責任者）は 1 つのタスクに 1 人までです".into());
+        return Err(say!("A（説明責任者）は 1 つのタスクに 1 人までです").into());
     }
     Ok(Some(plan))
 }
@@ -1232,8 +1254,11 @@ pub fn carried_context(store: &mut Store, one: &Carried) -> Result<String, Strin
     };
     match read {
         Ok(context) => Ok(format!("\n\n[添えた{label}「{name}」]\n{context}")),
-        Err(error) => Err(format!(
-            "添えた{label}「{name}」を読めませんでした: {error}"
+        Err(error) => Err(say!(
+            "添えた{label}「{name}」を読めませんでした: {error}",
+            label,
+            name,
+            error
         )),
     }
 }
@@ -1972,10 +1997,18 @@ fn task_row(task: &Task) -> Value {
 
 fn read_upload(path: &str) -> Result<malakt_core::attachment::Upload, String> {
     let path = expand_dir(path);
-    let meta = std::fs::metadata(&path)
-        .map_err(|e| format!("ファイルを読めません（{}）: {e}", path.display()))?;
+    let meta = std::fs::metadata(&path).map_err(|e| {
+        say!(
+            "ファイルを読めません（{path}）: {e}",
+            path = path.display(),
+            e
+        )
+    })?;
     if !meta.is_file() {
-        return Err(format!("ファイルではありません: {}", path.display()));
+        return Err(say!(
+            "ファイルではありません: {path}",
+            path = path.display()
+        ));
     }
     malakt_core::attachment::Upload::from_path(&path)
         .map_err(|e| format!("{}: {e}", path.display()))
@@ -2186,7 +2219,7 @@ pub fn execute(
             let id = match find_person(&assignees, key, None)? {
                 Who::Known { id, .. } => id,
                 Who::New(name) => {
-                    return Err(format!("「{name}」はこのタスクの担当者ではありません"))
+                    return Err(say!("「{name}」はこのタスクの担当者ではありません", name))
                 }
             };
             task_json(&store.set_assignee_done(&task.id, &id, done).map_err(core)?)
@@ -2248,7 +2281,7 @@ pub fn execute(
                 Some(Value::String(s)) => {
                     let inside = store.workspace_subtree_ids(id).map_err(core)?;
                     if inside.iter().any(|w| w == s) {
-                        return Err("ワークスペースを、自分かその中へは移せません".into());
+                        return Err(say!("ワークスペースを、自分かその中へは移せません").into());
                     }
                     store.workspace(s).map_err(core)?;
                     Some(Some(s.as_str()))
@@ -2295,7 +2328,7 @@ pub fn execute(
             };
             if let Some(ids) = &workspaces {
                 if person.is_self && !ids.is_empty() {
-                    return Err("「自分」は、すべてのワークスペースで使います".into());
+                    return Err(say!("「自分」は、すべてのワークスペースで使います").into());
                 }
                 for w in ids {
                     store.workspace(w).map_err(core)?;
@@ -2313,7 +2346,7 @@ pub fn execute(
         "delete_person" => {
             let id = required(args, "id")?;
             if person_by_id(store, id)?.is_self {
-                return Err("「自分」は削除できません".into());
+                return Err(say!("「自分」は削除できません").into());
             }
             store.delete_person(id).map_err(core)?;
             json!({"deleted": id})
@@ -2334,7 +2367,7 @@ pub fn execute(
                 return Err("body が空です".into());
             }
             if resolved.is_some() && !comment.is_thread_root() {
-                return Err("解決済みにできるのはレビューコメントだけです".into());
+                return Err(say!("解決済みにできるのはレビューコメントだけです").into());
             }
             if let Some(body) = body.filter(|b| *b != comment.body) {
                 store.update_comment(id, body).map_err(core)?;
@@ -2482,7 +2515,9 @@ pub fn execute(
                 for key in strings(v, "muted_people")? {
                     match find_person(&people, &key, None)? {
                         Who::Known { id, .. } => ids.push(id),
-                        Who::New(name) => return Err(format!("「{name}」という担当者はいません")),
+                        Who::New(name) => {
+                            return Err(say!("「{name}」という担当者はいません", name))
+                        }
                     }
                 }
                 notices.muted_people = ids;
@@ -2698,7 +2733,9 @@ pub fn execute(
                     None => old.is_some(),
                 };
                 if !will_repeat && !text.trim().is_empty() {
-                    return Err("AI への指示は、繰り返しのあるタスクにだけ付けられます".into());
+                    return Err(
+                        say!("AI への指示は、繰り返しのあるタスクにだけ付けられます").into(),
+                    );
                 }
             }
             if let Some(rule) = &rule {
@@ -2757,7 +2794,7 @@ pub fn execute(
             if let Some(ids) = &patch.assignee_ids {
                 let people = store.people().map_err(core)?;
                 if let Some(id) = ids.iter().find(|id| !people.iter().any(|p| &p.id == *id)) {
-                    return Err(format!("担当者 {id} が見つかりません"));
+                    return Err(say!("担当者 {id} が見つかりません", id));
                 }
             }
             for key in ["due_days", "start_days"] {
@@ -3364,16 +3401,17 @@ pub fn execute(
                             .find(|(held, _)| held == path)
                             .map(|(_, data)| data.clone())
                             .ok_or_else(|| {
-                                format!(
-                                    "アーティファクト「{}」のその版に {path} はありません",
-                                    artifact.title
+                                say!(
+                                    "アーティファクト「{title}」のその版に {path} はありません",
+                                    title = artifact.title,
+                                    path
                                 )
                             })?,
                         None => store.artifact_file(&artifact.id, path).map_err(core)?,
                     };
                     let size = data.len();
                     let content = String::from_utf8(data).map_err(|_| {
-                        format!("{path} は文字のファイルではないので、中身を返せません（{size} バイト）")
+                        say!("{path} は文字のファイルではないので、中身を返せません（{size} バイト）", path, size)
                     })?;
                     json!({"path": path, "size": size, "content": content})
                 }
@@ -3697,7 +3735,7 @@ pub fn execute(
             let dir = optional(args, "terminal_dir").map(str::trim);
             if let Some(dir) = dir.filter(|d| !d.is_empty()) {
                 if !expand_dir(dir).is_dir() {
-                    return Err(format!("フォルダーが見つかりません: {dir}"));
+                    return Err(say!("フォルダーが見つかりません: {path}", path = dir));
                 }
             }
             malakt_core::defaults::clean(&defaults).map_err(core)?;
@@ -3743,159 +3781,165 @@ pub fn head_line(text: &str) -> String {
 pub fn summary(name: &str, args: &Value) -> String {
     let arg = |key: &str| optional(args, key).unwrap_or_default().to_owned();
     match name {
-        "list_workspaces" => "ワークスペース一覧を取得".into(),
-        crate::toolbox::READ_TOOLS => format!(
-            "ツールの説明を読む: {}",
-            args["names"]
+        "list_workspaces" => say!("ワークスペース一覧を取得").into(),
+        crate::toolbox::READ_TOOLS => say!(
+            "ツールの説明を読む: {names}",
+            names = args["names"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
-                .join("、")
+                .join(say!("、"))
         ),
-        "list_people" => "担当者一覧を取得".into(),
+        "list_people" => say!("担当者一覧を取得").into(),
         "list_tasks" => match optional(args, "query") {
-            Some(q) if !q.is_empty() => format!("タスクを検索: {q}"),
-            _ => "タスク一覧を取得".into(),
+            Some(q) if !q.is_empty() => say!("タスクを検索: {q}", q),
+            _ => say!("タスク一覧を取得").into(),
         },
-        "get_task" => "タスクを取得".into(),
-        "get_workspace" => "ワークスペースを取得".into(),
-        "create_task" => format!("タスクを作成: {}", arg("title")),
-        "update_task" => "タスクを更新".into(),
+        "get_task" => say!("タスクを取得").into(),
+        "get_workspace" => say!("ワークスペースを取得").into(),
+        "create_task" => say!("タスクを作成: {title}", title = arg("title")),
+        "update_task" => say!("タスクを更新").into(),
         "set_assignee" => match args.get("roles").and_then(Value::as_array) {
-            Some(r) if r.is_empty() => format!("担当から外す: {}", arg("person")),
-            Some(r) => format!(
-                "担当者の役を設定: {}（{}）",
-                arg("person"),
-                r.iter()
+            Some(r) if r.is_empty() => say!("担当から外す: {person}", person = arg("person")),
+            Some(r) => say!(
+                "担当者の役を設定: {person}（{roles}）",
+                person = arg("person"),
+                roles = r
+                    .iter()
                     .filter_map(Value::as_str)
                     .collect::<Vec<_>>()
-                    .join("・")
+                    .join(say!("・"))
             ),
-            None => format!("担当者の役を設定: {}", arg("person")),
+            None => say!("担当者の役を設定: {person}", person = arg("person")),
         },
         "set_assignee_done" => {
             if args.get("done").and_then(Value::as_bool) == Some(false) {
-                format!("担当者の完了を外す: {}", arg("person"))
+                say!("担当者の完了を外す: {person}", person = arg("person"))
             } else {
-                format!("担当者の分を完了にする: {}", arg("person"))
+                say!("担当者の分を完了にする: {person}", person = arg("person"))
             }
         }
-        "move_task" => "タスクを移動".into(),
-        "delete_task" => "タスクを削除".into(),
-        "add_comment" => "コメントを追加".into(),
+        "move_task" => say!("タスクを移動").into(),
+        "delete_task" => say!("タスクを削除").into(),
+        "add_comment" => say!("コメントを追加").into(),
         "import_tasks" => match arg("source").as_str() {
-            "slack_reminders" => "Slack のリマインダーを取り込む".into(),
-            "slack_list" => "Slack リストを取り込む".into(),
-            _ => format!("タスクを取り込む: {}", arg("path")),
+            "slack_reminders" => say!("Slack のリマインダーを取り込む").into(),
+            "slack_list" => say!("Slack リストを取り込む").into(),
+            _ => say!("タスクを取り込む: {path}", path = arg("path")),
         },
-        "create_workspace" => format!("ワークスペースを作成: {}", arg("name")),
-        "create_person" => format!("担当者を追加: {}", arg("name")),
-        "update_workspace" => "ワークスペースを更新".into(),
-        "delete_workspace" => "ワークスペースを削除".into(),
-        "update_person" => "担当者を更新".into(),
-        "delete_person" => "担当者を削除".into(),
-        "update_comment" => "コメントを更新".into(),
-        "delete_comment" => "コメントを削除".into(),
-        "link_task" => "タスクの同期を変更".into(),
-        "reorder_tasks" => "タスクを並べ替え".into(),
-        "add_attachment" => format!("ファイルを添付: {}", arg("path")),
-        "delete_attachment" => "添付を削除".into(),
-        "issue_ticket" => "完了チケットを発行".into(),
-        "revoke_tickets" => "完了チケットを取り消し".into(),
-        "list_categories" => "ラベル一覧を取得".into(),
-        "list_notices" => "通知を取得".into(),
-        "mark_notices_read" => "通知を既読にする".into(),
-        "get_workspace_settings" => "ワークスペースの設定を取得".into(),
-        "get_done_notices" => "完了の通知の設定を取得".into(),
-        "set_done_notices" => "完了の通知の設定を変更".into(),
-        "get_pomodoro" => "ポモドーロの状態を取得".into(),
+        "create_workspace" => say!("ワークスペースを作成: {name}", name = arg("name")),
+        "create_person" => say!("担当者を追加: {name}", name = arg("name")),
+        "update_workspace" => say!("ワークスペースを更新").into(),
+        "delete_workspace" => say!("ワークスペースを削除").into(),
+        "update_person" => say!("担当者を更新").into(),
+        "delete_person" => say!("担当者を削除").into(),
+        "update_comment" => say!("コメントを更新").into(),
+        "delete_comment" => say!("コメントを削除").into(),
+        "link_task" => say!("タスクの同期を変更").into(),
+        "reorder_tasks" => say!("タスクを並べ替え").into(),
+        "add_attachment" => say!("ファイルを添付: {path}", path = arg("path")),
+        "delete_attachment" => say!("添付を削除").into(),
+        "issue_ticket" => say!("完了チケットを発行").into(),
+        "revoke_tickets" => say!("完了チケットを取り消し").into(),
+        "list_categories" => say!("ラベル一覧を取得").into(),
+        "list_notices" => say!("通知を取得").into(),
+        "mark_notices_read" => say!("通知を既読にする").into(),
+        "get_workspace_settings" => say!("ワークスペースの設定を取得").into(),
+        "get_done_notices" => say!("完了の通知の設定を取得").into(),
+        "set_done_notices" => say!("完了の通知の設定を変更").into(),
+        "get_pomodoro" => say!("ポモドーロの状態を取得").into(),
         "pomodoro" => match arg("action").as_str() {
-            "start" => "ポモドーロを開始".into(),
-            "pause" => "ポモドーロを一時停止".into(),
-            "stop" => "ポモドーロを停止".into(),
-            "skip" => "ポモドーロの段を飛ばす".into(),
-            "set_task" => "ポモドーロのタスクを変更".into(),
-            _ => "ポモドーロの設定を変更".into(),
+            "start" => say!("ポモドーロを開始").into(),
+            "pause" => say!("ポモドーロを一時停止").into(),
+            "stop" => say!("ポモドーロを停止").into(),
+            "skip" => say!("ポモドーロの段を飛ばす").into(),
+            "set_task" => say!("ポモドーロのタスクを変更").into(),
+            _ => say!("ポモドーロの設定を変更").into(),
         },
-        "list_work_logs" => "作業の記録を取得".into(),
-        "get_timer" => "タイマーの状態を取得".into(),
+        "list_work_logs" => say!("作業の記録を取得").into(),
+        "get_timer" => say!("タイマーの状態を取得").into(),
         "timer" => match arg("action").as_str() {
-            "start" => "タイマーを開始".into(),
-            "pause" => "タイマーを一時停止".into(),
-            "reset" => "タイマーをリセット".into(),
-            "add" => "タイマーに時間を追加".into(),
+            "start" => say!("タイマーを開始").into(),
+            "pause" => say!("タイマーを一時停止").into(),
+            "reset" => say!("タイマーをリセット").into(),
+            "add" => say!("タイマーに時間を追加").into(),
             _ if ["seconds", "text", "mode"]
                 .iter()
                 .all(|key| args.get(*key).is_none_or(Value::is_null))
                 && args.get("face").is_some() =>
             {
-                "タイマーの表示テーマを変更".into()
+                say!("タイマーの表示テーマを変更").into()
             }
-            _ => "タイマーの時間を変更".into(),
+            _ => say!("タイマーの時間を変更").into(),
         },
-        "get_due_alerts" => "期限の通知のタイミングを取得".into(),
-        "set_due_alerts" => "期限の通知のタイミングを変更".into(),
-        "get_time_stats" => "予想工数と所要時間の統計を取得".into(),
-        "get_task_preferences" => "タスクとワークスペースの標準を取得".into(),
-        "set_task_preferences" => "タスクとワークスペースの標準を変更".into(),
-        "set_time_basis" => "所要時間の基準を変更".into(),
-        "update_workspace_settings" => "ワークスペースの設定を変更".into(),
-        "list_ai_skills" => "スキルを取得".into(),
-        "create_ai_skill" => format!("スキルを追加: {}", arg("name")),
-        "update_ai_skill" => "スキルを変更".into(),
-        "delete_ai_skill" => "スキルを削除".into(),
-        "restore_default_ai_skills" => "既定のスキルを戻す".into(),
-        "list_artifacts" => "アーティファクトの一覧を取得".into(),
-        "get_artifact" => "アーティファクトを取得".into(),
-        "create_artifact" => format!("アーティファクトを作成: {}", arg("title")),
-        "update_artifact" => "アーティファクトを変更".into(),
-        "delete_artifact" => "アーティファクトを削除".into(),
-        "list_artifact_versions" => "アーティファクトの版の一覧を取得".into(),
-        "restore_artifact_version" => format!(
-            "アーティファクトを版 {} に戻す",
-            args.get("revision")
+        "get_due_alerts" => say!("期限の通知のタイミングを取得").into(),
+        "set_due_alerts" => say!("期限の通知のタイミングを変更").into(),
+        "get_time_stats" => say!("予想工数と所要時間の統計を取得").into(),
+        "get_task_preferences" => say!("タスクとワークスペースの標準を取得").into(),
+        "set_task_preferences" => say!("タスクとワークスペースの標準を変更").into(),
+        "set_time_basis" => say!("所要時間の基準を変更").into(),
+        "update_workspace_settings" => say!("ワークスペースの設定を変更").into(),
+        "list_ai_skills" => say!("スキルを取得").into(),
+        "create_ai_skill" => say!("スキルを追加: {name}", name = arg("name")),
+        "update_ai_skill" => say!("スキルを変更").into(),
+        "delete_ai_skill" => say!("スキルを削除").into(),
+        "restore_default_ai_skills" => say!("既定のスキルを戻す").into(),
+        "list_artifacts" => say!("アーティファクトの一覧を取得").into(),
+        "get_artifact" => say!("アーティファクトを取得").into(),
+        "create_artifact" => say!("アーティファクトを作成: {title}", title = arg("title")),
+        "update_artifact" => say!("アーティファクトを変更").into(),
+        "delete_artifact" => say!("アーティファクトを削除").into(),
+        "list_artifact_versions" => say!("アーティファクトの版の一覧を取得").into(),
+        "restore_artifact_version" => say!(
+            "アーティファクトを版 {n} に戻す",
+            n = args
+                .get("revision")
                 .map(Value::to_string)
                 .unwrap_or_default()
         ),
-        "list_ai_bots" => "AI bot の一覧を取得".into(),
-        "create_ai_bot" => format!("AI bot を追加: {}", arg("name")),
-        "update_ai_bot" => "AI bot を変更".into(),
-        "create_image" => "画像を作成".into(),
-        "delete_ai_bot" => "AI bot を削除".into(),
-        "remember_for_bot" => format!("覚える: {}", arg("fact")),
-        "forget_for_bot" => format!("覚えたことを消す: {}", arg("fact")),
-        "list_schedules" => "定時タスクを取得".into(),
-        "create_schedule" => format!("定時タスクを追加: {}", arg("title")),
-        "update_schedule" => "定時タスクを変更".into(),
-        "add_schedule_attachment" => format!("定時タスクにファイルを添付: {}", arg("path")),
-        "delete_schedule_attachment" => "定時タスクの添付を外す".into(),
-        "delete_schedule" => "定時タスクを削除".into(),
-        "list_routines" => "ルーティンを取得".into(),
-        "create_routine" => format!("ルーティンを追加: {}", arg("name")),
-        "update_routine" => "ルーティンを変更".into(),
-        "run_routine" => "ルーティンを今すぐ実行".into(),
-        "delete_routine" => "ルーティンを削除".into(),
-        "list_catch_rules" => "外部通知のルールを取得".into(),
-        "create_catch_rule" => format!("外部通知のルールを追加: {}", arg("name")),
-        "update_catch_rule" => "外部通知のルールを変更".into(),
-        "delete_catch_rule" => "外部通知のルールを削除".into(),
+        "list_ai_bots" => say!("AI bot の一覧を取得").into(),
+        "create_ai_bot" => say!("AI bot を追加: {name}", name = arg("name")),
+        "update_ai_bot" => say!("AI bot を変更").into(),
+        "create_image" => say!("画像を作成").into(),
+        "delete_ai_bot" => say!("AI bot を削除").into(),
+        "remember_for_bot" => say!("覚える: {fact}", fact = arg("fact")),
+        "forget_for_bot" => say!("覚えたことを消す: {fact}", fact = arg("fact")),
+        "list_schedules" => say!("定時タスクを取得").into(),
+        "create_schedule" => say!("定時タスクを追加: {title}", title = arg("title")),
+        "update_schedule" => say!("定時タスクを変更").into(),
+        "add_schedule_attachment" => say!("定時タスクにファイルを添付: {path}", path = arg("path")),
+        "delete_schedule_attachment" => say!("定時タスクの添付を外す").into(),
+        "delete_schedule" => say!("定時タスクを削除").into(),
+        "list_routines" => say!("ルーティンを取得").into(),
+        "create_routine" => say!("ルーティンを追加: {name}", name = arg("name")),
+        "update_routine" => say!("ルーティンを変更").into(),
+        "run_routine" => say!("ルーティンを今すぐ実行").into(),
+        "delete_routine" => say!("ルーティンを削除").into(),
+        "list_catch_rules" => say!("外部通知のルールを取得").into(),
+        "create_catch_rule" => say!("外部通知のルールを追加: {name}", name = arg("name")),
+        "update_catch_rule" => say!("外部通知のルールを変更").into(),
+        "delete_catch_rule" => say!("外部通知のルールを削除").into(),
         "set_repeat" => match args.get("repeat") {
-            Some(Value::Null) => "繰り返しを外す".into(),
-            _ => "繰り返しを設定".into(),
+            Some(Value::Null) => say!("繰り返しを外す").into(),
+            _ => say!("繰り返しを設定").into(),
         },
-        GITHUB_FETCH => format!("GitHub から取得: {}", arg("url")),
+        GITHUB_FETCH => say!("GitHub から取得: {url}", url = arg("url")),
         #[cfg(feature = "desktop")]
         REPO_FETCH => {
             let url = arg("url");
             match crate::forge::parse_link(&url) {
-                Some(link) => format!("{} から取得: {url}", link.service.name()),
-                None => format!("リポジトリから取得: {url}"),
+                Some(link) => say!(
+                    "{service} から取得: {url}",
+                    service = link.service.name(),
+                    url
+                ),
+                None => say!("リポジトリから取得: {url}", url),
             }
         }
-        SLACK_FETCH => format!("Slack から取得: {}", arg("url")),
-        RUN_SHELL => format!("コマンドを実行: {}", arg("command")),
+        SLACK_FETCH => say!("Slack から取得: {url}", url = arg("url")),
+        RUN_SHELL => say!("コマンドを実行: {command}", command = arg("command")),
         #[cfg(feature = "desktop")]
         STAGE_FILES => crate::stage::summary(args),
         #[cfg(feature = "desktop")]
@@ -3904,15 +3948,22 @@ pub fn summary(name: &str, args: &Value) -> String {
         RUN_AGENT => {
             let agent = arg("agent");
             let name = crate::agent::Cli::from_key(&agent).map_or(agent.as_str(), |c| c.label());
-            format!("{name} に頼む: {}", head_line(&arg("prompt")))
+            say!(
+                "{name} に頼む: {prompt}",
+                name,
+                prompt = head_line(&arg("prompt"))
+            )
         }
-        ASK_BOT => format!("ほかの bot に送る: {}", head_line(&arg("message"))),
+        ASK_BOT => say!(
+            "ほかの bot に送る: {message}",
+            message = head_line(&arg("message"))
+        ),
         RUN_AGENTS => {
             let count = args
                 .get("jobs")
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len);
-            format!("エージェントに並列で頼む: {count} 件")
+            say!("エージェントに並列で頼む: {count} 件", count)
         }
         other => other.to_owned(),
     }
@@ -3920,17 +3971,17 @@ pub fn summary(name: &str, args: &Value) -> String {
 
 #[cfg(feature = "desktop")]
 pub fn shows_in_shell(summary: &str) -> bool {
-    let shell = self::summary(RUN_SHELL, &Value::Null);
-    let agents = self::summary(RUN_AGENTS, &Value::Null);
-    let (shell, agents) = (
-        shell.trim_end(),
-        agents.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ' || c == '件'),
-    );
-    summary.starts_with(shell)
-        || summary.starts_with(agents)
-        || crate::agent::Cli::ALL
-            .iter()
-            .any(|cli| summary.starts_with(&format!("{} に頼む: ", cli.label())))
+    let agents = crate::agent::Cli::ALL.map(|cli| (RUN_AGENT, json!({"agent": cli.key()})));
+    let shells = [(RUN_SHELL, Value::Null), (RUN_AGENTS, Value::Null)];
+    [Lang::Ja, Lang::En].into_iter().any(|lang| {
+        within(lang, || {
+            shells.iter().chain(&agents).any(|(name, args)| {
+                let told = self::summary(name, args);
+                let head = told.find(':').map_or(told.as_str(), |at| &told[..=at]);
+                summary.starts_with(head)
+            })
+        })
+    })
 }
 
 pub fn context_note(size: &str) -> String {
@@ -4306,7 +4357,8 @@ pub fn agent_skills(
 
 pub const COMMENT_RULE: &str = "コメントは、あとでタスクを読む人に要る事実だけを書いてください（決まったこと、分かったこと、変わった状態、次にすること）。「確認しました」「レビューしました」「対応しました」のように、作業をしたことだけを伝える文は書かないでください。「まだ〜していません」「〜は未確認です」のように、していないことも書かないでください。書く事実がなければ、コメントを書かないでください。";
 
-pub const MISCALLED: &str = "bot の指定が間違っていたため、実行できませんでした";
+pub const MISCALLED: &str =
+    malakt_words::mark!("bot の指定が間違っていたため、実行できませんでした");
 
 fn japanese(text: &str) -> bool {
     text.chars()
@@ -4324,8 +4376,12 @@ pub fn shown_failure(tool: &str, error: &str) -> String {
             word.contains('_') && word.chars().all(|c| c.is_ascii_lowercase() || c == '_')
                 || args.is_some_and(|args| args.contains_key(word))
         });
-    match internal || !japanese(line) {
-        true => MISCALLED.to_owned(),
+    let hidden = match malakt_words::lang() {
+        Lang::Ja => internal || !japanese(line),
+        Lang::En => !malakt_words::is_english_text(line),
+    };
+    match hidden {
+        true => tell(MISCALLED).to_owned(),
         false => line.to_owned(),
     }
 }
@@ -4439,6 +4495,14 @@ mod tests {
             let text = summary(RUN_AGENT, &json!({"agent": cli.key(), "prompt": "載せら"}));
             assert!(shows_in_shell(&text), "{text}");
         }
+        let english = malakt_words::within(malakt_words::Lang::En, || {
+            [
+                summary(RUN_AGENT, &json!({"agent": "codex", "prompt": "q7xk2mvp"})),
+                summary(RUN_AGENTS, &json!({"jobs": [{}]})),
+                summary(RUN_SHELL, &json!({"command": "ls"})),
+            ]
+        });
+        assert!(english.iter().all(|text| shows_in_shell(text)));
         for text in [
             summary(RUN_SHELL, &json!({"command": "ls -la"})),
             summary(RUN_AGENTS, &json!({"jobs": [{}, {}]})),
@@ -4455,6 +4519,42 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn every_tool_is_told_in_english() {
+        let told_elsewhere = ["stage_files", "import_staged_artifacts"];
+        for tool in api::tools() {
+            if told_elsewhere.contains(&&*tool.name) {
+                continue;
+            }
+            let args = json!({"roles": ["R"], "person": "q7xk2mvp"});
+            let shown = within(Lang::En, || {
+                crate::app_summary::summary(&tool.name, &args)
+                    .unwrap_or_else(|| summary(&tool.name, &args))
+            });
+            assert!(!japanese(&shown), "{}: {shown}", tool.name);
+        }
+    }
+
+    #[test]
+    fn a_failure_in_english_is_shown_only_when_it_is_written_for_the_screen() {
+        let told = |error: &str| within(Lang::En, || shown_failure("get_task", error));
+        let found = within(Lang::En, || {
+            say!("担当者が見つかりません: {id}", id = "q7xk2mvp")
+        });
+        assert_eq!(told(&found), found);
+        for error in ["id が必要です", "invalid type: null"] {
+            assert_eq!(told(error), within(Lang::En, || tell(MISCALLED)), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_choice_without_a_frame_is_understood_in_both_languages() {
+        for lang in [Lang::Ja, Lang::En] {
+            let options = within(lang, || frame_choices(&[]));
+            assert!(no_frame(&options[0]), "{options:?}");
+        }
+    }
 
     fn run(store: &mut Store, name: &str, args: Value) -> Value {
         serde_json::from_str(&execute(store, None, name, &args).unwrap()).unwrap()

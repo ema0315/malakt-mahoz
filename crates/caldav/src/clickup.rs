@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use jiff::civil::{Date, DateTime};
@@ -29,11 +30,15 @@ pub fn api(token: &str) -> Api {
 fn message(status: u16, body: &Value) -> String {
     let text = body["err"].as_str().unwrap_or("");
     match status {
-        401 => "ClickUp のトークンが正しくありません".into(),
-        403 => format!("ClickUp で権限がありません。{text}"),
-        404 => "ClickUp で見つかりません".into(),
-        _ if text.is_empty() => format!("ClickUp がエラーを返しました（{status}）"),
-        _ => format!("ClickUp がエラーを返しました（{status}）。{text}"),
+        401 => say!("ClickUp のトークンが正しくありません").into(),
+        403 => say!("ClickUp で権限がありません。{text}", text),
+        404 => say!("ClickUp で見つかりません").into(),
+        _ if text.is_empty() => say!("ClickUp がエラーを返しました（{status}）", status),
+        _ => say!(
+            "ClickUp がエラーを返しました（{status}）。{text}",
+            status,
+            text
+        ),
     }
 }
 
@@ -207,9 +212,9 @@ impl<T: Transport> ClickUp<T> {
             _ => of(&["open"]).first().copied(),
         };
         found.map(|s| s.name.clone()).ok_or_else(|| {
-            WriteError::Other(format!(
-                "ClickUp のリストに、状態「{}」に当たるステータスがありません",
-                status_label(status)
+            WriteError::Other(say!(
+                "ClickUp のリストに、状態「{status}」に当たるステータスがありません",
+                status = status_label(status)
             ))
         })
     }
@@ -345,7 +350,7 @@ impl<T: Transport> ClickUp<T> {
             match pick(new) {
                 Some(d) => {
                     let (ms, time) = self.write_date(&d).ok_or_else(|| {
-                        WriteError::Other(format!("日付 {d} を ClickUp の形にできませんでした"))
+                        WriteError::Other(say!("日付 {d} を ClickUp の形にできませんでした", d))
                     })?;
                     out.insert(key.into(), json!(ms));
                     out.insert(format!("{key}_time"), json!(time));
@@ -460,8 +465,9 @@ impl<T: Transport> Service for ClickUp<T> {
             &format!("list/{collection}/task"),
             Some(&Value::Object(body)),
         )?;
-        self.remote(&v)
-            .ok_or_else(|| WriteError::Other("ClickUp で作ったタスクを読めませんでした".into()))
+        self.remote(&v).ok_or_else(|| {
+            WriteError::Other(say!("ClickUp で作ったタスクを読めませんでした").into())
+        })
     }
 
     fn update(
@@ -479,7 +485,7 @@ impl<T: Transport> Service for ClickUp<T> {
             .ok_or(WriteError::Gone)?;
         let current = self
             .remote(&task)
-            .ok_or_else(|| WriteError::Other("ClickUp のタスクを読めませんでした".into()))?;
+            .ok_or_else(|| WriteError::Other(say!("ClickUp のタスクを読めませんでした").into()))?;
         if current.etag != etag {
             return Err(WriteError::Conflict);
         }
@@ -527,8 +533,9 @@ impl<T: Transport> Service for ClickUp<T> {
             .task(id)
             .map_err(WriteError::Other)?
             .ok_or(WriteError::Gone)?;
-        self.remote(&task)
-            .ok_or_else(|| WriteError::Other("ClickUp で書いたタスクを読めませんでした".into()))
+        self.remote(&task).ok_or_else(|| {
+            WriteError::Other(say!("ClickUp で書いたタスクを読めませんでした").into())
+        })
     }
 
     fn delete(&mut self, _collection: &str, id: &str) -> Result<(), WriteError> {
@@ -593,7 +600,7 @@ pub fn discover<T: Transport>(t: &mut T) -> Result<Discovery, String> {
         .as_str()
         .filter(|s| !s.trim().is_empty())
         .or(me["email"].as_str())
-        .ok_or("ClickUp のユーザーを読めませんでした")?
+        .ok_or(say!("ClickUp のユーザーを読めませんでした"))?
         .to_owned();
     let mut addresses = Vec::new();
     if let Some(e) = me["email"].as_str().filter(|e| !e.is_empty()) {

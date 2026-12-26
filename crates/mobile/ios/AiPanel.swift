@@ -108,7 +108,7 @@ private struct Coordinator: View {
     var body: some View {
         let now = row.text("value")
         Limit(max: CONTROL) {
-            Plain(now.isEmpty ? "今のモデル" : m.modelName(served.own, now), tag: "coordinator", tip: row.text("name"), more: true) { rect in
+            Plain(now.isEmpty ? tr("今のモデル") : m.modelName(served.own, now), tag: "coordinator", tip: row.text("name"), more: true) { rect in
                 m.layers.menu(rect, choices(now))
             }
         }
@@ -118,7 +118,7 @@ private struct Coordinator: View {
         let all = m.models(served.own)
         let known = all.filter { $0.flag("listed") || $0.selfID == now }
         let shown = known.isEmpty ? all : known
-        return [Choice("今のモデル", "", now.isEmpty) { m.put(row, "") }]
+        return [Choice(tr("今のモデル"), "", now.isEmpty) { m.put(row, "") }]
             + shown.map { model in Choice(model.text("name"), "", model.selfID == now) { m.put(row, model.selfID) } }
     }
 }
@@ -143,19 +143,19 @@ private struct CustomSetting: View {
         if removing { asked } else {
             VStack(alignment: .leading, spacing: s(2)) {
                 HStack(spacing: s(1)) {
-                    Entry(name, hint: "名前", tag: "custom-name", small: true, leave: save, done: save) { name = $0 }
-                    Btn(icon: "trash", fill: .ghost, size: .s, tip: "サービスを削除", tag: "custom-remove") { removing = true }
+                    Entry(name, hint: tr("名前"), tag: "custom-name", small: true, leave: save, done: save) { name = $0 }
+                    Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("サービスを削除"), tag: "custom-remove") { removing = true }
                 }
-                Entry(url, hint: "https://", tip: "接続先", tag: "custom-url", small: true, kind: .URL, leave: save, done: save) { url = $0 }
+                Entry(url, hint: "https://", tip: tr("接続先"), tag: "custom-url", small: true, kind: .URL, leave: save, done: save) { url = $0 }
             }
         }
     }
 
     private var asked: some View {
         Wrap(gap: s(2), end: true) {
-            Txt("「\(served.name)」を本当に削除していいですか？")
-            Btn("いいえ", fill: .ghost, size: .s) { removing = false }
-            Btn("はい", fill: .danger, size: .s, tag: "custom-remove-yes") {
+            Txt(tr("「{name}」を本当に削除していいですか？", ["name": served.name]))
+            Btn(tr("いいえ"), fill: .ghost, size: .s) { removing = false }
+            Btn(tr("はい"), fill: .danger, size: .s, tag: "custom-remove-yes") {
                 m.forget(served.row)
                 m.fitting = ""
                 name = ""
@@ -203,19 +203,19 @@ private struct CustomOnPc: View {
                     }
                 }
                 HStack(spacing: s(1)) {
-                    Entry(name, hint: "名前", tag: "custom-name", small: true, leave: leave, done: leave) { name = $0 }
-                    Btn(icon: "trash", fill: .ghost, size: .s, tip: "サービスを削除", tag: "custom-remove") { removing = true }
+                    Entry(name, hint: tr("名前"), tag: "custom-name", small: true, leave: leave, done: leave) { name = $0 }
+                    Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("サービスを削除"), tag: "custom-remove") { removing = true }
                 }
-                Entry(url, hint: row.text("hint"), tip: "接続先", tag: "custom-url", small: true, kind: .URL, leave: leave, done: leave) { url = $0 }
+                Entry(url, hint: row.text("hint"), tip: tr("接続先"), tag: "custom-url", small: true, kind: .URL, leave: leave, done: leave) { url = $0 }
             }
         }
     }
 
     private var asked: some View {
         Wrap(gap: s(2), end: true) {
-            Txt("「\(row.text("name"))」を本当に削除していいですか？")
-            Btn("いいえ", fill: .ghost, size: .s) { removing = false }
-            Btn("はい", fill: .danger, size: .s, tag: "custom-remove-yes") {
+            Txt(tr("「{name}」を本当に削除していいですか？", ["name": row.text("name")]))
+            Btn(tr("いいえ"), fill: .ghost, size: .s) { removing = false }
+            Btn(tr("はい"), fill: .danger, size: .s, tag: "custom-remove-yes") {
                 m.put(row, "")
                 m.fitting = ""
             }
@@ -322,8 +322,8 @@ private struct ServerPick: View {
     var body: some View {
         VStack(alignment: .leading, spacing: s(2)) {
             HStack(spacing: s(1)) {
-                Entry(url, hint: "自動で探す", tip: tip, tag: tag, small: true, kind: .URL, leave: save, done: save) { url = $0 }
-                Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "探し直す", tag: "server-search", busy: busy, run: search)
+                Entry(url, hint: tr("自動で探す"), tip: tip, tag: tag, small: true, kind: .URL, leave: save, done: save) { url = $0 }
+                Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: tr("探し直す"), tag: "server-search", busy: busy, run: search)
             }
             if !servers.isEmpty {
                 Wrap(gap: s(1)) {
@@ -353,18 +353,18 @@ private struct PlanSetting: View {
         let _ = look
         if plan.waiting {
             HStack(spacing: s(1)) {
-                Btn("ブラウザでサインイン中", size: .s, tag: "plan-waiting", busy: true) {}
-                Btn(icon: "x", fill: .ghost, size: .s, tip: "キャンセル", tag: "plan-cancel") { plan.cancel() }
+                Btn(tr("ブラウザでサインイン中"), size: .s, tag: "plan-waiting", busy: true) {}
+                Btn(icon: "x", fill: .ghost, size: .s, tip: tr("キャンセル"), tag: "plan-cancel") { plan.cancel() }
             }
         } else if let account = kept ?? plan.account, !account.isEmpty {
             HStack(spacing: s(1)) {
                 Icon("circle-user-round", size: rem(1), tint: C.mutedText).padding(.trailing, s(1))
                 Txt(account, lines: 1).accessibilityIdentifier("plan-account")
-                Btn(icon: "chart-column", fill: .ghost, size: .s, tip: "使用量", tag: "plan-usage") { plan.usage() }
-                Btn(icon: "log-out", fill: .ghost, size: .s, tip: "サインアウト", tag: "plan-out") { plan.signOut() }
+                Btn(icon: "chart-column", fill: .ghost, size: .s, tip: tr("使用量"), tag: "plan-usage") { plan.usage() }
+                Btn(icon: "log-out", fill: .ghost, size: .s, tip: tr("サインアウト"), tag: "plan-out") { plan.signOut() }
             }
         } else {
-            Plain("ChatGPT で続ける", tag: "plan-in") { _ in plan.signIn() }
+            Plain(tr("ChatGPT で続ける"), tag: "plan-in") { _ in plan.signIn() }
         }
     }
 }
@@ -395,18 +395,18 @@ private struct KeySetting: View {
             HStack(spacing: s(1)) {
                 Icon("key-round", size: rem(1), tint: C.mutedText).padding(.trailing, s(1))
                 Txt(kept, lines: 1).accessibilityIdentifier("key-state")
-                Btn(icon: "pen", fill: .ghost, size: .s, tip: "API キーを変更", tag: "key-edit") {
+                Btn(icon: "pen", fill: .ghost, size: .s, tip: tr("API キーを変更"), tag: "key-edit") {
                     editing = true
                     focus.request()
                 }
-                if own { Btn(icon: "trash", fill: .ghost, size: .s, tip: "API キーを削除", tag: "key-delete", run: drop) }
+                if own { Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("API キーを削除"), tag: "key-delete", run: drop) }
             }
         } else {
             HStack(spacing: s(1)) {
-                Entry(text, hint: optional ? "任意" : "", tip: tip, tag: "key", small: true, secret: true, focus: focus, done: save) { unsent.keys[slot] = $0 }
-                Btn(icon: "check", fill: .primary, size: .s, tip: "API キーを保存", tag: "key-save") { if typed.isEmpty { focus.request() } else { save() } }
+                Entry(text, hint: optional ? tr("任意") : "", tip: tip, tag: "key", small: true, secret: true, focus: focus, done: save) { unsent.keys[slot] = $0 }
+                Btn(icon: "check", fill: .primary, size: .s, tip: tr("API キーを保存"), tag: "key-save") { if typed.isEmpty { focus.request() } else { save() } }
                 if !kept.isEmpty {
-                    Btn(icon: "x", fill: .ghost, size: .s, tip: "キャンセル", tag: "key-cancel") {
+                    Btn(icon: "x", fill: .ghost, size: .s, tip: tr("キャンセル"), tag: "key-cancel") {
                         unsent.keys[slot] = nil
                         editing = false
                     }

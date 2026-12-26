@@ -1,6 +1,6 @@
 {service} で続ける	Continue with {service}
 再開のコマンドをコピー	Copy resume command
-プログラムの場所を読めません: {e}	Can't read the program location: {e}
+プログラムの場所を読めません: {e}	Can't read the program's location: {e}
 受け取り中	Listening
 処理中	Processing
 未登録	Not registered
@@ -54,7 +54,7 @@ ticket は読むだけなので、本文は要りません	ticket only reads, so
 ドラッグ中の項目のウィンドウを開けませんでした: {error}	Couldn't open the window for the dragged item: {error}
 ドラッグ中の項目のウィンドウを動かせませんでした: {error}	Couldn't move the window for the dragged item: {error}
 予想工数を変更	Change estimate
-解釈できません	Can't interpret this
+解釈できません@estimate	Can't interpret this
 {step}{unit}減らす	Decrease by {step} {unit}
 {step}{unit}増やす	Increase by {step} {unit}
 ほかのウィンドウの位置を読めませんでした: {error}	Couldn't read the positions of other windows: {error}
@@ -128,7 +128,7 @@ bots のウィンドウ	Bots window
 {window}は閉じられました	Window closed: {window}
 タスクのウィンドウが開いていません	No task window is open
 MCP からの最前面の表示の切り替えを読めませんでした: {e}	Couldn't read the always-on-top change from MCP: {e}
-ウィンドウの番号を読めませんでした: {e}	Couldn't read the window handle: {e}
+ウィンドウの番号を読めませんでした: {e}	Couldn't get the window ID: {e}
 Wayland では、ウィンドウを最前面に表示できません（X11 のセッションで使えます）	Windows can't stay on top in Wayland (available in X11 sessions)
 この OS では、ウィンドウを最前面に表示できません	Windows can't stay on top on this OS
 ウィンドウを最前面に表示できませんでした: {e}	Couldn't keep the window on top: {e}
@@ -171,7 +171,7 @@ gh が {n} 秒たっても終わりませんでした	gh didn't finish within {n
 スマホの接続の鍵	Phone connection key
 このスマホは閲覧のみです	This phone is view only
 スマホのアプリのロックをオンにする必要があります	The app lock on the phone must be turned on
-ターミナルを開けませんでした	Couldn't open the terminal
+ターミナルを開けませんでした	Couldn't open a terminal
 PC の「Tailscale で接続」がオフです	"Connect with Tailscale" is off on the PC
 このターミナルは閉じられました	This terminal was closed
 PC がロックされています	The PC is locked
@@ -217,7 +217,7 @@ PC はほかのプロファイルを受け取っています	The PC is receiving
 プロファイルを作れませんでした	Couldn't create the profile
 移譲したプロファイルの鍵	Keys of the transferred profile
 プロファイルのデータを読めませんでした	Couldn't read the profile data
-ChatGPT のサインイン	ChatGPT sign-in
+ChatGPT のサインイン	the ChatGPT sign-in
 設定を確認してください	Check the settings
 標準（{standard}）	Default ({standard})
 AI のタブと同じ（{shell}）	Same as AI tabs ({shell})
@@ -233,7 +233,7 @@ PC が確認しています	The PC is checking
 止めて送信	Stop and send
 並列にする	Run in parallel
 取り消す@queue	Cancel
-続きにする	Send as a follow-up
+続きにする	Make follow-up
 並列: {title}	Parallel: {title}
 会話を削除できませんでした	Couldn't delete the chat
 この環境ではサーバーに接続できません	Can't connect to servers in this environment

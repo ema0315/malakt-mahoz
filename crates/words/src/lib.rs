@@ -165,6 +165,39 @@ pub fn tell(ja: &str) -> &str {
     }
 }
 
+fn fits(template: &str, line: &str) -> bool {
+    const LETTERS: usize = 6;
+    let mut parts = template.split('{').enumerate().map(|(at, part)| match at {
+        0 => part,
+        _ => part.split_once('}').map_or(part, |(_, rest)| rest),
+    });
+    let Some(mut rest) = parts.next().and_then(|head| line.strip_prefix(head)) else {
+        return false;
+    };
+    let mut last = None;
+    let mut letters = line[..line.len() - rest.len()].to_owned();
+    for part in parts {
+        let Some(at) = rest.find(part) else {
+            return false;
+        };
+        letters.push_str(part);
+        rest = &rest[at + part.len()..];
+        last = Some(part);
+    }
+    let ends = match last {
+        Some(tail) => line.ends_with(tail),
+        None => rest.is_empty(),
+    };
+    ends && letters.chars().filter(char::is_ascii_alphabetic).count() >= LETTERS
+}
+
+pub fn is_english_text(line: &str) -> bool {
+    english()
+        .values()
+        .filter_map(|text| text.lines().next())
+        .any(|text| fits(text, line))
+}
+
 pub fn tell_of(ja: &'static str, context: &str) -> &'static str {
     match lang() {
         Lang::Ja => ja,
