@@ -1,20 +1,20 @@
 import SwiftUI
 import UIKit
 
-private let titles = ["rule": "スキル", "routine": "ルーティン", "schedule": "定時タスク", "catch": "ルール"]
+private var titles: [String: String] { ["rule": tr("スキル", of: "list"), "routine": tr("ルーティン", of: "list"), "schedule": tr("定時タスク", of: "list"), "catch": tr("ルール", of: "list")] }
 
 extension Mobile {
     func automation(_ kind: String, _ workspace: String) {
         let name = space(workspace)?.text("name") ?? ""
         let title = titles[kind] ?? ""
-        layers.dialog(name.isEmpty ? title : "「\(name)」の\(title)", width: u(560)) { [self] _ in
+        layers.dialog(name.isEmpty ? title : tr("「{name}」の{title}", ["name": name, "title": title]), width: u(560)) { [self] _ in
             Automation(m: self, kind: kind, workspace: workspace, picker: false).padding(.bottom, s(1))
         }
     }
 
     func drop(_ kind: String, _ id: String, _ name: String) {
         act("drop", ["kind": kind, "id": id]) { [self] done in
-            if done.text("notice").isEmpty { say("「\(name)」を削除しました。", undo: { [weak self] in self?.undo() }) }
+            if done.text("notice").isEmpty { say(tr("「{name}」を削除しました。", ["name": name]), undo: { [weak self] in self?.undo() }) }
         }
     }
 }
@@ -270,7 +270,7 @@ struct Automation: View {
         let chosen = shown.obj("scope")
         return HStack(spacing: s(1)) {
             if picker && !chosen.isEmpty {
-                Central(chosen.text("name"), tag: "\(kind)-scope", tip: "ワークスペース", wide: true) { rect in
+                Central(chosen.text("name"), tag: "\(kind)-scope", tip: tr("ワークスペース"), wide: true) { rect in
                     m.setMenu(rect, chosen.rows("menu")) { next in
                         dismissKeyboard()
                         open = ""
@@ -318,7 +318,7 @@ private struct Lost: View {
         HStack(spacing: s(2)) {
             Icon("trash", size: rem(0.875), tint: C.mutedText)
             Quiet(row.text("name"), size: Size.SM, lines: 1).wide()
-            Btn(icon: "rotate-ccw", fill: .ghost, size: .xs, tip: "戻す", tag: "restore:\(row.text("name"))") { m.act(row.obj("act")) }
+            Btn(icon: "rotate-ccw", fill: .ghost, size: .xs, tip: tr("戻す"), tag: "restore:\(row.text("name"))") { m.act(row.obj("act")) }
         }
         .padding(.horizontal, s(3))
         .frame(minHeight: u(36))
@@ -348,7 +348,7 @@ private struct AutoRow: View {
         } trail: {
             state
             if row.flag("run") { run }
-            if open && !row.flag("fixed") { Btn(icon: "trash", fill: .ghost, size: .xs, tip: "削除", tag: "\(kind)-delete:\(id)") { m.drop(kind, id, row.text("name")) } }
+            if open && !row.flag("fixed") { Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("削除"), tag: "\(kind)-delete:\(id)") { m.drop(kind, id, row.text("name")) } }
             else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
         } inside: {
             VStack(alignment: .leading, spacing: s(2)) {
@@ -384,9 +384,9 @@ private struct AutoRow: View {
 
     @ViewBuilder private var run: some View {
         if m.talks.values.contains(where: { $0.running && $0.routine == id }) {
-            Shimmer("実行中").fixedSize()
+            Shimmer(tr("実行中")).fixedSize()
         } else {
-            Btn(icon: "play", fill: .ghost, size: .xs, tip: "今すぐ実行", tag: "routine-run:\(id)") {
+            Btn(icon: "play", fill: .ghost, size: .xs, tip: tr("今すぐ実行"), tag: "routine-run:\(id)") {
                 dismissKeyboard()
                 m.runRoutine(row.text("bot"), id, workspace)
             }
@@ -432,7 +432,7 @@ struct AutoField: View {
                 HStack(spacing: s(2)) {
                     Txt(role.text("name"), lines: 1)
                     Btn(
-                        role.text("text"), "users", fill: .ghost, size: .xs, tip: "\(role.text("name")) の役", tag: "\(tag)-role:\(role.text("name"))",
+                        role.text("text"), "users", fill: .ghost, size: .xs, tip: tr("{name} の役", ["name": role.text("name")]), tag: "\(tag)-role:\(role.text("name"))",
                         more: true, place: { m.setMenu($0, role.rows("menu")) { _ in } }
                     )
                 }
@@ -448,7 +448,7 @@ struct AutoField: View {
                 HStack(spacing: s(1)) {
                     Icon(url.text("icon"), size: rem(0.875))
                     Txt(url.text("text"), lines: 1)
-                    RemoveX("URL を外す", tag: "\(tag)-remove:\(url.selfID)") { drop(url.selfID) }
+                    RemoveX(tr("URL を外す"), tag: "\(tag)-remove:\(url.selfID)") { drop(url.selfID) }
                 }
                 .padding(.leading, s(2)).padding(.trailing, s(0.5)).padding(.vertical, s(0.5))
                 .panel(C.raised, C.border, Round.md)
@@ -461,7 +461,7 @@ struct AutoField: View {
         ForEach(row.rows("rows"), id: \.selfID) { label in
             HStack(spacing: s(0.5)) {
                 Txt(label.text("text"), color: C.secondaryText, lines: 1)
-                RemoveX("ラベル「\(label.text("text"))」を外す", tag: "\(tag)-remove:\(label.selfID)") { drop(label.selfID) }
+                RemoveX(tr("ラベル「{name}」を外す", ["name": label.text("text")]), tag: "\(tag)-remove:\(label.selfID)") { drop(label.selfID) }
             }
             .padding(.leading, s(2.5)).padding(.trailing, s(0.5)).padding(.vertical, s(0.5))
             .background(Capsule(style: .circular).fill(C.secondary))
@@ -477,7 +477,7 @@ struct AutoField: View {
             HStack(spacing: s(2)) {
                 Icon("circle", size: rem(0.875), tint: C.mutedText)
                 Txt(rows[index].text("text"), lines: 1).wide()
-                RemoveX("サブタスク「\(rows[index].text("text"))」を外す", tag: "\(tag)-remove:\(index)") { drop(index) }
+                RemoveX(tr("サブタスク「{name}」を外す", ["name": rows[index].text("text")]), tag: "\(tag)-remove:\(index)") { drop(index) }
             }
             .wide()
         }
@@ -566,12 +566,12 @@ private struct Kept: View {
                 HStack(spacing: s(2)) {
                     Txt(file.text("text"), lines: 1).wide()
                     Quiet(file.text("size"), lines: 1).fixedSize()
-                    Btn("外す", fill: .ghost, size: .xs, tip: "「\(file.text("text"))」を外す", tag: "\(tag)-remove:\(file.selfID)") {
+                    Btn(tr("外す"), fill: .ghost, size: .xs, tip: tr("「{name}」を外す", ["name": file.text("text")]), tag: "\(tag)-remove:\(file.selfID)") {
                         m.detach(file.selfID, schedule, schedule: true)
                     }
                 }
             }
-            Btn("ファイルを添付", "paperclip", fill: .ghost, size: .xs, tag: "\(tag)-add") {
+            Btn(tr("ファイルを添付"), "paperclip", fill: .ghost, size: .xs, tag: "\(tag)-add") {
                 Picker.files(m, many: true) { m.attach($0, schedule, schedule: true) }
             }
         }
