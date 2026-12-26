@@ -284,7 +284,7 @@ fn clean_offset(
                 "定時タスクの{what}の時刻が正しくありません: {time}",
                 what,
                 time = t
-            )))
+            )));
         }
     };
     Ok((Some(days), time))
@@ -612,12 +612,12 @@ impl Store {
             match self.run_schedule(s, now) {
                 Ok(Some(id)) => made.push(id),
                 Ok(None) => {}
-                Err(e) => errors.push(format!("「{title}」: {e}")),
+                Err(e) => errors.push(say!("「{title}」: {e}", title, e)),
             }
         }
         self.undo_skip()?;
         if !errors.is_empty() {
-            return Err(Error::Invalid(errors.join("、")));
+            return Err(Error::Invalid(errors.join(say!("、"))));
         }
         Ok(made)
     }

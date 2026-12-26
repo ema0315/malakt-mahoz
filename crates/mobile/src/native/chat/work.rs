@@ -641,7 +641,7 @@ fn command_words(args: &Value) -> String {
     let command = text("command");
     match text("dir") {
         "" => command.to_owned(),
-        dir => format!("{command}\n（{dir}）"),
+        dir => say!("{command}\n（{dir}）", command, dir),
     }
 }
 

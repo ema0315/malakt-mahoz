@@ -413,7 +413,7 @@ pub fn finish(path: &Path, setup: &PrintSetup, select: bool) -> Result<(), Strin
         if !missing.is_empty() {
             return Err(say!(
                 "PDF にフォントを埋め込めませんでした: {fonts}",
-                fonts = missing.join("、")
+                fonts = missing.join(say!("、"))
             ));
         }
         if select && !setup.every_page() {

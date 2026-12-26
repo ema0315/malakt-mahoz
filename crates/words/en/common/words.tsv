@@ -461,3 +461,9 @@ URL をコピー	Copy URL
 平均	Average
 中央値	Median
 予想内	On estimate
+{reset}（{basis}）	{reset} ({basis})
+{tip}（{names}）	{tip} ({names})
+・{name}	 · {name}
+{command}\n（{dir}）	{command}\n({dir})
+PC「{name}」: {why}	PC "{name}": {why}
+\n・{title}（{cli}）	\n- {title} ({cli})

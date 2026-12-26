@@ -1160,32 +1160,38 @@ impl AiSettings {
                 .map(Role::code)
                 .collect::<Vec<_>>()
                 .join(say!("・"));
-            let role_menu = button(("schedule-roles", ix))
-                .accessibility_label(say!("{name} の役: {code}", name, code))
-                .ghost()
-                .xsmall()
-                .child(menu_face("users", code.into(), cx))
-                .pop_menu({
-                    let (settings, id, pid) = (settings.clone(), id.clone(), pid.clone());
-                    move |mut menu, _, _| {
-                        for role in Role::ALL {
-                            let on = roles.contains(role);
-                            let pid = pid.clone();
-                            let patch = move |s: &Schedule| {
-                                if s.roles_of(&pid).is_none() {
-                                    return SchedulePatch::default();
-                                }
-                                task_patch(s, |t| t.roles = s.roles_turned(&pid, role, !on))
-                            };
-                            menu = menu.item(
-                                PopupMenuItem::new(format!("{}（{}）", role.code(), role.label()))
-                                    .checked(on)
-                                    .on_click(on_patch(settings.clone(), id.clone(), patch)),
-                            );
+            let role_menu =
+                button(("schedule-roles", ix))
+                    .accessibility_label(say!("{name} の役: {code}", name, code))
+                    .ghost()
+                    .xsmall()
+                    .child(menu_face("users", code.into(), cx))
+                    .pop_menu({
+                        let (settings, id, pid) = (settings.clone(), id.clone(), pid.clone());
+                        move |mut menu, _, _| {
+                            for role in Role::ALL {
+                                let on = roles.contains(role);
+                                let pid = pid.clone();
+                                let patch = move |s: &Schedule| {
+                                    if s.roles_of(&pid).is_none() {
+                                        return SchedulePatch::default();
+                                    }
+                                    task_patch(s, |t| t.roles = s.roles_turned(&pid, role, !on))
+                                };
+                                menu =
+                                    menu.item(
+                                        PopupMenuItem::new(say!(
+                                            "{code}（{role}）",
+                                            code = role.code(),
+                                            role = role.label()
+                                        ))
+                                        .checked(on)
+                                        .on_click(on_patch(settings.clone(), id.clone(), patch)),
+                                    );
+                            }
+                            menu
                         }
-                        menu
-                    }
-                });
+                    });
             assignees = assignees.child(
                 row()
                     .gap_2()

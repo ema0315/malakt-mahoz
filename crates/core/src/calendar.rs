@@ -160,7 +160,7 @@ pub fn date_hint(text: &str, now: &str, has_value: bool) -> (Option<String>, Hin
     }
     parts.push(relative(today, date));
     if let Some(name) = holiday_name(date) {
-        parts.push(format!("・{name}"));
+        parts.push(say!("・{name}", name));
     }
     (Some(value), Hint::Ok(parts))
 }
