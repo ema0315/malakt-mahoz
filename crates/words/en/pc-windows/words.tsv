@@ -1,0 +1,192 @@
+10 行ずつ動く	Move 10 rows
+? でヘルプ　Esc でキャンセル	? for help, Esc to cancel
+ACP のシェルを保存できませんでした: {e}	Couldn't save the ACP shell: {e}
+AI のタブ	AI tab
+AI のタブのシェルを保存できませんでした: {e}	Couldn't save the shell of the AI tab: {e}
+Ctrl+クリック	Ctrl+Click
+Cursor に登録しました。	Registered with Cursor.
+Cursor に登録できませんでした: {reason}	Couldn't register with Cursor: {reason}
+Cursor に登録済みです。	Already registered with Cursor.
+Cursor のフォルダー（~/.cursor）が見つかりません。	Cursor folder (~/.cursor) not found.
+PR の時刻を読み直す	Reload PR times
+Tab・矢印で選んで Enter。Ctrl+B ? でキー操作の一覧	Tab or arrows to select, Enter to open. Ctrl+B ? for shortcuts
+URL の欄	URL field
+malakt-mahoz コマンド: {reason}	malakt-mahoz command: {reason}
+{bot}（ターミナル）	{bot} (terminal)
+{day}日({weekday})	{weekday} {day}
+{label}: 0 件	{label}: 0
+{label}: {n} 件（{parts}）	{label}: {n} ({parts})
+{label}の日付	{label}: date
+{label}の時刻（任意）	{label}: time (optional)
+{label}を変更	Change {label}
+{name} で MCP を登録できませんでした（{failed}）	Couldn't register MCP in {name} ({failed})
+{name} を起動し直せませんでした: {e}	Couldn't restart {name}: {e}
+{name} を起動できませんでした: {e}	Couldn't start {name}: {e}
+{n} 件@stats	{n}
+{n} 件のリンクをコピーしました。	{n} {n|link|links} copied.
+{part} / {n} 件	{part} / {n}
+{phase}（一時停止中）	{phase} (paused)
+⌘クリック	⌘Click
+、	, 
+「{name}」という保存した配置はありません	No saved layout named "{name}"
+「{name}」という配置はもうあります	A layout named "{name}" already exists
+「{name}」の統計	Statistics for "{name}"
+「{typed}」というペインはありません	No pane named "{typed}"
+この bot との会話	Chat with this bot
+このペインは閉じられませんでした。ほかのペインが、答えている途中か、同じ会話を 2 つ出しているか、ターミナルだけです。	Couldn't close this pane. The other panes are replying, show the same chat twice, or are all terminals.
+この月の祝日はありません	No holidays this month
+この配置は読めませんでした。	Couldn't read this layout.
+この配置を削除	Delete this layout
+すべてにチェックを付ける	Check all
+すべての bot の会話	Chats with all bots
+すべてのワークスペースのタスク	Tasks in all workspaces
+すべて選ぶ	Select all
+その日にする	Pick that day
+その番号のタブ（9 は最後）	Tab by number (9 is the last)
+どのウィンドウでも	Any window
+どのワークスペースにも入れていないタスク	Tasks not in any workspace
+やり直せませんでした	Couldn't redo
+ウィンドウを開けませんでした: {error}	Couldn't open the window: {error}
+キーを検索	Search shortcuts
+シェル {shell} が見つかりません	Shell {shell} not found
+シェルがシグナルで終了しました	The shell was ended by a signal
+シェルが終了しました（終了コード {code}）	The shell exited (exit code {code})
+シェルとブラウザのタブ	Shell and browser tabs
+シェルの選択を保存できませんでした: {e}	Couldn't save the shell selection: {e}
+ジャケット	Cover art
+タイマーのウィンドウの位置を保存できませんでした: {e}	Couldn't save the timer window position: {e}
+タイマーのウィンドウを開けませんでした: {e}	Couldn't open the timer window: {e}
+タイマーの画面に戻る	Back to the timer
+タイマーを操作できませんでした: {e}	Couldn't control the timer: {e}
+タイマーを読めませんでした: {e}	Couldn't read the timer: {e}
+タスクの一覧を読めませんでした: {e}	Couldn't read the task list: {e}
+タスクの画面	Task view
+タスクの詳細のウィンドウを開けませんでした: {error}	Couldn't open the task details window: {error}
+タブをグループにまとめる	Group tabs
+タブをグループにまとめる: {name}	Group tabs: {name}
+タブグループの一覧を取得	List tab groups
+タブグループの名前を変更: {name}	Rename tab group: {name}
+タブグループの色を変更	Change tab group color
+タブグループを作れませんでした	Couldn't create the tab group
+タブグループを操作	Edit tab groups
+タブグループを畳む	Collapse tab group
+タブグループを解除	Ungroup tabs
+タブグループを閉じる	Close tab group
+タブグループを閉じる: {name}	Close tab group: {name}
+タブグループを開く	Expand tab group
+ターミナル {id} に入力: {text}	Terminal {id}: type {text}
+ターミナル {id} を読む	Terminal {id}: read
+ターミナル {id} を閉じる	Terminal {id}: close
+ターミナル {id} を開く	Terminal {id}: open
+ターミナル {id} を開く: {what}	Terminal {id}: open {what}
+ターミナルのタブ	Terminal tab
+ターミナルの一覧を取得	Terminal: list
+ターミナルを開く: {what}	Terminal: open {what}
+ターミナルを開く@log	Terminal: open
+ターミナルを開けませんでした	Couldn't open a terminal
+チェックを付ける / 外す	Check / uncheck
+フォルダー {dir} が見つかりません	Folder {dir} not found
+ブラウザのタブ	Browser tab
+ペインの名前	Pane name
+ペインの名前（Tab で補完）	Pane name (Tab to complete)
+ペインの操作	Pane commands
+ペイン（Ctrl+B のあとに押すキー）	Panes (keys after Ctrl+B)
+ページの上の編集を保存	Save on-page edits
+ページの上の編集を閉じる	Close on-page editing
+ページを動かせませんでした: {error}	Couldn't control the page: {error}
+ポモドーロのウィンドウの位置を保存できませんでした: {e}	Couldn't save the Pomodoro window position: {e}
+ポモドーロのウィンドウを開けませんでした: {e}	Couldn't open the Pomodoro window: {e}
+ポモドーロのタイマーを読めませんでした: {e}	Couldn't read the Pomodoro timer: {e}
+ポモドーロの設定を変えられませんでした: {e}	Couldn't change the Pomodoro settings: {e}
+ポモドーロの設定を読めませんでした: {e}	Couldn't read the Pomodoro settings: {e}
+ポモドーロを操作できませんでした: {e}	Couldn't control the Pomodoro timer: {e}
+リサイズ中	Resizing
+リンクをブラウザで開く	Open link in browser
+ロック中は、ターミナルを開けません	Terminals can't be opened while locked
+ワークスペースのタスク	Tasks in the workspace
+・	, 
+一時停止（Space）	Pause (Space)
+中身	Content
+中身を変える…	Change content…
+予想工数 {estimate} に対して {elapsed}（{percent}%）	{elapsed} of {estimate} estimate ({percent}%)
+予想工数との比	Time spent vs. estimate
+予想工数なし {n}	No estimate {n}
+予想工数に対する所要時間	Time spent against estimate
+予想工数を超えて進行中	In progress over estimate
+今の配置を保存	Save current layout
+今日 {n} 回・{length}	Today: {n} {n|session|sessions}, {length}
+休憩を始めたときの音楽	Music when a break starts
+休憩を自動で始める	Start breaks automatically
+会話を開けませんでした: WSL の {distro} が見つかりません。	Couldn't open the chat: WSL {distro} not found.
+会話を開けませんでした: フォルダー {dir} が見つかりません。	Couldn't open the chat: folder {dir} not found.
+作業を始めたときの音楽	Music when work starts
+使用量のシェルを保存できませんでした: {e}	Couldn't save the usage shell: {e}
+元に戻せませんでした	Couldn't undo
+元の大きさに戻す	Restore size
+再生中の音楽を一時停止	Pause music
+再生中の音楽を再生	Play music
+再生中の音楽を再生 / 一時停止	Play / pause music
+再起動（Enter）	Restart (Enter)
+出力をさかのぼる	Scroll back through output
+別のウィンドウに出す	Move to new window
+別ウィンドウ	New window
+前 / 次の年	Previous / next year
+前 / 次の月	Previous / next month
+前に使った印刷の設定を読めませんでした: {e}	Couldn't read the last print settings: {e}
+印刷の設定を保存できませんでした: {e}	Couldn't save the print settings: {e}
+印刷・PDF に保存	Print / save as PDF
+収まった {n}	Within {n}
+名前を変える	Rename
+戻る / 進む	Back / forward
+所要時間の分布	Time spent distribution
+所要時間の基準: {basis}	Time spent basis: {basis}
+拡大 / 縮小 / 100%	Zoom in / out / 100%
+拡大表示	Maximize
+拡大表示をやめる	Restore size
+文字の大きさを保存できませんでした: {error}	Couldn't save the text size: {error}
+文字を大きく / 小さく	Larger / smaller text
+文字を標準の大きさに	Default text size
+日を選ぶ	Select day
+時間の編集をキャンセル	Cancel editing the time
+時間を変える	Change time
+時間を読めませんでした: {text}	Couldn't read the time: {text}
+曲なし	No track
+最初 / 最後のタスク	First / last task
+最前面に表示をやめる	Turn off always on top
+最大 {top} 件	Max {top}
+最長 {time}	Longest {time}
+期限が近いタスクとワークスペース	Tasks due soon and workspaces
+未完了の予想工数	Open estimates
+標準に合わせる	Use default
+標準（{name}）	Default ({name})
+次 / 前のタブ	Next / previous tab
+次の段へ	Next phase
+答えている途中の会話は、終わってから別のウィンドウに出せます。	A chat that is still replying can be moved to another window after it finishes.
+終わった数の推移	Tasks done over time
+終わりました	Finished
+終日	All day
+統計を出すタスクを読めませんでした: {e}	Couldn't read the tasks for statistics: {e}
+続けてチェックを付ける	Extend checks
+表示テーマ	Display theme
+表示テーマを「{face}」に変えられませんでした: {e}	Couldn't change the display theme to "{face}": {e}
+複製（右に）	Duplicate (right)
+親のワークスペースに合わせる	Use parent workspace setting
+解釈できません	Can't read this date
+貼り付けてタスクを追加	Paste as tasks
+貼り付けられるのは {max} 行までです（クリップボードは {n} 行）。	You can paste up to {max} lines (the clipboard has {n}).
+超えた {n}	Over {n}
+週の最初 / 最後	First / last day of the week
+選んでいればコピー、なければ中断	Copy the selection, or interrupt
+配置 {n}	Layout {n}
+配置「{name}」の名前を変えられませんでした	Couldn't rename the layout "{name}"
+配置「{name}」を保存できませんでした	Couldn't save the layout "{name}"
+配置「{name}」を削除できませんでした	Couldn't delete the layout "{name}"
+配置のプリセット	Layout presets
+配置の名前	Layout name
+配置の名前が空です	The layout name is empty
+閉じたタブを開き直す	Reopen closed tab
+開けるシェルが見つかりませんでした。	No shell available to open.
+開始 / 一時停止	Start / pause
+開始日〜期限	Start date to due date
+開始（Space）	Start (Space)
+音楽を「{command}」にできませんでした: {e}	Couldn't set the music to "{command}": {e}
