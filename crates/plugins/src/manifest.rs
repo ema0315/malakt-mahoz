@@ -180,6 +180,8 @@ pub struct Resource {
     pub file: String,
     #[serde(default)]
     pub css: String,
+    #[serde(default)]
+    pub table: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -189,6 +191,8 @@ pub struct Manifest {
     pub styles: Vec<Resource>,
     #[serde(default)]
     pub sounds: Vec<Resource>,
+    #[serde(default)]
+    pub languages: Vec<Resource>,
     pub id: String,
     pub name: String,
     pub version: String,
@@ -246,7 +250,12 @@ fn is_id(text: &str) -> bool {
 
 impl Manifest {
     pub fn is_pack(&self) -> bool {
-        !self.styles.is_empty() || !self.sounds.is_empty()
+        !self.styles.is_empty() || !self.sounds.is_empty() || !self.languages.is_empty()
+    }
+
+    pub fn materials(&self) -> impl Iterator<Item = &Resource> {
+        let languages = self.languages.iter();
+        self.styles.iter().chain(&self.sounds).chain(languages)
     }
 
     pub fn parse(text: &str) -> Result<Manifest, String> {
@@ -319,13 +328,32 @@ impl Manifest {
             {
                 problems.push(say!("スタイルと音のプラグインには実行機能を追加できません").into());
             }
-            for (items, sound) in [(&manifest.styles, false), (&manifest.sounds, true)] {
+            for language in &manifest.languages {
+                if !malakt_words::is_code(&language.id)
+                    || !malakt_words::is_plain_name(&language.title)
+                    || language.file.is_empty() == language.table.is_empty()
+                {
+                    problems.push(say!("素材の指定を確認してください: {id}", id = language.id));
+                }
+            }
+            let mut looks = manifest.styles.iter().chain(&manifest.sounds);
+            if looks.any(|item| !item.table.is_empty())
+                || manifest.languages.iter().any(|item| !item.css.is_empty())
+            {
+                problems.push(say!("素材の指定を確認してください: {id}", id = manifest.id));
+            }
+            for (items, sound) in [
+                (&manifest.styles, false),
+                (&manifest.sounds, true),
+                (&manifest.languages, false),
+            ] {
                 let mut ids = std::collections::HashSet::new();
                 for item in items {
                     if !is_id(&item.id)
                         || !ids.insert(&item.id)
                         || !titled(&item.title)
-                        || (item.file.is_empty() && (sound || item.css.is_empty()))
+                        || (item.file.is_empty()
+                            && (sound || item.css.is_empty() && item.table.is_empty()))
                         || (sound && !item.css.is_empty())
                         || item.file.contains(['/', '\\', ':'])
                         || matches!(item.file.as_str(), "." | "..")

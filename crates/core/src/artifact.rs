@@ -72,7 +72,7 @@ impl Kind {
         match self {
             Kind::Html => format!(
                 "<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n<style>\n  body {{ font-family: system-ui, sans-serif; margin: 2rem; }}\n</style>\n</head>\n<body>\n<h1>{title}</h1>\n</body>\n</html>\n",
-                malakt_words::lang().code()
+                malakt_words::shown().code()
             ),
             Kind::Markdown => format!("# {title}\n"),
             Kind::Composed => Composition::default().body(),

@@ -52,7 +52,7 @@ pub fn translated(url: &str) -> Option<String> {
     if !is_web(url) || original(url).is_some() {
         return None;
     }
-    let shown = malakt_words::lang().code();
+    let shown = malakt_words::shown().code();
     Some(format!(
         "{}?sl=auto&tl={shown}&hl={shown}&u={}",
         service().entry,

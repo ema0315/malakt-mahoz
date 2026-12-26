@@ -177,6 +177,8 @@ const SAID_IN_OTHER_WORDS_ON_THE_PHONE: &[(&str, &str)] = &[
     ("ラベルを追加して Enter", "ラベルを追加"),
     ("解除", "絞り込みを解除"),
     ("この PC にありません", "この端末にありません"),
+    ("分", "{n} 分"),
+    ("回", "長い休憩までの回数"),
 ];
 
 const STILL_MISSING_ON_THE_PHONE: &[&str] = &[];
@@ -278,7 +280,7 @@ fn phones() -> [(&'static str, BTreeSet<String>); 2] {
 fn desktop() -> BTreeSet<String> {
     let control = |call: &str| CONTROLS.contains(&call) || call.ends_with("::Tooltip::new");
     let all = said("app/src", "rs").into_iter();
-    all.filter(|(_, call)| control(call))
+    all.filter(|(text, call)| control(call) && !text.contains('{'))
         .map(|(text, _)| text)
         .collect()
 }

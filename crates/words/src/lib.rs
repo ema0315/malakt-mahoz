@@ -2,16 +2,18 @@ use std::{
     cell::Cell,
     collections::HashMap,
     fmt::Display,
-    sync::{
-        atomic::{AtomicU8, Ordering},
-        OnceLock,
-    },
+    sync::{OnceLock, PoisonError, RwLock},
 };
 
+mod added;
 #[cfg(test)]
 mod check;
 #[cfg(test)]
 mod tests;
+
+pub use added::{
+    is_code, is_fixed, is_plain_name, offer, offered, template, Fault, Tongue, MAX_BYTES,
+};
 
 pub const ENGLISH_IS_OPEN: bool = option_env!("MALAKT_ENGLISH").is_some();
 
@@ -50,14 +52,77 @@ impl Lang {
     }
 }
 
-pub fn choose(saved: Option<&str>, locale: Option<&str>, open: bool) -> Lang {
-    if !open {
-        return Lang::Ja;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    BuiltIn(Lang),
+    Added(&'static Tongue),
+}
+
+impl Shown {
+    pub fn code(self) -> &'static str {
+        match self {
+            Shown::BuiltIn(lang) => lang.code(),
+            Shown::Added(tongue) => &tongue.code,
+        }
     }
+
+    pub fn lang(self) -> Lang {
+        match self {
+            Shown::BuiltIn(lang) => lang,
+            Shown::Added(_) => Lang::En,
+        }
+    }
+}
+
+pub fn choose(
+    saved: Option<&str>,
+    locale: Option<&str>,
+    added: &[&'static Tongue],
+    open: bool,
+) -> Shown {
+    if !open {
+        return Shown::BuiltIn(Lang::Ja);
+    }
+    let of_code = |code: &str| {
+        let tongue = added.iter().find(|one| one.code == code);
+        let built_in = Lang::from_code(code).map(Shown::BuiltIn);
+        built_in.or(tongue.map(|one| Shown::Added(one)))
+    };
+    let of_locale = |locale: &str| {
+        let whole = locale.split('.').next().unwrap_or_default();
+        let whole = whole.replace('_', "-").to_lowercase();
+        let ends = whole.match_indices('-').map(|(at, _)| at);
+        let mut ends: Vec<usize> = ends.chain([whole.len()]).collect();
+        ends.reverse();
+        let near = ends.into_iter().find_map(|end| of_code(&whole[..end]));
+        near.unwrap_or(Shown::BuiltIn(Lang::of_locale(locale)))
+    };
     saved
-        .and_then(Lang::from_code)
-        .or(locale.map(Lang::of_locale))
-        .unwrap_or(Lang::Ja)
+        .and_then(of_code)
+        .or(locale.map(of_locale))
+        .unwrap_or(Shown::BuiltIn(Lang::Ja))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Language {
+    pub code: String,
+    pub name: String,
+}
+
+pub fn languages() -> Vec<Language> {
+    let named = |code: &str, name: &str| Language {
+        code: code.to_owned(),
+        name: name.to_owned(),
+    };
+    let added = offered().into_iter();
+    [named("ja", "日本語"), named("en", "English")]
+        .into_iter()
+        .chain(added.map(|one| named(&one.code, &one.name)))
+        .collect()
+}
+
+pub fn open() -> bool {
+    ENGLISH_IS_OPEN || WITHIN.get().is_some()
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -65,35 +130,50 @@ pub fn os_locale() -> Option<String> {
     sys_locale::get_locale()
 }
 
-static SHOWN: AtomicU8 = AtomicU8::new(Lang::Ja as u8);
+static SHOWN: RwLock<Shown> = RwLock::new(Shown::BuiltIn(Lang::Ja));
 
 thread_local! {
-    static WITHIN: Cell<Option<Lang>> = const { Cell::new(None) };
+    static WITHIN: Cell<Option<Shown>> = const { Cell::new(None) };
 }
 
-pub fn show(lang: Lang) {
-    SHOWN.store(lang as u8, Ordering::Relaxed);
+pub fn show(shown: Shown) -> bool {
+    let mut now = SHOWN.write().unwrap_or_else(PoisonError::into_inner);
+    std::mem::replace(&mut *now, shown) != shown
+}
+
+pub fn shown() -> Shown {
+    WITHIN
+        .get()
+        .unwrap_or_else(|| *SHOWN.read().unwrap_or_else(PoisonError::into_inner))
 }
 
 pub fn lang() -> Lang {
-    WITHIN.get().unwrap_or_else(|| {
-        if SHOWN.load(Ordering::Relaxed) == Lang::En as u8 {
-            Lang::En
-        } else {
-            Lang::Ja
-        }
-    })
+    shown().lang()
 }
 
 pub fn within<T>(lang: Lang, run: impl FnOnce() -> T) -> T {
-    struct Back(Option<Lang>);
+    showing(Shown::BuiltIn(lang), run)
+}
+
+pub fn built_in<T>(run: impl FnOnce() -> T) -> T {
+    within(lang(), run)
+}
+
+pub fn showing<T>(shown: Shown, run: impl FnOnce() -> T) -> T {
+    struct Back(Option<Shown>);
     impl Drop for Back {
         fn drop(&mut self) {
             WITHIN.set(self.0);
         }
     }
-    let _back = Back(WITHIN.replace(Some(lang)));
+    let _back = Back(WITHIN.replace(Some(shown)));
     run()
+}
+
+pub fn asked(code: Option<&str>) -> Shown {
+    code.map_or_else(shown, |code| {
+        choose(Some(code), Some(code), &offered(), true)
+    })
 }
 
 macro_rules! areas {
@@ -136,6 +216,7 @@ areas!(
     "ai-watch",
     "outside",
     "terminal",
+    "languages",
 );
 
 fn plain(text: &'static str) -> &'static str {
@@ -158,11 +239,19 @@ pub fn english() -> &'static HashMap<&'static str, &'static str> {
     ALL.get_or_init(|| AREAS.iter().flat_map(|(_, table)| pairs(table)).collect())
 }
 
+fn told(key: &str) -> Option<&'static str> {
+    let added = match shown() {
+        Shown::BuiltIn(Lang::Ja) => return None,
+        Shown::BuiltIn(Lang::En) => None,
+        Shown::Added(tongue) => tongue.words.get(key),
+    };
+    added
+        .map(String::as_str)
+        .or_else(|| english().get(key).copied())
+}
+
 pub fn tell(ja: &str) -> &str {
-    match lang() {
-        Lang::Ja => ja,
-        Lang::En => english().get(ja).copied().unwrap_or(ja),
-    }
+    told(ja).unwrap_or(ja)
 }
 
 fn fits(template: &str, line: &str) -> bool {
@@ -199,13 +288,10 @@ pub fn is_english_text(line: &str) -> bool {
 }
 
 pub fn tell_of(ja: &'static str, context: &str) -> &'static str {
-    match lang() {
-        Lang::Ja => ja,
-        Lang::En => english()
-            .get(format!("{ja}{CONTEXT}{context}").as_str())
-            .copied()
-            .unwrap_or_else(|| tell(ja)),
+    if shown() == Shown::BuiltIn(Lang::Ja) {
+        return ja;
     }
+    told(&format!("{ja}{CONTEXT}{context}")).unwrap_or_else(|| tell(ja))
 }
 
 pub fn fill(template: &str, values: &[(&str, &dyn Display)]) -> String {
@@ -244,7 +330,6 @@ pub fn fill(template: &str, values: &[(&str, &dyn Display)]) -> String {
     made
 }
 
-#[doc(hidden)]
 pub const fn has_no_blank(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut at = 0;
@@ -257,7 +342,6 @@ pub const fn has_no_blank(text: &str) -> bool {
     true
 }
 
-#[doc(hidden)]
 #[macro_export]
 macro_rules! __value {
     ($name:ident) => {
@@ -286,7 +370,6 @@ macro_rules! say {
     }};
 }
 
-#[doc(hidden)]
 #[macro_export]
 macro_rules! __told {
     ($ja:literal) => {

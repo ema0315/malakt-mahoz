@@ -192,7 +192,7 @@ enum Look {
     static var feel: String { data.text("feel") }
     static var rows: CGFloat { CGFloat(data.num("rows", 1)) }
     static var cardRows: CGFloat { CGFloat(data.num("cardRows", 1)) }
-    static var signature: String { "\(stamp).\(dark).\(system).\(solid).\(tall).\(foot)" }
+    static var signature: String { "\(Words.lang).\(stamp).\(dark).\(system).\(solid).\(tall).\(foot)" }
 
     static func read(_ next: Record) {
         guard line(next) != line(data) || !ready else { return }

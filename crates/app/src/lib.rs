@@ -61,6 +61,7 @@ pub mod icons;
 pub mod image_view;
 pub mod ipc;
 pub mod keys_help;
+pub mod language;
 pub mod mcp;
 pub mod mcp_http;
 mod mcp_keys;
@@ -183,7 +184,7 @@ pub fn app_id() -> &'static str {
 }
 
 pub fn init(store: malakt_core::Store, cx: &mut App) {
-    malakt_core::settings::speak(&store, malakt_words::os_locale().as_deref());
+    malakt_plugins::languages::speak_own(&store, malakt_words::os_locale().as_deref());
     init_with(store, AiConfig::default(), cx);
 }
 
@@ -195,6 +196,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     profiles::init(cx);
     db::init(store, cx);
     app_look::init(cx);
+    language::init(cx);
     db::watch_keys(cx);
     cx.intercept_keystrokes(|event, window, cx| unlock_on_key(&event.keystroke, window, cx))
         .detach();
@@ -297,6 +299,10 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     });
     cx.on_action(|_: &LockNow, cx| lock_now_or_settings(cx));
     cx.on_action(|_: &shell_keys::ShowDownloads, cx| show_downloads(cx));
+    show_menus(cx);
+}
+
+fn show_menus(cx: &mut App) {
     cx.set_menus([Menu {
         name: APP_NAME.into(),
         items: vec![
@@ -1261,7 +1267,7 @@ pub(crate) fn open_threads_in(chat: &str, elsewhere: bool, cx: &mut App) -> Resu
     session.update(cx, |s, cx| s.set_threads_window(Some(at), cx));
     on_top::opened(handle, on_top::Kind::Chat, None, cx);
     profile_icon::opened(handle, cx);
-    app_look::titled_window(handle, Some(malakt_words::tell(ai_view::THREADS_TITLE)), cx);
+    app_look::fixed_title(handle, ai_view::THREADS_TITLE, cx);
     Ok(())
 }
 

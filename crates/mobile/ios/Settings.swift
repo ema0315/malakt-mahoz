@@ -12,7 +12,7 @@ private let broad: Set<String> = [
 private let gathered: Set<String> = ["AlertTimed", "AlertDate"]
 private let folded: Set<String> = ["DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiAcpShell", "AiUsageShell", "AiAgentShell", "AiCoordinator"]
 private let roomed: Set<String> = [
-    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",
+    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "Density", "Feel", "Cards", "Float", "Language", "AppNameShown", "AppName", "AppIcon",
     "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
     "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
 ]
@@ -31,6 +31,7 @@ extension Mobile {
         switch look {
         case "custom" where mirrored, "server" where mirrored, "plan" where mirrored, "key" where mirrored: return true
         case "catch_os": return false
+        case "language": return !Words.languages.isEmpty
         case "lock_now": return lockEnabled
         case "caught": return caught
         case "custom": return kind == "custom"
@@ -52,11 +53,17 @@ extension Mobile {
         let served = seat.served()
         return shown.rows("pages").compactMap { page in
             let sections = page.rows("sections").compactMap { section -> Record? in
-                let rows = section.rows("rows").compactMap { seated($0, served) }.filter { fits($0, served, caught) }
+                let rows = section.rows("rows").compactMap { seated($0, served) }.filter { fits($0, served, caught) }.map(spoken)
                 return rows.isEmpty ? nil : section.with(["rows": rows])
             }
             return sections.isEmpty ? nil : page.with(["sections": sections])
         }
+    }
+
+    private func spoken(_ row: Record) -> Record {
+        guard row.text("look") == "language" else { return row }
+        let system: Record = ["id": "", "name": tr("システムに合わせる")]
+        return row.with(["look": "chips", "value": Words.chosen, "choices": [system] + Words.languages])
     }
 
     fileprivate func backOf(_ row: Record) -> (() -> Void)? {
@@ -75,6 +82,7 @@ extension Mobile {
     }
 
     func put(_ row: Record, _ value: Any?, then: @escaping (Record) -> Void = { _ in }) {
+        if row.selfID == "Language" { return speak(value as? String ?? "") }
         let put = row.obj("put")
         let key = row.text("field").isEmpty ? row.selfID : row.text("field")
         act("put", ["kind": put.text("kind"), "id": put.text("id"), "key": key, "value": value]) { [self] done in

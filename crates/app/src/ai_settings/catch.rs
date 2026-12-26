@@ -9,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::catch::{CatchPatch, CatchRule, DEFAULT_PROMPT};
 use malakt_core::Store;
-use malakt_words::say;
+use malakt_words::{mark, say};
 
 use super::{col, delete_button, fold_mark, name_input, name_label, newer, px, row, AiSettings};
 use crate::catch::{Cmd, State};
@@ -62,14 +62,14 @@ impl CatchInputs {
     pub fn new(window: &mut Window, cx: &mut Context<AiSettings>) -> Self {
         CatchInputs {
             name: cx.new(|cx| InputState::new(window, cx)),
-            app: cx.new(|cx| InputState::new(window, cx).placeholder(say!("すべて"))),
-            text: cx.new(|cx| InputState::new(window, cx).placeholder(say!("すべて"))),
-            skip: cx.new(|cx| InputState::new(window, cx).placeholder(say!("なし"))),
+            app: cx.new(|cx| InputState::new(window, cx).placeholder(mark!("すべて"))),
+            text: cx.new(|cx| InputState::new(window, cx).placeholder(mark!("すべて"))),
+            skip: cx.new(|cx| InputState::new(window, cx).placeholder(mark!("なし"))),
             prompt: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(true)
                     .auto_grow(2, 8)
-                    .placeholder(malakt_words::tell(DEFAULT_PROMPT))
+                    .placeholder(DEFAULT_PROMPT)
             }),
         }
     }

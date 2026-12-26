@@ -2031,6 +2031,15 @@ pub fn execute(
     name: &str,
     args: &Value,
 ) -> Result<String, String> {
+    malakt_words::built_in(|| execute_built_in(store, author_id, name, args))
+}
+
+fn execute_built_in(
+    store: &mut Store,
+    author_id: Option<&str>,
+    name: &str,
+    args: &Value,
+) -> Result<String, String> {
     let core = |e: malakt_core::Error| e.to_string();
     let value = match earlier_name(name) {
         "list_workspaces" => {

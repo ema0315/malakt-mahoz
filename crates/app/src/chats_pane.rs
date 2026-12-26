@@ -5,7 +5,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::*;
-use malakt_words::say;
+use malakt_words::{mark, say};
 
 use crate::ai;
 use crate::ai_view::icon_button;
@@ -30,7 +30,7 @@ pub struct ChatsPane {
 
 impl ChatsPane {
     pub fn new(root: WeakEntity<MainView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(say!("検索")));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("検索")));
         let subscriptions = vec![
             cx.observe(&ai::shared(cx), |_, _, cx| cx.notify()),
             cx.observe(&db::shared(cx), |_, _, cx| cx.notify()),

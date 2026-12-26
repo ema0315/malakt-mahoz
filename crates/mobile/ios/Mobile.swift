@@ -456,6 +456,15 @@ private let earlierKeys: [String: String] = [
         }
     }
 
+    func speak(_ code: String) {
+        Words.choose(code)
+        objectWillChange.send()
+        run { [self] in
+            try await load()
+            if hasAlerts { try await updateAlarms(true) }
+        }
+    }
+
     func refresh() {
         run { [self] in
             _ = try await call(edit("sweep"), profile)
@@ -1014,6 +1023,7 @@ private let earlierKeys: [String: String] = [
         following?.cancel()
         far = [:]
         profile = key
+        Words.load()
         Look.path = path
         Art.forget()
         Pictures.forget()

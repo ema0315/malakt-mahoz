@@ -856,55 +856,55 @@ impl MainView {
             })
         };
         let inputs = Inputs {
-            quick_add: input(window, cx, say!("タスクを追加…")),
-            search: input(window, cx, say!("キーワード")),
-            icon_search: input(window, cx, say!("アイコンを検索")),
+            quick_add: input(window, cx, mark!("タスクを追加…")),
+            search: input(window, cx, mark!("キーワード")),
+            icon_search: input(window, cx, mark!("アイコンを検索")),
             app_name: input(window, cx, crate::APP_NAME),
-            workspace_name: input(window, cx, say!("ワークスペース名")),
-            bot_name: input(window, cx, say!("bot の名前")),
-            font_search: input(window, cx, say!("フォントを検索")),
-            customize_search: input(window, cx, say!("設定を検索")),
-            preset_name: input(window, cx, say!("テーマの名前")),
-            pane_preset_name: input(window, cx, say!("配置の名前")),
-            artifact_title: input(window, cx, say!("題名")),
+            workspace_name: input(window, cx, mark!("ワークスペース名")),
+            bot_name: input(window, cx, mark!("bot の名前")),
+            font_search: input(window, cx, mark!("フォントを検索")),
+            customize_search: input(window, cx, mark!("設定を検索")),
+            preset_name: input(window, cx, mark!("テーマの名前")),
+            pane_preset_name: input(window, cx, mark!("配置の名前")),
+            artifact_title: input(window, cx, mark!("題名")),
             artifact_body: cx.new(|cx| {
                 gpui_kit::component::input::EditorState::new(window, cx)
                     .language("html")
                     .line_number(true)
             }),
-            name: input(window, cx, say!("名前")),
-            key_name: input(window, cx, say!("名前")),
-            profile_name: input(window, cx, say!("名前")),
+            name: input(window, cx, mark!("名前")),
+            key_name: input(window, cx, mark!("名前")),
+            profile_name: input(window, cx, mark!("名前")),
             key_limit: input(window, cx, "12/31 18:00"),
-            title: input(window, cx, say!("タイトル")),
+            title: input(window, cx, mark!("タイトル")),
             url: input(window, cx, "https://"),
             repeat_ai: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(true)
                     .auto_grow(1, 8)
-                    .placeholder(say!("AI への指示"))
+                    .placeholder(mark!("AI への指示"))
             }),
-            subtask: input(window, cx, say!("サブタスクを追加…")),
-            pick_date: input(window, cx, say!("11/30、明日、金曜")),
-            pick_time: input(window, cx, say!("18:30、18時")),
-            estimate: input(window, cx, say!("1日3時間、90分、1.5h")),
-            category: input(window, cx, say!("ラベルを追加して Enter")),
-            description: area(window, cx, say!("説明"), Compose::Description),
-            comment: area(window, cx, say!("コメントを追加"), Compose::Comment),
+            subtask: input(window, cx, mark!("サブタスクを追加…")),
+            pick_date: input(window, cx, mark!("11/30、明日、金曜")),
+            pick_time: input(window, cx, mark!("18:30、18時")),
+            estimate: input(window, cx, mark!("1日3時間、90分、1.5h")),
+            category: input(window, cx, mark!("ラベルを追加して Enter")),
+            description: area(window, cx, mark!("説明"), Compose::Description),
+            comment: area(window, cx, mark!("コメントを追加"), Compose::Comment),
             comment_edit: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(Compose::Edit.rows(), Compose::Edit.max_rows())
             }),
-            status_comment: area(window, cx, say!("コメントを追加"), Compose::Status),
+            status_comment: area(window, cx, mark!("コメントを追加"), Compose::Status),
             ws_date: input(window, cx, "YYYY-MM-DD"),
             ws_term_dir: input(window, cx, "~/work/project"),
-            def_days: input(window, cx, say!("例: -7（7 日前）")),
+            def_days: input(window, cx, mark!("例: -7（7 日前）")),
             def_date: input(window, cx, "YYYY-MM-DD"),
-            def_time: input(window, cx, say!("HH:MM（空なら日付だけ）")),
-            def_categories: input(window, cx, say!("「、」で区切って入力")),
+            def_time: input(window, cx, mark!("HH:MM（空なら日付だけ）")),
+            def_categories: input(window, cx, mark!("「、」で区切って入力")),
             def_description: cx
-                .new(|cx| TextareaState::new(window, cx).placeholder(say!("説明の雛形"))),
-            bulk_categories: input(window, cx, say!("「、」で区切って入力")),
+                .new(|cx| TextareaState::new(window, cx).placeholder(mark!("説明の雛形"))),
+            bulk_categories: input(window, cx, mark!("「、」で区切って入力")),
         };
 
         let ai_session = ai::shared(cx);
@@ -4035,6 +4035,16 @@ impl MainView {
             Ok(()) => self.error = None,
             Err(error) => {
                 self.error = Some(say!("文字の大きさを保存できませんでした。{error}", error).into())
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn set_language(&mut self, code: Option<&str>, cx: &mut Context<Self>) {
+        match crate::language::choose(code, cx) {
+            Ok(()) => self.error = None,
+            Err(error) => {
+                self.error = Some(say!("言語を保存できませんでした。{error}", error).into())
             }
         }
         cx.notify();

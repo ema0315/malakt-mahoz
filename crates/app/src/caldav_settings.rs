@@ -1,4 +1,4 @@
-use malakt_words::say;
+use malakt_words::{mark, say};
 use std::collections::HashMap;
 
 use gpui_kit::base::TestSupportExt;
@@ -264,7 +264,7 @@ impl CalDavSettings {
         let url = cx.new(|cx| InputState::new(window, cx));
         let user = cx.new(|cx| InputState::new(window, cx));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(say!("省略可")));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("省略可")));
         let list = cx
             .new(|cx| InputState::new(window, cx).placeholder("https://example.slack.com/lists/…"));
         let mut subs = vec![
