@@ -7,12 +7,18 @@ enum Words {
     private(set) static var languages: [Record] = []
     static var chosen: String { UserDefaults.standard.string(forKey: key) ?? "" }
 
-    static func load() {
-        let current = UserDefaults.standard.string(forKey: "current") ?? "data"
-        let profile = Folder.documents.appendingPathComponent("\(current).sqlite3").path
-        var asked: Record = ["speak": Locale.preferredLanguages.first ?? "", "profile": profile]
+    static func load() { take((try? Rust.call("", asked(UserDefaults.standard.string(forKey: "current") ?? "data"))) ?? [:]) }
+
+    static func heard(_ profile: String) async -> Record { (try? await Rust.later("", asked(profile))) ?? [:] }
+
+    private static func asked(_ profile: String) -> Record {
+        let path = Folder.documents.appendingPathComponent("\(profile).sqlite3").path
+        var asked: Record = ["speak": Locale.preferredLanguages.first ?? "", "profile": path]
         if !chosen.isEmpty { asked["chosen"] = chosen }
-        let said = (try? Rust.call("", asked)) ?? [:]
+        return asked
+    }
+
+    static func take(_ said: Record) {
         english = said.map("words")
         lang = said.text("lang")
         languages = said.rows("languages")

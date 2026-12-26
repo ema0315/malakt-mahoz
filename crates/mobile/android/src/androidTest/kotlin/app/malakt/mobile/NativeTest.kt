@@ -2221,6 +2221,17 @@ open class NativeTest : Screens() {
         ui.onNodeWithTag("key:${key.text("id")}").assertTextContains("x4jm8w")
     }
 
+    @Test fun twoPressesIssueOneAccessKey() {
+        open("AccessKeys", "key-add")
+        val press = ui.onNodeWithTag("key-add").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        on {
+            press()
+            press()
+        }
+        until { shown("key-name-input") }
+        assertEquals(1, ask(native("access", "command" to "list")).rows("keys").size)
+    }
+
     @Test fun aRuleWithoutAKeyIsAddedAndRemoved() {
         fun kept(kind: String) = ask(native("access", "command" to "list")).rows(kind)
         val rules = kept("rules").map { it.text("id") }
@@ -2660,6 +2671,16 @@ open class NativeTest : Screens() {
         until { m.shell.length() > 0 }
         until { m.window.back.none { it.id == space } }
         assertEquals(Place("timer"), m.window.place)
+    }
+
+    @Test fun twoPressesAddOneProfile() {
+        val before = m.profiles.keys().asSequence().toSet()
+        on {
+            addProfile("c7wq2n")
+            addProfile("c7wq2n")
+        }
+        until { m.profiles.text(m.profile) == "c7wq2n" && m.shell.length() > 0 }
+        assertEquals(setOf(m.profile), m.profiles.keys().asSequence().toSet() - before)
     }
 
     @Test fun oneUnlockOpensEveryProfile() {

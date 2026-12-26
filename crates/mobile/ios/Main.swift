@@ -47,6 +47,7 @@ final class WorkScreen: UIWindow {
     override func sendEvent(_ event: UIEvent) {
         super.sendEvent(event)
         if event.type == .presses || event.allTouches?.contains(where: { $0.phase == .began }) == true { m?.resetTimer() }
+        Keyboard.touch()
     }
 
     override func accessibilityPerformEscape() -> Bool {
@@ -84,6 +85,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) {
         NotificationCenter.default.post(name: deviceStyleChanged, object: nil)
         m.resumed()
+        if let window { Keyboard.warm(window) { [m] in !m.locked } }
         pulse?.cancel()
         pulse = Task { [m] in
             while !Task.isCancelled {
