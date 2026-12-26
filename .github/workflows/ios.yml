@@ -35,7 +35,7 @@ on:
       simulators:
         description: 同時に使うシミュレーターの数（1〜5）
         type: string
-        default: '1'
+        default: '2'
 
 permissions:
   contents: read
@@ -79,7 +79,7 @@ jobs:
     env:
       MALAKT_ONLY: ${{ inputs.only }}
       MALAKT_TIMES: ${{ inputs.times }}
-      MALAKT_SIMULATORS: ${{ inputs.simulators || '1' }}
+      MALAKT_SIMULATORS: ${{ inputs.simulators || '2' }}
     steps:
       - name: main では選んだテストだけを動かさない
         if: inputs.only && github.ref == 'refs/heads/main'
