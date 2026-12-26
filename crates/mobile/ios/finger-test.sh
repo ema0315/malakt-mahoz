@@ -36,6 +36,7 @@ software_keyboard
 xcrun simctl bootstatus "$device" -b
 xcrun simctl ui "$device" appearance light
 xcrun simctl uninstall "$device" "$app" || true
+xcrun simctl keychain "$device" reset
 xcrun simctl install "$device" "target/ios-simulator/$built"
 calm 90
 stage "Move the fingers: ${*:2}"
