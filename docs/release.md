@@ -36,4 +36,4 @@ CI・Mobile・iPhone のどれかが main で通ると `.github/workflows/releas
 | `malakt-mahoz-v<番号>-ios-arm64.ipa` | iPhone。未署名なので、入れる前に署名します |
 | `SHA256SUMS` | 全部のファイルのハッシュ |
 
-IPA は GitHub の `xcode-27` のランナーでビルドし、`scripts/ipa.sh` でまとめます。
+IPA は GitHub の `xcode-27` のランナーでビルドし、`scripts/ipa.sh` でまとめます。ビルドが失敗したときは、ログにエラーを出して IPA なしで公開します。

@@ -112,9 +112,12 @@ jobs:
   publish:
     name: 公開する
     needs: [check, build, iphone]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - if: needs.iphone.result != 'success'
+        run: echo "::error::iPhone の IPA をビルドできなかったので、IPA なしで公開します。"
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:

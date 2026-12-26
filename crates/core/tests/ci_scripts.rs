@@ -249,13 +249,17 @@ fn the_phone_app_is_released_as_an_ipa_that_can_be_signed_later() {
 }
 
 #[test]
-fn a_release_waits_for_the_phone_app() {
+fn a_release_waits_for_the_phone_app_and_goes_out_without_it_when_it_fails() {
     let workflow = checked_out(script("../.github/workflows/release.yml"));
     let (_, job) = workflow.split_once("\n  iphone:\n").unwrap();
     let (job, publish) = job.split_once("\n  publish:\n").unwrap();
     assert!(job.contains("      MALAKT_VERSION: ${{ needs.check.outputs.version }}\n"));
     assert!(job.contains("scripts/ipa.sh"));
-    assert!(publish.contains("    needs: [check, build, iphone]\n"));
+    assert!(publish.contains(
+        "    needs: [check, build, iphone]\n    if: ${{ !cancelled() && needs.build.result == 'success' }}\n"
+    ));
+    assert!(publish
+        .contains("      - if: needs.iphone.result != 'success'\n        run: echo \"::error::"));
 }
 
 const PHONE_PATHS: &str = "on:\n  push:\n    paths:\n      - crates/mobile/**\n      - Cargo.lock\n  workflow_dispatch:\n";
