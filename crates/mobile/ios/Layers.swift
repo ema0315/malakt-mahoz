@@ -335,14 +335,13 @@ private struct Show: View {
     var body: some View {
         ZStack {
             if layer.scrim { C.overlay.opacity(layer.shown ? 1 : 0).ignoresSafeArea() }
-            Touch(tag: "scrim", tapOnly: true) { _ in
+            Touch(tag: "scrim", enabled: layer.shown, tapOnly: true) { _ in
                 if !(layer is MenuLayer) { dismissKeyboard() }
                 layers.leave(layer)
             }
             .ignoresSafeArea()
             .accessibilityHidden(true)
             inside.environment(\.arrival, layer.arrival)
-            if !layer.shown { Touch { _ in }.ignoresSafeArea().accessibilityHidden(true).transition(.identity) }
         }
         .allowsHitTesting(!layer.leaving)
         .onAppear {

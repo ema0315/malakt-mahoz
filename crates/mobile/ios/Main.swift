@@ -29,10 +29,25 @@ final class WorkScreen: UIWindow {
     weak var m: Mobile?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let found = super.hitTest(point, with: event)
+        let first = super.hitTest(point, with: event)
+        let found = first?.accessibilityIdentifier == "scrim" ? drawn(self, point) ?? first : first
         guard event != nil, let found, !writes(found) else { return found }
         if let text = super.hitTest(point, with: nil), writes(text) { return text }
         return found
+    }
+
+    private func drawn(_ view: UIView, _ point: CGPoint) -> UIView? {
+        guard !view.isHidden, view.alpha > 0.01 else { return nil }
+        let inside = view.bounds.contains(view.convert(point, from: self))
+        if view.clipsToBounds && !inside { return nil }
+        for part in view.subviews.reversed() {
+            if let found = drawn(part, point) { return found }
+        }
+        guard inside, view.isUserInteractionEnabled, view is TouchView || view is UIScrollView || view is UIControl || view is FocusArea || view is FocusField else { return nil }
+        #if NAVIGATION_TEST
+        if view.accessibilityIdentifier != "scrim" { print("Drawn over the scrim: \(type(of: view)) \(view.accessibilityIdentifier ?? "")") }
+        #endif
+        return view
     }
 
     private func writes(_ view: UIView) -> Bool {

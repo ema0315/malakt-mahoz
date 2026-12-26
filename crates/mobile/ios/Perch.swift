@@ -27,6 +27,7 @@ enum Glide {
     private var watch: NSKeyValueObservation?
     private var rest: Task<Void, Never>?
     private(set) var lifts = 0
+    private(set) var touches = 0
     private var link: CADisplayLink?
     private var ticked: CFTimeInterval = 0
     private var calm: CFTimeInterval = 0
@@ -127,6 +128,8 @@ enum Glide {
 
     var gliding: Bool { link != nil && !returning }
 
+    var nearEnd: Bool { page.map { left($0) <= rem(8) } ?? false }
+
     var pulled: Bool {
         guard let page, fromEnd else { return false }
         return page.isTracking || page.isDecelerating || Date().timeIntervalSince(released) < 0.3
@@ -167,6 +170,7 @@ enum Glide {
         guard let page else { return }
         switch pan.state {
         case .began:
+            touches += 1
             fromEnd = gliding || left(page) <= s(6)
             halt()
         case .ended, .cancelled, .failed: released = Date()
