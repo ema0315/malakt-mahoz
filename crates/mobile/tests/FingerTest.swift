@@ -38,16 +38,23 @@ final class FingerTest: XCTestCase {
 
     @MainActor private static var met = false
 
-    @MainActor private func launch() {
-        app.launch()
-        guard !Self.met else { return }
+    @MainActor private func meet() -> Bool {
         Self.met = true
-        guard thing("ai-promo-never").waitForExistence(timeout: 40) else { return }
+        guard thing("ai-promo-never").waitForExistence(timeout: 40) else { return false }
         touch("ai-promo-never")
         wait("closed promo") { !thing("ai-promo-cancel").exists }
-        guard thing("first-look-done").waitForExistence(timeout: 10) else { return }
+        return thing("first-look-done").waitForExistence(timeout: 10)
+    }
+
+    @MainActor private func start() {
         touch("first-look-done")
         wait("closed first look") { !thing("first-look-done").exists }
+    }
+
+    @MainActor private func launch() {
+        app.launch()
+        guard !Self.met, meet() else { return }
+        start()
     }
 
     @MainActor private func choose(_ name: String) {
@@ -100,6 +107,27 @@ final class FingerTest: XCTestCase {
             }
         }
         wait("no dock over the keyboard") { !dock.exists || !dock.isHittable }
+    }
+
+    @MainActor
+    func testFirstLookRollsToTheLastThemeAboveTheStart() {
+        continueAfterFailure = true
+        app.launch()
+        guard wait("first look of a new app", 1, { meet() }) else { return }
+        let done = thing("first-look-done")
+        let last = thing("theme:editor-light")
+        wait("themes") { thing("theme:standard").exists && done.isHittable }
+        let stood = done.frame
+        XCTAssertFalse(last.exists && last.frame.maxY <= stood.minY, "nothing to roll in the first look")
+        for _ in 0..<6 where !(last.exists && last.frame.maxY <= stood.minY) {
+            let from = done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -60))
+            from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -200)), withVelocity: .default, thenHoldForDuration: 0)
+            XCTAssert(done.isHittable, "start out of reach while the themes roll")
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        wait("last theme above the start") { last.exists && last.isHittable && last.frame.maxY <= stood.minY }
+        XCTAssertEqual(done.frame.minY, stood.minY, accuracy: 1, "start moved with the themes")
+        start()
     }
 
     @MainActor
