@@ -233,11 +233,11 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
             val found = chips.indexOfFirst { it.text("emoji") == emoji }
             val chip = chips.getOrNull(found)
             when {
-                chip == null -> chips.add(json("emoji" to emoji, "mine" to true, "both" to false, "who" to "あなた"))
+                chip == null -> chips.add(json("emoji" to emoji, "mine" to true, "both" to false, "who" to tr("あなた")))
                 chip.optBoolean("mine") && !chip.optBoolean("both") -> chips.removeAt(found)
                 else -> {
                     val mine = !chip.optBoolean("mine")
-                    chips[found] = chip.with("mine" to mine, "both" to mine, "who" to if (mine) "あなたと $name" else name)
+                    chips[found] = chip.with("mine" to mine, "both" to mine, "who" to if (mine) tr("あなたと {name}", "name" to name) else name)
                 }
             }
             row.with("reactions" to chips)
@@ -360,7 +360,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         val target = m.profile
         start({
             if (target != m.profile || m.locked) {
-                try { m.drafts.restore(target, draft, message) } catch (_: Exception) { m.fail("書きかけの文を残せませんでした") }
+                try { m.drafts.restore(target, draft, message) } catch (_: Exception) { m.fail(tr("書きかけの文を残せませんでした")) }
             } else {
                 about = (about + kept).distinctBy { it.text("url") }
                 putBack(listOf(text))
@@ -386,7 +386,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         if (left.isEmpty()) return
         hold(waiting.flatMap { it.files })
         if (target != m.profile || m.locked) {
-            try { m.drafts.restore(target, draft, left.joinToString("\n")) } catch (_: Exception) { m.fail("書きかけの文を残せませんでした") }
+            try { m.drafts.restore(target, draft, left.joinToString("\n")) } catch (_: Exception) { m.fail(tr("書きかけの文を残せませんでした")) }
         } else putBack(left)
     }
 
@@ -530,7 +530,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
 
     private fun asking(): Map<String, String> {
         val served = served()
-        return fields(served, served.config ?: error("${served.name} の接続を設定してください"))
+        return fields(served, served.config ?: error(tr("{name} の接続を設定してください", "name" to served.name)))
     }
 
     private suspend fun ask(original: JSONObject, target: String): JSONObject {
@@ -706,7 +706,7 @@ fun Mobile.carry(link: String, own: String) {
     run { talk.hold(read(screen("carried", "text" to link))) }
 }
 
-fun Mobile.deleteChat(row: JSONObject) = layers.confirm("会話を消す", "「${row.text("title")}」を消します。元に戻せません。", "消す") {
+fun Mobile.deleteChat(row: JSONObject) = layers.confirm(tr("会話を消す"), tr("「{title}」を消します。元に戻せません。", "title" to row.text("title")), tr("消す", "chat")) {
     run {
         val id = row.text("id")
         val bot = row.obj("bot").text("id")

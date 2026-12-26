@@ -80,7 +80,7 @@ private fun Mobile.mind(config: Connection): Mindset? =
 
 private fun Mobile.servedByPc(key: String): Served {
     val mind = minds[key] ?: Mindset()
-    val row = if (mind.known) mind.said.obj("service") else json("id" to "", "kind" to "pc", "name" to if (mind.fault.isEmpty()) "読み込み中" else "読めません")
+    val row = if (mind.known) mind.said.obj("service") else json("id" to "", "kind" to "pc", "name" to if (mind.fault.isEmpty()) tr("読み込み中") else tr("読めません"))
     val model = mind.said.text("model")
     return Served(row, Connection(ON_PC + key, model, provider = row.text("id")), mind.known, model, mind.said.text("effort"))
 }
@@ -193,22 +193,22 @@ private fun nameOf(knob: JSONObject, value: String) = knob.rows("choices").first
 fun Mobile.tuned(served: Served): String? {
     val (depths, knobs) = depths(served) to knobs(served)
     if (depths.isEmpty() && knobs.isEmpty()) return null
-    val depth = if (depths.isEmpty()) "" else depths.firstOrNull { it.first == served.effort }?.second ?: "標準"
+    val depth = if (depths.isEmpty()) "" else depths.firstOrNull { it.first == served.effort }?.second ?: tr("標準")
     val turned = knobs.map { knob ->
         val chosen = nameOf(knob, knob.text("value"))
         val told = if (knob.optBoolean("switch")) chosen?.optBoolean("on") == true else knob.isNull("usual") || knob.text("usual") != knob.text("value")
         if (told) chosen?.text("name").orEmpty() else ""
     }
-    return (listOf(depth) + turned).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "標準" }
+    return (listOf(depth) + turned).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { tr("標準") }
 }
 
-fun Mobile.tunedTip(served: Served) = if (knobs(served).isEmpty()) "考える深さ" else "モデルの設定"
+fun Mobile.tunedTip(served: Served) = if (knobs(served).isEmpty()) tr("考える深さ") else tr("モデルの設定")
 
 fun Mobile.tuning(served: Served, seat: Seat): List<Choice> {
     val (depths, knobs) = depths(served) to knobs(served)
     val (switches, menus) = knobs.partition { it.optBoolean("switch") }
     return buildList {
-        if (depths.isNotEmpty() && knobs.isNotEmpty()) add(Choice("考える深さ", kind = "heading"))
+        if (depths.isNotEmpty() && knobs.isNotEmpty()) add(Choice(tr("考える深さ"), kind = "heading"))
         for ((id, label) in depths) add(Choice(label, checked = id == served.effort) { seat.effort(id) })
         for (knob in menus) {
             if (isNotEmpty()) add(Choice(kind = "line"))
@@ -287,11 +287,11 @@ fun Mobile.models(config: Connection): List<JSONObject> {
 
 fun Mobile.modelName(config: Connection, model: String): String {
     val mind = mind(config)
-    if (mind != null && !mind.known) return if (mind.fault.isEmpty()) "読み込み中" else "読めません"
+    if (mind != null && !mind.known) return if (mind.fault.isEmpty()) tr("読み込み中") else tr("読めません")
     if (mind != null && mind.said.text("model") == model) return mind.said.text("modelName")
     return when (model) {
-        "" -> "未選択"
-        "default" -> listed(config)?.current?.takeIf { it.isNotEmpty() && it != "default" }?.let { modelName(config, it) } ?: "標準のモデル"
+        "" -> tr("未選択")
+        "default" -> listed(config)?.current?.takeIf { it.isNotEmpty() && it != "default" }?.let { modelName(config, it) } ?: tr("標準のモデル")
         else -> models(config).firstOrNull { it.text("id") == model }?.text("name") ?: model
     }
 }
