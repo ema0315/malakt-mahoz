@@ -17,7 +17,7 @@ AI bot に添える	Attach to AI bot
 メインのウィンドウ	Main window
 右に分割（Ctrl+B → v）	Split right (Ctrl+B → v)
 v{version} に更新して再起動	Update to v{version} and restart
-自分の担当だけ	Assigned to me only
+自分の担当だけ	Mine only
 自分が担当の、期限が近いタスクはありません。	No tasks assigned to you are due soon.
 期限が近いタスクはありません。	No tasks due soon.
 {code}（{role}）	{code} ({role})

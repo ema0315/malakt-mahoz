@@ -105,13 +105,13 @@ extension Mobile {
 
     private func stopLook(_ stop: Stop) -> StopLook? {
         switch stop {
-        case .tasks: return StopLook(stop: stop, name: tr("タスク"), icon: "list-todo")
+        case .tasks: return StopLook(stop: stop, name: tr("タスク", of: "page"), icon: "list-todo")
         case .bots: return StopLook(stop: stop, name: "bot", icon: "bot")
         case .notices: return StopLook(stop: stop, name: tr("通知"), icon: "bell")
-        case .artifacts: return StopLook(stop: stop, name: tr("アーティファクト"), icon: "panels-top-left")
+        case .artifacts: return StopLook(stop: stop, name: tr("アーティファクト", of: "page"), icon: "panels-top-left")
         case .drafts: return drafts.left.isEmpty ? nil : StopLook(stop: stop, name: tr("書きかけ"), icon: "pen")
         case .opener: return StopLook(stop: stop, name: tr("新しいウィンドウ"), icon: "plus")
-        case .more: return StopLook(stop: stop, name: tr("その他"), icon: "ellipsis")
+        case .more: return StopLook(stop: stop, name: tr("その他", of: "dock"), icon: "ellipsis")
         case let .place(place):
             if place.kind == "artifact" {
                 let title = windows.first { $0.place == place && !$0.title.isEmpty }?.title ?? stopNames[place.id] ?? tr("アーティファクト")

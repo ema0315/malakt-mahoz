@@ -6,7 +6,7 @@ private func version(_ id: String) -> Any? { id.isEmpty ? nil : Int(id).map { $0
 
 extension Mobile {
     func artifacts() {
-        layers.dialog(tr("アーティファクト"), width: u(560)) { [self] layer in Shelf(m: self, layer: layer) }
+        layers.dialog(tr("アーティファクト", of: "page"), width: u(560)) { [self] layer in Shelf(m: self, layer: layer) }
     }
 
     func editArtifact(_ id: String, fresh: Bool = false, listed: Bool = false) {
