@@ -6,6 +6,7 @@ use malakt_core::{
     glyph::{self, Category, WORKSPACE_ICONS},
     palette, time_of, view, Id, Store, WORKSPACE_COLORS,
 };
+use malakt_words::{say, tell};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -25,7 +26,7 @@ fn hint_look(hint: Hint) -> Value {
     match hint {
         Hint::Empty(text) => json!({"text":text,"tone":"muted"}),
         Hint::Ok(parts) => json!({"text":parts.join(" "),"tone":""}),
-        Hint::Invalid => json!({"text":"解釈できません","tone":"danger"}),
+        Hint::Invalid => json!({"text":say!("解釈できません"),"tone":"danger"}),
     }
 }
 
@@ -103,7 +104,7 @@ pub fn days(s: &Store, ask: Days) -> Result<Value> {
     let holidays: Vec<Value> = calendar::month_holidays(year, month)
         .into_iter()
         .map(|(day, name)| {
-            json!({"day":format!("{}日({})", calendar::day_of(day), WEEKDAYS[calendar::weekday(day)]),"name":name})
+            json!({"day":say!("{day}日({weekday})", day = calendar::day_of(day), weekday = tell(WEEKDAYS[calendar::weekday(day)])),"name":name})
         })
         .collect();
     let day = value.as_deref().map(date_of);
@@ -116,13 +117,13 @@ pub fn days(s: &Store, ask: Days) -> Result<Value> {
             })
         })
         .collect();
-    times.push(json!({"name":"終日","on":day.is_some() && time.is_none(),"value":day}));
+    times.push(json!({"name":say!("終日"),"on":day.is_some() && time.is_none(),"value":day}));
     let mut legend = Vec::new();
     if base.is_some() {
-        legend.push(json!({"name":"基準日","kind":"base"}));
+        legend.push(json!({"name":say!("基準日"),"kind":"base"}));
     }
     if other.is_some() {
-        legend.push(json!({"name":"開始日〜期限","kind":"band"}));
+        legend.push(json!({"name":say!("開始日〜期限"),"kind":"band"}));
     }
     Ok(json!({
         "value":value,
@@ -143,8 +144,8 @@ pub fn days(s: &Store, ask: Days) -> Result<Value> {
                 "name":calendar::month_title(y, m),"value":key((y, m)),"on":(y, m) == (year, month)
             }))
             .collect::<Vec<_>>(),
-        "weekdays":WEEKDAYS,"days":grid,
-        "holidays":holidays,"noHoliday":"この月の祝日はありません",
+        "weekdays":WEEKDAYS.map(tell),"days":grid,
+        "holidays":holidays,"noHoliday":say!("この月の祝日はありません"),
         "legend":legend,"times":times
     }))
 }
@@ -163,9 +164,9 @@ pub fn estimate(text: &str) -> Value {
         _ => None,
     };
     let hint = match &reading {
-        Reading::Empty => json!({"text":"未設定","tone":"muted"}),
+        Reading::Empty => json!({"text":say!("未設定"),"tone":"muted"}),
         Reading::Value(e) => json!({"text":e.label(),"tone":""}),
-        Reading::Unreadable => json!({"text":"解釈できません","tone":"danger"}),
+        Reading::Unreadable => json!({"text":say!("解釈できません"),"tone":"danger"}),
     };
     let nudged = |unit: Unit, step: i32| {
         current

@@ -9,6 +9,7 @@ use malakt_plugins::{
     column_values, field_markdown, permit, tool_result, Found, OfferedTool, Plugins, ShelfChange,
     State, EXPORT_COLUMN, EXPORT_FIELD, EXPORT_TOOL,
 };
+use malakt_words::{say, tell};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -46,7 +47,7 @@ fn run(s: &mut Store, plugin: &Found, export: &str, input: Value) -> Result<Valu
 fn read(mut file: impl Read, max: u64) -> Result<Vec<u8>> {
     let mut data = vec![];
     file.by_ref().take(max + 1).read_to_end(&mut data)?;
-    ensure!(data.len() as u64 <= max, "ファイルが大きすぎます");
+    ensure!(data.len() as u64 <= max, say!("ファイルが大きすぎます"));
     Ok(data)
 }
 
@@ -59,17 +60,17 @@ fn selected_file(root: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
     for part in name.trim_start_matches("./").split('/') {
         ensure!(
             !matches!(part, "" | "." | "..") && !part.contains(['\\', ':']),
-            "フォルダー内のファイルを指定してください"
+            say!("フォルダー内のファイルを指定してください")
         );
         file.push(part);
         ensure!(
             !file.symlink_metadata()?.is_symlink(),
-            "リンクを経由したファイルは使えません"
+            say!("リンクを経由したファイルは使えません")
         );
     }
     ensure!(
         file.is_file() && file.canonicalize()?.starts_with(root.canonicalize()?),
-        "選んだフォルダー内のファイルが必要です"
+        say!("選んだフォルダー内のファイルが必要です")
     );
     read(fs::File::open(file)?, limit)
 }
@@ -88,7 +89,10 @@ pub fn from_folder(root: &Path) -> Result<Vec<u8>> {
         out.write_all(&selected_file(root, &name, MAX)?)?;
     }
     let data = out.finish()?.into_inner();
-    ensure!(data.len() as u64 <= MAX, "フォルダーの容量が大きすぎます");
+    ensure!(
+        data.len() as u64 <= MAX,
+        say!("フォルダーの容量が大きすぎます")
+    );
     Ok(data)
 }
 
@@ -114,11 +118,11 @@ pub fn packs(s: &Store) -> Result<Vec<(Manifest, Assets)>> {
 
 fn package(data: &[u8]) -> Result<(Manifest, Files)> {
     let mut zip = zip::ZipArchive::new(Cursor::new(data))?;
-    ensure!(zip.len() <= 256, "ファイル数が多すぎます");
+    ensure!(zip.len() <= 256, say!("ファイル数が多すぎます"));
     let entry = zip
         .file_names()
         .find(|name| *name == FILE || name.ends_with("/plugin.toml"))
-        .context("plugin.toml がありません")?
+        .context(say!("plugin.toml がありません"))?
         .to_string();
     let toml = read(zip.by_name(&entry)?, 128 * 1024)?;
     let manifest = parse(&toml)?;
@@ -128,12 +132,12 @@ fn package(data: &[u8]) -> Result<(Manifest, Files)> {
         let name = part.trim_start_matches("./").to_owned();
         ensure!(
             !name.contains(['\\', ':']) && name.split('/').all(|p| !matches!(p, "" | "." | "..")),
-            "フォルダー内のファイルを指定してください"
+            say!("フォルダー内のファイルを指定してください")
         );
         let data = read(zip.by_name(&format!("{root}{part}"))?, MAX)?;
         ensure!(
             manifest.is_pack() || data.starts_with(b"\0asm"),
-            "Wasm ファイルを確認してください"
+            say!("Wasm ファイルを確認してください")
         );
         files.push((name, data));
     }
@@ -179,7 +183,7 @@ fn move_values(s: &mut Store, old: &str, id: &str) -> Result<()> {
 
 fn unpack(s: &mut Store, path: &Path) -> Result<()> {
     let old = path.file_stem().and_then(|name| name.to_str());
-    let old = old.context("ファイル名を読めません")?;
+    let old = old.context(say!("ファイル名を読めません"))?;
     let grant = path.with_extension("enabled");
     let bundled = old == malakt_plugins::discover::BUNDLED;
     let id = if bundled {
@@ -193,7 +197,7 @@ fn unpack(s: &mut Store, path: &Path) -> Result<()> {
         let data = read(fs::File::open(path)?, MAX)?;
         ensure!(
             malakt_core::attachment::hash_of(&data) == old,
-            "入れたあとに中身が変わっています"
+            say!("入れたあとに中身が変わっています")
         );
         let (manifest, files) = package(&data)?;
         let id = manifest.id;
@@ -206,7 +210,9 @@ fn unpack(s: &mut Store, path: &Path) -> Result<()> {
     move_values(s, old, &id)?;
     if grant.is_file() {
         let now = plugins(s)?;
-        let hash = now.plugin(&id).context("プラグインが見つかりません")?;
+        let hash = now
+            .plugin(&id)
+            .context(say!("プラグインが見つかりません"))?;
         let hash = hash.hash.clone();
         change(s, ShelfChange::Enable { hash })?;
         fs::rename(&grant, grant.with_extension("enabled.moved"))?;
@@ -263,7 +269,7 @@ fn describe(s: &Store, plugins: &Plugins, plugin: &Found) -> Result<Value> {
     }
     let fields=m.settings.iter().map(|f|json!({"id":f.id,"name":f.title,"toggle":f.kind==manifest::SettingKind::Toggle,"options":f.options,"value":values[&f.id]})).collect::<Vec<_>>();
     Ok(json!({"id":plugin.hash,"enabled":state==State::On,
-    "changed":(state==State::Changed).then_some(CHANGED),"name":m.name,"version":m.version,"folder":m.id,"description":m.description,
+    "changed":(state==State::Changed).then_some(tell(CHANGED)),"name":m.name,"version":m.version,"folder":m.id,"description":m.description,
     "permissions":m.permissions.iter().map(|p|p.label()).collect::<Vec<_>>(),"commands":commands,"fields":fields,"settings":values}))
 }
 
@@ -272,7 +278,7 @@ fn checked(s: &Store, plugin: &Found, v: &Values) -> Result<Value> {
     if let Some(old) = v.get("original") {
         ensure!(
             values(s, plugin).map_err(Error::msg)? == serde_json::from_str::<Value>(old)?,
-            "設定が変わりました。開き直してください"
+            say!("設定が変わりました。開き直してください")
         );
     }
     for f in &plugin.manifest.settings {
@@ -305,7 +311,7 @@ pub fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
         "add_folder" | "remove_folder" | "default_folder" => {
             ensure!(
                 ties().is_some(),
-                "この操作はできません。アプリを更新してください"
+                say!("この操作はできません。アプリを更新してください")
             );
             let path = PathBuf::from(get("path"));
             change(
@@ -343,10 +349,10 @@ pub fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                 let target = get("target");
                 let c = details["commands"]
                     .as_array()
-                    .context("コマンドがありません")?
+                    .context(say!("コマンドがありません"))?
                     .iter()
                     .find(|c| c["id"] == id && c["export"] == export)
-                    .context("操作が見つかりません")?;
+                    .context(say!("操作が見つかりません"))?;
                 let mut input = json!({"settings":details["settings"]});
                 input[export] = json!(id);
                 if export == "tool" && !get("args").trim().is_empty() {
@@ -372,7 +378,7 @@ pub fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                 };
             }
         }
-        _ => bail!("この操作はできません。アプリを更新してください"),
+        _ => bail!(say!("この操作はできません。アプリを更新してください")),
     }
     let now = plugins(s)?;
     let folders = match ties() {
@@ -391,7 +397,7 @@ pub fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
         let left = folder(s).map(|dir| zips(&dir)).unwrap_or_default();
         problems.extend(
             left.iter()
-                .map(|zip| format!("{} を読み込めません", zip.display())),
+                .map(|zip| say!("{path} を読み込めません", path = zip.display())),
         );
     }
     let packages = now.found.plugins.iter();
@@ -443,8 +449,11 @@ pub fn columns(s: &mut Store, rows: &mut [Value]) -> Result<Vec<String>> {
                 Ok(cells) => cells,
                 Err(error) => {
                     let title = &field.title;
-                    faults.push(format!(
-                        "プラグイン「{name}」の列「{title}」を作れませんでした: {error}"
+                    faults.push(say!(
+                        "プラグイン「{name}」の列「{title}」を作れませんでした: {error}",
+                        name,
+                        title,
+                        error
                     ));
                     continue;
                 }
@@ -503,8 +512,11 @@ pub fn details(s: &mut Store, kind: &str, id: &str) -> Result<Value> {
                     Ok(markdown) if markdown.is_empty() => continue,
                     Ok(markdown) => json!({"id":part.id,"name":part.title,"markdown":markdown}),
                     Err(error) => {
-                        let fault =
-                            format!("プラグイン「{}」の欄を作れませんでした: {error}", m.name);
+                        let fault = say!(
+                            "プラグイン「{name}」の欄を作れませんでした: {error}",
+                            name = m.name,
+                            error
+                        );
                         json!({"id":part.id,"name":part.title,"markdown":"","fault":fault})
                     }
                 };
@@ -544,10 +556,10 @@ pub fn invoke(s: &mut Store, name: &str, args: &Value, read_only: bool) -> Resul
     let now = plugins(s)?;
     let (plugin, tool) = now
         .tool(name)
-        .with_context(|| format!("{name} というツールはありません"))?;
+        .with_context(|| say!("{name} というツールはありません", name))?;
     now.approved_hash(plugin).map_err(Error::msg)?;
     let write = plugin.manifest.allows(Permission::Write);
-    ensure!(!read_only || !write, "読み取り専用です");
+    ensure!(!read_only || !write, say!("読み取り専用です"));
     let settings = values(s, plugin).map_err(Error::msg)?;
     let input = json!({"tool":tool,"args":args,"settings":settings});
     let run = |s: &mut Store| run(s, plugin, EXPORT_TOOL, input);
@@ -563,10 +575,12 @@ pub fn tool_label(s: &Store, name: &str) -> Option<String> {
 }
 
 fn chosen<'a>(plugins: &'a Plugins, args: &Value) -> Result<&'a Found> {
-    let id = args["plugin_id"].as_str().context("plugin_id が必要です")?;
+    let id = args["plugin_id"]
+        .as_str()
+        .context(say!("plugin_id が必要です"))?;
     plugins
         .plugin(id)
-        .with_context(|| format!("プラグイン {id} が見つかりません"))
+        .with_context(|| say!("プラグイン {id} が見つかりません", id))
 }
 
 pub fn listed(s: &Store) -> Result<Value> {
@@ -585,16 +599,16 @@ pub fn command(s: &mut Store, args: &Value) -> Result<Value> {
     let plugin = chosen(&now, args)?;
     let id = args["command_id"]
         .as_str()
-        .context("command_id が必要です")?;
+        .context(say!("command_id が必要です"))?;
     let mut commands = plugin.manifest.commands.iter();
     let found = commands.find(|c| c.id == id);
-    let on = match found.context("操作が見つかりません")?.on {
+    let on = match found.context(say!("操作が見つかりません"))?.on {
         manifest::Place::Task => "task_id",
         manifest::Place::Workspace => "workspace_id",
     };
     let target = args[on]
         .as_str()
-        .with_context(|| format!("{on} が必要です"))?;
+        .with_context(|| say!("{key} が必要です", key = on))?;
     let values = [
         ("id", &*plugin.hash),
         ("command", id),
@@ -609,7 +623,7 @@ pub fn command(s: &mut Store, args: &Value) -> Result<Value> {
 pub fn switch(s: &mut Store, args: &Value) -> Result<Value> {
     let on = args["enabled"]
         .as_bool()
-        .context("enabled（true か false）が必要です")?;
+        .context(say!("enabled（true か false）が必要です"))?;
     let hash = chosen(&plugins(s)?, args)?.hash.clone();
     if on {
         return Ok(json!({"approval_shown":true,"go":{"go":"approve_plugin","id":hash}}));
@@ -623,11 +637,14 @@ pub fn set(s: &mut Store, args: &Value) -> Result<Value> {
     let plugin = chosen(&now, args)?;
     let id = args["setting_id"]
         .as_str()
-        .context("setting_id が必要です")?;
+        .context(say!("setting_id が必要です"))?;
     let mut fields = plugin.manifest.settings.iter();
     let field = fields.find(|f| f.id == id);
-    let field = field.with_context(|| format!("設定の項目 {id} はありません"))?;
-    let mut value = args.get("value").cloned().context("value が必要です")?;
+    let field = field.with_context(|| say!("設定の項目 {id} はありません", id))?;
+    let mut value = args
+        .get("value")
+        .cloned()
+        .context(say!("value が必要です"))?;
     if field.kind == manifest::SettingKind::Toggle {
         value = match value.as_str() {
             Some("true") => json!(true),

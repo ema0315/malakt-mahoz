@@ -8,6 +8,7 @@ use malakt_core::{
     view::{self, Writing},
     Comment, Status, Task,
 };
+use malakt_words::{say, tell};
 use serde_json::{json, Value};
 
 use super::{person_face, prose, status_look, Ctx};
@@ -33,7 +34,7 @@ pub fn onto(ctx: &Ctx<'_>, task: &Task, comments: &[Comment], sheet: &mut Value)
         .map(shown)
         .collect::<Vec<_>>());
     sheet["commentsText"] = json!(if unresolved > 0 {
-        format!("（未解決のレビュー {unresolved} 件）")
+        say!("（未解決のレビュー {n} 件）", n = unresolved)
     } else {
         String::new()
     });
@@ -66,7 +67,7 @@ fn compose(ctx: &Ctx<'_>, task: &Task) -> Value {
     let both = |writing: fn() -> Writing| json!({"empty":buttons(writing, true),"text":buttons(writing, false)});
     let note = view::complete_note_text(task, ctx.me(), &|id| ctx.person_name(id));
     let notes: Vec<String> = if task.status.is_open() {
-        std::iter::once(view::REPORT_HINT.to_owned())
+        std::iter::once(tell(view::REPORT_HINT).to_owned())
             .chain(note)
             .collect()
     } else {
@@ -110,7 +111,7 @@ fn bubble(ctx: &Ctx<'_>, c: &Comment, grouped: bool) -> Value {
                 "id":task.id,"title":task.title,"status":status_look(task.status),
                 "workspace":ctx.space_name(task.workspace_id.as_deref())
             }),
-            Err(_) => json!({"title":"リンク先のタスクが見つかりません"}),
+            Err(_) => json!({"title":say!("リンク先のタスクが見つかりません")}),
         })
         .collect();
     json!({
@@ -251,7 +252,7 @@ pub fn history(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
         .rev()
         .map(|entry| {
             json!({
-                "name":if entry.created { "作成" } else { "更新" },
+                "name":if entry.created { say!("作成"; "history") } else { say!("更新"; "history") },
                 "time":view::format_datetime(entry.at),"who":ctx.who(&entry.actor),
                 "fields":history::field_changes(entry, ctx)
                     .iter()
@@ -261,8 +262,8 @@ pub fn history(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
         })
         .collect();
     Ok(json!({
-        "rows":rows,"empty":"変更履歴はまだありません。","same":"差分はありません。",
-        "older":history::misses_older(&entries).then_some("これより前の変更は記録されていません")
+        "rows":rows,"empty":say!("変更履歴はまだありません。"),"same":say!("差分はありません。"),
+        "older":history::misses_older(&entries).then_some(say!("これより前の変更は記録されていません"))
     }))
 }
 
@@ -312,7 +313,7 @@ pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
         .collect();
     Ok(json!({
         "rows":rows,"unread":ctx.s.unread_notice_count()?,"reports":reports,
-        "empty":"通知はまだありません。"
+        "empty":say!("通知はまだありません。")
     }))
 }
 
@@ -350,6 +351,6 @@ pub fn chats(ctx: &Ctx<'_>, q: &str) -> Result<Value> {
         .collect();
     Ok(json!({
         "bots":ctx.bots.iter().map(|b| ctx.bot_face(b)).collect::<Vec<_>>(),"rows":rows,
-        "empty":if none { "会話はまだありません" } else { "見つかりません" }
+        "empty":if none { say!("会話はまだありません") } else { say!("見つかりません") }
     }))
 }

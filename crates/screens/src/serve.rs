@@ -4,7 +4,7 @@ use std::sync::{mpsc, Arc};
 
 use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_core::{lock, snapshot::Sent, Store};
-use malakt_words::Lang;
+use malakt_words::{mark, say, tell, Lang};
 use serde_json::{json, Value};
 
 use crate::native::page_net::sends;
@@ -18,8 +18,8 @@ use malakt_link::host::Line;
 const FOLDERS_FRESH: std::time::Duration = std::time::Duration::from_secs(2);
 const SCENE_WIDTH: u32 = 960;
 const PIECE: usize = 4 * 1024 * 1024;
-const VIEW_ONLY: &str = "このプロファイルは閲覧のみです";
-const NOT_HERE: &str = "この操作は PC にありません";
+const VIEW_ONLY: &str = mark!("このプロファイルは閲覧のみです");
+const NOT_HERE: &str = mark!("この操作は PC にありません");
 
 impl Worker {
     fn read_skill_folders(&mut self) {
@@ -36,7 +36,7 @@ impl Worker {
         self.folders_read = Some(std::time::Instant::now());
     }
 }
-const LOST: &str = "ファイルをもう一度選んでください";
+const LOST: &str = mark!("ファイルをもう一度選んでください");
 
 const COPIED: &str = "copied-";
 
@@ -96,7 +96,7 @@ impl Serve {
         };
         if let Err(mpsc::SendError(job)) = to.send(Job { line, ask, edit }) {
             job.line
-                .answer(&job.ask, Err("PC で開けませんでした".into()));
+                .answer(&job.ask, Err(say!("PC で開けませんでした").into()));
         }
     }
 }
@@ -161,15 +161,17 @@ impl Worker {
             Some("call") => self.call(ask["ask"].clone(), edit),
             Some("copy") => self.copy(ask["have"].as_str().unwrap_or_default()),
             Some("scene") => self.scene(),
-            Some("put") if !edit => Err(VIEW_ONLY.into()),
+            Some("put") if !edit => Err(tell(VIEW_ONLY).into()),
             Some("put") => {
                 let data = ask["data"].as_str().unwrap_or_default();
-                let data = BASE64_STANDARD.decode(data).map_err(|_| LOST.to_owned())?;
+                let data = BASE64_STANDARD
+                    .decode(data)
+                    .map_err(|_| tell(LOST).to_owned())?;
                 self.files.entry(file.to_owned()).or_default().extend(data);
                 Ok(json!({}))
             }
             Some("get") => {
-                let held = self.files.get(file).ok_or(LOST)?;
+                let held = self.files.get(file).ok_or(tell(LOST))?;
                 let from = (ask["at"].as_u64().unwrap_or_default() as usize).min(held.len());
                 let to = (from + PIECE).min(held.len());
                 Ok(json!({"data": BASE64_STANDARD.encode(&held[from..to])}))
@@ -178,7 +180,7 @@ impl Worker {
                 self.files.remove(file);
                 Ok(json!({}))
             }
-            _ => Err(NOT_HERE.into()),
+            _ => Err(tell(NOT_HERE).into()),
         }
     }
 
@@ -197,7 +199,7 @@ impl Worker {
         let store = Store::open(&self.path).map_err(|e| e.to_string())?;
         let packed = store
             .snapshot(&mut self.sent)
-            .map_err(|e| format!("PC の写しを作れませんでした: {e}"))?;
+            .map_err(|e| say!("PC の写しを作れませんでした: {e}", e))?;
         let mut said = self.hold(packed);
         self.token = malakt_core::new_id();
         said["token"] = json!(self.token);
@@ -208,13 +210,13 @@ impl Worker {
         let store = Store::open(&self.path).map_err(|e| e.to_string())?;
         let scene = store.setting("scene").map_err(|e| e.to_string())?;
         let file = scene.as_deref().and_then(|s| s.strip_prefix(OWN_SCENE));
-        let photo = malakt_ai::picture::photo(Path::new(file.ok_or(LOST)?), SCENE_WIDTH)?;
+        let photo = malakt_ai::picture::photo(Path::new(file.ok_or(tell(LOST))?), SCENE_WIDTH)?;
         Ok(self.hold(photo))
     }
 
     fn keep_scene(&mut self, file: &Value) -> Result<Value, String> {
         let id = file["id"].as_str().unwrap_or_default();
-        let data = self.files.remove(id).ok_or(LOST)?;
+        let data = self.files.remove(id).ok_or(tell(LOST))?;
         let dir = self
             .path
             .with_file_name("scenes")
@@ -222,14 +224,14 @@ impl Worker {
         let at = dir.join(plain(file["name"].as_str().unwrap_or_default()));
         std::fs::create_dir_all(&dir)
             .and_then(|()| std::fs::write(&at, data))
-            .map_err(|e| format!("画像を保存できませんでした: {e}"))?;
+            .map_err(|e| say!("画像を保存できませんでした: {e}", e))?;
         Ok(json!(format!("{OWN_SCENE}{}", at.display())))
     }
 
     fn call(&mut self, mut ask: Value, edit: bool) -> Result<Value, String> {
-        let does = kind(&ask).ok_or(NOT_HERE)?;
+        let does = kind(&ask).ok_or(tell(NOT_HERE))?;
         if does == Kind::Write && !edit {
-            return Err(VIEW_ONLY.into());
+            return Err(tell(VIEW_ONLY).into());
         }
         let carried = carry(&ask);
         let dir = Scratch::new()?;
@@ -237,11 +239,11 @@ impl Worker {
         ask["path"] = Value::Null;
         if carried == Some(Carry::In) {
             let id = ask["file"]["id"].as_str().unwrap_or_default();
-            let data = self.files.remove(id).ok_or(LOST)?;
+            let data = self.files.remove(id).ok_or(tell(LOST))?;
             let at = dir
                 .0
                 .join(plain(ask["file"]["name"].as_str().unwrap_or_default()));
-            std::fs::write(&at, data).map_err(|e| format!("ファイルを置けませんでした: {e}"))?;
+            std::fs::write(&at, data).map_err(|e| say!("ファイルを置けませんでした: {e}", e))?;
             ask["path"] = json!(at);
             if matches!(ask["action"].as_str(), Some("caldav" | "plugin")) {
                 ask["values"]["path"] = json!(at);
@@ -257,7 +259,7 @@ impl Worker {
             self.client = Some(Client::open(&self.path).map_err(|e| e.to_string())?);
         }
         self.read_skill_folders();
-        let client = self.client.as_mut().ok_or(NOT_HERE)?;
+        let client = self.client.as_mut().ok_or(tell(NOT_HERE))?;
         let mut said: Value = serde_json::from_str(&as_desktop(|| client.call(&ask.to_string())))
             .map_err(|e| e.to_string())?;
         if let Some(error) = said["error"]
@@ -293,7 +295,7 @@ fn stamp_scene(look: &mut Value) {
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|e| format!("ファイルを読めませんでした: {e}"))
+    std::fs::read(path).map_err(|e| say!("ファイルを読めませんでした: {e}", e))
 }
 
 struct Scratch(PathBuf);
@@ -302,7 +304,7 @@ impl Scratch {
     fn new() -> Result<Self, String> {
         let dir = std::env::temp_dir().join(format!("malakt-sync-{}", malakt_core::new_id()));
         std::fs::create_dir(&dir)
-            .map_err(|e| format!("{} を作れませんでした: {e}", dir.display()))?;
+            .map_err(|e| say!("{path} を作れませんでした: {e}", path = dir.display(), e))?;
         Ok(Self(dir))
     }
 }

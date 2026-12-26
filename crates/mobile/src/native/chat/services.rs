@@ -6,6 +6,7 @@ use malakt_screens::native::{
     pcs::{self, Pc},
     services::{endpoint, options, CLAUDE, PC},
 };
+use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -32,9 +33,9 @@ pub(super) fn get(
         request = request.header(*name, value.as_str());
     }
     let mut response = request.call().map_err(|e| {
-        format!(
-            "スマホからサーバーに接続できませんでした。{}。",
-            reach::why(&e)
+        say!(
+            "スマホからサーバーに接続できませんでした。{why}。",
+            why = reach::why(&e)
         )
     })?;
     if !response.status().is_success() {
@@ -48,16 +49,18 @@ pub(super) fn get(
         .with_config()
         .limit(super::LIMIT)
         .read_to_string()
-        .map_err(|_| "モデルの一覧を読めませんでした。もう一度開いてください".to_owned())
+        .map_err(|_| say!("モデルの一覧を読めませんでした。もう一度開いてください").to_owned())
 }
 
 fn fetch(url: &str, headers: &[(&'static str, String)], open: bool) -> Result<Value> {
     let data = get(url, headers, open, reply::describe).map_err(anyhow::Error::msg)?;
-    serde_json::from_str(&data).context("モデルの一覧を読めませんでした。もう一度開いてください")
+    serde_json::from_str(&data).context(say!(
+        "モデルの一覧を読めませんでした。もう一度開いてください"
+    ))
 }
 
 fn opencode(p: Provider) -> Result<Vec<provider::CatalogModel>> {
-    let url = p.catalog_url().context("サービスを選んでください")?;
+    let url = p.catalog_url().context(say!("サービスを選んでください"))?;
     provider::parse_catalog(&fetch(url, &[], false)?).map_err(anyhow::Error::msg)
 }
 
@@ -66,7 +69,7 @@ pub(super) fn plain(id: &str) -> bool {
 }
 
 pub(in crate::native) const AGENT: &str = PC;
-pub(in crate::native) const UNKNOWN_ADDRESS: &str = "サーバーの URL を確かめてください";
+pub(in crate::native) const UNKNOWN_ADDRESS: &str = mark!("サーバーの URL を確かめてください");
 
 pub(in crate::native) fn address(id: &str, raw: &str) -> Option<url::Url> {
     let url = url::Url::parse(raw.trim()).ok()?;
@@ -80,7 +83,7 @@ pub(in crate::native) fn address(id: &str, raw: &str) -> Option<url::Url> {
 }
 
 fn base(id: &str, raw: &str) -> Result<String> {
-    let url = address(id, raw).context(UNKNOWN_ADDRESS)?;
+    let url = address(id, raw).context(tell(UNKNOWN_ADDRESS))?;
     let mut base = provider::normalize_base(raw);
     if id == "local" && url.path().trim_matches('/').is_empty() {
         base.push_str("/v1");
@@ -108,7 +111,7 @@ fn local<T>(within: Duration, run: impl FnOnce(local::Probe, local::Post) -> T) 
         let left = end.saturating_duration_since(Instant::now());
         (!left.is_zero())
             .then_some(left)
-            .ok_or("モデルの設定を時間内に読めませんでした。")
+            .ok_or(say!("モデルの設定を時間内に読めませんでした。"))
     };
     let probe = |url: &str, headers: &[(&str, String)]| {
         let mut request = agent
@@ -201,21 +204,23 @@ fn look(computers: &[Vec<String>], v: &Values, session: Session) -> Value {
 fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
     let id = v
         .get("provider")
-        .context("サービスを選んでください")?
+        .context(say!("サービスを選んでください"))?
         .as_str();
     let p = Provider::parse(id);
     let key = v.get("token").map(|s| s.trim()).unwrap_or_default();
-    let url = v.get("endpoint").context("サービスを選んでください")?;
+    let url = v
+        .get("endpoint")
+        .context(say!("サービスを選んでください"))?;
     if let Some(p) = p.filter(|p| *p != Provider::Local) {
         ensure!(
             url == &endpoint(p),
-            "サービスの接続先が変わりました。サービスを選び直してください"
+            say!("サービスの接続先が変わりました。サービスを選び直してください")
         );
     }
     let mut depths = BTreeMap::new();
     let rows = match p {
         Some(Provider::ChatGpt) => {
-            ensure!(!key.is_empty(), "ChatGPT にサインインしてください");
+            ensure!(!key.is_empty(), say!("ChatGPT にサインインしてください"));
             crate::account::models(key, get_plan).map_err(anyhow::Error::msg)?
         }
         Some(p @ (Provider::OpenCode | Provider::OpenCodeGo)) => opencode(p)?
@@ -261,9 +266,14 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
             }
             .map_err(anyhow::Error::msg)?
         }
-        _ => bail!("このサービスは PC で動きます。設定の「シェル」で PC を選んでください"),
+        _ => bail!(say!(
+            "このサービスは PC で動きます。設定の「シェル」で PC を選んでください"
+        )),
     };
-    ensure!(!rows.is_empty(), "接続先に表示できるモデルがありません");
+    ensure!(
+        !rows.is_empty(),
+        say!("接続先に表示できるモデルがありません")
+    );
     let mut choices = options(p, rows);
     if p == Some(Provider::Local) {
         let models = local_models(url, key, DETAILS).into_iter();
@@ -282,7 +292,7 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
     }
     ensure!(
         choices.iter().any(|v| v["listed"] == true),
-        "接続先に表示できるモデルがありません"
+        say!("接続先に表示できるモデルがありません")
     );
     Ok(json!({"models":choices}))
 }
@@ -315,7 +325,7 @@ pub(super) fn destination(v: &Values, model: &str, effort: Effort) -> Result<End
     if let Some(p) = p.filter(|p| *p != Provider::Local) {
         ensure!(
             url == endpoint(p),
-            "サービスの接続先が変わりました。サービスを選び直してください"
+            say!("サービスの接続先が変わりました。サービスを選び直してください")
         );
         if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
             let target = provider::opencode_endpoint(
@@ -329,7 +339,7 @@ pub(super) fn destination(v: &Values, model: &str, effort: Effort) -> Result<End
             let address = url::Url::parse(&target.url)?;
             ensure!(
                 address.origin() == url::Url::parse(url)?.origin(),
-                "サービスのモデルの接続先を確認できません"
+                say!("サービスのモデルの接続先を確認できません")
             );
             return Ok(target);
         }
@@ -356,7 +366,7 @@ pub(super) fn destination(v: &Values, model: &str, effort: Effort) -> Result<End
                 model
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)),
-                "モデル名を確認してください"
+                say!("モデル名を確認してください")
             );
             (
                 Wire::Gemini,
@@ -388,7 +398,7 @@ fn given(url: &str, key: &str) -> Result<Endpoint> {
     let plan = url == crate::account::RESPONSES_URL;
     ensure!(
         !plan || !key.is_empty(),
-        "ChatGPT アカウントでサインインしてください"
+        say!("ChatGPT アカウントでサインインしてください")
     );
     let bearer = || vec![("authorization", format!("Bearer {key}"))];
     let (wire, headers) = match url {

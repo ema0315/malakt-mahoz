@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 
 use crate::actor::Actor;
@@ -156,10 +157,10 @@ impl Status {
 
     pub fn label(self) -> &'static str {
         match self {
-            Status::NeedsAction => "未着手",
-            Status::InProcess => "進行中",
-            Status::Completed => "完了",
-            Status::Cancelled => "中止",
+            Status::NeedsAction => say!("未着手"),
+            Status::InProcess => say!("進行中"),
+            Status::Completed => say!("完了"),
+            Status::Cancelled => say!("中止"),
         }
     }
 
@@ -194,19 +195,21 @@ impl Role {
 
     pub fn label(self) -> &'static str {
         match self {
-            Role::R => "実行責任者",
-            Role::A => "説明責任者",
-            Role::C => "相談先",
-            Role::I => "報告先",
+            Role::R => say!("実行責任者"),
+            Role::A => say!("説明責任者"),
+            Role::C => say!("相談先"),
+            Role::I => say!("報告先"),
         }
     }
 
     pub fn hint(self) -> &'static str {
         match self {
-            Role::R => "実行責任者（Responsible）。作業をする人",
-            Role::A => "説明責任者（Accountable）。結果に責任を持つ人。1 つのタスクにつき 1 人まで",
-            Role::C => "相談先（Consulted）。作業の前後に意見を聞く人",
-            Role::I => "報告先（Informed）。結果を知らせる人",
+            Role::R => say!("実行責任者（Responsible）。作業をする人"),
+            Role::A => {
+                say!("説明責任者（Accountable）。結果に責任を持つ人。1 つのタスクにつき 1 人まで")
+            }
+            Role::C => say!("相談先（Consulted）。作業の前後に意見を聞く人"),
+            Role::I => say!("報告先（Informed）。結果を知らせる人"),
         }
     }
 
@@ -266,7 +269,10 @@ impl Roles {
     }
 
     pub fn labels(self) -> String {
-        self.iter().map(Role::label).collect::<Vec<_>>().join("・")
+        self.iter()
+            .map(Role::label)
+            .collect::<Vec<_>>()
+            .join(say!("・"))
     }
 }
 

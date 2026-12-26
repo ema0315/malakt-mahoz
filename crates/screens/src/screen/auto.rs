@@ -11,6 +11,7 @@ use malakt_core::{
     view::{self, Priority},
     Id, Role, Scope, Status, TaskFilter,
 };
+use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -38,28 +39,28 @@ pub fn auto(ctx: &Ctx<'_>, kind: Kind, workspace: Option<&str>) -> Result<Value>
     let scope = workspace.filter(|id| ctx.space(id).is_some());
     let mut out = match kind {
         Kind::Rule => json!({
-            "add":"スキルを追加",
+            "add":say!("スキルを追加"),
             "rows":ctx.s.ai_skills(scope)?.iter().map(rule)
                 .chain(folders(ctx, scope)?).collect::<Vec<_>>(),
             "lost":lost(ctx, scope)?
         }),
         Kind::Routine => json!({
-            "add":"ルーティンを追加",
+            "add":say!("ルーティンを追加"),
             "rows":ctx.s.routines(scope)?.iter().map(|r| routine(ctx, r))
                 .collect::<Result<Vec<_>>>()?
         }),
         Kind::Schedule => json!({
-            "add":"定時タスクを追加",
+            "add":say!("定時タスクを追加"),
             "rows":ctx.s.schedules(scope)?.iter().map(|v| schedule(ctx, v))
                 .collect::<Result<Vec<_>>>()?
         }),
         Kind::Catch => {
-            return Ok(json!({"add":"ルールを追加","rows":caught_rules(ctx)?}));
+            return Ok(json!({"add":say!("ルールを追加"),"rows":caught_rules(ctx)?}));
         }
     };
     let none = match kind {
-        Kind::Rule => "すべてのワークスペース",
-        _ => "未所属",
+        Kind::Rule => say!("すべてのワークスペース"),
+        _ => say!("未所属"),
     };
     let name = scope.and_then(|id| ctx.space(id)).map_or(none, |w| &w.name);
     out["scope"] = json!({"id":scope,"name":name,"menu":scopes(ctx, scope, none)});
@@ -79,7 +80,7 @@ fn scopes(ctx: &Ctx<'_>, scope: Option<&str>, none: &str) -> Vec<Entry> {
 }
 
 fn state(put: &Put<'_>, on: bool) -> Value {
-    switch(put, on, "停止")
+    switch(put, on, say!("停止"; "state"))
 }
 
 fn switch(put: &Put<'_>, on: bool, off: &str) -> Value {
@@ -89,8 +90,8 @@ fn switch(put: &Put<'_>, on: bool, off: &str) -> Value {
             .act(put.act("enabled", value))
     };
     json!({
-        "text":if on { "有効" } else { off },"tip":"状態",
-        "menu":[pick("有効", true), pick(off, false)]
+        "text":if on { say!("有効") } else { off },"tip":say!("状態"),
+        "menu":[pick(say!("有効"), true), pick(off, false)]
     })
 }
 
@@ -123,11 +124,11 @@ fn rule(r: &AiSkill) -> Value {
         id: &r.id,
     };
     json!({
-        "id":r.id,"name":r.name,"enabled":r.enabled,"tip":"スキルの名前",
-        "state":switch(&put, r.enabled, "無効"),
+        "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("スキルの名前"),
+        "state":switch(&put, r.enabled, say!("無効")),
         "fields":[
-            put.text("description", "", &r.description, "使うとき"),
-            put.area("body", "", &r.body, "例: PR のタスクは優先度を高にする")
+            put.text("description", "", &r.description, say!("使うとき")),
+            put.area("body", "", &r.body, say!("例: PR のタスクは優先度を高にする"))
         ]
     })
 }
@@ -147,7 +148,7 @@ fn lost(ctx: &Ctx<'_>, scope: Option<&str>) -> Result<Vec<Value>> {
 fn when(put: &Put<'_>, rule: &Rule, next: Option<&str>) -> Value {
     let mut field = menu(
         "rule",
-        "いつ",
+        say!("いつ"),
         "repeat",
         rule.label(),
         rule_menu(rule, Some(rule), false, &|rule| {
@@ -184,13 +185,13 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
     fields.push(when(&put, &r.rule, r.enabled.then_some(r.next_at.as_str())));
     fields.push(put.area(
         "prompt",
-        "指示",
+        say!("指示"),
         &r.prompt,
-        "例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする",
+        say!("例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする"),
     ));
     Ok(json!({
-        "id":r.id,"name":r.name,"enabled":r.enabled,"tip":"ルーティンの名前",
-        "note":format!("{name}・{}", r.rule.label()),
+        "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("ルーティンの名前"),
+        "note":say!("{name}・{rule}", name, rule = r.rule.label()),
         "bot":r.bot_id,"run":!r.prompt.trim().is_empty(),
         "state":state(&put, r.enabled),"fields":fields
     }))
@@ -217,7 +218,7 @@ fn offset(
             .act(put.act(&days_key, n))
     }));
     if days.is_some() {
-        let mut hours = vec![item("なし")
+        let mut hours = vec![item(say!("なし"))
             .checked(time.is_none())
             .act(put.act(&time_key, Value::Null))];
         hours.extend(DUE_HOURS.map(|hour| {
@@ -227,7 +228,7 @@ fn offset(
                 .act(put.act(&time_key, value))
         }));
         items.push(line());
-        items.push(item("時刻").menu(hours));
+        items.push(item(say!("時刻")).menu(hours));
     }
     menu(id, name, icon, shown.unwrap_or_else(|| none.into()), items)
 }
@@ -238,15 +239,15 @@ fn people(ctx: &Ctx<'_>, put: &Put<'_>, v: &Schedule, standard: &[Id]) -> Value 
             .filter_map(|id| ctx.people.iter().find(|p| p.id == *id))
             .map(|p| p.name.as_str())
             .collect::<Vec<_>>()
-            .join("、")
+            .join(say!("、"))
     };
     let chosen = names(&v.assignee_ids);
     let shown = if !chosen.is_empty() {
         chosen
     } else if standard.is_empty() {
-        "なし".into()
+        say!("なし").into()
     } else {
-        format!("ワークスペースの設定（{}）", names(standard))
+        say!("ワークスペースの設定（{value}）", value = names(standard))
     };
     let choices = ctx
         .people
@@ -269,16 +270,24 @@ fn people(ctx: &Ctx<'_>, put: &Put<'_>, v: &Schedule, standard: &[Id]) -> Value 
             let items: Vec<Entry> = Role::ALL
                 .iter()
                 .map(|role| {
-                    item(format!("{}（{}）", role.code(), role.label()))
-                        .checked(mine.contains(*role))
-                        .act(put.act("role", json!({"person":p.id,"role":role.code()})))
+                    item(say!(
+                        "{code}（{role}）",
+                        code = role.code(),
+                        role = role.label()
+                    ))
+                    .checked(mine.contains(*role))
+                    .act(put.act("role", json!({"person":p.id,"role":role.code()})))
                 })
                 .collect();
-            let code = mine.iter().map(Role::code).collect::<Vec<_>>().join("・");
+            let code = mine
+                .iter()
+                .map(Role::code)
+                .collect::<Vec<_>>()
+                .join(say!("・"));
             json!({"name":p.name,"text":code,"menu":items})
         })
         .collect::<Vec<_>>();
-    let mut field = menu("people", "担当", "user", shown, choices);
+    let mut field = menu("people", say!("担当"), "user", shown, choices);
     field["roles"] = json!(roles);
     field
 }
@@ -304,12 +313,12 @@ fn schedule(ctx: &Ctx<'_>, v: &Schedule) -> Result<Value> {
                     json!({"id":url,"text":shown.label,"icon":shown.icon})
                 })
                 .collect(),
-            "URL を追加",
+            say!("URL を追加"),
         ),
     ];
     let mut status = menu(
         "status",
-        "状態",
+        say!("状態"),
         "circle",
         t.status.label(),
         Status::ALL
@@ -323,9 +332,9 @@ fn schedule(ctx: &Ctx<'_>, v: &Schedule) -> Result<Value> {
     );
     status["icon"] = status_look(t.status)["icon"].clone();
     fields.push(status);
-    let inherited = format!(
-        "ワークスペースの設定（{}）",
-        Priority::of(standard.priority).label()
+    let inherited = say!(
+        "ワークスペースの設定（{value}）",
+        value = Priority::of(standard.priority).label()
     );
     let mut priorities = vec![
         item(inherited.clone())
@@ -340,7 +349,7 @@ fn schedule(ctx: &Ctx<'_>, v: &Schedule) -> Result<Value> {
     }));
     fields.push(menu(
         "priority",
-        "優先度",
+        say!("優先度"),
         "signal-high",
         t.priority
             .map_or(inherited, |p| Priority::of(p).label().into()),
@@ -349,22 +358,22 @@ fn schedule(ctx: &Ctx<'_>, v: &Schedule) -> Result<Value> {
     fields.push(people(ctx, &put, v, &standard.assignee_ids));
     fields.push(offset(
         &put,
-        ("start", "開始日", "calendar-arrow-up"),
+        ("start", say!("開始日"), "calendar-arrow-up"),
         t.start_days,
         t.start_time.as_deref(),
         v.start_label(),
-        "なし",
+        say!("なし"),
     ));
     fields.push(offset(
         &put,
-        ("due", "期限", "calendar"),
+        ("due", say!("期限"), "calendar"),
         v.due_days,
         v.due_time.as_deref(),
         v.due_label(),
         if standard.due.is_some() {
-            "ワークスペースの設定"
+            say!("ワークスペースの設定")
         } else {
-            "なし"
+            say!("なし")
         },
     ));
     if v.due_days.is_some() || standard.due.is_some() {
@@ -380,7 +389,7 @@ fn schedule(ctx: &Ctx<'_>, v: &Schedule) -> Result<Value> {
         let alerts = Alerts::of(timed, own, ctx.s.due_alert_standard()?);
         fields.push(menu(
             "alert",
-            "通知",
+            say!("通知"),
             "bell",
             alerts.shown(),
             alert_menu(&alerts, &|value| {
@@ -390,7 +399,7 @@ fn schedule(ctx: &Ctx<'_>, v: &Schedule) -> Result<Value> {
     }
     fields.push(menu(
         "percent",
-        "進捗",
+        say!("進捗"),
         "gauge",
         format!("{}%", t.percent),
         PERCENTS
@@ -404,49 +413,53 @@ fn schedule(ctx: &Ctx<'_>, v: &Schedule) -> Result<Value> {
     ));
     fields.push(put.text(
         "estimate",
-        "予想工数",
+        say!("予想工数"),
         &t.estimate.map(|e| e.label()).unwrap_or_default(),
-        "1日3時間、90分、1.5h",
+        say!("1日3時間、90分、1.5h"),
     ));
     let inherited = place
         .and_then(|w| timing::workspace_basis(&ctx.workspaces, w))
         .unwrap_or(ctx.standard);
     let from = match place {
-        Some(_) => "ワークスペースの設定",
-        None => "標準",
+        Some(_) => say!("ワークスペースの設定"),
+        None => say!("標準"),
+    };
+    let basis_of = |value: String| match place {
+        Some(_) => say!("ワークスペースの設定（{value}）", value),
+        None => say!("標準（{value}）", value),
     };
     fields.push(menu(
         "basis",
-        "所要時間",
+        say!("所要時間"),
         "timer",
         t.time_basis
-            .map_or_else(|| format!("{from}（{}）", inherited.label()), |b| b.label()),
+            .map_or_else(|| basis_of(inherited.label()), |b| b.label()),
         menus::basis(t.time_basis, inherited, from, &|value| {
             put.act("basis", json!(value))
         }),
     ));
     let mut labels = put.add(
         "labels",
-        "ラベル",
+        say!("ラベル"),
         "tags",
         t.categories
             .iter()
             .flatten()
             .map(|c| json!({"id":c,"text":c}))
             .collect(),
-        "ラベルを追加",
+        say!("ラベルを追加"),
     );
     match &t.categories {
         None => {
             let standard = match standard.categories.is_empty() {
-                true => "なし".into(),
-                false => standard.categories.join("、"),
+                true => say!("なし").into(),
+                false => standard.categories.join(say!("、")),
             };
-            labels["note"] = json!(format!("ワークスペースの設定（{standard}）"));
+            labels["note"] = json!(say!("ワークスペースの設定（{value}）", value = standard));
         }
         Some(_) => {
             labels["reset"] = json!({
-                "name":"ワークスペースの設定に戻す","act":put.act("labels", Value::Null)
+                "name":say!("ワークスペースの設定に戻す"),"act":put.act("labels", Value::Null)
             });
         }
     }
@@ -457,37 +470,37 @@ fn schedule(ctx: &Ctx<'_>, v: &Schedule) -> Result<Value> {
     }
     fields.push(put.area(
         "description",
-        "説明",
+        say!("説明"),
         t.description.as_deref().unwrap_or_default(),
-        "ワークスペースの設定",
+        say!("ワークスペースの設定"),
     ));
     fields.push(
         put.add(
             "subtasks",
-            "サブタスク",
+            say!("サブタスク"),
             "rows",
             t.subtasks
                 .iter()
                 .map(|title| json!({"id":title,"text":title}))
                 .collect(),
-            "サブタスクを追加",
+            say!("サブタスクを追加"),
         ),
     );
     let files = ctx.s.schedule_files(&v.id)?;
     fields.push(json!({
-        "id":"files","name":"添付","look":"files","schedule":v.id,
+        "id":"files","name":say!("添付"),"look":"files","schedule":v.id,
         "rows":files.iter().map(|f| {
             json!({"id":f.id,"text":f.name,"size":view::format_bytes(f.size)})
         }).collect::<Vec<_>>()
     }));
     fields.push(put.area(
         "ai",
-        "AI への指示",
+        say!("AI への指示"),
         &v.ai,
-        "例: 先週完了したタスクから、定例の報告を下書きする",
+        say!("例: 先週完了したタスクから、定例の報告を下書きする"),
     ));
     Ok(json!({
-        "id":v.id,"name":v.title,"enabled":v.enabled,"tip":"定時タスクのタイトル",
+        "id":v.id,"name":v.title,"enabled":v.enabled,"tip":say!("定時タスクのタイトル"),
         "note":v.rule.label(),"state":state(&put, v.enabled),"fields":fields
     }))
 }
@@ -502,7 +515,7 @@ fn parent(ctx: &Ctx<'_>, put: &Put<'_>, v: &Schedule) -> Result<Value> {
         open_only: true,
         ..TaskFilter::default()
     };
-    let mut items = vec![item("なし")
+    let mut items = vec![item(say!("なし"))
         .checked(current.is_none())
         .act(put.act("parent", Value::Null))];
     let tasks = ctx.s.tasks(scope, &open)?;
@@ -515,13 +528,13 @@ fn parent(ctx: &Ctx<'_>, put: &Put<'_>, v: &Schedule) -> Result<Value> {
             .act(put.act("parent", t.id.clone()))
     }));
     let shown = match current {
-        None => "なし".into(),
+        None => say!("なし").into(),
         Some(id) => ctx
             .s
             .task(id)
-            .map_or_else(|_| "（消したタスク）".into(), |t| t.title),
+            .map_or_else(|_| say!("（消したタスク）").into(), |t| t.title),
     };
-    Ok(menu("parent", "親タスク", "list-tree", shown, items))
+    Ok(menu("parent", say!("親タスク"), "list-tree", shown, items))
 }
 
 fn links(ctx: &Ctx<'_>, put: &Put<'_>, v: &Schedule, home: &str) -> Result<Value> {
@@ -533,12 +546,12 @@ fn links(ctx: &Ctx<'_>, put: &Put<'_>, v: &Schedule, home: &str) -> Result<Value
             .map(|w| w.name.as_str())
             .collect();
         match list.is_empty() {
-            true => "なし".to_owned(),
-            false => list.join("、"),
+            true => say!("なし").to_owned(),
+            false => list.join(say!("、")),
         }
     };
     let own = v.task.linked_workspace_ids.as_ref();
-    let inherited = format!("ワークスペースの設定（{}）", names(&standard));
+    let inherited = say!("ワークスペースの設定（{value}）", value = names(&standard));
     let mut items = vec![
         item(inherited.clone())
             .checked(own.is_none())
@@ -557,7 +570,7 @@ fn links(ctx: &Ctx<'_>, put: &Put<'_>, v: &Schedule, home: &str) -> Result<Value
             }),
     );
     let shown = own.map_or(inherited, |ids| names(ids));
-    Ok(menu("links", "同期先", "folders", shown, items))
+    Ok(menu("links", say!("同期先"), "folders", shown, items))
 }
 
 fn caught_rules(ctx: &Ctx<'_>) -> Result<Vec<Value>> {
@@ -571,17 +584,17 @@ fn caught_rules(ctx: &Ctx<'_>) -> Result<Vec<Value>> {
                 id: &r.id,
             };
             let note = match r.app.trim() {
-                "" => "すべての通知元",
+                "" => say!("すべての通知元"),
                 app => app,
             };
             json!({
-                "id":r.id,"name":r.name,"enabled":r.enabled,"tip":"ルールの名前","note":note,
+                "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("ルールの名前"),"note":note,
                 "state":state(&put, r.enabled),
                 "fields":[
-                    put.text("app", "通知元", &r.app, "すべて"),
-                    put.text("text", "一致", &r.text, "すべて"),
-                    put.text("skip", "除外", &r.skip, "なし"),
-                    put.area("prompt", "指示", &r.prompt, malakt_core::catch::DEFAULT_PROMPT)
+                    put.text("app", say!("通知元"), &r.app, say!("すべて")),
+                    put.text("text", say!("一致"), &r.text, say!("すべて")),
+                    put.text("skip", say!("除外"), &r.skip, say!("なし")),
+                    put.area("prompt", say!("指示"), &r.prompt, malakt_core::catch::DEFAULT_PROMPT)
                 ]
             })
         })

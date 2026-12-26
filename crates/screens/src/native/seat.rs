@@ -2,6 +2,7 @@ use super::{Error, Result, Values};
 use malakt_ai::provider::Effort;
 use malakt_ai::seat::{Choice, Choices, Seats, PROVIDER};
 use malakt_core::{chats, lock, Store};
+use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -103,9 +104,9 @@ pub fn menu(mut listed: Value, agent: bool) -> Value {
     if agent {
         rows.retain(|model| model["id"] != USUAL);
         for model in &mut rows {
-            *model = json!({"id": model["id"], "name": model["name"], "group": "利用可能なモデル"});
+            *model = json!({"id": model["id"], "name": model["name"], "group": say!("利用可能なモデル")});
         }
-        let first = json!({"id": USUAL, "name": "標準のモデル", "group": "おすすめ"});
+        let first = json!({"id": USUAL, "name": say!("標準のモデル"), "group": say!("おすすめ")});
         rows.insert(0, first);
     }
     listed["rows"] = rows.into();

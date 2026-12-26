@@ -1,3 +1,4 @@
+use malakt_words::say;
 use rand::RngCore;
 use rusqlite::{params, OptionalExtension};
 
@@ -70,7 +71,7 @@ pub(crate) fn has_secret_shape(secret: &str, prefix: &str) -> bool {
 }
 
 fn not_found() -> Error {
-    Error::NotFound("完了チケット".into())
+    Error::NotFound(say!("完了チケット"; "in").into())
 }
 
 impl Store {
@@ -83,12 +84,12 @@ impl Store {
                 let person = people
                     .iter()
                     .find(|p| p.id == id)
-                    .ok_or_else(|| Error::NotFound(format!("担当者 {id}")))?;
+                    .ok_or_else(|| Error::NotFound(say!("担当者 {id}", id)))?;
                 if !person.is_self && task.roles_of(id).is_none() {
-                    return Err(Error::Invalid(
+                    let why = say!(
                         "完了チケットを発行できるのは、自分か、そのタスクの担当者の分だけです"
-                            .into(),
-                    ));
+                    );
+                    return Err(Error::Invalid(why.into()));
                 }
                 person.is_self
             }
@@ -138,7 +139,9 @@ impl Store {
 
     fn ticket_row(&self, secret: &str) -> Result<Row> {
         if secret.is_empty() {
-            return Err(Error::Invalid("完了チケットを指定してください".into()));
+            return Err(Error::Invalid(
+                say!("完了チケットを指定してください").into(),
+            ));
         }
         if !looks_like_secret(secret) {
             return Err(not_found());
@@ -170,7 +173,9 @@ impl Store {
     pub fn pending_ticket_target(&self, secret: &str) -> Result<(Task, Option<Id>)> {
         let row = self.ticket_row(secret)?;
         if row.redeemed_at.is_some() {
-            return Err(Error::Invalid("この完了チケットは使用済みです".into()));
+            return Err(Error::Invalid(
+                say!("この完了チケットは使用済みです").into(),
+            ));
         }
         let task = self.task(&row.task_id).map_err(|_| not_found())?;
         Ok((task, if row.whole_task { None } else { row.person_id }))
@@ -178,7 +183,7 @@ impl Store {
 
     pub fn redeem_ticket(&mut self, secret: &str, body: &str) -> Result<Comment> {
         if crate::text::normalize(body).trim().is_empty() {
-            return Err(Error::Invalid("完了報告の本文が空です".into()));
+            return Err(Error::Invalid(say!("完了報告の本文が空です").into()));
         }
         let row = self.ticket_row(secret)?;
         if row.redeemed_at.is_some() {
@@ -187,17 +192,17 @@ impl Store {
                 .as_deref()
                 .and_then(|id| self.comment(id).ok())
                 .ok_or_else(|| {
-                    Error::Invalid(
+                    let why = say!(
                         "この完了チケットは引き換え済みですが、そのとき書いた完了報告はもうありません"
-                            .into(),
-                    )
+                    );
+                    Error::Invalid(why.into())
                 });
         }
         let task = self.task(&row.task_id).map_err(|_| not_found())?;
         if let Some(person) = row.person_id.as_deref().filter(|_| !row.whole_task) {
             if task.roles_of(person).is_none() {
                 return Err(Error::Invalid(
-                    "この完了チケットの人は、もうこのタスクの担当者ではありません".into(),
+                    say!("この完了チケットの人は、もうこのタスクの担当者ではありません").into(),
                 ));
             }
         }

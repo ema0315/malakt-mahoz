@@ -6,6 +6,7 @@ use malakt_core::{
     text::split_list,
     timing, view, DueRule, Error, Id, Store, TaskDefaults,
 };
+use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -56,18 +57,18 @@ pub fn space(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
         "people":people,"links":links,
         "due":{"kind":kind,"days":days,"date":date,"time":defaults.due_time},
         "dues":[
-            {"value":"none","name":"なし"},{"value":"relative","name":"基準日からの日数"},
-            {"value":"fixed","name":"日付を指定"}
+            {"value":"none","name":say!("なし")},{"value":"relative","name":say!("基準日からの日数")},
+            {"value":"fixed","name":say!("日付を指定")}
         ],
         "priority":defaults.priority,
         "priorities":[
-            {"value":null,"name":"指定しない"},{"value":1,"name":"高"},
-            {"value":5,"name":"中"},{"value":9,"name":"低"}
+            {"value":null,"name":say!("指定しない")},{"value":1,"name":say!("高")},
+            {"value":5,"name":say!("中")},{"value":9,"name":say!("低")}
         ],
-        "labels":defaults.categories.join("、"),"description":defaults.description,
-        "rules":on(rules.iter().filter(|r| r.enabled).count(), rules.len(), "使う"),
-        "routines":on(routines.iter().filter(|r| r.enabled).count(), routines.len(), "動かす"),
-        "schedules":on(schedules.iter().filter(|r| r.enabled).count(), schedules.len(), "動かす"),
+        "labels":defaults.categories.join(say!("、")),"description":defaults.description,
+        "rules":on(rules.iter().filter(|r| r.enabled).count(), rules.len(), say!("使う"; "count")),
+        "routines":on(routines.iter().filter(|r| r.enabled).count(), routines.len(), say!("動かす"; "count")),
+        "schedules":on(schedules.iter().filter(|r| r.enabled).count(), schedules.len(), say!("動かす"; "count")),
         "basis":timing::workspace_basis(&ctx.workspaces, id).unwrap_or(ctx.standard).label()
     }))
 }
@@ -95,7 +96,10 @@ impl Saved {
         let folder = self.folder.map(|dir| dir.trim().to_owned());
         if let Some(dir) = folder.as_deref().filter(|dir| !dir.is_empty()) {
             if !expand_dir(dir).is_dir() {
-                return Err(Error::Invalid(format!("フォルダーが見つかりません: {dir}")));
+                return Err(Error::Invalid(say!(
+                    "フォルダーが見つかりません: {dir}",
+                    dir
+                )));
             }
         }
         let dir_key = workspace_dir_key(&self.id);
@@ -133,8 +137,8 @@ pub fn tickets(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
     let task = ctx.s.task(id)?;
     let me = ctx.people.iter().find(|p| p.is_self);
     let mut who = vec![match me {
-        Some(me) => json!({"id":me.id,"name":format!("{}（自分）", me.name)}),
-        None => json!({"id":null,"name":"自分"}),
+        Some(me) => json!({"id":me.id,"name":say!("{name}（自分）", name = me.name)}),
+        None => json!({"id":null,"name":say!("自分")}),
     }];
     who.extend(
         ctx.people

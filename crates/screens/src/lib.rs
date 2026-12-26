@@ -16,6 +16,7 @@ pub mod tui;
 use anyhow::{ensure, Result};
 use malakt_core::{lock, now_ms, Store};
 use malakt_plugins::manifest;
+use malakt_words::{is_english_text, lang, mark, say, tell, Lang};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -72,7 +73,10 @@ impl Client {
     fn handle(&mut self, input: &str) -> Result<Value> {
         let request: Request = serde_json::from_str(input)?;
         let s = &mut self.store;
-        ensure!(lock::allows_outside(s, now_ms() / 1000)?, "ロック中です");
+        ensure!(
+            lock::allows_outside(s, now_ms() / 1000)?,
+            say!("ロック中です")
+        );
         match request {
             Request::Screen { view } => view.read(s),
             Request::Act { act } => act.run(s),
@@ -81,27 +85,37 @@ impl Client {
     }
 }
 
-pub const UNKNOWN: &str = "操作を完了できませんでした。アプリを開き直して、もう一度試してください";
+pub const UNKNOWN: &str =
+    mark!("操作を完了できませんでした。アプリを開き直して、もう一度試してください");
 
 pub fn japanese(text: &str) -> bool {
     text.chars()
         .any(|c| matches!(c, 'ぁ'..='ん' | 'ァ'..='ヶ' | '一'..='龠'))
 }
 
+fn written_here(text: &str) -> bool {
+    japanese(text) || lang() == Lang::En && is_english_text(text)
+}
+
+fn leads_to_a_value(said: &str) -> bool {
+    written_here(said) || written_here(&format!("{said}: ?"))
+}
+
 pub fn told(error: &anyhow::Error) -> String {
     let whole = error.to_string();
     let mut line = malakt_ai::brief(&whole);
-    if !japanese(line) {
-        return UNKNOWN.to_owned();
+    let starts_here = |(at, _): (usize, &str)| written_here(&line[..at]);
+    if !written_here(line) && !line.match_indices(": ").any(starts_here) {
+        return tell(UNKNOWN).to_owned();
     }
     while let Some((said, raw)) = line.rsplit_once(": ") {
-        if japanese(raw) || !japanese(said) {
+        if written_here(raw) || !leads_to_a_value(said) {
             break;
         }
         line = said;
     }
-    let wrong = "入力が正しくありません: ";
-    line.strip_prefix(wrong).unwrap_or(line).to_owned()
+    let wrong = say!("入力が正しくありません: {why}", why = "");
+    line.strip_prefix(&wrong).unwrap_or(line).to_owned()
 }
 
 pub fn task(t: &malakt_core::Task) -> Value {
@@ -109,7 +123,9 @@ pub fn task(t: &malakt_core::Task) -> Value {
 }
 
 pub fn settings_catalog() -> Value {
-    serde_json::from_str(include_str!("native/settings.json")).expect("設定の一覧")
+    screen::settings::worded(
+        serde_json::from_str(include_str!("native/settings.json")).expect("設定の一覧"),
+    )
 }
 
 #[cfg(test)]
@@ -129,5 +145,28 @@ mod tests {
         ] {
             assert_eq!(told(&anyhow::anyhow!(error)), shown);
         }
+    }
+
+    #[test]
+    fn an_english_error_is_shortened_like_a_japanese_one() {
+        malakt_words::within(malakt_words::Lang::En, || {
+            for (whole, line) in [
+                (
+                    "missing field `id` at line 1",
+                    "Couldn't finish. Reopen the app and try again",
+                ),
+                (
+                    "Couldn't open the chat: os error 2",
+                    "Couldn't open the chat",
+                ),
+                (
+                    "Couldn't read the file: os error 2",
+                    "Couldn't read the file",
+                ),
+                ("Invalid input: Enter a number", "Enter a number"),
+            ] {
+                assert_eq!(told(&anyhow::anyhow!(whole)), line);
+            }
+        });
     }
 }

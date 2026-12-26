@@ -12,6 +12,7 @@ use malakt_core::{
     },
     AgentRun, Id, Store,
 };
+use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -40,14 +41,14 @@ pub fn carried(ctx: &Ctx<'_>, text: &str) -> Value {
         .iter()
         .map(|one| {
             let look = match one.kind {
-                carried::Kind::Task => json!({"icon":"list-todo","drop":"タスクを外す"}),
+                carried::Kind::Task => json!({"icon":"list-todo","drop":say!("タスクを外す")}),
                 carried::Kind::Workspace => {
                     let mut look = ctx.space(&one.id).map_or(json!({}), super::space_look);
-                    look["drop"] = json!("ワークスペースを外す");
+                    look["drop"] = json!(say!("ワークスペースを外す"));
                     look
                 }
                 carried::Kind::Comment => {
-                    json!({"icon":"message-square","drop":"コメントを外す"})
+                    json!({"icon":"message-square","drop":say!("コメントを外す")})
                 }
             };
             json!({
@@ -159,7 +160,7 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
         if mine {
             row["from"] = turn["from"].clone();
             if turn["un"] == true {
-                row["wait"] = json!({"icon":"circle-alert","text":"未送信","acts":[]});
+                row["wait"] = json!({"icon":"circle-alert","text":say!("未送信"),"acts":[]});
             }
             row["edited"] = json!(turn["ed"] == true);
         } else {
@@ -171,7 +172,7 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
             rows.push(row);
         }
         match turn["did"].as_array().map(Vec::as_slice) {
-            Some([]) => rows.push(json!({"kind":"note","text":"拒否しました"})),
+            Some([]) => rows.push(json!({"kind":"note","text":say!("拒否しました")})),
             Some(did) => {
                 let done = did.iter().map(|text| json!({"t":text,"s":"done"}));
                 rows.push(tool_row(at, &done.collect::<Vec<_>>()));
@@ -218,8 +219,8 @@ fn chips(turn: &Value, bot: &str) -> Vec<Value> {
         .map(|emoji| {
             let (mine, theirs) = (by(emoji, false), by(emoji, true));
             let who = match (mine, theirs) {
-                (true, true) => format!("あなたと {bot}"),
-                (true, false) => "あなた".to_owned(),
+                (true, true) => say!("あなたと {bot_name}", bot_name = bot),
+                (true, false) => say!("あなた").to_owned(),
                 _ => bot.to_owned(),
             };
             json!({"emoji":emoji,"mine":mine,"both":mine && theirs,"who":who})
@@ -274,14 +275,14 @@ fn tool_row(at: usize, run: &[Value]) -> Value {
             let state = turn["s"].as_str().unwrap_or("done");
             let detail = match state {
                 "failed" => turn["d"].clone(),
-                "denied" => json!("拒否しました"),
+                "denied" => json!(say!("拒否しました")),
                 _ => Value::Null,
             };
             json!({"text":turn["t"],"state":state,"detail":detail})
         })
         .collect();
     json!({
-        "kind":"tools","at":at,"text":format!("ツール {} 件", run.len()),
+        "kind":"tools","at":at,"text":say!("ツール {n} 件", n = run.len()),
         "failed":rows.iter().any(|row| row["state"] != "done"),
         "time":took.and_then(|(end, start)| chat_elapsed_label(end - start)),"rows":rows
     })
@@ -290,7 +291,7 @@ fn tool_row(at: usize, run: &[Value]) -> Value {
 fn sent_ref(s: &Store, turn: &Value) -> Value {
     let id = turn["id"].as_str().unwrap_or_default();
     let name = turn["name"].as_str().unwrap_or_default();
-    let (what, icon, go) = match turn["kind"].as_str() {
+    let (gone, icon, go) = match turn["kind"].as_str() {
         Some("workspace") => {
             let space = s.workspace(id).ok().map(|w| super::space_look(&w));
             let icon = space
@@ -302,26 +303,32 @@ fn sent_ref(s: &Store, turn: &Value) -> Value {
                     chip["tint"] = look["tint"].clone();
                     chip["go"] = json!({"go":"list","scope":id});
                 }
-                None => chip["gone"] = json!(gone("ワークスペース", name)),
+                None => {
+                    chip["gone"] = json!(say!("ワークスペース「{name}」は削除されています", name))
+                }
             }
             return chip;
         }
         Some("comment") => {
             let task = s.comment(id).ok().map(|comment| comment.task_id);
             let go = task.map(|task| json!({"go":"task","id":task,"comment":id}));
-            ("コメント", "message-square", go)
+            (
+                say!("コメント「{name}」は削除されています", name),
+                "message-square",
+                go,
+            )
         }
         _ => {
             let go = s.task(id).ok().map(|_| json!({"go":"task","id":id}));
-            ("タスク", "list-todo", go)
+            (
+                say!("タスク「{name}」は削除されています", name),
+                "list-todo",
+                go,
+            )
         }
     };
-    let gone = go.is_none().then(|| gone(what, name));
+    let gone = go.is_none().then_some(gone);
     json!({"name":name,"icon":icon,"go":go,"gone":gone})
-}
-
-fn gone(what: &str, name: &str) -> String {
-    format!("{what}「{name}」は削除されています")
 }
 
 pub fn cli_name(run: &Value) -> &str {
@@ -351,8 +358,8 @@ fn agents(ctx: &Ctx<'_>, at: usize, jobs: &[Value]) -> Value {
         })
         .collect();
     json!({
-        "kind":"agents","at":at,"text":format!("エージェント {0} / {0}", rows.len()),
-        "note":if failed > 0 { format!("失敗 {failed}") } else { String::new() },
+        "kind":"agents","at":at,"text":say!("エージェント {settled} / {total}", settled = rows.len(), total = rows.len()),
+        "note":if failed > 0 { say!("失敗 {n}", n = failed) } else { String::new() },
         "failed":failed > 0,"rows":rows
     })
 }
@@ -379,7 +386,7 @@ fn beyond_words(ctx: &Ctx<'_>, at: usize, turn: &Value) -> Option<Value> {
         Some("talk") => {
             let (name, reply) = (cli_name(&turn["run"]), text(&turn["r"]));
             json!({
-                "kind":"talk","at":at,"name":name,"title":format!("{name} の返事"),
+                "kind":"talk","at":at,"name":name,"title":say!("{name} の返事", name),
                 "run":turn["run"],"command":resume_command(&turn["run"]),"asked":turn["p"],"prose":prose::blocks(ctx, &reply),"text":reply
             })
         }
@@ -393,7 +400,7 @@ fn beyond_words(ctx: &Ctx<'_>, at: usize, turn: &Value) -> Option<Value> {
                 prose::blocks(ctx, &reply)
             };
             json!({
-                "kind":"thread","at":at,"title":format!("並列: {}", text(&turn["t"])),
+                "kind":"thread","at":at,"title":say!("並列: {title}", title = text(&turn["t"])),
                 "failed":failed,"time":turn["ms"].as_i64().and_then(chat_elapsed_label),
                 "chat":turn["chat"],"bot":crate::native::talk::bot_of(ctx.s, &text(&turn["chat"])).ok(),"prose":blocks,"text":reply
             })
@@ -466,5 +473,5 @@ pub fn artifacts(ctx: &Ctx<'_>) -> Result<Value> {
         })
         .collect();
     let kinds = Kind::ALL.map(|k| json!({"id":k.as_str(),"name":k.label(),"icon":k.icon()}));
-    Ok(json!({"rows":rows,"kinds":kinds,"empty":"アーティファクトはまだありません。"}))
+    Ok(json!({"rows":rows,"kinds":kinds,"empty":say!("アーティファクトはまだありません。")}))
 }

@@ -9,6 +9,7 @@ use malakt_ai::{
 };
 use malakt_core::chats::{self, key};
 use malakt_core::{lock, now_ms, reactions, roots, talks, Store};
+use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -35,7 +36,7 @@ use malakt_screens::native::talk::{
 const PLACE: &str = "スマホ";
 const AT: &str = "jobPlace";
 
-const NO_TEXT: &str = "bot から返事が届きませんでした。もう一度送ってください";
+const NO_TEXT: &str = mark!("bot から返事が届きませんでした。もう一度送ってください");
 
 fn spoken(items: &[Value]) -> Vec<&Value> {
     items
@@ -53,17 +54,17 @@ fn joined(id: &str, was: &Value, now: &Value, mine: &Value) -> Result<(Value, Ve
 }
 
 fn rewrite(s: &mut Store, edit: &Value, id: &str, bot: &str) -> Result<Option<String>> {
-    let at = edit["at"].as_u64().context(CHANGED)? as usize;
+    let at = edit["at"].as_u64().context(malakt_words::tell(CHANGED))? as usize;
     let text = edit["text"].as_str().unwrap_or_default().trim();
     let old = lock::write_while_unlocked(s, |s| {
-        history(s, id, bot).map_err(|_| super::invalid(CHANGED))?;
+        history(s, id, bot).map_err(|_| super::invalid(malakt_words::tell(CHANGED)))?;
         chats::rewrite(s, id, at, text)
     })?;
     Ok(old.map(|old| format!("{text}{}", tools::rewritten_note(&old))))
 }
 
-const STOPPED: &str = "止めました";
-const CUT: &str = "中止しました。";
+const STOPPED: &str = mark!("止めました");
+const CUT: &str = mark!("中止しました。");
 const LOOK: Duration = Duration::from_millis(50);
 fn skills(s: &Store, workspace: Option<&str>) -> Result<String> {
     let mut current = s.ai_skills(None)?;
@@ -137,7 +138,7 @@ pub(super) fn steer(id: &str, mark: &str, text: &str, files: &Value) -> Result<V
     let files = attached::chosen(files);
     ensure!(
         !text.trim().is_empty() || !files.is_empty(),
-        "メッセージを入力してください"
+        say!("メッセージを入力してください")
     );
     if let Some(sent) = host::steer(id, mark, text, &files) {
         return sent;
@@ -209,7 +210,7 @@ impl Turn {
     }
 
     fn check(&self) -> Result<()> {
-        ensure!(self.going(), STOPPED);
+        ensure!(self.going(), tell(STOPPED));
         Ok(())
     }
 }
@@ -256,7 +257,7 @@ fn hold_edit(s: &Store, original: &mut Value) -> Result<()> {
     };
     let text = |key: &str| original[key].as_str().unwrap_or_default();
     let items = items_now(s, text("id"), text("bot"))?;
-    let at = roots::seat_now(&items, at as usize, seat).context(CHANGED)?;
+    let at = roots::seat_now(&items, at as usize, seat).context(malakt_words::tell(CHANGED))?;
     original["edit"]["at"] = json!(at);
     Ok(())
 }
@@ -349,8 +350,10 @@ fn respond_with(
         }
         original["history"] = json!(history(s, &id, &bot)?);
     }
-    let id = original["id"].as_str().context("会話を開けません")?;
-    let bot = original["bot"].as_str().context("bot を選択してください")?;
+    let id = original["id"].as_str().context(say!("会話を開けません"))?;
+    let bot = original["bot"]
+        .as_str()
+        .context(say!("bot を選択してください"))?;
     let workspace = original["workspace"].as_str();
     let routine = original["routine"].as_str();
     let hears = original["hears"] == true;
@@ -372,11 +375,11 @@ fn respond_with(
         ["model", "endpoint", "message", "include", "token"]
             .iter()
             .all(|k| v.contains_key(*k)),
-        "入力した内容を読めませんでした。入力し直してください"
+        say!("入力した内容を読めませんでした。入力し直してください")
     );
     ensure!(
         !v["model"].trim().is_empty() && (!v["message"].trim().is_empty() || !files.is_empty()),
-        "モデルとメッセージを入力してください"
+        say!("モデルとメッセージを入力してください")
     );
     let before = history(s, id, bot)?;
     let actor = s.ai_bot(bot)?;
@@ -494,14 +497,14 @@ fn respond_with(
         }
         let told = match &done {
             Ok(()) => work::heard(&turn, true, None),
-            Err(_) if work::resumed(&turn) => work::heard(&turn, false, Some(CUT)),
+            Err(_) if work::resumed(&turn) => work::heard(&turn, false, Some(tell(CUT))),
             Err(_) => None,
         };
         let Some(told) = told else {
             break done;
         };
         if done.is_err() {
-            log.push(json!({"k":"notice","t":CUT}));
+            log.push(json!({"k":"notice","t":tell(CUT)}));
         }
         talk.turns.extend(speech.hears(&told)?);
     };
@@ -512,17 +515,17 @@ fn respond_with(
     let made = hands.outcome();
     let left = work::left(&turn);
     let why = match done {
-        Err(Halt::Stopped) => Some(STOPPED.to_owned()),
+        Err(Halt::Stopped) => Some(tell(STOPPED).to_owned()),
         Err(Halt::Failed(why)) => Some(malakt_ai::brief(&why).to_owned()),
         Ok(()) if answered || hears || !made.reacted.is_empty() => None,
-        Ok(()) => Some(NO_TEXT.to_owned()),
+        Ok(()) => Some(tell(NO_TEXT).to_owned()),
     };
     if let Some(why) = &why {
         let acted = acted || !left.is_empty();
         let kept = turn.going() && answered && routine.is_none();
         ensure!(kept || acted, why.clone());
-        log.push(match why == STOPPED {
-            true => json!({"k":"notice","t":CUT}),
+        log.push(match why == tell(STOPPED) {
+            true => json!({"k":"notice","t":tell(CUT)}),
             false => json!({"k":"error","t":why}),
         });
     }
@@ -558,7 +561,7 @@ fn respond_with(
     }
     lock::write_while_unlocked(s, |s| {
         let invalid =
-            || malakt_core::Error::Invalid("会話が更新されました。開き直してください".into());
+            || malakt_core::Error::Invalid(say!("会話が更新されました。開き直してください").into());
         history(s, id, bot).map_err(|_| invalid())?;
         let now = saved_chat(s, id).map_err(|_| invalid())?;
         if now.is_null() && !kept.is_null() {

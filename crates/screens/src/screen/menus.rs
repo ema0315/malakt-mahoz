@@ -10,12 +10,13 @@ use malakt_core::{
     view::Priority,
     Id, Status, Task, Workspace,
 };
+use malakt_words::{mark, say, tell};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::Ctx;
 
-const READ_PR: &str = "PR の時刻を読み直す";
+const READ_PR: &str = mark!("PR の時刻を読み直す");
 
 pub const PRIORITIES: [Priority; 4] =
     [Priority::High, Priority::Mid, Priority::Low, Priority::None];
@@ -160,12 +161,12 @@ pub fn menu(ctx: &Ctx<'_>, of: Of) -> Result<Vec<Entry>> {
             let mut menu = basis(
                 task.time_basis,
                 standard,
-                "標準に合わせる",
+                say!("標準に合わせる"),
                 &|value| json!({"act":"task_basis","id":id,"value":value}),
             );
             if task.time_basis.unwrap_or(standard).uses_pr() {
                 menu.push(line());
-                menu.push(item(READ_PR).go(json!({"go":"read_pr","id":id})));
+                menu.push(item(tell(READ_PR)).go(json!({"go":"read_pr","id":id})));
             }
             menu
         }
@@ -191,7 +192,7 @@ fn status(id: &str, current: Status) -> Vec<Entry> {
         })
         .collect();
     menu.push(line());
-    menu.push(item("コメントを付けて変更…").go(json!({"go":"status","id":id})));
+    menu.push(item(say!("コメントを付けて変更…")).go(json!({"go":"status","id":id})));
     menu
 }
 
@@ -235,20 +236,20 @@ fn other_people(ctx: &Ctx<'_>, task: &Task) -> Vec<Entry> {
     if !menu.is_empty() {
         menu.push(line());
     }
-    menu.push(item("新規担当として登録").act(json!({"act":"new_person","id":task.id})));
+    menu.push(item(say!("新規担当として登録")).act(json!({"act":"new_person","id":task.id})));
     menu
 }
 
 fn task_items(task: &Task) -> Vec<Entry> {
     vec![
-        item("開く").go(json!({"go":"task","id":task.id})),
-        item("状態を変更").menu(status(&task.id, task.status)),
+        item(say!("開く")).go(json!({"go":"task","id":task.id})),
+        item(say!("状態を変更")).menu(status(&task.id, task.status)),
         line(),
-        item("コピー").go(json!({
-            "go":"copy","text":malakt_core::tasklink::url(&task.id),"notice":"リンクをコピーしました。"
+        item(say!("コピー")).go(json!({
+            "go":"copy","text":malakt_core::tasklink::url(&task.id),"notice":say!("リンクをコピーしました。")
         })),
         line(),
-        item("削除").go(json!({"go":"delete_tasks","ids":[task.id]})),
+        item(say!("削除")).go(json!({"go":"delete_tasks","ids":[task.id]})),
     ]
 }
 
@@ -272,7 +273,7 @@ fn moves(ctx: &Ctx<'_>, task: &Task, among: &[Id]) -> Result<Vec<Entry>> {
             item(name).act(json!({"act":"task_order","ids":ids}))
         })
     };
-    let mut out: Vec<Entry> = [to("上へ移動", up), to("下へ移動", down)]
+    let mut out: Vec<Entry> = [to(say!("上へ移動"), up), to(say!("下へ移動"), down)]
         .into_iter()
         .flatten()
         .collect();
@@ -285,37 +286,37 @@ fn moves(ctx: &Ctx<'_>, task: &Task, among: &[Id]) -> Result<Vec<Entry>> {
 fn workspace(space: &Workspace) -> Vec<Entry> {
     let id = &space.id;
     vec![
-        item("アイコンを変更").go(json!({"go":"workspace_icon","id":id})),
-        item("名前を変更").go(json!({"go":"rename_workspace","id":id})),
-        item("サブワークスペースを追加").act(json!({"act":"new_workspace","parent":id})),
-        item("移動").go(json!({"go":"move_workspace","id":id})),
-        item("設定").go(json!({"go":"workspace_settings","id":id})),
-        item("スキル").go(json!({"go":"rules","workspace":id})),
-        item("ルーティン").go(json!({"go":"routines","workspace":id})),
-        item("定時タスク").go(json!({"go":"schedules","workspace":id})),
+        item(say!("アイコンを変更")).go(json!({"go":"workspace_icon","id":id})),
+        item(say!("名前を変更")).go(json!({"go":"rename_workspace","id":id})),
+        item(say!("サブワークスペースを追加")).act(json!({"act":"new_workspace","parent":id})),
+        item(say!("移動")).go(json!({"go":"move_workspace","id":id})),
+        item(say!("設定")).go(json!({"go":"workspace_settings","id":id})),
+        item(say!("スキル")).go(json!({"go":"rules","workspace":id})),
+        item(say!("ルーティン")).go(json!({"go":"routines","workspace":id})),
+        item(say!("定時タスク")).go(json!({"go":"schedules","workspace":id})),
         line(),
-        item("AI bot に添える").go(json!({"go":"carry","text":malakt_core::wslink::url(id)})),
-        item("コピー").go(json!({
-            "go":"copy","text":malakt_core::wslink::url(id),"notice":"リンクをコピーしました。"
+        item(say!("AI bot に添える")).go(json!({"go":"carry","text":malakt_core::wslink::url(id)})),
+        item(say!("コピー")).go(json!({
+            "go":"copy","text":malakt_core::wslink::url(id),"notice":say!("リンクをコピーしました。")
         })),
         line(),
-        item("削除").go(json!({"go":"delete_workspace","id":id})),
+        item(say!("削除")).go(json!({"go":"delete_workspace","id":id})),
     ]
 }
 
 fn bot(bot: &AiBot, ctx: &Ctx<'_>) -> Vec<Entry> {
     let id = &bot.id;
     let mut menu = vec![
-        item("ペインで開く").go(json!({"go":"bot","id":id})),
-        item("名前を変更").go(json!({"go":"rename_bot","id":id})),
-        item("設定").go(json!({"go":"bot_settings","id":id})),
-        item("メイン")
+        item(say!("ペインで開く")).go(json!({"go":"bot","id":id})),
+        item(say!("名前を変更")).go(json!({"go":"rename_bot","id":id})),
+        item(say!("設定")).go(json!({"go":"bot_settings","id":id})),
+        item(say!("メイン"))
             .checked(*id == ctx.main)
             .act(json!({"act":"main_bot","id":id})),
     ];
     if ctx.bots.len() > 1 {
         menu.push(line());
-        menu.push(item("削除").act(json!({"act":"delete_bot","id":id})));
+        menu.push(item(say!("削除")).act(json!({"act":"delete_bot","id":id})));
     }
     menu
 }
@@ -333,8 +334,8 @@ fn bots(ctx: &Ctx<'_>, current: &str) -> Vec<Entry> {
         })
         .collect();
     menu.push(line());
-    menu.push(item("bot を追加").act(json!({"act":"new_bot"})));
-    menu.push(item("bot を編集").go(json!({"go":"bot_settings","id":current})));
+    menu.push(item(say!("bot を追加")).act(json!({"act":"new_bot"})));
+    menu.push(item(say!("bot を編集")).go(json!({"go":"bot_settings","id":current})));
     menu
 }
 
@@ -350,9 +351,9 @@ fn alerts(ctx: &Ctx<'_>, task: &Task) -> Result<Vec<Entry>> {
 
 pub fn alert_menu(kind: &Alerts, act: &dyn Fn(Option<u32>) -> Value) -> Vec<Entry> {
     let mut menu = vec![
-        item(format!(
-            "標準に合わせる（{}）",
-            alert::summary(&kind.standard, kind.label)
+        item(say!(
+            "標準に合わせる（{when}）",
+            when = alert::summary(&kind.standard, kind.label)
         ))
         .checked(kind.own.is_none())
         .act(act(None)),
@@ -399,7 +400,10 @@ impl Alerts {
     pub fn shown(&self) -> String {
         match &self.own {
             Some(values) => alert::summary(values, self.label),
-            None => format!("標準（{}）", alert::summary(&self.standard, self.label)),
+            None => say!(
+                "標準（{when}）",
+                when = alert::summary(&self.standard, self.label)
+            ),
         }
     }
 }
@@ -437,7 +441,11 @@ pub fn rule_menu(
 ) -> Vec<Entry> {
     let mut menu = Vec::new();
     if none {
-        menu.push(item("なし").checked(current.is_none()).act(pick(None)));
+        menu.push(
+            item(say!("なし"))
+                .checked(current.is_none())
+                .act(pick(None)),
+        );
         menu.push(line());
     }
     let presets = [
@@ -466,7 +474,7 @@ pub fn rule_menu(
     };
     menu.push(line());
     menu.push(
-        item("間隔").menu(
+        item(say!("間隔")).menu(
             current
                 .unit
                 .choices()
@@ -498,25 +506,25 @@ pub fn rule_menu(
                     weekdays.push(day);
                 }
                 if weekdays.is_empty() {
-                    return item(format!("{name}曜")).checked(true);
+                    return item(say!("{day}曜", day = tell(name))).checked(true);
                 }
                 let rule = Rule {
                     weekdays,
                     ..current.clone()
                 };
-                with(format!("{name}曜"), on, rule)
+                with(say!("{day}曜", day = tell(name)), on, rule)
             })
             .collect();
         days.push(line());
         days.push(with(
-            "平日".into(),
+            say!("平日").into(),
             current.weekdays == WORKDAYS,
             Rule {
                 weekdays: WORKDAYS.to_vec(),
                 ..current.clone()
             },
         ));
-        menu.push(item("曜日").menu(days));
+        menu.push(item(say!("曜日")).menu(days));
     }
     let hours = HOURS
         .iter()
@@ -530,7 +538,7 @@ pub fn rule_menu(
             with(format!("{hour}:00"), on, rule)
         })
         .collect();
-    menu.push(item("時刻").menu(hours));
+    menu.push(item(say!("時刻")).menu(hours));
     menu
 }
 
@@ -540,9 +548,9 @@ fn space_basis(ctx: &Ctx<'_>, space: &Workspace) -> Vec<Entry> {
         .as_deref()
         .and_then(|id| timing::workspace_basis(&ctx.workspaces, id));
     let reset = if parent.is_some() {
-        "親のワークスペースに合わせる"
+        say!("親のワークスペースに合わせる")
     } else {
-        "標準に合わせる"
+        say!("標準に合わせる")
     };
     basis(
         space.time_basis,
@@ -561,7 +569,7 @@ pub fn basis(
     let mut menu = Vec::new();
     if !reset.is_empty() {
         menu.push(
-            item(format!("{reset}（{}）", standard.label()))
+            item(say!("{reset}（{basis}）", reset, basis = standard.label()))
                 .checked(current.is_none())
                 .act(act(None)),
         );
@@ -573,7 +581,7 @@ pub fn basis(
             .checked(current.is_some() && on)
             .act(act(Some(next.code())))
     };
-    menu.push(heading("開始"));
+    menu.push(heading(say!("開始")));
     menu.extend(StartBasis::ALL.map(|start| {
         pick(
             start.label(),
@@ -582,7 +590,7 @@ pub fn basis(
         )
     }));
     menu.push(line());
-    menu.push(heading("完了"));
+    menu.push(heading(say!("完了")));
     menu.extend(
         EndBasis::ALL.map(|end| pick(end.label(), shown.end == end, Basis::new(shown.start, end))),
     );

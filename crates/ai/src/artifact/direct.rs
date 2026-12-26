@@ -2,6 +2,7 @@ use super::Wrote;
 use malakt_core::artifact as core;
 use malakt_core::direct::Piece;
 use malakt_core::Store;
+use malakt_words::say;
 use serde_json::Value;
 
 pub const EDIT_PATH: &str = "/.edit/";
@@ -208,7 +209,7 @@ const SCRIPT: &str = r#"(() => {
     const held = draft();
     kept = held && JSON.stringify(held);
     if (back.stale) {
-      tell("書いている間にほかの場所で書き換えられました");
+      tell(about.says.rewritten);
       again.hidden = false;
     }
     save.disabled = busy || !changed();
@@ -377,8 +378,8 @@ const SCRIPT: &str = r#"(() => {
     given = written().map((part) => JSON.stringify(part));
     before = JSON.stringify(written());
     if (!areas.length) {
-      tell("ここには、表示の上で書き換えられる文がありません");
-      cancel.textContent = "閉じる";
+      tell(about.says.nothing);
+      cancel.textContent = about.says.close;
       save.hidden = true;
     }
     let y = 0;
@@ -443,23 +444,34 @@ pub fn page(editing: &core::Editing) -> String {
         "at": editing.at,
         "whole": editing.whole,
         "saveKeys": SAVE_KEYS,
+        "says": {
+            "rewritten": say!("書いている間にほかの場所で書き換えられました"),
+            "nothing": say!("ここには、表示の上で書き換えられる文がありません"),
+            "close": say!("閉じる"),
+        },
     });
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <title>{}</title><style>{STYLE}</style></head><body>\
          <iframe id=\"page\" sandbox=\"allow-same-origin allow-scripts\" src=\"{DIRECT_PATH}\"></iframe>\
-         <textarea id=\"label\" aria-label=\"文言を編集\" hidden></textarea>\
+         <textarea id=\"label\" aria-label=\"{edit_text}\" hidden></textarea>\
          <div id=\"bar\"><span id=\"note\" hidden></span>\
-         <button id=\"again\" hidden>読み直す</button>\
-         <button id=\"cancel\">キャンセル</button>\
-         <button id=\"save\" title=\"{SAVE_KEY}\" disabled>保存</button></div>\
+         <button id=\"again\" hidden>{reload}</button>\
+         <button id=\"cancel\">{cancel}</button>\
+         <button id=\"save\" title=\"{SAVE_KEY}\" disabled>{keep}</button></div>\
          <dialog id=\"ask\" aria-labelledby=\"asked\">\
-         <p id=\"asked\">変更が破棄されますがよろしいでしょうか？</p>\
-         <div><button id=\"stay\" title=\"Esc\">キャンセル</button>\
-         <button id=\"discard\" title=\"Enter\">破棄</button></div></dialog>\
+         <p id=\"asked\">{ask}</p>\
+         <div><button id=\"stay\" title=\"Esc\">{cancel}</button>\
+         <button id=\"discard\" title=\"Enter\">{discard}</button></div></dialog>\
          <script>const about = {about};{SCRIPT}</script></body></html>",
-        escaped(&editing.title)
+        escaped(&editing.title),
+        edit_text = say!("文言を編集"),
+        reload = say!("読み直す"),
+        cancel = say!("キャンセル"),
+        keep = say!("保存"),
+        ask = say!("変更が破棄されますがよろしいでしょうか？"),
+        discard = say!("破棄"),
     )
 }
 
@@ -474,7 +486,7 @@ fn piece(asked: &Value) -> Result<Piece, String> {
     });
     match ends.as_deref() {
         Some([start, end]) => Ok(Piece::Keep(*start, *end)),
-        _ => Err("blocks の中身は keep か html にしてください".into()),
+        _ => Err(say!("blocks の中身は keep か html にしてください").into()),
     }
 }
 
@@ -482,11 +494,11 @@ fn edit(asked: &Value) -> Result<core::DirectEdit, String> {
     let id = asked
         .get("id")
         .and_then(Value::as_str)
-        .ok_or("id が必要です")?;
+        .ok_or(say!("id が必要です"))?;
     let at = asked
         .get("at")
         .and_then(Value::as_i64)
-        .ok_or("at が必要です")?;
+        .ok_or(say!("at が必要です"))?;
     let wrote = match (
         asked.get("html").and_then(Value::as_str),
         asked.get("blocks"),
@@ -495,7 +507,7 @@ fn edit(asked: &Value) -> Result<core::DirectEdit, String> {
         (None, Some(Value::Array(blocks))) => {
             core::Wrote::Blocks(blocks.iter().map(piece).collect::<Result<_, _>>()?)
         }
-        _ => return Err("html か blocks が必要です".into()),
+        _ => return Err(say!("html か blocks が必要です").into()),
     };
     Ok(core::DirectEdit {
         id: id.to_owned(),
@@ -511,13 +523,13 @@ pub fn save(
     store: &mut Store,
 ) -> Result<(Value, Wrote), String> {
     if !editing {
-        return Err("表示の上の編集は、編集を開いたページからだけ保存できます".into());
+        return Err(say!("表示の上の編集は、編集を開いたページからだけ保存できます").into());
     }
     let core = |e: malakt_core::Error| e.to_string();
     let parts = args
         .get("parts")
         .and_then(Value::as_array)
-        .ok_or("parts が必要です")?;
+        .ok_or(say!("parts が必要です"))?;
     let edits = parts.iter().map(edit).collect::<Result<Vec<_>, _>>()?;
     store.undo_mark().map_err(core)?;
     let saved = store.save_direct(page, &edits).map_err(core)?;

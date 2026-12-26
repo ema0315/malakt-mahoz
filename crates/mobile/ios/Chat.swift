@@ -122,8 +122,8 @@ private struct BotRoom: View {
         let _ = look
         VStack(spacing: 0) {
             switch talk.page {
-            case "settings":
-                SettingsPanel(m: m, page: "Ai", seat: talk.seat).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            case "settings", "bot":
+                SettingsPanel(m: m, page: "Ai", seat: talk.seat, about: talk.page == "bot" ? bot.selfID : "").id("\(talk.page):\(bot.selfID)").frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .bar(.top) { SideBar(title: tr("AI の設定")) { talk.page = "" } }
             case "runs":
                 Runs(m: m).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -350,7 +350,7 @@ extension Mobile {
         return rows + [
             .line,
             Choice(tr("bot を追加"), "plus") { [self] in newBot(window) },
-            Choice(tr("bot を編集"), "square-pen") { [self] in settings("AiBots", own) },
+            Choice(tr("bot を編集"), "square-pen") { [self] in talk(own, window).page = "bot" },
             pinChoice(.bot(own)),
         ]
     }
@@ -1145,7 +1145,7 @@ private struct ReactionPick: View {
     @State private var find = ""
 
     var body: some View {
-        PickList($find, more: { EmptyView() }) {
+        PickList($find, more: { EmptyView() }) { _ in
             Reading(m, screen("reactions", ["q": find])) { shown in
                 let groups = shown.rows("groups")
                 VStack(alignment: .leading, spacing: s(1)) {
@@ -1549,14 +1549,17 @@ struct PickRow: View {
 
 private struct PickList<More: View, Content: View>: View {
     @Binding private var find: String
+    private let count: Int
     private let more: More
-    private let content: Content
+    private let content: (Int) -> Content
+    @State private var limit = 16
     @Environment(\.look) private var look
 
-    init(_ find: Binding<String>, @ViewBuilder more: () -> More, @ViewBuilder content: () -> Content) {
+    init(_ find: Binding<String>, count: Int = 0, @ViewBuilder more: () -> More, @ViewBuilder content: @escaping (Int) -> Content) {
         _find = find
+        self.count = count
         self.more = more()
-        self.content = content()
+        self.content = content
     }
 
     var body: some View {
@@ -1568,7 +1571,15 @@ private struct PickList<More: View, Content: View>: View {
             }
             .padding(s(1))
             .bottomLine()
-            Limit(min: u(280) - 2, high: LIST) { Scroll { VStack(alignment: .leading, spacing: 0) { content }.wide().padding(s(1)) } }
+            Limit(min: u(280) - 2, high: LIST) { Scroll { VStack(alignment: .leading, spacing: 0) { content(limit) }.wide().padding(s(1)) } }
+        }
+        .task(id: count) {
+            guard limit < count else { return }
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            while limit < count, !Task.isCancelled {
+                limit += 8
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
         }
         .frame(width: u(280) - 2)
         .background(Touch { _ in })
@@ -1623,6 +1634,17 @@ struct Family: Identifiable {
         }
         return made
     }
+
+    static func front(_ families: [Family], _ limit: Int) -> [Family] {
+        var left = limit
+        return families.compactMap { family in
+            guard left > 0 else { return nil }
+            var part = family
+            part.rows = Array(family.rows.prefix(left))
+            left -= part.rows.count
+            return part
+        }
+    }
 }
 
 struct ServicePick: View {
@@ -1637,15 +1659,17 @@ struct ServicePick: View {
     }
 
     var body: some View {
-        PickList($find, more: { EmptyView() }) {
-            ForEach(m.shelved(rows)) { family in
+        let rows = self.rows
+        let shelves = m.shelved(rows)
+        PickList($find, count: rows.count, more: { EmptyView() }) { limit in
+            ForEach(Family.front(shelves, limit)) { family in
                 Heading(family.id)
                 ForEach(family.rows, id: \.selfID) { row in
                     PickRow(tag: "service:\(row.selfID)", label: m.called(row), on: row.selfID == on, mark: Badged(row)) { pick(row.selfID) }
                 }
             }
             if rows.isEmpty { Quiet(tr("見つかりません"), size: Size.SM).padding(s(2)) }
-            if m.mirrored { PickRow(tag: "service:add", label: tr("サービスを追加"), on: false) { pick("add") } }
+            if m.mirrored && limit >= rows.count { PickRow(tag: "service:add", label: tr("サービスを追加"), on: false) { pick("add") } }
         }
         .loadsPcs(m, when: !m.mirrored)
         .task { await m.findAgents() }
@@ -1667,11 +1691,12 @@ struct ModelPick: View {
 
     var body: some View {
         let list = m.listed(config)
-        PickList($find, more: {
+        let rows = self.rows
+        PickList($find, count: rows.count, more: {
             Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: tr("モデル一覧を更新"), enabled: m.lists(config), busy: list?.busy ?? false) { m.listModels(config, again: true) }
-        }) {
+        }) { limit in
             if let fault = list?.fault, !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger).padding(.horizontal, s(3)).padding(.vertical, s(2)) }
-            ForEach(Family.of(rows)) { family in
+            ForEach(Family.front(Family.of(rows), limit)) { family in
                 if !family.id.isEmpty { Heading(family.id) }
                 ForEach(family.rows, id: \.selfID) { row in
                     let id = row.selfID

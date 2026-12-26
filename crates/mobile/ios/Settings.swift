@@ -392,6 +392,7 @@ struct SettingsPanel: View {
     @ObservedObject var m: Mobile
     let page: String
     let seat: Seat
+    var about = ""
     @StateObject private var unsent = Unsent()
 
     var body: some View {
@@ -400,7 +401,7 @@ struct SettingsPanel: View {
                 Scroll(fill: true) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(slots(m.pagesOf(shown, seat, !caught.rows("rows").isEmpty).filter { $0.selfID == page }, titled: false)) { slot in
-                            SlotView(m: m, seat: seat, slot: slot, about: "", close: {})
+                            SlotView(m: m, seat: seat, slot: slot, about: about, close: {})
                         }
                     }
                     .padding(EdgeInsets(top: s(3), leading: s(3), bottom: 0, trailing: s(3)))

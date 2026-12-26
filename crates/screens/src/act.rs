@@ -1,5 +1,6 @@
 mod put;
 
+use malakt_words::say;
 use std::{collections::BTreeMap, path::Path};
 
 use anyhow::Result;
@@ -166,14 +167,14 @@ fn notice(text: impl Into<String>) -> malakt_core::Result<Value> {
 }
 
 fn removed(name: &str) -> malakt_core::Result<Value> {
-    Ok(json!({"notice":format!("「{name}」を削除しました。"),"undo":true}))
+    Ok(json!({"notice":say!("「{name}」を削除しました。", name),"undo":true}))
 }
 
 fn import(s: &mut Store, place: Option<&str>, path: &Path) -> Result<Value> {
     if archive::is_export(path) {
         let manifest = archive::import_from_path(s, path)?;
         return Ok(json!({
-            "notice":format!("{} 件のタスクを取り込みました。", manifest.counts.tasks)
+            "notice":say!("{n} 件のタスクを取り込みました。", n = manifest.counts.tasks)
         }));
     }
     let batch = intake::read_file(path, &intake::FileOptions::default())?;
@@ -188,18 +189,18 @@ impl Act {
             Act::Undo => {
                 let undone = s.undo()?;
                 let notice = if undone {
-                    "元に戻しました。"
+                    say!("元に戻しました。")
                 } else {
-                    "元に戻せる操作がありません。"
+                    say!("元に戻せる操作がありません。")
                 };
                 return Ok(json!({"undone":undone,"notice":notice}));
             }
             Act::Redo => {
                 let redone = s.redo()?;
                 let notice = if redone {
-                    "やり直しました。"
+                    say!("やり直しました。")
                 } else {
-                    "やり直せる操作がありません。"
+                    say!("やり直せる操作がありません。")
                 };
                 return Ok(json!({"redone":redone,"notice":notice}));
             }
@@ -214,7 +215,7 @@ impl Act {
             Act::Export { path } => {
                 let manifest = archive::export_to_path(s, path)?;
                 return Ok(json!({
-                    "notice":format!("{} 件のタスクを書き出しました。", manifest.counts.tasks)
+                    "notice":say!("{n} 件のタスクを書き出しました。", n = manifest.counts.tasks)
                 }));
             }
             Act::Import { scope, path } => {
@@ -247,7 +248,7 @@ impl Act {
             }
             Act::Theme { value } => {
                 if !["light", "dark", "system"].contains(&value.as_str()) {
-                    return Err(invalid("表示の色を選んでください"));
+                    return Err(invalid(say!("表示の色を選んでください")));
                 }
                 s.set_setting("theme", Some(&value))?;
                 done()
@@ -258,7 +259,7 @@ impl Act {
             }
             Act::Column { id, hidden } => {
                 let column = Column::of(&id)
-                    .ok_or_else(|| Error::Invalid(format!("列がありません: {id}")))?;
+                    .ok_or_else(|| Error::Invalid(say!("列がありません: {id}", id)))?;
                 columns::hide(s, column, hidden)?;
                 done()
             }
@@ -303,7 +304,7 @@ impl Act {
             }
             Act::RevokeTickets { id } => {
                 let count = s.revoke_tickets(&id)?;
-                notice(format!("{count} 枚の完了チケットを取り消しました。"))
+                notice(say!("{n} 枚の完了チケットを取り消しました。", n = count))
             }
             Act::NewBot => {
                 let made = s.create_ai_bot("", "")?;

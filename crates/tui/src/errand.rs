@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{channel, Sender};
@@ -100,7 +101,7 @@ impl Desk for Checking<'_> {
         self.tasks = tasks
             .map(|(id, title)| json!({"id": id, "title": title}))
             .collect();
-        let gone = "ターミナル版が閉じました";
+        let gone = say!("ターミナル版が閉じました");
         let (end, ended) = channel();
         let ask = Msg::Errand(Told::Ask(message, end));
         self.out.send(ask).map_err(|_| gone)?;
@@ -248,7 +249,8 @@ impl Errands {
             Told::Checked(tasks, end) => {
                 self.checking = false;
                 let why = end.as_ref().err();
-                let why = why.map(|why| format!("定期チェック: {}", malakt_ai::brief(why)));
+                let why =
+                    why.map(|why| say!("定期チェック: {error}", error = malakt_ai::brief(why)));
                 runs::hold(store, "watch", &tasks, end).map_err(text)?;
                 why.map_or(Ok(()), Err)
             }

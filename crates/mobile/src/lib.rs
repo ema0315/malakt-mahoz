@@ -6,6 +6,7 @@ pub mod mcp;
 mod native;
 pub mod pc;
 use malakt_plugins::manifest;
+use malakt_words::say;
 #[cfg(all(unix, not(target_os = "ios")))]
 pub mod shell;
 #[cfg(feature = "stage")]
@@ -129,7 +130,10 @@ impl Client {
     fn handle(&mut self, input: &str) -> Result<Value> {
         let request: Request = serde_json::from_str(input)?;
         let s = &mut self.store;
-        ensure!(lock::allows_outside(s, now_ms() / 1000)?, "ロック中です");
+        ensure!(
+            lock::allows_outside(s, now_ms() / 1000)?,
+            say!("ロック中です")
+        );
         match request {
             Request::Screen { view } => view.read(s),
             Request::Act { act } => act.run(s),
@@ -155,19 +159,19 @@ impl Client {
             Request::Poll => {
                 let pair = match &self.stage {
                     Stage::Pairing(p, _) | Stage::Sending(p, _) => p,
-                    _ => bail!("接続していません"),
+                    _ => bail!(say!("接続していません")),
                 };
                 match pair.poll()? {
                     Some(Event::Code(code)) => {
                         let Stage::Pairing(_, c) = &mut self.stage else {
-                            bail!("接続し直してください")
+                            bail!(say!("接続し直してください"))
                         };
                         *c = Some(code.clone());
                         Ok(json!({"code":code}))
                     }
                     Some(Event::Received(packet)) => {
                         let Stage::Sending(_, local) = std::mem::take(&mut self.stage) else {
-                            bail!("相手の端末でコードを承認してください")
+                            bail!(say!("相手の端末でコードを承認してください"))
                         };
                         let review = local.review(packet)?;
                         let result = json!({"changes":review.changes()});
@@ -179,9 +183,9 @@ impl Client {
             }
             Request::Approve { code } => {
                 let Stage::Pairing(pair, Some(expected)) = std::mem::take(&mut self.stage) else {
-                    bail!("相手の端末とコードを見比べてください")
+                    bail!(say!("相手の端末とコードを見比べてください"))
                 };
-                ensure!(code == expected, "照合コードが一致しません");
+                ensure!(code == expected, say!("照合コードが一致しません"));
                 let local = s.peer_packet(pair.selection)?;
                 pair.approve(local.clone())?;
                 self.stage = Stage::Sending(pair, local);
@@ -189,7 +193,9 @@ impl Client {
             }
             Request::Apply { choices } => {
                 let Stage::Reviewing(review) = std::mem::take(&mut self.stage) else {
-                    bail!("相手の端末からデータが届いていません。つなぎ直してください")
+                    bail!(say!(
+                        "相手の端末からデータが届いていません。つなぎ直してください"
+                    ))
                 };
                 review.apply(s, &choices)?;
                 Ok(json!({}))
@@ -274,7 +280,7 @@ fn forget(path: &str) -> Result<Value> {
     for kept in [&EDITS, &VIEWS] {
         let mut kept = kept
             .lock()
-            .map_err(|_| anyhow::anyhow!("アプリを開き直してください"))?;
+            .map_err(|_| anyhow::anyhow!(say!("アプリを開き直してください")))?;
         if let Some(client) = kept.as_mut() {
             if client.store.path() == Some(Path::new(path)) {
                 client.store.forget_in_memory()?;
@@ -350,7 +356,7 @@ pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
         };
         let mut current = kept
             .lock()
-            .map_err(|_| anyhow::anyhow!("アプリを開き直してください"))?;
+            .map_err(|_| anyhow::anyhow!(say!("アプリを開き直してください")))?;
         if current
             .as_ref()
             .is_none_or(|c| c.store.path() != Some(Path::new(path)))
@@ -359,7 +365,7 @@ pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
         }
         Ok(current
             .as_mut()
-            .context("データを開けません")?
+            .context(say!("データを開けません"))?
             .called(input, home))
     };
     run().unwrap_or_else(|e| json!({"error":told(&e)}).to_string())

@@ -591,7 +591,7 @@ private let turnLimit = 120
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
             ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
             ("end of a long chat", longChat), ("chat glides to the end", glides), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
-            ("words to select", selectWords), ("group of services", serviceGroup), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
+            ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
@@ -1258,6 +1258,27 @@ private let turnLimit = 120
         await tap("設定")
         await enter("設定を検索", "ロック")
         await wait("settings search") { button("page-nav:Security") != nil && button("page-nav:Appearance") == nil }
+    }
+
+    private func botOpened() async throws {
+        m.settings("AiBots")
+        await seek("bot-row:" + bot)
+        await settle(1)
+        Drawn.counts = [:]
+        await tap("bot-row:" + bot)
+        await wait("body of the bot") { field("bot-instructions") != nil }
+        check(Drawn.counts["bot waiting"] == nil && Drawn.counts["bot ready"] != nil, "a bot opens with its body: \(Drawn.counts)")
+        await tap("bot-row:" + bot)
+        await wait("closed bot") { field("bot-instructions") == nil }
+    }
+
+    private func everyService() async throws {
+        _ = try await talking("cat")
+        await tap("service")
+        let families = m.shelved(m.services())
+        let ids = families.flatMap(\.rows).map(\.selfID)
+        check(Family.front(families, 16).flatMap(\.rows).map(\.selfID) == Array(ids.prefix(16)), "first services")
+        await wait("every service without a search") { ids.allSatisfy { button("service:" + $0) != nil } }
     }
 
     private func binPressed(_ x: CGFloat, _ y: CGFloat) async throws {
@@ -2058,6 +2079,12 @@ private let turnLimit = 120
         await capture("bot")
         await tap("チャットに戻る")
         await wait("message box again") { field("message") != nil }
+        await tap("bot-pill")
+        await tap("menu:bot を編集")
+        await seek("bot-delete:" + bot)
+        check(m.layers.quiet, "a bot is edited without a dialog")
+        await tap("チャットに戻る")
+        await wait("message box after editing the bot") { field("message") != nil }
     }
 
     private func chatRoutine() async throws {

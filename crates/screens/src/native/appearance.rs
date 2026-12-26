@@ -4,6 +4,7 @@ use malakt_core::appearance::{fonts_text, parse_fonts, scene_colors, Theme, STOC
 use malakt_core::palette::Color;
 use malakt_core::settings::{self, Density, Feel, Mode, TextZoom, BLUR, CLEAR, COLORS};
 use malakt_core::themes::{Look, Preset, Scene};
+use malakt_words::{say, tell};
 use serde_json::json;
 
 const KEYS: [&str; 8] = [
@@ -108,10 +109,10 @@ pub fn field(s: &Store, form: &mut Form) -> Result<()> {
             .collect::<Vec<_>>()
     };
     let scenes = [
-        ("", "なし"),
-        ("sky", "青い空"),
-        ("forest", "森"),
-        ("dusk", "夕暮れ"),
+        ("", say!("なし")),
+        ("sky", say!("青い空")),
+        ("forest", say!("森")),
+        ("dusk", say!("夕暮れ")),
     ];
     form.choice("Scene", value("scene", ""), choices(&scenes));
     for row in [CLEAR, BLUR] {
@@ -160,20 +161,20 @@ pub fn field(s: &Store, form: &mut Form) -> Result<()> {
         "Layouts",
         layout,
         choices(&[
-            ("overlay", "重ねる詳細"),
-            ("split", "一覧と詳細"),
-            ("three", "3 カラム"),
-            ("cards", "カード"),
-            ("float", "浮いたパネル"),
+            ("overlay", say!("重ねる詳細")),
+            ("split", say!("一覧と詳細")),
+            ("three", say!("3 カラム")),
+            ("cards", say!("カード")),
+            ("float", say!("浮いたパネル")),
         ]),
     );
     let mut options = Vec::new();
     if active.is_none() {
-        options.push(json!({"id":"custom","name":"カスタム","palette":palette(&current)}));
+        options.push(json!({"id":"custom","name":say!("カスタム"),"palette":palette(&current)}));
     }
     for t in THEMES {
         options.push(json!({
-            "id":t.id,"name":t.name,"palette":palette(&themed(&t)),
+            "id":t.id,"name":tell(t.name),"palette":palette(&themed(&t)),
             "values":{
             "theme":t.mode.unwrap_or("system"),"density":if t.compact { "compact" } else { "standard" },
             "Scene":t.scene.unwrap_or_default(),"Clear":t.clear.to_string(),"Blur":t.blur.to_string(),
@@ -240,14 +241,14 @@ pub fn save_presets(s: &mut Store, v: &mut Values, old: &Values) -> Result<()> {
         let rename = v.remove(&format!("rename.saved-{index}"));
         if let Some(expected) = v.remove(&format!("remove.saved-{index}")) {
             if entry.name != expected {
-                return Err(invalid("削除するテーマを確認してください"));
+                return Err(invalid(say!("削除するテーマを確認してください")));
             }
             continue;
         }
         if let Some(new_name) = rename {
             let next = new_name.trim();
             if next.is_empty() {
-                return Err(invalid("テーマの名前を入力してください"));
+                return Err(invalid(say!("テーマの名前を入力してください")));
             }
             if entry.name != next {
                 entry.name = next.to_owned();
@@ -257,7 +258,7 @@ pub fn save_presets(s: &mut Store, v: &mut Values, old: &Values) -> Result<()> {
         presets.push(entry);
     }
     if old.keys().ne(v.keys()) {
-        return Err(invalid("項目が変わりました。開き直してください"));
+        return Err(invalid(say!("項目が変わりました。開き直してください")));
     }
     if !name.is_empty() {
         changed_names.push(presets.len());
@@ -287,9 +288,9 @@ pub fn save_presets(s: &mut Store, v: &mut Values, old: &Values) -> Result<()> {
             .enumerate()
             .any(|(i, p)| i != index && &p.name == name)
         {
-            return Err(invalid(
-                "同じ名前のテーマがあります。別の名前で保存してください",
-            ));
+            return Err(invalid(say!(
+                "同じ名前のテーマがあります。別の名前で保存してください"
+            )));
         }
     }
     s.set_own_themes(&presets)
@@ -301,7 +302,7 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         let theme = THEMES
             .iter()
             .find(|p| p.id == v["preset"])
-            .ok_or_else(|| invalid("テーマを選んでください"))?;
+            .ok_or_else(|| invalid(say!("テーマを選んでください")))?;
         let values = themed(theme);
         for key in KEYS {
             s.set_setting(key, values.get(key).map(String::as_str))?;
@@ -340,9 +341,9 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         };
         if !valid {
             return Err(invalid(match id {
-                "TextZoom" => "文字の大きさは 50〜200% の範囲で指定してください",
-                "Accent" | "Dark" | "Light" => "色を選び直すか、標準に戻してください",
-                _ => "背景と表示の設定を確認してください",
+                "TextZoom" => say!("文字の大きさは 50〜200% の範囲で指定してください"),
+                "Accent" | "Dark" | "Light" => say!("色を選び直すか、標準に戻してください"),
+                _ => say!("背景と表示の設定を確認してください"),
             }));
         }
         let kept = match id {

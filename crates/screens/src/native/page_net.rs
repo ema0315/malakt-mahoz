@@ -7,6 +7,7 @@ use malakt_core::{
     artifact_net::{origin_of, Host},
     lock, new_id, view, Store,
 };
+use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -76,7 +77,7 @@ pub fn writes(ask: &Value) -> bool {
 }
 
 fn folder(s: &Store) -> Result<PathBuf> {
-    let path = s.path().context("データの場所が分かりません")?;
+    let path = s.path().context(say!("データの場所が分かりません"))?;
     Ok(path.parent().unwrap_or(Path::new("")).to_owned())
 }
 
@@ -136,9 +137,9 @@ fn look(s: &Store, artifact: &str) -> Result<Value> {
 }
 
 fn add(s: &mut Store, path: &Path, password: &str) -> Result<Value> {
-    let from = path.to_str().context("ファイルを開けません")?;
+    let from = path.to_str().context(say!("ファイルを開けません"))?;
     read_identity(from, password).map_err(anyhow::Error::msg)?;
-    let name = path.file_name().context("ファイル名がありません")?;
+    let name = path.file_name().context(say!("ファイル名がありません"))?;
     let name = name.to_string_lossy().into_owned();
     let (home, id) = (folder(s)?, new_id());
     let own = Path::new(FOLDER).join(&id).join(&name);
@@ -178,7 +179,7 @@ enum Way {
 
 fn way(s: &Store, artifact: &str, asked: &Asked) -> Result<Way> {
     let Some(origin) = origin_of(&asked.url) else {
-        return Ok(Way::Shut(format!("{} に送れません", asked.url)));
+        return Ok(Way::Shut(say!("{url} に送れません", url = asked.url)));
     };
     Ok(match s.artifact_host(artifact, &origin)? {
         None => Way::Unasked(origin),
@@ -204,11 +205,11 @@ fn row(asked: &Asked, state: &State) -> Value {
 
 fn refused(asked: &Asked) -> String {
     let origin = origin_of(&asked.url).unwrap_or_default();
-    format!("{origin} との通信は許可されていません")
+    say!("{origin} との通信は許可されていません", origin)
 }
 
 fn ask(s: &Store, artifact: &str, text: &str) -> Result<Value> {
-    let (call, asked) = fetch_asked(text).context("ページからの依頼を読めませんでした")?;
+    let (call, asked) = fetch_asked(text).context(say!("ページからの依頼を読めませんでした"))?;
     let stop = |error: String| reply(call, &Err(error));
     let asked = match asked {
         Ok(asked) => asked,
@@ -230,7 +231,7 @@ fn ask(s: &Store, artifact: &str, text: &str) -> Result<Value> {
 }
 
 fn fetch(s: &Store, artifact: &str, text: &str, password: Option<String>) -> Result<Value> {
-    let (call, asked) = fetch_asked(text).context("ページからの依頼を読めませんでした")?;
+    let (call, asked) = fetch_asked(text).context(say!("ページからの依頼を読めませんでした"))?;
     let asked = asked.map_err(anyhow::Error::msg)?;
     let Way::Open(host) = way(s, artifact, &asked)? else {
         let error = Err(refused(&asked));

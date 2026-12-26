@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
@@ -13,9 +14,9 @@ use crate::{
     TaskDraft,
 };
 
-pub const NEW_TASK: &str = "新規タスク";
-pub const NEW_PERSON: &str = "新規担当者";
-pub const NEW_WORKSPACE: &str = "新規ワークスペース";
+pub const NEW_TASK: &str = mark!("新規タスク");
+pub const NEW_PERSON: &str = mark!("新規担当者");
+pub const NEW_WORKSPACE: &str = mark!("新規ワークスペース");
 
 pub const ALL: &str = "all";
 pub const UNFILED: &str = "unfiled";
@@ -380,7 +381,7 @@ fn me(s: &Store) -> Result<Option<Id>> {
 fn place_name(s: &Store, id: Option<&str>) -> Result<String> {
     Ok(match id {
         Some(id) => s.workspace(id)?.name,
-        None => "未所属".into(),
+        None => say!("未所属").into(),
     })
 }
 
@@ -405,7 +406,7 @@ fn check_notice(s: &mut Store, id: &str) -> Result<Done> {
         .into_iter()
         .find(|n| n.id == id)
         .and_then(|n| n.task_id)
-        .ok_or_else(|| invalid("タスクが見つかりません"))?;
+        .ok_or_else(|| invalid(say!("タスクが見つかりません")))?;
     let status = if s.task(&task)?.status.is_open() {
         Status::Completed
     } else {
@@ -414,7 +415,10 @@ fn check_notice(s: &mut Store, id: &str) -> Result<Done> {
     let me = me(s)?;
     s.set_status_as(&task, status, me.as_deref())?;
     s.mark_notice_read(id)?;
-    undoable(format!("状態を「{}」にしました。", status.label()))
+    undoable(say!(
+        "状態を「{status}」にしました。",
+        status = status.label()
+    ))
 }
 
 pub fn from_outside<T>(s: &mut Store, write: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
@@ -432,8 +436,10 @@ pub fn import(s: &mut Store, place: Option<&str>, name: &str, batch: &Batch) -> 
     s.import_batch(Some(&made), batch)
         .map_err(|error| match s.delete_workspace(&made) {
             Ok(()) => error,
-            Err(more) => Error::Invalid(format!(
-                "{error}（作ったワークスペースも消せませんでした。{more}）"
+            Err(more) => Error::Invalid(say!(
+                "{error}（作ったワークスペースも消せませんでした。{more}）",
+                error,
+                more
             )),
         })
 }
@@ -448,7 +454,11 @@ impl Act {
             } => {
                 let place = place_of(s, &scope)?;
                 let title = title.trim();
-                let title = if title.is_empty() { NEW_TASK } else { title };
+                let title = if title.is_empty() {
+                    tell(NEW_TASK)
+                } else {
+                    title
+                };
                 let now = view::now();
                 let mut draft = s.new_task_draft(place.as_deref(), title, crate::date_of(&now))?;
                 if let Some(quick) = quick {
@@ -517,7 +527,7 @@ impl Act {
                 let value = match estimate::read(&text) {
                     Reading::Empty => None,
                     Reading::Value(e) => Some(e),
-                    Reading::Unreadable => return Err(invalid("解釈できません")),
+                    Reading::Unreadable => return Err(invalid(say!("解釈できません"; "estimate"))),
                 };
                 edit(s, &id, |d| d.estimate = value)?;
                 Ok(Done::default())
@@ -547,14 +557,14 @@ impl Act {
             }
             Act::NewPerson { id } => {
                 let person = match s.task(&id)?.workspace_id {
-                    Some(workspace) => s.create_local_person(NEW_PERSON, &workspace)?,
-                    None => s.create_person(NEW_PERSON, false)?,
+                    Some(workspace) => s.create_local_person(tell(NEW_PERSON), &workspace)?,
+                    None => s.create_person(tell(NEW_PERSON), false)?,
                 };
                 edit(s, &id, |d| d.assignee_ids.push(person.id.clone()))?;
                 made(person.id, person.name)
             }
             Act::AddPerson => {
-                let person = s.create_person(NEW_PERSON, false)?;
+                let person = s.create_person(tell(NEW_PERSON), false)?;
                 made(person.id, person.name)
             }
             Act::PersonScope { id, workspaces } => {
@@ -576,20 +586,20 @@ impl Act {
                 Ok(Done::default())
             }
             Act::Role { id, person, role } => {
-                let role = Role::parse(&role).ok_or_else(|| invalid("役を選んでください"))?;
+                let role = Role::parse(&role).ok_or_else(|| invalid(say!("役を選んでください")))?;
                 let current = s
                     .task(&id)?
                     .roles_of(&person)
-                    .ok_or_else(|| invalid("担当者を選んでください"))?;
+                    .ok_or_else(|| invalid(say!("担当者を選んでください")))?;
                 let next = if current.contains(role) {
                     current.without(role)
                 } else {
                     current.with(role)
                 };
                 if next.is_empty() {
-                    return Err(invalid(
-                        "役は 1 つ以上必要です。別の役を付けてから外してください。",
-                    ));
+                    return Err(invalid(say!(
+                        "役は 1 つ以上必要です。別の役を付けてから外してください。"
+                    )));
                 }
                 s.set_assignee_roles(&id, &person, next)?;
                 Ok(Done::default())
@@ -661,12 +671,16 @@ impl Act {
                     s.move_task(id, workspace.as_deref())?;
                 }
                 let name = place_name(s, workspace.as_deref())?;
-                notice(format!("{} 件を「{name}」に移しました。", ids.len()))
+                notice(say!(
+                    "{n} 件を「{name}」に移しました。",
+                    name,
+                    n = ids.len()
+                ))
             }
             Act::Link { id, workspace } => {
                 s.link_task(&id, &workspace)?;
                 let name = place_name(s, Some(&workspace))?;
-                notice(format!("「{name}」と同期しました。"))
+                notice(say!("「{name}」と同期しました。", name))
             }
             Act::Unlink { id, workspace } => {
                 s.unlink_task(&id, &workspace)?;
@@ -681,9 +695,9 @@ impl Act {
                     }
                 }
                 let kept = ids.len() - removed;
-                let mut said = format!("{removed} 件をこのワークスペースから外しました。");
+                let mut said = say!("{removed} 件をこのワークスペースから外しました。", removed);
                 if kept > 0 {
-                    said.push_str(&format!("同期先のない {kept} 件はそのままです。"));
+                    said.push_str(&say!("同期先のない {kept} 件はそのままです。", kept));
                 }
                 notice(said)
             }
@@ -692,11 +706,11 @@ impl Act {
                 for id in &ids {
                     let task = s.task(id)?;
                     let mut draft = TaskDraft::from(&task);
-                    draft.title = format!("{} のコピー", task.title);
+                    draft.title = say!("{title} のコピー", title = task.title);
                     last = Some(s.create_task(task.workspace_id.as_deref(), &draft)?.id);
                 }
                 Ok(Done {
-                    notice: Some(format!("{} 件のタスクを複製しました。", ids.len())),
+                    notice: Some(say!("{n} 件のタスクを複製しました。", n = ids.len())),
                     id: last,
                     ..Done::default()
                 })
@@ -721,7 +735,7 @@ impl Act {
                 }
                 let me = me(s)?;
                 Ok(Done {
-                    notice: Some(format!("{} 件のタスクを追加しました。", drafts.len())),
+                    notice: Some(say!("{n} 件のタスクを追加しました。", n = drafts.len())),
                     tab: last.as_ref().map(|task| view::tab_of(task, me.as_deref())),
                     id: last.map(|task| task.id),
                     ..Done::default()
@@ -729,15 +743,16 @@ impl Act {
             }
             Act::Bulk { ids, to } => {
                 if matches!(&to, BulkOp::Categories { values, .. } if values.is_empty()) {
-                    return Err(invalid("ラベルを入力してください。"));
+                    return Err(invalid(say!("ラベルを入力してください。")));
                 }
                 let changed = s.bulk_apply(&ids, &to)?;
                 notice(if changed == ids.len() {
-                    format!("{changed} 件のタスクを変更しました。")
+                    say!("{changed} 件のタスクを変更しました。", changed)
                 } else {
-                    format!(
-                        "{changed} 件のタスクを変更しました（{} 件は、もともと同じでした）。",
-                        ids.len() - changed
+                    say!(
+                        "{changed} 件のタスクを変更しました（{same} 件は、もともと同じでした）。",
+                        changed,
+                        same = ids.len() - changed
                     )
                 })
             }
@@ -745,7 +760,7 @@ impl Act {
                 for id in &ids {
                     s.delete_task(id)?;
                 }
-                undoable(format!("{} 件のタスクを削除しました。", ids.len()))
+                undoable(say!("{n} 件のタスクを削除しました。", n = ids.len()))
             }
             Act::Comment {
                 id,
@@ -804,10 +819,10 @@ impl Act {
             }
             Act::DeleteComment { id } => {
                 s.delete_comment(&id)?;
-                undoable("コメントを削除しました。".into())
+                undoable(say!("コメントを削除しました。").into())
             }
             Act::NewWorkspace { parent } => {
-                let workspace = s.create_workspace(parent.as_deref(), NEW_WORKSPACE)?;
+                let workspace = s.create_workspace(parent.as_deref(), tell(NEW_WORKSPACE))?;
                 made(workspace.id, workspace.name)
             }
             Act::RenameWorkspace { id, text } => {
@@ -827,7 +842,7 @@ impl Act {
             }
             Act::SaveWorkspace { opened, input } => {
                 s.save_workspace_settings(&opened, &input)?;
-                notice("ワークスペースの設定を保存しました。".into())
+                notice(say!("ワークスペースの設定を保存しました。").into())
             }
             Act::PlaceWorkspace { id, parent, at } => {
                 s.place_workspace(&id, parent.as_deref(), at)?;
@@ -836,7 +851,7 @@ impl Act {
             Act::DeleteWorkspace { id } => {
                 let name = s.workspace(&id)?.name;
                 s.delete_workspace(&id)?;
-                undoable(format!("「{name}」を削除しました。"))
+                undoable(say!("「{name}」を削除しました。", name))
             }
             Act::TaskOrder { ids } => {
                 s.set_task_order(&ids)?;

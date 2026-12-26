@@ -1,3 +1,4 @@
+use malakt_words::say;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
@@ -25,9 +26,9 @@ pub fn send(command: Command) -> Result<(), Failure> {
     if operation.join().map_err(os)? {
         Ok(())
     } else {
-        Err(Failure::Os(format!(
-            "再生中のアプリが「{}」を受け付けませんでした",
-            command.label()
+        Err(Failure::Os(say!(
+            "再生中のアプリが「{command}」を受け付けませんでした",
+            command = command.label()
         )))
     }
 }

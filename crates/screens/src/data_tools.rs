@@ -4,6 +4,7 @@ use malakt_ai::{
     tools,
 };
 use malakt_core::Store;
+use malakt_words::say;
 use serde_json::{json, Value};
 
 pub fn allowed(name: &str, write: bool) -> bool {
@@ -23,14 +24,14 @@ pub fn definitions() -> impl Iterator<Item = Value> {
 pub fn execute(s: &mut Store, name: &str, args: &Value) -> Result<Value> {
     api::tool(Group::Data, name)
         .filter(|t| t.reads_and_writes_only_data())
-        .context("この操作は端末から呼び出せません")?;
+        .context(say!("この操作は端末から呼び出せません"))?;
     ensure!(
         !tools::reads_image_file(name, args)
             && args["folder"].as_str().is_none_or(|p| p.trim().is_empty())
             && args["terminal_dir"]
                 .as_str()
                 .is_none_or(|p| p.trim().is_empty()),
-        "端末のファイルは選択画面から取り込んでください"
+        say!("端末のファイルは選択画面から取り込んでください")
     );
     let author = s.people()?.into_iter().find(|p| p.is_self).map(|p| p.id);
     let out = tools::execute(s, author.as_deref(), name, args).map_err(anyhow::Error::msg)?;

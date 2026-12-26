@@ -1,3 +1,5 @@
+use malakt_core::pulse::in_shown_language;
+use malakt_words::{mark, say};
 use std::collections::HashMap;
 
 use malakt_core::prefs::{WATCH_INSTRUCTION, WATCH_MINUTES};
@@ -9,8 +11,9 @@ use serde_json::Value;
 use crate::link::{forge, github};
 use crate::watch::{format_time, Mark, Progress, Snapshot};
 
-pub const OFF: &str = "定期チェックがオフです。set_ai_settings の watch_enabled でオンにできます";
-pub const BUSY: &str = "今は定期チェックをできません（ほかの処理が動いています）";
+pub const OFF: &str =
+    mark!("定期チェックがオフです。set_ai_settings の watch_enabled でオンにできます");
+pub const BUSY: &str = mark!("今は定期チェックをできません（ほかの処理が動いています）");
 pub const LAST: &str = "ai.watch.last";
 const SEEN: &str = "ai.watch.seen";
 const MAX_LINKS: usize = 50;
@@ -103,7 +106,7 @@ fn targets(store: &Store) -> Result<Vec<Target>, String> {
     };
     let mut tasks = store
         .tasks(Scope::All, &filter)
-        .map_err(|e| format!("タスクを読めませんでした: {e}"))?;
+        .map_err(|e| say!("タスクを読めませんでした: {e}", e))?;
     tasks.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
     let mut targets: Vec<Target> = Vec::new();
     for task in tasks {
@@ -154,7 +157,7 @@ impl Round {
     pub fn begin(store: &Store, last: Option<i64>) -> Result<Self, String> {
         let seen = store
             .setting(SEEN)
-            .map_err(|e| format!("前回の結果を読めませんでした: {e}"))?;
+            .map_err(|e| say!("前回の結果を読めませんでした: {e}", e))?;
         Ok(Self {
             targets: targets(store)?,
             last,
@@ -213,19 +216,20 @@ impl Round {
         let json = serde_json::to_string(now).map_err(|e| e.to_string())?;
         store
             .set_setting(SEEN, Some(&json))
-            .map_err(|e| format!("チェック結果を保存できませんでした: {e}"))
+            .map_err(|e| say!("チェック結果を保存できませんでした: {e}", e))
     }
 
     pub fn status(&self, at: &str) -> String {
-        let mut status = format!(
-            "{at} にチェックしました。リンク {} 件中、進展 {} 件。",
-            self.targets.len(),
-            self.moved.len()
+        let mut status = say!(
+            "{at} にチェックしました。リンク {links} 件中、進展 {moved} 件。",
+            at,
+            links = self.targets.len(),
+            moved = self.moved.len()
         );
         if !self.failed.is_empty() {
-            status.push_str(&format!(
-                " 取得できなかったもの: {}",
-                self.failed.join(" / ")
+            status.push_str(&say!(
+                " 取得できなかったもの: {failed}",
+                failed = self.failed.join(" / ")
             ));
         }
         status
@@ -263,7 +267,7 @@ impl Round {
                 malakt_core::view::format_datetime(secs.saturating_mul(1000))
             }));
         }
-        Some(message)
+        Some(in_shown_language(message))
     }
 }
 

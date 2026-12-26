@@ -1,6 +1,7 @@
 use super::{Ctx, Result};
 use crate::native::runs;
 use malakt_core::{now_ms, view};
+use malakt_words::say;
 use serde_json::{json, Value};
 
 fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
@@ -10,13 +11,18 @@ fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 fn names(item: &Value, key: &str) -> String {
     let named = list(item, key).iter();
     named
-        .map(|one| format!("「{}」", one["name"].as_str().unwrap_or_default()))
+        .map(|one| {
+            say!(
+                "「{name}」",
+                name = one["name"].as_str().unwrap_or_default()
+            )
+        })
         .collect()
 }
 
 fn talk(run: &Value) -> String {
     let text = |key: &str| run[key].as_str().unwrap_or_default();
-    format!("{} の会話: {}", text("cli"), text("id"))
+    say!("{agent} の会話: {id}", agent = text("cli"), id = text("id"))
 }
 
 fn line(item: &Value, explained: bool) -> Option<Value> {
@@ -33,7 +39,7 @@ fn line(item: &Value, explained: bool) -> Option<Value> {
         "agents" => {
             let count = list(item, "jobs").len();
             (
-                format!("エージェントに並列で頼んだ作業: {count} 件"),
+                say!("エージェントに並列で頼んだ作業: {n} 件", n = count),
                 "quiet",
             )
         }

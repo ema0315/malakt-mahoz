@@ -1,5 +1,6 @@
 use anyhow::{ensure, Context, Result};
 use malakt_core::Store;
+use malakt_words::say;
 use rustix::{
     fs::{fcntl_setfl, OFlags},
     process::{kill_process_group, Pid, Signal},
@@ -40,11 +41,11 @@ fn said(data: &[u8], failed: Option<&str>) -> Value {
 pub fn run(s: &Store, line: &str, task: Option<&str>) -> Result<Value> {
     ensure!(
         !line.trim().is_empty() && line.len() <= 16384,
-        "コマンドの長さを確認してください"
+        say!("コマンドの長さを確認してください")
     );
     let dir = s
         .path()
-        .context("プロファイルを開いてください")?
+        .context(say!("プロファイルを開いてください"))?
         .with_extension("shell");
     fs::create_dir_all(&dir)?;
     let (mut read, write) = io::pipe()?;
@@ -73,7 +74,10 @@ pub fn run(s: &Store, line: &str, task: Option<&str>) -> Result<Value> {
         let mut data = Vec::new();
         let mut bytes = [0; 8192];
         loop {
-            ensure!(Instant::now() < deadline, "実行時間が15秒を超えました");
+            ensure!(
+                Instant::now() < deadline,
+                say!("実行時間が15秒を超えました")
+            );
             match read.read(&mut bytes) {
                 Ok(0) => {
                     if let Some(status) = child.try_wait()? {

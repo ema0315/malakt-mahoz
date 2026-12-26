@@ -2,6 +2,12 @@ package app.malakt.mobile
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -23,6 +29,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import org.json.JSONObject
@@ -165,6 +172,8 @@ fun Folding(
     inside: @Composable () -> Unit,
 ) {
     val blur = LocalFocusManager.current
+    val time = Look.span(200)
+    val motion = tween<IntSize>(time, easing = Quint)
     Column(
         Modifier.fillMaxWidth().background(if (open) C.accent.copy(alpha = C.accent.alpha * .4f) else Color.Transparent)
             .then(if (first) Modifier else Modifier.topLine()),
@@ -181,7 +190,9 @@ fun Folding(
             },
             trail,
         )
-        if (open) Box(Modifier.fillMaxWidth().padding(start = s(3), top = top, end = s(3), bottom = s(3))) { inside() }
+        AnimatedVisibility(open, Modifier.fillMaxWidth(), enter = expandVertically(motion) + fadeIn(tween(time)), exit = shrinkVertically(motion) + fadeOut(tween(time))) {
+            Box(Modifier.fillMaxWidth().padding(start = s(3), top = top, end = s(3), bottom = s(3))) { inside() }
+        }
     }
 }
 
