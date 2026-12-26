@@ -71,7 +71,6 @@ abstract class Screens {
             Main.offersAi = false
             Look.still = true
             startFromANewProfile()
-            if (prefs.contains("language")) Words.choose(app, "")
             wearTheStandardIcon()
         }
     }
@@ -205,7 +204,8 @@ abstract class Screens {
             }
         } catch (late: ComposeTimeoutException) {
             val faults = ui.onAllNodesWithTag("fault").fetchSemanticsNodes().map { it.config.getOrNull(SemanticsProperties.Text) }
-            throw AssertionError("${standing()}, ${m.window.place}, $faults", late)
+            val tags = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.TestTag)).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag] }
+            throw AssertionError("${standing()}, ${m.window.place}, $faults, ${m.layers.notice?.text}, $tags", late)
         }
     }
 
