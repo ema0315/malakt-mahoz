@@ -61,6 +61,7 @@ crates/ai/src/stage.rs	書き出したあとで、アプリの中のアーティ
 crates/ai/src/stage.rs	書き出すものを {ARTIFACTS}・{TASKS}・{ATTACHMENTS}・{INPUTS}・{TEXTS} のどれかで渡してください
 crates/ai/src/upkeep.rs	\n## タスク（id: {}）\nタイトル: {}\n
 crates/ai/src/upkeep.rs	\n## タスク（id: {}）\nタイトル: {}\n状態: {}\n進捗: {}%\n期限: {}\n説明: {}\n### コメント（古い順）\n
+crates/ai/src/upkeep.rs	リンク
 crates/ai/src/upkeep.rs	### {url} の中身\n{content}\n
 crates/ai/src/upkeep.rs	このタスクは、渡したあとに書き換えられました。今の中身に合わせて、まだ要る変更だけを update_task で書いてください。\n{}
 crates/ai/src/upkeep.rs	コメントからの更新（アプリが自動で始めました）

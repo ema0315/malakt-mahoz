@@ -10,7 +10,15 @@ on:
       - crates/screens/**
       - crates/home-icons/**
       - crates/words/**
+      - crates/caldav/**
+      - crates/plugins/**
+      - crates/reminders/**
+      - crates/app/assets/**
+      - crates/app/plugins/**
+      - api/generated/**
+      - Cargo.toml
       - Cargo.lock
+      - rust-toolchain.toml
       - .github/workflows/ios.yml
   workflow_dispatch:
     inputs:

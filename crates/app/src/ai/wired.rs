@@ -802,7 +802,9 @@ impl talk::Tools for Wired {
                 });
             }
             let instructed = live.read_with(cx, |s, _| s.unattended()).map_err(gone)?;
-            let done = Session::run_tool(&live, &config, &call, instructed, cx).await?;
+            let done = malakt_words::built_in(malakt_words::held)
+                .during(Session::run_tool(&live, &config, &call, instructed, cx))
+                .await?;
             let reports = live.read_with(cx, |s, _| s.agent_wait.reports.clone());
             desk.keep_agents(&chat, reports.map_err(gone)?);
             done.map_err(|ToolError::Failed(why)| why)

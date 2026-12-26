@@ -2,6 +2,7 @@ use std::{
     cell::Cell,
     collections::HashMap,
     fmt::Display,
+    future::Future,
     sync::{OnceLock, PoisonError, RwLock},
 };
 
@@ -158,6 +159,27 @@ pub fn within<T>(lang: Lang, run: impl FnOnce() -> T) -> T {
 
 pub fn built_in<T>(run: impl FnOnce() -> T) -> T {
     within(lang(), run)
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Held(Option<Shown>);
+
+pub fn held() -> Held {
+    Held(WITHIN.get())
+}
+
+impl Held {
+    pub fn run<T>(self, run: impl FnOnce() -> T) -> T {
+        match self.0 {
+            Some(shown) => showing(shown, run),
+            None => run(),
+        }
+    }
+
+    pub async fn during<F: Future>(self, run: F) -> F::Output {
+        let mut run = std::pin::pin!(run);
+        std::future::poll_fn(|cx| self.run(|| run.as_mut().poll(cx))).await
+    }
 }
 
 pub fn showing<T>(shown: Shown, run: impl FnOnce() -> T) -> T {

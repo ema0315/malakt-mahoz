@@ -1208,12 +1208,17 @@ mod tests {
         let (out, _inbox) = std::sync::mpsc::channel();
         let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
         app.prefix = true;
-        let text = malakt_words::within(malakt_words::Lang::En, || shown(&mut app));
+        let text = malakt_words::within(malakt_words::Lang::En, || shown_in(&mut app, 200));
         assert!(text.contains("?Keys") && text.contains("SpaceChange"));
+        assert!(text.contains("qDetach"));
     }
 
     fn shown(app: &mut App) -> String {
-        let backend = ratatui::backend::TestBackend::new(100, 40);
+        shown_in(app, 100)
+    }
+
+    fn shown_in(app: &mut App, width: u16) -> String {
+        let backend = ratatui::backend::TestBackend::new(width, 40);
         let mut screen = ratatui::Terminal::new(backend).unwrap();
         screen.draw(|frame| all(app, frame)).unwrap();
         let cells = screen.backend().buffer().content();

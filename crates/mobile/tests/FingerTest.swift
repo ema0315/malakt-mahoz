@@ -329,6 +329,19 @@ final class FingerTest: XCTestCase {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         }
         wait("no button at the end reached by the finger") { !thing("to-bottom").exists }
+        touch("message")
+        aboveKeyboard("message")
+        let said = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'said-'"))
+        wait("end of the chat over the keyboard") {
+            let last = said.allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0
+            return last > 0 && last <= thing("message").frame.minY + 8 && !thing("to-bottom").exists
+        }
+        down()
+        wait("keyboard put away while reading above") { !keyboard.exists && thing("to-bottom").exists }
+        touch("message")
+        aboveKeyboard("message")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        XCTAssert(thing("to-bottom").exists, "place kept while the keyboard opens")
     }
 
     @MainActor

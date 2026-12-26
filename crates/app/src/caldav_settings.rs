@@ -139,28 +139,28 @@ impl Provider {
         match self {
             Provider::Nextcloud => "cloud.example.com",
             Provider::Redmine if sync => "redmine.example.com",
-            Provider::Redmine => say!("redmine.example.com（省略可）"),
+            Provider::Redmine => mark!("redmine.example.com（省略可）"),
             Provider::Backlog if sync => "example.backlog.jp",
-            Provider::Backlog => say!("example.backlog.jp（省略可）"),
+            Provider::Backlog => mark!("example.backlog.jp（省略可）"),
             _ => "caldav.example.com",
         }
     }
 
     fn user_hint(self) -> &'static str {
         match self {
-            Provider::Fastmail => say!("メールアドレス"),
-            _ => say!("必須"),
+            Provider::Fastmail => mark!("メールアドレス"),
+            _ => mark!("必須"),
         }
     }
 
     fn password_hint(self) -> &'static str {
         match self {
-            Provider::Fastmail => say!("アプリパスワード"),
-            Provider::Notion => say!("インテグレーションのシークレット（ntn_…）"),
-            Provider::ClickUp => say!("個人用 API トークン（pk_…）"),
-            Provider::Redmine => say!("個人設定の API アクセスキー"),
-            Provider::Backlog => say!("個人設定の「API」で発行したキー"),
-            _ => say!("必須"),
+            Provider::Fastmail => mark!("アプリパスワード"),
+            Provider::Notion => mark!("インテグレーションのシークレット（ntn_…）"),
+            Provider::ClickUp => mark!("個人用 API トークン（pk_…）"),
+            Provider::Redmine => mark!("個人設定の API アクセスキー"),
+            Provider::Backlog => mark!("個人設定の「API」で発行したキー"),
+            _ => mark!("必須"),
         }
     }
 }
@@ -375,8 +375,7 @@ impl CalDavSettings {
         self.add_error = None;
         if let Some(Step::Form(provider)) = self.step {
             let hint = provider.server_hint(on);
-            self.url
-                .update(cx, |s, cx| s.set_placeholder(hint, window, cx));
+            crate::language::hint_line(&self.url, hint, window, cx);
             let first = if provider == Provider::Slack {
                 &self.list
             } else if on && provider.needs_key() && self.url.read(cx).value().trim().is_empty() {
@@ -432,7 +431,7 @@ impl CalDavSettings {
             (&self.user, provider.user_hint()),
             (&self.password, provider.password_hint()),
         ] {
-            input.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
+            crate::language::hint_line(input, hint, window, cx);
         }
         first.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();

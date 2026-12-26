@@ -97,6 +97,27 @@ fn a_phone_wide_home_shows_the_title_over_the_due_date(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn the_english_home_keeps_its_content_inside_the_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    let (narrow, _, _) = start(cx);
+    let (roomy, _) = open(cx, wide());
+    malakt_words::within(malakt_words::Lang::En, || {
+        for (place, window) in [("narrow", narrow), ("roomy", roomy)] {
+            for choice in [Choice::Light, Choice::Dark] {
+                ui(cx, window, |window, cx| {
+                    theme::set(choice, window, cx).unwrap();
+                    window.refresh();
+                });
+                ui(cx, window, |window, _| {
+                    assert!(window.find(("due", 0usize)).visible());
+                });
+                round_corners_show_what_is_around(cx, window, &format!("{place} {choice:?}"));
+            }
+        }
+    });
+}
+
+#[gpui_kit::test]
 fn a_phone_wide_header_keeps_the_title_and_one_theme_button(cx: &mut TestAppContext) {
     let (window, _, _) = start(cx);
     ui(cx, window, |window, _| {

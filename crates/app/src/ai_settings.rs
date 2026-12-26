@@ -900,8 +900,7 @@ impl AiSettings {
         if self.key_optional != optional {
             self.key_optional = optional;
             let placeholder = if optional { mark!("任意") } else { "" };
-            self.key_input
-                .update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
+            crate::language::hint_line(&self.key_input, placeholder, window, cx);
         }
         self.sync_custom(window, cx);
         self.sync_local_url(window, cx);

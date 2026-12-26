@@ -3895,9 +3895,16 @@ impl Session {
         let action = stage::action(args)?;
         let dir = this.read_with(cx, |s, _| s.staged_folder()).map_err(gone)?;
         let work = cx.background_executor().clone();
+        let told = malakt_words::held();
         let out = match action {
-            stage::Action::List => work.spawn(async move { stage::list(&dir) }).await,
-            stage::Action::Remove => work.spawn(async move { stage::remove(&dir) }).await?,
+            stage::Action::List => {
+                work.spawn(told.during(async move { stage::list(&dir) }))
+                    .await
+            }
+            stage::Action::Remove => {
+                work.spawn(told.during(async move { stage::remove(&dir) }))
+                    .await?
+            }
             stage::Action::Write => {
                 let plan = this
                     .update(cx, |s, cx| {
@@ -3905,7 +3912,7 @@ impl Session {
                         s.db.update(cx, |db, _| stage::plan(&mut db.store, &dir, &said, args))
                     })
                     .map_err(gone)??;
-                let written = work.spawn(async move { plan.write() }).await?;
+                let written = work.spawn(told.during(async move { plan.write() })).await?;
                 let missing = written.missing();
                 let stored = this
                     .read_with(cx, |s, cx| {
@@ -3916,7 +3923,8 @@ impl Session {
                             .collect::<Result<Vec<_>, _>>()
                     })
                     .map_err(gone)??;
-                work.spawn(async move { written.finish(stored) }).await?
+                work.spawn(told.during(async move { written.finish(stored) }))
+                    .await?
             }
         };
         Ok(out.to_string())
@@ -9760,9 +9768,9 @@ impl Session {
             .read_with(cx, |s, _| s.agent_wait.reports.clone())
             .map_err(gone)?;
         let running = {
-            let this = this.clone();
+            let (this, told) = (this.clone(), malakt_words::held());
             cx.spawn(async move |cx| {
-                let text = match Self::talk_agent(&this, plan, cx).await {
+                let text = match told.during(Self::talk_agent(&this, plan, cx)).await {
                     Ok(text) => format!("{label} に頼んだ作業が終わりました。\n{text}"),
                     Err(why) => format!("{label} に頼んだ作業が失敗しました: {why}"),
                 };
@@ -10405,12 +10413,14 @@ impl Session {
             .read_with(cx, |s, _| s.agent_wait.reports.clone())
             .map_err(gone)?;
         let mut running = Vec::new();
+        let told = malakt_words::held();
         for (ix, (plan, title, task)) in jobs.into_iter().enumerate() {
             let (this, batch, report) = (this.clone(), batch.clone(), report.clone());
             running.push(cx.spawn(async move |cx| {
-                let result = Self::agent_job(&this, &batch, ix, plan, cx)
+                let result = told
+                    .during(Self::agent_job(&this, &batch, ix, plan, cx))
                     .await
-                    .map_err(|_| say!("チャットが閉じられました").to_owned());
+                    .map_err(|_| told.run(|| say!("チャットが閉じられました")).to_owned());
                 report.tell(AgentEvent::Done(AgentDone {
                     title,
                     task,
@@ -11236,11 +11246,12 @@ impl Session {
                 }
             }
             _ => {
+                let told = malakt_words::held();
                 let import = if name == "import_tasks" {
                     let args = call.args.clone();
                     Some(
                         cx.background_executor()
-                            .spawn(async move { tools::read_import(&args) })
+                            .spawn(told.during(async move { tools::read_import(&args) }))
                             .await,
                     )
                 } else {
@@ -11251,7 +11262,7 @@ impl Session {
                     let (from, args) = (dir.clone(), call.args.clone());
                     let edits = cx
                         .background_executor()
-                        .spawn(async move { malakt_ai::stage::edits(&from, &args) })
+                        .spawn(told.during(async move { malakt_ai::stage::edits(&from, &args) }))
                         .await;
                     Some((dir, edits))
                 } else {
@@ -11352,10 +11363,10 @@ impl Session {
                 let result = match (staged, result) {
                     (Some((dir, Ok(edits))), Ok(out)) => {
                         cx.background_executor()
-                            .spawn(async move {
+                            .spawn(told.during(async move {
                                 let applied = serde_json::from_str(&out).unwrap_or_default();
                                 malakt_ai::stage::settle(&dir, &edits, &applied).map(|()| out)
-                            })
+                            }))
                             .await
                     }
                     (_, result) => result,

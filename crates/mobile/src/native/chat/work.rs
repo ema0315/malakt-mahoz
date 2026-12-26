@@ -626,10 +626,10 @@ pub(super) fn visible(text: &str) -> String {
 }
 
 pub(super) fn words(name: &str, args: &Value) -> String {
-    visible(&match name {
+    visible(&malakt_words::built_in(|| match name {
         RUN_SHELL => command_words(args),
         _ => told(name, args),
-    })
+    }))
 }
 
 pub(super) fn said(name: &str, args: &Value) -> String {

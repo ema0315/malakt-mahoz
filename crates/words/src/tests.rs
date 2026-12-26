@@ -93,6 +93,25 @@ fn a_text_without_an_added_translation_is_told_in_english() {
 }
 
 #[test]
+fn work_that_moves_to_another_thread_keeps_the_built_in_language() {
+    use std::task::{Context, Poll, Waker};
+    let tongue = Shown::Added(added("fr", "一覧\tList\tQ7xk2mvp"));
+    let read = |told: Held| {
+        let work = move || {
+            showing(tongue, || {
+                let mut work = std::pin::pin!(told.during(async { say!("一覧") }));
+                let done = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+                assert!(matches!(done, Poll::Ready(text) if text == told.run(|| say!("一覧"))));
+                told.run(|| say!("一覧"))
+            })
+        };
+        std::thread::spawn(work).join().unwrap()
+    };
+    assert_eq!(read(showing(tongue, || built_in(held))), "List");
+    assert_eq!(read(held()), "Q7xk2mvp");
+}
+
+#[test]
 fn hidden_characters_and_terminal_sequences_are_refused() {
     for bad in [
         "\u{1b}[2J",
@@ -180,7 +199,17 @@ fn a_translation_has_a_length_limit() {
 
 #[test]
 fn confirmations_and_their_buttons_stay_in_the_built_in_language() {
-    for key in ["削除", "キャンセル", "コマンドを実行: {command}"] {
+    for key in [
+        "削除",
+        "キャンセル",
+        "コマンドを実行: {command}",
+        "{command}\n（{dir}）",
+        "編集",
+        "閲覧のみ",
+        "拒否",
+        "{pc} で実行",
+        "仕事一式",
+    ] {
         assert!(is_fixed(key) && english().contains_key(key), "{key}");
     }
     let tongue = added("fr", "削除\tDelete\tQ7xk2mvp\nキャンセル\tCancel\tQ7xk2mvp");

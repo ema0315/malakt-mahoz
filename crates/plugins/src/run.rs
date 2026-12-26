@@ -344,6 +344,7 @@ pub fn start(
     let calls = tx.clone();
     let (found, approved, input) = (found.clone(), approved.to_owned(), input.clone());
     let export = export.to_owned();
+    let told = malakt_words::held();
     std::thread::Builder::new()
         .name(format!("plugin {}", found.manifest.id))
         .spawn(move || {
@@ -356,7 +357,7 @@ pub fn start(
                     .recv()
                     .map_err(|_| say!("呼んだ側が止まりました").to_owned())?
             });
-            let result = run_export(&found, &approved, &export, &input, call);
+            let result = told.run(|| run_export(&found, &approved, &export, &input, call));
             let _ = tx.send(Asked::Done(result));
         })
         .map_err(|e| say!("プラグインを動かすスレッドを作れませんでした: {e}", e))?;
