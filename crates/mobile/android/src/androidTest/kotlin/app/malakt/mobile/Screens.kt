@@ -67,6 +67,7 @@ abstract class Screens {
     protected val fresh = object : ExternalResource() {
         override fun before() {
             prefs.edit().putString("current", mine).putString("names", json(mine to "q8ab5n").toString()).commit()
+            if (prefs.contains("language")) runner.runOnMainSync { Words.choose(app, "") }
             Main.holdHttp(true)
             Main.offersAi = false
             Look.still = true
