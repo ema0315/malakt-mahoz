@@ -27,19 +27,19 @@ data class Compose(val mode: String = "comment", val thread: String = "", val qu
 }
 
 @Composable
-fun Comments(m: Mobile, window: Window, task: JSONObject) {
+fun Comments(m: Mobile, window: Window, task: JSONObject, crew: JSONObject, timeline: List<JSONObject>, whole: Boolean) {
     val id = task.text("id")
     Card(Modifier.testTag("comments")) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
             Section(tr("コメント"))
             Quiet(task.text("commentsText"), lines = 1)
         }
-        for (row in task.rows("timeline")) when (row.text("kind")) {
-            "event" -> EventRow(m, id, row)
-            "thread" -> key(row.text("id")) { ThreadBox(m, window, task, row) }
-            else -> key(row.text("id")) { Bubble(m, window, task, row) }
+        for (row in timeline) when (row.text("kind")) {
+            "event" -> EventRow(m, id, steady(row))
+            "thread" -> key(row.text("id")) { ThreadBox(m, window, crew, steady(row)) }
+            else -> key(row.text("id")) { Bubble(m, window, crew, steady(row)) }
         }
-        for (bot in m.answering(id)) Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
+        if (whole) for (bot in m.answering(id)) Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
             Face(bot.with("main" to false), u(24), busy = true)
             Stack(gap = s(1)) {
                 Line(gap = s(1)) {
@@ -49,7 +49,7 @@ fun Comments(m: Mobile, window: Window, task: JSONObject) {
                 Box(Modifier.clip(RoundedCornerShape(u(4), u(14), u(14), u(14))).background(C.foreground.copy(alpha = .08f)).padding(horizontal = s(3), vertical = s(2))) { Shimmer(tr("答えを書いています")) }
             }
         }
-        if (m.edits) ComposeBox(m, window, task)
+        if (whole && m.edits) ComposeBox(m, window, crew, steady(task.obj("compose")))
     }
 }
 
@@ -104,9 +104,9 @@ private fun ThreadBox(m: Mobile, window: Window, task: JSONObject, row: JSONObje
                         if (!anchor.optBoolean("found")) Quiet(tr("（説明のこの部分は書き換えられました）"))
                     }
                 }
-                Bubble(m, window, task, row.obj("comment"))
+                Bubble(m, window, task, steady(row.obj("comment")))
                 val replies = row.rows("replies")
-                if (replies.isNotEmpty()) Stack(Modifier.padding(start = s(4)), s(1)) { for (reply in replies) key(reply.text("id")) { Bubble(m, window, task, reply) } }
+                if (replies.isNotEmpty()) Stack(Modifier.padding(start = s(4)), s(1)) { for (reply in replies) key(reply.text("id")) { Bubble(m, window, task, steady(reply)) } }
                 Btn(tr("返信"), fill = Fill.Ghost, size = Big.XS, tag = "reply:$id") { window.compose(task.text("id"), Compose("reply", id)) }
             }
         }
@@ -122,7 +122,7 @@ fun Bubble(m: Mobile, window: Window, task: JSONObject, row: JSONObject, wide: B
     val bring = remember { BringIntoViewRequester() }
     val lit = window.comment == id && !wide
     val edit = "edit:$id"
-    var editing by remember(id) { mutableStateOf(m.drafts[edit].isNotEmpty()) }
+    var editing by remember(id) { mutableStateOf(m.drafts.peek(edit).isNotEmpty()) }
     var bounds by remember { mutableStateOf(Rect.Zero) }
     LaunchedEffect(lit) { if (lit) bring.bringIntoView() }
     val tools = {
@@ -207,7 +207,7 @@ fun TaskCard(window: Window, card: JSONObject) = Row(
 }
 
 @Composable
-private fun ComposeBox(m: Mobile, window: Window, task: JSONObject) {
+private fun ComposeBox(m: Mobile, window: Window, task: JSONObject, compose: JSONObject) {
     val id = task.text("id")
     val mode = window.composing(id)
     val key = mode.key(id)
@@ -220,12 +220,10 @@ private fun ComposeBox(m: Mobile, window: Window, task: JSONObject) {
             window.focused = ""
         }
     }
-    val compose = task.obj("compose")
-    val text = m.drafts[key]
-    val blank = text.isBlank()
+    val blank by remember(key) { derivedStateOf { m.drafts[key].isBlank() } }
     val send = { review: Boolean, status: String? ->
         m.act(
-            "comment", "id" to id, "body" to text, "review" to review, "reply" to mode.thread.ifEmpty { null }, "status" to status, "quote" to mode.quote.ifEmpty { null },
+            "comment", "id" to id, "body" to m.drafts[key], "review" to review, "reply" to mode.thread.ifEmpty { null }, "status" to status, "quote" to mode.quote.ifEmpty { null },
         ) { done ->
             m.drafts[key] = ""
             window.compose(id, Compose(), false)

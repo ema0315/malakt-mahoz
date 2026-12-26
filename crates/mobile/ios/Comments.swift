@@ -16,10 +16,35 @@ struct Compose: Hashable {
     func key(_ task: String) -> String { mode == "reply" ? "reply:\(thread)" : "\(mode):\(task)" }
 }
 
-private struct JumpKey: EnvironmentKey { static let defaultValue: (String) -> Void = { _ in } }
+@MainActor final class Jump {
+    var reader: ScrollViewProxy?
+    private var target = ""
+    private var whole = false
+
+    func to(_ next: String) {
+        target = next
+        if whole { go() }
+    }
+
+    func ready() {
+        whole = true
+        go()
+    }
+
+    private func go() {
+        guard !target.isEmpty else { return }
+        let aim = target
+        target = ""
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            withAnimation(quint(0.2)) { self?.reader?.scrollTo(aim, anchor: aim == "compose" ? .bottom : .center) }
+        }
+    }
+}
+
+private struct JumpKey: EnvironmentKey { static let defaultValue: Jump? = nil }
 
 extension EnvironmentValues {
-    var jump: (String) -> Void {
+    var jump: Jump? {
         get { self[JumpKey.self] }
         set { self[JumpKey.self] = newValue }
     }
@@ -29,17 +54,20 @@ struct Comments: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
     let task: Record
+    let crew: String
+    let limit: Int?
 
     var body: some View {
         let id = task.selfID
-        let rows = task.rows("timeline")
+        let all = task.rows("timeline")
+        let rows = Array(all.prefix(limit ?? all.count))
         Card {
             HStack(spacing: s(1)) {
                 Section(tr("コメント"))
                 Quiet(task.text("commentsText"), lines: 1)
             }
             ForEach(Array(rows.indices), id: \.self) { at in line(id, rows[at]) }
-            ForEach(m.answering(id), id: \.selfID) { bot in
+            ForEach(limit == nil ? m.answering(id) : [], id: \.selfID) { bot in
                 HStack(alignment: .top, spacing: s(2)) {
                     Face(bot.merged(["main": false]), u(24), busy: true)
                     VStack(alignment: .leading, spacing: s(1)) {
@@ -54,7 +82,7 @@ struct Comments: View {
                     }
                 }
             }
-            if m.edits { ComposeBox(m: m, drafts: m.drafts, window: window, task: task) }
+            if m.edits && limit == nil { ComposeBox(m: m, window: window, task: task) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("comments")
@@ -62,17 +90,18 @@ struct Comments: View {
 
     @ViewBuilder private func line(_ id: String, _ row: Record) -> some View {
         switch row.text("kind") {
-        case "event": EventRow(m: m, id: id, row: row)
-        case "thread": ThreadBox(m: m, window: window, task: task, row: row).id("\(row.selfID).\(row.flag("resolved"))")
-        default: Bubble(m, window, task, row)
+        case "event": EventRow(m: m, id: id, row: row, mark: Same(row)).equatable()
+        case "thread": ThreadBox(m: m, window: window, task: task, row: row, crew: crew, sought: window.comment).equatable().id("\(row.selfID).\(row.flag("resolved"))")
+        default: Bubble(m, window, task, row, crew, sought: window.comment).equatable()
         }
     }
 }
 
 private struct EventRow: View {
-    @ObservedObject var m: Mobile
+    let m: Mobile
     let id: String
     let row: Record
+    let mark: Same
     @Environment(\.look) private var look
 
     private var lead: String {
@@ -83,6 +112,9 @@ private struct EventRow: View {
 
     var body: some View {
         let _ = look
+        #if NAVIGATION_TEST
+        let _ = Drawn.count("comment")
+        #endif
         let who = row.maybe("who")
         HStack(alignment: .top, spacing: s(2)) {
             Icon(row.text("icon"), size: rem(0.75), tint: C.mutedText).frame(width: s(6), height: s(6))
@@ -101,6 +133,10 @@ private struct EventRow: View {
             .wide()
         }
     }
+}
+
+extension EventRow: Equatable {
+    nonisolated static func == (a: EventRow, b: EventRow) -> Bool { a.id == b.id && a.mark == b.mark }
 }
 
 private struct Told: View {
@@ -123,23 +159,25 @@ private struct Told: View {
 }
 
 private struct ThreadBox: View {
-    @ObservedObject var m: Mobile
-    @ObservedObject var window: Window
+    let m: Mobile
+    let window: Window
     let task: Record
     let row: Record
+    let crew: String
+    let sought: String
+    let mark: Same
     @State private var open: Bool
     @Environment(\.look) private var look
 
-    init(m: Mobile, window: Window, task: Record, row: Record) {
+    init(m: Mobile, window: Window, task: Record, row: Record, crew: String, sought: String) {
         self.m = m
         self.window = window
         self.task = task
         self.row = row
+        self.crew = crew
+        self.sought = ([row.obj("comment")] + row.rows("replies")).contains { $0.selfID == sought } ? sought : ""
+        mark = Same(task.selfID, row)
         _open = State(initialValue: !row.flag("resolved"))
-    }
-
-    private var sought: String {
-        ([row.obj("comment")] + row.rows("replies")).contains { $0.selfID == window.comment } ? window.comment : ""
     }
 
     var body: some View {
@@ -175,10 +213,10 @@ private struct ThreadBox: View {
             }
             .padding(.leading, s(2)).leftLine(2)
         }
-        Bubble(m, window, task, row.obj("comment"))
+        Bubble(m, window, task, row.obj("comment"), crew, sought: sought).equatable()
         if !replies.isEmpty {
             VStack(alignment: .leading, spacing: s(1)) {
-                ForEach(replies, id: \.selfID) { Bubble(m, window, task, $0) }
+                ForEach(replies, id: \.selfID) { Bubble(m, window, task, $0, crew, sought: sought).equatable() }
             }
             .padding(.leading, s(4))
         }
@@ -186,32 +224,44 @@ private struct ThreadBox: View {
     }
 }
 
+extension ThreadBox: Equatable {
+    nonisolated static func == (a: ThreadBox, b: ThreadBox) -> Bool { a.sought == b.sought && a.crew == b.crew && a.mark == b.mark }
+}
+
 struct Bubble: View {
-    @ObservedObject private var m: Mobile
-    @ObservedObject private var window: Window
+    private let m: Mobile
+    private let window: Window
     private let task: Record
     private let row: Record
+    private let crew: String
     private let wide: Bool
+    private let lit: Bool
+    private let mark: Same
     @State private var editing: Bool
     @State private var anchor = Anchor()
     @Environment(\.look) private var look
     @Environment(\.jump) private var jump
 
-    init(_ m: Mobile, _ window: Window, _ task: Record, _ row: Record, _ wide: Bool = false) {
+    init(_ m: Mobile, _ window: Window, _ task: Record, _ row: Record, _ crew: String, sought: String = "", wide: Bool = false) {
         self.m = m
         self.window = window
         self.task = task
         self.row = row
+        self.crew = crew
         self.wide = wide
+        lit = sought == row.selfID && !wide
+        mark = Same(task.selfID, row)
         _editing = State(initialValue: !m.drafts["edit:\(row.selfID)"].isEmpty)
     }
 
     private var id: String { row.selfID }
     private var mine: Bool { row.flag("mine") }
-    private var lit: Bool { window.comment == id && !wide }
 
     var body: some View {
         let _ = look
+        #if NAVIGATION_TEST
+        let _ = Drawn.count("comment")
+        #endif
         let grouped = row.flag("grouped")
         HStack(alignment: .top, spacing: s(2)) {
             if !mine { face }
@@ -226,7 +276,7 @@ struct Bubble: View {
         .id(wide ? "copy:\(id)" : "comment:\(id)")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("comment:\(id)")
-        .task(id: lit) { if lit { jump("comment:\(id)") } }
+        .task(id: lit) { if lit { jump?.to("comment:\(id)") } }
     }
 
     private var face: some View {
@@ -305,8 +355,12 @@ struct Bubble: View {
     }
 }
 
+extension Bubble: Equatable {
+    nonisolated static func == (a: Bubble, b: Bubble) -> Bool { a.lit == b.lit && a.wide == b.wide && a.crew == b.crew && a.mark == b.mark }
+}
+
 struct TaskCard: View {
-    @ObservedObject var window: Window
+    let window: Window
     let card: Record
     @Environment(\.look) private var look
 
@@ -331,8 +385,7 @@ struct TaskCard: View {
 }
 
 private struct ComposeBox: View {
-    @ObservedObject var m: Mobile
-    @ObservedObject var drafts: Drafts
+    let m: Mobile
     @ObservedObject var window: Window
     let task: Record
     @State private var focus = Focus()
@@ -340,8 +393,6 @@ private struct ComposeBox: View {
     @Environment(\.jump) private var jump
 
     private var mode: Compose { window.composing(task.selfID) }
-    private var text: String { drafts[mode.key(task.selfID)] }
-    private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         let _ = look
@@ -352,7 +403,9 @@ private struct ComposeBox: View {
             Composer(m, mode.key(id), task.rows("mentions"), id, hint: tr("コメントを追加"), focus: focus, lines: 5).id(mode.key(id))
                 .modifier(Reporting(on: mode.mode == "report"))
             if mode.plain { ForEach(task.obj("compose").strings("notes"), id: \.self) { Quiet($0) } }
-            actions(mode)
+            Sends(drafts: m.drafts, key: mode.key(id)) { blank in
+                SendRow(m: m, window: window, id: id, compose: task.obj("compose"), mode: mode, blank: blank, mark: Same(task.obj("compose"))).equatable()
+            }
         }
         .wide()
         .id("compose")
@@ -361,7 +414,7 @@ private struct ComposeBox: View {
         .task(id: "\(mode.mode).\(mode.thread).\(mode.quote).\(window.focused)") {
             guard window.focused == id else { return }
             window.focused = ""
-            jump("compose")
+            jump?.to("compose")
             focus.request()
         }
     }
@@ -374,9 +427,30 @@ private struct ComposeBox: View {
         }
     }
 
-    private func actions(_ mode: Compose) -> some View {
+}
+
+private struct Sends<Content: View>: View {
+    @ObservedObject var drafts: Drafts
+    let key: String
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View { content(drafts[key].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+}
+
+private struct SendRow: View {
+    let m: Mobile
+    let window: Window
+    let id: String
+    let compose: Record
+    let mode: Compose
+    let blank: Bool
+    let mark: Same
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
         let report = mode.mode == "report"
-        let rows = task.obj("compose").obj(mode.quote.isEmpty ? mode.mode : "reply").rows(blank ? "empty" : "text")
+        let rows = compose.obj(mode.quote.isEmpty ? mode.mode : "reply").rows(blank ? "empty" : "text")
         return Wrap {
             if !report {
                 Btn(mode.mode == "reply" ? tr("返信する") : tr("コメントする"), fill: .primary, size: .s, tag: "comment-send", enabled: !blank) { send(false, nil) }
@@ -389,17 +463,19 @@ private struct ComposeBox: View {
     }
 
     private func send(_ review: Bool, _ status: String?) {
-        let id = task.selfID
-        let mode = mode
         let key = mode.key(id)
         let reply = mode.thread.isEmpty ? nil : mode.thread
         let quote = mode.quote.isEmpty ? nil : mode.quote
-        m.act("comment", ["id": id, "body": text, "review": review, "reply": reply, "status": status, "quote": quote]) { done in
+        m.act("comment", ["id": id, "body": m.drafts[key], "review": review, "reply": reply, "status": status, "quote": quote]) { done in
             m.drafts[key] = ""
             window.compose(id, Compose(), focus: false)
             m.said(id, done)
         }
     }
+}
+
+extension SendRow: Equatable {
+    nonisolated static func == (a: SendRow, b: SendRow) -> Bool { a.id == b.id && a.mode == b.mode && a.blank == b.blank && a.mark == b.mark }
 }
 
 private struct Reporting: ViewModifier {

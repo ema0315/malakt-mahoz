@@ -3,6 +3,7 @@ package app.malakt.mobile
 import android.util.AtomicFile
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.Snapshot
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +17,8 @@ class Drafts(private val folder: File) {
     private fun file(profile: String) = AtomicFile(File(folder, "texts-$profile.json"))
 
     operator fun get(key: String) = kept[key].orEmpty()
+
+    fun peek(key: String) = Snapshot.withoutReadObservation { this[key] }
 
     operator fun set(key: String, text: String) {
         if (text.isEmpty()) kept.remove(key) else kept[key] = text

@@ -22,6 +22,13 @@ fun view(m: Mobile, ask: JSONObject, ready: JSONObject? = null, lost: () -> Unit
     return shown ?: ready
 }
 
+@Composable
+fun steady(row: JSONObject): JSONObject {
+    val held = remember { arrayOf(row) }
+    if (held[0] !== row && held[0].toString() != row.toString()) held[0] = row
+    return held[0]
+}
+
 fun Mobile.menuOf(at: Rect, of: String, vararg entries: Pair<String, Any?>, corner: Corner = Corner.TopLeft) {
     run { layers.menu(at, choices(read(screen("menu", "of" to of, *entries)).rows("items")), corner) }
 }
