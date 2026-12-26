@@ -25,7 +25,6 @@
 「{title}」の期限は {when}です	“{title}” is due {when}
 知らせる時刻は 0〜23 時にしてください: {hour}	The notification hour must be from 0 to 23: {hour}
 タスク「{title}」	task “{title}”
-bot「{name}」	bot “{name}”
 1月	Jan
 2月	Feb
 3月	Mar
@@ -87,7 +86,6 @@ css は 2048 バイトまでです	css can be up to 2048 bytes
 期限の時刻を HH:MM で入れてください	Enter the due time as HH:MM
 優先度は 0 から 9 です	Priority must be from 0 to 9
 基準日の日付が正しくありません: {date}	Invalid base date: {date}
-担当者 {id}	Assignee {id}
 1 人ずつ	Each person
 タスクが完了したとき	When the task is done
 知らせる役を 1 つ以上選んでください	Select at least one role to notify
@@ -174,7 +172,7 @@ css は 2048 バイトまでです	css can be up to 2048 bytes
 新規ルーティン	New routine
 ルーティンの名前が空です	The routine name is empty
 ルーティン「{name}」が正しくありません	Invalid routine “{name}”
-ルーティン {id}	Routine {id}
+ルーティン@in	routine
 ルーティン「{name}」は指示が空なので実行できません	Routine “{name}” can't run because its instructions are empty
 ルーティン「{name}」の次の時刻が正しくありません: {at}	Invalid next time for routine “{name}”: {at}
 始めました@late	started
@@ -189,12 +187,11 @@ css は 2048 バイトまでです	css can be up to 2048 bytes
 進捗は 0 から 100 です	Progress must be from 0 to 100
 定時タスクのサブタスクは {max} 件までです	A scheduled task can have up to {max} subtasks
 定時タスク「{title}」が正しくありません	Invalid scheduled task “{title}”
-定時タスク {id}	Scheduled task {id}
+定時タスク@in	scheduled task
 未所属の定時タスクは、ほかのワークスペースに表示できません	A scheduled task without a workspace can't be shown in other workspaces
 次の時刻が正しくありません: {at}	Invalid next time: {at}
 作りました@late	created
 作っていない回	Missed runs
-定時タスクの添付 {id}	Scheduled task attachment {id}
 時間を追加できるのはカウントダウンだけです	Time can only be added to a countdown
 追加する時間は 1 秒以上です（{secs} 秒）	Time to add must be at least 1 sec ({secs} sec)
 タイマーの長さは 1 秒から 99 時間 59 分 59 秒までです（{secs} 秒）	The timer must be from 1 sec to 99 h 59 min 59 sec ({secs} sec)

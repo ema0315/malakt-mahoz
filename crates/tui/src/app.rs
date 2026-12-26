@@ -1978,7 +1978,7 @@ mod tests {
     fn open_with_tasks(count: usize) -> (tempfile::TempDir, App) {
         let (dir, mut app) = open_app();
         for title in ["k3v8x1", "w5t2n6", "g6p1s4"].iter().take(count) {
-            let draft = TaskDraft::titled(title);
+            let draft = TaskDraft::titled(*title);
             app.store.create_task(None, &draft).unwrap();
         }
         app.note(Ok(()));

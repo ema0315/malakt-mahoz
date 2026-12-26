@@ -558,6 +558,7 @@ fn a_change_in_one_profile_stays_out_of_the_other_and_removing_one_keeps_the_res
     assert!(titles_in(&home_db).is_empty());
     assert_eq!(other.setting(COLUMNS_SETTING).unwrap(), None);
     assert_eq!(other.setting(settings::MODE).unwrap(), None);
+    drop(other);
 
     click(cx, window, "profile-menu");
     ui(cx, window, |window, cx| {

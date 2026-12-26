@@ -251,7 +251,7 @@ private struct ThreadMark: View {
         let kept = row.maybe("thread")
         if busy || kept != nil {
             HStack(spacing: s(1.5)) {
-                if let bot = m.bot(talk.bot) { Face(bot, u(20), busy: busy) }
+                if let bot = m.bot(talk.bot) { Face(talk.face(bot), u(20), busy: busy) }
                 if let kept { Txt(kept.text("text"), color: C.primary, lines: 1) }
                 if busy { Shimmer(tr("考え中")) } else if kept?.flag("failed") == true {
                     Icon("circle-alert", size: s(3.5), tint: C.danger)
@@ -339,12 +339,12 @@ private struct ChatBar: View {
 
     private var pill: some View {
         HStack(spacing: s(1.5)) {
-            Face(bot, u(24), busy: talk.running)
+            Face(talk.face(bot), u(24), busy: talk.running)
             Icon("chevron-down", size: rem(0.75), tint: C.mutedText)
         }
         .padding(.leading, u(4)).padding(.trailing, Capped.words(ORB))
         .frame(height: ORB)
-        .press("bot-pill", label: tr("bot を選ぶ"), active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
+        .press("bot-pill", label: tr("bot を選ぶ"), active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, talk.gone ? m.nextBots(talk) : m.botMenu(window, bot), .topCenter) })
         .pane(ORB / 2, thick: .menu, inset: false)
     }
 
@@ -359,6 +359,12 @@ private struct ChatBar: View {
 }
 
 extension Mobile {
+    fileprivate func nextBots(_ talk: Talk) -> [Choice] {
+        shell.rows("bots").map { row in
+            Choice(row.text("name"), "", false, kind: row.flag("main") ? "main" : "", face: row.with(["main": false])) { [self] in chooseBot(talk, row.selfID) }
+        }
+    }
+
     fileprivate func botMenu(_ window: Window, _ bot: Record) -> [Choice] {
         let own = bot.selfID
         let rows = shell.rows("bots").map { row in
@@ -557,6 +563,7 @@ private struct Conversation<Top: View>: View {
             .bar(.bottom) {
                 VStack(spacing: 0) {
                     if talk.thread == nil { Tray(m: m, talk: talk, bot: bot) }
+                    if talk.gone { BotGone(m: m, talk: talk) }
                     if m.writes || talk.running { Talkbox(m: m, talk: talk, bot: bot) }
                 }
             }
@@ -587,6 +594,30 @@ private struct Failed: View {
         .environment(\.halo, nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("fault")
+    }
+}
+
+private struct BotGone: View {
+    let m: Mobile
+    @ObservedObject var talk: Talk
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(2)) {
+            Txt(talk.form?.obj("face").text("name") ?? "", size: Size.XS, color: C.dangerText).wide()
+            if m.writes {
+                Plain(tr("bot を選ぶ"), tag: "bot-again", enabled: !talk.running, more: true) { m.layers.menu($0, m.nextBots(talk), .bottomLeft) }
+            }
+        }
+        .padding(.leading, s(3)).padding(.trailing, s(1)).padding(.vertical, s(1))
+        .background(Touch { _ in })
+        .pane(tint: C.dangerFill, inset: false)
+        .padding(.horizontal, s(3)).padding(.top, s(1))
+        .ink(nil)
+        .environment(\.halo, nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("bot-gone")
     }
 }
 
@@ -1368,7 +1399,7 @@ private struct Blank: View {
 private extension Talk {
     func whole(_ text: String) -> Bool {
         let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return (!blank || !about.isEmpty || !files.isEmpty) && files.allSatisfy { $0.part != nil } && form != nil
+        return (!blank || !about.isEmpty || !files.isEmpty) && files.allSatisfy { $0.part != nil } && form != nil && !gone
     }
 
     func submit(_ m: Mobile, off: Bool) {
@@ -1487,7 +1518,7 @@ private struct Talkbox: View {
                 Abouts(talk: talk, drafts: m.drafts)
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", tr("ファイルを添付"), plain: true, place: attach)
-                    Message(m: m, talk: talk, drafts: m.drafts, key: talk.draft, hint: tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)
+                    Message(m: m, talk: talk, drafts: m.drafts, key: talk.draft, hint: talk.gone ? "" : tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)
                         .padding(.horizontal, s(2.5))
                         .frame(minHeight: ORB)
                     SendSpot(m: m, talk: talk, drafts: m.drafts, off: off)
@@ -1498,7 +1529,7 @@ private struct Talkbox: View {
             .pane(corner, thick: .menu)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("talkbox")
-            if !off { Pills(m: m, talk: talk) }
+            if !off && !talk.gone { Pills(m: m, talk: talk) }
         }
         .ink(nil)
         .environment(\.halo, nil)

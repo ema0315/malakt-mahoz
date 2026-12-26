@@ -154,6 +154,10 @@ pub enum Action {
         bot: String,
         updated: i64,
     },
+    ChooseBot {
+        id: String,
+        bot: String,
+    },
     Preview {
         cache: Option<String>,
         id: Option<String>,
@@ -528,6 +532,10 @@ impl Action {
             }
             Self::DeleteChat { id, bot, updated } => {
                 talk::delete(s, &id, &bot, updated)?;
+                json!({})
+            }
+            Self::ChooseBot { id, bot } => {
+                talk::choose_bot(s, &id, &bot)?;
                 json!({})
             }
             Self::RunFailed { kind, tasks, why } => {

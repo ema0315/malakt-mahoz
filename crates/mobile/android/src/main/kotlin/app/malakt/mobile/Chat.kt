@@ -198,7 +198,7 @@ private fun Mark(m: Mobile, talk: Talk, row: JSONObject, modifier: Modifier) {
         modifier.press("thread:${of.at}", tr("スレッドを開く"), active = C.pressed, corner = Round.md) { talk.branch = of }.height(u(28)).padding(horizontal = s(1.5f)),
         Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
-        m.bot(talk.bot)?.let { Face(it, u(20), busy = busy) }
+        m.bot(talk.bot)?.let { Face(talk.face(it), u(20), busy = busy) }
         if (kept != null) Txt(kept.text("text"), color = C.primary, lines = 1)
         if (busy) Shimmer(tr("考え中")) else if (kept?.optBoolean("failed") == true) {
             Icon("circle-alert", size = s(3.5f), tint = C.danger)
@@ -240,11 +240,11 @@ private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Orb("history", tr("会話の一覧"), run = list)
     Row(
-        Modifier.keep { bounds = it }.press("bot-pill", tr("bot を選ぶ"), base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, m.botMenu(window, bot), Corner.TopCenter) }
+        Modifier.keep { bounds = it }.press("bot-pill", tr("bot を選ぶ"), base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, if (talk.gone) m.nextBots(talk) else m.botMenu(window, bot), Corner.TopCenter) }
             .height(ORB).edge(1.dp, C.border, CircleShape).padding(start = u(4), end = u(10)),
         Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
-        Face(bot, u(24), busy = talk.running)
+        Face(talk.face(bot), u(24), busy = talk.running)
         Icon("chevron-down", size = rem(.75f), tint = C.mutedText)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(u(4)), verticalAlignment = Alignment.CenterVertically) {
@@ -259,6 +259,10 @@ private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list
             ), Corner.TopRight)
         })
     }
+}
+
+private fun Mobile.nextBots(talk: Talk): List<Choice> = shell.rows("bots").map { row ->
+    Choice(row.text("name"), checked = false, kind = if (row.optBoolean("main")) "main" else "", face = JSONObject(row.toString()).put("main", false)) { chooseBot(talk, row.text("id")) }
 }
 
 private fun Mobile.botMenu(window: Window, bot: JSONObject): List<Choice> = shell.rows("bots").map { row ->
@@ -376,9 +380,22 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
                     if (talk.fault.isNotEmpty()) Failed(talk.fault) { talk.fault = "" }
                     History(m, window, talk, bot, Modifier.weight(1f))
                     if (talk.thread == null) Tray(m, talk, bot)
+                    if (talk.gone) BotGone(m, talk)
                     if (m.writes || talk.running) Talkbox(m, talk, bot)
                 }
             }
+    }
+}
+
+@Composable
+private fun BotGone(m: Mobile, talk: Talk) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
+    val layers = LocalLayers.current
+    Line(
+        Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(top = s(1)).clip(RoundedCornerShape(Round.md)).background(C.background).background(C.danger.copy(alpha = .12f))
+            .padding(start = s(3), end = s(1), top = s(1), bottom = s(1)).testTag("bot-gone"),
+    ) {
+        Txt(talk.form?.obj("face")?.text("name").orEmpty(), Modifier.weight(1f), Size.XS, C.danger)
+        if (m.writes) Plain(tr("bot を選ぶ"), tag = "bot-again", enabled = !talk.running, more = true) { layers.menu(it, m.nextBots(talk), Corner.BottomLeft) }
     }
 }
 
@@ -811,7 +828,7 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
     val round = ORB / 2 + s(1)
     val shape = RoundedCornerShape(round)
     val off = m.mirrored && m.signal == "offline"
-    val ready = (field.text.isNotBlank() || talk.about.isNotEmpty() || talk.files.isNotEmpty()) && talk.files.all { it.part != null } && talk.form != null
+    val ready = (field.text.isNotBlank() || talk.about.isNotEmpty() || talk.files.isNotEmpty()) && talk.files.all { it.part != null } && talk.form != null && !talk.gone
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(top = s(1), bottom = s(3))) {
             Column(
@@ -840,14 +857,14 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                         }
                     }
                     Box(Modifier.weight(1f).heightIn(min = ORB, max = 180.dp), contentAlignment = Alignment.CenterStart) {
-                        Field(field, put, Modifier.fillMaxWidth().padding(horizontal = s(2.5f)), tr("{name} に聞く", "name" to bot.text("name")), tag = "message", most = Int.MAX_VALUE, bare = true)
+                        Field(field, put, Modifier.fillMaxWidth().padding(horizontal = s(2.5f)), if (talk.gone) "" else tr("{name} に聞く", "name" to bot.text("name")), tag = "message", most = Int.MAX_VALUE, bare = true)
                     }
                     if (talk.running && !ready) Orb("square", tr("停止"), C.background, C.danger.copy(alpha = .4f), C.danger) { talk.stop() }
                     else if (off) Orb("refresh-cw-off", tr("オフライン"), C.background, enabled = ready, tag = "送信") { m.nudge() }
                     else Orb("arrow-up", tr("送信"), C.primary, null, C.primaryText, ready) { talk.send(field.text) }
                 }
             }
-            if (!off) Pills(m, talk)
+            if (!off && !talk.gone) Pills(m, talk)
         }
     }
 }

@@ -2614,6 +2614,102 @@ fn switches_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_switches_its_bot_here, switches_its_bot_here);
 
+fn pick_side_bot_here(cx: &mut TestAppContext, here: &Here, bot: &str) {
+    let order: Vec<String> = bots(cx).into_iter().map(|b| b.id).collect();
+    let ix = order.iter().position(|id| id == bot).unwrap();
+    show_chats_here(cx, here);
+    click_here(cx, here, ("ai-side-bot", ix));
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    ui(&mut here.cx(cx), here.window, |_, _| {});
+}
+
+fn attached_here(cx: &mut TestAppContext, here: &Here) -> Vec<String> {
+    here.cx(cx).update(|cx| {
+        let session = here.chat.read(cx).session().read(cx);
+        session.attached.iter().map(|(id, _)| id.clone()).collect()
+    })
+}
+
+fn keeps_what_is_being_written_with_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let chat = here.chat.clone();
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        chat.update(cx, |pane, cx| {
+            pane.focus_input(window, cx);
+            pane.attach_task("q7xk2mvp", "吾輩は猫である".into(), cx);
+        });
+        type_text(window, "見当がつかぬ", cx);
+    });
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    assert_eq!(attached_here(cx, &here), ["q7xk2mvp"], "{spot:?}");
+
+    pick_side_bot_here(cx, &here, &world.b.id);
+    assert_eq!(typed_here(cx, &here), "", "{spot:?}");
+    assert!(attached_here(cx, &here).is_empty(), "{spot:?}");
+
+    pick_side_bot_here(cx, &here, &world.a.id);
+    assert_eq!(typed_here(cx, &here), "見当がつかぬ", "{spot:?}");
+    assert_eq!(attached_here(cx, &here), ["q7xk2mvp"], "{spot:?}");
+}
+every_place!(
+    every_place_keeps_what_is_being_written_with_its_bot,
+    keeps_what_is_being_written_with_its_bot_here
+);
+
+fn asks_for_another_bot_when_its_bot_is_deleted_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back("名前はまだ無い。");
+    say_here(cx, &here, "も思わなか");
+    until_here(cx, &here, "名前はまだ無い。", |s| {
+        !s.busy && s.items.len() == 2
+    });
+    let chat = shown_here(cx, &here).0;
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.delete_ai_bot(&world.a.id).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    let sent = world.sent_count();
+    say_here(cx, &here, "薄暗いじめじめ");
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    assert_eq!(world.sent_count(), sent, "{spot:?}");
+    assert_eq!(shown_here(cx, &here), (chat.clone(), None), "{spot:?}");
+    assert!(
+        found_here(cx, &here, "ai-settings-error"),
+        "{spot:?}: 削除されたことが出ない"
+    );
+
+    pick_side_bot_here(cx, &here, &world.b.id);
+    assert_eq!(
+        shown_here(cx, &here),
+        (chat.clone(), Some(world.b.id.clone())),
+        "{spot:?}"
+    );
+    world.say_back("煮て食う。");
+    let chosen = here.chat.clone();
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        chosen.update(cx, |pane, cx| pane.submit(window, cx));
+    });
+    until_here(cx, &here, "煮て食う。", |s| {
+        !s.busy && s.items.len() == 4
+    });
+    let system = world.system(sent);
+    assert!(system.contains(&world.b.instructions), "{spot:?}: {system}");
+    assert_eq!(stored_chat(cx, &chat)["bot"], world.b.id, "{spot:?}");
+}
+every_place!(
+    every_place_asks_for_another_bot_when_its_bot_is_deleted,
+    asks_for_another_bot_when_its_bot_is_deleted_here
+);
+
 fn drop_text_here(
     cx: &mut TestAppContext,
     here: &Here,

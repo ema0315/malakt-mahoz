@@ -1071,6 +1071,36 @@ open class NativeTest : Screens() {
         on { talk(bot).writing = "" }
     }
 
+    @Test fun aChatOfADeletedBotWaitsForAnotherBot() {
+        answering("cat")
+        val old = change("new_bot").text("id")
+        val next = namedBot()
+        on { openChat(old) }
+        await("message")
+        say(old, "q7xk2m")
+        val chat = m.talk(old).id
+        on { window.go(Place()) }
+        change("delete_bot", "id" to old)
+        val main = mainBot()
+        on { openChat(main) }
+        tap("会話の一覧")
+        tap("chat:$chat")
+        until { m.talk(main).id == chat && m.talk(main).gone }
+        await("bot-again")
+        type("message", "k92cvb")
+        ui.onNodeWithTag("送信").performClick()
+        ui.waitForIdle()
+        assertFalse(m.talk(main).running)
+        capture("bot-gone")
+        tap("bot-again")
+        tap("menu:h6zm9r")
+        until { m.window.place.id == next && m.talk(next).id == chat && m.talk(next).form != null }
+        assertFalse(shown("bot-again"))
+        assertEquals("k92cvb", m.drafts[m.talk(next).draft])
+        tap("送信")
+        until { !m.talk(next).running && m.talk(next).history.count { it.text("kind") == "bot" } == 2 }
+    }
+
     @Test fun aMessageHasItsOwnThreadBesideTheChat() {
         answering("cat")
         val bot = mainBot()

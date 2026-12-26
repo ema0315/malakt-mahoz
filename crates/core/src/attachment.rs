@@ -40,7 +40,7 @@ fn attachment_in(conn: &Connection, id: &str) -> Result<Attachment> {
     conn.prepare_cached(&sql)?
         .query_row(params![id], from_row)
         .optional()?
-        .ok_or_else(|| Error::NotFound(say!("添付 {id}", id)))
+        .ok_or_else(|| Error::NotFound(say!("添付"; "in").into()))
 }
 
 fn blob_in(conn: &Connection, hash: &str) -> Result<Vec<u8>> {
@@ -48,7 +48,7 @@ fn blob_in(conn: &Connection, hash: &str) -> Result<Vec<u8>> {
         .prepare_cached("SELECT size, compressed, data FROM blobs WHERE hash = ?1")?
         .query_row(params![hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?
-        .ok_or_else(|| Error::NotFound(say!("添付の中身 {hash}", hash)))?;
+        .ok_or_else(|| Error::NotFound(say!("添付の中身").into()))?;
     unpack(size, compressed, data)
         .ok_or_else(|| Error::Invalid(say!("添付の中身が壊れています").into()))
 }
@@ -330,11 +330,16 @@ impl Store {
             format!("SELECT {COLUMNS} FROM attachments WHERE task_id = ?1 ORDER BY created_at, id");
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(params![task_id], from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn attachment(&self, id: &str) -> Result<Attachment> {
-        attachment_in(&self.conn, id)
+        attachment_in(&self.conn, id).map_err(|error| match error {
+            Error::NotFound(_) => self.missing(id, say!("添付"; "in")),
+            error => error,
+        })
     }
 
     pub fn attachment_data(&self, id: &str) -> Result<Vec<u8>> {
@@ -351,7 +356,7 @@ impl Store {
             .conn
             .execute("DELETE FROM attachments WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(say!("添付 {id}", id)));
+            return Err(self.missing(id, say!("添付"; "in")));
         }
         Ok(())
     }

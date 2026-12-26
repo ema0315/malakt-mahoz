@@ -1227,6 +1227,20 @@ mod tests {
             s.delete_ai_bot(&bot).unwrap_err().to_string(),
             "見つかりません: bot「q7xk2mvp」"
         );
+
+        let skill = s.create_ai_skill(None, "h2w6z", "k3vn8rtc").unwrap().id;
+        s.ai_skills(None).unwrap();
+        s.delete_ai_skill(&skill).unwrap();
+        let told = s.ai_skill(&skill).unwrap_err().to_string();
+        assert_eq!(told, "見つかりません: スキル「h2w6z」");
+        let place = s.create_workspace(None, "h3nd8wzr").unwrap().id;
+        s.workspaces().unwrap();
+        s.delete_workspace(&place).unwrap();
+        let told = s.workspace(&place).unwrap_err().to_string();
+        assert_eq!(told, "見つかりません: ワークスペース「h3nd8wzr」");
+        s.forget_in_memory().unwrap();
+        let unnamed = s.ai_skill(&skill).unwrap_err().to_string();
+        assert_eq!(unnamed, "見つかりません: スキル");
     }
 
     #[test]

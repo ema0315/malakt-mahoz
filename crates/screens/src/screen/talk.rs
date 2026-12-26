@@ -326,14 +326,17 @@ pub fn chats(ctx: &Ctx<'_>, q: &str) -> Result<Value> {
     let rows: Vec<Value> = list
         .iter()
         .filter_map(|chat| {
-            let bot = ctx
-                .bots
-                .iter()
-                .find(|b| Some(b.id.as_str()) == chat["bot"].as_str())?;
+            let bot = match chat["gone"] == true {
+                true => ctx.gone_bot_face(),
+                false => {
+                    let mut bots = ctx.bots.iter();
+                    ctx.bot_face(bots.find(|b| Some(b.id.as_str()) == chat["bot"].as_str())?)
+                }
+            };
             let found = [
                 chat["title"].as_str(),
                 chat["preview"].as_str(),
-                Some(bot.name.as_str()),
+                bot["name"].as_str(),
             ]
             .into_iter()
             .flatten()
@@ -341,7 +344,7 @@ pub fn chats(ctx: &Ctx<'_>, q: &str) -> Result<Value> {
             let updated = chat["updated"].as_i64().unwrap_or_default();
             found.then(|| {
                 json!({
-                    "id":chat["id"],"bot":ctx.bot_face(bot),"title":chat["title"],
+                    "id":chat["id"],"bot":bot,"title":chat["title"],
                     "preview":chat["preview"],"updated":updated,
                     "time":view::format_relative(updated, now),"model":chat["model"],
                     "took":chat["elapsed"].as_i64().and_then(view::chat_elapsed_label)

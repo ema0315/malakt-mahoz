@@ -355,8 +355,12 @@ impl Session {
         now: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.reread_chat_task(cx);
         let message = self.message(text, place, cx);
         let bot = self.current_bot(cx).map(|bot| bot.id);
+        if let (Some(own), Ok(now)) = (&mut self.bot, &bot) {
+            own.clone_from(now);
+        }
         let thread = self.thread.clone();
         let whole = self.stays_whole();
         let sent = self.in_room(cx, |_, talks, chat| {
