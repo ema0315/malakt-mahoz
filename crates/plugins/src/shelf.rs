@@ -472,6 +472,14 @@ pub fn renewed<'a>(plugins: &'a Plugins, fetched: &Fetched) -> Result<Option<&'a
     }
 }
 
+pub fn over(plugins: &Plugins, asked: &str, fetched: &Fetched) -> Result<Option<String>, String> {
+    let id = &fetched.manifest.id;
+    if !asked.is_empty() && id != asked {
+        return Err(say!("取得したプラグインの ID が違います: {id}", id));
+    }
+    Ok(renewed(plugins, fetched)?.map(|old| old.hash.clone()))
+}
+
 fn keep(plugins: &Plugins, fetched: &Fetched, over: Option<&str>) -> Result<(), String> {
     let id = &fetched.manifest.id;
     safe_name(id)?;
@@ -739,6 +747,9 @@ type = "object"
         let hash = found.hash.clone();
         change(&mut store, &now, ShelfChange::Enable { hash: hash.clone() }).unwrap();
         assert_eq!(found.code(&hash).unwrap(), b"\0asm");
+        let same = fetched(url, &first);
+        assert_eq!(over(&now, "q7xk2mvp", &same), Ok(Some(hash.clone())));
+        assert!(over(&now, "k3vn8rtc", &same).is_err());
         let next = first
             .replace("version = \"1\"", "version = \"2\"")
             .replace("[\"read\"]", "[\"read\", \"write\"]");

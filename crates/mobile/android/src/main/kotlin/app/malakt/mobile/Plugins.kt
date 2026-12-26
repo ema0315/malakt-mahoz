@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.util.UUID
@@ -67,6 +68,7 @@ fun Plugins(m: Mobile) {
     var catalog by remember(m.profile) { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(false) }
     var fault by remember { mutableStateOf("") }
+    var renewing by remember { mutableStateOf("") }
     fun run(block: suspend () -> Unit) {
         if (busy || m.locked) return
         busy = true
@@ -78,14 +80,46 @@ fun Plugins(m: Mobile) {
             finally { busy = false }
         }
     }
-    suspend fun change(command: String, vararg values: Pair<String, Any?>) {
+    suspend fun change(command: String, vararg values: Pair<String, Any?>): JSONObject? {
         val target = m.profile
         val reply = m.send(native("plugin", "command" to command, "values" to json(*values)), target)
-        if (m.locked || m.profile != target) return
+        if (m.locked || m.profile != target) return null
         catalog = reply
-        if (command == "list") return
+        if (command == "list" || command == "fetch") return reply
         Words.load(m.getApplication())
         m.load()
+        return reply
+    }
+    fun offer(reply: JSONObject) {
+        val offer = reply.obj("offer")
+        if (offer.length() == 0) return m.say(reply.text("notice"))
+        val before = offer.text("before")
+        val version = if (before.isEmpty()) offer.text("version") else "$before → ${offer.text("version")}"
+        m.layers.dialog("${offer.text("name")} $version") { layer ->
+            PluginOffer(m, layer, offer) {
+                change("keep", "id" to offer.text("id"))?.let {
+                    m.layers.close(layer)
+                    m.say(it.text("notice"))
+                }
+            }
+        }
+    }
+    fun askUrl() = m.layers.dialog(tr("URL から追加")) { layer ->
+        PluginUrl(m, layer) { url, version ->
+            val reply = change("fetch", "url" to url, "version" to version)
+            if (reply != null && !layer.leaving) {
+                m.layers.close(layer)
+                offer(reply)
+            }
+        }
+    }
+    fun renew(id: String) {
+        if (busy) return
+        renewing = id
+        run {
+            try { change("fetch", "id" to id)?.let { withContext(Dispatchers.Main) { offer(it) } } }
+            finally { renewing = "" }
+        }
     }
     val folder = rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
         if (uri != null) run { m.stagedPlugin(context, uri) { change("install", "path" to it.absolutePath) } }
@@ -96,7 +130,7 @@ fun Plugins(m: Mobile) {
         catalog?.let { shown ->
             Stack(Modifier.fillMaxWidth(), s(1)) {
                 for (row in shown.rows("packages")) key(row.text("id")) {
-                    PluginRow(m, shown, row, busy, { command -> run { change(command, "id" to row.text("id")) } }) { values, old ->
+                    PluginRow(m, shown, row, busy, renewing == row.text("id"), { renew(row.text("id")) }, { command -> run { change(command, "id" to row.text("id")) } }) { values, old ->
                         change("save", "id" to row.text("id"), "settings" to values.toString(), "original" to old.toString())
                     }
                 }
@@ -114,6 +148,7 @@ fun Plugins(m: Mobile) {
             }
             Btn(tr("追加"), "plus", tag = "plugin-add", enabled = !busy, more = true, place = { at ->
                 m.layers.menu(at, listOf(
+                    Choice("URL", "link") { askUrl() },
                     Choice(tr("フォルダー"), "folder-open") { folder.launch(null) },
                     Choice("ZIP", "file-archive") { zip.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
                 ))
@@ -149,7 +184,7 @@ private fun PluginFolders(folders: List<JSONObject>, busy: Boolean, change: (Str
 }
 
 @Composable
-private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boolean, change: (String) -> Unit, save: suspend (JSONObject, JSONObject) -> Unit) {
+private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boolean, renewing: Boolean, renew: () -> Unit, change: (String) -> Unit, save: suspend (JSONObject, JSONObject) -> Unit) {
     val id = row.text("id")
     val name = row.text("name")
     Tucked(Modifier.padding(horizontal = s(2)), head = {
@@ -166,6 +201,7 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
             if (row.rows("fields").isNotEmpty()) Btn(icon = "sliders-horizontal", fill = Fill.Ghost, size = Big.XS, tip = tr("{name} の設定", "name" to name), tag = "plugin-settings:$id") {
                 m.layers.dialog(tr("{name} の設定", "name" to name)) { PluginSettings(m, row, save) }
             }
+            if (row.optBoolean("online")) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = tr("更新"), tag = "plugin-update:$id", enabled = !busy || renewing, busy = renewing, run = renew)
             Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = tr("{name} の操作", "name" to name), tag = "plugin-menu:$id", place = { at ->
                 m.layers.menu(at, buildList {
                     for (command in row.rows("commands").filter { it.text("export") == "command" && it.text("on") == "workspace" }) add(Choice(command.text("name"), lineIcon(command)) {
@@ -215,6 +251,74 @@ fun Mobile.askPlugin(id: String) = run {
 }
 
 @Composable
+private fun PluginUrl(m: Mobile, layer: Layer, fetch: suspend (String, String) -> Unit) {
+    var url by remember { mutableStateOf("") }
+    var version by remember { mutableStateOf("") }
+    var fault by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    fun run() {
+        if (busy || url.isBlank()) return
+        busy = true
+        fault = ""
+        m.scope.launch {
+            try { fetch(url.trim(), version.trim()) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { fault = failure.message ?: tr("変更できませんでした") }
+            finally { busy = false }
+        }
+    }
+    Stack(Modifier.fillMaxWidth(), s(3)) {
+        Stack(Modifier.fillMaxWidth(), s(1)) {
+            FieldLabel("URL")
+            Entry(url, { url = it }, Modifier.fillMaxWidth(), "https://", "URL", "plugin-url", kind = KeyboardType.Uri, done = ::run)
+        }
+        Stack(Modifier.fillMaxWidth(), s(1)) {
+            FieldLabel(tr("バージョン"))
+            Entry(version, { version = it }, Modifier.fillMaxWidth(), tr("最新"), tr("バージョン"), "plugin-version", kind = KeyboardType.Uri, done = ::run)
+        }
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
+        Foot {
+            Btn(tr("キャンセル"), fill = Fill.Ghost, tag = "plugin-url-cancel") { m.layers.close(layer) }
+            Btn(tr("取得"), "download", fill = Fill.Primary, tag = "plugin-url-fetch", enabled = url.isNotBlank(), busy = busy, run = ::run)
+        }
+    }
+}
+
+@Composable
+private fun PluginOffer(m: Mobile, layer: Layer, offer: JSONObject, keep: suspend () -> Unit) {
+    var fault by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    Stack(Modifier.fillMaxWidth(), s(4)) {
+        Line(Modifier.fillMaxWidth().testTag("plugin-warning").clip(RoundedCornerShape(Round.md)).background(C.warning.copy(alpha = .16f)).padding(s(3)), s(2)) {
+            Icon("triangle-exclamation-point", size = rem(1), tint = C.warning)
+            Txt(tr("ネット上のプラグインです。入手元を信頼できるときだけ追加してください"), Modifier.weight(1f))
+        }
+        Stack(Modifier.fillMaxWidth(), s(2)) {
+            PluginLine("link", offer.text("url"), mono = true)
+            if (offer.text("landed").isNotEmpty()) PluginLine("corner-down-right", offer.text("landed"), mono = true)
+            PluginLine("tag", offer.text("revision"), mono = true)
+        }
+        if (offer.text("description").isNotEmpty()) Txt(offer.text("description"))
+        PluginLines(offer)
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
+        Foot {
+            Btn(tr("キャンセル"), fill = Fill.Ghost, tag = "plugin-keep-cancel") { m.layers.close(layer) }
+            Btn(if (offer.text("before").isEmpty()) tr("追加する") else tr("更新する"), "puzzle", fill = Fill.Primary, tag = "plugin-keep", busy = busy) {
+                if (busy || m.locked) return@Btn
+                busy = true
+                fault = ""
+                m.scope.launch {
+                    try { keep() }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (failure: Exception) { fault = failure.message ?: tr("変更できませんでした") }
+                    finally { busy = false }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PluginAbout(row: JSONObject) {
     if (row.text("description").isNotEmpty()) Txt(row.text("description"))
     PluginLines(row)
@@ -242,12 +346,17 @@ private fun told(command: JSONObject) = when (command.text("export")) {
 
 @Composable
 private fun PluginLines(plugin: JSONObject, commands: Boolean = true) = Stack(Modifier.fillMaxWidth(), s(2)) {
-    val lines = plugin.rows("permissions").map { (if (it.text("id") == "write") "pencil" else "eye") to it.text("name") } +
-        if (commands) plugin.rows("commands").map { lineIcon(it) to told(it) } else emptyList()
-    for ((icon, text) in lines) Line(Modifier.fillMaxWidth()) {
-        Icon(icon, size = rem(1), tint = C.mutedText)
-        Txt(text, Modifier.weight(1f))
-    }
+    if (commands) for (row in plugin.rows("extras")) PluginLine(row.text("icon"), row.text("name"))
+    for (row in plugin.rows("permissions")) PluginLine(if (row.text("id") == "write") "pencil" else "eye", row.text("name"), added = row.optBoolean("added"))
+    if (commands) for (row in plugin.rows("commands")) PluginLine(lineIcon(row), told(row))
+}
+
+@Composable
+private fun PluginLine(icon: String, text: String, mono: Boolean = false, added: Boolean = false) = Line(Modifier.fillMaxWidth()) {
+    val color = if (added) C.danger else ink()
+    Icon(icon, size = rem(1), tint = C.mutedText)
+    Txt(text, Modifier.weight(1f), color = color, mono = mono)
+    if (added) Txt(tr("追加", "permission"), color = color, lines = 1)
 }
 
 @Composable

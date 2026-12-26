@@ -6,7 +6,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_plugins::shelf::{change, renewed};
+use malakt_plugins::shelf::{change, over};
 use malakt_plugins::{fetch, Fetched, Reply, ShelfChange, State};
 use malakt_words::{mark, say};
 
@@ -89,11 +89,7 @@ impl MainView {
         cx.notify();
         let turn = self.plugin_net.turn;
         let net = cx.try_global::<Net>().cloned();
-        let net = net.unwrap_or_else(|| {
-            Net(Arc::new(|url, accept, max| {
-                malakt_plugins::net::ask(ureq::tls::RootCerts::PlatformVerifier, url, accept, max)
-            }))
-        });
+        let net = net.unwrap_or_else(|| Net(Arc::new(malakt_screens::plugins::ask)));
         let work = cx.background_spawn(async move {
             let send = |url: &_, accept: &str, max: u64| (net.0)(&format!("{url}"), accept, max);
             fetch(&send, &url, &version)
@@ -125,13 +121,9 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         refresh(cx);
-        let m = &fetched.manifest;
-        if !id.is_empty() && m.id != id {
-            return Err(say!("取得したプラグインの ID が違います: {id}", id = m.id));
-        }
-        let over = renewed(get(cx), &fetched)?.map(|old| old.hash.clone());
+        let over = over(get(cx), id, &fetched)?;
         if over.as_ref() == Some(&fetched.origin.hash) {
-            let name = m.name.clone();
+            let name = fetched.manifest.name.clone();
             self.keep(fetched, over, cx)?;
             self.sub_modal = None;
             self.show_notice(say!("プラグイン「{name}」は最新です", name).into());
@@ -292,12 +284,6 @@ impl MainView {
                 .child(div().flex_1().min_w_0().mono_font(cx).child(text))
                 .test_support()
         };
-        let version = match &origin.version {
-            Some(version) if *version != origin.revision => {
-                format!("{version} ({})", origin.short_revision())
-            }
-            _ => origin.short_revision().to_owned(),
-        };
         let body = col()
             .gap_4()
             .child(
@@ -326,7 +312,7 @@ impl MainView {
                     .when_some(origin.landed.clone(), |d, to| {
                         d.child(source("plugin-source-landed", "corner-down-right", to))
                     })
-                    .child(source("plugin-revision", "tag", version)),
+                    .child(source("plugin-revision", "tag", origin.shown_version())),
             )
             .when(!m.description.is_empty(), |d| {
                 d.child(div().text_sm().child(m.description.clone()))
