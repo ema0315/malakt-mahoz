@@ -582,7 +582,7 @@ impl Store {
         Ok(timer)
     }
 
-    fn task_exists(&self, id: &str) -> Result<bool> {
+    pub(crate) fn task_exists(&self, id: &str) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)",
             params![id],
@@ -592,7 +592,7 @@ impl Store {
 
     fn check_task(&self, id: Option<&str>) -> Result<()> {
         match id {
-            Some(id) if !self.task_exists(id)? => Err(Error::NotFound(say!("タスク {id}", id))),
+            Some(id) if !self.task_exists(id)? => Err(self.missing_task(id)),
             _ => Ok(()),
         }
     }

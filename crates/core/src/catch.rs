@@ -317,7 +317,9 @@ impl Store {
             "SELECT {COLUMNS} FROM catch_rules ORDER BY position, id"
         ))?;
         let rows = stmt.query_map([], from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn catch_rule(&self, id: &str) -> Result<CatchRule> {
@@ -325,7 +327,7 @@ impl Store {
             .prepare_cached(&format!("SELECT {COLUMNS} FROM catch_rules WHERE id = ?1"))?
             .query_row(params![id], from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(say!("通知のルール {id}", id)))
+            .ok_or_else(|| self.missing(id, say!("通知のルール"; "in")))
     }
 
     pub fn create_catch_rule(&mut self, name: &str) -> Result<CatchRule> {
@@ -388,7 +390,7 @@ impl Store {
             .conn
             .execute("DELETE FROM catch_rules WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(say!("通知のルール {id}", id)));
+            return Err(self.missing(id, say!("通知のルール"; "in")));
         }
         Ok(())
     }

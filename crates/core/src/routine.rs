@@ -140,7 +140,9 @@ impl Store {
             "SELECT {COLUMNS} FROM bot_routines WHERE workspace_id IS ?1 ORDER BY position, id"
         ))?;
         let rows = stmt.query_map(params![workspace], from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn all_routines(&self) -> Result<Vec<Routine>> {
@@ -148,7 +150,9 @@ impl Store {
             "SELECT {COLUMNS} FROM bot_routines ORDER BY position, id"
         ))?;
         let rows = stmt.query_map([], from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn routine(&self, id: &str) -> Result<Routine> {
@@ -156,7 +160,7 @@ impl Store {
             .prepare_cached(&format!("SELECT {COLUMNS} FROM bot_routines WHERE id = ?1"))?
             .query_row(params![id], from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(say!("ルーティン {id}", id)))
+            .ok_or_else(|| self.missing(id, say!("ルーティン"; "in")))
     }
 
     pub fn create_routine(
@@ -172,7 +176,7 @@ impl Store {
         }
         let bot_id = self.ai_bot_or_main(bot)?.id;
         if bot.is_some_and(|id| id != bot_id) {
-            return Err(Error::NotFound(format!("bot {}", bot.unwrap_or_default())));
+            return Err(self.missing(bot.unwrap_or_default(), "bot"));
         }
         let name = if name.trim().is_empty() {
             tell(NEW_NAME).to_owned()
@@ -245,7 +249,7 @@ impl Store {
             .conn
             .execute("DELETE FROM bot_routines WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(say!("ルーティン {id}", id)));
+            return Err(self.missing(id, say!("ルーティン"; "in")));
         }
         Ok(())
     }

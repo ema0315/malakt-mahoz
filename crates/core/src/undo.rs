@@ -33,6 +33,8 @@ const TABLES: &[&str] = &[
     "catch_rules",
 ];
 
+const STAMPS: &[&str] = &["updated_at", "updated_by"];
+
 const KEPT_TABLES: &[&str] = &["artifact_versions", "artifact_objects"];
 
 #[derive(Debug, Clone, Copy)]
@@ -89,9 +91,25 @@ pub(crate) fn install(conn: &Connection) -> Result<()> {
             .join(" || ', ' || ");
         let sets = columns
             .iter()
-            .map(|(c, _)| format!("'{}=' || quote(old.{})", name(c), name(c)))
+            .map(|(c, _)| {
+                let c = name(c);
+                let back = if STAMPS.contains(&c.trim_matches('"')) {
+                    format!(
+                        "', {c}=CASE WHEN {c} IS ' || quote(new.{c}) || ' THEN ' \
+                         || quote(old.{c}) || ' ELSE {c} END'"
+                    )
+                } else {
+                    format!("', {c}=' || quote(old.{c})")
+                };
+                format!("CASE WHEN old.{c} IS new.{c} THEN '' ELSE {back} END")
+            })
             .collect::<Vec<_>>()
-            .join(" || ', ' || ");
+            .join(" || ");
+        let differs = columns
+            .iter()
+            .map(|(c, _)| format!("old.{} IS NOT new.{}", name(c), name(c)))
+            .collect::<Vec<_>>()
+            .join(" OR ");
         let restore = format!(
             "CREATE TEMP TRIGGER undo_{table}_delete BEFORE DELETE ON main.{table} BEGIN
                  INSERT INTO undo_log(sql)
@@ -106,9 +124,10 @@ pub(crate) fn install(conn: &Connection) -> Result<()> {
             "CREATE TEMP TRIGGER undo_{table}_insert AFTER INSERT ON main.{table} BEGIN
                  INSERT INTO undo_log(sql) VALUES ('DELETE FROM {table} WHERE ' || {new_key});
              END;
-             CREATE TEMP TRIGGER undo_{table}_update AFTER UPDATE ON main.{table} BEGIN
+             CREATE TEMP TRIGGER undo_{table}_update AFTER UPDATE ON main.{table}
+             WHEN {differs} BEGIN
                  INSERT INTO undo_log(sql)
-                 VALUES ('UPDATE {table} SET ' || {sets} || ' WHERE ' || {new_key});
+                 VALUES ('UPDATE {table} SET ' || SUBSTR({sets}, 3) || ' WHERE ' || {new_key});
              END;
              {restore}",
             new_key = key("new"),
@@ -309,6 +328,35 @@ mod tests {
         s.create_task(Some(&w.id), &draft("c")).unwrap();
         assert!(!s.redo().unwrap());
         assert_eq!(titles(&s), ["a", "c"]);
+    }
+
+    #[test]
+    fn undo_puts_back_only_what_this_store_changed() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("q7xk2mvp.db");
+        let mut app = Store::open(&path).unwrap();
+        let mut tool = Store::open(&path).unwrap();
+        let task = app.create_task(None, &draft("k3vn8rtc")).unwrap();
+        app.undo_mark().unwrap();
+        let mut mine = TaskDraft::from(&task);
+        mine.priority = 1;
+        app.update_task(&task.id, &mine).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let mut theirs = TaskDraft::from(&tool.task(&task.id).unwrap());
+        theirs.title = "w4n9zt".into();
+        theirs.due = Some("2026-12-27".into());
+        let outside = tool.update_task(&task.id, &theirs).unwrap();
+
+        assert!(app.undo().unwrap());
+        let back = app.task(&task.id).unwrap();
+        assert_eq!(back.priority, task.priority);
+        assert_eq!(back.title, "w4n9zt");
+        assert_eq!(back.due.as_deref(), Some("2026-12-27"));
+        assert_eq!(back.updated_at, outside.updated_at);
+
+        assert!(app.redo().unwrap());
+        let again = app.task(&task.id).unwrap();
+        assert_eq!((again.priority, again.title.as_str()), (1, "w4n9zt"));
     }
 
     #[test]

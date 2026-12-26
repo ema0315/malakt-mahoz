@@ -937,7 +937,7 @@ fn a_person_in_two_workspaces_keeps_both_after_a_round_trip_and_leaving_one_keep
 fn a_repeating_task_keeps_the_comments_of_its_round_and_the_next_round_starts_without_them() {
     let mut s = Store::open_in_memory().unwrap();
     let ws = s.create_workspace(None, "名前はまだ無い").unwrap();
-    let me = s.create_person("自分", true).unwrap();
+    let me = s.create_person("q7xk2mvp", true).unwrap();
     let mut first = draft("とんと見当がつかぬ");
     first.due = Some("2026-12-20".into());
     let round = s.create_task(Some(&ws.id), &first).unwrap();
@@ -1022,7 +1022,7 @@ fn due_alerts_are_read_per_task_and_postponed_tasks_alert_again_only_once_moved(
             .timestamp()
     };
     let mut s = Store::open_in_memory().unwrap();
-    let me = s.create_person("自分", true).unwrap();
+    let me = s.create_person("q7xk2mvp", true).unwrap();
     let due_today = |s: &mut Store, title: &str| {
         let mut d = draft(title);
         d.due = Some("2026-12-24".into());
@@ -1071,7 +1071,7 @@ fn due_alerts_are_read_per_task_and_postponed_tasks_alert_again_only_once_moved(
 fn a_ticket_finishes_each_round_and_every_next_round_starts_with_its_subtasks_open() {
     let mut s = Store::open_in_memory().unwrap();
     let ws = s.create_workspace(None, "吾輩は猫である").unwrap();
-    let me = s.create_person("自分", true).unwrap();
+    let me = s.create_person("q7xk2mvp", true).unwrap();
     let mut first = draft("煮て食うという話");
     first.assignee_ids = vec![me.id.clone()];
     first.due = Some("2026-12-20".into());
@@ -1139,7 +1139,7 @@ fn a_ticket_finishes_each_round_and_every_next_round_starts_with_its_subtasks_op
 fn two_assignees_in_different_roles_finish_separately_then_the_task_is_reopened_and_one_leaves() {
     let mut s = Store::open_in_memory().unwrap();
     let ws = s.create_workspace(None, "吾輩は猫である").unwrap();
-    let me = s.create_person("自分", true).unwrap();
+    let me = s.create_person("q7xk2mvp", true).unwrap();
     let guest = s.create_person("q7xk2mvp", false).unwrap();
     let mut d = draft("名前はまだ無い");
     d.assignee_ids = vec![me.id.clone(), guest.id.clone()];
@@ -1299,7 +1299,7 @@ fn two_stores_on_one_file_each_undo_only_its_own_changes_and_see_each_others_lis
     let path = root.path().join("q7xk2mvp.db");
     let mut app = Store::open(&path).unwrap();
     let ws = app.create_workspace(None, "吾輩は猫である").unwrap();
-    let me = app.create_person("自分", true).unwrap();
+    let me = app.create_person("q7xk2mvp", true).unwrap();
     let guest = app.create_person("q7xk2mvp", false).unwrap();
     let mut first_draft = draft("名前はまだ無い");
     first_draft.assignee_ids = vec![me.id.clone(), guest.id.clone()];
@@ -1533,7 +1533,7 @@ fn an_attachment_follows_a_linked_task_through_a_workspace_delete_undo_and_an_ar
     let mut s = Store::open_in_memory().unwrap();
     let home = s.create_workspace(None, "吾輩は猫である").unwrap();
     let other = s.create_workspace(None, "名前はまだ無い").unwrap();
-    let me = s.create_person("自分", true).unwrap();
+    let me = s.create_person("q7xk2mvp", true).unwrap();
     let task = s
         .create_task(Some(&home.id), &draft("どこで生れたかとんと見当がつかぬ"))
         .unwrap();

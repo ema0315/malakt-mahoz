@@ -4553,7 +4553,7 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
 
     let place = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| {
-            ["cards-switch", "float-switch", "nav-home"].map(|id| window.find(id).bounds())
+            ["cards-switch", "float-switch"].map(|id| window.find(id).bounds())
         })
         .unwrap()
     };
@@ -4571,13 +4571,31 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
         })
         .unwrap()
     };
+    let home_room = |cx: &mut TestAppContext, gap: f32| {
+        cx.update_window(window, |_, window, _| {
+            let side = window.find("sidebar").bounds();
+            let home = window.find("nav-home").bounds();
+            [
+                home.top() - side.top() - px(gap / 2.),
+                side.right() - home.right() - px(gap / 2.),
+                home.left() - side.left() - px(gap),
+            ]
+            .map(f32::from)
+        })
+        .unwrap()
+    };
     let flat = place(cx);
+    let flat_room = home_room(cx, 0.);
     let centers = bar_centers(cx);
     assert!(centers.iter().all(|y| *y == centers[0]), "{centers:?}");
     click(cx, window, "float-switch");
     assert_eq!(saved(cx, "panels.float").as_deref(), Some("1"));
     assert!(cx.update(|cx| theme::floating(cx)));
     assert_eq!(place(cx), flat);
+    let card_room = home_room(cx, 8. * malakt_mahoz::UI_SCALE);
+    for (card, flat) in card_room.into_iter().zip(flat_room) {
+        assert!(card >= flat - 0.5, "{card_room:?} {flat_room:?}");
+    }
     let centers = bar_centers(cx);
     assert!(centers.iter().all(|y| *y == centers[0]), "{centers:?}");
     click(cx, window, "float-switch");
@@ -21337,7 +21355,7 @@ fn the_button_of_the_bulk_due_dialog_uses_the_typed_date(cx: &mut TestAppContext
     click(cx, window, "select-all");
     click(cx, window, "bulk-due");
     click(cx, window, "pick-date-input");
-    input(cx, window, "2099/2/3 17時");
+    input(cx, window, "2027/2/3 17時");
     click(cx, window, "bulk-due-submit");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     for task in all_tasks(cx) {
@@ -22058,6 +22076,7 @@ fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut Test
     let today = malakt_core::view::today();
     let ids = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
+            db.store.set_due_alert_hour(0).unwrap();
             let me = db.store.create_person("q7xk2mvp", true).unwrap();
             ["じめじめした所", "書生という人間"].map(|title| {
                 let draft = malakt_core::TaskDraft {
@@ -23487,7 +23506,7 @@ fn a_ticket_redeemed_by_command_then_the_own_share_done_in_the_pane_completes_th
     cx.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
     let (window, view) = open(cx, wide());
     let (me, other, id) = write_in(cx, &view, |s| {
-        let me = s.create_person("自分", true)?.id;
+        let me = s.create_person("q7xk2mvp", true)?.id;
         let other = s.create_person("zcqb7stw", false)?.id;
         let draft = malakt_core::TaskDraft {
             title: "一番獰悪な種族".into(),
@@ -23565,7 +23584,7 @@ fn a_ticket_redeemed_by_command_then_the_own_share_done_in_the_pane_completes_th
             "{lines:?}"
         );
         assert!(
-            lines.last().is_some_and(|l| l.starts_with("自分|")),
+            lines.last().is_some_and(|l| l.starts_with("q7xk2mvp|")),
             "{lines:?}"
         );
     });

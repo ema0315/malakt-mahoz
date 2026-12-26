@@ -218,7 +218,7 @@ impl Store {
             )?
             .query_row(params![id], workspace_from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(say!("ワークスペース {id}", id)))
+            .ok_or_else(|| self.missing(id, say!("ワークスペース"; "in")))
     }
 
     pub fn workspaces(&self) -> Result<Vec<Workspace>> {
@@ -227,7 +227,9 @@ impl Store {
              FROM workspaces ORDER BY parent_id, position, id",
         )?;
         let rows = stmt.query_map([], workspace_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn rename_workspace(&mut self, id: &str, name: &str) -> Result<()> {
@@ -236,7 +238,7 @@ impl Store {
             "UPDATE workspaces SET name = ?2, updated_at = ?3 WHERE id = ?1",
             params![id, name, now_ms()],
         )?;
-        found(n, say!("ワークスペース"; "in"), id)
+        found(n, say!("ワークスペース"; "in"))
     }
 
     pub fn move_workspace(&mut self, id: &str, new_parent_id: Option<&str>) -> Result<()> {
@@ -326,7 +328,7 @@ impl Store {
             params![id],
         )?;
         let n = tx.execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
-        found(n, say!("ワークスペース"; "in"), id)?;
+        found(n, say!("ワークスペース"; "in"))?;
         tx.commit()?;
         Ok(())
     }
@@ -362,7 +364,7 @@ impl Store {
         let rows = stmt.query_map(params![id], workspace_from_row)?;
         let path: Vec<Workspace> = rows.collect::<rusqlite::Result<_>>()?;
         if path.is_empty() {
-            return Err(Error::NotFound(say!("ワークスペース {id}", id)));
+            return Err(self.missing(id, say!("ワークスペース"; "in")));
         }
         Ok(path)
     }
@@ -418,7 +420,7 @@ impl Store {
             "UPDATE workspaces SET icon = ?2, color = ?3, updated_at = ?4 WHERE id = ?1",
             params![id, icon, color, now_ms()],
         )?;
-        found(n, say!("ワークスペース"; "in"), id)?;
+        found(n, say!("ワークスペース"; "in"))?;
         self.workspace(id)
     }
 
@@ -492,7 +494,10 @@ impl Store {
             )
             .optional()?;
         match is_self {
-            None => return Err(Error::NotFound(say!("担当者 {id}", id))),
+            None => {
+                drop(tx);
+                return Err(self.missing(id, say!("担当者"; "in")));
+            }
             Some(true) if !roots.is_empty() => {
                 return Err(Error::Invalid(
                     say!("「自分」は、すべてのワークスペースで使います").into(),
@@ -531,7 +536,7 @@ impl Store {
                 params![id],
                 |r| r.get(0),
             )?;
-            return found(usize::from(exists), say!("担当者"; "in"), id);
+            return found(usize::from(exists), say!("担当者"; "in"));
         }
         ids.push(root);
         self.set_person_workspaces(id, &ids)
@@ -554,7 +559,9 @@ impl Store {
                 p.workspace_ids.push(workspace);
             }
         }
-        Ok(people)
+        let listed: Vec<_> = people;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn update_person(&mut self, id: &str, name: &str, note: &str) -> Result<()> {
@@ -563,13 +570,13 @@ impl Store {
             "UPDATE people SET name = ?2, note = ?3, updated_at = ?4 WHERE id = ?1",
             params![id, name, normalize(note), now_ms()],
         )?;
-        found(n, say!("担当者"; "in"), id)
+        found(n, say!("担当者"; "in"))
     }
 
     pub fn delete_person(&mut self, id: &str) -> Result<()> {
         let tx = writing(&mut self.conn)?;
         let n = tx.execute("DELETE FROM people WHERE id = ?1", params![id])?;
-        found(n, say!("担当者"; "in"), id)?;
+        found(n, say!("担当者"; "in"))?;
         tx.execute(
             "UPDATE tasks SET assigned_at = NULL WHERE assigned_at IS NOT NULL \
              AND NOT EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = tasks.id)",
@@ -651,7 +658,7 @@ impl Store {
         )?;
         self.undo_skip()?;
         if changed == 0 {
-            return Err(Error::NotFound(say!("タスク {id}", id)));
+            return Err(self.missing_task(id));
         }
         Ok(())
     }
@@ -663,7 +670,7 @@ impl Store {
             .prepare_cached(&sql)?
             .query_row(params![id], task_from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(say!("タスク {id}", id)))?;
+            .ok_or_else(|| self.missing_task(id))?;
         let mut stmt = self.conn.prepare_cached(
             "SELECT person_id, roles, completed_at FROM task_assignees \
              WHERE task_id = ?1 ORDER BY person_id",
@@ -1321,7 +1328,10 @@ impl Store {
         let n = self
             .conn
             .execute("DELETE FROM tasks WHERE id = ?1", params![id])?;
-        found(n, say!("タスク"; "in"), id)
+        if n == 0 {
+            return Err(self.missing_task(id));
+        }
+        Ok(())
     }
 
     pub fn changes(&self, task_id: &str) -> Result<Vec<Change>> {
@@ -1498,7 +1508,7 @@ impl Store {
             .prepare_cached(&sql)?
             .query_row(params![id], comment_from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(say!("コメント {id}", id)))
+            .ok_or_else(|| Error::NotFound(say!("コメント"; "in").into()))
     }
 
     pub fn comments(&self, task_id: &str) -> Result<Vec<Comment>> {
@@ -1640,7 +1650,7 @@ impl Store {
         let n = self
             .conn
             .execute("DELETE FROM comments WHERE id = ?1", params![id])?;
-        found(n, say!("コメント"; "in"), id)
+        found(n, say!("コメント"; "in"))
     }
 
     pub fn file_path(&self) -> Option<std::path::PathBuf> {
@@ -2018,9 +2028,9 @@ pub(crate) fn required_line(input: &str, what: &str) -> Result<String> {
     Ok(s)
 }
 
-fn found(affected: usize, what: &str, id: &str) -> Result<()> {
+fn found(affected: usize, what: &str) -> Result<()> {
     if affected == 0 {
-        return Err(Error::NotFound(format!("{what} {id}")));
+        return Err(Error::NotFound(what.into()));
     }
     Ok(())
 }
