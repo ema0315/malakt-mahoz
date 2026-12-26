@@ -45,6 +45,7 @@ pub enum Msg {
     Errand(Told),
     Desk(Value),
     DeskGone,
+    Busy(TcpStream),
     Stop,
 }
 
@@ -210,13 +211,14 @@ pub struct Tab {
 
 const AUTO_LOCK: &str = "lock.auto_minutes";
 pub const OWN_SETTINGS: usize = 2;
+pub const BOT_SETTINGS: usize = 2;
 pub const SETTINGS: [(&str, &str); 7] = [
     ("tui.dots", mark!("ドット絵")),
     (head::SETTING, mark!("プレフィックスキー")),
+    ("ai.provider", mark!("サービス")),
+    ("ai.model", mark!("モデル")),
     ("panes.keys", mark!("ペインのキー")),
     (AUTO_LOCK, mark!("自動でロック")),
-    ("ai.provider", mark!("AI のサービス")),
-    ("ai.model", mark!("モデル")),
     ("ai.local.url", mark!("ローカル AI の URL")),
 ];
 
@@ -491,7 +493,7 @@ impl App {
             say!("新しいターミナル").into(),
             Go::NewShell,
         ));
-        out.push((say!("設定").into(), say!("設定").into(), Go::Settings));
+        out.push((String::new(), say!("設定").into(), Go::Settings));
         let query = query.to_lowercase();
         out.retain(|(kind, name, _)| format!("{kind} {name}").to_lowercase().contains(&query));
         out
@@ -611,7 +613,7 @@ impl App {
     fn new_shell(&mut self) -> std::io::Result<u32> {
         let profiles = malakt_term::profile::detect();
         let profile = malakt_term::profile::pick(&profiles, None)
-            .ok_or_else(|| std::io::Error::other(say!("シェルがありません")))?;
+            .ok_or_else(|| std::io::Error::other(say!("シェルが見つかりません")))?;
         let options = malakt_term::Options::of(profile, dirs::home_dir());
         let out = self.out.clone();
         let terminal = Terminal::spawn(&options, move |_| {
@@ -670,7 +672,7 @@ impl App {
             Action::Even => self.layout.even_all(),
             Action::Help => self.help = true,
             Action::Presets | Action::PopOut => {
-                self.notice = Some(say!("ターミナル版にはありません").into());
+                self.notice = Some(say!("ターミナル版では使えません").into());
             }
         }
     }
@@ -685,7 +687,7 @@ impl App {
         let closed = match home::while_app_closed(&self.db) {
             Ok(closed) => closed,
             Err(error) => {
-                self.notice = Some(say!("送れませんでした。{error}", error));
+                self.notice = Some(say!("送信できませんでした。{error}", error));
                 return Some(text);
             }
         };
@@ -701,12 +703,12 @@ impl App {
         if !chat.busy() {
             chat.writing.clear();
             if let Err(error) = chat.reread(&self.store) {
-                self.notice = Some(say!("会話を読めませんでした。{error}", error));
+                self.notice = Some(say!("会話を読み込めませんでした。{error}", error));
                 return Some(text);
             }
         }
         if let Err(error) = self.minds.say(id, chat, &text) {
-            self.notice = Some(say!("送れませんでした。{error}", error));
+            self.notice = Some(say!("送信できませんでした。{error}", error));
             return Some(text);
         }
         None
@@ -813,7 +815,8 @@ impl App {
         self.desk = None;
         let sent = std::mem::take(&mut self.sent);
         if !sent.is_empty() {
-            self.notice = Some(say!("アプリにつなげませんでした。もう一度送ってください").into());
+            self.notice =
+                Some(say!("アプリに接続できませんでした。もう一度送信してください").into());
         }
         for (id, text) in sent.into_values() {
             self.give_back(&id, &text);
@@ -1190,7 +1193,7 @@ impl App {
 
     pub fn setting(&self, key: &str, editing: Option<&str>) -> String {
         match key {
-            head::SETTING if self.choosing_head => say!("キーを押す").into(),
+            head::SETTING if self.choosing_head => say!("新しいキーを入力").into(),
             head::SETTING => self.head.label(),
             "panes.keys" => self.keys.label().to_owned(),
             "tui.dots" => self.grain.map_or(say!("なし"), Grain::label).to_owned(),
@@ -1740,6 +1743,10 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
             let _ = out.send(Msg::Stop);
             return;
         }
+        Some(Sent::Busy { token: given }) if given == token => {
+            let _ = out.send(Msg::Busy(stream));
+            return;
+        }
         _ => return,
     }
     for sent in inputs {
@@ -1747,7 +1754,7 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
             Sent::Input(event) => Msg::Input(id, event),
             Sent::Unlocked => Msg::Unlock(id, Ok(())),
             Sent::Refused(why) => Msg::Unlock(id, Err(why)),
-            Sent::Hello { .. } | Sent::Stop { .. } => continue,
+            Sent::Hello { .. } | Sent::Stop { .. } | Sent::Busy { .. } => continue,
         });
     }
     let _ = out.send(Msg::Leave(id));
@@ -1855,6 +1862,11 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Errand(told) => app.errand(told),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
+                Msg::Busy(mut stream) => {
+                    app.end_exited_shells();
+                    let busy = app.busy() || !app.shells.is_empty();
+                    let _ = door::say(&mut stream, &busy);
+                }
                 Msg::Stop => {
                     for tab in app.shells.values() {
                         tab.terminal.kill();

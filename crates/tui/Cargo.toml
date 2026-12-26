@@ -17,6 +17,7 @@ malakt-ai.workspace = true
 malakt-catch.workspace = true
 malakt-plugins = { path = "../plugins", default-features = false }
 malakt-term.workspace = true
+malakt-update.workspace = true
 malakt-passkey.workspace = true
 crossterm = { version = "0.29", features = ["serde"] }
 dirs = "5"

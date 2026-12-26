@@ -4,8 +4,8 @@ mod place;
 
 use std::path::{Path, PathBuf};
 
-pub use fetch::{check, latest, stage};
-pub use place::{clear_leftovers, install};
+pub use fetch::{check, latest, look, prepare, stage, Looked};
+pub use place::{clear_leftovers, install, place};
 
 #[derive(Debug, Clone)]
 pub struct Source {
