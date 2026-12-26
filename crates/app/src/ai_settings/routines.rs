@@ -395,7 +395,15 @@ impl AiSettings {
                 &theme,
             )
         } else {
-            name_label(r.name.clone(), r.enabled, theme.muted_foreground)
+            div()
+                .flex_1()
+                .min_w(px(96.))
+                .child(name_label(
+                    r.name.clone(),
+                    r.enabled,
+                    theme.muted_foreground,
+                ))
+                .into_any_element()
         };
         let bot_name: SharedString = bots
             .iter()
@@ -420,7 +428,8 @@ impl AiSettings {
             .when(!open, |d| {
                 d.child(
                     div()
-                        .flex_none()
+                        .min_w_0()
+                        .truncate()
                         .text_xs()
                         .text_color(theme.muted_foreground)
                         .child([bot_name.to_string(), r.rule.label()].join(say!("・"))),

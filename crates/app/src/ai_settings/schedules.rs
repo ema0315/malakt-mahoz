@@ -753,7 +753,7 @@ impl AiSettings {
         } else {
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(96.))
                 .truncate()
                 .text_sm()
                 .when(!s.enabled, |d| d.text_color(theme.muted_foreground))
@@ -777,7 +777,8 @@ impl AiSettings {
             .when(!open, |d| {
                 d.child(
                     div()
-                        .flex_none()
+                        .min_w_0()
+                        .truncate()
                         .text_xs()
                         .text_color(theme.muted_foreground)
                         .child(s.rule.label()),
@@ -1309,7 +1310,12 @@ impl AiSettings {
         };
         let shown_basis: SharedString = match t.time_basis {
             Some(b) => b.label().into(),
-            None => inherited_text.clone().into(),
+            None if workspace.is_some() => say!(
+                "ワークスペースの設定（{value}）"; "basis",
+                value = inherited.label()
+            )
+            .into(),
+            None => say!("標準（{value}）"; "basis", value = inherited.label()).into(),
         };
         let basis = button("schedule-time-basis")
             .accessibility_label(say!("所要時間の基準: {shown_basis}", shown_basis))
