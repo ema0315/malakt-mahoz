@@ -1007,10 +1007,7 @@ impl App {
                 KeyCode::Enter if !newline(key) => self.enter(list),
                 _ => {
                     edit(&mut list.editor, key);
-                    if list.typing == Typing::Search {
-                        list.query.q = list.editor.text();
-                        list.cursor = Cursor::default();
-                    }
+                    list.search_typed();
                 }
             }
             return;
@@ -1477,7 +1474,10 @@ impl App {
                     tab.terminal.paste(text);
                 }
             }
-            Some(Pane::Bot { editor, .. }) => editor.insert(text),
+            Some(Pane::Bot { editor, link, .. }) => {
+                *link = None;
+                editor.insert(text);
+            }
             Some(Pane::Pick { query, .. }) => {
                 query.insert(text);
                 let query = query.text();
@@ -1486,7 +1486,11 @@ impl App {
                     cursor.choose(0, &picks);
                 }
             }
-            Some(Pane::Tasks(list)) if list.typing != Typing::None => list.editor.insert(text),
+            Some(Pane::Tasks(list)) if list.typing != Typing::None => {
+                list.editor.insert(text);
+                list.search_typed();
+                self.note(Ok(()));
+            }
             Some(Pane::Settings {
                 editor: Some(editor),
                 ..
@@ -1518,6 +1522,13 @@ impl App {
 }
 
 impl TaskList {
+    fn search_typed(&mut self) {
+        if self.typing == Typing::Search {
+            self.query.q = self.editor.text();
+            self.cursor = Cursor::default();
+        }
+    }
+
     pub fn of(place: Place) -> Self {
         Self {
             place,
@@ -2178,6 +2189,50 @@ mod tests {
         app.give_back(&chat, "k3v8x1");
         app.go(Go::Bot(first));
         assert_eq!(bot_text(&app), "k3v8x1\ng6p1s4");
+    }
+
+    #[test]
+    fn a_pasted_search_narrows_the_list_like_a_typed_one() {
+        let (_dir, mut app) = open_with_tasks(3);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char('/'));
+        app.paste("w5t2n6");
+        assert_eq!(list(&app).query.q, "w5t2n6");
+        assert_eq!(list(&app).rows.len(), 1);
+        let found = row_id(&app, 0);
+        assert_eq!(app.store.task(&found).unwrap().title, "w5t2n6");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.store.task(&found).unwrap().status, Status::Completed);
+    }
+
+    #[test]
+    fn a_pasted_task_and_comment_are_added_on_enter_without_searching() {
+        let (_dir, mut app) = open_app();
+        press(&mut app, KeyCode::Char('a'));
+        app.paste("k3v8x1");
+        assert_eq!(list(&app).query.q, "");
+        press(&mut app, KeyCode::Enter);
+        let added = row_id(&app, 0);
+        assert_eq!(app.store.task(&added).unwrap().title, "k3v8x1");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+        app.paste("h3vz8n");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.store.comments(&added).unwrap()[0].body, "h3vz8n");
+    }
+
+    #[test]
+    fn a_paste_to_a_bot_leaves_the_chosen_link_like_typing_does() {
+        let (_dir, mut app) = open_app();
+        app.go(Go::Bot(app.bots[0].id.clone()));
+        let Some(Pane::Bot { link, .. }) = app.panes.get_mut(&0) else {
+            panic!("bot が開いていない");
+        };
+        *link = Some(0);
+        app.paste("k3v8x1");
+        assert_eq!(bot_text(&app), "k3v8x1");
+        assert!(matches!(app.panes[&0], Pane::Bot { link: None, .. }));
     }
 
     #[test]
