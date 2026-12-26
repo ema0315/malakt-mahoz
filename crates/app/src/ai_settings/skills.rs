@@ -10,6 +10,7 @@ use gpui_kit::*;
 use malakt_core::folders::{is_folder, FolderSkill};
 use malakt_core::skills::{AiSkill, Preset, SkillPatch};
 use malakt_core::{Store, Workspace};
+use malakt_words::say;
 
 use super::{
     col, delete_button, fold_mark, name_input, name_label, newer, px, row, AiSettings,
@@ -286,14 +287,14 @@ impl AiSettings {
                 return div()
                     .text_sm()
                     .text_color(theme.danger)
-                    .child(format!("スキルを読めませんでした: {error}"))
+                    .child(say!("スキルを読めませんでした: {error}", error))
                     .into_any_element();
             }
         };
         let scope = scope.filter(|id| workspaces.iter().any(|w| &w.id == id));
         let tree = workspace_tree(&workspaces);
         let shown: SharedString = match &scope {
-            None => "すべてのワークスペース".into(),
+            None => say!("すべてのワークスペース").into(),
             Some(id) => tree
                 .iter()
                 .find(|(w, _)| &w.id == id)
@@ -320,11 +321,12 @@ impl AiSettings {
             .pop_menu({
                 let scope = scope.clone();
                 move |mut menu, _, _| {
-                    let choices = std::iter::once((None, "すべてのワークスペース".to_owned(), 0))
-                        .chain(
-                            tree.iter()
-                                .map(|(w, depth)| (Some(w.id.clone()), w.name.clone(), *depth)),
-                        );
+                    let choices =
+                        std::iter::once((None, say!("すべてのワークスペース").to_owned(), 0))
+                            .chain(
+                                tree.iter()
+                                    .map(|(w, depth)| (Some(w.id.clone()), w.name.clone(), *depth)),
+                            );
                     for (id, name, depth) in choices {
                         let settings = settings.clone();
                         let checked = id == scope;
@@ -345,7 +347,7 @@ impl AiSettings {
         let add = feel::gloss(
             button("ai-skill-add")
                 .icon(app_icon("plus"))
-                .tooltip("スキルを追加")
+                .tooltip(say!("スキルを追加"))
                 .ghost()
                 .small()
                 .on_click(cx.listener(|this, _, window, cx| this.add_skill(window, cx))),
@@ -409,7 +411,7 @@ impl AiSettings {
         let theme = cx.theme().clone();
         let restore = button(("ai-skill-restore", ix))
             .icon(app_icon("rotate-ccw"))
-            .tooltip("戻す")
+            .tooltip(say!("戻す"))
             .ghost()
             .xsmall()
             .on_click(
@@ -540,7 +542,12 @@ impl AiSettings {
         let id = skill.id.clone();
         let group = SharedString::from(format!("ai-skill-{ix}"));
         let name = if open {
-            name_input(&self.skill_name, "ai-skill-name", "スキルの名前", &theme)
+            name_input(
+                &self.skill_name,
+                "ai-skill-name",
+                say!("スキルの名前"),
+                &theme,
+            )
         } else {
             name_label(skill.name.clone(), skill.enabled, theme.muted_foreground)
         };
@@ -593,7 +600,7 @@ impl AiSettings {
                     div().px_3().pb_2().child(
                         Input::new(&self.skill_about)
                             .id("ai-skill-about")
-                            .aria_label("使うとき")
+                            .aria_label(say!("使うとき"))
                             .text_sm()
                             .bg(theme.background),
                     ),

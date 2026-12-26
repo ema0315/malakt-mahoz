@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -215,9 +216,9 @@ pub fn run(line: &Line, env: &[(String, String)]) -> Result<Output, String> {
             None if started.elapsed() > TIMEOUT => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!(
-                    "{} 秒待っても終わりませんでした",
-                    TIMEOUT.as_secs()
+                return Err(say!(
+                    "{n} 秒待っても終わりませんでした",
+                    n = TIMEOUT.as_secs()
                 ));
             }
             None => std::thread::sleep(Duration::from_millis(50)),
@@ -345,9 +346,9 @@ pub fn merge_cursor(file: &Path, exe: &str) -> Result<bool, String> {
     let mut root = match std::fs::read_to_string(file) {
         Ok(text) if text.trim().is_empty() => json!({}),
         Ok(text) => serde_json::from_str::<Value>(&text)
-            .map_err(|e| format!("{shown} を読めません（{e}）"))?,
+            .map_err(|e| say!("{shown} を読めません（{e}）", shown, e))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
-        Err(e) => return Err(format!("{shown} を読めません（{e}）")),
+        Err(e) => return Err(say!("{shown} を読めません（{e}）", shown, e)),
     };
     let key = root
         .pointer(&format!("/mcpServers/{NAME}/env/{}", crate::mcp::ENV_KEY))
@@ -356,18 +357,18 @@ pub fn merge_cursor(file: &Path, exe: &str) -> Result<bool, String> {
     let wanted =
         crate::mcp::config_json(Path::new(exe), None, key.as_deref())["mcpServers"][NAME].clone();
     let Some(top) = root.as_object_mut() else {
-        return Err(format!("{shown} の形が違います"));
+        return Err(say!("{shown} の形が違います", shown));
     };
     let servers = top.entry("mcpServers").or_insert_with(|| json!({}));
     let Some(servers) = servers.as_object_mut() else {
-        return Err(format!("{shown} の mcpServers の形が違います"));
+        return Err(say!("{shown} の mcpServers の形が違います", shown));
     };
     if servers.get(NAME) == Some(&wanted) {
         return Ok(false);
     }
     servers.insert(NAME.to_owned(), wanted);
     let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())? + "\n";
-    std::fs::write(file, text).map_err(|e| format!("{shown} に書けません（{e}）"))?;
+    std::fs::write(file, text).map_err(|e| say!("{shown} に書けません（{e}）", shown, e))?;
     Ok(true)
 }
 

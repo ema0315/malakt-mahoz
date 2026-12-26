@@ -1,0 +1,183 @@
+、	, 
+・	, 
+AI bot のアイコンを変更	Change AI bot icon
+AI の設定を取得	Get AI settings
+AI の設定を変更	Change AI settings
+OS のブラウザで開く	Open in system browser
+アイコンを検索: {query}	Search icons: {query}
+アップデートして再起動	Update and restart
+アプリのアイコンを変更	Change app icon
+アプリの設定を変更	Change app settings
+インポート: {path}	Import: {path}
+カスタマイズを取得	Get customization
+コンテキストプールを検索: {query}	Search context pool: {query}
+コンテキストプールを読む	Read context pool
+タイマーのウィンドウを開く	Open timer window
+タスクを閉じる	Close task
+ダイアログを開く	Open dialog
+テーマの名前を変更: {name}	Rename theme: {name}
+テーマを保存: {name}	Save theme: {name}
+テーマを削除: {name}	Delete theme: {name}
+テーマを変更: {name}	Change theme: {name}
+ブラウザで移動: {url}	Go to page: {url}
+ブラウザで開く: {url}	Open in browser: {url}
+ブラウザのページを読む	Read browser page
+ブラウザの拡大率を変更	Change browser zoom
+ブラウザを操作	Control browser
+プラグインのコマンドを実行: {id}	Run plugin command: {id}
+プラグインのフォルダーを変更: {path}	Change plugin folder: {path}
+プラグインの一覧を取得	List plugins
+プラグインの標準のフォルダーを変更	Change default plugin folder
+プラグインの設定を変更: {id}	Change plugin setting: {id}
+プラグインを有効にする: {id}	Enable plugin: {id}
+プラグインを無効にする: {id}	Disable plugin: {id}
+ペインを操作	Control panes
+ポモドーロのウィンドウを開く	Open Pomodoro window
+リアクション: {emoji}	React: {emoji}
+レイアウトを変更: {name}	Change layout: {name}
+ロックを操作	Control lock
+ワークスペースのアイコンを変更	Change workspace icon
+一覧の表示を変更	Change list view
+会話を詰める	Compact chat
+新しいウィンドウを開く	Open new window
+書体の一覧を取得	List fonts
+最前面の表示を解除	Turn off always on top
+画面の状態を取得	Get screen state
+画面の部分を変更	Change screen panels
+画面を移動	Go to screen
+表の列を変更	Change table columns
+見た目を変更	Change appearance
+選択肢を出す	Show choices
+AI bot の一覧を取得	List AI bots
+AI bot を削除	Delete AI bot
+AI bot を変更	Change AI bot
+AI bot を追加: {name}	Add AI bot: {name}
+AI への指示は、繰り返しのあるタスクにだけ付けられます	AI instructions can only be added to repeating tasks
+A（説明責任者）は 1 つのタスクに 1 人までです	A task can have only one A (accountable)
+GitHub から取得: {url}	Fetch from GitHub: {url}
+Slack から取得: {url}	Fetch from Slack: {url}
+Slack のリマインダーを取り込む	Import Slack reminders
+Slack リストを取り込む	Import Slack list
+bot の指定が間違っていたため、実行できませんでした	Couldn't run because the bot's request was invalid
+{e}（作ったワークスペースも消せませんでした。{more}）	{e} (The new workspace couldn't be deleted either. {more})
+{folder} に {file} がありません	{folder} has no {file}
+{folder} の {file} が UTF-8 の文字ではありません	{file} in {folder} isn't UTF-8 text
+{name} に頼む: {prompt}	Ask {name}: {prompt}
+{path} は文字のファイルではないので、中身を返せません（{size} バイト）	Couldn't return the contents of {path} because it isn't a text file ({size} bytes)
+{path} を読めませんでした	Couldn't read {path}
+{path} を読めませんでした: {e}	Couldn't read {path}: {e}
+{service} から取得: {url}	Fetch from {service}: {url}
+「{name}」という担当者が {n} 人います。ID で指定してください: {ids}	There are {n} assignees named "{name}". Use an ID: {ids}
+「{name}」という担当者はいません	There is no assignee named "{name}"
+「{name}」はこのタスクの担当者ではありません	"{name}" isn't assigned to this task
+「自分」は、すべてのワークスペースで使います	"Me" is used in all workspaces
+「自分」は削除できません	"Me" can't be deleted
+ほかの bot に送る: {message}	Send to another bot: {message}
+アーティファクト「{title}」のその版に {path} はありません	That version of the artifact "{title}" has no {path}
+アーティファクトの一覧を取得	List artifacts
+アーティファクトの版の一覧を取得	List artifact versions
+アーティファクトを作成: {title}	Create artifact: {title}
+アーティファクトを取得	Get artifact
+アーティファクトを変更	Change artifact
+アーティファクトを版 {n} に戻す	Restore artifact to version {n}
+エージェントに並列で頼む: {count} 件	Ask agents in parallel: {count} {count|job|jobs}
+コマンドを実行: {command}	Run command: {command}
+コメントを削除	Delete comment
+コメントを更新	Update comment
+スキルを削除	Delete skill
+スキルを取得	Get skills
+スキルを変更	Change skill
+スキルを追加: {name}	Add skill: {name}
+タイマーに時間を追加	Add time to timer
+タイマーの時間を変更	Change timer duration
+タイマーの状態を取得	Get timer state
+タイマーの表示テーマを変更	Change timer theme
+タイマーを一時停止	Pause timer
+タイマーを開始	Start timer
+タイマーをリセット	Reset timer
+タスクとワークスペースの標準を取得	Get task and workspace defaults
+タスクとワークスペースの標準を変更	Change task and workspace defaults
+タスクに付いていない URL です: {urls}	URLs not on the task: {urls}
+タスクの同期を変更	Change task sync
+タスクを並べ替え	Reorder tasks
+タスクを作成: {title}	Create task: {title}
+タスクを取り込む: {path}	Import tasks: {path}
+タスクを取得	Get task
+タスクを更新	Update task
+タスクを検索: {q}	Search tasks: {q}
+タスク一覧を取得	List tasks
+ツールの説明を読む: {names}	Read tool descriptions: {names}
+ファイルではありません: {path}	Not a file: {path}
+ファイルを添付: {path}	Attach file: {path}
+ファイルを読めません（{path}）: {e}	Couldn't read the file ({path}): {e}
+フォルダーが見つかりません: {path}	Folder not found: {path}
+フォルダーではありません: {path}	Not a folder: {path}
+フレームワークなし	No framework
+フレームワーク「{text}」が見つかりません。あるのは {frames} です	Framework "{text}" not found. Available: {frames}
+フレームワーク「{text}」が見つかりません。フレームワークは、<{slot}> のある html のアーティファクトです	Framework "{text}" not found. A framework is an HTML artifact with <{slot}>
+ポモドーロの段を飛ばす	Skip Pomodoro session
+ポモドーロのタスクを変更	Change Pomodoro task
+ポモドーロの状態を取得	Get Pomodoro state
+ポモドーロの設定を変更	Change Pomodoro settings
+ポモドーロを一時停止	Pause Pomodoro
+ポモドーロを停止	Stop Pomodoro
+ポモドーロを開始	Start Pomodoro
+ラベル一覧を取得	List labels
+リポジトリから取得: {url}	Fetch from repository: {url}
+リンクのフォルダーは取り込めません: {path}	Couldn't import a linked folder: {path}
+ルーティンを今すぐ実行	Run routine now
+ルーティンを削除	Delete routine
+ルーティンを取得	Get routines
+ルーティンを変更	Change routine
+ルーティンを追加: {name}	Add routine: {name}
+ワークスペースの設定を取得	Get workspace settings
+ワークスペースの設定を変更	Change workspace settings
+ワークスペースを、自分かその中へは移せません	A workspace can't be moved into itself or its sub-workspaces
+ワークスペースを作成: {name}	Create workspace: {name}
+ワークスペースを取得	Get workspace
+ワークスペースを更新	Update workspace
+ワークスペース一覧を取得	List workspaces
+予想工数と所要時間の統計を取得	Get estimate and time spent statistics
+作業の記録を取得	Get work log
+外部通知のルールを削除	Delete external notification rule
+外部通知のルールを取得	Get external notification rules
+外部通知のルールを変更	Change external notification rule
+外部通知のルールを追加: {name}	Add external notification rule: {name}
+完了の通知の設定を取得	Get completion notification settings
+完了の通知の設定を変更	Change completion notification settings
+完了チケットを取り消し	Revoke completion tickets
+完了チケットを発行	Issue completion ticket
+定時タスクにファイルを添付: {path}	Attach file to scheduled task: {path}
+定時タスクの添付を外す	Remove scheduled task attachment
+定時タスクを削除	Delete scheduled task
+定時タスクを取得	Get scheduled tasks
+定時タスクを変更	Change scheduled task
+定時タスクを追加: {title}	Add scheduled task: {title}
+所要時間の基準を変更	Change time spent basis
+担当から外す: {person}	Remove assignee: {person}
+担当者 {id} が見つかりません	Assignee {id} not found
+担当者 {name} が 2 回あります	Assignee {name} is listed twice
+担当者が見つかりません: {id}	Assignee not found: {id}
+担当者の役を設定: {person}	Set assignee roles: {person}
+担当者の役を設定: {person}（{roles}）	Set assignee roles: {person} ({roles})
+担当者の完了を外す: {person}	Mark assignee's part as not done: {person}
+担当者の分を完了にする: {person}	Mark assignee's part as done: {person}
+担当者を削除	Delete assignee
+担当者を更新	Update assignee
+担当者を追加: {name}	Add assignee: {name}
+担当者一覧を取得	List assignees
+既定のスキルを戻す	Restore default skills
+期限の通知のタイミングを取得	Get due date notification times
+期限の通知のタイミングを変更	Change due date notification times
+添えた{label}「{name}」を読めませんでした: {error}	Couldn't read the attached {label} "{name}": {error}
+添付を削除	Delete attachment
+画像を作成	Create image
+繰り返しを外す	Remove repeat
+繰り返しを設定	Set repeat
+覚える: {fact}	Remember: {fact}
+覚えたことを消す: {fact}	Forget: {fact}
+解決済みにできるのはレビューコメントだけです	Only review comments can be resolved
+通知を取得	Get notifications
+通知を既読にする	Mark notifications as read
+列がありません: {key}	No such column: {key}
+この画面のタスクにないラベルです: {label}（ある: {labels}）	No task on this screen has this label: {label} (available: {labels})

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -46,9 +47,9 @@ impl Paper {
             Paper::A5 => "A5",
             Paper::B4 => "B4",
             Paper::B5 => "B5",
-            Paper::Letter => "レター",
-            Paper::Legal => "リーガル",
-            Paper::Tabloid => "タブロイド",
+            Paper::Letter => say!("レター"),
+            Paper::Legal => say!("リーガル"),
+            Paper::Tabloid => say!("タブロイド"),
         }
     }
 
@@ -98,10 +99,10 @@ impl Margins {
 
     pub fn label(self) -> &'static str {
         match self {
-            Margins::Default => "標準",
-            Margins::None => "なし",
-            Margins::Minimum => "最小",
-            Margins::Custom => "カスタム",
+            Margins::Default => say!("標準"),
+            Margins::None => say!("なし"),
+            Margins::Minimum => say!("最小"),
+            Margins::Custom => say!("カスタム"),
         }
     }
 }
@@ -165,10 +166,10 @@ impl Side {
 
     pub fn label(self) -> &'static str {
         match self {
-            Side::Top => "上",
-            Side::Right => "右",
-            Side::Bottom => "下",
-            Side::Left => "左",
+            Side::Top => say!("上"; "edge"),
+            Side::Right => say!("右"),
+            Side::Bottom => say!("下"; "edge"),
+            Side::Left => say!("左"),
         }
     }
 }
@@ -190,10 +191,10 @@ impl Pages {
 
     pub fn label(self) -> &'static str {
         match self {
-            Pages::All => "すべて",
-            Pages::Odd => "奇数ページのみ",
-            Pages::Even => "偶数ページのみ",
-            Pages::Custom => "カスタム",
+            Pages::All => say!("すべて"),
+            Pages::Odd => say!("奇数ページのみ"),
+            Pages::Even => say!("偶数ページのみ"),
+            Pages::Custom => say!("カスタム"),
         }
     }
 }
@@ -269,10 +270,10 @@ impl PrintSetup {
         }
         if let Some(scale) = self.scale {
             if !SCALE.contains(&scale) {
-                return Err(format!(
-                    "倍率は {}〜{}% で書いてください",
-                    SCALE.start(),
-                    SCALE.end()
+                return Err(say!(
+                    "倍率は {start}〜{end}% で書いてください",
+                    start = SCALE.start(),
+                    end = SCALE.end()
                 ));
             }
         }
@@ -284,10 +285,13 @@ impl PrintSetup {
                 .iter()
                 .any(|mm| !mm.is_finite() || *mm < 0. || *mm > MAX_MARGIN_MM)
             {
-                return Err(format!("余白は 0〜{MAX_MARGIN_MM} mm で書いてください"));
+                return Err(say!(
+                    "余白は 0〜{max} mm で書いてください",
+                    max = MAX_MARGIN_MM
+                ));
             }
             if m.left + m.right >= w || m.top + m.bottom >= h {
-                return Err("余白が用紙より大きくなっています".to_owned());
+                return Err(say!("余白が用紙より大きくなっています").to_owned());
             }
         }
         Ok(())
@@ -303,9 +307,10 @@ impl PrintSetup {
                 for (first, last) in parse_ranges(&self.ranges)? {
                     let last = last.unwrap_or(count);
                     if first > count || last > count {
-                        return Err(format!(
-                            "ページの範囲「{}」が、ページの数（{count} ページ）を超えています",
-                            self.ranges.trim()
+                        return Err(say!(
+                            "ページの範囲「{text}」が、ページの数（{count} ページ）を超えています",
+                            text = self.ranges.trim(),
+                            count
                         ));
                     }
                     pages.extend(first..=last);
@@ -314,7 +319,7 @@ impl PrintSetup {
             }
         };
         if pages.is_empty() {
-            return Err("印刷するページがありません".to_owned());
+            return Err(say!("印刷するページがありません").to_owned());
         }
         Ok(pages)
     }
@@ -326,12 +331,12 @@ impl PrintSetup {
 
 pub fn parse_ranges(text: &str) -> Result<Vec<(u32, Option<u32>)>, String> {
     if text.trim().is_empty() {
-        return Err("ページの範囲を書いてください（例: 1-5, 8, 11-13）".to_owned());
+        return Err(say!("ページの範囲を書いてください（例: 1-5, 8, 11-13）").to_owned());
     }
     let wrong = || {
-        format!(
-            "ページの範囲「{}」を読めません（例: 1-5, 8, 11-13）",
-            text.trim()
+        say!(
+            "ページの範囲「{text}」を読めません（例: 1-5, 8, 11-13）",
+            text = text.trim()
         )
     };
     let normalized: String = text
@@ -395,20 +400,20 @@ pub fn ranges_text(pages: &[u32]) -> String {
 }
 
 pub fn page_count(path: &Path) -> Result<u32, String> {
-    let doc =
-        lopdf::Document::load(path).map_err(|e| format!("{} を読めません: {e}", path.display()))?;
+    let doc = lopdf::Document::load(path)
+        .map_err(|e| say!("{path} を読めません: {e}", path = path.display(), e))?;
     Ok(doc.get_pages().len() as u32)
 }
 
 pub fn finish(path: &Path, setup: &PrintSetup, select: bool) -> Result<(), String> {
     let result = (|| {
         let mut doc =
-            lopdf::Document::load(path).map_err(|e| format!("保存した PDF を読めません: {e}"))?;
+            lopdf::Document::load(path).map_err(|e| say!("保存した PDF を読めません: {e}", e))?;
         let missing = unembedded_fonts(&doc);
         if !missing.is_empty() {
-            return Err(format!(
-                "PDF にフォントを埋め込めませんでした: {}",
-                missing.join("、")
+            return Err(say!(
+                "PDF にフォントを埋め込めませんでした: {fonts}",
+                fonts = missing.join("、")
             ));
         }
         if select && !setup.every_page() {
@@ -419,16 +424,18 @@ pub fn finish(path: &Path, setup: &PrintSetup, select: bool) -> Result<(), Strin
                 doc.delete_pages(&drop);
                 doc.prune_objects();
                 doc.save(path)
-                    .map_err(|e| format!("PDF を書き込めませんでした: {e}"))?;
+                    .map_err(|e| say!("PDF を書き込めませんでした: {e}", e))?;
             }
         }
         Ok(())
     })();
     if let Err(failed) = &result {
         if let Err(e) = std::fs::remove_file(path) {
-            return Err(format!(
-                "{failed}（{} を消せませんでした: {e}）",
-                path.display()
+            return Err(say!(
+                "{failed}（{path} を消せませんでした: {e}）",
+                failed,
+                path = path.display(),
+                e
             ));
         }
     }
@@ -492,7 +499,7 @@ pub fn unembedded_fonts(doc: &lopdf::Document) -> Vec<String> {
                 .get(b"BaseFont")
                 .and_then(|n| n.as_name())
                 .map(|n| String::from_utf8_lossy(n).into_owned())
-                .unwrap_or_else(|_| "名前のないフォント".to_owned());
+                .unwrap_or_else(|_| say!("名前のないフォント").to_owned());
             if !missing.contains(&name) {
                 missing.push(name);
             }

@@ -1,4 +1,5 @@
 use gpui_kit::*;
+use malakt_words::say;
 
 use crate::far_drag::{self, Carried};
 
@@ -129,7 +130,7 @@ fn released(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
 fn not_dropped(url: &str, cx: &mut App) {
     crate::ai::shared(cx).update(cx, |s, cx| {
         s.set_error(
-            Some(format!("{url} をほかのウィンドウに渡せませんでした。").into()),
+            Some(say!("{url} をほかのウィンドウに渡せませんでした。", url).into()),
             cx,
         );
     });

@@ -10,6 +10,7 @@ use malakt_core::bots::AiBot;
 use malakt_core::repeat;
 use malakt_core::routine::{Routine, RoutinePatch};
 use malakt_core::Store;
+use malakt_words::say;
 
 use super::skills::workspace_tree;
 use super::{
@@ -269,13 +270,13 @@ impl AiSettings {
                 return div()
                     .text_sm()
                     .text_color(theme.danger)
-                    .child(format!("ルーティンを読めませんでした: {error}"))
+                    .child(say!("ルーティンを読めませんでした: {error}", error))
                     .into_any_element();
             }
         };
         let tree = workspace_tree(&workspaces);
         let shown: SharedString = match &scope {
-            None => "未所属".into(),
+            None => say!("未所属").into(),
             Some(id) => tree
                 .iter()
                 .find(|(w, _)| &w.id == id)
@@ -302,7 +303,7 @@ impl AiSettings {
             .pop_menu({
                 let scope = scope.clone();
                 move |mut menu, _, _| {
-                    let choices = std::iter::once((None, "未所属".to_owned(), 0)).chain(
+                    let choices = std::iter::once((None, say!("未所属").to_owned(), 0)).chain(
                         tree.iter()
                             .map(|(w, depth)| (Some(w.id.clone()), w.name.clone(), *depth)),
                     );
@@ -326,7 +327,7 @@ impl AiSettings {
         let add = feel::gloss(
             button("routine-add")
                 .icon(app_icon("plus"))
-                .tooltip("ルーティンを追加")
+                .tooltip(say!("ルーティンを追加"))
                 .ghost()
                 .small()
                 .on_click(cx.listener(|this, _, window, cx| this.add_routine(window, cx))),
@@ -390,7 +391,7 @@ impl AiSettings {
             name_input(
                 &self.routine_name,
                 "routine-name",
-                "ルーティンの名前",
+                say!("ルーティンの名前"),
                 &theme,
             )
         } else {
@@ -422,7 +423,7 @@ impl AiSettings {
                         .flex_none()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(format!("{bot_name}・{}", r.rule.label())),
+                        .child([bot_name.to_string(), r.rule.label()].join(say!("・"))),
                 )
             })
             .on_click(cx.listener({
@@ -446,14 +447,18 @@ impl AiSettings {
         let state = button(("routine-state", ix))
             .ghost()
             .xsmall()
-            .label(if enabled { "有効" } else { "停止" })
+            .label(if enabled {
+                say!("有効")
+            } else {
+                say!("停止"; "state")
+            })
             .when(!enabled, |b| b.text_color(theme.muted_foreground))
             .dropdown_caret(true)
-            .tooltip("状態")
+            .tooltip(say!("状態"))
             .pop_menu({
                 let (settings, id) = (settings.clone(), id.clone());
                 move |mut menu, _, _| {
-                    for (label, on) in [("有効", true), ("停止", false)] {
+                    for (label, on) in [(say!("有効"), true), (say!("停止"; "state"), false)] {
                         let settings = settings.clone();
                         let id = id.clone();
                         menu =
@@ -487,14 +492,14 @@ impl AiSettings {
                 .px_1()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(crate::shimmer::shimmer("実行中", cx))
+                .child(crate::shimmer::shimmer(say!("実行中"), cx))
                 .test_support()
                 .into_any_element()
         } else {
             feel::gloss(quiet(
                 button(("routine-run", ix))
                     .icon(app_icon("play"))
-                    .tooltip("今すぐ実行")
+                    .tooltip(say!("今すぐ実行"))
                     .ghost()
                     .xsmall()
                     .on_click(cx.listener({
@@ -507,7 +512,7 @@ impl AiSettings {
         let delete = quiet(
             button(("routine-delete", ix))
                 .icon(app_icon("trash"))
-                .tooltip("削除")
+                .tooltip(say!("削除"))
                 .ghost()
                 .xsmall()
                 .on_click(cx.listener({
@@ -621,7 +626,7 @@ impl AiSettings {
             ],
             &self.session,
             session.routine_choice(&r.id),
-            Some("bot の AI"),
+            Some(say!("bot の AI")),
             (
                 pick_ai,
                 self.set_up_from_menu(Whose::Routine(id.clone()), cx),
@@ -650,7 +655,7 @@ impl AiSettings {
             .child(
                 div().flex().child(
                     button("routine-rule")
-                        .accessibility_label(format!("いつ: {}", r.rule.label()))
+                        .accessibility_label(say!("いつ: {value}", value = r.rule.label()))
                         .outline()
                         .small()
                         .child(menu_face("repeat", r.rule.label().into(), cx))
@@ -667,7 +672,7 @@ impl AiSettings {
                         .text_color(theme.muted_foreground)
                         .child(repeat::next_label(&r.next_at))
                         .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("次に実行する日時")
+                            gpui_kit::component::tooltip::Tooltip::new(say!("次に実行する日時"))
                                 .build(window, cx)
                         })
                         .test_support(),
@@ -680,7 +685,7 @@ impl AiSettings {
             .min_w_0()
             .child(
                 Textarea::new(&self.routine_prompt)
-                    .aria_label("bot への指示")
+                    .aria_label(say!("bot への指示"))
                     .small()
                     .bg(theme.background),
             )
@@ -693,7 +698,7 @@ impl AiSettings {
             .pt_1()
             .child(field("bot", bot, cx))
             .child(field("AI", ai, cx))
-            .child(field("いつ", when, cx))
-            .child(field("指示", prompt, cx))
+            .child(field(say!("いつ"), when, cx))
+            .child(field(say!("指示"), prompt, cx))
     }
 }
