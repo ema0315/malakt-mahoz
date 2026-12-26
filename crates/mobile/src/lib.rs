@@ -259,8 +259,17 @@ impl Speak {
     fn run(&self, open: bool) -> Value {
         let lang = malakt_words::choose(self.chosen.as_deref(), Some(&self.speak), open);
         malakt_words::show(lang);
-        words_of(lang)
+        let mut said = words_of(lang);
+        said["languages"] = json!(languages(open));
+        said
     }
+}
+
+fn languages(open: bool) -> Vec<Value> {
+    let all = open.then(malakt_words::languages).unwrap_or_default();
+    all.into_iter()
+        .map(|l| json!({"id":l.code,"name":l.name}))
+        .collect()
 }
 
 fn words_of(lang: malakt_words::Lang) -> Value {
@@ -440,6 +449,17 @@ mod tests {
     #[test]
     fn a_phone_in_english_stays_japanese_until_english_is_open() {
         let speak: Speak = serde_json::from_str(r#"{"speak":"en-US"}"#).unwrap();
-        assert_eq!(speak.run(false)["lang"], "ja");
+        let said = speak.run(false);
+        assert_eq!(said["lang"], "ja");
+        assert_eq!(said["languages"], json!([]));
+    }
+
+    #[test]
+    fn a_phone_picks_from_every_language_once_english_is_open() {
+        let known = malakt_words::languages();
+        let shown = languages(true);
+        assert_eq!(shown.len(), known.len());
+        assert_eq!(shown[0], json!({"id":"ja","name":"日本語"}));
+        assert_eq!(shown[1], json!({"id":"en","name":"English"}));
     }
 }

@@ -20,7 +20,7 @@ import org.junit.runners.Parameterized
 
 private val LEAVING = setOf("lock-now", "今日")
 private val OTHERS = setOf("設定", "メニュー")
-private val SOMETIMES = setOf("lock_now", "caught", "custom", "server", "plan", "key", "agent", "effort", "coordinator", "reminders", "catch_os", "AutoLock", "LockedNotices", "AiBrowserLinks", "AiSlackBrowser")
+private val SOMETIMES = setOf("lock_now", "language", "caught", "custom", "server", "plan", "key", "agent", "effort", "coordinator", "reminders", "catch_os", "AutoLock", "LockedNotices", "AiBrowserLinks", "AiSlackBrowser")
 
 private const val DEEP = 3
 private val PARTS = mapOf(

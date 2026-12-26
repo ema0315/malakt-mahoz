@@ -263,7 +263,6 @@ pub fn fill(template: &str, values: &[(&str, &dyn Display)]) -> String {
     made
 }
 
-#[doc(hidden)]
 pub const fn has_no_blank(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut at = 0;
@@ -276,7 +275,6 @@ pub const fn has_no_blank(text: &str) -> bool {
     true
 }
 
-#[doc(hidden)]
 #[macro_export]
 macro_rules! __value {
     ($name:ident) => {
@@ -305,7 +303,6 @@ macro_rules! say {
     }};
 }
 
-#[doc(hidden)]
 #[macro_export]
 macro_rules! __told {
     ($ja:literal) => {
