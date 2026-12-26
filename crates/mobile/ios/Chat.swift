@@ -819,7 +819,7 @@ private struct History: View {
             .animation(.easeOut(duration: 0.15), value: spot.away)
             .onChange(of: talk.writing) { _ in if near { jump(reader, true) } }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in if near { spot.glide() } }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in if near || spot.pulled { spot.glide() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in if spot.pulled { spot.glide(afterFinger: true) } else if near { spot.glide() } }
         }
     }
 
