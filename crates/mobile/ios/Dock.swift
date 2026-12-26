@@ -43,9 +43,10 @@ struct StopLook: Equatable {
     var tint: Color?
     var face: Record?
     var ink = C.foreground
+    var turn = Art.turn
 
     static func == (a: StopLook, b: StopLook) -> Bool {
-        a.stop == b.stop && a.name == b.name && a.icon == b.icon && a.tint == b.tint && a.ink == b.ink && a.face.map { line($0) } == b.face.map { line($0) }
+        a.stop == b.stop && a.name == b.name && a.icon == b.icon && a.tint == b.tint && a.ink == b.ink && a.turn == b.turn && a.face.map { line($0) } == b.face.map { line($0) }
     }
 
     @MainActor var image: UIImage? {

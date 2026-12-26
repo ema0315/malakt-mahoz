@@ -7,14 +7,20 @@ import android.graphics.Typeface
 import android.graphics.fonts.Font as DeviceFont
 import android.graphics.fonts.FontFamily as DeviceFamily
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -24,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -51,7 +58,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -260,7 +272,12 @@ private class Outline(val path: Path, val fill: Boolean, val stroke: Float)
 private class Drawing(val box: Float, val outlines: List<Outline>, val image: ImageBitmap?)
 
 object Art {
-    private val drawings = HashMap<String, Drawing>()
+    private val named = setOf("icon", "appIcon", "mark", "picture", "shape")
+    private val drawings = ConcurrentHashMap<String, Drawing>()
+    private val stale = ConcurrentHashMap.newKeySet<String>()
+    private val asked = ConcurrentHashMap.newKeySet<String>()
+    private val era = AtomicInteger()
+    private val usual by lazy { keep(JSONObject(Main.call("", json("icons" to "usual").toString()))) }
 
     private fun path(text: String) = Path().apply {
         fillType = PathFillType.NonZero
@@ -290,29 +307,88 @@ object Art {
         return Drawing(row.optDouble("box", 24.0).toFloat(), outlines, image)
     }
 
+    fun has(name: String) = drawings.containsKey(name)
+
+    suspend fun warm() = withContext(Dispatchers.IO) { usual }
+
+    fun gather(path: String, said: JSONObject) {
+        val names = mutableSetOf<String>()
+        collect(said, names)
+        sketch(names)
+        val own = lacking(names)
+        if (own.isEmpty()) return
+        if (!mirrors(File(path).name)) return trace(path, own)
+        val fresh = own.filter(asked::add)
+        if (fresh.isNotEmpty()) thread {
+            trace(path, fresh)
+            Handler(Looper.getMainLooper()).post { turn++ }
+        }
+    }
+
     fun load(names: Collection<String>) {
-        val missing = names.filter { it !in drawings }
-        if (missing.isEmpty()) return
-        val request = screen("draw").put("names", JSONArray(missing))
-        val found = JSONObject(Main.call(Look.path, request.toString()))
-        for (name in missing) drawings[name] = drawing(found.getJSONObject(name))
+        val path = Look.path
+        sketch(names)
+        trace(path, lacking(names))
+    }
+
+    private fun collect(value: Any?, names: MutableSet<String>) {
+        when (value) {
+            is JSONObject -> for (key in value.keys()) {
+                val inner = value.opt(key)
+                if (inner !is String) collect(inner, names) else if (key in named && inner.length in 1..80) names.add(inner)
+            }
+            is JSONArray -> for (at in 0 until value.length()) collect(value.opt(at), names)
+        }
+    }
+
+    private fun lacking(names: Collection<String>) = names.filter { it.isNotEmpty() && (!has(it) || it in stale) }
+
+    private fun sketch(names: Collection<String>) {
+        val missing = lacking(names)
+        if (missing.isNotEmpty()) keep(JSONObject(Main.call("", json("icons" to "named", "names" to missing).toString())))
+    }
+
+    private fun trace(path: String, names: Collection<String>) {
+        if (names.isEmpty()) return
+        val began = era.get()
+        val found = JSONObject(Main.call(path, screen("draw", "names" to names.toList()).toString()))
+        if (began == era.get()) keep(found)
+    }
+
+    private fun keep(found: JSONObject) {
+        for (name in found.keys()) {
+            drawings[name] = drawing(found.optJSONObject(name) ?: continue)
+            stale.remove(name)
+        }
     }
 
     private var turn by mutableIntStateOf(0)
 
-    fun forget() {
-        if (drawings.keys.removeAll { it.startsWith("custom") }) turn++
+    fun expire() {
+        era.incrementAndGet()
+        asked.clear()
+        stale.addAll(drawings.keys.filter { it.startsWith("custom") })
     }
 
     @Composable
     fun Show(name: String, size: Dp, tint: Color, modifier: Modifier, round: Boolean) {
-        val art = remember(name, turn) { load(listOf(name)); drawings.getValue(name) }
+        var kept by remember(name, turn) { mutableStateOf(drawings[name]) }
+        val shown = remember(name) { Animatable(if (kept == null) 0f else 1f) }
+        val art = kept
+        if (art == null) {
+            LaunchedEffect(name, turn) {
+                withContext(Dispatchers.IO) { load(listOf(name)) }
+                kept = drawings[name]
+            }
+            return Spacer(modifier.size(size))
+        }
+        if (shown.value < 1f) LaunchedEffect(name) { if (Look.still) shown.snapTo(1f) else shown.animateTo(1f, tween(120)) }
+        val room = (if (shown.value < 1f) modifier.alpha(shown.value) else modifier).size(size)
         if (art.image != null) {
-            val shaped = if (round) modifier.size(size).clip(CircleShape) else modifier.size(size)
-            Image(art.image, null, shaped, contentScale = if (round) ContentScale.Crop else ContentScale.Fit)
+            Image(art.image, null, if (round) room.clip(CircleShape) else room, contentScale = if (round) ContentScale.Crop else ContentScale.Fit)
             return
         }
-        Canvas(modifier.size(size)) { lines(art, this.size.minDimension, tint) }
+        Canvas(room) { lines(art, this.size.minDimension, tint) }
     }
 
     private fun DrawScope.lines(art: Drawing, size: Float, tint: Color) = scale(size / art.box, size / art.box, Offset.Zero) {

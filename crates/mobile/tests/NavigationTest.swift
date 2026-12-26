@@ -630,7 +630,7 @@ private let turnLimit = 120
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
             ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
             ("end of a long chat", longChat), ("chat glides to the end", glides), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
-            ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("leaps", leaps), ("late contents", lateContents), ("record unfolded", recordUnfolded), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
+            ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("icons before their screen", iconsReady), ("leaps", leaps), ("late contents", lateContents), ("record unfolded", recordUnfolded), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
@@ -1371,6 +1371,16 @@ private let turnLimit = 120
             slide(page) { _, _ in page.contentOffset.y + 60 }
             await pause(0.016)
         }
+    }
+
+    private func iconsReady() async throws {
+        check(Art.kept("search", 24) != nil && Art.kept("star-filled", 24) != nil, "icons of the app are drawn at launch")
+        let made = try await act("new_workspace").selfID
+        try await act("workspace_icon", ["id": made, "icon": "squirrel", "color": nil])
+        try await m.load()
+        check(m.shell.rows("workspaces").contains { $0.text("icon") == "squirrel" } && Art.kept("squirrel", 24) != nil, "icon drawn together with its workspace")
+        try await act("delete_workspace", ["id": made])
+        try await m.load()
     }
 
     private func everyService() async throws {

@@ -122,23 +122,41 @@ extension Mobile {
         if agentsHere[at] != agents { agentsHere[at] = agents }
     }
 
-    func shelved(_ rows: [Record]) -> [Family] {
-        let asked = rows.map { row -> Record in
+    func shelfAsk() -> Record {
+        let asked = services().map { row -> Record in
             let shown: Record = ["id": row.selfID, "group": row.text("group")]
             return shown.with(mirrored ? ["unset": row.flag("unset")] : ["link": connection(row).link(row.text("kind"))])
         }
         var ask: Record = ["judge": "shelf", "services": asked, "signed": ((try? connections.plan(profile)) ?? nil) != nil]
         let agents: [String]? = base.text("agentAt") == "/" ? [] : agentsHere[agentPlace]
         if let agents { ask["agents"] = agents }
-        guard let said = try? Rust.call("", ask) else { return Family.of(rows) }
-        return said.rows("groups").map { group in
-            Family(id: group.text("name"), rows: group.strings("ids").compactMap { id in rows.first { $0.selfID == id } }, unset: group.flag("unset"))
+        return ask
+    }
+
+    func shelve(_ ask: Record) async -> [Record]? {
+        let key = line(ask)
+        if shelf.ask == key { return shelf.groups }
+        guard let groups = try? await Rust.later("", ask).rows("groups") else { return nil }
+        shelf = (key, groups)
+        return groups
+    }
+
+    private func shelfNow() -> [Record] {
+        let ask = shelfAsk(), key = line(ask)
+        if shelf.ask == key { return shelf.groups }
+        guard let groups = try? Rust.call("", ask).rows("groups") else { return [] }
+        shelf = (key, groups)
+        return groups
+    }
+
+    func shelved(_ rows: [Record], _ groups: [Record]? = nil) -> [Family] {
+        (groups ?? shelfNow()).compactMap { group in
+            let found = group.strings("ids").compactMap { id in rows.first { $0.selfID == id } }
+            return found.isEmpty ? nil : Family(id: group.text("name"), rows: found, unset: group.flag("unset"))
         }
     }
 
-    func unset(_ id: String) -> Bool {
-        shelved(services()).contains { $0.unset && $0.rows.contains { $0.selfID == id } }
-    }
+    func unset(_ id: String) -> Bool { shelfNow().contains { $0.flag("unset") && $0.strings("ids").contains(id) } }
 
     func setUp(_ id: String) { settings("AiModel", fitting: id) }
 

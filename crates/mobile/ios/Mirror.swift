@@ -4,7 +4,7 @@ import UIKit
 func distant(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(entries).with(["far": what]) }
 
 extension Mobile {
-    static func mirrors(_ key: String) -> Bool { key.hasPrefix("pc-") }
+    nonisolated static func mirrors(_ key: String) -> Bool { key.hasPrefix("pc-") }
 
     var mirrored: Bool { Mobile.mirrors(profile) }
     var pcUnguarded: Bool { mirrored && far.flag("bare") }
