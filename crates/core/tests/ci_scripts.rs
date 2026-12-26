@@ -1064,6 +1064,13 @@ fn the_own_mac_is_checked_before_anything_is_installed_or_removed() {
     }
 }
 
+#[test]
+fn phone_tests_that_failed_in_english_are_remembered_apart() {
+    let runner = checked_out(script("mac-runner.sh"));
+    assert!(runner
+        .contains("\nMALAKT_FAILED_TESTS=$kept/failed-phone-tests${MALAKT_ENGLISH:+-english}\n"));
+}
+
 #[cfg(unix)]
 #[test]
 fn the_own_mac_stays_awake_until_the_job_ends() {

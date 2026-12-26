@@ -8,7 +8,7 @@
 | 2 | 指のテスト | 最近落ちたテスト、変えたテスト、残りの順 |
 | 3 | 画面操作の全部 | `NavigationTest.swift` のすべてのテスト |
 
-- 落ちたテストの名前は、ランナーのフォルダの `malakt/failed-tests` に実行ごとに残ります
+- 落ちたテストの名前は、ランナーのフォルダの `malakt/failed-phone-tests` に実行ごとに残ります。英語の画面の実行は `failed-phone-tests-english` に分けます
 - 変更に関係するテストは、main の前の iPhone の実行との差分から `scripts/phone-tests.mjs` が選びます。変えたテストと、変えた行の近くにある部品の名前を使うテストです
 - 1 と 2 が落ちると、記録と画像が成果物 `ios-first` に入ります。実行の途中でも取り出せます
 - 全部の記録と画像は `ios-screens` に入ります

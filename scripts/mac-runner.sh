@@ -66,7 +66,7 @@ touch "$kept/home/.zshrc"
 cat >>"$GITHUB_ENV" <<END
 DEVELOPER_DIR=$xcode
 MAC_HOME=$kept/home
-MALAKT_FAILED_TESTS=$kept/failed-tests
+MALAKT_FAILED_TESTS=$kept/failed-phone-tests${MALAKT_ENGLISH:+-english}
 CARGO_HOME=$kept/cargo
 RUSTUP_HOME=$kept/rustup
 CARGO_INCREMENTAL=0
