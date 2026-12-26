@@ -335,7 +335,7 @@ private struct Show: View {
     var body: some View {
         ZStack {
             if layer.scrim { C.overlay.opacity(layer.shown ? 1 : 0).ignoresSafeArea() }
-            Touch(tag: "scrim") { _ in
+            Touch(tag: "scrim", tapOnly: true) { _ in
                 if !(layer is MenuLayer) { dismissKeyboard() }
                 layers.leave(layer)
             }

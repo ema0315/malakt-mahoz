@@ -286,6 +286,7 @@ struct Touch: UIViewRepresentable {
     var enabled = true
     var on = false
     var spoken = false
+    var tapOnly = false
     var anchor: Anchor? = nil
     var hold: ((CGRect) -> Void)? = nil
     var change: (Bool) -> Void = { _ in }
@@ -300,6 +301,7 @@ struct Touch: UIViewRepresentable {
         view.accessibilityTraits = on ? .selected : []
         if spoken { view.accessibilityTraits.insert(.button) }
         view.enabled = enabled
+        view.tapOnly = tapOnly
         view.hold = hold
         view.change = change
         view.run = run
@@ -329,11 +331,13 @@ struct Pin: UIViewRepresentable {
 
 class TouchView: UIView {
     var enabled = true
+    var tapOnly = false
     var hold: ((CGRect) -> Void)?
     var change: (Bool) -> Void = { _ in }
     var run: (CGRect) -> Void = { _ in }
     private var down = false
     private var began = Date.distantPast
+    private var start = CGPoint.zero
     private var clock: Task<Void, Never>?
 
     var rect: CGRect { convert(bounds, to: nil) }
@@ -359,6 +363,7 @@ class TouchView: UIView {
         clock?.cancel()
         down = true
         began = Date()
+        start = touches.first?.location(in: nil) ?? .zero
         change(true)
         lighten(touches.first?.location(in: self))
         guard hold != nil else { return }
@@ -373,7 +378,9 @@ class TouchView: UIView {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard down, let touch = touches.first else { return }
-        if !bounds.insetBy(dx: -24, dy: -24).contains(touch.location(in: self)) { stop() }
+        if !bounds.insetBy(dx: -24, dy: -24).contains(touch.location(in: self)) { return stop() }
+        let now = touch.location(in: nil)
+        if tapOnly, hypot(now.x - start.x, now.y - start.y) > 10 { stop() }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
