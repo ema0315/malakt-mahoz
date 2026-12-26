@@ -94,6 +94,13 @@ final class FingerTest: XCTestCase {
         thing(tag).typeText(text)
     }
 
+    @MainActor private func reach() -> String {
+        let close = thing("dialog-close")
+        let page = thing("page-nav:Ai")
+        let theme = thing("setting:Themes")
+        return "close \(close.exists && close.isHittable), page \(page.exists && page.isHittable), themes at \(theme.exists ? theme.frame.minY : -1)"
+    }
+
     @MainActor private func lastWords() -> CGFloat {
         let said = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'said-'"))
         return said.allElementsBoundByIndex.map { $0.frame.maxY }.max() ?? 0
@@ -248,7 +255,7 @@ final class FingerTest: XCTestCase {
         for move in [up, up, down] {
             move()
             let bars = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Vertical scroll bar'")).allElementsBoundByIndex
-            say("settings \(thing("dialog-title").exists ? "open" : "closed"), bars \(bars.map { "\($0.value ?? "")" })")
+            say("settings \(thing("dialog-title").exists ? "open" : "closed"), bars \(bars.map { "\($0.value ?? "")" }), \(reach())")
         }
         touch("page-nav:Ai")
         touch("key")
@@ -417,7 +424,9 @@ final class FingerTest: XCTestCase {
         touch("設定")
         wait("settings") { thing("dialog-title").exists }
         let opener = thing("app-icon")
+        say("settings \(reach())")
         for _ in 0..<25 where !(opener.exists && opener.isHittable) { drag(CGVector(dx: 0.6, dy: 0.7), CGVector(dx: 0.6, dy: 0.45), .slow) }
+        say("settings \(reach())")
         XCTAssert(thing("dialog-title").exists, "settings stay open while they scroll")
         touch("app-icon")
         let icons = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'app-icon:' AND identifier != 'app-icon:'"))
