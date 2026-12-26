@@ -2784,14 +2784,14 @@ private let turnLimit = 120
         await tap("service")
         await enter("pick-search", "Gemini")
         await tap("service:gemini")
-        await wait("settings of the service without a key") { m.fitting == "gemini" && field("key") != nil }
+        await wait("settings of the service without a key") { m.fitting == "gemini" && shows("service") && field("key") != nil }
         check(Seat(m: m).served().id == usual && talk.served().id == own, "a service without a key is not chosen")
         m.settings("AiBots")
         await tap("bot-row:" + bot)
         await tap("bot-service")
         await enter("pick-search", "Gemini")
         await tap("service:gemini")
-        await wait("settings from the bot") { m.fitting == "gemini" && field("key") != nil }
+        await wait("settings from the bot") { m.fitting == "gemini" && shows("service") && field("key") != nil }
         check(Seat(m: m).served().id == usual && talk.served().id == own, "the bot keeps its service")
         let before = try m.connections.read(key)
         try m.stand(nil)
