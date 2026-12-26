@@ -7047,9 +7047,9 @@ impl MainView {
                             .label(say!("外す"))
                             .ghost()
                             .xsmall()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.act_on_open(cx, |id| Act::Parent { id, parent: None });
-                            })),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.clear_parent(window, cx)),
+                            ),
                     ))
             }
             None => div()

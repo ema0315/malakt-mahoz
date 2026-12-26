@@ -328,7 +328,7 @@ impl MainView {
         }
     }
 
-    fn covered(&self, cx: &App) -> bool {
+    pub(crate) fn covered(&self, cx: &App) -> bool {
         self.covered_here()
             || self
                 .focused_child()

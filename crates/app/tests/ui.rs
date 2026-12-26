@@ -24171,3 +24171,265 @@ fn a_task_moved_with_its_detail_open_leaves_the_list_and_undo_brings_it_back(
     );
     assert_eq!(visible(cx), 1);
 }
+
+fn typed_here(cx: &mut TestAppContext, here: &TaskHere) -> (String, String) {
+    cx.update(|cx| {
+        let inputs = &here.view.read(cx).inputs;
+        (
+            inputs.comment.read(cx).value().to_string(),
+            inputs.subtask.read(cx).value().to_string(),
+        )
+    })
+}
+
+fn open_here(cx: &mut TestAppContext, here: &TaskHere, id: &str) {
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| v.open_panel(id, window, cx))
+    });
+}
+
+fn two_tasks_here(cx: &mut TestAppContext, here: &TaskHere) -> [String; 2] {
+    click_task_here(cx, here, "quick-add");
+    for title in ["じめじめした所", "書生という人間"] {
+        ui(cx, here.window, |window, cx| {
+            type_text(window, title, cx);
+            strike(window, "enter", cx);
+        });
+    }
+    let tasks = all_tasks(cx);
+    ["じめじめした所", "書生という人間"]
+        .map(|title| tasks.iter().find(|t| t.title == title).unwrap().id.clone())
+}
+
+fn typed_comment_and_subtask_stay_on_their_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let [first, second] = two_tasks_here(cx, &here);
+    let empty = (String::new(), String::new());
+    let typed = ("一番獰悪な種族".to_owned(), "何でも薄暗い".to_owned());
+
+    open_here(cx, &here, &first);
+    write_comment_here(cx, &here, &typed.0);
+    let (view, subtask) = (here.view.clone(), typed.1.clone());
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs
+                .subtask
+                .update(cx, |s, cx| s.set_value(subtask, window, cx))
+        })
+    });
+
+    open_here(cx, &here, &second);
+    assert_eq!(typed_here(cx, &here), empty, "{spot:?}");
+    write_comment_here(cx, &here, "ニャーニャー泣いて");
+    open_here(cx, &here, &first);
+    assert_eq!(typed_here(cx, &here), typed, "{spot:?}");
+
+    let view = here.view.clone();
+    ui(cx, here.window, move |_, cx| {
+        view.update(cx, |v, cx| v.close_panel(cx))
+    });
+    open_here(cx, &here, &second);
+    assert_eq!(
+        typed_here(cx, &here),
+        ("ニャーニャー泣いて".to_owned(), String::new()),
+        "{spot:?}"
+    );
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| v.submit_comment(window, cx))
+    });
+    let bodies = |cx: &mut TestAppContext, id: &str| {
+        let comments = store(cx, |s| s.comments(id).unwrap());
+        comments.into_iter().map(|c| c.body).collect::<Vec<_>>()
+    };
+    assert_eq!(bodies(cx, &second), ["ニャーニャー泣いて"], "{spot:?}");
+    assert!(bodies(cx, &first).is_empty(), "{spot:?}");
+    open_here(cx, &here, &first);
+    assert_eq!(typed_here(cx, &here), typed, "{spot:?}");
+    open_here(cx, &here, &second);
+    assert_eq!(typed_here(cx, &here), empty, "{spot:?}");
+}
+every_task_place!(
+    every_task_place_keeps_the_typed_comment_and_subtask_on_their_task,
+    typed_comment_and_subtask_stay_on_their_task_here
+);
+
+fn a_typed_reply_comes_back_as_a_reply_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_mahoz::state::CommentMode;
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let [first, second] = two_tasks_here(cx, &here);
+    open_here(cx, &here, &first);
+    write_comment_here(cx, &here, "一番獰悪な種族");
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| v.submit_comment(window, cx))
+    });
+    let root = store(cx, |s| s.comments(&first).unwrap()).remove(0).id;
+    let (view, to) = (here.view.clone(), root.clone());
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| v.start_reply(&to, window, cx))
+    });
+    write_comment_here(cx, &here, "何でも薄暗い");
+    let mode = |cx: &mut TestAppContext| cx.update(|cx| here.view.read(cx).comment_mode.clone());
+
+    open_here(cx, &here, &second);
+    assert_eq!(mode(cx), CommentMode::New, "{spot:?}");
+    open_here(cx, &here, &first);
+    assert_eq!(mode(cx), CommentMode::Reply(root), "{spot:?}");
+    assert_eq!(typed_here(cx, &here).0, "何でも薄暗い", "{spot:?}");
+}
+every_task_place!(
+    every_task_place_brings_a_typed_reply_back_as_a_reply,
+    a_typed_reply_comes_back_as_a_reply_here
+);
+
+fn escape_leaves_the_search_for_the_rows_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let [first, _] = two_tasks_here(cx, &here);
+    open_here(cx, &here, &first);
+    let view = here.view.clone();
+    ui(cx, here.window, move |_, cx| {
+        view.update(cx, |v, cx| v.close_panel(cx))
+    });
+    click_task_here(cx, &here, "task-search");
+    ui(cx, here.window, |window, cx| {
+        type_text(window, "じめじめ", cx);
+        strike(window, "escape", cx);
+        strike(window, "space", cx);
+    });
+    cx.update(|cx| {
+        let v = here.view.read(cx);
+        assert_eq!(v.query.q, "じめじめ", "{spot:?}");
+        assert_eq!(
+            v.selected.iter().collect::<Vec<_>>(),
+            vec![&first],
+            "{spot:?}"
+        );
+    });
+}
+every_task_place!(
+    every_task_place_leaves_the_search_for_the_rows_by_escape,
+    escape_leaves_the_search_for_the_rows_here
+);
+
+fn undo_after_clearing_the_parent_brings_it_back_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let [parent, _] = two_tasks_here(cx, &here);
+    open_here(cx, &here, &parent);
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs.subtask.update(cx, |s, cx| s.focus(window, cx))
+        })
+    });
+    ui(cx, here.window, |window, cx| {
+        type_text(window, "一番獰悪な種族", cx);
+        strike(window, "enter", cx);
+    });
+    let child = store(cx, |s| s.subtasks(&parent).unwrap()).remove(0).id;
+    let parent_of = |cx: &mut TestAppContext| store(cx, |s| s.task(&child).unwrap()).parent_id;
+
+    open_here(cx, &here, &child);
+    let clear = |cx: &mut TestAppContext| {
+        let view = here.view.clone();
+        ui(cx, here.window, move |window, cx| {
+            view.update(cx, |v, cx| v.clear_parent(window, cx))
+        });
+        assert_eq!(parent_of(cx), None, "{spot:?}");
+        ui(cx, here.window, |window, cx| {
+            strike(window, "secondary-z", cx)
+        });
+        assert_eq!(parent_of(cx), Some(parent.clone()), "{spot:?}");
+    };
+    clear(cx);
+
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs.subtask.update(cx, |s, cx| s.focus(window, cx))
+        })
+    });
+    clear(cx);
+}
+every_task_place!(
+    every_task_place_undoes_a_cleared_parent_after_typing_a_subtask,
+    undo_after_clearing_the_parent_brings_it_back_here
+);
+
+#[gpui_kit::test]
+fn the_status_dialog_keeps_what_was_typed_for_each_task(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 900.));
+    let ids = write_in(cx, &view, |s| {
+        Ok([
+            s.add_task_in(None, "じめじめした所")?.id,
+            s.add_task_in(None, "書生という人間")?.id,
+        ])
+    })
+    .unwrap();
+    let ask = |cx: &mut TestAppContext, id: &str| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.ask_status(id, window, cx))
+        });
+        cx.update(|cx| {
+            let input = &view.read(cx).inputs.status_comment;
+            input.read(cx).value().to_string()
+        })
+    };
+    let write_and_leave = |cx: &mut TestAppContext, text: &str| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                v.inputs
+                    .status_comment
+                    .update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
+                v.dismiss_outside(window, cx);
+            })
+        });
+        cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
+    };
+    assert_eq!(ask(cx, &ids[0]), "");
+    write_and_leave(cx, "一番獰悪な種族");
+    assert_eq!(ask(cx, &ids[1]), "");
+    write_and_leave(cx, "何でも薄暗い");
+    assert_eq!(ask(cx, &ids[0]), "一番獰悪な種族");
+    write_and_leave(cx, "一番獰悪な種族");
+    assert_eq!(ask(cx, &ids[1]), "何でも薄暗い");
+}
+
+#[gpui_kit::test]
+fn a_person_deleted_elsewhere_leaves_the_assignee_filter(cx: &mut TestAppContext) {
+    use malakt_core::view::AssigneeFilter;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let person = write_in(cx, &view, |s| {
+        s.add_task_in(None, "じめじめした所")?;
+        Ok(s.create_person("w3nd8tra", false)?.id)
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.query.assignee = AssigneeFilter::Person(person.clone());
+            v.reload(cx);
+            assert_eq!(v.query.assignee, AssigneeFilter::Person(person.clone()));
+            assert!(v.visible.is_empty());
+        })
+    });
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.delete_person(&person).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.query.assignee, AssigneeFilter::All);
+        assert_eq!(v.visible.len(), 1);
+    });
+}
