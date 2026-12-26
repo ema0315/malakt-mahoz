@@ -128,7 +128,8 @@ open class ControlTest(private val slice: Slice) : Screens() {
             }
             runCatching { ui.waitUntil(if (sometimes) 1_000 else 5_000) { ui.waitForIdle(); shown(tag) } }
         }
-        if (shown(tag)) answers(tag, LEAVING, true, open)
+        if (row.text("look") == "version") assertTrue("the version is missing", shown("app-version"))
+        else if (shown(tag)) answers(tag, LEAVING, true, open)
         else assertTrue("${slice.name} is missing", sometimes)
     }
 

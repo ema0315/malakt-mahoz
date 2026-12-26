@@ -202,7 +202,7 @@ private struct Paned: ViewModifier {
             .environment(\.appeared, true)
             .modifier(Trimmed(corner: corner, scrolls: scrolls))
             .overlay(Rim(corner: corner, line: line, tinted: tint != nil, inside: inside))
-            .opacity(appeared ? 1 : 0)
+            .opacity(appeared ? 1 : 0.02)
             .background(under)
     }
 
@@ -241,7 +241,7 @@ extension View {
 
 extension View {
     @ViewBuilder func fades(_ shown: Bool) -> some View {
-        if Look.solid { opacity(shown ? 1 : 0) } else { environment(\.appeared, shown) }
+        if Look.solid { opacity(shown ? 1 : 0.02) } else { environment(\.appeared, shown) }
     }
 }
 
