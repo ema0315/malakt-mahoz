@@ -2,8 +2,10 @@ use malakt_words::say;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
 use sha2::{Digest, Sha256};
 
+use crate::fetch::{Origin, MAX_FILE};
 use crate::manifest::{self, Manifest};
 
 pub const ENV_DIRS: &str = "MALAKT_MAHOZ_PLUGINS";
@@ -62,13 +64,13 @@ pub struct Folder {
 pub struct Found {
     pub manifest: Manifest,
     pub assets: Assets,
+    pub files: Vec<String>,
+    pub origin: Option<Origin>,
     pub dir: PathBuf,
     pub hash: String,
     pub shadowed: Vec<PathBuf>,
     pub bundled: Option<&'static [u8]>,
 }
-
-const MAX_TOML: u64 = 32 * 1024 * 1024;
 
 pub const BUNDLED: &str = "bundled";
 
@@ -77,6 +79,8 @@ impl Found {
         Ok(Found {
             manifest: Manifest::parse(toml)?,
             assets: Assets::new(),
+            files: Vec::new(),
+            origin: None,
             dir: PathBuf::new(),
             hash: BUNDLED.to_owned(),
             shadowed: Vec::new(),
@@ -91,23 +95,19 @@ impl Found {
         let (now, wasm) = match self.bundled {
             Some(wasm) => (self.hash.clone(), wasm.to_vec()),
             None => {
-                let toml = std::fs::read(self.dir.join(manifest::FILE)).map_err(|e| {
-                    say!("{name} を読めませんでした: {e}", name = manifest::FILE, e)
-                })?;
-                let wasm = std::fs::read(self.wasm_path()).map_err(|e| {
-                    say!(
-                        "{name} を読めませんでした: {e}",
-                        name = self.manifest.wasm,
-                        e
-                    )
-                })?;
-                (hash(&toml, &wasm), wasm)
+                let read = read_one(&self.dir)?;
+                (read.hash, read.code)
             }
         };
         if now != approved {
             return Err(say!("有効にしたあとで、プラグインのファイルが変わりました。設定の「プラグイン」でもう一度有効にしてください").into());
         }
         Ok(wasm)
+    }
+
+    pub fn rewritten(&self) -> bool {
+        let origin = self.origin.as_ref();
+        origin.is_some_and(|origin| origin.hash != self.hash)
     }
 
     pub fn wasm_path(&self) -> PathBuf {
@@ -161,19 +161,21 @@ pub fn discover(folders: &[Folder]) -> Discovery {
         dirs.sort();
         for dir in dirs {
             match read_one(&dir) {
-                Ok((manifest, hash, assets)) => {
+                Ok(read) => {
                     if let Some(first) = found
                         .plugins
                         .iter_mut()
-                        .find(|p| p.manifest.id == manifest.id)
+                        .find(|p| p.manifest.id == read.manifest.id)
                     {
                         first.shadowed.push(dir);
                     } else {
                         found.plugins.push(Found {
-                            manifest,
-                            assets,
+                            manifest: read.manifest,
+                            assets: read.assets,
+                            files: read.files,
+                            origin: origin_of(&dir),
                             dir,
-                            hash,
+                            hash: read.hash,
                             shadowed: Vec::new(),
                             bundled: None,
                         });
@@ -186,44 +188,59 @@ pub fn discover(folders: &[Folder]) -> Discovery {
     found
 }
 
+pub const ORIGIN: &str = "source.json";
+
+fn origin_of(dir: &Path) -> Option<Origin> {
+    let text = std::fs::read(dir.join(ORIGIN)).ok()?;
+    serde_json::from_slice(&text).ok()
+}
+
 pub type Assets = std::collections::BTreeMap<String, std::sync::Arc<[u8]>>;
 
-fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
-    let path = dir.join(manifest::FILE);
-    let mut text = Vec::new();
-    std::fs::File::open(&path)
-        .and_then(|file| file.take(MAX_TOML + 1).read_to_end(&mut text))
-        .map_err(|e| say!("{name} を読めませんでした: {e}", name = manifest::FILE, e))?;
-    if text.len() as u64 > MAX_TOML {
-        return Err(say!("素材が大きすぎます").into());
-    }
-    let source = String::from_utf8(text.clone())
+pub struct Whole {
+    pub manifest: Manifest,
+    pub hash: String,
+    pub assets: Assets,
+    pub code: Vec<u8>,
+    pub files: Vec<String>,
+}
+
+const MAX_ASSETS: u64 = 32 * 1024 * 1024;
+
+fn decoded(name: &str, text: &str) -> Result<Vec<u8>, String> {
+    let text: String = text.split_whitespace().collect();
+    base64::engine::general_purpose::STANDARD
+        .decode(text)
+        .map_err(|e| say!("{name} の base64 を読めませんでした: {e}", name, e))
+}
+
+pub fn read_with(
+    get: &dyn Fn(&str, Option<u64>) -> Result<Vec<u8>, String>,
+) -> Result<Whole, String> {
+    let text = get(manifest::FILE, None)?;
+    let source = std::str::from_utf8(&text)
         .map_err(|_| say!("{name} が UTF-8 ではありません", name = manifest::FILE))?;
-    let manifest = Manifest::parse(&source)
+    let mut manifest = Manifest::parse(source)
+        .map_err(|e| malakt_words::without_hidden(&e))
         .map_err(|e| say!("{name} が正しくありません: {e}", name = manifest::FILE, e))?;
+    painted(&manifest)?;
     let mut assets = Assets::new();
+    let mut files = vec![manifest::FILE.to_owned()];
     if manifest.is_pack() {
-        let mut budget = 32 * 1024 * 1024;
+        let mut budget = MAX_ASSETS;
         let mut hasher = Sha256::new();
         hasher.update(b"resources");
-        for item in manifest.materials() {
+        for item in manifest.materials_mut() {
             if item.file.is_empty() || assets.contains_key(&item.file) {
                 continue;
             }
-            let path = dir.join(&item.file);
-            let meta = path
-                .symlink_metadata()
-                .map_err(|e| format!("{}: {e}", item.file))?;
-            if !meta.is_file() || meta.len() > budget {
-                return Err(say!(
-                    "素材を読み込めません（合計 32 MB まで）: {file}",
-                    file = item.file
-                ));
-            }
-            let mut bytes = Vec::new();
-            std::fs::File::open(path)
-                .and_then(|file| file.take(budget + 1).read_to_end(&mut bytes))
-                .map_err(|e| format!("{}: {e}", item.file))?;
+            let bytes = match item.data.take() {
+                Some(data) => decoded(&item.file, &data)?,
+                None => {
+                    files.push(item.file.clone());
+                    get(&item.file, Some(budget))?
+                }
+            };
             budget = budget
                 .checked_sub(bytes.len() as u64)
                 .ok_or(say!("素材が大きすぎます"))?;
@@ -232,11 +249,62 @@ fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
             assets.insert(item.file.clone(), bytes.into());
         }
         crate::languages::read(&manifest, &assets)?;
-        return Ok((manifest, hash(&text, &hasher.finalize()), assets));
+        return Ok(Whole {
+            manifest,
+            hash: hash(&text, &hasher.finalize()),
+            assets,
+            code: Vec::new(),
+            files,
+        });
     }
-    let wasm = std::fs::read(dir.join(&manifest.wasm))
-        .map_err(|e| say!("{name} を読めませんでした: {e}", name = manifest.wasm, e))?;
-    Ok((manifest, hash(&text, &wasm), assets))
+    let code = match manifest.wasm_base64.take() {
+        Some(data) => decoded("wasm_base64", &data)?,
+        None => {
+            files.push(manifest.wasm.clone());
+            get(&manifest.wasm, None)?
+        }
+    };
+    Ok(Whole {
+        manifest,
+        hash: hash(&text, &code),
+        assets,
+        code,
+        files,
+    })
+}
+
+fn painted(manifest: &Manifest) -> Result<(), String> {
+    for style in &manifest.styles {
+        malakt_core::clock_style::Paint::default()
+            .apply(&style.css)
+            .map_err(|error| format!("{}: {error}", style.title))?;
+    }
+    Ok(())
+}
+
+fn read_one(dir: &Path) -> Result<Whole, String> {
+    read_with(&|name, budget| {
+        let path = dir.join(name);
+        let unread = |e: std::io::Error| say!("{name} を読めませんでした: {e}", name, e);
+        if let Some(budget) = budget {
+            let meta = path.symlink_metadata().map_err(unread)?;
+            if !meta.is_file() || meta.len() > budget {
+                return Err(say!(
+                    "素材を読み込めません（合計 32 MB まで）: {file}",
+                    file = name
+                ));
+            }
+        }
+        let max = budget.unwrap_or(MAX_FILE);
+        let mut data = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(max + 1).read_to_end(&mut data))
+            .map_err(unread)?;
+        if data.len() as u64 > max {
+            return Err(say!("素材が大きすぎます").into());
+        }
+        Ok(data)
+    })
 }
 
 pub fn hash(manifest: &[u8], wasm: &[u8]) -> String {

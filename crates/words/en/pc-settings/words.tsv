@@ -236,3 +236,15 @@ Tailscale で接続	Connect via Tailscale
 更新の失敗の控えを消せませんでした: {error}	Couldn't clear the update failure record: {error}
 言語	Language
 言語を保存できませんでした。{error}	Couldn't save the language. {error}
+{url} を読めませんでした: {e}	Couldn't read {url}: {e}
+取得したプラグインの ID が違います: {id}	The fetched plugin has a different ID: {id}
+プラグイン「{name}」は最新です	Plugin "{name}" is up to date
+プラグイン「{name}」を更新する	Update plugin "{name}"
+プラグイン「{name}」を更新しました	Updated plugin "{name}"
+プラグイン「{name}」を追加しました	Added plugin "{name}"
+ネット上のプラグインです。入手元を信頼できるときだけ追加してください	This plugin is from the internet. Add it only if you trust the source
+URL から追加	Add from URL
+更新する	Update
+追加する	Add
+取得	Fetch
+追加@permission	New

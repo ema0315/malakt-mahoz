@@ -101,6 +101,19 @@ fn is_mark(c: char) -> bool {
     matches!(c, '\u{900}'..='\u{dff}') && !c.is_alphanumeric()
 }
 
+pub fn without_hidden(text: &str) -> String {
+    let shown = |c: char| match c != '\n' && is_hidden(c) {
+        true => '\u{fffd}',
+        false => c,
+    };
+    text.chars().map(shown).collect()
+}
+
+pub fn is_plain_text(text: &str) -> bool {
+    text.split('\n')
+        .all(|line| !has_hidden(&line.replace(['\t', '\u{fe0f}'], "")))
+}
+
 pub fn is_plain_name(name: &str) -> bool {
     !name.trim().is_empty()
         && name.trim() == name

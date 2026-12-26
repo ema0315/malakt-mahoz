@@ -12,7 +12,8 @@ mod check;
 mod tests;
 
 pub use added::{
-    is_code, is_fixed, is_plain_name, offer, offered, template, Fault, Tongue, MAX_BYTES,
+    is_code, is_fixed, is_plain_name, is_plain_text, offer, offered, template, without_hidden,
+    Fault, Tongue, MAX_BYTES,
 };
 
 pub const ENGLISH_IS_OPEN: bool = option_env!("MALAKT_ENGLISH").is_some();
