@@ -17,12 +17,12 @@ paths() {
 
 head=$(git rev-parse HEAD)
 for name in ci mobile ios; do
-  run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$name.yml/runs?branch=main&per_page=1" \
-    --jq '.workflow_runs[0] | "\(.conclusion) \(.head_sha) \(.id)"')
-  if [ "${run%% *}" != success ]; then skip "$name.yml の最新の実行が通っていません。"; fi
-  id=${run##* }
-  tested=${run#* }
-  tested=${tested%% *}
+  runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$name.yml/runs?branch=main&per_page=100" \
+    --jq '.workflow_runs[] | "\(.conclusion) \(.head_sha) \(.id) \(.event) \(.display_title)"')
+  read -r conclusion tested id _ <<EOF
+$(printf '%s\n' "$runs" | grep -Ev ' workflow_dispatch (英語の画面|選んだテスト)$' | head -n 1)
+EOF
+  if [ "$conclusion" != success ]; then skip "$name.yml の全テストの最新の実行が通っていません。"; fi
   if [ "$tested" = "$head" ]; then continue; fi
   if [ "$name" = ci ]; then skip "ci.yml がこのコミットで走っていません。"; fi
   if ! git diff --quiet "$tested" HEAD -- $(paths ".github/workflows/$name.yml"); then

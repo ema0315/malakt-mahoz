@@ -1,4 +1,5 @@
 name: Mobile
+run-name: ${{ inputs.english && '英語の画面' || '' }}
 on:
   push:
     branches: [main]
@@ -30,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.ref }}
+  group: mobile-${{ github.ref }}${{ inputs.english && '-partial' || '' }}
   cancel-in-progress: true
 
 jobs:
