@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 
 use crate::notice::{self, NoticeKind};
@@ -33,8 +34,8 @@ impl Mode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Mode::Countdown => "カウントダウン",
-            Mode::Stopwatch => "ストップウォッチ",
+            Mode::Countdown => say!("カウントダウン"),
+            Mode::Stopwatch => say!("ストップウォッチ"),
         }
     }
 }
@@ -208,12 +209,13 @@ impl Timer {
             Op::Add(secs) => {
                 if self.mode != Mode::Countdown {
                     return Err(Error::Invalid(
-                        "時間を追加できるのはカウントダウンだけです".into(),
+                        say!("時間を追加できるのはカウントダウンだけです").into(),
                     ));
                 }
                 if secs <= 0 {
-                    return Err(Error::Invalid(format!(
-                        "追加する時間は 1 秒以上です（{secs} 秒）"
+                    return Err(Error::Invalid(say!(
+                        "追加する時間は 1 秒以上です（{secs} 秒）",
+                        secs
                     )));
                 }
                 let length = (self.length + secs).min(MAX_SECS);
@@ -238,8 +240,9 @@ pub fn check_length(secs: i64) -> Result<()> {
     if (MIN_SECS..=MAX_SECS).contains(&secs) {
         Ok(())
     } else {
-        Err(Error::Invalid(format!(
-            "タイマーの長さは 1 秒から 99 時間 59 分 59 秒までです（{secs} 秒）"
+        Err(Error::Invalid(say!(
+            "タイマーの長さは 1 秒から 99 時間 59 分 59 秒までです（{secs} 秒）",
+            secs
         )))
     }
 }
@@ -258,13 +261,13 @@ pub fn length_label(secs: i64) -> String {
     let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
     let mut parts = Vec::new();
     if h > 0 {
-        parts.push(format!("{h} 時間"));
+        parts.push(say!("{n} 時間"; "short", n = h));
     }
     if m > 0 {
-        parts.push(format!("{m} 分"));
+        parts.push(say!("{n} 分"; "short", n = m));
     }
     if s > 0 || parts.is_empty() {
-        parts.push(format!("{s} 秒"));
+        parts.push(say!("{n} 秒"; "short", n = s));
     }
     parts.join(" ")
 }
@@ -361,7 +364,7 @@ impl Store {
             notice::insert_plain(
                 &tx,
                 NoticeKind::Timer,
-                "タイマーが終わりました",
+                say!("タイマーが終わりました"),
                 &length_label(before.length),
                 &format!("timer:{at}:{}", timer.ended),
                 at,

@@ -1,3 +1,4 @@
+use malakt_words::{mark, say};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::model::*;
@@ -57,7 +58,7 @@ impl NoticeKind {
     }
 }
 
-pub const HIDDEN_NOTICE: &str = "新しい通知があります";
+pub const HIDDEN_NOTICE: &str = mark!("新しい通知があります");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
@@ -94,33 +95,45 @@ impl Notice {
     pub fn headline(&self) -> String {
         let title = &self.task_title;
         let who = if self.actor.is_empty() {
-            "だれか".to_owned()
+            say!("だれか").to_owned()
         } else {
-            format!("{} さん", self.actor)
+            say!("{name} さん", name = self.actor)
         };
         match self.kind {
             NoticeKind::Timer
             | NoticeKind::Pomodoro
             | NoticeKind::BotCheckIn
             | NoticeKind::Missed => self.text.clone(),
-            NoticeKind::DueToday => format!("「{title}」の期限は今日です"),
+            NoticeKind::DueToday => say!("「{title}」の期限は今日です", title),
             NoticeKind::Due => match self.due.as_deref() {
                 Some(due) => crate::alert::headline(title, due, self.created_at),
-                None => format!("「{title}」の期限です"),
+                None => say!("「{title}」の期限です", title),
             },
             NoticeKind::Assigned if self.actor.is_empty() => {
-                format!("「{title}」の担当になりました")
+                say!("「{title}」の担当になりました", title)
             }
-            NoticeKind::Assigned => format!("{who}が「{title}」の担当にあなたを入れました"),
-            NoticeKind::Commented => format!("{who}が「{title}」にコメントしました"),
-            NoticeKind::Mentioned => format!("{who}が「{title}」であなたにメンションしました"),
+            NoticeKind::Assigned => {
+                say!("{who}が「{title}」の担当にあなたを入れました", who, title)
+            }
+            NoticeKind::Commented => say!("{who}が「{title}」にコメントしました", who, title),
+            NoticeKind::Mentioned => {
+                say!("{who}が「{title}」であなたにメンションしました", who, title)
+            }
             NoticeKind::StatusChanged => match self.status {
                 Some(status) => {
-                    format!("{who}が「{title}」を「{}」にしました", status.label())
+                    say!(
+                        "{who}が「{title}」を「{status}」にしました",
+                        who,
+                        title,
+                        status = status.label()
+                    )
                 }
-                None => format!(
-                    "{who}が「{title}」の自分の分を完了にしました（{}/{} 人）",
-                    self.done_count, self.total_count
+                None => say!(
+                    "{who}が「{title}」の自分の分を完了にしました（{done}/{total} 人）",
+                    who,
+                    title,
+                    done = self.done_count,
+                    total = self.total_count
                 ),
             },
         }
