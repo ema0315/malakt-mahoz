@@ -763,8 +763,14 @@ private struct History: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .room { wide = $0 - s(6) }
-        .background { Brink(bottom: true) { edge.floor = $0 } }
+        .background { Brink(bottom: true, tell: rise) }
         .tall { edge.space = $0; measure() }
+    }
+
+    private func rise(_ floor: CGFloat) {
+        let covers = near && floor < edge.floor - 0.5
+        edge.floor = floor
+        if covers { spot.glide() }
     }
 
     private func measure() {
@@ -849,6 +855,10 @@ private struct History: View {
         if smooth && !(over && fits) { spot.glide() }
         DispatchQueue.main.async { if spot.lifts == lifts { settle(reader, smooth) } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { if spot.lifts == lifts { settle(reader, smooth) } }
+        guard !smooth else { return }
+        for wait in [0.3, 0.7] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if spot.lifts == lifts && !ended && !spot.gliding { settle(reader, false) } }
+        }
     }
 
     private func settle(_ reader: ScrollViewProxy, _ smooth: Bool) {
