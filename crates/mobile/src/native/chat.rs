@@ -54,10 +54,10 @@ fn joined(id: &str, was: &Value, now: &Value, mine: &Value) -> Result<(Value, Ve
 }
 
 fn rewrite(s: &mut Store, edit: &Value, id: &str, bot: &str) -> Result<Option<String>> {
-    let at = edit["at"].as_u64().context(CHANGED)? as usize;
+    let at = edit["at"].as_u64().context(malakt_words::tell(CHANGED))? as usize;
     let text = edit["text"].as_str().unwrap_or_default().trim();
     let old = lock::write_while_unlocked(s, |s| {
-        history(s, id, bot).map_err(|_| super::invalid(CHANGED))?;
+        history(s, id, bot).map_err(|_| super::invalid(malakt_words::tell(CHANGED)))?;
         chats::rewrite(s, id, at, text)
     })?;
     Ok(old.map(|old| format!("{text}{}", tools::rewritten_note(&old))))
@@ -257,7 +257,7 @@ fn hold_edit(s: &Store, original: &mut Value) -> Result<()> {
     };
     let text = |key: &str| original[key].as_str().unwrap_or_default();
     let items = items_now(s, text("id"), text("bot"))?;
-    let at = roots::seat_now(&items, at as usize, seat).context(CHANGED)?;
+    let at = roots::seat_now(&items, at as usize, seat).context(malakt_words::tell(CHANGED))?;
     original["edit"]["at"] = json!(at);
     Ok(())
 }

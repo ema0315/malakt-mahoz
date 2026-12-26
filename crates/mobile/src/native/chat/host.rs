@@ -409,7 +409,9 @@ fn put(desk: &'static Desk, original: &Value, v: &Values) -> Result<()> {
     } else if anew {
         desk.rooms.say(id, bot, message, thread).map(drop)
     } else {
-        let at = original["edit"]["at"].as_u64().context(super::CHANGED)?;
+        let at = original["edit"]["at"]
+            .as_u64()
+            .context(malakt_words::tell(super::CHANGED))?;
         let text = original["edit"]["text"].as_str().unwrap_or_default();
         desk.rooms.edit(id, at as usize, text)
     };
