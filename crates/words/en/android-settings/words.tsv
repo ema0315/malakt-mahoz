@@ -1,9 +1,5 @@
-同期できませんでした	Couldn't sync
 接続できませんでした	Couldn't connect
-このファイルを開けるアプリがありません	No app can open this file
-移譲できませんでした	Couldn't transfer
 PC の一覧を読み込めませんでした	Couldn't load the PC list
-移譲の進み具合を読めませんでした	Couldn't get the transfer progress
 PC のプロファイルを開けませんでした	Couldn't open the PC profile
 {name} が見つかりません	{name} not found
 plugin.toml にあるファイルの場所を開けません	Couldn't open a file location in plugin.toml

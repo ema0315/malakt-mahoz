@@ -10,8 +10,8 @@ fun Mobile.keys() {
     layers.dialog(tr("キー操作")) {
         Stack(Modifier.fillMaxWidth(), s(1)) {
             for (name in defaultKeys.keys) Line(Modifier.fillMaxWidth()) {
-                Txt(name, Modifier.weight(1f), lines = 1)
-                Btn("Ctrl ${m.keyText(name).uppercase()}", size = Big.S, tip = tr("「{name}」のキー", "name" to name), tag = "shortcut:$name", place = { at ->
+                Txt(tr(name), Modifier.weight(1f), lines = 1)
+                Btn("Ctrl ${m.keyText(name).uppercase()}", size = Big.S, tip = tr("「{name}」のキー", "name" to tr(name)), tag = "shortcut:$name", place = { at ->
                     val taken = defaultKeys.keys.filter { it != name }.map(m::keyText).toSet()
                     m.layers.menu(at, signs.filter { it !in taken }.map { sign -> Choice("Ctrl ${sign.uppercase()}", checked = sign == m.keyText(name)) { m.bind(name, sign) } })
                 }) {}
