@@ -940,6 +940,8 @@ fn input_rows(area: Rect, editor: &Editor) -> u16 {
     rows.clamp(1, 6) + 2
 }
 
+type Places<T> = Vec<(Rect, T)>;
+
 fn talk(
     app: &App,
     frame: &mut Frame,
@@ -948,7 +950,7 @@ fn talk(
     (editor, chooser): (&Editor, Option<&Chooser>),
     (back, chosen): (usize, Option<usize>),
     on: bool,
-) -> (Vec<(Rect, String)>, Vec<(Rect, usize)>) {
+) -> (Places<String>, Places<usize>) {
     let above = match chooser {
         Some(_) => 13.min(area.height.saturating_sub(4)),
         None => u16::from(model::suggested(&editor.text())),

@@ -1,8 +1,11 @@
+#[cfg(feature = "desktop")]
 use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::provider::{CatalogModel, Effort, Provider};
+use crate::provider::Provider;
+#[cfg(feature = "desktop")]
+use crate::provider::{CatalogModel, Effort};
 
 pub const MODELS_SETTING: &str = "ai.agent_models";
 
@@ -123,6 +126,7 @@ pub fn models_key(provider: Provider, shell: Option<&str>) -> String {
     format!("{listed}|{}", shell.unwrap_or_default())
 }
 
+#[cfg(feature = "desktop")]
 pub fn entry<'a>(models: &'a [CatalogModel], model: &str) -> Option<&'a CatalogModel> {
     models.iter().find(|m| {
         if model.is_empty() {
@@ -133,6 +137,7 @@ pub fn entry<'a>(models: &'a [CatalogModel], model: &str) -> Option<&'a CatalogM
     })
 }
 
+#[cfg(feature = "desktop")]
 pub fn has_settings(models: &[CatalogModel], model: &str) -> bool {
     match entry(models, model) {
         Some(found) => found.agent.as_ref().is_some_and(|a| a.settings.is_some()),
@@ -140,6 +145,7 @@ pub fn has_settings(models: &[CatalogModel], model: &str) -> bool {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn efforts(models: &[CatalogModel], model: &str) -> Vec<Effort> {
     let Some(found) = entry(models, model).filter(|_| has_settings(models, model)) else {
         return Effort::ALL.to_vec();
@@ -152,6 +158,7 @@ pub fn efforts(models: &[CatalogModel], model: &str) -> Vec<Effort> {
         .collect()
 }
 
+#[cfg(feature = "desktop")]
 pub fn default_label(models: &[CatalogModel]) -> String {
     entry(models, "")
         .filter(|m| !["", "default", "auto"].contains(&m.id.as_str()))
