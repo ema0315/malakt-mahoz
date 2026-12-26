@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::time::Instant;
 
 use gpui_kit::base::TestSupportExt;
@@ -21,8 +22,8 @@ actions!(timer, [OpenTimer, ToggleTimer, CloseTimerEdit]);
 
 pub fn help() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("Space", "開始 / 一時停止"),
-        ("Esc", "時間の編集をキャンセル"),
+        ("Space", say!("開始 / 一時停止")),
+        ("Esc", say!("時間の編集をキャンセル")),
     ]
 }
 
@@ -67,7 +68,7 @@ pub fn init(cx: &mut App) {
         Err(e) => (
             Timer::default(),
             Face::default(),
-            Some(format!("タイマーを読めませんでした: {e}").into()),
+            Some(say!("タイマーを読めませんでした: {e}", e).into()),
         ),
     };
     let entity = cx.new(|cx| {
@@ -105,7 +106,7 @@ pub fn show(cx: &mut App) {
     cx.defer(|cx| {
         if let Err(e) = open(cx) {
             shared(cx).update(cx, |this, cx| {
-                this.fail(format!("タイマーのウィンドウを開けませんでした: {e}"), cx)
+                this.fail(say!("タイマーのウィンドウを開けませんでした: {e}", e), cx)
             });
         }
     });
@@ -128,7 +129,7 @@ pub fn reopen(cx: &mut App) {
     if clock::was_open(OPEN_KEY, cx) {
         if let Err(e) = open(cx) {
             shared(cx).update(cx, |this, cx| {
-                this.fail(format!("タイマーのウィンドウを開けませんでした: {e}"), cx)
+                this.fail(say!("タイマーのウィンドウを開けませんでした: {e}", e), cx)
             });
         }
     }
@@ -163,7 +164,7 @@ impl TimerState {
                 self.face = face;
                 self.apply(timer, cx)
             }
-            Err(e) => self.fail(format!("タイマーを読めませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("タイマーを読めませんでした: {e}", e), cx),
         }
     }
 
@@ -186,7 +187,7 @@ impl TimerState {
         });
         match result {
             Ok(timer) => self.apply(timer, cx),
-            Err(e) => self.fail(format!("タイマーを操作できませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("タイマーを操作できませんでした: {e}", e), cx),
         }
     }
 
@@ -211,9 +212,10 @@ impl TimerState {
                 cx.notify();
             }
             Err(e) => self.fail(
-                format!(
-                    "表示テーマを「{}」に変えられませんでした: {e}",
-                    face.label()
+                say!(
+                    "表示テーマを「{face}」に変えられませんでした: {e}",
+                    face = face.label(),
+                    e
                 ),
                 cx,
             ),
@@ -239,14 +241,20 @@ pub fn open(cx: &mut App) -> Result<AnyWindowHandle> {
             return Ok(handle);
         }
     }
-    let options = clock::window_options("タイマー", WINDOW_KEY, SIZE, size(px(240.), px(300.)), cx);
+    let options = clock::window_options(
+        say!("タイマー"),
+        WINDOW_KEY,
+        SIZE,
+        size(px(240.), px(300.)),
+        cx,
+    );
     let (handle, _) = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| TimerView::new(window, cx))
     })?;
     shared(cx).update(cx, |this, _| this.window = Some(handle));
     crate::on_top::opened(handle, crate::on_top::Kind::Timer, None, cx);
     crate::profile_icon::opened(handle, cx);
-    crate::app_look::titled_window(handle, Some("タイマー"), cx);
+    crate::app_look::titled_window(handle, Some(say!("タイマー")), cx);
     clock::mark_open(OPEN_KEY, cx)?;
     Ok(handle)
 }
@@ -317,7 +325,7 @@ impl TimerView {
                     if let Err(e) = clock::remember_closed(WINDOW_KEY, OPEN_KEY, bounds, cx) {
                         shared(cx).update(cx, |this, cx| {
                             this.fail(
-                                format!("タイマーのウィンドウの位置を保存できませんでした: {e}"),
+                                say!("タイマーのウィンドウの位置を保存できませんでした: {e}", e),
                                 cx,
                             )
                         });
@@ -378,7 +386,10 @@ impl TimerView {
                 self.editing = false;
                 window.focus(&self.focus, cx);
                 self.state.update(cx, |s, cx| {
-                    s.fail(format!("時間を読めませんでした: {}", text.trim()), cx)
+                    s.fail(
+                        say!("時間を読めませんでした: {text}", text = text.trim()),
+                        cx,
+                    )
                 });
             }
         }
@@ -422,7 +433,7 @@ impl TimerView {
         clock::bar(
             "timer-bar",
             clock::bar_icon("alarm-clock"),
-            "タイマー".into(),
+            say!("タイマー").into(),
             right,
             window,
             cx,
@@ -442,8 +453,8 @@ impl TimerView {
         let seen = s.seen_ended;
         let editable = t.mode == Mode::Countdown && !t.running();
         let status = match (t.mode, t.run()) {
-            (_, Run::Paused) => "一時停止中".to_owned(),
-            (_, Run::Done) => "終わりました".to_owned(),
+            (_, Run::Paused) => say!("一時停止中").to_owned(),
+            (_, Run::Done) => say!("終わりました").to_owned(),
             (Mode::Countdown, _) => timer::length_label(t.length),
             (Mode::Stopwatch, _) => Mode::Stopwatch.label().to_owned(),
         };
@@ -491,7 +502,7 @@ impl TimerView {
                     div().w(px(176.).min(self.area.width * 0.8)).child(
                         Input::new(&self.input)
                             .id("timer-input")
-                            .aria_label("時間")
+                            .aria_label(say!("時間"))
                             .min_h(style.height.unwrap_or(px(52.)).min(px(52.)))
                             .text_size(style.font.min(px(40.)))
                             .line_height(style.line.min(px(44.)))
@@ -530,7 +541,7 @@ impl TimerView {
                     d.cursor_pointer()
                         .lit(theme.muted, cx)
                         .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("時間を変える")
+                            gpui_kit::component::tooltip::Tooltip::new(say!("時間を変える"))
                                 .build(window, cx)
                         })
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -616,7 +627,7 @@ impl TimerView {
             .child(
                 slot().child(feel::gloss_when(
                     can_reset,
-                    tool("timer-reset", "rotate-ccw", "リセット")
+                    tool("timer-reset", "rotate-ccw", say!("リセット"))
                         .disabled(!can_reset)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.cancel_editing(window, cx);
@@ -627,11 +638,15 @@ impl TimerView {
             .child(feel::gloss_round(
                 button("timer-toggle")
                     .icon(app_icon(if running { "pause" } else { "play" }))
-                    .accessibility_label(if running { "一時停止" } else { "開始" })
-                    .tooltip(if running {
-                        "一時停止（Space）"
+                    .accessibility_label(if running {
+                        say!("一時停止")
                     } else {
-                        "開始（Space）"
+                        say!("開始")
+                    })
+                    .tooltip(if running {
+                        say!("一時停止（Space）")
+                    } else {
+                        say!("開始（Space）")
                     })
                     .large()
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -640,12 +655,14 @@ impl TimerView {
                     })),
             ))
             .child(slot().when(countdown, |d| {
-                d.child(feel::gloss(tool("timer-add", "plus", "1 分追加").on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.cancel_editing(window, cx);
-                        this.act(Op::Add(ADD_SECS), cx)
-                    }),
-                )))
+                d.child(feel::gloss(
+                    tool("timer-add", "plus", say!("1 分追加")).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.cancel_editing(window, cx);
+                            this.act(Op::Add(ADD_SECS), cx)
+                        },
+                    )),
+                ))
             }));
         col()
             .key_context("TimerFace")

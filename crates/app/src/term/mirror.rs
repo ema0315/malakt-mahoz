@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -816,7 +817,7 @@ impl Terms {
             return;
         };
         if let Err(error) = crate::browser::remote::run(&engine, op, ipc::parent_peer(cx)) {
-            self.fail(format!("ページを動かせませんでした: {error}"), cx);
+            self.fail(say!("ページを動かせませんでした: {error}", error), cx);
         }
     }
 

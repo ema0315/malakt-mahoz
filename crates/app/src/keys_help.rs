@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use gpui_kit::base::TestSupportExt;
@@ -56,19 +57,19 @@ pub fn groups(panes: Option<Keys>) -> Vec<Group> {
     let mut all = vec![
         group(
             Place::Tasks,
-            "タスクの画面",
+            say!("タスクの画面"),
             own(crate::shortcuts::list_help()),
         ),
         group(
             Place::App,
-            "どのウィンドウでも",
+            say!("どのウィンドウでも"),
             own(crate::shortcuts::app_help()),
         ),
     ];
     if let Some(panes) = panes {
         all.push(group(
             Place::Panes,
-            "ペイン（Ctrl+B のあとに押すキー）",
+            say!("ペイン（Ctrl+B のあとに押すキー）"),
             panes
                 .help()
                 .into_iter()
@@ -80,22 +81,30 @@ pub fn groups(panes: Option<Keys>) -> Vec<Group> {
         group(Place::AiChat, "bots", own(crate::ai_view::chat_help())),
         group(
             Place::AiShell,
-            "AI のタブ",
+            say!("AI のタブ"),
             own(crate::ai_view::shell_help()),
         ),
         group(
             Place::Browser,
-            "ブラウザのタブ",
+            say!("ブラウザのタブ"),
             own(crate::shell_keys::browser_help()),
         ),
         group(
             Place::Terminal,
-            "ターミナルのタブ",
+            say!("ターミナルのタブ"),
             own(crate::shell_keys::terminal_help()),
         ),
-        group(Place::Calendar, "カレンダー", own(crate::date_pick::help())),
-        group(Place::Timer, "タイマー", own(crate::timer::help())),
-        group(Place::Pomodoro, "ポモドーロ", own(crate::pomodoro::help())),
+        group(
+            Place::Calendar,
+            say!("カレンダー"),
+            own(crate::date_pick::help()),
+        ),
+        group(Place::Timer, say!("タイマー"), own(crate::timer::help())),
+        group(
+            Place::Pomodoro,
+            say!("ポモドーロ"),
+            own(crate::pomodoro::help()),
+        ),
     ]);
     all
 }
@@ -222,7 +231,7 @@ impl KeysHelp {
     pub fn new(panes: Option<Keys>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let place = place_of(window);
         let back = window.focused(cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("キーを検索"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(say!("キーを検索")));
         search.update(cx, |search, cx| search.focus(window, cx));
         let subscription = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -295,7 +304,7 @@ impl Render for KeysHelp {
             div()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child("見つかりません。")
+                .child(say!("見つかりません。"))
         } else {
             let mut columns = [col().flex_1().min_w_0(), col().flex_1().min_w_0()];
             let mut heights = [0usize; 2];
@@ -322,7 +331,7 @@ impl Render for KeysHelp {
             .child(
                 Input::new(&self.search)
                     .id("keys-search")
-                    .aria_label("キーを検索")
+                    .aria_label(say!("キーを検索"))
                     .prefix(app_icon("search").small()),
             )
             .child(
@@ -443,11 +452,11 @@ pub fn overlay(window: &Window, cx: &mut App) -> Option<AnyElement> {
         .elevate(Elevation::High, cx)
         .child(
             row()
-                .child(div().flex_1().text_lg().child("キー操作"))
+                .child(div().flex_1().text_lg().child(say!("キー操作")))
                 .child(feel::gloss(
                     button("dialog-close")
                         .icon(app_icon("x"))
-                        .tooltip("閉じる")
+                        .tooltip(say!("閉じる"))
                         .ghost()
                         .small()
                         .on_click(|_, window, cx| close(window, cx)),
