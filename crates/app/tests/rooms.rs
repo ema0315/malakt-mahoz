@@ -587,7 +587,7 @@ fn a_reply_in_one_room_arrives_while_the_other_room_is_asked_and_stopped(cx: &mu
             ]
         );
     });
-    assert!(rooms.running().is_empty());
+    settle(cx, &root, |_| rooms.running().is_empty());
     assert_eq!(asked_by_the_user(&rooms, &first), [TITLE]);
     reply(&lines, TITLE, said(REPLY));
     for body in bodies.lock().unwrap().iter() {
