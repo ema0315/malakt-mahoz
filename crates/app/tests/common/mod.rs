@@ -12,6 +12,26 @@ use malakt_mahoz::ai::{self, Session};
 use malakt_mahoz::{AiPane, MainView};
 use serde_json::{json, Value};
 
+const OWN_PROCESS: &str = "MALAKT_OWN_PROCESS";
+
+pub fn ran_in_its_own_process() -> bool {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or("main");
+    if name == "main" || std::env::var_os(OWN_PROCESS).is_some() {
+        return false;
+    }
+    let ran = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--include-ignored", "--test-threads=1"])
+        .env(OWN_PROCESS, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let warned = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}{warned}");
+    assert!(said.contains("1 passed"), "{said}");
+    true
+}
+
 pub fn wait_for_rooms(cx: &App) {
     cx.background_executor().wait_outside(ai::follow::works(cx));
 }

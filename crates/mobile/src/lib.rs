@@ -258,19 +258,17 @@ struct Speak {
 }
 
 impl Speak {
-    fn run(&self, open: bool) -> Value {
+    fn run(&self) -> Value {
         let profile = self.profile.as_deref().map(Path::new);
-        let profile = profile.filter(|path| open && path.is_file());
+        let profile = profile.filter(|path| path.is_file());
         if let Some(store) = profile.and_then(|path| Store::open(path).ok()) {
-            let _ = malakt_screens::plugins::speak(&store, Some(&self.speak), open);
+            let _ = malakt_screens::plugins::speak(&store, Some(&self.speak));
         }
         let added = malakt_words::offered();
-        let shown = malakt_words::choose(self.chosen.as_deref(), Some(&self.speak), &added, open);
+        let shown = malakt_words::choose(self.chosen.as_deref(), Some(&self.speak), &added);
         malakt_words::show(shown);
         let mut said = words_of(shown);
-        if open {
-            said["languages"] = json!(languages());
-        }
+        said["languages"] = json!(languages());
         said
     }
 }
@@ -318,7 +316,7 @@ pub fn request(path: &str, input: &str) -> String {
 pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
     native::answer_as_a_phone();
     if let Ok(speak) = serde_json::from_str::<Speak>(input) {
-        return speak.run(malakt_words::ENGLISH_IS_OPEN).to_string();
+        return speak.run().to_string();
     }
     if let Ok(ask) = serde_json::from_str::<Forget>(input) {
         return forget(&ask.forget)
@@ -465,15 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn a_phone_in_english_stays_japanese_until_english_is_open() {
-        let speak: Speak = serde_json::from_str(r#"{"speak":"en-US"}"#).unwrap();
-        let said = speak.run(false);
-        assert_eq!(said["lang"], "ja");
-        assert_eq!(said["languages"], Value::Null);
-    }
-
-    #[test]
-    fn a_phone_picks_from_every_language_once_english_is_open() {
+    fn a_phone_picks_from_every_language() {
         let known = malakt_words::languages();
         let shown = languages();
         assert_eq!(shown.len(), known.len());

@@ -1,14 +1,15 @@
 use super::*;
 
 #[test]
-fn japanese_is_shown_until_english_is_open() {
-    let shown = choose(Some("en"), Some("en-US"), &[], false);
-    assert_eq!(shown, Shown::BuiltIn(Lang::Ja));
+fn the_language_of_the_os_is_read_only_after_the_app_asks_to_follow_it() {
+    assert_eq!(os_locale(), None);
+    follow_the_os();
+    assert_eq!(os_locale(), sys_locale::get_locale());
 }
 
 #[test]
 fn the_saved_language_wins_over_the_language_of_the_os() {
-    let chosen = |saved, locale| choose(saved, locale, &[], true);
+    let chosen = |saved, locale| choose(saved, locale, &[]);
     let (ja, en) = (Shown::BuiltIn(Lang::Ja), Shown::BuiltIn(Lang::En));
     assert_eq!(chosen(Some("en"), Some("ja-JP")), en);
     assert_eq!(chosen(Some("ja"), Some("en-US")), ja);
@@ -70,7 +71,7 @@ fn fault(row: &str) -> Option<Fault> {
 #[test]
 fn an_added_language_is_chosen_by_its_code_or_the_locale() {
     let (pt, br) = (added("pt", ""), added("pt-br", ""));
-    let chosen = |saved, locale| choose(saved, locale, &[pt, br], true).code();
+    let chosen = |saved, locale| choose(saved, locale, &[pt, br]).code();
     assert_eq!(chosen(Some("pt"), Some("ja-JP")), "pt");
     assert_eq!(chosen(None, Some("pt_BR.UTF-8")), "pt-br");
     assert_eq!(chosen(None, Some("pt-PT")), "pt");

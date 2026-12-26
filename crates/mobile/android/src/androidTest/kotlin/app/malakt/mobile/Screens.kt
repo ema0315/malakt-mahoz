@@ -71,6 +71,7 @@ abstract class Screens {
             Main.offersAi = false
             Look.still = true
             startFromANewProfile()
+            if (prefs.contains("language")) Words.choose(app, "")
             wearTheStandardIcon()
         }
     }

@@ -265,9 +265,9 @@ fn plugins(s: &Store) -> Result<Plugins> {
     plugins.opened().map_err(Error::msg)
 }
 
-pub fn speak(s: &Store, locale: Option<&str>, open: bool) -> Result<bool> {
+pub fn speak(s: &Store, locale: Option<&str>) -> Result<bool> {
     let plugins = plugins(s)?;
-    Ok(malakt_plugins::languages::speak(s, &plugins, locale, open))
+    Ok(malakt_plugins::languages::speak(s, &plugins, locale))
 }
 
 fn change(s: &mut Store, change: ShelfChange) -> Result<()> {

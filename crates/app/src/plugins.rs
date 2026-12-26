@@ -50,13 +50,11 @@ pub fn refresh(cx: &mut App) {
         return;
     };
     let plugins = load(&shared.0.read(cx).store);
-    if malakt_words::ENGLISH_IS_OPEN {
-        let store = &shared.0.read(cx).store;
-        let locale = malakt_words::os_locale();
-        if malakt_plugins::languages::speak(store, &plugins, locale.as_deref(), true) {
-            gpui_kit::component::set_locale(malakt_words::shown().code());
-            cx.defer(crate::language::retell);
-        }
+    let store = &shared.0.read(cx).store;
+    let locale = malakt_words::os_locale();
+    if malakt_plugins::languages::speak(store, &plugins, locale.as_deref()) {
+        gpui_kit::component::set_locale(malakt_words::shown().code());
+        cx.defer(crate::language::retell);
     }
     cx.set_global(Shelved(plugins));
 }

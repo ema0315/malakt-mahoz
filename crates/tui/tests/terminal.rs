@@ -3,6 +3,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use malakt_core::prefs::TaskPref;
+use malakt_core::settings::LANGUAGE;
 use malakt_core::{door, home, lock, Scope, Status, Store, TaskDefaults, TaskFilter};
 use malakt_term::{style, Action, Button, Key, Options, Terminal};
 use serde_json::{json, Value};
@@ -16,9 +17,12 @@ struct Desk {
 
 impl Desk {
     fn new() -> Self {
-        Self {
+        let desk = Self {
             dir: tempfile::tempdir().unwrap(),
-        }
+        };
+        let mut store = Store::open(desk.db()).unwrap();
+        store.set_setting(LANGUAGE, Some("ja")).unwrap();
+        desk
     }
 
     fn db(&self) -> PathBuf {

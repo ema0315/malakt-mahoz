@@ -93,16 +93,12 @@ fn speak(db: &Path) {
     let locale = malakt_words::os_locale();
     match db.exists().then(|| Store::open(db)) {
         Some(Ok(store)) => malakt_plugins::languages::speak_own(&store, locale.as_deref()),
-        _ => malakt_words::show(malakt_words::choose(
-            None,
-            locale.as_deref(),
-            &[],
-            malakt_words::ENGLISH_IS_OPEN,
-        )),
+        _ => malakt_words::show(malakt_words::choose(None, locale.as_deref(), &[])),
     };
 }
 
 pub fn main() {
+    malakt_words::follow_the_os();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let profile = home::choose(&mut args).unwrap_or_else(|error| {
         eprintln!("{error}");

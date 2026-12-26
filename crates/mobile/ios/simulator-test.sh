@@ -54,10 +54,10 @@ if [[ "$phase" == prepare || "$phase" == all ]]; then
   fi
   software_keyboard
   xcrun simctl bootstatus "$device" -b
-  if [ -n "${MALAKT_ENGLISH:-}" ]; then
-    xcrun simctl spawn "$device" defaults write -g AppleLanguages -array en-US
-    xcrun simctl spawn "$device" defaults write -g AppleLocale en_US
-  fi
+  language=${MALAKT_ENGLISH:+en-US}
+  language=${language:-ja-JP}
+  xcrun simctl spawn "$device" defaults write -g AppleLanguages -array "$language"
+  xcrun simctl spawn "$device" defaults write -g AppleLocale "${language/-/_}"
   stage "Install"
   xcrun simctl ui "$device" appearance light
   xcrun simctl status_bar "$device" override --time 9:41

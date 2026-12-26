@@ -33,26 +33,6 @@ use serde_json::{json, Value};
 
 const WAIT: Duration = Duration::from_secs(20);
 
-const OWN_PROCESS: &str = "MALAKT_REMOTE_TEST";
-
-fn ran_in_its_own_process() -> bool {
-    let thread = std::thread::current();
-    let name = thread.name().unwrap_or("main");
-    if name == "main" || std::env::var_os(OWN_PROCESS).is_some() {
-        return false;
-    }
-    let ran = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--include-ignored", "--test-threads=1"])
-        .env(OWN_PROCESS, "1")
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&ran.stdout);
-    let warned = String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success(), "{said}{warned}");
-    assert!(said.contains("1 passed"), "{said}");
-    true
-}
-
 fn start(cx: &mut TestAppContext) -> Arc<MemoryKeys> {
     let keys = Arc::new(MemoryKeys::default());
     start_with(cx, Store::open_in_memory().unwrap(), keys.clone());

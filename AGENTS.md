@@ -79,7 +79,7 @@
 - 保存する値・比べる値・正規表現・bot への指示文は訳さない。`crates/words/en/<担当>/keep.tsv` に「ファイル、タブ、文」を足す。ファイル全体なら文を `*` にする。
 - まだ訳していないファイルは `left.txt` に並ぶ。訳し終えたら行を消し、増やさない。
 - 訳の抜け、囲んでいない日本語、担当の間で違う英語は、`crates/words` の単体テストが止める。
-- 英語は `ENGLISH_IS_OPEN` が `true` になるまで画面に出ない。`MALAKT_ENGLISH=1` を付けてビルドすると、その場で出る。スマホは `ios.yml` と `mobile.yml` をスタックのブランチで `english` を付けて起動すると、英語の画面の画像が残る。
+- 言語を選んでいないときは OS の言語で出る。`malakt_words::follow_the_os()` を呼ばないテストでは、OS の言語によらず日本語で出る。スマホは `ios.yml` と `mobile.yml` をスタックのブランチで `english` を付けて起動すると、英語の画面の画像が残る。
 - 入力欄の薄い文字は `.placeholder(mark!("…"))` と書く。訳すのと、言語を切り替えたときの書き換えは `crates/app/src/language.rs` が行う。
 - 表示言語はプラグインで増える。言語で分ける所は `malakt_words::lang()`（追加した言語では `En`）で分け、言語のコードが要る所は `malakt_words::shown().code()` を使う。
 - 確認の文とボタン、保存した文と比べる文言は、プラグインで訳せない。`crates/words/src/added.rs` の `GUARDED` の語を含まないものは `crates/words/fixed.txt` に足す。

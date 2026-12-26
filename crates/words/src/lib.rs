@@ -6,6 +6,9 @@ use std::{
     sync::{OnceLock, PoisonError, RwLock},
 };
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use std::sync::atomic::{AtomicBool, Ordering};
+
 mod added;
 #[cfg(test)]
 mod check;
@@ -16,8 +19,6 @@ pub use added::{
     is_code, is_fixed, is_plain_name, is_plain_text, offer, offered, template, without_hidden,
     Fault, Tongue, MAX_BYTES,
 };
-
-pub const ENGLISH_IS_OPEN: bool = option_env!("MALAKT_ENGLISH").is_some();
 
 const CONTEXT: char = '@';
 
@@ -76,15 +77,7 @@ impl Shown {
     }
 }
 
-pub fn choose(
-    saved: Option<&str>,
-    locale: Option<&str>,
-    added: &[&'static Tongue],
-    open: bool,
-) -> Shown {
-    if !open {
-        return Shown::BuiltIn(Lang::Ja);
-    }
+pub fn choose(saved: Option<&str>, locale: Option<&str>, added: &[&'static Tongue]) -> Shown {
     let of_code = |code: &str| {
         let tongue = added.iter().find(|one| one.code == code);
         let built_in = Lang::from_code(code).map(Shown::BuiltIn);
@@ -123,13 +116,18 @@ pub fn languages() -> Vec<Language> {
         .collect()
 }
 
-pub fn open() -> bool {
-    ENGLISH_IS_OPEN || WITHIN.get().is_some()
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+static FOLLOWS_THE_OS: AtomicBool = AtomicBool::new(false);
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub fn follow_the_os() {
+    FOLLOWS_THE_OS.store(true, Ordering::Relaxed);
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn os_locale() -> Option<String> {
-    sys_locale::get_locale()
+    let follows = FOLLOWS_THE_OS.load(Ordering::Relaxed);
+    follows.then(sys_locale::get_locale).flatten()
 }
 
 static SHOWN: RwLock<Shown> = RwLock::new(Shown::BuiltIn(Lang::Ja));
@@ -194,9 +192,7 @@ pub fn showing<T>(shown: Shown, run: impl FnOnce() -> T) -> T {
 }
 
 pub fn asked(code: Option<&str>) -> Shown {
-    code.map_or_else(shown, |code| {
-        choose(Some(code), Some(code), &offered(), true)
-    })
+    code.map_or_else(shown, |code| choose(Some(code), Some(code), &offered()))
 }
 
 macro_rules! areas {
