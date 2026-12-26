@@ -148,6 +148,7 @@ pub fn place(staged: &Staged, exe: &Path) -> Result<bool, String> {
     if !still_staged(staged) {
         return Ok(false);
     }
+    clear_leftovers(exe);
     let fail = |why: String| {
         say!(
             "v{version} に更新できませんでした。{why}",
@@ -339,13 +340,17 @@ mod tests {
         std::fs::write(&exe, b"old").unwrap();
         let staged = staged(root.path(), "malakt-mahoz");
         std::fs::write(&staged.payload, b"new").unwrap();
+        let incoming = root.path().join(".malakt-mahoz.new");
+        std::fs::write(&incoming, b"k4vz").unwrap();
         let held = lock(&staged.dir).unwrap().unwrap();
         install(&staged, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert_eq!(std::fs::read(&incoming).unwrap(), b"k4vz");
         assert_eq!(std::fs::read(&staged.payload).unwrap(), b"new");
         drop(held);
         install(&staged, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert!(!incoming.exists());
     }
 
     #[test]

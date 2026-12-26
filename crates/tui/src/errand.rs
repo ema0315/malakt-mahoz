@@ -66,7 +66,7 @@ enum Ear {
 pub struct Errands {
     pub eyes: Eyes,
     running: HashMap<String, (Chat, Errand)>,
-    checking: bool,
+    pub(crate) checking: bool,
     ear: Ear,
     no_key: Option<i64>,
     pub trouble: Option<String>,

@@ -37,7 +37,7 @@ fn while_apps_closed(databases: &[PathBuf]) -> Result<Vec<home::AppClosed>, Stri
 impl Install {
     pub fn update(
         &self,
-        agreed: impl FnOnce(&str) -> Result<bool, String>,
+        mut agreed: impl FnMut(&str) -> Result<bool, String>,
     ) -> Result<Option<String>, String> {
         let release =
             match malakt_update::look(&self.source, &self.current, self.platform).map_err(told)? {
@@ -69,12 +69,18 @@ impl Install {
             ));
         }
         drop(while_apps_closed(&self.databases)?);
-        if !self.databases.iter().all(|db| wire::quiet(db))
-            && !agreed(&say!(
+        let mut asked = false;
+        let mut may_end = || {
+            if asked || self.databases.iter().all(|db| wire::quiet(db)) {
+                return Ok(true);
+            }
+            asked = true;
+            agreed(&say!(
                 "更新すると、バックグラウンドのシェルと bot の返事が終了します。v{version} に更新しますか？",
                 version
-            ))?
-        {
+            ))
+        };
+        if !may_end()? {
             return Ok(None);
         }
         println!("{}", say!("v{version} をダウンロードしています", version));
@@ -86,8 +92,10 @@ impl Install {
         let staged = malakt_update::prepare(&release, &self.current, &self.dir)
             .map_err(told)?
             .ok_or_else(busy)?;
+        if !may_end()? {
+            return Ok(None);
+        }
         let closed = while_apps_closed(&self.databases)?;
-        malakt_update::clear_leftovers(&self.app);
         if !malakt_update::place(&staged, &self.app)? {
             return Err(busy());
         }

@@ -466,10 +466,15 @@ fun PriorityLabel(priority: JSONObject) {
     }
 }
 
+fun badgeHeight(small: Boolean, snug: Boolean): Dp {
+    val size = if (small) .6875f else .75f
+    return maxOf(rem(if (small) 1.125f else 1.25f), (if (snug) rem(size) else letters(size)) * 1.25f)
+}
+
 @Composable
 fun Count(value: Int, modifier: Modifier = Modifier, small: Boolean = false) {
     if (value <= 0) return
-    val high = rem(if (small) 1.125f else 1.25f)
+    val high = badgeHeight(small, LocalSnug.current)
     Box(
         modifier.height(high).widthIn(min = high).clip(CircleShape).background(C.danger)
             .padding(horizontal = rem(if (small) .25f else .375f)),

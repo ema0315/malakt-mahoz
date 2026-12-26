@@ -200,7 +200,7 @@ fn a_message_goes_through_the_app_only_while_it_is_open() {
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
-    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     press(&terminal, &["m9z4q", "\r"]);
 
     let (mut stream, _) = listener.accept().unwrap();
@@ -290,7 +290,9 @@ fn the_mouse_opens_rows_moves_borders_and_scrolls_lists() {
         shot.cells[20 * shot.cols + x].c == '│'
     };
     press(&terminal, &[PREFIX, "v"]);
-    wait(&terminal, "中身を選べる", |s| s.contains("検索"));
+    wait(&terminal, "中身を選べる", |s| {
+        s.contains("╭ 中身を選ぶ")
+    });
     let edge = place(&terminal, "╭ 中身を選ぶ").0;
     assert!(line(edge));
     mouse(&terminal, Action::Press, (edge, 20));
@@ -342,7 +344,7 @@ fn ctrl_q_closes_the_screen_and_keeps_what_was_open() {
     });
     let bots = Store::open(desk.db()).unwrap().ai_bots().unwrap();
     click(&again, place(&again, &bots[0].name));
-    wait(&again, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&again, "bot が開く", |s| s.contains("Enter 送信"));
     press(&again, &["m9", "\x11"]);
     closes(&again);
 }
@@ -385,7 +387,7 @@ fn pasted_lines_stay_in_the_message_until_enter() {
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains(&bots[0].name));
     click(&terminal, place(&terminal, &bots[0].name));
-    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     terminal.paste("m9z4q\nk3v8x1");
     wait(&terminal, "2 行とも入る", |s| {
         s.contains("m9z4q") && s.contains("k3v8x1")
@@ -525,7 +527,7 @@ fn the_ai_settings_are_those_of_the_bot_talked_to_last() {
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
-    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     click(&terminal, place(&terminal, "設定"));
     let shown = format!("k3v8x1 · {}", bot.name);
     let heading = format!("{} の AI", bot.name);
@@ -602,14 +604,14 @@ fn a_model_being_typed_goes_to_the_bot_it_was_opened_for() {
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains("w5t2n6"));
     click(&terminal, place(&terminal, &first.name));
-    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     click(&terminal, place(&terminal, "設定"));
     wait(&terminal, "設定が出る", |s| s.contains("k3v8x1"));
     click(&terminal, place(&terminal, "k3v8x1"));
     press(&terminal, &["m9z4q", PREFIX, "v"]);
     click(&terminal, place(&terminal, "w5t2n6"));
     wait(&terminal, "別の bot が開く", |s| {
-        s.contains("メッセージ")
+        s.contains("Enter 送信")
     });
     click(&terminal, place(&terminal, "ターミナル版"));
     let last = "閉じると最後の bot に替わる";
@@ -700,7 +702,7 @@ fn the_face_of_an_empty_chat_is_drawn_one_row_down() {
         row.iter().any(|cell| cell.c != ' ' || cell.bg != 0x1b1a1d)
     };
     wait(&terminal, "顔が出る", |s| {
-        s.contains("メッセージ") && (2..8).any(drawn) && !drawn(1) && !drawn(8)
+        s.contains("Enter 送信") && (2..8).any(drawn) && !drawn(1) && !drawn(8)
     });
 }
 
@@ -891,7 +893,7 @@ fn each_bot_keeps_its_own_chat_when_switching_back_and_forth() {
     });
     click(&terminal, place(&terminal, &second.name));
     wait(&terminal, "別の bot が開く", |s| {
-        s.contains("メッセージ") && !s.contains("k3v8x1")
+        s.contains("Enter 送信") && !s.contains("k3v8x1")
     });
     click(&terminal, place(&terminal, &first.name));
     wait(&terminal, "最初の会話が戻る", |s| {
@@ -899,7 +901,7 @@ fn each_bot_keeps_its_own_chat_when_switching_back_and_forth() {
     });
     click(&terminal, place(&terminal, &second.name));
     wait(&terminal, "二つ目の会話が戻る", |s| {
-        s.contains("メッセージ") && !s.contains("k3v8x1")
+        s.contains("Enter 送信") && !s.contains("k3v8x1")
     });
 }
 
@@ -1133,7 +1135,7 @@ fn a_bot_answer_then_a_tasks_pane_beside_it_completes_and_the_panes_swap_and_clo
     wait(&terminal, "タスクが出る", task_shown);
 
     click(&terminal, place(&terminal, &bot.name));
-    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     press(&terminal, &["m9z4q", "\r"]);
     let (mut stream, _) = listener.accept().unwrap();
     let mut asks = door::hear::<Value>(stream.try_clone().unwrap());
@@ -1211,14 +1213,14 @@ fn a_new_chat_starts_empty_and_the_model_changed_in_the_settings_shows_for_the_b
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
     wait(&terminal, "前の会話が出る", |s| {
-        s.contains("w5t2n6") && s.contains("メッセージ")
+        s.contains("w5t2n6") && s.contains("Enter 送信")
     });
 
     press_and_wait(
         &terminal,
         &["\x0e"],
         "新しいチャットが始まる",
-        |s| !s.contains("w5t2n6") && s.contains("メッセージ"),
+        |s| !s.contains("w5t2n6") && s.contains("Enter 送信"),
     );
     click(&terminal, place(&terminal, "設定"));
     wait(&terminal, "設定が出る", |s| s.contains("k3v8x1"));
@@ -1236,7 +1238,7 @@ fn a_new_chat_starts_empty_and_the_model_changed_in_the_settings_shows_for_the_b
     wait(
         &terminal,
         "前の会話に戻り、新しいモデルが出る",
-        |s| s.contains("メッセージ") && s.contains("m9z4q") && s.contains("w5t2n6"),
+        |s| s.contains("Enter 送信") && s.contains("m9z4q") && s.contains("w5t2n6"),
     );
 }
 
@@ -1545,7 +1547,7 @@ fn a_model_chosen_in_a_chat_is_kept_by_that_chat_and_by_new_chats() {
     });
     let shown = "変えたモデルが出る";
     press_and_wait(&terminal, &["low", "\r"], shown, |s| {
-        s.contains("gpt-6.2-sol (low)") && s.contains("メッセージ")
+        s.contains("gpt-6.2-sol (low)") && s.contains("Enter 送信")
     });
     let read = |key: &str| -> Value {
         serde_json::from_str(&store.setting(key).unwrap().unwrap()).unwrap()
@@ -1572,7 +1574,7 @@ fn a_model_chosen_while_the_app_is_open_is_asked_of_the_app() {
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
-    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     press(&terminal, &["/model gpt-6.2-sol", "\r", "\r", "high", "\r"]);
     let (mut stream, _) = listener.accept().unwrap();
     let mut asks = door::hear::<Value>(stream.try_clone().unwrap());

@@ -798,10 +798,20 @@ extension Mobile {
             let left = talks.filter { $0.value.thread == nil && $0.value.id == chat && $0.value.bot != bot }
             talks.values.filter { old in (old.id == chat || old.thread?.chat == chat) && !left.values.contains { $0 === old } }.forEach { $0.load() }
             let seated = Dictionary(grouping: left) { row in (windows.first { row.key.hasPrefix("\($0.key).") } ?? window).key }
-            for one in windows {
+            for one in [window] + windows.filter({ $0 !== window }) {
                 guard let olds = seated[one.key]?.map(\.value) else { continue }
                 let shown = one === window || one.place.kind == "bot" && olds.contains { $0.bot == self.bot(one.place.id)?.selfID ?? one.place.id }
-                if let now = talks["\(one.key).\(bot)"], now.id != chat { setAside(bot, one) }
+                if let now = talks["\(one.key).\(bot)"], now.id != chat {
+                    guard shown else {
+                        let next = talks.values.first { $0.thread == nil && $0.id == chat && $0.bot == bot }
+                        for old in olds {
+                            if let next { old.handFiles(next) }
+                            old.open("")
+                        }
+                        continue
+                    }
+                    setAside(bot, one)
+                }
                 let next = self.talk(bot, one, chat: chat)
                 if next.id != chat { next.open(chat) }
                 for old in olds {

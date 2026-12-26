@@ -6,6 +6,21 @@ private var ORB: CGFloat { reach(u(32)) }
 private let OUTPUT: CGFloat = 220
 private var LIST: CGFloat { u(320) }
 
+func orbThatFits(_ room: CGFloat, orbs: Int, pill: CGFloat, most: CGFloat) -> CGFloat {
+    let count = CGFloat(orbs)
+    let share = (room - pill - u(4) * count) / (count + Capped.words(1))
+    return max(TOUCH, min(most, share.rounded(.down)))
+}
+
+private struct OrbSide: EnvironmentKey { static let defaultValue: CGFloat? = nil }
+
+extension EnvironmentValues {
+    fileprivate var orbSide: CGFloat? {
+        get { self[OrbSide.self] }
+        set { self[OrbSide.self] = newValue }
+    }
+}
+
 struct Orb: View {
     private let icon: String
     private let tip: String
@@ -18,6 +33,7 @@ struct Orb: View {
     private let place: (CGRect) -> Void
     @Environment(\.layers) private var layers
     @Environment(\.look) private var look
+    @Environment(\.orbSide) private var fitted
 
     init(
         _ icon: String, _ tip: String, fill: Color? = nil, line: Color? = nil, tint: Color? = nil, enabled: Bool = true, plain: Bool = false, tag: String? = nil,
@@ -43,20 +59,22 @@ struct Orb: View {
 
     var body: some View {
         let _ = look
+        let side = fitted ?? ORB
         Icon(icon, size: grip(rem(0.875)), tint: enabled ? tint ?? C.secondaryText : C.faint)
-            .frame(width: ORB, height: ORB)
-            .press(tag, label: tip, enabled: enabled, active: C.pressed, corner: ORB / 2, more: "", hold: { layers?.tip(tip, $0) }, at: place)
-            .modifier(Rounded(plain: plain, fill: fill.map { $0.opacity(enabled ? 1 : 0.3) }, line: line))
+            .frame(width: side, height: side)
+            .press(tag, label: tip, enabled: enabled, active: C.pressed, corner: side / 2, more: "", hold: { layers?.tip(tip, $0) }, at: place)
+            .modifier(Rounded(side: side, plain: plain, fill: fill.map { $0.opacity(enabled ? 1 : 0.3) }, line: line))
     }
 }
 
 private struct Rounded: ViewModifier {
+    let side: CGFloat
     let plain: Bool
     let fill: Color?
     let line: Color?
 
     func body(content: Content) -> some View {
-        if plain { content } else { content.pane(ORB / 2, tint: fill, line: line, thick: .menu, inset: false) }
+        if plain { content } else { content.pane(side / 2, tint: fill, line: line, thick: .menu, inset: false) }
     }
 }
 
@@ -324,30 +342,35 @@ private struct ChatBar: View {
     var body: some View {
         let _ = look
         let warned = m.base.obj("jobs").flag("auto")
-        Middle(gap: u(4)) {
-            Orb("history", tr("会話の一覧"), run: list)
-            pill
-            HStack(spacing: u(4)) {
-                if warned {
-                    Orb("zap", tr("オート実行"), fill: C.warning.opacity(0.16), line: C.warning.opacity(0.4), tint: C.warning, tag: "auto") { talk.page = "settings" }
+        GeometryReader { room in
+            let side = orbThatFits(room.size.width, orbs: warned ? 4 : 3, pill: u(28) + s(1.5) + rem(0.75), most: ORB)
+            Middle(gap: u(4)) {
+                Orb("history", tr("会話の一覧"), run: list)
+                pill(side)
+                HStack(spacing: u(4)) {
+                    if warned {
+                        Orb("zap", tr("オート実行"), fill: C.warning.opacity(0.16), line: C.warning.opacity(0.4), tint: C.warning, tag: "auto") { talk.page = "settings" }
+                    }
+                    Orb("message-square-plus", tr("新しいチャット")) { m.startChat(talk.bot) }
+                    Orb("ellipsis", tr("メニュー"), tag: "chat-menu", place: { m.layers.menu($0, menu(), .topRight) })
                 }
-                Orb("message-square-plus", tr("新しいチャット")) { m.startChat(talk.bot) }
-                Orb("ellipsis", tr("メニュー"), tag: "chat-menu", place: { m.layers.menu($0, menu(), .topRight) })
             }
+            .frame(width: room.size.width, height: room.size.height)
+            .environment(\.orbSide, side)
         }
         .padding(.horizontal, 10)
         .frame(height: ORB + 15)
     }
 
-    private var pill: some View {
+    private func pill(_ side: CGFloat) -> some View {
         HStack(spacing: s(1.5)) {
             Face(talk.face(bot), u(24), busy: talk.running)
             Icon("chevron-down", size: rem(0.75), tint: C.mutedText)
         }
-        .padding(.leading, u(4)).padding(.trailing, Capped.words(ORB))
-        .frame(height: ORB)
-        .press("bot-pill", label: tr("bot を選ぶ"), active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, talk.gone ? m.nextBots(talk) : m.botMenu(window, bot), .topCenter) })
-        .pane(ORB / 2, thick: .menu, inset: false)
+        .padding(.leading, u(4)).padding(.trailing, Capped.words(side))
+        .frame(height: side)
+        .press("bot-pill", label: tr("bot を選ぶ"), active: C.pressed, corner: side / 2, at: { m.layers.menu($0, talk.gone ? m.nextBots(talk) : m.botMenu(window, bot), .topCenter) })
+        .pane(side / 2, thick: .menu, inset: false)
     }
 
     private func menu() -> [Choice] {
