@@ -10,9 +10,11 @@ last() {
     sed -nE 's#^[^[:space:]]+[[:space:]]+refs/tags/v([0-9]+\.[0-9]+\.[0-9]{8})$#\1#p' |
     sort -t. -k3,3n | tail -n 1
 }
+features_since() {
+  gh api -X GET --paginate "repos/$GITHUB_REPOSITORY/issues" -f state=closed -f labels="$feature" \
+    -f since="$(git log -1 --format=%cI "v$1")" -f per_page=100 --jq '.[].number'
+}
 has_feature() {
-  featured=$(gh api -X GET --paginate "repos/$GITHUB_REPOSITORY/issues" -f state=closed -f labels="$feature" \
-    -f since="$(git log -1 --format=%cI "v$1")" -f per_page=100 --jq '.[].number')
   for number in $(git log --format=%s "v$1..HEAD" | sed -nE 's/.*\(#([0-9]+)\)$/\1/p'); do
     if printf '%s\n' "$featured" | grep -qx "$number"; then return 0; fi
   done
@@ -26,6 +28,7 @@ next() {
     return
   fi
   if [ "${last##*.}" -ge "$patch" ]; then patch=$((${last##*.} + 1)); fi
+  featured=$(features_since "$last")
   middle=${last#*.}
   middle=${middle%%.*}
   if [ "${last%%.*}" != "$major" ]; then
