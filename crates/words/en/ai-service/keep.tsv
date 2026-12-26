@@ -1,0 +1,55 @@
+crates/ai/src/acp.rs	使えないツールがありました。そのツールを使わずに、直前の依頼への答えの続きを書いてください。
+crates/ai/src/agent.rs	OS の乱数を読めません
+crates/ai/src/agent.rs	\n\n---\n（アプリから）この作業は、AI bot「{bot}」がユーザーに頼まれて任せたものです。下のことに、作業の進め方でも、結果の文でも、いつも従ってください。
+crates/ai/src/agent.rs	\n\n【bot「{bot}」へのユーザーのインストラクション】\n{instructions}
+crates/ai/src/agent.rs	\n\n【ユーザーが決めたスキル】\n作業の前に、説明に合うもののファイルを読んで従ってください。「どの作業でも守る」の文は、ファイルを読まずにそのまま守ります。\n{rules}
+crates/ai/src/agent.rs	\n\n（アプリから）この作業でプルリクエスト、issue、ブランチ、公開したページのように URL のあるものを作ったら、結果の最後に、作ったものごとに「作った URL: 」と URL だけを書いた行を足してください。アプリが、その URL をタスクの URL 欄に貼ります。
+crates/ai/src/agent.rs	jobs に、頼む作業を 1 つ以上入れてください
+crates/ai/src/agent.rs	{n} 件目: agent は {} のどれかにしてください
+crates/ai/src/agent.rs	{n} 件目: prompt が必要です
+crates/ai/src/agent.rs	{n} 件目: title が必要です
+crates/ai/src/agent.rs	{} には {RUN_SHELL_NAME} から頼めません。{TERMINAL} でターミナルを開き、対話モードで起動して操作してください。対話なしで、対象ごとの結果をタスクのコメントに残すときは、{RUN_AGENTS} の jobs にまとめて頼んでください（agent は {}、モデルや effort の指定は options）。
+crates/ai/src/agent.rs	作った URL:
+crates/ai/src/agents_here.rs	*
+crates/ai/src/api.rs	*
+crates/ai/src/chatgpt_protocol.rs	OS の乱数を読めません
+crates/ai/src/cli.rs	*
+crates/ai/src/gauge.rs	組み込みの ACP エージェント
+crates/ai/src/queue.rs	ユーザー: {}
+crates/ai/src/queue.rs	ユーザーが、この前の依頼の実行を途中で止めました（会話には「中止しました。」と出ています）。その依頼の発言と、止めるまでに読んだ中身やツールの結果は、この会話に残っています。「さっきの」「読めてた？」のように前の依頼を指す発言には、それを読んで答えてください。
+crates/ai/src/queue.rs	ユーザーが前に送った発言「{}」は、止めたので読んでいません。
+crates/ai/src/queue.rs	今の会話の続き
+crates/ai/src/queue.rs	別の会話
+crates/ai/src/queue.rs	振り分け中
+crates/ai/src/seat.rs	使っていない番号は必ずある
+crates/ai/src/seat.rs	文字列だけの表は JSON にできる
+crates/ai/src/shell.rs	Linux の中のログインシェルです。bash の書き方で書いてください。PowerShell や cmd の書き方は使えません。Windows のファイルは /mnt/c/... で指します。
+crates/ai/src/shell.rs	POSIX の sh の書き方で書いてください。bash だけの書き方（`[[ ]]`、配列など）と、PowerShell や cmd の書き方は使えません。
+crates/ai/src/shell.rs	PowerShell の書き方で書いてください。bash や cmd の書き方は使えません。
+crates/ai/src/shell.rs	PowerShell の書き方で書いてください。bash や cmd の書き方は使えません。`&&` と `||` も使えないので、コマンドは `;` でつなぎ、前のコマンドの成功で分けるときは `if ($?) { ... }` を使ってください。
+crates/ai/src/shell.rs	WSL の中で動いていたプロセスを止められませんでした: {error}
+crates/ai/src/shell.rs	cmd の書き方で書いてください。コマンドは `&` や `&&` でつなぎ、`;` ではつなげません。sh や PowerShell の書き方は使えません。
+crates/ai/src/shell.rs	wsl.exe を強制終了できませんでした: {error}
+crates/ai/src/shell.rs	{name} の書き方で書いてください。PowerShell や cmd の書き方は使えません。
+crates/ai/src/shell.rs	{name} の書き方で書いてください。bash と書き方が違うところに気をつけてください。PowerShell や cmd の書き方は使えません。
+crates/ai/src/shell.rs	子のプロセスをまとめられませんでした: {error}
+crates/ai/src/talk.rs	*
+crates/ai/src/talk/fitting.rs	ここより前の {point} 件のやり取りを、話題ごとの見出しと番号だけにしました。次の送信から使います。元の全文はコンテキストプールにあります。
+crates/ai/src/talk/rooms.rs	ユーザーが、前に送った発言「{}」を「{}」に書き直しました。
+crates/ai/src/talk/rooms.rs	並列の別の会話「{title}」が失敗しました: {}
+crates/ai/src/talk/rooms.rs	並列の別の会話「{title}」が終わりました。ユーザーは結果をこの会話で見ています。結果:\n{}
+crates/ai/src/talk/using.rs	options が必要です
+crates/ai/src/talk/using.rs	options は文字の配列です
+crates/ai/src/talk/using.rs	ユーザーが中止しました
+crates/ai/src/talk/using.rs	ユーザーが拒否しました
+crates/ai/src/talk/using.rs	ユーザーが選ぶのを待ってください。ほかのツールは使わず、返事を終えてください。
+crates/ai/src/talk/using.rs	頼まれた仕事が残っていれば、選択肢を待たずに、先にツールで済ませてください。選択肢は、ツールの結果を読んだあとに書く返事の本文の下に、ボタンで出ます。ユーザーの最後の発言に答える返事の本文（質問には答え、作業には結果）を書いて、返事を終えてください。ask_choice をもう一度呼ぶ必要はありません。選択肢を文で並べ直さないでください。
+crates/ai/src/talk/using.rs	（ユーザーの発言ではなく、アプリからの知らせです。ask_choice の選択肢は、返事の本文のすぐ下にだけ出ます。ユーザーの最後の発言に答える返事の本文を書いて、返事を終えてください。選択肢はその下に出ます。ツールは呼ばず、選択肢を文で並べ直さないでください。）
+crates/ai/src/wire.rs	- {}: {}\n  引数: {}\n
+crates/ai/src/wire.rs	Answer normally unless you need the app tools below. For calls, end your reply with one or more blocks in this format and wait for results.\n```malakt-tool\n{"name": "tool_name", "arguments": {}}\n```\n\n# ツール\n
+crates/ai/src/wire.rs	Malakt Mahoz のタスクと画面を読み書きするツール
+crates/ai/src/wire.rs	\n\n同じ引数の {name} が、前にも同じエラーで失敗しています。同じ呼び出しを繰り返さず、エラーの文に合わせて引数を直してください。直せないときは、ツールを呼ぶのをやめて、できなかったことをユーザーに伝えてください。
+crates/ai/src/wire.rs	エラー
+crates/ai/src/wire.rs	ツール {name} の{kind}
+crates/ai/src/wire.rs	結果
+crates/ai/src/wire.rs	（アプリから: 今の返事は、1 回の返事の長さの上限で途中で切れました。切れた文は会話に残っていて、途中だったツールの呼び出しは実行されていません。どう進めるかは、あなたが決めてください。文の途中なら、同じことを書き直さずに切れたところから続けてください。一度に扱う量が多すぎたのなら、小さく分けてやり直してください（100 件で切れたなら 30 件ずつ処理し、残りは次の回で続ける、など）。頼まれたことが全部終わるまで続けてください。）

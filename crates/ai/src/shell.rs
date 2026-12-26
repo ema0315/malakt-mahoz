@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -115,8 +116,8 @@ impl Shell {
         match self {
             Self::PowerShell { legacy: false, .. } => "PowerShell 7".into(),
             Self::PowerShell { legacy: true, .. } => "Windows PowerShell 5.1".into(),
-            Self::Cmd => "コマンドプロンプト（cmd.exe）".into(),
-            Self::Wsl { distro } => format!("WSL の {distro}"),
+            Self::Cmd => say!("コマンドプロンプト（cmd.exe）").into(),
+            Self::Wsl { distro } => say!("WSL の {distro}", distro),
             Self::Unix { program } => unix_name(program),
         }
     }
@@ -476,24 +477,25 @@ fn running(image: &str) -> Option<usize> {
     Some(image_count(&String::from_utf8_lossy(&output.stdout), image))
 }
 
-const WSL_REFUSAL_NOTE: &str = "WSL が新しい実行を受け付けませんでした。";
+const WSL_REFUSAL_NOTE: &str = mark!("WSL が新しい実行を受け付けませんでした。");
 
 pub fn wsl_refusal_note_in(text: &str) -> Option<&str> {
-    text.lines()
-        .map(str::trim)
-        .find(|line| line.starts_with(WSL_REFUSAL_NOTE))
+    text.lines().map(str::trim).find(|line| {
+        [WSL_REFUSAL_NOTE, tell(WSL_REFUSAL_NOTE)]
+            .iter()
+            .any(|note| line.starts_with(note))
+    })
 }
 
 pub fn wsl_refusal_note(tries: usize, load: WslLoad, system: Option<(usize, usize)>) -> String {
-    let mut note = format!(
-        "{WSL_REFUSAL_NOTE}{tries} 回試しました。\
+    let mut note = say!("{note}{tries} 回試しました。\
          Windows と WSL の間の同時接続が多いと起き、減ると戻ります。\
-         このアプリが動かしている WSL の実行は {} 個、直近 1 分に起こしたのは {} 個です。",
-        load.live, load.recent
-    );
+         このアプリが動かしている WSL の実行は {live} 個、直近 1 分に起こしたのは {recent} 個です。", note = tell(WSL_REFUSAL_NOTE), live = load.live, recent = load.recent, tries);
     if let Some((wsl, host)) = system {
-        note.push_str(&format!(
-            "Windows 全体では wsl.exe が {wsl} 個、wslhost.exe が {host} 個です。"
+        note.push_str(&say!(
+            "Windows 全体では wsl.exe が {wsl} 個、wslhost.exe が {host} 個です。",
+            wsl,
+            host
         ));
     }
     note
@@ -576,7 +578,10 @@ impl WslJob {
             Ok(ended) => ended,
             Err(_) => Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                format!("{} 秒待っても終わりませんでした", wait.as_secs()),
+                say!(
+                    "{seconds} 秒待っても終わりませんでした",
+                    seconds = wait.as_secs()
+                ),
             )),
         }
     }
@@ -790,11 +795,14 @@ impl Handle {
         let Some(input) = input.as_ref() else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
-                "標準入力を開いていません",
+                say!("標準入力を開いていません"),
             ));
         };
         input.send(format!("{line}\n")).map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::BrokenPipe, "標準入力が閉じています")
+            std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                say!("標準入力が閉じています"),
+            )
         })
     }
 
@@ -1229,7 +1237,7 @@ impl Gate {
         let mut held = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(error) = failed {
             held.events
-                .push(Event::Stderr(format!("起動できませんでした: {error}")));
+                .push(Event::Stderr(say!("起動できませんでした: {error}", error)));
         }
         self.finish(&mut held, Event::Exit(None));
     }
@@ -1547,9 +1555,9 @@ fn run_via(via: &Via, spec: &Spec) -> std::io::Result<(Option<i32>, String, Stri
             }
             Ok(Event::Exit(code)) => return Ok((code, stdout, all)),
             Err(_) => {
-                return Err(std::io::Error::other(
-                    "コマンドの終わりを受け取れませんでした",
-                ))
+                return Err(std::io::Error::other(say!(
+                    "コマンドの終わりを受け取れませんでした"
+                )))
             }
         }
     }
@@ -1807,6 +1815,18 @@ mod tests {
         );
         assert_ne!(WslJob::of(&codex).unwrap().tag, job.tag);
         assert_eq!(WslJob::of(&Spec::shell("echo q7xk2mvp")), None);
+    }
+
+    #[test]
+    fn a_wsl_refusal_is_found_in_both_languages() {
+        let load = WslLoad { live: 1, recent: 4 };
+        let ja = wsl_refusal_note(3, load, Some((7, 9)));
+        malakt_words::within(malakt_words::Lang::En, || {
+            let en = wsl_refusal_note(3, load, Some((7, 9)));
+            assert!(en.is_ascii() && en.contains("1 WSL process and"), "{en}");
+            assert_eq!(wsl_refusal_note_in(&en), Some(en.as_str()));
+            assert_eq!(wsl_refusal_note_in(&ja), Some(ja.as_str()));
+        });
     }
 
     #[test]

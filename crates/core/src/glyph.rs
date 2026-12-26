@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::sync::OnceLock;
 
+use malakt_words::say;
+
 static DATA: &str = include_str!("../../app/assets/icons/lucide.tsv");
 
 static EMOJI: &[u8] = include_bytes!("../../app/assets/icons/emoji.tsv.gz");
@@ -91,11 +93,11 @@ impl Category {
 
     pub fn label(self) -> &'static str {
         match self {
-            Category::Nature => "動物・自然",
-            Category::Food => "食べ物・飲み物",
-            Category::Travel => "乗り物・場所",
-            Category::Activity => "趣味・スポーツ",
-            Category::Object => "もの",
+            Category::Nature => say!("動物・自然"),
+            Category::Food => say!("食べ物・飲み物"),
+            Category::Travel => say!("乗り物・場所"),
+            Category::Activity => say!("趣味・スポーツ"),
+            Category::Object => say!("もの"),
         }
     }
 
@@ -539,6 +541,17 @@ mod tests {
         assert!(search("ペンギン", None, &first, 200).contains(&"emoji-penguin"));
         assert!(search("penguin", None, &first, 200).contains(&"emoji-penguin"));
         assert_eq!(search("a", None, &first, 5).len(), 5);
+    }
+
+    #[test]
+    fn in_english_the_categories_are_english_and_japanese_words_still_find_icons() {
+        malakt_words::within(malakt_words::Lang::En, || {
+            for category in Category::ALL {
+                assert!(category.label().is_ascii(), "{category:?}");
+            }
+            assert!(search("音楽", None, &[], 200).contains(&"music"));
+            assert!(search("ぺんぎん", None, &[], 200).contains(&"emoji-penguin"));
+        });
     }
 
     #[test]

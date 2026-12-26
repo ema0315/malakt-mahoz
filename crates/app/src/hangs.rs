@@ -1,5 +1,6 @@
 use gpui_kit::profiler::journal::{ForegroundEvent, ForegroundJournalEntry};
 use gpui_kit::App;
+use malakt_words::say;
 use std::collections::HashMap;
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -16,7 +17,10 @@ pub fn start(cx: &mut App) {
     let mut file = match std::fs::File::create(&path) {
         Ok(file) => std::io::BufWriter::new(file),
         Err(e) => {
-            eprintln!("MALAKT_HANGS のファイルを作れませんでした: {e}");
+            eprintln!(
+                "{}",
+                say!("MALAKT_HANGS のファイルを作れませんでした: {e}", e)
+            );
             return;
         }
     };
@@ -36,7 +40,10 @@ pub fn start(cx: &mut App) {
             }
         });
     if let Err(e) = spawned {
-        eprintln!("メインスレッドを測るスレッドを起こせませんでした: {e}");
+        eprintln!(
+            "{}",
+            say!("メインスレッドを測るスレッドを起こせませんでした: {e}", e)
+        );
     }
 }
 

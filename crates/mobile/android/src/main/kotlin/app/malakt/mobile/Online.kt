@@ -27,20 +27,20 @@ private fun GithubSetting(m: Mobile, row: JSONObject) {
         else if (account != null) Line(gap = s(1)) {
             Icon("github", Modifier.padding(end = s(1)), s(4), C.mutedText)
             Txt("@${account.model}", Modifier.weight(1f, false).widthIn(max = CONTROL).testTag("github-account"), lines = 1)
-            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "接続を削除", tag = "github-remove") {
-                m.layers.confirm("GitHub の接続を削除", "この端末からサインアウトします。", "削除") { m.attempt { github.forget() } }
+            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = tr("接続を削除"), tag = "github-remove") {
+                m.layers.confirm(tr("GitHub の接続を削除"), tr("この端末からサインアウトします。"), tr("削除")) { m.attempt { github.forget() } }
             }
         }
         else if (github.waiting) Line(gap = s(1)) {
-            if (github.code.isEmpty()) Btn("サインイン中", size = Big.S, tag = "github-waiting", busy = true) {}
+            if (github.code.isEmpty()) Btn(tr("サインイン中"), size = Big.S, tag = "github-waiting", busy = true) {}
             else {
                 Txt(github.code, Modifier.padding(end = s(1)).testTag("github-code"), mono = true, lines = 1)
-                Btn(icon = "copy", fill = Fill.Ghost, size = Big.S, tip = "コードをコピー", tag = "github-copy") { github.copy() }
-                Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = "ページを開く", tag = "github-open") { github.open() }
+                Btn(icon = "copy", fill = Fill.Ghost, size = Big.S, tip = tr("コードをコピー"), tag = "github-copy") { github.copy() }
+                Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = tr("ページを開く"), tag = "github-open") { github.open() }
             }
-            Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "キャンセル", tag = "github-cancel") { github.cancel() }
+            Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("キャンセル"), tag = "github-cancel") { github.cancel() }
         }
-        else Plain("GitHub で続ける", tag = "github-in") { github.signIn() }
+        else Plain(tr("GitHub で続ける"), tag = "github-in") { github.signIn() }
     }
 }
 
@@ -59,7 +59,7 @@ private fun PcAccount(m: Mobile) {
     Line(gap = s(1)) {
         Icon("github", Modifier.padding(end = s(1)), s(4), C.mutedText)
         Txt(text, Modifier.weight(1f, false).widthIn(max = CONTROL).testTag("github-account"), lines = 2)
-        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "gh から読み直す", tag = "github-read", busy = busy) { turn++ }
+        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = tr("gh から読み直す"), tag = "github-read", busy = busy) { turn++ }
     }
 }
 
@@ -67,14 +67,14 @@ private fun PcAccount(m: Mobile) {
 fun AccountSetting(m: Mobile, row: JSONObject) = Line(gap = s(1)) {
     Icon("github", Modifier.padding(end = s(1)), s(4), C.mutedText)
     Txt(row.text("text"), Modifier.weight(1f, false).widthIn(max = CONTROL).testTag("github-account"), lines = 1)
-    Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "gh から読み直す", tag = "github-read", busy = row.optBoolean("busy")) { m.put(row, "") }
+    Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = tr("gh から読み直す"), tag = "github-read", busy = row.optBoolean("busy")) { m.put(row, "") }
 }
 
 @Composable
 private fun WatchSetting(m: Mobile, row: JSONObject) {
     val on = row.text("value") == "true"
     Line(gap = s(1)) {
-        if (on) Btn(icon = "play", fill = Fill.Ghost, size = Big.S, tip = "今すぐチェック", tag = "watch-now", busy = m.checking) { m.check(true) }
+        if (on) Btn(icon = "play", fill = Fill.Ghost, size = Big.S, tip = tr("今すぐチェック"), tag = "watch-now", busy = m.checking) { m.check(true) }
         OnOff(on, row.text("name"), "switch:${row.text("id")}") { m.put(row, it) }
     }
 }

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -97,8 +98,9 @@ impl Music {
             Ok(None) | Err(Failure::NoPlayer | Failure::Unsupported) => (None, None),
             Err(e) => (
                 None,
-                Some(SharedString::from(format!(
-                    "再生中の曲を読めませんでした: {e}"
+                Some(SharedString::from(say!(
+                    "再生中の曲を読めませんでした: {e}",
+                    e
                 ))),
             ),
         };

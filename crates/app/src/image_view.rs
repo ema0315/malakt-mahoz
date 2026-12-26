@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -269,7 +270,7 @@ impl Render for ImageView {
             .gap_1()
             .items_center()
             .child(feel::gloss(
-                tool("image-zoom-out", "zoom-out", "縮小").on_click(
+                tool("image-zoom-out", "zoom-out", say!("縮小")).on_click(
                     cx.listener(|this, _, window, cx| this.zoom_by(1. / STEP, window, cx)),
                 ),
             ))
@@ -283,15 +284,15 @@ impl Render for ImageView {
                     .child(format!("{percent}%")),
             )
             .child(feel::gloss(
-                tool("image-zoom-in", "zoom-in", "拡大")
+                tool("image-zoom-in", "zoom-in", say!("拡大"))
                     .on_click(cx.listener(|this, _, window, cx| this.zoom_by(STEP, window, cx))),
             ))
             .child(feel::gloss(
-                tool("image-fit", "maximize-2", "ウィンドウに収める")
+                tool("image-fit", "maximize-2", say!("ウィンドウに収める"))
                     .on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
             ))
             .child(feel::gloss(
-                tool("image-open", "external-link", "ほかのアプリで開く")
+                tool("image-open", "external-link", say!("ほかのアプリで開く"))
                     .on_click(move |_, _, cx| cx.open_with_system(&path)),
             ));
         let stage = div()
@@ -327,7 +328,7 @@ impl Render for ImageView {
                             .items_center()
                             .justify_center()
                             .text_color(fallback_ink)
-                            .child("画像を読み込めません")
+                            .child(say!("画像を読み込めません"))
                             .into_any_element()
                     })
                     .test_support(),
@@ -351,7 +352,7 @@ impl Render for ImageView {
                     .right_3()
                     .p_1()
                     .child(feel::gloss(
-                        tool("image-view-close", "x", "閉じる")
+                        tool("image-view-close", "x", say!("閉じる"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                     )),
             )

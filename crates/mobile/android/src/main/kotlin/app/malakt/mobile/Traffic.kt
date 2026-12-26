@@ -41,7 +41,7 @@ class Traffic(private val m: Mobile, private val artifact: String) {
     val shown get() = log.isNotEmpty() || hosts.isNotEmpty()
     val busy get() = log.any { it.optBoolean("busy") }
 
-    fun named(cert: String) = certs.firstOrNull { it.text("id") == cert }?.text("name") ?: "証明書なし"
+    fun named(cert: String) = certs.firstOrNull { it.text("id") == cert }?.text("name") ?: tr("証明書なし")
     private fun kept(cert: String) = "cert.$profile.$cert"
     private suspend fun ask(command: String, vararg more: Pair<String, Any?>) =
         m.send(native("page_net", "command" to command, "artifact" to artifact, *more), profile)
@@ -98,8 +98,8 @@ fun TrafficButton(m: Mobile, traffic: Traffic) {
     if (!traffic.shown) return
     val count = traffic.log.size
     Box {
-        Btn(icon = "arrow-up-down", fill = Fill.Ghost, size = Big.S, tip = if (count == 0) "通信" else "通信 $count 件", tag = "open-net") {
-            m.layers.dialog("通信", u(560)) { Panel(m, traffic) }
+        Btn(icon = "arrow-up-down", fill = Fill.Ghost, size = Big.S, tip = if (count == 0) tr("通信") else tr("通信 {count} 件", "count" to count), tag = "open-net") {
+            m.layers.dialog(tr("通信"), u(560)) { Panel(m, traffic) }
         }
         if (traffic.busy) Moving(Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp))
     }
@@ -115,9 +115,9 @@ private fun Moving(modifier: Modifier) {
 
 @Composable
 private fun CertButton(m: Mobile, traffic: Traffic, chosen: String, tag: String, add: () -> Unit, pick: (String) -> Unit) =
-    Btn(traffic.named(chosen), "file-key", Modifier.widthIn(max = u(180)), fill = Fill.Ghost, size = Big.S, tip = "クライアント証明書", tag = tag, enabled = m.writes, place = { at ->
+    Btn(traffic.named(chosen), "file-key", Modifier.widthIn(max = u(180)), fill = Fill.Ghost, size = Big.S, tip = tr("クライアント証明書"), tag = tag, enabled = m.writes, place = { at ->
         val rows = traffic.certs.map { cert -> Choice(cert.text("name"), checked = cert.text("id") == chosen) { pick(cert.text("id")) } }
-        m.layers.menu(at, listOf(Choice("証明書なし", checked = chosen.isEmpty()) { pick("") }) + rows + Choice(kind = "line") {} + Choice("p12 を追加", "plus", run = add))
+        m.layers.menu(at, listOf(Choice(tr("証明書なし"), checked = chosen.isEmpty()) { pick("") }) + rows + Choice(kind = "line") {} + Choice(tr("p12 を追加"), "plus", run = add))
     }) {}
 
 @Composable
@@ -140,16 +140,16 @@ private fun Adding(m: Mobile, traffic: Traffic, file: Uri, close: () -> Unit, do
         Line(Modifier.fillMaxWidth()) {
             Icon("file-key", size = s(4), tint = C.mutedText)
             Txt(name, Modifier.weight(1f), lines = 1)
-            RemoveX("やめる", "net-cert-cancel", close)
+            RemoveX(tr("やめる", "cancel"), "net-cert-cancel", close)
         }
         Line(Modifier.fillMaxWidth()) {
-            Entry(password, { password = it }, Modifier.weight(1f), hint = "パスワード", tag = "net-cert-password", secret = true, small = true, enabled = !busy)
-            Btn("追加", fill = Fill.Primary, size = Big.S, tag = "net-cert-add", busy = busy) {
+            Entry(password, { password = it }, Modifier.weight(1f), hint = tr("パスワード"), tag = "net-cert-password", secret = true, small = true, enabled = !busy)
+            Btn(tr("追加"), fill = Fill.Primary, size = Big.S, tag = "net-cert-add", busy = busy) {
                 busy = true
                 m.run {
                     try { done(traffic.add(file, password)) }
                     catch (cancelled: CancellationException) { throw cancelled }
-                    catch (failure: Exception) { fault = failure.message ?: "追加できませんでした" }
+                    catch (failure: Exception) { fault = failure.message ?: tr("追加できませんでした") }
                     finally { busy = false }
                 }
             }
@@ -166,7 +166,7 @@ fun AskBar(m: Mobile, traffic: Traffic, origin: String) = key(origin) {
     Stack(Modifier.fillMaxWidth().background(C.secondary).bottomLine().padding(s(3), s(1.5f)).testTag("net-ask"), s(1)) {
         Line(Modifier.fillMaxWidth()) {
             Icon("globe-lock", size = s(4))
-            Txt("$origin と通信", Modifier.weight(1f))
+            Txt(tr("{origin} と通信", "origin" to origin), Modifier.weight(1f))
         }
         file?.let { chosen ->
             Adding(m, traffic, chosen, { file = null }) {
@@ -176,8 +176,8 @@ fun AskBar(m: Mobile, traffic: Traffic, origin: String) = key(origin) {
         }
         Wrap(Modifier.fillMaxWidth(), end = true) {
             if (file == null) CertButton(m, traffic, cert, "net-ask-cert", pick) { cert = it }
-            Btn("許可", fill = Fill.Primary, size = Big.S, tag = "net-ask-allow", enabled = m.writes) { traffic.decide(origin, true, cert) }
-            Btn("拒否", fill = Fill.Ghost, size = Big.S, tag = "net-ask-deny", enabled = m.writes) { traffic.decide(origin, false, "") }
+            Btn(tr("許可"), fill = Fill.Primary, size = Big.S, tag = "net-ask-allow", enabled = m.writes) { traffic.decide(origin, true, cert) }
+            Btn(tr("拒否"), fill = Fill.Ghost, size = Big.S, tag = "net-ask-deny", enabled = m.writes) { traffic.decide(origin, false, "") }
         }
     }
 }
@@ -189,37 +189,37 @@ private fun Panel(m: Mobile, traffic: Traffic) {
     val pick = picker { file = it }
     val card = Modifier.fillMaxWidth().panel(C.secondary, null, Round.md)
     Stack(Modifier.fillMaxWidth().heightIn(max = u(480)).fadingBar(scroll).verticalScroll(scroll).testTag("net")) {
-        Quiet("送り先")
+        Quiet(tr("送り先"))
         for (host in traffic.hosts) key(host.text("id")) {
             val origin = host.text("id")
             val open = host.optBoolean("allowed")
             Stack(card.padding(s(2), s(1)), 0.dp) {
                 Line(Modifier.fillMaxWidth()) {
                     Txt(origin, Modifier.weight(1f))
-                    if (m.writes) RemoveX("許可を取り消す", "net-forget:$origin") { traffic.forget(origin) }
+                    if (m.writes) RemoveX(tr("許可を取り消す"), "net-forget:$origin") { traffic.forget(origin) }
                 }
                 Wrap(Modifier.fillMaxWidth(), end = true) {
                     CertButton(m, traffic, host.text("cert"), "net-cert:$origin", pick) { traffic.decide(origin, open, it, "cert") }
                     Btn(
-                        if (open) "許可" else "拒否", fill = Fill.Ghost, size = Big.S, tint = if (open) null else C.danger,
-                        tip = if (open) "拒否にする" else "許可にする", tag = "net-state:$origin", enabled = m.writes,
+                        if (open) tr("許可", "state") else tr("拒否", "state"), fill = Fill.Ghost, size = Big.S, tint = if (open) null else C.danger,
+                        tip = if (open) tr("拒否にする") else tr("許可にする"), tag = "net-state:$origin", enabled = m.writes,
                     ) { traffic.decide(origin, !open, host.text("cert"), "allowed") }
                 }
             }
         }
         Line(Modifier.fillMaxWidth()) {
-            Quiet("証明書", Modifier.weight(1f))
-            Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "p12 を追加", tag = "net-cert-pick", enabled = m.writes, run = pick)
+            Quiet(tr("証明書"), Modifier.weight(1f))
+            Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = tr("p12 を追加"), tag = "net-cert-pick", enabled = m.writes, run = pick)
         }
         file?.let { chosen -> Adding(m, traffic, chosen, { file = null }) { file = null } }
         for (cert in traffic.certs) key(cert.text("id")) {
             Line(card.padding(s(2), s(1))) {
                 Icon("file-key", size = s(4), tint = C.mutedText)
                 Txt(cert.text("name"), Modifier.weight(1f), lines = 1)
-                if (m.writes) RemoveX("証明書を外す", "net-cert-remove:${cert.text("name")}") { traffic.remove(cert.text("id")) }
+                if (m.writes) RemoveX(tr("証明書を外す"), "net-cert-remove:${cert.text("name")}") { traffic.remove(cert.text("id")) }
             }
         }
-        Quiet("記録")
+        Quiet(tr("記録"))
         for (n in traffic.log.indices.reversed()) key(n) { Sent(traffic.log[n], n) }
     }
 }
@@ -241,7 +241,7 @@ private fun Sent(row: JSONObject, n: Int) {
             Txt(row.text("state"), size = Size.XS, color = if (row.optBoolean("bad")) C.danger else C.mutedText, mono = true)
         }
         if (open) {
-            val lines = listOf(url) + listOfNotNull(row.text("cert").ifEmpty { null }?.let { "証明書: $it" }) + row.strings("heads")
+            val lines = listOf(url) + listOfNotNull(row.text("cert").ifEmpty { null }?.let { tr("証明書: {name}", "name" to it) }) + row.strings("heads")
             for (line in lines) Txt(line, size = Size.XS, mono = true)
             if (row.text("body").isNotEmpty()) Txt(row.text("body"), Modifier.fillMaxWidth().panel(C.background, null, Round.md).padding(s(1)), Size.XS, mono = true)
             if (row.text("fault").isNotEmpty()) Txt(row.text("fault"), size = Size.XS, color = C.danger, mono = true)

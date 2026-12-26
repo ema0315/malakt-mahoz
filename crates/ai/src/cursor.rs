@@ -1,5 +1,6 @@
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -99,7 +100,7 @@ pub fn catalog(key: &str, get: &GetFn) -> Result<Vec<Entry>, String> {
         ],
     )?;
     let value: Value = serde_json::from_str(&text)
-        .map_err(|e| crate::fault("Cursor のモデルの一覧を読めませんでした。", e))?;
+        .map_err(|e| crate::fault(say!("Cursor のモデルの一覧を読めませんでした。"), e))?;
     parse_catalog(&value)
 }
 
@@ -120,7 +121,7 @@ pub fn parse_catalog(payload: &Value) -> Result<Vec<Entry>, String> {
     if let Some(message) = payload.get("message").and_then(Value::as_str) {
         if !message.is_empty() {
             return Err(crate::fault(
-                "Cursor のモデルの一覧を読めませんでした。",
+                say!("Cursor のモデルの一覧を読めませんでした。"),
                 message,
             ));
         }
@@ -634,7 +635,7 @@ pub fn value_label(control: &Control, value: &str) -> String {
         if control.id == FAST {
             return "Standard".into();
         }
-        return format!("{} なし", control.label);
+        return say!("{label} なし", label = control.label);
     }
     control
         .choices
@@ -1073,14 +1074,16 @@ pub(crate) fn fenced_calls(text: &str) -> String {
 
 pub fn cli_failure(code: Option<i32>, output: &str) -> String {
     if output.contains("Workspace Trust Required") || output.contains("Failed to trust workspace") {
-        return "Cursor の CLI が作業フォルダーを信頼済みにできませんでした".into();
+        return say!("Cursor の CLI が作業フォルダーを信頼済みにできませんでした").into();
     }
     if output.contains("unknown option") {
-        return "Cursor の CLI が古いため起動できませんでした。cursor-agent update で更新してください"
-            .into();
+        return say!(
+            "Cursor の CLI が古いため起動できませんでした。cursor-agent update で更新してください"
+        )
+        .into();
     }
     if output.contains("Authentication required") {
-        return "Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確かめてください"
+        return say!("Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確かめてください")
             .into();
     }
     if let Some(rest) = output.split("Cannot use this model: ").nth(1) {
@@ -1089,15 +1092,17 @@ pub fn cli_failure(code: Option<i32>, output: &str) -> String {
             .next()
             .unwrap_or(rest)
             .trim();
-        return format!(
-            "Cursor ではモデル {model} を使えません。「設定」の「モデル」で選び直してください"
+        return say!(
+            "Cursor ではモデル {model} を使えません。「設定」の「モデル」で選び直してください",
+            model
         );
     }
     crate::fault(
-        "Cursor の CLI が失敗しました。",
-        format!(
-            "終了コード {}\n{output}",
-            code.map_or("なし".to_owned(), |c| c.to_string())
+        say!("Cursor の CLI が失敗しました。"),
+        say!(
+            "終了コード {code}\n{output}",
+            code = code.map_or(say!("なし"; "exit code").to_owned(), |c| c.to_string()),
+            output
         ),
     )
 }

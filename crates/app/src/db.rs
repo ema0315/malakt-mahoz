@@ -1,5 +1,6 @@
 use gpui_kit::*;
 use malakt_core::{lock, Store};
+use malakt_words::say;
 
 pub struct Db {
     pub store: Store,
@@ -290,7 +291,10 @@ impl Db {
         if changed {
             self.outside += 1;
             if let Err(error) = self.store.follow_holder() {
-                eprintln!("プロファイルの持ち主を読めませんでした: {error}");
+                eprintln!(
+                    "{}",
+                    say!("プロファイルの持ち主を読めませんでした: {error}", error)
+                );
             }
         }
         changed
@@ -303,7 +307,13 @@ impl Db {
     pub fn forget_held(&mut self) {
         self.clear_opened();
         if let Err(error) = self.store.forget_in_memory() {
-            eprintln!("ロックしたときに、メモリの中のデータを消せませんでした: {error}");
+            eprintln!(
+                "{}",
+                say!(
+                    "ロックしたときに、メモリの中のデータを消せませんでした: {error}",
+                    error
+                )
+            );
         }
     }
 }
@@ -375,7 +385,10 @@ pub fn unlock(cx: &mut App) {
     });
     if remote {
         if !crate::ipc::call(KEY, &Cmd::Unlock, cx) {
-            eprintln!("ロックを解除したことを、ほかのウィンドウに送れませんでした");
+            eprintln!(
+                "{}",
+                say!("ロックを解除したことを、ほかのウィンドウに送れませんでした")
+            );
         }
     } else {
         sync_open_mark(cx);
@@ -388,7 +401,10 @@ pub fn begin_verifying(cx: &mut App) -> bool {
         return false;
     }
     if db.read(cx).remote && !crate::ipc::call(KEY, &Cmd::Verifying { on: true }, cx) {
-        eprintln!("パスキーで確かめていることを、ほかのウィンドウに送れませんでした");
+        eprintln!(
+            "{}",
+            say!("パスキーで確かめていることを、ほかのウィンドウに送れませんでした")
+        );
     }
     true
 }
@@ -489,7 +505,10 @@ pub fn lock_now(cx: &mut App) {
         db.remote
     });
     if remote && !crate::ipc::call(KEY, &Cmd::Lock, cx) {
-        eprintln!("ロックしたことを、ほかのウィンドウに送れませんでした");
+        eprintln!(
+            "{}",
+            say!("ロックしたことを、ほかのウィンドウに送れませんでした")
+        );
     }
 }
 

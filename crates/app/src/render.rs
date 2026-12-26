@@ -23,7 +23,7 @@ use gpui_kit::*;
 use malakt_core::bulk::{BulkOp, ListMode};
 use malakt_core::view::{self, AssigneeFilter, DueTone, ListRow, Priority as Prio, Sort, Tab};
 use malakt_core::{Comment, DueRule, Role as Raci, Status, Task as Todo, WORKSPACE_COLORS};
-use malakt_words::say;
+use malakt_words::{mark, say};
 
 use crate::ai::ShellPlace;
 use crate::ai_view::{docked_width, PaneMode, TASKS_MIN};
@@ -6465,7 +6465,7 @@ impl MainView {
                 .child(
                     Input::new(&self.inputs.title)
                         .id("title-input")
-                        .aria_label("タイトル")
+                        .aria_label(say!("タイトル"))
                         .text_xl()
                         .bg(theme.background)
                         .border_color(theme.ring)
@@ -6534,7 +6534,7 @@ impl MainView {
                                 .icon(app_icon("refresh-cw"))
                                 .ghost()
                                 .small()
-                                .tooltip("もう一度更新する")
+                                .tooltip(say!("もう一度更新する"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.ai_session.update(cx, |s, cx| s.retry_track(&id, cx));
                                 })),
@@ -6550,7 +6550,7 @@ impl MainView {
                         .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(Spinner::new().small())
-                        .child(crate::shimmer::shimmer("AI が整えています", cx))
+                        .child(crate::shimmer::shimmer(say!("AI が整えています"), cx))
                         .test_support()
                         .into_any_element(),
                 )
@@ -6581,7 +6581,7 @@ impl MainView {
                                 .icon(app_icon("refresh-cw"))
                                 .ghost()
                                 .small()
-                                .tooltip("もう一度整える")
+                                .tooltip(say!("もう一度整える"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.ai_session.update(cx, |s, cx| s.retry_arrange(&id, cx));
                                 })),
@@ -6608,7 +6608,7 @@ impl MainView {
                             .icon(app_icon("bot"))
                             .ghost()
                             .xsmall()
-                            .tooltip("このタスクについて AI と話す")
+                            .tooltip(say!("このタスクについて AI と話す"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.chat_about_task(&id, window, cx);
                             })),
@@ -6618,7 +6618,7 @@ impl MainView {
                             .icon(app_icon("terminal"))
                             .ghost()
                             .xsmall()
-                            .tooltip("このタスクでターミナルを開く")
+                            .tooltip(say!("このタスクでターミナルを開く"))
                             .on_click(cx.listener({
                                 let id = task.id.clone();
                                 move |this, _, window, cx| {
@@ -6636,7 +6636,7 @@ impl MainView {
                                 .rounded(feel::md())
                                 .cursor_pointer()
                                 .lit(theme.muted, cx)
-                                .child(format!("AI の記録 {}", runs.len()))
+                                .child(say!("AI の記録 {n}", n = runs.len()))
                                 .child(
                                     app_icon(if open {
                                         "chevron-down"
@@ -6697,19 +6697,27 @@ impl MainView {
                         Some(malakt_core::CompleteNote::MineDone(_)) => {}
                         Some(malakt_core::CompleteNote::Mine(_)) => {
                             actions = actions.child(set(
-                                "自分の分を完了にする",
+                                say!("自分の分を完了にする"),
                                 "to-completed",
                                 Status::Completed,
                             ))
                         }
                         _ => {
-                            actions =
-                                actions.child(set("完了にする", "to-completed", Status::Completed))
+                            actions = actions.child(set(
+                                say!("完了にする"),
+                                "to-completed",
+                                Status::Completed,
+                            ))
                         }
                     }
-                    actions = actions.child(set("中止にする", "to-cancelled", Status::Cancelled));
+                    actions =
+                        actions.child(set(say!("中止にする"), "to-cancelled", Status::Cancelled));
                 } else {
-                    actions = actions.child(set("再開する", "to-reopen", Status::NeedsAction));
+                    actions = actions.child(set(
+                        say!("再開する"; "reopen"),
+                        "to-reopen",
+                        Status::NeedsAction,
+                    ));
                 }
                 let id = task.id.clone();
                 let hint = if open {
@@ -6722,7 +6730,7 @@ impl MainView {
                         button("status-with-comment")
                             .icon(app_icon("message-square-plus"))
                             .framed(cx)
-                            .tooltip("コメントを付けて状態を変更")
+                            .tooltip(say!("コメントを付けて状態を変更"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.ask_status(&id, window, cx)
                             })),
@@ -6752,7 +6760,7 @@ impl MainView {
                         .gap_2()
                         .child(feel::gloss(
                             button("desc-save")
-                                .label("保存")
+                                .label(say!("保存"))
                                 .primary()
                                 .small()
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -6760,18 +6768,19 @@ impl MainView {
                                 })),
                         ))
                         .child(feel::gloss(
-                            button("desc-cancel").label("キャンセル").small().on_click(
-                                cx.listener(|this, _, _, cx| {
+                            button("desc-cancel")
+                                .label(say!("キャンセル"))
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
                                     this.editing = None;
                                     cx.notify();
-                                }),
-                            ),
+                                })),
                         ))
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
-                                .child("Ctrl / ⌘ + Enter で保存、Esc でキャンセル"),
+                                .child(say!("Ctrl / ⌘ + Enter で保存、Esc でキャンセル")),
                         ),
                 )
         } else if task.description.is_empty() {
@@ -6781,7 +6790,7 @@ impl MainView {
                     .cursor_pointer()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("説明を追加…")
+                    .child(say!("説明を追加…"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.start_editing(Editing::Description, window, cx)
                     }))
@@ -6825,15 +6834,17 @@ impl MainView {
                         .relative()
                         .gap_1()
                         .child(feel::gloss(
-                            button("desc-edit").label("編集").ghost().xsmall().on_click(
-                                cx.listener(|this, _, window, cx| {
+                            button("desc-edit")
+                                .label(say!("編集"))
+                                .ghost()
+                                .xsmall()
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     this.start_editing(Editing::Description, window, cx)
-                                }),
-                            ),
+                                })),
                         ))
                         .child(feel::gloss(
                             button("desc-quote")
-                                .label("選択範囲にコメント")
+                                .label(say!("選択範囲にコメント"))
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -6879,13 +6890,13 @@ impl MainView {
             );
         }
 
-        let status_chips = self
-            .property("状態", cx)
-            .child(
-                div()
-                    .flex()
-                    .child(self.status_menu("p-status", &task.id, task.status, cx)),
-            );
+        let status_chips =
+            self.property(say!("状態"), cx)
+                .child(
+                    div()
+                        .flex()
+                        .child(self.status_menu("p-status", &task.id, task.status, cx)),
+                );
         let current_priority = Prio::of(task.priority);
         let prio_chips = self.value_menu(
             "p-prio",
@@ -6935,7 +6946,7 @@ impl MainView {
                     .px_1()
                     .child(Spinner::new().small())
                     .tooltip(|window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new("AI がコメントから更新中")
+                        gpui_kit::component::tooltip::Tooltip::new(say!("AI がコメントから更新中"))
                             .build(window, cx)
                     })
                     .test_support(),
@@ -6947,7 +6958,7 @@ impl MainView {
                     .icon(app_icon("undo-2"))
                     .ghost()
                     .small()
-                    .tooltip(format!("AI の更新（{tracked}）を元に戻す"))
+                    .tooltip(say!("AI の更新（{tracked}）を元に戻す", tracked))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.ai_session.update(cx, |s, cx| s.undo_track(&id, cx));
                     })),
@@ -6974,7 +6985,7 @@ impl MainView {
                     .child(
                         remove_x(
                             ("p-cat-remove", i),
-                            format!("ラベル「{c}」を外す"),
+                            say!("ラベル「{label}」を外す", label = c),
                             cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.remove_category(&value, cx)
                             }),
@@ -6988,7 +6999,7 @@ impl MainView {
         categories = categories.child(
             Input::new(&self.inputs.category)
                 .id("category-input")
-                .aria_label("ラベル")
+                .aria_label(say!("ラベル"))
                 .small()
                 .w(px(168.))
                 .max_w_full(),
@@ -7002,7 +7013,7 @@ impl MainView {
                     .child(div().text_sm().truncate().child(parent.title.clone()))
                     .children(self.read_only_mark("parent-read-only", &id, px(12.), cx))
                     .child(feel::gloss(
-                        button("parent-open").label("開く").xsmall().on_click(
+                        button("parent-open").label(say!("開く")).xsmall().on_click(
                             cx.listener(move |this, _, window, cx| {
                                 this.open_panel(&id, window, cx)
                             }),
@@ -7010,7 +7021,7 @@ impl MainView {
                     ))
                     .child(feel::gloss(
                         button("parent-clear")
-                            .label("外す")
+                            .label(say!("外す"))
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -7021,7 +7032,7 @@ impl MainView {
             None => div()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child("なし"),
+                .child(say!("なし")),
         };
 
         let workspace = {
@@ -7039,7 +7050,7 @@ impl MainView {
                     )
                     .child(feel::gloss(
                         button("move-task")
-                            .label("移動")
+                            .label(say!("移動"))
                             .xsmall()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.modal = Modal::MoveTasks(vec![id.clone()]);
@@ -7050,7 +7061,7 @@ impl MainView {
                         let task_id = task.id.clone();
                         d.child(feel::gloss(
                             button("unlink-home")
-                                .label("外す")
+                                .label(say!("外す"))
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -7068,7 +7079,7 @@ impl MainView {
                         .child(div().text_sm().child(self.workspace_name(Some(linked))))
                         .child(feel::gloss(
                             button(("unlink", ix))
-                                .label("外す")
+                                .label(say!("外す"))
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -7081,7 +7092,7 @@ impl MainView {
                 d.child(
                     row().child(feel::gloss(
                         button("link-add")
-                            .label("ほかのワークスペースと同期")
+                            .label(say!("ほかのワークスペースと同期"))
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -7133,9 +7144,9 @@ impl MainView {
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(if resolved {
-                                "レビュー（解決済み）"
+                                say!("レビュー（解決済み）")
                             } else {
-                                "レビュー"
+                                say!("レビュー")
                             })
                             .when(!open, |d| {
                                 d.child(
@@ -7148,7 +7159,11 @@ impl MainView {
                             .when(resolved, |d| {
                                 d.child(feel::gloss(
                                     button(("thread-toggle", ix))
-                                        .label(if open { "折りたたむ" } else { "開く" })
+                                        .label(if open {
+                                            say!("折りたたむ")
+                                        } else {
+                                            say!("開く")
+                                        })
                                         .ghost()
                                         .xsmall()
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -7159,9 +7174,9 @@ impl MainView {
                             .child(feel::gloss(
                                 button(("thread-resolve", ix))
                                     .label(if resolved {
-                                        "再開する"
+                                        say!("再開する"; "reopen")
                                     } else {
-                                        "解決済みにする"
+                                        say!("解決済みにする")
                                     })
                                     .ghost()
                                     .xsmall()
@@ -7185,7 +7200,7 @@ impl MainView {
                                 d.child(
                                     div()
                                         .text_xs()
-                                        .child("（説明のこの部分は書き換えられました）"),
+                                        .child(say!("（説明のこの部分は書き換えられました）")),
                                 )
                             }),
                     );
@@ -7204,7 +7219,7 @@ impl MainView {
                 thread = thread.child(replies).child(
                     row().child(feel::gloss(
                         button(("thread-reply", ix))
-                            .label("返信")
+                            .label(say!("返信"))
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -7266,7 +7281,7 @@ impl MainView {
                                     .bg(theme.foreground.opacity(0.08))
                                     .text_sm()
                                     .text_color(theme.muted_foreground)
-                                    .child(crate::shimmer::shimmer("答えを書いています", cx))
+                                    .child(crate::shimmer::shimmer(say!("答えを書いています"), cx))
                                     .test_support(),
                             ),
                     ),
@@ -7282,12 +7297,16 @@ impl MainView {
         let report_items_empty = report_items.is_empty();
 
         let composing: Option<SharedString> = match (&self.comment_mode, &self.pending_anchor) {
-            (CommentMode::Reply(_), _) => Some("スレッドに返信します".into()),
-            (CommentMode::New, Some(anchor)) => {
-                Some(format!("「{}」にレビューコメントを付けます", anchor.exact).into())
-            }
+            (CommentMode::Reply(_), _) => Some(say!("スレッドに返信します").into()),
+            (CommentMode::New, Some(anchor)) => Some(
+                say!(
+                    "「{text}」にレビューコメントを付けます",
+                    text = anchor.exact
+                )
+                .into(),
+            ),
             (CommentMode::New, None) => None,
-            (CommentMode::Report, _) => Some("完了報告を書く".into()),
+            (CommentMode::Report, _) => Some(say!("完了報告を書く").into()),
         };
         let is_new = self.comment_mode == CommentMode::New;
         let reporting = self.comment_mode == CommentMode::Report;
@@ -7368,7 +7387,7 @@ impl MainView {
                         .child(div().flex_1().min_w_0().truncate().child(text))
                         .child(feel::gloss(
                             button("comment-cancel")
-                                .label("キャンセル")
+                                .label(say!("キャンセル"))
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -7409,8 +7428,8 @@ impl MainView {
                         d.child(feel::gloss(
                             button("comment-submit")
                                 .label(match self.comment_mode {
-                                    CommentMode::Reply(_) => "返信する",
-                                    _ => "コメントする",
+                                    CommentMode::Reply(_) => say!("返信する"),
+                                    _ => say!("コメントする"),
                                 })
                                 .primary()
                                 .small()
@@ -7423,7 +7442,7 @@ impl MainView {
                     .when(is_new && self.pending_anchor.is_none(), |d| {
                         d.child(feel::gloss(
                             button("comment-review")
-                                .label("レビューとしてコメント")
+                                .label(say!("レビューとしてコメント"))
                                 .small()
                                 .disabled(comment_empty)
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -7455,7 +7474,7 @@ impl MainView {
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("Ctrl / ⌘ + Enter で送信"),
+                            .child(say!("Ctrl / ⌘ + Enter で送信")),
                     ),
             );
         let (composer_here, composer_wide) = if comment_wide {
@@ -7488,14 +7507,14 @@ impl MainView {
                     .truncate()
                     .text_sm()
                     .font_weight(FontWeight::BOLD)
-                    .child("タスクの詳細"),
+                    .child(say!("タスクの詳細")),
             )
             .child({
                 let link_task = task.id.clone();
                 feel::gloss(
                     button("copy-link")
                         .icon(app_icon("link"))
-                        .tooltip("リンクをコピー")
+                        .tooltip(say!("リンクをコピー"))
                         .framed(cx)
                         .small()
                         .on_click(
@@ -7508,7 +7527,7 @@ impl MainView {
                 feel::gloss(
                     button("ticket-open")
                         .icon(app_icon("bookmark"))
-                        .tooltip("完了チケット")
+                        .tooltip(say!("完了チケット"))
                         .framed(cx)
                         .small()
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -7520,7 +7539,7 @@ impl MainView {
             .child(feel::gloss(
                 button("close-panel")
                     .icon(app_icon("x"))
-                    .tooltip("閉じる")
+                    .tooltip(say!("閉じる"))
                     .framed(cx)
                     .small()
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -7553,7 +7572,7 @@ impl MainView {
                         .child(feel::gloss(
                             button("history")
                                 .icon(app_icon("rotate-ccw-clock"))
-                                .label("変更履歴")
+                                .label(say!("変更履歴"))
                                 .framed(cx)
                                 .small()
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -7571,9 +7590,7 @@ impl MainView {
                                     .child(app_icon("refresh-cw").small().flex_none())
                                     .child(label.clone())
                                     .tooltip(move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(format!(
-                                            "同期: {label}"
-                                        ))
+                                        gpui_kit::component::tooltip::Tooltip::new(say!("同期: {label}", label))
                                         .build(window, cx)
                                     })
                                     .test_support(),
@@ -7585,28 +7602,28 @@ impl MainView {
                     card(cx)
                         .gap_3()
                         .child(status_chips)
-                        .child(self.property("優先度", cx).child(prio_chips))
-                        .child(self.property("担当", cx).child(people))
-                        .child(self.property("開始日", cx).child(start))
-                        .child(self.property("期限", cx).child(due))
+                        .child(self.property(say!("優先度"), cx).child(prio_chips))
+                        .child(self.property(say!("担当"), cx).child(people))
+                        .child(self.property(say!("開始日"), cx).child(start))
+                        .child(self.property(say!("期限"), cx).child(due))
                         .when_some(
                             self.task_alert_menu(&task.id, task.due.as_deref(), cx),
-                            |d, menu| d.child(self.property("通知", cx).child(menu)),
+                            |d, menu| d.child(self.property(say!("通知"), cx).child(menu)),
                         )
                         .child(
-                            self.property("繰り返し", cx)
+                            self.property(say!("繰り返し"), cx)
                                 .child(self.repeat_property(detail, cx)),
                         )
                         .when_some(self.repeat_ai_property(detail, cx), |d, ai| {
-                            d.child(self.property("AI への指示", cx).child(ai))
+                            d.child(self.property(say!("AI への指示"), cx).child(ai))
                         })
-                        .child(self.property("進捗", cx).child(percent))
+                        .child(self.property(say!("進捗"), cx).child(percent))
                         .when(detail.work.0 > 0, |d| {
-                            d.child(self.property("作業時間", cx).child({
-                                let text = format!(
-                                    "{}（{} 回）",
-                                    malakt_core::pomodoro::duration_label(detail.work.1),
-                                    detail.work.0
+                            d.child(self.property(say!("作業時間"), cx).child({
+                                let text = say!(
+                                    "{time}（{n} 回）",
+                                    time = malakt_core::pomodoro::duration_label(detail.work.1),
+                                    n = detail.work.0
                                 );
                                 div()
                                     .id("work-total")
@@ -7616,7 +7633,7 @@ impl MainView {
                                     .test_support()
                             }))
                         })
-                        .child(self.property("予想工数", cx).child(self.estimate_trigger(
+                        .child(self.property(say!("予想工数"), cx).child(self.estimate_trigger(
                             "estimate-value",
                             crate::estimate_pick::EstimateTarget {
                                 id: task.id.clone(),
@@ -7625,15 +7642,15 @@ impl MainView {
                             cx,
                         )))
                         .child(
-                            self.property("所要時間", cx)
+                            self.property(say!("所要時間"), cx)
                                 .child(self.elapsed_property(task, cx)),
                         )
-                        .child(self.property("ラベル", cx).child(categories))
-                        .child(self.property("親タスク", cx).child(parent))
-                        .child(self.property("ワークスペース", cx).child(workspace))
+                        .child(self.property(say!("ラベル"), cx).child(categories))
+                        .child(self.property(say!("親タスク"), cx).child(parent))
+                        .child(self.property(say!("ワークスペース"), cx).child(workspace))
                         .when_some(task.completed_at, |d, at| {
                             d.child(
-                                self.property("完了日時", cx)
+                                self.property(say!("完了日時"), cx)
                                     .child(div().text_sm().child(view::format_datetime(at))),
                             )
                         }),
@@ -7647,7 +7664,7 @@ impl MainView {
                             .p_2()
                             .rounded(feel::md())
                             .bg(theme.secondary)
-                            .child(section_title("ピン留め"))
+                            .child(section_title(say!("ピン留め")))
                             .children(pinned.iter().enumerate().map(|(i, c)| {
                                 div().text_sm().child(
                                     shows_images(
@@ -7675,7 +7692,7 @@ impl MainView {
                             .rounded(feel::md())
                             .border_1()
                             .border_color(theme.border)
-                            .child(section_title("完了報告"))
+                            .child(section_title(say!("完了報告")))
                             .children(report_items),
                     )
                 })
@@ -7690,14 +7707,14 @@ impl MainView {
                                 .rounded(feel::md())
                                 .border_1()
                                 .border_color(theme.border)
-                                .child(section_title("完了報告はまだありません"))
+                                .child(section_title(say!("完了報告はまだありません")))
                                 .child(div().text_sm().text_color(theme.muted_foreground).child(
-                                    "成果物やエビデンス（スクショ・ファイル）を書いておくと、ここに固定されます。",
+                                    say!("成果物やエビデンス（スクショ・ファイル）を書いておくと、ここに固定されます。"),
                                 ))
                                 .child(row().child(feel::gloss(
                                     button("report-write")
                                         .icon(app_icon("pen"))
-                                        .label("完了報告を書く")
+                                        .label(say!("完了報告を書く"))
                                         .framed(cx)
                                         .small()
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -7708,7 +7725,7 @@ impl MainView {
                         )
                     },
                 )
-                .child(card(cx).child(section_title("説明")).children(description_here))
+                .child(card(cx).child(section_title(say!("説明"))).children(description_here))
                 .children(self.plugin_fields(cx).into_iter().enumerate().map(
                     |(ix, (title, body))| {
                         let shown = match body {
@@ -7741,11 +7758,11 @@ impl MainView {
                 ))
                 .child(
                     card(cx)
-                        .child(row().gap_2().child(section_title("サブタスク")).when(
+                        .child(row().gap_2().child(section_title(say!("サブタスク"))).when(
                             !detail.subtasks.is_empty(),
                             |d| {
                                 d.child(div().text_xs().text_color(theme.muted_foreground).child(
-                                    format!("（{done}/{} 件が完了）", detail.subtasks.len()),
+                                    say!("（{done}/{all} 件が完了）", done, all = detail.subtasks.len()),
                                 ))
                             },
                         ))
@@ -7753,21 +7770,21 @@ impl MainView {
                         .child(
                             Input::new(&self.inputs.subtask)
                                 .id("subtask-input")
-                                .aria_label("サブタスクを追加")
+                                .aria_label(say!("サブタスクを追加"))
                                 .small(),
                         ),
                 )
                 .child(card(cx).child(self.render_attachments(detail, cx)))
                 .child(
                     card(cx)
-                        .child(row().gap_2().child(section_title("コメント")).when(
+                        .child(row().gap_2().child(section_title(say!("コメント"))).when(
                             unresolved > 0,
                             |d| {
                                 d.child(
                                     div()
                                         .text_xs()
                                         .text_color(theme.muted_foreground)
-                                        .child(format!("（未解決のレビュー {unresolved} 件）")),
+                                        .child(say!("（未解決のレビュー {n} 件）", n = unresolved)),
                                 )
                             },
                         ))
@@ -7775,10 +7792,10 @@ impl MainView {
                         .children(composer_here),
                 )
                 .child(
-                    card(cx).child(section_title("削除")).child(
+                    card(cx).child(section_title(say!("削除"))).child(
                         row().child(feel::gloss(
                             button("delete-task")
-                                .label("このタスクを削除")
+                                .label(say!("このタスクを削除"))
                                 .danger_framed(cx)
                                 .small()
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -8035,7 +8052,7 @@ impl MainView {
                             .child(feel::gloss(
                                 button("dialog-close")
                                     .icon(app_icon("x"))
-                                    .tooltip("閉じる")
+                                    .tooltip(say!("閉じる"))
                                     .ghost()
                                     .small()
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -8069,12 +8086,12 @@ impl MainView {
                     .map(|w| self.root_of(w).to_owned())
                     .collect();
                 let label: SharedString = match current.as_slice() {
-                    [] => "すべてのワークスペース".into(),
+                    [] => say!("すべてのワークスペース").into(),
                     [one] => self.workspace_name(Some(one)),
-                    many => format!(
-                        "{} ほか {}",
-                        self.workspace_name(Some(&many[0])),
-                        many.len() - 1
+                    many => say!(
+                        "{name} ほか {n}",
+                        name = self.workspace_name(Some(&many[0])),
+                        n = many.len() - 1
                     )
                     .into(),
                 };
@@ -8097,7 +8114,7 @@ impl MainView {
                     .child(
                         Input::new(&self.inputs.name)
                             .id("person-input")
-                            .aria_label("名前")
+                            .aria_label(say!("名前"))
                             .text_base()
                             .bg(theme.background)
                             .border_color(theme.ring)
@@ -8131,12 +8148,17 @@ impl MainView {
                     .gap_2()
                     .child(name)
                     .when(p.is_self, |d| {
-                        d.child(div().text_xs().text_color(theme.primary).child("自分"))
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.primary)
+                                .child(say!("自分")),
+                        )
                     })
                     .children(scope)
                     .child(feel::gloss(
                         button(("del-person", ix))
-                            .label("削除")
+                            .label(say!("削除"))
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -8150,7 +8172,7 @@ impl MainView {
                 button("person-add")
                     .icon(app_icon("plus"))
                     .framed(cx)
-                    .label("担当者を追加")
+                    .label(say!("担当者を追加"))
                     .on_click(cx.listener(|this, _, window, cx| this.add_person(window, cx))),
             )),
         );
@@ -8213,7 +8235,7 @@ impl MainView {
     fn settings_search(&self) -> Input {
         Input::new(&self.inputs.customize_search)
             .id("customize-search")
-            .aria_label("設定を検索")
+            .aria_label(say!("設定を検索"))
             .prefix(app_icon("search").small())
             .cleanable(true)
     }
@@ -8417,7 +8439,7 @@ impl MainView {
                         .px_1()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child("見つかりません。"),
+                        .child(say!("見つかりません。")),
                 )
                 .test_support()
                 .into_any_element();
@@ -8562,7 +8584,7 @@ impl MainView {
                 id,
                 APPEARANCE_WIDTH,
                 Some(APPEARANCE_HEIGHT),
-                "設定",
+                say!("設定"),
                 body,
                 cx,
             )
@@ -8571,28 +8593,36 @@ impl MainView {
             None | Some(SubModal::Skills | SubModal::Routines | SubModal::Schedules) => {
                 return sized("dialog", body, cx)
             }
-            Some(SubModal::AppIcon) => ("アイコン", px(520.), self.app_icon_picker(cx)),
-            Some(SubModal::Font) => ("フォント", px(440.), self.font_picker(false, cx)),
-            Some(SubModal::MonoFont) => ("等幅フォント", px(440.), self.font_picker(true, cx)),
-            Some(SubModal::Scene) => ("背景の画像", px(680.), self.scene_picker(cx)),
+            Some(SubModal::AppIcon) => (say!("アイコン"), px(520.), self.app_icon_picker(cx)),
+            Some(SubModal::Font) => (say!("フォント"), px(440.), self.font_picker(false, cx)),
+            Some(SubModal::MonoFont) => {
+                (say!("等幅フォント"), px(440.), self.font_picker(true, cx))
+            }
+            Some(SubModal::Scene) => (say!("背景の画像"), px(680.), self.scene_picker(cx)),
             Some(SubModal::AddAccount) => {
                 let (title, over) = self
                     .caldav_settings
                     .update(cx, |s, cx| (s.add_title(), s.add_dialog(cx)));
                 (title, px(440.), over)
             }
-            Some(SubModal::DonePeople) => ("知らせる担当者", px(400.), self.done_picker(true, cx)),
+            Some(SubModal::DonePeople) => {
+                (say!("知らせる担当者"), px(400.), self.done_picker(true, cx))
+            }
             Some(SubModal::DoneWorkspaces) => (
-                "知らせるワークスペース",
+                say!("知らせるワークスペース"),
                 px(400.),
                 self.done_picker(false, cx),
             ),
-            Some(SubModal::TaskWorkspace) => {
-                ("ワークスペース", px(400.), self.workspace_pick(false, cx))
-            }
-            Some(SubModal::WorkspaceSettingsPick) => {
-                ("基準日と既定値", px(400.), self.workspace_pick(true, cx))
-            }
+            Some(SubModal::TaskWorkspace) => (
+                say!("ワークスペース"),
+                px(400.),
+                self.workspace_pick(false, cx),
+            ),
+            Some(SubModal::WorkspaceSettingsPick) => (
+                say!("基準日と既定値"),
+                px(400.),
+                self.workspace_pick(true, cx),
+            ),
             Some(SubModal::PluginSettings) => {
                 let (title, inner) = self.plugin_settings_dialog(cx);
                 let over = self.dialog_as("dialog", px(440.), title, inner, cx);
@@ -8620,7 +8650,7 @@ impl MainView {
                         div()
                             .text_sm()
                             .text_color(cx.theme().muted_foreground)
-                            .child("アプリ内ブラウザのログインの情報とキャッシュを消します。サイトからはログアウトします。"),
+                            .child(say!("アプリ内ブラウザのログインの情報とキャッシュを消します。サイトからはログアウトします。")),
                     )
                     .child(
                         row()
@@ -8628,7 +8658,7 @@ impl MainView {
                             .justify_end()
                             .child(feel::gloss(
                                 button("browser-clear-cancel")
-                                    .label("キャンセル")
+                                    .label(say!("キャンセル"))
                                     .ghost()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.sub_modal = None;
@@ -8637,14 +8667,14 @@ impl MainView {
                             ))
                             .child(feel::gloss(
                                 button("browser-clear-confirm")
-                                    .label("消す")
+                                    .label(say!("消す"))
                                     .danger()
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.clear_browser_data(cx)),
                                     ),
                             )),
                     );
-                ("ブラウザのデータを消す", px(440.), body)
+                (say!("ブラウザのデータを消す"), px(440.), body)
             }
             Some(SubModal::RemoveAccount) => {
                 let (title, question) = self.caldav_settings.read(cx).remove_question();
@@ -8662,7 +8692,7 @@ impl MainView {
                             .justify_end()
                             .child(feel::gloss(
                                 button("account-remove-no")
-                                    .label("いいえ")
+                                    .label(say!("いいえ"))
                                     .ghost()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.sub_modal = None;
@@ -8671,7 +8701,7 @@ impl MainView {
                             ))
                             .child(feel::gloss(
                                 button("account-remove-yes")
-                                    .label("はい")
+                                    .label(say!("はい"))
                                     .danger()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.sub_modal = None;
@@ -8820,7 +8850,7 @@ impl MainView {
             .when(cards, |d| {
                 d.bg(theme.transparent).border_color(theme.transparent)
             })
-            .child(div().text_xs().child("すべてのタスク"))
+            .child(div().text_xs().child(say!("すべてのタスク")))
             .child(rows);
         let detail = panel()
             .w(px(66.))
@@ -8891,7 +8921,7 @@ impl MainView {
                 div()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child("プレビュー"),
+                    .child(say!("プレビュー")),
             )
             .child(frame)
             .test_support()
@@ -8914,7 +8944,18 @@ impl MainView {
 
     fn customize_settings(&self, cx: &App) -> Vec<Setting> {
         use crate::state::CustomizeSection as Section;
-        let mut themes = String::from("プリセット 見本 保存");
+        let list = |items: &[&str]| {
+            let mut words: Vec<String> = Vec::new();
+            for item in items {
+                words.push((*item).to_owned());
+                let told = malakt_words::tell(item);
+                if told != *item {
+                    words.push(told.to_owned());
+                }
+            }
+            words.join(" ")
+        };
+        let mut themes = list(&[mark!("プリセット"), mark!("見本"), mark!("保存")]);
         for preset in crate::theme::Preset::recommended_with(&self.fonts)
             .iter()
             .chain(&self.own_presets)
@@ -8922,64 +8963,85 @@ impl MainView {
             themes.push(' ');
             themes.push_str(&preset.name);
         }
-        let mut layouts = String::from("並べ方 一覧 詳細 チャット");
+        let mut layouts = list(&[
+            mark!("並べ方"),
+            mark!("一覧"),
+            mark!("詳細"),
+            mark!("チャット"),
+        ]);
         for layout in crate::theme::Layout::PATTERNS {
             layouts.push(' ');
             layouts.push_str(layout.name);
         }
-        let list = |items: &[&str]| items.join(" ");
         let mut all = vec![
-            Setting::new(Section::Theme, SettingKey::Themes, "テーマ", None, themes),
+            Setting::new(
+                Section::Theme,
+                SettingKey::Themes,
+                say!("テーマ"),
+                None,
+                themes,
+            ),
             Setting::new(
                 Section::Layout,
                 SettingKey::Layouts,
-                "レイアウト",
+                say!("レイアウト"),
                 None,
                 layouts,
             ),
             Setting::new(
                 Section::Backdrop,
                 SettingKey::Scene,
-                "背景の画像",
+                say!("背景の画像"),
                 None,
-                list(&["壁紙", "ガラス", "青い空", "森", "夕暮れ"]),
+                list(&[
+                    mark!("壁紙"),
+                    mark!("ガラス"),
+                    mark!("青い空"),
+                    mark!("森"),
+                    mark!("夕暮れ"),
+                ]),
             ),
         ];
         if crate::theme::scene(cx) != crate::theme::Scene::None {
             all.push(Setting::new(
                 Section::Backdrop,
                 SettingKey::Clear,
-                "透明度",
-                Some("画像の上の面の透け方"),
-                list(&["ガラス", "透明"]),
+                say!("透明度"),
+                Some(say!("画像の上の面の透け方")),
+                list(&[mark!("ガラス"), mark!("透明")]),
             ));
             all.push(Setting::new(
                 Section::Backdrop,
                 SettingKey::Blur,
-                "ぼかし",
-                Some("背景の画像のぼかし"),
-                list(&["ガラス"]),
+                say!("ぼかし"),
+                Some(say!("背景の画像のぼかし")),
+                list(&[mark!("ガラス")]),
             ));
         }
         all.push(Setting::new(
             Section::Look,
             SettingKey::Font,
-            "フォント",
+            say!("フォント"),
             None,
-            list(&["書体", "文字", "優先順", "フォールバック"]),
+            list(&[
+                mark!("書体"),
+                mark!("文字"),
+                mark!("優先順"),
+                mark!("フォールバック"),
+            ]),
         ));
         all.push(Setting::new(
             Section::Look,
             SettingKey::MonoFont,
-            "等幅フォント",
-            Some("ターミナルとコード"),
+            say!("等幅フォント"),
+            Some(say!("ターミナルとコード")),
             list(&[
-                "書体",
-                "ターミナル",
-                "コード",
+                mark!("書体"),
+                mark!("ターミナル"),
+                mark!("コード"),
                 "Nerd Font",
-                "優先順",
-                "フォールバック",
+                mark!("優先順"),
+                mark!("フォールバック"),
             ]),
         ));
         for slot in crate::theme::Slot::ALL {
@@ -8988,44 +9050,50 @@ impl MainView {
                 SettingKey::Color(slot),
                 slot.label(),
                 None,
-                list(&["色", "カラー"]),
+                list(&[mark!("色"), mark!("カラー")]),
             ));
         }
         all.extend([
             Setting::new(
                 Section::Display,
                 SettingKey::TextZoom,
-                "文字の大きさ",
+                say!("文字の大きさ"),
                 Some(crate::shortcuts::TEXT_KEYS),
-                list(&["文字", "大きさ", "拡大", "縮小", "ズーム"]),
+                list(&[
+                    mark!("文字"),
+                    mark!("大きさ"),
+                    mark!("拡大"),
+                    mark!("縮小"),
+                    mark!("ズーム"),
+                ]),
             ),
             Setting::new(
                 Section::Display,
                 SettingKey::Density,
-                "密度",
-                Some("一覧の行の間隔"),
+                say!("密度"),
+                Some(say!("一覧の行の間隔")),
                 crate::theme::Density::ALL.map(|d| d.label()).join(" "),
             ),
             Setting::new(
                 Section::Display,
                 SettingKey::Feel,
-                "ホバー",
-                Some("乗せたとき・押したときの見え方"),
+                say!("ホバー"),
+                Some(say!("乗せたとき・押したときの見え方")),
                 crate::theme::Feel::ALL.map(|f| f.label()).join(" "),
             ),
             Setting::new(
                 Section::Display,
                 SettingKey::Cards,
-                "カードで表示",
-                Some("タスクの一覧"),
-                list(&["カード"]),
+                say!("カードで表示"),
+                Some(say!("タスクの一覧")),
+                list(&[mark!("カード")]),
             ),
             Setting::new(
                 Section::Display,
                 SettingKey::Float,
-                "パネルを浮かせる",
-                Some("パネルを角丸のカードにする"),
-                list(&["カード", "パネル"]),
+                say!("パネルを浮かせる"),
+                Some(say!("パネルを角丸のカードにする")),
+                list(&[mark!("カード"), mark!("パネル")]),
             ),
         ]);
         all.extend(crate::app_look_view::settings(list, cx));
@@ -9055,73 +9123,73 @@ impl MainView {
         all.push(Setting::new(
             Section::Lock,
             SettingKey::LockOn,
-            "ロック",
+            say!("ロック"),
             None,
-            list(&["パスキー", "Windows Hello", "Touch ID"]),
+            list(&[mark!("パスキー"), "Windows Hello", "Touch ID"]),
         ));
         let locked = self.lock_enabled(cx);
         if locked {
             all.push(Setting::new(
                 Section::Lock,
                 SettingKey::AutoLock,
-                "自動でロック",
-                Some("操作がないままこの時間がたつとロックする"),
-                list(&["時間"]),
+                say!("自動でロック"),
+                Some(say!("操作がないままこの時間がたつとロックする")),
+                list(&[mark!("時間")]),
             ));
             all.push(Setting::new(
                 Section::Lock,
                 SettingKey::LockNow,
-                "今すぐロック",
+                say!("今すぐロック"),
                 Some(crate::shortcuts::LOCK_KEY),
-                list(&["ロック"]),
+                list(&[mark!("ロック")]),
             ));
         }
         all.extend([Setting::new(
             Section::AccessKeys,
             SettingKey::McpKeys,
-            "アクセスキー",
+            say!("アクセスキー"),
             None,
             list(&[
                 "MCP",
-                "キー",
-                "トークン",
-                "エージェント",
+                mark!("キー"),
+                mark!("トークン"),
+                mark!("エージェント"),
                 "Claude Code",
                 "Cursor",
                 "Codex",
-                "期限",
-                "時間帯",
-                "セキュリティ",
+                mark!("期限"),
+                mark!("時間帯"),
+                mark!("セキュリティ"),
             ]),
         )]);
         all.extend([
             Setting::new(
                 Section::McpConnection,
                 SettingKey::McpKeyless,
-                "キーなしの接続",
+                say!("キーなしの接続"),
                 None,
                 list(&[
                     "MCP",
-                    "アクセスキー",
-                    "エージェント",
+                    mark!("アクセスキー"),
+                    mark!("エージェント"),
                     "Claude Code",
-                    "ロック",
-                    "時間帯",
-                    "セキュリティ",
+                    mark!("ロック"),
+                    mark!("時間帯"),
+                    mark!("セキュリティ"),
                 ]),
             ),
             Setting::new(
                 Section::McpConnection,
                 SettingKey::McpHttp,
-                "HTTP 接続",
-                Some("この PC のみ"),
+                say!("HTTP 接続"),
+                Some(say!("この PC のみ")),
                 list(&[
                     "MCP",
                     "HTTP",
-                    "ポート",
+                    mark!("ポート"),
                     "URL",
-                    "自動",
-                    "固定",
+                    mark!("自動"),
+                    mark!("固定"),
                     "Streamable HTTP",
                     "Claude Code",
                 ]),
@@ -9131,30 +9199,47 @@ impl MainView {
             Setting::new(
                 Section::Notices,
                 SettingKey::AlertTimed,
-                "時刻つきの期限",
+                say!("時刻つきの期限"),
                 None,
-                list(&["期限", "通知", "リマインダー", "分前", "時間前"]),
+                list(&[
+                    mark!("期限"),
+                    mark!("通知"),
+                    mark!("リマインダー"),
+                    mark!("分前"),
+                    mark!("時間前"),
+                ]),
             ),
             Setting::new(
                 Section::Notices,
                 SettingKey::AlertDate,
-                "日付だけの期限",
+                say!("日付だけの期限"),
                 None,
-                list(&["期限", "通知", "リマインダー", "当日", "前日"]),
+                list(&[
+                    mark!("期限"),
+                    mark!("通知"),
+                    mark!("リマインダー"),
+                    mark!("当日"),
+                    mark!("前日"),
+                ]),
             ),
             Setting::new(
                 Section::Notices,
                 SettingKey::AlertHour,
-                "日付だけの期限の時刻",
+                say!("日付だけの期限の時刻"),
                 None,
-                list(&["期限", "通知", "時刻"]),
+                list(&[mark!("期限"), mark!("通知"), mark!("時刻")]),
             ),
             Setting::new(
                 Section::DoneNotices,
                 SettingKey::DoneOn,
-                "完了を知らせる",
+                say!("完了を知らせる"),
                 None,
-                list(&["完了", "通知", "担当者", "完了チケット"]),
+                list(&[
+                    mark!("完了"),
+                    mark!("通知"),
+                    mark!("担当者"),
+                    mark!("完了チケット"),
+                ]),
             ),
         ]);
         if self.done_notices(cx).enabled {
@@ -9162,30 +9247,39 @@ impl MainView {
                 Setting::new(
                     Section::DoneNotices,
                     SettingKey::DoneWhen,
-                    "知らせるとき",
+                    say!("知らせるとき"),
                     None,
-                    list(&["完了", "通知", "1 人ずつ"]),
+                    list(&[mark!("完了"), mark!("通知"), mark!("1 人ずつ")]),
                 ),
                 Setting::new(
                     Section::DoneNotices,
                     SettingKey::DoneRoles,
-                    "完了にした人の役",
+                    say!("完了にした人の役"),
                     None,
-                    list(&["完了", "通知", "役", "RACI", "R", "A", "C", "I"]),
+                    list(&[
+                        mark!("完了"),
+                        mark!("通知"),
+                        mark!("役"),
+                        "RACI",
+                        "R",
+                        "A",
+                        "C",
+                        "I",
+                    ]),
                 ),
                 Setting::new(
                     Section::DoneNotices,
                     SettingKey::DonePeople,
-                    "知らせる担当者",
+                    say!("知らせる担当者"),
                     None,
-                    list(&["完了", "通知", "担当者", "人"]),
+                    list(&[mark!("完了"), mark!("通知"), mark!("担当者"), mark!("人")]),
                 ),
                 Setting::new(
                     Section::DoneNotices,
                     SettingKey::DoneWorkspaces,
-                    "知らせるワークスペース",
+                    say!("知らせるワークスペース"),
                     None,
-                    list(&["完了", "通知", "ワークスペース"]),
+                    list(&[mark!("完了"), mark!("通知"), mark!("ワークスペース")]),
                 ),
             ]);
         }
@@ -9197,58 +9291,68 @@ impl MainView {
                 SettingKey::Reminders,
                 name,
                 None,
-                list(&["リマインダー", "期限", "通知"]),
+                list(&[mark!("リマインダー"), mark!("期限"), mark!("通知")]),
             ));
         }
         if locked {
             all.push(Setting::new(
                 Section::Lock,
                 SettingKey::LockedNotices,
-                "ロック中の通知",
+                say!("ロック中の通知"),
                 None,
-                list(&["ロック", "通知"]),
+                list(&[mark!("ロック"), mark!("通知")]),
             ));
         }
         if crate::autostart::available(cx) {
             all.push(Setting::new(
                 Section::Startup,
                 SettingKey::Autostart,
-                "ログインしたときに起動",
+                say!("ログインしたときに起動"),
                 None,
-                list(&["スタートアップ", "自動起動", "起動", "ログイン"]),
+                list(&[
+                    mark!("スタートアップ"),
+                    mark!("自動起動"),
+                    mark!("起動"),
+                    mark!("ログイン"),
+                ]),
             ));
         }
         if crate::update::menu_label(cx).is_some() {
             all.push(Setting::new(
                 Section::Update,
                 SettingKey::AutoUpdate,
-                "自動アップデート",
-                Some("ウィンドウを閉じたときに新しい版にする"),
-                list(&["更新", "バージョン"]),
+                say!("自動アップデート"),
+                Some(say!("ウィンドウを閉じたときに新しい版にする")),
+                list(&[mark!("更新"), mark!("バージョン")]),
             ));
         }
-        let mut people = String::from("人 名前 追加 削除 自分 ワークスペース");
+        let mut people = list(&[
+            mark!("人"),
+            mark!("名前"),
+            mark!("追加"),
+            mark!("削除"),
+            mark!("自分"),
+            mark!("ワークスペース"),
+        ]);
         for person in &self.people {
             people.push(' ');
             people.push_str(&person.name);
         }
-        let keys = format!(
-            "キー ショートカット 一覧{}",
-            crate::keys_help::search_words()
-        );
+        let keys = list(&[mark!("キー"), mark!("ショートカット"), mark!("一覧")])
+            + &crate::keys_help::search_words();
         all.extend([
-            Setting::new(Section::People, SettingKey::People, "担当者", None, people),
+            Setting::new(Section::People, SettingKey::People, say!("担当者"), None, people),
             Setting::new(
                 Section::Sync,
                 SettingKey::CalDav,
-                "連携",
+                say!("連携"),
                 None,
                 list(&[
-                    "同期",
-                    "端末間同期", "スマホ", "ペアリング", "照合コード",
-                    "連携",
-                    "取り込み",
-                    "インポート",
+                    mark!("同期"),
+                    mark!("端末間同期"), mark!("スマホ"), mark!("ペアリング"), mark!("照合コード"),
+                    mark!("連携"),
+                    mark!("取り込み"),
+                    mark!("インポート"),
                     "Notion",
                     "Redmine",
                     "Backlog",
@@ -9256,27 +9360,27 @@ impl MainView {
                     "Slack",
                     "CSV",
                     "CalDAV",
-                    "サーバー",
-                    "カレンダー",
+                    mark!("サーバー"),
+                    mark!("カレンダー"),
                     "Fastmail",
                     "Nextcloud",
-                    "リマインダー",
-                    "アカウント",
+                    mark!("リマインダー"),
+                    mark!("アカウント"),
                 ]),
             ),
             Setting::new(
                 Section::Remote,
                 SettingKey::PhoneAccess,
-                "デバイス間同期",
+                say!("デバイス間同期"),
                 None,
                 list(&[
-                    "リモート",
+                    mark!("リモート"),
                     "Tailscale",
                     "QR",
-                    "登録",
-                    "許可",
-                    "端末",
-                    "ターミナル",
+                    mark!("登録"),
+                    mark!("許可"),
+                    mark!("端末"),
+                    mark!("ターミナル"),
                     "bot",
                     "iPhone",
                     "Android",
@@ -9285,104 +9389,104 @@ impl MainView {
             Setting::new(
                 Section::Keys,
                 SettingKey::Keys,
-                "キー操作の一覧",
+                say!("キー操作の一覧"),
                 Some(crate::shortcuts::KEYS_KEY),
                 keys,
             ),
             Setting::new(
                 Section::Keys,
                 SettingKey::PaneKeys,
-                "ペインのキー",
-                Some("Ctrl+B のあとに押すキー"),
-                list(&["ペイン", "herdr", "tmux", "Ctrl+B"]),
+                say!("ペインのキー"),
+                Some(say!("Ctrl+B のあとに押すキー")),
+                list(&[mark!("ペイン"), "herdr", "tmux", "Ctrl+B"]),
             ),
             Setting::new(
                 Section::Window,
                 SettingKey::NewWindow,
-                "新しいウィンドウ",
+                say!("新しいウィンドウ"),
                 Some(crate::shortcuts::NEW_WINDOW_KEY),
-                list(&["ウィンドウ", "開く"]),
+                list(&[mark!("ウィンドウ"), mark!("開く")]),
             ),
             Setting::new(
                 Section::Window,
                 SettingKey::Pomodoro,
-                "ポモドーロ",
+                say!("ポモドーロ"),
                 None,
-                list(&["ウィンドウ", "タイマー", "作業時間", "休憩", "音楽"]),
+                list(&[mark!("ウィンドウ"), mark!("タイマー"), mark!("作業時間"), mark!("休憩"), mark!("音楽")]),
             ),
             Setting::new(
                 Section::Window,
                 SettingKey::Timer,
-                "タイマー",
+                say!("タイマー"),
                 None,
                 list(&[
-                    "ウィンドウ",
-                    "カウントダウン",
-                    "ストップウォッチ",
-                    "アラーム",
+                    mark!("ウィンドウ"),
+                    mark!("カウントダウン"),
+                    mark!("ストップウォッチ"),
+                    mark!("アラーム"),
                 ]),
             ),
             Setting::new(
                 Section::Plugins,
                 SettingKey::Plugins,
-                "プラグイン",
+                say!("プラグイン"),
                 None,
-                list(&["拡張", "拡張機能", "プラグイン", "WASM", "有効", "無効"]),
+                list(&[mark!("拡張"), mark!("拡張機能"), mark!("プラグイン"), "WASM", mark!("有効"), mark!("無効")]),
             ),
             Setting::new(
                 Section::Plugins,
                 SettingKey::PluginFolders,
-                "フォルダー",
+                say!("フォルダー"),
                 None,
-                list(&["プラグイン", "フォルダー", "場所", malakt_plugins::ENV_DIRS]),
+                list(&[mark!("プラグイン"), mark!("フォルダー"), mark!("場所"), malakt_plugins::ENV_DIRS]),
             ),
             Setting::new(
                 Section::Data,
                 SettingKey::Export,
-                "エクスポート",
-                Some("すべてのワークスペースをファイルに書き出す"),
-                list(&["書き出し", "バックアップ", "保存"]),
+                say!("エクスポート"),
+                Some(say!("すべてのワークスペースをファイルに書き出す")),
+                list(&[mark!("書き出し"), mark!("バックアップ"), mark!("保存")]),
             ),
             Setting::new(
                 Section::Data,
                 SettingKey::Import,
-                "インポート",
-                Some("書き出したファイルを読み込む"),
-                list(&["読み込み", "復元"]),
+                say!("インポート"),
+                Some(say!("書き出したファイルを読み込む")),
+                list(&[mark!("読み込み"), mark!("復元")]),
             ),
             Setting::new(
                 Section::Browser,
                 SettingKey::Download(crate::download_settings::DownloadRow::Folder),
-                "ダウンロードの保存先",
-                Some("アプリ内ブラウザのダウンロードと PDF の保存先"),
-                list(&["ダウンロード", "保存先", "フォルダー", "PDF"]),
+                say!("ダウンロードの保存先"),
+                Some(say!("アプリ内ブラウザのダウンロードと PDF の保存先")),
+                list(&[mark!("ダウンロード"), mark!("保存先"), mark!("フォルダー"), "PDF"]),
             ),
             Setting::new(
                 Section::Browser,
                 SettingKey::Download(crate::download_settings::DownloadRow::Ask),
-                "保存先を毎回確認する",
+                say!("保存先を毎回確認する"),
                 None,
-                list(&["ダウンロード", "保存先", "確認", "名前を付けて保存", "PDF"]),
+                list(&[mark!("ダウンロード"), mark!("保存先"), mark!("確認"), mark!("名前を付けて保存"), "PDF"]),
             ),
             Setting::new(
                 Section::Browser,
                 SettingKey::Download(crate::download_settings::DownloadRow::Subfolder),
-                "日付のフォルダ",
-                Some("保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）"),
-                list(&["ダウンロード", "日付", "フォルダー", "形式", "yyyy-mm-dd", "PDF"]),
+                say!("日付のフォルダ"),
+                Some(say!("保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）")),
+                list(&[mark!("ダウンロード"), mark!("日付"), mark!("フォルダー"), mark!("形式"), "yyyy-mm-dd", "PDF"]),
             ),
             Setting::new(
                 Section::Browser,
                 SettingKey::BrowserData,
-                "ブラウザのデータ",
-                Some("アプリ内ブラウザのログインの情報とキャッシュ"),
+                say!("ブラウザのデータ"),
+                Some(say!("アプリ内ブラウザのログインの情報とキャッシュ")),
                 list(&[
-                    "ブラウザ",
+                    mark!("ブラウザ"),
                     "Cookie",
-                    "キャッシュ",
-                    "ログイン",
-                    "使用量",
-                    "容量",
+                    mark!("キャッシュ"),
+                    mark!("ログイン"),
+                    mark!("使用量"),
+                    mark!("容量"),
                 ]),
             ),
         ]);
@@ -9461,7 +9565,7 @@ impl MainView {
                 let open = feel::gloss(
                     button("keys-open")
                         .icon(app_icon("keyboard"))
-                        .label("開く")
+                        .label(say!("開く"))
                         .outline()
                         .small()
                         .on_click(cx.listener(|this, _, window, cx| this.open_keys(window, cx))),
@@ -9549,7 +9653,7 @@ impl MainView {
                 .icon(app_icon("rotate-ccw"))
                 .ghost()
                 .small()
-                .tooltip("標準に戻す")
+                .tooltip(say!("標準に戻す"))
                 .when(!shown, |b| b.invisible().disabled(true))
         };
         let opener = |id: &'static str, text: String, cx: &mut Context<Self>| {
@@ -9603,7 +9707,7 @@ impl MainView {
                 SettingKey::LockNow => feel::gloss(
                     button("lock-now")
                         .icon(app_icon("lock"))
-                        .label("ロック")
+                        .label(say!("ロック"))
                         .outline()
                         .small()
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -9615,7 +9719,7 @@ impl MainView {
                 SettingKey::NewWindow => feel::gloss(
                     button("new-window")
                         .icon(app_icon("app-window"))
-                        .label("開く")
+                        .label(say!("開く"))
                         .outline()
                         .small()
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(NewWindow), cx)),
@@ -9624,7 +9728,7 @@ impl MainView {
                 SettingKey::Pomodoro => feel::gloss(
                     button("open-pomodoro")
                         .icon(app_icon("timer"))
-                        .label("開く")
+                        .label(say!("開く"))
                         .outline()
                         .small()
                         .on_click(|_, window, cx| {
@@ -9635,7 +9739,7 @@ impl MainView {
                 SettingKey::Timer => feel::gloss(
                     button("open-timer")
                         .icon(app_icon("alarm-clock"))
-                        .label("開く")
+                        .label(say!("開く"))
                         .outline()
                         .small()
                         .on_click(|_, window, cx| {
@@ -9700,12 +9804,12 @@ impl MainView {
                 }
                 SettingKey::Clear => row()
                     .gap_1()
-                    .child(slider("clear-slider", &self.clear_slider, "透明度"))
+                    .child(slider("clear-slider", &self.clear_slider, say!("透明度")))
                     .child(reset("clear-reset", false).placeholder())
                     .into_any_element(),
                 SettingKey::Blur => row()
                     .gap_1()
-                    .child(slider("blur-slider", &self.blur_slider, "ぼかし"))
+                    .child(slider("blur-slider", &self.blur_slider, say!("ぼかし")))
                     .child(reset("blur-reset", false).placeholder())
                     .into_any_element(),
                 SettingKey::Font | SettingKey::MonoFont => {
@@ -9768,7 +9872,7 @@ impl MainView {
                     row()
                         .gap_1()
                         .child(
-                            step("text-smaller", "minus", "縮小")
+                            step("text-smaller", "minus", say!("縮小"))
                                 .disabled(zoom == zoom.smaller())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.set_text_zoom(zoom.smaller(), cx)
@@ -9784,7 +9888,7 @@ impl MainView {
                                 .child(zoom.label()),
                         )
                         .child(
-                            step("text-larger", "plus", "拡大")
+                            step("text-larger", "plus", say!("拡大"))
                                 .disabled(zoom == zoom.larger())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.set_text_zoom(zoom.larger(), cx)
@@ -10006,10 +10110,10 @@ impl MainView {
                         notices.muted_workspaces.len()
                     };
                     let text = match (people, muted) {
-                        (true, 0) => "全員".to_owned(),
-                        (false, 0) => "すべて".to_owned(),
-                        (true, n) => format!("{n} 人を除く"),
-                        (false, n) => format!("{n} 個を除く"),
+                        (true, 0) => say!("全員").to_owned(),
+                        (false, 0) => say!("すべて").to_owned(),
+                        (true, n) => say!("{n} 人を除く", n),
+                        (false, n) => say!("{n} 個を除く", n),
                     };
                     let (id, reset_id) = if people {
                         ("done-people-open", "done-people-reset")
@@ -10046,7 +10150,7 @@ impl MainView {
                         .flex_none()
                         .when(busy, |d| d.opacity(0.5))
                         .child(
-                            chip("lock-none", "なし", !on, cx)
+                            chip("lock-none", say!("なし"), !on, cx)
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     if on {
                                         this.disable_lock(window, cx)
@@ -10055,7 +10159,7 @@ impl MainView {
                                 .test_support(),
                         )
                         .child(
-                            chip("lock-passkey", "パスキー", on, cx)
+                            chip("lock-passkey", say!("パスキー"), on, cx)
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     if !on {
                                         this.enable_lock(window, cx)
@@ -10141,7 +10245,7 @@ impl MainView {
                 }
                 SettingKey::Export => feel::gloss(
                     button("export-all")
-                        .label("エクスポート")
+                        .label(say!("エクスポート"))
                         .outline()
                         .small()
                         .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
@@ -10149,7 +10253,7 @@ impl MainView {
                 .into_any_element(),
                 SettingKey::Import => feel::gloss(
                     button("import-all")
-                        .label("インポート")
+                        .label(say!("インポート"))
                         .outline()
                         .small()
                         .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
@@ -10172,7 +10276,7 @@ impl MainView {
                         )
                         .child(feel::gloss(
                             button("browser-clear")
-                                .label("消す")
+                                .label(say!("消す"))
                                 .outline()
                                 .small()
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -10234,7 +10338,7 @@ impl MainView {
                             .icon(app_icon("rotate-ccw"))
                             .ghost()
                             .small()
-                            .tooltip("標準に戻す")
+                            .tooltip(say!("標準に戻す"))
                             .when(!changed, |b| b.invisible().disabled(true))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if timed {
@@ -10376,7 +10480,7 @@ impl MainView {
                     .child(
                         Input::new(&self.inputs.preset_name)
                             .id("preset-input")
-                            .aria_label("テーマの名前")
+                            .aria_label(say!("テーマの名前"))
                             .text_sm()
                             .h_6()
                             .bg(theme.background)
@@ -10417,7 +10521,7 @@ impl MainView {
                                     .icon(app_icon("trash"))
                                     .ghost()
                                     .small()
-                                    .tooltip("削除")
+                                    .tooltip(say!("削除"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         this.delete_preset(ix, cx)
@@ -10444,7 +10548,7 @@ impl MainView {
                         .justify_center()
                         .child(app_icon("plus").text_color(theme.muted_foreground)),
                 )
-                .child(name("今のテーマを保存".into()))
+                .child(name(say!("今のテーマを保存").into()))
                 .on_click(
                     cx.listener(|this, _: &ClickEvent, window, cx| this.save_preset(window, cx)),
                 )
@@ -10634,8 +10738,10 @@ impl MainView {
                                     .text_color(theme.warning),
                             )
                             .tooltip(|window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new("この PC にありません")
-                                    .build(window, cx)
+                                gpui_kit::component::tooltip::Tooltip::new(say!(
+                                    "この PC にありません"
+                                ))
+                                .build(window, cx)
                             }),
                     )
                 })
@@ -10643,7 +10749,7 @@ impl MainView {
                     d.child(
                         remove_x(
                             ("font-remove", ix),
-                            "外す",
+                            say!("外す"),
                             cx.listener(move |this, _, _, cx| this.remove_font(mono, ix, cx)),
                             cx,
                         )
@@ -10752,7 +10858,7 @@ impl MainView {
             .child(
                 Input::new(&self.inputs.font_search)
                     .id("font-search")
-                    .aria_label("フォントを検索")
+                    .aria_label(say!("フォントを検索"))
                     .prefix(app_icon("search").small())
                     .cleanable(true),
             )
@@ -10767,7 +10873,7 @@ impl MainView {
                             div()
                                 .text_sm()
                                 .text_color(theme.muted_foreground)
-                                .child("見つかりません。"),
+                                .child(say!("見つかりません。")),
                         )
                     }),
             )
@@ -10851,9 +10957,9 @@ impl MainView {
                     .text_sm()
                     .text_color(theme.muted_foreground)
                     .child(if people {
-                        "ほかの担当者はいません。"
+                        say!("ほかの担当者はいません。")
                     } else {
-                        "ワークスペースはありません。"
+                        say!("ワークスペースはありません。")
                     }),
             )
         })
@@ -10924,7 +11030,7 @@ impl MainView {
         let label = if own {
             current.label()
         } else {
-            "画像を選ぶ".to_owned()
+            say!("画像を選ぶ").to_owned()
         };
         let picture = match (own, crate::theme::backdrop(cx)) {
             (true, Some(backdrop)) => img(backdrop.image.clone())
@@ -10960,7 +11066,7 @@ impl MainView {
 
     fn workspace_options(&self, cx: &mut Context<Self>) -> Div {
         let mut list = col().gap_1().child(
-            chip("move-unfiled", "未所属", false, cx)
+            chip("move-unfiled", say!("未所属"), false, cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.move_tasks_to(None, cx)))
                 .test_support(),
         );
@@ -11275,7 +11381,7 @@ impl MainView {
                             .icon(app_icon("image-plus"))
                             .ghost()
                             .large()
-                            .tooltip("画像を追加")
+                            .tooltip(say!("画像を追加"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.add_icon_image(ws.clone(), window, cx)
                             })),
@@ -11287,7 +11393,7 @@ impl MainView {
                             Ok(names) => (names, None),
                             Err(error) => (
                                 Vec::new(),
-                                Some(format!("追加した画像を読めませんでした。{error}")),
+                                Some(say!("追加した画像を読めませんでした。{error}", error)),
                             ),
                         }
                     } else {
@@ -11368,7 +11474,7 @@ impl MainView {
                     .child(
                         Input::new(&self.inputs.icon_search)
                             .id("icon-search")
-                            .aria_label("アイコンを検索")
+                            .aria_label(say!("アイコンを検索"))
                             .prefix(app_icon("search").small())
                             .cleanable(true),
                     )
@@ -11384,7 +11490,7 @@ impl MainView {
                             .overflow_y_scrollbar()
                             .child(icons)
                             .when(none_found, |d| {
-                                d.child(muted("見つかりません。".to_owned()))
+                                d.child(muted(say!("見つかりません。").to_owned()))
                             }),
                     )
                     .when_some(custom_error, |d, error| {
@@ -11393,7 +11499,7 @@ impl MainView {
                     .when_some(self.error.clone(), |d, error| {
                         d.child(div().text_sm().text_color(theme.danger).child(error))
                     });
-                let title = format!("「{}」のアイコン", self.workspace_name(Some(id)));
+                let title = say!("「{name}」のアイコン", name = self.workspace_name(Some(id)));
                 self.dialog(title, body, cx)
             }
             Modal::Appearance => self.render_appearance(cx),
@@ -11411,7 +11517,7 @@ impl MainView {
                 let body = col()
                     .gap_3()
                     .child(muted(
-                        "タスク・bot・設定がすべて消えます。元に戻せません。".to_owned(),
+                        say!("タスク・bot・設定がすべて消えます。元に戻せません。").to_owned(),
                     ))
                     .when_some(self.error.clone(), |d, error| {
                         d.child(div().text_sm().text_color(theme.danger).child(error))
@@ -11422,7 +11528,7 @@ impl MainView {
                             .justify_end()
                             .child(feel::gloss(
                                 button("remove-profile-no")
-                                    .label("いいえ")
+                                    .label(say!("いいえ"))
                                     .ghost()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.modal = Modal::None;
@@ -11432,14 +11538,18 @@ impl MainView {
                             ))
                             .child(feel::gloss(
                                 button("remove-profile-yes")
-                                    .label("はい")
+                                    .label(say!("はい"))
                                     .danger()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.confirm_remove_profile(cx)
                                     })),
                             )),
                     );
-                self.dialog(format!("「{name}」を本当に削除していいですか？"), body, cx)
+                self.dialog(
+                    say!("「{name}」を本当に削除していいですか？", name),
+                    body,
+                    cx,
+                )
             }
             Modal::FirstLook => {
                 let body = col()
@@ -11530,20 +11640,18 @@ impl MainView {
                 let name = self.workspace_name(Some(id));
                 let body = col()
                     .gap_3()
-                    .child(muted(format!(
-                        "「{name}」と、そのサブワークスペースとタスクをすべて削除します。元に戻せません。"
-                    )))
+                    .child(muted(say!("「{name}」と、そのサブワークスペースとタスクをすべて削除します。元に戻せません。", name)))
                     .child(
                         row().gap_2().justify_end().child(cancel(cx)).child(
                             feel::gloss(button("confirm-delete-workspace")
-                                .label("削除する")
+                                .label(say!("削除する"))
                                 .danger()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.confirm_delete_workspace(cx)
                                 }))),
                         ),
                     );
-                self.dialog("ワークスペースを削除", body, cx)
+                self.dialog(say!("ワークスペースを削除"), body, cx)
             }
             Modal::DeleteTasks(ids) => {
                 let here = self.current_workspace();
@@ -11556,13 +11664,10 @@ impl MainView {
                         .any(|t| ids.contains(&t.id) && !t.linked_workspace_ids.is_empty());
                 let body = col()
                     .gap_3()
-                    .child(muted(format!(
-                        "{} 件のタスクを削除します。元に戻せません。",
-                        ids.len()
-                    )))
+                    .child(muted(say!("{n} 件のタスクを削除します。元に戻せません。", n = ids.len())))
                     .when(shared, |d| {
                         d.child(muted(
-                            "ほかのワークスペースと同期しているタスクがあります。削除すると、すべてのワークスペースから消えます。"
+                            say!("ほかのワークスペースと同期しているタスクがあります。削除すると、すべてのワークスペースから消えます。")
                                 .to_owned(),
                         ))
                     })
@@ -11570,29 +11675,29 @@ impl MainView {
                         row().gap_2().justify_end().child(cancel(cx)).when(shared, |d| {
                             d.child(
                                 feel::gloss(button("unlink-here")
-                                    .label("このワークスペースから外す")
+                                    .label(say!("このワークスペースから外す"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.unlink_selected_here(cx)),
                                     )),
                             )
                         }).child(
                             feel::gloss(button("confirm-delete-tasks")
-                                .label("削除する")
+                                .label(say!("削除する"))
                                 .danger()
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.confirm_delete_tasks(cx)),
                                 )),
                         ),
                     );
-                self.dialog("タスクを削除", body, cx)
+                self.dialog(say!("タスクを削除"), body, cx)
             }
             Modal::MoveTasks(_) => {
                 let body = col().gap_3().child(self.workspace_options(cx));
-                self.dialog("タスクを移動", body, cx)
+                self.dialog(say!("タスクを移動"), body, cx)
             }
             Modal::History => {
                 let body = self.render_history(cx);
-                self.dialog_as("dialog", px(600.), "変更履歴", body, cx)
+                self.dialog_as("dialog", px(600.), say!("変更履歴"), body, cx)
             }
             Modal::Status(id, next) => {
                 let (id, next) = (id.clone(), *next);
@@ -11611,12 +11716,12 @@ impl MainView {
                 }
                 let body = col()
                     .gap_3()
-                    .child(section_title("新しい状態"))
+                    .child(section_title(say!("新しい状態")))
                     .child(options)
                     .child(section_title(if report {
-                        "完了報告（任意）"
+                        say!("完了報告（任意）")
                     } else {
-                        "コメント（任意）"
+                        say!("コメント（任意）")
                     }))
                     .child(self.compose(Compose::Status, &self.inputs.status_comment, cx))
                     .child(
@@ -11627,19 +11732,19 @@ impl MainView {
                                     .flex_1()
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
-                                    .child("Ctrl / ⌘ + Enter で送信"),
+                                    .child(say!("Ctrl / ⌘ + Enter で送信")),
                             )
                             .child(cancel(cx))
                             .child(feel::gloss(
                                 button("status-submit")
-                                    .label(format!("{}にする", next.label()))
+                                    .label(say!("{status}にする", status = next.label()))
                                     .primary()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.submit_status(window, cx)
                                     })),
                             )),
                     );
-                self.dialog("状態を変更", body, cx)
+                self.dialog(say!("状態を変更"), body, cx)
             }
             Modal::Ticket(id) => {
                 let theme = cx.theme().clone();
@@ -11651,8 +11756,10 @@ impl MainView {
                 let mut who = row().gap_1().flex_wrap();
                 let mut options: Vec<(Option<malakt_core::Id>, String)> = Vec::new();
                 match self.people.iter().find(|p| p.is_self) {
-                    Some(me) => options.push((Some(me.id.clone()), format!("{}（自分）", me.name))),
-                    None => options.push((None, "自分".to_owned())),
+                    Some(me) => {
+                        options.push((Some(me.id.clone()), say!("{name}（自分）", name = me.name)))
+                    }
+                    None => options.push((None, say!("自分").to_owned())),
                 }
                 for p in &self.people {
                     if !p.is_self && task.is_some_and(|t| t.roles_of(&p.id).is_some()) {
@@ -11677,7 +11784,7 @@ impl MainView {
                     .child(
                         col()
                             .gap_1()
-                            .child(div().text_sm().child("完了にする担当者"))
+                            .child(div().text_sm().child(say!("完了にする担当者")))
                             .child(who),
                     )
                     .when_some(self.issued_ticket.as_ref(), |d, ticket| {
@@ -11690,7 +11797,7 @@ impl MainView {
                                 .child(
                                     div()
                                         .text_sm()
-                                        .child("発行しました。チケットは今だけ表示されます。"),
+                                        .child(say!("発行しました。チケットは今だけ表示されます。")),
                                 )
                                 .child(
                                     div()
@@ -11699,14 +11806,14 @@ impl MainView {
                                         .mono_font(cx)
                                         .child(ticket.secret.clone()),
                                 )
-                                .child(muted(format!(
-                                    "使い方: malakt-mahoz redeem <チケット> --message \"完了報告\"　（{} まで有効）",
-                                    view::format_datetime(ticket.expires_at)
+                                .child(muted(say!(
+                                    "使い方: malakt-mahoz redeem <チケット> --message \"完了報告\"　（{until} まで有効）",
+                                    until = view::format_datetime(ticket.expires_at)
                                 )))
                                 .child(
                                     row().child(
                                         feel::gloss(button("ticket-copy")
-                                            .label("コピー")
+                                            .label(say!("コピー"))
                                             .small()
                                             .on_click(cx.listener(|this, _, _, cx| this.copy_ticket(cx)))),
                                     ),
@@ -11720,12 +11827,12 @@ impl MainView {
                         row()
                             .gap_2()
                             .items_center()
-                            .child(muted(format!("未使用のチケット: {active} 枚")))
+                            .child(muted(say!("未使用のチケット: {n} 枚", n = active)))
                             .child(div().flex_1())
                             .when(active > 0, |d| {
                                 d.child(
                                     feel::gloss(button("ticket-revoke")
-                                        .label("すべて取り消す")
+                                        .label(say!("すべて取り消す"))
                                         .small()
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.revoke_tickets(cx)),
@@ -11734,19 +11841,19 @@ impl MainView {
                             })
                             .child(
                                 feel::gloss(button("ticket-issue")
-                                    .label("発行")
+                                    .label(say!("発行"))
                                     .primary()
                                     .on_click(cx.listener(|this, _, _, cx| this.issue_ticket(cx)))),
                             ),
                     );
-                self.dialog("完了チケット", body, cx)
+                self.dialog(say!("完了チケット"), body, cx)
             }
             Modal::Artifacts => {
                 let body = self.artifacts_dialog(cx);
                 self.dialog_as(
                     "dialog",
                     px(crate::artifact_list::LIST_WIDTH) * crate::UI_SCALE,
-                    "アーティファクト",
+                    say!("アーティファクト"),
                     body,
                     cx,
                 )
@@ -11756,7 +11863,7 @@ impl MainView {
                 self.dialog_as(
                     "dialog",
                     px(crate::artifact_list::EDIT_WIDTH) * crate::UI_SCALE,
-                    "アーティファクトを編集",
+                    say!("アーティファクトを編集"),
                     body,
                     cx,
                 )
@@ -11778,7 +11885,10 @@ impl MainView {
                             Checkbox::new(("notice-done", ix))
                                 .py(px(4.))
                                 .my(px(-4.))
-                                .accessibility_label(format!("「{}」を完了にする", n.task_title))
+                                .accessibility_label(say!(
+                                    "「{title}」を完了にする",
+                                    title = n.task_title
+                                ))
                                 .checked(!status.is_open())
                                 .on_click(cx.listener(move |this, _: &bool, _, cx| {
                                     cx.stop_propagation();
@@ -11830,7 +11940,7 @@ impl MainView {
                         .gap_3()
                         .min_h_0()
                         .when(self.notices.is_empty(), |d| {
-                            d.child(muted("通知はまだありません。".to_owned()))
+                            d.child(muted(say!("通知はまだありません。").to_owned()))
                         })
                         .child(
                             div()
@@ -11845,7 +11955,7 @@ impl MainView {
                             d.child(
                                 row().justify_end().child(feel::gloss(
                                     button("notices-read-all")
-                                        .label("すべて既読にする")
+                                        .label(say!("すべて既読にする"))
                                         .small()
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.mark_all_notices_read(cx)
@@ -11853,7 +11963,7 @@ impl MainView {
                                 )),
                             )
                         });
-                self.dialog("通知", body, cx)
+                self.dialog(say!("通知"), body, cx)
             }
             Modal::BulkDue => {
                 let body = col()
@@ -11869,22 +11979,22 @@ impl MainView {
                             .justify_end()
                             .child(cancel(cx))
                             .child(feel::gloss(
-                                button("bulk-due-clear").label("期限なしにする").on_click(
-                                    cx.listener(|this, _, window, cx| {
+                                button("bulk-due-clear")
+                                    .label(say!("期限なしにする"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         this.submit_bulk_due(true, window, cx)
-                                    }),
-                                ),
+                                    })),
                             ))
                             .child(feel::gloss(
                                 button("bulk-due-submit")
-                                    .label("変更する")
+                                    .label(say!("変更する"))
                                     .primary()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.submit_bulk_due(false, window, cx)
                                     })),
                             )),
                     );
-                self.dialog("期限をまとめて変更", body, cx)
+                self.dialog(say!("期限をまとめて変更"), body, cx)
             }
             Modal::BulkAssignees => {
                 let mut modes = row().gap_1();
@@ -11929,18 +12039,20 @@ impl MainView {
                                 .child(cancel(cx))
                                 .child(feel::gloss(
                                     button("bulk-assignees-submit")
-                                        .label("変更する")
+                                        .label(say!("変更する"))
                                         .primary()
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.submit_bulk_assignees(cx)
                                         })),
                                 )),
                         );
-                self.dialog("担当者をまとめて変更", body, cx)
+                self.dialog(say!("担当者をまとめて変更"), body, cx)
             }
             Modal::BulkCategories => {
                 let mut modes = row().gap_1();
-                for (ix, (text, add)) in [("追加", true), ("外す", false)].into_iter().enumerate()
+                for (ix, (text, add)) in [(say!("追加"), true), (say!("外す"), false)]
+                    .into_iter()
+                    .enumerate()
                 {
                     modes = modes.child(
                         chip(
@@ -11962,7 +12074,7 @@ impl MainView {
                     .child(
                         Input::new(&self.inputs.bulk_categories)
                             .id("bulk-categories-input")
-                            .aria_label("ラベル"),
+                            .aria_label(say!("ラベル")),
                     )
                     .when_some(self.error.clone(), |d, error| {
                         d.child(div().text_sm().text_color(cx.theme().danger).child(error))
@@ -11974,14 +12086,14 @@ impl MainView {
                             .child(cancel(cx))
                             .child(feel::gloss(
                                 button("bulk-categories-submit")
-                                    .label("変更する")
+                                    .label(say!("変更する"))
                                     .primary()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.submit_bulk_categories(cx)
                                     })),
                             )),
                     );
-                self.dialog("ラベルをまとめて変更", body, cx)
+                self.dialog(say!("ラベルをまとめて変更"), body, cx)
             }
             Modal::LinkTask(id) => {
                 let task = self
@@ -12020,7 +12132,9 @@ impl MainView {
                 let body = col()
                     .gap_3()
                     .when(!any_same && !any_other, |d| {
-                        d.child(muted("同期できるワークスペースがありません。".to_owned()))
+                        d.child(muted(
+                            say!("同期できるワークスペースがありません。").to_owned(),
+                        ))
                     })
                     .child(
                         div()
@@ -12031,15 +12145,15 @@ impl MainView {
                                 col()
                                     .gap_2()
                                     .when(any_same, |d| {
-                                        d.child(muted("基準日が同じ".to_owned())).child(same)
+                                        d.child(muted(say!("基準日が同じ").to_owned())).child(same)
                                     })
                                     .when(any_same && any_other, |d| {
-                                        d.child(muted("その他".to_owned()))
+                                        d.child(muted(say!("その他").to_owned()))
                                     })
                                     .child(others),
                             ),
                     );
-                self.dialog("ほかのワークスペースと同期", body, cx)
+                self.dialog(say!("ほかのワークスペースと同期"), body, cx)
             }
             Modal::WorkspaceSettings(id) => {
                 let theme = cx.theme().clone();
@@ -12062,18 +12176,18 @@ impl MainView {
                     );
                 }
                 if self.people.is_empty() {
-                    assignees = assignees.child(muted("担当者はまだいません。".to_owned()));
+                    assignees = assignees.child(muted(say!("担当者はまだいません。").to_owned()));
                 }
                 let due_kinds = [
-                    ("def-due-none", "なし", DueRule::None),
+                    ("def-due-none", say!("なし"), DueRule::None),
                     (
                         "def-due-relative",
-                        "基準日からの日数",
+                        say!("基準日からの日数"),
                         DueRule::Relative { days: 0 },
                     ),
                     (
                         "def-due-fixed",
-                        "日付を指定",
+                        say!("日付を指定"),
                         DueRule::Fixed {
                             date: String::new(),
                         },
@@ -12095,16 +12209,16 @@ impl MainView {
                     DueRule::None => col(),
                     DueRule::Relative { .. } => col()
                         .gap_1()
-                        .child(muted("基準日からの日数と時刻".to_owned()))
+                        .child(muted(say!("基準日からの日数と時刻").to_owned()))
                         .child(
                             Input::new(&self.inputs.def_days)
                                 .id("def-days")
-                                .aria_label("日数"),
+                                .aria_label(say!("日数")),
                         )
                         .child(
                             Input::new(&self.inputs.def_time)
                                 .id("def-time")
-                                .aria_label("時刻"),
+                                .aria_label(say!("時刻")),
                         ),
                     DueRule::Fixed { .. } => col().child(self.date_trigger(
                         "def-date",
@@ -12115,10 +12229,10 @@ impl MainView {
                 };
                 let mut priority = row().gap_1().flex_wrap();
                 for (ix, (text, value)) in [
-                    ("指定しない", None),
-                    ("高", Some(1u8)),
-                    ("中", Some(5)),
-                    ("低", Some(9)),
+                    (say!("指定しない"), None),
+                    (say!("高"), Some(1u8)),
+                    (say!("中"), Some(5)),
+                    (say!("低"), Some(9)),
                 ]
                 .into_iter()
                 .enumerate()
@@ -12157,7 +12271,7 @@ impl MainView {
                     .child(
                         col()
                             .gap_1()
-                            .child(label("基準日"))
+                            .child(label(say!("基準日")))
                             .child(self.date_trigger(
                                 "ws-date",
                                 crate::date_pick::DateTarget::BaseDate,
@@ -12166,32 +12280,32 @@ impl MainView {
                             )),
                     )
                     .child(div().h(px(1.)).bg(theme.border))
-                    .child(col().gap_1().child(label("担当者")).child(assignees))
+                    .child(col().gap_1().child(label(say!("担当者"))).child(assignees))
                     .child(
                         col()
                             .gap_1()
-                            .child(label("期限"))
+                            .child(label(say!("期限")))
                             .child(due)
                             .child(due_detail),
                     )
-                    .child(col().gap_1().child(label("優先度")).child(priority))
+                    .child(col().gap_1().child(label(say!("優先度"))).child(priority))
                     .child(
-                        col().gap_1().child(label("ラベル")).child(
+                        col().gap_1().child(label(say!("ラベル"))).child(
                             Input::new(&self.inputs.def_categories)
                                 .id("def-categories")
-                                .aria_label("ラベル"),
+                                .aria_label(say!("ラベル")),
                         ),
                     )
                     .child(
                         col()
                             .gap_1()
-                            .child(label("説明の雛形"))
+                            .child(label(say!("説明の雛形")))
                             .child(Textarea::new(&self.inputs.def_description).h(px(96.))),
                     )
                     .child(
                         col()
                             .gap_1()
-                            .child(label("スキル"))
+                            .child(label(say!("スキル")))
                             .child(self.skills_opener(id, cx)),
                     )
                     .child(
@@ -12203,7 +12317,7 @@ impl MainView {
                                     .flex_1()
                                     .min_w_0()
                                     .gap_1()
-                                    .child(label("ルーティン"))
+                                    .child(label(say!("ルーティン")))
                                     .child(self.routines_opener(id, cx)),
                             )
                             .child(
@@ -12211,23 +12325,26 @@ impl MainView {
                                     .flex_1()
                                     .min_w_0()
                                     .gap_1()
-                                    .child(label("定時タスク"))
+                                    .child(label(say!("定時タスク")))
                                     .child(self.schedules_opener(id, cx)),
                             ),
                     )
                     .child(self.workspace_basis_setting(id, cx))
                     .child(
-                        col().gap_1().child(label("ターミナルのフォルダー")).child(
-                            Input::new(&self.inputs.ws_term_dir)
-                                .id("ws-term-dir")
-                                .aria_label("ターミナルのフォルダー"),
-                        ),
+                        col()
+                            .gap_1()
+                            .child(label(say!("ターミナルのフォルダー")))
+                            .child(
+                                Input::new(&self.inputs.ws_term_dir)
+                                    .id("ws-term-dir")
+                                    .aria_label(say!("ターミナルのフォルダー")),
+                            ),
                     )
                     .when(any_link, |d| {
                         d.child(
                             col()
                                 .gap_1()
-                                .child(label("同期するワークスペース"))
+                                .child(label(say!("同期するワークスペース")))
                                 .child(links),
                         )
                     });
@@ -12251,26 +12368,29 @@ impl MainView {
                             .justify_end()
                             .child(cancel(cx))
                             .child(feel::gloss(
-                                button("ws-settings-save").label("保存").primary().on_click(
-                                    cx.listener(|this, _, _, cx| this.save_workspace_settings(cx)),
-                                ),
+                                button("ws-settings-save")
+                                    .label(say!("保存"))
+                                    .primary()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.save_workspace_settings(cx)
+                                    })),
                             )),
                     );
-                let title = format!("「{}」の設定", self.workspace_name(Some(id)));
+                let title = say!("「{name}」の設定", name = self.workspace_name(Some(id)));
                 let name = self.workspace_name(Some(id));
                 let (over_title, over_body) = match self.sub_shown().map(|(sub, _)| sub) {
                     Some(SubModal::Skills) => (
-                        format!("「{name}」の スキル"),
+                        say!("「{name}」の スキル", name),
                         self.ai_settings
                             .update(cx, |s, cx| s.skills_editor(false, cx)),
                     ),
                     Some(SubModal::Routines) => (
-                        format!("「{name}」のルーティン"),
+                        say!("「{name}」のルーティン", name),
                         self.ai_settings
                             .update(cx, |s, cx| s.routines_editor(false, cx)),
                     ),
                     Some(SubModal::Schedules) => (
-                        format!("「{name}」の定時タスク"),
+                        say!("「{name}」の定時タスク", name),
                         self.ai_settings
                             .update(cx, |s, cx| s.schedules_editor(false, cx)),
                     ),
@@ -12290,7 +12410,7 @@ impl MainView {
 
     fn skills_opener(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let skills = self.db.read(cx).store.ai_skills(Some(id));
-        let shown = enabled_summary(&skills, |r| r.enabled, "使う");
+        let shown = enabled_summary(&skills, |r| r.enabled, say!("使う"; "count"));
         opener_row("ws-skills", "scroll-text", shown, cx)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_skills_over_settings(cx)))
             .test_support()
@@ -12299,7 +12419,7 @@ impl MainView {
 
     fn routines_opener(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let list = self.db.read(cx).store.routines(Some(id));
-        let shown = enabled_summary(&list, |r| r.enabled, "動かす");
+        let shown = enabled_summary(&list, |r| r.enabled, say!("動かす"; "count"));
         opener_row("ws-routines", "calendar-clock", shown, cx)
             .on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| this.open_routines_over_settings(cx)),
@@ -12310,7 +12430,7 @@ impl MainView {
 
     fn schedules_opener(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let list = self.db.read(cx).store.schedules(Some(id));
-        let shown = enabled_summary(&list, |s| s.enabled, "動かす");
+        let shown = enabled_summary(&list, |s| s.enabled, say!("動かす"; "count"));
         opener_row("ws-schedules", "alarm-clock", shown, cx)
             .on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| this.open_schedules_over_settings(cx)),
@@ -12328,12 +12448,12 @@ impl MainView {
             .gap_3()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(div().text_xl().child("ロックされています"))
+            .child(div().text_xl().child(say!("ロックされています")))
             .child(feel::gloss_when(
                 !(self.verifying(cx)),
                 button("unlock")
                     .icon(app_icon("fingerprint-pattern"))
-                    .label("パスキーで解除")
+                    .label(say!("パスキーで解除"))
                     .primary()
                     .loading(self.verifying(cx))
                     .on_click(cx.listener(|this, _, window, cx| this.request_unlock(window, cx))),
@@ -12758,7 +12878,7 @@ impl MainView {
             .icon(app_icon("menu"))
             .ghost()
             .small()
-            .tooltip("メニュー");
+            .tooltip(say!("メニュー"));
         let pane = self.hosted.clone();
         let lists = pane
             .as_ref()
@@ -13285,7 +13405,7 @@ fn paste_item(view: &WeakEntity<MainView>, cx: &App) -> PopupMenuItem {
         .and_then(|item| item.text())
         .is_some_and(|text| !text.trim().is_empty());
     let view = view.clone();
-    PopupMenuItem::new("貼り付け")
+    PopupMenuItem::new(say!("貼り付け"))
         .disabled(!filled)
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |this, cx| this.paste_here(cx));
@@ -13294,9 +13414,9 @@ fn paste_item(view: &WeakEntity<MainView>, cx: &App) -> PopupMenuItem {
 
 fn auto_lock_label(minutes: Option<u32>) -> String {
     match minutes {
-        None => "しない".to_owned(),
-        Some(m) if m % 60 == 0 => format!("{} 時間", m / 60),
-        Some(m) => format!("{m} 分"),
+        None => say!("しない").to_owned(),
+        Some(m) if m % 60 == 0 => say!("{n} 時間", n = m / 60),
+        Some(m) => say!("{n} 分", n = m),
     }
 }
 
@@ -13525,7 +13645,7 @@ fn enabled_summary<T>(
             let on = list.iter().filter(|item| enabled(item)).count();
             view::enabled_summary(list.len(), on, verb).into()
         }
-        Err(error) => format!("読めませんでした: {error}").into(),
+        Err(error) => say!("読めませんでした: {error}", error).into(),
     }
 }
 

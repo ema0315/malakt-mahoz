@@ -47,3 +47,175 @@ Ctrl / ⌘ + Enter で保存、Esc でキャンセル	Ctrl / ⌘ + Enter to save
 タブで出す	Open in tab
 別のウィンドウに出す	Open in another window
 タスクが見つかりません	Task not found
+1 人ずつ	Each person
+AI がコメントから更新中	AI is updating from comments
+AI が整えています	AI is organizing
+AI の更新（{tracked}）を元に戻す	Undo AI update ({tracked})
+AI の記録 {n}	AI log {n}
+Ctrl / ⌘ + Enter で送信	Ctrl / ⌘ + Enter to send
+Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
+{name} ほか {n}	{name} and {n} more
+{name}（自分）	{name} (me)
+{n} 人を除く	All except {n}
+{n} 件のタスクを削除します。元に戻せません。	Delete {n} {n|task|tasks}? This can't be undone.
+{n} 個を除く	All except {n}
+{n} 分	{n} min
+{n} 時間	{n} {n|hour|hours}
+{status}にする	Change to {status}
+{time}（{n} 回）	{time} ({n} {n|time|times})
+「{name}」と、そのサブワークスペースとタスクをすべて削除します。元に戻せません。	Delete "{name}" with all its subworkspaces and tasks? This can't be undone.
+「{name}」の スキル	Skills for "{name}"
+「{name}」のアイコン	Icon for "{name}"
+「{name}」のルーティン	Routines for "{name}"
+「{name}」の定時タスク	Scheduled tasks for "{name}"
+「{name}」の設定	Settings for "{name}"
+「{name}」を本当に削除していいですか？	Delete "{name}"?
+「{text}」にレビューコメントを付けます	Adding a review comment on "{text}"
+「{title}」を完了にする	Mark "{title}" as done
+この PC にありません	Not on this PC
+この PC のみ	This PC only
+このタスクでターミナルを開く	Open terminal for this task
+このタスクについて AI と話す	Chat with AI about this task
+このタスクを削除	Delete this task
+このワークスペースから外す	Remove from this workspace
+すべてのワークスペースをファイルに書き出す	Export all workspaces to a file
+ほかのワークスペースと同期	Sync with other workspaces
+ほかのワークスペースと同期しているタスクがあります。削除すると、すべてのワークスペースから消えます。	Some tasks are synced with other workspaces. Deleting them removes them from every workspace.
+ほかの担当者はいません。	No other assignees.
+ぼかし	Blur
+もう一度整える	Organize again
+もう一度更新する	Update again
+アプリ内ブラウザのダウンロードと PDF の保存先	Where in-app browser downloads and PDFs are saved
+アプリ内ブラウザのログインの情報とキャッシュ	Sign-in data and cache of the in-app browser
+アプリ内ブラウザのログインの情報とキャッシュを消します。サイトからはログアウトします。	This clears the in-app browser's sign-in data and cache. You will be signed out of sites.
+アラーム	Alarm
+ウィンドウを閉じたときに新しい版にする	Update to the new version when the window closes
+エージェント	Agent
+カラー	Color
+カードで表示	Show as cards
+キャッシュ	Cache
+コメントを付けて状態を変更	Change status with comment
+ショートカット	Shortcut
+スレッドに返信します	Replying to thread
+ズーム	Zoom
+タスクの一覧	Task list
+タスク・bot・設定がすべて消えます。元に戻せません。	All tasks, bots and settings will be deleted. This can't be undone.
+ターミナルとコード	Terminal and code
+ターミナルのフォルダー	Terminal folder
+ダウンロードの保存先	Download location
+チャット	Chat
+テーマの名前	Theme name
+バックアップ	Backup
+バージョン	Version
+パネル	Panel
+パネルを浮かせる	Floating panels
+パネルを角丸のカードにする	Show panels as rounded cards
+フォールバック	Fallback
+ブラウザのデータ	Browser data
+ブラウザのデータを消す	Clear browser data
+プリセット	Preset
+ペアリング	Pairing
+ペイン	Pane
+ペインのキー	Pane keys
+ホバー	Hover
+ラベル「{label}」を外す	Remove label "{label}"
+ラベルをまとめて変更	Change labels
+リモート	Remote
+レビューとしてコメント	Comment as review
+レビュー（解決済み）	Review (resolved)
+ログイン	Sign in
+ログインしたときに起動	Open at login
+ロック中の通知	Notifications while locked
+一覧の行の間隔	Spacing between list rows
+並べ方	Arrangement
+乗せたとき・押したときの見え方	Look on hover and press
+人	People
+今のテーマを保存	Save current theme
+作業時間	Work time
+使い方: malakt-mahoz redeem <チケット> --message "完了報告"　（{until} まで有効）	Usage: malakt-mahoz redeem <ticket> --message "completion report" (valid until {until})
+使う@count	in use
+保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）	Create dated folders in the download location (yyyy, yy, mm and dd are the date, / nests folders)
+保存先を毎回確認する	Ask where to save every time
+優先順	Priority order
+再開する@reopen	Reopen
+分前	minutes before
+前日	The day before
+動かす@count	on
+取り込み	Import
+同期	Sync
+同期するワークスペース	Workspaces to sync
+同期できるワークスペースがありません。	No workspaces to sync with.
+名前を付けて保存	Save as
+基準日からの日数	Days from base date
+基準日からの日数と時刻	Days from base date and time
+基準日が同じ	Same base date
+基準日と既定値	Base date and defaults
+場所	Location
+壁紙	Wallpaper
+夕暮れ	Dusk
+大きさ	Size
+完了にした人の役	Role of who completed it
+完了にする担当者	Assignee to mark as done
+完了を知らせる	Notify of completion
+完了報告はまだありません	No completion report yet
+完了報告を書く	Write completion report
+完了報告（任意）	Completion report (optional)
+完了日時	Completed
+容量	Storage
+密度	Density
+当日	Same day
+役	Role
+復元	Restore
+成果物やエビデンス（スクショ・ファイル）を書いておくと、ここに固定されます。	Results and evidence (screenshots, files) you write are pinned here.
+担当者はまだいません。	No assignees yet.
+担当者をまとめて変更	Change assignees
+拡張	Add-on
+拡張機能	Extensions
+指定しない	Not specified
+操作がないままこの時間がたつとロックする	Lock after this long without activity
+文字	Text
+文字の大きさ	Text size
+日付だけの期限	Due dates without a time
+日付だけの期限の時刻	Alert time for due dates without a time
+日付のフォルダ	Dated folders
+日付を指定	Specific date
+時刻つきの期限	Due dates with a time
+時間前	hours before
+時間帯	Time of day
+書き出し	Export
+書き出したファイルを読み込む	Import an exported file
+書体	Typeface
+期限なしにする	Clear due date
+期限をまとめて変更	Change due dates
+未使用のチケット: {n} 枚	Unused tickets: {n}
+森	Forest
+画像の上の面の透け方	Transparency of surfaces over the image
+発行しました。チケットは今だけ表示されます。	Issued. The ticket is shown only once.
+知らせるとき	When to notify
+知らせるワークスペース	Workspaces to notify about
+知らせる担当者	Assignees to notify about
+確認	Confirm
+端末	Device
+端末間同期	Peer sync
+等幅フォント	Monospace font
+答えを書いています	Writing a reply
+背景の画像のぼかし	Blur of the background image
+自分の分を完了にする	Finish my part
+自動アップデート	Automatic updates
+自動起動	Auto-start
+見本	Sample
+解決済みにする	Resolve
+説明を追加…	Add description…
+読み込み	Import
+読めませんでした: {error}	Couldn't read: {error}
+起動	Launch
+追加した画像を読めませんでした。{error}	Couldn't read the added images. {error}
+透明	Transparent
+透明度	Transparency
+通知はまだありません。	No notifications yet.
+選択範囲にコメント	Comment on selection
+青い空	Blue sky
+音楽	Music
+（{done}/{all} 件が完了）	({done}/{all} done)
+（未解決のレビュー {n} 件）	({n} unresolved {n|review|reviews})
+（説明のこの部分は書き換えられました）	(This part of the description has changed)

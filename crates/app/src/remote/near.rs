@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::net::IpAddr;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -42,7 +43,7 @@ pub(super) fn status() -> Result<Value, String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    let failed = || "Tailscale の端末を読めませんでした".to_owned();
+    let failed = || say!("Tailscale の端末を読めませんでした").to_owned();
     let output = command.output().map_err(|_| failed())?;
     serde_json::from_slice(&output.stdout).map_err(|_| failed())
 }
