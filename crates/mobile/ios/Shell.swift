@@ -7,6 +7,8 @@ struct App: View {
     @Environment(\.dynamicTypeSize) private var letters
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.legibilityWeight) private var weight
 
     var body: some View {
         let _ = prepare()
@@ -21,6 +23,8 @@ struct App: View {
         .onChange(of: letters) { _ in m.objectWillChange.send() }
         .onChange(of: still) { _ in m.objectWillChange.send() }
         .onChange(of: solid) { _ in m.objectWillChange.send() }
+        .onChange(of: contrast) { _ in m.objectWillChange.send() }
+        .onChange(of: weight) { _ in m.objectWillChange.send() }
         .background(GeometryReader { room in Color.clear.onChange(of: room.size) { _ in m.objectWillChange.send() } }.ignoresSafeArea())
     }
 
@@ -33,6 +37,8 @@ struct App: View {
         Look.system = UIFontMetrics.default.scaledValue(for: 17) / 17
         Look.still = still
         Look.solid = solid
+        Look.sharp = contrast == .increased
+        Look.bold = weight == .bold
         let room = m.stage?.bounds.size ?? UIScreen.main.bounds.size
         (Look.wide, Look.tall) = (room.width, max(room.width, room.height))
     }

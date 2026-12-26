@@ -106,9 +106,9 @@ private struct Moving: View {
 
     var body: some View {
         Capsule().fill(C.muted).frame(width: s(4), height: 2)
-            .overlay(alignment: far ? .trailing : .leading) { Capsule().fill(C.primary).frame(width: s(1.5), height: 2) }
+            .overlay(alignment: Look.still ? .center : far ? .trailing : .leading) { Capsule().fill(C.primary).frame(width: s(1.5), height: 2) }
             .clipShape(Capsule())
-            .onAppear { withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: true)) { far = true } }
+            .onAppear { if !Look.still { withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: true)) { far = true } } }
             .allowsHitTesting(false)
             .accessibilityIdentifier("net-busy")
     }

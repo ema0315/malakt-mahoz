@@ -267,7 +267,7 @@ fun coat(fill: Fill): Coat = when (fill) {
     Fill.DangerFramed -> Coat(C.background, C.danger.copy(alpha = .4f), C.danger, C.dangerPressed, C.dangerText)
 }
 
-val faint get() = C.mutedText.copy(alpha = C.mutedText.alpha * .5f)
+val faint get() = C.faint
 
 private fun resting(fill: Fill): Coat {
     val coat = coat(fill)
@@ -396,7 +396,7 @@ fun Face(face: JSONObject, size: Dp, modifier: Modifier = Modifier, busy: Boolea
     val icon = face.text("icon")
     val color = tint(face.text("tint"), C.foreground)
     val ground = if (face.text("tint").isEmpty()) C.muted else color.copy(alpha = .16f)
-    val sway = if (busy) {
+    val sway = if (busy && !Look.still) {
         val at by rememberInfiniteTransition(label = "").animateFloat(
             -1f, 1f, infiniteRepeatable(tween(700, easing = CubicBezierEasing(.45f, 0f, .55f, 1f)), RepeatMode.Reverse), label = "",
         )

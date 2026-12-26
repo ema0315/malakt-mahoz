@@ -3378,6 +3378,43 @@ private let turnLimit = 120
         let (clear, full) = (Palette(tokens, solid: false), Palette(tokens, solid: true))
         check([clear.raised, clear.inner, clear.muted, clear.secondary, clear.primaryFill].allSatisfy { depth($0) < 1 }, "faces to see through")
         check([full.raised, full.inner, full.muted, full.secondary, full.primaryFill, full.veil].allSatisfy { depth($0) == 1 }, "faces without transparency")
+        contrast()
+    }
+
+    private func contrast() {
+        check(Look.sharp == UIAccessibility.isDarkerSystemColorsEnabled, "contrast of the phone")
+        check(Look.bold == UIAccessibility.isBoldTextEnabled, "bold text of the phone")
+        func light(_ color: Color, on page: Color) -> Double {
+            func parts(_ color: Color) -> [CGFloat] {
+                var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+                UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+                return [red, green, blue, alpha]
+            }
+            let (top, under) = (parts(color), parts(page))
+            let made = (0..<3).map { index -> Double in
+                let part = Double(top[index] * top[3] + under[index] * (1 - top[3]))
+                return part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * made[0] + 0.7152 * made[1] + 0.0722 * made[2]
+        }
+        for name in ["light", "dark"] {
+            let tokens = Look.data.obj(name)
+            let (plain, sharp) = (Palette(tokens, dark: name == "dark"), Palette(tokens, dark: name == "dark", sharp: true))
+            func apart(_ color: Color) -> Double {
+                let (one, two) = (light(color, on: plain.background), light(plain.background, on: plain.background))
+                return (max(one, two) + 0.05) / (min(one, two) + 0.05)
+            }
+            check(apart(plain.mutedText) < apart(sharp.mutedText) && apart(sharp.mutedText) >= 7, "darker pale letters in \(name)")
+            check(apart(plain.border) < apart(sharp.border) && apart(sharp.border) >= 3, "darker lines in \(name)")
+            check(apart(plain.faint) < apart(sharp.faint), "darker resting letters in \(name)")
+        }
+        let kept = Look.bold
+        defer { Look.bold = kept }
+        Look.bold = false
+        let heavy = Look.face(16, bold: true)
+        check(Look.face(16) != heavy, "plain letters")
+        Look.bold = true
+        check(Look.face(16) == heavy, "bold letters")
     }
 
     private func quote() async throws {
