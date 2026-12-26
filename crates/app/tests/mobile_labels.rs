@@ -177,7 +177,6 @@ const SAID_IN_OTHER_WORDS_ON_THE_PHONE: &[(&str, &str)] = &[
     ("ラベルを追加して Enter", "ラベルを追加"),
     ("解除", "絞り込みを解除"),
     ("この PC にありません", "この端末にありません"),
-    ("分", "{n} 分"),
 ];
 
 const STILL_MISSING_ON_THE_PHONE: &[&str] = &[];
