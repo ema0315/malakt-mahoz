@@ -38,7 +38,7 @@ p12 を追加	Add p12
 {path} をフォルダで表示できませんでした	Couldn't show {path} in its folder
 {path} をフォルダで表示できませんでした: {e}	Couldn't show {path} in its folder: {e}
 {path} を読めません: {e}	Couldn't read {path}: {e}
-{side}の余白「{text}」を読めません	{side} margin: “{text}” isn't a valid number
+{side}の余白「{text}」を読めません	{side} margin: "{text}" isn't a valid number
 {text} をドラッグで渡せませんでした: {error}	Couldn't drag {text}: {error}
 {text} をドラッグで渡せませんでした: {why}	Couldn't drag {text}: {why}
 {url} に送れません	Can't send to {url}
@@ -48,15 +48,15 @@ p12 を追加	Add p12
 {url} を小さなウィンドウで開けませんでした: {e}	Couldn't open {url} in a small window: {e}
 {url} を開いたページとつないで開けませんでした: {e}	Couldn't open {url} linked to its opener page: {e}
 {url} を開けませんでした: {error}	Couldn't open {url}: {error}
-「{name}」はアプリ内では開けません	“{name}” can't be opened in the app
-「{name}」は文字として読めません	“{name}” can't be read as text
-「{path}」に拡張機能の manifest.json がありません	“{path}” has no extension manifest.json
-「{path}」の manifest.json に名前がありません	manifest.json in “{path}” has no name
-「{path}」を写せませんでした: {e}	Couldn't copy “{path}”: {e}
-「{path}」を写せませんでした: {e}。書きかけの「{to}」も消せませんでした: {left}	Couldn't copy “{path}”: {e}. The partial copy “{to}” couldn't be deleted either: {left}
-「{path}」を読めませんでした: {e}	Couldn't read “{path}”: {e}
-「{path}」を開けませんでした: {e}	Couldn't open “{path}”: {e}
-「{url}」のページの通知を受け取れませんでした: {e}	Couldn't receive notifications from “{url}”: {e}
+「{name}」はアプリ内では開けません	"{name}" can't be opened in the app
+「{name}」は文字として読めません	"{name}" can't be read as text
+「{path}」に拡張機能の manifest.json がありません	"{path}" has no extension manifest.json
+「{path}」の manifest.json に名前がありません	manifest.json in "{path}" has no name
+「{path}」を写せませんでした: {e}	Couldn't copy "{path}": {e}
+「{path}」を写せませんでした: {e}。書きかけの「{to}」も消せませんでした: {left}	Couldn't copy "{path}": {e}. The partial copy "{to}" couldn't be deleted either: {left}
+「{path}」を読めませんでした: {e}	Couldn't read "{path}": {e}
+「{path}」を開けませんでした: {e}	Couldn't open "{path}": {e}
+「{url}」のページの通知を受け取れませんでした: {e}	Couldn't receive notifications from "{url}": {e}
 この OS では {path} をドラッグで渡せません	{path} can't be dragged on this OS
 この OS では {text} をドラッグで渡せません	{text} can't be dragged on this OS
 この OS では、ページが開くウィンドウを作れません	Pages can't open windows on this OS
@@ -77,14 +77,14 @@ p12 を追加	Add p12
 もう一度開く	Reopen
 アプリがロックされています	The app is locked
 アプリで開く	Open in app
-アーティファクト「{title}」の{parts}が、この画面を開いている間にほかの場所で書き換えられました。「読み直す」で今の中身にできます	Artifact “{title}” was changed elsewhere while this view was open: {parts}. Select “Reload” to get the current content
-アーティファクト「{title}」のファイルを読めませんでした: {e}	Couldn't read the files of artifact “{title}”: {e}
-アーティファクト「{title}」の保存先を選ぶ画面が閉じられました	The save dialog for artifact “{title}” was closed
-アーティファクト「{title}」の保存先を選べませんでした: {e}	Couldn't choose where to save artifact “{title}”: {e}
-アーティファクト「{title}」は、ほかの場所で削除されました	Artifact “{title}” was deleted elsewhere
-アーティファクト「{title}」を zip にできませんでした: {e}	Couldn't zip artifact “{title}”: {e}
-アーティファクト「{title}」を {path} に保存できませんでした: {e}	Couldn't save artifact “{title}” to {path}: {e}
-アーティファクト「{title}」を保存できませんでした: {e}	Couldn't save artifact “{title}”: {e}
+アーティファクト「{title}」の{parts}が、この画面を開いている間にほかの場所で書き換えられました。「読み直す」で今の中身にできます	Artifact "{title}" was changed elsewhere while this view was open: {parts}. Select "Reload" to get the current content
+アーティファクト「{title}」のファイルを読めませんでした: {e}	Couldn't read the files of artifact "{title}": {e}
+アーティファクト「{title}」の保存先を選ぶ画面が閉じられました	The save dialog for artifact "{title}" was closed
+アーティファクト「{title}」の保存先を選べませんでした: {e}	Couldn't choose where to save artifact "{title}": {e}
+アーティファクト「{title}」は、ほかの場所で削除されました	Artifact "{title}" was deleted elsewhere
+アーティファクト「{title}」を zip にできませんでした: {e}	Couldn't zip artifact "{title}": {e}
+アーティファクト「{title}」を {path} に保存できませんでした: {e}	Couldn't save artifact "{title}" to {path}: {e}
+アーティファクト「{title}」を保存できませんでした: {e}	Couldn't save artifact "{title}": {e}
 アーティファクトのページにデータを渡せませんでした: {error}	Couldn't pass data to the artifact page: {error}
 アーティファクトのページに通信の結果を渡せませんでした: {error}	Couldn't pass the network response to the artifact page: {error}
 アーティファクトの一覧を読めませんでした: {error}	Couldn't load artifacts: {error}
@@ -164,8 +164,8 @@ p12 を追加	Add p12
 ページの画像を読むスレッドを作れませんでした: {e}	Couldn't start the thread that reads the page image: {e}
 ページの画像を読めませんでした: {e}	Couldn't read the page image: {e}
 ページの範囲	Page range
-ページの範囲「{text}」が、ページの数（{count} ページ）を超えています	Page range “{text}” exceeds the page count ({count} {count|page|pages})
-ページの範囲「{text}」を読めません（例: 1-5, 8, 11-13）	Page range “{text}” isn't valid (e.g. 1-5, 8, 11-13)
+ページの範囲「{text}」が、ページの数（{count} ページ）を超えています	Page range "{text}" exceeds the page count ({count} {count|page|pages})
+ページの範囲「{text}」を読めません（例: 1-5, 8, 11-13）	Page range "{text}" isn't valid (e.g. 1-5, 8, 11-13)
 ページの範囲を書いてください（例: 1-5, 8, 11-13）	Enter a page range (e.g. 1-5, 8, 11-13)
 ページの角を丸められませんでした: {e}	Couldn't round the page corners: {e}
 ページの読み込みが終わりませんでした	The page didn't finish loading
@@ -186,7 +186,7 @@ p12 を追加	Add p12
 リンクを開く	Open link
 リーガル	Legal
 レター	Letter
-ロックされています。ほかのウィンドウで解除してください。	Locked. Unlock in another window.
+ロックされています。ほかのウィンドウで解除してください。	Locked. Unlock it in another window.
 一覧を消去	Clear list
 上@edge	Top
 下@edge	Bottom
@@ -197,21 +197,21 @@ p12 を追加	Add p12
 例: 1-5, 8, 11-13	e.g. 1-5, 8, 11-13
 保存した PDF を読めません: {e}	Couldn't read the saved PDF: {e}
 保存して開く	Save and open
-保存先「{path}」はフォルダの場所の全体で書いてください	Enter the full folder path for “{path}”
+保存先「{path}」はフォルダの場所の全体で書いてください	Enter the full folder path for "{path}"
 保存先にする	Save here
 保存先のフォルダを選べませんでした: {e}	Couldn't choose the download folder: {e}
 保存先を選ぶ画面が閉じられました	The save dialog was closed
 保存先を選べませんでした: {e}	Couldn't choose where to save: {e}
 倍率	Scale
-倍率「{text}」を読めません	Scale “{text}” isn't a valid number
+倍率「{text}」を読めません	Scale "{text}" isn't a valid number
 倍率は {start}〜{end}% で書いてください	Enter a scale from {start} to {end}%
 偶数ページのみ	Even pages only
-写し「{path}」を消せませんでした: {e}	Couldn't delete the copy “{path}”: {e}
+写し「{path}」を消せませんでした: {e}	Couldn't delete the copy "{path}": {e}
 前を検索（Shift+Enter）	Find previous (Shift+Enter)
 前を検索（⇧Enter）	Find previous (⇧Enter)
 印刷するページがありません	No pages to print
 印刷の設定を渡せませんでした: {e}	Couldn't apply print settings: {e}
-古い写し「{path}」を消せませんでした: {e}	Couldn't delete the old copy “{path}”: {e}
+古い写し「{path}」を消せませんでした: {e}	Couldn't delete the old copy "{path}": {e}
 右クリックのメニューを変えられません	Couldn't customize the context menu
 右クリックのメニューを変えられません: {e}	Couldn't customize the context menu: {e}
 名前のないフォント	Unnamed font
@@ -228,12 +228,12 @@ p12 を追加	Add p12
 拒否にする	Deny
 許可にする	Allow
 拡張機能	Extensions
-拡張機能「{name}」には開く画面がありません	Extension “{name}” has no page to open
-拡張機能「{name}」を外しました	Extension “{name}” removed
-拡張機能「{name}」を外せませんでした: {e}	Couldn't remove extension “{name}”: {e}
-拡張機能「{name}」を読み込めませんでした: {e}	Couldn't load extension “{name}”: {e}
-拡張機能「{name}」を追加しました	Extension “{name}” added
-拡張機能「{name}」を開けませんでした: {e}	Couldn't open extension “{name}”: {e}
+拡張機能「{name}」には開く画面がありません	Extension "{name}" has no page to open
+拡張機能「{name}」を外しました	Extension "{name}" removed
+拡張機能「{name}」を外せませんでした: {e}	Couldn't remove extension "{name}": {e}
+拡張機能「{name}」を読み込めませんでした: {e}	Couldn't load extension "{name}": {e}
+拡張機能「{name}」を追加しました	Extension "{name}" added
+拡張機能「{name}」を開けませんでした: {e}	Couldn't open extension "{name}": {e}
 拡張機能の一覧を保存できませんでした: {e}	Couldn't save the extension list: {e}
 拡張機能の一覧を読めませんでした: {e}	Couldn't load the extension list: {e}
 拡張機能を読み込めるページがまだ開いていません	No page that can load extensions is open yet

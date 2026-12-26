@@ -1,4 +1,5 @@
-use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use malakt_words::say;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -55,21 +56,21 @@ impl TaskAlerts {
 pub fn timed_label(minutes: u32) -> String {
     const DAY: u32 = 24 * 60;
     match minutes {
-        0 => "期限ちょうど".into(),
-        m if m % (7 * DAY) == 0 => format!("{} 週間前", m / (7 * DAY)),
-        m if m % DAY == 0 => format!("{} 日前", m / DAY),
-        m if m % 60 == 0 => format!("{} 時間前", m / 60),
-        m if m > 60 => format!("{} 時間 {} 分前", m / 60, m % 60),
-        m => format!("{m} 分前"),
+        0 => say!("期限ちょうど").into(),
+        m if m % (7 * DAY) == 0 => say!("{n} 週間前"; "before", n = m / (7 * DAY)),
+        m if m % DAY == 0 => say!("{n} 日前"; "before", n = m / DAY),
+        m if m % 60 == 0 => say!("{n} 時間前"; "before", n = m / 60),
+        m if m > 60 => say!("{h} 時間 {m} 分前"; "before", h = m / 60, m = m % 60),
+        m => say!("{n} 分前"; "before", n = m),
     }
 }
 
 pub fn date_label(days: u32) -> String {
     match days {
-        0 => "当日".into(),
-        1 => "前日".into(),
-        d if d % 7 == 0 => format!("{} 週間前", d / 7),
-        d => format!("{d} 日前"),
+        0 => say!("当日"; "before").into(),
+        1 => say!("前日").into(),
+        d if d % 7 == 0 => say!("{n} 週間前"; "before", n = d / 7),
+        d => say!("{n} 日前"; "before", n = d),
     }
 }
 
@@ -79,13 +80,13 @@ pub fn hour_label(hour: u32) -> String {
 
 pub fn summary(values: &[u32], label: fn(u32) -> String) -> String {
     if values.is_empty() {
-        "通知しない".into()
+        say!("通知しない").into()
     } else {
         values
             .iter()
             .map(|v| label(*v))
             .collect::<Vec<_>>()
-            .join("、")
+            .join(say!("、"))
     }
 }
 
@@ -108,19 +109,22 @@ fn clean(values: &[u32], max: u32, what: &str) -> Result<Vec<u32>> {
     out.sort_unstable();
     out.dedup();
     if let Some(bad) = out.iter().find(|v| **v > max) {
-        return Err(Error::Invalid(format!(
-            "{what}は 0〜{max} にしてください: {bad}"
+        return Err(Error::Invalid(say!(
+            "{what}は 0〜{max} にしてください: {bad}",
+            what,
+            max,
+            bad
         )));
     }
     Ok(out)
 }
 
 pub fn clean_timed(values: &[u32]) -> Result<Vec<u32>> {
-    clean(values, MAX_MINUTES, "期限の何分前か")
+    clean(values, MAX_MINUTES, say!("期限の何分前か"))
 }
 
 pub fn clean_date(values: &[u32]) -> Result<Vec<u32>> {
-    clean(values, MAX_DAYS, "期限の何日前か")
+    clean(values, MAX_DAYS, say!("期限の何日前か"))
 }
 
 fn local(at: NaiveDateTime) -> Option<i64> {
@@ -179,34 +183,38 @@ pub fn headline(title: &str, due: &str, created_at: i64) -> String {
         .single()
         .map(|t| t.date_naive())
     else {
-        return format!("「{title}」の期限は {due} です");
+        return say!("「{title}」の期限は {due} です", title, due);
     };
     let Some(day) = parse_date(due) else {
-        return format!("「{title}」の期限は {due} です");
+        return say!("「{title}」の期限は {due} です", title, due);
     };
     let days = (day - today).num_days();
     let when = match days {
-        0 => "今日".to_owned(),
-        1 => "明日".to_owned(),
-        _ => day.format("%-m月%-d日").to_string(),
+        0 => say!("今日"; "sentence").to_owned(),
+        1 => say!("明日"; "sentence").to_owned(),
+        _ => say!(
+            "{month}{day}日",
+            month = crate::calendar::month_name(day.month()),
+            day = day.day()
+        ),
     };
     match (due_at(due), time_of(due)) {
         (Some(at), Some(time)) => {
             let left = (at - created + 30).div_euclid(60);
             if left == 0 {
-                format!("「{title}」の期限です")
+                say!("「{title}」の期限です", title)
             } else if left < 0 {
-                format!("「{title}」の期限（{time}）を過ぎました")
+                say!("「{title}」の期限（{time}）を過ぎました", title, time)
             } else if left < 60 {
-                format!("「{title}」の期限まであと {left} 分です")
+                say!("「{title}」の期限まであと {left} 分です", title, left)
             } else if days <= 1 {
-                format!("「{title}」の期限は{when}の {time} です")
+                say!("「{title}」の期限は{when}の {time} です", title, when, time)
             } else {
-                format!("「{title}」の期限は {when} {time} です")
+                say!("「{title}」の期限は {when} {time} です", title, when, time)
             }
         }
-        _ if days <= 1 => format!("「{title}」の期限は{when}です"),
-        _ => format!("「{title}」の期限は {when}です"),
+        _ if days <= 1 => say!("「{title}」の期限は{when}です", title, when),
+        _ => say!("「{title}」の期限は {when}です", title, when),
     }
 }
 
@@ -280,8 +288,9 @@ impl Store {
 
     pub fn set_due_alert_hour(&mut self, hour: u32) -> Result<()> {
         if hour >= 24 {
-            return Err(Error::Invalid(format!(
-                "知らせる時刻は 0〜23 時にしてください: {hour}"
+            return Err(Error::Invalid(say!(
+                "知らせる時刻は 0〜23 時にしてください: {hour}",
+                hour
             )));
         }
         let text = (hour != STANDARD_HOUR).then(|| hour.to_string());
@@ -315,7 +324,7 @@ impl Store {
             |r| r.get(0),
         )?;
         if !exists {
-            return Err(Error::NotFound(format!("タスク {}", alerts.task_id)));
+            return Err(Error::NotFound(say!("タスク {id}", id = alerts.task_id)));
         }
         save(&self.conn, &alerts)
     }
@@ -614,5 +623,27 @@ mod tests {
         assert_eq!(s.due_alert_standard().unwrap().hour, 23);
         s.set_setting(HOUR_KEY, Some("24")).unwrap();
         assert_eq!(s.due_alert_standard().unwrap().hour, STANDARD_HOUR);
+    }
+
+    #[test]
+    fn 期限の知らせは英語でも出る() {
+        malakt_words::within(malakt_words::Lang::En, || {
+            assert_eq!(timed_label(90), "1 h 30 min before");
+            assert_eq!(
+                summary(&[0, 1, 2], date_label),
+                "On the due date, The day before, 2 days before"
+            );
+            let at = |time| due_at(&format!("2026-12-24 {time}")).unwrap();
+            let told = |due, created| headline("q7xk2mvp", due, created);
+            assert_eq!(
+                told("2026-12-24 18:00", at("17:55")),
+                "“q7xk2mvp” is due in 5 min"
+            );
+            assert_eq!(
+                told("2026-12-24 18:00", at("09:00")),
+                "“q7xk2mvp” is due today at 18:00"
+            );
+            assert_eq!(told("2026-12-31", at("09:00")), "“q7xk2mvp” is due Dec 31");
+        });
     }
 }

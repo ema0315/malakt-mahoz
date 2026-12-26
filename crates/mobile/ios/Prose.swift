@@ -227,7 +227,7 @@ struct Code: View {
             .padding(EdgeInsets(top: 36, leading: s(4), bottom: 14, trailing: s(4)))
             .panel(C.muted, C.border, Round.md)
             .overlay(alignment: .topTrailing) {
-                Btn(icon: "copy", fill: .ghost, size: .s, tip: "コピー") { m.copy(text, "コピーしました。") }.padding(7)
+                Btn(icon: "copy", fill: .ghost, size: .s, tip: tr("コピー")) { m.copy(text, tr("コピーしました。")) }.padding(7)
             }
     }
 }
@@ -820,7 +820,7 @@ extension Mobile {
     func openFile(_ id: String, _ name: String) { openFile(native("copy_file", ["id": id]), name) }
 
     func pictureMenu(_ at: CGRect, _ ask: Record, _ name: String) {
-        layers.menu(at, [Choice("ほかのアプリで開く", "external-link") { [self] in openFile(ask, name, share: true) }], .free)
+        layers.menu(at, [Choice(tr("ほかのアプリで開く"), "external-link") { [self] in openFile(ask, name, share: true) }], .free)
     }
 
     func openFile(_ ask: Record, _ name: String, share: Bool = false) {

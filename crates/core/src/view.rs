@@ -1,3 +1,4 @@
+use malakt_words::{mark, say};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -85,18 +86,18 @@ impl Sort {
 
     pub fn label(self) -> &'static str {
         match self {
-            Sort::Due => "期限が近い順",
-            Sort::Priority => "優先度が高い順",
-            Sort::Updated => "更新が新しい順",
-            Sort::Created => "作成が新しい順",
-            Sort::Title => "タイトル順",
-            Sort::Status => "状態順",
-            Sort::Assignee => "担当順",
-            Sort::Estimate => "予想工数が短い順",
-            Sort::Elapsed => "所要時間が短い順",
-            Sort::Manual => "手動の順",
-            Sort::Comments => "コメントが多い順",
-            Sort::LastComment => "コメントが新しい順",
+            Sort::Due => say!("期限が近い順"),
+            Sort::Priority => say!("優先度が高い順"),
+            Sort::Updated => say!("更新が新しい順"),
+            Sort::Created => say!("作成が新しい順"),
+            Sort::Title => say!("タイトル順"),
+            Sort::Status => say!("状態順"),
+            Sort::Assignee => say!("担当順"),
+            Sort::Estimate => say!("予想工数が短い順"),
+            Sort::Elapsed => say!("所要時間が短い順"),
+            Sort::Manual => say!("手動の順"),
+            Sort::Comments => say!("コメントが多い順"),
+            Sort::LastComment => say!("コメントが新しい順"),
         }
     }
 }
@@ -132,10 +133,10 @@ impl Priority {
 
     pub fn label(self) -> &'static str {
         match self {
-            Priority::None => "なし",
-            Priority::High => "高",
-            Priority::Mid => "中",
-            Priority::Low => "低",
+            Priority::None => say!("なし"),
+            Priority::High => say!("高"),
+            Priority::Mid => say!("中"),
+            Priority::Low => say!("低"),
         }
     }
 }
@@ -165,9 +166,9 @@ impl TimeFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            TimeFilter::Estimated => "予想工数あり",
-            TimeFilter::NotEstimated => "予想工数なし",
-            TimeFilter::Over => "予想工数を超えた",
+            TimeFilter::Estimated => say!("予想工数あり"),
+            TimeFilter::NotEstimated => say!("予想工数なし"),
+            TimeFilter::Over => say!("予想工数を超えた"),
         }
     }
 }
@@ -748,8 +749,8 @@ impl DueFormat {
 
     pub fn label(self) -> &'static str {
         match self {
-            DueFormat::Date => "日付",
-            DueFormat::Relative => "相対",
+            DueFormat::Date => say!("日付"),
+            DueFormat::Relative => say!("相対"),
         }
     }
 
@@ -798,9 +799,9 @@ pub fn due_look(task: &Task, now: &str, format: DueFormat) -> (String, DueTone) 
     }
     match due_state(due, now) {
         DueState::Overdue if relative && crate::date_of(due) < today => (text, DueTone::Late),
-        DueState::Overdue => (format!("{text}（期限切れ）"), DueTone::Late),
+        DueState::Overdue => (say!("{text}（期限切れ）", text), DueTone::Late),
         DueState::Today if relative => (text, DueTone::Near),
-        DueState::Today => (format!("{text}（今日）"), DueTone::Near),
+        DueState::Today => (say!("{text}（今日）", text), DueTone::Near),
         DueState::Soon => (text, DueTone::Near),
         DueState::Later => (text, DueTone::Normal),
     }
@@ -808,29 +809,39 @@ pub fn due_look(task: &Task, now: &str, format: DueFormat) -> (String, DueTone) 
 
 pub fn status_notice(before: &Task, after: &Task, status: Status, wrote: bool) -> Option<String> {
     if after.status != before.status && after.status == status {
-        return Some(format!("状態を「{}」にしました。", status.label()));
+        return Some(say!(
+            "状態を「{status}」にしました。",
+            status = status.label()
+        ));
     }
     let (done, total) = after.done_count();
     if after.done_count().0 > before.done_count().0 {
-        return Some(format!("自分の分を完了にしました（{done}/{total} 人）。"));
+        return Some(say!(
+            "自分の分を完了にしました（{done}/{total} 人）。",
+            done,
+            total
+        ));
     }
     if after.done_count().0 < before.done_count().0 {
-        return Some("自分の分を未完了に戻しました。".into());
+        return Some(say!("自分の分を未完了に戻しました。").into());
     }
     if after.status != before.status {
-        return Some(format!("状態を「{}」にしました。", after.status.label()));
+        return Some(say!(
+            "状態を「{status}」にしました。",
+            status = after.status.label()
+        ));
     }
     wrote.then(|| {
         if status == Status::Completed {
-            "完了報告を投稿しました。".into()
+            say!("完了報告を投稿しました。").into()
         } else {
-            "コメントしました。".into()
+            say!("コメントしました。").into()
         }
     })
 }
 
 pub const REPORT_HINT: &str =
-    "成果物やエビデンス（スクショ・ファイル）を添えて書くと、タスクの上に固定されます";
+    mark!("成果物やエビデンス（スクショ・ファイル）を添えて書くと、タスクの上に固定されます");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Writing {
@@ -846,30 +857,39 @@ pub fn comment_actions(
     empty: bool,
 ) -> Vec<(Status, &'static str)> {
     match writing {
-        Writing::Report => return vec![(Status::Completed, "完了報告を投稿")],
+        Writing::Report => return vec![(Status::Completed, say!("完了報告を投稿"))],
         Writing::Reply => return Vec::new(),
         Writing::Comment => {}
     }
     let pick = |with, without| if empty { without } else { with };
     if !task.status.is_open() {
-        return vec![(Status::NeedsAction, pick("再開してコメント", "再開する"))];
+        return vec![(
+            Status::NeedsAction,
+            pick(say!("再開してコメント"), say!("再開する")),
+        )];
     }
     let complete = if me.is_some_and(|me| task.completes_share_of(me)) {
-        pick("コメントして自分の分を完了", "自分の分を完了にする")
+        pick(
+            say!("コメントして自分の分を完了"),
+            say!("自分の分を完了にする"),
+        )
     } else {
-        pick("コメントして完了", "完了にする")
+        pick(say!("コメントして完了"), say!("完了にする"))
     };
     vec![
         (Status::Completed, complete),
-        (Status::Cancelled, pick("中止にしてコメント", "中止にする")),
+        (
+            Status::Cancelled,
+            pick(say!("中止にしてコメント"), say!("中止にする")),
+        ),
     ]
 }
 
 pub fn enabled_summary(all: usize, on: usize, verb: &str) -> String {
     match (all, on) {
-        (0, _) => "なし".into(),
-        (all, on) if all == on => format!("{all} 件"),
-        (all, on) => format!("{all} 件（{verb}のは {on} 件）"),
+        (0, _) => say!("なし").into(),
+        (all, on) if all == on => say!("{all} 件", all),
+        (all, on) => say!("{all} 件（{verb}のは {on} 件）", all, verb, on),
     }
 }
 
@@ -883,30 +903,37 @@ pub fn complete_note_text(
     }
     let names = |ids: &[Id]| {
         ids.iter()
-            .map(|id| format!("{} さん", name(id)))
+            .map(|id| say!("{name} さん", name = name(id)))
             .collect::<Vec<_>>()
-            .join("、")
+            .join(say!("、"))
     };
     Some(match task.complete_note(me)? {
-        CompleteNote::All => "担当者全員の分を完了にします".to_owned(),
+        CompleteNote::All => say!("担当者全員の分を完了にします").to_owned(),
         CompleteNote::Mine(rest) => {
-            format!("自分の分を完了にします（残り: {}）", names(&rest))
+            say!(
+                "自分の分を完了にします（残り: {names}）",
+                names = names(&rest)
+            )
         }
         CompleteNote::MineDone(rest) => {
-            format!("自分の分はすでに完了しています（残り: {}）", names(&rest))
+            say!(
+                "自分の分はすでに完了しています（残り: {names}）",
+                names = names(&rest)
+            )
         }
     })
 }
 
 pub fn reopen_note_text(task: &Task, me: Option<&str>) -> Option<&'static str> {
-    task.reopens_share_of(me?)
-        .then_some("自分の分だけを未完了に戻します（ほかの担当者の分は完了のままです）")
+    task.reopens_share_of(me?).then_some(say!(
+        "自分の分だけを未完了に戻します（ほかの担当者の分は完了のままです）"
+    ))
 }
 
 pub fn format_span(start: Option<&str>, due: &str, today: &str) -> String {
     let text = format_date(due, today);
     match span_of(start, due) {
-        Span::Range(start) => format!("{}～{text}", format_date(start, today)),
+        Span::Range(start) => say!("{from}～{to}", from = format_date(start, today), to = text),
         Span::Hours(from) => {
             let (day, to) = text.split_once(' ').unwrap_or((&text, ""));
             format!("{day} {from}–{to}")
@@ -927,15 +954,15 @@ pub fn format_start_only(start: &str, today: &str, format: DueFormat) -> String 
         DueFormat::Date => format_date(start, today),
         DueFormat::Relative => relative_day(start, today, false),
     };
-    format!("{text}～")
+    say!("{from}～", from = text)
 }
 
 pub fn format_span_relative(start: Option<&str>, due: &str, today: &str) -> String {
     match span_of(start, due) {
-        Span::Range(start) => format!(
-            "{}～{}",
-            relative_day(start, today, false),
-            relative_day(due, today, true)
+        Span::Range(start) => say!(
+            "{from}～{to}",
+            from = relative_day(start, today, false),
+            to = relative_day(due, today, true)
         ),
         Span::Hours(from) => {
             let day = relative_day(crate::date_of(due), today, true);
@@ -975,12 +1002,12 @@ fn relative_day(when: &str, today: &str, due: bool) -> String {
     };
     let days = (day - now).num_days();
     let name = match days {
-        0 => "今日".to_owned(),
-        1 => "明日".to_owned(),
-        -1 => "昨日".to_owned(),
-        n if n < 0 => return format!("{} 日前", -n),
-        n if due => return format!("あと {n} 日"),
-        n => return format!("{n} 日後"),
+        0 => say!("今日").to_owned(),
+        1 => say!("明日").to_owned(),
+        -1 => say!("昨日").to_owned(),
+        n if n < 0 => return say!("{n} 日前", n = -n),
+        n if due => return say!("あと {n} 日", n),
+        n => return say!("{n} 日後", n),
     };
     match crate::time_of(when) {
         Some(time) => format!("{name} {time}"),
@@ -1003,10 +1030,10 @@ pub fn one_line(text: &str) -> String {
 pub fn format_relative(at_ms: i64, now_ms: i64) -> String {
     let secs = (now_ms - at_ms).max(0) / 1000;
     match secs {
-        0..=59 => "たった今".to_owned(),
-        60..=3599 => format!("{} 分前", secs / 60),
-        3600..=86_399 => format!("{} 時間前", secs / 3600),
-        86_400..=604_799 => format!("{} 日前", secs / 86_400),
+        0..=59 => say!("たった今").to_owned(),
+        60..=3599 => say!("{n} 分前", n = secs / 60),
+        3600..=86_399 => say!("{n} 時間前", n = secs / 3600),
+        86_400..=604_799 => say!("{n} 日前", n = secs / 86_400),
         _ => format_datetime(at_ms).chars().take(10).collect(),
     }
 }
@@ -1029,15 +1056,15 @@ where
     let time = at.format("%-H:%M");
     let days = (now.date_naive() - at.date_naive()).num_days();
     match days {
-        0 => format!("今日 {time}"),
-        1 => format!("昨日 {time}"),
+        0 => say!("今日 {time}", time),
+        1 => say!("昨日 {time}", time),
         _ if at.year() == now.year() => format!("{}/{} {time}", at.month(), at.day()),
         _ => format!("{}/{}/{} {time}", at.year(), at.month(), at.day()),
     }
 }
 
 pub fn thread_replies_label(replies: usize) -> String {
-    format!("{replies} 件の返信")
+    say!("{n} 件の返信", n = replies)
 }
 
 pub fn chat_time_break(prev_ms: Option<i64>, at_ms: i64) -> bool {
@@ -1077,9 +1104,9 @@ pub fn chat_elapsed_label(ms: i64) -> Option<String> {
     let seconds = ms / 1000;
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
         _ if seconds < 1 => None,
-        (0, 0, s) => Some(format!("{s}秒")),
-        (0, m, s) => Some(format!("{m}分{s}秒")),
-        (h, m, _) => Some(format!("{h}時間{m}分")),
+        (0, 0, s) => Some(say!("{n}秒"; "short", n = s)),
+        (0, m, s) => Some(say!("{m}分{s}秒"; "short", m, s)),
+        (h, m, _) => Some(say!("{h}時間{m}分"; "short", h, m)),
     }
 }
 

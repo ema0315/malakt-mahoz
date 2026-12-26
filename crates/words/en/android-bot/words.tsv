@@ -1,4 +1,4 @@
-「{name}」を本当に削除していいですか？	Delete “{name}”?
+「{name}」を本当に削除していいですか？	Delete "{name}"?
 接続先	Endpoint
 自動で探す	Detect automatically
 探し直す	Search again
@@ -43,7 +43,7 @@ URL を入力、または検索	Search or enter URL
 書き直す	Rewrite
 リアクションを付ける	Add reaction
 発言をコピー	Copy message
-回答をコピー	Copy reply
+回答をコピー	Copy answer
 一部を選択	Select text
 実行の確認	Confirm run
 {pc} で実行	Run on {pc}

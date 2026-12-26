@@ -1,4 +1,5 @@
 use chrono::NaiveDateTime;
+use malakt_words::say;
 use rusqlite::{params, Connection};
 
 use crate::notice::{insert_plain, NoticeKind};
@@ -43,7 +44,14 @@ pub(crate) fn note(conn: &Connection, late: &Late<'_>) -> Result<bool> {
     } else {
         label(late.now)
     };
-    let text = format!("{what}「{name}」: {} の回を {ran} に{done}", label(late.at));
+    let text = say!(
+        "{what}「{name}」: {at} の回を {ran} に{done}",
+        what,
+        name,
+        at = label(late.at),
+        ran,
+        done
+    );
     let excerpt = if late.skipped.is_empty() {
         String::new()
     } else {
@@ -54,13 +62,13 @@ pub(crate) fn note(conn: &Connection, late: &Late<'_>) -> Result<bool> {
             .map(|at| label(at))
             .collect();
         if late.skipped.len() > LISTED {
-            listed.push(format!("ほか {} 回", late.skipped.len() - LISTED));
+            listed.push(say!("ほか {n} 回", n = late.skipped.len() - LISTED));
         }
-        format!(
-            "{}（{} 回）: {}",
-            late.left,
-            late.skipped.len(),
-            listed.join("、")
+        say!(
+            "{left}（{n} 回）: {times}",
+            left = late.left,
+            n = late.skipped.len(),
+            times = listed.join(say!("、"))
         )
     };
     let dedupe = format!("missed:{}:{}", late.id, late.at);

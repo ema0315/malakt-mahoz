@@ -4,6 +4,7 @@ use crate::{
     text::normalize_line,
     view, Result, Scope, Status, Store, Task, TaskDraft, TaskFilter,
 };
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -429,7 +430,7 @@ impl Store {
             .map(|(id, name)| (id.to_owned(), name))
             .collect();
         places.sort_by(|(_, a), (_, b)| a.cmp(b));
-        places.push((UNFILED.into(), "未分類".into()));
+        places.push((UNFILED.into(), say!("未分類").into()));
         Ok(places)
     }
 }

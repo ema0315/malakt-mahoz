@@ -1,9 +1,33 @@
+use malakt_words::{mark, say, tell};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use chrono::{Datelike, Duration, Months, NaiveDate, Weekday};
 
-pub const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
+pub const WEEKDAYS: [&str; 7] = [
+    mark!("日"),
+    mark!("月"),
+    mark!("火"),
+    mark!("水"),
+    mark!("木"),
+    mark!("金"),
+    mark!("土"),
+];
+
+const MONTHS: [&str; 12] = [
+    mark!("1月"),
+    mark!("2月"),
+    mark!("3月"),
+    mark!("4月"),
+    mark!("5月"),
+    mark!("6月"),
+    mark!("7月"),
+    mark!("8月"),
+    mark!("9月"),
+    mark!("10月"),
+    mark!("11月"),
+    mark!("12月"),
+];
 
 pub const TIME_CHIPS: [&str; 4] = ["09:00", "12:00", "18:00", "23:59"];
 
@@ -34,16 +58,16 @@ pub fn slash(date: NaiveDate) -> String {
 }
 
 pub fn with_weekday(date: NaiveDate) -> String {
-    format!("{}({})", slash(date), WEEKDAYS[weekday(date)])
+    format!("{}({})", slash(date), tell(WEEKDAYS[weekday(date)]))
 }
 
 pub fn relative(today: NaiveDate, date: NaiveDate) -> String {
     match (date - today).num_days() {
-        0 => "今日".into(),
-        1 => "明日".into(),
-        -1 => "昨日".into(),
-        n if n > 0 => format!("あと {n} 日"),
-        n => format!("{} 日前", -n),
+        0 => say!("今日").into(),
+        1 => say!("明日").into(),
+        -1 => say!("昨日").into(),
+        n if n > 0 => say!("あと {n} 日", n),
+        n => say!("{n} 日前", n = -n),
     }
 }
 
@@ -74,7 +98,11 @@ pub fn month_grid(year: i32, month: u32) -> Vec<NaiveDate> {
 }
 
 pub fn month_title(year: i32, month: u32) -> String {
-    format!("{year}年{month}月")
+    say!("{year}年{month}", year, month = month_name(month))
+}
+
+pub fn month_name(month: u32) -> &'static str {
+    MONTHS.get(month as usize - 1).map_or("", |name| tell(name))
 }
 
 pub fn month_choices(today: NaiveDate, shown: (i32, u32)) -> Vec<(i32, u32)> {
@@ -89,15 +117,15 @@ pub fn quick_dates(today: NaiveDate, base: Option<NaiveDate>) -> Vec<(&'static s
     let saturday = today + Duration::days(((6 - weekday(today) as i64) + 7) % 7);
     let monday = today + Duration::days(7 - today.weekday().num_days_from_monday() as i64);
     let mut out = vec![
-        ("今日", today),
-        ("明日", today + Duration::days(1)),
-        ("今週末(土)", saturday),
-        ("来週月曜", monday),
-        ("1週間後", today + Duration::days(7)),
+        (say!("今日"), today),
+        (say!("明日"), today + Duration::days(1)),
+        (say!("今週末(土)"), saturday),
+        (say!("来週月曜"), monday),
+        (say!("1週間後"), today + Duration::days(7)),
     ];
     if let Some(base) = base {
-        out.push(("基準日", base));
-        out.push(("基準日の前日", base - Duration::days(1)));
+        out.push((say!("基準日"), base));
+        out.push((say!("基準日の前日"), base - Duration::days(1)));
     }
     out
 }
@@ -114,9 +142,9 @@ pub fn date_hint(text: &str, now: &str, has_value: bool) -> (Option<String>, Hin
         return (
             None,
             Hint::Empty(if has_value {
-                "Enter で日付をなくします"
+                say!("Enter で日付をなくします")
             } else {
-                "日付を選んでください"
+                say!("日付を選んでください")
             }),
         );
     }
@@ -146,10 +174,10 @@ pub fn parse_time(text: &str, now: &str) -> Option<String> {
 
 pub fn time_hint(text: &str, now: &str, has_date: bool) -> (Option<String>, Hint) {
     if !has_date {
-        return (None, Hint::Empty("先に日付を"));
+        return (None, Hint::Empty(say!("先に日付を")));
     }
     if text.trim().is_empty() {
-        return (None, Hint::Empty("時刻なし（終日）"));
+        return (None, Hint::Empty(say!("時刻なし（終日）")));
     }
     match parse_time(text, now) {
         Some(time) => (Some(time.clone()), Hint::Ok(vec![format!("→ {time}")])),
@@ -193,13 +221,14 @@ pub fn holidays_of(year: i32) -> BTreeMap<NaiveDate, &'static str> {
 }
 
 pub fn holiday_name(date: NaiveDate) -> Option<&'static str> {
-    holidays_of(date.year()).get(&date).copied()
+    holidays_of(date.year()).get(&date).copied().map(tell)
 }
 
 pub fn month_holidays(year: i32, month: u32) -> Vec<(NaiveDate, &'static str)> {
     holidays_of(year)
         .into_iter()
         .filter(|(d, _)| d.month() == month)
+        .map(|(d, name)| (d, tell(name)))
         .collect()
 }
 
@@ -210,34 +239,34 @@ fn compute_holidays(year: i32) -> BTreeMap<NaiveDate, &'static str> {
             base.insert(date, name);
         }
     };
-    add(1, 1, "元日");
-    add(1, nth_monday(year, 1, 2), "成人の日");
-    add(2, 11, "建国記念の日");
-    add(2, 23, "天皇誕生日");
-    add(3, spring_equinox(year), "春分の日");
-    add(4, 29, "昭和の日");
-    add(5, 3, "憲法記念日");
-    add(5, 4, "みどりの日");
-    add(5, 5, "こどもの日");
-    add(9, nth_monday(year, 9, 3), "敬老の日");
-    add(9, autumn_equinox(year), "秋分の日");
-    add(11, 3, "文化の日");
-    add(11, 23, "勤労感謝の日");
+    add(1, 1, mark!("元日"));
+    add(1, nth_monday(year, 1, 2), mark!("成人の日"));
+    add(2, 11, mark!("建国記念の日"));
+    add(2, 23, mark!("天皇誕生日"));
+    add(3, spring_equinox(year), mark!("春分の日"));
+    add(4, 29, mark!("昭和の日"));
+    add(5, 3, mark!("憲法記念日"));
+    add(5, 4, mark!("みどりの日"));
+    add(5, 5, mark!("こどもの日"));
+    add(9, nth_monday(year, 9, 3), mark!("敬老の日"));
+    add(9, autumn_equinox(year), mark!("秋分の日"));
+    add(11, 3, mark!("文化の日"));
+    add(11, 23, mark!("勤労感謝の日"));
     match year {
         2020 => {
-            add(7, 23, "海の日");
-            add(7, 24, "スポーツの日");
-            add(8, 10, "山の日");
+            add(7, 23, mark!("海の日"));
+            add(7, 24, mark!("スポーツの日"));
+            add(8, 10, mark!("山の日"));
         }
         2021 => {
-            add(7, 22, "海の日");
-            add(7, 23, "スポーツの日");
-            add(8, 8, "山の日");
+            add(7, 22, mark!("海の日"));
+            add(7, 23, mark!("スポーツの日"));
+            add(8, 8, mark!("山の日"));
         }
         _ => {
-            add(7, nth_monday(year, 7, 3), "海の日");
-            add(8, 11, "山の日");
-            add(10, nth_monday(year, 10, 2), "スポーツの日");
+            add(7, nth_monday(year, 7, 3), mark!("海の日"));
+            add(8, 11, mark!("山の日"));
+            add(10, nth_monday(year, 10, 2), mark!("スポーツの日"));
         }
     }
     let mut holidays = base.clone();
@@ -249,13 +278,13 @@ fn compute_holidays(year: i32) -> BTreeMap<NaiveDate, &'static str> {
             && base.contains_key(&(d - one))
             && base.contains_key(&(d + one))
         {
-            holidays.insert(d, "国民の休日");
+            holidays.insert(d, mark!("国民の休日"));
         }
         day = d.succ_opt();
     }
     let sundays: Vec<NaiveDate> = holidays
         .iter()
-        .filter(|(d, name)| d.weekday() == Weekday::Sun && **name != "国民の休日")
+        .filter(|(d, name)| d.weekday() == Weekday::Sun && **name != mark!("国民の休日"))
         .map(|(d, _)| *d)
         .collect();
     for sunday in sundays {
@@ -263,7 +292,7 @@ fn compute_holidays(year: i32) -> BTreeMap<NaiveDate, &'static str> {
         while holidays.contains_key(&sub) {
             sub += Duration::days(1);
         }
-        holidays.insert(sub, "振替休日");
+        holidays.insert(sub, mark!("振替休日"));
     }
     holidays
 }
@@ -403,5 +432,17 @@ mod tests {
                 ("2026-11-23".to_owned(), "勤労感謝の日")
             ]
         );
+    }
+
+    #[test]
+    fn dates_and_holidays_are_told_in_english() {
+        malakt_words::within(malakt_words::Lang::En, || {
+            assert_eq!(month_title(2026, 1), "Jan 2026");
+            assert_eq!(month_title(2026, 12), "Dec 2026");
+            assert_eq!(with_weekday(d("2026-11-03")), "2026/11/3(Tue)");
+            assert_eq!(holiday_name(d("2026-11-03")), Some("Culture Day"));
+            assert_eq!(relative(d("2026-11-03"), d("2026-11-04")), "Tomorrow");
+            assert_eq!(relative(d("2026-11-03"), d("2026-11-05")), "In 2 days");
+        });
     }
 }

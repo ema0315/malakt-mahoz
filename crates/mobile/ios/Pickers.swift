@@ -29,7 +29,7 @@ extension Mobile {
     func spaceIcon(_ id: String) {
         guard let space = space(id) else { return }
         let name = palette.first { $0.1 == space.text("tint") }?.0 ?? ""
-        iconDialog("「\(space.text("name"))」のアイコン", space.text("icon"), name) { [self] icon, color in
+        iconDialog(tr("「{name}」のアイコン", ["name": space.text("name")]), space.text("icon"), name) { [self] icon, color in
             act("workspace_icon", ["id": id, "icon": icon, "color": color.isEmpty ? nil : color])
         }
     }
@@ -39,7 +39,7 @@ extension Mobile {
     }
 
     func moveTasks(_ ids: [String], done: @escaping () -> Void = {}) {
-        layers.dialog("タスクを移動") { [self] layer in
+        layers.dialog(tr("タスクを移動")) { [self] layer in
             Reading(self, screen("places")) { [self] places in
                 VStack(alignment: .leading, spacing: s(0.5)) {
                     ForEach(places.rows("rows"), id: \.selfID) { place in
@@ -57,7 +57,7 @@ extension Mobile {
     }
 
     func linkTask(_ id: String) {
-        layers.dialog("ほかのワークスペースと同期") { [self] layer in
+        layers.dialog(tr("ほかのワークスペースと同期")) { [self] layer in
             Reading(self, screen("linkable", ["id": id])) { [self] places in
                 Linkable(places: places.rows("rows")) { [self] place in
                     layers.close(layer)
@@ -67,41 +67,41 @@ extension Mobile {
         }
     }
 
-    func bulkDue(_ ids: [String]) { layers.dialog("期限をまとめて変更") { [self] in BulkDue(m: self, layer: $0, ids: ids) } }
+    func bulkDue(_ ids: [String]) { layers.dialog(tr("期限をまとめて変更")) { [self] in BulkDue(m: self, layer: $0, ids: ids) } }
 
-    func bulkPeople(_ ids: [String]) { layers.dialog("担当者をまとめて変更") { [self] in BulkPeople(m: self, layer: $0, ids: ids) } }
+    func bulkPeople(_ ids: [String]) { layers.dialog(tr("担当者をまとめて変更")) { [self] in BulkPeople(m: self, layer: $0, ids: ids) } }
 
-    func bulkLabels(_ ids: [String]) { layers.dialog("ラベルをまとめて変更") { [self] in BulkLabels(m: self, layer: $0, ids: ids) } }
+    func bulkLabels(_ ids: [String]) { layers.dialog(tr("ラベルをまとめて変更")) { [self] in BulkLabels(m: self, layer: $0, ids: ids) } }
 
     func spaceSettings(_ id: String) {
         guard let name = space(id)?.text("name") else { return }
-        layers.dialog("「\(name)」の設定", bare: true) { [self] layer in
+        layers.dialog(tr("「{name}」の設定", ["name": name]), bare: true) { [self] layer in
             Reading(self, screen("space", ["id": id])) { [self] shown in SpaceForm(self, layer, id, shown) }
         }
     }
 
     func tickets(_ id: String) {
-        layers.dialog("完了チケット") { [self] _ in
+        layers.dialog(tr("完了チケット")) { [self] _ in
             Reading(self, screen("tickets", ["id": id])) { [self] shown in Tickets(m: self, id: id, shown: shown) }
         }
     }
 
     func notices() {
-        layers.dialog("通知", bare: true) { [self] layer in
+        layers.dialog(tr("通知"), bare: true) { [self] layer in
             Reading(self, screen("notices")) { [self] shown in Notices(m: self, layer: layer, shown: shown) }
         }
     }
 
     func unfinished() {
-        layers.dialog("書きかけ", bare: true) { [self] layer in Unfinished(m: self, drafts: drafts, layer: layer) }
+        layers.dialog(tr("書きかけ"), bare: true) { [self] layer in Unfinished(m: self, drafts: drafts, layer: layer) }
     }
 
     func history(_ id: String) {
-        layers.dialog("変更履歴", width: u(600), bare: true) { [self] _ in Reading(self, screen("history", ["id": id])) { History(shown: $0) } }
+        layers.dialog(tr("変更履歴"), width: u(600), bare: true) { [self] _ in Reading(self, screen("history", ["id": id])) { History(shown: $0) } }
     }
 
     func changeStatus(_ id: String) {
-        layers.dialog("状態を変更") { [self] layer in
+        layers.dialog(tr("状態を変更")) { [self] layer in
             Reading(self, screen("task", ["id": id])) { [self] task in ChangeStatus(self, layer, id, task) }
         }
     }
@@ -109,9 +109,9 @@ extension Mobile {
     func stats(_ scope: String) {
         let title: String
         switch scope {
-        case "all": title = "すべてのタスクの統計"
-        case "unfiled": title = "未所属のタスクの統計"
-        default: title = "「\(space(scope)?.text("name") ?? "")」の統計"
+        case "all": title = tr("すべてのタスクの統計")
+        case "unfiled": title = tr("未所属のタスクの統計")
+        default: title = tr("「{name}」の統計", ["name": space(scope)?.text("name") ?? ""])
         }
         layers.dialog(title, width: u(760)) { [self] _ in Stats(m: self, scope: scope) }
     }
@@ -206,13 +206,13 @@ struct DatePicker: View {
     private func typed(_ days: Record) -> some View {
         HStack(alignment: .top, spacing: s(2)) {
             VStack(alignment: .leading, spacing: s(1)) {
-                FieldLabel("日付")
-                Entry(date ?? day, tip: "日付", tag: "date", small: true, kind: .numbersAndPunctuation, done: { apply(days) }) { date = $0 }
+                FieldLabel(tr("日付"))
+                Entry(date ?? day, tip: tr("日付"), tag: "date", small: true, kind: .numbersAndPunctuation, done: { apply(days) }) { date = $0 }
                 Hint(hint: days.obj("dateHint"))
             }
             VStack(alignment: .leading, spacing: s(1)) {
-                FieldLabel("時刻（任意）")
-                Entry(time ?? clock, tip: "時刻", tag: "time", small: true, enabled: !value.isEmpty, kind: .numbersAndPunctuation, done: { apply(days) }) { time = $0 }
+                FieldLabel(tr("時刻（任意）"))
+                Entry(time ?? clock, tip: tr("時刻"), tag: "time", small: true, enabled: !value.isEmpty, kind: .numbersAndPunctuation, done: { apply(days) }) { time = $0 }
                 Hint(hint: days.obj("timeHint"))
             }
             .frame(width: u(128))
@@ -231,9 +231,9 @@ struct DatePicker: View {
                 m.layers.menu(rect, days.rows("months").map { row in Choice(row.text("name"), "", row.flag("on")) { month = row.text("value") } })
             })
             Spacer(minLength: 0)
-            Plain("今日") { _ in month = days.text("now") }
-            Turn(icon: "chevron-left", tip: "前の月") { month = days.text("before") }
-            Turn(icon: "chevron-right", tip: "次の月") { month = days.text("after") }
+            Plain(tr("今日")) { _ in month = days.text("now") }
+            Turn(icon: "chevron-left", tip: tr("前の月")) { month = days.text("before") }
+            Turn(icon: "chevron-right", tip: tr("次の月")) { month = days.text("after") }
         }
     }
 
@@ -291,7 +291,7 @@ struct DatePicker: View {
 
     private func times(_ days: Record) -> some View {
         Wrap(gap: s(1.5)) {
-            FieldLabel("時刻").padding(.trailing, s(0.5))
+            FieldLabel(tr("時刻")).padding(.trailing, s(0.5))
             ForEach(days.rows("times"), id: \.name) { at in Pill(at.text("name"), at.flag("on"), enabled: !at.isNull("value")) { change(at.text("value")) } }
         }
         .wide().padding(.top, s(2.5)).topLine()
@@ -301,7 +301,7 @@ struct DatePicker: View {
 private struct ClearRow: View {
     let run: () -> Void
 
-    var body: some View { Plain("クリア") { _ in run() }.wide().padding(.top, s(2)).topLine() }
+    var body: some View { Plain(tr("クリア")) { _ in run() }.wide().padding(.top, s(2)).topLine() }
 }
 
 private struct Turn: View {
@@ -393,7 +393,7 @@ private struct EstimatePopover: View {
                 VStack(alignment: .leading, spacing: s(3)) {
                     VStack(alignment: .leading, spacing: s(1)) {
                         Entry(
-                            text, tip: "予想工数", tag: "estimate", small: true, leave: { if shown.flag("readable") { save(text) } }, done: { done(shown) }
+                            text, tip: tr("予想工数"), tag: "estimate", small: true, leave: { if shown.flag("readable") { save(text) } }, done: { done(shown) }
                         ) { text = $0 }
                         Hint(hint: shown.obj("hint"))
                     }
@@ -418,9 +418,9 @@ private struct EstimatePopover: View {
         return VStack(spacing: s(0.5)) {
             FieldLabel(name)
             HStack(spacing: s(0.5)) {
-                Btn(icon: "minus", fill: .ghost, size: .xs, tip: "\(name)を減らす", enabled: count > 0) { save(unit.text("less")) }
+                Btn(icon: "minus", fill: .ghost, size: .xs, tip: tr("{name}を減らす", ["name": name]), enabled: count > 0) { save(unit.text("less")) }
                 Txt(String(count), color: count == 0 ? C.mutedText : nil, align: .center).frame(minWidth: u(22))
-                Btn(icon: "plus", fill: .ghost, size: .xs, tip: "\(name)を増やす") { save(unit.text("more")) }
+                Btn(icon: "plus", fill: .ghost, size: .xs, tip: tr("{name}を増やす", ["name": name])) { save(unit.text("more")) }
             }
         }
         .frame(maxWidth: .infinity)
@@ -480,12 +480,12 @@ struct IconPicker: View {
     private func tools(_ found: Record) -> some View {
         VStack(alignment: .leading, spacing: s(3)) {
             Wrap(gap: s(1)) {
-                Swatch(C.foreground, color.isEmpty, "標準") { pick(icon, "") }
+                Swatch(C.foreground, color.isEmpty, tr("標準")) { pick(icon, "") }
                 ForEach(found.rows("colors"), id: \.name) { row in
                     Swatch(hex(row.text("tint")), color == row.text("name"), row.text("name")) { pick(icon, row.text("name")) }
                 }
             }
-            Entry(query, tip: "アイコンを検索", tag: "icon-search", icon: "search", clear: true) {
+            Entry(query, tip: tr("アイコンを検索"), tag: "icon-search", icon: "search", clear: true) {
                 query = $0
                 limit = 120
             }
@@ -495,7 +495,7 @@ struct IconPicker: View {
                     Btn(icon: row.text("icon"), fill: .ghost, size: .l, tip: row.text("name"), on: category == at) { category = category == at ? nil : at }
                 }
                 Push()
-                Btn(icon: "image-plus", fill: .ghost, size: .l, tip: "画像を追加", run: photo)
+                Btn(icon: "image-plus", fill: .ghost, size: .l, tip: tr("画像を追加"), run: photo)
             }
         }
     }
@@ -509,7 +509,7 @@ struct IconPicker: View {
     private func photo() {
         Picker.photo(m) { data, _ in
             m.run {
-                guard let image = Shrink.image(data, 512)?.pngData() else { throw Failure("画像を読み込めませんでした") }
+                guard let image = Shrink.image(data, 512)?.pngData() else { throw Failure(tr("画像を読み込めませんでした")) }
                 let folder = try Folder.fresh()
                 defer { Folder.remove(folder) }
                 let file = folder.appendingPathComponent("icon.png")
@@ -537,7 +537,7 @@ private struct Glyphs: View {
         Scroll(fill: true) {
             VStack(alignment: .leading, spacing: 0) {
                 if let ready {
-                    if ready.isEmpty { Quiet("見つかりません。", size: Size.SM) }
+                    if ready.isEmpty { Quiet(tr("見つかりません。"), size: Size.SM) }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: u(52), maximum: u(52)), spacing: s(1), alignment: .leading)], alignment: .leading, spacing: s(1)) {
                         ForEach(ready, id: \.self) { cell($0) }
                         if ready.count >= limit { Color.clear.frame(width: u(52), height: u(52)).id("more:\(limit)").onAppear(perform: more) }
@@ -592,11 +592,11 @@ private struct Linkable: View {
         let same = places.filter { $0.flag("same") }
         let rest = places.filter { !$0.flag("same") }
         VStack(alignment: .leading, spacing: s(3)) {
-            if places.isEmpty { Quiet("同期できるワークスペースがありません。", size: Size.SM) }
+            if places.isEmpty { Quiet(tr("同期できるワークスペースがありません。"), size: Size.SM) }
             if !same.isEmpty {
-                Quiet("基準日が同じ", size: Size.SM)
+                Quiet(tr("基準日が同じ"), size: Size.SM)
                 chips(same)
-                if !rest.isEmpty { Quiet("その他", size: Size.SM) }
+                if !rest.isEmpty { Quiet(tr("その他"), size: Size.SM) }
             }
             if !rest.isEmpty { chips(rest) }
         }
@@ -617,9 +617,9 @@ private struct BulkDue: View {
         VStack(alignment: .leading, spacing: s(3)) {
             DatePicker(m, value, clear: false) { value = $0 }
             Foot {
-                Btn("キャンセル") { m.layers.close(layer) }
-                Btn("期限なしにする") { save("") }
-                Btn("変更する", fill: .primary, enabled: !value.isEmpty) { save(value) }
+                Btn(tr("キャンセル")) { m.layers.close(layer) }
+                Btn(tr("期限なしにする")) { save("") }
+                Btn(tr("変更する"), fill: .primary, enabled: !value.isEmpty) { save(value) }
             }
         }
     }
@@ -642,9 +642,9 @@ private struct BulkPeople: View {
     var body: some View {
         VStack(alignment: .leading, spacing: s(3)) {
             HStack(spacing: s(1)) {
-                Chip("追加", mode == 0) { mode = 0 }
-                Chip("外す", mode == 1) { mode = 1 }
-                Chip("置き換え", mode == 2) { mode = 2 }
+                Chip(tr("追加"), mode == 0) { mode = 0 }
+                Chip(tr("外す"), mode == 1) { mode = 1 }
+                Chip(tr("置き換え"), mode == 2) { mode = 2 }
             }
             Reading(m, screen("list", ["scope": scope, "limit": 0])) { list in
                 Wrap(gap: s(1)) {
@@ -657,8 +657,8 @@ private struct BulkPeople: View {
                 }
             }
             Foot {
-                Btn("キャンセル") { m.layers.close(layer) }
-                Btn("変更する", fill: .primary) {
+                Btn(tr("キャンセル")) { m.layers.close(layer) }
+                Btn(tr("変更する"), fill: .primary) {
                     m.layers.close(layer)
                     m.act("bulk", ["ids": ids, "to": ["people": ["mode": mode, "ids": chosen] as Record] as Record])
                 }
@@ -679,13 +679,13 @@ private struct BulkLabels: View {
     var body: some View {
         VStack(alignment: .leading, spacing: s(3)) {
             HStack(spacing: s(1)) {
-                Chip("追加", add) { add = true }
-                Chip("外す", !add) { add = false }
+                Chip(tr("追加"), add) { add = true }
+                Chip(tr("外す"), !add) { add = false }
             }
-            Entry(text, tip: "ラベル", done: save) { text = $0 }
+            Entry(text, tip: tr("ラベル"), done: save) { text = $0 }
             Foot {
-                Btn("キャンセル") { m.layers.close(layer) }
-                Btn("変更する", fill: .primary, enabled: !blank, run: save)
+                Btn(tr("キャンセル")) { m.layers.close(layer) }
+                Btn(tr("変更する"), fill: .primary, enabled: !blank, run: save)
             }
         }
     }
@@ -742,7 +742,7 @@ struct DateField: View {
     @Environment(\.look) private var look
     @Environment(\.ink) private var ink
 
-    init(_ value: String, _ tag: String, none: String = "未設定", open: @escaping (CGRect) -> Void) {
+    init(_ value: String, _ tag: String, none: String = tr("未設定"), open: @escaping (CGRect) -> Void) {
         self.value = value
         self.tag = tag
         self.none = none
@@ -823,22 +823,22 @@ private struct SpaceForm: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: s(3)) {
-            Part("基準日") { DateField(date, "space-date") { rect in m.pickDate(rect, date) { date = $0 } } }
+            Part(tr("基準日")) { DateField(date, "space-date") { rect in m.pickDate(rect, date) { date = $0 } } }
             Rule()
-            Part("担当者") {
-                if shown.rows("people").isEmpty { Quiet("担当者はまだいません。", size: Size.SM) }
+            Part(tr("担当者")) {
+                if shown.rows("people").isEmpty { Quiet(tr("担当者はまだいません。"), size: Size.SM) }
                 Wrap(gap: s(1)) {
                     ForEach(shown.rows("people"), id: \.selfID) { row in Chip(row.text("name"), people.contains(row.selfID)) { people = turned(people, row.selfID) } }
                 }
             }
             due
-            Part("優先度") {
+            Part(tr("優先度")) {
                 Wrap(gap: s(1)) {
                     ForEach(shown.rows("priorities"), id: \.name) { row in Chip(row.text("name"), priority == row.text("value")) { priority = row.text("value") } }
                 }
             }
-            Part("ラベル") { Entry(labels, hint: "「、」で区切って入力", tip: "ラベル") { labels = $0 } }
-            Part("説明の雛形") { Entry(text, hint: "説明の雛形", lines: 3, high: u(96)) { text = $0 } }
+            Part(tr("ラベル")) { Entry(labels, hint: tr("「、」で区切って入力"), tip: tr("ラベル")) { labels = $0 } }
+            Part(tr("説明の雛形")) { Entry(text, hint: tr("説明の雛形"), lines: 3, high: u(96)) { text = $0 } }
             automation
         }
         .wide()
@@ -849,12 +849,12 @@ private struct SpaceForm: View {
     private var both: String { [fixed, time].filter { !$0.isEmpty }.joined(separator: " ") }
 
     private var due: some View {
-        Part("期限") {
+        Part(tr("期限")) {
             Wrap(gap: s(1)) { ForEach(shown.rows("dues"), id: \.name) { row in Chip(row.text("name"), kind == row.text("value")) { kind = row.text("value") } } }
             if kind == "relative" {
-                Quiet("基準日からの日数と時刻", size: Size.SM)
-                Entry(days, hint: "0", tip: "日数", kind: .numbersAndPunctuation) { days = $0 }
-                Entry(time, hint: "18:00", tip: "時刻", kind: .numbersAndPunctuation) { time = $0 }
+                Quiet(tr("基準日からの日数と時刻"), size: Size.SM)
+                Entry(days, hint: "0", tip: tr("日数"), kind: .numbersAndPunctuation) { days = $0 }
+                Entry(time, hint: "18:00", tip: tr("時刻"), kind: .numbersAndPunctuation) { time = $0 }
             }
             if kind == "fixed" {
                 DateField(both, "space-due") { rect in
@@ -870,19 +870,19 @@ private struct SpaceForm: View {
     }
 
     @ViewBuilder private var automation: some View {
-        Part("スキル") { Opener(shown.text("rules"), "scroll-text", tag: "space-rules") { m.automation("rule", id) } }
+        Part(tr("スキル")) { Opener(shown.text("rules"), "scroll-text", tag: "space-rules") { m.automation("rule", id) } }
         HStack(alignment: .top, spacing: s(2)) {
-            Part("ルーティン") { Opener(shown.text("routines"), "calendar-clock", tag: "space-routines") { m.automation("routine", id) } }
-            Part("定時タスク") { Opener(shown.text("schedules"), "alarm-clock", tag: "space-schedules") { m.automation("schedule", id) } }
+            Part(tr("ルーティン")) { Opener(shown.text("routines"), "calendar-clock", tag: "space-routines") { m.automation("routine", id) } }
+            Part(tr("定時タスク")) { Opener(shown.text("schedules"), "alarm-clock", tag: "space-schedules") { m.automation("schedule", id) } }
         }
-        Part("所要時間の基準") {
+        Part(tr("所要時間の基準")) {
             Select(shown.text("basis"), tag: "space-basis", icon: "timer", small: true) { m.menuOf($0, "workspace_basis", ["id": id]) }
         }
         if shown.flag("terminal") {
-            Part("ターミナルのフォルダー") { Entry(folder, hint: "~/work/project", tip: "ターミナルのフォルダー", tag: "space-folder") { folder = $0 } }
+            Part(tr("ターミナルのフォルダー")) { Entry(folder, hint: "~/work/project", tip: tr("ターミナルのフォルダー"), tag: "space-folder") { folder = $0 } }
         }
         if !shown.rows("links").isEmpty {
-            Part("同期するワークスペース") {
+            Part(tr("同期するワークスペース")) {
                 Wrap(gap: s(1)) {
                     ForEach(shown.rows("links"), id: \.selfID) { row in Chip(row.text("name"), links.contains(row.selfID)) { links = turned(links, row.selfID) } }
                 }
@@ -892,8 +892,8 @@ private struct SpaceForm: View {
 
     private var foot: some View {
         Foot {
-            Plain("キャンセル", tall: true) { _ in m.layers.close(layer) }
-            Btn("保存", fill: .primary) {
+            Plain(tr("キャンセル"), tall: true) { _ in m.layers.close(layer) }
+            Btn(tr("保存"), fill: .primary) {
                 m.act("save_space", [
                     "id": id, "date": date, "people": people, "links": links, "due": kind, "days": days, "fixed": fixed, "time": time,
                     "priority": Int(priority), "labels": labels, "description": text, "before": shown.obj("before"),
@@ -919,7 +919,7 @@ private struct Tickets: View {
         let active = shown.int("active")
         VStack(alignment: .leading, spacing: s(3)) {
             VStack(alignment: .leading, spacing: s(1)) {
-                Txt("完了にする担当者")
+                Txt(tr("完了にする担当者"))
                 Wrap(gap: s(1)) {
                     ForEach(who, id: \.selfID) { one in
                         Chip(one.text("name"), person == one.selfID) {
@@ -931,19 +931,19 @@ private struct Tickets: View {
             }
             if let made { issued(made) }
             HStack(spacing: s(2)) {
-                Quiet("未使用のチケット: \(active) 枚", size: Size.SM).wide()
-                if active > 0 { Btn("すべて取り消す", size: .s) { m.act("revoke_tickets", ["id": id]) { _ in made = nil } } }
-                Btn("発行", fill: .primary) { m.act("issue_ticket", ["id": id, "person": person.isEmpty ? nil : person]) { made = $0 } }
+                Quiet(tr("未使用のチケット: {n} 枚", ["n": active]), size: Size.SM).wide()
+                if active > 0 { Btn(tr("すべて取り消す"), size: .s) { m.act("revoke_tickets", ["id": id]) { _ in made = nil } } }
+                Btn(tr("発行"), fill: .primary) { m.act("issue_ticket", ["id": id, "person": person.isEmpty ? nil : person]) { made = $0 } }
             }
         }
     }
 
     private func issued(_ ticket: Record) -> some View {
         VStack(alignment: .leading, spacing: s(1)) {
-            Txt("発行しました。チケットは今だけ表示されます。")
+            Txt(tr("発行しました。チケットは今だけ表示されます。"))
             Txt(ticket.text("secret"), mono: true).accessibilityIdentifier("ticket")
-            Quiet("使い方: malakt-mahoz redeem <チケット> --message \"完了報告\"　（\(ticket.text("until")) まで有効）", size: Size.SM)
-            Btn("コピー", size: .s) { m.copy(ticket.text("secret"), "完了チケットをコピーしました。") }
+            Quiet(tr("使い方: malakt-mahoz redeem <チケット> --message \"完了報告\"　（{until} まで有効）", ["until": ticket.text("until")]), size: Size.SM)
+            Btn(tr("コピー"), size: .s) { m.copy(ticket.text("secret"), tr("完了チケットをコピーしました。")) }
         }
         .wide()
         .padding(s(2))
@@ -966,7 +966,7 @@ private struct Notices: View {
             Limit(min: 460, high: u(420)) {
                 Scroll { LazyVStack(alignment: .leading, spacing: s(1)) { ForEach(rows, id: \.selfID) { line($0) } }.wide().padding(.horizontal, s(4)) }
             }
-            if shown.int("unread") > 0 { Foot { Btn("すべて既読にする", size: .s) { m.act("read_notices") } }.padding(.horizontal, s(4)) }
+            if shown.int("unread") > 0 { Foot { Btn(tr("すべて既読にする"), size: .s) { m.act("read_notices") } }.padding(.horizontal, s(4)) }
         }
         .onAppear { if shown.flag("reports") { m.act("read_reports") } }
     }
@@ -975,7 +975,7 @@ private struct Notices: View {
         let id = notice.selfID
         return HStack(alignment: .top, spacing: s(1)) {
             ZStack {
-                if !notice.isNull("done") { Check(notice.flag("done"), tip: "完了", tag: "notice-done:\(id)") { m.act("check_notice", ["id": id]) } }
+                if !notice.isNull("done") { Check(notice.flag("done"), tip: tr("完了"), tag: "notice-done:\(id)") { m.act("check_notice", ["id": id]) } }
             }
             .frame(width: s(6))
             VStack(alignment: .leading, spacing: s(0.5)) {
@@ -1029,8 +1029,8 @@ private struct Unfinished: View {
             }
             HStack(spacing: s(2)) {
                 Spacer(minLength: 0)
-                Btn("破棄", size: .s, tag: "draft-drop:\(index)") { drop(index) }
-                Btn("続ける", fill: .primary, size: .s, tag: "draft-go:\(index)") { go(index, about.text("title")) }
+                Btn(tr("破棄"), size: .s, tag: "draft-drop:\(index)") { drop(index) }
+                Btn(tr("続ける"), fill: .primary, size: .s, tag: "draft-go:\(index)") { go(index, about.text("title")) }
             }
         }
     }
@@ -1058,7 +1058,7 @@ private struct Unfinished: View {
             case "workspace": m.window.go(Place("list", id))
             case "bot": m.window.go(Place("bot", id))
             case "artifact": m.window.go(Place("artifact", id))
-            default: m.say("「\(title)」を保存しました。")
+            default: m.say(tr("「{title}」を保存しました。", ["title": title]))
             }
         }
     }
@@ -1167,7 +1167,7 @@ private struct ChangeStatus: View {
     private let task: Record
     @State private var next: String
 
-    private static let names: [(String, String)] = [("needs_action", "未着手"), ("in_process", "進行中"), ("completed", "完了"), ("cancelled", "中止")]
+    private static var names: [(String, String)] { [("needs_action", tr("未着手")), ("in_process", tr("進行中")), ("completed", tr("完了")), ("cancelled", tr("中止"))] }
 
     init(_ m: Mobile, _ layer: DialogLayer, _ id: String, _ task: Record) {
         self.m = m
@@ -1179,13 +1179,13 @@ private struct ChangeStatus: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(3)) {
-            Txt("新しい状態", bold: true)
+            Txt(tr("新しい状態"), bold: true)
             Wrap(gap: s(1)) { ForEach(ChangeStatus.names, id: \.0) { row in Chip(row.1, next == row.0) { next = row.0 } } }
-            Txt(next == "completed" ? "完了報告（任意）" : "コメント（任意）", bold: true)
+            Txt(next == "completed" ? tr("完了報告（任意）") : tr("コメント（任意）"), bold: true)
             Composer(m, "status:\(id)", task.rows("mentions"), "")
             Foot {
-                Btn("キャンセル") { m.layers.close(layer) }
-                Btn((ChangeStatus.names.first { $0.0 == next }?.1 ?? "") + "にする", fill: .primary, tag: "status-submit", run: send)
+                Btn(tr("キャンセル")) { m.layers.close(layer) }
+                Btn(tr("{status}にする", ["status": ChangeStatus.names.first { $0.0 == next }?.1 ?? ""]), fill: .primary, tag: "status-submit", run: send)
             }
         }
     }
