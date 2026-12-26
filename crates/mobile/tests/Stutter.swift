@@ -43,6 +43,7 @@ enum Leap {
     private var tracks: [ObjectIdentifier: Track] = [:]
     private var leaps: [String: CGFloat] = [:]
     private var endless = false
+    private var skips = 0
 
     init(_ window: UIWindow, place: @escaping () -> String, tell: @escaping (String) -> Void) {
         self.window = window
@@ -84,6 +85,7 @@ enum Leap {
     func moved() {
         settleTracks()
         tracks = [:]
+        skips = 2
     }
 
     private func report() {
@@ -109,7 +111,7 @@ enum Leap {
         if gap >= Self.slow { stops += 1 }
         worst = max(worst, gap)
         turn += 1
-        if turn <= Self.filmed, !endless { sample() }
+        if skips > 0 { skips -= 1 } else if turn <= Self.filmed, !endless { sample() }
         if endless, turn % 60 == 0 {
             report()
             at = place()

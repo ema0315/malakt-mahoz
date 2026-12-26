@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -33,7 +34,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.max
 import org.json.JSONObject
 
 @Composable
@@ -240,11 +243,11 @@ private val Place.preview get() = when (kind) {
 private fun PanePicker(items: List<Choice>, open: (Choice, Boolean) -> Unit) {
     val layers = LocalLayers.current
     var query by remember { mutableStateOf("") }
-    val rows = items.filter { (it.label + it.kind).contains(query.trim(), true) }
+    val rows = items.withIndex().filter { (it.value.label + it.value.kind).contains(query.trim(), true) }.map { it.index.toString() to it.value }
     Column(Modifier.fillMaxSize().padding(horizontal = s(4)), Arrangement.spacedBy(s(2))) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(s(1))) {
             if (rows.isEmpty()) Quiet(tr("一致する候補がありません"))
-            for (item in rows) key(item) {
+            Rolling(rows) { item ->
                 var bounds by remember { mutableStateOf(Rect.Zero) }
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).keep { bounds = it }
@@ -539,6 +542,12 @@ private fun MenuPage(m: Mobile, window: Window) {
     val place = window.place
     val shell = m.shell
     val layers = LocalLayers.current
+    var whole by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(350)
+        whole = true
+    }
+    val first = if (whole) Int.MAX_VALUE else (LocalConfiguration.current.screenHeightDp / u(30).value).toInt()
     Column(
         Modifier.fillMaxSize().background(glass(C.sidebar)).clearOfKeys().verticalScroll(rememberScrollState()).foot().padding(s(3)).testTag("menu-page"),
         Arrangement.spacedBy(s(1)),
@@ -546,7 +555,7 @@ private fun MenuPage(m: Mobile, window: Window) {
         Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { AppMark(Size.BASE) }
         val go = { next: Place -> { window.go(next) } }
         Group(tr("ウィンドウ"), "app-window")
-        m.windows.forEachIndexed { index, item -> key(item.key) { WindowRow(m, item, index) } }
+        Rolling(m.windows.mapIndexed { index, item -> item.key to (item to index) }) { (item, index) -> WindowRow(m, item, index) }
         NavLink(tr("新しいウィンドウ"), "plus", tag = "window-new") { m.pickPane() }
         Box(Modifier.fillMaxWidth().padding(horizontal = s(3), vertical = s(1)).height(1.dp).background(C.border))
         NavLink(tr("ホーム"), "house", place.kind == "home", run = go(Place()))
@@ -559,12 +568,14 @@ private fun MenuPage(m: Mobile, window: Window) {
         val spaces = shell.rows("workspaces")
         val hidden = mutableSetOf<String>()
         if (spaces.isNotEmpty()) Column(Modifier.padding(start = s(5)).leftLine().padding(start = s(2)), Arrangement.spacedBy(s(.5f))) {
-            for (space in spaces) {
-                val id = space.text("id")
+            val open = spaces.filter { space ->
                 val buried = space.text("parent") in hidden
-                val folded = id in window.folded
-                if (buried || folded) hidden += id
-                key(id) { Unfold(!buried) { SpaceRow(m, window, space, place == Place("list", id), folded) } }
+                if (buried || space.text("id") in window.folded) hidden += space.text("id")
+                !buried
+            }
+            Rolling(open.map { it.text("id") to it }, first) { space ->
+                val id = space.text("id")
+                SpaceRow(m, window, space, place == Place("list", id), id in window.folded)
             }
         }
         val folded = "bots" in window.folded
@@ -572,7 +583,7 @@ private fun MenuPage(m: Mobile, window: Window) {
             m.act("new_bot") { m.naming = it.text("id") }
         }
         Unfold(!folded) { Column(Modifier.padding(start = s(5)).leftLine().padding(start = s(2)), Arrangement.spacedBy(s(.5f))) {
-            for (bot in shell.rows("bots")) key(bot.text("id")) {
+            Rolling(shell.rows("bots").map { it.text("id") to it }, max(0, first - spaces.size)) { bot ->
                 val id = bot.text("id")
                 TreeRow(
                     m, id, "bot:$id", "bot-menu:$id", place.kind == "bot" && m.bot(place.id)?.text("id") == id, { m.menuOf(it, "bot", "id" to id) },

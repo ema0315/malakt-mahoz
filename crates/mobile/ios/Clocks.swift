@@ -1152,11 +1152,13 @@ private struct FocusTasks: View {
             Entry(query, hint: tr("タスクを検索"), icon: "search", small: true, clear: true) { query = $0 }
             Scroll(fill: true) {
                 Reading(m, screen("list", ["scope": "all", "q": query, "limit": 200])) { list in
-                    VStack(alignment: .leading, spacing: s(0.5)) {
+                    let tasks = list.rows("rows")
+                    LazyVStack(alignment: .leading, spacing: s(0.5)) {
                         row("", tr("タスクなし"), true)
-                        ForEach(list.rows("rows"), id: \.selfID) { row($0.selfID, $0.text("title"), false) }
+                        ForEach(tasks, id: \.selfID) { row($0.selfID, $0.text("title"), false) }
                     }
                     .wide()
+                    .animation(quint(0.16), value: tasks.map(\.selfID))
                 }
             }
         }

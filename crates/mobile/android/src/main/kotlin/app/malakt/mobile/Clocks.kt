@@ -19,6 +19,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.coerceIn
@@ -944,21 +948,26 @@ private fun Music(m: Mobile) {
 @Composable
 private fun FocusTasks(m: Mobile, now: String, pick: (String) -> Unit) = Stack(Modifier.fillMaxSize().foot().padding(s(2))) {
     var query by remember { mutableStateOf("") }
-    val scroll = rememberScrollState()
+    val scroll = rememberLazyListState()
     @Composable
-    fun Row(id: String, title: String, muted: Boolean) = Line(
-        Modifier.fillMaxWidth()
+    fun Row(id: String, title: String, muted: Boolean, modifier: Modifier) = Line(
+        modifier.fillMaxWidth()
             .press("focus-task:$id", title, base = if (now == id) C.accent else Color.Transparent, active = C.secondaryHover, corner = Round.md) { pick(id) }
             .padding(horizontal = s(2), vertical = s(1.5f)),
     ) {
         Txt(title, Modifier.weight(1f), color = if (muted) C.mutedText else ink(), lines = 1)
         if (now == id) Icon("check", size = rem(.875f))
     }
-    Entry(query, { query = it }, Modifier.fillMaxWidth(), hint = tr("タスクを検索"), icon = "search", small = true, clear = true) {}
+    Entry(query, {
+        query = it
+        scroll.requestScrollToItem(0)
+    }, Modifier.fillMaxWidth(), hint = tr("タスクを検索"), icon = "search", small = true, clear = true) {}
     val list = view(m, screen("list", "scope" to "all", "q" to query, "limit" to 200))
-    Column(Modifier.fillMaxWidth().weight(1f).fadingBar(scroll).verticalScroll(scroll), Arrangement.spacedBy(s(.5f))) {
-        Row("", tr("タスクなし"), true)
-        for (task in list?.rows("rows").orEmpty()) key(task.text("id")) { Row(task.text("id"), task.text("title"), false) }
+    val moving = tween<Float>(Look.span(160), easing = Quint)
+    val sliding = tween<IntOffset>(Look.span(160), easing = Quint)
+    LazyColumn(Modifier.fillMaxWidth().weight(1f).fadingBar(scroll), scroll, verticalArrangement = Arrangement.spacedBy(s(.5f))) {
+        item("none") { Row("", tr("タスクなし"), true, Modifier.animateItem(moving, sliding, moving)) }
+        items(list?.rows("rows").orEmpty(), { it.text("id") }) { Row(it.text("id"), it.text("title"), false, Modifier.animateItem(moving, sliding, moving)) }
     }
 }
 

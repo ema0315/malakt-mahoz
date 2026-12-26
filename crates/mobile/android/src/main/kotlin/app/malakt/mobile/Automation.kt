@@ -3,6 +3,7 @@ package app.malakt.mobile
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -165,6 +166,37 @@ fun Unfold(open: Boolean, inside: @Composable () -> Unit) {
     val time = Look.span(200)
     val motion = tween<IntSize>(time, easing = Quint)
     AnimatedVisibility(open, Modifier.fillMaxWidth(), enter = expandVertically(motion) + fadeIn(tween(time)), exit = shrinkVertically(motion) + fadeOut(tween(time))) { inside() }
+}
+
+class Rolled<T>(val id: String, var row: T, shown: Boolean) { val state = MutableTransitionState(shown) }
+
+fun <T> roll(held: List<Rolled<T>>, rows: List<Pair<String, T>>, first: Boolean): List<Rolled<T>> {
+    val known = held.associateBy { it.id }
+    val next = rows.map { (id, row) -> (known[id] ?: Rolled(id, row, first)).also { it.row = row; it.state.targetState = true } }.toMutableList()
+    val ids = rows.map { it.first }.toSet()
+    held.forEachIndexed { index, old ->
+        if (old.id in ids || (old.state.isIdle && !old.state.currentState)) return@forEachIndexed
+        old.state.targetState = false
+        val before = if (index == 0) -1 else next.indexOfFirst { it.id == held[index - 1].id }
+        next.add(before + 1, old)
+    }
+    return next
+}
+
+@Composable
+fun <T> Rolling(rows: List<Pair<String, T>>, most: Int = Int.MAX_VALUE, inside: @Composable (T) -> Unit) {
+    val held = remember { arrayOf<List<Rolled<T>>?>(null) }
+    val shown = roll(held[0].orEmpty(), rows, held[0] == null)
+    held[0] = shown
+    val time = Look.span(200)
+    val motion = tween<IntSize>(time, easing = Quint)
+    shown.forEachIndexed { index, item ->
+        if (index < most) key(item.id) {
+            AnimatedVisibility(
+                item.state, Modifier.fillMaxWidth(), enter = expandVertically(motion) + fadeIn(tween(time)), exit = shrinkVertically(motion) + fadeOut(tween(time)),
+            ) { inside(item.row) }
+        }
+    }
 }
 
 @Composable
