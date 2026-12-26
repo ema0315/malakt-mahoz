@@ -2721,3 +2721,58 @@ fn two_edits_of_a_task_undo_one_at_a_time_and_the_priority_order_follows_each_st
     assert_eq!(task.priority, 9);
     assert!(task.urls.is_empty());
 }
+
+#[test]
+fn copies_made_on_the_phone_take_a_new_due_and_go_away_step_by_step_with_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("k7bw2n");
+    let mut m = Client::open(&path).unwrap();
+    let ws = space(&mut m, "c5vq8h", None);
+    let mut add = |title: &str| {
+        save(
+            &mut m,
+            "task",
+            None,
+            json!({"title":title,"workspace":ws,"due":"2099-03-01"}),
+        )
+    };
+    let originals = [add("j4mt9x"), add("z6rd3p")];
+    act(&mut m, json!({"act":"duplicate","ids":originals}));
+
+    let store = Store::open(&path).unwrap();
+    let dues = || -> Vec<(bool, Option<String>)> {
+        store
+            .all_tasks()
+            .unwrap()
+            .iter()
+            .map(|t| (originals.contains(&t.id), t.due.clone()))
+            .collect()
+    };
+    let old = Some("2099-03-01".to_owned());
+    let new = Some("2099-04-15".to_owned());
+    let count = |of_original: bool, due: &Option<String>| {
+        dues()
+            .iter()
+            .filter(|(original, at)| *original == of_original && at == due)
+            .count()
+    };
+    assert_eq!((count(true, &old), count(false, &old)), (2, 2));
+
+    let copies: Vec<String> = store
+        .all_tasks()
+        .unwrap()
+        .iter()
+        .map(|t| t.id.clone())
+        .filter(|id| !originals.contains(id))
+        .collect();
+    act(
+        &mut m,
+        json!({"act":"bulk","ids":copies,"to":{"due":"2099-04-15"}}),
+    );
+    assert_eq!((count(true, &old), count(false, &new)), (2, 2));
+
+    assert_eq!(act(&mut m, json!({"act":"undo"}))["undone"], true);
+    assert_eq!((count(true, &old), count(false, &old)), (2, 2));
+    assert_eq!(act(&mut m, json!({"act":"undo"}))["undone"], true);
+    assert_eq!((count(true, &old), dues().len()), (2, 2));
+}
