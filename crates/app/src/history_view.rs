@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use crate::press::button;
@@ -26,7 +27,7 @@ impl Names for ViewNames<'_> {
         if self.view.people.iter().any(|p| p.id == id) {
             self.view.person_name(id).to_owned()
         } else {
-            "削除した担当者".to_owned()
+            say!("削除した担当者").to_owned()
         }
     }
 
@@ -34,7 +35,7 @@ impl Names for ViewNames<'_> {
         if self.view.workspaces.iter().any(|w| w.id == id) {
             self.view.workspace_name(Some(id)).to_string()
         } else {
-            "削除したワークスペース".to_owned()
+            say!("削除したワークスペース").to_owned()
         }
     }
 
@@ -42,7 +43,7 @@ impl Names for ViewNames<'_> {
         self.titles
             .get(id)
             .cloned()
-            .unwrap_or_else(|| "削除したタスク".to_owned())
+            .unwrap_or_else(|| say!("削除したタスク").to_owned())
     }
 
     fn self_id(&self) -> Option<&str> {
@@ -168,7 +169,7 @@ impl MainView {
                         .when_some(color, |star, color| star.text_color(color)),
                 )
                 .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new("メイン").build(window, cx)
+                    gpui_kit::component::tooltip::Tooltip::new(say!("メイン")).build(window, cx)
                 })
                 .test_support()
                 .into_any_element()
@@ -186,14 +187,14 @@ impl MainView {
         Some(if self.people.iter().any(|p| p.id == person) {
             self.person_name(person).to_owned()
         } else {
-            "削除した担当者".to_owned()
+            say!("削除した担当者").to_owned()
         })
     }
 
     fn actor_lead(&self, actor: &Actor) -> String {
         match self.actor_name(actor) {
-            Some(name) if actor.machine_name().is_some() => format!("{name}が"),
-            Some(name) => format!("{name} さんが"),
+            Some(name) if actor.machine_name().is_some() => say!("{name}が", name),
+            Some(name) => say!("{name} さんが", name),
             None => String::new(),
         }
     }
@@ -251,16 +252,19 @@ impl MainView {
     }
 
     pub(crate) fn render_authorship(&self, task: &malakt_core::Task, now: i64, cx: &App) -> Div {
-        let part = |id: &'static str, actor: &Actor, verb: &'static str, when: String| {
+        let part = |id: &'static str, actor: &Actor, said: [String; 2]| {
             let label = self.actor_label((id, 0), actor, cx);
-            let known = label.is_some();
+            let [after_name, alone] = said;
+            let said = if label.is_some() { after_name } else { alone };
             row()
                 .gap_1p5()
                 .min_w_0()
                 .flex_wrap()
                 .children(label)
-                .child(format!("{}{verb} {when}", if known { "が" } else { "" }))
+                .child(said)
         };
+        let created = view::format_datetime(task.created_at);
+        let updated = view::format_relative(task.updated_at, now);
         row()
             .gap_x_3()
             .gap_y_1()
@@ -269,14 +273,18 @@ impl MainView {
             .child(part(
                 "created-by-bot",
                 &task.created_by,
-                "作成",
-                view::format_datetime(task.created_at),
+                [
+                    say!("が作成 {when}", when = created),
+                    say!("作成 {when}", when = created),
+                ],
             ))
             .child(part(
                 "updated-by-bot",
                 &task.updated_by,
-                "更新",
-                view::format_relative(task.updated_at, now),
+                [
+                    say!("が更新 {when}", when = updated),
+                    say!("更新 {when}", when = updated),
+                ],
             ))
     }
 
@@ -344,7 +352,7 @@ impl MainView {
                                     .child(self.actor_name(&event.actor).unwrap_or_default()),
                             )
                             .child(crate::bot_look::main_star().flex_none())
-                            .child(div().min_w_0().child(format!("が{}", event.text)))
+                            .child(div().min_w_0().child(say!("が{text}", text = event.text)))
                     } else {
                         div().min_w_0().child(
                             StyledText::new(format!("{lead}{}", event.text)).with_highlights(
@@ -372,7 +380,7 @@ impl MainView {
                         d.child(feel::gloss(
                             button(("event-history", ix))
                                 .icon(app_icon("history"))
-                                .label("変更履歴")
+                                .label(say!("変更履歴"))
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -403,7 +411,7 @@ impl MainView {
             div()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child("変更履歴はまだありません。")
+                .child(say!("変更履歴はまだありません。"))
         } else {
             list.when(history::misses_older(&entries), |d| {
                 d.child(
@@ -415,7 +423,7 @@ impl MainView {
                         .border_color(theme.border)
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child("これより前の変更は記録されていません"),
+                        .child(say!("これより前の変更は記録されていません")),
                 )
             })
         };
@@ -449,9 +457,9 @@ impl MainView {
                     .justify_between()
                     .text_sm()
                     .child(div().font_weight(FontWeight::BOLD).child(if entry.created {
-                        "作成"
+                        say!("作成"; "past")
                     } else {
-                        "更新"
+                        say!("更新"; "past")
                     }))
                     .child(
                         div()
@@ -468,7 +476,7 @@ impl MainView {
                 div()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child("差分はありません。")
+                    .child(say!("差分はありません。"))
             } else {
                 fields
             })

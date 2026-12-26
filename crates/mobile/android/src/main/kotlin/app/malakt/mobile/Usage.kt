@@ -128,7 +128,7 @@ private fun UsagePanel(m: Mobile, usage: Usage, shown: JSONObject) = Popover(Mod
             Badged.of(head)?.let { Mark(it) }
             if (head.text("sub").isNotEmpty()) Quiet("· ${head.text("sub")}", Modifier.weight(1f), Size.SM, 1) else Box(Modifier.weight(1f))
             val page = head.text("page")
-            if (page.isNotEmpty()) Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = "使用量のページ", tag = "usage-page") { m.browse(page) }
+            if (page.isNotEmpty()) Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = tr("使用量のページ"), tag = "usage-page") { m.browse(page) }
         }
         if (shown.optBoolean("waiting")) Quiet("…", size = Size.SM)
         val rows = shown.rows("rows")
@@ -145,13 +145,13 @@ private fun UsagePanel(m: Mobile, usage: Usage, shown: JSONObject) = Popover(Mod
                 Quiet(fault, size = Size.SM)
                 if (shown.text("note").isNotEmpty()) Quiet(shown.text("note"))
             }
-            Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = "再読み込み", tag = "usage-retry", busy = usage.busy) { usage.look("retry") }
+            Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = tr("再読み込み"), tag = "usage-retry", busy = usage.busy) { usage.look("retry") }
         }
     }
     if (head != null && (context != null || shell.isNotEmpty())) Box(Modifier.fillMaxWidth().height(1.dp).background(C.border))
     if (context != null || shell.isNotEmpty()) Stack(Modifier.fillMaxWidth().padding(horizontal = s(4), vertical = s(3)), s(3)) {
         if (context != null) ContextGauge(context)
-        if (shell.isNotEmpty()) Told("シェル", shell, mono = false)
+        if (shell.isNotEmpty()) Told(tr("シェル"), shell, mono = false)
     }
 }
 

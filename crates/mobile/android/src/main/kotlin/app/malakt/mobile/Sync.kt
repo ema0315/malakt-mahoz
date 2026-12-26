@@ -17,6 +17,7 @@ class Sync(private val m: Mobile) {
         private set
     var phase by mutableStateOf("")
         private set
+    val told get() = mapOf("listening" to tr("接続を待っています"), "opening" to tr("接続しています"), "approving" to tr("相手の承認を待っています"))[phase].orEmpty()
     var code by mutableStateOf("")
         private set
     var address by mutableStateOf("")
@@ -31,7 +32,7 @@ class Sync(private val m: Mobile) {
         val turn = session
         val found = m.send(pair("addresses")).strings("addresses")
         if (turn != session) return@run
-        check(found.isNotEmpty()) { "Wi-Fi または有線 LAN に接続していません" }
+        check(found.isNotEmpty()) { tr("Wi-Fi または有線 LAN に接続していません") }
         if (found.size == 1) connect(found.first() + ":0", true) else addresses = found
     }
 
@@ -40,7 +41,7 @@ class Sync(private val m: Mobile) {
     private suspend fun connect(host: String, listen: Boolean) {
         val turn = ++session
         addresses = emptyList()
-        phase = if (listen) "接続を待っています" else "接続しています"
+        phase = if (listen) "listening" else "opening"
         val info = try {
             m.send(pair("start", "selection" to part, "address" to host, "listen" to listen))
         } catch (failure: Exception) {
@@ -57,11 +58,11 @@ class Sync(private val m: Mobile) {
                     if (turn != session) break
                     if (event.has("code")) {
                         code = event.text("code")
-                        phase = "照合コードの確認"
+                        phase = "compare"
                     }
                     if (event.has("changes")) {
                         changes = event.rows("changes")
-                        phase = "受信内容の確認"
+                        phase = "check"
                         break
                     }
                 }
@@ -69,7 +70,7 @@ class Sync(private val m: Mobile) {
             catch (failure: Exception) {
                 if (session == turn) {
                     cancel()
-                    m.fail(failure.message ?: "接続が終了しました")
+                    m.fail(failure.message ?: tr("接続が終了しました"))
                 }
             }
         }
@@ -78,7 +79,7 @@ class Sync(private val m: Mobile) {
     fun approve() = m.run {
         val turn = session
         m.send(pair("approve", "code" to code))
-        if (turn == session && phase == "照合コードの確認") phase = "相手の承認を待っています"
+        if (turn == session && phase == "compare") phase = "approving"
     }
 
     fun apply() = m.run {
@@ -88,7 +89,7 @@ class Sync(private val m: Mobile) {
         if (turn == session) {
             cancel()
             m.load()
-            m.say("同期しました")
+            m.say(tr("同期しました"))
         }
     }
 

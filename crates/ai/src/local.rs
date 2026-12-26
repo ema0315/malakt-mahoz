@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -34,7 +35,7 @@ impl Kind {
             Kind::KoboldCpp => "KoboldCpp",
             Kind::TextGen => "text-generation-webui",
             Kind::Gpt4All => "GPT4All",
-            Kind::Other => "OpenAI 互換",
+            Kind::Other => say!("OpenAI 互換"),
         }
     }
 }
@@ -117,7 +118,7 @@ pub fn identify(probe: Probe, base: &str, key: &str) -> Result<Server, String> {
         .map(|asked| {
             asked
                 .join()
-                .unwrap_or_else(|_| Err("AI のサーバーに問い合わせできませんでした。".into()))
+                .unwrap_or_else(|_| Err(say!("AI のサーバーに問い合わせできませんでした。").into()))
         })
     });
     let server = |kind| {
@@ -155,7 +156,11 @@ pub fn identify(probe: Probe, base: &str, key: &str) -> Result<Server, String> {
         .ok_or_else(|| {
             let detail: String = text.chars().take(300).collect();
             crate::fault(
-                &format!("{base}/v1/models がモデルの一覧を返しませんでした（{status}）。"),
+                &say!(
+                    "{base}/v1/models がモデルの一覧を返しませんでした（{status}）。",
+                    base,
+                    status
+                ),
                 detail,
             )
         })?;
@@ -216,9 +221,9 @@ pub fn search(
     });
     let server = match chosen {
         Some(Ok(server)) => server,
-        Some(Err(_)) => Err(format!("{url} に問い合わせできませんでした")),
+        Some(Err(_)) => Err(say!("{url} に問い合わせできませんでした", url)),
         None => found.first().cloned().ok_or_else(|| {
-            "手元に AI のサーバーが見つかりません。Ollama や LM Studio などを起動するか、サーバーの URL を入れてください".to_owned()
+            say!("手元に AI のサーバーが見つかりません。Ollama や LM Studio などを起動するか、サーバーの URL を入れてください").to_owned()
         }),
     };
     (found, server)
@@ -234,16 +239,17 @@ pub fn listing(
     let chosen = !normalize(url).is_empty();
     let key = if chosen || server.is_here() { key } else { "" };
     let models = catalog(probe, post, &server, key).map_err(|e| {
-        format!(
-            "{} のモデルの一覧を読めませんでした: {e}",
-            server.kind.label()
+        say!(
+            "{name} のモデルの一覧を読めませんでした: {e}",
+            name = server.kind.label(),
+            e
         )
     })?;
     if models.is_empty() {
-        return Err(format!(
-            "{}（{}）に、チャットに使えるモデルが入っていません",
-            server.kind.label(),
-            server.address()
+        return Err(say!(
+            "{name}（{url}）に、チャットに使えるモデルが入っていません",
+            name = server.kind.label(),
+            url = server.address()
         ));
     }
     Ok((server, models))
@@ -277,13 +283,13 @@ fn get_json(probe: Probe, url: &str, key: &str) -> Result<Value, String> {
             .and_then(error_message)
             .unwrap_or_else(|| text.chars().take(300).collect());
         let headline = if matches!(status, 401 | 403) {
-            "AI のサーバーが API キーを受け付けませんでした。「設定」で API キーを確かめてください。"
+            say!("AI のサーバーが API キーを受け付けませんでした。「設定」で API キーを確かめてください。")
         } else {
-            "ローカル AI のサーバーからモデルの一覧を読めませんでした。サーバーを起動し直してください。"
+            say!("ローカル AI のサーバーからモデルの一覧を読めませんでした。サーバーを起動し直してください。")
         };
         return Err(crate::fault(headline, format!("{url} {status} {detail}")));
     }
-    value.ok_or_else(|| crate::fault("AI のサーバーの返事を読めませんでした。", url))
+    value.ok_or_else(|| crate::fault(say!("AI のサーバーの返事を読めませんでした。"), url))
 }
 
 fn efforts_of(values: Option<&Value>) -> Vec<String> {

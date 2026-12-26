@@ -1,5 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use malakt_words::say;
 use windows::core::{Error, HSTRING, PCWSTR};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::DateTime;
@@ -91,14 +92,14 @@ impl Toasts {
             "<toast scenario=\"reminder\">\
              <header id=\"{}\" title=\"{}\" arguments=\"\"/>\
              <visual><binding template=\"ToastGeneric\">\
-             <text>{}</text><text>期限 {}</text>\
+             <text>{}</text><text>{}</text>\
              </binding></visual>\
              <actions><action activationType=\"system\" arguments=\"dismiss\" content=\"\"/></actions>\
              </toast>",
             toast_id(list),
             escape(list),
             escape(&item.title),
-            escape(due),
+            escape(&say!("期限 {due}"; "toast", due)),
         );
         let document = XmlDocument::new()?;
         document.LoadXml(&HSTRING::from(xml))?;

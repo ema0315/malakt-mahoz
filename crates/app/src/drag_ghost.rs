@@ -1,4 +1,5 @@
 use gpui_kit::*;
+use malakt_words::say;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::far_drag::Carried;
@@ -95,7 +96,13 @@ impl Ghost {
         let window: AnyWindowHandle = match opened {
             Ok(window) => window.into(),
             Err(error) => {
-                eprintln!("ドラッグ中の項目のウィンドウを開けませんでした: {error}");
+                eprintln!(
+                    "{}",
+                    say!(
+                        "ドラッグ中の項目のウィンドウを開けませんでした: {error}",
+                        error
+                    )
+                );
                 return None;
             }
         };
@@ -265,7 +272,13 @@ mod os {
                     0,
                     SWP_NOSIZE | SWP_NOACTIVATE,
                 ) {
-                    eprintln!("ドラッグ中の項目のウィンドウを動かせませんでした: {error}");
+                    eprintln!(
+                        "{}",
+                        malakt_words::say!(
+                            "ドラッグ中の項目のウィンドウを動かせませんでした: {error}",
+                            error
+                        )
+                    );
                 }
             }
         }

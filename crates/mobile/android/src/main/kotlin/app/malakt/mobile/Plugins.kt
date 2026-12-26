@@ -39,7 +39,7 @@ private suspend fun treeFile(context: Context, tree: Uri, name: String): Uri = w
             var found: String? = null
             while (rows.moveToNext()) if (rows.getString(1) == part) found = rows.getString(0)
             found
-        } ?: error("$name が見つかりません")
+        } ?: error(tr("{name} が見つかりません", "name" to name))
     }
     DocumentsContract.buildDocumentUriUsingTree(tree, id)
 }
@@ -48,7 +48,7 @@ private suspend fun <T> Mobile.stagedPlugin(context: Context, tree: Uri, use: su
     val root = File(cache, UUID.randomUUID().toString()).canonicalFile
     suspend fun copy(name: String) = withContext(Dispatchers.IO) {
         val to = File(root, name).canonicalFile
-        require(to.path.startsWith(root.path + "/")) { "plugin.toml にあるファイルの場所を開けません" }
+        require(to.path.startsWith(root.path + "/")) { tr("plugin.toml にあるファイルの場所を開けません") }
         to.parentFile?.mkdirs()
         checkNotNull(context.contentResolver.openInputStream(treeFile(context, tree, name))).use { from -> to.outputStream().use { from.copyTo(it) } }
     }
@@ -74,7 +74,7 @@ fun Plugins(m: Mobile) {
         scope.launch {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { fault = failure.message ?: "変更できませんでした" }
+            catch (failure: Exception) { fault = failure.message ?: tr("変更できませんでした") }
             finally { busy = false }
         }
     }
@@ -98,21 +98,21 @@ fun Plugins(m: Mobile) {
                         change("save", "id" to row.text("id"), "settings" to values.toString(), "original" to old.toString())
                     }
                 }
-                if (shown.rows("packages").isEmpty()) Quiet("プラグインはありません。", Modifier.padding(horizontal = s(2)), Size.SM)
+                if (shown.rows("packages").isEmpty()) Quiet(tr("プラグインはありません。"), Modifier.padding(horizontal = s(2)), Size.SM)
             }
         }
         catalog?.strings("problems").orEmpty().forEach { Txt(it, color = C.danger) }
         if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
         Wrap {
-            Btn("読み直す", "refresh-cw", tag = "plugins-reload", busy = busy) {
+            Btn(tr("読み直す"), "refresh-cw", tag = "plugins-reload", busy = busy) {
                 run {
                     change("list")
-                    m.say("プラグインを読み直しました")
+                    m.say(tr("プラグインを読み直しました"))
                 }
             }
-            Btn("追加", "plus", tag = "plugin-add", enabled = !busy, more = true, place = { at ->
+            Btn(tr("追加"), "plus", tag = "plugin-add", enabled = !busy, more = true, place = { at ->
                 m.layers.menu(at, listOf(
-                    Choice("フォルダー", "folder-open") { folder.launch(null) },
+                    Choice(tr("フォルダー"), "folder-open") { folder.launch(null) },
                     Choice("ZIP", "file-archive") { zip.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
                 ))
             }) {}
@@ -126,23 +126,23 @@ fun Plugins(m: Mobile) {
 private fun PluginFolders(folders: List<JSONObject>, busy: Boolean, change: (String, Array<Pair<String, Any?>>) -> Unit) = Stack(Modifier.fillMaxWidth().testTag("plugin-folders"), s(1)) {
     var path by remember(folders.size) { mutableStateOf("") }
     val add = { if (path.isNotBlank()) change("add_folder", arrayOf("path" to path.trim())) }
-    FieldLabel("PC のフォルダー")
+    FieldLabel(tr("PC のフォルダー"))
     for (folder in folders) key(folder.text("path")) {
         val at = folder.text("path")
         val standard = folder.text("from") == "default"
         val on = folder.optBoolean("on")
         Line(Modifier.fillMaxWidth().heightIn(min = s(8)), s(2)) {
             Txt(at, Modifier.weight(1f), color = if (on) C.foreground else C.mutedText, mono = true, lines = 1)
-            if (standard) Quiet("標準", size = Size.XS, lines = 1)
-            if (standard && !on) Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "追加", tag = "plugin-default-add", enabled = !busy) { change("default_folder", arrayOf("on" to "true")) }
-            else if (folder.text("from") != "env") Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = "外す", tag = "plugin-folder-remove:$at", enabled = !busy) {
+            if (standard) Quiet(tr("標準"), size = Size.XS, lines = 1)
+            if (standard && !on) Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("追加"), tag = "plugin-default-add", enabled = !busy) { change("default_folder", arrayOf("on" to "true")) }
+            else if (folder.text("from") != "env") Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = tr("外す"), tag = "plugin-folder-remove:$at", enabled = !busy) {
                 if (standard) change("default_folder", arrayOf("on" to "false")) else change("remove_folder", arrayOf("path" to at))
             }
         }
     }
     Line(Modifier.fillMaxWidth(), s(1)) {
-        Entry(path, { path = it }, Modifier.weight(1f), "~/", "フォルダーを追加", "plugin-folder-path", mono = true, small = true, done = add)
-        Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "フォルダーを追加", tag = "plugin-folder-add", enabled = path.isNotBlank() && !busy, run = add)
+        Entry(path, { path = it }, Modifier.weight(1f), "~/", tr("フォルダーを追加"), "plugin-folder-path", mono = true, small = true, done = add)
+        Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = tr("フォルダーを追加"), tag = "plugin-folder-add", enabled = path.isNotBlank() && !busy, run = add)
     }
 }
 
@@ -157,25 +157,25 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
         if (row.text("changed").isNotEmpty()) {
             var bounds by remember { mutableStateOf(Rect.Zero) }
             val tell = { m.layers.tip(row.text("changed"), bounds) }
-            Txt("変更あり", Modifier.keep { bounds = it }.tap(tag = "plugin-changed:$id", hold = tell, run = tell), Size.SM, C.danger, lines = 1)
+            Txt(tr("変更あり"), Modifier.keep { bounds = it }.tap(tag = "plugin-changed:$id", hold = tell, run = tell), Size.SM, C.danger, lines = 1)
         }
     }) {
         Line(gap = s(2)) {
-            if (row.rows("fields").isNotEmpty()) Btn(icon = "sliders-horizontal", fill = Fill.Ghost, size = Big.XS, tip = "$name の設定", tag = "plugin-settings:$id") {
-                m.layers.dialog("$name の設定") { PluginSettings(m, row, save) }
+            if (row.rows("fields").isNotEmpty()) Btn(icon = "sliders-horizontal", fill = Fill.Ghost, size = Big.XS, tip = tr("{name} の設定", "name" to name), tag = "plugin-settings:$id") {
+                m.layers.dialog(tr("{name} の設定", "name" to name)) { PluginSettings(m, row, save) }
             }
-            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "$name の操作", tag = "plugin-menu:$id", place = { at ->
+            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = tr("{name} の操作", "name" to name), tag = "plugin-menu:$id", place = { at ->
                 m.layers.menu(at, buildList {
                     for (command in row.rows("commands").filter { it.text("export") == "command" && it.text("on") == "workspace" }) add(Choice(command.text("name"), lineIcon(command)) {
                         m.layers.dialog(command.text("name")) { layer -> PluginRun(m, layer, catalog, row, command) }
                     })
-                    add(Choice("詳細", "info") {
+                    add(Choice(tr("詳細"), "info") {
                         m.layers.dialog("$name ${row.text("version")}") { Stack(Modifier.fillMaxWidth().testTag("plugin-about"), s(4)) { PluginAbout(row) } }
                     })
                     if (id == "bundled") return@buildList
                     add(Choice(kind = "line"))
-                    add(Choice("削除", "trash", danger = true) {
-                        m.layers.confirm("プラグインを削除", "「$name」と設定を削除します。元に戻せません。", "削除する") { change("remove") }
+                    add(Choice(tr("削除"), "trash", danger = true) {
+                        m.layers.confirm(tr("プラグインを削除"), tr("「{name}」と設定を削除します。元に戻せません。", "name" to name), tr("削除する")) { change("remove") }
                     })
                 })
             }) {}
@@ -191,8 +191,8 @@ private fun Mobile.approvePlugin(row: JSONObject, enable: () -> Unit) = layers.d
     Stack(Modifier.fillMaxWidth(), s(4)) {
         PluginAbout(row)
         Foot {
-            Btn("キャンセル", fill = Fill.Ghost, tag = "plugin-approve-cancel") { layers.close(layer) }
-            Btn("有効にする", "puzzle", fill = Fill.Primary, tag = "plugin-approve") {
+            Btn(tr("キャンセル"), fill = Fill.Ghost, tag = "plugin-approve-cancel") { layers.close(layer) }
+            Btn(tr("有効にする"), "puzzle", fill = Fill.Primary, tag = "plugin-approve") {
                 layers.close(layer)
                 enable()
             }
@@ -202,7 +202,7 @@ private fun Mobile.approvePlugin(row: JSONObject, enable: () -> Unit) = layers.d
 
 fun Mobile.askPlugin(id: String) = run {
     val shown = send(native("plugin", "command" to "list", "values" to json()))
-    val row = shown.rows("packages").firstOrNull { it.text("id") == id } ?: error("プラグインが見つかりません")
+    val row = shown.rows("packages").firstOrNull { it.text("id") == id } ?: error(tr("プラグインが見つかりません"))
     approvePlugin(row) {
         run {
             send(native("plugin", "command" to "enable", "values" to json("id" to id)))
@@ -231,15 +231,15 @@ private fun lineIcon(command: JSONObject) = when (command.text("export")) {
 }
 
 private fun told(command: JSONObject) = when (command.text("export")) {
-    "field" -> "タスクの詳細に欄「${command.text("name")}」"
-    "column" -> "タスクの一覧に列「${command.text("name")}」"
-    "tool" -> "AI と MCP にツール「${command.text("id")}」"
-    else -> "${if (command.text("on") == "workspace") "ワークスペース" else "タスク"}のメニューに「${command.text("name")}」"
+    "field" -> tr("タスクの詳細に欄「{name}」", "name" to command.text("name"))
+    "column" -> tr("タスクの一覧に列「{name}」", "name" to command.text("name"))
+    "tool" -> tr("AI と MCP にツール「{name}」", "name" to command.text("id"))
+    else -> tr("{place}のメニューに「{name}」", "place" to if (command.text("on") == "workspace") tr("ワークスペース") else tr("タスク"), "name" to command.text("name"))
 }
 
 @Composable
 private fun PluginLines(plugin: JSONObject, commands: Boolean = true) = Stack(Modifier.fillMaxWidth(), s(2)) {
-    val lines = plugin.strings("permissions").map { (if ("書き換える" in it) "pencil" else "eye") to it } +
+    val lines = plugin.strings("permissions").map { (if (it == tr("タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する")) "pencil" else "eye") to it } +
         if (commands) plugin.rows("commands").map { lineIcon(it) to told(it) } else emptyList()
     for ((icon, text) in lines) Line(Modifier.fillMaxWidth()) {
         Icon(icon, size = rem(1), tint = C.mutedText)
@@ -265,7 +265,7 @@ private fun PluginSettings(m: Mobile, plugin: JSONObject, save: suspend (JSONObj
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) {
                     values = kept
-                    fault = failure.message ?: "保存できませんでした"
+                    fault = failure.message ?: tr("保存できませんでした")
                 }
             }
         }
@@ -298,8 +298,8 @@ private fun PluginRun(m: Mobile, layer: Layer, catalog: JSONObject, plugin: JSON
     Stack(Modifier.fillMaxWidth(), s(3)) {
         PluginLines(plugin, false)
         Select(
-            rows.firstOrNull { it.text("id") == target }?.text("name") ?: "未選択", Modifier.fillMaxWidth(), "plugin-target",
-            "ワークスペース", "folder",
+            rows.firstOrNull { it.text("id") == target }?.text("name") ?: tr("未選択"), Modifier.fillMaxWidth(), "plugin-target",
+            tr("ワークスペース"), "folder",
         ) { at -> m.layers.menu(at, rows.map { row -> Choice(row.text("name"), checked = row.text("id") == target) { target = row.text("id") } }) }
         if (output.isNotEmpty()) {
             val scroll = rememberScrollState()
@@ -309,8 +309,8 @@ private fun PluginRun(m: Mobile, layer: Layer, catalog: JSONObject, plugin: JSON
         }
         if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
         Foot {
-            if (output.isNotEmpty()) Btn("コピー", "copy", fill = Fill.Ghost, tag = "plugin-copy") { m.copy(output, "コピーしました") }
-            Btn("実行", "play", fill = Fill.Primary, tag = "plugin-run", enabled = target.isNotEmpty(), busy = busy) {
+            if (output.isNotEmpty()) Btn(tr("コピー"), "copy", fill = Fill.Ghost, tag = "plugin-copy") { m.copy(output, tr("コピーしました")) }
+            Btn(tr("実行"), "play", fill = Fill.Primary, tag = "plugin-run", enabled = target.isNotEmpty(), busy = busy) {
                 busy = true
                 fault = ""
                 output = ""
@@ -318,10 +318,10 @@ private fun PluginRun(m: Mobile, layer: Layer, catalog: JSONObject, plugin: JSON
                     try {
                         val values = json("id" to plugin.text("id"), "command" to command.text("id"), "export" to command.text("export"), "target" to target)
                         output = m.send(native("plugin", "command" to "run", "values" to values)).text("output")
-                        if (output.isEmpty()) m.say("実行しました")
+                        if (output.isEmpty()) m.say(tr("実行しました"))
                         m.load()
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (failure: Exception) { fault = failure.message ?: "実行できませんでした" }
+                    catch (failure: Exception) { fault = failure.message ?: tr("実行できませんでした") }
                     finally { busy = false }
                 }
             }
@@ -351,7 +351,7 @@ fun PluginFields(m: Mobile, id: String, plugin: JSONObject) {
                             val values = json("id" to plugin.text("id"), "command" to name, "export" to "command", "target" to id)
                             val reply = m.send(native("plugin", "command" to "run", "values" to values))
                             val notice = reply.text("notice")
-                            if (reply.text("copy").isEmpty()) m.say(notice.ifEmpty { "実行しました" }) else m.copy(reply.text("copy"), notice.ifEmpty { "コピーしました" })
+                            if (reply.text("copy").isEmpty()) m.say(notice.ifEmpty { tr("実行しました") }) else m.copy(reply.text("copy"), notice.ifEmpty { tr("コピーしました") })
                             m.load()
                         } finally { busy = "" }
                     }

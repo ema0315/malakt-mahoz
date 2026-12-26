@@ -1,9 +1,8 @@
 use crate::weblink::is_web;
+use malakt_words::{mark, tell};
 
-pub const TRANSLATE_LABEL: &str = "ページを翻訳";
-pub const ORIGINAL_LABEL: &str = "原文に戻す";
-
-const TARGET: &str = "ja";
+pub const TRANSLATE_LABEL: &str = mark!("ページを翻訳");
+pub const ORIGINAL_LABEL: &str = mark!("原文に戻す");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Service {
@@ -30,9 +29,9 @@ fn service() -> Service {
 
 pub fn label(url: &str) -> &'static str {
     if original(url).is_some() {
-        ORIGINAL_LABEL
+        tell(ORIGINAL_LABEL)
     } else {
-        TRANSLATE_LABEL
+        tell(TRANSLATE_LABEL)
     }
 }
 
@@ -53,8 +52,9 @@ pub fn translated(url: &str) -> Option<String> {
     if !is_web(url) || original(url).is_some() {
         return None;
     }
+    let shown = malakt_words::lang().code();
     Some(format!(
-        "{}?sl=auto&tl={TARGET}&hl={TARGET}&u={}",
+        "{}?sl=auto&tl={shown}&hl={shown}&u={}",
         service().entry,
         encode(url)
     ))

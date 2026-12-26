@@ -1,6 +1,7 @@
 use gpui_kit::*;
 use malakt_ai::settings_patch::SettingsPatch;
 use malakt_core::settings::{AUTO_RUN, CATCH_BROWSER, CATCH_OS};
+use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 
 use malakt_link::host::Line;
@@ -10,8 +11,8 @@ use crate::{ai, catch, pr_times};
 
 const PR_LOOK: Duration = Duration::from_millis(100);
 
-const NOT_HERE: &str = "この PC では OS の通知を受け取れません";
-const UNREAD: &str = "設定を確認してください";
+const NOT_HERE: &str = mark!("この PC では OS の通知を受け取れません");
+const UNREAD: &str = mark!("設定を確認してください");
 
 pub(super) fn takes(ask: &Value) -> bool {
     let key = ask["key"].as_str().unwrap_or_default();
@@ -20,7 +21,7 @@ pub(super) fn takes(ask: &Value) -> bool {
 
 pub(super) fn turn(ask: &Value, cx: &mut App) -> Result<Value, String> {
     let key = ask["key"].as_str().unwrap_or_default();
-    let patch = SettingsPatch::from_row(key, &ask["value"]).ok_or(UNREAD)?;
+    let patch = SettingsPatch::from_row(key, &ask["value"]).ok_or(tell(UNREAD))?;
     for (switch, os) in [(CATCH_OS, true), (CATCH_BROWSER, false)] {
         if let Some(on) = patch.on(switch) {
             return listen(os, on, cx);
@@ -33,7 +34,7 @@ pub(super) fn turn(ask: &Value, cx: &mut App) -> Result<Value, String> {
         }
         if !ai.holds_settings(&patch) {
             let why = ai.error.as_ref().map(ToString::to_string);
-            return Err(why.unwrap_or_else(|| UNREAD.into()));
+            return Err(why.unwrap_or_else(|| tell(UNREAD).into()));
         }
         Ok(json!({}))
     })
@@ -51,7 +52,7 @@ fn listen(os: bool, on: bool, cx: &mut App) -> Result<Value, String> {
         let now = if os { catcher.os } else { catcher.browser };
         if now != on {
             let why = catcher.error.as_ref().map(ToString::to_string);
-            return Err(why.unwrap_or_else(|| NOT_HERE.into()));
+            return Err(why.unwrap_or_else(|| tell(NOT_HERE).into()));
         }
         Ok(json!({}))
     })
@@ -61,7 +62,7 @@ pub(super) fn check(cx: &mut App) -> Result<Value, String> {
     let started = ai::shared(cx).update(cx, |ai, cx| ai.check_github(cx));
     match started {
         true => Ok(Value::Null),
-        false => Err("PC が確認しています".into()),
+        false => Err(say!("PC が確認しています").into()),
     }
 }
 

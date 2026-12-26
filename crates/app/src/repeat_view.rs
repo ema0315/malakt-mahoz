@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::defaults::with_item;
 use malakt_core::repeat::{self, every_label, Rule, Unit, HOURS, WEEKDAYS, WORKDAYS};
+use malakt_words::{say, tell};
 
 use crate::feel::{self, Lit};
 use crate::render::{app_icon, px, remove_x, row};
@@ -43,7 +44,7 @@ pub(crate) fn repeat_menu(
     };
     if none {
         menu = menu
-            .item(choose(view, "なし", current.is_none(), |_| None))
+            .item(choose(view, say!("なし"), current.is_none(), |_| None))
             .separator();
     }
     let presets = [
@@ -65,7 +66,7 @@ pub(crate) fn repeat_menu(
     let Some(current) = current.cloned() else {
         return menu;
     };
-    menu = menu.separator().submenu("間隔", window, cx, {
+    menu = menu.separator().submenu(say!("間隔"), window, cx, {
         let (view, current) = (view.clone(), current.clone());
         move |mut menu, _, _| {
             for every in current.unit.choices().iter().copied() {
@@ -85,16 +86,16 @@ pub(crate) fn repeat_menu(
         }
     });
     if current.unit == Unit::Week {
-        menu = menu.submenu("曜日", window, cx, {
+        menu = menu.submenu(say!("曜日"), window, cx, {
             let (view, current) = (view.clone(), current.clone());
             move |mut menu, _, _| {
                 for (day, name) in WEEKDAYS.iter().enumerate() {
                     let day = day as u8;
                     let on = current.weekdays.contains(&day);
                     let item = if current.weekdays == [day] {
-                        PopupMenuItem::new(format!("{name}曜")).checked(true)
+                        PopupMenuItem::new(say!("{name}曜", name = tell(name))).checked(true)
                     } else {
-                        choose(&view, format!("{name}曜"), on, move |now| {
+                        choose(&view, say!("{name}曜", name = tell(name)), on, move |now| {
                             let weekdays = with_item(&now.weekdays, &day, !on);
                             Some(Rule {
                                 weekdays,
@@ -106,7 +107,7 @@ pub(crate) fn repeat_menu(
                 }
                 menu.separator().item(choose(
                     &view,
-                    "平日",
+                    say!("平日"),
                     current.weekdays == WORKDAYS,
                     |now| {
                         Some(Rule {
@@ -118,7 +119,7 @@ pub(crate) fn repeat_menu(
             }
         });
     }
-    menu.submenu("時刻", window, cx, {
+    menu.submenu(say!("時刻"), window, cx, {
         let (view, current) = (view.clone(), current.clone());
         move |mut menu, _, _| {
             for hour in HOURS {
@@ -150,7 +151,7 @@ impl MainView {
             .unwrap_or_else(|| Rule::daily(&malakt_core::view::today()));
         let shown = current
             .as_ref()
-            .map_or_else(|| "なし".to_owned(), Rule::label);
+            .map_or_else(|| say!("なし").to_owned(), Rule::label);
         let view = cx.entity().downgrade();
         let pick: Pick = std::rc::Rc::new(move |change, cx| {
             let _ = view.update(cx, |this, cx| {
@@ -160,7 +161,7 @@ impl MainView {
             });
         });
         let menu = button("task-repeat")
-            .accessibility_label(format!("繰り返し: {shown}"))
+            .accessibility_label(say!("繰り返し: {shown}", shown))
             .outline()
             .small()
             .child(
@@ -194,7 +195,8 @@ impl MainView {
                         .text_color(theme.muted_foreground)
                         .child(repeat::next_label(&r.next_at))
                         .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("次の回").build(window, cx)
+                            gpui_kit::component::tooltip::Tooltip::new(say!("次の回"))
+                                .build(window, cx)
                         })
                         .test_support(),
                 )
@@ -218,7 +220,7 @@ impl MainView {
                     }))
                     .child(
                         Textarea::new(&self.inputs.repeat_ai)
-                            .aria_label("AI への指示")
+                            .aria_label(say!("AI への指示"))
                             .small()
                             .bg(theme.background)
                             .border_color(theme.ring),
@@ -232,7 +234,7 @@ impl MainView {
                         .icon(app_icon("bot"))
                         .ghost()
                         .xsmall()
-                        .tooltip("回を作ったときに AI に頼むこと")
+                        .tooltip(say!("回を作ったときに AI に頼むこと"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.start_editing(Editing::RepeatAi, window, cx)
                         })),
@@ -266,7 +268,7 @@ impl MainView {
                 .child(
                     remove_x(
                         "repeat-ai-remove",
-                        "AI への指示を外す",
+                        say!("AI への指示を外す"),
                         cx.listener(|this, _: &ClickEvent, _, cx| this.clear_repeat_ai(cx)),
                         cx,
                     )

@@ -1,4 +1,5 @@
 use gpui_kit::*;
+use malakt_words::say;
 
 fn fail(why: String) -> std::io::Error {
     std::io::Error::other(why)
@@ -55,7 +56,10 @@ fn state_arg(kind: &str, state: &WindowState) -> String {
     match serde_json::to_string(state) {
         Ok(json) => format!("{kind}:{json}"),
         Err(error) => {
-            eprintln!("開く画面を起動の引数にできませんでした: {error}");
+            eprintln!(
+                "{}",
+                say!("開く画面を起動の引数にできませんでした: {error}", error)
+            );
             "main".to_owned()
         }
     }
@@ -65,7 +69,7 @@ fn parse_state(json: &str) -> Option<Box<WindowState>> {
     match serde_json::from_str::<WindowState>(json) {
         Ok(state) => Some(Box::new(state)),
         Err(error) => {
-            eprintln!("開く画面を読めませんでした: {error}");
+            eprintln!("{}", say!("開く画面を読めませんでした: {error}", error));
             None
         }
     }
@@ -86,7 +90,7 @@ pub fn spawn_elsewhere(what: &Open, cx: &mut App) -> Result<Option<u64>> {
         return Ok(None);
     }
     let proc = host::spawn(&what.arg(), cx)
-        .map_err(|e| fail(format!("ウィンドウのプロセスを起動できませんでした: {e}")))?;
+        .map_err(|e| fail(say!("ウィンドウのプロセスを起動できませんでした: {e}", e)))?;
     Ok(Some(proc))
 }
 
@@ -110,7 +114,13 @@ pub fn serve(cx: &mut App) {
                 return;
             };
             let Some(open) = Open::parse(what) else {
-                eprintln!("別のウィンドウから、知らないウィンドウを頼まれました: {what}");
+                eprintln!(
+                    "{}",
+                    say!(
+                        "別のウィンドウから、知らないウィンドウを頼まれました: {what}",
+                        what
+                    )
+                );
                 return;
             };
             if open == Open::Sync {
@@ -127,15 +137,16 @@ pub fn serve(cx: &mut App) {
 }
 
 pub fn run(what: &str, store: malakt_core::Store) -> Result<()> {
-    let open = Open::parse(what).ok_or_else(|| fail(format!("開くものが分かりません: {what}")))?;
+    let open =
+        Open::parse(what).ok_or_else(|| fail(say!("開くものが分かりません: {what}", what)))?;
     let (id, peer, inbox) = host::connect()
         .ok_or_else(|| {
-            fail(format!(
-                "アプリから起動されていません（{} がありません）",
-                host::ENV
+            fail(say!(
+                "アプリから起動されていません（{name} がありません）",
+                name = host::ENV
             ))
         })?
-        .map_err(|e| fail(format!("アプリにつなげませんでした: {e}")))?;
+        .map_err(|e| fail(say!("アプリにつなげませんでした: {e}", e)))?;
     gpui_kit::application()
         .with_assets(crate::Assets)
         .run(move |cx| {
@@ -161,7 +172,7 @@ pub fn run(what: &str, store: malakt_core::Store) -> Result<()> {
                         eprintln!("{error}");
                         crate::ai::shared(cx).update(cx, |s, cx| {
                             s.set_error(
-                                Some(format!("ウィンドウを開けませんでした: {error}").into()),
+                                Some(say!("ウィンドウを開けませんでした: {error}", error).into()),
                                 cx,
                             )
                         });

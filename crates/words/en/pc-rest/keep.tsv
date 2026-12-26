@@ -1,0 +1,19 @@
+crates/app/src/main.rs	ウィンドウを開けませんでした
+crates/app/src/main.rs	開いたばかりのウィンドウがありません
+crates/app/src/press.rs	on_click か pop_menu を付けないと、画面に置けない
+crates/app/src/remote/agent.rs	{path}（WSL では {wsl}）
+crates/app/src/remote/tool.rs	ユーザーが開いたターミナルは使えません。open で自分のターミナルを開いてください
+crates/app/src/remote/tool.rs	（長いので前の {dropped} 文字を省略）\n{}
+crates/app/src/state.rs	使っていない番号がある
+crates/app/src/state.rs	ユーザーはホームを開いています。
+crates/app/src/state.rs	ユーザーは「すべてのタスク」を開いています。
+crates/app/src/state.rs	ユーザーは「未所属」のタスクの一覧を開いています。
+crates/app/src/state.rs	ユーザーはワークスペース「{}」（ID: {id}）を開いています。場所を言わずにタスクを作るよう頼まれたら、ここに作ってください。
+crates/app/src/state.rs	\n一覧は未完了のタブです。
+crates/app/src/state.rs	\n一覧は完了のタブです。
+crates/app/src/state.rs	\n一覧は担当外のタブです（ほかの人だけが担当しているか、自分の分は完了にした未完了のタスク）。
+crates/app/src/state.rs	検索の言葉は「{}」です。
+crates/app/src/state.rs	\n一覧に出ているタスク（{} 件）:\n
+crates/app/src/state.rs	\nチェックを付けて選んでいるタスクの ID: {}\n
+crates/app/src/state.rs	\n詳細を開いているタスクは「{}」（ID: {}、{}）です。「これ」「このタスク」は、このタスクのことです。\n
+crates/app/src/state.rs	説明: {}\n

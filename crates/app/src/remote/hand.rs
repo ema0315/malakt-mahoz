@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -29,13 +30,13 @@ const FOLDER: &str = "receiving";
 const BUNDLE: &str = "bundle";
 const SLIP: &str = "slip.json";
 const MADE: &str = "made.json";
-const PC_LOCKED: &str = "PC のアプリのロックを解除してください";
-const NOT_ASKED: &str = "移譲を始め直してください";
-const REFUSED: &str = "PC で「いいえ」が選ばれました";
-const BUSY: &str = "PC はほかのプロファイルを受け取っています";
-const DECLINED: &str = "スマホで「いいえ」が選ばれました";
+const PC_LOCKED: &str = mark!("PC のアプリのロックを解除してください");
+const NOT_ASKED: &str = mark!("移譲を始め直してください");
+const REFUSED: &str = mark!("PC で「いいえ」が選ばれました");
+const BUSY: &str = mark!("PC はほかのプロファイルを受け取っています");
+const DECLINED: &str = mark!("スマホで「いいえ」が選ばれました");
 const PIECE: usize = 1024 * 1024;
-const PASSED: &str = "このプロファイルはもう移譲されています";
+const PASSED: &str = mark!("このプロファイルはもう移譲されています");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Handing {
@@ -107,7 +108,7 @@ struct Keyring {
 }
 
 fn fault(what: &str) -> impl Fn(std::io::Error) -> String + '_ {
-    move |e| format!("{what}ませんでした: {e}")
+    move |e| format!("{what}: {e}")
 }
 
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
@@ -119,7 +120,7 @@ fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let text = serde_json::to_vec(value).map_err(|e| e.to_string())?;
     fs::write(&next, text)
         .and_then(|()| fs::rename(&next, path))
-        .map_err(fault("受け取りの状態を保存でき"))
+        .map_err(fault(say!("受け取りの状態を保存できませんでした")))
 }
 
 fn begin(folder: &Path, slip: &Slip) -> Result<u64, String> {
@@ -131,7 +132,7 @@ fn begin(folder: &Path, slip: &Slip) -> Result<u64, String> {
             return Ok(have);
         }
     }
-    let keep = fault("受け取るデータの置き場所を作れ");
+    let keep = fault(say!("受け取るデータの置き場所を作れませんでした"));
     fs::create_dir_all(folder).map_err(&keep)?;
     fs::write(&bundle, []).map_err(&keep)?;
     write(&folder.join(SLIP), slip)?;
@@ -140,14 +141,14 @@ fn begin(folder: &Path, slip: &Slip) -> Result<u64, String> {
 
 fn piece(folder: &Path, at: u64, data: &str) -> Result<u64, String> {
     let data = BASE64_STANDARD.decode(data).map_err(|e| e.to_string())?;
-    let keep = fault("受け取ったデータを保存でき");
+    let keep = fault(say!("受け取ったデータを保存できませんでした"));
     let mut bundle = fs::OpenOptions::new()
         .write(true)
         .open(folder.join(BUNDLE))
         .map_err(&keep)?;
     let have = bundle.metadata().map_err(&keep)?.len();
     if at > have {
-        return Err(NOT_ASKED.into());
+        return Err(tell(NOT_ASKED).into());
     }
     bundle.set_len(at).map_err(&keep)?;
     bundle.seek(SeekFrom::Start(at)).map_err(&keep)?;
@@ -156,7 +157,7 @@ fn piece(folder: &Path, at: u64, data: &str) -> Result<u64, String> {
 }
 
 fn make(folder: &Path, desk: &Desk, keys: Keyring) -> Result<Value, String> {
-    let slip: Slip = read(&folder.join(SLIP)).ok_or(NOT_ASKED)?;
+    let slip: Slip = read(&folder.join(SLIP)).ok_or(tell(NOT_ASKED))?;
     let before: Option<Made> = read(&folder.join(MADE));
     if let Some(before) = before {
         if before.hash == slip.hash && dir_in(&desk.base, &before.profile).exists() {
@@ -170,7 +171,7 @@ fn make(folder: &Path, desk: &Desk, keys: Keyring) -> Result<Value, String> {
     let bundle = folder.join(BUNDLE);
     let same = handover::matches(&bundle, &slip).map_err(|e| e.to_string())?;
     if !same {
-        fs::write(&bundle, []).map_err(fault("受け取ったデータを消せ"))?;
+        fs::write(&bundle, []).map_err(fault(say!("受け取ったデータを消せませんでした")))?;
         return Err(handover::BROKEN.into());
     }
     let profile = malakt_core::new_id();
@@ -204,7 +205,7 @@ fn fill(
     let at = database_in(&desk.base, profile);
     fs::create_dir_all(dir)
         .and_then(|()| fs::copy(bundle, &at))
-        .map_err(fault("プロファイルを作れ"))?;
+        .map_err(fault(say!("プロファイルを作れませんでした")))?;
     let said = |e: malakt_core::Error| e.to_string();
     handover::unpack(&at, Place::Pc).map_err(said)?;
     let mut store = Store::open(&at).map_err(said)?;
@@ -220,13 +221,17 @@ fn fill(
         .into_iter()
         .chain(keys.entries)
     {
-        ring.write(&name, "移譲したプロファイルの鍵", &value)?;
+        ring.write(&name, say!("移譲したプロファイルの鍵"), &value)?;
     }
     let slot = malakt_core::new_id();
     let link = Keys::generate().map_err(|e| e.to_string())?;
-    ring.write(&format!("phone-link-{slot}"), SECRET_WHAT, &link.text())?;
+    ring.write(
+        &format!("phone-link-{slot}"),
+        tell(SECRET_WHAT),
+        &link.text(),
+    )?;
     let port = free_port(port_for(&slot), || desk.addresses.clone())
-        .ok_or("スマホの接続に使えるポートがありません")?;
+        .ok_or(say!("スマホの接続に使えるポートがありません"))?;
     lock::enable(&mut store).map_err(said)?;
     store.set_setting(SLOT, Some(&slot)).map_err(said)?;
     let port_text = port.to_string();
@@ -243,7 +248,7 @@ fn fill(
 }
 
 fn piece_of(out: &Path, at: u64) -> Result<Value, String> {
-    let keep = fault("プロファイルのデータを読め");
+    let keep = fault(say!("プロファイルのデータを読めませんでした"));
     let mut from = fs::File::open(out).map_err(&keep)?;
     from.seek(SeekFrom::Start(at)).map_err(&keep)?;
     let mut piece = Vec::with_capacity(PIECE);
@@ -273,7 +278,9 @@ impl Vault {
                 certs.insert(cert.id, json!(password));
             }
         }
-        let plan = self.keys.read("chatgpt-account", "ChatGPT のサインイン")?;
+        let plan = self
+            .keys
+            .read("chatgpt-account", say!("ChatGPT のサインイン"))?;
         Ok(json!({
             "logins": gather(store, &*self.keys)?, "plan": plan.unwrap_or_default(),
             "caldav": caldav, "certs": certs,
@@ -294,7 +301,7 @@ fn seal(
         let same = away["phone"]["key"] == phone.public_key && away["hash"] == *hash;
         return match same {
             true => Ok(json!({"keys": vault.open(&store)?})),
-            false => Err(PASSED.into()),
+            false => Err(tell(PASSED).into()),
         };
     }
     let Some(packed) = packed.filter(|one| *hash == one.slip.hash) else {
@@ -361,7 +368,7 @@ impl Remote {
         };
         match handover::away(&self.db.read(cx).store) {
             Ok(None) => {}
-            Ok(Some(_)) => return self.fail(PASSED.into(), cx),
+            Ok(Some(_)) => return self.fail(tell(PASSED).into(), cx),
             Err(e) => return self.fail(e.to_string(), cx),
         }
         let old = |line: &&Line| line.device == id && self.met.contains(&line.id);
@@ -431,7 +438,13 @@ impl Remote {
         phone: Phone,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let path = self.db.read(cx).store.path().ok_or(NOT_ASKED)?.to_owned();
+        let path = self
+            .db
+            .read(cx)
+            .store
+            .path()
+            .ok_or(tell(NOT_ASKED))?
+            .to_owned();
         let out = malakt_screens::reach::beside(&path, ".hand");
         let step = ask["step"].as_str().unwrap_or_default();
         let offered = self.hand.offer.as_ref();
@@ -469,12 +482,12 @@ impl Remote {
             .detach();
             return Ok(());
         }
-        let turn = turn.ok_or(NOT_ASKED)?;
+        let turn = turn.ok_or(tell(NOT_ASKED))?;
         match step {
             "refuse" => {
                 self.end_giving();
                 line.answer(&ask, Ok(json!({})));
-                self.fail(DECLINED.into(), cx);
+                self.fail(tell(DECLINED).into(), cx);
             }
             "pause" => {
                 self.pause_giving();
@@ -483,9 +496,9 @@ impl Remote {
             }
             "take" => {
                 if ask["turn"] != turn {
-                    return Err(NOT_ASKED.into());
+                    return Err(tell(NOT_ASKED).into());
                 }
-                let giving = self.door.giving.as_mut().ok_or(NOT_ASKED)?;
+                let giving = self.door.giving.as_mut().ok_or(tell(NOT_ASKED))?;
                 giving.got = Some(0);
                 let name = giving.profile.clone();
                 if let Some(offer) = &mut self.hand.offer {
@@ -509,7 +522,7 @@ impl Remote {
                 cx.notify();
             }
             _ => {
-                let at = ask["at"].as_u64().ok_or(NOT_ASKED)?;
+                let at = ask["at"].as_u64().ok_or(tell(NOT_ASKED))?;
                 let size = fs::metadata(&out).map_or(1, |now| now.len().max(1));
                 if let Some(giving) = &mut self.door.giving {
                     giving.got = Some((at.min(size) * 100 / size) as u8);
@@ -523,7 +536,7 @@ impl Remote {
 
     fn receiving(&self, id: &str, cx: &App) -> Result<PathBuf, String> {
         if !valid_id(id) {
-            return Err(NOT_ASKED.into());
+            return Err(tell(NOT_ASKED).into());
         }
         Ok(profiles::global(cx).base.join(FOLDER).join(id))
     }
@@ -545,7 +558,7 @@ impl Remote {
         ask: &Value,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let phone = self.phone(line).ok_or(NOT_ASKED)?;
+        let phone = self.phone(line).ok_or(tell(NOT_ASKED))?;
         if ask["step"] == "begin" {
             let slip: Slip =
                 serde_json::from_value(ask["slip"].clone()).map_err(|_| handover::OLDER)?;
@@ -563,7 +576,7 @@ impl Remote {
         ) {
             return self.give_step(line, ask, phone, cx);
         }
-        let id = ask["profile"].as_str().ok_or(NOT_ASKED)?.to_owned();
+        let id = ask["profile"].as_str().ok_or(tell(NOT_ASKED))?.to_owned();
         let folder = self.receiving(&id, cx)?;
         if ask["step"] == "commit" {
             let answer = self.hand_commit(&folder, &phone, ask, cx);
@@ -575,12 +588,12 @@ impl Remote {
             .allowed
             .contains(&(line.device.clone(), id.clone()))
         {
-            return Err(NOT_ASKED.into());
+            return Err(tell(NOT_ASKED).into());
         }
         let (line, ask) = (line.clone(), ask.clone());
         match ask["step"].as_str() {
             Some("piece") => {
-                let at = ask["at"].as_u64().ok_or(NOT_ASKED)?;
+                let at = ask["at"].as_u64().ok_or(tell(NOT_ASKED))?;
                 if let Some(handing) = &mut self.door.handing {
                     let size = ask["size"].as_u64().unwrap_or(0).max(1);
                     handing.got = Some((at.min(size) * 100 / size) as u8);
@@ -608,7 +621,7 @@ impl Remote {
                     line.answer(&ask, made.map(|pc| json!({ "pc": pc })));
                 });
             }
-            _ => return Err(NOT_ASKED.into()),
+            _ => return Err(tell(NOT_ASKED).into()),
         }
         Ok(())
     }
@@ -627,7 +640,7 @@ impl Remote {
         let folder = self.receiving(&slip.id, cx)?;
         let made: Option<Made> = read(&folder.join(MADE));
         if made.is_some_and(|made| made.done && made.term >= slip.term) {
-            return Err(PASSED.into());
+            return Err(tell(PASSED).into());
         }
         let key = (line.device.clone(), slip.id.clone());
         if self.hand.allowed.contains(&key) {
@@ -637,10 +650,10 @@ impl Remote {
             return Ok(());
         }
         if db::locked(cx) {
-            return Err(PC_LOCKED.into());
+            return Err(tell(PC_LOCKED).into());
         }
         if self.door.handing.is_some() {
-            return Err(BUSY.into());
+            return Err(tell(BUSY).into());
         }
         self.show_hand(line, &slip, phone.name, None, cx);
         self.hand.waiting = Some((line.clone(), ask.clone(), slip));
@@ -705,7 +718,7 @@ impl Remote {
 
     pub(super) fn refuse_hand(&mut self) {
         if let Some((line, ask, _)) = self.hand.waiting.take() {
-            line.answer(&ask, Err(REFUSED.into()));
+            line.answer(&ask, Err(tell(REFUSED).into()));
             self.door.handing = None;
         }
     }
@@ -731,10 +744,10 @@ impl Remote {
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
         let at = folder.join(MADE);
-        let mut made: Made = read(&at).ok_or(NOT_ASKED)?;
+        let mut made: Made = read(&at).ok_or(tell(NOT_ASKED))?;
         let pc: Value = made.pc["id"].clone();
         if ask["hash"] != made.hash || ask["pc"] != pc {
-            return Err(NOT_ASKED.into());
+            return Err(tell(NOT_ASKED).into());
         }
         if made.done {
             return Ok(json!({}));

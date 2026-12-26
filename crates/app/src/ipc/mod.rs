@@ -1,6 +1,7 @@
 pub mod host;
 pub mod wire;
 
+use malakt_words::say;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -267,7 +268,7 @@ pub fn share<T: Shared>(key: impl Into<String>, entity: &Entity<T>, cx: &mut App
         move |cmd: Value, cx: &mut App| {
             let cmd: T::Cmd = serde_json::from_value(cmd).map_err(|e| e.to_string())?;
             weak.update(cx, |this, cx| this.run(cmd, cx))
-                .map_err(|_| "操作する相手がもうありません".to_owned())
+                .map_err(|_| say!("操作する相手がもうありません").to_owned())
         }
     });
     let changed = cx.observe(entity, {
@@ -449,7 +450,10 @@ pub fn take_list<T: DeserializeOwned>(list: &mut Vec<T>, value: Value) -> bool {
                 true
             }
             Err(error) => {
-                eprintln!("別のウィンドウの一覧を読めませんでした: {error}");
+                eprintln!(
+                    "{}",
+                    say!("別のウィンドウの一覧を読めませんでした: {error}", error)
+                );
                 false
             }
         },
@@ -463,11 +467,17 @@ pub fn take_list<T: DeserializeOwned>(list: &mut Vec<T>, value: Value) -> bool {
                     true
                 }
                 Ok(_) => {
-                    eprintln!("別のウィンドウの一覧の、変わった位置が合いません");
+                    eprintln!(
+                        "{}",
+                        say!("別のウィンドウの一覧の、変わった位置が合いません")
+                    );
                     false
                 }
                 Err(error) => {
-                    eprintln!("別のウィンドウの一覧を読めませんでした: {error}");
+                    eprintln!(
+                        "{}",
+                        say!("別のウィンドウの一覧を読めませんでした: {error}", error)
+                    );
                     false
                 }
             }
@@ -566,14 +576,27 @@ fn from_child(id: u64, msg: Msg, cx: &mut App) {
     match msg {
         Msg::Call { key, cmd } => {
             let Some(run) = ipc(cx).owned.get(&key).map(|o| o.run.clone()) else {
-                eprintln!("別のウィンドウからの操作の相手（{key}）がもうありません");
+                eprintln!(
+                    "{}",
+                    say!(
+                        "別のウィンドウからの操作の相手（{key}）がもうありません",
+                        key
+                    )
+                );
                 return;
             };
             let before = ipc(cx).calling.replace(id);
             let ran = run(cmd, cx);
             ipc(cx).calling = before;
             if let Err(error) = ran {
-                eprintln!("別のウィンドウからの操作（{key}）を受け付けられませんでした: {error}");
+                eprintln!(
+                    "{}",
+                    say!(
+                        "別のウィンドウからの操作（{key}）を受け付けられませんでした: {error}",
+                        key,
+                        error
+                    )
+                );
             }
         }
         Msg::Window(note) => {
@@ -603,7 +626,13 @@ fn from_child(id: u64, msg: Msg, cx: &mut App) {
                 handler(note, Some(id), cx);
             }
         }
-        other => eprintln!("子のプロセスから、思わないメッセージが届きました: {other:?}"),
+        other => eprintln!(
+            "{}",
+            say!(
+                "子のプロセスから、思わないメッセージが届きました: {other}",
+                other = format!("{other:?}")
+            )
+        ),
     }
 }
 
@@ -689,7 +718,13 @@ fn dispatch_note(note: Value, cx: &mut App) {
     let topic = note.get("note").and_then(Value::as_str).unwrap_or_default();
     let from = note.get("from").and_then(Value::as_u64).unwrap_or(0);
     let Some(handler) = ipc(cx).notes.get(topic).cloned() else {
-        eprintln!("ほかのウィンドウから、受け取り手のない知らせが届きました: {topic}");
+        eprintln!(
+            "{}",
+            say!(
+                "ほかのウィンドウから、受け取り手のない知らせが届きました: {topic}",
+                topic
+            )
+        );
         return;
     };
     let body = note.get("body").cloned().unwrap_or(Value::Null);
@@ -755,7 +790,13 @@ fn from_parent(msg: Msg, cx: &mut App) {
                 handler(ask, None, cx);
             }
         }
-        other => eprintln!("親のプロセスから、思わないメッセージが届きました: {other:?}"),
+        other => eprintln!(
+            "{}",
+            say!(
+                "親のプロセスから、思わないメッセージが届きました: {other}",
+                other = format!("{other:?}")
+            )
+        ),
     }
 }
 
@@ -845,7 +886,14 @@ pub fn call<C: Serialize>(key: &str, cmd: &C, cx: &mut App) -> bool {
     let cmd = match serde_json::to_value(cmd) {
         Ok(cmd) => cmd,
         Err(error) => {
-            eprintln!("別のウィンドウへの操作（{key}）を送れる形にできませんでした: {error}");
+            eprintln!(
+                "{}",
+                say!(
+                    "別のウィンドウへの操作（{key}）を送れる形にできませんでした: {error}",
+                    key,
+                    error
+                )
+            );
             return false;
         }
     };
@@ -862,7 +910,14 @@ pub fn field<V: DeserializeOwned>(fields: &Map<String, Value>, name: &str) -> Op
     match serde_json::from_value(value.clone()) {
         Ok(v) => Some(v),
         Err(error) => {
-            eprintln!("別のウィンドウの項目「{name}」を読めませんでした: {error}");
+            eprintln!(
+                "{}",
+                say!(
+                    "別のウィンドウの項目「{name}」を読めませんでした: {error}",
+                    name,
+                    error
+                )
+            );
             None
         }
     }

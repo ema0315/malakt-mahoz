@@ -22,7 +22,7 @@ class Files : ContentProvider() {
         fun open(context: Context, file: File, choose: Boolean = false) {
             val uri = Uri.Builder().scheme("content").authority(PLACE).appendPath(file.parentFile!!.name).appendPath(file.name).build()
             val show = Intent(Intent.ACTION_VIEW).setDataAndType(uri, kind(file)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            try { context.startActivity(if (choose) Intent.createChooser(show, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else show) } catch (_: ActivityNotFoundException) { error("このファイルを開けるアプリがありません") }
+            try { context.startActivity(if (choose) Intent.createChooser(show, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else show) } catch (_: ActivityNotFoundException) { error(tr("このファイルを開けるアプリがありません")) }
         }
     }
 

@@ -6,6 +6,7 @@ use crate::{
     Error, NewComment, Result, Store, Task, TaskDraft,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
+use malakt_words::{say, tell};
 use std::collections::BTreeMap;
 
 const COMMENT: &str = "comment";
@@ -103,7 +104,7 @@ pub(super) fn collect_task(s: &Store, mut t: Task, add: &mut Add<'_>) -> Result<
 fn check_size(size: u64) -> Result<()> {
     if size > 48 * 1024 * 1024 {
         return Err(Error::Invalid(
-            "同期できる容量を超えました。タスクだけを同期するか、ZIP を使ってください".into(),
+            say!("同期できる容量を超えました。タスクだけを同期するか、ZIP を使ってください").into(),
         ));
     }
     Ok(())
@@ -156,12 +157,12 @@ fn summary(packet: &Packet, field: &str, value: &str) -> Result<String> {
             .iter()
             .map(|id| title("workspace", id, "name"))
             .collect::<Result<Vec<_>>>()?
-            .join("、"),
+            .join(tell("、")),
         "bytes" => {
             let data = STANDARD.decode(value).map_err(|_| invalid())?;
             format!(
-                "{} バイト　{}",
-                data.len(),
+                "{}　{}",
+                say!("{n} バイト", n = data.len()),
                 &crate::attachment::hash_of(&data)[..12]
             )
         }
@@ -169,7 +170,7 @@ fn summary(packet: &Packet, field: &str, value: &str) -> Result<String> {
             .iter()
             .map(|(k, v)| format!("{k}　{}", &crate::attachment::hash_of(v.as_bytes())[..12]))
             .collect::<Vec<_>>()
-            .join("、"),
+            .join(tell("、")),
         _ => value.into(),
     })
 }
@@ -231,7 +232,7 @@ fn relations(s: &mut Store, id: &str, row: &Fields) -> Result<()> {
 fn attachment(s: &mut Store, id: &str, row: &Fields, exists: bool) -> Result<()> {
     if exists {
         return Err(Error::Invalid(
-            "同じ識別子の添付が異なります。同期を中止しました".into(),
+            say!("同じ識別子の添付が異なります。同期を中止しました").into(),
         ));
     }
     let bytes = STANDARD

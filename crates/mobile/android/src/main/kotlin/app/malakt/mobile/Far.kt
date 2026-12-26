@@ -245,7 +245,7 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
                 known = false
                 terminal = made.getLong("terminal")
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { fault = failure.message ?: "ターミナルを開けませんでした" }
+            catch (failure: Exception) { fault = failure.message ?: tr("ターミナルを開けませんでした") }
             finally { opening = false }
         }
     }
@@ -266,7 +266,7 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
         try {
             withTimeoutOrNull(20_000) { snapshotFlow { way.ready && way.terminals != null || way.state == "refused" }.first { it } }
             val rows = way.terminals.takeIf { way.ready }
-            checkNotNull(rows) { way.error.ifEmpty { "PC に接続できませんでした" } }
+            checkNotNull(rows) { way.error.ifEmpty { tr("PC に接続できませんでした") } }
             if (rows.any { it.optLong("id") == id }) way.ask("end", "terminal" to id)
         } finally { holding.cancel() }
     }
@@ -618,7 +618,7 @@ fun GridPage(m: Mobile, pane: GridPane, menu: (Rect) -> Unit, lowest: Boolean, m
             AndroidView(
                 { GridView(it, pane, menu) },
                 Modifier.fillMaxSize().clipToBounds().testTag("pc-screen").semantics {
-                    contentDescription = "PC の画面"
+                    contentDescription = tr("PC の画面")
                     pane.sheet.stamp
                     text = AnnotatedString(pane.sheet.text())
                 },
@@ -630,8 +630,8 @@ fun GridPage(m: Mobile, pane: GridPane, menu: (Rect) -> Unit, lowest: Boolean, m
             if (pane is Far) Waiting(m, pane)
         }
         if (pane is Far && pane.exited) Line(Modifier.fillMaxWidth().background(BAR).then(foot).padding(horizontal = s(3), vertical = s(1.5f)).testTag("pc-exited")) {
-            Txt("終了しました", Modifier.weight(1f), color = DIM, lines = 1)
-            Btn("再起動", "rotate-cw", size = Big.S, tag = "pc-restart") { pane.restart() }
+            Txt(tr("終了しました"), Modifier.weight(1f), color = DIM, lines = 1)
+            Btn(tr("再起動"), "rotate-cw", size = Big.S, tag = "pc-restart") { pane.restart() }
         } else Keys(m, pane, foot)
     }
 }
@@ -646,7 +646,7 @@ private fun BoxScope.Waiting(m: Mobile, pane: Far) {
         Modifier.align(Alignment.TopEnd).padding(s(2)).clip(RoundedCornerShape(Round.md)).background(BAR).padding(horizontal = s(2), vertical = s(1)).testTag("pc-waiting"), s(1),
     ) {
         Spinner(rem(.75f), DIM)
-        Txt("接続待ち", size = Size.XS, color = DIM, lines = 1)
+        Txt(tr("接続待ち"), size = Size.XS, color = DIM, lines = 1)
     }
     Column(
         Modifier.fillMaxSize().background(PAPER).padding(s(5)).testTag("pc-waiting"), Arrangement.spacedBy(s(3), Alignment.CenterVertically), Alignment.CenterHorizontally,
@@ -656,19 +656,19 @@ private fun BoxScope.Waiting(m: Mobile, pane: Far) {
             Txt(text, color = INK, align = TextAlign.Center)
         }
         when {
-            link.state == "refused" -> Said("link-2-off", "$name に登録されていません")
+            link.state == "refused" -> Said("link-2-off", tr("{name} に登録されていません", "name" to name))
             !joined -> {
                 Spinner(rem(1.25f), DIM)
-                Txt("$name に接続しています", color = INK, align = TextAlign.Center)
+                Txt(tr("{name} に接続しています", "name" to name), color = INK, align = TextAlign.Center)
                 if (link.error.isNotEmpty()) Txt(link.error, size = Size.XS, color = DIM, align = TextAlign.Center)
             }
             pane.gone -> {
-                Said("terminal", "終了しました")
-                Btn("新しいターミナル", "plus", tag = "pc-new") { pane.open() }
+                Said("terminal", tr("終了しました"))
+                Btn(tr("新しいターミナル"), "plus", tag = "pc-new") { pane.open() }
             }
             pane.fault.isNotEmpty() -> {
                 Said("circle-alert", pane.fault)
-                Btn("再試行", "refresh-cw", tag = "pc-retry") { pane.open() }
+                Btn(tr("再試行"), "refresh-cw", tag = "pc-retry") { pane.open() }
             }
             else -> Spinner(rem(1.25f), DIM)
         }
@@ -687,13 +687,13 @@ private fun Keys(m: Mobile, pane: GridPane, foot: Modifier) = Row(Modifier.fillM
     Cap("escape", "Esc") { pane.press("escape") }
     Cap("tab", "Tab") { pane.press("tab") }
     Cap("ctrl", "Ctrl", on = pane.ctrl) { pane.ctrl = !pane.ctrl }
-    Cap("up", "上", "arrow-up") { pane.press("up") }
-    Cap("down", "下", "arrow-down") { pane.press("down") }
-    Cap("left", "左", "arrow-left") { pane.press("left") }
-    Cap("right", "右", "arrow-right") { pane.press("right") }
+    Cap("up", tr("上"), "arrow-up") { pane.press("up") }
+    Cap("down", tr("下"), "arrow-down") { pane.press("down") }
+    Cap("left", tr("左"), "arrow-left") { pane.press("left") }
+    Cap("right", tr("右"), "arrow-right") { pane.press("right") }
     Cap("break", "^C") {
         pane.ctrl = false
         pane.press("ctrl+c")
     }
-    Cap("paste", "貼り付け", "clipboard-paste") { pane.paste(m.clipboard()) }
+    Cap("paste", tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }
 }

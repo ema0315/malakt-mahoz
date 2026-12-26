@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -193,10 +194,7 @@ impl Turn {
 
     fn failed_call(&self, error: &Value, headline: &str) -> String {
         if error.get("code").and_then(Value::as_i64) == Some(AUTH_REQUIRED) {
-            return format!(
-                "{} にサインインしていません。ターミナルで {} を開いてサインインしてください",
-                self.name, self.name
-            );
+            return say!("{name} にサインインしていません。ターミナルで {app} を開いてサインインしてください", name = self.name, app = self.name);
         }
         let message = error
             .get("message")
@@ -213,9 +211,10 @@ impl Turn {
     }
 
     fn no_such_model(&mut self, model: &str) {
-        self.fail(format!(
-            "{} に {model} というモデルがありません。モデルを選び直してください",
-            self.name
+        self.fail(say!(
+            "{name} に {model} というモデルがありません。モデルを選び直してください",
+            name = self.name,
+            model
         ));
     }
 
@@ -230,9 +229,9 @@ impl Turn {
             (legacy_models(legacy), now.to_owned(), None)
         } else {
             if must {
-                self.fail(format!(
-                    "{} はモデルを選べません。モデルを空にしてください",
-                    self.name
+                self.fail(say!(
+                    "{name} はモデルを選べません。モデルを空にしてください",
+                    name = self.name
                 ));
             }
             return;
@@ -374,13 +373,14 @@ impl Turn {
             return self.prompt(GO_ON);
         }
         self.fail(match self.refused {
-            Some(what) => format!(
-                "{} は{what}を許可されなかったため、返事を途中でやめました",
-                self.name
+            Some(what) => say!(
+                "{name} は{what}を許可されなかったため、返事を途中でやめました",
+                name = self.name,
+                what
             ),
-            None => format!(
-                "{} が理由を知らせずに返事を途中でやめました。もう一度送ってください",
-                self.name
+            None => say!(
+                "{name} が理由を知らせずに返事を途中でやめました。もう一度送ってください",
+                name = self.name
             ),
         });
     }
@@ -391,16 +391,19 @@ impl Turn {
         match self.step {
             Step::Init => {
                 if let Some(error) = error {
-                    let text =
-                        self.failed_call(error, &format!("{} を始められませんでした。", self.name));
+                    let text = self.failed_call(
+                        error,
+                        &say!("{name} を始められませんでした。", name = self.name),
+                    );
                     return self.fail(text);
                 }
                 let version = result["protocolVersion"].as_u64();
                 if version != Some(PROTOCOL_VERSION) {
-                    return self.fail(format!(
-                        "{} の ACP の版 {} には対応していません",
-                        self.name,
-                        version.map_or_else(|| "不明".to_owned(), |v| v.to_string())
+                    return self.fail(say!(
+                        "{name} の ACP の版 {version} には対応していません",
+                        name = self.name,
+                        version = version
+                            .map_or_else(|| say!("不明"; "version").to_owned(), |v| v.to_string())
                     ));
                 }
                 self.sign_in = sign_in_already_done(&result);
@@ -416,7 +419,7 @@ impl Turn {
                 if let Some(error) = error {
                     let text = self.failed_call(
                         error,
-                        &format!("{} のサインインを使えませんでした。", self.name),
+                        &say!("{name} のサインインを使えませんでした。", name = self.name),
                     );
                     return self.fail(text);
                 }
@@ -432,12 +435,15 @@ impl Turn {
                     }
                     let text = self.failed_call(
                         error,
-                        &format!("{} の会話を始められませんでした。", self.name),
+                        &say!("{name} の会話を始められませんでした。", name = self.name),
                     );
                     return self.fail(text);
                 }
                 let Some(session) = result["sessionId"].as_str() else {
-                    return self.fail(format!("{} から会話の ID が届きませんでした", self.name));
+                    return self.fail(say!(
+                        "{name} から会話の ID が届きませんでした",
+                        name = self.name
+                    ));
                 };
                 self.session = session.to_owned();
                 self.options = result["configOptions"]
@@ -457,7 +463,7 @@ impl Turn {
                 if let Some(error) = error {
                     let text = self.failed_call(
                         error,
-                        &format!("{} の設定を変えられませんでした。", self.name),
+                        &say!("{name} の設定を変えられませんでした。", name = self.name),
                     );
                     return self.fail(text);
                 }
@@ -470,17 +476,19 @@ impl Turn {
                 if let Some(error) = error {
                     let text = self.failed_call(
                         error,
-                        &format!("{} から返事を受け取れませんでした。", self.name),
+                        &say!("{name} から返事を受け取れませんでした。", name = self.name),
                     );
                     return self.fail(text);
                 }
                 match result["stopReason"].as_str() {
-                    Some("refusal") => self.fail(format!("{} が返事を断りました", self.name)),
+                    Some("refusal") => {
+                        self.fail(say!("{name} が返事を断りました", name = self.name))
+                    }
                     Some("cancelled") => self.cancelled(),
                     Some("max_tokens" | "max_turn_requests") if self.text.trim().is_empty() => self
-                        .fail(format!(
-                            "{} が、答えを書く前に 1 回の長さの上限に達しました",
-                            self.name
+                        .fail(say!(
+                            "{name} が、答えを書く前に 1 回の長さの上限に達しました",
+                            name = self.name
                         )),
                     _ => {
                         self.step = Step::Done;
@@ -522,9 +530,9 @@ impl Turn {
             &["allow_once", "allow_always"]
         } else {
             self.refused = Some(match asked {
-                "execute" => "コマンドの実行",
-                "edit" | "delete" | "move" => "ファイルの変更",
-                _ => "ツールの使用",
+                "execute" => say!("コマンドの実行"; "refused"),
+                "edit" | "delete" | "move" => say!("ファイルの変更"; "refused"),
+                _ => say!("ツールの使用"; "refused"),
             });
             &["reject_once", "reject_always"]
         };
@@ -790,13 +798,16 @@ pub fn spec(command: &str, shell: &Shell) -> Spec {
 pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<Launch, String> {
     let mut words = command_words(command).into_iter();
     let Some(program) = words.next() else {
-        return Err(format!(
-            "{name} のコマンドが入っていません。「設定」の「名前と接続先」に入れてください"
+        return Err(say!(
+            "{name} のコマンドが入っていません。「設定」の「名前と接続先」に入れてください",
+            name
         ));
     };
-    let missing = format!(
-        "{name} のコマンド {program} が {} に見つかりません。入れるか、シェルを変えてください",
-        shell.name()
+    let missing = say!(
+        "{name} のコマンド {program} が {shell} に見つかりません。入れるか、シェルを変えてください",
+        shell = shell.name(),
+        name,
+        program
     );
     let mut spec = spec(command, shell);
     let agent_dir = if shell.is_wsl() {
@@ -817,14 +828,14 @@ pub fn start_failure(name: &str, missing: &str, error: &std::io::Error) -> Strin
     if error.kind() == std::io::ErrorKind::NotFound {
         return missing.to_owned();
     }
-    crate::fault(&format!("{name} を起動できませんでした。"), error)
+    crate::fault(&say!("{name} を起動できませんでした。", name), error)
 }
 
 pub fn ended_early(name: &str, missing: &str, code: Option<i32>, output: &str) -> String {
     if code == Some(shell::NOT_FOUND_CODE) {
         return missing.to_owned();
     }
-    crate::fault(&format!("{name} が返事の途中で終わりました。"), output)
+    crate::fault(&say!("{name} が返事の途中で終わりました。", name), output)
 }
 
 pub fn list_models(
@@ -878,15 +889,19 @@ fn list_models_via(
                 break Some(ended_early(name, &launch.missing, None, &tail));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                break Some(format!(
-                    "{name} がモデルの一覧を {} 秒以内に返しませんでした",
-                    wait.as_secs()
+                break Some(say!(
+                    "{name} がモデルの一覧を {seconds} 秒以内に返しませんでした",
+                    seconds = wait.as_secs(),
+                    name
                 ));
             }
         }
     };
     if let Err(e) = handle.kill() {
-        return Err(crate::fault(&format!("{name} を止められませんでした。"), e));
+        return Err(crate::fault(
+            &say!("{name} を止められませんでした。", name),
+            e,
+        ));
     }
     if let Some(error) = ended {
         return Err(error);

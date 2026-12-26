@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -82,20 +83,26 @@ impl Found {
 
     pub fn code(&self, approved: &str) -> Result<Vec<u8>, String> {
         if self.manifest.is_pack() {
-            return Err("素材のプラグインは実行できません".into());
+            return Err(say!("素材のプラグインは実行できません").into());
         }
         let (now, wasm) = match self.bundled {
             Some(wasm) => (self.hash.clone(), wasm.to_vec()),
             None => {
-                let toml = std::fs::read(self.dir.join(manifest::FILE))
-                    .map_err(|e| format!("{} を読めませんでした: {e}", manifest::FILE))?;
-                let wasm = std::fs::read(self.wasm_path())
-                    .map_err(|e| format!("{} を読めませんでした: {e}", self.manifest.wasm))?;
+                let toml = std::fs::read(self.dir.join(manifest::FILE)).map_err(|e| {
+                    say!("{name} を読めませんでした: {e}", name = manifest::FILE, e)
+                })?;
+                let wasm = std::fs::read(self.wasm_path()).map_err(|e| {
+                    say!(
+                        "{name} を読めませんでした: {e}",
+                        name = self.manifest.wasm,
+                        e
+                    )
+                })?;
                 (hash(&toml, &wasm), wasm)
             }
         };
         if now != approved {
-            return Err("有効にしたあとで、プラグインのファイルが変わりました。設定の「プラグイン」でもう一度有効にしてください".into());
+            return Err(say!("有効にしたあとで、プラグインのファイルが変わりました。設定の「プラグイン」でもう一度有効にしてください").into());
         }
         Ok(wasm)
     }
@@ -127,7 +134,7 @@ pub fn discover(folders: &[Folder]) -> Discovery {
                 if !(missing && folder.from == Source::Default) {
                     found.problems.push(Problem {
                         path: folder.path.clone(),
-                        text: format!("フォルダーを読めませんでした: {error}"),
+                        text: say!("フォルダーを読めませんでした: {error}", error),
                     });
                 }
                 continue;
@@ -144,7 +151,7 @@ pub fn discover(folders: &[Folder]) -> Discovery {
                 }
                 Err(error) => found.problems.push(Problem {
                     path: folder.path.clone(),
-                    text: format!("フォルダーを読めませんでした: {error}"),
+                    text: say!("フォルダーを読めませんでした: {error}", error),
                 }),
             }
         }
@@ -180,12 +187,12 @@ pub type Assets = std::collections::BTreeMap<String, std::sync::Arc<[u8]>>;
 
 fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
     let path = dir.join(manifest::FILE);
-    let text =
-        std::fs::read(&path).map_err(|e| format!("{} を読めませんでした: {e}", manifest::FILE))?;
+    let text = std::fs::read(&path)
+        .map_err(|e| say!("{name} を読めませんでした: {e}", name = manifest::FILE, e))?;
     let source = String::from_utf8(text.clone())
-        .map_err(|_| format!("{} が UTF-8 ではありません", manifest::FILE))?;
+        .map_err(|_| say!("{name} が UTF-8 ではありません", name = manifest::FILE))?;
     let manifest = Manifest::parse(&source)
-        .map_err(|e| format!("{} が正しくありません: {e}", manifest::FILE))?;
+        .map_err(|e| say!("{name} が正しくありません: {e}", name = manifest::FILE, e))?;
     let mut assets = Assets::new();
     if manifest.is_pack() {
         let mut budget = 32 * 1024 * 1024;
@@ -200,15 +207,15 @@ fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
                 .symlink_metadata()
                 .map_err(|e| format!("{}: {e}", item.file))?;
             if !meta.is_file() || meta.len() > budget {
-                return Err(format!(
-                    "素材を読み込めません（合計 32 MB まで）: {}",
-                    item.file
+                return Err(say!(
+                    "素材を読み込めません（合計 32 MB まで）: {file}",
+                    file = item.file
                 ));
             }
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", item.file))?;
             budget = budget
                 .checked_sub(bytes.len() as u64)
-                .ok_or("素材が大きすぎます")?;
+                .ok_or(say!("素材が大きすぎます"))?;
             hasher.update((bytes.len() as u64).to_le_bytes());
             hasher.update(&bytes);
             assets.insert(item.file.clone(), bytes.into());
@@ -216,7 +223,7 @@ fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
         return Ok((manifest, hash(&text, &hasher.finalize()), assets));
     }
     let wasm = std::fs::read(dir.join(&manifest.wasm))
-        .map_err(|e| format!("{} を読めませんでした: {e}", manifest.wasm))?;
+        .map_err(|e| say!("{name} を読めませんでした: {e}", name = manifest.wasm, e))?;
     Ok((manifest, hash(&text, &wasm), assets))
 }
 

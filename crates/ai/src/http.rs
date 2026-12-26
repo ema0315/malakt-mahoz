@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -88,7 +89,7 @@ pub fn post_form(url: &str, pairs: &[(&str, String)]) -> Result<(u16, Value), St
             status,
             json!({"detail": text.chars().take(300).collect::<String>()}),
         )),
-        Err(_) => Err("サーバーの返事を読めませんでした。もう一度試してください。".into()),
+        Err(_) => Err(say!("サーバーの返事を読めませんでした。もう一度試してください。").into()),
     }
 }
 
