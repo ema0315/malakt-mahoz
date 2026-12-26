@@ -767,8 +767,6 @@ private struct History: View {
         .tall { edge.space = $0; measure() }
     }
 
-    private var resumes: Bool { !talk.running && m.prefs.string(forKey: "spot.\(m.profile).\(talk.id)") != nil }
-
     private func measure() {
         let next = edge.high > edge.space
         if over != next { over = next }
@@ -797,7 +795,6 @@ private struct History: View {
                 .tall { edge.high = $0; measure() }
                 .background(PerchFinder(spot: spot))
             }
-            .defaultScrollAnchor(resumes ? nil : .bottom, for: .initialOffset)
             .accessibilityIdentifier("history")
             .onChange(of: over) { if $0 { follow(reader, false, edge.working) } }
             .onAppear { follow(reader, false, false) }

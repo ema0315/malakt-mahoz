@@ -176,6 +176,10 @@ struct Choice {
         tip = nil
         if !(layer is MenuLayer) { dismissKeyboard() }
         stack.append(layer)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak layer] in
+            guard let layer, !layer.shown, !layer.leaving, self?.stack.contains(where: { $0 === layer }) == true else { return }
+            withAnimation(quint(0.2)) { layer.shown = true }
+        }
     }
 
     @discardableResult

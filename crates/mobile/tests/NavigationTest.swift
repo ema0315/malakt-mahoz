@@ -148,6 +148,7 @@ private let turnLimit = 120
         for page in views(window).compactMap({ $0 as? UIScrollView }) where page.contentSize.height > page.bounds.height {
             say("  scrolled \(page.accessibilityIdentifier ?? "") to \(page.contentOffset.y) of \(page.contentSize.height), \(page.bounds.height) high")
         }
+        for layer in m.layers.stack { say("  \(type(of: layer)) shown \(layer.shown), leaving \(layer.leaving), veiled \(m.layers.veiled(layer))") }
         save(shot(), "flaw-\(flaws.count)")
     }
 
