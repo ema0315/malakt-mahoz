@@ -144,7 +144,7 @@ private struct CustomSetting: View {
             VStack(alignment: .leading, spacing: s(2)) {
                 HStack(spacing: s(1)) {
                     Entry(name, hint: tr("名前"), tag: "custom-name", small: true, leave: save, done: save) { name = $0 }
-                    Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("サービスを削除"), tag: "custom-remove") { removing = true }
+                    Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("サービスを削除"), tag: "custom-remove") { withAnimation(quint(0.2)) { removing = true } }
                 }
                 Entry(url, hint: "https://", tip: tr("接続先"), tag: "custom-url", small: true, kind: .URL, leave: save, done: save) { url = $0 }
             }
@@ -154,7 +154,7 @@ private struct CustomSetting: View {
     private var asked: some View {
         Wrap(gap: s(2), end: true) {
             Txt(tr("「{name}」を本当に削除していいですか？", ["name": served.name]))
-            Btn(tr("いいえ"), fill: .ghost, size: .s) { removing = false }
+            Btn(tr("いいえ"), fill: .ghost, size: .s) { withAnimation(quint(0.2)) { removing = false } }
             Btn(tr("はい"), fill: .danger, size: .s, tag: "custom-remove-yes") {
                 m.forget(served.row)
                 m.fitting = ""
@@ -204,7 +204,7 @@ private struct CustomOnPc: View {
                 }
                 HStack(spacing: s(1)) {
                     Entry(name, hint: tr("名前"), tag: "custom-name", small: true, leave: leave, done: leave) { name = $0 }
-                    Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("サービスを削除"), tag: "custom-remove") { removing = true }
+                    Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("サービスを削除"), tag: "custom-remove") { withAnimation(quint(0.2)) { removing = true } }
                 }
                 Entry(url, hint: row.text("hint"), tip: tr("接続先"), tag: "custom-url", small: true, kind: .URL, leave: leave, done: leave) { url = $0 }
             }
@@ -214,7 +214,7 @@ private struct CustomOnPc: View {
     private var asked: some View {
         Wrap(gap: s(2), end: true) {
             Txt(tr("「{name}」を本当に削除していいですか？", ["name": row.text("name")]))
-            Btn(tr("いいえ"), fill: .ghost, size: .s) { removing = false }
+            Btn(tr("いいえ"), fill: .ghost, size: .s) { withAnimation(quint(0.2)) { removing = false } }
             Btn(tr("はい"), fill: .danger, size: .s, tag: "custom-remove-yes") {
                 m.put(row, "")
                 m.fitting = ""
@@ -271,7 +271,8 @@ private struct ServerSetting: View {
             var now = first
             repeat {
                 asked = now
-                found = try await m.send(native("local_servers", ["values": asked.json.with(["provider": row.selfID])]), target)
+                let next = try await m.send(native("local_servers", ["values": asked.json.with(["provider": row.selfID])]), target)
+                withAnimation(quint(0.2)) { found = next }
                 guard target == m.profile else { return }
                 now = m.connection(row)
             } while now.endpoint != asked.endpoint
@@ -422,9 +423,11 @@ private struct KeySetting: View {
 
     private func save() {
         guard !typed.isEmpty else { return }
-        keep(typed)
-        unsent.keys[slot] = nil
-        editing = false
+        withAnimation(quint(0.2)) {
+            keep(typed)
+            unsent.keys[slot] = nil
+            editing = false
+        }
         dismissKeyboard()
     }
 }

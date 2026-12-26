@@ -13,6 +13,10 @@ import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -29,9 +33,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -40,8 +49,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
@@ -64,6 +76,7 @@ private val broad = setOf(
 )
 private val gathered = setOf("AlertTimed", "AlertDate")
 private val folded = setOf("DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiAcpShell", "AiUsageShell", "AiAgentShell", "AiCoordinator")
+private val unfolding = setOf("bots", "rule", "routine", "schedule", "catch")
 private val fromPc = setOf("custom", "server", "plan", "key")
 private val apple = setOf("reminders")
 
@@ -139,6 +152,40 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
     }
 }
 
+private class Drift {
+    private var motion: Animatable<Int, AnimationVector1D>? = null
+
+    fun toward(scope: CoroutineScope, goal: Int): Int {
+        val now = motion ?: Animatable(goal, Int.VectorConverter).also { motion = it }
+        if (now.targetValue != goal) scope.launch { now.animateTo(goal, tween(Look.span(200), easing = Quint)) }
+        return now.value
+    }
+}
+
+@Composable
+private fun rememberDrift(): Drift {
+    val wide = LocalConfiguration.current.screenWidthDp
+    return remember(Look.rem, Look.rows, wide) { Drift() }
+}
+
+@Composable
+private fun Modifier.stretching(): Modifier {
+    val scope = rememberCoroutineScope()
+    val drift = rememberDrift()
+    return clipToBounds().layout { item, limits ->
+        val placed = item.measure(limits)
+        layout(placed.width, drift.toward(scope, placed.height)) { placed.place(0, 0) }
+    }
+}
+
+@Composable
+private fun Modifier.sliding(): Modifier {
+    val scope = rememberCoroutineScope()
+    val drift = rememberDrift()
+    var goal by remember { mutableStateOf<Int?>(null) }
+    return onPlaced { goal = it.positionInParent().y.roundToInt() }.offset { IntOffset(0, goal?.let { drift.toward(scope, it) - it } ?: 0) }
+}
+
 private fun List<Slot>.placeOf(place: String) = indexOfFirst { it.key == "page:$place" || it.key == "section:$place" || it.key == "card:$place" }
 
 @Composable
@@ -203,9 +250,10 @@ private fun slots(m: Mobile, seat: Seat, pages: List<Page>, about: String, close
                     Quiet(name, size = Size.BASE, lines = 1)
                 }
             })
+            val unfolds = rows.any { it.text("look") in unfolding }
             add(Slot("card:$id", index) {
-                Column(Modifier.fillMaxWidth().padding(bottom = s(8)).panel(glass(C.popover), C.border.copy(alpha = C.border.alpha * .6f), Round.lg).padding(horizontal = s(4))) {
-                    rows.forEachIndexed { at, row -> key(row.text("id")) { SettingRow(m, seat, row, at == 0, about, close) } }
+                Column(Modifier.fillMaxWidth().padding(bottom = s(8)).panel(glass(C.popover), C.border.copy(alpha = C.border.alpha * .6f), Round.lg).then(if (unfolds) Modifier else Modifier.stretching()).padding(horizontal = s(4))) {
+                    rows.forEachIndexed { at, row -> key(row.text("id")) { Box(if (unfolds) Modifier else Modifier.sliding()) { SettingRow(m, seat, row, at == 0, about, close) } } }
                 }
             })
         }
