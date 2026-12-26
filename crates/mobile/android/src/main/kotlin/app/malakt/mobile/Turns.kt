@@ -47,11 +47,11 @@ fun Turned(m: Mobile, window: Window, talk: Talk, bot: JSONObject, row: JSONObje
         "refs" -> Wrap(Modifier.fillMaxWidth().testTag("refs"), s(1), end = true) { for (one in row.rows("rows")) SentRef(m, talk, one) }
         "files" -> SentFiles(m, talk, row.optInt("at"), row.rows("rows"), row.text("seat"))
         "agent" -> Continue(m, window, row)
-        "talk" -> Replied(m, row.text("title"), "terminal", row, false, "返事をコピー", end = "chevron-right", open = { m.exchange(talk, bot, row, window) }) {
+        "talk" -> Replied(m, row.text("title"), "terminal", row, false, tr("返事をコピー"), end = "chevron-right", open = { m.exchange(talk, bot, row, window) }) {
             val last = talk.history.lastOrNull { it.text("kind") == "talk" && it.obj("run").toString() == row.obj("run").toString() }
             if (last?.optInt("at") == row.optInt("at")) Continue(m, window, row)
         }
-        "thread" -> Replied(m, row.text("title"), if (row.optBoolean("failed")) "circle-x" else "circle-check", row, row.optBoolean("failed"), "結果をコピー", end = "", open = { m.openChat(row.text("bot").ifEmpty { talk.bot }, row.text("chat")) }) {}
+        "thread" -> Replied(m, row.text("title"), if (row.optBoolean("failed")) "circle-x" else "circle-check", row, row.optBoolean("failed"), tr("結果をコピー"), end = "", open = { m.openChat(row.text("bot").ifEmpty { talk.bot }, row.text("chat")) }) {}
         "agents" -> Batch(m, talk, row)
     }
 }
@@ -62,7 +62,7 @@ private fun Fault(m: Mobile, text: String) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Box(
         Modifier.fillMaxWidth().keep { bounds = it }.clip(RoundedCornerShape(Round.md)).background(C.danger)
-            .tap(tag = "turn-error", hold = { layers.menu(bounds, listOf(Choice("エラーをコピー", "copy") { m.copy(text, "コピーしました") }), Corner.Free) }) {}
+            .tap(tag = "turn-error", hold = { layers.menu(bounds, listOf(Choice(tr("エラーをコピー"), "copy") { m.copy(text, tr("コピーしました")) }), Corner.Free) }) {}
             .padding(horizontal = s(2), vertical = s(1)),
     ) { Txt(text, color = C.dangerText) }
 }
@@ -106,7 +106,7 @@ fun HeldFile(m: Mobile, talk: Talk, file: Held, drop: () -> Unit) = Line(
     val part = file.part
     if (part == null) Spinner(rem(.75f)) else if (part.optBoolean("image")) SentFile(m, talk, null, part, u(44)) else Icon(part.text("icon"), size = s(3))
     Txt(part?.text("name") ?: file.name, Modifier.widthIn(max = 220.dp), Size.XS, lines = 1)
-    RemoveX("ファイルを外す", run = drop)
+    RemoveX(tr("ファイルを外す"), run = drop)
 }
 
 @Composable
@@ -138,8 +138,8 @@ private fun SentFile(m: Mobile, talk: Talk, at: Int?, one: JSONObject, size: Dp 
 
 @Composable
 fun Continue(m: Mobile, window: Window, row: JSONObject, size: Big = Big.M, done: () -> Unit = {}) {
-    val copy = { at: Rect -> m.layers.menu(at, listOf(Choice("再開のコマンドをコピー", "copy") { m.copy(row.text("command"), "コピーしました") }), Corner.Free) }
-    if (m.mirrored && m.writes) Btn("${row.text("name")} で続ける", "terminal", size = size, tag = "continue-run", hold = copy) {
+    val copy = { at: Rect -> m.layers.menu(at, listOf(Choice(tr("再開のコマンドをコピー"), "copy") { m.copy(row.text("command"), tr("コピーしました")) }), Corner.Free) }
+    if (m.mirrored && m.writes) Btn(tr("{name} で続ける", "name" to row.text("name")), "terminal", size = size, tag = "continue-run", hold = copy) {
         m.run {
             val made = m.send(native("continue_run", "run" to row.obj("run")))
             done()
@@ -170,7 +170,7 @@ private fun Replied(m: Mobile, title: String, icon: String, row: JSONObject, fai
         Column(
             Modifier.fillMaxWidth().padding(start = s(2)).keep { bounds = it }
                 .drawBehind { drawLine(line, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height), 2.dp.toPx()) }
-                .tap(tag = "reply", hold = { layers.menu(bounds, listOf(Choice(copies, "copy") { m.copy(row.text("text"), "コピーしました") }), Corner.Free) }) {}
+                .tap(tag = "reply", hold = { layers.menu(bounds, listOf(Choice(copies, "copy") { m.copy(row.text("text"), tr("コピーしました")) }), Corner.Free) }) {}
                 .padding(start = s(3)),
         ) {
             val blocks = row.rows("prose")

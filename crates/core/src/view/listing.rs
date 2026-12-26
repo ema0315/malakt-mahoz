@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -47,9 +48,9 @@ impl ListQuery {
 impl Tab {
     pub fn label(self) -> &'static str {
         match self {
-            Tab::Open => "未完了",
-            Tab::Closed => "完了",
-            Tab::Others => "担当外",
+            Tab::Open => say!("未完了"),
+            Tab::Closed => say!("完了"),
+            Tab::Others => say!("担当外"),
         }
     }
 }
@@ -58,19 +59,19 @@ pub fn person_name<'a>(people: &'a [Person], id: &str) -> &'a str {
     people
         .iter()
         .find(|p| p.id == id)
-        .map_or("（不明）", |p| p.name.as_str())
+        .map_or(say!("（不明）"), |p| p.name.as_str())
 }
 
 pub fn empty_text(tasks: &[Arc<Task>], query: &ListQuery) -> &'static str {
     if tasks.is_empty() {
-        "まだタスクがありません"
+        say!("まだタスクがありません")
     } else if query.active_count() > 0 {
-        "条件に合うタスクはありません。"
+        say!("条件に合うタスクはありません。")
     } else {
         match query.tab {
-            Tab::Open => "未完了のタスクはありません。",
-            Tab::Closed => "完了したタスクはありません。",
-            Tab::Others => "担当外のタスクはありません。",
+            Tab::Open => say!("未完了のタスクはありません。"),
+            Tab::Closed => say!("完了したタスクはありません。"),
+            Tab::Others => say!("担当外のタスクはありません。"),
         }
     }
 }

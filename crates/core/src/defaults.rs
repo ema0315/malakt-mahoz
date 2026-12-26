@@ -1,3 +1,4 @@
+use malakt_words::say;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::model::*;
@@ -97,7 +98,7 @@ pub fn days(text: &str) -> Result<i32> {
         return Ok(0);
     }
     ascii.parse().map_err(|_| {
-        Error::Invalid("基準日からの日数は、-7 のような整数で入力してください。".into())
+        Error::Invalid(say!("基準日からの日数は、-7 のような整数で入力してください。").into())
     })
 }
 
@@ -115,8 +116,9 @@ pub fn clean(input: &TaskDefaults) -> Result<TaskDefaults> {
         DueRule::None => DueRule::None,
         DueRule::Relative { days } => {
             if days.abs() > MAX_DUE_OFFSET_DAYS {
-                return Err(Error::Invalid(format!(
-                    "基準日からの日数は {MAX_DUE_OFFSET_DAYS} 日以内にしてください"
+                return Err(Error::Invalid(say!(
+                    "基準日からの日数は {max} 日以内にしてください",
+                    max = MAX_DUE_OFFSET_DAYS
                 )));
             }
             DueRule::Relative { days: *days }
@@ -125,7 +127,7 @@ pub fn clean(input: &TaskDefaults) -> Result<TaskDefaults> {
             let date = date.trim();
             if !is_valid_date(date) {
                 return Err(Error::Invalid(
-                    "期限の日付を YYYY-MM-DD で入れてください".into(),
+                    say!("期限の日付を YYYY-MM-DD で入れてください").into(),
                 ));
             }
             DueRule::Fixed {
@@ -139,10 +141,12 @@ pub fn clean(input: &TaskDefaults) -> Result<TaskDefaults> {
     } else if due_time.is_empty() || is_valid_time(due_time) {
         due_time.to_owned()
     } else {
-        return Err(Error::Invalid("期限の時刻を HH:MM で入れてください".into()));
+        return Err(Error::Invalid(
+            say!("期限の時刻を HH:MM で入れてください").into(),
+        ));
     };
     if input.priority.is_some_and(|p| p > 9) {
-        return Err(Error::Invalid("優先度は 0 から 9 です".into()));
+        return Err(Error::Invalid(say!("優先度は 0 から 9 です").into()));
     }
     let link_workspace_ids: Vec<Id> = unique(&input.link_workspace_ids)
         .into_iter()
@@ -156,7 +160,7 @@ pub fn clean(input: &TaskDefaults) -> Result<TaskDefaults> {
         }
     }
     Ok(TaskDefaults {
-        workspace_id: required_line(&input.workspace_id, "ワークスペース")?,
+        workspace_id: required_line(&input.workspace_id, say!("ワークスペース"))?,
         assignee_ids: unique(&input.assignee_ids),
         due,
         due_time,
@@ -194,7 +198,7 @@ impl Store {
             params![id, basis.map(|b| b.code()), now_ms()],
         )?;
         if n == 0 {
-            return Err(Error::NotFound(format!("ワークスペース {id}")));
+            return Err(Error::NotFound(say!("ワークスペース {id}", id)));
         }
         self.workspace(id)
     }
@@ -229,8 +233,9 @@ impl Store {
             None | Some("") => None,
             Some(d) if is_valid_date(d) => Some(d),
             Some(d) => {
-                return Err(Error::Invalid(format!(
-                    "基準日の日付が正しくありません: {d}"
+                return Err(Error::Invalid(say!(
+                    "基準日の日付が正しくありません: {date}",
+                    date = d
                 )))
             }
         };
@@ -239,7 +244,7 @@ impl Store {
             params![id, date, now_ms()],
         )?;
         if n == 0 {
-            return Err(Error::NotFound(format!("ワークスペース {id}")));
+            return Err(Error::NotFound(say!("ワークスペース {id}", id)));
         }
         self.workspace(id)
     }
@@ -284,7 +289,7 @@ impl Store {
             .iter()
             .find(|id| !people.iter().any(|p| p.id == **id))
         {
-            return Err(Error::NotFound(format!("担当者 {id}")));
+            return Err(Error::NotFound(say!("担当者 {id}", id)));
         }
         for id in &cleaned.link_workspace_ids {
             self.workspace(id)?;

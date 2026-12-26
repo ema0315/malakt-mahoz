@@ -33,7 +33,7 @@ class Github(private val m: Mobile) {
 
     fun forget() = m.connections.write(key(), null)
 
-    fun copy() = m.copy(code, "コードをコピーしました")
+    fun copy() = m.copy(code, tr("コードをコピーしました"))
 
     fun open() {
         copy()
