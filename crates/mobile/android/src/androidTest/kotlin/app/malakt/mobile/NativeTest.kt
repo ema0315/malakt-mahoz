@@ -1934,6 +1934,28 @@ open class NativeTest : Screens() {
         capture("service-group")
     }
 
+    @Test fun theListOfServicesFillsAfterItsFirstRows() {
+        val rows = List(20) { json("id" to "$it") }
+        val families = listOf(Family("q7xk2m", rows.take(9), false), Family("v4tn8c", rows.drop(9), true))
+        assertEquals(rows.take(16), Family.front(families, 16).flatMap { it.rows })
+        assertEquals(listOf("q7xk2m"), Family.front(families, 9).map { it.name })
+        assertEquals(listOf("q7xk2m", "v4tn8c"), Family.front(families, 10).map { it.name })
+        val bot = mainBot()
+        on { openChat(bot) }
+        tap("service")
+        for (row in services()) await("service:${row.text("id")}")
+    }
+
+    @Test fun settingsStartAtTheAskedSection() {
+        on { settings("AiModel") }
+        await("setting:AiService")
+        ui.onNodeWithTag("setting:AiService").assertIsDisplayed()
+        type("設定を検索", "q7xk2mvp")
+        until { ui.onAllNodesWithText("見つかりません。").fetchSemanticsNodes().isNotEmpty() }
+        type("設定を検索", "")
+        await("setting:AiService")
+    }
+
     @Test fun iconsAreDrawnBeforeTheScreenThatShowsThem() {
         assertTrue(Art.has("search") && Art.has("star-filled"))
         var made = ""

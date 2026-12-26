@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -55,6 +56,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class Arrival {
     var left by mutableIntStateOf(0)
+    var over by mutableStateOf(false)
 
     suspend fun wait(limit: Long) {
         withTimeoutOrNull(limit) { snapshotFlow { left }.first { it == 0 } }
@@ -145,6 +147,7 @@ class Layers(private val scope: CoroutineScope) {
             repeat(2) { withFrameNanos { } }
             layer.arrival.wait(250)
             if (!layer.leaving) layer.shown.animateTo(1f, tween(Look.span(time), easing = Quint))
+            layer.arrival.over = true
         }
     }
 
@@ -255,11 +258,10 @@ fun Host(layers: Layers, content: @Composable () -> Unit) = CompositionLocalProv
 
 @Composable
 private fun Show(layer: Layer, layers: Layers, covered: Boolean) {
-    val at = layer.shown.value
     val focus = LocalFocusManager.current
     Box(
         Modifier.fillMaxSize().then(if (layers.veiled(layer)) Modifier.unplaced() else Modifier).covered(covered || layers.veiled(layer)).then(if (layer.leaving) Modifier.numb() else Modifier).imePadding()
-            .then(if (layer.scrim > 0f) Modifier.background(C.overlay.copy(alpha = C.overlay.alpha * at)) else Modifier)
+            .then(if (layer.scrim > 0f) Modifier.drawBehind { drawRect(C.overlay.copy(alpha = C.overlay.alpha * layer.shown.value)) } else Modifier)
             .semantics { paneTitle = (layer as? DialogLayer)?.title.orEmpty() }
             .pointerInput(layer) {
                 detectTapGestures {
@@ -269,21 +271,21 @@ private fun Show(layer: Layer, layers: Layers, covered: Boolean) {
             },
     ) {
         when (layer) {
-            is MenuLayer -> Anchored(layer.at, Modifier.graphicsLayer { alpha = at; translationY = (1f - at) * -4.dp.toPx() }, layer.corner, layer.edge) {
+            is MenuLayer -> Anchored(layer.at, Modifier.graphicsLayer { alpha = layer.shown.value; translationY = (1f - alpha) * -4.dp.toPx() }, layer.corner, layer.edge) {
                 Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) { CompositionLocalProvider(LocalArrival provides layer.arrival) { layer.content(layer) } }
             }
-            is DialogLayer -> CompositionLocalProvider(LocalArrival provides layer.arrival) { Frame(layer, at) { layers.close(layer) } }
+            is DialogLayer -> CompositionLocalProvider(LocalArrival provides layer.arrival) { Frame(layer) { layers.close(layer) } }
         }
     }
 }
 
 @Composable
-private fun BoxScope.Frame(layer: DialogLayer, at: Float, close: () -> Unit) {
+private fun BoxScope.Frame(layer: DialogLayer, close: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
         val corner = if (Look.floating) 20.dp else Round.lg
         val most = maxHeight * .9f
         Column(
-            Modifier.graphicsLayer { alpha = at; translationY = (1f - at) * 12.dp.toPx() }
+            Modifier.graphicsLayer { alpha = layer.shown.value; translationY = (1f - alpha) * 12.dp.toPx() }
                 .pullsDown { layer.leave().also { if (it) close() } }
                 .width(minOf(layer.width, maxWidth * .94f)).then(if (layer.tall) Modifier.height(most) else Modifier.heightIn(max = most))
                 .rise(Rise.High, corner).panel(C.background, C.border, corner)

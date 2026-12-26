@@ -95,7 +95,16 @@ fun Mobile.told(config: Connection): List<Pair<String, String>>? = mind(config)?
 
 fun Mobile.services() = if (mirrored) (minds[mindKey()]?.takeIf { it.known } ?: minds.values.firstOrNull { it.known })?.said?.rows("services").orEmpty() else base.rows("services")
 
-class Family(val name: String, val rows: List<JSONObject>, val unset: Boolean)
+class Family(val name: String, val rows: List<JSONObject>, val unset: Boolean) {
+    companion object {
+        fun front(families: List<Family>, limit: Int): List<Family> {
+            var left = limit
+            return families.mapNotNull { family ->
+                if (left <= 0) null else Family(family.name, family.rows.take(left), family.unset).also { left -= it.rows.size }
+            }
+        }
+    }
+}
 
 private val Mobile.agentPlace get() = "$profile.${base.text("agentAt")}"
 

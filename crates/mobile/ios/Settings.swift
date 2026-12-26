@@ -133,7 +133,7 @@ private struct SettingsFrame: View {
 
     var body: some View {
         Reading(m, screen("settings", ["q": ""])) { all in
-            Reading(m, screen("settings", ["q": find.trimmingCharacters(in: .whitespacesAndNewlines)])) { shown in
+            Reading(m, screen("settings", ["q": find.trimmingCharacters(in: .whitespacesAndNewlines)]), kept: .constant(all)) { shown in
                 Reading(m, screen("caught")) { caught in
                     SettingsBody(m: m, all: all, shown: shown, caught: !caught.rows("rows").isEmpty, about: about, close: close, find: $find, aimed: section)
                 }
