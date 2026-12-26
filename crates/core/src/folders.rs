@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::{Path, PathBuf};
 
 use crate::skills::{read_skill_md, AiSkill};
@@ -126,17 +127,20 @@ pub fn read(homes: &[Home]) -> Vec<FolderSkill> {
 impl FolderSkill {
     pub fn file(&self, path: &str) -> Result<String> {
         let fail = |e: std::io::Error| {
-            Error::Invalid(format!(
-                "スキル「{}」の {path} を読めませんでした: {e}",
-                self.skill.name
+            Error::Invalid(say!(
+                "スキル「{name}」の {path} を読めませんでした: {e}",
+                name = self.skill.name,
+                path,
+                e
             ))
         };
         let root = self.dir.canonicalize().map_err(fail)?;
         let file = root.join(path).canonicalize().map_err(fail)?;
         if !file.starts_with(&root) {
-            return Err(Error::Invalid(format!(
-                "{path} はスキル「{}」のフォルダの外にあります",
-                self.skill.name
+            return Err(Error::Invalid(say!(
+                "{path} はスキル「{name}」のフォルダの外にあります",
+                path,
+                name = self.skill.name
             )));
         }
         if !file.is_dir() {
@@ -183,7 +187,7 @@ impl Store {
         self.folder_skills()?
             .into_iter()
             .find(|one| one.skill.id == id)
-            .ok_or_else(|| Error::NotFound(format!("スキル {id}")))
+            .ok_or_else(|| Error::NotFound(say!("スキル {id}", id)))
     }
 
     pub(crate) fn turn_folder_skill(&mut self, id: &str, on: bool) -> Result<AiSkill> {

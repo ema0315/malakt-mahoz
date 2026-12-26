@@ -1,26 +1,27 @@
+use malakt_words::{mark, say};
 use std::path::PathBuf;
 
 pub const DEFAULT_PATTERN: &str = "yyyy-mm-dd";
 
 pub const TOKENS: [(&str, &str); 4] = [
-    ("yyyy", "年（4 桁）"),
-    ("yy", "年（2 桁）"),
-    ("mm", "月（2 桁）"),
-    ("dd", "日（2 桁）"),
+    ("yyyy", mark!("年（4 桁）")),
+    ("yy", mark!("年（2 桁）")),
+    ("mm", mark!("月（2 桁）")),
+    ("dd", mark!("日（2 桁）")),
 ];
 
 const NOT_IN_NAMES: [char; 8] = ['\\', ':', '*', '?', '"', '<', '>', '|'];
 
 pub fn subfolder(pattern: &str, date: chrono::NaiveDate) -> Result<PathBuf, String> {
     use chrono::Datelike;
-    let wrong = |why: &str| format!("日付のフォルダの形式「{pattern}」: {why}");
+    let wrong = |why: &str| say!("日付のフォルダの形式「{pattern}」: {why}", pattern, why);
     let mut text = String::new();
     let chars: Vec<char> = pattern.chars().collect();
     let mut at = 0;
     while at < chars.len() {
         if chars[at] == '\'' {
             let Some(close) = chars[at + 1..].iter().position(|c| *c == '\'') else {
-                return Err(wrong("' が閉じていません"));
+                return Err(wrong(say!("' が閉じていません")));
             };
             text.extend(&chars[at + 1..at + 1 + close]);
             at += close + 2;
@@ -49,13 +50,13 @@ pub fn subfolder(pattern: &str, date: chrono::NaiveDate) -> Result<PathBuf, Stri
         .chars()
         .find(|c| NOT_IN_NAMES.contains(c) || c.is_control())
     {
-        return Err(wrong(&format!("「{c}」はフォルダの名前に使えません")));
+        return Err(wrong(&say!("「{c}」はフォルダの名前に使えません", c)));
     }
     let mut path = PathBuf::new();
     for part in text.split('/') {
         let part = part.trim().trim_end_matches(['.', ' ']);
         if part.is_empty() || part == "." || part == ".." {
-            return Err(wrong("空のフォルダの名前があります"));
+            return Err(wrong(say!("空のフォルダの名前があります")));
         }
         path.push(part);
     }

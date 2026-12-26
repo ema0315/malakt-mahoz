@@ -4,6 +4,7 @@ use crate::{
     icon, Result, Store,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,13 +41,13 @@ pub(super) fn summary(text: &str) -> Result<String> {
     }
     let style: Style = serde_json::from_str(text)?;
     Ok(format!(
-        "{}　{}　{}　{}　{}　画像 {} 件",
+        "{}　{}　{}　{}　{}　{}",
         style.icon.unwrap_or_default(),
         style.color.unwrap_or_default(),
         style.motion,
         style.background.unwrap_or_default(),
         style.bubbles.unwrap_or_default(),
-        style.images.len()
+        say!("画像 {n} 件", n = style.images.len())
     ))
 }
 
