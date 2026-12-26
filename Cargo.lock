@@ -6323,6 +6323,7 @@ dependencies = [
  "libc",
  "malakt-core",
  "malakt-term",
+ "malakt-words",
  "p12-keystore",
  "regex",
  "resvg 0.45.1",
