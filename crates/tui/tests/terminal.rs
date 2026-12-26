@@ -1469,9 +1469,6 @@ fn a_comment_draft_in_the_detail_stays_on_its_task_when_the_list_changes_outside
     store
         .create_task(None, &TaskDraft::titled("h3vz8n"))
         .unwrap();
-    wait(&terminal, "外から足したタスクが出る", |s| {
-        s.contains("h3vz8n")
-    });
     let id = store
         .tasks(Scope::All, &TaskFilter::default())
         .unwrap()
@@ -1482,9 +1479,11 @@ fn a_comment_draft_in_the_detail_stays_on_its_task_when_the_list_changes_outside
     store
         .update_task(&id, &TaskDraft::titled("n9zt4q"))
         .unwrap();
-    wait(&terminal, "外から書き換えた題が出る", |s| {
-        s.contains("n9zt4q")
-    });
+    wait(
+        &terminal,
+        "外から足したタスクと書き換えた題が出る",
+        |s| s.contains("h3vz8n") && s.contains("n9zt4q"),
+    );
 
     let shown = screen(&terminal);
     assert!(shown.contains("Esc やめる"));

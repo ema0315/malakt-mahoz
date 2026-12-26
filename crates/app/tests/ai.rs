@@ -19402,3 +19402,99 @@ fn an_edit_left_for_a_new_chat_is_saved_in_its_own_chat(cx: &mut TestAppContext)
         ]
     );
 }
+
+#[gpui_kit::test]
+fn a_confirmation_of_one_bot_waits_while_another_bot_confirms(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let task_a = store
+        .create_task(None, &TaskDraft::titled("名前はまだ無い"))
+        .unwrap();
+    let task_b = store
+        .create_task(None, &TaskDraft::titled("どこで生れたか"))
+        .unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "かったから").unwrap();
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
+    let shared = session(cx);
+    let first = cx.update(|cx| shared.read(cx).current_bot(cx).unwrap().id);
+    world.tool("t1", "delete_task", json!({"id": task_a.id}));
+    say(cx, window, &pane, "ャーニャー");
+    wait(cx, "どこで生れたか", |s| s.pending.is_some());
+
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_bot(&helper.id, cx)));
+    cx.run_until_parked();
+    world.tool("t2", "delete_task", json!({"id": task_b.id}));
+    world.reply(text_reply("吾輩はここで始めて人間"));
+    world.reply(text_reply("何でも薄暗いじめじめした所で"));
+    say(cx, window, &pane, "めじめした所で");
+    wait(cx, "どこで生れたか", |s| s.pending.is_some());
+    click(cx, window, "ai-allow");
+    wait(cx, "吾輩はここで始めて人間", |s| !s.busy);
+    let b_result = world.sent()[2].2.to_string();
+    assert!(
+        b_result.contains("\"t2\"") && !b_result.contains("\"t1\""),
+        "{b_result}"
+    );
+    assert!(all_tasks(cx).iter().any(|t| t.id == task_a.id));
+    assert!(!all_tasks(cx).iter().any(|t| t.id == task_b.id));
+
+    let a_chat = read(cx, |s| {
+        s.chats
+            .iter()
+            .find(|c| c.bot.as_deref() == Some(first.as_str()))
+            .map(|c| c.id.clone())
+    })
+    .expect("吾輩は猫");
+    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&a_chat, cx)));
+    cx.run_until_parked();
+    assert!(read(cx, |s| s
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.text.contains("名前はまだ無い"))));
+    click(cx, window, "ai-deny");
+    wait(cx, "何でも薄暗いじめじめした所で", |s| {
+        !s.busy
+    });
+    let last = world.sent().last().unwrap().2.to_string();
+    assert!(last.contains("ユーザーが拒否しました"), "{last}");
+    assert!(
+        last.contains("\"t1\"") && !last.contains("\"t2\""),
+        "{last}"
+    );
+    assert!(all_tasks(cx).iter().any(|t| t.id == task_a.id));
+}
+
+#[gpui_kit::test]
+fn a_task_removed_while_its_deletion_waits_fails_the_bot_call_and_the_reply_goes_on(
+    cx: &mut TestAppContext,
+) {
+    let mut store = Store::open_in_memory().unwrap();
+    let task = store
+        .create_task(None, &TaskDraft::titled("名前はまだ無い"))
+        .unwrap();
+    let (world, window, view, pane) = chat_with(cx, store, "k");
+    world.tool("t1", "delete_task", json!({"id": task.id}));
+    world.reply(text_reply("しかもあとで聞くとそれは書生"));
+    say(cx, window, &pane, "ャーニャー");
+    wait(cx, "どこで生れたか", |s| s.pending.is_some());
+    assert!(write_in(cx, &view, |s| s.delete_task(&task.id)).is_some());
+    click(cx, window, "ai-allow");
+    wait(cx, "しかもあとで聞くとそれは書生", |s| {
+        !s.busy
+    });
+    let result = &world.sent()[1].2["messages"][2]["content"][0];
+    assert_eq!(result["is_error"], true);
+    assert!(result["content"].to_string().contains("見つかりません"));
+    let items = read(cx, |s| s.items.clone());
+    assert!(items.iter().any(|i| matches!(
+        i,
+        Item::Tool {
+            state: ToolState::Failed(_),
+            ..
+        }
+    )));
+    assert_eq!(
+        items.last(),
+        Some(&Item::Assistant("しかもあとで聞くとそれは書生".into()))
+    );
+    assert!(all_tasks(cx).is_empty());
+}

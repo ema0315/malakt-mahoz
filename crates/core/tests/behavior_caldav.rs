@@ -366,3 +366,97 @@ fn a_task_deleted_here_is_not_brought_back_when_the_server_changes_it() {
     assert!(left.is_empty());
     assert!(server.objects[&href].1.contains("SUMMARY:x7pn"));
 }
+
+#[test]
+fn a_title_changed_here_then_undone_goes_back_to_the_server_on_the_next_sync() {
+    let (mut s, account, w) = setup();
+    let t = s
+        .create_task(Some(&w.id), &TaskDraft::titled("h5wq"))
+        .unwrap();
+    let mut server = Memory::new();
+    sync(&mut s, &account, &mut server);
+
+    s.update_task(&t.id, &TaskDraft::titled("r8zn")).unwrap();
+    sync(&mut s, &account, &mut server);
+    assert!(server
+        .objects
+        .values()
+        .any(|(_, ics)| ics.contains("SUMMARY:r8zn")));
+
+    assert!(s.undo().unwrap());
+    sync(&mut s, &account, &mut server);
+
+    assert_eq!(find(&s, &w, "h5wq").id, t.id);
+    assert!(server
+        .objects
+        .values()
+        .any(|(_, ics)| ics.contains("SUMMARY:h5wq")));
+    assert!(!server
+        .objects
+        .values()
+        .any(|(_, ics)| ics.contains("SUMMARY:r8zn")));
+    assert_eq!(server.objects.len(), 1);
+}
+
+#[test]
+fn a_task_deleted_here_then_undone_comes_back_once_on_the_server() {
+    let (mut s, account, w) = setup();
+    let t = s
+        .create_task(Some(&w.id), &TaskDraft::titled("k3jv"))
+        .unwrap();
+    let mut server = Memory::new();
+    sync(&mut s, &account, &mut server);
+
+    s.delete_task(&t.id).unwrap();
+    sync(&mut s, &account, &mut server);
+    assert_eq!(server.objects.len(), 1);
+
+    assert!(s.undo().unwrap());
+    sync(&mut s, &account, &mut server);
+    sync(&mut s, &account, &mut server);
+
+    let left = s.tasks(w.id.as_str(), &Default::default()).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, t.id);
+    assert_eq!(server.objects.len(), 1);
+    assert!(server
+        .objects
+        .values()
+        .any(|(_, ics)| ics.contains("SUMMARY:k3jv")));
+}
+
+#[test]
+fn a_task_also_shown_in_another_workspace_keeps_its_server_copy_when_unlinked_and_then_deleted() {
+    let (mut s, account, w) = setup();
+    let other = s.create_workspace(None, "v8fk").unwrap();
+    let t = s
+        .create_task(Some(&w.id), &TaskDraft::titled("b2nc"))
+        .unwrap();
+    s.link_task(&t.id, &other.id).unwrap();
+    let mut server = Memory::new();
+    sync(&mut s, &account, &mut server);
+    assert_eq!(server.objects.len(), 1);
+    assert!(server
+        .objects
+        .values()
+        .any(|(_, ics)| ics.contains("SUMMARY:b2nc")));
+
+    s.unlink_task(&t.id, &other.id).unwrap();
+    sync(&mut s, &account, &mut server);
+    assert_eq!(server.objects.len(), 1);
+    assert_eq!(find(&s, &w, "b2nc").id, t.id);
+
+    s.delete_task(&t.id).unwrap();
+    sync(&mut s, &account, &mut server);
+    sync(&mut s, &account, &mut server);
+
+    assert!(s
+        .tasks(w.id.as_str(), &Default::default())
+        .unwrap()
+        .is_empty());
+    assert!(s
+        .tasks(other.id.as_str(), &Default::default())
+        .unwrap()
+        .is_empty());
+    assert_eq!(server.objects.len(), 1);
+}
