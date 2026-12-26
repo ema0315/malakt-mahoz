@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui_kit::base::{Disableable, TestSupportExt};
 use gpui_kit::component::button::ButtonVariants;
@@ -9,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_plugins::shelf::{change, renewed};
 use malakt_plugins::{fetch, Fetched, Reply, ShelfChange, State};
-use malakt_words::say;
+use malakt_words::{mark, say};
 
 use crate::feel;
 use crate::fonts::MonoFont;
@@ -18,50 +17,12 @@ use crate::press::button;
 use crate::render::{app_icon, col, row};
 use crate::state::{MainView, SubModal};
 
-const TIME: Duration = Duration::from_secs(60);
-
 type Ask = dyn Fn(&str, &str, u64) -> Result<Reply, String> + Send + Sync;
 
 #[derive(Clone)]
 pub struct Net(pub Arc<Ask>);
 
 impl Global for Net {}
-
-fn ask(url: &str, accept: &str, max: u64) -> Result<Reply, String> {
-    use std::io::Read;
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .https_only(true)
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .max_redirects_will_error(false)
-        .timeout_global(Some(TIME))
-        .user_agent("malakt-mahoz")
-        .build()
-        .into();
-    let mut response = agent
-        .get(url)
-        .header("accept", accept)
-        .call()
-        .map_err(|e| malakt_ai::reach::unreached(url, &e))?;
-    let location = response.headers().get("location");
-    let location = location.and_then(|to| to.to_str().ok()).map(str::to_owned);
-    let mut body = Vec::new();
-    response
-        .body_mut()
-        .as_reader()
-        .take(max + 1)
-        .read_to_end(&mut body)
-        .map_err(|e| say!("{url} を読めませんでした: {e}", url, e))?;
-    Ok(Reply {
-        status: response.status().as_u16(),
-        location,
-        body,
-    })
-}
 
 #[derive(Default)]
 pub struct Adding {
@@ -70,6 +31,7 @@ pub struct Adding {
     turn: usize,
     busy: Option<String>,
     pub fetched: Option<Fetched>,
+    over: Option<String>,
 }
 
 impl Adding {
@@ -81,7 +43,7 @@ impl Adding {
 impl MainView {
     pub fn ask_plugin_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = cx.new(|cx| InputState::new(window, cx).placeholder("https://"));
-        let version = cx.new(|cx| InputState::new(window, cx).placeholder(say!("最新")));
+        let version = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("最新")));
         let entered = |input: &Entity<InputState>, cx: &mut Context<Self>| {
             cx.subscribe(input, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
@@ -127,7 +89,11 @@ impl MainView {
         cx.notify();
         let turn = self.plugin_net.turn;
         let net = cx.try_global::<Net>().cloned();
-        let net = net.unwrap_or_else(|| Net(Arc::new(ask)));
+        let net = net.unwrap_or_else(|| {
+            Net(Arc::new(|url, accept, max| {
+                malakt_plugins::net::ask(ureq::tls::RootCerts::PlatformVerifier, url, accept, max)
+            }))
+        });
         let work = cx.background_spawn(async move {
             let send = |url: &_, accept: &str, max: u64| (net.0)(&format!("{url}"), accept, max);
             fetch(&send, &url, &version)
@@ -163,20 +129,26 @@ impl MainView {
         if !id.is_empty() && m.id != id {
             return Err(say!("取得したプラグインの ID が違います: {id}", id = m.id));
         }
-        let same = renewed(get(cx), &fetched)?.is_some_and(|old| old.hash == fetched.origin.hash);
-        if same {
+        let over = renewed(get(cx), &fetched)?.map(|old| old.hash.clone());
+        if over.as_ref() == Some(&fetched.origin.hash) {
             let name = m.name.clone();
-            self.keep(fetched, cx)?;
+            self.keep(fetched, over, cx)?;
             self.sub_modal = None;
             self.show_notice(say!("プラグイン「{name}」は最新です", name).into());
             return Ok(());
         }
         self.plugin_net.fetched = Some(fetched);
+        self.plugin_net.over = over;
         self.sub_modal = Some(SubModal::KeepPlugin);
         Ok(())
     }
 
-    fn keep(&mut self, fetched: Fetched, cx: &mut Context<Self>) -> Result<(), String> {
+    fn keep(
+        &mut self,
+        fetched: Fetched,
+        over: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         if !self.unlocked(cx) {
             return Err(say!("アプリがロックされています").into());
         }
@@ -187,7 +159,10 @@ impl MainView {
             change(
                 &mut db.store,
                 &plugins,
-                ShelfChange::Keep(Box::new(fetched)),
+                ShelfChange::Keep {
+                    fetched: Box::new(fetched),
+                    over,
+                },
             )
         });
         refresh(cx);
@@ -224,7 +199,8 @@ impl MainView {
         };
         let name = fetched.manifest.name.clone();
         let renewed = self.renews(cx).is_some();
-        match self.keep(fetched, cx) {
+        let over = self.plugin_net.over.clone();
+        match self.keep(fetched, over, cx) {
             Ok(()) => {
                 self.sub_modal = None;
                 let notice = match renewed {
@@ -330,6 +306,7 @@ impl MainView {
                     .gap_2()
                     .p_3()
                     .rounded(feel::md())
+                    .overflow_hidden()
                     .bg(theme.warning.opacity(0.16))
                     .text_sm()
                     .child(
