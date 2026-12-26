@@ -17,6 +17,7 @@ object Glide {
 
 class Perch(private val m: Mobile, private val scroll: LazyListState) {
     private var chat = ""
+    private var stood = ""
     private var ended = true
     private var moves = 0
     private val moving get() = moves > 0
@@ -28,13 +29,23 @@ class Perch(private val m: Mobile, private val scroll: LazyListState) {
         private set
     private val key get() = "spot.${m.profile}.$chat"
 
+    private fun kept(chat: String) = m.prefs.getString("spot.${m.profile}.$chat", null)?.split(".")?.map { it.toInt() }
+
+    fun stand(chat: String, running: Boolean, last: Int) {
+        if (chat == stood) return
+        stood = chat
+        if (chat == this.chat) return
+        val kept = if (running) null else kept(chat)
+        scroll.requestScrollToItem(kept?.get(0) ?: last, kept?.get(1) ?: (Int.MAX_VALUE / 2))
+    }
+
     suspend fun follow(chat: String, running: Boolean, working: Boolean, later: Int) {
         val opened = chat != this.chat
         val asked = working && !this.working || later > this.later
         this.working = working
         this.later = later
         this.chat = chat
-        val kept = m.prefs.getString(key, null)?.split(".")?.map { it.toInt() }
+        val kept = kept(chat)
         if (opened && !running && kept != null) {
             ended = false
             move { scroll.scrollToItem(kept[0], kept[1]) }
@@ -45,6 +56,7 @@ class Perch(private val m: Mobile, private val scroll: LazyListState) {
 
     fun leave() {
         chat = ""
+        stood = ""
         away = false
     }
 

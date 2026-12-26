@@ -140,6 +140,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val lists = mutableStateMapOf<String, Listed>()
     val unsaved = mutableStateMapOf<String, Connection>()
     val minds = mutableStateMapOf<String, Mindset>()
+    val catalog = derivedStateOf { offers() }
     val usual = derivedStateOf { placed(null) }
     val verdicts = ConcurrentHashMap<String, JSONObject>()
     val agentsHere = mutableStateMapOf<String, List<String>>()
@@ -317,9 +318,12 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         return call(signed(request, token), target)
     }
 
-    suspend fun read(ask: JSONObject): JSONObject = withContext(Dispatchers.Main.immediate) {
+    suspend fun read(ask: JSONObject, shown: JSONObject? = null): JSONObject = withContext(Dispatchers.Main.immediate) {
         reading++
-        try { call(ask, profile) } finally { reading-- }
+        try {
+            val next = call(ask, profile)
+            if (shown != null && withContext(Dispatchers.Default) { next.toString() == shown.toString() }) shown else next
+        } finally { reading-- }
     }
 
     fun run(block: suspend () -> Unit): Job = runUncounted {
