@@ -538,7 +538,7 @@ private struct Conversation<Top: View>: View {
             .bar(.bottom) {
                 VStack(spacing: 0) {
                     if talk.thread == nil { Tray(m: m, talk: talk, bot: bot) }
-                    if m.writes || talk.running { Talkbox(m: m, talk: talk, drafts: m.drafts, bot: bot) }
+                    if m.writes || talk.running { Talkbox(m: m, talk: talk, bot: bot) }
                 }
             }
         .ink(ink.isEmpty ? nil : hex(ink))
@@ -1331,38 +1331,113 @@ private struct Blank: View {
     }
 }
 
-private struct Talkbox: View {
-    @ObservedObject var m: Mobile
-    @ObservedObject var talk: Talk
+private extension Talk {
+    func whole(_ text: String) -> Bool {
+        let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return (!blank || !about.isEmpty || !files.isEmpty) && files.allSatisfy { $0.part != nil } && form != nil
+    }
+
+    func submit(_ m: Mobile, off: Bool) {
+        let text = m.drafts[draft]
+        guard whole(text) else { return }
+        if off { m.nudge() } else { send(text) }
+    }
+}
+
+private struct Message: View {
+    let m: Mobile
+    let talk: Talk
     @ObservedObject var drafts: Drafts
-    let bot: Record
+    let key: String
+    let hint: String
+    let focus: Focus
+    let off: Bool
     @State private var field = Draft()
-    @State private var focus = Focus()
-    @Environment(\.layers) private var layers
     @Environment(\.look) private var look
 
     private var now: Draft {
-        let kept = drafts[talk.draft]
+        let kept = drafts[key]
         return kept == field.text ? field : Draft(kept)
-    }
-
-    private var ready: Bool {
-        let blank = now.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return (!blank || !talk.about.isEmpty || !talk.files.isEmpty) && talk.files.allSatisfy { $0.part != nil } && talk.form != nil
     }
 
     private func put(_ next: Draft) {
         field = next
-        drafts[talk.draft] = next.text
+        drafts[key] = next.text
         talk.absorb(next.text)
     }
 
-    private var off: Bool { m.mirrored && m.signal == "offline" }
-
-    private func send() {
-        guard ready else { return }
-        if off { m.nudge() } else { talk.send(now.text) }
+    var body: some View {
+        let _ = look
+        return Field(now, hint: hint, tag: "message", focus: focus, most: max(2, Int(180 / (rem(Size.SM) * 1.618))), bare: true, done: { talk.submit(m, off: off) }, change: put)
     }
+}
+
+private struct SendSpot: View {
+    let m: Mobile
+    @ObservedObject var talk: Talk
+    @ObservedObject var drafts: Drafts
+    let off: Bool
+
+    var body: some View { SendOrb(m: m, talk: talk, ready: talk.whole(drafts[talk.draft]), running: talk.running, off: off).equatable() }
+}
+
+private struct SendOrb: View {
+    let m: Mobile
+    let talk: Talk
+    let ready: Bool
+    let running: Bool
+    let off: Bool
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        if running && !ready { Orb("square", tr("停止"), fill: C.raised, line: C.danger.opacity(0.4), tint: C.danger) { talk.stop() } }
+        else if off { Orb("refresh-cw-off", tr("オフライン"), fill: C.raised, line: C.border, enabled: ready, tag: "送信") { talk.submit(m, off: true) } }
+        else { Orb("arrow-up", tr("送信"), fill: C.primaryFill, line: .clear, tint: C.primaryText, enabled: ready) { talk.submit(m, off: false) } }
+    }
+}
+
+extension SendOrb: Equatable {
+    nonisolated static func == (a: SendOrb, b: SendOrb) -> Bool { a.talk === b.talk && a.ready == b.ready && a.running == b.running && a.off == b.off }
+}
+
+private struct Abouts: View {
+    let talk: Talk
+    @ObservedObject var drafts: Drafts
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let about = drafts.about(talk.draft)
+        if !about.isEmpty { chips(about) }
+    }
+
+    private func chips(_ about: [Record]) -> some View {
+        Wrap(gap: s(1)) {
+            ForEach(about, id: \.linked) { task in
+                HStack(spacing: s(1)) {
+                    Icon(task.text("icon"), size: s(3), tint: hue(task.text("tint"), C.foreground))
+                    Limit(max: 220) { Txt(task.text("title"), size: Size.XS, lines: 1) }
+                    RemoveX(task.text("drop"), tag: "drop:\(task.text("url"))") { talk.drop(task) }
+                }
+                .padding(.leading, s(2)).padding(.trailing, s(0.5))
+                .frame(height: s(6))
+                .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.secondary))
+            }
+        }
+        .padding(.horizontal, s(1)).padding(.top, s(1))
+    }
+}
+
+private struct Talkbox: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var talk: Talk
+    let bot: Record
+    @State private var focus = Focus()
+    @Environment(\.layers) private var layers
+    @Environment(\.look) private var look
+
+    private var off: Bool { m.mirrored && m.signal == "offline" }
 
     var body: some View {
         let _ = look
@@ -1375,15 +1450,13 @@ private struct Talkbox: View {
                     }
                     .padding(.horizontal, s(1)).padding(.top, s(1))
                 }
-                if !talk.about.isEmpty { chips }
+                Abouts(talk: talk, drafts: m.drafts)
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", tr("ファイルを添付"), plain: true, place: attach)
-                    Field(now, hint: tr("{name} に聞く", ["name": bot.text("name")]), tag: "message", focus: focus, most: rows, bare: true, done: send, change: put)
+                    Message(m: m, talk: talk, drafts: m.drafts, key: talk.draft, hint: tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)
                         .padding(.horizontal, s(2.5))
                         .frame(minHeight: ORB)
-                    if talk.running && !ready { Orb("square", tr("停止"), fill: C.raised, line: C.danger.opacity(0.4), tint: C.danger) { talk.stop() } }
-                    else if off { Orb("refresh-cw-off", tr("オフライン"), fill: C.raised, line: C.border, enabled: ready, tag: "送信", run: send) }
-                    else { Orb("arrow-up", tr("送信"), fill: C.primaryFill, line: .clear, tint: C.primaryText, enabled: ready, run: send) }
+                    SendSpot(m: m, talk: talk, drafts: m.drafts, off: off)
                 }
             }
             .padding(s(1))
@@ -1396,24 +1469,6 @@ private struct Talkbox: View {
         .ink(nil)
         .environment(\.halo, nil)
         .padding(.horizontal, s(3)).padding(.top, s(1)).padding(.bottom, s(1))
-    }
-
-    private var rows: Int { max(2, Int(180 / (rem(Size.SM) * 1.618))) }
-
-    private var chips: some View {
-        Wrap(gap: s(1)) {
-            ForEach(talk.about, id: \.linked) { task in
-                HStack(spacing: s(1)) {
-                    Icon(task.text("icon"), size: s(3), tint: hue(task.text("tint"), C.foreground))
-                    Limit(max: 220) { Txt(task.text("title"), size: Size.XS, lines: 1) }
-                    RemoveX(task.text("drop"), tag: "drop:\(task.text("url"))") { talk.drop(task) }
-                }
-                .padding(.leading, s(2)).padding(.trailing, s(0.5))
-                .frame(height: s(6))
-                .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.secondary))
-            }
-        }
-        .padding(.horizontal, s(1)).padding(.top, s(1))
     }
 
     private func attach(_ at: CGRect) {
