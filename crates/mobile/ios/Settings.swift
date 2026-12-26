@@ -427,7 +427,7 @@ private struct SlotView: View {
         case .section:
             HStack(spacing: s(2)) {
                 Icon(slot.row.text("icon"), size: rem(0.875), tint: C.mutedText)
-                Quiet(name, size: Size.BASE, lines: 1)
+                Quiet(name, size: Size.BASE, lines: 1).accessibilityAddTraits(.isHeader)
             }
             .padding(.horizontal, s(1)).padding(.bottom, s(3))
         case .row:

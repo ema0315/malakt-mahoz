@@ -178,7 +178,7 @@ struct SpaceMark: View {
         if let tie = m.tie(space) {
             SyncMark(signal: done && tie.signal == "online" ? "synced" : tie.signal, size: grip(s(3.5)), tint: C.mutedText)
                 .frame(width: TOUCH, height: TOUCH)
-                .press("space-sync:\(space.selfID)", label: tie.told, active: C.pressed, corner: Round.md, hold: { m.layers.tip(tie.told, $0) }, at: { rect in
+                .press("space-sync:\(space.selfID)", label: tie.told, active: C.pressed, corner: Round.md, more: "", hold: { m.layers.tip(tie.told, $0) }, at: { rect in
                     m.layers.tip(tie.told, rect)
                     if m.edits && !tie.account.isEmpty { accounts.sync(tie.account) }
                 })

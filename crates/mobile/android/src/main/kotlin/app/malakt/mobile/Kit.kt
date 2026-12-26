@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -205,12 +206,14 @@ fun Modifier.tap(
     tag: String = "",
     label: String = "",
     hold: (() -> Unit)? = null,
+    more: String = tr("メニュー"),
+    role: Role = Role.Button,
     run: () -> Unit,
 ): Modifier = composed {
     val own = source ?: remember { MutableInteractionSource() }
     val named = if (label.isEmpty()) this else semantics { contentDescription = label }
     val tagged = if (tag.isEmpty()) named else named.testTag(tag)
-    tagged.combinedClickable(own, null, enabled, role = Role.Button, onLongClick = hold, onClick = run)
+    tagged.combinedClickable(own, null, enabled, role = role, onLongClickLabel = more.ifEmpty { null }, onLongClick = hold, onClick = run)
 }
 
 fun pressed(on: Boolean, base: Color, active: Color): Brush {
@@ -231,12 +234,20 @@ fun Modifier.press(
     active: Color = C.accent,
     corner: Dp = 0.dp,
     hold: (() -> Unit)? = null,
+    more: String = tr("メニュー"),
+    role: Role = Role.Button,
     run: () -> Unit,
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
-    clip(RoundedCornerShape(corner)).background(pressed(down, base, active)).tap(source, enabled, tag, label, hold, run)
+    clip(RoundedCornerShape(corner)).background(pressed(down, base, active)).tap(source, enabled, tag, label, hold, more, role, run)
 }
+
+fun Modifier.folds(open: Boolean) = semantics { stateDescription = if (open) tr("開いている") else tr("閉じている") }
+
+fun Modifier.flips(on: Boolean) = semantics { toggleableState = ToggleableState(on) }
+
+fun Modifier.heads() = semantics { heading() }
 
 fun Modifier.cell(hugs: Boolean) = layout { inner, limits ->
     val least = TOUCH.roundToPx()
@@ -318,7 +329,7 @@ fun Btn(
         modifier.alpha(if (busy) .8f else 1f)
             .then(if (on) Modifier.semantics { selected = true } else Modifier)
             .onGloballyPositioned { bounds = it.boundsInRoot() }
-            .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { hold?.invoke(bounds) ?: layers.tip(tip, bounds) }) { place?.invoke(bounds); run() }
+            .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { hold?.invoke(bounds) ?: layers.tip(tip, bounds) }, if (hold == null) "" else tr("メニュー")) { place?.invoke(bounds); run() }
             .cell(square)
             .then(if (raised && Look.scene.isEmpty()) Modifier.rise(Rise.Low, corner) else Modifier)
             .heightIn(min = high)
@@ -356,7 +367,7 @@ fun Chip(label: String, on: Boolean, modifier: Modifier = Modifier, icon: String
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
         modifier.keep { bounds = it }
-            .press(tag, "", true, base, if (on) C.primaryPressed else C.pressed, Round.md, if (tip.isEmpty()) null else ({ layers.tip(tip, bounds) }), run)
+            .press(tag, "", true, base, if (on) C.primaryPressed else C.pressed, Round.md, if (tip.isEmpty()) null else ({ layers.tip(tip, bounds) }), "", run = run)
             .edge(1.dp, if (on) C.primary else C.border, RoundedCornerShape(Round.md))
             .semantics { selected = on }
             .padding(horizontal = s(2), vertical = s(.5f)),
@@ -371,7 +382,7 @@ fun Chip(label: String, on: Boolean, modifier: Modifier = Modifier, icon: String
 fun Pill(label: String, on: Boolean, enabled: Boolean = true, tag: String = "", run: () -> Unit) {
     Box(
         Modifier.alpha(if (enabled) 1f else .5f).heightIn(min = s(7))
-            .press(tag, "", enabled, if (on) C.accent else C.background, C.pressed, 99.dp, null, run)
+            .press(tag, "", enabled, if (on) C.accent else C.background, C.pressed, 99.dp, null, run = run)
             .edge(1.dp, if (on) C.primary else C.border, CircleShape)
             .semantics { selected = on }
             .padding(horizontal = s(2), vertical = s(1)),
@@ -481,8 +492,8 @@ fun Check(on: Boolean, modifier: Modifier = Modifier, tip: String = "", tag: Str
     val box = rem(if (small) .875f else 1f)
     Box(
         modifier.size(box).requiredSize(maxOf(box, 36.dp))
-            .semantics { toggleableState = if (on) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }
-            .tap(tag = tag, label = tip, run = change),
+            .flips(on)
+            .tap(tag = tag, label = tip, role = Role.Checkbox, run = change),
         contentAlignment = Alignment.Center,
     ) { Tick(on, box) }
 }
@@ -503,8 +514,8 @@ fun Toggle(on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, 
     val at by animateFloatAsState(if (on) 1f else 0f, tween(Look.span(150), easing = Quint), label = "")
     Box(
         modifier.alpha(if (enabled) 1f else .5f).size(36.dp, 28.dp)
-            .semantics { toggleableState = if (on) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }
-            .tap(enabled = enabled, tag = tag, label = tip) { change(!on) },
+            .flips(on)
+            .tap(enabled = enabled, tag = tag, label = tip, role = Role.Switch) { change(!on) },
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(Modifier.size(36.dp, 20.dp).clip(CircleShape).background(lerp(C.switch, C.primary, at)))
@@ -515,7 +526,7 @@ fun Toggle(on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, 
 @Composable
 fun OnOff(on: Boolean, tip: String = "", tag: String = tip, enabled: Boolean = true, change: (Boolean) -> Unit) =
     Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
-        Txt(if (on) tr("オン") else tr("オフ"), color = if (on) ink() else C.mutedText, lines = 1)
+        Txt(if (on) tr("オン") else tr("オフ"), Modifier.clearAndSetSemantics {}, color = if (on) ink() else C.mutedText, lines = 1)
         Toggle(on, enabled = enabled, tip = tip, tag = tag, change = change)
     }
 
@@ -632,7 +643,7 @@ fun RemoveX(tip: String, tag: String = tip, run: () -> Unit) =
     Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = tip, tag = tag, corner = 99.dp, tint = C.mutedText, run = run)
 
 @Composable
-fun FieldLabel(text: String, modifier: Modifier = Modifier) = Txt(text, modifier, Size.XS, C.mutedText, bold = true)
+fun FieldLabel(text: String, modifier: Modifier = Modifier) = Txt(text, modifier.heads(), Size.XS, C.mutedText, bold = true)
 
 @Composable
 fun Card(modifier: Modifier = Modifier, pad: Dp = s(4), gap: Dp = s(2), content: @Composable ColumnScope.() -> Unit) =

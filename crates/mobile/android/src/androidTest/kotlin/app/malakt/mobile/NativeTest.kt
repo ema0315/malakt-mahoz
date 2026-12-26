@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -1333,6 +1334,22 @@ open class NativeTest : Screens() {
         }
     }
 
+    @Test fun talkBackHearsWhatIsOnWhatIsOpenAndWhatIsATitle() {
+        on { window.go(Place()) }
+        await("due-mine")
+        ui.onNodeWithTag("title", true).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        ui.onNodeWithTag("due-mine").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox)).assertIsOff()
+        tap("due-mine")
+        ui.onNodeWithTag("due-mine").assertIsOn()
+        val bot = mainBot()
+        on { settings("AiBots") }
+        reach("bot-row:$bot")
+        fun told(state: String) = ui.onNodeWithTag("bot-row:$bot").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state))
+        told(tr("閉じている"))
+        tap("bot-row:$bot")
+        told(tr("開いている"))
+    }
+
     @Test fun removingAKeyLeavesTheServiceAndItsModel() {
         val service = services().first { it.text("id") == "openai" }
         on { keep(service, Connection.make(service).copy(model = "z8c5rt", token = "z42jq6")) }
@@ -2229,6 +2246,7 @@ open class NativeTest : Screens() {
         tap("switch:AutoUpdate")
         until { m.base.obj("jobs").optBoolean("refresh") }
         ui.onNodeWithTag("switch:AutoUpdate").assertIsOn()
+        ui.onNodeWithTag("switch:AutoUpdate").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         capture("update")
     }
 

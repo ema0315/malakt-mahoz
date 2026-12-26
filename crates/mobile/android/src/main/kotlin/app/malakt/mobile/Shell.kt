@@ -188,7 +188,7 @@ private fun HeaderBar(m: Mobile) {
             Row(Modifier.weight(1f).padding(end = s(1)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
                 Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), on = window.menu) { window.menu = !window.menu }
                 if (spot.face != null) Face(spot.face, u(18)) else if (spot.tint != null) SpotIcon(spot, u(18))
-                Txt(spot.title, Modifier.weight(1f).testTag("title"), Size.BASE, bold = true, lines = 1)
+                Txt(spot.title, Modifier.weight(1f).heads().testTag("title"), Size.BASE, bold = true, lines = 1)
             }
             val theme = Look.data.text("theme")
             val icons = listOf(Triple("light", tr("ライト"), "sun"), Triple("dark", tr("ダーク"), "moon"), Triple("system", tr("システムに合わせる"), "monitor"))

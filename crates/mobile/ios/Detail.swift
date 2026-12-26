@@ -64,7 +64,7 @@ private struct Sheeting: View {
     private var bar: some View {
         let id = task.selfID
         return HStack(spacing: 0) {
-            Txt(tr("タスクの詳細"), bold: true, lines: 1).wide()
+            Txt(tr("タスクの詳細"), bold: true, lines: 1).wide().accessibilityAddTraits(.isHeader)
             Btn(icon: "link", size: .s, tip: tr("リンクをコピー")) { m.copy(task.text("url"), tr("リンクをコピーしました。")) }
             Btn(icon: "bookmark", size: .s, tip: tr("完了チケット")) { m.tickets(id) }
             Btn(icon: "ellipsis", size: .s, tip: tr("メニュー"), tag: "detail-menu", place: { rect in
@@ -129,7 +129,7 @@ extension Sheeting: Equatable {
 struct Section: View {
     let name: String
     init(_ name: String) { self.name = name }
-    var body: some View { Txt(name, size: Size.BASE, bold: true, lines: 1) }
+    var body: some View { Txt(name, size: Size.BASE, bold: true, lines: 1).accessibilityAddTraits(.isHeader) }
 }
 
 private struct TitleRow: View {
@@ -255,7 +255,7 @@ private struct LinkChip: View {
                 RemoveX(tip, tag: "unlink:\(label)", run: remove)
             }
             .padding(EdgeInsets(top: s(0.5) + 1, leading: s(2) + 1, bottom: s(0.5) + 1, trailing: s(0.5) + 1))
-            .press("link:\(label)", active: C.accent, corner: Round.md, hold: hold.map { hold in { _ in hold() } }, run: open)
+            .press("link:\(label)", active: C.accent, corner: Round.md, more: tr("コピー"), hold: hold.map { hold in { _ in hold() } }, run: open)
             .overlay(Frame(color: C.border, corner: Round.md))
         }
     }
@@ -539,7 +539,7 @@ private struct Assignees: View {
         }
         .wide()
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
-        .press("p-people", base: open ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.4), corner: Round.md) { withAnimation(quint(0.2)) { open.toggle() } }
+        .press("p-people", base: open ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.4), corner: Round.md, state: .folds(open)) { withAnimation(quint(0.2)) { open.toggle() } }
         .bleed(u(8))
     }
 

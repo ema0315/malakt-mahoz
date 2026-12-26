@@ -69,7 +69,7 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
                 Modifier.fillMaxWidth().background(glass(C.popover)).height(maxOf(s(12), TOUCH)).bottomLine().padding(start = s(4), end = s(2)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Txt(tr("タスクの詳細"), Modifier.weight(1f), bold = true, lines = 1)
+                Txt(tr("タスクの詳細"), Modifier.weight(1f).heads(), bold = true, lines = 1)
                 Btn(icon = "link", size = Big.S, tip = tr("リンクをコピー")) { m.copy(task.text("url"), tr("リンクをコピーしました。")) }
                 Btn(icon = "bookmark", size = Big.S, tip = tr("完了チケット")) { m.tickets(id) }
                 Btn(icon = "ellipsis", size = Big.S, tip = tr("メニュー"), tag = "detail-menu", place = { at ->
@@ -120,7 +120,7 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
 }
 
 @Composable
-fun Section(name: String, modifier: Modifier = Modifier) = Txt(name, modifier, Size.BASE, bold = true, lines = 1)
+fun Section(name: String, modifier: Modifier = Modifier) = Txt(name, modifier.heads(), Size.BASE, bold = true, lines = 1)
 
 @Composable
 private fun WhenGone(run: () -> Unit) {
@@ -194,7 +194,7 @@ private fun Links(m: Mobile, task: JSONObject) {
 
 @Composable
 private fun LinkChip(icon: String, label: String, tip: String, hold: (() -> Unit)?, open: () -> Unit, remove: () -> Unit) = Row(
-    Modifier.widthIn(max = 400.dp).press("link:$label", active = C.accent, corner = Round.md, hold = hold, run = open).edge(1.dp, C.border, RoundedCornerShape(Round.md))
+    Modifier.widthIn(max = 400.dp).press("link:$label", active = C.accent, corner = Round.md, hold = hold, more = tr("コピー"), run = open).edge(1.dp, C.border, RoundedCornerShape(Round.md))
         .padding(start = s(2), end = s(.5f), top = s(.5f), bottom = s(.5f)),
     Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
 ) {
@@ -358,7 +358,7 @@ private fun Assignees(m: Mobile, id: String, prop: JSONObject) {
     val people = prop.rows("people")
     Stack(gap = 0.dp) {
         Column(
-            Modifier.fillMaxWidth().bleed(u(8)).press("p-people", base = if (open) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .4f), corner = Round.md) { open = !open }
+            Modifier.fillMaxWidth().bleed(u(8)).folds(open).press("p-people", base = if (open) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .4f), corner = Round.md) { open = !open }
                 .padding(horizontal = s(2), vertical = s(1)),
             Arrangement.spacedBy(s(1.5f)),
         ) {

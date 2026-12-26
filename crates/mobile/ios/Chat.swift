@@ -45,7 +45,7 @@ struct Orb: View {
         let _ = look
         Icon(icon, size: grip(rem(0.875)), tint: enabled ? tint ?? C.secondaryText : C.faint)
             .frame(width: ORB, height: ORB)
-            .press(tag, label: tip, enabled: enabled, active: C.pressed, corner: ORB / 2, hold: { layers?.tip(tip, $0) }, at: place)
+            .press(tag, label: tip, enabled: enabled, active: C.pressed, corner: ORB / 2, more: "", hold: { layers?.tip(tip, $0) }, at: place)
             .modifier(Rounded(plain: plain, fill: fill.map { $0.opacity(enabled ? 1 : 0.3) }, line: line))
     }
 }
@@ -740,7 +740,7 @@ struct Run: View {
                     .wide()
                     if small { Icon(open ? "chevron-down" : "chevron-right", size: s(3.5), tint: C.mutedText) } else if !Look.big { Quiet(row.text("time"), lines: 1).layoutPriority(1) }
                 }
-                .tap("run:\(id)") { withAnimation(quint(0.2)) { open.toggle() } }
+                .tap("run:\(id)", state: .folds(open)) { withAnimation(quint(0.2)) { open.toggle() } }
                 if failed { Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: tr("もう一度実行"), tag: "run-again:\(id)") { m.again(id) } }
                 if !row.text("task").isEmpty { Btn(icon: "list-todo", fill: .ghost, size: .xs, tip: tr("タスクを開く"), tag: "run-task:\(id)") { m.window.task = row.text("task") } }
                 if small { Btn(icon: "x", fill: .ghost, size: .xs, tip: tr("表示を消す"), tag: "run-close:\(id)") { m.forgive(id) } }
@@ -1204,7 +1204,7 @@ private struct Reacted: View {
         }
         .padding(.horizontal, s(2))
         .frame(minHeight: high)
-        .press("reaction:\(chip.emoji)", label: "\(chip.emoji) \(chip.text("who"))", active: C.pressed, corner: high / 2, on: mine, hold: { layers?.tip(chip.text("who"), $0) }, run: run)
+        .press("reaction:\(chip.emoji)", label: "\(chip.emoji) \(chip.text("who"))", active: C.pressed, corner: high / 2, on: mine, more: "", hold: { layers?.tip(chip.text("who"), $0) }, run: run)
         .pane(high / 2, tint: mine ? C.primary.opacity(0.14) : nil, line: mine ? C.primary : nil, thick: .menu, inset: false)
     }
 }
@@ -1283,7 +1283,7 @@ private struct Tools: View {
                 if !row.text("time").isEmpty { Txt(row.text("time"), size: Size.XS, color: C.mutedText, mono: true, lines: 1) }
             }
             .padding(.horizontal, s(2)).padding(.vertical, s(1))
-            .press("tools:\(at)") { withAnimation(quint(0.2)) { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } } }
+            .press("tools:\(at)", state: .folds(open)) { withAnimation(quint(0.2)) { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } } }
             Unfold(open) { inside(rows) }
         }
         .pane(Round.menu)

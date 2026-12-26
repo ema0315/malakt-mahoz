@@ -163,31 +163,55 @@ extension View {
         })
     }
 
-    func spoken(_ tag: String, _ label: String, enabled: Bool, on: Bool?, run: @escaping () -> Void) -> some View {
-        modifier(Spoken(tag: tag, label: label, enabled: enabled, on: on, run: run))
+    func spoken(
+        _ tag: String, _ label: String, enabled: Bool, on: Bool?, state: Told? = nil, more: String = "", hold: (() -> Void)? = nil, run: @escaping () -> Void
+    ) -> some View {
+        modifier(Spoken(tag: tag, label: label, enabled: enabled, on: on, state: state, more: more, hold: hold, run: run))
     }
 
     func press(
         _ tag: String = "", label: String = "", enabled: Bool = true, base: Color = .clear, active: Color? = nil, corner: CGFloat = 0, on: Bool? = nil,
-        hold: ((CGRect) -> Void)? = nil, run: @escaping () -> Void
+        state: Told? = nil, more: String = tr("メニュー"), hold: ((CGRect) -> Void)? = nil, run: @escaping () -> Void
     ) -> some View {
-        modifier(Press(tag: tag, label: label, enabled: enabled, base: base, active: active ?? C.accent, corner: corner, on: on, hold: hold, run: { _ in run() }))
+        press(tag, label: label, enabled: enabled, base: base, active: active, corner: corner, on: on, state: state, more: more, hold: hold, at: { _ in run() })
     }
 
     func press(
         _ tag: String = "", label: String = "", enabled: Bool = true, base: Color = .clear, active: Color? = nil, corner: CGFloat = 0, on: Bool? = nil,
-        hold: ((CGRect) -> Void)? = nil, at: @escaping (CGRect) -> Void
+        state: Told? = nil, more: String = tr("メニュー"), hold: ((CGRect) -> Void)? = nil, at: @escaping (CGRect) -> Void
     ) -> some View {
-        modifier(Press(tag: tag, label: label, enabled: enabled, base: base, active: active ?? C.accent, corner: corner, on: on, hold: hold, run: at))
+        modifier(Press(
+            tag: tag, label: label, enabled: enabled, base: base, active: active ?? C.accent, corner: corner, on: on, state: state, more: more, hold: hold, run: at
+        ))
     }
 
-    func tap(_ tag: String = "", label: String = "", enabled: Bool = true, hold: ((CGRect) -> Void)? = nil, run: @escaping () -> Void) -> some View {
-        press(tag, label: label, enabled: enabled, active: .clear, hold: hold, run: run)
+    func tap(
+        _ tag: String = "", label: String = "", enabled: Bool = true, state: Told? = nil, more: String = tr("メニュー"), hold: ((CGRect) -> Void)? = nil,
+        run: @escaping () -> Void
+    ) -> some View {
+        press(tag, label: label, enabled: enabled, active: .clear, state: state, more: more, hold: hold, run: run)
     }
 
-    func tap(_ tag: String = "", label: String = "", enabled: Bool = true, hold: ((CGRect) -> Void)? = nil, at: @escaping (CGRect) -> Void) -> some View {
-        press(tag, label: label, enabled: enabled, active: .clear, hold: hold, at: at)
+    func tap(
+        _ tag: String = "", label: String = "", enabled: Bool = true, state: Told? = nil, more: String = tr("メニュー"), hold: ((CGRect) -> Void)? = nil,
+        at: @escaping (CGRect) -> Void
+    ) -> some View {
+        press(tag, label: label, enabled: enabled, active: .clear, state: state, more: more, hold: hold, at: at)
     }
+}
+
+enum Told: Equatable {
+    case flips(Bool)
+    case folds(Bool)
+
+    var words: String {
+        switch self {
+        case .flips(let on): return on ? tr("オン") : tr("オフ")
+        case .folds(let open): return open ? tr("開いている") : tr("閉じている")
+        }
+    }
+
+    var flips: Bool { if case .flips = self { return true } else { return false } }
 }
 
 struct Spoken: ViewModifier {
@@ -195,25 +219,38 @@ struct Spoken: ViewModifier {
     let label: String
     let enabled: Bool
     let on: Bool?
+    let state: Told?
+    let more: String
+    let hold: (() -> Void)?
     let run: () -> Void
 
     func body(content: Content) -> some View {
         if label.isEmpty {
-            traits(content.accessibilityElement(children: .combine))
+            told(content.accessibilityElement(children: .combine))
         } else {
-            traits(content.accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: label)))
+            told(content.accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: label)))
         }
+    }
+
+    @ViewBuilder private func told<V: View>(_ view: V) -> some View {
+        if let state { traits(view.accessibilityValue(Text(verbatim: state.words))) } else { traits(view) }
+    }
+
+    private var kinds: AccessibilityTraits {
+        if state?.flips == true { return [.isButton, .isToggle] }
+        return on == true ? [.isButton, .isSelected] : .isButton
     }
 
     private func traits<V: View>(_ view: V) -> some View {
         view.contentShape(.accessibility, Rectangle())
-            .accessibilityAddTraits(on == true ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAddTraits(kinds)
             .accessibilityIdentifier(tag)
             .accessibilityAction {
                 guard enabled else { return }
                 InputKeeper.settle()
                 run()
             }
+            .accessibilityActions { if enabled, let hold, !more.isEmpty { Button(more, action: hold) } }
             .disabled(!enabled)
             .background { if !enabled { Touch(enabled: false) { _ in } } }
     }
@@ -257,6 +294,8 @@ struct Press: ViewModifier {
     let active: Color
     let corner: CGFloat
     let on: Bool?
+    let state: Told?
+    let more: String
     let hold: ((CGRect) -> Void)?
     let run: (CGRect) -> Void
     @State private var down = false
@@ -267,7 +306,7 @@ struct Press: ViewModifier {
             .background(Touch(tag: tag, label: label, enabled: enabled, on: on == true, anchor: anchor, hold: hold, change: { down = $0 }, run: run).accessibilityHidden(true))
             .background(Pressed(down: down && active != .clear, base: base, active: active))
             .modifier(Rounded(corner: corner))
-            .spoken(tag, label, enabled: enabled, on: on) { run(anchor.rect) }
+            .spoken(tag, label, enabled: enabled, on: on, state: state, more: more, hold: hold.map { hold in { hold(anchor.rect) } }) { run(anchor.rect) }
     }
 }
 
@@ -603,7 +642,9 @@ struct Btn: View {
             .allowsHitTesting(false)
             .frame(minWidth: TOUCH, maxWidth: wide ? .infinity : nil, minHeight: TOUCH)
             .background(Touch(tag: tag, enabled: enabled && !busy, anchor: anchor, hold: hint, change: { down = $0 }, run: run))
-            .spoken(tag, label.isEmpty ? tip : label, enabled: enabled && !busy, on: on ? true : nil) { run(anchor.rect) }
+            .spoken(
+                tag, label.isEmpty ? tip : label, enabled: enabled && !busy, on: on ? true : nil, more: tr("メニュー"), hold: held.map { held in { held(anchor.rect) } }
+            ) { run(anchor.rect) }
     }
 
     private func inside(_ color: Color) -> some View {
@@ -928,7 +969,7 @@ struct Check: View {
     var body: some View {
         let box = rem(small ? 0.875 : 1)
         let area = max(box, 36)
-        Tick(on, box).frame(width: area, height: area).press(tag, label: tip, active: .clear, on: on, run: change).padding((box - area) / 2)
+        Tick(on, box).frame(width: area, height: area).press(tag, label: tip, active: .clear, on: on, state: .flips(on), run: change).padding((box - area) / 2)
     }
 }
 
@@ -981,7 +1022,7 @@ struct Toggle: View {
         .frame(width: 36, height: 28)
         .allowsHitTesting(false)
         .animation(quint(0.15), value: on)
-        .press(tag, label: tip, enabled: enabled, active: .clear, on: on) { change(!on) }
+        .press(tag, label: tip, enabled: enabled, active: .clear, on: on, state: .flips(on)) { change(!on) }
         .opacity(enabled ? 1 : 0.5)
     }
 }
@@ -1005,7 +1046,7 @@ struct OnOff: View {
     var body: some View {
         let _ = look
         HStack(spacing: s(2)) {
-            Txt(on ? tr("オン") : tr("オフ"), color: on ? nil : C.mutedText, lines: 1)
+            Txt(on ? tr("オン") : tr("オフ"), color: on ? nil : C.mutedText, lines: 1).accessibilityHidden(true)
             Toggle(on, enabled: enabled, tip: tip, tag: tag, change: change)
         }
     }
@@ -1037,7 +1078,7 @@ struct FieldLabel: View {
 
     var body: some View {
         let _ = look
-        Txt(text, size: Size.XS, color: C.mutedText, bold: true)
+        Txt(text, size: Size.XS, color: C.mutedText, bold: true).accessibilityAddTraits(.isHeader)
     }
 }
 
