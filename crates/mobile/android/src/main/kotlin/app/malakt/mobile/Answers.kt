@@ -25,7 +25,7 @@ fun Mobile.answer(one: Answer) {
         try {
             val talk = talk(one.bot)
             val served = talk.served()
-            val config = served.config ?: error("${served.name} の接続を設定してください")
+            val config = served.config ?: error(tr("{name} の接続を設定してください", "name" to served.name))
             send(native("answer", "comment" to one.comment, "bot" to one.bot, "values" to talk.fields(served, config)), target)
             if (target == profile && !locked) load()
         } catch (cancelled: CancellationException) { throw cancelled }

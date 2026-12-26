@@ -107,15 +107,15 @@ fun Composer(
     Stack(Modifier.fillMaxWidth()) {
         Column {
             Row(Modifier.zIndex(1f), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
-                Sheeted("書く", !preview, edge) { preview = false }
-                Sheeted("プレビュー", preview, strong) { preview = true }
+                Sheeted(tr("書く"), !preview, edge) { preview = false }
+                Sheeted(tr("プレビュー"), preview, strong) { preview = true }
             }
             if (preview) {
                 val shown = view(m, screen("prose", "text" to field.text))
                 val high = with(LocalDensity.current) { if (seen > 0) seen.toDp() else u(88) }
                 val shape = RoundedCornerShape(Round.md)
                 Box(Modifier.fillMaxWidth().heightIn(min = high).clip(shape).background(C.background).edge(1.dp, strong, shape).padding(horizontal = s(3), vertical = s(2))) {
-                    if (field.text.isBlank()) Quiet("プレビューするものがありません", size = Size.SM) else Prose(m, shown?.rows("blocks").orEmpty())
+                    if (field.text.isBlank()) Quiet(tr("プレビューするものがありません"), size = Size.SM) else Prose(m, shown?.rows("blocks").orEmpty())
                 }
             } else {
                 val shape = RoundedCornerShape(topStart = 0.dp, topEnd = Round.md, bottomEnd = Round.md, bottomStart = Round.md)
@@ -127,7 +127,7 @@ fun Composer(
         if (!preview) Mentions(field, mentions, put)
         Wrap(gap = s(2)) {
             first()
-            if (task.isNotEmpty()) Btn("ファイルを添付", "paperclip", size = Big.XS) { files.launch(arrayOf("*/*")) }
+            if (task.isNotEmpty()) Btn(tr("ファイルを添付"), "paperclip", size = Big.XS) { files.launch(arrayOf("*/*")) }
         }
     }
 }

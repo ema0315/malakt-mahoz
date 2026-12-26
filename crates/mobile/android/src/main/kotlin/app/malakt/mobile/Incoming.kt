@@ -95,7 +95,7 @@ fun CatchOs(m: Mobile, row: JSONObject) {
     var allowed by remember { mutableStateOf(NotificationReader.allowed(context)) }
     LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { allowed = NotificationReader.allowed(context) } }
     Wrap(gap = s(1), end = true) {
-        if (on && !allowed) Btn("通知へのアクセスを許可", size = Big.S, tag = "catch-allow") {
+        if (on && !allowed) Btn(tr("通知へのアクセスを許可"), size = Big.S, tag = "catch-allow") {
             m.attempt { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         }
         OnOff(on, row.text("name"), "switch:${row.text("id")}") { m.put(row, it) }
@@ -105,7 +105,7 @@ fun CatchOs(m: Mobile, row: JSONObject) {
 @Composable
 fun Caught(m: Mobile) {
     val rows = view(m, screen("caught"))?.rows("rows") ?: return
-    if (rows.isEmpty()) return Quiet("通知はありません。", size = Size.SM)
+    if (rows.isEmpty()) return Quiet(tr("通知はありません。"), size = Size.SM)
     Column(Modifier.fillMaxWidth().panel(Color.Transparent, C.border, Round.md)) {
         rows.forEachIndexed { index, row -> key(row.text("id")) { CaughtRow(m, row, index == 0) } }
     }
@@ -132,7 +132,7 @@ private fun CaughtRow(m: Mobile, row: JSONObject, first: Boolean) {
                 Txt(row.text("rule"), size = Size.XS, color = tone, lines = 1)
             }
         }
-        if (row.optBoolean("held")) RemoveX("一覧から消す", "caught-remove:$id") { m.incoming("dismiss", id) }
-        else if (row.text("rule").isEmpty()) Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "この通知元でルールを追加", tag = "caught-rule:$id") { m.incoming("rule", id) }
+        if (row.optBoolean("held")) RemoveX(tr("一覧から消す"), "caught-remove:$id") { m.incoming("dismiss", id) }
+        else if (row.text("rule").isEmpty()) Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("この通知元でルールを追加"), tag = "caught-rule:$id") { m.incoming("rule", id) }
     }
 }
