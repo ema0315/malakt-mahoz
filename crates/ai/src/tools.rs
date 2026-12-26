@@ -4028,6 +4028,13 @@ pub fn rewritten_note(old: &str) -> String {
     format!("\n\n（上は、ユーザーが前に送った発言を書き直したものです。書き直した発言を読み直して、答え直してください。前の発言をもとにした操作が、書き直した発言と合わないときは直してください。前の発言: 「{was}」）")
 }
 
+pub fn chat_task_note(store: &Store, id: &str) -> Option<String> {
+    let title = store.task(id).ok()?.title.clone();
+    Some(format!(
+        "\nこの会話は、タスク「{title}」（id: {id}）についての会話です。これが今の題です。"
+    ))
+}
+
 pub fn turn_note(now: &str, place: &str, extra: &str) -> String {
     let mut note = format!("{NOTE_HEAD}今は {now} です。");
     for part in [place, extra] {

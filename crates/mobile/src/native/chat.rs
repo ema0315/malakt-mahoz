@@ -325,6 +325,10 @@ fn system(
     if original["thread"].is_object() {
         parts.push(thread_note(s, &original["thread"], &actor.id)?);
     }
+    let chat = original["id"].as_str().unwrap_or_default();
+    let about = chats::index(s)?.chats.into_iter().find(|c| c.id == chat);
+    let about = about.and_then(|c| tools::chat_task_note(s, &c.task?));
+    parts.extend(about.map(|note| note.trim().to_owned()));
     parts.extend(pc.map(work::Runner::guide));
     parts.retain(|part| !part.is_empty());
     Ok(parts.join("\n\n"))
@@ -1491,6 +1495,22 @@ mod tests {
             ["m5zg7q", "xf84kn", "b2m6tc"]
         );
         assert_eq!(entry["preview"], "とんと見当がつかぬ");
+    }
+
+    #[test]
+    fn a_chat_about_a_task_is_told_the_title_the_task_has_now() {
+        let (_dir, mut s, chat, values) = talking("どこで生れたか");
+        let draft = malakt_core::TaskDraft::titled("w8cz3kfe");
+        let task = s.create_task(None, &draft).unwrap().id;
+        let all = json!({"current":chat["id"],"chats":[{
+            "id":chat["id"],"title":"q7xk2mvp","task":task,"bot":chat["bot"],"updated":3,"preview":""
+        }]});
+        s.set_setting(chats::INDEX, Some(&all.to_string())).unwrap();
+        respond(&mut s, chat, values, |_, body| {
+            assert!(body["messages"].to_string().contains("w8cz3kfe"));
+            Ok("名前はまだ無い。".into())
+        })
+        .unwrap();
     }
 
     #[test]

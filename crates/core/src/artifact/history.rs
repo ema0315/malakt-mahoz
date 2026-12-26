@@ -285,7 +285,8 @@ fn versions_in(conn: &Connection, id: &str) -> Result<Vec<Version>> {
 }
 
 fn version_in(conn: &Connection, id: &str, n: i64) -> Result<(Artifact, Files)> {
-    let now = found(conn, id)?.ok_or_else(|| Error::NotFound(say!("アーティファクト {id}", id)))?;
+    let now =
+        found(conn, id)?.ok_or_else(|| Error::NotFound(say!("アーティファクト"; "in").into()))?;
     let version = conn
         .prepare_cached(&format!(
             "SELECT {COLUMNS} FROM artifact_versions WHERE artifact_id = ?1 AND n = ?2"
@@ -324,7 +325,7 @@ fn version_in(conn: &Connection, id: &str, n: i64) -> Result<(Artifact, Files)> 
 
 fn holders(conn: &Connection, page: &str) -> Result<Vec<Id>> {
     let Some(own) = found(conn, page)? else {
-        return Err(Error::NotFound(say!("アーティファクト {page}", page)));
+        return Err(Error::NotFound(say!("アーティファクト"; "in").into()));
     };
     let mut ids = vec![own.id];
     ids.extend(
@@ -392,7 +393,7 @@ impl Then {
 
     fn shown(&self, conn: &Connection, page: &str, part: Option<&str>) -> Result<Artifact> {
         let shelf = self.shelf(conn);
-        let missing = || Error::NotFound(say!("アーティファクト {page}", page));
+        let missing = || Error::NotFound(say!("アーティファクト"; "in").into());
         let page = shelf(page)?.ok_or_else(missing)?;
         let Some(part) = part else {
             return Ok(page);

@@ -444,7 +444,9 @@ impl Store {
             "SELECT {COLUMNS} FROM ai_skills WHERE workspace_id IS ?1 ORDER BY position, id"
         ))?;
         let rows = stmt.query_map(params![workspace], from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn all_ai_skills(&self) -> Result<Vec<AiSkill>> {
@@ -452,7 +454,9 @@ impl Store {
             "SELECT {COLUMNS} FROM ai_skills ORDER BY position, id"
         ))?;
         let rows = stmt.query_map([], from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn ai_skill(&self, id: &str) -> Result<AiSkill> {
@@ -460,7 +464,7 @@ impl Store {
             .prepare_cached(&format!("SELECT {COLUMNS} FROM ai_skills WHERE id = ?1"))?
             .query_row(params![id], from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(say!("スキル {id}", id)))
+            .ok_or_else(|| self.missing(id, say!("スキル"; "in")))
     }
 
     pub fn create_ai_skill(
@@ -531,7 +535,7 @@ impl Store {
     pub fn restore_default_ai_skill(&mut self, key: &str) -> Result<AiSkill> {
         let missing = self.missing_default_ai_skills()?;
         let Some(preset) = missing.iter().find(|preset| preset.key == key) else {
-            return Err(Error::NotFound(say!("削除した既定のスキル {key}", key)));
+            return Err(Error::NotFound(say!("スキル"; "in").into()));
         };
         self.add_ai_skill(
             None,
@@ -637,7 +641,7 @@ impl Store {
             .conn
             .execute("DELETE FROM ai_skills WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(say!("スキル {id}", id)));
+            return Err(self.missing(id, say!("スキル"; "in")));
         }
         Ok(())
     }

@@ -38,9 +38,9 @@ const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
     ("run_routine_now", "take_asked_routine"),
     ("set_actor", "acting"),
     ("set_reminders_enabled", "sync_agenda"),
-    ("set_task_status", "update_task"),
     ("sweep_repeats", "make_due_tasks"),
     ("take_check_in", "begin_check_in"),
+    ("take_reminder_turns", "sync_agenda"),
 ];
 
 const DONE_IN_SHARED_CODE: &[(&str, &str, &[&str])] = &[

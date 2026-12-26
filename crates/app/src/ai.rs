@@ -137,6 +137,15 @@ pub struct AttachedFile {
     pub part: Option<FilePart>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Carried {
+    tasks: Vec<(String, SharedString)>,
+    workspaces: Vec<(String, SharedString)>,
+    comments: Vec<(String, SharedString)>,
+    files: Vec<AttachedFile>,
+    about: Option<(String, SharedString)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShownRef {
     pub kind: RefKind,
@@ -699,6 +708,7 @@ pub const UNSENT_AT_PHONE: &str = mark!("スマホでアプリを開くと送れ
 pub const UNSENT_LOADING: &str = mark!("ファイルの読み込み中");
 pub const UNSENT_NO_KEY: &str = mark!("API キーなし");
 pub const UNSENT_SIGNED_OUT: &str = mark!("ChatGPT にサインインしていません");
+pub const UNSENT_BOT_GONE: &str = mark!("bot が削除されました");
 pub const UNSENT_KEY_FAILED: &str = mark!("API キーの読み込みエラー");
 
 pub const CHAT_WIDTH: f32 = 440.;
@@ -1346,6 +1356,7 @@ pub struct Session {
     pub attached_workspaces: Vec<(String, SharedString)>,
     pub attached_comments: Vec<(String, SharedString)>,
     pub files: Vec<AttachedFile>,
+    left_carried: HashMap<String, Carried>,
     next_file: u64,
     sending_files: Vec<String>,
     pub workspace: Option<String>,
@@ -2232,6 +2243,7 @@ impl Session {
             attached_workspaces: Vec::new(),
             attached_comments: Vec::new(),
             files: Vec::new(),
+            left_carried: HashMap::new(),
             next_file: 0,
             sending_files: Vec::new(),
             workspace: None,
@@ -4235,6 +4247,10 @@ impl Session {
     }
 
     fn follow_chat_bot(&mut self, bot: Option<String>, cx: &mut Context<Self>) {
+        if bot.as_deref().is_some_and(|id| self.is_deleted(id, cx)) {
+            self.bot = bot;
+            return;
+        }
         let owner = self.bot_owner(cx);
         let (was, bot) = (owner(self.bot.as_deref()), owner(bot.as_deref()));
         if was == bot {
@@ -5187,7 +5203,98 @@ impl Session {
         (!answered).then_some(ix)
     }
 
+    fn is_deleted(&self, bot: &str, cx: &App) -> bool {
+        let found = self.db.read(cx).store.ai_bot(bot);
+        matches!(found, Err(malakt_core::Error::NotFound(_)))
+    }
+
+    pub fn bot_gone(&self, cx: &App) -> bool {
+        !self.shown_items().is_empty()
+            && self
+                .bot
+                .as_deref()
+                .is_some_and(|id| self.is_deleted(id, cx))
+    }
+
+    pub fn draft_owner(&self, cx: &App) -> Option<String> {
+        match &self.bot {
+            Some(id) => Some(id.clone()),
+            None => self.main_bot(cx).map(|bot| bot.id).ok(),
+        }
+    }
+
+    pub fn left_behind(&self, owner: &str, cx: &App) -> bool {
+        self.draft_owner(cx).as_deref() != Some(owner) && !self.is_deleted(owner, cx)
+    }
+
+    pub fn carried(&self) -> Option<Carried> {
+        let about = self.chat_task.clone();
+        let carried = Carried {
+            tasks: self.attached.clone(),
+            workspaces: self.attached_workspaces.clone(),
+            comments: self.attached_comments.clone(),
+            files: self.files.clone(),
+            about: about.filter(|_| self.shown_items().is_empty()),
+        };
+        (carried != Carried::default()).then_some(carried)
+    }
+
+    pub fn carry(&mut self, carried: Carried, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::Carry {
+            carried: carried.clone(),
+        }) {
+            return;
+        }
+        self.attached = carried.tasks;
+        self.attached_workspaces = carried.workspaces;
+        self.attached_comments = carried.comments;
+        self.files = carried.files;
+        if self.items.is_empty() && carried.about.is_some() {
+            self.chat_task = carried.about;
+        }
+        cx.notify();
+    }
+
+    fn leave_carried(
+        &mut self,
+        owner: Option<String>,
+        carried: Option<Carried>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(owner) = owner.filter(|owner| self.left_behind(owner, cx)) else {
+            return;
+        };
+        if let Some(carried) = carried {
+            self.left_carried.insert(owner, carried);
+        }
+        let now = self.draft_owner(cx);
+        let own = now.and_then(|now| self.left_carried.remove(&now));
+        if let Some(own) = own {
+            self.carry(own, cx);
+        }
+    }
+
+    pub fn choose_bot_again(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::ChooseBotAgain { id: id.to_owned() }) {
+            return;
+        }
+        if !self.bot_gone(cx) || self.conv_live() || self.is_deleted(id, cx) {
+            return;
+        }
+        self.bot = Some(id.to_owned());
+        self.unsaved = true;
+        self.error = None;
+        if !self.worker && self.save_setting(BOT_SETTING, id, cx) && self.save_chat(cx) {
+            self.unsaved = false;
+            self.saved_chat = self.chat_mark();
+        }
+        cx.notify();
+    }
+
     pub fn current_bot(&self, cx: &App) -> Result<AiBot, String> {
+        if self.bot_gone(cx) {
+            return Err(tell(UNSENT_BOT_GONE).to_owned());
+        }
         self.db
             .read(cx)
             .store
@@ -5261,6 +5368,14 @@ impl Session {
         if !self.save_setting(BOT_SETTING, id, cx) {
             return;
         }
+        let (owner, carried) = (self.draft_owner(cx), self.carried());
+        if self.items.is_empty() && !self.busy && carried.is_some() {
+            let gone = owner.as_deref().is_some_and(|id| self.is_deleted(id, cx));
+            if !gone {
+                self.carry(Carried::default(), cx);
+                self.chat_task = None;
+            }
+        }
         if !self.items.is_empty() || self.busy {
             let of_bot = |c: &ChatInfo| c.bot.as_deref().or(main.as_deref()) == Some(id);
             let free = self
@@ -5277,6 +5392,7 @@ impl Session {
         if self.items.is_empty() {
             self.chat_ai = None;
         }
+        self.leave_carried(owner, carried, cx);
         self.follow_bot(cx);
         self.save_index(cx);
         cx.notify();
@@ -8769,6 +8885,7 @@ impl Session {
         if id == self.conversation {
             return;
         }
+        let (owner, carried) = (self.draft_owner(cx), self.carried());
         if self.chat_running(id) {
             self.leave(cx);
             if let Some(at) = self.background.iter().position(|c| c.conversation == id) {
@@ -8778,6 +8895,7 @@ impl Session {
                 let bot = std::mem::replace(&mut self.bot, before);
                 self.follow_chat_bot(bot, cx);
             }
+            self.leave_carried(owner, carried, cx);
             self.follow_bot(cx);
             self.save_index(cx);
             cx.notify();
@@ -8833,6 +8951,7 @@ impl Session {
         self.settle();
         self.conversation = info.id.clone();
         self.follow_chat_bot(info.bot.clone(), cx);
+        self.leave_carried(owner, carried, cx);
         self.chat_task = info.task.map(|task| (task, info.title));
         self.bot_choice_for_old_chat(cx);
         self.follow_bot(cx);
@@ -8851,9 +8970,11 @@ impl Session {
             self.stop(cx);
             self.swap_conv(&mut conv);
         }
-        if let Some(at) = self.guest_at(id, cx) {
-            let guest = self.guests.remove(at);
-            guest.session.update(cx, |g, cx| g.stop(cx));
+        let shown = self
+            .guest_at(id, cx)
+            .map(|at| self.guests[at].session.clone());
+        if let Some(guest) = &shown {
+            guest.update(cx, |g, cx| g.stop(cx));
         }
         while let Some(at) = self.guests.iter().position(|g| {
             g.session
@@ -8889,11 +9010,32 @@ impl Session {
             }
         }
         if id == self.conversation {
-            self.stop(cx);
-            self.reset_chat();
-            self.saved_chat = self.chat_mark();
+            self.drop_deleted_chat(cx);
+        }
+        if let Some(guest) = shown {
+            let mark = guest.update(cx, |g, cx| {
+                g.drop_deleted_chat(cx);
+                g.chat_mark()
+            });
+            if let Some(at) = self.guests.iter().position(|g| g.session == guest) {
+                self.guests[at].saved = mark;
+            }
         }
         self.save_index(cx);
+        cx.notify();
+    }
+
+    fn drop_deleted_chat(&mut self, cx: &mut Context<Self>) {
+        self.kill_command();
+        self.kill_agents();
+        if self.busy && self.room.is_none() {
+            self.stop(cx);
+        }
+        let mut gone = Conv::new(self.bot.clone(), self.turn_shell.clone());
+        self.swap_conv(&mut gone);
+        self.reset_chat();
+        self.unsaved = false;
+        self.saved_chat = self.chat_mark();
         cx.notify();
     }
 
@@ -9010,13 +9152,17 @@ impl Session {
     fn file_loaded(&mut self, id: u64, result: Result<FilePart, String>, cx: &mut Context<Self>) {
         match result {
             Ok(part) => {
-                if let Some(file) = self.files.iter_mut().find(|f| f.id == id) {
+                let left = self.left_carried.values_mut().flat_map(|c| &mut c.files);
+                if let Some(file) = self.files.iter_mut().chain(left).find(|f| f.id == id) {
                     file.name = part.name.clone().into();
                     file.part = Some(part);
                 }
             }
             Err(error) => {
                 self.files.retain(|f| f.id != id);
+                for left in self.left_carried.values_mut() {
+                    left.files.retain(|f| f.id != id);
+                }
                 self.add_error(error);
             }
         }
@@ -9113,6 +9259,20 @@ impl Session {
         cx.notify();
     }
 
+    fn task_title(&self, id: &str, cx: &App) -> Option<SharedString> {
+        let task = self.db.read(cx).store.task(id).ok()?;
+        Some(task.title.clone().into())
+    }
+
+    fn reread_chat_task(&mut self, cx: &App) {
+        let Some((id, _)) = &self.chat_task else {
+            return;
+        };
+        if let Some(title) = self.task_title(id, cx) {
+            self.chat_task = Some((id.clone(), title));
+        }
+    }
+
     fn read_attached(
         &self,
         attached: &[(String, SharedString)],
@@ -9129,6 +9289,11 @@ impl Session {
         ];
         for (kind, shown, list) in kinds {
             for (id, name) in list {
+                let title = match shown {
+                    RefKind::Task => self.task_title(id, cx),
+                    RefKind::Workspace | RefKind::Comment => None,
+                };
+                let name = title.unwrap_or_else(|| name.clone());
                 let one = carried::Carried {
                     kind,
                     id: id.clone(),
@@ -9141,7 +9306,7 @@ impl Session {
                 refs.push(ShownRef {
                     kind: shown,
                     id: id.clone(),
-                    name: name.clone(),
+                    name,
                 });
             }
         }
@@ -9232,6 +9397,8 @@ impl Session {
             Some(tell(UNSENT_AT_PHONE))
         } else if self.files_loading() {
             Some(tell(UNSENT_LOADING))
+        } else if !self.auto && self.bot_gone(cx) {
+            Some(tell(UNSENT_BOT_GONE))
         } else {
             None
         }
@@ -10513,6 +10680,10 @@ impl Session {
         let mut after = format!("{}\n{near}", tools::bot_memory_note(&bot));
         if let GithubAccount::Login(login) = &self.github {
             after = format!("{}\n{after}", github::account_note(login));
+        }
+        if let Some((id, _)) = self.chat_task.as_ref().filter(|_| !self.auto) {
+            let about = tools::chat_task_note(&self.db.read(cx).store, id);
+            after.push_str(&about.unwrap_or_default());
         }
         let mut before = String::new();
         if let Some(size) = size {

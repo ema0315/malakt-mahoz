@@ -132,7 +132,9 @@ impl Store {
             "SELECT id, name, path, created_at FROM client_certs ORDER BY created_at, id",
         )?;
         let rows = stmt.query_map([], cert_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn client_cert(&self, id: &str) -> Result<Cert> {
@@ -140,7 +142,7 @@ impl Store {
             .prepare_cached("SELECT id, name, path, created_at FROM client_certs WHERE id = ?1")?
             .query_row(params![id], cert_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(say!("証明書 {id}", id)))
+            .ok_or_else(|| self.missing(id, say!("証明書"; "in")))
     }
 
     pub fn add_client_cert(&mut self, id: Option<&str>, name: &str, path: &str) -> Result<Cert> {
@@ -169,7 +171,7 @@ impl Store {
             .conn
             .execute("DELETE FROM client_certs WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(say!("証明書 {id}", id)));
+            return Err(self.missing(id, say!("証明書"; "in")));
         }
         Ok(())
     }

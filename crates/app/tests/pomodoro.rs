@@ -1094,3 +1094,28 @@ fn renaming_the_running_task_elsewhere_keeps_the_time_on_it_and_the_break_shows_
     assert_eq!(count, 1);
     assert!((3 * 60..3 * 60 + 30).contains(&secs), "{secs}");
 }
+
+#[gpui_kit::test]
+fn a_task_deleted_elsewhere_leaves_the_open_task_page(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let doomed = add_task(cx, "n5yx2gje");
+    add_task(cx, "z6pt3hrc");
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+    click(cx, window, "pomodoro-task");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find_by_label("n5yx2gje").is_some());
+    });
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.delete_task(&doomed).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    ui(cx, window, |window, _| {
+        assert!(window.try_find_by_label("n5yx2gje").is_none());
+        assert!(window.try_find_by_label("z6pt3hrc").is_some());
+    });
+}
