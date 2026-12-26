@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -32,7 +33,7 @@ struct Missing;
 
 impl Cli for Missing {
     fn call(&mut self, _: &str, _: &[(&str, String)]) -> Result<String, String> {
-        Err("Slack CLI を呼べません".into())
+        Err(say!("Slack CLI を呼べません").into())
     }
 }
 
@@ -99,13 +100,13 @@ pub fn list_ids(input: &str) -> Result<Vec<String>, String> {
         }
     }
     if !wrong.is_empty() {
-        return Err(format!(
-            "Slack リストの URL ではありません: {}",
-            wrong.join("・")
+        return Err(say!(
+            "Slack リストの URL ではありません: {urls}",
+            urls = wrong.join(say!("・"; "list"))
         ));
     }
     if ids.is_empty() {
-        return Err("Slack リストの URL を入れてください".into());
+        return Err(say!("Slack リストの URL を入れてください").into());
     }
     Ok(ids)
 }
@@ -136,14 +137,19 @@ impl From<Refused> for WriteError {
 fn message(code: &str, needed: &str) -> String {
     match code {
         "not_authed" | "invalid_auth" | "token_revoked" | "token_expired" | "account_inactive" => {
-            format!("Slack CLI のトークンが使えません（{code}）")
+            say!("Slack CLI のトークンが使えません（{code}）", code)
         }
         "missing_scope" => {
-            format!("Slack CLI のトークンに {needed} の権限がありません（missing_scope）")
+            say!(
+                "Slack CLI のトークンに {needed} の権限がありません（missing_scope）",
+                needed
+            )
         }
-        "list_not_found" => "Slack リストが見つかりません（list_not_found）".into(),
-        "ratelimited" => "Slack への呼び出しが多すぎました。少し待ってから同期してください".into(),
-        _ => format!("Slack が断りました（{code}）"),
+        "list_not_found" => say!("Slack リストが見つかりません（list_not_found）").into(),
+        "ratelimited" => {
+            say!("Slack への呼び出しが多すぎました。少し待ってから同期してください").into()
+        }
+        _ => say!("Slack が断りました（{code}）", code),
     }
 }
 
@@ -155,14 +161,14 @@ fn call<C: Cli>(cli: &mut C, method: &str, args: &[(&str, String)]) -> Result<Va
     let out = cli.call(method, args).map_err(fail)?;
     let json = match (out.find('{'), out.rfind('}')) {
         (Some(s), Some(e)) if s < e => &out[s..=e],
-        _ => return Err(fail("Slack CLI の答えを読めませんでした".into())),
+        _ => return Err(fail(say!("Slack CLI の答えを読めませんでした").into())),
     };
     let v: Value = serde_json::from_str(json)
-        .map_err(|_| fail("Slack CLI の答えを読めませんでした".into()))?;
+        .map_err(|_| fail(say!("Slack CLI の答えを読めませんでした").into()))?;
     if v["ok"].as_bool() == Some(true) {
         return Ok(v);
     }
-    let code = v["error"].as_str().unwrap_or("理由なし").to_owned();
+    let code = v["error"].as_str().unwrap_or(say!("理由なし")).to_owned();
     let needed = if method.starts_with("users.") {
         "users:read"
     } else if matches!(
@@ -425,7 +431,7 @@ impl<C: Cli> Slack<C> {
             url: text(&v, "url"),
         };
         if me.user_id.is_empty() {
-            return Err("Slack のユーザーを読めませんでした".into());
+            return Err(say!("Slack のユーザーを読めませんでした").into());
         }
         self.me = Some(me.clone());
         Ok(me)
@@ -435,8 +441,13 @@ impl<C: Cli> Slack<C> {
         if let Some(p) = self.people.get(id) {
             return Ok(p.clone());
         }
-        let v = call(&mut self.cli, "users.info", &[("user", id.to_owned())])
-            .map_err(|r| format!("Slack の担当者 {id} を読めませんでした。{}", r.text))?;
+        let v = call(&mut self.cli, "users.info", &[("user", id.to_owned())]).map_err(|r| {
+            say!(
+                "Slack の担当者 {id} を読めませんでした。{text}",
+                id,
+                text = r.text
+            )
+        })?;
         let u = &v["user"];
         let name = [
             "/profile/display_name",
@@ -490,7 +501,7 @@ impl<C: Cli> Slack<C> {
         }
         let cols = schema_in(&info).map(columns).unwrap_or_default();
         if cols.is_empty() {
-            return Err(format!("Slack リスト {list} の列を読めませんでした"));
+            return Err(say!("Slack リスト {list} の列を読めませんでした", list));
         }
         let mut schema = Schema::of(cols);
         schema.name = ["name", "title"]
@@ -704,13 +715,13 @@ impl<C: Cli> Slack<C> {
                 (band == 2).then(|| col.choices.iter().find(|c| priority_of_name(&c.label) == 1))?
             });
         found.map(|c| Some(c.value.clone())).ok_or_else(|| {
-            WriteError::Other(format!(
-                "Slack リストの「{}」に、優先度「{}」に当たる選択肢がありません",
-                col.name,
-                match band {
-                    2 => "高",
-                    5 => "中",
-                    _ => "低",
+            WriteError::Other(say!(
+                "Slack リストの「{column}」に、優先度「{priority}」に当たる選択肢がありません",
+                column = col.name,
+                priority = match band {
+                    2 => say!("高"),
+                    5 => say!("中"),
+                    _ => say!("低"),
                 }
             ))
         })
@@ -756,11 +767,11 @@ impl<C: Cli> Slack<C> {
                     Some(v) => put(c, "select", json!([v])),
                     None if s.done.is_some() => {}
                     None => {
-                        return Err(WriteError::Other(format!(
-                            "Slack リストの「{}」に、状態「{}」に当たる選択肢がありません",
-                            c.name,
-                            status_label(&new.status)
-                        )))
+                        return Err(WriteError::Other(say!(
+                        "Slack リストの「{column}」に、状態「{status}」に当たる選択肢がありません",
+                        column = c.name,
+                        status = status_label(&new.status)
+                    )))
                     }
                 }
             }
@@ -882,11 +893,15 @@ impl<C: Cli> Service for Slack<C> {
         )?;
         let id = v["item"]["id"]
             .as_str()
-            .ok_or_else(|| WriteError::Other("Slack リストで作った項目を読めませんでした".into()))?
+            .ok_or_else(|| {
+                WriteError::Other(say!("Slack リストで作った項目を読めませんでした").into())
+            })?
             .to_owned();
         self.read(list, &id)
             .map_err(WriteError::Other)?
-            .ok_or_else(|| WriteError::Other("Slack リストで作った項目を読めませんでした".into()))
+            .ok_or_else(|| {
+                WriteError::Other(say!("Slack リストで作った項目を読めませんでした").into())
+            })
     }
 
     fn update(
@@ -1006,7 +1021,7 @@ pub fn connect_with<C: Cli>(client: C) -> Bridge<Slack<C>> {
 pub fn discover<C: Cli>(url: &str, cli: C) -> Result<Discovery, String> {
     let lists = lists_of(url);
     if lists.is_empty() {
-        return Err("Slack リストの URL を入れてください".into());
+        return Err(say!("Slack リストの URL を入れてください").into());
     }
     let mut slack = Slack::new(cli);
     let me = slack.me()?;
@@ -1019,7 +1034,7 @@ pub fn discover<C: Cli>(url: &str, cli: C) -> Result<Discovery, String> {
     for list in &lists {
         let s = slack
             .load(list, true)
-            .map_err(|e| format!("Slack リスト {list} を読めませんでした。{e}"))?;
+            .map_err(|e| say!("Slack リスト {list} を読めませんでした。{e}", list, e))?;
         calendars.push(Found {
             href: format!("{list}/"),
             name: s.name,

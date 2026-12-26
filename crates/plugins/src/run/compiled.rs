@@ -1,4 +1,5 @@
 use extism::{CurrentPlugin, Function, Manifest as Wasms, PluginBuilder, UserData, Val, Wasm, PTR};
+use malakt_words::say;
 
 use super::{answer, Budget, CallTool, HOST_CALL_TOOL, MEMORY_PAGES};
 
@@ -12,7 +13,7 @@ fn call_tool(
     let call = data.get()?;
     let mut call = call
         .lock()
-        .map_err(|_| extism::Error::msg("call_tool を呼べません"))?;
+        .map_err(|_| extism::Error::msg(say!("call_tool を呼べません")))?;
     let handle = plugin.memory_new(answer(&mut call, &input))?;
     outputs[0] = plugin.memory_to_val(handle);
     Ok(())
@@ -39,7 +40,7 @@ pub(super) fn call(
         .with_cache_disabled()
         .with_functions([function])
         .build()
-        .map_err(|e| format!("プラグインを読み込めませんでした: {e}"))?;
+        .map_err(|e| say!("プラグインを読み込めませんでした: {e}", e))?;
     if !plugin.function_exists(export) {
         return Err(super::missing(export));
     }
@@ -48,7 +49,7 @@ pub(super) fn call(
     let watch = std::thread::Builder::new()
         .name("plugin timeout".into())
         .spawn(move || watching.watch(|| cancel.cancel().is_ok()))
-        .map_err(|e| format!("プラグインの時間を測るスレッドを作れませんでした: {e}"))?;
+        .map_err(|e| say!("プラグインの時間を測るスレッドを作れませんでした: {e}", e))?;
     budget.resume();
     let result = plugin
         .call::<&str, &str>(export, input)
@@ -56,7 +57,7 @@ pub(super) fn call(
         .map_err(|e| format!("{e}"));
     budget.finish();
     if watch.join().is_err() {
-        return Err("プラグインの時間を測るスレッドが止まりました".into());
+        return Err(say!("プラグインの時間を測るスレッドが止まりました").into());
     }
     result
 }

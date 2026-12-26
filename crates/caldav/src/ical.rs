@@ -1,6 +1,7 @@
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 
 pub const PRODID: &str = "-//Malakt Mahoz//Malakt Mahoz//JA";
@@ -451,7 +452,7 @@ pub fn parse(ics: &str, local: &TimeZone) -> Result<Option<Todo>, String> {
         .first()
         .is_some_and(|l| l.eq_ignore_ascii_case("BEGIN:VCALENDAR"))
     {
-        return Err("iCalendar の形ではありません".into());
+        return Err(say!("iCalendar の形ではありません").into());
     }
     let Some((begin, end)) = main_todo(&lines) else {
         return Ok(None);
@@ -512,7 +513,7 @@ pub fn parse(ics: &str, local: &TimeZone) -> Result<Option<Todo>, String> {
         }
     }
     if uid.is_empty() {
-        return Err("UID がありません".into());
+        return Err(say!("UID がありません").into());
     }
     if completed && f.status == "NEEDS-ACTION" {
         f.status = "COMPLETED".into();

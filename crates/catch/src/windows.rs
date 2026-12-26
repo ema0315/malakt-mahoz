@@ -1,3 +1,4 @@
+use malakt_words::{mark, say};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,13 +56,13 @@ fn file_uri(path: &Path) -> Result<Uri, Failure> {
 fn program() -> Result<(PathBuf, PathBuf), Failure> {
     let exe = std::env::current_exe()
         .and_then(|e| e.canonicalize())
-        .map_err(|e| Failure::Os(format!("プログラムの場所を読めません: {e}")))?;
+        .map_err(|e| Failure::Os(say!("プログラムの場所を読めません: {e}", e)))?;
     let dir = exe
         .parent()
         .ok_or_else(|| {
-            Failure::Os(format!(
-                "プログラムのフォルダを読めません: {}",
-                exe.display()
+            Failure::Os(say!(
+                "プログラムのフォルダを読めません: {path}",
+                path = exe.display()
             ))
         })?
         .to_path_buf();
@@ -115,14 +116,16 @@ fn packaged() -> Result<String, Failure> {
 const NO_DEVELOPER_MODE: windows::core::HRESULT = windows::core::HRESULT(0x80073CFF_u32 as i32);
 
 pub fn register(exe: &Path, folder: &Path, logo: &[u8]) -> Result<(), Failure> {
-    let name = exe
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| Failure::Os(format!("プログラムの名前を読めません: {}", exe.display())))?;
+    let name = exe.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+        Failure::Os(say!(
+            "プログラムの名前を読めません: {path}",
+            path = exe.display()
+        ))
+    })?;
     let dir = exe.parent().ok_or_else(|| {
-        Failure::Os(format!(
-            "プログラムのフォルダを読めません: {}",
-            exe.display()
+        Failure::Os(say!(
+            "プログラムのフォルダを読めません: {path}",
+            path = exe.display()
         ))
     })?;
     if installed(dir)?.is_some() {
@@ -130,8 +133,13 @@ pub fn register(exe: &Path, folder: &Path, logo: &[u8]) -> Result<(), Failure> {
     }
     let package = msix::package_name(&plain_path(dir));
     let layout = folder.join(&package);
-    std::fs::create_dir_all(&layout)
-        .map_err(|e| Failure::Os(format!("{} を作れませんでした: {e}", layout.display())))?;
+    std::fs::create_dir_all(&layout).map_err(|e| {
+        Failure::Os(say!(
+            "{path} を作れませんでした: {e}",
+            path = layout.display(),
+            e
+        ))
+    })?;
     let manifest = layout.join(msix::MANIFEST);
     for (path, bytes) in [
         (
@@ -140,8 +148,13 @@ pub fn register(exe: &Path, folder: &Path, logo: &[u8]) -> Result<(), Failure> {
         ),
         (layout.join(msix::LOGO), logo.to_vec()),
     ] {
-        std::fs::write(&path, bytes)
-            .map_err(|e| Failure::Os(format!("{} に書けませんでした: {e}", path.display())))?;
+        std::fs::write(&path, bytes).map_err(|e| {
+            Failure::Os(say!(
+                "{path} に書けませんでした: {e}",
+                path = path.display(),
+                e
+            ))
+        })?;
     }
     let options = RegisterPackageOptions::new().map_err(os)?;
     options
@@ -173,7 +186,9 @@ pub fn register(exe: &Path, folder: &Path, logo: &[u8]) -> Result<(), Failure> {
 }
 
 fn not_packaged() -> Failure {
-    Failure::Os("通知を読むプロセスが Windows のパッケージとして起動しませんでした".to_owned())
+    Failure::Os(
+        mark!("通知を読むプロセスが Windows のパッケージとして起動しませんでした").to_owned(),
+    )
 }
 
 pub fn access_here() -> Result<(), Failure> {
