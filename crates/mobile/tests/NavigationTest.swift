@@ -276,8 +276,17 @@ private let turnLimit = 120
         }
     }
 
+    private func tagged(_ found: String?, _ tag: String) -> Bool {
+        if found == tag { return true }
+        let parts = tag.split(separator: ":", maxSplits: 1).map(String.init)
+        let prefixed = parts.count == 2 && ["menu", "open", "shortcut"].contains(parts[0])
+        let start = prefixed ? "\(parts[0]):" : ""
+        let words = prefixed ? parts[1] : tag
+        return ["", "page", "button"].contains { found == start + Words.told(words, $0) }
+    }
+
     private func touches(_ tag: String) -> [TouchView] {
-        views(window).compactMap { $0 as? TouchView }.filter { $0.accessibilityIdentifier == tag && $0.enabled }
+        views(window).compactMap { $0 as? TouchView }.filter { tagged($0.accessibilityIdentifier, tag) && $0.enabled }
     }
 
     private func button(_ tag: String) -> TouchView? {
@@ -288,7 +297,7 @@ private let turnLimit = 120
     private func shows(_ tag: String) -> Bool { button(tag).map { reachable($0) } ?? false }
 
     private func field(_ tag: String) -> UIView? {
-        views(window).last { ($0 is UITextField || $0 is UITextView) && $0.accessibilityIdentifier == tag }
+        views(window).last { ($0 is UITextField || $0 is UITextView) && tagged($0.accessibilityIdentifier, tag) }
     }
 
     private func typed(_ tag: String) -> String? {
