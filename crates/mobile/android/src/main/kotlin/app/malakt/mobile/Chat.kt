@@ -54,6 +54,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -915,19 +916,32 @@ fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
     if (!m.mirrored) LoadPcs(m)
     LaunchedEffect(m.profile) { m.findAgents() }
     var find by remember { mutableStateOf("") }
-    val rows = m.services().filter { "${m.called(it)} ${it.text("badge")} ${it.text("group")}".contains(find.trim(), true) }
-    val ask = m.shelfAsk()
+    val rows by remember(m) { derivedStateOf { m.services().filter { "${m.called(it)} ${it.text("badge")} ${it.text("group")}".contains(find.trim(), true) } } }
+    val ask by remember(m) { derivedStateOf { m.shelfAsk() } }
     var late by remember { mutableStateOf<List<JSONObject>?>(null) }
-    LaunchedEffect(ask) { late = withContext(Dispatchers.IO) { m.shelve(ask) } }
+    LaunchedEffect(ask) {
+        val now = ask
+        late = withContext(Dispatchers.IO) { m.shelve(now) }
+    }
     val groups = m.shelf.takeIf { it.first == ask }?.second ?: late
     Awaited(groups != null)
+    val arrival = LocalArrival.current
+    var limit by remember { mutableIntStateOf(16) }
+    LaunchedEffect(arrival, rows.size) {
+        if (limit >= rows.size) return@LaunchedEffect
+        if (arrival != null) snapshotFlow { arrival.over }.first { it }
+        while (limit < rows.size) {
+            withFrameNanos { }
+            limit += 8
+        }
+    }
     Picker(find, { find = it }) {
-        for (family in groups?.let { m.shelved(rows, it) }.orEmpty()) {
+        for (family in Family.front(groups?.let { m.shelved(rows, it) }.orEmpty(), limit)) {
             Heading(family.name)
-            for (row in family.rows) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, mark = Badged.of(row)) { pick(row.text("id")) }
+            for (row in family.rows) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, mark = remember(row) { Badged.of(row) }) { pick(row.text("id")) }
         }
         if (rows.isEmpty()) Quiet(tr("見つかりません"), Modifier.padding(s(2)), Size.SM)
-        if (m.mirrored) PickRow("service:add", tr("サービスを追加"), false) { pick("add") }
+        if (m.mirrored && limit >= rows.size) PickRow("service:add", tr("サービスを追加"), false) { pick("add") }
     }
 }
 

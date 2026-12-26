@@ -76,28 +76,33 @@ fun Mobile.settings(section: String = "", about: String = "", fitting: String = 
     }
 }
 
+private data class Group(val id: String, val name: String, val icon: String, val rows: List<JSONObject>)
+private data class Page(val id: String, val name: String, val groups: List<Group>)
 private class Slot(val key: String, val page: Int, val show: @Composable () -> Unit)
 
 @Composable
 private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String, close: () -> Unit) {
     var find by remember { mutableStateOf("") }
-    val all = view(m, screen("settings", "q" to "")) ?: return
-    val shown = view(m, screen("settings", "q" to find.trim())) ?: return
+    var uncaught by remember { mutableStateOf(false) }
+    val told = view(m, screen("settings", "q" to ""))
+    val caught = view(m, screen("caught")) { uncaught = true }
+    val sought = if (find.isBlank()) null else view(m, screen("settings", "q" to find.trim()))
     val seat = remember { Seat(m) { m.fitting } }
     KnowMind(m, m.mindKey())
     if (m.fitting.isNotEmpty()) KnowMind(m, m.fitKey(m.fitting))
-    val scroll = rememberLazyListState()
-    val caught = view(m, screen("caught"))?.rows("rows").orEmpty().isNotEmpty()
-    val pages = m.pagesOf(shown, seat, caught)
-    val slots = slots(m, seat, pages, about, close)
+    val all = told ?: return
+    if (caught == null && !uncaught) return
+    val pages = m.fitted(sought ?: all, seat, caught)
+    val slots = remember(pages, about) { slots(m, seat, pages, about, close) }
+    val scroll = rememberLazyListState(slots.placeOf(section).coerceAtLeast(0))
     val page by remember(slots) { derivedStateOf { slots.getOrNull(if (scroll.canScrollForward) scroll.firstVisibleItemIndex else slots.lastIndex)?.page ?: 0 } }
     var aimed by remember { mutableStateOf(section) }
     val jump = { page: String -> aimed = page }
     val dragged by scroll.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(slots.size, aimed) {
-        val at = slots.indexOfFirst { it.key == "page:$aimed" || it.key == "section:$aimed" || it.key == "card:$aimed" }
+        val at = slots.placeOf(aimed)
         if (at < 0) return@LaunchedEffect
-        scroll.scrollToItem(at)
+        if (scroll.firstVisibleItemIndex != at || scroll.firstVisibleItemScrollOffset != 0) scroll.scrollToItem(at)
         withTimeoutOrNull(SETTLE) {
             snapshotFlow { dragged to (scroll.firstVisibleItemIndex != at && scroll.canScrollForward) }.takeWhile { !it.first }.collect { if (it.second) withContext(Dispatchers.Main) { scroll.scrollToItem(at) } }
         }
@@ -113,8 +118,8 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
             ) {
                 all.rows("pages").forEachIndexed { index, row ->
                     val id = row.text("id")
-                    val hit = pages.any { it.text("id") == id }
-                    val on = pages.getOrNull(page)?.text("id") == id
+                    val hit = pages.any { it.id == id }
+                    val on = pages.getOrNull(page)?.id == id
                     if (wide) NavLink(row.text("name"), row.text("icon"), on, modifier = Modifier.alpha(if (hit) 1f else .4f), tag = "page-nav:$id") { jump(id) }
                     else Box(
                         Modifier.alpha(if (hit) 1f else .4f).size(u(36)).semantics { selected = on }
@@ -132,6 +137,14 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
             }
         }
     }
+}
+
+private fun List<Slot>.placeOf(place: String) = indexOfFirst { it.key == "page:$place" || it.key == "section:$place" || it.key == "card:$place" }
+
+@Composable
+private fun Mobile.fitted(shown: JSONObject, seat: Seat, caught: JSONObject?): List<Page> {
+    val any = caught?.rows("rows").orEmpty().isNotEmpty()
+    return remember(this, shown, seat, any) { derivedStateOf { pagesOf(shown, seat, any) } }.value
 }
 
 private fun LazyListScope.put(slots: List<Slot>) {
@@ -166,35 +179,33 @@ private fun spoken(row: JSONObject): JSONObject {
     return row.with("look" to "chips", "value" to Words.chosen, "choices" to listOf(system) + Words.languages)
 }
 
-private fun Mobile.pagesOf(shown: JSONObject, seat: Seat, caught: Boolean): List<JSONObject> {
+private fun Mobile.pagesOf(shown: JSONObject, seat: Seat, caught: Boolean): List<Page> {
     val served = seat.served()
     stamp
     return shown.rows("pages").mapNotNull { page ->
-        val sections = page.rows("sections").mapNotNull { section ->
-            section.rows("rows").mapNotNull { seated(it, served) }.filter { fits(it, served, caught) }.map(::spoken).takeIf { it.isNotEmpty() }?.let { section.with("rows" to it) }
+        val groups = page.rows("sections").mapNotNull { section ->
+            section.rows("rows").mapNotNull { seated(it, served) }.filter { fits(it, served, caught) }.map(::spoken).takeIf { it.isNotEmpty() }
+                ?.let { Group(section.text("id"), section.text("name"), section.text("icon"), it) }
         }
-        if (sections.isEmpty()) null else page.with("sections" to sections)
+        if (groups.isEmpty()) null else Page(page.text("id"), page.text("name"), groups)
     }
 }
 
-private fun slots(m: Mobile, seat: Seat, pages: List<JSONObject>, about: String, close: () -> Unit, titled: Boolean = true): List<Slot> = buildList {
+private fun slots(m: Mobile, seat: Seat, pages: List<Page>, about: String, close: () -> Unit, titled: Boolean = true): List<Slot> = buildList {
     pages.forEachIndexed { index, page ->
-        val sections = page.rows("sections")
-        if (titled) add(Slot("page:${page.text("id")}", index) {
-            Txt(page.text("name"), Modifier.padding(start = s(1), end = s(1), bottom = s(4)), Size.XL)
+        if (titled) add(Slot("page:${page.id}", index) {
+            Txt(page.name, Modifier.padding(start = s(1), end = s(1), bottom = s(4)), Size.XL)
         })
-        for (section in sections) {
-            val name = section.text("name")
-            val id = section.text("id")
-            if (sections.size > 1 || name != page.text("name")) add(Slot("section:$id", index) {
+        for ((id, name, icon, rows) in page.groups) {
+            if (page.groups.size > 1 || name != page.name) add(Slot("section:$id", index) {
                 Row(Modifier.padding(horizontal = s(1)).padding(bottom = s(3)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
-                    Icon(section.text("icon"), size = rem(.875f), tint = C.mutedText)
+                    Icon(icon, size = rem(.875f), tint = C.mutedText)
                     Quiet(name, size = Size.BASE, lines = 1)
                 }
             })
             add(Slot("card:$id", index) {
                 Column(Modifier.fillMaxWidth().padding(bottom = s(8)).panel(glass(C.popover), C.border.copy(alpha = C.border.alpha * .6f), Round.lg).padding(horizontal = s(4))) {
-                    section.rows("rows").forEachIndexed { at, row -> key(row.text("id")) { SettingRow(m, seat, row, at == 0, about, close) } }
+                    rows.forEachIndexed { at, row -> key(row.text("id")) { SettingRow(m, seat, row, at == 0, about, close) } }
                 }
             })
         }
@@ -205,9 +216,9 @@ private fun slots(m: Mobile, seat: Seat, pages: List<JSONObject>, about: String,
 fun SettingsPanel(m: Mobile, page: String, seat: Seat, modifier: Modifier = Modifier, about: String = "") {
     val shown = view(m, screen("settings", "q" to "")) ?: return
     val scroll = rememberLazyListState()
-    val caught = view(m, screen("caught"))?.rows("rows").orEmpty().isNotEmpty()
-    val pages = m.pagesOf(shown, seat, caught).filter { it.text("id") == page }
-    val slots = slots(m, seat, pages, about, {}, false)
+    val caught = view(m, screen("caught"))
+    val pages = m.fitted(shown, seat, caught)
+    val slots = remember(pages, page, about) { slots(m, seat, pages.filter { it.id == page }, about, {}, false) }
     val unsent = remember { mutableStateMapOf<String, String>() }
     CompositionLocalProvider(LocalUnsent provides unsent) {
         LazyColumn(modifier.fillMaxWidth().clearOfKeys().fadingBar(scroll).testTag("settings"), scroll, PaddingValues(s(3))) {
