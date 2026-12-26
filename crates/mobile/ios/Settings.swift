@@ -20,7 +20,7 @@ private let roomed: Set<String> = [
 extension Mobile {
     func settings(_ section: String = "", _ about: String = "", fitting: String = "") {
         self.fitting = fitting
-        layers.dialog("設定", width: u(860), tall: true, bare: true) { [self] layer in
+        layers.dialog(tr("設定"), width: u(860), tall: true, bare: true) { [self] layer in
             SettingsFrame(m: self, section: section, about: about) { [self] in layers.close(layer) }
         }
     }
@@ -200,7 +200,7 @@ private struct SettingsList: View {
                 HStack(spacing: 0) {
                     PageRail(here: here, rows: rail, pages: pages.map(\.selfID), wide: wide) { jump(reader, "page:\($0)", slots, room.size.height) }.frame(width: (wide ? u(180) : u(36)) + s(6))
                     VStack(alignment: .leading, spacing: 0) {
-                        Entry(find, hint: "設定を検索", icon: "search", clear: true) { find = $0 }
+                        Entry(find, hint: tr("設定を検索"), icon: "search", clear: true) { find = $0 }
                             .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(4), trailing: s(4)))
                         list(reader, seat, slots, room.size.height)
                     }
@@ -215,7 +215,7 @@ private struct SettingsList: View {
     private func list(_ reader: ScrollViewProxy, _ seat: Seat, _ slots: [Slot], _ high: CGFloat) -> some View {
         Scroll(fill: true) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if slots.isEmpty { Quiet("見つかりません。", size: Size.SM).padding(.horizontal, s(1)) }
+                if slots.isEmpty { Quiet(tr("見つかりません。"), size: Size.SM).padding(.horizontal, s(1)) }
                 ForEach(slots) { slot in
                     SlotView(m: m, seat: seat, slot: slot, about: about, close: close)
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -539,7 +539,7 @@ private struct Parted: Layout {
 struct Reset: View {
     let run: () -> Void
     init(run: @escaping () -> Void) { self.run = run }
-    var body: some View { Btn(icon: "rotate-ccw", fill: .ghost, size: .s, tip: "標準に戻す", run: run) }
+    var body: some View { Btn(icon: "rotate-ccw", fill: .ghost, size: .s, tip: tr("標準に戻す"), run: run) }
 }
 
 struct Plain: View {
@@ -751,8 +751,8 @@ private struct Openers<Rest: View>: View {
         case "place": opener("place") { m.pickPlace(row) }
         case "workspace": opener("workspace") { m.pickSpace(row.text("name")) }
         case "except": opener("except:\(id)") { m.pickExcept(id) }
-        case "open": Plain("開く", id == "NewWindow" ? "app-window" : id == "Pomodoro" ? "timer" : "alarm-clock", tag: "open:\(id)") { _ in open() }
-        case "shortcuts": Plain("開く", "keyboard", tag: "open:\(id)") { _ in m.keys() }
+        case "open": Plain(tr("開く"), id == "NewWindow" ? "app-window" : id == "Pomodoro" ? "timer" : "alarm-clock", tag: "open:\(id)") { _ in open() }
+        case "shortcuts": Plain(tr("開く"), "keyboard", tag: "open:\(id)") { _ in m.keys() }
         default: rest
         }
     }
@@ -781,10 +781,10 @@ private struct Devicely: View {
         case "pattern": PatternSetting(m: m, row: row)
         case "erase": EraseSetting(m: m)
         case "wipe": WipeSetting(m: m, row: row)
-        case "export": Plain("エクスポート", tag: "export") { _ in m.export("malakt-mahoz-\(today()).zip", native("export")) }
-        case "import": Plain("インポート", tag: "import") { _ in Picker.files(m) { urls in if let url = urls.first { m.importProfile(url) } } }
+        case "export": Plain(tr("エクスポート"), tag: "export") { _ in m.export("malakt-mahoz-\(today()).zip", native("export")) }
+        case "import": Plain(tr("インポート"), tag: "import") { _ in Picker.files(m) { urls in if let url = urls.first { m.importProfile(url) } } }
         case "lock": LockSetting(m: m)
-        case "lock_now": Plain("ロック", "lock", tag: "lock-now") { _ in m.lock() }
+        case "lock_now": Plain(tr("ロック"), "lock", tag: "lock-now") { _ in m.lock() }
         default: Editors(m: m, seat: seat, row: row, about: about)
         }
     }
@@ -865,9 +865,9 @@ private struct Zoom: View {
         let less = choices.last { (Int($0.selfID) ?? 0) < zoom }
         let more = choices.first { (Int($0.selfID) ?? 0) > zoom }
         Kept(m, row) {
-            Btn(icon: "minus", size: .s, tip: "縮小", enabled: less != nil) { if let less { m.put(row, less.selfID) } }
+            Btn(icon: "minus", size: .s, tip: tr("縮小"), enabled: less != nil) { if let less { m.put(row, less.selfID) } }
             Txt(at?.text("name") ?? "\(zoom)%", mono: true, lines: 1, align: .center).frame(minWidth: u(52))
-            Btn(icon: "plus", size: .s, tip: "拡大", enabled: more != nil) { if let more { m.put(row, more.selfID) } }
+            Btn(icon: "plus", size: .s, tip: tr("拡大"), enabled: more != nil) { if let more { m.put(row, more.selfID) } }
         }
     }
 }
@@ -892,7 +892,7 @@ private struct AreaSetting: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: s(1)) {
             Typed(row.text("value"), hint: row.text("hint"), tip: row.text("name"), tag: "area:\(row.selfID)", lines: 2, small: false, high: u(72)) { m.put(row, $0) }
-            Btn(icon: "check", fill: .ghost, size: .s, tip: "保存", tag: "area-save:\(row.selfID)") { dismissKeyboard() }
+            Btn(icon: "check", fill: .ghost, size: .s, tip: tr("保存"), tag: "area-save:\(row.selfID)") { dismissKeyboard() }
         }
     }
 }
@@ -920,7 +920,7 @@ private struct FolderSetting: View {
     var body: some View {
         let name = m.prefs.string(forKey: "downloads.\(m.profile).name") ?? ""
         HStack(spacing: s(1)) {
-            Limit(max: 320) { Plain(name.isEmpty ? "毎回選ぶ" : name, "folder", tag: "download-folder", tip: "保存先") { _ in pick() } }
+            Limit(max: 320) { Plain(name.isEmpty ? tr("毎回選ぶ") : name, "folder", tag: "download-folder", tip: tr("保存先")) { _ in pick() } }
             if !name.isEmpty { Reset { keep(nil, "") } }
         }
     }
@@ -996,9 +996,9 @@ private struct WipeSetting: View {
     var body: some View {
         HStack(spacing: s(2)) {
             Quiet(row.text("text"), size: Size.SM, lines: 1)
-            Plain("消す", tag: "wipe:\(row.selfID)") { _ in
-                m.layers.confirm("PC のブラウザのデータを消す", "PC のアプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。", "消す") {
-                    m.put(row, "") { _ in m.say("ブラウザのデータを消しました") }
+            Plain(tr("消す"), tag: "wipe:\(row.selfID)") { _ in
+                m.layers.confirm(tr("PC のブラウザのデータを消す"), tr("PC のアプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。"), tr("消す")) {
+                    m.put(row, "") { _ in m.say(tr("ブラウザのデータを消しました")) }
                 }
             }
         }
@@ -1009,10 +1009,10 @@ private struct EraseSetting: View {
     @ObservedObject var m: Mobile
 
     var body: some View {
-        Plain("消す", tag: "browser-erase") { _ in
-            m.layers.confirm("ブラウザのデータを消す", "アプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。", "消す") {
+        Plain(tr("消す"), tag: "browser-erase") { _ in
+            m.layers.confirm(tr("ブラウザのデータを消す"), tr("アプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。"), tr("消す")) {
                 let store = WKWebsiteDataStore.default()
-                store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { m.say("ブラウザのデータを消しました") }
+                store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { m.say(tr("ブラウザのデータを消しました")) }
             }
         }
     }
@@ -1023,8 +1023,8 @@ private struct LockSetting: View {
 
     var body: some View {
         Wrap(gap: s(1), end: true) {
-            Chip("なし", !m.lockEnabled, tag: "lock:off") { if m.lockEnabled { m.authenticate(false) } }
-            Chip("パスキー", m.lockEnabled, tag: "lock:on") { if !m.lockEnabled { m.authenticate(true) } }
+            Chip(tr("なし"), !m.lockEnabled, tag: "lock:off") { if m.lockEnabled { m.authenticate(false) } }
+            Chip(tr("パスキー"), m.lockEnabled, tag: "lock:on") { if !m.lockEnabled { m.authenticate(true) } }
         }
     }
 }
