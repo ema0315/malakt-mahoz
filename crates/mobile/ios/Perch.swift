@@ -36,6 +36,7 @@ enum Glide {
     private var returning = false
     private var waited: CFTimeInterval = 0
     private var released = Date.distantPast
+    private var lifted = Date.distantPast
     private var last = CGPoint.zero
     private var high: CGFloat = 0
     private var chat = ""
@@ -85,7 +86,7 @@ enum Glide {
         high = found.contentSize.height
         watch = found.observe(\.contentOffset) { [weak self] _, _ in
             MainActor.assumeIsolated {
-                self?.lifted()
+                self?.followed()
                 self?.moved()
             }
         }
@@ -112,7 +113,7 @@ enum Glide {
         page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height - page.contentOffset.y
     }
 
-    private func lifted() {
+    private func followed() {
         guard let page else { return }
         let before = last.y
         if link != nil, !moving, !page.isTracking, Glide.clamped(from: before, to: page.contentOffset.y, end: end(page), room: page.bounds.height) {
@@ -120,6 +121,7 @@ enum Glide {
         }
         if !moving, page.contentSize.height == high, page.contentOffset.y < before - 1, left(page) > s(6) {
             lifts += 1
+            lifted = Date()
             halt()
         }
         last = page.contentOffset
@@ -128,7 +130,9 @@ enum Glide {
 
     var gliding: Bool { link != nil && !returning }
 
-    var nearEnd: Bool { page.map { left($0) <= rem(8) } ?? false }
+    var atEnd: Bool { page.map { left($0) <= s(6) } ?? false }
+
+    var strayed: Bool { page.map { left($0) <= rem(8) && Date().timeIntervalSince(lifted) > 0.25 } ?? false }
 
     var pulled: Bool {
         guard let page, fromEnd else { return false }
