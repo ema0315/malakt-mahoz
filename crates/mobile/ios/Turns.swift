@@ -52,11 +52,11 @@ struct Turned: View {
         case "files": SentFiles(m: m, talk: talk, at: row.has("at") ? row.int("at") : nil, rows: row.rows("rows"), seat: row.text("seat"))
         case "agent": Continue(m: m, row: row)
         case "talk":
-            Replied(m: m, row: row, icon: "terminal", end: "chevron-right", copies: "返事をコピー", open: { m.exchange(talk, bot, row) }) {
+            Replied(m: m, row: row, icon: "terminal", end: "chevron-right", copies: tr("返事をコピー"), open: { m.exchange(talk, bot, row) }) {
                 if last { Continue(m: m, row: row) }
             }
         case "thread":
-            Replied(m: m, row: row, icon: row.flag("failed") ? "circle-x" : "circle-check", end: "", copies: "結果をコピー", open: { m.openChat(row.text("bot").isEmpty ? talk.bot : row.text("bot"), row.text("chat")) }) { EmptyView() }
+            Replied(m: m, row: row, icon: row.flag("failed") ? "circle-x" : "circle-check", end: "", copies: tr("結果をコピー"), open: { m.openChat(row.text("bot").isEmpty ? talk.bot : row.text("bot"), row.text("chat")) }) { EmptyView() }
         default: Batch(m: m, talk: talk, row: row)
         }
     }
@@ -79,7 +79,7 @@ private struct Fault: View {
         Txt(text, color: C.dangerText)
             .wide()
             .padding(.horizontal, s(2)).padding(.vertical, s(1))
-            .tap("turn-error", hold: { m.layers.menu($0, [Choice("エラーをコピー", "copy") { m.copy(text, "コピーしました") }], .free) }, run: {})
+            .tap("turn-error", hold: { m.layers.menu($0, [Choice(tr("エラーをコピー"), "copy") { m.copy(text, tr("コピーしました")) }], .free) }, run: {})
             .pane(Round.md, tint: C.danger, inset: false)
     }
 }
@@ -156,7 +156,7 @@ struct HeldFile: View {
                 if picture { SentFile(m: m, chat: talk.id, bot: talk.bot, at: nil, one: part, size: 44) } else { Icon(part.text("icon"), size: s(3)) }
             } else { Spinner(rem(0.75)) }
             Limit(max: 220) { Txt(file.part?.text("name") ?? file.name, size: Size.XS, lines: 1) }
-            RemoveX("ファイルを外す", run: drop)
+            RemoveX(tr("ファイルを外す"), run: drop)
         }
         .padding(.vertical, picture ? s(0.5) : 0)
         .padding(.leading, picture ? s(0.5) : s(2)).padding(.trailing, s(0.5))
@@ -224,7 +224,7 @@ struct Continue: View {
 
     var body: some View {
         if m.mirrored && m.writes {
-            Btn("\(row.text("name")) で続ける", "terminal", size: size, tag: "continue-run") {
+            Btn(tr("{name} で続ける", ["name": row.text("name")]), "terminal", size: size, tag: "continue-run") {
                 m.run { [m] in
                     let made = try await m.send(native("continue_run", ["run": row.obj("run")]))
                     done()
@@ -232,7 +232,7 @@ struct Continue: View {
                     m.window.go(Place("terminal"))
                 }
             }
-            .holding { m.layers.menu($0, [Choice("再開のコマンドをコピー", "copy") { m.copy(row.text("command"), "コピーしました") }], .free) }
+            .holding { m.layers.menu($0, [Choice(tr("再開のコマンドをコピー"), "copy") { m.copy(row.text("command"), tr("コピーしました")) }], .free) }
         }
     }
 }
@@ -260,7 +260,7 @@ private struct Replied<More: View>: View {
             .padding(.leading, s(3))
             .overlay(alignment: .leading) { (failed ? C.danger : C.border).frame(width: 2) }
             .padding(.leading, s(2))
-            .tap("reply", hold: { m.layers.menu($0, [Choice(copies, "copy") { m.copy(row.text("text"), "コピーしました") }], .free) }, run: {})
+            .tap("reply", hold: { m.layers.menu($0, [Choice(copies, "copy") { m.copy(row.text("text"), tr("コピーしました")) }], .free) }, run: {})
             more()
         }
     }
