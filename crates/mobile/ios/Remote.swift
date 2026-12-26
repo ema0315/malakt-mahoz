@@ -204,7 +204,7 @@ struct Pcs<Label: View>: View {
         VStack(alignment: .leading, spacing: s(2)) {
             label()
             ForEach(remote.pcs, id: \.selfID) { row in PcRow(m: m, id: row.selfID, name: row.text("name")) }
-            Plain("デバイス間同期", "refresh-cw", tag: "pc-add") { _ in m.addPc() }
+            Plain(tr("デバイス間同期"), "refresh-cw", tag: "pc-add") { _ in m.addPc() }
         }
         .loadsPcs(m)
         .accessibilityElement(children: .contain)
@@ -218,10 +218,10 @@ struct PcState: View {
 
     private var seen: (String, Color?) {
         switch link.state {
-        case "refused": return ("登録なし", C.danger)
-        case "open": return ("接続中", C.success)
-        case "opening" where link.error.isEmpty: return ("接続待ち", nil)
-        default: return ("未接続", C.mutedText)
+        case "refused": return (tr("登録なし"), C.danger)
+        case "open": return (tr("接続中"), C.success)
+        case "opening" where link.error.isEmpty: return (tr("接続待ち"), nil)
+        default: return (tr("未接続"), C.mutedText)
         }
     }
 
@@ -262,7 +262,7 @@ private struct PcRow: View {
                 if !link.error.isEmpty && link.state != "open" { Quiet(link.error) }
             }
             .wide()
-            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "\(name) のメニュー", tag: "pc-menu", place: menu)
+            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("{name} のメニュー", ["name": name]), tag: "pc-menu", place: menu)
         }
         .padding(.leading, s(3)).padding(.trailing, s(1)).padding(.vertical, s(2))
         .panel(.clear, C.border, Round.md)
@@ -273,16 +273,16 @@ private struct PcRow: View {
 
     private func menu(_ rect: CGRect) {
         m.layers.menu(rect, [
-            Choice("名前を変更", "pen") { m.naming = "pc:\(id)" },
-            Choice("登録を取り消す", "trash", danger: true) {
-                m.layers.confirm("登録を取り消す", "「\(name)」の登録を取り消します。使うときは追加し直します。", "取り消す") { m.remote.change(pcAction("forget", ["id": id])) }
+            Choice(tr("名前を変更"), "pen") { m.naming = "pc:\(id)" },
+            Choice(tr("登録を取り消す"), "trash", danger: true) {
+                m.layers.confirm(tr("登録を取り消す"), tr("「{name}」の登録を取り消します。使うときは追加し直します。", ["name": name]), tr("取り消す")) { m.remote.change(pcAction("forget", ["id": id])) }
             },
         ], .topRight)
     }
 }
 
 extension Mobile {
-    func addPc() { layers.dialog("デバイス間同期") { layer in AddPc(m: self, layer: layer) } }
+    func addPc() { layers.dialog(tr("デバイス間同期")) { layer in AddPc(m: self, layer: layer) } }
 }
 
 struct PcNeedsLock: View {
@@ -292,7 +292,7 @@ struct PcNeedsLock: View {
         let _ = look
         VStack(spacing: s(3)) {
             Icon("lock", size: rem(2.5), tint: C.mutedText)
-            Txt("PC のアプリのロックをオンにする必要があります", align: .center)
+            Txt(tr("PC のアプリのロックをオンにする必要があります"), align: .center)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("pc-needs-lock")
@@ -307,8 +307,8 @@ struct NeedsLock: View {
         let _ = look
         VStack(spacing: s(3)) {
             Icon("lock", size: rem(2.5), tint: C.mutedText)
-            Txt("アプリのロックをオンにする必要があります", align: .center)
-            Btn("ロックをオンにする", "fingerprint-pattern", fill: .primary, tag: "lock-turn-on") { m.authenticate(true) }
+            Txt(tr("アプリのロックをオンにする必要があります"), align: .center)
+            Btn(tr("ロックをオンにする"), "fingerprint-pattern", fill: .primary, tag: "lock-turn-on") { m.authenticate(true) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("needs-lock")
@@ -436,10 +436,10 @@ private struct AddPc: View {
         VStack(spacing: s(3)) {
             Icon("monitor", size: rem(3), tint: C.mutedText)
             Txt(name, size: Size.LG, align: .center).accessibilityIdentifier("pc-name")
-            Txt("同期しますか？")
+            Txt(tr("同期しますか？"))
             HStack(spacing: s(2)) {
-                Btn("いいえ", tag: "pc-no") { join.answer(false) }
-                Btn("はい", fill: .primary, tag: "pc-yes") { join.answer(true) }
+                Btn(tr("いいえ"), tag: "pc-no") { join.answer(false) }
+                Btn(tr("はい"), fill: .primary, tag: "pc-yes") { join.answer(true) }
             }
         }
         .frame(maxWidth: .infinity)
@@ -454,9 +454,9 @@ private struct AddPc: View {
             if !join.name.isEmpty { Txt(join.name, size: Size.LG, align: .center).accessibilityIdentifier("pc-name") }
             HStack(spacing: s(2)) {
                 Spinner()
-                Txt(join.name.isEmpty ? "接続しています" : "PC で「はい」を押すと開きます")
+                Txt(join.name.isEmpty ? tr("接続しています") : tr("PC で「はい」を押すと開きます"))
             }
-            Btn("中止", tag: "pc-stop") { join.stop() }
+            Btn(tr("中止", of: "button"), tag: "pc-stop") { join.stop() }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, s(8))
@@ -469,12 +469,12 @@ private struct AddPc: View {
         if !join.fault.isEmpty {
             HStack(spacing: s(2)) {
                 Txt(join.fault, color: C.danger).wide().accessibilityIdentifier("fault")
-                Btn("再試行", "refresh-cw", size: .s, tag: "pc-retry") { join.start(join.tried) }
+                Btn(tr("再試行"), "refresh-cw", size: .s, tag: "pc-retry") { join.start(join.tried) }
             }
         }
         VStack(alignment: .leading, spacing: s(1)) {
-            Quiet("コード")
-            Field(join.typed, hint: "XXXX XXXX XXXX XXXX", tip: "コード", tag: "pc-code", mono: true, size: Size.LG) { join.type($0) }
+            Quiet(tr("コード"))
+            Field(join.typed, hint: "XXXX XXXX XXXX XXXX", tip: tr("コード"), tag: "pc-code", mono: true, size: Size.LG) { join.type($0) }
         }
     }
 }
