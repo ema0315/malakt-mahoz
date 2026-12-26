@@ -110,10 +110,12 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
         }
     }
 
-    val onLan: Boolean
+    val paired get() = prefs.contains("link.key")
+
+    val endpoints: List<String>
         get() {
             stamp
-            return prefs.contains("link.key") || under("ai.").any { name -> runCatching { read(name) }.getOrNull()?.let { onLan(it.endpoint) } == true }
+            return under("ai.").mapNotNull { name -> runCatching { read(name) }.getOrNull()?.endpoint }.filter { it.isNotEmpty() }.distinct().sorted()
         }
 
     private fun under(head: String) = prefs.all.keys.filter { it.startsWith(head) }.map { it.removePrefix(head) }

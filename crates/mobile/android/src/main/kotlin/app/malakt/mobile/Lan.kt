@@ -1,6 +1,7 @@
 package app.malakt.mobile
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import java.net.InetAddress
 
 fun onLan(url: String): Boolean {
     val host = Uri.parse(url).host?.trim('[', ']')?.lowercase().orEmpty()
@@ -30,11 +32,26 @@ fun onLan(url: String): Boolean {
     }
 }
 
+fun reachesLan(url: String, look: (String) -> List<String> = ::addresses): Boolean {
+    if (onLan(url)) return true
+    val host = Uri.parse(url).host?.takeIf { '.' in it }?.takeIf { url.startsWith("http") } ?: return false
+    return look(host).any { onLan(if (':' in it) "http://[$it]" else "http://$it") }
+}
+
+private fun addresses(host: String): List<String> =
+    runCatching { InetAddress.getAllByName(host).mapNotNull { it.hostAddress?.substringBefore('%') } }.getOrDefault(emptyList())
+
+private fun Context.mayUseLan() = checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+
 @Composable
 fun AskWhenOnLan(m: Mobile) {
     val lan = rememberLan()
-    val used = m.connections.onLan
-    LaunchedEffect(used) { if (used) lan {} }
+    val context = LocalContext.current
+    val saved = m.connections.endpoints
+    LaunchedEffect(saved) {
+        if (context.mayUseLan()) return@LaunchedEffect
+        if (m.connections.paired || offMain { saved.any { reachesLan(it) } }) lan {}
+    }
 }
 
 @Composable
@@ -46,7 +63,7 @@ fun rememberLan(): (() -> Unit) -> Unit {
         next = null
     }
     return { work ->
-        if (context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) work()
+        if (context.mayUseLan()) work()
         else {
             next = work
             ask.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)

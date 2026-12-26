@@ -145,15 +145,19 @@ open class NativeTest : Screens() {
         assertFalse(onLan(pcAgent))
     }
 
-    @Test fun aSavedServiceOnTheLocalNetworkIsNoticed() {
-        val shelf = app.getSharedPreferences("r5mt28", Context.MODE_PRIVATE)
-        val kept = Connections(shelf)
-        kept.write("option.local.q7xk2mvp", Connection("https://r5mt28.example", "xn3v7k", provider = "local"))
-        assertFalse(kept.onLan)
+    @Test fun aNameThatPointsToTheLocalNetworkIsOnIt() {
+        assertTrue(reachesLan("https://q7xk2mvp.example") { listOf("192.168.7.3") })
+        assertTrue(reachesLan("https://q7xk2mvp.example") { listOf("fd7a:7::3") })
+        assertFalse(reachesLan("https://q7xk2mvp.example") { listOf("203.0.113.7") })
+    }
+
+    @Test fun savedServicesAreListedByEndpoint() {
+        val kept = Connections(app.getSharedPreferences("r5mt28", Context.MODE_PRIVATE))
         kept.write("option.local.q7xk2mvp", Connection("https://r5mt28.local:4173", "xn3v7k", provider = "local"))
-        assertTrue(kept.onLan)
+        assertEquals(listOf("https://r5mt28.local:4173"), kept.endpoints)
         kept.write("option.local.q7xk2mvp", null)
-        assertFalse(kept.onLan)
+        assertEquals(emptyList<String>(), kept.endpoints)
+        assertFalse(kept.paired)
     }
 
     @Test fun aRemovedRowStaysInItsPlaceWhileItFolds() {
