@@ -130,7 +130,7 @@ run() {
   ) > "$place/output" 2>&1 || code=$?
   if [ "$kind" = only ] && [ -n "${MALAKT_ONLY:-}" ] && grep '^No test named' "$place/navigation.log"; then code=1; fi
   {
-    echo "::group::$name: $((SECONDS - began)) 秒、結果 $code、開始から $((SECONDS / 60)) 分 $((SECONDS % 60)) 秒"
+    echo "::group::$name: $((SECONDS - began)) 秒、結果 ${code}、開始から $((SECONDS / 60)) 分 $((SECONDS % 60)) 秒"
     cat "$place/output"
     echo "::endgroup::"
     keep "$name" "$kind" "$place" || true
@@ -169,10 +169,11 @@ first | rest)
     measure &
     measuring=$!
   fi
-  each_lane work
+  broken=0
+  each_lane work || broken=1
   measured
   echo "テスト: $((SECONDS / 60)) 分 $((SECONDS % 60)) 秒"
-  if [ -s "$room/failed" ]; then exit 1; fi
+  if [ "$broken" = 1 ] || [ -s "$room/failed" ]; then exit 1; fi
   if grep -q '|part|' "$room/units"; then
     missing=
     for screen in $screens; do
