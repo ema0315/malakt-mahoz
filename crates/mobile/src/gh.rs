@@ -6,6 +6,7 @@ use malakt_screens::native::{
     console::Told,
     pcs::{self, usual, Pc, GH, PHONE},
 };
+use malakt_words::{mark, say, tell, within, Lang};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,11 +21,11 @@ const HUB: &str = "github.com";
 const CODE: &str = "one-time code: ";
 const SHOWN: usize = 80_000;
 const CLEARED: &str = "\x1b[J";
-const OLD_PC: &str = "このツールは PC にありません";
+const OLD_PC: &str = mark!("このツールは PC にありません");
 const LOGIN: &[&str] = &["api", "user", "--jq", ".login"];
 
 pub(crate) const PINNED: &str = "ghPc";
-pub(crate) const APART: &str = "GitHub に接続していません";
+pub(crate) const APART: &str = mark!("GitHub に接続していません");
 
 const READS: &[(&str, &[&str])] = &[
     ("cache", &["list"]),
@@ -68,6 +69,7 @@ mod engine {
 #[cfg(all(unix, not(target_os = "ios")))]
 mod engine {
     use anyhow::{ensure, Result};
+    use malakt_words::say;
     use std::{
         ffi::{c_char, c_void, CStr, CString},
         sync::OnceLock,
@@ -80,9 +82,9 @@ mod engine {
         static FILE: OnceLock<usize> = OnceLock::new();
         let file = *FILE
             .get_or_init(|| unsafe { libc::dlopen(c"libgh.so".as_ptr(), libc::RTLD_NOW) } as usize);
-        ensure!(file != 0, "gh を開けません");
+        ensure!(file != 0, say!("gh を開けません"));
         let found = unsafe { libc::dlsym(file as *mut c_void, name.as_ptr()) };
-        ensure!(!found.is_null(), "gh を開けません");
+        ensure!(!found.is_null(), say!("gh を開けません"));
         Ok(found)
     }
     pub(super) fn run(ask: &CString) -> Result<*mut c_char> {
@@ -126,17 +128,17 @@ fn stopped(id: &str) -> Result<()> {
 
 #[cfg(not(unix))]
 fn called(_: &str) -> Result<String> {
-    bail!("gh を開けません")
+    bail!(say!("gh を開けません"))
 }
 
 #[cfg(not(unix))]
 fn said(_: &str) -> Result<String> {
-    bail!("gh を開けません")
+    bail!(say!("gh を開けません"))
 }
 
 #[cfg(not(unix))]
 fn stopped(_: &str) -> Result<()> {
-    bail!("gh を開けません")
+    bail!(say!("gh を開けません"))
 }
 
 static LIVE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -231,11 +233,17 @@ pub(crate) fn place(s: &Store, v: &Values) -> Result<Option<Pc>> {
     Ok(chosen.or_else(|| usual(&pcs).filter(|_| !signed)).cloned())
 }
 
+fn is_old_pc(said: &str) -> bool {
+    [Lang::Ja, Lang::En]
+        .into_iter()
+        .any(|lang| within(lang, || tell(OLD_PC) == said))
+}
+
 fn explained(output: String) -> String {
     if output.contains("failed to run git") || output.contains("unable to find git executable") {
-        format!(
-            "{}\n-R 所有者/リポジトリ を付けてください。git を使う操作は PC で実行できます。",
-            output.trim_end()
+        say!(
+            "{output}\n-R 所有者/リポジトリ を付けてください。git を使う操作は PC で実行できます。",
+            output = output.trim_end()
         )
     } else {
         output
@@ -293,17 +301,17 @@ fn run_on(pc: &Pc, args: &[String], input: &str, v: &Values) -> Result<Told> {
     on_pc().remove(&id);
     pc::settle(work::busy());
     let reply = done.map_err(|e| {
-        if e.to_string() == OLD_PC {
-            anyhow::anyhow!("PC のアプリを更新してください")
+        if is_old_pc(&e.to_string()) {
+            anyhow::anyhow!(say!("PC のアプリを更新してください"))
         } else {
             e
         }
     })?;
     let mut output = latest(reply["output"].as_str().unwrap_or_default()).to_owned();
     if output.contains("failed to run git") || output.contains("not a git repository") {
-        output = format!(
-            "{}\n-R 所有者/リポジトリ を付けてください。",
-            output.trim_end()
+        output = say!(
+            "{output}\n-R 所有者/リポジトリ を付けてください。",
+            output = output.trim_end()
         );
     }
     Ok(Told {
@@ -315,14 +323,14 @@ fn run_on(pc: &Pc, args: &[String], input: &str, v: &Values) -> Result<Told> {
 }
 
 fn account_on_pc(s: &Store, v: &Values) -> Result<Value> {
-    let pc = place(s, v)?.context(APART)?;
+    let pc = place(s, v)?.context(tell(APART))?;
     let args: Vec<String> = LOGIN.iter().map(|arg| (*arg).to_owned()).collect();
     let v = Values::from([("pcSecret".to_owned(), part(v, "pcSecret").to_owned())]);
     let told = run_on(&pc, &args, "", &v)?;
     let last = told.output.lines().last().unwrap_or_default();
     let text = match told.code {
         0 => format!("@{last}"),
-        4 => "gh にログインしていません".to_owned(),
+        4 => say!("gh にログインしていません").to_owned(),
         _ => bail!("{last}"),
     };
     Ok(json!({ "text": text }))
@@ -334,7 +342,7 @@ pub(crate) fn run(s: &Store, args: &[String], input: &str, v: &Values) -> Result
     }
     let folder = s
         .path()
-        .context("プロファイルを開いてください")?
+        .context(say!("プロファイルを開いてください"))?
         .with_extension("gh");
     fs::create_dir_all(&folder)?;
     let id = part(v, "id").to_owned();
@@ -404,14 +412,17 @@ pub(crate) fn handle(s: &Store, command: &str, v: &Values) -> Result<Value> {
             "",
             &Values::from([("id".to_owned(), part(v, "id").to_owned())]),
         )?),
-        _ => bail!("この操作はできません。アプリを更新してください"),
+        _ => bail!(say!("この操作はできません。アプリを更新してください")),
     }
 }
 
 fn signed_in(told: Told) -> Result<Value> {
     let last = told.output.lines().last().unwrap_or_default().to_owned();
-    ensure!(told.code == 0, "GitHub にサインインできません。{last}");
-    told.account.context("GitHub にサインインできません")
+    ensure!(
+        told.code == 0,
+        say!("GitHub にサインインできません。{last}", last)
+    );
+    told.account.context(say!("GitHub にサインインできません"))
 }
 
 pub(crate) fn definition() -> Value {

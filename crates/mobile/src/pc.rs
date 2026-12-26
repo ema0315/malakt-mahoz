@@ -15,6 +15,7 @@ use malakt_core::{lock, now_ms, Store};
 use malakt_link::knock::Ear;
 use malakt_link::{self as link, join, key_of, key_text, Code, Join, Keys};
 pub(crate) use malakt_screens::native::pcs::{saved, Agent, Pc, SAVED};
+use malakt_words::{mark, say, tell};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,8 +27,8 @@ use std::time::{Duration, Instant};
 const OPENING: Duration = Duration::from_secs(12);
 const STEP: Duration = Duration::from_millis(150);
 const RETURN: Duration = Duration::from_secs(600);
-const STOPPED: &str = "止めました";
-const UNSTOPPED: &str = "PC につながらないので、次につながったときに止めます";
+const STOPPED: &str = mark!("止めました");
+const UNSTOPPED: &str = mark!("PC につながらないので、次につながったときに止めます");
 const ALLOWED: [&str; 10] = [
     "open", "view", "leave", "fit", "type", "paste", "press", "scroll", "restart", "end",
 ];
@@ -157,14 +158,14 @@ fn live(id: &str) -> Result<Arc<Live>> {
     held(&LIVE)
         .get(id)
         .cloned()
-        .context("PC につながっていません")
+        .context(say!("PC につながっていません"))
 }
 
 fn joined() -> Result<Pc> {
     let asked = held(&JOINING)
         .as_mut()
         .and_then(|asked| asked.join.take())
-        .context("登録を中止しました")?;
+        .context(say!("登録を中止しました"))?;
     let code = asked.code.clone();
     let joined = asked.wait();
     held(&JOINING).take();
@@ -187,7 +188,7 @@ fn cancel() {
 fn found<'a>(pcs: &'a mut [Pc], id: &str) -> Result<&'a mut Pc> {
     pcs.iter_mut()
         .find(|pc| pc.id == id)
-        .context("この PC は登録されていません")
+        .context(say!("この PC は登録されていません"))
 }
 
 fn follow_moves(s: &mut Store) -> Result<()> {
@@ -303,7 +304,7 @@ impl Command {
             }
             Self::Rename { id, name } => {
                 let name = name.trim().to_owned();
-                ensure!(!name.is_empty(), "PC の名前を入力してください");
+                ensure!(!name.is_empty(), say!("PC の名前を入力してください"));
                 change(s, |pcs| {
                     found(pcs, &id)?.name = name;
                     Ok(())
@@ -314,7 +315,7 @@ impl Command {
                 change(s, |pcs| {
                     let before = pcs.len();
                     pcs.retain(|pc| pc.id != id);
-                    ensure!(pcs.len() < before, "この PC は登録されていません");
+                    ensure!(pcs.len() < before, say!("この PC は登録されていません"));
                     Ok(())
                 })?;
                 close(&id);
@@ -400,7 +401,7 @@ impl Now {
                     ask["do"]
                         .as_str()
                         .is_some_and(|what| ALLOWED.contains(&what)),
-                    "この操作はできません"
+                    say!("この操作はできません")
                 );
                 let said = live(&id)?.ask(ask)?;
                 Ok(if said.is_object() { said } else { json!({}) })
@@ -412,7 +413,7 @@ impl Now {
             }
             Self::Nearby { shown } => nearby(&shown),
             Self::Answer { yes } => {
-                let ear = held(&EAR).clone().context("登録を中止しました")?;
+                let ear = held(&EAR).clone().context(say!("登録を中止しました"))?;
                 ear.answer(yes)?;
                 Ok(json!({}))
             }
@@ -456,7 +457,7 @@ pub(crate) struct Caller<'a> {
 
 fn ready(caller: &Caller, going: &dyn Fn() -> bool, until: Instant) -> Result<Arc<Live>> {
     loop {
-        ensure!(going(), STOPPED);
+        ensure!(going(), tell(STOPPED));
         let live = held(&LIVE).get(&caller.pc.id).cloned();
         match live {
             Some(live) => match live.state() {
@@ -466,7 +467,7 @@ fn ready(caller: &Caller, going: &dyn Fn() -> bool, until: Instant) -> Result<Ar
             },
             None => connect(caller.pc.clone(), caller.secret)?,
         }
-        ensure!(Instant::now() < until, "PC につながっていません");
+        ensure!(Instant::now() < until, say!("PC につながっていません"));
         std::thread::sleep(STEP);
     }
 }
@@ -492,11 +493,11 @@ fn call_off(caller: &Caller, call: &str) -> anyhow::Error {
     while let Ok(live) = ready(caller, &|| true, until) {
         live.tell_stops();
         if !stops(pc).iter().any(|left| left == call) {
-            return anyhow::anyhow!(STOPPED);
+            return anyhow::anyhow!(tell(STOPPED));
         }
         std::thread::sleep(STEP);
     }
-    anyhow::anyhow!(UNSTOPPED)
+    anyhow::anyhow!(tell(UNSTOPPED))
 }
 
 pub(crate) fn tool(

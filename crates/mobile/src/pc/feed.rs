@@ -6,6 +6,7 @@ use malakt_core::edits::{self, Called};
 use malakt_core::feed::Have;
 use malakt_core::handover::PC;
 use malakt_core::Store;
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,7 +40,7 @@ static FEEDING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 fn pc_of(store: &Store) -> Result<Option<Pc>> {
     let pc = store.setting(PC)?;
-    pc.map(|pc| serde_json::from_str(&pc).context("PC の情報を読めません"))
+    pc.map(|pc| serde_json::from_str(&pc).context(say!("PC の情報を読めません")))
         .transpose()
 }
 
@@ -151,7 +152,10 @@ fn feed(
         fed.edits = said["edits"] == true;
         fed.had = Some(((link.opened, link.asked), have));
     }
-    let (_, have) = fed.had.as_mut().context("PC の同期の状態がありません")?;
+    let (_, have) = fed
+        .had
+        .as_mut()
+        .context(say!("PC の同期の状態がありません"))?;
     if fed.edits && (!known || edited) {
         take_edits(path, live, have)?;
         fed.edited = link.edited;
@@ -182,7 +186,7 @@ fn take_edits(path: &Path, live: &Live, have: &mut Have) -> Result<()> {
             ask["at"] = json!(packed.len());
             let said = live.long(ask, LONG)?;
             let piece = BASE64_STANDARD.decode(said["data"].as_str().unwrap_or_default())?;
-            ensure!(!piece.is_empty(), "PC の変更を受け取れません");
+            ensure!(!piece.is_empty(), say!("PC の変更を受け取れません"));
             packed.extend(piece);
         }
         ask = step("edits");

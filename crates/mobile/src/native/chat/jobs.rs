@@ -23,6 +23,7 @@ use malakt_core::{
     view,
 };
 use malakt_screens::native::jobs;
+use malakt_words::{say, tell};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -40,9 +41,14 @@ fn github(path: &str) -> Result<Value> {
         .header("User-Agent", "Malakt-Mobile")
         .header("Accept", "application/vnd.github+json");
     let mut response = request.call().map_err(|_| {
-        anyhow::anyhow!("GitHub に接続できません。ネットワーク、権限と利用上限を確認してください")
+        anyhow::anyhow!(say!(
+            "GitHub に接続できません。ネットワーク、権限と利用上限を確認してください"
+        ))
     })?;
-    ensure!(response.status().is_success(), "接続先を確認できません");
+    ensure!(
+        response.status().is_success(),
+        say!("接続先を確認できません")
+    );
     Ok(response
         .body_mut()
         .with_config()
@@ -70,7 +76,7 @@ fn progress(s: &Store, link: &Watched, v: &Values) -> Result<Snapshot, String> {
             for args in watch::questions(link) {
                 let told = gh::run(s, &args, "", v).map_err(|why| why.to_string())?;
                 if told.code != 0 {
-                    return Err(malakt_ai::fault("gh が失敗しました。", told.output));
+                    return Err(malakt_ai::fault(say!("gh が失敗しました。"), told.output));
                 }
                 outputs.push(told.output);
             }
@@ -79,7 +85,10 @@ fn progress(s: &Store, link: &Watched, v: &Values) -> Result<Snapshot, String> {
         Watched::Forge(link) => {
             let urls = link.watch_requests();
             if urls.is_empty() {
-                return Err(format!("{} は API を直接読めません", link.service.name()));
+                return Err(say!(
+                    "{service} は API を直接読めません",
+                    service = link.service.name()
+                ));
             }
             let bodies: Result<Vec<_>, _> = urls
                 .iter()
@@ -161,7 +170,7 @@ pub(super) fn validate(v: &Values) -> Result<()> {
             .iter()
             .all(|k| v.contains_key(*k))
             && !v["model"].trim().is_empty(),
-        "設定の AI で接続先を登録してください"
+        say!("設定の AI で接続先を登録してください")
     );
     Ok(())
 }
@@ -173,9 +182,12 @@ fn select_icon(
     v: &Values,
     model: &str,
 ) -> Result<Value> {
-    ensure!(s.workspace_prefs()?.ai_icon, "アイコンの自動選択が無効です");
+    ensure!(
+        s.workspace_prefs()?.ai_icon,
+        say!("アイコンの自動選択が無効です")
+    );
     let before = s.workspace(id)?;
-    ensure!(before.icon.is_none(), "アイコンは選択済みです");
+    ensure!(before.icon.is_none(), say!("アイコンは選択済みです"));
     let mut body = json!({"model":model,"messages":[
         {"role":"system","content":upkeep::ICON_PROMPT},
         {"role":"user","content":upkeep::icon_asked(&before.name)}
@@ -186,12 +198,12 @@ fn select_icon(
         let current = s.workspace(id)?;
         if current.name != before.name || current.icon.is_some() {
             return Err(malakt_core::Error::Invalid(
-                "ワークスペースは更新済みです".into(),
+                say!("ワークスペースは更新済みです").into(),
             ));
         }
         s.set_workspace_icon(id, Some(icon), current.color.as_deref())
     })?;
-    Ok(json!({"changed":true,"message":"アイコンを設定しました"}))
+    Ok(json!({"changed":true,"message":say!("アイコンを設定しました")}))
 }
 
 const CONNECTION: [&str; 7] = [
@@ -227,7 +239,7 @@ fn uses_agent(v: &Values) -> Result<bool> {
 }
 
 fn daily(s: &mut Store, now: &str, mut v: Values, reach: &dyn Reach) -> Result<Value> {
-    let (day, time) = now.split_once(' ').context("時刻を取得できません")?;
+    let (day, time) = now.split_once(' ').context(say!("時刻を取得できません"))?;
     let begun =
         lock::write_while_unlocked(s, |s| s.begin_check_in(day, time, now_ms(), |_, _| true))?;
     let Some(bot) = begun else {
@@ -237,7 +249,7 @@ fn daily(s: &mut Store, now: &str, mut v: Values, reach: &dyn Reach) -> Result<V
     s.end_check_in(&bot.id, day, answered.is_ok())?;
     let chat = answered?;
     let title = check_in_notice(&bot.name, false);
-    let id = chat["id"].as_str().context("会話を取得できません")?;
+    let id = chat["id"].as_str().context(say!("会話を取得できません"))?;
     let said = chat["history"]
         .as_array()
         .and_then(|h| h.last())
@@ -255,7 +267,7 @@ fn check_in(s: &mut Store, bot: &str, v: &mut Values, reach: &dyn Reach) -> Resu
     v.remove("bots");
     validate(v)?;
     let mut draft = open(s, bot, None, None, None)?;
-    draft["shown"] = json!(CHECK_IN_TITLE);
+    draft["shown"] = json!(tell(CHECK_IN_TITLE));
     v.insert("pc".into(), String::new());
     v.insert(answer::READS.into(), "true".into());
     answer::alone(s, draft, v, check_in_message(), None, reach)
@@ -345,8 +357,10 @@ fn pr_times(
     }
     ensure!(
         wrong.is_empty(),
-        "GitHub の PR の時刻を読めませんでした: {}",
-        wrong.join(" / ")
+        say!(
+            "GitHub の PR の時刻を読めませんでした: {urls}",
+            urls = wrong.join(" / ")
+        )
     );
     Ok(json!({ "changed": changed }))
 }
@@ -371,13 +385,13 @@ impl Drop for Checking {
 }
 
 pub(super) fn check_now(s: &Store, v: &Values) -> Result<Value> {
-    ensure!(
-        crate::native::watch(s)?.enabled,
-        malakt_words::tell(watched::OFF)
-    );
-    ensure!(gh::connected(s, v)?, gh::APART);
-    let path = s.path().context("プロファイルを開いてください")?.to_owned();
-    let checking = Checking::begin().context(malakt_words::tell(watched::BUSY))?;
+    ensure!(crate::native::watch(s)?.enabled, tell(watched::OFF));
+    ensure!(gh::connected(s, v)?, tell(gh::APART));
+    let path = s
+        .path()
+        .context(say!("プロファイルを開いてください"))?
+        .to_owned();
+    let checking = Checking::begin().context(tell(watched::BUSY))?;
     let v = alone_values(v);
     std::thread::spawn(move || {
         let _checking = checking;
@@ -402,7 +416,7 @@ fn alone_values(v: &Values) -> Values {
 }
 
 fn watch_links(s: &mut Store, v: &Values) -> Result<Value> {
-    ensure!(gh::connected(s, v)?, gh::APART);
+    ensure!(gh::connected(s, v)?, tell(gh::APART));
     let bot = s.main_ai_bot()?;
     let mut own = v.clone();
     as_bot(&mut own, &bot.id)?;
@@ -437,7 +451,9 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
         }
         "icon" => {
             validate(&v)?;
-            let id = v.get("id").context("ワークスペースを指定してください")?;
+            let id = v
+                .get("id")
+                .context(say!("ワークスペースを指定してください"))?;
             let model = s
                 .setting("mobile.ai.coordinator")?
                 .filter(|m| !m.is_empty())
@@ -476,7 +492,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             let message = message.to_owned();
             alone(s, draft, &v, message, &agent)?;
             Ok(
-                json!({"changed":true,"message":format!("「{}」を実行しました。bot で会話を確認できます",r.name)}),
+                json!({"changed":true,"message":say!("「{name}」を実行しました。bot で会話を確認できます", name = r.name)}),
             )
         }
         "repeat" => runs::repeat(s, |s, said| {
@@ -492,7 +508,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             let read = |s: &Store, url: &str| {
                 let args = parse_link(url)
                     .and_then(|link| pr::pr_times_args(&link))
-                    .context("PR のリンクとして読めません")?;
+                    .context(say!("PR のリンクとして読めません"))?;
                 let told = gh::run(s, &args, "", &v)?;
                 ensure!(told.code == 0, "{}", told.output.trim());
                 pr::parse_pr_times(&told.output).map_err(|why| anyhow!(why))
@@ -504,11 +520,11 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             let data = github(&format!("repos/{repo}/releases?per_page=5"))?;
             let tag = data[0]["tag_name"]
                 .as_str()
-                .context("公開されたリリースはありません")?;
+                .context(say!("公開されたリリースはありません"))?;
             let previous = s.setting("mobile.release")?;
             s.set_setting("mobile.release", Some(tag))?;
             Ok(
-                json!({"tag":tag,"message":format!("最新の公開版　{tag}"),"changed":previous.as_deref()!=Some(tag)}),
+                json!({"tag":tag,"message":say!("最新の公開版　{tag}", tag),"changed":previous.as_deref()!=Some(tag)}),
             )
         }
         "watch" => match Checking::begin() {
@@ -520,7 +536,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             s.set_setting("mobile.update", on.then_some("1"))?;
             Ok(jobs(s)?)
         }
-        _ => bail!("この操作はできません。アプリを更新してください"),
+        _ => bail!(say!("この操作はできません。アプリを更新してください")),
     }
 }
 
