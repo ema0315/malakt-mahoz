@@ -643,7 +643,7 @@ fn source_of(key: &KeyState) -> Option<Source> {
 }
 
 fn shell_line(shell: &AgentShell, talk: &WeakEntity<Session>, cx: &App) -> impl IntoElement {
-    let label = format!("{SHELL_LABEL} {}", shell.label);
+    let label = format!("{} {}", malakt_words::tell(SHELL_LABEL), shell.label);
     let (talk, chosen) = (talk.clone(), shell.profile.clone());
     let menu = button("ai-context-shell-pick")
         .outline()
@@ -663,7 +663,7 @@ fn shell_line(shell: &AgentShell, talk: &WeakEntity<Session>, cx: &App) -> impl 
             }
             menu
         });
-    line(SHELL_LABEL, menu, cx)
+    line(malakt_words::tell(SHELL_LABEL), menu, cx)
         .id("ai-context-shell")
         .aria_label(label)
         .test_support()
@@ -676,7 +676,7 @@ fn context_pill(
     cx: &App,
 ) -> AnyElement {
     let text = context.text();
-    let label = format!("{CONTEXT_LABEL} {text}");
+    let label = format!("{} {text}", malakt_words::tell(CONTEXT_LABEL));
     gpui_kit::component::popover::Popover::new("ai-context-menu")
         .anchor(Anchor::BottomLeft)
         .p_0()
@@ -738,7 +738,15 @@ fn context_gauge(context: &ContextSize, cx: &App) -> Div {
         .flex()
         .flex_col()
         .gap_2()
-        .child(priced("ai-usage-context", CONTEXT_LABEL, text, cx).test_support())
+        .child(
+            priced(
+                "ai-usage-context",
+                malakt_words::tell(CONTEXT_LABEL),
+                text,
+                cx,
+            )
+            .test_support(),
+        )
         .child(
             div()
                 .id("ai-context-bar")
@@ -1046,7 +1054,10 @@ fn tip(billing: Billing, context: Option<ContextSize>, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let mut lines = tip_lines(billing, shared(cx).read(cx));
     if let Some(context) = context {
-        lines.push((format!("{CONTEXT_LABEL} {}", context.text()), None));
+        lines.push((
+            format!("{} {}", malakt_words::tell(CONTEXT_LABEL), context.text()),
+            None,
+        ));
     }
     div()
         .id("ai-usage-tip")

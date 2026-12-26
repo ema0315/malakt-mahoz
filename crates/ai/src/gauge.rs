@@ -216,7 +216,7 @@ pub fn reset_label(at: i64, now: i64) -> String {
 fn month_name(day: chrono::NaiveDate) -> String {
     match malakt_words::lang() {
         Lang::Ja => day.month().to_string(),
-        Lang::En => day.format("%B").to_string(),
+        Lang::En => day.format("%b").to_string(),
     }
 }
 
@@ -758,7 +758,7 @@ mod tests {
         assert_eq!(month_name(day), "12");
         assert_eq!(left_text(64.), "残り 36%");
         malakt_words::within(Lang::En, || {
-            assert_eq!(month_name(day), "December");
+            assert_eq!(month_name(day), "Dec");
             assert_eq!(left_text(64.), "36% left");
             assert_eq!(part_label(Part::Talk), "Chat");
         });
