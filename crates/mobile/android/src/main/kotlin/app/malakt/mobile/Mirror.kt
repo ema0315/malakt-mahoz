@@ -165,7 +165,7 @@ fun SpaceMark(m: Mobile, space: JSONObject) {
     val tie = m.tie(space) ?: return
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Box(
-        Modifier.size(TOUCH).keep { bounds = it }.press("space-sync:${space.text("id")}", tie.told, active = C.pressed, corner = Round.md, hold = { m.layers.tip(tie.told, bounds) }) {
+        Modifier.size(TOUCH).keep { bounds = it }.press("space-sync:${space.text("id")}", tie.told, active = C.pressed, corner = Round.md, hold = { m.layers.tip(tie.told, bounds) }, more = "") {
             m.layers.tip(tie.told, bounds)
             if (m.edits && tie.account.isNotEmpty()) m.accounts.sync(tie.account)
         },

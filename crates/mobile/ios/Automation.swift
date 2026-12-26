@@ -228,7 +228,7 @@ struct Folding<Head: View, Trail: View, Inside: View>: View {
             }
             .padding(.horizontal, s(3)).padding(.vertical, s(0.5))
             .frame(minHeight: u(36))
-            .press(tag, active: C.muted) {
+            .press(tag, active: C.muted, state: .folds(open)) {
                 dismissKeyboard()
                 withAnimation(quint(0.2)) { turn() }
             }

@@ -70,7 +70,7 @@ fun Orb(icon: String, tip: String, fill: Color = C.secondary, line: Color? = C.b
     val layers = LocalLayers.current
     Box(
         Modifier.size(ORB).keep { bounds = it }
-            .press(tag, tip, enabled, if (enabled) fill else fill.copy(alpha = fill.alpha * .15f), C.pressed, 99.dp, { layers.tip(tip, bounds) }) { place(bounds); run() }
+            .press(tag, tip, enabled, if (enabled) fill else fill.copy(alpha = fill.alpha * .15f), C.pressed, 99.dp, { layers.tip(tip, bounds) }, "") { place(bounds); run() }
             .then(line?.let { Modifier.border(1.dp, it, CircleShape) } ?: Modifier),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, size = grip(rem(.875f)), tint = if (enabled) tint else faint) }
@@ -462,7 +462,7 @@ internal fun Run(m: Mobile, row: JSONObject, small: Boolean) {
     val size = if (small) Size.XS else Size.SM
     var open by remember(id) { mutableStateOf(false) }
     Line(Modifier.fillMaxWidth().heightIn(min = if (small) s(7) else s(10)).padding(horizontal = s(2), vertical = s(1))) {
-        Line(Modifier.weight(1f).tap(tag = "run:$id") { open = !open }) {
+        Line(Modifier.weight(1f).folds(open).tap(tag = "run:$id") { open = !open }) {
             Icon(if (failed) "circle-x" else "circle-check", size = if (small) s(3.5f) else s(4), tint = if (failed) C.danger else C.success)
             Column(Modifier.weight(1f)) {
                 Txt(row.text("title"), size = size, lines = 1)
@@ -684,7 +684,7 @@ private fun Reacted(chip: JSONObject, run: () -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
         Modifier.keep { bounds = it }.heightIn(min = u(28))
-            .press("reaction:${chip.text("emoji")}", "${chip.text("emoji")} $who", base = if (mine) C.primary.copy(alpha = .14f).compositeOver(C.background) else C.secondary, active = C.pressed, corner = 99.dp, hold = { layers.tip(who, bounds) }, run = run)
+            .press("reaction:${chip.text("emoji")}", "${chip.text("emoji")} $who", base = if (mine) C.primary.copy(alpha = .14f).compositeOver(C.background) else C.secondary, active = C.pressed, corner = 99.dp, hold = { layers.tip(who, bounds) }, more = "", run = run)
             .edge(1.dp, if (mine) C.primary else C.border, CircleShape).padding(horizontal = s(2)),
         Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {
@@ -731,7 +731,7 @@ private fun Tools(talk: Talk, row: JSONObject) {
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md)) {
             Row(
-                Modifier.fillMaxWidth().press("tools:$at", active = C.accent) { if (open) talk.opened.remove(at) else talk.opened.add(at) }.padding(horizontal = s(2), vertical = s(1)),
+                Modifier.fillMaxWidth().folds(open).press("tools:$at", active = C.accent) { if (open) talk.opened.remove(at) else talk.opened.add(at) }.padding(horizontal = s(2), vertical = s(1)),
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
             ) {
                 Icon(if (open) "chevron-down" else "chevron-right", size = s(3), tint = C.mutedText)

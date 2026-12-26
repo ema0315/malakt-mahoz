@@ -529,7 +529,7 @@ struct Dock: View {
     private var side: some View {
         let tip = m.addsBot(window) ? tr("bot を追加") : tr("新しいタスク")
         return Icon(m.sorting ? "check" : "plus", size: rem(1.4) * Look.dock, tint: C.primaryText).frame(width: Dock.height, height: Dock.height)
-            .press(m.sorting ? "dock-done" : "fab", label: m.sorting ? tr("完了") : tip, active: C.primaryPressed, corner: Dock.height / 2, hold: { if !m.sorting { m.layers.tip(tip, $0) } }) {
+            .press(m.sorting ? "dock-done" : "fab", label: m.sorting ? tr("完了") : tip, active: C.primaryPressed, corner: Dock.height / 2, more: "", hold: { if !m.sorting { m.layers.tip(tip, $0) } }) {
                 if m.sorting { m.endSorting() } else { m.add(window) }
             }
             .pane(Dock.height / 2, tint: C.primaryFill, inset: false)

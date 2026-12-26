@@ -783,7 +783,7 @@ struct ClockFace: View {
                     else { Circle().strokeBorder(C.border, lineWidth: 1).frame(width: u(7), height: u(7)) }
                 }
             }
-            .tap("rounds", label: tr("{done} / {all} 回　{worked}", ["done": rounds.done, "all": rounds.all, "worked": rounds.worked]), hold: { layers?.tip(rounds.worked, $0) }, at: { layers?.tip(rounds.worked, $0) })
+            .tap("rounds", label: tr("{done} / {all} 回　{worked}", ["done": rounds.done, "all": rounds.all, "worked": rounds.worked]), more: "", hold: { layers?.tip(rounds.worked, $0) }, at: { layers?.tip(rounds.worked, $0) })
         }
     }
 

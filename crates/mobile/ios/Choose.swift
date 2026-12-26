@@ -658,7 +658,7 @@ private struct Excepted: View {
         }
         .padding(.leading, u(12) + u(16) * CGFloat(choice.int("depth"))).padding(.trailing, s(3))
         .frame(minHeight: u(36))
-        .press("except:\(choice.selfID)", active: C.accent, corner: Round.md, on: choice.flag("on"), run: run)
+        .press("except:\(choice.selfID)", active: C.accent, corner: Round.md, on: choice.flag("on"), state: .flips(choice.flag("on")), run: run)
     }
 }
 

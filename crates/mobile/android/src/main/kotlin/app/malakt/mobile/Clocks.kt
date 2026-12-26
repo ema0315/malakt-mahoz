@@ -647,7 +647,7 @@ fun ClockFace(
         val tell = { layers.tip(rounds.worked, bounds) }
         Row(
             Modifier.onGloballyPositioned { bounds = it.boundsInRoot() }
-                .tap(tag = "rounds", label = tr("{done} / {all} 回　{worked}", "done" to rounds.done, "all" to rounds.all, "worked" to rounds.worked), hold = tell, run = tell),
+                .tap(tag = "rounds", label = tr("{done} / {all} 回　{worked}", "done" to rounds.done, "all" to rounds.all, "worked" to rounds.worked), hold = tell, more = "", run = tell),
             Arrangement.spacedBy(s(1)),
         ) {
             repeat(rounds.all) { at ->

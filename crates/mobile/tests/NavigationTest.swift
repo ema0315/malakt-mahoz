@@ -1540,6 +1540,8 @@ private let turnLimit = 120
         try await m.load()
         check(abs(Look.rem / size - 1.2) < 0.01, "text zoom")
         phoneLetters()
+        check([Told.flips(true), .flips(false), .folds(true), .folds(false)].map(\.words) == [tr("オン"), tr("オフ"), tr("開いている"), tr("閉じている")], "states read aloud")
+        check(Told.flips(false).flips && !Told.folds(true).flips, "only switches are read as switches")
     }
 
     private func phoneLetters() {

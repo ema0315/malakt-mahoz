@@ -9,16 +9,16 @@ struct HomePage: View {
             Scroll(fill: true) {
                 VStack(alignment: .leading, spacing: s(3)) {
                     HStack(spacing: s(3)) {
-                        Txt(tr("期限が近いタスク", of: "home"), size: Size.LG, bold: true, lines: 1).wide()
+                        Txt(tr("期限が近いタスク", of: "home"), size: Size.LG, bold: true, lines: 1).wide().accessibilityAddTraits(.isHeader)
                         HStack(spacing: s(2)) {
                             Tick(window.mine)
                             Txt(tr("自分の担当だけ"), lines: 1)
                         }
                         .frame(minHeight: 32)
-                        .press("due-mine", corner: Round.md, on: window.mine) { window.mine.toggle() }
+                        .press("due-mine", corner: Round.md, on: window.mine, state: .flips(window.mine)) { window.mine.toggle() }
                     }
                     due(home)
-                    Txt(tr("ワークスペース", of: "page"), size: Size.LG, bold: true).padding(.top, s(6))
+                    Txt(tr("ワークスペース", of: "page"), size: Size.LG, bold: true).accessibilityAddTraits(.isHeader).padding(.top, s(6))
                     ForEach(home.rows("spaces"), id: \.selfID) { space in
                         SpaceCard(space: space) { window.go(Place("list", space.selfID)) }
                     }

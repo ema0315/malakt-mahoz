@@ -219,7 +219,7 @@ fun Folding(
     ) {
         Shared(
             s(1), roomy(u(60)),
-            Modifier.fillMaxWidth().press(tag, active = C.muted) {
+            Modifier.fillMaxWidth().folds(open).press(tag, active = C.muted) {
                 blur.clearFocus()
                 turn()
             }.heightIn(min = u(36)).padding(horizontal = s(3), vertical = s(.5f)),

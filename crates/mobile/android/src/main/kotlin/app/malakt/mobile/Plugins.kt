@@ -194,7 +194,7 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
         if (row.text("changed").isNotEmpty()) {
             var bounds by remember { mutableStateOf(Rect.Zero) }
             val tell = { m.layers.tip(row.text("changed"), bounds) }
-            Txt(tr("変更あり"), Modifier.keep { bounds = it }.tap(tag = "plugin-changed:$id", hold = tell, run = tell), Size.SM, C.danger, lines = 1)
+            Txt(tr("変更あり"), Modifier.keep { bounds = it }.tap(tag = "plugin-changed:$id", hold = tell, more = "", run = tell), Size.SM, C.danger, lines = 1)
         }
     }) {
         Line(gap = s(2)) {

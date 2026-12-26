@@ -173,7 +173,7 @@ private fun DayCell(day: JSONObject, first: Boolean, last: Boolean, modifier: Mo
     Box(modifier.clip(RoundedCornerShape(left, right, right, left)).background(band).padding(1.dp)) {
         Box(
             Modifier.fillMaxWidth().heightIn(min = s(8)).alpha(if (day.optBoolean("out") && !on) .45f else 1f)
-                .press("day:${day.text("value").take(10)}", base = if (on) C.primary else Color.Transparent, active = C.pressed, corner = Round.md, run = run)
+                .press("day:${day.text("value").take(10)}", day.text("value").take(10), base = if (on) C.primary else Color.Transparent, active = C.pressed, corner = Round.md, run = run)
                 .then(
                     if (day.optBoolean("today")) Modifier.border(2.dp, if (on) C.primaryText.copy(alpha = .8f) else C.foreground.copy(alpha = .6f), RoundedCornerShape(Round.md))
                     else Modifier,

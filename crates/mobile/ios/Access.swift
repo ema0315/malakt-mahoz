@@ -221,7 +221,7 @@ private struct KeyDetail: View {
             }
             .padding(.horizontal, s(2))
             .frame(minHeight: u(26))
-            .press("key-name", label: key.text("name"), active: C.muted, corner: Round.md, hold: { m.layers.tip(tr("名前を変更"), $0) }) {
+            .press("key-name", label: key.text("name"), active: C.muted, corner: Round.md, more: "", hold: { m.layers.tip(tr("名前を変更"), $0) }) {
                 access.wording = nil
                 access.naming = true
             }

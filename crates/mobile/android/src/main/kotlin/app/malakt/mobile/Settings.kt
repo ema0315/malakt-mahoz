@@ -243,13 +243,13 @@ private fun Mobile.pagesOf(shown: JSONObject, seat: Seat, caught: Boolean): List
 private fun slots(m: Mobile, seat: Seat, pages: List<Page>, about: String, close: () -> Unit, titled: Boolean = true): List<Slot> = buildList {
     pages.forEachIndexed { index, page ->
         if (titled) add(Slot("page:${page.id}", index) {
-            Txt(page.name, Modifier.padding(start = s(1), end = s(1), bottom = s(4)), Size.XL)
+            Txt(page.name, Modifier.padding(start = s(1), end = s(1), bottom = s(4)).heads(), Size.XL)
         })
         for ((id, name, icon, rows) in page.groups) {
             if (page.groups.size > 1 || name != page.name) add(Slot("section:$id", index) {
                 Row(Modifier.padding(horizontal = s(1)).padding(bottom = s(3)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
                     Icon(icon, size = rem(.875f), tint = C.mutedText)
-                    Quiet(name, size = Size.BASE, lines = 1)
+                    Quiet(name, Modifier.heads(), Size.BASE, lines = 1)
                 }
             })
             val unfolds = rows.any { it.text("look") in unfolding }
