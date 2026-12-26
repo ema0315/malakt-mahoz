@@ -99,6 +99,7 @@ jobs:
           arch: x86_64
           profile: pixel_5
           disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -ReadColorBufferDma
           pre-emulator-launch-script: |
             sed -i -E '/^hw\.lcd\.(width|height|density) *=/d' ~/.android/avd/test.avd/config.ini
             printf 'hw.lcd.width=540\nhw.lcd.height=1170\nhw.lcd.density=220\n' >> ~/.android/avd/test.avd/config.ini
