@@ -6685,7 +6685,7 @@ impl Session {
             };
             let queued = Queued {
                 seq: 0,
-                text: CHECK_IN_PROMPT.to_owned(),
+                text: pulse::check_in_message(),
                 place: self.place.clone(),
                 attached: Vec::new(),
                 attached_workspaces: Vec::new(),

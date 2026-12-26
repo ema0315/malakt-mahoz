@@ -1,0 +1,7 @@
+crates/core/src/palette.rs	正しい色
+crates/core/src/palette.rs	同梱の配色は正しい JSON
+crates/core/src/palette.rs	同梱の配色にある色
+crates/core/src/palette.rs	colors がある
+crates/core/src/store.rs	文字列だけの構造体
+crates/core/src/themes.rs	正しい色
+crates/core/src/prefs.rs	issue とプルリクエストの進展を、関連するタスクにコメントで要約してください。誰が何をしたか（自分のレビューやコメントと、ほかの人の返信・レビュー・コミット）、決まったこと、次にすることを短く書いてください。未完了のタスクで、issue がクローズされていたりプルリクエストがマージされていたりしたら、タスクを完了にしてください。

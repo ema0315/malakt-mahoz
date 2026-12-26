@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashSet;
 
 use crate::model::*;
@@ -17,9 +18,9 @@ impl ListMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            ListMode::Add => "追加",
-            ListMode::Remove => "外す",
-            ListMode::Set => "置き換え",
+            ListMode::Add => say!("追加"),
+            ListMode::Remove => say!("外す"),
+            ListMode::Set => say!("置き換え"),
         }
     }
 }

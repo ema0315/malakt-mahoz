@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -82,7 +83,7 @@ fn under(dir: &Path, name: &str) -> Result<PathBuf, String> {
             (Some(std::path::Component::Normal(_)), None)
         );
         if !plain {
-            return Err(format!("{name} は、ファイルに書き出せない名前です"));
+            return Err(say!("{name} は、ファイルに書き出せない名前です", name));
         }
         path.push(part);
     }
@@ -119,11 +120,19 @@ fn placed(path: &Path, more: Value) -> Value {
 }
 
 fn unwritable(path: &Path, error: std::io::Error) -> String {
-    format!("{} に書き出せませんでした: {error}", path.display())
+    say!(
+        "{path} に書き出せませんでした: {error}",
+        path = path.display(),
+        error
+    )
 }
 
 fn unremovable(path: &Path, error: std::io::Error) -> String {
-    format!("{} を消せませんでした: {error}", path.display())
+    say!(
+        "{path} を消せませんでした: {error}",
+        path = path.display(),
+        error
+    )
 }
 
 fn record_path(dir: &Path) -> PathBuf {
@@ -190,7 +199,10 @@ fn keep_private(root: &Path) -> Result<(), String> {
         .map_err(|e| unwritable(root, e))?;
     let meta = std::fs::symlink_metadata(root).map_err(|e| unwritable(root, e))?;
     if !meta.file_type().is_dir() {
-        return Err(format!("{} はフォルダーではありません", root.display()));
+        return Err(say!(
+            "{path} はフォルダーではありません",
+            path = root.display()
+        ));
     }
     if meta.permissions().mode() & 0o077 != 0 {
         std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))
@@ -727,7 +739,11 @@ pub fn remove(dir: &Path) -> Result<Value, String> {
 }
 
 fn unreadable(path: &Path, error: impl std::fmt::Display) -> String {
-    format!("{} を読めませんでした: {error}", path.display())
+    say!(
+        "{path} を読めませんでした: {e}",
+        path = path.display(),
+        e = error
+    )
 }
 
 fn every_file_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
@@ -738,7 +754,10 @@ fn every_file_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
             let path = entry.map_err(|e| unreadable(&dir, e))?.path();
             let kind = std::fs::symlink_metadata(&path).map_err(|e| unreadable(&path, e))?;
             if kind.file_type().is_symlink() {
-                return Err(format!("リンクは取り込めません: {}", path.display()));
+                return Err(say!(
+                    "リンクは取り込めません: {path}",
+                    path = path.display()
+                ));
             }
             match kind.is_dir() {
                 true => dirs.push(path),
@@ -754,7 +773,7 @@ fn edit(dir: &Path, wrote: &Record, id: &str) -> Result<Edit, String> {
     let page = wrote
         .artifacts
         .get(id)
-        .ok_or_else(|| format!("アーティファクト {id} は、この会話で書き出していません"))?;
+        .ok_or_else(|| say!("アーティファクト {id} は、この会話で書き出していません", id))?;
     let home = under(&dir.join(ARTIFACTS), id)?;
     let inside = format!("{ARTIFACTS}/{id}/");
     let mut found = Edit {
@@ -769,12 +788,12 @@ fn edit(dir: &Path, wrote: &Record, id: &str) -> Result<Edit, String> {
         let clean = name == page.index
             || malakt_core::artifact::clean_path(&name).is_ok_and(|clean| clean == name);
         if !clean || path.to_str().is_none() {
-            return Err(format!(
-                "この名前のファイルは取り込めません: {}",
-                path.display()
+            return Err(say!(
+                "この名前のファイルは取り込めません: {path}",
+                path = path.display()
             ));
         }
-        let now = stamp(&path).ok_or_else(|| unreadable(&path, "更新時刻"))?;
+        let now = stamp(&path).ok_or_else(|| unreadable(&path, say!("更新時刻")))?;
         let same = wrote.files.get(&format!("{inside}{name}")) == Some(&now);
         if !same {
             let bytes = std::fs::read(&path).map_err(|e| unreadable(&path, e))?;
@@ -919,22 +938,22 @@ pub fn settle(dir: &Path, edits: &[Edit], applied: &Value) -> Result<(), String>
 
 pub fn import_summary(args: &Value) -> String {
     match ids(args, ARTIFACTS).len() {
-        0 => "CLI の変更をアーティファクトに取り込む".into(),
-        count => format!("CLI の変更をアーティファクトに取り込む: {count} 件"),
+        0 => say!("CLI の変更をアーティファクトに取り込む").into(),
+        count => say!("CLI の変更をアーティファクトに取り込む: {count} 件", count),
     }
 }
 
 pub fn summary(args: &Value) -> String {
     match action(args) {
-        Ok(Action::List) => "書き出したファイルの一覧を取得".into(),
-        Ok(Action::Remove) => "書き出したファイルを消す".into(),
+        Ok(Action::List) => say!("書き出したファイルの一覧を取得").into(),
+        Ok(Action::Remove) => say!("書き出したファイルを消す").into(),
         _ => {
             let count = [ARTIFACTS, TASKS, ATTACHMENTS, TEXTS]
                 .iter()
                 .map(|key| args.get(*key).and_then(Value::as_array).map_or(0, Vec::len))
                 .sum::<usize>()
                 + args.get(INPUTS).and_then(Value::as_u64).unwrap_or(0) as usize;
-            format!("ファイルに書き出す: {count} 件")
+            say!("ファイルに書き出す: {count} 件", count)
         }
     }
 }

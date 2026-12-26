@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde_json::Value;
 
 #[cfg(feature = "desktop")]
@@ -95,17 +96,20 @@ impl Link {
         let mut values = Vec::new();
         for output in outputs {
             let value: Value = serde_json::from_str(output.trim()).map_err(|e| {
-                format!(
-                    "{} の返事を JSON として読めませんでした: {e}",
-                    self.service.name()
+                say!(
+                    "{service} の返事を JSON として読めませんでした: {e}",
+                    service = self.service.name(),
+                    e
                 )
             })?;
             values.push(value);
         }
-        let main = values
-            .first()
-            .filter(|v| v.is_object())
-            .ok_or_else(|| format!("{} の返事に中身がありませんでした", self.service.name()))?;
+        let main = values.first().filter(|v| v.is_object()).ok_or_else(|| {
+            say!(
+                "{service} の返事に中身がありませんでした",
+                service = self.service.name()
+            )
+        })?;
         let extra = values.get(1).unwrap_or(&Value::Null);
         let pull = matches!(self.kind, Kind::Pull(_));
         let (title, state, mut events) = match self.service {
@@ -115,7 +119,7 @@ impl Link {
             Service::BitbucketServer => bitbucket_server(main, extra),
             Service::Azure if pull => azure_pull(main, extra),
             Service::Azure => azure_work_item(main),
-            Service::Svn => return Err("Subversion のリンクは定期チェックで見ません".into()),
+            Service::Svn => return Err(say!("Subversion のリンクは定期チェックで見ません").into()),
         };
         events.retain(|e| !e.at.is_empty());
         events.sort_by(|a, b| a.at.cmp(&b.at));

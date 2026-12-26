@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::io::{Read, Seek, Write};
 use std::path::Path;
 
@@ -120,18 +121,18 @@ impl Data {
     }
 
     fn validate(&self) -> Result<()> {
-        let bad = |what: &str| Err(Error::Invalid(format!("{what}が正しくありません")));
+        let bad = |what: &str| Err(Error::Invalid(say!("{what}が正しくありません", what)));
         if self.workspaces.iter().any(|w| {
             w.name.is_empty() || w.id.is_empty() || !w.date.as_deref().is_none_or(is_valid_date)
         }) {
-            return bad("ワークスペース");
+            return bad(say!("ワークスペース"; "in"));
         }
         if self
             .people
             .iter()
             .any(|p| p.name.is_empty() || p.id.is_empty())
         {
-            return bad("担当者");
+            return bad(say!("担当者"; "in"));
         }
         for t in &self.tasks {
             let due_ok = t.due.as_deref().is_none_or(is_valid_when);
@@ -144,7 +145,7 @@ impl Data {
                 || !start_ok
                 || t.parent_id.as_deref() == Some(t.id.as_str())
             {
-                return bad("タスク");
+                return bad(say!("タスク"; "in"));
             }
         }
         if let Some(r) = self.ai_skills.iter().find(|r| {
@@ -152,9 +153,9 @@ impl Data {
                 .as_ref()
                 .is_some_and(|w| !self.workspaces.iter().any(|x| &x.id == w))
         }) {
-            return Err(Error::Invalid(format!(
-                "スキル「{}」のワークスペースがありません",
-                r.name
+            return Err(Error::Invalid(say!(
+                "スキル「{name}」のワークスペースがありません",
+                name = r.name
             )));
         }
         if let Some(r) = self
@@ -162,9 +163,9 @@ impl Data {
             .iter()
             .find(|r| !self.tasks.iter().any(|t| t.id == r.task_id))
         {
-            return Err(Error::Invalid(format!(
-                "繰り返しの、タスク {} がありません",
-                r.task_id
+            return Err(Error::Invalid(say!(
+                "繰り返しの、タスク {id} がありません",
+                id = r.task_id
             )));
         }
         if let Some(s) = self.schedules.iter().find(|s| {
@@ -172,9 +173,9 @@ impl Data {
                 .as_ref()
                 .is_some_and(|w| !self.workspaces.iter().any(|x| &x.id == w))
         }) {
-            return Err(Error::Invalid(format!(
-                "定時タスク「{}」のワークスペースがありません",
-                s.title
+            return Err(Error::Invalid(say!(
+                "定時タスク「{title}」のワークスペースがありません",
+                title = s.title
             )));
         }
         if let Some(r) = self.routines.iter().find(|r| {
@@ -182,9 +183,9 @@ impl Data {
                 .as_ref()
                 .is_some_and(|w| !self.workspaces.iter().any(|x| &x.id == w))
         }) {
-            return Err(Error::Invalid(format!(
-                "ルーティン「{}」のワークスペースがありません",
-                r.name
+            return Err(Error::Invalid(say!(
+                "ルーティン「{name}」のワークスペースがありません",
+                name = r.name
             )));
         }
         if let Some(r) = self
@@ -192,9 +193,9 @@ impl Data {
             .iter()
             .find(|r| !self.ai_bots.iter().any(|b| b.id == r.bot_id))
         {
-            return Err(Error::Invalid(format!(
-                "ルーティン「{}」の bot がありません",
-                r.name
+            return Err(Error::Invalid(say!(
+                "ルーティン「{name}」の bot がありません",
+                name = r.name
             )));
         }
         if let Some(a) = self
@@ -202,9 +203,9 @@ impl Data {
             .iter()
             .find(|a| !self.tasks.iter().any(|t| t.id == a.task_id))
         {
-            return Err(Error::Invalid(format!(
-                "期限の通知の設定の、タスク {} がありません",
-                a.task_id
+            return Err(Error::Invalid(say!(
+                "期限の通知の設定の、タスク {id} がありません",
+                id = a.task_id
             )));
         }
         let bad_file = |id: &str, size: u64, hash: &str| {
@@ -218,23 +219,23 @@ impl Data {
             .iter()
             .any(|a| bad_file(&a.id, a.size, &a.hash))
         {
-            return bad("添付");
+            return bad(say!("添付"; "in"));
         }
         if self
             .schedule_files
             .iter()
             .any(|f| bad_file(&f.id, f.size, &f.hash))
         {
-            return bad("定時タスクの添付");
+            return bad(say!("定時タスクの添付"; "in"));
         }
         if let Some(a) = self.artifacts.iter().find(|a| {
             a.task_id
                 .as_ref()
                 .is_some_and(|t| !self.tasks.iter().any(|x| &x.id == t))
         }) {
-            return Err(Error::Invalid(format!(
-                "アーティファクト「{}」のタスクがありません",
-                a.title
+            return Err(Error::Invalid(say!(
+                "アーティファクト「{title}」のタスクがありません",
+                title = a.title
             )));
         }
         if let Some(f) = self
@@ -242,9 +243,9 @@ impl Data {
             .iter()
             .find(|f| !self.artifacts.iter().any(|a| a.id == f.artifact_id))
         {
-            return Err(Error::Invalid(format!(
-                "アーティファクトのファイル {} のアーティファクトがありません",
-                f.path
+            return Err(Error::Invalid(say!(
+                "アーティファクトのファイル {path} のアーティファクトがありません",
+                path = f.path
             )));
         }
         if let Some(v) = self
@@ -252,9 +253,9 @@ impl Data {
             .iter()
             .find(|v| !self.artifacts.iter().any(|a| a.id == v.artifact_id))
         {
-            return Err(Error::Invalid(format!(
-                "アーティファクトの版「{}」のアーティファクトがありません",
-                v.title
+            return Err(Error::Invalid(say!(
+                "アーティファクトの版「{title}」のアーティファクトがありません",
+                title = v.title
             )));
         }
         if let Some(v) = self.artifact_versions.iter().find(|v| {
@@ -267,9 +268,10 @@ impl Data {
                         .any(|o| o.artifact_id == v.artifact_id && &o.hash == hash)
                 })
         }) {
-            return Err(Error::Invalid(format!(
-                "アーティファクト「{}」の版 {} の中身がありません",
-                v.title, v.n
+            return Err(Error::Invalid(say!(
+                "アーティファクト「{title}」の版 {n} の中身がありません",
+                title = v.title,
+                n = v.n
             )));
         }
         if let Some(l) = self.work_logs.iter().find(|l| {
@@ -277,9 +279,9 @@ impl Data {
                 .as_ref()
                 .is_some_and(|t| !self.tasks.iter().any(|x| &x.id == t))
         }) {
-            return Err(Error::Invalid(format!(
-                "作業の記録の、タスク {} がありません",
-                l.task_id.as_deref().unwrap_or_default()
+            return Err(Error::Invalid(say!(
+                "作業の記録の、タスク {id} がありません",
+                id = l.task_id.as_deref().unwrap_or_default()
             )));
         }
         if let Some(f) = self
@@ -287,9 +289,9 @@ impl Data {
             .iter()
             .find(|f| !self.schedules.iter().any(|s| s.id == f.schedule_id))
         {
-            return Err(Error::Invalid(format!(
-                "定時タスクの添付「{}」の、定時タスクがありません",
-                f.name
+            return Err(Error::Invalid(say!(
+                "定時タスクの添付「{name}」の、定時タスクがありません",
+                name = f.name
             )));
         }
         Ok(())
@@ -451,7 +453,7 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
     let manifest: Manifest = read_json(zip, "manifest.json")?;
     if manifest.format != FORMAT {
         return Err(Error::Invalid(
-            "Malakt Mahoz のエクスポートではありません".into(),
+            say!("Malakt Mahoz のエクスポートではありません").into(),
         ));
     }
     if manifest.format_version != FORMAT_VERSION {
@@ -533,9 +535,9 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
     for o in listed {
         let data = read_entry(zip, &artifact_object_entry(&o), u64::MAX)?;
         if crate::attachment::hash_of(&data) != o.hash {
-            return Err(Error::Invalid(format!(
-                "アーティファクト {} の版の中身が壊れています",
-                o.artifact_id
+            return Err(Error::Invalid(say!(
+                "アーティファクト {id} の版の中身が壊れています",
+                id = o.artifact_id
             )));
         }
         artifact_objects.push(crate::artifact::history::Object { data, ..o });
@@ -553,9 +555,9 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         }
         let entry = icon_entry(icon);
         if zip.index_for_name(&entry).is_none() {
-            return Err(Error::Invalid(format!(
-                "ワークスペース「{}」のアイコンの画像がありません",
-                w.name
+            return Err(Error::Invalid(say!(
+                "ワークスペース「{name}」のアイコンの画像がありません",
+                name = w.name
             )));
         }
         let limit = u64::MAX;
@@ -610,7 +612,10 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         );
     for (name, hash) in files {
         if zip.index_for_name(&file_entry(hash)).is_none() {
-            return Err(Error::Invalid(format!("添付「{name}」の中身がありません")));
+            return Err(Error::Invalid(say!(
+                "添付「{name}」の中身がありません",
+                name
+            )));
         }
     }
     Ok((manifest, data))
@@ -645,18 +650,18 @@ fn read_json<R: Read + Seek, T: for<'de> Deserialize<'de>>(
 
 fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, limit: u64) -> Result<Vec<u8>> {
     let entry = zip.by_name(name).map_err(|e| match e {
-        zip::result::ZipError::FileNotFound => Error::Invalid(format!("{name} がありません")),
+        zip::result::ZipError::FileNotFound => Error::Invalid(say!("{name} がありません", name)),
         e => Error::Zip(e),
     })?;
     if entry.size() > limit {
-        return Err(Error::Invalid(format!("{name} が大きすぎます")));
+        return Err(Error::Invalid(say!("{name} が大きすぎます", name)));
     }
     let mut bytes = Vec::with_capacity(entry.size() as usize);
     entry
         .take(limit.saturating_add(1))
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        return Err(Error::Invalid(format!("{name} が大きすぎます")));
+        return Err(Error::Invalid(say!("{name} が大きすぎます", name)));
     }
     Ok(bytes)
 }

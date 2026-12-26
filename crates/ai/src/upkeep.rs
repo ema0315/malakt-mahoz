@@ -1,4 +1,6 @@
+use malakt_core::pulse::in_shown_language;
 use malakt_core::{glyph, view, Comment, Store, Task, TaskDraft};
+use malakt_words::say;
 use serde_json::{json, Value};
 
 use crate::link::{forge, github, slack};
@@ -73,9 +75,10 @@ pub struct Missed {
 
 impl Missed {
     pub fn note(&self) -> String {
-        brief(&format!(
-            "{} を読み込めませんでした: {}",
-            self.url, self.why
+        brief(&say!(
+            "{url} を読み込めませんでした: {why}",
+            url = self.url,
+            why = self.why
         ))
         .to_owned()
     }
@@ -135,7 +138,7 @@ pub async fn arranging(
         }
     }
     Arranging {
-        message: any.then_some(message),
+        message: any.then_some(message).map(in_shown_language),
         missed,
     }
 }
@@ -161,7 +164,7 @@ pub fn tracking<'a>(tasks: impl IntoIterator<Item = (&'a Task, &'a [Comment])>) 
         });
         message.push_str(&clip_tail(&lines.collect::<String>(), MAX_TRACK_CHARS));
     }
-    message
+    in_shown_language(message)
 }
 
 #[derive(Default)]
@@ -225,7 +228,7 @@ pub fn icon_from(reply: &str) -> Result<&'static str, String> {
         .collect();
     glyph::pick(&words).ok_or_else(|| {
         let said = reply.trim();
-        format!("AI の答え「{said}」に合うアイコンがありません")
+        say!("AI の答え「{said}」に合うアイコンがありません", said)
     })
 }
 

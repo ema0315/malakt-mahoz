@@ -1,6 +1,8 @@
+use malakt_words::{mark, tell};
+
 use crate::provider::{Compat, Provider};
 
-pub const UNSET: &str = "未設定";
+pub const UNSET: &str = mark!("未設定");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Needs {
@@ -61,7 +63,7 @@ pub fn shelve<T, G: PartialEq + From<&'static str>>(
         }
     }
     if !unset.is_empty() {
-        groups.push((UNSET.into(), unset));
+        groups.push((tell(UNSET).into(), unset));
     }
     groups
 }

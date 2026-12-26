@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde_json::Value;
 
 pub const ASK_BOT: &str = "ask_bot";
@@ -27,8 +28,10 @@ pub fn not_their_chat(chat: &str, theirs: &str, bot: &str) -> String {
 
 pub fn answer_of(reply: &str, error: Option<&str>, chat: &str) -> Result<String, String> {
     match error {
-        Some(error) => Err(format!(
-            "相手の bot が失敗しました: {error}\nchat_id: {chat}"
+        Some(error) => Err(say!(
+            "相手の bot が失敗しました: {error}\nchat_id: {chat}",
+            error,
+            chat
         )),
         None => Ok(format!("{reply}\nchat_id: {chat}")),
     }
