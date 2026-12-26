@@ -6,7 +6,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 
 use crate::os::{runs, MINIMUM};
-use crate::{lock, newer, staged, write_ready, Error, Release, Source, Staged};
+use crate::{lock, newer, staged, write_ready, Error, Lock, Release, Source, Staged};
 
 const SUMS: &str = "SHA256SUMS";
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
@@ -54,10 +54,19 @@ fn archive_name(version: &str, platform: &str) -> String {
     format!("malakt-mahoz-v{version}-{platform}.{extension}")
 }
 
-pub fn latest(source: &Source, current: &str, platform: &str) -> Result<Option<Release>, Error> {
+#[derive(Debug, Clone, PartialEq)]
+pub enum Looked {
+    Newer(Release),
+    Newest,
+    NoRelease,
+    NeedsNewerOs(String),
+    NoFile(String),
+}
+
+pub fn look(source: &Source, current: &str, platform: &str) -> Result<Looked, Error> {
     let (status, body) = text(&source.latest)?;
     if status == 404 {
-        return Ok(None);
+        return Ok(Looked::NoRelease);
     }
     if !(200..300).contains(&status) {
         return Err(Error::Offline(say!(
@@ -74,14 +83,14 @@ pub fn latest(source: &Source, current: &str, platform: &str) -> Result<Option<R
         ))
     })?;
     if value["draft"] == true || value["prerelease"] == true {
-        return Ok(None);
+        return Ok(Looked::NoRelease);
     }
     let Some(tag) = value["tag_name"].as_str() else {
-        return Ok(None);
+        return Ok(Looked::NoRelease);
     };
     let version = tag.strip_prefix('v').unwrap_or(tag);
     if !newer(version, current) {
-        return Ok(None);
+        return Ok(Looked::Newest);
     }
     let archive = archive_name(version, platform);
     let url_of = |name: &str| {
@@ -103,18 +112,45 @@ pub fn latest(source: &Source, current: &str, platform: &str) -> Result<Option<R
             )));
         }
         if !runs(&minimums, platform, source.os.as_deref()) {
-            return Ok(None);
+            return Ok(Looked::NeedsNewerOs(version.to_owned()));
         }
     }
     Ok(match (url_of(&archive), url_of(SUMS)) {
-        (Some(archive_url), Some(sums_url)) => Some(Release {
+        (Some(archive_url), Some(sums_url)) => Looked::Newer(Release {
             version: version.to_owned(),
             archive,
             archive_url,
             sums_url,
         }),
+        _ => Looked::NoFile(version.to_owned()),
+    })
+}
+
+pub fn latest(source: &Source, current: &str, platform: &str) -> Result<Option<Release>, Error> {
+    Ok(match look(source, current, platform)? {
+        Looked::Newer(release) => Some(release),
         _ => None,
     })
+}
+
+fn hold(dir: &Path) -> Result<Option<Lock>, Error> {
+    lock(dir).map_err(|e| {
+        Error::Failed(say!(
+            "新しいバージョンを置く場所（{dir}）を使えませんでした: {e}",
+            dir = dir.display(),
+            e
+        ))
+    })
+}
+
+pub fn prepare(release: &Release, current: &str, dir: &Path) -> Result<Option<Staged>, Error> {
+    let Some(_lock) = hold(dir)? else {
+        return Ok(None);
+    };
+    match staged(dir, current) {
+        Some(found) if found.version == release.version => Ok(Some(found)),
+        _ => stage(release, dir).map(Some),
+    }
 }
 
 pub fn check(
@@ -124,14 +160,7 @@ pub fn check(
     skipped: Option<&str>,
     dir: &Path,
 ) -> Result<Option<Staged>, Error> {
-    let lock = lock(dir).map_err(|e| {
-        Error::Failed(say!(
-            "新しい版を置く場所（{dir}）を使えませんでした: {e}",
-            dir = dir.display(),
-            e
-        ))
-    })?;
-    let Some(_lock) = lock else {
+    let Some(_lock) = hold(dir)? else {
         return Ok(None);
     };
     if let Some(found) = staged(dir, current) {
@@ -166,7 +195,7 @@ fn download(url: &str, to: &Path) -> Result<String, Error> {
     }
     let disk = |e: std::io::Error| {
         Error::Failed(say!(
-            "新しい版を {path} に保存できませんでした: {e}",
+            "新しいバージョンを {path} に保存できませんでした: {e}",
             path = to.display(),
             e
         ))

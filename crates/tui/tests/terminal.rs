@@ -151,6 +151,7 @@ fn panes_and_shells_stay_after_the_screen_is_closed_and_opened_again() {
     assert!(desk.run(&["add", "k3v8x1"]));
     let first = desk.open();
     wait(&first, "タスクが出る", |s| s.contains("k3v8x1"));
+    assert!(malakt_tui::quiet(&desk.db()));
 
     let choices = "分けたペインで中身を選べる";
     press_and_wait(&first, &[PREFIX, "v"], choices, |s| {
@@ -160,6 +161,7 @@ fn panes_and_shells_stay_after_the_screen_is_closed_and_opened_again() {
     press_and_wait(&first, &[&last_but_one, "\r"], "シェルが開く", |s| {
         !s.contains("新しいターミナル")
     });
+    assert!(!malakt_tui::quiet(&desk.db()));
     let ran = |s: &str| s.matches("m9z4q").count() >= 2;
     press_and_wait(&first, &["echo m9z4q", "\r"], "シェルが答える", ran);
 

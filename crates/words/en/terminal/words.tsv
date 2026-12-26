@@ -15,20 +15,26 @@ PC を確認できません	Couldn't verify the PC
 Tailscale に接続していません	Not connected to Tailscale
 Wi-Fi か有線のネットワークに接続していません	Not connected to a Wi-Fi or wired network
 bot が見つかりません	Bot not found
+v{version} にこの OS 用のファイルがありません	v{version} has no file for this OS
+v{version} に更新しました	Updated to v{version}
 v{version} に更新できませんでした。{why}	Couldn't update to v{version}. {why}
-v{version} に更新できませんでした。新しい版を置いた場所（{dir}）を使えませんでした: {e}	Couldn't update to v{version}. Couldn't use the folder with the new version ({dir}): {e}
+v{version} に更新できませんでした。新しいバージョンを置いた場所（{dir}）を使えませんでした: {e}	Couldn't update to v{version}. Couldn't use the folder with the new version ({dir}): {e}
 v{version} の {file} が {sums} と合いません。更新を取りやめました。	{file} for v{version} doesn't match {sums}. The update was canceled.
 v{version} の {file} にアプリが入っていません。	{file} for v{version} doesn't contain the app.
 v{version} の {file} を取り出せませんでした: {e}	Couldn't extract {file} for v{version}: {e}
 v{version} の {sums} に {file} のハッシュがありません。	{sums} for v{version} has no hash for {file}.
+v{version} はこの OS のバージョンでは動きません。OS を更新してください	v{version} doesn't run on this version of the OS. Update the OS
+v{version} は最新です	v{version} is the latest version
+v{version} をダウンロードしています	Downloading v{version}
 v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't prepare v{version} for installation. {what}: {e}
 {key} は別の働きがあります	{key} already does something else
 {minutes} 分後	After {minutes} min
 {path} がありません	{path} doesn't exist
-{path} に新しい版を置けませんでした	Couldn't put the new version at {path}
+{path} がないため更新できません。アプリをインストールし直してください	Can't update because {path} is missing. Install the app again
+{path} に新しいバージョンを置けませんでした	Couldn't put the new version at {path}
 {path} の置き場がありません	{path} has no parent folder
-{path} の隣に新しい版を置けませんでした	Couldn't put the new version next to {path}
-{path} の隣の前の版を消せませんでした	Couldn't delete the previous version next to {path}
+{path} の隣に新しいバージョンを置けませんでした	Couldn't put the new version next to {path}
+{path} の隣の前のバージョンを消せませんでした	Couldn't delete the previous version next to {path}
 {path} の隣の古い一時ファイルを消せませんでした	Couldn't delete the old temporary file next to {path}
 {path} を退けられませんでした	Couldn't move {path} aside
 {place} に目印を書けませんでした	Couldn't write the marker in {place}
@@ -44,6 +50,7 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 {url} の返事を読めませんでした: {e}	Couldn't read the reply from {url}: {e}
 {url} を最後まで読めませんでした: {e}	Couldn't finish reading {url}: {e}
 この OS では再生中のメディアを操作できません	This OS doesn't support controlling media playback
+この OS では更新できません	Can't update on this OS
 この PC に登録されていません。登録し直してください	Not registered with this PC. Register again
 このコードの PC が見つかりません。コードと、PC とスマホのネットワークを確認してください	No PC found for this code. Check the code, and the network on both the PC and the phone
 このコードは使い終わっています	This code has already been used
@@ -54,6 +61,7 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 アプリが閉じたので、返事が途中で終わりました	The app closed, so the reply was cut off
 アプリで開けませんでした。{e}	Couldn't open in the app. {e}
 アプリにつなげませんでした。もう一度送ってください	Couldn't connect to the app. Send it again
+アプリを開いている間は更新できません。アプリを閉じてから、もう一度実行してください	Can't update while the app is open. Close the app, then try again
 キー@help	Keys
 キーを押す	Press a key
 コマンドプロンプト	Command Prompt
@@ -61,6 +69,7 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 コードは英数字 16 桁です	The code is 16 letters and digits
 コードを読めません	Couldn't read the code
 シェルがありません	No shell found
+ソースからビルドした malakt は更新できません	Can't update a malakt built from source
 タスクの題を書いてください	Enter a task title
 タブ	Tab
 ターミナルを開けませんでした。{error}	Couldn't open the terminal. {error}
@@ -70,6 +79,8 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 ターミナル版は並列の会話を始めません	The terminal version doesn't start parallel chats
 データの長さが一致しません	The data length doesn't match
 ドット絵	Pixel art
+バックグラウンドでシェルか bot が動いています。malakt stop で終了してから、もう一度実行してください	Shells or bots are running in the background. Run malakt stop, then try again
+バックグラウンドのプロセスを終了できませんでした	Couldn't end the background process
 パスキーで確認できませんでした	Couldn't verify with the passkey
 パスキーのエラー: {detail}	Passkey error: {detail}
 パスキーを確認中	Checking passkey
@@ -89,13 +100,15 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 会話を保存できませんでした。{error}	Couldn't save the chat. {error}
 会話を読めませんでした。{error}	Couldn't read the chat. {error}
 何かキーを押すとパスキーで解除	Press any key to unlock with passkey
-使い方:\n  malakt                                  画面を開く\n  malakt add <題> [--workspace <名前か ID>]   タスクを追加\n  malakt prefix [<キー>]                    プレフィックスキーを見る・変える（例: ctrl+g）\n  malakt stop                             裏で動く bot とシェルも終える\n\n  --profile <ID>                          プロファイルを選ぶ\n	Usage:\n  malakt                                       Open the screen\n  malakt add <title> [--workspace <name or ID>]  Add a task\n  malakt prefix [<key>]                        Show or change the prefix key (example: ctrl+g)\n  malakt stop                                  Also stop bots and shells in the background\n\n  --profile <ID>                               Choose a profile\n
+使い方:\n  malakt                                  画面を開く\n  malakt add <題> [--workspace <名前か ID>]   タスクを追加\n  malakt prefix [<キー>]                    プレフィックスキーを見る・変える（例: ctrl+g）\n  malakt stop                             裏で動く bot とシェルも終える\n  malakt update                           最新のバージョンに更新\n\n  --profile <ID>                          プロファイルを選ぶ\n	Usage:\n  malakt                                       Open the screen\n  malakt add <title> [--workspace <name or ID>]  Add a task\n  malakt prefix [<key>]                        Show or change the prefix key (example: ctrl+g)\n  malakt stop                                  Also stop bots and shells in the background\n  malakt update                                Update to the latest version\n\n  --profile <ID>                               Choose a profile\n
+公開されているバージョンがありません	No version has been released yet
 共通	Shared
 再生 / 一時停止	Play / pause
 再生中のアプリが「{command}」を受け付けませんでした	The app that's playing didn't accept "{command}"
 再生中の曲の問い合わせに答えがありません	No reply when asking for the current track
+別の更新が進んでいます。終わってから、もう一度実行してください	Another update is in progress. Try again when it finishes
+前のバージョンのシェルと bot がバックグラウンドで動いています。終了して新しいバージョンを開きますか？	Shells and bots of the previous version are running in the background. End them and open the new version?
 前のリンク	Previous link
-前の版が裏で動いています。malakt stop で終えてから開いてください	An older version is running in the background. Run malakt stop, then open it again
 参照	Reference
 受信データが 64 MiB を超えます	The received data is over 64 MiB
 同じネットワークのアドレスではありません	The address isn't on the same network
@@ -109,9 +122,10 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 接続の鍵を読めません	Couldn't read the connection key
 接続を確認できません	Couldn't verify the connection
 操作できる再生中のメディアがありません	No media playback to control
-新しい版を {path} に保存できませんでした: {e}	Couldn't save the new version to {path}: {e}
-新しい版を置く場所（{dir}）を使えませんでした: {e}	Couldn't use the folder for the new version ({dir}): {e}
+新しいバージョンを {path} に保存できませんでした: {e}	Couldn't save the new version to {path}: {e}
+新しいバージョンを置く場所（{dir}）を使えませんでした: {e}	Couldn't use the folder for the new version ({dir}): {e}
 時間切れです。接続し直してください	Timed out. Connect again
+更新すると、バックグラウンドのシェルと bot の返事が終了します。v{version} に更新しますか？	Updating ends the shells and bot replies in the background. Update to v{version}?
 未完了・完了・担当外	Switch view
 本体は動いていません	The background process isn't running
 本体を起動できませんでした。{log}	Couldn't start the background process. {log}

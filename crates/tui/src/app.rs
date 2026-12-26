@@ -45,6 +45,7 @@ pub enum Msg {
     Errand(Told),
     Desk(Value),
     DeskGone,
+    Busy(TcpStream),
     Stop,
 }
 
@@ -1740,6 +1741,10 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
             let _ = out.send(Msg::Stop);
             return;
         }
+        Some(Sent::Busy { token: given }) if given == token => {
+            let _ = out.send(Msg::Busy(stream));
+            return;
+        }
         _ => return,
     }
     for sent in inputs {
@@ -1747,7 +1752,7 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
             Sent::Input(event) => Msg::Input(id, event),
             Sent::Unlocked => Msg::Unlock(id, Ok(())),
             Sent::Refused(why) => Msg::Unlock(id, Err(why)),
-            Sent::Hello { .. } | Sent::Stop { .. } => continue,
+            Sent::Hello { .. } | Sent::Stop { .. } | Sent::Busy { .. } => continue,
         });
     }
     let _ = out.send(Msg::Leave(id));
@@ -1855,6 +1860,11 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Errand(told) => app.errand(told),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
+                Msg::Busy(mut stream) => {
+                    app.end_exited_shells();
+                    let busy = app.busy() || !app.shells.is_empty();
+                    let _ = door::say(&mut stream, &busy);
+                }
                 Msg::Stop => {
                     for tab in app.shells.values() {
                         tab.terminal.kill();

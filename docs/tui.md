@@ -8,6 +8,7 @@
 | `malakt add <題> [--workspace <名前か ID>]` | タスクを追加 |
 | `malakt prefix [<キー>]` | プレフィックスキーを見る・変える |
 | `malakt stop` | 裏で動く bot とシェルも終える |
+| `malakt update` | 最新のバージョンに更新する。シェルか bot が動いていれば確認する |
 
 `--profile <ID>` でプロファイルを選べます。
 
