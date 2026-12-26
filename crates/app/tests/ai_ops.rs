@@ -2228,3 +2228,62 @@ fn a_routine_the_ai_makes_moves_to_the_time_the_user_sets_and_runs_only_then(
     assert_eq!(notices[0].headline(), "h3nd8wzr のルーティン「q7xk2mvp」");
     assert!(routines(cx)[0].next_at.as_str() > "2099-11-30 18:00");
 }
+
+#[gpui_kit::test]
+fn the_ai_moves_only_the_due_of_a_task_the_user_rewrote_and_one_undo_takes_the_due_back(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+    world.call(
+        "create_task",
+        json!({"title": "h4wz8n", "due": "2099-12-24", "priority": "high"}),
+        "しかしその当時は何という考もなかった",
+    );
+    say(cx, window, &pane, "吾輩は猫である");
+    let (made, _) = world.last_result();
+    let made: Value = serde_json::from_str(&made).unwrap();
+    let id = made["id"].as_str().unwrap().to_owned();
+
+    write_in(cx, &view, |s| {
+        let mut draft = malakt_core::TaskDraft::from(&s.task(&id)?);
+        draft.title = "v9kd3r".into();
+        draft.description = "どこで生れたか".into();
+        s.update_task(&id, &draft)
+    })
+    .unwrap();
+
+    world.call("list_tasks", json!({}), "名前はまだ無い");
+    say(cx, window, &pane, "名前はまだ無い");
+    let (listed, _) = world.last_result();
+    assert!(listed.contains("v9kd3r"), "{listed}");
+    assert!(!listed.contains("h4wz8n"), "{listed}");
+
+    world.call(
+        "update_task",
+        json!({"id": id, "due": "2099-12-31"}),
+        "ニャーニャー泣いていた事",
+    );
+    say(cx, window, &pane, "どこで生れたか");
+    let task = |cx: &mut TestAppContext| {
+        let task = store(cx, |s| s.task(&id).unwrap());
+        (task.title, task.description, task.priority, task.due)
+    };
+    let with_due = |due: &str| {
+        (
+            "v9kd3r".to_owned(),
+            "どこで生れたか".to_owned(),
+            1,
+            Some(due.to_owned()),
+        )
+    };
+    assert_eq!(task(cx), with_due("2099-12-31"));
+
+    click(cx, window, "nav-all");
+    ui(cx, window, |window, cx| {
+        view.read(cx).focus.clone().focus(window, cx)
+    });
+    press(cx, window, "secondary-z");
+    assert_eq!(task(cx), with_due("2099-12-24"));
+}

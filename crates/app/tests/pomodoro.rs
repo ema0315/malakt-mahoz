@@ -1051,3 +1051,46 @@ fn four_rounds_reach_the_long_break_and_a_task_changed_midway_splits_the_time(
     assert_eq!(all_count, first_count + second_count);
     assert_eq!(all_secs, first_secs + second_secs);
 }
+
+#[gpui_kit::test]
+fn renaming_the_running_task_elsewhere_keeps_the_time_on_it_and_the_break_shows_the_new_title(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    open(cx);
+    let task = add_task(cx, "k3vw8ld2");
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+
+    click(cx, window, "pomodoro-task");
+    input(cx, window, "k3vw");
+    click(cx, window, ("pomodoro-pick", 0usize));
+    click(cx, window, "pomodoro-toggle");
+    rewind(cx, 3 * 60_000);
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = TaskDraft {
+                title: "q9mz4rtx".into(),
+                ..TaskDraft::default()
+            };
+            db.store.update_task(&task, &draft).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("pomodoro-task").label(), Some("q9mz4rtx"))
+    });
+
+    click(cx, window, "pomodoro-skip");
+    assert_eq!(timer(cx).phase, Phase::ShortBreak);
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("pomodoro-phase").label(), Some("休憩"));
+        assert_eq!(window.find("pomodoro-task").label(), Some("q9mz4rtx"))
+    });
+
+    let (count, secs) = cx.update(|cx| db::shared(cx).read(cx).store.work_total(&task).unwrap());
+    assert_eq!(count, 1);
+    assert!((3 * 60..3 * 60 + 30).contains(&secs), "{secs}");
+}

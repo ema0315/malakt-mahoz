@@ -23975,3 +23975,64 @@ fn lines_pasted_into_a_workspace_come_back_in_their_order_on_redo_and_take_a_bul
     press(cx, window, "secondary-z");
     assert_eq!(shown(cx), []);
 }
+
+#[gpui_kit::test]
+fn shift_range_gets_a_bulk_person_and_label_and_each_undo_reverts_one(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    let person = write_in(cx, &view, |s| {
+        for title in ["q7xk2m", "w4nz8r", "e2tp6y", "r9hd3v"] {
+            s.add_task_in(None, title)?;
+        }
+        Ok(s.create_person("m5ps1kcw", false)?.id)
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
+    let shown: Vec<String> = cx.update(|cx| {
+        let v = view.read(cx);
+        v.visible.iter().map(|&i| v.tasks[i].id.clone()).collect()
+    });
+    let select_three = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            view.update(cx, |v, cx| {
+                v.click_select(&shown[0], false, cx);
+                v.click_select(&shown[2], true, cx);
+            })
+        });
+        cx.run_until_parked();
+    };
+    select_three(cx);
+    cx.update(|cx| assert_eq!(view.read(cx).selected_ids(), shown[..3]));
+
+    click(cx, window, "bulk-assignees");
+    ui(cx, window, |window, cx| {
+        tap(window, ("bulk-person", 1usize), cx)
+    });
+    click(cx, window, "bulk-assignees-submit");
+    let assignees =
+        |cx: &mut TestAppContext, id: &str| store(cx, |s| s.task(id).unwrap().assignee_ids);
+    assert_eq!(assignees(cx, &shown[0]), [person.clone()]);
+    assert_eq!(assignees(cx, &shown[2]), [person.clone()]);
+    assert!(assignees(cx, &shown[3]).is_empty());
+    press(cx, window, "secondary-z");
+    assert!(assignees(cx, &shown[0]).is_empty());
+    assert!(assignees(cx, &shown[2]).is_empty());
+
+    select_three(cx);
+    click(cx, window, "bulk-categories");
+    cx.update_window(window, |_, window, cx| {
+        let input = view.read(cx).inputs.bulk_categories.clone();
+        input.update(cx, |s, cx| s.set_value("k3v8x1".to_owned(), window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    click(cx, window, "bulk-categories-submit");
+    let categories =
+        |cx: &mut TestAppContext, id: &str| store(cx, |s| s.task(id).unwrap().categories);
+    assert_eq!(categories(cx, &shown[0]), ["k3v8x1"]);
+    assert_eq!(categories(cx, &shown[2]), ["k3v8x1"]);
+    assert!(categories(cx, &shown[3]).is_empty());
+    press(cx, window, "secondary-z");
+    assert!(categories(cx, &shown[0]).is_empty());
+    assert!(categories(cx, &shown[2]).is_empty());
+}

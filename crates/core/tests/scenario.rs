@@ -3052,3 +3052,60 @@ fn a_due_notice_read_then_postponed_and_undone_keeps_its_read_state_and_alerts_o
         .count();
     assert_eq!(due_notices, 1);
 }
+
+#[test]
+fn a_changed_schedule_template_reaches_only_the_next_round_and_a_turned_off_one_makes_none() {
+    use malakt_core::repeat::Rule;
+    use malakt_core::schedule::{SchedulePatch, Template};
+
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "f8rm3k").unwrap();
+    let now = "2099-11-27 12:00";
+    let rule = Rule::daily("2099-11-27");
+    let daily = s
+        .create_schedule(Some(&ws.id), "j2vx7c", Some(&rule), now)
+        .unwrap();
+    let with = |priority: u8, subtasks: &[&str]| SchedulePatch {
+        task: Some(Template {
+            priority: Some(priority),
+            subtasks: subtasks.iter().map(|t| (*t).to_owned()).collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let round = |s: &Store, id: &str| {
+        let subtasks: Vec<String> = s
+            .subtasks(id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        (s.task(id).unwrap().priority, subtasks)
+    };
+
+    s.update_schedule(&daily.id, &with(1, &["n5tq9w", "y3hb6d"]), now)
+        .unwrap();
+    let first = s.sweep_schedules("2099-11-28 00:00").unwrap().remove(0);
+    let first_round = (1, vec!["n5tq9w".to_owned(), "y3hb6d".to_owned()]);
+    assert_eq!(round(&s, &first), first_round);
+
+    s.update_schedule(&daily.id, &with(9, &["y3hb6d"]), "2099-11-28 09:00")
+        .unwrap();
+    assert_eq!(round(&s, &first), first_round);
+    let second = s.sweep_schedules("2099-11-29 00:00").unwrap().remove(0);
+    assert_eq!(round(&s, &second), (9, vec!["y3hb6d".to_owned()]));
+    assert_eq!(round(&s, &first), first_round);
+
+    let switch = |enabled: bool| SchedulePatch {
+        enabled: Some(enabled),
+        ..Default::default()
+    };
+    s.update_schedule(&daily.id, &switch(false), "2099-11-29 09:00")
+        .unwrap();
+    assert!(s.sweep_schedules("2099-11-30 00:00").unwrap().is_empty());
+    s.update_schedule(&daily.id, &switch(true), "2099-11-30 09:00")
+        .unwrap();
+    let third = s.sweep_schedules("2099-12-01 00:00").unwrap();
+    assert_eq!(third.len(), 1);
+    assert_eq!(round(&s, &third[0]), (9, vec!["y3hb6d".to_owned()]));
+}
