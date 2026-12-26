@@ -2,6 +2,7 @@ use crate::actor::Actor;
 use crate::diff::{self, Hunk, Part, PartKind};
 use crate::model::{Change, Roles, Status, CREATED_FIELD};
 use crate::view::Priority;
+use malakt_words::{lang, say, Lang};
 
 pub trait Names {
     fn person(&self, id: &str) -> String;
@@ -82,9 +83,9 @@ pub enum Kind {
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Added => "追加",
-            Kind::Removed => "削除",
-            Kind::Changed => "変更",
+            Kind::Added => say!("追加"; "change"),
+            Kind::Removed => say!("削除"; "change"),
+            Kind::Changed => say!("変更"; "change"),
         }
     }
 }
@@ -103,26 +104,26 @@ pub struct FieldChange {
 
 pub fn field_label(field: &str) -> &'static str {
     match field {
-        "title" => "タイトル",
-        "description" => "説明",
-        "status" => "状態",
-        "priority" => "優先度",
-        "start" => "開始日",
-        "due" => "期限",
-        "percent" => "進捗",
-        "parent" => "親タスク",
-        "assignees" => "担当",
-        "assignee_roles" => "担当者の役",
-        "assignee_done" => "担当者ごとの完了",
-        "categories" => "ラベル",
+        "title" => say!("タイトル"),
+        "description" => say!("説明"),
+        "status" => say!("状態"),
+        "priority" => say!("優先度"),
+        "start" => say!("開始日"),
+        "due" => say!("期限"),
+        "percent" => say!("進捗"),
+        "parent" => say!("親タスク"),
+        "assignees" => say!("担当"),
+        "assignee_roles" => say!("担当者の役"),
+        "assignee_done" => say!("担当者ごとの完了"),
+        "categories" => say!("ラベル"),
         "urls" => "URL",
-        "estimate" => "予想工数",
-        "time_basis" => "所要時間の基準",
-        "workspace" => "ワークスペース",
-        "link" => "表示するワークスペース",
-        crate::repeat::FIELD => "繰り返し",
-        crate::repeat::AI_FIELD => "繰り返しの AI への指示",
-        _ => "その他",
+        "estimate" => say!("予想工数"),
+        "time_basis" => say!("所要時間の基準"),
+        "workspace" => say!("ワークスペース"),
+        "link" => say!("表示するワークスペース"),
+        crate::repeat::FIELD => say!("繰り返し"),
+        crate::repeat::AI_FIELD => say!("繰り返しの AI への指示"),
+        _ => say!("その他"),
     }
 }
 
@@ -211,8 +212,8 @@ fn show(field: &str, value: &str, names: &dyn Names) -> String {
             .into_iter()
             .map(|id| names.person(id))
             .collect::<Vec<_>>()
-            .join("、"),
-        "categories" => list(value).join("、"),
+            .join(say!("、")),
+        "categories" => list(value).join(say!("、")),
         "urls" => url_list(value).join("\n"),
         "estimate" => crate::estimate::Estimate::from_iso(value)
             .map_or_else(|| value.to_owned(), |e| e.label()),
@@ -248,9 +249,9 @@ pub fn field_change(c: &Change, names: &dyn Names) -> Option<FieldChange> {
         "assignee_roles" => {
             let side = |value: &str| match value.split_once('=') {
                 Some((person, roles)) => format!(
-                    "{}（{}）",
-                    names.person(person),
-                    Roles::parse(roles).labels()
+                    "{name}（{roles}）",
+                    name = names.person(person),
+                    roles = Roles::parse(roles).labels()
                 ),
                 None => value.to_owned(),
             };
@@ -263,7 +264,10 @@ pub fn field_change(c: &Change, names: &dyn Names) -> Option<FieldChange> {
                 &c.old_value
             };
             let name = names.person(person);
-            let state = |done: bool| format!("{name}：{}", if done { "完了" } else { "未完了" });
+            let state = |done: bool| match done {
+                true => say!("{name}：完了", name),
+                false => say!("{name}：未完了", name),
+            };
             (
                 state(!c.old_value.is_empty()),
                 state(!c.new_value.is_empty()),
@@ -320,7 +324,7 @@ pub fn field_change(c: &Change, names: &dyn Names) -> Option<FieldChange> {
                     .collect()
             };
             let (old, new) = (items(&c.old_value), items(&c.new_value));
-            let sep = if field == "urls" { "\n" } else { "、" };
+            let sep = if field == "urls" { "\n" } else { say!("、") };
             change.before_parts = list_parts(&old, &new, PartKind::Delete, sep);
             change.after_parts = list_parts(&new, &old, PartKind::Insert, sep);
         }
@@ -354,20 +358,27 @@ pub struct Event {
 }
 
 fn quote(text: &str) -> String {
-    format!("「{text}」")
+    say!("「{text}」", text)
+}
+
+fn between_quotes() -> &'static str {
+    match lang() {
+        Lang::Ja => "",
+        Lang::En => ", ",
+    }
 }
 
 fn person_ref(name: &str) -> String {
-    format!("{name} さん")
+    say!("{name} さん", name)
 }
 
 pub fn status_verb(before: Option<Status>, after: Status) -> &'static str {
     match (before, after) {
-        (_, Status::Completed) => "完了にしました",
-        (_, Status::Cancelled) => "中止にしました",
-        (Some(Status::InProcess), Status::NeedsAction) => "未着手に戻しました",
-        (_, Status::NeedsAction) => "再開しました",
-        (_, Status::InProcess) => "進行中にしました",
+        (_, Status::Completed) => say!("完了にしました"),
+        (_, Status::Cancelled) => say!("中止にしました"),
+        (Some(Status::InProcess), Status::NeedsAction) => say!("未着手に戻しました"),
+        (_, Status::NeedsAction) => say!("再開しました"),
+        (_, Status::InProcess) => say!("進行中にしました"),
     }
 }
 
@@ -388,7 +399,12 @@ pub fn events(entry: &Entry, names: &dyn Names, status_comments: &[StatusComment
         });
     };
     if entry.created {
-        add("created", "plus", "このタスクを作成しました".into(), false);
+        add(
+            "created",
+            "plus",
+            say!("このタスクを作成しました").into(),
+            false,
+        );
         return out;
     }
     let mut changes: Vec<&Change> = entry.changes.iter().collect();
@@ -403,11 +419,15 @@ pub fn events(entry: &Entry, names: &dyn Names, status_comments: &[StatusComment
         match c.field.as_str() {
             "title" => {
                 let text = if old.is_empty() {
-                    format!("タイトルを{}に設定しました", quote(new))
+                    say!("タイトルを{new}に設定しました", new = quote(new))
                 } else if new.is_empty() {
-                    "タイトルを空にしました".into()
+                    say!("タイトルを空にしました").into()
                 } else {
-                    format!("タイトルを{}から{}に変更しました", quote(old), quote(new))
+                    say!(
+                        "タイトルを{old}から{new}に変更しました",
+                        old = quote(old),
+                        new = quote(new)
+                    )
                 };
                 add("title", "pen", text, false);
             }
@@ -439,23 +459,25 @@ pub fn events(entry: &Entry, names: &dyn Names, status_comments: &[StatusComment
                 } else {
                     (old, false)
                 };
-                let whose = if me == Some(person) {
-                    "自分".to_owned()
-                } else {
-                    person_ref(&names.person(person))
-                };
+                let name = (me != Some(person)).then(|| names.person(person));
                 if done {
                     add(
                         "assignee_done",
                         "circle-check",
-                        format!("{whose}の分を完了にしました"),
+                        match &name {
+                            None => say!("自分の分を完了にしました").to_owned(),
+                            Some(name) => say!("{name} さんの分を完了にしました", name),
+                        },
                         false,
                     );
                 } else {
                     add(
                         "assignee_done",
                         "refresh-cw",
-                        format!("{whose}の分を未完了に戻しました"),
+                        match &name {
+                            None => say!("自分の分を未完了に戻しました").to_owned(),
+                            Some(name) => say!("{name} さんの分を未完了に戻しました", name),
+                        },
                         false,
                     );
                 }
@@ -466,16 +488,16 @@ pub fn events(entry: &Entry, names: &dyn Names, status_comments: &[StatusComment
                     ids.into_iter()
                         .map(|id| person_ref(&names.person(id)))
                         .collect::<Vec<_>>()
-                        .join("、")
+                        .join(say!("、"))
                 };
                 let added: Vec<&&str> = after.iter().filter(|id| !before.contains(id)).collect();
                 let removed: Vec<&&str> = before.iter().filter(|id| !after.contains(id)).collect();
                 if !added.is_empty() {
-                    let text = format!("{}を担当に追加しました", names_of(added));
+                    let text = say!("{people}を担当に追加しました", people = names_of(added));
                     add("assignees-added", "user", text, false);
                 }
                 if !removed.is_empty() {
-                    let text = format!("{}を担当から外しました", names_of(removed));
+                    let text = say!("{people}を担当から外しました", people = names_of(removed));
                     add("assignees-removed", "user", text, false);
                 }
             }
@@ -488,22 +510,28 @@ pub fn events(entry: &Entry, names: &dyn Names, status_comments: &[StatusComment
                 add(
                     "assignee_roles",
                     "users",
-                    format!(
-                        "{}の役を{}から{}に変更しました",
-                        person_ref(&names.person(person)),
-                        quote(&Roles::parse(before).labels()),
-                        quote(&Roles::parse(after).labels())
+                    say!(
+                        "{who}の役を{before}から{after}に変更しました",
+                        who = person_ref(&names.person(person)),
+                        before = quote(&Roles::parse(before).labels()),
+                        after = quote(&Roles::parse(after).labels())
                     ),
                     false,
                 );
             }
             field @ ("due" | "start") => {
-                let label = field_label(field);
+                let label = match field {
+                    "due" => say!("期限"; "in"),
+                    _ => say!("開始日"; "in"),
+                };
                 let text = if new.is_empty() {
-                    format!("{label}を外しました")
+                    say!("{label}を外しました", label)
                 } else {
-                    let verb = if old.is_empty() { "設定" } else { "変更" };
-                    format!("{label}を {} に{verb}しました", short_date(new, entry.at))
+                    let date = short_date(new, entry.at);
+                    match old.is_empty() {
+                        true => say!("{label}を {date} に設定しました", label, date),
+                        false => say!("{label}を {date} に変更しました", label, date),
+                    }
                 };
                 add(field, "calendar-days", text, false);
             }
@@ -513,9 +541,13 @@ pub fn events(entry: &Entry, names: &dyn Names, status_comments: &[StatusComment
                     p => Some(p.label()),
                 };
                 let text = match (label(old), label(new)) {
-                    (_, None) => "優先度を外しました".to_owned(),
-                    (None, Some(p)) => format!("優先度を{}に設定しました", quote(p)),
-                    (Some(_), Some(p)) => format!("優先度を{}に変更しました", quote(p)),
+                    (_, None) => say!("優先度を外しました").to_owned(),
+                    (None, Some(p)) => {
+                        say!("優先度を{priority}に設定しました", priority = quote(p))
+                    }
+                    (Some(_), Some(p)) => {
+                        say!("優先度を{priority}に変更しました", priority = quote(p))
+                    }
                 };
                 add("priority", "flag", text, false);
             }
@@ -526,16 +558,16 @@ pub fn events(entry: &Entry, names: &dyn Names, status_comments: &[StatusComment
                         .into_iter()
                         .map(|c| quote(c))
                         .collect::<Vec<_>>()
-                        .join("")
+                        .join(between_quotes())
                 };
                 let added: Vec<&&str> = after.iter().filter(|c| !before.contains(c)).collect();
                 let removed: Vec<&&str> = before.iter().filter(|c| !after.contains(c)).collect();
                 if !added.is_empty() {
-                    let text = format!("ラベル{}を追加しました", quoted(added));
+                    let text = say!("ラベル{labels}を追加しました", labels = quoted(added));
                     add("categories-added", "tag", text, false);
                 }
                 if !removed.is_empty() {
-                    let text = format!("ラベル{}を外しました", quoted(removed));
+                    let text = say!("ラベル{labels}を外しました", labels = quoted(removed));
                     add("categories-removed", "tag", text, false);
                 }
             }
@@ -546,42 +578,51 @@ pub fn events(entry: &Entry, names: &dyn Names, status_comments: &[StatusComment
                         .into_iter()
                         .map(|u| quote(u))
                         .collect::<Vec<_>>()
-                        .join("")
+                        .join(between_quotes())
                 };
                 let added: Vec<&&str> = after.iter().filter(|u| !before.contains(u)).collect();
                 let removed: Vec<&&str> = before.iter().filter(|u| !after.contains(u)).collect();
                 if !added.is_empty() {
-                    let text = format!("URL {}を追加しました", quoted(added));
+                    let text = say!("URL {urls}を追加しました", urls = quoted(added));
                     add("urls-added", "link", text, false);
                 }
                 if !removed.is_empty() {
-                    let text = format!("URL {}を外しました", quoted(removed));
+                    let text = say!("URL {urls}を外しました", urls = quoted(removed));
                     add("urls-removed", "link", text, false);
                 }
             }
             "estimate" => {
                 let text = match crate::estimate::Estimate::from_iso(new) {
-                    None => "予想工数を外しました".to_owned(),
+                    None => say!("予想工数を外しました").to_owned(),
                     Some(e) => {
-                        let verb = if old.is_empty() { "設定" } else { "変更" };
-                        format!("予想工数を{}に{verb}しました", quote(&e.label()))
+                        let estimate = quote(&e.label());
+                        match old.is_empty() {
+                            true => say!("予想工数を{estimate}に設定しました", estimate),
+                            false => say!("予想工数を{estimate}に変更しました", estimate),
+                        }
                     }
                 };
                 add("estimate", "hourglass", text, false);
             }
             "time_basis" => {
                 let text = match crate::timing::Basis::parse(new) {
-                    None => "所要時間の基準を標準に戻しました".to_owned(),
-                    Some(b) => format!("所要時間の基準を{}に変更しました", quote(&b.label())),
+                    None => say!("所要時間の基準を標準に戻しました").to_owned(),
+                    Some(b) => say!(
+                        "所要時間の基準を{basis}に変更しました",
+                        basis = quote(&b.label())
+                    ),
                 };
                 add("time_basis", "timer", text, false);
             }
             "parent" => {
                 let text = if new.is_empty() {
-                    "親タスクを外しました".to_owned()
+                    say!("親タスクを外しました").to_owned()
                 } else {
-                    let verb = if old.is_empty() { "設定" } else { "変更" };
-                    format!("親タスクを{}に{verb}しました", quote(&names.task(new)))
+                    let parent = quote(&names.task(new));
+                    match old.is_empty() {
+                        true => say!("親タスクを{parent}に設定しました", parent),
+                        false => say!("親タスクを{parent}に変更しました", parent),
+                    }
                 };
                 add("parent", "corner-down-right", text, false);
             }
@@ -590,33 +631,42 @@ pub fn events(entry: &Entry, names: &dyn Names, status_comments: &[StatusComment
                 add(
                     "percent",
                     "sliders-horizontal",
-                    format!("進捗を {n}% に変更しました"),
+                    say!("進捗を {n}% に変更しました", n),
                     false,
                 );
             }
             "workspace" => {
                 let text = if new.is_empty() {
-                    "どのワークスペースにも入れない状態にしました".to_owned()
+                    say!("どのワークスペースにも入れない状態にしました").to_owned()
                 } else {
-                    format!("{}に移しました", quote(&names.workspace(new)))
+                    say!(
+                        "{workspace}に移しました",
+                        workspace = quote(&names.workspace(new))
+                    )
                 };
                 add("workspace", "folder", text, false);
             }
             "link" => {
                 let text = if old.is_empty() {
-                    format!("{}にも表示しました", quote(&names.workspace(new)))
+                    say!(
+                        "{workspace}にも表示しました",
+                        workspace = quote(&names.workspace(new))
+                    )
                 } else {
-                    format!("{}での表示をやめました", quote(&names.workspace(old)))
+                    say!(
+                        "{workspace}での表示をやめました",
+                        workspace = quote(&names.workspace(old))
+                    )
                 };
                 add("link", "layers", text, false);
             }
             "description" => {
                 let text = if old.trim().is_empty() {
-                    "説明を追加しました"
+                    say!("説明を追加しました")
                 } else if new.trim().is_empty() {
-                    "説明を削除しました"
+                    say!("説明を削除しました")
                 } else {
-                    "説明を編集しました"
+                    say!("説明を編集しました")
                 };
                 add("description", "pen", text.into(), true);
             }
@@ -814,6 +864,27 @@ mod tests {
         assert_eq!(changes[1].after, "未着手");
         let broken = change("1", 10, Actor::Me, CREATED_FIELD, "", "{");
         assert!(created_values(&broken).is_empty());
+    }
+
+    #[test]
+    fn the_same_saved_changes_read_in_english_too() {
+        let entry = &entries(&[
+            change("1", 20, Actor::Me, "status", "in_process", "needs_action"),
+            change("2", 20, Actor::Me, "assignees", "", "p1,p2"),
+            change("3", 20, Actor::Me, "categories", "", "a,b"),
+            change("4", 20, Actor::Me, "assignee_done", "", "p1"),
+        ])[0];
+        let mut read = malakt_words::within(Lang::En, || texts(entry, &[]));
+        read.sort();
+        assert_eq!(
+            read,
+            [
+                "Assigned zcqb7stw, x0gv8vq4",
+                "Labels added: \"a\", \"b\"",
+                "Marked zcqb7stw's part as done",
+                "Moved back to not started",
+            ]
+        );
     }
 
     #[test]

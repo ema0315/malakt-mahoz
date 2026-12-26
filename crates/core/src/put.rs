@@ -12,6 +12,7 @@ use crate::{
     timing::Basis,
     view, weblink, Error, Id, Result, Role, Status, Store,
 };
+use malakt_words::say;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 
@@ -20,7 +21,9 @@ fn invalid(text: &str) -> Error {
 }
 
 fn unknown() -> Error {
-    invalid("この項目は変えられませんでした。画面を開き直してください")
+    invalid(say!(
+        "この項目は変えられませんでした。画面を開き直してください"
+    ))
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -37,7 +40,7 @@ pub enum Kind {
 
 fn read<T: DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value)
-        .map_err(|_| invalid("入力した内容を読めませんでした。入力し直してください"))
+        .map_err(|_| invalid(say!("入力した内容を読めませんでした。入力し直してください")))
 }
 
 pub fn put(s: &mut Store, kind: Kind, id: &str, key: &str, value: Value) -> Result<()> {
@@ -134,14 +137,14 @@ fn template(s: &Store, before: &Schedule, t: &mut Template, key: &str, value: Va
             t.estimate = match estimate::read(&read::<String>(value)?) {
                 Reading::Empty => None,
                 Reading::Value(e) => Some(e),
-                Reading::Unreadable => return Err(invalid("解釈できません")),
+                Reading::Unreadable => return Err(invalid(say!("解釈できません"; "estimate"))),
             }
         }
         "basis" => t.time_basis = read::<Option<String>>(value)?.and_then(|b| Basis::parse(&b)),
         "parent" => t.parent_id = read(value)?,
         "role" => {
             let of: RoleOf = read(value)?;
-            let role = Role::parse(&of.role).ok_or_else(|| invalid("役を選んでください"))?;
+            let role = Role::parse(&of.role).ok_or_else(|| invalid(say!("役を選んでください")))?;
             let add = !before
                 .roles_of(&of.person)
                 .unwrap_or_default()

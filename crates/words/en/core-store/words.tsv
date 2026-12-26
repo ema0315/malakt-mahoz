@@ -1,0 +1,176 @@
+新規タスク	New task
+新規担当者	New assignee
+新規ワークスペース	New workspace
+{error}（作ったワークスペースも消せませんでした。{more}）	{error} (couldn't delete the new workspace either. {more})
+解釈できません@estimate	Can't read this estimate
+役を選んでください	Select a role
+担当者を選んでください	Select an assignee
+役は 1 つ以上必要です。別の役を付けてから外してください。	At least one role is required. Add another role before removing this one.
+{n} 件を「{name}」に移しました。	Moved {n} {n|task|tasks} to "{name}".
+「{name}」と同期しました。	Synced with "{name}".
+{removed} 件をこのワークスペースから外しました。	Removed {removed} {removed|task|tasks} from this workspace.
+同期先のない {kept} 件はそのままです。	 {kept} {kept|task|tasks} with no other workspace stayed.
+{title} のコピー	Copy of {title}
+{n} 件のタスクを複製しました。	Duplicated {n} {n|task|tasks}.
+{n} 件のタスクを追加しました。	Added {n} {n|task|tasks}.
+ラベルを入力してください。	Enter a label.
+{changed} 件のタスクを変更しました。	Changed {changed} {changed|task|tasks}.
+{changed} 件のタスクを変更しました（{same} 件は、もともと同じでした）。	Changed {changed} {changed|task|tasks} ({same} already matched).
+{n} 件のタスクを削除しました。	Deleted {n} {n|task|tasks}.
+コメントを削除しました。	Comment deleted.
+ワークスペースの設定を保存しました。	Workspace settings saved.
+ガラスと青い空	Glass and blue sky
+ダークフォレスト	Dark forest
+夕暮れ	Dusk
+星空	Starry sky
+朝の森	Morning forest
+宵の空	Twilight sky
+さくら	Sakura
+紙とインク	Paper and ink
+ミッドナイト	Midnight
+ノート風	Notebook
+エディタ風	Editor
+明るいエディタ風	Light editor
+青い空	Blue sky
+森	Forest
+アクセント	Accent
+背景（ライト）	Background (light)
+背景（ダーク）	Background (dark)
+保存したテーマを読めませんでした（中身が壊れています）。	Couldn't read the saved themes (the data is corrupted).
+{what}が正しくありません	Invalid {what}
+ワークスペース@in	workspace
+担当者@in	assignee
+タスク@in	task
+コメント@in	comment
+添付@in	attachment
+定時タスクの添付@in	scheduled task attachment
+完了チケット@in	completion ticket
+スキル「{name}」のワークスペースがありません	The workspace of skill "{name}" is missing
+繰り返しの、タスク {id} がありません	Task {id} of a repeat is missing
+定時タスク「{title}」のワークスペースがありません	The workspace of scheduled task "{title}" is missing
+ルーティン「{name}」のワークスペースがありません	The workspace of routine "{name}" is missing
+ルーティン「{name}」の bot がありません	The bot of routine "{name}" is missing
+期限の通知の設定の、タスク {id} がありません	Task {id} of a due date notification setting is missing
+アーティファクト「{title}」のタスクがありません	The task of artifact "{title}" is missing
+アーティファクトのファイル {path} のアーティファクトがありません	The artifact of artifact file {path} is missing
+アーティファクトの版「{title}」のアーティファクトがありません	The artifact of artifact version "{title}" is missing
+アーティファクト「{title}」の版 {n} の中身がありません	The content of version {n} of artifact "{title}" is missing
+作業の記録の、タスク {id} がありません	Task {id} of a work log is missing
+定時タスクの添付「{name}」の、定時タスクがありません	The scheduled task of attachment "{name}" is missing
+Malakt Mahoz のエクスポートではありません	This isn't a Malakt Mahoz export
+アーティファクト {id} の版の中身が壊れています	The content of a version of artifact {id} is corrupted
+ワークスペース「{name}」のアイコンの画像がありません	The icon image of workspace "{name}" is missing
+添付「{name}」の中身がありません	The content of attachment "{name}" is missing
+{name} がありません	{name} is missing
+{name} が大きすぎます	{name} is too large
+データを読み書きできませんでした: {error}	Couldn't read or write the data: {error}
+ファイルを読み書きできませんでした: {error}	Couldn't read or write the file: {error}
+ZIP を読み書きできませんでした: {error}	Couldn't read or write the ZIP: {error}
+データの形が正しくないため、読めませんでした: {error}	Couldn't read the data because its format is invalid: {error}
+見つかりません: {what}	Not found: {what}
+入力が正しくありません: {why}	Invalid input: {why}
+ワークスペースを自分自身やそのサブワークスペースの中には移動できません	Can't move a workspace into itself or one of its sub-workspaces
+対応していないエクスポート形式です（format_version = {version}）	Unsupported export format (format_version = {version})
+受け取る端末のアプリが古いので、移譲できません。アプリを更新してください	Can't transfer because the app on the receiving device is out of date. Update the app
+届いたデータが元のデータと一致しません。もう一度移譲してください	The received data doesn't match the original. Transfer again
+追加@change	Added
+削除@change	Removed
+変更@change	Changed
+担当者の役	Assignee roles
+担当者ごとの完了	Completion by assignee
+表示するワークスペース	Also shown in
+繰り返しの AI への指示	Repeat instructions for AI
+{name}（{roles}）	{name} ({roles})
+{name}：完了	{name}: Done
+{name}：未完了	{name}: Open
+「{text}」	"{text}"
+完了にしました	Marked as done
+中止にしました	Marked as canceled
+未着手に戻しました	Moved back to not started
+再開しました	Reopened
+進行中にしました	Marked as in progress
+このタスクを作成しました	Created this task
+タイトルを{new}に設定しました	Set the title to {new}
+タイトルを空にしました	Cleared the title
+タイトルを{old}から{new}に変更しました	Changed the title from {old} to {new}
+自分の分を完了にしました	Marked my part as done
+{name} さんの分を完了にしました	Marked {name}'s part as done
+自分の分を未完了に戻しました	Marked my part as not done
+{name} さんの分を未完了に戻しました	Marked {name}'s part as not done
+{people}を担当に追加しました	Assigned {people}
+{people}を担当から外しました	Unassigned {people}
+{who}の役を{before}から{after}に変更しました	Changed the role of {who} from {before} to {after}
+期限@in	due date
+開始日@in	start date
+{label}を外しました	Removed the {label}
+{label}を {date} に設定しました	Set the {label} to {date}
+{label}を {date} に変更しました	Changed the {label} to {date}
+優先度を外しました	Removed the priority
+優先度を{priority}に設定しました	Set the priority to {priority}
+優先度を{priority}に変更しました	Changed the priority to {priority}
+ラベル{labels}を追加しました	Labels added: {labels}
+ラベル{labels}を外しました	Labels removed: {labels}
+URL {urls}を追加しました	URLs added: {urls}
+URL {urls}を外しました	URLs removed: {urls}
+予想工数を外しました	Removed the estimate
+予想工数を{estimate}に設定しました	Set the estimate to {estimate}
+予想工数を{estimate}に変更しました	Changed the estimate to {estimate}
+所要時間の基準を標準に戻しました	Reset the time spent basis to default
+所要時間の基準を{basis}に変更しました	Changed the time spent basis to {basis}
+親タスクを外しました	Removed the parent task
+親タスクを{parent}に設定しました	Set the parent task to {parent}
+親タスクを{parent}に変更しました	Changed the parent task to {parent}
+進捗を {n}% に変更しました	Changed the progress to {n}%
+どのワークスペースにも入れない状態にしました	Removed from all workspaces
+{workspace}に移しました	Moved to {workspace}
+{workspace}にも表示しました	Also shown in {workspace}
+{workspace}での表示をやめました	No longer shown in {workspace}
+説明を追加しました	Added the description
+説明を削除しました	Deleted the description
+説明を編集しました	Edited the description
+実行責任者	Responsible
+説明責任者	Accountable
+相談先	Consulted
+報告先	Informed
+実行責任者（Responsible）。作業をする人	Responsible: does the work
+説明責任者（Accountable）。結果に責任を持つ人。1 つのタスクにつき 1 人まで	Accountable: owns the result. One person per task
+相談先（Consulted）。作業の前後に意見を聞く人	Consulted: gives input before and after the work
+報告先（Informed）。結果を知らせる人	Informed: is told the result
+{n} 時間	{n} h
+新しいタスクの状態は未着手か進行中です	A new task must be not started or in progress
+この項目は変えられませんでした。画面を開き直してください	Couldn't change this field. Reopen the screen
+入力した内容を読めませんでした。入力し直してください	Couldn't read what you entered. Enter it again
+ゆったり	Comfortable
+詰める	Compact
+くっきり	Crisp
+色づく	Tinted
+写しの値を読めません	Can't read a value in the copy
+届いたファイルを読めません	Can't read the received file
+プロファイルの写しを作れませんでした: {e}	Couldn't make a copy of the profile: {e}
+プロファイルの写しを読めませんでした: {e}	Couldn't read the copy of the profile: {e}
+アイコンの名前が正しくありません: {icon}	Invalid icon name: {icon}
+アイコンの画像がありません: {icon}	Icon image not found: {icon}
+色が正しくありません: {color}	Invalid color: {color}
+自分自身やサブタスクを親タスクにはできません	A task can't have itself or its subtask as its parent
+担当者ではない人の役は変えられません	Can't change the role of someone who isn't an assignee
+役は 1 つ以上必要です	At least one role is required
+担当者ではない人の分は完了にできません	Can't complete a part for someone who isn't an assignee
+コメントが空です	The comment is empty
+レビューコメント、返信、状態の変更は同時に指定できません	A review comment, a reply and a status change can't be combined
+選択範囲が空です	The selection is empty
+返信できるのは、同じタスクのレビューコメントだけです	You can only reply to review comments on the same task
+完了報告はピン留めできません	Completion reports can't be pinned
+ピン留めできるのは {n} 件までです	You can pin up to {n} {n|comment|comments}
+添付「{name}」の中身が壊れています	The content of attachment "{name}" is corrupted
+定時タスクの添付「{name}」の中身が壊れています	The content of scheduled task attachment "{name}" is corrupted
+存在しないデータを参照しています	It refers to data that doesn't exist
+{what}が空です	{what} is empty
+期限が正しくありません: {d}	Invalid due date: {d}
+開始日が正しくありません: {d}	Invalid start date: {d}
+完了チケットを発行できるのは、自分か、そのタスクの担当者の分だけです	Completion tickets can only be issued for yourself or an assignee of the task
+完了チケットを指定してください	Specify a completion ticket
+この完了チケットは使用済みです	This completion ticket has already been used
+完了報告の本文が空です	The completion report is empty
+この完了チケットは引き換え済みですが、そのとき書いた完了報告はもうありません	This completion ticket was redeemed, but its completion report no longer exists
+この完了チケットの人は、もうこのタスクの担当者ではありません	The person on this completion ticket is no longer an assignee of this task
+コメント {id}	comment {id}
