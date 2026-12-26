@@ -4,6 +4,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::bots::AiBot;
+use malakt_words::say;
 
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
@@ -37,18 +38,18 @@ impl Candidate {
     pub fn place(nav: Nav, name: impl Into<SharedString>, icon: &'static str) -> Self {
         let (about, words): (&str, Vec<&'static str>) = match &nav {
             Nav::Home => (
-                "期限が近いタスクとワークスペース",
+                say!("期限が近いタスクとワークスペース"),
                 vec!["home", "ほーむ", "top"],
             ),
             Nav::All => (
-                "すべてのワークスペースのタスク",
+                say!("すべてのワークスペースのタスク"),
                 vec!["all", "tasks", "task", "たすく", "すべて", "全部"],
             ),
             Nav::Unfiled => (
-                "どのワークスペースにも入れていないタスク",
+                say!("どのワークスペースにも入れていないタスク"),
                 vec!["unfiled", "inbox", "みしょぞく", "未所属"],
             ),
-            Nav::Workspace(_) => ("ワークスペースのタスク", vec!["workspace", "ws"]),
+            Nav::Workspace(_) => (say!("ワークスペースのタスク"), vec!["workspace", "ws"]),
         };
         Self {
             target: Target::Place(nav),
@@ -64,7 +65,7 @@ impl Candidate {
         Self {
             target: Target::Bot(bot.id.clone()),
             name: bot.name.clone().into(),
-            about: "この bot との会話".into(),
+            about: say!("この bot との会話").into(),
             icon: "bot",
             bot: Some(bot),
             words: vec!["bot", "ai", "chat", "ぼっと", "ボット", "チャット"],
@@ -74,8 +75,8 @@ impl Candidate {
     pub fn term() -> Self {
         Self {
             target: Target::Term,
-            name: "ターミナル".into(),
-            about: "シェルとブラウザのタブ".into(),
+            name: say!("ターミナル").into(),
+            about: say!("シェルとブラウザのタブ").into(),
             icon: "terminal",
             bot: None,
             words: vec![
@@ -93,8 +94,8 @@ impl Candidate {
     pub fn chats() -> Self {
         Self {
             target: Target::Chats,
-            name: "会話の一覧".into(),
-            about: "すべての bot の会話".into(),
+            name: say!("会話の一覧").into(),
+            about: say!("すべての bot の会話").into(),
             icon: "message-square",
             bot: None,
             words: vec![
@@ -144,8 +145,8 @@ impl PanePick {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("ペインの名前（Tab で補完）"));
+        let input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(say!("ペインの名前（Tab で補完）")));
         let subscriptions = vec![cx.subscribe_in(
             &input,
             window,
@@ -369,7 +370,7 @@ impl Render for PanePick {
                     .child(
                         Input::new(&self.input)
                             .id("pane-pick-input")
-                            .aria_label("ペインの名前")
+                            .aria_label(say!("ペインの名前"))
                             .appearance(false)
                             .flex_1(),
                     ),
@@ -387,7 +388,7 @@ impl Render for PanePick {
                     div()
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child(format!("「{typed}」というペインはありません")),
+                        .child(say!("「{typed}」というペインはありません", typed)),
                 )
             })
             .child(
@@ -395,7 +396,7 @@ impl Render for PanePick {
                     .flex_none()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child("Tab・矢印で選んで Enter。Ctrl+B ? でキー操作の一覧"),
+                    .child(say!("Tab・矢印で選んで Enter。Ctrl+B ? でキー操作の一覧")),
             )
             .test_support()
     }

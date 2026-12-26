@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -31,7 +32,7 @@ impl Terms {
                 self.profiles = Some(malakt_term::profile::detect());
             }
             if !self.profiles().iter().any(|p| p.id == shell) {
-                return Err(format!("シェル {shell} が見つかりません"));
+                return Err(say!("シェル {shell} が見つかりません", shell));
             }
         }
         let place = self.place.replace(size);
