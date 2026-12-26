@@ -228,9 +228,13 @@ struct Folding<Head: View, Trail: View, Inside: View>: View {
             .frame(minHeight: u(36))
             .press(tag, active: C.muted) {
                 dismissKeyboard()
-                turn()
+                withAnimation(quint(0.2)) { turn() }
             }
-            if open { inside.wide().padding(EdgeInsets(top: top, leading: s(3), bottom: s(3), trailing: s(3))) }
+            ZStack(alignment: .top) {
+                if open { inside.wide().padding(EdgeInsets(top: top, leading: s(3), bottom: s(3), trailing: s(3))).transition(.opacity) }
+            }
+            .wide()
+            .clipped()
         }
         .padding(.top, first ? 0 : 1)
         .background(open ? C.accent.opacity(0.4) : Color.clear)

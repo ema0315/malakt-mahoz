@@ -118,7 +118,8 @@ extension Mobile {
         let at = agentPlace
         guard !mirrored, base.text("agentAt") != "/",
               let said = try? await send(native("agents_here", ["values": ["pcSecret": pcSecret()] as Record])) else { return }
-        agentsHere[at] = said.strings("agents")
+        let agents = said.strings("agents")
+        if agentsHere[at] != agents { agentsHere[at] = agents }
     }
 
     func shelved(_ rows: [Record]) -> [Family] {

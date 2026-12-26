@@ -1182,6 +1182,15 @@ open class NativeTest : Screens() {
         ui.waitUntil(WAIT) { worn() == listOf("Home") }
     }
 
+    @Test fun aBotOpensAndClosesInTheSettings() {
+        val bot = mainBot()
+        on { settings("AiBots") }
+        tap("bot-row:$bot")
+        until { shown("bot-instructions") && shown("bot-name-input") }
+        tap("bot-row:$bot")
+        until { !shown("bot-instructions") && !shown("bot-name-input") }
+    }
+
     @Test fun theIconAndTheColorOfABotAreMarkedAndSavedWhenPicked() {
         val bot = mainBot()
         fun saved() = ask(screen("bot", "id" to bot)).let { it.text("icon") to it.text("color") }
