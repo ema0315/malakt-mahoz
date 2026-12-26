@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -7,7 +8,7 @@ pub use malakt_core::home::{
     base_dir, current_id, database_in, dir_in, held, key_service_of, take_arg, valid_id, ARG, ENV,
     ENV_DATA,
 };
-pub const DEFAULT_LABEL: &str = "デフォルト";
+pub const DEFAULT_LABEL: &str = mark!("デフォルト");
 
 const LIST: &str = "profiles.json";
 use malakt_core::home::FRONT;
@@ -32,7 +33,7 @@ impl Profile {
 
     pub fn label(&self) -> &str {
         if self.name.trim().is_empty() {
-            DEFAULT_LABEL
+            tell(DEFAULT_LABEL)
         } else {
             &self.name
         }
@@ -96,8 +97,13 @@ fn list_path(base: &Path) -> PathBuf {
 }
 
 fn parse(text: &str) -> Result<Vec<Profile>, String> {
-    let file: File = serde_json::from_str(text)
-        .map_err(|e| format!("プロファイルの一覧（{LIST}）が読めません: {e}"))?;
+    let file: File = serde_json::from_str(text).map_err(|e| {
+        say!(
+            "プロファイルの一覧（{list}）が読めません: {e}",
+            list = LIST,
+            e
+        )
+    })?;
     Ok(file.profiles)
 }
 
@@ -117,9 +123,10 @@ pub fn read(base: &Path) -> Result<Vec<Profile>, String> {
     match std::fs::read_to_string(list_path(base)) {
         Ok(text) => parse(&text).map(tidy),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(tidy(Vec::new())),
-        Err(e) => Err(format!(
-            "プロファイルの一覧（{}）を読めませんでした: {e}",
-            list_path(base).display()
+        Err(e) => Err(say!(
+            "プロファイルの一覧（{path}）を読めませんでした: {e}",
+            path = list_path(base).display(),
+            e
         )),
     }
 }
@@ -129,22 +136,28 @@ fn update<R>(
     change: impl FnOnce(&mut Vec<Profile>) -> Result<R, String>,
 ) -> Result<R, String> {
     std::fs::create_dir_all(base)
-        .map_err(|e| format!("{} を作れませんでした: {e}", base.display()))?;
+        .map_err(|e| say!("{path} を作れませんでした: {e}", path = base.display(), e))?;
     let lock_path = base.join(format!("{LIST}.lock"));
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(&lock_path)
-        .map_err(|e| format!("{} を開けませんでした: {e}", lock_path.display()))?;
+        .map_err(|e| {
+            say!(
+                "{path} を開けませんでした: {e}",
+                path = lock_path.display(),
+                e
+            )
+        })?;
     lock.lock()
-        .map_err(|e| format!("プロファイルの一覧をロックできませんでした: {e}"))?;
+        .map_err(|e| say!("プロファイルの一覧をロックできませんでした: {e}", e))?;
     let mut profiles = read(base)?;
     let result = change(&mut profiles)?;
     let text = serde_json::to_string_pretty(&File {
         profiles: tidy(profiles),
     })
-    .map_err(|e| format!("プロファイルの一覧を書けませんでした: {e}"))?
+    .map_err(|e| say!("プロファイルの一覧を書けませんでした: {e}", e))?
         + "\n";
     let path = list_path(base);
     let temporary = base.join(format!("{LIST}.tmp"));
@@ -152,9 +165,10 @@ fn update<R>(
         .and_then(|()| std::fs::rename(&temporary, &path))
         .map_err(|e| {
             let _ = std::fs::remove_file(&temporary);
-            format!(
-                "プロファイルの一覧（{}）を保存できませんでした: {e}",
-                path.display()
+            say!(
+                "プロファイルの一覧（{path}）を保存できませんでした: {e}",
+                path = path.display(),
+                e
             )
         })?;
     Ok(result)
@@ -168,7 +182,7 @@ pub const DEFAULT_ICON: &str = "user";
 pub fn add(base: &Path, name: &str) -> Result<Profile, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("プロファイルの名前がありません".into());
+        return Err(say!("プロファイルの名前がありません").into());
     }
     update(base, |profiles| {
         let id = loop {
@@ -204,16 +218,15 @@ pub fn take_in(base: &Path, id: &str, name: &str) -> Result<(), String> {
 }
 
 fn find<'a>(profiles: &'a mut [Profile], id: &str) -> Result<&'a mut Profile, String> {
-    profiles
-        .iter_mut()
-        .find(|p| p.id == id)
-        .ok_or_else(|| "プロファイルが見つかりません（ほかのウィンドウで削除されました）".into())
+    profiles.iter_mut().find(|p| p.id == id).ok_or_else(|| {
+        say!("プロファイルが見つかりません（ほかのウィンドウで削除されました）").into()
+    })
 }
 
 pub fn rename(base: &Path, id: &str, name: &str) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() && !id.is_empty() {
-        return Err("プロファイルの名前がありません".into());
+        return Err(say!("プロファイルの名前がありません").into());
     }
     update(base, |profiles| {
         find(profiles, id)?.name = name.to_owned();
@@ -241,26 +254,26 @@ pub fn running(base: &Path, id: &str) -> bool {
 
 pub fn remove(base: &Path, id: &str) -> Result<(), String> {
     if id.is_empty() {
-        return Err("デフォルトのプロファイルは削除できません".into());
+        return Err(say!("デフォルトのプロファイルは削除できません").into());
     }
     if !valid_id(id) {
-        return Err(format!("プロファイルの ID「{id}」が正しくありません"));
+        return Err(say!("プロファイルの ID「{id}」が正しくありません", id));
     }
     update(base, |profiles| {
         let label = find(profiles, id)?.label().to_owned();
         if running(base, id) {
-            return Err(format!(
-                "「{label}」は開いているので削除できません。そのウィンドウを閉じてから、もう一度削除してください。"
-            ));
+            return Err(say!("「{label}」は開いているので削除できません。そのウィンドウを閉じてから、もう一度削除してください。", label));
         }
         let dir = dir_in(base, id);
         match std::fs::remove_dir_all(&dir) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
-                return Err(format!(
-                    "「{label}」のデータ（{}）を削除できませんでした: {e}",
-                    dir.display()
+                return Err(say!(
+                    "「{label}」のデータ（{dir}）を削除できませんでした: {e}",
+                    label,
+                    dir = dir.display(),
+                    e
                 ))
             }
         }
@@ -280,9 +293,10 @@ pub fn ask_front(base: &Path, id: &str) -> Result<(), String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     std::fs::write(&path, now.to_string()).map_err(|e| {
-        format!(
-            "開いているウィンドウを前に出せませんでした（{}）: {e}",
-            path.display()
+        say!(
+            "開いているウィンドウを前に出せませんでした（{path}）: {e}",
+            path = path.display(),
+            e
         )
     })
 }
@@ -294,14 +308,14 @@ pub fn hand_unlock(base: &Path, id: &str) -> Result<(), String> {
     }
     malakt_core::Store::open(&path)
         .and_then(|mut store| malakt_core::lock::hand_over(&mut store, crate::db::unix_now()))
-        .map_err(|e| format!("プロファイルのロックを解除できませんでした: {e}"))
+        .map_err(|e| say!("プロファイルのロックを解除できませんでした: {e}", e))
 }
 
 pub fn ask_sync(profiles: &Profiles, id: &str) -> Result<(), String> {
     let dir = dir_in(&profiles.base, id);
     std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(dir.join(SYNC), ""))
-        .map_err(|e| format!("デバイス間同期を開けませんでした: {e}"))?;
+        .map_err(|e| say!("デバイス間同期を開けませんでした: {e}", e))?;
     (profiles.launch)(&profiles.base, id)
 }
 
@@ -326,7 +340,10 @@ pub fn launch(base: &Path, id: &str) -> Result<(), String> {
         return ask_front(base, id);
     }
     let exe = std::env::current_exe().map_err(|e| {
-        format!("アプリの場所がわからないので、プロファイルを開けませんでした: {e}")
+        say!(
+            "アプリの場所がわからないので、プロファイルを開けませんでした: {e}",
+            e
+        )
     })?;
     let mut command = std::process::Command::new(&exe);
     command.args(launch_args(id));
@@ -350,9 +367,13 @@ pub fn launch(base: &Path, id: &str) -> Result<(), String> {
         command.creation_flags(0x0000_0200);
     }
     crate::ipc::allow_foreground();
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("プロファイルを開けませんでした（{}）: {e}", exe.display()))?;
+    let mut child = command.spawn().map_err(|e| {
+        say!(
+            "プロファイルを開けませんでした（{path}）: {e}",
+            path = exe.display(),
+            e
+        )
+    })?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });

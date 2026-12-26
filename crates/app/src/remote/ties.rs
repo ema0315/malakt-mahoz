@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -19,8 +20,8 @@ use crate::mcp_http::{self, PortMode};
 
 const LOOK: Duration = Duration::from_millis(100);
 const LONGEST: usize = 1100;
-const NONE: &str = "この環境ではサーバーに接続できません";
-const NO_PLACE: &str = "データベースの場所が分からないので、MCP を HTTP で起動できません。";
+const NONE: &str = mark!("この環境ではサーバーに接続できません");
+const NO_PLACE: &str = mark!("データベースの場所が分からないので、MCP を HTTP で起動できません。");
 
 pub(super) type Program = Arc<Mutex<Option<String>>>;
 
@@ -34,7 +35,7 @@ struct Tied {
 
 impl Tied {
     fn here(&self) -> Result<&(Arc<dyn Secrets>, Discover), String> {
-        self.here.as_ref().ok_or_else(|| NONE.into())
+        self.here.as_ref().ok_or_else(|| tell(NONE).into())
     }
 }
 
@@ -86,7 +87,7 @@ impl Ties for Tied {
         let changed = shelf::change(store, change);
         self.notes
             .send_blocking(Note::Shelved)
-            .map_err(|_| "PC のアプリが閉じられました".to_owned())?;
+            .map_err(|_| say!("PC のアプリが閉じられました").to_owned())?;
         changed
     }
 
@@ -155,7 +156,7 @@ impl Remote {
         cx: &mut Context<Self>,
     ) -> Result<Task<Option<String>>, String> {
         let store = &self.db.read(cx).store;
-        let place = store.file_path().ok_or(NO_PLACE)?;
+        let place = store.file_path().ok_or(tell(NO_PLACE))?;
         let asked = ask["port"]
             .as_u64()
             .and_then(|port| u16::try_from(port).ok());
@@ -167,7 +168,7 @@ impl Remote {
             },
             port: asked
                 .filter(|port| *port > 0)
-                .ok_or("ポートを指定してください")?,
+                .ok_or(say!("ポートを指定してください"))?,
             ..mcp_http::config(store).unwrap_or_default()
         };
         let opening = mcp_http::start(place, config, cx);
