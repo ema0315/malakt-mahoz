@@ -1,3 +1,4 @@
+use malakt_words::{mark, say};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -198,11 +199,11 @@ pub struct Layout {
 
 impl Layout {
     pub const PATTERNS: [Layout; 5] = [
-        Layout::new("重ねる詳細", true, false, false, None),
-        Layout::new("一覧と詳細", false, false, false, Some(false)),
-        Layout::new("3 カラム", false, false, false, Some(true)),
-        Layout::new("カード", true, true, false, None),
-        Layout::new("浮いたパネル", true, false, true, None),
+        Layout::new(mark!("重ねる詳細"), true, false, false, None),
+        Layout::new(mark!("一覧と詳細"), false, false, false, Some(false)),
+        Layout::new(mark!("3 カラム"), false, false, false, Some(true)),
+        Layout::new(mark!("カード"), true, true, false, None),
+        Layout::new(mark!("浮いたパネル"), true, false, true, None),
     ];
 
     const fn new(
@@ -342,19 +343,24 @@ fn why(error: malakt_core::Error, before: &str) -> String {
 
 pub fn own_presets(cx: &App) -> Result<Vec<Preset>, String> {
     let themes = db::shared(cx).read(cx).store.own_themes();
-    themes.map_err(|error| why(error, "保存したテーマを読めませんでした。"))
+    themes.map_err(|error| why(error, say!("保存したテーマを読めませんでした。")))
 }
 
 pub fn set_own_presets(presets: &[Preset], cx: &mut App) -> Result<(), String> {
     db::shared(cx)
         .update(cx, |db, _| db.store.set_own_themes(presets))
-        .map_err(|error| why(error, "テーマを保存できませんでした。"))
+        .map_err(|error| why(error, say!("テーマを保存できませんでした。")))
 }
 
 pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Result<(), String> {
     let mode = preset.mode.unwrap_or_else(|| choice(cx));
-    render(&preset.scene, false, 0)
-        .map_err(|error| format!("テーマ「{}」を使えませんでした。{error}", preset.name))?;
+    render(&preset.scene, false, 0).map_err(|error| {
+        say!(
+            "テーマ「{name}」を使えませんでした。{error}",
+            name = preset.name,
+            error
+        )
+    })?;
     let hex = |color: Option<Color>| color.map(Color::hex);
     let flag = |row: Switch, on: bool| (row.key, row.saved(on).map(str::to_owned));
     let look = &preset.look;
@@ -387,7 +393,13 @@ pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Resul
     }
     cx.refresh_windows();
     tell_others(cx);
-    saved.map_err(|error| format!("テーマ「{}」を保存できませんでした。{error}", preset.name))?;
+    saved.map_err(|error| {
+        say!(
+            "テーマ「{name}」を保存できませんでした。{error}",
+            name = preset.name,
+            error
+        )
+    })?;
     match take_failure(cx) {
         Some(error) => Err(error),
         None => Ok(()),
@@ -410,7 +422,7 @@ pub fn set_scene(scene: Scene, cx: &mut App) -> Result<(), String> {
     let key = scene.key();
     db::shared(cx)
         .update(cx, |db, _| db.store.set_setting(SCENE, key.as_deref()))
-        .map_err(|error| format!("背景の画像の選択を保存できませんでした。{error}"))?;
+        .map_err(|error| say!("背景の画像の選択を保存できませんでした。{error}", error))?;
     cx.global_mut::<Shown>().backdrop = made;
     reload(cx);
     Ok(())
@@ -431,7 +443,7 @@ pub fn set_blur(value: u8, cx: &mut App) -> Result<(), String> {
     let value = value.min(100);
     db::shared(cx)
         .update(cx, |db, _| BLUR.write(&mut db.store, value))
-        .map_err(|error| format!("ぼかしを保存できませんでした。{error}"))?;
+        .map_err(|error| say!("ぼかしを保存できませんでした。{error}", error))?;
     sync_backdrop(cx)?;
     cx.refresh_windows();
     tell_others(cx);
@@ -486,11 +498,14 @@ fn render(scene: &Scene, dark: bool, blur: u8) -> Result<Option<Arc<RenderImage>
         Scene::None => return Ok(None),
         Scene::File(path) => {
             let name = path.display();
-            let bytes = std::fs::read(path)
-                .map_err(|error| format!("背景の画像 {name} を読めませんでした。{error}"))?;
+            let bytes = std::fs::read(path).map_err(|error| {
+                say!("背景の画像 {name} を読めませんでした。{error}", name, error)
+            })?;
             image::load_from_memory(&bytes).map_err(|error| {
-                format!(
-                    "背景の画像 {name} を開けませんでした（PNG か JPEG を選んでください）。{error}"
+                say!(
+                    "背景の画像 {name} を開けませんでした（PNG か JPEG を選んでください）。{error}",
+                    name,
+                    error
                 )
             })?
         }
