@@ -376,6 +376,66 @@ fn main_is_not_released_when_a_ci_did_not_pass() {
 }
 
 #[test]
+fn only_runs_of_every_phone_test_decide_a_release() {
+    let (release, phone) = tested_on_phones();
+    let head = release.commit("crates/app/w8pz", "w8pz");
+    let passed = format!("success {head}");
+    for partial in ["英語の画面", "選んだテスト"] {
+        let after = |outcome: &str, full: &str| {
+            format!("{outcome} {head} 28 workflow_dispatch {partial}\n{full}")
+        };
+        let failed = after(
+            "success",
+            &format!("failure {head} 27 workflow_dispatch k3vd"),
+        );
+        for phones in [[&passed, &phone, &failed], [&passed, &failed, &phone]] {
+            assert_eq!(
+                release.decide("on", phones.map(|run| run.as_str())),
+                "release=false\n"
+            );
+        }
+        for outcome in ["success", "failure", "cancelled", "null"] {
+            let full = after(outcome, &format!("{phone} 27 push {partial}"));
+            assert_eq!(
+                release.decide("on", [&passed, &full, &full]),
+                "version=1.0.20261201\nphone=27\nrelease=true\n"
+            );
+        }
+        let alone = format!("success {head} 28 workflow_dispatch {partial}");
+        assert_eq!(
+            release.decide("on", [&passed, &phone, &alone]),
+            "release=false\n"
+        );
+    }
+}
+
+#[test]
+fn partial_phone_runs_are_named_apart_and_do_not_stop_a_full_run() {
+    for (name, title, group) in [
+        (
+            "ios.yml",
+            "inputs.only && '選んだテスト' || inputs.english && '英語の画面' || ''",
+            "ios-${{ github.ref }}${{ (inputs.only || inputs.english) && '-partial' || '' }}",
+        ),
+        (
+            "mobile.yml",
+            "inputs.english && '英語の画面' || ''",
+            "mobile-${{ github.ref }}${{ inputs.english && '-partial' || '' }}",
+        ),
+    ] {
+        let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
+        assert!(
+            workflow.contains(&format!("\nrun-name: ${{{{ {title} }}}}\n")),
+            "{name}"
+        );
+        assert!(
+            workflow.contains(&format!("\n  group: {group}\n")),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn main_is_not_released_before_its_newest_commit_is_tested() {
     let (release, phone) = tested_on_phones();
     release.commit("crates/app/w8pz", "w8pz");
