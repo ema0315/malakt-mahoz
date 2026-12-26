@@ -232,6 +232,81 @@ pub fn icon_from(reply: &str) -> Result<&'static str, String> {
     })
 }
 
+const FETCH_NOTES: [&str; 13] = [
+    "取得でき",
+    "取得に失敗",
+    "取得失敗",
+    "読み込めな",
+    "読み込めません",
+    "読めな",
+    "読めません",
+    "アクセスでき",
+    "確認できな",
+    "確認できません",
+    "未確認",
+    "unverified",
+    "not verified",
+];
+const UNABLE: [&str; 9] = [
+    "couldn't",
+    "could not",
+    "can't",
+    "cannot",
+    "can not",
+    "unable to",
+    "able to",
+    "failed to",
+    "failure to",
+];
+const LOOKED_UP: [&str; 8] = [
+    "fetch", "retriev", "access", "verif", "confirm", "read", "load", "open",
+];
+
+fn is_fetch_note(text: &str) -> bool {
+    let text = text.to_lowercase().replace('’', "'");
+    FETCH_NOTES.iter().any(|note| text.contains(note)) || is_unable(&text)
+}
+
+fn is_unable(text: &str) -> bool {
+    UNABLE.iter().any(|unable| {
+        text.match_indices(unable).any(|(at, _)| {
+            let refused = *unable != "able to"
+                || ["not ", "n't "].iter().any(|not| text[..at].ends_with(not));
+            let rest = text[at + unable.len()..].trim_start();
+            let rest = rest.strip_prefix("be ").unwrap_or(rest);
+            refused && LOOKED_UP.iter().any(|verb| rest.starts_with(verb))
+        })
+    })
+}
+
+pub fn without_fetch_notes(store: &Store, args: &Value) -> Value {
+    let mut args = args.clone();
+    let before = args
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|id| store.task(id).ok());
+    let (old_title, old_description) = before.map(|t| (t.title, t.description)).unwrap_or_default();
+    let Some(map) = args.as_object_mut() else {
+        return args;
+    };
+    if map
+        .get("title")
+        .and_then(Value::as_str)
+        .is_some_and(|title| is_fetch_note(title) && title != old_title)
+    {
+        map.remove("title");
+    }
+    if let Some(description) = map.get("description").and_then(Value::as_str) {
+        let kept: Vec<&str> = description
+            .lines()
+            .filter(|line| !is_fetch_note(line) || old_description.lines().any(|old| old == *line))
+            .collect();
+        let kept = kept.join("\n").trim_end().to_owned();
+        map.insert("description".into(), Value::String(kept));
+    }
+    args
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,5 +413,56 @@ mod tests {
     #[test]
     fn the_first_word_that_has_an_icon_is_chosen_from_all_of_them() {
         assert_eq!(icon_from("q7xk2mvp, wrench、book").unwrap(), "wrench");
+    }
+
+    #[test]
+    fn notes_about_a_failed_look_up_are_found_in_both_languages() {
+        for note in [
+            "※取得できなかったため、未確認",
+            "リンクを読み込めません",
+            "Couldn't fetch the page",
+            "I couldn’t access this link.",
+            "(could not be retrieved)",
+            "Unable to verify the state",
+            "Wasn't able to open the URL",
+            "The link cannot be read",
+            "Failed to load the page",
+            "PR 7 (unverified)",
+        ] {
+            assert!(is_fetch_note(note), "{note}");
+        }
+        for text in [
+            "吾輩は猫である。",
+            "Fetch the page and verify it",
+            "Be able to open several files",
+            "Can't save a draft",
+            "The build failed",
+        ] {
+            assert!(!is_fetch_note(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_new_notes_are_taken_out_of_a_task() {
+        let mut store = Store::open_in_memory().unwrap();
+        let task = store
+            .create_task(
+                None,
+                &TaskDraft {
+                    title: "q7xk2mvp".into(),
+                    description: "Unable to open q7xk2mvp".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let args = json!({
+            "id": task.id,
+            "title": "q7xk2mvp (unverified)",
+            "description": "Unable to open q7xk2mvp\nm4zt8rwn\n\nCouldn't fetch the link.",
+        });
+        assert_eq!(
+            without_fetch_notes(&store, &args),
+            json!({"id": task.id, "description": "Unable to open q7xk2mvp\nm4zt8rwn"})
+        );
     }
 }

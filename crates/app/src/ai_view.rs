@@ -3890,7 +3890,7 @@ impl AiPane {
                                     div()
                                         .text_xs()
                                         .text_color(theme.muted_foreground)
-                                        .child(*name),
+                                        .child(malakt_words::tell(name)),
                                 )
                                 .child(
                                     row()

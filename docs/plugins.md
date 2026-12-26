@@ -96,7 +96,7 @@ PC のファイルを読むツール（`add_attachment`、`add_schedule_attachme
 malakt-mahoz language fr Français ~/.malakt-mahoz/plugins
 ```
 
-`language-fr/` に `plugin.toml` と `words.tsv` ができます。同じ名前のフォルダーがあると、書かずにエラーにします。`words.tsv` は UTF-8 のタブ区切りで、1 列目が元の文、2 列目が英語、3 列目が訳です。表計算アプリで編集できます。訳が空の行は英語、英語もない文は日本語で出ます。`plugin.toml` の `[[languages]]` は `id` が言語のコード（小文字、`fr` や `pt-br`）、`title` が一覧に出す名前、`file` が訳のファイルです。
+`language-fr/` に `plugin.toml` と `words.tsv` ができます。同じ名前のフォルダーがあると、書かずにエラーにします。`words.tsv` は UTF-8 のタブ区切りで、1 列目が元の文、2 列目が英語、3 列目が訳です。表計算アプリで編集できます。訳が空の行は英語、英語もない文は日本語で出ます。`plugin.toml` の `[[languages]]` は `id` が言語のコード（小文字、`fr` や `pt-br`）、`title` が一覧に出す名前、`file` が訳のファイルです。`file` の代わりに `table = '''` と `'''` の間へ `words.tsv` の中身を書くと、`plugin.toml` の 1 ファイルだけになります。
 
 設定の「プラグイン」で有効にした言語だけが選べます。訳のファイルを変えたら、もう一度有効にするまで使いません。
 

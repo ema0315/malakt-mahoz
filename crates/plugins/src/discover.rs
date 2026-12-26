@@ -68,6 +68,8 @@ pub struct Found {
     pub bundled: Option<&'static [u8]>,
 }
 
+const MAX_TOML: u64 = 32 * 1024 * 1024;
+
 pub const BUNDLED: &str = "bundled";
 
 impl Found {
@@ -188,8 +190,13 @@ pub type Assets = std::collections::BTreeMap<String, std::sync::Arc<[u8]>>;
 
 fn read_one(dir: &Path) -> Result<(Manifest, String, Assets), String> {
     let path = dir.join(manifest::FILE);
-    let text = std::fs::read(&path)
+    let mut text = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|file| file.take(MAX_TOML + 1).read_to_end(&mut text))
         .map_err(|e| say!("{name} を読めませんでした: {e}", name = manifest::FILE, e))?;
+    if text.len() as u64 > MAX_TOML {
+        return Err(say!("素材が大きすぎます").into());
+    }
     let source = String::from_utf8(text.clone())
         .map_err(|_| say!("{name} が UTF-8 ではありません", name = manifest::FILE))?;
     let manifest = Manifest::parse(&source)

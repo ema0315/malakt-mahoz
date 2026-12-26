@@ -180,6 +180,8 @@ pub struct Resource {
     pub file: String,
     #[serde(default)]
     pub css: String,
+    #[serde(default)]
+    pub table: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -329,21 +331,29 @@ impl Manifest {
             for language in &manifest.languages {
                 if !malakt_words::is_code(&language.id)
                     || !malakt_words::is_plain_name(&language.title)
+                    || language.file.is_empty() == language.table.is_empty()
                 {
                     problems.push(say!("素材の指定を確認してください: {id}", id = language.id));
                 }
             }
+            let mut looks = manifest.styles.iter().chain(&manifest.sounds);
+            if looks.any(|item| !item.table.is_empty())
+                || manifest.languages.iter().any(|item| !item.css.is_empty())
+            {
+                problems.push(say!("素材の指定を確認してください: {id}", id = manifest.id));
+            }
             for (items, sound) in [
                 (&manifest.styles, false),
                 (&manifest.sounds, true),
-                (&manifest.languages, true),
+                (&manifest.languages, false),
             ] {
                 let mut ids = std::collections::HashSet::new();
                 for item in items {
                     if !is_id(&item.id)
                         || !ids.insert(&item.id)
                         || !titled(&item.title)
-                        || (item.file.is_empty() && (sound || item.css.is_empty()))
+                        || (item.file.is_empty()
+                            && (sound || item.css.is_empty() && item.table.is_empty()))
                         || (sound && !item.css.is_empty())
                         || item.file.contains(['/', '\\', ':'])
                         || matches!(item.file.as_str(), "." | "..")

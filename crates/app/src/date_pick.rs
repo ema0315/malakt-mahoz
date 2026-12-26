@@ -1031,7 +1031,7 @@ impl MainView {
                         6 => saturday,
                         _ => theme.muted_foreground,
                     })
-                    .child(*name),
+                    .child(tell(name)),
             );
         }
 

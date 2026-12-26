@@ -26,10 +26,14 @@ pub fn read(manifest: &Manifest, assets: &Assets) -> Result<Vec<Tongue>, String>
     let languages = manifest.languages.iter();
     languages
         .map(|language| {
-            let file = &language.file;
-            let data = assets
-                .get(file)
-                .ok_or_else(|| say!("{file} がありません", file))?;
+            let inline = !language.table.is_empty();
+            let file = if inline { "table" } else { &language.file };
+            let data = match inline {
+                true => language.table.as_bytes(),
+                false => assets
+                    .get(file)
+                    .ok_or_else(|| say!("{file} がありません", file))?,
+            };
             if data.len() > malakt_words::MAX_BYTES {
                 return Err(format!("{file}: {}", why(Fault::TooLarge)));
             }
@@ -144,6 +148,29 @@ mod tests {
         assert_eq!(shown.lang(), Lang::En);
         assert!(matches!(shown, Shown::Added(_)));
         assert!(started("../q7xk2mvp", "Q7xk2mvp").is_err());
+    }
+
+    #[test]
+    fn a_language_is_written_in_one_file_too() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = plugin(root.path(), "fr", "");
+        let [(_, about), _] = started("fr", "Q7xk2mvp").unwrap();
+        let one =
+            |row: &str| about.replace("file = \"words.tsv\"", &format!("table = '''\n{row}\n'''"));
+        std::fs::remove_file(dir.join(WORDS)).unwrap();
+        std::fs::write(dir.join("plugin.toml"), one("一覧\tList\tQ7")).unwrap();
+        let folder = Folder {
+            path: root.path().to_owned(),
+            from: Source::Setting,
+        };
+        let found = discover(&[folder]).plugins.remove(0);
+        let tongue = read(&found.manifest, &found.assets).unwrap().remove(0);
+        let shown = malakt_words::offer(vec![tongue])[0];
+        malakt_words::showing(Shown::Added(shown), || assert_eq!(say!("一覧"), "Q7"));
+        std::fs::write(dir.join("plugin.toml"), one("一覧\tList\t<q7>")).unwrap();
+        assert!(problem(root.path()).contains("table の 1 行目"));
+        let both = about.replace("file =", "table = \"q7\"\nfile =");
+        assert!(Manifest::parse(&both).is_err());
     }
 
     #[test]

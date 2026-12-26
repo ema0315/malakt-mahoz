@@ -231,7 +231,7 @@ private struct PluginLines: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(2)) {
-            ForEach(plugin.strings("permissions"), id: \.self) { text in PluginLine(icon: text == tr("タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する") ? "pencil" : "eye", text: text) }
+            ForEach(plugin.rows("permissions"), id: \.selfID) { row in PluginLine(icon: row.selfID == "write" ? "pencil" : "eye", text: row.text("name")) }
             if commands {
                 ForEach(plugin.rows("commands").map { $0.with(["key": $0.text("export") + "." + $0.selfID]) }, id: \.pluginKey) { command in
                     PluginLine(icon: PluginLine.icon(command), text: PluginLine.told(command))

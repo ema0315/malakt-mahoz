@@ -2652,7 +2652,7 @@ impl MainView {
         self.previewing.remove(&Compose::Comment);
         self.reveal_composer.set(true);
         self.inputs.comment.update(cx, |s, cx| {
-            s.set_placeholder(REPORT_HINT, window, cx);
+            s.set_placeholder(malakt_words::tell(REPORT_HINT), window, cx);
             s.focus(window, cx);
         });
         cx.notify();
@@ -5318,7 +5318,9 @@ impl MainView {
             let view = cx.entity().downgrade();
             let id = notice.id.clone();
             let title = match shown {
-                Some(lock::LockedNotices::Hidden) => malakt_core::notice::HIDDEN_NOTICE.to_owned(),
+                Some(lock::LockedNotices::Hidden) => {
+                    malakt_words::tell(malakt_core::notice::HIDDEN_NOTICE).to_owned()
+                }
                 _ => notice.headline(),
             };
             let mut note = gpui_kit::component::notification::Notification::new()

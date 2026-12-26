@@ -1065,7 +1065,7 @@ struct PomodoroPage: View {
 
     private var state: Record { clock.state }
     private var run: String { state.text("focusRun") }
-    private var rest: Bool { state.text("phase") != tr("作業") }
+    private var rest: Bool { state.flag("rest") }
     private var dress: ClockDress { ClockDress(state.obj("focusStyle")) }
     private var color: Color { dress.accent ?? (rest ? C.success : C.primary) }
 

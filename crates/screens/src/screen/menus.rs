@@ -37,12 +37,21 @@ pub struct Entry {
     menu: Option<Vec<Entry>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    danger: bool,
 }
 
 pub fn item(name: impl Into<String>) -> Entry {
     Entry {
         name: name.into(),
         ..Entry::default()
+    }
+}
+
+fn delete() -> Entry {
+    Entry {
+        danger: true,
+        ..item(say!("削除"))
     }
 }
 
@@ -249,7 +258,7 @@ fn task_items(task: &Task) -> Vec<Entry> {
             "go":"copy","text":malakt_core::tasklink::url(&task.id),"notice":say!("リンクをコピーしました。")
         })),
         line(),
-        item(say!("削除")).go(json!({"go":"delete_tasks","ids":[task.id]})),
+        delete().go(json!({"go":"delete_tasks","ids":[task.id]})),
     ]
 }
 
@@ -300,7 +309,7 @@ fn workspace(space: &Workspace) -> Vec<Entry> {
             "go":"copy","text":malakt_core::wslink::url(id),"notice":say!("リンクをコピーしました。")
         })),
         line(),
-        item(say!("削除")).go(json!({"go":"delete_workspace","id":id})),
+        delete().go(json!({"go":"delete_workspace","id":id})),
     ]
 }
 
@@ -316,7 +325,7 @@ fn bot(bot: &AiBot, ctx: &Ctx<'_>) -> Vec<Entry> {
     ];
     if ctx.bots.len() > 1 {
         menu.push(line());
-        menu.push(item(say!("削除")).act(json!({"act":"delete_bot","id":id})));
+        menu.push(delete().act(json!({"act":"delete_bot","id":id})));
     }
     menu
 }

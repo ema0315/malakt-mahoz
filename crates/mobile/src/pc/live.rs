@@ -2,7 +2,7 @@ use super::{held, host_key, stops, Agent, Pc, STOPS};
 use crate::screen::look::{CHECK, SETTLE};
 use anyhow::{ensure, Context, Result};
 use malakt_link::{neighbours, Guest, Keys, Said, PC_NEEDS_LOCK, UNKNOWN};
-use malakt_words::say;
+use malakt_words::{say, tell};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -609,7 +609,7 @@ impl Live {
         json!({
             "revision": seen.revision,
             "state": seen.state,
-            "why": seen.error,
+            "why": tell(&seen.error),
             "shells": seen.hello["shells"],
             "shell": seen.hello["shell"],
             "terminals": seen.terminals,
@@ -624,7 +624,7 @@ impl Live {
             changes: seen.changes,
             state: seen.state,
             bare: seen.bare,
-            why: seen.error.clone(),
+            why: tell(&seen.error).to_owned(),
             edit: seen.hello["edit"] != false,
             profile: seen.hello["profile"].clone(),
             ties: seen.hello["ties"].clone(),

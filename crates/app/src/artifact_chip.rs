@@ -46,7 +46,7 @@ impl MarkdownPlugin for ArtifactChip {
         let id = malakt_core::artifact::id_of(&link.url)?;
         let written = crate::task_chip::label(&link.children);
         let written = if written.trim().is_empty() || written.trim() == link.url {
-            malakt_core::artifact::NEW_TITLE.to_owned()
+            malakt_words::tell(malakt_core::artifact::NEW_TITLE).to_owned()
         } else {
             written
         };

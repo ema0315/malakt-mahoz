@@ -115,7 +115,7 @@ pub fn told(error: &anyhow::Error) -> String {
         line = said;
     }
     let wrong = say!("入力が正しくありません: {why}", why = "");
-    line.strip_prefix(&wrong).unwrap_or(line).to_owned()
+    tell(line.strip_prefix(&wrong).unwrap_or(line)).to_owned()
 }
 
 pub fn task(t: &malakt_core::Task) -> Value {

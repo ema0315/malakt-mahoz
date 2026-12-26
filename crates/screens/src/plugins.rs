@@ -77,7 +77,7 @@ fn selected_file(root: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
 
 pub fn from_folder(root: &Path) -> Result<Vec<u8>> {
     use std::io::Write;
-    let raw = selected_file(root, FILE, 128 * 1024)?;
+    let raw = selected_file(root, FILE, MAX)?;
     let manifest = parse(&raw)?;
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opt =
@@ -124,7 +124,7 @@ fn package(data: &[u8]) -> Result<(Manifest, Files)> {
         .find(|name| *name == FILE || name.ends_with("/plugin.toml"))
         .context(say!("plugin.toml がありません"))?
         .to_string();
-    let toml = read(zip.by_name(&entry)?, 128 * 1024)?;
+    let toml = read(zip.by_name(&entry)?, MAX)?;
     let manifest = parse(&toml)?;
     let root = entry.trim_end_matches(FILE);
     let mut files = vec![(FILE.to_owned(), toml)];
@@ -278,7 +278,7 @@ fn describe(s: &Store, plugins: &Plugins, plugin: &Found) -> Result<Value> {
     let fields=m.settings.iter().map(|f|json!({"id":f.id,"name":f.title,"toggle":f.kind==manifest::SettingKind::Toggle,"options":f.options,"value":values[&f.id]})).collect::<Vec<_>>();
     Ok(json!({"id":plugin.hash,"enabled":state==State::On,
     "changed":(state==State::Changed).then_some(tell(CHANGED)),"name":m.name,"version":m.version,"folder":m.id,"description":m.description,
-    "permissions":m.permissions.iter().map(|p|p.label()).collect::<Vec<_>>(),"commands":commands,"fields":fields,"settings":values}))
+    "permissions":m.permissions.iter().map(|p|json!({"id":p.code(),"name":p.label()})).collect::<Vec<_>>(),"commands":commands,"fields":fields,"settings":values}))
 }
 
 fn checked(s: &Store, plugin: &Found, v: &Values) -> Result<Value> {
@@ -302,7 +302,7 @@ pub fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
     match command {
         "list" => {}
         "module_path" => {
-            let manifest = parse(&selected_file(Path::new(get("path")), FILE, 128 * 1024)?)?;
+            let manifest = parse(&selected_file(Path::new(get("path")), FILE, MAX)?)?;
             return Ok(json!({"files":parts(&manifest)}));
         }
         "install" => {

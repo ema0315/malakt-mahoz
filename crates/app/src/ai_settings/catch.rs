@@ -69,7 +69,7 @@ impl CatchInputs {
                 TextareaState::new(window, cx)
                     .submit_on_enter(true)
                     .auto_grow(2, 8)
-                    .placeholder(DEFAULT_PROMPT)
+                    .placeholder(malakt_words::tell(DEFAULT_PROMPT))
             }),
         }
     }

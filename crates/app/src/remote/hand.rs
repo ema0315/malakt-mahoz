@@ -172,7 +172,7 @@ fn make(folder: &Path, desk: &Desk, keys: Keyring) -> Result<Value, String> {
     let same = handover::matches(&bundle, &slip).map_err(|e| e.to_string())?;
     if !same {
         fs::write(&bundle, []).map_err(fault(say!("受け取ったデータを消せませんでした")))?;
-        return Err(handover::BROKEN.into());
+        return Err(tell(handover::BROKEN).into());
     }
     let profile = malakt_core::new_id();
     let dir = dir_in(&desk.base, &profile);
@@ -379,7 +379,7 @@ impl Remote {
             .map(|line| line.id)
             .collect();
         if !lines.is_empty() && !lines.iter().any(|line| self.hand.takes.contains(line)) {
-            return self.fail(handover::OLDER.into(), cx);
+            return self.fail(tell(handover::OLDER).into(), cx);
         }
         self.hand.turn += 1;
         self.hand.offer = Some(Offer {
@@ -561,7 +561,7 @@ impl Remote {
         let phone = self.phone(line).ok_or(tell(NOT_ASKED))?;
         if ask["step"] == "begin" {
             let slip: Slip =
-                serde_json::from_value(ask["slip"].clone()).map_err(|_| handover::OLDER)?;
+                serde_json::from_value(ask["slip"].clone()).map_err(|_| tell(handover::OLDER))?;
             return self.hand_begin(line, ask, slip, phone, cx);
         }
         if ask["step"] == "stop" {
@@ -635,7 +635,7 @@ impl Remote {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if !handover::opens(&slip) {
-            return Err(handover::OLDER.into());
+            return Err(tell(handover::OLDER).into());
         }
         let folder = self.receiving(&slip.id, cx)?;
         let made: Option<Made> = read(&folder.join(MADE));

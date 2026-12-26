@@ -15,7 +15,7 @@ pub use added::{
     is_code, is_fixed, is_plain_name, offer, offered, template, Fault, Tongue, MAX_BYTES,
 };
 
-pub const ENGLISH_IS_OPEN: bool = false;
+pub const ENGLISH_IS_OPEN: bool = option_env!("MALAKT_ENGLISH").is_some();
 
 const CONTEXT: char = '@';
 
