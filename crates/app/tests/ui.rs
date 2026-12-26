@@ -21337,7 +21337,7 @@ fn the_button_of_the_bulk_due_dialog_uses_the_typed_date(cx: &mut TestAppContext
     click(cx, window, "select-all");
     click(cx, window, "bulk-due");
     click(cx, window, "pick-date-input");
-    input(cx, window, "2099/2/3 17時");
+    input(cx, window, "2027/2/3 17時");
     click(cx, window, "bulk-due-submit");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     for task in all_tasks(cx) {
@@ -22058,6 +22058,7 @@ fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut Test
     let today = malakt_core::view::today();
     let ids = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
+            db.store.set_due_alert_hour(0).unwrap();
             let me = db.store.create_person("q7xk2mvp", true).unwrap();
             ["じめじめした所", "書生という人間"].map(|title| {
                 let draft = malakt_core::TaskDraft {
@@ -23487,7 +23488,7 @@ fn a_ticket_redeemed_by_command_then_the_own_share_done_in_the_pane_completes_th
     cx.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
     let (window, view) = open(cx, wide());
     let (me, other, id) = write_in(cx, &view, |s| {
-        let me = s.create_person("自分", true)?.id;
+        let me = s.create_person("q7xk2mvp", true)?.id;
         let other = s.create_person("zcqb7stw", false)?.id;
         let draft = malakt_core::TaskDraft {
             title: "一番獰悪な種族".into(),
@@ -23565,7 +23566,7 @@ fn a_ticket_redeemed_by_command_then_the_own_share_done_in_the_pane_completes_th
             "{lines:?}"
         );
         assert!(
-            lines.last().is_some_and(|l| l.starts_with("自分|")),
+            lines.last().is_some_and(|l| l.starts_with("q7xk2mvp|")),
             "{lines:?}"
         );
     });
