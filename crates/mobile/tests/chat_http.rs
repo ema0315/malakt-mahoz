@@ -497,3 +497,75 @@ fn a_task_the_bot_made_and_the_phone_deleted_is_not_listed_by_the_next_message()
     assert!(!listed.contains("吾輩は猫である。"), "{listed}");
     assert!(talk.s.all_tasks().unwrap().is_empty());
 }
+
+#[test]
+fn two_bots_keep_their_chats_apart_and_a_deleted_chat_leaves_the_other_with_its_own_context() {
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let mut talk = talking(move |body| {
+        log.lock().unwrap().push(body.clone());
+        json!("ニャーニャー泣いていた")
+    });
+    let agent = web();
+    let first = ask(&mut talk.s, talk.chat.clone(), talk.values.clone(), &agent).unwrap();
+    let second_bot = talk.s.create_ai_bot("w3tc8r", "").unwrap().id;
+    let draft = conversation(&talk.s, &second_bot, None).unwrap();
+    let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
+    for key in ["provider", "endpoint", "model"] {
+        values.insert(key.into(), talk.values[key].clone());
+    }
+    values.insert("message".into(), "名前はまだ無い。".into());
+    let second = ask(&mut talk.s, draft, values, &agent).unwrap();
+    let first_id = first["id"].as_str().unwrap().to_owned();
+    let second_id = second["id"].as_str().unwrap().to_owned();
+
+    let rows = chats::index(&talk.s).unwrap().chats;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].id, second_id);
+    assert_eq!(rows[0].bot.as_deref(), Some(second_bot.as_str()));
+    assert_eq!(rows[0].preview, "ニャーニャー泣いていた");
+    assert_eq!(rows[1].id, first_id);
+    assert_eq!(rows[1].bot.as_deref(), Some(talk.bot.as_str()));
+    let only_second_talk = seen.lock().unwrap().last().unwrap()["messages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(only_second_talk.len(), 2);
+    assert!(only_second_talk[1]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with("名前はまだ無い。"));
+
+    chats::delete(&mut talk.s, &first_id).unwrap();
+    let rows = chats::index(&talk.s).unwrap().chats;
+    assert_eq!(
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        [second_id.as_str()]
+    );
+
+    let draft = conversation(&talk.s, &second_bot, Some(&second_id)).unwrap();
+    let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
+    for key in ["provider", "endpoint", "model"] {
+        values.insert(key.into(), talk.values[key].clone());
+    }
+    values.insert("message".into(), "どこで生れたか".into());
+    let third = ask(&mut talk.s, draft, values, &agent).unwrap();
+    assert_eq!(third["id"], second_id.as_str());
+    let continued = seen.lock().unwrap().last().unwrap()["messages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(continued.len(), 4);
+    assert!(continued[1]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with("名前はまだ無い。"));
+    assert!(continued[3]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with("どこで生れたか"));
+    assert!(!continued.iter().any(|message| message["content"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("吾輩は猫である")));
+}

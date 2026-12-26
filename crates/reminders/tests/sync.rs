@@ -266,3 +266,61 @@ fn digests_follow_every_part_and_where_it_splits() {
     assert_ne!(one, digest(&["a", "bc"]));
     assert_ne!(one, digest(&["ab", "d"]));
 }
+
+#[test]
+fn two_workspaces_on_two_lists_complete_on_the_device_then_one_leaves_only_its_reminders() {
+    let mut os = Memory::default();
+    let both = snapshot(
+        vec![list("l1", "r4tn"), list("l2", "h2mv")],
+        vec![
+            item("t1", "l1", "q7xk"),
+            item("t2", "l1", "b8wd"),
+            item("t3", "l2", "z3pk"),
+        ],
+    );
+    let out = first(&mut os, &both);
+    let mut first_list = os.titles_in("r4tn");
+    first_list.sort();
+    assert_eq!(first_list, ["b8wd", "q7xk"]);
+    assert_eq!(os.titles_in("h2mv"), ["z3pk"]);
+
+    os.set_done("q7xk", true);
+    let back = sync(&mut os, &both, &out.links);
+    assert!(back.errors.is_empty(), "{:?}", back.errors);
+    assert_eq!(back.completed, ["t1"]);
+    assert!(back.reopened.is_empty());
+    assert!(os.find("q7xk").unwrap().done);
+    assert!(!os.find("b8wd").unwrap().done);
+
+    let mut applied = snapshot(
+        vec![list("l1", "r4tn"), list("l2", "h2mv")],
+        vec![
+            item("t1", "l1", "q7xk"),
+            item("t2", "l1", "b8wd"),
+            item("t3", "l2", "z3pk"),
+        ],
+    );
+    applied.items[0].done = true;
+    let quiet = sync(&mut os, &applied, &back.links);
+    assert!(quiet.errors.is_empty(), "{:?}", quiet.errors);
+    assert!(quiet.completed.is_empty());
+    assert!(quiet.reopened.is_empty());
+    assert!(os.find("q7xk").unwrap().done);
+
+    let only_first = snapshot(
+        vec![list("l1", "r4tn")],
+        vec![applied.items[0].clone(), applied.items[1].clone()],
+    );
+    let out = sync(&mut os, &only_first, &quiet.links);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(os.lists.values().collect::<Vec<_>>(), ["r4tn"]);
+    assert_eq!(os.find("z3pk"), None);
+    assert_eq!(os.items.len(), 2);
+    let mut left = os.titles_in("r4tn");
+    left.sort();
+    assert_eq!(left, ["b8wd", "q7xk"]);
+    assert!(os.find("q7xk").unwrap().done);
+    assert!(!os.find("b8wd").unwrap().done);
+    let keys: Vec<&str> = out.links.iter().map(|l| l.key.as_str()).collect();
+    assert_eq!(keys, ["t1", "t2", "l1"]);
+}

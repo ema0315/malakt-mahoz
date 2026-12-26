@@ -23049,3 +23049,164 @@ fn a_copy_moved_to_another_workspace_is_edited_apart_and_undo_reverts_both_edits
     );
     assert_eq!(all_tasks(cx).len(), 2);
 }
+
+#[gpui_kit::test]
+fn a_task_link_in_a_comment_follows_a_rename_and_drops_out_after_the_task_is_deleted(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, view) = open(cx, win(1600., 2400.));
+    let (target, source) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let s = &mut db.store;
+            let target = s.add_task_in(None, "の掌に載せ").unwrap();
+            let source = s.add_task_in(None, "しかもあとで聞くとそれは").unwrap();
+            let body = format!("て食うとい {}", malakt_core::tasklink::url(&target.id));
+            s.add_comment(&source.id, None, &body).unwrap();
+            (target, source)
+        })
+    });
+    cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    click(cx, window, "nav-all");
+    let open_source = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    view.update(cx, |v, cx| v.open_panel(&source.id, window, cx))
+                })
+                .unwrap()
+        });
+    };
+    let linked_titles = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.update(|cx| {
+            view.read(cx)
+                .detail
+                .as_ref()
+                .unwrap()
+                .linked
+                .iter()
+                .map(|task| task.title.clone())
+                .collect()
+        })
+    };
+    open_source(cx);
+    assert_eq!(linked_titles(cx), ["の掌に載せ"]);
+
+    let draft = malakt_core::TaskDraft::titled("ニャーニャー泣いていた");
+    write_in(cx, &view, |s| s.update_task(&target.id, &draft)).unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    open_source(cx);
+    assert_eq!(linked_titles(cx), ["ニャーニャー泣いていた"]);
+
+    write_in(cx, &view, |s| s.delete_task(&target.id)).unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    open_source(cx);
+    assert!(linked_titles(cx).is_empty());
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(source.id.as_str())));
+    let bodies: Vec<String> = store(cx, |s| s.comments(&source.id).unwrap())
+        .into_iter()
+        .map(|comment| comment.body)
+        .collect();
+    assert_eq!(bodies.len(), 1);
+    assert!(bodies[0].contains(&malakt_core::tasklink::url(&target.id)));
+}
+
+#[gpui_kit::test]
+fn a_weekly_task_with_people_and_subtasks_takes_a_new_title_only_in_the_copies_after(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (task, person) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let person = db
+                .store
+                .people()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.is_self)
+                .unwrap();
+            let draft = malakt_core::TaskDraft {
+                title: "ニャーニャー泣いていた".into(),
+                due: Some("2099-11-30 10:00".into()),
+                priority: 2,
+                assignee_ids: vec![person.id.clone()],
+                ..Default::default()
+            };
+            (db.store.create_task(None, &draft).unwrap(), person)
+        })
+    });
+    let (window, view) = open(cx, wide());
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
+    click(cx, window, "task-repeat");
+    pick(cx, window, "毎週 月");
+    write_in(cx, &view, |s| {
+        let draft = malakt_core::TaskDraft {
+            title: "吾輩はここで始めて人間".into(),
+            parent_id: Some(task.id.clone()),
+            ..Default::default()
+        };
+        s.create_task(None, &draft)
+    })
+    .unwrap();
+    click(cx, window, "to-completed");
+    let sweep = |cx: &mut TestAppContext, at: &str| {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                assert!(db.sweep_repeats(at));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    };
+    sweep(cx, "2099-12-07 09:00");
+    let copy_of = |cx: &mut TestAppContext, ids: &[&str]| {
+        all_tasks(cx)
+            .into_iter()
+            .find(|t| t.parent_id.is_none() && !ids.contains(&t.id.as_str()))
+            .expect("何でも薄暗いじめじめした所")
+    };
+    let first = copy_of(cx, &[task.id.as_str()]);
+    assert_eq!(first.title, "ニャーニャー泣いていた");
+    assert_eq!(first.due.as_deref(), Some("2099-12-07 10:00"));
+    assert_eq!(first.priority, 2);
+    assert_eq!(first.assignee_ids, vec![person.id.clone()]);
+    assert_eq!(store(cx, |s| s.subtasks(&first.id).unwrap()).len(), 1);
+
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
+    click(cx, window, "detail-title");
+    ui(cx, window, |window, cx| {
+        assert_eq!(
+            window.find("title-input").value(),
+            Some("ニャーニャー泣いていた")
+        );
+        type_text(window, "事だけは", cx);
+        strike(window, "enter", cx);
+    });
+    assert_eq!(
+        store(cx, |s| s.task(&first.id).unwrap().title),
+        "ニャーニャー泣いていた事だけは"
+    );
+    assert_eq!(
+        store(cx, |s| s.task(&task.id).unwrap().title),
+        "ニャーニャー泣いていた"
+    );
+
+    click(cx, window, "to-completed");
+    sweep(cx, "2099-12-14 09:00");
+    let second = copy_of(cx, &[task.id.as_str(), first.id.as_str()]);
+    assert_eq!(second.title, "ニャーニャー泣いていた事だけは");
+    assert_eq!(second.due.as_deref(), Some("2099-12-14 10:00"));
+    assert_eq!(second.priority, 2);
+    assert_eq!(second.assignee_ids, vec![person.id]);
+    assert_eq!(store(cx, |s| s.subtasks(&second.id).unwrap()).len(), 1);
+    assert_eq!(
+        store(cx, |s| s.task(&task.id).unwrap().title),
+        "ニャーニャー泣いていた"
+    );
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!((v.counts.open, v.counts.closed), (4, 2));
+    });
+}
