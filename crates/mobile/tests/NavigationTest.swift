@@ -2547,10 +2547,12 @@ private let turnLimit = 120
         await answered(talk)
         let chat = talk.id
         m.window.go(Place())
+        await wait("page of the deleted bot closed") { button("bot-pill") == nil }
         try await act("delete_bot", ["id": bot])
         try await m.load()
         let main = m.base.text("mainBotId")
         m.window.go(Place("bot", main))
+        await wait("page of the main bot") { m.talk(main).form != nil && button("bot-pill") != nil }
         await tap("会話の一覧")
         await tap("chat:" + chat)
         await wait("chat of the deleted bot") { m.talk(main).id == chat && m.talk(main).gone && button("bot-again") != nil }
