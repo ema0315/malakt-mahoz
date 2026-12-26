@@ -1209,7 +1209,8 @@ mod tests {
         let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
         app.prefix = true;
         let text = malakt_words::within(malakt_words::Lang::En, || shown(&mut app));
-        assert!(text.contains("Changecontent") && text.contains("?Shortcuts"));
+        assert!(text.contains("?Keys") && text.contains("SpaceChange"));
+        assert!(text.contains("qDetach"));
     }
 
     fn shown(app: &mut App) -> String {
