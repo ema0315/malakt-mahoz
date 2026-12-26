@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -109,13 +110,8 @@ pub fn call_tool_checked(
         use crate::plugins::McpRefused;
         return result.map_err(|refused| match refused {
             McpRefused::ReadOnly => Refused::Denied(match &grant.key {
-                Some(key) => format!(
-                    "アクセスキー「{}」は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。",
-                    key.name
-                ),
-                None => format!(
-                    "アクセスキーなしの接続は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。"
-                ),
+                Some(key) => say!("アクセスキー「{key}」は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。", key = key.name, name),
+                None => say!("アクセスキーなしの接続は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。", name),
             }),
             McpRefused::Failed(text) => Refused::Failed(text),
         });
@@ -123,11 +119,15 @@ pub fn call_tool_checked(
     if grant.read_only {
         if !reads(name) {
             return Err(Refused::Denied(match &grant.key {
-                Some(key) => format!(
-                    "アクセスキー「{}」は読み取りのみです。{name} は使えません。",
-                    key.name
+                Some(key) => say!(
+                    "アクセスキー「{key}」は読み取りのみです。{name} は使えません。",
+                    key = key.name,
+                    name
                 ),
-                None => format!("アクセスキーなしの接続は読み取りのみです。{name} は使えません。"),
+                None => say!(
+                    "アクセスキーなしの接続は読み取りのみです。{name} は使えません。",
+                    name
+                ),
             }));
         }
         return store
@@ -149,7 +149,7 @@ fn run_tool(store: &mut Store, name: &str, args: &Value) -> Result<String, Strin
             let done = store.redo().map_err(core)?;
             Ok(json!({"redone": done}).to_string())
         }
-        _ if tools::in_app_only(name) => Err(format!("{name} というツールはありません")),
+        _ if tools::in_app_only(name) => Err(say!("{name} というツールはありません", name)),
         GET_AUTOSTART | SET_AUTOSTART => autostart(&crate::autostart::process(), name, args),
         GET_ON_TOP | SET_ON_TOP => on_top(store, name, args),
         _ => {
@@ -178,7 +178,7 @@ fn on_top(store: &mut Store, name: &str, args: &Value) -> Result<String, String>
         let on = args
             .get("on")
             .and_then(Value::as_bool)
-            .ok_or("on（true か false）が必要です")?;
+            .ok_or(say!("on（true か false）が必要です"))?;
         let kind = Kind::parse(args.get("window").and_then(Value::as_str).unwrap_or("task"))?;
         on_top::ask(store, kind, on)?;
         return Ok(
@@ -197,9 +197,9 @@ fn autostart(
         let on = args
             .get("enabled")
             .and_then(Value::as_bool)
-            .ok_or("enabled（true か false）が必要です")?;
+            .ok_or(say!("enabled（true か false）が必要です"))?;
         if !launcher.available {
-            return Err("この OS ではスタートアップに登録できません".into());
+            return Err(say!("この OS ではスタートアップに登録できません").into());
         }
         (launcher.write)(on)?;
     }
@@ -314,7 +314,9 @@ pub fn mark_running(db: &Path) -> std::io::Result<Running> {
             Err(std::fs::TryLockError::Error(error)) => return Err(error),
         }
     }
-    Err(std::io::Error::other("ほかのアプリがロックしています"))
+    Err(std::io::Error::other(say!(
+        "ほかのアプリがロックしています"
+    )))
 }
 
 pub fn app_running(db: &Path) -> bool {
@@ -457,10 +459,10 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
 
     fn store(&mut self) -> Result<&mut Store, String> {
         if self.store.is_none() {
-            let open = self.open.take().ok_or(
-                "データベースを開けませんでした。malakt-mahoz mcp を起動し直してください。",
-            )?;
-            self.store = Some(open().map_err(|e| format!("データベースを開けませんでした: {e}"))?);
+            let open = self.open.take().ok_or(say!(
+                "データベースを開けませんでした。malakt-mahoz mcp を起動し直してください。"
+            ))?;
+            self.store = Some(open().map_err(|e| say!("データベースを開けませんでした: {e}", e))?);
         }
         Ok(self.store.as_mut().expect("直前に開いた"))
     }
@@ -469,7 +471,7 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
         let name = params
             .get("name")
             .and_then(Value::as_str)
-            .ok_or("name が必要です")?;
+            .ok_or(say!("name が必要です"))?;
         let empty = json!({});
         let args = match params.get("arguments") {
             None | Some(Value::Null) => &empty,
@@ -533,9 +535,9 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
                 };
                 Ok(json!({"content": [{"type": "text", "text": text}], "isError": failed}))
             }
-            other => {
-                Err(json!({"code": -32601, "message": format!("知らないメソッドです: {other}")}))
-            }
+            other => Err(
+                json!({"code": -32601, "message": say!("知らないメソッドです: {other}", other)}),
+            ),
         };
         let mut reply = json!({"jsonrpc": "2.0", "id": id});
         match result {
