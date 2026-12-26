@@ -73,7 +73,7 @@ fun Scanner(modifier: Modifier, found: (String) -> Unit) {
                 Camera(found) { fault = it }
                 Box(Modifier.fillMaxSize(.62f).border(3.dp, Color.White, RoundedCornerShape(s(5))))
             }
-            else -> Btn("カメラを許可", "camera", tag = "camera-allow") {
+            else -> Btn(tr("カメラを許可"), "camera", tag = "camera-allow") {
                 if ((context as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == true) ask.launch(Manifest.permission.CAMERA)
                 else context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
             }
@@ -110,7 +110,7 @@ private fun Camera(found: (String) -> Unit, failed: (String) -> Unit) {
                 }
                 cameras.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, picture, reader)
                 used = cameras
-            } catch (_: Exception) { failed("カメラを使えません") }
+            } catch (_: Exception) { failed(tr("カメラを使えません")) }
         }, main)
         onDispose {
             gone = true

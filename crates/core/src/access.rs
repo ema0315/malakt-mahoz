@@ -1,4 +1,5 @@
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
+use malakt_words::{mark, say, tell};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -8,12 +9,20 @@ use crate::ticket::{has_secret_shape, random_secret};
 use crate::{lock, Error, Result, Store};
 
 pub const SECRET_PREFIX: &str = "mmak_";
-pub const NEW_KEY_NAME: &str = "新規アクセスキー";
+pub const NEW_KEY_NAME: &str = mark!("新規アクセスキー");
 const TOUCH_EVERY_MS: i64 = 60_000;
 
-pub const KEYLESS_NAME: &str = "キーなし";
+pub const KEYLESS_NAME: &str = mark!("キーなし");
 
-pub const WEEKDAYS: [&str; 7] = ["月", "火", "水", "木", "金", "土", "日"];
+pub const WEEKDAYS: [&str; 7] = [
+    mark!("月"),
+    mark!("火"),
+    mark!("水"),
+    mark!("木"),
+    mark!("金"),
+    mark!("土"),
+    mark!("日"),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Window {
@@ -33,21 +42,22 @@ impl Window {
 
     fn check(&self) -> Result<()> {
         let bad = |why: &str| {
-            Err(Error::Invalid(format!(
-                "アクセスキーの時間帯が正しくありません: {why}"
+            Err(Error::Invalid(say!(
+                "アクセスキーの時間帯が正しくありません: {why}",
+                why
             )))
         };
         if self.days.is_empty() {
-            return bad("曜日がありません");
+            return bad(say!("曜日がありません"));
         }
         if self.days.iter().any(|d| *d > 6) {
-            return bad("曜日は 0（月）から 6（日）です");
+            return bad(say!("曜日は 0（月）から 6（日）です"));
         }
         if self.from >= 24 * 60 || self.to > 24 * 60 {
-            return bad("時刻は 0:00 から 24:00 です");
+            return bad(say!("時刻は 0:00 から 24:00 です"));
         }
         if self.from == self.to || (self.to == 24 * 60 && self.from == 0) && self.days.len() == 7 {
-            return bad("始まりと終わりが同じです");
+            return bad(say!("始まりと終わりが同じです"));
         }
         Ok(())
     }
@@ -68,23 +78,23 @@ impl Window {
         days.sort_unstable();
         days.dedup();
         match days.as_slice() {
-            [0, 1, 2, 3, 4, 5, 6] => "毎日".into(),
-            [0, 1, 2, 3, 4] => "平日".into(),
-            [5, 6] => "土日".into(),
+            [0, 1, 2, 3, 4, 5, 6] => say!("毎日").into(),
+            [0, 1, 2, 3, 4] => say!("平日").into(),
+            [5, 6] => say!("土日").into(),
             _ => days
                 .iter()
-                .map(|d| WEEKDAYS[*d as usize])
+                .map(|d| tell(WEEKDAYS[*d as usize]))
                 .collect::<Vec<_>>()
-                .join("・"),
+                .join(tell("・")),
         }
     }
 
     pub fn label(&self) -> String {
-        format!(
-            "{} {}〜{}",
-            self.days_label(),
-            clock(self.from),
-            clock(self.to)
+        say!(
+            "{days} {from}〜{to}",
+            days = self.days_label(),
+            from = clock(self.from),
+            to = clock(self.to)
         )
     }
 }
@@ -109,10 +119,10 @@ impl HoursMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            HoursMode::Always => "常時",
-            HoursMode::Everyday => "毎日",
-            HoursMode::Weekdays => "平日",
-            HoursMode::PerDay => "曜日ごと",
+            HoursMode::Always => say!("常時"),
+            HoursMode::Everyday => say!("毎日"),
+            HoursMode::Weekdays => say!("平日"),
+            HoursMode::PerDay => say!("曜日ごと"),
         }
     }
 
@@ -294,8 +304,10 @@ fn clean_moment(text: Option<&str>, what: &str) -> Result<Option<String>> {
     match text.map(str::trim).filter(|t| !t.is_empty()) {
         None => Ok(None),
         Some(t) if moment(t).is_some() => Ok(Some(t.to_owned())),
-        Some(t) => Err(Error::Invalid(format!(
-            "アクセスキーの{what}が正しくありません: {t}"
+        Some(t) => Err(Error::Invalid(say!(
+            "アクセスキーの{what}が正しくありません: {t}",
+            what,
+            t
         ))),
     }
 }
@@ -334,38 +346,38 @@ impl AccessKey {
     pub fn when_label(&self) -> String {
         let mut parts = Vec::new();
         if let Some(starts) = &self.starts {
-            parts.push(format!("{} から", moment_label(starts)));
+            parts.push(say!("{time} から", time = moment_label(starts)));
         }
         if let Some(expires) = &self.expires {
-            parts.push(format!("{} まで", moment_label(expires)));
+            parts.push(say!("{time} まで", time = moment_label(expires)));
         }
         parts.extend(self.windows.iter().map(Window::label));
         if parts.is_empty() {
-            return "常時".into();
+            return say!("常時").into();
         }
-        parts.join("・")
+        parts.join(tell("・"))
     }
 
     pub fn ability_label(&self) -> &'static str {
         if self.read_only {
-            "読み取りのみ"
+            say!("読み取りのみ")
         } else {
-            "読み書き"
+            say!("読み書き")
         }
     }
 
     pub fn lock_label(&self) -> &'static str {
         if self.while_locked {
-            "ロック中アクセス許可"
+            say!("ロック中アクセス許可")
         } else {
-            "ロック中アクセス不可"
+            say!("ロック中アクセス不可")
         }
     }
 
     pub fn used_label(&self) -> String {
         match self.used_at {
-            Some(at) => format!("最終使用 {}", crate::view::format_datetime(at)),
-            None => "未使用".into(),
+            Some(at) => say!("最終使用 {time}", time = crate::view::format_datetime(at)),
+            None => say!("未使用").into(),
         }
     }
 
@@ -404,7 +416,7 @@ impl AccessKey {
                     .iter()
                     .map(Window::label)
                     .collect::<Vec<_>>()
-                    .join("、"),
+                    .join(tell("、")),
             });
         }
         Ok(())
@@ -447,11 +459,11 @@ pub enum Denied {
 impl Denied {
     pub fn short(&self) -> &'static str {
         match self {
-            Denied::Locked => "ロック中",
-            Denied::NeedsKey | Denied::BadKey => "キー必須",
-            Denied::Expired { .. } => "期限切れ",
-            Denied::NotYet { .. } => "開始前",
-            Denied::OutsideHours { .. } | Denied::KeylessHours { .. } => "時間外",
+            Denied::Locked => say!("ロック中"),
+            Denied::NeedsKey | Denied::BadKey => say!("キー必須"),
+            Denied::Expired { .. } => say!("期限切れ"),
+            Denied::NotYet { .. } => say!("開始前"),
+            Denied::OutsideHours { .. } | Denied::KeylessHours { .. } => say!("時間外"),
         }
     }
 }
@@ -460,27 +472,24 @@ impl std::fmt::Display for Denied {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Denied::Locked => f.write_str(
-                "malakt-mahoz はロックされています。アプリを開いて、ロックを解除してください。",
+                say!("malakt-mahoz はロックされています。アプリを開いて、ロックを解除してください。"),
             ),
             Denied::NeedsKey => f.write_str(
-                "malakt-mahoz にはアクセスキーが必要です。アプリの設定の「アクセスキー」でキーを発行して、環境変数 MALAKT_MAHOZ_KEY（HTTP では Authorization: Bearer）で渡してください。",
+                say!("malakt-mahoz にはアクセスキーが必要です。アプリの設定の「アクセスキー」でキーを発行して、環境変数 MALAKT_MAHOZ_KEY（HTTP では Authorization: Bearer）で渡してください。"),
             ),
             Denied::BadKey => f.write_str(
-                "アクセスキーが違うか、失効しています。アプリの設定の「アクセスキー」でキーを発行し直してください。",
+                say!("アクセスキーが違うか、失効しています。アプリの設定の「アクセスキー」でキーを発行し直してください。"),
             ),
             Denied::Expired { name, until } => {
-                write!(f, "アクセスキー「{name}」の期限が切れています（{until} まで）。")
+                f.write_str(&say!("アクセスキー「{name}」の期限が切れています（{until} まで）。", name, until))
             }
             Denied::NotYet { name, from } => {
-                write!(f, "アクセスキー「{name}」は {from} から使えます。")
+                f.write_str(&say!("アクセスキー「{name}」は {from} から使えます。", name, from))
             }
             Denied::OutsideHours { name, hours } => {
-                write!(f, "アクセスキー「{name}」を使える時間帯は {hours} です。")
+                f.write_str(&say!("アクセスキー「{name}」を使える時間帯は {hours} です。", name, hours))
             }
-            Denied::KeylessHours { hours } => write!(
-                f,
-                "malakt-mahoz をアクセスキーなしで使えるのは {hours} です。ほかのときはアクセスキーが必要です。"
-            ),
+            Denied::KeylessHours { hours } => f.write_str(&say!("malakt-mahoz をアクセスキーなしで使えるのは {hours} です。ほかのときはアクセスキーが必要です。", hours)),
         }
     }
 }
@@ -488,7 +497,7 @@ impl std::fmt::Display for Denied {
 fn clean_name(name: &str) -> Result<String> {
     let name = crate::text::normalize(name).trim().to_owned();
     if name.is_empty() {
-        return Err(Error::Invalid("アクセスキーの名前が空です".into()));
+        return Err(Error::Invalid(say!("アクセスキーの名前が空です").into()));
     }
     Ok(name)
 }
@@ -579,7 +588,7 @@ impl Store {
     pub fn add_keyless_rule(&mut self, read_only: bool) -> Result<AccessKey> {
         let rule = AccessKey {
             id: new_id(),
-            name: KEYLESS_NAME.into(),
+            name: tell(KEYLESS_NAME).into(),
             hint: String::new(),
             read_only,
             while_locked: false,
@@ -603,7 +612,7 @@ impl Store {
             params![id],
         )?;
         if removed == 0 {
-            return Err(Error::NotFound(format!("キーなしの接続の決まり {id}")));
+            return Err(Error::NotFound(say!("キーなしの接続の決まり {id}", id)));
         }
         Ok(())
     }
@@ -613,7 +622,7 @@ impl Store {
             .prepare_cached(&format!("SELECT {COLUMNS} FROM access_keys WHERE id = ?1"))?
             .query_row(params![id], key_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("アクセスキー {id}")))
+            .ok_or_else(|| Error::NotFound(say!("アクセスキー {id}", id)))
     }
 
     pub fn update_access_key(&mut self, id: &str, patch: &KeyPatch) -> Result<AccessKey> {
@@ -628,10 +637,10 @@ impl Store {
             key.while_locked = while_locked;
         }
         if let Some(starts) = &patch.starts {
-            key.starts = clean_moment(starts.as_deref(), "開始")?;
+            key.starts = clean_moment(starts.as_deref(), say!("開始"))?;
         }
         if let Some(expires) = &patch.expires {
-            key.expires = clean_moment(expires.as_deref(), "期限")?;
+            key.expires = clean_moment(expires.as_deref(), say!("期限"))?;
         }
         if let Some(windows) = &patch.windows {
             for window in windows {
@@ -675,7 +684,7 @@ impl Store {
             params![key.id, hash_of(secret.as_bytes()), key.hint, key.created_at],
         )?;
         if changed == 0 {
-            return Err(Error::NotFound(format!("アクセスキー {id}")));
+            return Err(Error::NotFound(say!("アクセスキー {id}", id)));
         }
         Ok(IssuedKey { key, secret })
     }
@@ -686,7 +695,7 @@ impl Store {
             params![id],
         )?;
         if removed == 0 {
-            return Err(Error::NotFound(format!("アクセスキー {id}")));
+            return Err(Error::NotFound(say!("アクセスキー {id}", id)));
         }
         Ok(())
     }
@@ -771,7 +780,7 @@ fn keyless_check(
                 .iter()
                 .map(AccessKey::when_label)
                 .collect::<Vec<_>>()
-                .join("、"),
+                .join(tell("、")),
         }));
     }
     let allowed: Vec<&&AccessKey> = open.iter().filter(|r| unlocked || r.while_locked).collect();
@@ -804,11 +813,11 @@ impl Expiry {
 
     pub fn label(self) -> &'static str {
         match self {
-            Expiry::Hour => "1 時間",
-            Expiry::Today => "今日中",
-            Expiry::Week => "7 日",
-            Expiry::Month => "30 日",
-            Expiry::Quarter => "90 日",
+            Expiry::Hour => say!("1 時間"),
+            Expiry::Today => say!("今日中"),
+            Expiry::Week => say!("7 日"),
+            Expiry::Month => say!("30 日"),
+            Expiry::Quarter => say!("90 日"),
         }
     }
 

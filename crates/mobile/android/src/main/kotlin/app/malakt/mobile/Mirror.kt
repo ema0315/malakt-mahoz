@@ -52,7 +52,7 @@ suspend fun Mobile.reach(key: String) {
     }
 }
 
-fun Mobile.dropMirror(key: String) = layers.confirm("この端末から外す", "「${profiles.text(key)}」をこの端末から外します。PC のデータは残ります。", "外す") {
+fun Mobile.dropMirror(key: String) = layers.confirm(tr("この端末から外す"), tr("「{name}」をこの端末から外します。PC のデータは残ります。", "name" to profiles.text(key)), tr("外す")) {
     run {
         if (key == profile) goHome()
         send(far("forget"), key)
@@ -62,7 +62,7 @@ fun Mobile.dropMirror(key: String) = layers.confirm("この端末から外す", 
 
 fun Mobile.syncSheet(key: String) {
     val m = this
-    layers.dialog("デバイス間同期") { layer -> MirrorSheet(m, key) { layers.close(layer) } }
+    layers.dialog(tr("デバイス間同期")) { layer -> MirrorSheet(m, key) { layers.close(layer) } }
 }
 
 fun Mobile.syncNow() {
@@ -80,11 +80,11 @@ fun Mobile.tie(space: JSONObject): Tie? {
     val state = if (mirrored) far.obj("ties").obj(account) else JSONObject()
     val fault = accounts.faults[account] ?: state.text("error")
     val (signal, told) = when {
-        space.optBoolean("orphan") -> "offline" to "連携のアカウントがありません"
-        mirrored && !far.optBoolean("open") -> "offline" to "オフライン"
-        account in accounts.running || state.optBoolean("syncing") -> "updating" to "更新中"
+        space.optBoolean("orphan") -> "offline" to tr("連携のアカウントがありません")
+        mirrored && !far.optBoolean("open") -> "offline" to tr("オフライン")
+        account in accounts.running || state.optBoolean("syncing") -> "updating" to tr("更新中")
         fault.isNotEmpty() -> "offline" to fault
-        else -> "online" to "オンライン"
+        else -> "online" to tr("オンライン")
     }
     return Tie(signal, "${space.text("synced")} · $told", if (space.optBoolean("orphan")) "" else account)
 }
@@ -152,7 +152,7 @@ private fun finished(signal: String): String {
 @Composable
 fun SyncButton(m: Mobile) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    val told = m.far.text("told").ifEmpty { "オフライン" }
+    val told = m.far.text("told").ifEmpty { tr("オフライン") }
     LaunchedEffect(m.nudges) { if (m.nudges > 0) m.layers.tip(told, bounds) }
     Box(Modifier.keep { bounds = it }, Alignment.Center) {
         Btn(fill = Fill.Ghost, size = Big.S, tip = told, tag = "sync-now") { m.syncNow() }
@@ -178,8 +178,8 @@ fun NeedsLock(m: Mobile, modifier: Modifier = Modifier) {
     val activity = LocalContext.current as Main
     Column(modifier.testTag("needs-lock"), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally) {
         Icon("lock", size = rem(2.5f), tint = C.mutedText)
-        Txt("アプリのロックをオンにする必要があります", align = TextAlign.Center)
-        Btn("ロックをオンにする", "fingerprint-pattern", fill = Fill.Primary, tag = "lock-turn-on") { activity.authenticate(true) }
+        Txt(tr("アプリのロックをオンにする必要があります"), align = TextAlign.Center)
+        Btn(tr("ロックをオンにする"), "fingerprint-pattern", fill = Fill.Primary, tag = "lock-turn-on") { activity.authenticate(true) }
     }
 }
 
@@ -187,7 +187,7 @@ fun NeedsLock(m: Mobile, modifier: Modifier = Modifier) {
 fun PcNeedsLock() {
     Column(Modifier.testTag("pc-needs-lock"), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally) {
         Icon("lock", size = rem(2.5f), tint = C.mutedText)
-        Txt("PC のアプリのロックをオンにする必要があります", align = TextAlign.Center)
+        Txt(tr("PC のアプリのロックをオンにする必要があります"), align = TextAlign.Center)
     }
 }
 
@@ -209,7 +209,7 @@ private fun MirrorSheet(m: Mobile, key: String, close: () -> Unit) {
             if (name == info.text("name")) name = next.text("name")
             info = next
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { m.fail(failure.message ?: "PC のプロファイルを開けませんでした") }
+        catch (failure: Exception) { m.fail(failure.message ?: tr("PC のプロファイルを開けませんでした")) }
     }
     val put = { own: String, sync: Boolean ->
         m.run {
@@ -226,24 +226,24 @@ private fun MirrorSheet(m: Mobile, key: String, close: () -> Unit) {
     DisposableEffect(Unit) { onDispose { last() } }
     Stack(Modifier.fillMaxWidth(), s(1)) {
         Line(Modifier.fillMaxWidth()) {
-            Quiet("このスマホでの名前", Modifier.weight(1f))
+            Quiet(tr("このスマホでの名前"), Modifier.weight(1f))
             AnimatedVisibility(saved, enter = fadeIn(), exit = fadeOut()) {
                 Line(Modifier.testTag("mirror-saved"), s(1)) {
                     Icon("check", size = rem(.875f), tint = C.success)
-                    Quiet("保存済み")
+                    Quiet(tr("保存済み"))
                 }
             }
         }
-        Entry(name, { name = it }, Modifier.fillMaxWidth(), tip = "このスマホでの名前", tag = "mirror-name", enabled = !synced, leave = save)
+        Entry(name, { name = it }, Modifier.fillMaxWidth(), tip = tr("このスマホでの名前"), tag = "mirror-name", enabled = !synced, leave = save)
     }
-    Split(label = { Txt("名前を PC と同期") }, control = {
-        Toggle(synced, tip = "名前を PC と同期", tag = "mirror-sync") { put(name.ifBlank { info.text("theirs") }, it) }
+    Split(label = { Txt(tr("名前を PC と同期")) }, control = {
+        Toggle(synced, tip = tr("名前を PC と同期"), tag = "mirror-sync") { put(name.ifBlank { info.text("theirs") }, it) }
     })
     Part()
     Split(label = { Txt("PC") }, control = { Quiet(info.text("pc"), Modifier.testTag("mirror-pc"), Size.SM, lines = 1) })
-    Split(label = { Txt("権限") }, control = { Quiet(if (info.optBoolean("edit")) "編集" else "閲覧のみ", Modifier.testTag("mirror-access"), Size.SM, lines = 1) })
+    Split(label = { Txt(tr("権限")) }, control = { Quiet(if (info.optBoolean("edit")) tr("編集") else tr("閲覧のみ"), Modifier.testTag("mirror-access"), Size.SM, lines = 1) })
     Part()
-    Plain("この端末から外す", "trash", tag = "mirror-drop") {
+    Plain(tr("この端末から外す"), "trash", tag = "mirror-drop") {
         close()
         m.dropMirror(key)
     }

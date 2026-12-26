@@ -146,7 +146,7 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
             if (rows.isEmpty()) item("empty") {
                 Column(Modifier.fillMaxWidth().slice(false, false).bottomLine().padding(vertical = s(8)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
                     Quiet(list.text("empty"), size = Size.SM)
-                    if (list.optBoolean("filtered")) Btn("絞り込みを解除", size = Big.S) { window.lists[scope] = cleared(query) }
+                    if (list.optBoolean("filtered")) Btn(tr("絞り込みを解除"), size = Big.S) { window.lists[scope] = cleared(query) }
                 }
             }
             items(rows, { it.text("kind") + it.text("id") + it.optInt("depth") }) { row ->
@@ -158,7 +158,7 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
             if (m.edits) item("quick") { Box(Modifier.foot().slice(false, true)) { QuickAdd(m, window, scope, list) } }
         }
         if (m.edits) Box(Modifier.align(Alignment.BottomEnd).foot().padding(end = s(6), bottom = u(16))) {
-            Box(Modifier.rise(Rise.High, 99.dp)) { Btn(icon = "plus", fill = Fill.Primary, size = Big.L, corner = 99.dp, tip = "新しいタスク", tag = "fab", run = add) }
+            Box(Modifier.rise(Rise.High, 99.dp)) { Btn(icon = "plus", fill = Fill.Primary, size = Big.L, corner = 99.dp, tip = tr("新しいタスク"), tag = "fab", run = add) }
         }
     }
 }
@@ -180,21 +180,21 @@ private fun Head(m: Mobile, window: Window, scope: String, list: JSONObject, add
     Wrap(Modifier.fillMaxWidth()) {
         if (crumbs.isNotEmpty()) Crumbs(m, window, crumbs)
         if (list.text("date").isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
-            Quiet("基準日", size = Size.SM)
+            Quiet(tr("基準日"), size = Size.SM)
             Txt(list.text("date"), lines = 1)
         }
         Spacer(Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
             if (space != null) {
                 val id = space.text("id")
-                Btn(icon = "sliders-horizontal", tip = "タスク追加時の既定値") { m.spaceSettings(id) }
-                Btn(icon = "download", tip = "エクスポート") { export.launch("malakt-mahoz-${java.time.LocalDate.now()}.zip") }
-                Btn(icon = "upload", tip = "インポート") { import.launch(arrayOf("*/*")) }
-                Btn(icon = "trash", tip = "削除") { m.deleteWorkspace(id) }
+                Btn(icon = "sliders-horizontal", tip = tr("タスク追加時の既定値")) { m.spaceSettings(id) }
+                Btn(icon = "download", tip = tr("エクスポート")) { export.launch("malakt-mahoz-${java.time.LocalDate.now()}.zip") }
+                Btn(icon = "upload", tip = tr("インポート")) { import.launch(arrayOf("*/*")) }
+                Btn(icon = "trash", tip = tr("削除")) { m.deleteWorkspace(id) }
             }
-            Btn(icon = "chart-column", tip = "統計") { m.stats(scope) }
+            Btn(icon = "chart-column", tip = tr("統計")) { m.stats(scope) }
         }
-        if (m.edits) Btn("新しいタスク", "plus", fill = Fill.Primary, run = add)
+        if (m.edits) Btn(tr("新しいタスク"), "plus", fill = Fill.Primary, run = add)
     }
 }
 
@@ -206,7 +206,7 @@ private fun Crumbs(m: Mobile, window: Window, crumbs: List<JSONObject>) {
             if (crumb in hidden) {
                 if (crumb === hidden.first()) {
                     Icon("chevron-right", size = rem(.875f), tint = C.mutedText)
-                    Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "上の階層", place = { at ->
+                    Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("上の階層"), place = { at ->
                         m.layers.menu(at, hidden.map { Choice(it.text("name")) { window.go(Place("list", it.text("id"))) } })
                     }) {}
                 }
@@ -262,10 +262,10 @@ private fun Filters(m: Mobile, window: Window, scope: String, list: JSONObject) 
     Box(Modifier.fillMaxWidth().bottomLine().padding(s(3))) {
         Flex(listOf(u(180)) + filters.map { if (it.text("id") == "sort") u(180) else u(110) }, Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(s(1))) {
-                FieldLabel("検索")
+                FieldLabel(tr("検索"))
                 Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
-                    Entry(query.text("q"), { window.ask(scope, json("q" to it)) }, Modifier.weight(1f), "キーワード", "検索", "list-search", "search", action = ImeAction.Search)
-                    Clear("検索", query.text("q").isNotEmpty()) { window.ask(scope, json("q" to "")) }
+                    Entry(query.text("q"), { window.ask(scope, json("q" to it)) }, Modifier.weight(1f), tr("キーワード"), tr("検索"), "list-search", "search", action = ImeAction.Search)
+                    Clear(tr("検索"), query.text("q").isNotEmpty()) { window.ask(scope, json("q" to "")) }
                 }
             }
             for (filter in filters) Column(verticalArrangement = Arrangement.spacedBy(s(1))) {
@@ -283,7 +283,7 @@ private fun Filters(m: Mobile, window: Window, scope: String, list: JSONObject) 
 
 @Composable
 private fun Clear(name: String, on: Boolean, run: () -> Unit) = Box(
-    Modifier.size(s(6)).press("clear:$name", "$name を消す", on, corner = 99.dp, run = run), contentAlignment = Alignment.Center,
+    Modifier.size(s(6)).press("clear:$name", tr("{name} を消す", "name" to name), on, corner = 99.dp, run = run), contentAlignment = Alignment.Center,
 ) { Icon("x", size = s(3.5f), tint = C.mutedText.copy(alpha = if (on) 1f else .6f)) }
 
 @Composable
@@ -314,19 +314,19 @@ private fun BulkBar(m: Mobile, window: Window, list: JSONObject) {
     val bulk = list.obj("bulk")
     val to = { change: JSONObject -> m.act("bulk", "ids" to ids, "to" to change) }
     Wrap(Modifier.fillMaxWidth().clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(s(2)).testTag("bulk")) {
-        Txt("${ids.size} 件を選択中", lines = 1)
+        Txt(tr("{count} 件を選択中", "count" to ids.size), lines = 1)
         for (status in bulk.rows("status")) Chip(status.text("name"), false) { to(json("status" to status.get("value"))) }
         for (priority in bulk.rows("priority")) Chip(priority.text("name"), false) { to(json("priority" to priority.get("value"))) }
-        Btn("期限", size = Big.S) { m.bulkDue(ids) }
-        Btn("担当", size = Big.S) { m.bulkPeople(ids) }
-        Btn("ラベル", size = Big.S) { m.bulkLabels(ids) }
-        Btn("移動", size = Big.S) { m.moveTasks(ids) }
-        Btn("削除", fill = Fill.DangerFramed, size = Big.S) { m.deleteTasks(ids, list.strings("linked").any { it in ids }) }
-        Btn("すべて選択", fill = Fill.Ghost, size = Big.S, tag = "pick-all", enabled = ids.size < all.size) {
+        Btn(tr("期限"), size = Big.S) { m.bulkDue(ids) }
+        Btn(tr("担当"), size = Big.S) { m.bulkPeople(ids) }
+        Btn(tr("ラベル"), size = Big.S) { m.bulkLabels(ids) }
+        Btn(tr("移動"), size = Big.S) { m.moveTasks(ids) }
+        Btn(tr("削除"), fill = Fill.DangerFramed, size = Big.S) { m.deleteTasks(ids, list.strings("linked").any { it in ids }) }
+        Btn(tr("すべて選択"), fill = Fill.Ghost, size = Big.S, tag = "pick-all", enabled = ids.size < all.size) {
             window.picked.clear()
             window.picked.addAll(all)
         }
-        Btn("選択を解除", fill = Fill.Ghost, size = Big.S) { window.picked.clear() }
+        Btn(tr("選択を解除"), fill = Fill.Ghost, size = Big.S) { window.picked.clear() }
     }
 }
 
@@ -343,11 +343,11 @@ private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject,
     Row(
         Modifier.fillMaxWidth().height(u(44) * Look.rows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
             .press("folder:$id", active = C.accent.copy(alpha = .6f), corner = if (card) Round.lg else 0.dp, hold = {
-                m.layers.menu(bounds, listOf(Choice("開く", run = go), Choice(if (open) "折りたたむ" else "展開", run = fold)), Corner.Free)
+                m.layers.menu(bounds, listOf(Choice(tr("開く"), run = go), Choice(if (open) tr("折りたたむ") else tr("展開"), run = fold)), Corner.Free)
             }, run = go).padding(start = s(3) + u(24) * row.optInt("depth"), end = s(3)),
         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
     ) {
-        Box(Modifier.padding(end = s(1)).size(s(6)).press("fold:$id", if (open) "折りたたむ" else "展開", corner = Round.md, run = fold), contentAlignment = Alignment.Center) {
+        Box(Modifier.padding(end = s(1)).size(s(6)).press("fold:$id", if (open) tr("折りたたむ") else tr("展開"), corner = Round.md, run = fold), contentAlignment = Alignment.Center) {
             Icon(if (open) "chevron-down" else "chevron-right", size = rem(.875f), tint = C.mutedText)
         }
         Icon(row.text("icon"), size = u(14), tint = tint(row.text("tint"), C.foreground))
@@ -373,7 +373,7 @@ private fun TaskRow(m: Mobile, window: Window, scope: String, list: JSONObject, 
         Arrangement.spacedBy(s(1), Alignment.CenterVertically),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(3)), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(s(6))) { Check(picked, tip = "「${row.text("title")}」を選択", tag = "pick:$id") { if (picked) window.picked.remove(id) else window.picked.add(id) } }
+            Box(Modifier.width(s(6))) { Check(picked, tip = tr("「{title}」を選択", "title" to row.text("title")), tag = "pick:$id") { if (picked) window.picked.remove(id) else window.picked.add(id) } }
             Column(Modifier.weight(1f).padding(start = u(24) * row.optInt("depth") + if (row.optBoolean("sub")) u(16) else 0.dp), Arrangement.spacedBy(s(1))) {
                 Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
                     if (m.handed(id).optBoolean("busy")) Spinner(rem(.875f))
@@ -405,7 +405,7 @@ private fun ColumnCell(m: Mobile, id: String, cell: JSONObject, hold: (Rect) -> 
         "due" -> Cell("due:$id", { m.pickDate(it, id, "due", cell.text("value")) }, hold = hold) {
             Txt(cell.obj("due").text("text"), color = C.tone(cell.obj("due").text("tone")), lines = 1)
         }
-        "comments" -> Cell("comments:$id", { comment(cell.text("comment")) }, "最新のコメントを開く", hold) {
+        "comments" -> Cell("comments:$id", { comment(cell.text("comment")) }, tr("最新のコメントを開く"), hold) {
             Line(gap = s(1)) {
                 Icon("message-square", size = rem(.875f), tint = C.mutedText)
                 text()
@@ -429,7 +429,7 @@ fun Cell(tag: String, open: (Rect) -> Unit, tip: String = "", hold: ((Rect) -> U
 @Composable
 fun People(people: List<JSONObject>) {
     if (people.isEmpty()) {
-        Quiet("未割り当て", size = Size.SM, lines = 1)
+        Quiet(tr("未割り当て"), size = Size.SM, lines = 1)
         return
     }
     Row(horizontalArrangement = Arrangement.spacedBy(s(2.5f)), verticalAlignment = Alignment.CenterVertically) {
@@ -463,7 +463,7 @@ private fun Marks(window: Window, row: JSONObject) {
         }
         if (linked > 0) Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
             Icon("link", size = rem(.75f), tint = C.mutedText)
-            Quiet("同期 $linked", lines = 1)
+            Quiet(tr("同期 {n}", "n" to linked), lines = 1)
         }
         for (column in columns) Quiet("${column.text("name")} ${column.text("value")}", lines = 1)
     }
@@ -497,8 +497,8 @@ private fun QuickAdd(m: Mobile, window: Window, scope: String, list: JSONObject)
         Modifier.fillMaxWidth().background(C.muted.copy(alpha = .3f)).padding(horizontal = s(3), vertical = s(2)), Arrangement.spacedBy(s(2)),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
-            Entry(text, { m.drafts[key] = it }, Modifier.weight(1f), "タスクを追加…", tip = "タスクを追加", tag = "quick-add", icon = "plus", done = add)
-            Btn("追加", fill = Fill.Primary, tag = "quick-submit", enabled = text.isNotBlank(), run = add)
+            Entry(text, { m.drafts[key] = it }, Modifier.weight(1f), tr("タスクを追加…"), tip = tr("タスクを追加"), tag = "quick-add", icon = "plus", done = add)
+            Btn(tr("追加"), fill = Fill.Primary, tag = "quick-submit", enabled = text.isNotBlank(), run = add)
         }
         Wrap(gap = s(1)) {
             Cell("quick-status", { m.setMenu(it, quick.rows("statusMenu"), set) }) { StatusBadge(quick.obj("status")) }

@@ -189,7 +189,7 @@ class Layers(private val scope: CoroutineScope) {
         dialog(title) { layer ->
             if (body.isNotEmpty()) Quiet(body, size = Size.SM)
             Foot {
-                Btn("キャンセル") { close(layer) }
+                Btn(tr("キャンセル")) { close(layer) }
                 Btn(action, fill = if (danger) Fill.Danger else Fill.Primary, tag = "confirm") { close(layer); run() }
             }
         }
@@ -265,7 +265,7 @@ private fun BoxScope.Frame(layer: DialogLayer, at: Float, close: () -> Unit) {
         ) {
             Row(Modifier.fillMaxWidth().padding(horizontal = s(4)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
                 Txt(layer.title, Modifier.weight(1f).testTag("dialog-title"), Size.LG, lines = 1)
-                Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "閉じる", tag = "dialog-close") { if (layer.leave()) close() }
+                Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("閉じる"), tag = "dialog-close") { if (layer.leave()) close() }
             }
             if (layer.bare) layer.content(this, layer)
             else {
@@ -388,7 +388,7 @@ private fun BoxScope.Toast(notice: Notice, layers: Layers) {
         Txt(notice.text, Modifier.weight(1f, fill = false), color = text)
         notice.undo?.let { undo ->
             Box(
-                Modifier.size(s(7)).press("undo", "元に戻す", active = text.copy(alpha = .2f), corner = Round.md) { layers.hush(); undo() },
+                Modifier.size(s(7)).press("undo", tr("元に戻す"), active = text.copy(alpha = .2f), corner = Round.md) { layers.hush(); undo() },
                 contentAlignment = Alignment.Center,
             ) { Icon("undo-2", size = rem(1), tint = text) }
         }

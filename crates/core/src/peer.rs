@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -35,11 +36,11 @@ impl Selection {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Tasks => "ワークスペースとタスク",
+            Self::Tasks => say!("ワークスペースとタスク"),
             Self::Bots => "bot",
-            Self::Profile => "タスクと bot",
-            Self::BotDetails => "bot と記憶・装飾",
-            Self::Work => "仕事一式",
+            Self::Profile => say!("タスクと bot"),
+            Self::BotDetails => say!("bot と記憶・装飾"),
+            Self::Work => say!("仕事一式"),
         }
     }
 
@@ -103,7 +104,7 @@ pub struct Review {
 }
 
 fn invalid() -> Error {
-    Error::Invalid("同期の範囲かデータの形式が一致しません".into())
+    Error::Invalid(say!("同期の範囲かデータの形式が一致しません").into())
 }
 
 fn split(key: &str) -> Result<(&str, &str)> {
@@ -163,7 +164,7 @@ impl Packet {
             payload = payload.saturating_add(values.iter().map(String::len).sum::<usize>());
             if payload > 64 * 1024 * 1024 {
                 return Err(Error::Invalid(
-                    "同期データが 64 MiB を超えます。範囲を変えてください".into(),
+                    say!("同期データが 64 MiB を超えます。範囲を変えてください").into(),
                 ));
             }
             let key = format!("{kind}.{id}");
@@ -326,14 +327,14 @@ impl Review {
 
     pub fn apply(mut self, store: &mut Store, prefer_remote: &[bool]) -> Result<()> {
         if prefer_remote.len() != self.conflicts.len() {
-            return Err(Error::Invalid("競合した項目を選んでください".into()));
+            return Err(Error::Invalid(say!("競合した項目を選んでください").into()));
         }
         store.peer_write(|s| {
             let mut ledger = Ledger::read(s)?;
             let current = Packet::read(s, self.original.selection, &ledger)?;
             if current != self.original {
                 return Err(Error::Invalid(
-                    "確認中に内容が変わりました。再接続してください".into(),
+                    say!("確認中に内容が変わりました。再接続してください").into(),
                 ));
             }
             for ((key, field), take) in self.conflicts.iter().zip(prefer_remote) {
@@ -363,7 +364,7 @@ impl Review {
                 let exists = current.rows.contains_key(key);
                 if !exists && ledger.rows.contains_key(key) {
                     return Err(Error::Invalid(
-                        "この端末で削除した項目があります。同期を中止しました".into(),
+                        say!("この端末で削除した項目があります。同期を中止しました").into(),
                     ));
                 }
                 if kind == WORKSPACE {

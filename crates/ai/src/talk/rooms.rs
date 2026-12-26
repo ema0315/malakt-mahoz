@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
@@ -31,12 +32,12 @@ pub use shown::{
     ChatState, Pending, Row, RowStep, RowWait, Sent, SentAs, StepState, WaitState, WaitingAct,
 };
 
-const NO_CHAT: &str = "会話が見つかりません";
-const EMPTY: &str = "発言が空です";
-const ALREADY_SENT: &str = "もう送った発言です";
-const ASK_OVER: &str = "もう終わった確認です";
-const CHANGED: &str = "会話が変わりました。開き直してください";
-const INTERRUPTED: &str = "中断しました";
+const NO_CHAT: &str = mark!("会話が見つかりません");
+const EMPTY: &str = mark!("発言が空です");
+const ALREADY_SENT: &str = mark!("もう送った発言です");
+const ASK_OVER: &str = mark!("もう終わった確認です");
+const CHANGED: &str = mark!("会話が変わりました。開き直してください");
+const INTERRUPTED: &str = mark!("中断しました");
 const OWN_KEYS: [&str; 7] = ["id", "bot", "items", "turns", "sq", "ctx", "ctxp"];
 const NOTES: &str = "notes";
 const MAX_EDIT_OLD_CHARS: usize = 400;
@@ -311,7 +312,7 @@ impl Room {
 
     fn read(saved: String, shelf: &Shelf) -> Result<Self, String> {
         let chat: Value = serde_json::from_str(&saved)
-            .map_err(|e| crate::fault("保存した会話を読めませんでした。", e))?;
+            .map_err(|e| crate::fault(say!("保存した会話を読めませんでした。"), e))?;
         let mut room = Self::new(chat["bot"].as_str().unwrap_or_default());
         room.turns = chats::turns(&chat)
             .filter_map(|turn| {
@@ -350,10 +351,10 @@ impl Room {
                 item.remove("un");
                 if item.get("s").is_some_and(|state| state == "running") {
                     item.insert("s".into(), "failed".into());
-                    item.insert("d".into(), INTERRUPTED.into());
+                    item.insert("d".into(), tell(INTERRUPTED).into());
                 }
             }
-            end_jobs(item, INTERRUPTED, None);
+            end_jobs(item, tell(INTERRUPTED), None);
         }
         for (said, (_, last)) in &self.shown {
             let waits = self.queue.wait_of(*said);
@@ -550,7 +551,7 @@ impl Room {
 
     fn keep(&mut self, id: &str, store: &dyn Keep) {
         if let Err(why) = self.save(id, store) {
-            let why = format!("会話を保存できませんでした: {why}");
+            let why = say!("会話を保存できませんでした: {why}", why);
             self.items.push(json!({"k": "error", "t": why}));
         }
     }
@@ -660,7 +661,7 @@ impl Room {
             };
         }
         let what = chats::clip(&what, MAX_CANCELLED_CHARS);
-        self.items[last] = json!({"k": "notice", "t": format!("「{what}」を取り消しました")});
+        self.items[last] = json!({"k": "notice", "t": say!("「{what}」を取り消しました", what)});
         self.marks.remove(&last);
     }
 
@@ -794,7 +795,7 @@ impl Inner {
                     (None, Some(bot)) => Room::new(bot),
                     (None, None) => {
                         rooms.remove(chat);
-                        return Err(NO_CHAT.into());
+                        return Err(tell(NO_CHAT).into());
                     }
                 };
                 let threads = self.store.threads()?;
@@ -805,7 +806,7 @@ impl Inner {
                 rooms.insert(chat.to_owned(), room);
             }
         }
-        rooms.get_mut(chat).ok_or_else(|| NO_CHAT.into())
+        rooms.get_mut(chat).ok_or_else(|| tell(NO_CHAT).into())
     }
 
     fn start(self: &Arc<Self>, room: &mut Room, chat: &str, lead: Lead) {
@@ -1012,7 +1013,7 @@ impl Rooms {
         chat: &str,
         message: Message,
     ) -> Result<Sent, String> {
-        let room = rooms.get_mut(chat).ok_or(NO_CHAT)?;
+        let room = rooms.get_mut(chat).ok_or(tell(NO_CHAT))?;
         room.queue.set_splits(self.0.host.splits(chat, &room.bot));
         if let Some(errand) = &message.errand {
             room.errand = Some(errand.clone());
@@ -1074,23 +1075,23 @@ impl Rooms {
         let room = self.0.room(&mut rooms, chat, None)?;
         match act {
             WaitingAct::Now => {
-                let said = room.queue.interrupt_with(id).ok_or(ALREADY_SENT)?;
+                let said = room.queue.interrupt_with(id).ok_or(tell(ALREADY_SENT))?;
                 room.next.push_front(said);
                 room.halt();
                 self.0.host.halted(chat);
                 self.0.start_next(room, chat);
             }
             WaitingAct::Cancel => {
-                let said = room.queue.cancel(id).ok_or(ALREADY_SENT)?;
+                let said = room.queue.cancel(id).ok_or(tell(ALREADY_SENT))?;
                 room.unsay(id, &said.text);
                 room.keep(chat, &*self.0.store);
             }
             WaitingAct::Parallel => {
-                let shift = room.queue.to_parallel(id).ok_or(ALREADY_SENT)?;
+                let shift = room.queue.to_parallel(id).ok_or(tell(ALREADY_SENT))?;
                 self.0.shift(&mut rooms, chat, shift);
             }
             WaitingAct::Back => {
-                let shift = room.queue.to_queued(id).ok_or(ALREADY_SENT)?;
+                let shift = room.queue.to_queued(id).ok_or(tell(ALREADY_SENT))?;
                 if let Some(gone) = self.0.shift(&mut rooms, chat, shift) {
                     self.0.host.halted(&gone);
                 }
@@ -1135,7 +1136,7 @@ impl Rooms {
             asked.is_some_and(|asked| *id == chat || asked.by.as_deref() == Some(chat))
         };
         let shown_in = rooms.iter().find(asks).map(|(id, _)| id.clone());
-        let shown_in = shown_in.ok_or(ASK_OVER)?;
+        let shown_in = shown_in.ok_or(tell(ASK_OVER))?;
         if let Some(room) = rooms.get_mut(&shown_in) {
             if let Some(asked) = &mut room.ask {
                 asked.answer = Some(answer);
@@ -1233,10 +1234,10 @@ impl Rooms {
         }
         let mut rooms = open(&self.0.rooms);
         let room = self.0.room(&mut rooms, chat, None)?;
-        let item = room.items.get_mut(at).ok_or(CHANGED)?;
+        let item = room.items.get_mut(at).ok_or(tell(CHANGED))?;
         let reply = item["k"] == "assistant";
         if !reply && item["k"] != "user" {
-            return Err(CHANGED.into());
+            return Err(tell(CHANGED).into());
         }
         let added = chats::with_reactions(item, |list| chats::toggle_reaction(list, emoji));
         if reply {
@@ -1277,9 +1278,9 @@ impl Rooms {
     pub fn edit(&self, chat: &str, at: usize, text: &str) -> Result<(), String> {
         let mut rooms = open(&self.0.rooms);
         let room = self.0.room(&mut rooms, chat, None)?;
-        let item = room.items.get_mut(at).ok_or(CHANGED)?;
+        let item = room.items.get_mut(at).ok_or(tell(CHANGED))?;
         if item["k"] != "user" || item["from"].is_string() {
-            return Err(CHANGED.into());
+            return Err(tell(CHANGED).into());
         }
         let old = item["t"].as_str().unwrap_or_default().to_owned();
         let Some(text) = chats::rewritten(&old, text) else {
@@ -1289,7 +1290,7 @@ impl Rooms {
         let said = said.map(|(id, _)| *id);
         let waits = said.and_then(|id| room.queue.wait_of(id));
         if matches!(waits, Some(Wait::Parallel { .. })) {
-            return Err(ALREADY_SENT.into());
+            return Err(tell(ALREADY_SENT).into());
         }
         item["t"] = text.into();
         item["ed"] = true.into();
@@ -1454,7 +1455,7 @@ pub enum Decision {
 fn whole(mut message: Message) -> Result<Message, String> {
     message.text = message.text.trim().to_owned();
     match message.text.is_empty() && message.files.is_empty() && message.refs.is_empty() {
-        true => Err(EMPTY.into()),
+        true => Err(tell(EMPTY).into()),
         false => Ok(message),
     }
 }

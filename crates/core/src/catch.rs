@@ -1,5 +1,6 @@
 pub mod missed;
 
+use malakt_words::{mark, say, tell, within, Lang};
 use regex::Regex;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,7 @@ use crate::{Error, Result, Store};
 
 const MAX_APP_CHARS: usize = 100;
 pub const MAX_CAUGHT_CHARS: usize = 4000;
-pub const NEW_NAME: &str = "新規ルール";
+pub const NEW_NAME: &str = mark!("新規ルール");
 pub const PLACE: &str = "外部通知（ユーザーは画面を見ていないことがあります）";
 
 pub fn prompt(job: &CatchJob) -> String {
@@ -30,7 +31,7 @@ pub fn prompt(job: &CatchJob) -> String {
          題名: {title}\n\
          本文:\n{body}\n",
         rule = job.rule,
-        source = caught.source.label(),
+        source = within(Lang::Ja, || caught.source.label()),
         app = caught.app,
         title = caught.title,
         body = caught.body,
@@ -38,7 +39,7 @@ pub fn prompt(job: &CatchJob) -> String {
 }
 
 pub const DEFAULT_PROMPT: &str =
-    "通知の中身から、やることがあればタスクにしてください。同じ中身のタスクがすでにあれば、作らないでください。";
+    mark!("通知の中身から、やることがあればタスクにしてください。同じ中身のタスクがすでにあれば、作らないでください。");
 pub const OS_SETTING: &str = "catch.os";
 pub const BROWSER_SETTING: &str = "catch.browser";
 
@@ -65,8 +66,8 @@ impl Source {
 
     pub fn label(self) -> &'static str {
         match self {
-            Source::Os => "OS の通知",
-            Source::Browser => "アプリ内ブラウザ",
+            Source::Os => say!("OS の通知"),
+            Source::Browser => say!("アプリ内ブラウザ"),
         }
     }
 }
@@ -156,9 +157,9 @@ pub enum Field {
 impl Field {
     pub fn label(self) -> &'static str {
         match self {
-            Field::App => "通知元",
-            Field::Text => "一致",
-            Field::Skip => "除外",
+            Field::App => say!("通知元"),
+            Field::Text => say!("一致"),
+            Field::Skip => say!("除外"),
         }
     }
 }
@@ -207,7 +208,7 @@ pub(crate) fn save(conn: &Connection, r: &CatchRule) -> Result<()> {
 fn clean_name(name: &str) -> Result<String> {
     let name = normalize_line(name);
     if name.is_empty() {
-        return Err(Error::Invalid("通知のルールの名前が空です".into()));
+        return Err(Error::Invalid(say!("通知のルールの名前が空です").into()));
     }
     Ok(name)
 }
@@ -225,10 +226,11 @@ pub fn pattern(field: Field, text: &str) -> Result<Option<Regex>> {
         .build()
         .map(Some)
         .map_err(|e| {
-            Error::Invalid(format!(
-                "{}の正規表現「{text}」が正しくありません: {}",
-                field.label(),
-                e.to_string().lines().last().unwrap_or_default().trim()
+            Error::Invalid(say!(
+                "{field}の正規表現「{text}」が正しくありません: {why}",
+                field = field.label(),
+                text,
+                why = e.to_string().lines().last().unwrap_or_default().trim()
             ))
         })
 }
@@ -245,9 +247,9 @@ fn clean_prompt(text: &str) -> String {
 
 pub fn clean(r: &CatchRule) -> Result<CatchRule> {
     if r.id.is_empty() {
-        return Err(Error::Invalid(format!(
-            "通知のルール「{}」が正しくありません",
-            r.name
+        return Err(Error::Invalid(say!(
+            "通知のルール「{name}」が正しくありません",
+            name = r.name
         )));
     }
     Ok(CatchRule {
@@ -274,9 +276,11 @@ impl CatchRule {
 
 impl CatchJob {
     pub fn failure(&self, why: &str) -> String {
-        format!(
-            "外部通知のルール「{}」（{}）: {why}",
-            self.rule, self.caught.app
+        say!(
+            "外部通知のルール「{rule}」（{app}）: {why}",
+            rule = self.rule,
+            app = self.caught.app,
+            why
         )
     }
 }
@@ -321,12 +325,12 @@ impl Store {
             .prepare_cached(&format!("SELECT {COLUMNS} FROM catch_rules WHERE id = ?1"))?
             .query_row(params![id], from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("通知のルール {id}")))
+            .ok_or_else(|| Error::NotFound(say!("通知のルール {id}", id)))
     }
 
     pub fn create_catch_rule(&mut self, name: &str) -> Result<CatchRule> {
         let name = if name.trim().is_empty() {
-            NEW_NAME.to_owned()
+            tell(NEW_NAME).to_owned()
         } else {
             clean_name(name)?
         };
@@ -384,7 +388,7 @@ impl Store {
             .conn
             .execute("DELETE FROM catch_rules WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(format!("通知のルール {id}")));
+            return Err(Error::NotFound(say!("通知のルール {id}", id)));
         }
         Ok(())
     }

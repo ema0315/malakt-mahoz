@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -9,7 +10,7 @@ pub mod history;
 
 pub const PREFIX: &str = "malakt-mahoz://artifact/";
 pub const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
-pub const NEW_TITLE: &str = "アーティファクト";
+pub const NEW_TITLE: &str = mark!("アーティファクト");
 
 pub const CSP: &str = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; \
 script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; \
@@ -54,7 +55,7 @@ impl Kind {
         match self {
             Kind::Html => "HTML",
             Kind::Markdown => "Markdown",
-            Kind::Composed => "組み合わせ",
+            Kind::Composed => say!("組み合わせ"),
         }
     }
 
@@ -67,11 +68,13 @@ impl Kind {
     }
 
     pub fn starter(self) -> String {
+        let title = tell(NEW_TITLE);
         match self {
             Kind::Html => format!(
-                "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<title>{NEW_TITLE}</title>\n<style>\n  body {{ font-family: system-ui, sans-serif; margin: 2rem; }}\n</style>\n</head>\n<body>\n<h1>{NEW_TITLE}</h1>\n</body>\n</html>\n"
+                "<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n<style>\n  body {{ font-family: system-ui, sans-serif; margin: 2rem; }}\n</style>\n</head>\n<body>\n<h1>{title}</h1>\n</body>\n</html>\n",
+                malakt_words::lang().code()
             ),
-            Kind::Markdown => format!("# {NEW_TITLE}\n"),
+            Kind::Markdown => format!("# {title}\n"),
             Kind::Composed => Composition::default().body(),
         }
     }
@@ -213,11 +216,12 @@ pub fn clean_path(path: &str) -> Result<String> {
         .filter(|part| !part.is_empty() && *part != ".")
         .collect();
     if parts.is_empty() {
-        return Err(Error::Invalid("ファイルのパスが空です".into()));
+        return Err(Error::Invalid(say!("ファイルのパスが空です").into()));
     }
     if parts.contains(&"..") {
-        return Err(Error::Invalid(format!(
-            "ファイルのパス {path} に .. は使えません"
+        return Err(Error::Invalid(say!(
+            "ファイルのパス {path} に .. は使えません",
+            path
         )));
     }
     let path = parts.join("/");
@@ -333,7 +337,7 @@ fn info_from_row(r: &Row) -> rusqlite::Result<Info> {
 fn clean_title(title: &str) -> String {
     let title = normalize_line(title);
     if title.is_empty() {
-        NEW_TITLE.to_owned()
+        tell(NEW_TITLE).to_owned()
     } else {
         title
     }
@@ -341,10 +345,11 @@ fn clean_title(title: &str) -> String {
 
 fn check_file_size(path: &str, size: usize) -> Result<()> {
     if size > MAX_BODY_BYTES {
-        return Err(Error::Invalid(format!(
-            "アーティファクトのファイル {path} は {} MB までです（今は {:.1} MB）",
-            MAX_BODY_BYTES / (1024 * 1024),
-            size as f64 / (1024. * 1024.)
+        return Err(Error::Invalid(say!(
+            "アーティファクトのファイル {path} は {max} MB までです（今は {size} MB）",
+            path,
+            max = MAX_BODY_BYTES / (1024 * 1024),
+            size = format!("{:.1}", size as f64 / (1024. * 1024.))
         )));
     }
     Ok(())
@@ -352,9 +357,9 @@ fn check_file_size(path: &str, size: usize) -> Result<()> {
 
 pub(crate) fn clean_file(f: &File) -> Result<File> {
     if !is_id(&f.artifact_id) {
-        return Err(Error::Invalid(format!(
-            "アーティファクトのファイル {} の ID が正しくありません",
-            f.path
+        return Err(Error::Invalid(say!(
+            "アーティファクトのファイル {path} の ID が正しくありません",
+            path = f.path
         )));
     }
     let path = clean_path(&f.path)?;
@@ -488,10 +493,10 @@ fn tree(conn: &Connection, id: &str) -> Result<Inside> {
 fn clean_body(body: &str) -> Result<String> {
     let body = normalize(body);
     if body.len() > MAX_BODY_BYTES {
-        return Err(Error::Invalid(format!(
-            "アーティファクトの中身は {} MB までです（今は {:.1} MB）",
-            MAX_BODY_BYTES / (1024 * 1024),
-            body.len() as f64 / (1024. * 1024.)
+        return Err(Error::Invalid(say!(
+            "アーティファクトの中身は {max} MB までです（今は {size} MB）",
+            max = MAX_BODY_BYTES / (1024 * 1024),
+            size = format!("{:.1}", body.len() as f64 / (1024. * 1024.))
         )));
     }
     Ok(body)
@@ -499,9 +504,9 @@ fn clean_body(body: &str) -> Result<String> {
 
 pub(crate) fn clean(a: &Artifact) -> Result<Artifact> {
     if !is_id(&a.id) {
-        return Err(Error::Invalid(format!(
-            "アーティファクト「{}」の ID が正しくありません",
-            a.title
+        return Err(Error::Invalid(say!(
+            "アーティファクト「{title}」の ID が正しくありません",
+            title = a.title
         )));
     }
     Ok(Artifact {
@@ -536,7 +541,7 @@ fn read(conn: &Connection, id: &str) -> Result<Artifact> {
     ))?
     .query_row(params![id], from_row)
     .optional()?
-    .ok_or_else(|| Error::NotFound(format!("アーティファクト {id}")))
+    .ok_or_else(|| Error::NotFound(say!("アーティファクト {id}", id)))
 }
 
 fn found(conn: &Connection, id: &str) -> Result<Option<Artifact>> {
@@ -583,7 +588,7 @@ fn shown_part(conn: &Connection, id: &str, part: Option<&str>) -> Result<String>
     part_ids(conn, id)?
         .into_iter()
         .find(|held| same_id(held, part))
-        .ok_or_else(|| Error::NotFound(format!("アーティファクト {id} の部品 {part}")))
+        .ok_or_else(|| Error::NotFound(say!("アーティファクト {id} の部品 {part}", id, part)))
 }
 
 fn read_only(path: &std::path::Path) -> Result<Connection> {
@@ -647,7 +652,7 @@ fn direct_in(conn: &Connection, id: &str) -> Result<String> {
 fn page_in(conn: &Connection, id: &str, part: Option<&str>) -> Result<String> {
     let id = shown_part(conn, id, part)?;
     let shelf = |id: &str| found(conn, id);
-    let shown = shelf(&id)?.ok_or_else(|| Error::NotFound(format!("アーティファクト {id}")))?;
+    let shown = shelf(&id)?.ok_or_else(|| Error::NotFound(say!("アーティファクト {id}", id)))?;
     page(&shelf, &shown)
 }
 
@@ -794,14 +799,14 @@ impl Store {
         for edit in edits {
             if !same_id(&edit.id, page) && !self.artifact_has_part(page, &edit.id)? {
                 return Err(Error::Invalid(
-                    "このページの部品ではないので、書けません".into(),
+                    say!("このページの部品ではないので、書けません").into(),
                 ));
             }
             let now = self.artifact(&edit.id)?;
             if now.updated_at != edit.at {
-                return Err(Error::Invalid(format!(
-                    "「{}」が、書いている間にほかの場所で書き換えられました",
-                    now.title
+                return Err(Error::Invalid(say!(
+                    "「{title}」が、書いている間にほかの場所で書き換えられました",
+                    title = now.title
                 )));
             }
             let body = match (&edit.wrote, now.kind) {
@@ -810,9 +815,9 @@ impl Store {
                 }
                 (Wrote::Html(html), Kind::Html) => html.clone(),
                 _ => {
-                    return Err(Error::Invalid(format!(
-                        "「{}」は、ページの上では書き換えられません",
-                        now.title
+                    return Err(Error::Invalid(say!(
+                        "「{title}」は、ページの上では書き換えられません",
+                        title = now.title
                     )))
                 }
             };
@@ -826,9 +831,9 @@ impl Store {
             match patches.iter().find(|(id, _)| *id == now.id) {
                 Some((_, held)) if held.body == patch.body => {}
                 Some(_) => {
-                    return Err(Error::Invalid(format!(
-                        "「{}」が、このページの 2 か所で別々に書き換えられています。片方だけを書き換えてください",
-                        now.title
+                    return Err(Error::Invalid(say!(
+                        "「{title}」が、このページの 2 か所で別々に書き換えられています。片方だけを書き換えてください",
+                        title = now.title
                     )))
                 }
                 None => patches.push((now.id, patch)),
@@ -896,9 +901,9 @@ impl Store {
     fn frame_of(&self, own: Option<&str>, id: &str) -> Result<Brief> {
         let found = self.inside(own, id)?;
         if found.kind == Kind::Markdown {
-            return Err(Error::Invalid(format!(
-                "フレームワークにできるのは html のアーティファクトです。「{}」は markdown です",
-                found.title
+            return Err(Error::Invalid(say!(
+                "フレームワークにできるのは html のアーティファクトです。「{title}」は markdown です",
+                title = found.title
             )));
         }
         Ok(found)
@@ -908,17 +913,19 @@ impl Store {
         let names = self.artifact_slots(&frame.id)?;
         for slot in slots {
             if names.is_empty() {
-                return Err(Error::Invalid(format!(
-                    "フレームワーク「{}」に <{SLOT}> がありません。部品を出す所に <{SLOT} name=\"{MAIN_SLOT}\"></{SLOT}> を書いてください",
-                    frame.title
+                return Err(Error::Invalid(say!(
+                    "フレームワーク「{title}」に <{slot}> がありません。部品を出す所に <{slot} name=\"{main}\"></{slot}> を書いてください",
+                    title = frame.title,
+                    slot = SLOT,
+                    main = MAIN_SLOT
                 )));
             }
             if !names.iter().any(|name| name == slot) {
-                return Err(Error::Invalid(format!(
-                    "フレームワーク「{}」に slot「{}」がありません。slot は {} です",
-                    frame.title,
+                return Err(Error::Invalid(say!(
+                    "フレームワーク「{title}」に slot「{slot}」がありません。slot は {slots} です",
+                    title = frame.title,
                     slot,
-                    names.join("・")
+                    slots = names.join(tell("・"))
                 )));
             }
         }
@@ -944,7 +951,7 @@ impl Store {
 
     fn inside(&self, own: Option<&str>, id: &str) -> Result<Brief> {
         let found = brief(&self.conn, id)?
-            .ok_or_else(|| Error::NotFound(format!("アーティファクト {id}")))?;
+            .ok_or_else(|| Error::NotFound(say!("アーティファクト {id}", id)))?;
         let Some(own) = own else {
             return Ok(found);
         };
@@ -953,9 +960,9 @@ impl Store {
                 .iter()
                 .any(|(inside, _)| same_id(inside, own));
         if holds {
-            return Err(Error::Invalid(format!(
-                "アーティファクト「{}」は、このアーティファクトを中に持つので、部品やフレームワークにできません",
-                found.title
+            return Err(Error::Invalid(say!(
+                "アーティファクト「{title}」は、このアーティファクトを中に持つので、部品やフレームワークにできません",
+                title = found.title
             )));
         }
         Ok(found)
@@ -1124,9 +1131,10 @@ impl Store {
         for path in &patch.remove_files {
             let path = clean_path(path)?;
             if read_file(&self.conn, &artifact.id, &path)?.is_none() {
-                return Err(Error::NotFound(format!(
-                    "アーティファクト「{}」のファイル {path}",
-                    artifact.title
+                return Err(Error::NotFound(say!(
+                    "アーティファクト「{title}」のファイル {path}",
+                    title = artifact.title,
+                    path
                 )));
             }
             removes.push(path);
@@ -1208,9 +1216,10 @@ impl Store {
         let artifact = self.artifact(id)?;
         let path = clean_path(path)?;
         read_file(&self.conn, &artifact.id, &path)?.ok_or_else(|| {
-            Error::NotFound(format!(
-                "アーティファクト「{}」のファイル {path}",
-                artifact.title
+            Error::NotFound(say!(
+                "アーティファクト「{title}」のファイル {path}",
+                title = artifact.title,
+                path
             ))
         })
     }
@@ -1234,7 +1243,7 @@ impl Store {
             .conn
             .execute("DELETE FROM artifacts WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(format!("アーティファクト {id}")));
+            return Err(Error::NotFound(say!("アーティファクト {id}", id)));
         }
         Ok(())
     }
@@ -1466,11 +1475,12 @@ fn note(text: &str) -> String {
 
 fn inner(shelf: Shelf, id: &str, above: &[Id]) -> Result<std::result::Result<Artifact, String>> {
     if above.iter().any(|up| same_id(up, id)) {
-        return Ok(Err(note(&format!(
-            "アーティファクト {id} は、自分の中には出せません"
+        return Ok(Err(note(&say!(
+            "アーティファクト {id} は、自分の中には出せません",
+            id
         ))));
     }
-    Ok(shelf(id)?.ok_or_else(|| note(&format!("アーティファクト {id} が見つかりません"))))
+    Ok(shelf(id)?.ok_or_else(|| note(&say!("アーティファクト {id} が見つかりません", id))))
 }
 
 pub const PART_PATH: &str = "/.part/";

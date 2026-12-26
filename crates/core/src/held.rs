@@ -1,3 +1,4 @@
+use malakt_words::mark;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -9,7 +10,7 @@ use crate::handover::AWAY;
 use crate::snapshot::quoted;
 use crate::{Result, Store};
 
-pub const REFUSED: &str = "持ち主のスマホでアプリを開いている間だけ変更できます";
+pub const REFUSED: &str = mark!("持ち主のスマホでアプリを開いている間だけ変更できます");
 pub const FED: &str = "owner.fed";
 pub const LENT: &str = "owner.lent";
 pub const HEARD: &str = "owner.heard";

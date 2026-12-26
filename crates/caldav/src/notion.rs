@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use jiff::civil::DateTime;
@@ -33,11 +34,11 @@ pub fn api(token: &str) -> Api {
 fn message(status: u16, body: &Value) -> String {
     let text = body.get("message").and_then(Value::as_str).unwrap_or("");
     match status {
-        401 => "Notion のトークンが正しくありません".into(),
-        403 => format!("Notion で権限がありません。{text}"),
-        404 => "Notion で見つかりません。インテグレーションにデータベースをつないでいるか確認してください".into(),
-        _ if text.is_empty() => format!("Notion がエラーを返しました（{status}）"),
-        _ => format!("Notion がエラーを返しました（{status}）。{text}"),
+        401 => say!("Notion のトークンが正しくありません").into(),
+        403 => say!("Notion で権限がありません。{text}", text),
+        404 => say!("Notion で見つかりません。インテグレーションにデータベースをつないでいるか確認してください").into(),
+        _ if text.is_empty() => say!("Notion がエラーを返しました（{status}）", status),
+        _ => say!("Notion がエラーを返しました（{status}）。{text}", status, text),
     }
 }
 
@@ -303,7 +304,7 @@ impl Schema {
         let props = db
             .get("properties")
             .and_then(Value::as_object)
-            .ok_or("Notion のデータベースのプロパティを読めませんでした")?;
+            .ok_or(say!("Notion のデータベースのプロパティを読めませんでした"))?;
         let mut list: Vec<(&String, &Value)> = props.iter().collect();
         list.sort_by(|a, b| a.0.cmp(b.0));
         let of = |kind: &str| -> Vec<(&String, &Value)> {
@@ -323,10 +324,9 @@ impl Schema {
                 })
                 .map(|(n, _)| (*n).clone())
         };
-        let title = of("title")
-            .first()
-            .map(|(n, _)| (*n).clone())
-            .ok_or("Notion のデータベースにタイトルのプロパティがありません")?;
+        let title = of("title").first().map(|(n, _)| (*n).clone()).ok_or(say!(
+            "Notion のデータベースにタイトルのプロパティがありません"
+        ))?;
         let status = if let Some((n, p)) = of("status")
             .into_iter()
             .find(|(n, _)| named(n, STATUS_NAMES))
@@ -690,9 +690,9 @@ impl<T: Transport> Notion<T> {
                         out.insert(name.clone(), v);
                     }
                     None => {
-                        return Err(WriteError::Other(format!(
-                            "Notion のデータベースに、状態「{}」に当たる選択肢がありません",
-                            status_label(&new.status)
+                        return Err(WriteError::Other(say!(
+                            "Notion のデータベースに、状態「{status}」に当たる選択肢がありません",
+                            status = status_label(&new.status)
                         )))
                     }
                 }
@@ -714,8 +714,10 @@ impl<T: Transport> Notion<T> {
                         })
                         .ok_or_else(|| {
                             WriteError::Other(
-                                "Notion のデータベースに、この優先度に当たる選択肢がありません"
-                                    .into(),
+                                say!(
+                                    "Notion のデータベースに、この優先度に当たる選択肢がありません"
+                                )
+                                .into(),
                             )
                         })?;
                     out.insert(name.clone(), json!({"select": {"name": option}}));
@@ -746,7 +748,7 @@ impl<T: Transport> Notion<T> {
             let value = match pick(new) {
                 Some(d) => {
                     let start = write_date(&d, &self.zone).ok_or_else(|| {
-                        WriteError::Other(format!("日付 {d} を Notion の形にできませんでした"))
+                        WriteError::Other(say!("日付 {d} を Notion の形にできませんでした", d))
                     })?;
                     json!({"date": {"start": start}})
                 }
@@ -815,10 +817,10 @@ impl<T: Transport> Notion<T> {
 
 pub(crate) fn status_label(status: &str) -> &'static str {
     match status {
-        "IN-PROCESS" => "進行中",
-        "COMPLETED" => "完了",
-        "CANCELLED" => "中止",
-        _ => "未着手",
+        "IN-PROCESS" => say!("進行中"),
+        "COMPLETED" => say!("完了"),
+        "CANCELLED" => say!("中止"),
+        _ => say!("未着手"),
     }
 }
 
@@ -858,8 +860,9 @@ impl<T: Transport> Service for Notion<T> {
         if !(200..300).contains(&status) {
             return Err(write_error(status, &page));
         }
-        self.remote(&schema, &page)
-            .ok_or_else(|| WriteError::Other("Notion で作ったページを読めませんでした".into()))
+        self.remote(&schema, &page).ok_or_else(|| {
+            WriteError::Other(say!("Notion で作ったページを読めませんでした").into())
+        })
     }
 
     fn update(
@@ -876,7 +879,7 @@ impl<T: Transport> Service for Notion<T> {
             .ok_or(WriteError::Gone)?;
         let current = self
             .remote(&schema, &page)
-            .ok_or_else(|| WriteError::Other("Notion のページを読めませんでした".into()))?;
+            .ok_or_else(|| WriteError::Other(say!("Notion のページを読めませんでした").into()))?;
         if current.etag != etag {
             return Err(WriteError::Conflict);
         }
@@ -892,8 +895,9 @@ impl<T: Transport> Service for Notion<T> {
         if !(200..300).contains(&status) {
             return Err(write_error(status, &page));
         }
-        self.remote(&schema, &page)
-            .ok_or_else(|| WriteError::Other("Notion で書いたページを読めませんでした".into()))
+        self.remote(&schema, &page).ok_or_else(|| {
+            WriteError::Other(say!("Notion で書いたページを読めませんでした").into())
+        })
     }
 
     fn delete(&mut self, _collection: &str, id: &str) -> Result<(), WriteError> {
@@ -952,7 +956,7 @@ pub fn discover<T: Transport>(t: &mut T) -> Result<Discovery, String> {
             Some(Found {
                 href: format!("{id}/"),
                 name: if name.trim().is_empty() {
-                    "（名前のないデータベース）".into()
+                    say!("（名前のないデータベース）").into()
                 } else {
                     name
                 },

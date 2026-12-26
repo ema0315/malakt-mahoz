@@ -6353,6 +6353,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "jiff",
+ "malakt-words",
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
@@ -6364,6 +6365,7 @@ dependencies = [
 name = "malakt-catch"
 version = "0.1.0"
 dependencies = [
+ "malakt-words",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6556,6 +6558,7 @@ dependencies = [
  "extism",
  "malakt-ai",
  "malakt-core",
+ "malakt-words",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6572,6 +6575,7 @@ name = "malakt-reminders"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
+ "malakt-words",
  "objc2 0.6.5",
  "objc2-event-kit",
  "objc2-foundation 0.3.2",
