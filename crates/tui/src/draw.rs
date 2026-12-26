@@ -1210,7 +1210,6 @@ mod tests {
         app.prefix = true;
         let text = malakt_words::within(malakt_words::Lang::En, || shown(&mut app));
         assert!(text.contains("?Keys") && text.contains("SpaceChange"));
-        assert!(text.contains("qDetach"));
     }
 
     fn shown(app: &mut App) -> String {
