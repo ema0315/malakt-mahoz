@@ -45,4 +45,4 @@ CI・Mobile・iPhone のどれかが main で通ると `.github/workflows/releas
 
 IPA は、main の iPhone の CI が作った未署名のビルドに `scripts/ipa.sh` でリリースの番号を入れて作ります。そのビルドの保存期間が切れていれば、GitHub の `xcode-27` のランナーでビルドします。IPA を作れなかったときは、ログにエラーを出して IPA なしで公開します。
 
-Linux 版は Ubuntu 24.04 でビルドします。glibc 2.39 以降で動きます。
+Linux 版は Ubuntu 26.04 でビルドします。glibc 2.43 以降で動きます。macOS 版は GitHub の `xcode-27` のランナーでビルドし、macOS 27.3.1 以降で起動します。
