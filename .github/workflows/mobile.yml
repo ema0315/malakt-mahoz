@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '9.9.4'
       - uses: actions/setup-go@v6
         with:
           go-version-file: crates/mobile/gh/go.mod
@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '9.9.4'
       - uses: actions/setup-go@v6
         with:
           go-version-file: crates/mobile/gh/go.mod
@@ -95,7 +95,7 @@ jobs:
       - run: sudo setfacl -m u:"$USER":rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: '37.0'
           arch: x86_64
           profile: pixel_5
           disable-animations: true
@@ -107,6 +107,7 @@ jobs:
             adb install -t target/mobile-android/build/outputs/apk/androidTest/debug/Malakt-debug-androidTest.apk
             adb shell pm grant app.malakt.mobile android.permission.READ_CALENDAR
             adb shell pm grant app.malakt.mobile android.permission.WRITE_CALENDAR
+            adb shell pm grant app.malakt.mobile android.permission.ACCESS_LOCAL_NETWORK
             adb shell cmd locale set-app-locales app.malakt.mobile --locales ${{ inputs.english && 'en-US' || 'ja-JP' }}
             adb shell wm size 540x1170
             adb shell wm density 220

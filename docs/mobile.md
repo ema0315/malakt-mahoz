@@ -425,7 +425,7 @@ target/debug/malakt-pair <DBのパス> bots listen <このPCのIPv4アドレス>
 
 ## ビルドと確認
 
-リポジトリのルートで実行します。gh の組み込みに Go 1.27.3 以降を使います。Android は JDK 17 または 21、Gradle 8.11.1、SDK 35、Build Tools 35.0.0、NDK r27 以降を使います。ANDROID_HOME と ANDROID_NDK_HOME を設定します。出力は ARM64 用のデバッグ署名済み target/malakt-debug.apk です。
+リポジトリのルートで実行します。gh の組み込みに Go 1.27.3 以降を使います。Android 版は Android 17 以降に対応し、JDK 17 または 21、Gradle 9.9.4、SDK 37.0、Build Tools 37.0.0、NDK r27 以降を使います。ANDROID_HOME と ANDROID_NDK_HOME を設定します。出力は ARM64 用のデバッグ署名済み target/malakt-debug.apk です。
 
 ```sh
 rustup target add aarch64-linux-android

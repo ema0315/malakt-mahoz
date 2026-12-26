@@ -342,6 +342,8 @@ private class Joining(private val m: Mobile) {
 @Composable
 private fun AddPc(m: Mobile, join: Joining, close: () -> Unit) {
     val activity = LocalActivity.current
+    val lan = rememberLan()
+    LaunchedEffect(Unit) { lan {} }
     join.close = close
     DisposableEffect(join) { onDispose {
         if (activity?.isChangingConfigurations != true) join.stop()

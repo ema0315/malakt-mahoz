@@ -6,11 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.fonts.Font as DeviceFont
 import android.graphics.fonts.FontFamily as DeviceFamily
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -213,16 +211,15 @@ object Fonts {
     fun family(names: List<String>): FontFamily? {
         val found = names.filter(::has)
         val first = found.firstOrNull() ?: return null
-        if (first in carried && (found.size == 1 || Build.VERSION.SDK_INT < 29)) return if (first == SEED_NAME) Look.stock else Look.stockMono
+        if (first in carried && found.size == 1) return if (first == SEED_NAME) Look.stock else Look.stockMono
         return families.getOrPut(found) {
-            val face = (if (Build.VERSION.SDK_INT >= 29) runCatching { joined(found) }.getOrNull() else null) ?: checkNotNull(face(first))
+            val face = runCatching { joined(found) }.getOrNull() ?: checkNotNull(face(first))
             FontFamily(Ready(face, FontWeight.Normal), Ready(heavy(face), FontWeight.Bold))
         }
     }
 
-    private fun heavy(face: Typeface) = if (Build.VERSION.SDK_INT >= 28) Typeface.create(face, 700, false) else Typeface.create(face, Typeface.BOLD)
+    private fun heavy(face: Typeface) = Typeface.create(face, 700, false)
 
-    @RequiresApi(29)
     private fun joined(names: List<String>): Typeface {
         val parts = names.map { name ->
             val fonts = carried[name]?.map { DeviceFont.Builder(assets, it).build() } ?: listOf(DeviceFont.Builder(files.getValue(name)).build())
