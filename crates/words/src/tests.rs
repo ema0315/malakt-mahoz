@@ -258,3 +258,16 @@ fn the_same_language_is_kept_once_and_listed_after_the_built_in_ones() {
     let codes: Vec<_> = languages().into_iter().map(|one| one.code).collect();
     assert_eq!(codes, ["ja", "en", "fr"]);
 }
+
+#[test]
+fn hidden_characters_are_found_and_shown_as_marks() {
+    use super::{is_plain_text, without_hidden};
+    assert!(is_plain_text("吾輩は猫である\n\tQ7 ⚙\u{fe0f}"));
+    for hidden in ["\u{1b}[2J", "\r", "\u{202e}", "\u{200b}"] {
+        assert!(!is_plain_text(&format!("q7{hidden}")), "{hidden:?}");
+    }
+    assert_eq!(
+        without_hidden("q7\u{1b}[2J\nk3\u{202e}"),
+        "q7\u{fffd}[2J\nk3\u{fffd}"
+    );
+}

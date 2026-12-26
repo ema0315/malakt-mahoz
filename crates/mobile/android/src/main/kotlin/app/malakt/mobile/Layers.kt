@@ -62,6 +62,15 @@ class Arrival {
 
 val LocalArrival = compositionLocalOf<Arrival?> { null }
 
+@Composable
+fun Awaited(ready: Boolean) {
+    val arrival = LocalArrival.current
+    DisposableEffect(arrival, ready) {
+        if (!ready && arrival != null) arrival.left += 1
+        onDispose { if (!ready && arrival != null) arrival.left -= 1 }
+    }
+}
+
 sealed class Layer {
     val shown = Animatable(0f)
     var leaving by mutableStateOf(false)

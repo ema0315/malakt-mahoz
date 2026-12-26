@@ -8649,6 +8649,19 @@ impl MainView {
                     .child(sized("dialog-under", body, cx))
                     .child(over);
             }
+            Some(sub @ (SubModal::FetchPlugin | SubModal::KeepPlugin)) => {
+                let (title, inner) = match sub {
+                    SubModal::KeepPlugin => self.plugin_warning(cx),
+                    _ => (say!("URL から追加").into(), self.plugin_url_dialog(cx)),
+                };
+                let over = self.dialog_as("dialog", px(480.), title, inner, cx);
+                let over = self.sub_motion(over);
+                return div()
+                    .absolute()
+                    .inset_0()
+                    .child(sized("dialog-under", body, cx))
+                    .child(over);
+            }
             Some(SubModal::EnablePlugin) => {
                 let (title, approval) = self.plugin_approval(cx);
                 let over = self.dialog_as("dialog", px(440.), title, approval, cx);

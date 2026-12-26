@@ -143,6 +143,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val usual = derivedStateOf { placed(null) }
     val verdicts = ConcurrentHashMap<String, JSONObject>()
     val agentsHere = mutableStateMapOf<String, List<String>>()
+    @Volatile var shelf = "" to emptyList<JSONObject>()
     var picking: Job? = null
     var fitting by mutableStateOf("")
     private var asked by mutableStateOf(prefs.getString("service.$profile", "")!!)
@@ -176,8 +177,13 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         File(cache, "open").deleteRecursively()
         restoreWindows()
         Look.path = path
+        scope.launch { Art.warm() }
         NotificationReader.heard = { items -> scope.launch { if (base.obj("jobs").optBoolean("os")) hear(items) } }
-        if (locked) scope.launch { runCatching { Look.read(call(screen("look"), profile)) } } else open()
+        if (locked) scope.launch { runCatching {
+            val look = call(screen("look"), profile)
+            Art.warm()
+            Look.read(look)
+        } } else open()
     }
 
     private fun open() {
@@ -202,7 +208,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
                     var news = hear(far("wait", "after" to seen))
                     if (news.text("state") == "closed") {
                         news = send(far("open", "secret" to pcSecret(), "lock" to true), target)
-                        Art.forget()
+                        Art.expire()
                     }
                     if (target != profile || locked) return@launch
                     seen = news.getLong("revision")
@@ -257,6 +263,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             val why = answer.text("error")
             if (answer.optBoolean("away")) throw Away(why) else error(why)
         }
+        Art.gather(path(target), answer)
         return answer
     }
 
@@ -361,6 +368,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val look = call(screen("look"), target)
         val nextShell = call(screen("shell"), target)
         val nextBase = call(screen("base"), target)
+        Art.warm()
         if (target != profile || locked) return
         Look.read(look)
         val nextSpaces = nextShell.rows("workspaces").map { it.text("id") }.toSet()
@@ -1028,7 +1036,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         profile = key
         Words.load(getApplication())
         Look.path = path
-        Art.forget()
+        Art.expire()
         lockEnabled = prefs.getBoolean("lock.$key", false)
         locked = !proven && if (lockEnabled) !opened else mirrored
         asks = false

@@ -182,6 +182,8 @@ pub struct Resource {
     pub css: String,
     #[serde(default)]
     pub table: String,
+    #[serde(default)]
+    pub data: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -203,6 +205,8 @@ pub struct Manifest {
     pub permissions: Vec<Permission>,
     #[serde(default = "default_wasm")]
     pub wasm: String,
+    #[serde(default)]
+    pub wasm_base64: Option<String>,
     #[serde(default)]
     pub commands: Vec<Command>,
     #[serde(default)]
@@ -258,6 +262,26 @@ impl Manifest {
         self.styles.iter().chain(&self.sounds).chain(languages)
     }
 
+    pub fn materials_mut(&mut self) -> impl Iterator<Item = &mut Resource> {
+        let languages = self.languages.iter_mut();
+        self.styles
+            .iter_mut()
+            .chain(&mut self.sounds)
+            .chain(languages)
+    }
+
+    fn texts(&self) -> impl Iterator<Item = &String> {
+        let settings = self.settings.iter();
+        [&self.name, &self.version, &self.description]
+            .into_iter()
+            .chain(self.materials().map(|item| &item.title))
+            .chain(self.commands.iter().map(|c| &c.title))
+            .chain(self.fields.iter().map(|f| &f.title))
+            .chain(self.columns.iter().map(|c| &c.title))
+            .chain(self.tools.iter().map(|t| &t.description))
+            .chain(settings.flat_map(|s| std::iter::once(&s.title).chain(&s.options)))
+    }
+
     pub fn parse(text: &str) -> Result<Manifest, String> {
         let mut manifest: Manifest = toml::from_str(text).map_err(|e| e.message().to_owned())?;
         manifest.permissions.sort_unstable();
@@ -270,10 +294,23 @@ impl Manifest {
                 MAX_ID_CHARS
             ));
         }
+        for text in manifest.texts().filter(|t| !malakt_words::is_plain_text(t)) {
+            let text: String = text.chars().take(MAX_NAME_CHARS).collect();
+            problems.push(say!(
+                "見えない文字か制御文字があります: {text}",
+                text = text.escape_debug()
+            ));
+        }
         let name = manifest.name.trim();
         if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
             problems.push(say!(
                 "name は 1〜{MAX_NAME_CHARS} 文字にしてください",
+                MAX_NAME_CHARS
+            ));
+        }
+        if manifest.version.trim().is_empty() || manifest.version.chars().count() > MAX_NAME_CHARS {
+            problems.push(say!(
+                "version は 1〜{MAX_NAME_CHARS} 文字にしてください",
                 MAX_NAME_CHARS
             ));
         }
@@ -325,6 +362,7 @@ impl Manifest {
                 || !manifest.permissions.is_empty()
                 || !manifest.settings.is_empty()
                 || manifest.wasm != DEFAULT_WASM
+                || manifest.wasm_base64.is_some()
             {
                 problems.push(say!("スタイルと音のプラグインには実行機能を追加できません").into());
             }
@@ -355,6 +393,7 @@ impl Manifest {
                         || (item.file.is_empty()
                             && (sound || item.css.is_empty() && item.table.is_empty()))
                         || (sound && !item.css.is_empty())
+                        || (item.data.is_some() && item.file.is_empty())
                         || item.file.contains(['/', '\\', ':'])
                         || matches!(item.file.as_str(), "." | "..")
                     {

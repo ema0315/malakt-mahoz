@@ -192,3 +192,28 @@ macOS から答えが返りませんでした	macOS didn't respond
 期限 {due}@toast	Due {due}
 。	. 
 OS の通知を読めませんでした: {text}	Couldn't read OS notifications: {text}
+https の URL だけを使えます: {url}	Only https URLs can be used: {url}
+ユーザー名やパスワードの入った URL は使えません	URLs with a user name or password can't be used
+インターネットのホストではありません: {host}	Not an internet host: {host}
+URL を確認してください: {text}	Check the URL: {text}
+プラグインのファイルの URL を確認してください: {url}	Check the URL of the plugin file: {url}
+転送先の URL が正しくありません: {to}	The redirect URL is invalid: {to}
+ファイルが大きすぎます: {url}	The file is too large: {url}
+見つかりません: {url}	Not found: {url}
+GitHub の取得の回数の上限です。時間をおいて試してください	GitHub's request limit was reached. Try again later
+{url} を取得できませんでした: HTTP {status}	Couldn't fetch {url}: HTTP {status}
+転送が多すぎます: {from}	Too many redirects: {from}
+gist の情報を読めませんでした: {e}	Couldn't read the gist: {e}
+gist のリビジョンを読めませんでした	Couldn't read the gist's revision
+gist のプラグインのファイルが決まりません。ファイルの URL を指定してください	Couldn't tell which file in the gist is the plugin. Use the URL of the file
+gist に {name} がありません	The gist has no {name}
+GitHub のコミットを読めませんでした: {reference}	Couldn't read the GitHub commit: {reference}
+中身が指定したバージョンと違います。今の SHA-256: {revision}	The contents don't match the given version. Current SHA-256: {revision}
+{name} を取得できません。この URL では 1 ファイルのプラグインだけを使えます	Couldn't fetch {name}. This URL only supports single-file plugins
+gist のバージョンは 40 文字のリビジョンにしてください	The version of a gist must be a 40-character revision
+プラグインが大きすぎます	The plugin is too large
+使えないファイル名です: {name}	This file name can't be used: {name}
+{name} の base64 を読めませんでした: {e}	Couldn't read the base64 of {name}: {e}
+見えない文字か制御文字があります: {text}	There are hidden or control characters: {text}
+version は 1〜{MAX_NAME_CHARS} 文字にしてください	version must be 1 to {MAX_NAME_CHARS} characters
+保存したあとでファイルが書き換えられています。更新すると取得し直します	The files were changed after they were saved. Update to fetch them again

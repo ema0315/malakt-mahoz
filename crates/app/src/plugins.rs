@@ -15,8 +15,8 @@ pub use malakt_plugins::shelf::{
     SETTING_DIRS,
 };
 use malakt_plugins::{
-    permit, run::start, run::Asked, Folder, OfferedTool, Outcome, Permission, Place, Request,
-    Source, ENV_DIRS,
+    permit, run::start, run::Asked, Folder, Manifest, OfferedTool, Outcome, Permission, Place,
+    Request, Source, ENV_DIRS,
 };
 pub use malakt_plugins::{Approval, Plugins, State};
 use serde_json::{json, Value};
@@ -129,6 +129,9 @@ impl MainView {
         let plugin = get(cx)
             .plugin(id)
             .ok_or_else(|| say!("プラグイン {id} が見つかりません", id))?;
+        if plugin.rewritten() {
+            return Err(malakt_words::tell(malakt_plugins::shelf::REWRITTEN).into());
+        }
         self.plugin_approving = Some((id.to_owned(), plugin.hash.clone()));
         self.sub_modal = Some(SubModal::EnablePlugin);
         cx.notify();
@@ -648,6 +651,9 @@ impl MainView {
             if !m.description.is_empty() {
                 about = format!("{}\n{about}", m.description);
             }
+            if let Some(origin) = &plugin.origin {
+                about = format!("{about}\n{}\n{}", origin.url, origin.short_revision());
+            }
             for dir in &plugin.shadowed {
                 about.push_str(&say!(
                     "\n同じ ID で使っていないもの: {dir}",
@@ -688,6 +694,10 @@ impl MainView {
                             .test_support(),
                     )
                     .when(state == State::Changed, |d| {
+                        let why = match plugin.rewritten() {
+                            true => malakt_plugins::shelf::REWRITTEN,
+                            false => malakt_plugins::shelf::CHANGED,
+                        };
                         d.child(
                             div()
                                 .id(("plugin-changed", ix))
@@ -695,9 +705,9 @@ impl MainView {
                                 .text_sm()
                                 .text_color(theme.danger)
                                 .child(say!("変更あり"))
-                                .tooltip(|window, cx| {
+                                .tooltip(move |window, cx| {
                                     gpui_kit::component::tooltip::Tooltip::new(malakt_words::tell(
-                                        malakt_plugins::shelf::CHANGED,
+                                        why,
                                     ))
                                     .build(window, cx)
                                 })
@@ -717,6 +727,20 @@ impl MainView {
                                         this.error = Some(error.into());
                                         cx.notify();
                                     }
+                                })),
+                        ))
+                    })
+                    .when(plugin.origin.is_some(), |d| {
+                        let id = m.id.clone();
+                        d.child(feel::gloss(
+                            button(("plugin-update", ix))
+                                .icon(app_icon("refresh-cw"))
+                                .ghost()
+                                .xsmall()
+                                .tooltip(say!("更新"))
+                                .loading(self.plugin_net.fetches(&id))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.update_plugin(&id, cx);
                                 })),
                         ))
                     })
@@ -777,16 +801,27 @@ impl MainView {
                 )
             })
             .child(
-                row().child(feel::gloss(
-                    button("plugins-reload")
-                        .icon(app_icon("refresh-cw"))
-                        .framed(cx)
-                        .label(say!("読み直す"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.plugins_changed(cx);
-                            this.show_notice(say!("プラグインを読み直しました").into());
-                        })),
-                )),
+                row()
+                    .gap_2()
+                    .child(feel::gloss(
+                        button("plugin-from-url")
+                            .icon(app_icon("link"))
+                            .framed(cx)
+                            .label(say!("URL から追加"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.ask_plugin_url(window, cx)),
+                            ),
+                    ))
+                    .child(feel::gloss(
+                        button("plugins-reload")
+                            .icon(app_icon("refresh-cw"))
+                            .framed(cx)
+                            .label(say!("読み直す"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.plugins_changed(cx);
+                                this.show_notice(say!("プラグインを読み直しました").into());
+                            })),
+                    )),
             )
     }
 
@@ -911,82 +946,7 @@ impl MainView {
             return (say!("プラグイン").into(), col());
         };
         let m = &plugin.manifest;
-        let line = |id: (&'static str, usize), icon: &'static str, text: String| {
-            row()
-                .id(id)
-                .gap_2()
-                .text_sm()
-                .child(app_icon(icon).size_4().text_color(theme.muted_foreground))
-                .child(div().flex_1().min_w_0().child(text))
-                .test_support()
-        };
-        let mut lines = col().gap_2();
-        if !m.styles.is_empty() || !m.sounds.is_empty() {
-            lines = lines.child(line(
-                ("plugin-material", 0),
-                "palette",
-                say!(
-                    "背景 {styles} 件・通知音 {sounds} 件",
-                    styles = m.styles.len(),
-                    sounds = m.sounds.len()
-                ),
-            ));
-        }
-        for (ix, language) in m.languages.iter().enumerate() {
-            let title = format!("{} ({})", language.title, language.id);
-            lines = lines.child(line(
-                ("plugin-language", ix),
-                "languages",
-                say!("表示言語「{title}」", title),
-            ));
-        }
-        for (ix, permission) in m.permissions.iter().enumerate() {
-            let icon = match permission {
-                Permission::Read => "eye",
-                Permission::Write => "pencil",
-            };
-            lines = lines.child(line(
-                ("plugin-permission", ix),
-                icon,
-                permission.label().to_owned(),
-            ));
-        }
-        for (ix, command) in m.commands.iter().enumerate() {
-            let place = match command.on {
-                Place::Task => say!("タスク"),
-                Place::Workspace => say!("ワークスペース"),
-            };
-            lines = lines.child(line(
-                ("plugin-command", ix),
-                "mouse-pointer-click",
-                say!(
-                    "{place}の右クリックに「{title}」",
-                    place,
-                    title = command.title
-                ),
-            ));
-        }
-        for (ix, field) in m.fields.iter().enumerate() {
-            lines = lines.child(line(
-                ("plugin-field-line", ix),
-                "file-text",
-                say!("タスクの詳細に欄「{title}」", title = field.title),
-            ));
-        }
-        for (ix, column) in m.columns.iter().enumerate() {
-            lines = lines.child(line(
-                ("plugin-column-line", ix),
-                "columns-3",
-                say!("タスクの一覧に列「{title}」", title = column.title),
-            ));
-        }
-        for (ix, tool) in m.tools.iter().enumerate() {
-            lines = lines.child(line(
-                ("plugin-tool-line", ix),
-                "wrench",
-                say!("AI と MCP にツール「{name}」", name = tool.name),
-            ));
-        }
+        let lines = allowed_lines(m, None, cx);
         let body = col()
             .gap_4()
             .when(!m.description.is_empty(), |d| {
@@ -1023,6 +983,97 @@ impl MainView {
             );
         (format!("{} {}", m.name, m.version), body)
     }
+}
+
+pub(crate) fn allowed_lines(m: &Manifest, before: Option<&Manifest>, cx: &App) -> Div {
+    let theme = cx.theme().clone();
+    let line = |id: (&'static str, usize), icon: &'static str, text: String| {
+        row()
+            .id(id)
+            .gap_2()
+            .text_sm()
+            .child(app_icon(icon).size_4().text_color(theme.muted_foreground))
+            .child(div().flex_1().min_w_0().child(text))
+            .test_support()
+    };
+    let mut lines = col().gap_2();
+    if !m.styles.is_empty() || !m.sounds.is_empty() {
+        lines = lines.child(line(
+            ("plugin-material", 0),
+            "palette",
+            say!(
+                "背景 {styles} 件・通知音 {sounds} 件",
+                styles = m.styles.len(),
+                sounds = m.sounds.len()
+            ),
+        ));
+    }
+    for (ix, language) in m.languages.iter().enumerate() {
+        let title = format!("{} ({})", language.title, language.id);
+        lines = lines.child(line(
+            ("plugin-language", ix),
+            "languages",
+            say!("表示言語「{title}」", title),
+        ));
+    }
+    for (ix, permission) in m.permissions.iter().enumerate() {
+        let icon = match permission {
+            Permission::Read => "eye",
+            Permission::Write => "pencil",
+        };
+        let added = before.is_some_and(|m| !m.allows(*permission));
+        let shown = line(
+            ("plugin-permission", ix),
+            icon,
+            permission.label().to_owned(),
+        );
+        lines = lines.child(shown.when(added, |d| {
+            d.text_color(theme.danger).child(
+                div()
+                    .id(("plugin-permission-added", ix))
+                    .flex_none()
+                    .child(say!("追加"; "permission"))
+                    .test_support(),
+            )
+        }));
+    }
+    for (ix, command) in m.commands.iter().enumerate() {
+        let place = match command.on {
+            Place::Task => say!("タスク"),
+            Place::Workspace => say!("ワークスペース"),
+        };
+        lines = lines.child(line(
+            ("plugin-command", ix),
+            "mouse-pointer-click",
+            say!(
+                "{place}の右クリックに「{title}」",
+                place,
+                title = command.title
+            ),
+        ));
+    }
+    for (ix, field) in m.fields.iter().enumerate() {
+        lines = lines.child(line(
+            ("plugin-field-line", ix),
+            "file-text",
+            say!("タスクの詳細に欄「{title}」", title = field.title),
+        ));
+    }
+    for (ix, column) in m.columns.iter().enumerate() {
+        lines = lines.child(line(
+            ("plugin-column-line", ix),
+            "columns-3",
+            say!("タスクの一覧に列「{title}」", title = column.title),
+        ));
+    }
+    for (ix, tool) in m.tools.iter().enumerate() {
+        lines = lines.child(line(
+            ("plugin-tool-line", ix),
+            "wrench",
+            say!("AI と MCP にツール「{name}」", name = tool.name),
+        ));
+    }
+    lines
 }
 
 pub(crate) fn menu_items(

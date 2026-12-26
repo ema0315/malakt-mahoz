@@ -916,8 +916,13 @@ fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
     LaunchedEffect(m.profile) { m.findAgents() }
     var find by remember { mutableStateOf("") }
     val rows = m.services().filter { "${m.called(it)} ${it.text("badge")} ${it.text("group")}".contains(find.trim(), true) }
+    val ask = m.shelfAsk()
+    var late by remember { mutableStateOf<List<JSONObject>?>(null) }
+    LaunchedEffect(ask) { late = withContext(Dispatchers.IO) { m.shelve(ask) } }
+    val groups = m.shelf.takeIf { it.first == ask }?.second ?: late
+    Awaited(groups != null)
     Picker(find, { find = it }) {
-        for (family in m.shelved(rows)) {
+        for (family in groups?.let { m.shelved(rows, it) }.orEmpty()) {
             Heading(family.name)
             for (row in family.rows) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, mark = Badged.of(row)) { pick(row.text("id")) }
         }

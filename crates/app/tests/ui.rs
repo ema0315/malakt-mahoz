@@ -10534,6 +10534,98 @@ fn plugin_fields_follow_the_task(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_plugin_from_a_url_is_warned_about_kept_off_and_renewed_by_the_button(cx: &mut TestAppContext) {
+    use malakt_mahoz::plugin_net::Net;
+    use malakt_mahoz::plugins;
+    use malakt_mahoz::state::{CustomizeSection, SubModal};
+    start(cx);
+    let root = tempfile::tempdir().unwrap();
+    let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
+    store(cx, |s| {
+        s.set_setting(plugins::SETTING_DEFAULT, Some("off"))
+            .unwrap();
+        s.set_setting(plugins::SETTING_DIRS, Some(&folders))
+            .unwrap();
+    });
+    let toml = |version: &str, permissions: &str| {
+        format!("id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"{version}\"\napi = 1\npermissions = [{permissions}]\nwasm_base64 = \"AGFzbQ==\"\n")
+    };
+    let page = std::sync::Arc::new(std::sync::Mutex::new(Some(toml("1", "\"read\""))));
+    let served = page.clone();
+    cx.update(|cx| {
+        cx.set_global(Net(std::sync::Arc::new(move |_, _, _| {
+            let body = served.lock().unwrap().clone();
+            Ok(malakt_plugins::Reply {
+                status: if body.is_some() { 200 } else { 404 },
+                location: None,
+                body: body.unwrap_or_default().into_bytes(),
+            })
+        })))
+    });
+    let (window, view) = open(cx, wide());
+    open_section(cx, window, &view, CustomizeSection::Plugins);
+    let now = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let all = plugins::get(cx);
+            all.plugin("q7xk2mvp")
+                .map(|found| (found.manifest.version.clone(), all.state(found)))
+        })
+    };
+    let sub = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).sub_modal);
+    let ask = |cx: &mut TestAppContext| {
+        click(cx, window, "plugin-from-url");
+        ui(cx, window, |window, cx| {
+            tap(window, "plugin-url", cx);
+            type_text(window, "https://q7xk2mvp.example/w5c8hz.toml", cx);
+        });
+        click(cx, window, "plugin-url-fetch");
+        cx.run_until_parked();
+        assert_eq!(sub(cx), Some(SubModal::KeepPlugin));
+    };
+
+    ask(cx);
+    assert!(found(cx, window, "plugin-warning"));
+    assert!(found(cx, window, "plugin-source"));
+    assert!(found(cx, window, "plugin-revision"));
+    assert!(found(cx, window, ("plugin-permission", 0usize)));
+    click(cx, window, "plugin-keep-cancel");
+    assert_eq!(now(cx), None);
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+
+    ask(cx);
+    click(cx, window, "plugin-keep");
+    assert_eq!(sub(cx), None);
+    assert_eq!(now(cx), Some(("1".to_owned(), plugins::State::Off)));
+    click(cx, window, ("plugin-switch", 0usize));
+    click(cx, window, "plugin-approve");
+    assert_eq!(now(cx), Some(("1".to_owned(), plugins::State::On)));
+
+    click(cx, window, ("plugin-update", 0usize));
+    cx.run_until_parked();
+    assert_eq!(sub(cx), None);
+    cx.update(|cx| {
+        let notice = view.read(cx).notice.clone();
+        assert_eq!(notice.as_deref(), Some("プラグイン「t4hz9w」は最新です"));
+    });
+
+    *page.lock().unwrap() = None;
+    click(cx, window, ("plugin-update", 0usize));
+    cx.run_until_parked();
+    cx.update(|cx| assert!(view.read(cx).error.is_some()));
+    assert_eq!(now(cx), Some(("1".to_owned(), plugins::State::On)));
+
+    *page.lock().unwrap() = Some(toml("2", "\"read\", \"write\""));
+    click(cx, window, ("plugin-update", 0usize));
+    cx.run_until_parked();
+    assert_eq!(sub(cx), Some(SubModal::KeepPlugin));
+    assert!(!found(cx, window, ("plugin-permission-added", 0usize)));
+    assert!(found(cx, window, ("plugin-permission-added", 1usize)));
+    assert_eq!(now(cx), Some(("1".to_owned(), plugins::State::On)));
+    click(cx, window, "plugin-keep");
+    assert_eq!(now(cx), Some(("2".to_owned(), plugins::State::On)));
+}
+
+#[gpui_kit::test]
 fn plugin_settings_are_saved_from_the_settings_and_by_the_bot(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{CustomizeSection, SubModal};
     use malakt_mahoz::{plugin_views, plugins};
