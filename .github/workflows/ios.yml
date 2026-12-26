@@ -48,7 +48,7 @@ jobs:
       - run: ditto -c -k --keepParent target/aarch64-apple-ios/Malakt.app Malakt-device.zip
       - uses: actions/upload-artifact@v6
         with:
-          name: ios-arm64-unsigned
+          name: ${{ inputs.english && 'ios-arm64-english' || 'ios-arm64-unsigned' }}
           path: Malakt-device.zip
   ios:
     runs-on: [self-hosted, macOS]

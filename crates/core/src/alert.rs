@@ -633,7 +633,7 @@ mod tests {
                 summary(&[0, 1, 2], date_label),
                 "On the due date, The day before, 2 days before"
             );
-            let at = |time| due_at(&format!("2026-12-24 {time}")).unwrap();
+            let at = |time| due_at(&format!("2026-12-24 {time}")).unwrap() * 1000;
             let told = |due, created| headline("q7xk2mvp", due, created);
             assert_eq!(
                 told("2026-12-24 18:00", at("17:55")),

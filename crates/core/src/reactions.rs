@@ -257,7 +257,7 @@ pub const NAMES: &[(&str, &str)] = &[
     ("⭐", "星 スター star"),
     ("🌟", "光る星 キラキラ星 glowing star"),
     ("⚡", "雷 電気 稲妻 high voltage lightning zap"),
-    ("🆗", "OK ok button"),
+    ("🆗", "OK オーケー ok button"),
     ("🆕", "新しい NEW new button"),
     ("🆙", "アップ UP up button"),
     ("🔝", "トップ TOP top arrow"),
