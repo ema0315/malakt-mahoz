@@ -1430,10 +1430,13 @@ fn a_task_added_in_a_workspace_inside_a_workspace_counts_in_the_parent_and_compl
 
     click(&terminal, sidebar_row(&terminal, "w5r8k"));
     press_and_wait(&terminal, &["/", "z4m9"], "検索の入力が出る", |s| {
-        s.contains("z4m9")
+        s.contains("検索: z4m9")
     });
     press_and_wait(&terminal, &["\r"], "検索で一つに絞られる", |s| {
-        s.contains("検索: z4m9") && s.contains("z4m9c") && !s.contains("g6p1s4")
+        s.contains("検索: z4m9")
+            && s.contains("z4m9c")
+            && !s.contains("g6p1s4")
+            && !s.contains("Enter 検索")
     });
     press_and_wait(
         &terminal,

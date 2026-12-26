@@ -471,38 +471,89 @@ fn main_is_not_released_when_a_ci_did_not_pass() {
     }
 }
 
-#[test]
-fn only_runs_of_every_phone_test_decide_a_release() {
+fn decided_with_a_partial_run(runs: impl Fn(&str, &str) -> [String; 2]) -> String {
     let (release, phone) = tested_on_phones();
     let head = release.commit("crates/app/w8pz", "w8pz");
-    let passed = format!("success {head}");
-    for partial in ["英語の画面", "選んだテスト"] {
-        let after = |outcome: &str, full: &str| {
-            format!("{outcome} {head} 28 workflow_dispatch {partial}\n{full}")
-        };
-        let failed = after(
-            "success",
-            &format!("failure {head} 27 workflow_dispatch k3vd"),
-        );
-        for phones in [[&passed, &phone, &failed], [&passed, &failed, &phone]] {
-            assert_eq!(
-                release.decide("on", phones.map(|run| run.as_str())),
-                "release=false\n"
-            );
+    let [mobile, ios] = runs(&head, &phone);
+    release.decide("on", [&format!("success {head}"), &mobile, &ios])
+}
+
+macro_rules! only_runs_of_every_phone_test_decide_a_release {
+    ($($name:ident: $partial:literal,)*) => {
+        mod only_runs_of_every_phone_test_decide_a_release {
+            $(mod $name {
+                use super::super::decided_with_a_partial_run;
+
+                fn partial(outcome: &str, head: &str) -> String {
+                    format!("{outcome} {head} 28 workflow_dispatch {}", $partial)
+                }
+
+                fn after_a_failed_full_run(head: &str) -> String {
+                    let partial = partial("success", head);
+                    format!("{partial}\nfailure {head} 27 workflow_dispatch k3vd")
+                }
+
+                fn after_a_passed_full_run(outcome: &str) -> String {
+                    decided_with_a_partial_run(|head, phone| {
+                        let partial = partial(outcome, head);
+                        let runs = format!("{partial}\n{phone} 27 push {}", $partial);
+                        [runs.clone(), runs]
+                    })
+                }
+
+                const RELEASED: &str = "version=1.0.20261201\nphone=27\nrelease=true\n";
+
+                #[test]
+                fn a_failed_full_run_on_ios_stops_it() {
+                    let decided = decided_with_a_partial_run(|head, phone| {
+                        [phone.to_owned(), after_a_failed_full_run(head)]
+                    });
+                    assert_eq!(decided, "release=false\n");
+                }
+
+                #[test]
+                fn a_failed_full_run_on_android_stops_it() {
+                    let decided = decided_with_a_partial_run(|head, phone| {
+                        [after_a_failed_full_run(head), phone.to_owned()]
+                    });
+                    assert_eq!(decided, "release=false\n");
+                }
+
+                #[test]
+                fn a_partial_run_alone_does_not_release() {
+                    let decided = decided_with_a_partial_run(|head, phone| {
+                        [phone.to_owned(), partial("success", head)]
+                    });
+                    assert_eq!(decided, "release=false\n");
+                }
+
+                #[test]
+                fn a_passed_partial_run_leaves_the_full_run_to_decide() {
+                    assert_eq!(after_a_passed_full_run("success"), RELEASED);
+                }
+
+                #[test]
+                fn a_failed_partial_run_leaves_the_full_run_to_decide() {
+                    assert_eq!(after_a_passed_full_run("failure"), RELEASED);
+                }
+
+                #[test]
+                fn a_cancelled_partial_run_leaves_the_full_run_to_decide() {
+                    assert_eq!(after_a_passed_full_run("cancelled"), RELEASED);
+                }
+
+                #[test]
+                fn an_unfinished_partial_run_leaves_the_full_run_to_decide() {
+                    assert_eq!(after_a_passed_full_run("null"), RELEASED);
+                }
+            })*
         }
-        for outcome in ["success", "failure", "cancelled", "null"] {
-            let full = after(outcome, &format!("{phone} 27 push {partial}"));
-            assert_eq!(
-                release.decide("on", [&passed, &full, &full]),
-                "version=1.0.20261201\nphone=27\nrelease=true\n"
-            );
-        }
-        let alone = format!("success {head} 28 workflow_dispatch {partial}");
-        assert_eq!(
-            release.decide("on", [&passed, &phone, &alone]),
-            "release=false\n"
-        );
-    }
+    };
+}
+
+only_runs_of_every_phone_test_decide_a_release! {
+    english: "英語の画面",
+    chosen: "選んだテスト",
 }
 
 #[test]
