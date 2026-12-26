@@ -6554,16 +6554,19 @@ dependencies = [
 name = "malakt-plugins"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "dirs 5.0.1",
  "extism",
  "malakt-ai",
  "malakt-core",
  "malakt-words",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "toml 0.8.23",
+ "url",
  "wasmi",
  "wasmi_wasi",
  "wasmtime",

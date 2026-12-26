@@ -11,6 +11,9 @@ default = ["compiled"]
 compiled = ["dep:extism", "dep:wasmtime"]
 
 [dependencies]
+base64 = "0.22"
+percent-encoding = "2"
+url = "2"
 extism = { version = "1.41.0", default-features = false, optional = true }
 malakt-ai = { path = "../ai", default-features = false, features = ["files"] }
 malakt-core.workspace = true

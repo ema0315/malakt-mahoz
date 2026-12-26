@@ -1,4 +1,3 @@
-use malakt_words::say;
 use std::collections::{HashMap, HashSet};
 
 type Parents = HashMap<u32, u32>;
@@ -44,6 +43,7 @@ pub use windows::{resume, Job, CREATE_SUSPENDED};
 #[cfg(windows)]
 mod windows {
     use super::{apps_left_open, is_app_image, outside, Parents};
+    use malakt_words::say;
     use std::collections::HashSet;
     use std::ffi::{c_void, OsString};
     use std::io::{Error, ErrorKind, Read, Result};

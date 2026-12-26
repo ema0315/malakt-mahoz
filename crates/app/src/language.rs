@@ -95,9 +95,12 @@ fn follow(cx: &mut App) {
 }
 
 pub fn retell(cx: &mut App) {
-    if !cx.has_global::<Hints>() {
-        return;
+    if cx.has_global::<Hints>() {
+        cx.defer(retell_every_window);
     }
+}
+
+fn retell_every_window(cx: &mut App) {
     crate::show_menus(cx);
     crate::app_look::retitle_all(cx);
     let hints = std::mem::take(&mut cx.global_mut::<Hints>().all);
@@ -133,8 +136,11 @@ fn retold(mut hint: Hint, cx: &mut App) -> Option<Hint> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use malakt_core::settings::LANGUAGE;
     use malakt_core::Store;
+
+    use super::{choose, chosen, Hints};
+    use crate::db;
 
     #[gpui_kit::test]
     fn the_language_is_kept_and_a_change_from_another_process_is_followed(
