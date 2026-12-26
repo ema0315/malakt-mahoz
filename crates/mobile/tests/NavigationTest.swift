@@ -25,7 +25,7 @@ enum NavigationTest {
             }
         }
         let part = (ProcessInfo.processInfo.environment["MALAKT_NAVIGATION_PART"] ?? "").split(separator: "/").compactMap { Int($0) }
-        if part.count == 2 { tests = tests.enumerated().filter { $0.offset % part[1] == part[0] }.map(\.element) }
+        if part.count == 2 { tests = dealt(tests.map(\.0), among: part[1])[part[0]].map { tests[$0] } }
         let done = ProcessInfo.processInfo.environment["MALAKT_NAVIGATION_FROM"].flatMap { Int($0) } ?? 0
         for (name, test) in tests.dropFirst(done) {
             hand.say("Test \(name)")
@@ -44,6 +44,18 @@ enum NavigationTest {
         }
         hand.finish()
     }
+}
+
+private func dealt(_ names: [String], among parts: Int) -> [[Int]] {
+    let together = names.indices.filter { names[$0].hasPrefix("press ") || names[$0] == "pressed settings" }
+    var shares = [together] + Array(repeating: [], count: parts - 1)
+    var loads = [together.count * 2] + Array(repeating: 0, count: parts - 1)
+    for at in names.indices where !together.contains(at) {
+        let least = loads.indices.min { loads[$0] < loads[$1] } ?? 0
+        shares[least].append(at)
+        loads[least] += 1
+    }
+    return shares.map { $0.sorted() }
 }
 
 @MainActor enum Drawn {

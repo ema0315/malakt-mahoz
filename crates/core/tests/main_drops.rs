@@ -9,6 +9,15 @@ struct Repo {
     dir: tempfile::TempDir,
 }
 
+const SETTINGS: [(&str, &str); 6] = [
+    ("user.name", "t"),
+    ("user.email", "t@ij8nrifm.example"),
+    ("maintenance.auto", "false"),
+    ("gc.auto", "0"),
+    ("core.fsync", "none"),
+    ("core.hooksPath", "/dev/null"),
+];
+
 const HOOK_GIT_ENV: [&str; 7] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -25,6 +34,15 @@ fn clean(program: &str) -> Command {
         command.env_remove(key);
     }
     command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_COUNT", SETTINGS.len().to_string());
+    for (at, (key, value)) in SETTINGS.iter().enumerate() {
+        command
+            .env(format!("GIT_CONFIG_KEY_{at}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{at}"), value);
+    }
+    command
 }
 
 impl Repo {
@@ -32,7 +50,7 @@ impl Repo {
         let repo = Self {
             dir: tempfile::tempdir().unwrap(),
         };
-        repo.git(&["init", "-q", "-b", "main"], 0);
+        repo.git(&["init", "-q", "--template=", "-b", "main"], 0);
         repo
     }
 
@@ -40,13 +58,6 @@ impl Repo {
         let date = format!("@{at} +0000");
         let out = clean("git")
             .current_dir(self.dir.path())
-            .args(["-c", "user.name=t", "-c", "user.email=t@ij8nrifm.example"])
-            .args([
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "core.hooksPath=/dev/null",
-            ])
             .args(args)
             .env("GIT_AUTHOR_DATE", &date)
             .env("GIT_COMMITTER_DATE", &date)
@@ -69,6 +80,14 @@ impl Repo {
     fn commit(&self, at: u64) {
         self.git(&["add", "-A"], at);
         self.git(&["commit", "-q", "-m", "c"], at);
+    }
+
+    fn branch(&self, name: &str) {
+        let git = self.dir.path().join(".git");
+        let head = std::fs::read_to_string(git.join("HEAD")).unwrap();
+        let from = head.trim().strip_prefix("ref: ").unwrap();
+        std::fs::copy(git.join(from), git.join("refs/heads").join(name)).unwrap();
+        std::fs::write(git.join("HEAD"), format!("ref: refs/heads/{name}\n")).unwrap();
     }
 
     fn check(&self, envs: &[(&str, &str)]) -> Option<String> {
@@ -99,7 +118,7 @@ fn branch_after_main_moved() -> Repo {
     repo.commit(1000);
     repo.write("a.rs", &["fn a() {", "    ", OLD, "    ", ADDED, "}"]);
     repo.commit(3000);
-    repo.git(&["checkout", "-q", "-b", "work"], 3000);
+    repo.branch("work");
     repo
 }
 
@@ -150,10 +169,10 @@ fn a_branch_without_its_own_commits_passes() {
 fn a_branch_that_drops_a_line_the_stack_added_after_it_started_is_stopped() {
     let repo = branch_after_main_moved();
     let stacked = "let added_on_the_stack = other_feature();";
-    repo.git(&["checkout", "-q", "-b", "stack-0a1b2c3d"], 3000);
+    repo.branch("stack-0a1b2c3d");
     repo.write("c.rs", &["fn c() {", stacked, "}"]);
     repo.commit(5000);
-    repo.git(&["checkout", "-q", "-b", "later"], 5000);
+    repo.branch("later");
     repo.write("c.rs", &["fn c() {", "}"]);
     repo.commit(4000);
     assert_eq!(repo.check(&[]), None);

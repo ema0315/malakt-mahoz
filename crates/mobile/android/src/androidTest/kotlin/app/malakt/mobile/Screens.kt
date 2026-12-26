@@ -16,6 +16,7 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.view.View
 import android.view.WindowInsets
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -195,9 +196,16 @@ abstract class Screens {
         }
     }
 
-    protected fun until(done: () -> Boolean) = ui.waitUntil(WAIT) {
-        ui.waitForIdle()
-        done()
+    protected fun until(done: () -> Boolean) {
+        try {
+            ui.waitUntil(WAIT) {
+                ui.waitForIdle()
+                done()
+            }
+        } catch (late: ComposeTimeoutException) {
+            val faults = ui.onAllNodesWithTag("fault").fetchSemanticsNodes().map { it.config.getOrNull(SemanticsProperties.Text) }
+            throw AssertionError("${standing()}, ${m.window.place}, $faults", late)
+        }
     }
 
     protected fun ready() = took.count("ready") {

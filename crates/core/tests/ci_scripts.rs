@@ -70,21 +70,39 @@ impl Release {
   *) exit 1 ;;
 esac"#,
         );
-        release.git(&["init", "-q", "-b", "main"]);
-        release.git(&["remote", "add", "origin", "."]);
+        std::fs::write(release.settings(), SETTINGS).unwrap();
+        release.git(&["init", "-q", "--template=", "-b", "main"]);
+        let config = release.repo.path().join(".git/config");
+        let config = std::fs::OpenOptions::new().append(true).open(config);
+        config
+            .unwrap()
+            .write_all(b"[remote \"origin\"]\n\turl = .\n")
+            .unwrap();
         release
     }
 
+    fn settings(&self) -> PathBuf {
+        self.bin.path().join("settings")
+    }
+
+    fn clean(&self, program: &str) -> Command {
+        let mut command = clean(program);
+        command
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.settings());
+        command
+    }
+
+    fn write(&self, path: &str, body: &str) {
+        let file = self.repo.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, body).unwrap();
+    }
+
     fn git(&self, args: &[&str]) -> String {
-        let out = clean("git")
+        let out = self
+            .clean("git")
             .current_dir(self.repo.path())
-            .args(["-c", "user.name=t", "-c", "user.email=t@q7xk2mvp.example"])
-            .args([
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "core.hooksPath=/dev/null",
-            ])
             .args(args)
             .output()
             .unwrap();
@@ -97,16 +115,16 @@ esac"#,
     }
 
     fn commit(&self, path: &str, title: &str) -> String {
-        let file = self.repo.path().join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, title).unwrap();
+        self.write(path, title);
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "-m", title]);
-        self.git(&["rev-parse", "HEAD"])
+        let head = self.repo.path().join(".git/refs/heads/main");
+        std::fs::read_to_string(head).unwrap().trim().to_owned()
     }
 
     fn script(&self, name: &str, args: &[&str], env: &[(&str, &str)]) -> String {
-        let out = clean("sh")
+        let out = self
+            .clean("sh")
             .arg(script(name))
             .args(args)
             .current_dir(self.repo.path())
@@ -281,8 +299,8 @@ const PHONE_PATHS: &str = "on:\n  push:\n    paths:\n      - crates/mobile/**\n 
 
 fn tested_on_phones() -> (Release, String) {
     let release = Release::new();
-    release.commit(".github/workflows/mobile.yml", PHONE_PATHS);
-    release.commit(".github/workflows/ios.yml", PHONE_PATHS);
+    release.write(".github/workflows/mobile.yml", PHONE_PATHS);
+    release.write(".github/workflows/ios.yml", PHONE_PATHS);
     let phone = release.commit("crates/mobile/k3vd", "k3vd");
     (release, format!("success {phone}"))
 }
@@ -574,7 +592,7 @@ case "$*" in
 esac"#,
         );
         std::fs::write(stack.settings(), SETTINGS).unwrap();
-        stack.git(".", &["init", "-q", "-b", "main", "work"]);
+        stack.git(".", &["init", "-q", "--template=", "-b", "main", "work"]);
         let config = stack.root.path().join("work/.git/config");
         let config = std::fs::OpenOptions::new().append(true).open(config);
         config.unwrap().write_all(REMOTE.as_bytes()).unwrap();

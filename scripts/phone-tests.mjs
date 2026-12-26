@@ -9,6 +9,7 @@ const REMEMBERED_RUNS = 10;
 const MOST_RELATED = 40;
 const COMMON = 20;
 const NEAR = 12;
+const COUNTS_OTHERS = ["pressed settings"];
 
 const [, , command, ...args] = process.argv;
 const kept = process.env.MALAKT_FAILED_TESTS;
@@ -117,7 +118,7 @@ function related(base) {
   };
   for (const func of changed) add((body) => new RegExp(`\\b${func}\\(`).test(body.slice(body.indexOf("\n"))));
   for (const label of labels(files)) add((body) => body.includes(`"${label}`));
-  const names = [...score].sort(([, a], [, b]) => b - a).map(([name]) => name).slice(0, MOST_RELATED);
+  const names = [...score].sort(([, a], [, b]) => b - a).map(([name]) => name).filter((name) => !COUNTS_OTHERS.includes(name)).slice(0, MOST_RELATED);
   const fingers = touched(functions(readFileSync(FINGERS, "utf8")), files.get(FINGERS)).filter((name) => name.startsWith("test"));
   return { navigation: names, fingers };
 }
@@ -142,7 +143,7 @@ async function first(place, base) {
   }
   mkdirSync(place, { recursive: true });
   for (const kind of ["navigation", "fingers"]) {
-    const failed = failedBefore(kind);
+    const failed = failedBefore(kind).filter((name) => !COUNTS_OTHERS.includes(name));
     const once = [...new Set([...failed, ...near[kind]])];
     const again = kind === "navigation" ? [...failed, ...failed] : [];
     writeFileSync(join(place, kind), [...once, ...again].join(";"));
