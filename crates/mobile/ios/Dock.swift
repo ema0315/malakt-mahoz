@@ -104,16 +104,16 @@ extension Mobile {
 
     private func stopLook(_ stop: Stop) -> StopLook? {
         switch stop {
-        case .tasks: return StopLook(stop: stop, name: "タスク", icon: "list-todo")
+        case .tasks: return StopLook(stop: stop, name: tr("タスク"), icon: "list-todo")
         case .bots: return StopLook(stop: stop, name: "bot", icon: "bot")
-        case .notices: return StopLook(stop: stop, name: "通知", icon: "bell")
-        case .artifacts: return StopLook(stop: stop, name: "アーティファクト", icon: "panels-top-left")
-        case .drafts: return drafts.left.isEmpty ? nil : StopLook(stop: stop, name: "書きかけ", icon: "pen")
-        case .opener: return StopLook(stop: stop, name: "新しいウィンドウ", icon: "plus")
-        case .more: return StopLook(stop: stop, name: "その他", icon: "ellipsis")
+        case .notices: return StopLook(stop: stop, name: tr("通知"), icon: "bell")
+        case .artifacts: return StopLook(stop: stop, name: tr("アーティファクト"), icon: "panels-top-left")
+        case .drafts: return drafts.left.isEmpty ? nil : StopLook(stop: stop, name: tr("書きかけ"), icon: "pen")
+        case .opener: return StopLook(stop: stop, name: tr("新しいウィンドウ"), icon: "plus")
+        case .more: return StopLook(stop: stop, name: tr("その他"), icon: "ellipsis")
         case let .place(place):
             if place.kind == "artifact" {
-                let title = windows.first { $0.place == place && !$0.title.isEmpty }?.title ?? stopNames[place.id] ?? "アーティファクト"
+                let title = windows.first { $0.place == place && !$0.title.isEmpty }?.title ?? stopNames[place.id] ?? tr("アーティファクト")
                 return StopLook(stop: stop, name: title, icon: "panels-top-left")
             }
             if place.kind == "list", let space = space(place.id) {
@@ -142,7 +142,7 @@ extension Mobile {
     }
 
     func pinChoice(_ stop: Stop) -> Choice {
-        Choice("下のタブに表示", "", dock.contains(stop)) { [self] in
+        Choice(tr("下のタブに表示"), "", dock.contains(stop)) { [self] in
             if dock.contains(stop) { dropStop(stop) } else { putStop(stop) }
         }
     }
@@ -396,7 +396,7 @@ private struct OffBadge: View {
             .background(Circle().fill(C.mutedText))
             .frame(width: 30, height: 30)
             .allowsHitTesting(false)
-            .press("dock-off:" + look.stop.tag, label: "\(look.name)を外す", active: .clear) { run() }
+            .press("dock-off:" + look.stop.tag, label: tr("{name}を外す", ["name": look.name]), active: .clear) { run() }
     }
 }
 
@@ -452,9 +452,9 @@ struct StopSorting: View {
                     if !spare.isEmpty {
                         HStack(spacing: s(1.5)) {
                             Icon("plus", size: rem(0.875), tint: C.foreground)
-                            Txt("追加", size: Size.SM, lines: 1)
+                            Txt(tr("追加"), size: Size.SM, lines: 1)
                         }
-                        .modifier(DockPill(tag: "dock-add", label: "追加", tint: nil) { rect in
+                        .modifier(DockPill(tag: "dock-add", label: tr("追加"), tint: nil) { rect in
                             m.layers.menu(rect, spare.map { row in
                                 Choice(row.name, row.icon, tint: row.tint, face: row.face) { withAnimation(quint(0.2)) { m.putStop(row.stop) } }
                             }, .bottomLeft)
@@ -462,8 +462,8 @@ struct StopSorting: View {
                     }
                     Spacer(minLength: 0)
                     if !m.edits {
-                        Txt("完了", size: Size.SM, color: C.primaryText, lines: 1)
-                            .modifier(DockPill(tag: "dock-done", label: "完了", tint: C.primaryFill) { _ in m.endSorting() })
+                        Txt(tr("完了"), size: Size.SM, color: C.primaryText, lines: 1)
+                            .modifier(DockPill(tag: "dock-done", label: tr("完了"), tint: C.primaryFill) { _ in m.endSorting() })
                     }
                 }
                 .padding(.horizontal, 21).padding(.bottom, 8)
@@ -524,9 +524,9 @@ struct Dock: View {
     }
 
     private var side: some View {
-        let tip = m.addsBot(window) ? "bot を追加" : "新しいタスク"
+        let tip = m.addsBot(window) ? tr("bot を追加") : tr("新しいタスク")
         return Icon(m.sorting ? "check" : "plus", size: rem(1.4), tint: C.primaryText).frame(width: Dock.height, height: Dock.height)
-            .press(m.sorting ? "dock-done" : "fab", label: m.sorting ? "完了" : tip, active: C.primaryPressed, corner: Dock.height / 2, hold: { if !m.sorting { m.layers.tip(tip, $0) } }) {
+            .press(m.sorting ? "dock-done" : "fab", label: m.sorting ? tr("完了") : tip, active: C.primaryPressed, corner: Dock.height / 2, hold: { if !m.sorting { m.layers.tip(tip, $0) } }) {
                 if m.sorting { m.endSorting() } else { m.add(window) }
             }
             .pane(Dock.height / 2, tint: C.primaryFill, inset: false)
@@ -682,8 +682,8 @@ private struct Pressing: ViewModifier {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: look.name))
                 .accessibilityIdentifier(look.stop.tag)
-                .accessibilityAction(named: Text("前へ移動")) { if index > 0 { m.moveStop(look.stop, to: index - 1) } }
-                .accessibilityAction(named: Text("後ろへ移動")) { if index < count - 1 { m.moveStop(look.stop, to: index + 1) } }
+                .accessibilityAction(named: Text(tr("前へ移動"))) { if index > 0 { m.moveStop(look.stop, to: index - 1) } }
+                .accessibilityAction(named: Text(tr("後ろへ移動"))) { if index < count - 1 { m.moveStop(look.stop, to: index + 1) } }
         } else {
             content.accessibilityHidden(true).background(Touch(tag: look.stop.tag, label: look.name, on: on, spoken: true) { _ in run(look.stop) })
         }

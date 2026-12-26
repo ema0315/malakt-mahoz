@@ -1,3 +1,4 @@
+use malakt_words::say;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -39,9 +40,9 @@ impl Phase {
 
     pub fn label(self) -> &'static str {
         match self {
-            Phase::Work => "作業",
-            Phase::ShortBreak => "休憩",
-            Phase::LongBreak => "長い休憩",
+            Phase::Work => say!("作業"),
+            Phase::ShortBreak => say!("休憩"),
+            Phase::LongBreak => say!("長い休憩"),
         }
     }
 
@@ -76,9 +77,9 @@ impl Media {
 
     pub fn label(self) -> &'static str {
         match self {
-            Media::None => "なし",
-            Media::Play => "再生",
-            Media::Pause => "一時停止",
+            Media::None => say!("なし"),
+            Media::Play => say!("再生"),
+            Media::Pause => say!("一時停止"),
         }
     }
 }
@@ -140,22 +141,27 @@ impl Settings {
         for phase in Phase::ALL {
             let m = self.minutes(phase);
             if !(MIN_MINUTES..=MAX_MINUTES).contains(&m) {
-                bad.push(format!(
-                    "{}の長さは {MIN_MINUTES}〜{MAX_MINUTES} 分です（{m} 分）",
-                    phase.label()
+                bad.push(say!(
+                    "{phase}の長さは {min}〜{max} 分です（{m} 分）",
+                    phase = phase.label(),
+                    min = MIN_MINUTES,
+                    max = MAX_MINUTES,
+                    m
                 ));
             }
         }
         if !(MIN_ROUNDS..=MAX_ROUNDS).contains(&self.rounds) {
-            bad.push(format!(
-                "長い休憩までの回数は {MIN_ROUNDS}〜{MAX_ROUNDS} 回です（{} 回）",
-                self.rounds
+            bad.push(say!(
+                "長い休憩までの回数は {min}〜{max} 回です（{n} 回）",
+                min = MIN_ROUNDS,
+                max = MAX_ROUNDS,
+                n = self.rounds
             ));
         }
         if bad.is_empty() {
             Ok(())
         } else {
-            Err(Error::Invalid(bad.join("。")))
+            Err(Error::Invalid(bad.join(say!("。"))))
         }
     }
 }
@@ -400,10 +406,10 @@ pub enum Op {
 pub fn duration_label(seconds: i64) -> String {
     let minutes = seconds / 60;
     match (minutes / 60, minutes % 60) {
-        (0, 0) => "1 分未満".to_owned(),
-        (0, m) => format!("{m} 分"),
-        (h, 0) => format!("{h} 時間"),
-        (h, m) => format!("{h} 時間 {m} 分"),
+        (0, 0) => say!("1 分未満").to_owned(),
+        (0, m) => say!("{n} 分"; "short", n = m),
+        (h, 0) => say!("{n} 時間"; "short", n = h),
+        (h, m) => say!("{h} 時間 {m} 分"; "short", h, m),
     }
 }
 
@@ -453,7 +459,7 @@ pub(crate) fn insert_log(conn: &rusqlite::Connection, log: &WorkLog) -> Result<(
 
 pub fn clean_log(log: &WorkLog) -> Result<WorkLog> {
     if log.id.is_empty() || log.seconds < 0 || log.ended_at < log.started_at {
-        return Err(Error::Invalid("作業の記録が正しくありません".into()));
+        return Err(Error::Invalid(say!("作業の記録が正しくありません").into()));
     }
     Ok(log.clone())
 }
@@ -553,14 +559,18 @@ impl Store {
             let next = timer.phase;
             let minutes = settings.minutes(next);
             let excerpt = if timer.running() {
-                format!("{} {minutes} 分を始めました", next.label())
+                say!(
+                    "{phase} {minutes} 分を始めました",
+                    phase = next.label(),
+                    minutes
+                )
             } else {
-                format!("次は{} {minutes} 分", next.label())
+                say!("次は{phase} {minutes} 分", phase = next.label(), minutes)
             };
             crate::notice::insert_plain(
                 &tx,
                 crate::notice::NoticeKind::Pomodoro,
-                &format!("{}が終わりました", ended.label()),
+                &say!("{phase}が終わりました", phase = ended.label()),
                 &excerpt,
                 &format!("pomodoro:{at}:{}", timer.ended),
                 at,
@@ -582,7 +592,7 @@ impl Store {
 
     fn check_task(&self, id: Option<&str>) -> Result<()> {
         match id {
-            Some(id) if !self.task_exists(id)? => Err(Error::NotFound(format!("タスク {id}"))),
+            Some(id) if !self.task_exists(id)? => Err(Error::NotFound(say!("タスク {id}", id))),
             _ => Ok(()),
         }
     }

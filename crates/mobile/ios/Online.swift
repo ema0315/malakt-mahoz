@@ -18,7 +18,7 @@ struct AccountSetting: View {
         HStack(spacing: s(1)) {
             Icon("github", size: s(4), tint: C.mutedText).padding(.trailing, s(1))
             Txt(row.text("text"), lines: 1).accessibilityIdentifier("github-account")
-            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "gh から読み直す", tag: "github-read", busy: row.flag("busy")) { m.put(row, "") }
+            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: tr("gh から読み直す"), tag: "github-read", busy: row.flag("busy")) { m.put(row, "") }
         }
     }
 }
@@ -47,19 +47,19 @@ private struct GithubSetting: View {
                 }
             }
             if place != "phone" { PcAccount(m: m).id(place) } else if let account = github.saved { joined(account) } else if github.waiting { waiting } else {
-                Btn("GitHub で続ける", size: .s, tag: "github-in") { github.signIn() }
+                Btn(tr("GitHub で続ける"), size: .s, tag: "github-in") { github.signIn() }
             }
         }
     }
 
     private var waiting: some View {
         HStack(spacing: s(1)) {
-            if github.code.isEmpty { Btn("サインイン中", size: .s, tag: "github-waiting", busy: true) {} } else {
+            if github.code.isEmpty { Btn(tr("サインイン中"), size: .s, tag: "github-waiting", busy: true) {} } else {
                 Txt(github.code, mono: true, lines: 1).padding(.trailing, s(1)).accessibilityIdentifier("github-code")
-                Btn(icon: "copy", fill: .ghost, size: .s, tip: "コードをコピー", tag: "github-copy") { github.copy() }
-                Btn(icon: "external-link", fill: .ghost, size: .s, tip: "ページを開く", tag: "github-open") { github.open() }
+                Btn(icon: "copy", fill: .ghost, size: .s, tip: tr("コードをコピー"), tag: "github-copy") { github.copy() }
+                Btn(icon: "external-link", fill: .ghost, size: .s, tip: tr("ページを開く"), tag: "github-open") { github.open() }
             }
-            Btn(icon: "x", fill: .ghost, size: .s, tip: "キャンセル", tag: "github-cancel") { github.cancel() }
+            Btn(icon: "x", fill: .ghost, size: .s, tip: tr("キャンセル"), tag: "github-cancel") { github.cancel() }
         }
     }
 
@@ -67,12 +67,12 @@ private struct GithubSetting: View {
         HStack(spacing: s(1)) {
             Icon("github", size: s(4), tint: C.mutedText).padding(.trailing, s(1))
             Limit(max: CONTROL) { Txt("@\(account.model)", lines: 1).accessibilityIdentifier("github-account") }
-            Btn(icon: "trash", fill: .ghost, size: .s, tip: "接続を削除", tag: "github-remove", run: remove)
+            Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("接続を削除"), tag: "github-remove", run: remove)
         }
     }
 
     private func remove() {
-        m.layers.confirm("GitHub の接続を削除", "この端末からサインアウトします。", "削除") {
+        m.layers.confirm(tr("GitHub の接続を削除"), tr("この端末からサインアウトします。"), tr("削除")) {
             m.attempt { try github.forget() }
         }
     }
@@ -88,7 +88,7 @@ private struct PcAccount: View {
         HStack(spacing: s(1)) {
             Icon("github", size: s(4), tint: C.mutedText).padding(.trailing, s(1))
             Limit(max: CONTROL) { Txt(text, lines: 2).accessibilityIdentifier("github-account") }
-            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "gh から読み直す", tag: "github-read", busy: busy) { turn += 1 }
+            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: tr("gh から読み直す"), tag: "github-read", busy: busy) { turn += 1 }
         }
         .task(id: turn) { await read() }
     }
@@ -110,7 +110,7 @@ private struct WatchSetting: View {
     var body: some View {
         let on = row.text("value") == "true"
         HStack(spacing: s(1)) {
-            if on { Btn(icon: "play", fill: .ghost, size: .s, tip: "今すぐチェック", tag: "watch-now", busy: m.checking) { m.check(loud: true) } }
+            if on { Btn(icon: "play", fill: .ghost, size: .s, tip: tr("今すぐチェック"), tag: "watch-now", busy: m.checking) { m.check(loud: true) } }
             OnOff(on, tip: row.text("name"), tag: "switch:\(row.selfID)") { m.put(row, $0) }
         }
     }

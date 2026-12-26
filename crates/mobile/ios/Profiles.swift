@@ -24,7 +24,7 @@ private struct ProfilePanel: View {
             Rule().padding(.horizontal, s(1)).padding(.vertical, s(1))
             if naming == "" { field("plus") } else {
                 add
-                link("profile-sync", "refresh-cw", "デバイス間同期") {
+                link("profile-sync", "refresh-cw", tr("デバイス間同期")) {
                     m.layers.close(layer)
                     m.addPc()
                 }
@@ -46,18 +46,18 @@ private struct ProfilePanel: View {
             if !told.isEmpty { SyncMark(signal: m.signal, size: rem(1)) }
             if here { Icon("check", size: rem(0.875), tint: C.mutedText) }
             if Mobile.mirrors(key) {
-                Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "デバイス間同期", tag: "profile-more:\(key)") {
+                Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: tr("デバイス間同期"), tag: "profile-more:\(key)") {
                     m.layers.close(layer)
                     m.syncSheet(key)
                 }
             } else {
                 if here {
-                    Btn(icon: "monitor-up", fill: .ghost, size: .xs, tip: "PC に移譲", tag: "profile-hand:\(key)") {
+                    Btn(icon: "monitor-up", fill: .ghost, size: .xs, tip: tr("PC に移譲"), tag: "profile-hand:\(key)") {
                         m.layers.close(layer)
                         m.handSheet()
                     }
                 }
-                Btn(icon: "pencil", fill: .ghost, size: .xs, tip: "名前を変更", tag: "profile-rename:\(key)") { rename(key, name) }
+                Btn(icon: "pencil", fill: .ghost, size: .xs, tip: tr("名前を変更"), tag: "profile-rename:\(key)") { rename(key, name) }
             }
         }
         .padding(.leading, s(2)).padding(.trailing, s(1))
@@ -68,7 +68,7 @@ private struct ProfilePanel: View {
         }
     }
 
-    private var add: some View { link("profile-add", "plus", "プロファイルを追加") { rename("", "") } }
+    private var add: some View { link("profile-add", "plus", tr("プロファイルを追加")) { rename("", "") } }
 
     private func link(_ tag: String, _ icon: String, _ name: String, _ run: @escaping () -> Void) -> some View {
         HStack(spacing: s(2)) {
@@ -83,7 +83,7 @@ private struct ProfilePanel: View {
     private func field(_ icon: String) -> some View {
         HStack(spacing: s(2)) {
             Icon(icon, size: rem(1), tint: icon == "plus" ? C.mutedText : C.accentText)
-            Entry(text, tip: "プロファイルの名前", tag: "profile-name", small: true, focus: focus, all: true, leave: save, done: save) { text = $0 }
+            Entry(text, tip: tr("プロファイルの名前"), tag: "profile-name", small: true, focus: focus, all: true, leave: save, done: save) { text = $0 }
         }
         .padding(.leading, s(2)).padding(.trailing, s(1))
         .frame(minHeight: rem(2))

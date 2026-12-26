@@ -376,18 +376,18 @@ private struct Consoles: View {
                     StripRow(m: m, strip: terminal.strip, gap: s(1)) { index in
                         if terminal.panes.indices.contains(index) { PaneTab(m: m, terminal: terminal, pane: terminal.panes[index], index: index) }
                     }
-                    Btn(icon: "plus", fill: .ghost, size: .xs, tip: "ペインを追加", tag: "pane-add", place: add).frame(height: u(26))
+                    Btn(icon: "plus", fill: .ghost, size: .xs, tip: tr("ペインを追加"), tag: "pane-add", place: add).frame(height: u(26))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             if !terminal.background.isEmpty {
-                Btn(icon: "layers", fill: .ghost, size: .xs, tip: "バックグラウンド", tag: "pane-background", place: { rect in
+                Btn(icon: "layers", fill: .ghost, size: .xs, tip: tr("バックグラウンド"), tag: "pane-background", place: { rect in
                     m.layers.popup(rect, .topRight) { _ in Behind(m: m, terminal: terminal) }
                 })
             }
             if terminal.panes.count > 1 {
-                Btn(icon: "rows-2", fill: .ghost, size: .xs, tip: "分割", tag: "pane-split", on: terminal.split) { terminal.split.toggle() }
+                Btn(icon: "rows-2", fill: .ghost, size: .xs, tip: tr("分割"), tag: "pane-split", on: terminal.split) { terminal.split.toggle() }
             }
             Operations(pane: terminal.pane) { m.layers.menu($0, choices(terminal.pane), .topRight) }
         }
@@ -403,20 +403,20 @@ private struct Consoles: View {
 
     private func choices(_ pane: Far) -> [Choice] {
         guard pane.terminal != nil else { return [] }
-        var made = [Choice("貼り付け", "clipboard-paste") { pane.paste(m.clipboard()) }]
+        var made = [Choice(tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }]
         if !pane.blank {
-            made.append(Choice("画面をコピー", "copy") { m.copy(pane.sheet.text(), "コピーしました") })
+            made.append(Choice(tr("画面をコピー"), "copy") { m.copy(pane.sheet.text(), tr("コピーしました")) })
         }
-        return made + [Choice.line, Choice("ターミナルを終了", "power", danger: true) {
-            m.layers.confirm("ターミナルを終了", "PC の「\(pane.title)」を終了します。動いているコマンドも止まります。", "終了する") { pane.end() }
+        return made + [Choice.line, Choice(tr("ターミナルを終了"), "power", danger: true) {
+            m.layers.confirm(tr("ターミナルを終了"), tr("PC の「{name}」を終了します。動いているコマンドも止まります。", ["name": pane.title]), tr("終了する", of: "terminal")) { pane.end() }
         }]
     }
 
     private func choices(_ pane: Console) -> [Choice] {
         guard !pane.parts.isEmpty else { return [] }
         return [
-            Choice("出力をコピー", "copy") { m.copy(pane.output, "コピーしました") },
-            Choice("画面を消す", "eraser") { pane.wipe() },
+            Choice(tr("出力をコピー"), "copy") { m.copy(pane.output, tr("コピーしました")) },
+            Choice(tr("画面を消す"), "eraser") { pane.wipe() },
         ]
     }
 }
@@ -426,7 +426,7 @@ private struct Operations: View {
     let open: (CGRect) -> Void
 
     var body: some View {
-        if pane.operable { Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "操作", tag: "terminal-menu", place: open) }
+        if pane.operable { Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: tr("操作"), tag: "terminal-menu", place: open) }
     }
 }
 
@@ -436,7 +436,7 @@ private struct Places: View {
 
     var body: some View {
         Popover(width: u(260)) {
-            PlaceLine(icon: "smartphone", text: "この端末", tag: "pane-here") { _ in
+            PlaceLine(icon: "smartphone", text: tr("この端末"), tag: "pane-here") { _ in
                 m.layers.closeMenus()
                 terminal.add(Console())
             }
@@ -477,7 +477,7 @@ private struct PcPlaces: View {
     }
 
     @ViewBuilder private var places: some View {
-        PlaceLine(icon: "plus", text: "新しいターミナル", tag: "pc-new", more: link.shells.count > 1) { rect in
+        PlaceLine(icon: "plus", text: tr("新しいターミナル"), tag: "pc-new", more: link.shells.count > 1) { rect in
             if link.shells.count < 2 { return add("") }
             m.layers.menu(rect, link.shells.map { shell in Choice(shell.text("name"), "", shell.selfID == link.shell) { add(shell.selfID) } })
         }
@@ -502,13 +502,13 @@ private struct Behind: View {
     var body: some View {
         Popover(width: u(260)) {
             ForEach(Array(terminal.background.enumerated()), id: \.element.id) { index, pane in
-                let name = pane.title.isEmpty ? "ペイン \(index + 1)" : pane.title
+                let name = pane.title.isEmpty ? tr("ペイン {n}", ["n": index + 1]) : pane.title
                 HStack(spacing: 0) {
                     PlaceLine(icon: pane.icon, text: name, tag: "background:\(index)") { _ in
                         m.layers.closeMenus()
                         terminal.bring(pane)
                     }
-                    Btn(icon: "power", fill: .ghost, size: .s, tip: "終了", tag: "background-end:\(index)") { end(pane, name) }
+                    Btn(icon: "power", fill: .ghost, size: .s, tip: tr("終了", of: "terminal"), tag: "background-end:\(index)") { end(pane, name) }
                 }
             }
         }
@@ -517,7 +517,7 @@ private struct Behind: View {
     private func end(_ pane: Pane, _ name: String) {
         m.layers.closeMenus()
         guard pane is Far else { return terminal.end(m, pane) }
-        m.layers.confirm("ターミナルを終了", "PC の「\(name)」を終了します。動いているコマンドも止まります。", "終了する") { terminal.end(m, pane) }
+        m.layers.confirm(tr("ターミナルを終了"), tr("PC の「{name}」を終了します。動いているコマンドも止まります。", ["name": name]), tr("終了する", of: "terminal")) { terminal.end(m, pane) }
     }
 }
 
@@ -560,11 +560,11 @@ private struct PaneTab: View {
         let on = index == terminal.index
         let many = terminal.panes.count > 1
         let lit = many && on
-        let name = pane.title.isEmpty ? "ペイン \(index + 1)" : pane.title
+        let name = pane.title.isEmpty ? tr("ペイン {n}", ["n": index + 1]) : pane.title
         HStack(spacing: s(1)) {
             if pane.working { Spinner(s(3.5)) } else { Icon(pane.icon, size: s(3.5), tint: on ? C.foreground : C.mutedText) }
             Limit(max: u(160)) { Txt(name, size: Size.XS, color: on ? C.foreground : C.mutedText, lines: 1) }.padding(.horizontal, s(1))
-            if many { RemoveX("\(name) を閉じる", tag: "pane-close:\(index)") { terminal.close(index) } }
+            if many { RemoveX(tr("{name} を閉じる", ["name": name]), tag: "pane-close:\(index)") { terminal.close(index) } }
         }
         .padding(.leading, many ? s(2) : s(1)).padding(.trailing, s(1))
         .frame(height: 30)
@@ -582,19 +582,19 @@ private struct ConsoleView: View {
             HStack(spacing: s(2)) {
                 Txt("$", size: shellSize, color: pane.busy ? dimColor : promptColor, mono: true).accessibilityHidden(true)
                 Entry(
-                    pane.input, tip: "コマンド", tag: "terminal-input", mono: true, focus: pane.focus, kind: .asciiCapable, action: .send, bare: true,
+                    pane.input, tip: tr("コマンド"), tag: "terminal-input", mono: true, focus: pane.focus, kind: .asciiCapable, action: .send, bare: true,
                     size: shellSize, color: inkColor, done: { pane.run(m, pane.input) }
                 ) { pane.input = $0 }
                 HStack(spacing: 0) {
                     if !pane.past.isEmpty {
-                        Btn(icon: "history", fill: .ghost, size: .s, tip: "前に入力したコマンド", tag: "terminal-history", tint: dimColor, place: { rect in
+                        Btn(icon: "history", fill: .ghost, size: .s, tip: tr("前に入力したコマンド"), tag: "terminal-history", tint: dimColor, place: { rect in
                             m.layers.menu(rect, pane.past.reversed().map { line in Choice(line, "") { pane.fill(line) } })
                         })
                     }
                     if pane.waiting {
-                        Btn(icon: "square", fill: .ghost, size: .s, tip: "止める", tag: "terminal-stop", tint: inkColor) { pane.stop(m) }
+                        Btn(icon: "square", fill: .ghost, size: .s, tip: tr("止める"), tag: "terminal-stop", tint: inkColor) { pane.stop(m) }
                     } else {
-                        Btn(icon: "corner-down-left", fill: .ghost, size: .s, tip: "実行", tag: "terminal-run", enabled: !pane.busy && !pane.input.isEmpty, tint: inkColor) {
+                        Btn(icon: "corner-down-left", fill: .ghost, size: .s, tip: tr("実行"), tag: "terminal-run", enabled: !pane.busy && !pane.input.isEmpty, tint: inkColor) {
                             pane.run(m, pane.input)
                         }
                     }
@@ -636,7 +636,7 @@ private struct Paper: UIViewRepresentable {
         view.textContainer.lineFragmentPadding = 0
         view.layoutManager.allowsNonContiguousLayout = true
         view.accessibilityIdentifier = "terminal-output"
-        view.accessibilityLabel = "出力"
+        view.accessibilityLabel = tr("出力")
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Keeper.tapped))
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator

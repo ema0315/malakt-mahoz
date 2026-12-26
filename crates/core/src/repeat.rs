@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::collections::HashSet;
 
 use chrono::{Datelike, Duration, Months, NaiveDate};
@@ -43,10 +44,10 @@ impl Unit {
 
     pub fn label(self) -> &'static str {
         match self {
-            Unit::Day => "日",
-            Unit::Week => "週間",
-            Unit::Month => "か月",
-            Unit::Year => "年",
+            Unit::Day => say!("日"; "every"),
+            Unit::Week => say!("週間"; "every"),
+            Unit::Month => say!("か月"; "every"),
+            Unit::Year => say!("年"; "every"),
         }
     }
 
@@ -60,7 +61,15 @@ impl Unit {
     }
 }
 
-pub const WEEKDAYS: [&str; 7] = ["月", "火", "水", "木", "金", "土", "日"];
+pub const WEEKDAYS: [&str; 7] = [
+    mark!("月"),
+    mark!("火"),
+    mark!("水"),
+    mark!("木"),
+    mark!("金"),
+    mark!("土"),
+    mark!("日"),
+];
 pub const WORKDAYS: [u8; 5] = [0, 1, 2, 3, 4];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,11 +111,11 @@ pub const HOURS: [u32; 11] = [0, 6, 7, 8, 9, 10, 12, 13, 15, 17, 18];
 
 pub fn every_label(unit: Unit, every: u32) -> String {
     match (unit, every) {
-        (Unit::Day, 1) => "毎日".into(),
-        (Unit::Week, 1) => "毎週".into(),
-        (Unit::Month, 1) => "毎月".into(),
-        (Unit::Year, 1) => "毎年".into(),
-        (unit, n) => format!("{n} {}ごと", unit.label()),
+        (Unit::Day, 1) => say!("毎日").into(),
+        (Unit::Week, 1) => say!("毎週").into(),
+        (Unit::Month, 1) => say!("毎月").into(),
+        (Unit::Year, 1) => say!("毎年").into(),
+        (unit, n) => say!("{n} {unit}ごと", n, unit = unit.label()),
     }
 }
 
@@ -162,25 +171,30 @@ impl Rule {
 
     pub fn clean(&self) -> Result<Rule> {
         let from = date(&self.from).ok_or_else(|| {
-            Error::Invalid(format!("繰り返しの起点が正しくありません: {}", self.from))
+            Error::Invalid(say!(
+                "繰り返しの起点が正しくありません: {from}",
+                from = self.from
+            ))
         })?;
         if !(1..=MAX_EVERY).contains(&self.every) {
-            return Err(Error::Invalid(format!(
-                "繰り返しの間隔は 1 から {MAX_EVERY} です"
+            return Err(Error::Invalid(say!(
+                "繰り返しの間隔は 1 から {max} です",
+                max = MAX_EVERY
             )));
         }
         let time = match self.time.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(t) if is_valid_time(t) => Some(t.to_owned()),
             Some(t) => {
-                return Err(Error::Invalid(format!(
-                    "繰り返しの時刻が正しくありません: {t}"
+                return Err(Error::Invalid(say!(
+                    "繰り返しの時刻が正しくありません: {time}",
+                    time = t
                 )))
             }
         };
         let weekdays = if self.unit == Unit::Week {
             if let Some(bad) = self.weekdays.iter().find(|d| **d > 6) {
-                return Err(Error::Invalid(format!("曜日が正しくありません: {bad}")));
+                return Err(Error::Invalid(say!("曜日が正しくありません: {bad}", bad)));
             }
             let mut days = self.weekdays.clone();
             days.sort_unstable();
@@ -259,34 +273,38 @@ impl Rule {
         self.weekdays
             .iter()
             .filter_map(|d| WEEKDAYS.get(*d as usize))
-            .copied()
+            .map(|name| tell(name))
             .collect::<Vec<_>>()
-            .join("・")
+            .join(say!("・"; "weekdays"))
     }
 
     pub fn label(&self) -> String {
         let from = date(&self.from);
         let every = self.every;
         let mut text = match self.unit {
-            Unit::Day if every == 1 => "毎日".to_owned(),
-            Unit::Day => format!("{every} 日ごと"),
-            Unit::Week if every == 1 && self.weekdays == WORKDAYS => "平日".to_owned(),
-            Unit::Week if every == 1 => format!("毎週 {}", self.weekday_names()),
-            Unit::Week => format!("{every} 週間ごと {}", self.weekday_names()),
+            Unit::Day if every == 1 => say!("毎日").to_owned(),
+            Unit::Day => say!("{n} 日ごと", n = every),
+            Unit::Week if every == 1 && self.weekdays == WORKDAYS => say!("平日").to_owned(),
+            Unit::Week if every == 1 => say!("毎週 {days}", days = self.weekday_names()),
+            Unit::Week => say!(
+                "{n} 週間ごと {days}",
+                n = every,
+                days = self.weekday_names()
+            ),
             Unit::Month => {
                 let day = from.map_or(0, |d| d.day());
                 if every == 1 {
-                    format!("毎月 {day} 日")
+                    say!("毎月 {day} 日", day)
                 } else {
-                    format!("{every} か月ごと {day} 日")
+                    say!("{n} か月ごと {day} 日", n = every, day)
                 }
             }
             Unit::Year => {
                 let (m, d) = from.map_or((0, 0), |d| (d.month(), d.day()));
                 if every == 1 {
-                    format!("毎年 {m}/{d}")
+                    say!("毎年 {m}/{d}", m, d)
                 } else {
-                    format!("{every} 年ごと {m}/{d}")
+                    say!("{n} 年ごと {m}/{d}", n = every, m, d)
                 }
             }
         };
@@ -302,16 +320,16 @@ pub fn next_label(next_at: &str) -> String {
     let Some(d) = date(date_of(next_at)) else {
         return next_at.to_owned();
     };
-    let mut text = format!(
-        "{}/{}（{}）",
-        d.month(),
-        d.day(),
-        WEEKDAYS[weekday(d) as usize]
+    let day = say!(
+        "{m}/{d}（{weekday}）",
+        m = d.month(),
+        d = d.day(),
+        weekday = tell(WEEKDAYS[weekday(d) as usize])
     );
-    if let Some(time) = time_of(next_at).filter(|t| *t != "00:00") {
-        text.push_str(&time_label(time));
+    match time_of(next_at).filter(|t| *t != "00:00") {
+        Some(time) => say!("{day}{time}", day, time = time_label(time)),
+        None => day,
     }
-    text
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,7 +420,12 @@ pub(crate) fn save(conn: &Connection, r: &Repeat) -> rusqlite::Result<usize> {
 }
 
 pub fn clean_repeat(r: &Repeat) -> Result<Repeat> {
-    let bad = || Error::Invalid(format!("タスク {} の繰り返しが正しくありません", r.task_id));
+    let bad = || {
+        Error::Invalid(say!(
+            "タスク {id} の繰り返しが正しくありません",
+            id = r.task_id
+        ))
+    };
     if r.id.is_empty()
         || r.task_id.is_empty()
         || !is_valid_date(&r.at)
@@ -464,10 +487,10 @@ impl Store {
             Some(rule) => {
                 let rule = rule.clean()?;
                 let at_day = date(&at)
-                    .ok_or_else(|| Error::Invalid(format!("日付が正しくありません: {at}")))?;
+                    .ok_or_else(|| Error::Invalid(say!("日付が正しくありません: {at}", at)))?;
                 let ai = old.as_ref().is_some_and(|r| !r.ai.is_empty());
                 let next = next_round(&rule, at_day, now, ai)
-                    .ok_or_else(|| Error::Invalid("次の回が見つかりません".into()))?;
+                    .ok_or_else(|| Error::Invalid(say!("次の回が見つかりません").into()))?;
                 Some((rule, next))
             }
         };
@@ -519,7 +542,7 @@ impl Store {
         let text = clean_ai(text);
         let mut repeat = self
             .repeat(task_id)?
-            .ok_or_else(|| Error::Invalid("繰り返しのないタスクです".into()))?;
+            .ok_or_else(|| Error::Invalid(say!("繰り返しのないタスクです").into()))?;
         if repeat.ai == text {
             return Ok(repeat);
         }
@@ -567,9 +590,9 @@ impl Store {
     fn make_next(&mut self, mut repeat: Repeat, now: &str) -> Result<Option<Id>> {
         let rule = &repeat.rule;
         let Some(mut day) = date(date_of(&repeat.next_at)) else {
-            return Err(Error::Invalid(format!(
-                "繰り返しの次の時刻が正しくありません: {}",
-                repeat.next_at
+            return Err(Error::Invalid(say!(
+                "繰り返しの次の時刻が正しくありません: {at}",
+                at = repeat.next_at
             )));
         };
         while let Some(next) = rule
@@ -1499,5 +1522,22 @@ mod own_round_tests {
         assert_eq!(every_label(Unit::Week, 2), "2 週間ごと");
         assert_eq!(every_label(Unit::Month, 3), "3 か月ごと");
         assert_eq!(every_label(Unit::Day, 10), "10 日ごと");
+    }
+
+    #[test]
+    fn 繰り返しは英語でも出る() {
+        malakt_words::within(malakt_words::Lang::En, || {
+            let rule = Rule {
+                unit: Unit::Week,
+                every: 2,
+                weekdays: vec![0, 2],
+                from: "2026-12-21".into(),
+                time: Some("09:00".into()),
+            };
+            assert_eq!(rule.label(), "Every 2 weeks on Mon, Wed 9:00");
+            assert_eq!(every_label(Unit::Month, 3), "Every 3 months");
+            assert_eq!(next_label("2026-12-24 09:00"), "12/24 (Thu) 9:00");
+            assert_eq!(next_label("2026-12-24 00:00"), "12/24 (Thu)");
+        });
     }
 }

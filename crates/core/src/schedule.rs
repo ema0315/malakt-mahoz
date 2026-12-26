@@ -1,4 +1,5 @@
 use chrono::Duration;
+use malakt_words::{mark, say, tell};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +15,7 @@ pub const MAX_DUE_DAYS: i64 = 36_500;
 pub const DUE_DAYS: [i64; 6] = [0, 1, 2, 3, 7, 14];
 pub const DUE_HOURS: [u32; 7] = [9, 10, 12, 13, 15, 17, 18];
 pub const MAX_SUBTASKS: usize = 10_000;
-pub const NEW_TITLE: &str = "新規定時タスク";
+pub const NEW_TITLE: &str = mark!("新規定時タスク");
 pub const NEW_TIME: &str = "09:00";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,10 +161,10 @@ impl Schedule {
 
 pub fn due_days_label(days: i64) -> String {
     match days {
-        0 => "当日".into(),
-        1 => "翌日".into(),
-        d if d > 0 && d % 7 == 0 => format!("{} 週間後", d / 7),
-        d => format!("{d} 日後"),
+        0 => say!("当日"; "after").into(),
+        1 => say!("翌日").into(),
+        d if d > 0 && d % 7 == 0 => say!("{n} 週間後"; "after", n = d / 7),
+        d => say!("{n} 日後"; "after", n = d),
     }
 }
 
@@ -241,7 +242,7 @@ pub(crate) fn save(conn: &Connection, s: &Schedule) -> Result<()> {
 fn clean_title(title: &str) -> Result<String> {
     let title = normalize_line(title);
     if title.is_empty() {
-        return Err(Error::Invalid("定時タスクのタイトルが空です".into()));
+        return Err(Error::Invalid(say!("定時タスクのタイトルが空です").into()));
     }
     Ok(title)
 }
@@ -257,7 +258,7 @@ fn clean_assignees(ids: &[Id]) -> Result<Vec<Id>> {
 }
 
 fn clean_due(days: Option<i64>, time: Option<&str>) -> Result<(Option<i64>, Option<String>)> {
-    clean_offset(days, time, "期限")
+    clean_offset(days, time, say!("期限"))
 }
 
 fn clean_offset(
@@ -269,16 +270,20 @@ fn clean_offset(
         return Ok((None, None));
     };
     if !(0..=MAX_DUE_DAYS).contains(&days) {
-        return Err(Error::Invalid(format!(
-            "定時タスクの{what}は 0 から {MAX_DUE_DAYS} 日後です"
+        return Err(Error::Invalid(say!(
+            "定時タスクの{what}は 0 から {max} 日後です",
+            what,
+            max = MAX_DUE_DAYS
         )));
     }
     let time = match time.map(str::trim) {
         None | Some("") => None,
         Some(t) if is_valid_time(t) => Some(t.to_owned()),
         Some(t) => {
-            return Err(Error::Invalid(format!(
-                "定時タスクの{what}の時刻が正しくありません: {t}"
+            return Err(Error::Invalid(say!(
+                "定時タスクの{what}の時刻が正しくありません: {time}",
+                what,
+                time = t
             )))
         }
     };
@@ -310,12 +315,13 @@ fn clean_roles(roles: &[Roles], count: usize) -> Vec<Roles> {
 
 pub fn clean_template(t: &Template, assignees: usize) -> Result<Template> {
     if t.priority.is_some_and(|p| p > 9) {
-        return Err(Error::Invalid("優先度は 0 から 9 です".into()));
+        return Err(Error::Invalid(say!("優先度は 0 から 9 です").into()));
     }
     if t.percent > 100 {
-        return Err(Error::Invalid("進捗は 0 から 100 です".into()));
+        return Err(Error::Invalid(say!("進捗は 0 から 100 です").into()));
     }
-    let (start_days, start_time) = clean_offset(t.start_days, t.start_time.as_deref(), "開始日")?;
+    let (start_days, start_time) =
+        clean_offset(t.start_days, t.start_time.as_deref(), say!("開始日"))?;
     let categories = t.categories.as_ref().map(|list| {
         let mut list: Vec<String> = list
             .iter()
@@ -345,8 +351,9 @@ pub fn clean_template(t: &Template, assignees: usize) -> Result<Template> {
         subtasks.push(title);
     }
     if subtasks.len() > MAX_SUBTASKS {
-        return Err(Error::Invalid(format!(
-            "定時タスクのサブタスクは {MAX_SUBTASKS} 件までです"
+        return Err(Error::Invalid(say!(
+            "定時タスクのサブタスクは {max} 件までです",
+            max = MAX_SUBTASKS
         )));
     }
     Ok(Template {
@@ -383,9 +390,9 @@ pub fn clean_template(t: &Template, assignees: usize) -> Result<Template> {
 
 pub fn clean(s: &Schedule) -> Result<Schedule> {
     if s.id.is_empty() || !is_valid_when(&s.next_at) {
-        return Err(Error::Invalid(format!(
-            "定時タスク「{}」が正しくありません",
-            s.title
+        return Err(Error::Invalid(say!(
+            "定時タスク「{title}」が正しくありません",
+            title = s.title
         )));
     }
     let (due_days, due_time) = clean_due(s.due_days, s.due_time.as_deref())?;
@@ -415,11 +422,11 @@ pub fn clean(s: &Schedule) -> Result<Schedule> {
 
 fn next_at(rule: &Rule, now: &str) -> Result<String> {
     let today = date(date_of(now))
-        .ok_or_else(|| Error::Invalid(format!("日時が正しくありません: {now}")))?;
+        .ok_or_else(|| Error::Invalid(say!("日時が正しくありません: {now}", now)))?;
     let before = today - Duration::days(1);
     rule.upcoming(before, now)
         .map(|d| rule.when(d))
-        .ok_or_else(|| Error::Invalid("次の回が見つかりません".into()))
+        .ok_or_else(|| Error::Invalid(say!("次の回が見つかりません").into()))
 }
 
 impl Store {
@@ -444,7 +451,7 @@ impl Store {
             .prepare_cached(&format!("SELECT {COLUMNS} FROM schedules WHERE id = ?1"))?
             .query_row(params![id], from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("定時タスク {id}")))
+            .ok_or_else(|| Error::NotFound(say!("定時タスク {id}", id)))
     }
 
     pub fn create_schedule(
@@ -458,7 +465,7 @@ impl Store {
             self.workspace(id)?;
         }
         let title = if title.trim().is_empty() {
-            NEW_TITLE.to_owned()
+            tell(NEW_TITLE).to_owned()
         } else {
             clean_title(title)?
         };
@@ -521,7 +528,7 @@ impl Store {
             let ids = clean_assignees(ids)?;
             let people = self.people()?;
             if let Some(id) = ids.iter().find(|id| !people.iter().any(|p| p.id == **id)) {
-                return Err(Error::NotFound(format!("担当者 {id}")));
+                return Err(Error::NotFound(say!("担当者 {id}", id)));
             }
             if patch.task.is_none() {
                 s.task.roles = ids
@@ -565,7 +572,7 @@ impl Store {
         if let Some(ids) = &s.task.linked_workspace_ids {
             if s.workspace_id.is_none() && !ids.is_empty() {
                 return Err(Error::Invalid(
-                    "未所属の定時タスクは、ほかのワークスペースに表示できません".into(),
+                    say!("未所属の定時タスクは、ほかのワークスペースに表示できません").into(),
                 ));
             }
             for id in ids {
@@ -580,7 +587,7 @@ impl Store {
             .conn
             .execute("DELETE FROM schedules WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(format!("定時タスク {id}")));
+            return Err(Error::NotFound(say!("定時タスク {id}", id)));
         }
         Ok(())
     }
@@ -618,9 +625,9 @@ impl Store {
     fn run_schedule(&mut self, mut s: Schedule, now: &str) -> Result<Option<Id>> {
         let rule = &s.rule;
         let Some(mut day) = date(date_of(&s.next_at)) else {
-            return Err(Error::Invalid(format!(
-                "次の時刻が正しくありません: {}",
-                s.next_at
+            return Err(Error::Invalid(say!(
+                "次の時刻が正しくありません: {at}",
+                at = s.next_at
             )));
         };
         let mut skipped = Vec::new();
@@ -681,14 +688,14 @@ impl Store {
             crate::missed::note(
                 &tx,
                 &crate::missed::Late {
-                    what: "定時タスク",
+                    what: say!("定時タスク"),
                     id: &s.id,
                     name: &s.title,
                     at: &when,
                     skipped: &skipped,
                     now,
-                    done: "作りました",
-                    left: "作っていない回",
+                    done: say!("作りました"; "late"),
+                    left: say!("作っていない回"),
                     task_id: Some(&task.id),
                 },
             )?;
@@ -933,7 +940,7 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("定時タスクの添付 {id}")))?;
+            .ok_or_else(|| Error::NotFound(say!("定時タスクの添付 {id}", id)))?;
         self.blob(&hash)
     }
 
@@ -942,7 +949,7 @@ impl Store {
             .conn
             .execute("DELETE FROM schedule_files WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(format!("定時タスクの添付 {id}")));
+            return Err(Error::NotFound(say!("定時タスクの添付 {id}", id)));
         }
         Ok(())
     }

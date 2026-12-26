@@ -38,19 +38,19 @@ private struct Sheeting: View {
     private var bar: some View {
         let id = task.selfID
         return HStack(spacing: s(2)) {
-            Txt("タスクの詳細", bold: true, lines: 1).wide()
-            Btn(icon: "link", size: .s, tip: "リンクをコピー") { m.copy(task.text("url"), "リンクをコピーしました。") }
-            Btn(icon: "bookmark", size: .s, tip: "完了チケット") { m.tickets(id) }
-            Btn(icon: "ellipsis", size: .s, tip: "メニュー", tag: "detail-menu", place: { rect in
+            Txt(tr("タスクの詳細"), bold: true, lines: 1).wide()
+            Btn(icon: "link", size: .s, tip: tr("リンクをコピー")) { m.copy(task.text("url"), tr("リンクをコピーしました。")) }
+            Btn(icon: "bookmark", size: .s, tip: tr("完了チケット")) { m.tickets(id) }
+            Btn(icon: "ellipsis", size: .s, tip: tr("メニュー"), tag: "detail-menu", place: { rect in
                 m.layers.menu(rect, [
-                    Choice("タブで出す", "panels-top-left") {
+                    Choice(tr("タブで出す"), "panels-top-left") {
                         m.addWindow(window.place)
                         m.window.task = id
                     },
-                    Choice("一覧に戻す", "list-todo") { window.task = "" },
+                    Choice(tr("一覧に戻す"), "list-todo") { window.task = "" },
                 ], .topRight)
             })
-            Btn(icon: "x", size: .s, tip: "閉じる", tag: "detail-close") { window.task = "" }
+            Btn(icon: "x", size: .s, tip: tr("閉じる"), tag: "detail-close") { window.task = "" }
         }
         .padding(.leading, Capped.words(BAR)).padding(.trailing, Capped.buttons)
         .frame(height: BAR)
@@ -83,8 +83,8 @@ private struct Sheeting: View {
         Attachments(m: m, task: task)
         Comments(m: m, window: window, task: task)
         Card {
-            Section("削除")
-            Btn("このタスクを削除", fill: .dangerFramed, size: .s) {
+            Section(tr("削除"))
+            Btn(tr("このタスクを削除"), fill: .dangerFramed, size: .s) {
                 m.deleteTasks([task.selfID], shared: task.rows("props").contains { !$0.rows("linked").isEmpty })
             }
         }
@@ -111,7 +111,7 @@ private struct TitleRow: View {
         ZStack(alignment: .topLeading) {
             if let text {
                 Entry(
-                    text, tip: "タイトル", tag: "title-input", focus: focus, all: fresh, most: 8, size: Size.XL, bold: true, leave: done, change: type
+                    text, tip: tr("タイトル"), tag: "title-input", focus: focus, all: fresh, most: 8, size: Size.XL, bold: true, leave: done, change: type
                 )
                 .onAppear { focus.request() }
             } else { shown }
@@ -166,7 +166,7 @@ private struct Links: View {
             ForEach(task.rows("urls"), id: \.linkKey) { link in
                 let url = link.text("url")
                 LinkChip(
-                    icon: link.text("icon"), label: link.text("label"), tip: "URL を外す", hold: { m.copy(url, "コピーしました。") },
+                    icon: link.text("icon"), label: link.text("label"), tip: tr("URL を外す"), hold: { m.copy(url, tr("コピーしました。")) },
                     open: { m.browse(url) }, remove: { m.act("remove_url", ["id": id, "text": url]) }
                 )
             }
@@ -174,9 +174,9 @@ private struct Links: View {
                 let key = artifact.selfID
                 let name = artifact.text("title")
                 LinkChip(
-                    icon: "panels-top-left", label: name, tip: "アーティファクトを削除", hold: nil, open: { m.go(["go": "artifact", "id": key]) },
+                    icon: "panels-top-left", label: name, tip: tr("アーティファクトを削除"), hold: nil, open: { m.go(["go": "artifact", "id": key]) },
                     remove: {
-                        m.layers.confirm("アーティファクトを削除", "「\(name)」を削除します。元に戻せません。", "削除する") { m.act("delete_artifact", ["id": key]) }
+                        m.layers.confirm(tr("アーティファクトを削除"), tr("「{name}」を削除します。元に戻せません。", ["name": name]), tr("削除する")) { m.act("delete_artifact", ["id": key]) }
                     }
                 )
             }
@@ -187,7 +187,7 @@ private struct Links: View {
                 .frame(width: u(260))
                 .onAppear { focus.request() }
             } else {
-                Btn(icon: "link", fill: .ghost, size: .xs, tip: "URL を追加") { adding = "" }
+                Btn(icon: "link", fill: .ghost, size: .xs, tip: tr("URL を追加")) { adding = "" }
             }
         }
     }
@@ -243,26 +243,26 @@ private struct Hand: View {
         if kind == "arrange" && state.flag("busy") {
             HStack(spacing: s(2)) {
                 Spinner(rem(0.875))
-                Shimmer("AI が整えています")
+                Shimmer(tr("AI が整えています"))
             }
         }
         if !why.isEmpty {
             HStack(spacing: s(2)) {
                 Icon("bot", size: rem(0.875), tint: C.mutedText)
                 Quiet(why, size: Size.SM)
-                Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: kind == "track" ? "もう一度更新する" : "もう一度整える", tag: "arrange-again") { m.hand(kind, id) }
-                if !m.mirrored { Btn(icon: "x", fill: .ghost, size: .s, tip: "閉じる", tag: "arrange-close") { m.arranging[id] = nil } }
+                Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: kind == "track" ? tr("もう一度更新する") : tr("もう一度整える"), tag: "arrange-again") { m.hand(kind, id) }
+                if !m.mirrored { Btn(icon: "x", fill: .ghost, size: .s, tip: tr("閉じる"), tag: "arrange-close") { m.arranging[id] = nil } }
             }
         }
         HStack(spacing: s(1)) {
-            Btn(icon: "bot", fill: .ghost, size: .xs, tip: "このタスクについて AI と話す") { m.askAbout(task) }
-            Btn(icon: "terminal", fill: .ghost, size: .xs, tip: "このタスクでターミナルを開く", tag: "task-terminal") {
+            Btn(icon: "bot", fill: .ghost, size: .xs, tip: tr("このタスクについて AI と話す")) { m.askAbout(task) }
+            Btn(icon: "terminal", fill: .ghost, size: .xs, tip: tr("このタスクでターミナルを開く"), tag: "task-terminal") {
                 window.terminal.open(id, task.text("title"))
                 window.go(Place("terminal"))
             }
             let runs = task.rows("runs")
             if !runs.isEmpty {
-                Btn("AI の記録 \(runs.count)", open ? "chevron-down" : "chevron-right", fill: .ghost, size: .xs, tag: "ai-log") { open.toggle() }
+                Btn(tr("AI の記録 {n}", ["n": runs.count]), open ? "chevron-down" : "chevron-right", fill: .ghost, size: .xs, tag: "ai-log") { open.toggle() }
             }
         }
         if open { VStack(alignment: .leading, spacing: 0) { ForEach(task.rows("runs"), id: \.selfID) { Run(m: m, row: $0, small: false) } } }
@@ -279,7 +279,7 @@ private struct Made: View {
         let made = task.rows("made")
         Wrap(gap: s(3)) {
             StatusBadge(task.obj("status"))
-            Btn("変更履歴", "rotate-ccw-clock", size: .s) { m.history(task.selfID) }
+            Btn(tr("変更履歴"), "rotate-ccw-clock", size: .s) { m.history(task.selfID) }
             Quiet(task.obj("workspace").text("name"), size: Size.SM, lines: 1)
             if !task.isNull("synced") {
                 HStack(spacing: s(1)) {
@@ -378,8 +378,8 @@ private struct Prop: View {
             }
         case "words":
             HStack(alignment: .top, spacing: s(1)) {
-                Inline(prop.text("text"), "未設定", tag) { m.act("repeat_ai", ["id": id, "text": $0]) }
-                if !prop.text("text").isEmpty { RemoveX("AI への指示を外す", tag: "\(tag)-remove") { m.act("repeat_ai", ["id": id, "text": ""]) } }
+                Inline(prop.text("text"), tr("未設定"), tag) { m.act("repeat_ai", ["id": id, "text": $0]) }
+                if !prop.text("text").isEmpty { RemoveX(tr("AI への指示を外す"), tag: "\(tag)-remove") { m.act("repeat_ai", ["id": id, "text": ""]) } }
             }
         case "estimate": Cell("p-estimate", { m.pickEstimate($0, id, prop.text("text")) }) { told }
         default: rest
@@ -399,7 +399,7 @@ private struct Prop: View {
     }
 
     @ViewBuilder private var told: some View {
-        if prop.isNull("text") { Quiet("未設定", size: Size.SM) } else { Txt(prop.text("text")) }
+        if prop.isNull("text") { Quiet(tr("未設定"), size: Size.SM) } else { Txt(prop.text("text")) }
     }
 }
 
@@ -425,10 +425,10 @@ private struct Parts: View {
             if state.flag("busy") && state.text("kind") == "track" {
                 HStack(spacing: s(2)) {
                     Spinner(rem(0.875))
-                    Shimmer("AI がコメントから更新中")
+                    Shimmer(tr("AI がコメントから更新中"))
                 }
             }
-            else if !tracked.isEmpty { Btn(icon: "undo-2", fill: .ghost, size: .s, tip: "AI の更新（\(tracked)）を元に戻す", tag: "tracked-undo") { m.hand("undo", id) } }
+            else if !tracked.isEmpty { Btn(icon: "undo-2", fill: .ghost, size: .s, tip: tr("AI の更新（{what}）を元に戻す", ["what": tracked]), tag: "tracked-undo") { m.hand("undo", id) } }
         }
     }
 }
@@ -481,7 +481,7 @@ private struct Assignees: View {
             shown
             if open {
                 choices
-                Btn("担当者を登録", "user-plus", fill: .ghost, size: .s, place: { m.menuOf($0, "other_people", ["id": id]) })
+                Btn(tr("担当者を登録"), "user-plus", fill: .ghost, size: .s, place: { m.menuOf($0, "other_people", ["id": id]) })
             }
         }
     }
@@ -489,7 +489,7 @@ private struct Assignees: View {
     private var shown: some View {
         let people = prop.rows("people")
         return VStack(alignment: .leading, spacing: s(1.5)) {
-            if people.isEmpty { Quiet("未割り当て", size: Size.SM) }
+            if people.isEmpty { Quiet(tr("未割り当て"), size: Size.SM) }
             ForEach(people, id: \.selfID) { row($0) }
         }
         .wide()
@@ -502,7 +502,7 @@ private struct Assignees: View {
         let name = person.text("name")
         let done = person.flag("done")
         return HStack(spacing: s(2)) {
-            Dot(done, done ? "\(name) さんの分を未完了に戻す" : "\(name) さんの分を完了にする", "p-done:\(name)") {
+            Dot(done, done ? tr("{name} さんの分を未完了に戻す", ["name": name]) : tr("{name} さんの分を完了にする", ["name": name]), "p-done:\(name)") {
                 m.act("share", ["id": id, "person": person.selfID])
             }
             Avatar(person)
@@ -643,12 +643,12 @@ private struct Labels: View {
             ForEach(labels, id: \.self) { label in
                 HStack(spacing: s(0.5)) {
                     Txt(label, color: C.secondaryText, lines: 1)
-                    RemoveX("「\(label)」を外す", tag: "unlabel:\(label)") { m.act("remove_label", ["id": id, "text": label]) }
+                    RemoveX(tr("「{name}」を外す", ["name": label]), tag: "unlabel:\(label)") { m.act("remove_label", ["id": id, "text": label]) }
                 }
                 .padding(EdgeInsets(top: s(0.5), leading: s(2.5), bottom: s(0.5), trailing: s(0.5)))
                 .background(Capsule(style: .circular).fill(C.secondary))
             }
-            Entry(text, hint: "ラベルを追加", tag: "label-input", small: true, done: add) { text = $0 }.frame(width: u(168))
+            Entry(text, hint: tr("ラベルを追加"), tag: "label-input", small: true, done: add) { text = $0 }.frame(width: u(168))
         }
     }
 
@@ -670,10 +670,10 @@ private struct Parent: View {
         if let parent {
             HStack(spacing: s(2)) {
                 Txt(parent.text("title"), lines: 1)
-                Btn("開く", size: .xs, tag: "parent-open") { window.task = parent.selfID }
-                Btn("外す", fill: .ghost, size: .xs, tag: "parent-drop") { m.act("parent", ["id": id, "parent": nil]) }
+                Btn(tr("開く"), size: .xs, tag: "parent-open") { window.task = parent.selfID }
+                Btn(tr("外す"), fill: .ghost, size: .xs, tag: "parent-drop") { m.act("parent", ["id": id, "parent": nil]) }
             }
-        } else { Quiet("なし", size: Size.SM) }
+        } else { Quiet(tr("なし"), size: Size.SM) }
     }
 }
 
@@ -686,15 +686,15 @@ private struct Places: View {
         VStack(alignment: .leading, spacing: s(1)) {
             HStack(spacing: s(2)) {
                 Txt(prop.obj("home").text("name"), lines: 1)
-                Btn("移動", size: .xs, tag: "move") { m.moveTasks([id]) }
+                Btn(tr("移動"), size: .xs, tag: "move") { m.moveTasks([id]) }
             }
             ForEach(prop.rows("linked"), id: \.selfID) { place in
                 HStack(spacing: s(2)) {
                     Txt(place.text("name"), lines: 1)
-                    Btn("外す", fill: .ghost, size: .xs, tag: "unlink:\(place.text("name"))") { m.act("unlink", ["id": id, "workspace": place.selfID]) }
+                    Btn(tr("外す"), fill: .ghost, size: .xs, tag: "unlink:\(place.text("name"))") { m.act("unlink", ["id": id, "workspace": place.selfID]) }
                 }
             }
-            if prop.flag("linkable") { Btn("ほかのワークスペースと同期", fill: .ghost, size: .xs) { m.linkTask(id) } }
+            if prop.flag("linkable") { Btn(tr("ほかのワークスペースと同期"), fill: .ghost, size: .xs) { m.linkTask(id) } }
         }
     }
 }
@@ -730,7 +730,7 @@ private struct Actions: View {
                 ForEach(task.rows("actions"), id: \.name) { action in
                     StateBtn(action.text("name"), action.obj("look")) { m.act(action.obj("act")) { _ in m.arrange(id, comment: true) } }
                 }
-                Btn(icon: "message-square-plus", tip: "コメントを付けて状態を変更") { m.changeStatus(id) }
+                Btn(icon: "message-square-plus", tip: tr("コメントを付けて状態を変更")) { m.changeStatus(id) }
             }
             if !task.isNull("note") { Quiet(task.text("note")) }
         }
@@ -748,7 +748,7 @@ private struct Pinned: View {
         let pinned = task.rows("pinned")
         if !pinned.isEmpty {
             VStack(alignment: .leading, spacing: s(1)) {
-                Quiet("ピン留め")
+                Quiet(tr("ピン留め"))
                 ForEach(pinned, id: \.selfID) { Bubble(m, window, task, $0, true) }
             }
             .wide()
@@ -769,11 +769,11 @@ private struct Reports: View {
         let reports = task.rows("reports")
         if !reports.isEmpty || task.flag("reportEmpty") {
             VStack(alignment: .leading, spacing: s(1)) {
-                Quiet("完了報告")
+                Quiet(tr("完了報告"))
                 ForEach(reports, id: \.selfID) { Bubble(m, window, task, $0, true) }
                 if reports.isEmpty {
-                    Txt("完了報告はまだありません")
-                    Btn("完了報告を書く", "pen", size: .s) { window.compose(task.selfID, Compose("report")) }
+                    Txt(tr("完了報告はまだありません"))
+                    Btn(tr("完了報告を書く"), "pen", size: .s) { window.compose(task.selfID, Compose("report")) }
                 }
             }
             .wide()
@@ -805,15 +805,15 @@ private struct Description: View {
     var body: some View {
         let _ = look
         Card {
-            Section("説明")
+            Section(tr("説明"))
             if open { editor } else if task.text("description").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Quiet("説明を追加…", size: Size.SM).padding(.vertical, s(1)).wide()
+                Quiet(tr("説明を追加…"), size: Size.SM).padding(.vertical, s(1)).wide()
                     .press("description", active: C.accent.opacity(0.4), corner: Round.md) { open = true }
             } else {
                 Prose(m, task.rows("prose")).environment(\.selects, true).environment(\.picked, picked)
                 HStack(spacing: s(1)) {
-                    Btn("編集", fill: .ghost, size: .xs, tag: "description") { open = true }
-                    if !task.flag("readonly") { Btn("選択範囲にコメント", fill: .ghost, size: .xs, tag: "description-quote", run: quote) }
+                    Btn(tr("編集"), fill: .ghost, size: .xs, tag: "description") { open = true }
+                    if !task.flag("readonly") { Btn(tr("選択範囲にコメント"), fill: .ghost, size: .xs, tag: "description-quote", run: quote) }
                 }
             }
         }
@@ -821,15 +821,15 @@ private struct Description: View {
 
     private func quote() {
         let text = picked.text
-        if text.isEmpty { m.fail("説明の文章を選択してください。") } else { window.compose(task.selfID, Compose(quote: text)) }
+        if text.isEmpty { m.fail(tr("説明の文章を選択してください。")) } else { window.compose(task.selfID, Compose(quote: text)) }
     }
 
     @ViewBuilder private var editor: some View {
-        Composer(m, key, task.rows("mentions"), task.selfID, hint: "説明を追加…", focus: focus, start: task.text("description"), lines: 8, written: { written = $0 })
+        Composer(m, key, task.rows("mentions"), task.selfID, hint: tr("説明を追加…"), focus: focus, start: task.text("description"), lines: 8, written: { written = $0 })
             .onAppear { focus.request() }
         HStack(spacing: s(2)) {
-            Btn("保存", fill: .primary, size: .s, tag: "description-save", run: save)
-            Btn("キャンセル", size: .s, tag: "description-cancel", run: close)
+            Btn(tr("保存"), fill: .primary, size: .s, tag: "description-save", run: save)
+            Btn(tr("キャンセル"), size: .s, tag: "description-cancel", run: close)
         }
     }
 
@@ -878,11 +878,11 @@ private struct Subtasks: View {
         let list = task.obj("subtasks")
         Card {
             HStack(spacing: s(1)) {
-                Section("サブタスク")
+                Section(tr("サブタスク"))
                 Quiet(list.text("text"), lines: 1)
             }
             ForEach(list.rows("rows"), id: \.selfID) { line($0) }
-            Entry(drafts[key], hint: "サブタスクを追加…", tag: "subtask-input", small: true, done: add) { drafts[key] = $0 }
+            Entry(drafts[key], hint: tr("サブタスクを追加…"), tag: "subtask-input", small: true, done: add) { drafts[key] = $0 }
         }
     }
 
@@ -912,9 +912,9 @@ private struct Attachments: View {
         let id = task.selfID
         Card {
             HStack(spacing: s(2)) {
-                Section("添付")
+                Section(tr("添付"))
                 Quiet(task.text("filesText"), lines: 1).wide()
-                Btn("ファイルを追加", size: .s) { Picker.files(m, many: true) { urls in m.attach(urls, id) } }
+                Btn(tr("ファイルを追加"), size: .s) { Picker.files(m, many: true) { urls in m.attach(urls, id) } }
             }
             ForEach(task.rows("files"), id: \.selfID) { file in
                 let name = file.text("name")
@@ -923,9 +923,9 @@ private struct Attachments: View {
                 HStack(spacing: s(1)) {
                     Txt(name, lines: 1).wide()
                     Quiet(file.text("size"), lines: 1)
-                    Btn("開く", fill: .ghost, size: .xs, tag: "file-open:\(name)") { m.openFile(key, name) }
-                    Btn("保存", fill: .ghost, size: .xs, tag: "file-save:\(name)") { m.export(name, native("copy_file", ["id": key])) }
-                    Btn("削除", fill: .ghost, size: .xs, tag: "file-delete:\(name)") { m.detach(key, id) }
+                    Btn(tr("開く"), fill: .ghost, size: .xs, tag: "file-open:\(name)") { m.openFile(key, name) }
+                    Btn(tr("保存"), fill: .ghost, size: .xs, tag: "file-save:\(name)") { m.export(name, native("copy_file", ["id": key])) }
+                    Btn(tr("削除"), fill: .ghost, size: .xs, tag: "file-delete:\(name)") { m.detach(key, id) }
                 }
             }
         }

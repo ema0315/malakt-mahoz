@@ -44,7 +44,7 @@ struct Caught: View {
         let _ = look
         Reading(m, screen("caught")) { shown in
             let rows = shown.rows("rows")
-            if rows.isEmpty { Quiet("通知はありません。", size: Size.SM) } else {
+            if rows.isEmpty { Quiet(tr("通知はありません。"), size: Size.SM) } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(rows, id: \.selfID) { row in line(row, row.selfID == rows.first?.selfID) }
                 }
@@ -74,9 +74,9 @@ struct Caught: View {
             }
             .wide()
             if row.flag("held") {
-                RemoveX("一覧から消す", tag: "caught-remove:\(id)") { m.dismiss(id) }
+                RemoveX(tr("一覧から消す"), tag: "caught-remove:\(id)") { m.dismiss(id) }
             } else if row.text("rule").isEmpty {
-                Btn(icon: "plus", fill: .ghost, size: .xs, tip: "この通知元でルールを追加", tag: "caught-rule:\(id)") { m.catchApp(id) }
+                Btn(icon: "plus", fill: .ghost, size: .xs, tip: tr("この通知元でルールを追加"), tag: "caught-rule:\(id)") { m.catchApp(id) }
             }
         }
         .padding(.leading, s(3)).padding(.trailing, s(1)).padding(.vertical, s(1.5))
