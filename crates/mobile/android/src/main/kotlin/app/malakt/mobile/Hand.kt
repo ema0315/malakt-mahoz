@@ -15,7 +15,7 @@ fun passing(what: String, vararg entries: Pair<String, Any?>) = json("hand" to w
 
 fun Mobile.handSheet() {
     val hand = Handing(this)
-    layers.dialog("PC に移譲", leave = { !hand.busy }) { layer -> HandSheet(this@handSheet, hand) { layers.close(layer) } }
+    layers.dialog(tr("PC に移譲"), leave = { !hand.busy }) { layer -> HandSheet(this@handSheet, hand) { layers.close(layer) } }
 }
 
 fun Mobile.finishHand() {
@@ -64,7 +64,7 @@ private class Handing(private val m: Mobile) {
                 val said = m.hear(passing("start", "to" to pc, "name" to m.profiles.text(target), "secret" to m.pcSecret(), "lock" to m.lockEnabled, "keys" to keys))
                 if (target == m.profile && !m.locked) m.passed(said)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { fault = failure.message ?: "移譲できませんでした" }
+            catch (failure: Exception) { fault = failure.message ?: tr("移譲できませんでした") }
             finally { busy = false }
         }
     }
@@ -80,14 +80,14 @@ private fun HandSheet(m: Mobile, hand: Handing, close: () -> Unit) {
     LaunchedEffect(hand) {
         try { hand.look() }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { m.fail(failure.message ?: "PC の一覧を読み込めませんでした") }
+        catch (failure: Exception) { m.fail(failure.message ?: tr("PC の一覧を読み込めませんでした")) }
     }
     val pcs = hand.pcs ?: return Box(Modifier.fillMaxWidth().padding(vertical = s(6)), Alignment.Center) { Spinner() }
     if (hand.busy) {
         LaunchedEffect(hand) {
             try { hand.watch() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { m.fail(failure.message ?: "移譲の進み具合を読めませんでした") }
+            catch (failure: Exception) { m.fail(failure.message ?: tr("移譲の進み具合を読めませんでした")) }
         }
         return Column(Modifier.fillMaxWidth().padding(vertical = s(8)).testTag("hand-busy"), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally) {
             Icon("monitor-up", size = rem(3), tint = C.mutedText)
@@ -95,13 +95,13 @@ private fun HandSheet(m: Mobile, hand: Handing, close: () -> Unit) {
             Line {
                 Spinner()
                 Txt(when {
-                    hand.now.optBoolean("asking") -> "PC で「はい」を押してください"
-                    hand.now.isNull("got") -> "接続しています"
-                    hand.now.optInt("got") < 100 -> "送信中 ${hand.now.optInt("got")}%"
-                    else -> "照合しています"
+                    hand.now.optBoolean("asking") -> tr("PC で「はい」を押してください")
+                    hand.now.isNull("got") -> tr("接続しています")
+                    hand.now.optInt("got") < 100 -> tr("送信中 {n}%", "n" to hand.now.optInt("got"))
+                    else -> tr("照合しています")
                 }, Modifier.testTag("hand-state"))
             }
-            Btn("中止", tag = "hand-stop") { hand.stop() }
+            Btn(tr("中止", "button"), tag = "hand-stop") { hand.stop() }
         }
     }
     Stack(Modifier.fillMaxWidth()) {
@@ -109,7 +109,7 @@ private fun HandSheet(m: Mobile, hand: Handing, close: () -> Unit) {
         for (pc in pcs) key(pc.text("id")) {
             Btn(pc.text("name"), "monitor", Modifier.fillMaxWidth(), tag = "hand-to:${pc.text("name")}") { hand.start(pc.text("id")) }
         }
-        if (pcs.isEmpty()) Plain("デバイス間同期", "refresh-cw", tag = "hand-add") {
+        if (pcs.isEmpty()) Plain(tr("デバイス間同期"), "refresh-cw", tag = "hand-add") {
             close()
             m.addPc()
         }

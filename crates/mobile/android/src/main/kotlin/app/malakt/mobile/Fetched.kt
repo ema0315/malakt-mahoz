@@ -46,12 +46,12 @@ private fun missing(context: Context, items: List<JSONObject>) = items.filter { 
 private fun open(context: Context, place: Uri) {
     val show = Intent(Intent.ACTION_VIEW).setDataAndType(place, context.contentResolver.getType(place))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    try { context.startActivity(show) } catch (_: ActivityNotFoundException) { error("このファイルを開けるアプリがありません") }
+    try { context.startActivity(show) } catch (_: ActivityNotFoundException) { error(tr("このファイルを開けるアプリがありません")) }
 }
 
 @Composable
 fun FetchedButton(m: Mobile) {
-    if (m.fetched.items(m.profile).isNotEmpty()) Btn(icon = "download", fill = Fill.Ghost, size = Big.S, tip = "ダウンロード", tag = "downloads", place = { at ->
+    if (m.fetched.items(m.profile).isNotEmpty()) Btn(icon = "download", fill = Fill.Ghost, size = Big.S, tip = tr("ダウンロード"), tag = "downloads", place = { at ->
         m.layers.popup(at, Corner.TopRight) { FetchedList(m) }
     }) {}
 }
@@ -64,15 +64,15 @@ private fun FetchedList(m: Mobile) {
     val shown = m.fetched.shown(m.profile, missing)
     Popover(Modifier.width(u(320)), corner = Round.md) {
         Line(Modifier.fillMaxWidth().padding(start = s(2)), s(1)) {
-            Txt("ダウンロード", Modifier.weight(1f), color = C.popoverText, lines = 1)
-            if (shown.optBoolean("clear")) Btn(icon = "list-x", fill = Fill.Ghost, size = Big.S, tip = "一覧を消去", tag = "downloads-clear") { m.fetched.run(m.profile, "clear") }
-            Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = "ダウンロードの設定", tag = "downloads-settings") {
+            Txt(tr("ダウンロード"), Modifier.weight(1f), color = C.popoverText, lines = 1)
+            if (shown.optBoolean("clear")) Btn(icon = "list-x", fill = Fill.Ghost, size = Big.S, tip = tr("一覧を消去"), tag = "downloads-clear") { m.fetched.run(m.profile, "clear") }
+            Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = tr("ダウンロードの設定"), tag = "downloads-settings") {
                 m.layers.closeMenus()
                 m.settings("Browser")
             }
         }
         val rows = shown.rows("rows")
-        if (rows.isEmpty()) Quiet("ダウンロードはまだありません。", Modifier.padding(s(2)))
+        if (rows.isEmpty()) Quiet(tr("ダウンロードはまだありません。"), Modifier.padding(s(2)))
         for (row in rows) key(row.getInt("id")) {
             FetchedLine(m, row) {
                 m.layers.closeMenus()
@@ -92,10 +92,10 @@ private fun FetchedLine(m: Mobile, row: JSONObject, open: () -> Unit) {
     val remove = { m.fetched.run(m.profile, "remove", "id" to id); Unit }
     val menu = {
         m.layers.menu(bounds, listOfNotNull(
-            if (opens) Choice("開く", "external-link", run = open) else null,
-            Choice("リンクをコピー", "link") { m.copy(row.text("url"), "コピーしました") },
+            if (opens) Choice(tr("開く"), "external-link", run = open) else null,
+            Choice(tr("リンクをコピー"), "link") { m.copy(row.text("url"), tr("コピーしました")) },
             if (running) null else Choice(kind = "line"),
-            if (running) null else Choice("一覧から削除", "x", run = remove),
+            if (running) null else Choice(tr("一覧から削除"), "x", run = remove),
         ), Corner.Free)
     }
     Line(Modifier.fillMaxWidth().padding(end = s(1)), s(1)) {
@@ -110,6 +110,6 @@ private fun FetchedLine(m: Mobile, row: JSONObject, open: () -> Unit) {
                 if (row.text("detail").isNotEmpty()) Txt(row.text("detail"), size = Size.XS, color = if (row.optBoolean("failed")) C.danger else C.mutedText, lines = 1)
             }
         }
-        if (!running) RemoveX("一覧から削除", "download-remove:$id", remove)
+        if (!running) RemoveX(tr("一覧から削除"), "download-remove:$id", remove)
     }
 }
