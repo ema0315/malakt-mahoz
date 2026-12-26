@@ -143,6 +143,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
         run: |
+          cp packaging/minimum-os dist/
           (cd dist && sha256sum * > SHA256SUMS)
           gh release create "v$VERSION" dist/* \
             --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
