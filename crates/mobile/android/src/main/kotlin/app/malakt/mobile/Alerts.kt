@@ -23,7 +23,7 @@ class Alerts : BroadcastReceiver() {
         val title = intent.getStringExtra("title") ?: return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
-        Words.load(context.getSharedPreferences("profiles", 0))
+        Words.load(context)
         val clock = ".clock-" in id
         val channel = if (clock) "clock-end" else "due"
         val made = NotificationChannel(channel, if (clock) tr("タイマー") else tr("タスクの期限"), NotificationManager.IMPORTANCE_DEFAULT)
@@ -122,7 +122,7 @@ class RestartAlarms : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val settings = context.getSharedPreferences("profiles", 0)
-        Words.load(settings)
+        Words.load(context)
         val alerts = context.getSharedPreferences("alerts", 0)
         val now = System.currentTimeMillis() / 1000
         for (key in settings.all.keys.filter { it.startsWith("alerts.") && settings.getBoolean(it, false) }) {

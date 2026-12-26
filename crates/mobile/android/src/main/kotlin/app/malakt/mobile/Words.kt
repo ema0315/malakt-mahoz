@@ -1,9 +1,10 @@
 package app.malakt.mobile
 
-import android.content.SharedPreferences
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.io.File
 import java.util.Locale
 import org.json.JSONObject
 
@@ -16,19 +17,22 @@ object Words {
     var chosen by mutableStateOf("")
         private set
 
-    fun load(prefs: SharedPreferences? = null) {
-        chosen = prefs?.getString(KEY, "").orEmpty()
+    private fun kept(context: Context) = context.getSharedPreferences("profiles", 0)
+
+    fun load(context: Context? = null) {
+        chosen = context?.let(::kept)?.getString(KEY, "").orEmpty()
         val asked = json("speak" to Locale.getDefault().toLanguageTag())
         if (chosen.isNotEmpty()) asked.put("chosen", chosen)
+        if (context != null) asked.put("profile", File(context.filesDir, "${kept(context).getString("current", "data")}.sqlite3").absolutePath)
         val said = JSONObject(Main.call("", asked.toString()))
         languages = said.rows("languages")
         val words = said.optJSONObject("words") ?: JSONObject()
         english = words.keys().asSequence().associateWith { words.getString(it) }
     }
 
-    fun choose(prefs: SharedPreferences, code: String) {
-        prefs.edit().apply { if (code.isEmpty()) remove(KEY) else putString(KEY, code) }.apply()
-        load(prefs)
+    fun choose(context: Context, code: String) {
+        kept(context).edit().apply { if (code.isEmpty()) remove(KEY) else putString(KEY, code) }.apply()
+        load(context)
     }
 
     fun told(ja: String, of: String) = english["$ja@$of"].takeIf { of.isNotEmpty() } ?: english[ja] ?: ja

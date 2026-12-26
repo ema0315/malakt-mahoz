@@ -1023,6 +1023,7 @@ private let earlierKeys: [String: String] = [
         following?.cancel()
         far = [:]
         profile = key
+        Words.load()
         Look.path = path
         Art.forget()
         Pictures.forget()

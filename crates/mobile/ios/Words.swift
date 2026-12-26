@@ -8,7 +8,9 @@ enum Words {
     static var chosen: String { UserDefaults.standard.string(forKey: key) ?? "" }
 
     static func load() {
-        var asked: Record = ["speak": Locale.preferredLanguages.first ?? ""]
+        let current = UserDefaults.standard.string(forKey: "current") ?? "data"
+        let profile = Folder.documents.appendingPathComponent("\(current).sqlite3").path
+        var asked: Record = ["speak": Locale.preferredLanguages.first ?? "", "profile": profile]
         if !chosen.isEmpty { asked["chosen"] = chosen }
         let said = (try? Rust.call("", asked)) ?? [:]
         english = said.map("words")

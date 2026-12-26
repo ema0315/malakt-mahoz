@@ -59,7 +59,7 @@ private val ASKED = setOf("repeat", "catch")
 class Mobile(app: Application) : AndroidViewModel(app) {
     companion object { private val renewal = Mutex() }
 
-    val prefs = app.getSharedPreferences("profiles", 0).also(Words::load)
+    val prefs = app.getSharedPreferences("profiles", 0).also { Words.load(app) }
     private val files = app.filesDir
     val cache: File = app.cacheDir
     private val resolver = app.contentResolver
@@ -467,7 +467,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     fun speak(code: String) {
-        Words.choose(prefs, code)
+        Words.choose(getApplication(), code)
         run {
             load()
             if (hasAlerts) updateAlarms(true)
@@ -1026,6 +1026,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         following?.cancel()
         far = JSONObject()
         profile = key
+        Words.load(getApplication())
         Look.path = path
         Art.forget()
         lockEnabled = prefs.getBoolean("lock.$key", false)

@@ -26,6 +26,7 @@ extension Mobile {
             approvePlugin(row) { [self] in
                 run { [self] in
                     _ = try await send(native("plugin", ["command": "enable", "values": ["id": id]]))
+                    Words.load()
                     try await load()
                 }
             }
@@ -136,7 +137,9 @@ struct Plugins: View {
         let reply = try await m.send(native("plugin", ["command": command, "values": values]), target)
         guard m.profile == target, !m.locked else { return }
         catalog = reply
-        if command != "list" { try await m.load() }
+        if command == "list" { return }
+        Words.load()
+        try await m.load()
     }
 
     private func work(_ command: String, _ values: Record = [:], end: @escaping () -> Void = {}, then: @escaping () -> Void = {}) {

@@ -50,6 +50,14 @@ pub fn refresh(cx: &mut App) {
         return;
     };
     let plugins = load(&shared.0.read(cx).store);
+    if malakt_words::ENGLISH_IS_OPEN {
+        let store = &shared.0.read(cx).store;
+        let locale = malakt_words::os_locale();
+        if malakt_plugins::languages::speak(store, &plugins, locale.as_deref(), true) {
+            gpui_kit::component::set_locale(malakt_words::shown().code());
+            cx.defer(crate::language::retell);
+        }
+    }
     cx.set_global(Shelved(plugins));
 }
 
@@ -913,7 +921,7 @@ impl MainView {
                 .test_support()
         };
         let mut lines = col().gap_2();
-        if m.is_pack() {
+        if !m.styles.is_empty() || !m.sounds.is_empty() {
             lines = lines.child(line(
                 ("plugin-material", 0),
                 "palette",
@@ -922,6 +930,14 @@ impl MainView {
                     styles = m.styles.len(),
                     sounds = m.sounds.len()
                 ),
+            ));
+        }
+        for (ix, language) in m.languages.iter().enumerate() {
+            let title = format!("{} ({})", language.title, language.id);
+            lines = lines.child(line(
+                ("plugin-language", ix),
+                "languages",
+                say!("表示言語「{title}」", title),
             ));
         }
         for (ix, permission) in m.permissions.iter().enumerate() {

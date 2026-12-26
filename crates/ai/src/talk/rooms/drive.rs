@@ -791,6 +791,7 @@ impl Tools for Seat {
             return self.react(call.args["emoji"].as_str().unwrap_or_default());
         }
         let (uses, call) = (self.uses.clone(), call.clone());
-        self.stop.unless(&|_| {}, move |_| uses.run(&call))
+        self.stop
+            .unless(&|_| {}, move |_| malakt_words::built_in(|| uses.run(&call)))
     }
 }

@@ -60,6 +60,10 @@ pub fn reads(name: &str) -> bool {
 }
 
 pub fn judge(run: Run, call: Call) -> Verdict {
+    malakt_words::built_in(|| judge_built_in(run, call))
+}
+
+fn judge_built_in(run: Run, call: Call) -> Verdict {
     let Call { name, args, .. } = call;
     let nobody = run.automatic || run.instructed;
     if run.read_only && !reads(name) && call.plugin_reads != Some(true) {
@@ -103,6 +107,10 @@ fn action(args: &Value) -> &str {
 }
 
 pub fn question(store: &Store, name: &str, args: &Value, shell: &str) -> String {
+    malakt_words::built_in(|| question_built_in(store, name, args, shell))
+}
+
+fn question_built_in(store: &Store, name: &str, args: &Value, shell: &str) -> String {
     match name {
         "delete_task" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
@@ -216,6 +224,10 @@ pub fn question(store: &Store, name: &str, args: &Value, shell: &str) -> String 
 }
 
 pub fn app_question(name: &str, args: &Value) -> String {
+    malakt_words::built_in(|| app_question_built_in(name, args))
+}
+
+fn app_question_built_in(name: &str, args: &Value) -> String {
     let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
     match name {
         "delete_theme" => say!(
@@ -244,6 +256,10 @@ pub fn app_question(name: &str, args: &Value) -> String {
 }
 
 pub fn terminal_question(args: &Value, typed: &str, lent: Option<&str>) -> String {
+    malakt_words::built_in(|| terminal_question_built_in(args, typed, lent))
+}
+
+fn terminal_question_built_in(args: &Value, typed: &str, lent: Option<&str>) -> String {
     let lend = lent.map(|label| {
         say!("ユーザーが開いたターミナル「{label}」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。", label)
     });
