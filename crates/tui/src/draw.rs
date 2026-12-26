@@ -13,7 +13,8 @@ use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Cursor, Entry, Go, Pane, Place, Spot, TaskList, Typing, Unlock, OWN_SETTINGS, SETTINGS,
+    App, Cursor, Entry, Go, Pane, Place, Spot, TaskList, Typing, Unlock, BOT_SETTINGS,
+    OWN_SETTINGS, SETTINGS,
 };
 use crate::bot::{Chat, State};
 use crate::dots;
@@ -161,7 +162,7 @@ fn portrait(app: &App, frame: &mut Frame, area: Rect, bot: &AiBot, ground: Color
 fn word(chat: Option<&Chat>) -> &'static str {
     match chat.map(|c| &c.state) {
         Some(State::Thinking) => say!("考え中"),
-        Some(State::Asking(_)) => say!("返事待ち"; "side"),
+        Some(State::Asking(_)) => say!("許可待ち"; "side"),
         Some(State::Failed(_)) => say!("失敗"),
         _ => "",
     }
@@ -264,7 +265,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             if seen {
                 String::new()
             } else {
-                say!("裏"; "side").into()
+                say!("非表示"; "side").into()
             },
             Some(Go::Shell(*id)),
         ));
@@ -395,8 +396,11 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             _ => ink(MUTED),
         };
         if let Some(Pane::Bot { chat, .. }) = app.panes.get(&tab) {
-            title.push(mark(app, app.chats.get(chat)));
-            title.push(Span::raw(" "));
+            let chat = app.chats.get(chat);
+            if !word(chat).is_empty() {
+                title.push(mark(app, chat));
+                title.push(Span::raw(" "));
+            }
         }
         let name = Span::styled(cut(&name_of(app, tab), 24), style);
         let before: usize = title.iter().map(Span::width).sum();
@@ -555,7 +559,11 @@ fn tasks(
     ])
     .areas(area);
     let tab = |tab: view::Tab| {
-        let style = ink(if list.query.tab == tab { INK } else { LINE });
+        let style = if list.query.tab == tab {
+            ink(INK).add_modifier(Modifier::UNDERLINED)
+        } else {
+            ink(MUTED)
+        };
         Span::styled(tab.label(), style)
     };
     let mut line = vec![
@@ -683,12 +691,8 @@ fn detail(
     task: &Task,
     comments: &[malakt_core::Comment],
 ) {
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(ink(MUTED))
-        .style(Style::new().bg(CARD));
-    let inner = block.inner(area).inner(Margin::new(1, 0));
-    frame.render_widget(block, area);
+    frame.render_widget(Block::new().style(Style::new().bg(SIDE)), area);
+    let inner = area.inner(Margin::new(2, 1));
     let width = inner.width as usize;
     let mut lines: Vec<Line> = wrap(&task.title, width)
         .into_iter()
@@ -829,7 +833,10 @@ fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
                 _ => return vec![Line::styled(cut(text, width), ink(MUTED))],
             };
             vec![Line::styled(
-                format!("[{kind}] {}", cut(text, width)),
+                format!(
+                    "{kind}  {}",
+                    cut(text, width.saturating_sub(kind.width() + 2))
+                ),
                 ink(MUTED),
             )]
         }
@@ -989,15 +996,24 @@ fn settings(
         row(area, 0),
         Line::styled(say!("ターミナル版"), ink(MUTED)),
     );
-    let common = OWN_SETTINGS as u16 + 2;
+    let of_bot = app
+        .ai_bot(editing)
+        .map_or("AI".into(), |bot| say!("{name} の AI", name = bot.name));
+    let shared = OWN_SETTINGS + BOT_SETTINGS;
     put(
         frame,
-        row(area, common),
-        Line::styled(say!("共通"), ink(MUTED)),
+        row(area, OWN_SETTINGS as u16 + 2),
+        Line::styled(of_bot, ink(MUTED)),
+    );
+    put(
+        frame,
+        row(area, shared as u16 + 4),
+        Line::styled(say!("アプリと共通"), ink(MUTED)),
     );
     let mut rows = Vec::new();
     for (ix, (key, name)) in SETTINGS.iter().enumerate() {
-        let y = ix as u16 + if ix < OWN_SETTINGS { 1 } else { 3 };
+        let above = usize::from(ix >= OWN_SETTINGS) + usize::from(ix >= shared);
+        let y = (ix + above * 2 + 1) as u16;
         let area = row(area, y);
         rows.push((area, ix));
         if ix == at {
@@ -1021,13 +1037,11 @@ fn settings(
             None => {
                 let asking = *key == crate::head::SETTING && app.choosing_head;
                 let color = if asking { GOLD } else { MUTED };
-                let shown = match (*key, app.ai_bot(editing)) {
-                    ("ai.provider" | "ai.model", Some(bot)) => {
-                        format!("{} · {}", app.setting(key, editing), bot.name)
-                    }
-                    _ => app.setting(key, editing),
-                };
-                put(frame, right, Line::styled(shown, ink(color)));
+                put(
+                    frame,
+                    right,
+                    Line::styled(app.setting(key, editing), ink(color)),
+                );
             }
         }
     }
@@ -1084,11 +1098,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
             ("-", say!("下に分割")),
             ("hjkl", say!("移動")),
             ("Space", say!("中身を変える"; "keys")),
+            ("x", say!("閉じる")),
+            ("q", say!("画面を閉じる"; "keys")),
             ("t", say!("タブ")),
             ("z", say!("拡大"; "pane")),
-            ("x", say!("閉じる")),
             ("r", say!("リサイズ")),
-            ("q", say!("画面を閉じる"; "keys")),
         ]
     } else if app.resizing {
         vec![
@@ -1098,10 +1112,15 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
     } else {
         match app.panes.get(&app.layout.focus()) {
             Some(Pane::Tasks(list)) if list.typing != Typing::None => {
+                let enter = match list.typing {
+                    Typing::Search => say!("検索"),
+                    Typing::Comment => say!("送信"),
+                    _ => say!("追加"),
+                };
                 vec![
-                    ("Enter", say!("決定")),
+                    ("Enter", enter),
                     ("Alt+Enter", say!("改行")),
-                    ("Esc", say!("やめる"; "cancel")),
+                    ("Esc", say!("キャンセル")),
                 ]
             }
             Some(Pane::Tasks(list)) if list.open.is_some() => vec![
@@ -1110,6 +1129,17 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("s", say!("進行中")),
                 ("Esc", say!("閉じる")),
             ],
+            Some(Pane::Tasks(list)) if list.chosen_row().is_none() || list.on_folder() => {
+                let mut keys = vec![
+                    ("a", say!("追加")),
+                    ("/", say!("検索")),
+                    ("Tab", say!("タブを切り替え")),
+                ];
+                if list.on_folder() {
+                    keys.insert(1, ("Enter", say!("開閉")));
+                }
+                keys
+            }
             Some(Pane::Tasks(_)) => vec![
                 ("a", say!("追加")),
                 ("Space", say!("完了")),
@@ -1117,20 +1147,32 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("Enter", say!("詳細")),
                 ("/", say!("検索")),
                 ("o", say!("アプリで開く")),
-                ("Tab", say!("未完了・完了・担当外")),
+                ("Tab", say!("タブを切り替え")),
             ],
             Some(Pane::Bot { link: Some(_), .. }) => vec![
                 ("Enter", say!("リンクを開く")),
                 ("Tab", say!("前のリンク")),
-                ("Esc", say!("やめる"; "cancel")),
+                ("Esc", say!("キャンセル")),
             ],
-            Some(Pane::Bot { .. }) => vec![
-                ("Enter", say!("送信")),
-                ("Alt+Enter", say!("改行")),
-                ("Ctrl+N", say!("新しいチャット")),
-                ("PageUp", say!("さかのぼる")),
-                ("Tab", say!("リンク")),
-            ],
+            Some(Pane::Bot { chat, .. }) => match app.chats.get(chat) {
+                Some(chat) if matches!(chat.state, State::Asking(_)) => vec![],
+                chat => {
+                    let mut keys = vec![
+                        ("Enter", say!("送信")),
+                        ("Alt+Enter", say!("改行")),
+                        ("Ctrl+N", say!("新しいチャット")),
+                        ("PageUp / PageDown", say!("スクロール")),
+                    ];
+                    if chat.is_some_and(|chat| chat.links() > 0) {
+                        keys.push(("Tab", say!("リンク")));
+                    }
+                    keys
+                }
+            },
+            Some(Pane::Settings { .. }) if app.choosing_head => vec![("Esc", say!("キャンセル"))],
+            Some(Pane::Settings {
+                editor: Some(_), ..
+            }) => vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))],
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
             Some(Pane::Pick { .. }) => vec![("↑↓", say!("選ぶ")), ("Enter", say!("開く"))],
             _ => vec![],
@@ -1144,7 +1186,13 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
     let mut spans = vec![Span::styled(format!(" {} ", app.head.label()), look)];
     let width = (spans[0].width() as u16).min(area.width);
     app.spots.push((Rect { width, ..area }, Spot::Head));
+    let mut room = area.width.saturating_sub(width);
     for (key, name) in keys {
+        let taken = wide(key) + wide(name) + 3;
+        if taken > room {
+            break;
+        }
+        room -= taken;
         spans.push(Span::styled(format!("  {key} "), ink(INK)));
         spans.push(Span::styled((*name).to_owned(), ink(MUTED)));
     }
@@ -1155,7 +1203,10 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
     let mut keys = app.keys.help();
     keys.retain(|(key, _)| {
         let action = app.keys.action(key, false);
-        !matches!(action, Some(Action::Presets | Action::PopOut))
+        !matches!(
+            action,
+            Some(Action::Presets | Action::PopOut | Action::Help)
+        )
     });
     for (_, about) in &mut keys {
         let told = malakt_words::tell(about);
@@ -1165,18 +1216,29 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
     keys.push(("s".into(), say!("左のメニュー")));
     keys.push(("Ctrl+L".into(), say!("ロック")));
     keys.push(("q / Ctrl+Q".into(), say!("画面を閉じる")));
+    let room = whole.height.saturating_sub(2) as usize;
+    let columns = if keys.len() > room && whole.width >= 100 {
+        2
+    } else {
+        1
+    };
+    let tall = keys.len().div_ceil(columns);
     let (w, h) = (
-        64.min(whole.width),
-        (keys.len() as u16 + 2).min(whole.height),
+        (50 * columns as u16).min(whole.width),
+        (tall as u16 + 2).min(whole.height),
     );
     let area = Rect::new((whole.width - w) / 2, (whole.height - h) / 2, w, h);
-    let lines: Vec<Line> = keys
-        .into_iter()
-        .map(|(key, about)| {
-            Line::from(vec![
-                Span::styled(format!("  {key:<14}"), ink(GOLD)),
-                Span::raw(about),
-            ])
+    let lines: Vec<Line> = (0..tall)
+        .map(|y| {
+            let mut spans = Vec::new();
+            for (key, about) in keys.iter().skip(y).step_by(tall) {
+                let used: usize = spans.iter().map(Span::width).sum();
+                let start = if used == 0 { 0 } else { 48 };
+                spans.push(Span::raw(" ".repeat(start - used.min(start))));
+                spans.push(Span::styled(format!("  {key:<14}"), ink(GOLD)));
+                spans.push(Span::raw(*about));
+            }
+            Line::from(spans)
         })
         .collect();
     frame.render_widget(Clear, area);
@@ -1204,6 +1266,72 @@ mod tests {
     }
 
     #[test]
+    fn help_on_a_low_screen_shows_every_key_in_two_columns() {
+        let (_dir, mut app) = open_app();
+        app.help = true;
+        for height in [24, 40] {
+            let text = shown_at(&mut app, 100, height);
+            assert!(text.contains("右に分割") && text.contains("画面を閉じる"));
+        }
+    }
+
+    #[test]
+    fn a_narrow_foot_leaves_out_the_keys_that_do_not_fit() {
+        let (_dir, mut app) = open_app();
+        app.prefix = true;
+        let text = shown_in(&mut app, 40);
+        assert!(text.contains("?一覧") && text.contains("v右に分割"));
+        assert!(!text.contains("下に"));
+    }
+
+    #[test]
+    fn the_foot_of_an_empty_list_has_only_the_keys_that_work() {
+        let (_dir, mut app) = open_app();
+        let text = shown(&mut app);
+        assert!(text.contains("a追加") && text.contains("/検索"));
+        assert!(!text.contains("Space完了") && !text.contains("Enter詳細"));
+    }
+
+    #[test]
+    fn a_question_of_the_bot_is_answered_with_the_keys_beside_it() {
+        let (_dir, mut app) = open_app();
+        let mut chat = Chat::new("c4", &app.bots[0].id);
+        chat.state = State::Asking("h3vz8n".into());
+        app.chats.insert("c4".into(), chat);
+        app.panes.insert(
+            0,
+            Pane::Bot {
+                chat: "c4".into(),
+                editor: Editor::default(),
+                back: 0,
+                link: None,
+            },
+        );
+        let text = shown(&mut app);
+        assert!(text.contains("y許可") && !text.contains("Enter送信"));
+    }
+
+    #[test]
+    fn the_ai_settings_are_under_the_name_of_their_bot() {
+        let (_dir, mut app) = open_app();
+        app.bots[0].name = "v8rk3t".into();
+        app.sidebar = false;
+        app.panes.insert(
+            0,
+            Pane::Settings {
+                at: 0,
+                bot: None,
+                editor: None,
+            },
+        );
+        let text = shown(&mut app);
+        let at = |word: &str| text.find(word).unwrap();
+        assert!(at("ターミナル版") < at("v8rk3tのAI"));
+        assert!(at("v8rk3tのAI") < at("モデル") && at("モデル") < at("アプリと共通"));
+        assert_eq!(text.matches("v8rk3t").count(), 1);
+    }
+
+    #[test]
     fn the_keys_are_told_in_english() {
         let dir = tempfile::tempdir().unwrap();
         let (out, _inbox) = std::sync::mpsc::channel();
@@ -1219,7 +1347,11 @@ mod tests {
     }
 
     fn shown_in(app: &mut App, width: u16) -> String {
-        let backend = ratatui::backend::TestBackend::new(width, 40);
+        shown_at(app, width, 40)
+    }
+
+    fn shown_at(app: &mut App, width: u16, height: u16) -> String {
+        let backend = ratatui::backend::TestBackend::new(width, height);
         let mut screen = ratatui::Terminal::new(backend).unwrap();
         screen.draw(|frame| all(app, frame)).unwrap();
         let cells = screen.backend().buffer().content();
@@ -1317,6 +1449,6 @@ mod tests {
     #[test]
     fn attached_files_are_named_as_such() {
         let lines = said(&serde_json::json!({"k": "files", "t": "q7"}), 40);
-        assert_eq!(lines[0].spans[0].content, "[添付] q7");
+        assert_eq!(lines[0].spans[0].content, "添付  q7");
     }
 }

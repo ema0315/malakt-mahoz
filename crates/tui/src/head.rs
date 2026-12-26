@@ -21,17 +21,17 @@ impl Head {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let KeyCode::Char(c) = key.code else {
-            return Err(say!("Ctrl か Alt と文字のキーを押してください").into());
+            return Err(say!("Ctrl か Alt と文字キーの組み合わせにしてください").into());
         };
         let head = Self {
             ctrl,
             c: c.to_ascii_lowercase(),
         };
         if ctrl == alt || !(c == ' ' || c.is_ascii_graphic()) {
-            return Err(say!("Ctrl か Alt と文字のキーを押してください").into());
+            return Err(say!("Ctrl か Alt と文字キーの組み合わせにしてください").into());
         }
         if ctrl && TAKEN.contains(head.c) {
-            return Err(say!("{key} は別の働きがあります", key = head.label()));
+            return Err(say!("{key} は別の操作に使われています", key = head.label()));
         }
         Ok(head)
     }

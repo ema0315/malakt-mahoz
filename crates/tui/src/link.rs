@@ -110,7 +110,10 @@ pub fn open(db: &Path, url: &str) -> Result<(), String> {
         .with_file_name(format!("malakt-mahoz{}", std::env::consts::EXE_SUFFIX));
     if !app.is_file() {
         home::take_opens(dir);
-        return Err(failed(say!("{path} がありません", path = app.display())));
+        return Err(failed(say!(
+            "{path} が見つかりません",
+            path = app.display()
+        )));
     }
     let mut command = Command::new(app);
     if home::usual_database() == db {

@@ -1,6 +1,4 @@
 + 新規	+ New
-AI のサービス	AI service
-Ctrl か Alt と文字のキーを押してください	Press Ctrl or Alt with a character key
 Ctrl+Q で閉じる	Ctrl+Q to close
 IPv4 アドレスとポートを確認してください	Check the IPv4 address and port
 OS がメディアの操作を断りました: {text}	The OS refused the media command: {text}
@@ -27,9 +25,7 @@ v{version} はこの OS のバージョンでは動きません。OS を更新�
 v{version} は最新です	v{version} is the latest version
 v{version} をダウンロードしています	Downloading v{version}
 v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't prepare v{version} for installation. {what}: {e}
-{key} は別の働きがあります	{key} already does something else
 {minutes} 分後	After {minutes} min
-{path} がありません	{path} doesn't exist
 {path} がないため更新できません。アプリをインストールし直してください	Can't update because {path} is missing. Install the app again
 {path} に新しいバージョンを置けませんでした	Couldn't put the new version at {path}
 {path} の置き場がありません	{path} has no parent folder
@@ -56,27 +52,19 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 このコードは使い終わっています	This code has already been used
 この端末にはパスキーがありません	This device has no passkey
 この端末にはパスキーがありません。アプリで解除してください	This device has no passkey. Unlock in the app
-さかのぼる	Scroll back
 ふつう	Standard
-アプリが閉じたので、返事が途中で終わりました	The app closed, so the reply was cut off
 アプリで開けませんでした。{e}	Couldn't open in the app. {e}
-アプリにつなげませんでした。もう一度送ってください	Couldn't connect to the app. Send it again
 アプリを開いている間は更新できません。アプリを閉じてから、もう一度実行してください	Can't update while the app is open. Close the app, then try again
 キー@help	Keys
-キーを押す	Press a key
 コマンドプロンプト	Command Prompt
 コードが途中で切れています	The code is cut off
 コードは英数字 16 桁です	The code is 16 letters and digits
 コードを読めません	Couldn't read the code
-シェルがありません	No shell found
 ソースからビルドした malakt は更新できません	Can't update a malakt built from source
-タスクの題を書いてください	Enter a task title
 タブ	Tab
 ターミナルを開けませんでした。{error}	Couldn't open the terminal. {error}
 ターミナル版	Terminal version
 ターミナル版が閉じました	The terminal version closed
-ターミナル版にはありません	Not available in the terminal version
-ターミナル版は並列の会話を始めません	The terminal version doesn't start parallel chats
 データの長さが一致しません	The data length doesn't match
 ドット絵	Pixel art
 バックグラウンドでシェルか bot が動いています。malakt stop で終了してから、もう一度実行してください	Shells or bots are running in the background. Run malakt stop, then try again
@@ -93,16 +81,12 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 ロックなし	No lock
 ローカル AI の URL	Local AI URL
 ローカルネットワークのアドレスを指定してください	Enter an address on the local network
-ワークスペース「{name}」がありません	Workspace "{name}" doesn't exist
 一覧@keys	Keys
 中身を変える	Change content
 中身を選ぶ	Choose content
 会話を保存できませんでした。{error}	Couldn't save the chat. {error}
-会話を読めませんでした。{error}	Couldn't read the chat. {error}
 何かキーを押すとパスキーで解除	Press any key to unlock with passkey
-使い方:\n  malakt                                  画面を開く\n  malakt add <題> [--workspace <名前か ID>]   タスクを追加\n  malakt prefix [<キー>]                    プレフィックスキーを見る・変える（例: ctrl+g）\n  malakt stop                             裏で動く bot とシェルも終える\n  malakt update                           最新のバージョンに更新\n\n  --profile <ID>                          プロファイルを選ぶ\n	Usage:\n  malakt                                       Open the screen\n  malakt add <title> [--workspace <name or ID>]  Add a task\n  malakt prefix [<key>]                        Show or change the prefix key (example: ctrl+g)\n  malakt stop                                  Also stop bots and shells in the background\n  malakt update                                Update to the latest version\n\n  --profile <ID>                               Choose a profile\n
 公開されているバージョンがありません	No version has been released yet
-共通	Shared
 再生 / 一時停止	Play / pause
 再生中のアプリが「{command}」を受け付けませんでした	The app that's playing didn't accept "{command}"
 再生中の曲の問い合わせに答えがありません	No reply when asking for the current track
@@ -126,9 +110,6 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 新しいバージョンを置く場所（{dir}）を使えませんでした: {e}	Couldn't use the folder for the new version ({dir}): {e}
 時間切れです。接続し直してください	Timed out. Connect again
 更新すると、バックグラウンドのシェルと bot の返事が終了します。v{version} に更新しますか？	Updating ends the shells and bot replies in the background. Update to v{version}?
-未完了・完了・担当外	Switch view
-本体は動いていません	The background process isn't running
-本体を起動できませんでした。{log}	Couldn't start the background process. {log}
 検索: {query}	Search: {query}
 画面を閉じる	Close screen
 登録していないスマホです	This phone isn't registered
@@ -140,11 +121,31 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 相手の鍵を確認できません	Couldn't verify the other device's key
 粗い	Coarse
 細かい	Fine
-裏@side	Hidden
-返事待ち@side	Waiting
-送れませんでした。{error}	Couldn't send. {error}
 選ぶ	Select
 選択肢	Choices
 中身を変える@keys	Change
 拡大@pane	Zoom
 画面を閉じる@keys	Detach
+{path} が見つかりません	{path} doesn't exist
+ワークスペース「{name}」が見つかりません	Workspace "{name}" doesn't exist
+タスク名を入力してください	Enter a task name
+ターミナル版を起動できませんでした。{log}	Couldn't start the terminal version. {log}
+ターミナル版は起動していません	The terminal version isn't running
+Ctrl か Alt と文字キーの組み合わせにしてください	Use Ctrl or Alt with a character key
+{key} は別の操作に使われています	{key} is already used for something else
+ターミナル版では並列の会話を使えません	Parallel chats aren't available in the terminal version
+アプリが終了したため、返事が中断されました	The app closed, so the reply was cut off
+送信できませんでした。{error}	Couldn't send. {error}
+会話を読み込めませんでした。{error}	Couldn't load the chat. {error}
+アプリに接続できませんでした。もう一度送信してください	Couldn't connect to the app. Send it again
+シェルが見つかりません	No shell found
+ターミナル版では使えません	Not available in the terminal version
+新しいキーを入力	Press a new key
+開閉	Expand or collapse
+許可待ち@side	Waiting
+非表示@side	Hidden
+タブを切り替え	Switch tab
+スクロール	Scroll
+アプリと共通	Shared with the app
+{name} の AI	AI for {name}
+使い方:\n  malakt                                            画面を開く\n  malakt add <タスク名> [--workspace <名前か ID>]   タスクを追加\n  malakt prefix [<キー>]                            プレフィックスキーを表示・変更（例: ctrl+g）\n  malakt stop                                       画面を閉じ、bot とシェルも終了\n  malakt update                                     最新のバージョンに更新\n\n  --profile <ID>                                    プロファイルを指定\n	Usage:\n  malakt                                              Open the screen\n  malakt add <task name> [--workspace <name or ID>]   Add a task\n  malakt prefix [<key>]                               Show or change the prefix key (example: ctrl+g)\n  malakt stop                                         Close the screen and end bots and shells\n  malakt update                                       Update to the latest version\n\n  --profile <ID>                                      Choose a profile\n
