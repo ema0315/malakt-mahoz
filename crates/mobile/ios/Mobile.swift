@@ -46,6 +46,7 @@ private let earlierKeys: [String: String] = [
     private var verifying = false
     private var asks = false
     private var wearing = false
+    private var adding = false
     private var wantedIcon = ""
     private(set) var opened = false
     var clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
@@ -447,7 +448,7 @@ private let earlierKeys: [String: String] = [
 
     func wear() {
         let app = UIApplication.shared
-        wantedIcon = Look.data.text("homeIcon")
+        wantedIcon = Look.mark.text("homeIcon")
         guard !wearing, app.applicationState == .active, app.supportsAlternateIcons, (app.alternateIconName ?? "") != wantedIcon else { return }
         wearing = true
         run { [self] in
@@ -1010,11 +1011,21 @@ private let earlierKeys: [String: String] = [
         run { [self] in try await change(key, name ?? profiles[key] ?? "") }
     }
 
+    func addProfile(_ name: String) {
+        guard !adding else { return }
+        adding = true
+        run { [self] in
+            defer { adding = false }
+            try await change(UUID().uuidString, name)
+        }
+    }
+
     func change(_ key: String, _ name: String, proven: Bool = false) async throws {
         if proven, Mobile.mirrors(key) { try await reach(key) }
         if proven || !Mobile.mirrors(key) { _ = try await call(screen("base"), key) }
         let look = try? await call(screen("look"), key)
         if let look { await Scenery.prepare(look) }
+        let words = await Words.heard(key)
         keep()
         nameProfile(key, name)
         prefs.set(key, forKey: "current")
@@ -1028,7 +1039,7 @@ private let earlierKeys: [String: String] = [
         following?.cancel()
         far = [:]
         profile = key
-        Words.load()
+        Words.take(words)
         Look.path = path
         Art.expire()
         Pictures.forget()

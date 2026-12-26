@@ -16,6 +16,11 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -287,18 +292,21 @@ private fun AppIcons(m: Mobile, row: JSONObject) {
         Entry(find, { find = it }, Modifier.weight(1f), tr("アイコンを検索"), tag = "icon-search", icon = "search", clear = true)
         Btn(icon = "image-plus", fill = Fill.Ghost, tip = tr("画像を追加")) { image.launch(arrayOf("image/*")) }
     }
-    val scroll = rememberScrollState()
-    Column(Modifier.fillMaxWidth().height(u(320)).fadingBar(scroll).verticalScroll(scroll)) {
-        if (names.isEmpty()) Quiet(tr("見つかりません。"), size = Size.SM)
-        if (find.isBlank() || home.isNotEmpty()) Quiet(tr("ホーム画面とアプリの中"), Modifier.padding(bottom = s(2)), Size.SM)
-        Wrap(gap = s(1)) {
-            if (find.isBlank()) AppCell("", tr("標準"), icon.isEmpty(), "") { put("", "") }
-            for (name in names.filter { it in home }) key(name) { cell(name) }
-        }
-        val inside = names.filter { it !in home }
+    val scroll = rememberLazyGridState()
+    val outside = names.filter { it in home }
+    val inside = names.filter { it !in home }
+    LazyVerticalGrid(
+        GridCells.FixedSize(u(52)), Modifier.fillMaxWidth().height(u(320)).fadingBar(scroll).testTag("app-icons"), scroll,
+        verticalArrangement = Arrangement.spacedBy(s(1)), horizontalArrangement = Arrangement.spacedBy(s(1)),
+    ) {
+        val wide = { text: String, modifier: Modifier -> item(span = { GridItemSpan(maxLineSpan) }) { Quiet(text, modifier, Size.SM) } }
+        if (names.isEmpty()) wide(tr("見つかりません。"), Modifier)
+        if (find.isBlank() || home.isNotEmpty()) wide(tr("ホーム画面とアプリの中"), Modifier.padding(bottom = s(1)))
+        if (find.isBlank()) item { AppCell("", tr("標準"), icon.isEmpty(), "") { put("", "") } }
+        items(outside) { cell(it) }
         if (inside.isNotEmpty()) {
-            Quiet(tr("アプリの中だけ"), Modifier.padding(vertical = s(2)), Size.SM)
-            Wrap(gap = s(1)) { for (name in inside) key(name) { cell(name) } }
+            wide(tr("アプリの中だけ"), Modifier.padding(vertical = s(1)))
+            items(inside) { cell(it) }
         }
     }
 }

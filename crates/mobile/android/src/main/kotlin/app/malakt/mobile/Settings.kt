@@ -171,9 +171,9 @@ private fun Mobile.pagesOf(shown: JSONObject, seat: Seat, caught: Boolean): List
     stamp
     return shown.rows("pages").mapNotNull { page ->
         val sections = page.rows("sections").mapNotNull { section ->
-            section.rows("rows").mapNotNull { seated(it, served) }.filter { fits(it, served, caught) }.map(::spoken).takeIf { it.isNotEmpty() }?.let { section.with("rows" to it) }
+            section.rows("rows").mapNotNull { seated(it, served) }.filter { fits(it, served, caught) }.map(::spoken).takeIf { it.isNotEmpty() }?.let { section.holding("rows", it) }
         }
-        if (sections.isEmpty()) null else page.with("sections" to sections)
+        if (sections.isEmpty()) null else page.holding("sections", sections)
     }
 }
 

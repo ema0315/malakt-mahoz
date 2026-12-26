@@ -36,6 +36,7 @@ class Access {
     var naming by mutableStateOf(false)
     var daily by mutableStateOf(false)
     var issued by mutableStateOf<Pair<String, String>?>(null)
+    var issuing = false
 
     fun show(id: String) {
         open = id
@@ -64,11 +65,13 @@ fun AccessKeys(m: Mobile) {
         if (keys.isEmpty()) Quiet(tr("アクセスキーなし"), Modifier.padding(horizontal = s(3), vertical = s(2)), Size.SM)
         else Stack(Modifier.fillMaxWidth()) { for (row in keys) KeyRow("key-round", row, "key:${row.text("id")}") { access.show(row.text("id")) } }
         Btn(tr("アクセスキーを発行"), "plus", tag = "key-add") {
+            if (access.issuing) return@Btn
+            access.issuing = true
             m.access("issue") {
                 access.show(it.text("made"))
                 access.issued = it.text("made") to it.text("secret")
                 access.naming = true
-            }
+            }.invokeOnCompletion { access.issuing = false }
         }
     }
 }
