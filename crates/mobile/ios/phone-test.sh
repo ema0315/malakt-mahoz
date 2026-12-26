@@ -92,9 +92,10 @@ plan() {
       if [ -s "$room/order/navigation" ]; then unit chosen only "$(cat "$room/order/navigation")"; fi
       finger_units "$(tr ';' ' ' < "$room/order/fingers" || true)"
     fi
-    if [ "$lanes" -gt 1 ]; then navigation_units $((lanes * 2)); fi
   elif [ "$lanes" = 1 ]; then
     navigation_units 1
+  else
+    navigation_units $((lanes * 2))
   fi
 }
 

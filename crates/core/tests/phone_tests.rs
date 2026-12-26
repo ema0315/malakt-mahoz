@@ -223,12 +223,19 @@ fn every_phone_test_runs_once_after_one_that_failed() {
 #[test]
 fn two_simulators_share_every_phone_test() {
     let phone = Phone::new();
-    phone.tested("first", &[("MALAKT_SIMULATORS", "2")]);
+    let two = [("MALAKT_SIMULATORS", "2")];
+    phone.tested("first", &two);
+    let fingers = [
+        "finger-test.sh testK92c||",
+        "finger-test.sh testQ7xk testW8dk||",
+    ];
+    assert_eq!(phone.ran(), fingers);
+    phone.tested("rest", &two);
     assert_eq!(
         phone.ran(),
         [
-            "finger-test.sh testK92c||",
-            "finger-test.sh testQ7xk testW8dk||",
+            fingers[0],
+            fingers[1],
             "simulator-test.sh navigation||0/4",
             "simulator-test.sh navigation||1/4",
             "simulator-test.sh navigation||2/4",
