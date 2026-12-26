@@ -1,3 +1,4 @@
+use malakt_words::{mark, tell};
 use std::cell::RefCell;
 
 use serde_json::Value;
@@ -7,7 +8,7 @@ use crate::compact;
 use crate::wire::{Reply, Turn, Wire};
 
 pub const COMPACT: &str = "compact_context";
-const NOTHING_BEFORE: &str = "詰める前のやり取りがありません";
+const NOTHING_BEFORE: &str = mark!("詰める前のやり取りがありません");
 
 impl Talk {
     pub(super) fn send_fitted(
@@ -41,7 +42,7 @@ impl Talk {
             match request(ask, turns, &endpoint, line, tell, written) {
                 Err(error) if !line.stopped() && compact::is_overflow(&error) => {
                     if !compact::retries_left(attempt) {
-                        return Err(compact::TOO_LONG.into());
+                        return Err(malakt_words::tell(compact::TOO_LONG).into());
                     }
                     compact::learn(ask.model, &error, estimate);
                     attempt += 1;
@@ -73,7 +74,7 @@ impl Talk {
         }
         let point = compact::squeeze_point(&self.turns);
         if point == 0 {
-            return Err(NOTHING_BEFORE.into());
+            return Err(tell(NOTHING_BEFORE).into());
         }
         self.squeezed = point;
         Ok(format!(

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -335,7 +336,7 @@ pub fn record(store: &Store, service: &str, model: &str, tokens: &Tokens) -> Res
     };
     store
         .add_ai_usage(&crate::gauge::today(), service, model, &spent)
-        .map_err(|e| format!("API 料金を記録できませんでした: {e}"))
+        .map_err(|e| say!("API 料金を記録できませんでした: {e}", e))
 }
 
 pub fn charge(
@@ -353,17 +354,17 @@ pub fn charge(
 pub fn recorded(store: &Store, service: &str) -> Result<Vec<UsageRow>, String> {
     store
         .ai_usage_since(service, &crate::gauge::month_start())
-        .map_err(|e| format!("API 料金の記録を読めませんでした: {e}"))
+        .map_err(|e| say!("API 料金の記録を読めませんでした: {e}", e))
 }
 
 pub fn window_label(minutes: i64) -> String {
     match minutes {
-        10080 => "週間".into(),
-        1440 => "1 日".into(),
-        m if m >= 40320 => "月間".into(),
-        m if m % 1440 == 0 => format!("{} 日", m / 1440),
-        m if m % 60 == 0 => format!("{} 時間", m / 60),
-        m => format!("{m} 分"),
+        10080 => say!("週間").into(),
+        1440 => say!("1 日").into(),
+        m if m >= 40320 => say!("月間").into(),
+        m if m % 1440 == 0 => say!("{n} 日", n = m / 1440),
+        m if m % 60 == 0 => say!("{n} 時間", n = m / 60),
+        m => say!("{m} 分", m),
     }
 }
 
@@ -406,22 +407,27 @@ pub fn codex_meter(lines: &[String], email: Option<&str>) -> Result<Meter, Strin
         .collect();
     let reply = |id: i64| replies.iter().find(|v| v.get("id") == Some(&json!(id)));
     let failed = |v: &Value| v.get("error").is_some();
-    let account = reply(1).ok_or("codex のアカウントの応答がありません")?;
+    let account = reply(1).ok_or(say!("codex のアカウントの応答がありません"))?;
     if failed(account) {
-        return Err("codex のアカウントを読めません".into());
+        return Err(say!("codex のアカウントを読めません").into());
     }
     let account = &account["result"]["account"];
     if account["type"] != "chatgpt" {
-        return Err("codex が ChatGPT 未ログインです。codex login でログインしてください".into());
+        return Err(
+            say!("codex が ChatGPT 未ログインです。codex login でログインしてください").into(),
+        );
     }
     if let (Some(signed), Some(codex)) = (email, account["email"].as_str()) {
         if !signed.eq_ignore_ascii_case(codex) {
-            return Err(format!("codex のログインが別のアカウントです（{codex}）"));
+            return Err(say!(
+                "codex のログインが別のアカウントです（{codex}）",
+                codex
+            ));
         }
     }
-    let limits = reply(2).ok_or("codex の使用量の応答がありません")?;
+    let limits = reply(2).ok_or(say!("codex の使用量の応答がありません"))?;
     if failed(limits) {
-        return Err("codex の使用量を読めません".into());
+        return Err(say!("codex の使用量を読めません").into());
     }
     let snapshot = &limits["result"]["rateLimits"];
     let windows = ["primary", "secondary"]
@@ -431,14 +437,14 @@ pub fn codex_meter(lines: &[String], email: Option<&str>) -> Result<Meter, Strin
             Some(Window {
                 label: w["windowDurationMins"]
                     .as_i64()
-                    .map_or_else(|| "上限".into(), window_label),
+                    .map_or_else(|| say!("上限").into(), window_label),
                 percent: w["usedPercent"].as_f64()?,
                 resets_at: w["resetsAt"].as_i64(),
             })
         })
         .collect::<Vec<_>>();
     if windows.is_empty() {
-        return Err("codex の返事に使用量の枠がありません".into());
+        return Err(say!("codex の返事に使用量の枠がありません").into());
     }
     let plan = snapshot["planType"]
         .as_str()
@@ -479,11 +485,13 @@ pub fn codex(
     let lines = talk(&spec, &codex_requests(version)).map_err(|e| {
         let said = e.get_ref().map(ToString::to_string).unwrap_or_default();
         let headline = match e.kind() {
-            std::io::ErrorKind::NotFound => format!("{place} に codex がありません"),
-            std::io::ErrorKind::ConnectionRefused => format!("{place} を起動できません"),
-            std::io::ErrorKind::UnexpectedEof => format!("{place} の codex が途中で終了しました"),
-            std::io::ErrorKind::TimedOut => format!("{place} の codex の応答がありません"),
-            _ => format!("{place} の codex を起動できません"),
+            std::io::ErrorKind::NotFound => say!("{place} に codex がありません", place),
+            std::io::ErrorKind::ConnectionRefused => say!("{place} を起動できません", place),
+            std::io::ErrorKind::UnexpectedEof => {
+                say!("{place} の codex が途中で終了しました", place)
+            }
+            std::io::ErrorKind::TimedOut => say!("{place} の codex の応答がありません", place),
+            _ => say!("{place} の codex を起動できません", place),
         };
         crate::fault(&headline, said)
     })?;
@@ -500,7 +508,7 @@ pub fn cursor_meter(usage: &Value, plan: &Value) -> Result<Meter, String> {
     let included = usage
         .get("planUsage")
         .filter(|p| p.is_object())
-        .ok_or("この Cursor のプランでは使用量を読めません")?;
+        .ok_or(say!("この Cursor のプランでは使用量を読めません"))?;
     let resets_at = number(&usage["billingCycleEnd"])
         .map(|ms| (ms / 1000.) as i64)
         .filter(|s| *s > 0);
@@ -514,7 +522,7 @@ pub fn cursor_meter(usage: &Value, plan: &Value) -> Result<Meter, String> {
         }
     });
     let mut windows = vec![Window {
-        label: "プラン".into(),
+        label: say!("プラン").into(),
         percent: total,
         resets_at,
     }];
@@ -572,15 +580,15 @@ fn cursor_token(key: &str, post: &PostDyn<'_>, fresh: bool) -> Result<String, St
     )
     .map_err(|e| {
         if key_rejected(&e) {
-            "Cursor の API キーが無効です".to_owned()
+            say!("Cursor の API キーが無効です").to_owned()
         } else {
-            "Cursor に接続できません".to_owned()
+            say!("Cursor に接続できません").to_owned()
         }
     })?;
     let token = reply["accessToken"]
         .as_str()
         .filter(|t| !t.is_empty())
-        .ok_or("Cursor の API キーでログインできません")?
+        .ok_or(say!("Cursor の API キーでログインできません"))?
         .to_owned();
     tokens.insert(key.to_owned(), token.clone());
     Ok(token)
@@ -604,7 +612,7 @@ pub fn cursor(key: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
         Err(_) => {
             token = cursor_token(key, post, true)?;
             cursor_call(&token, "GetCurrentPeriodUsage", post)
-                .map_err(|_| "Cursor の使用量を読めません".to_owned())?
+                .map_err(|_| say!("Cursor の使用量を読めません").to_owned())?
         }
     };
     let plan = cursor_call(&token, "GetPlanInfo", post).unwrap_or(Value::Null);
@@ -613,16 +621,19 @@ pub fn cursor(key: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
 
 pub fn cursor_signed_in(credentials: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
     let saved: Value = serde_json::from_str(credentials.trim())
-        .map_err(|_| "Cursor のサインインの情報を読めませんでした".to_owned())?;
+        .map_err(|_| say!("Cursor のサインインの情報を読めませんでした").to_owned())?;
     let token = saved["accessToken"]
         .as_str()
         .filter(|t| !t.is_empty())
-        .ok_or("Cursor がサインインしていません。Cursor の CLI を開いてサインインしてください")?;
+        .ok_or(say!(
+            "Cursor がサインインしていません。Cursor の CLI を開いてサインインしてください"
+        ))?;
     let usage = cursor_call(token, "GetCurrentPeriodUsage", post).map_err(|e| {
         if key_rejected(&e) {
-            "Cursor のサインインの期限が切れています。Cursor の CLI を一度開いてください".to_owned()
+            say!("Cursor のサインインの期限が切れています。Cursor の CLI を一度開いてください")
+                .to_owned()
         } else {
-            "Cursor の使用量を読めません".to_owned()
+            say!("Cursor の使用量を読めません").to_owned()
         }
     })?;
     let plan = cursor_call(token, "GetPlanInfo", post).unwrap_or(Value::Null);
@@ -666,11 +677,11 @@ pub fn go_meter(value: &Value) -> Result<Meter, String> {
     let usage = value
         .get("usage")
         .filter(|u| u.is_object())
-        .ok_or("OpenCode Go の返事に使用量がありません")?;
+        .ok_or(say!("OpenCode Go の返事に使用量がありません"))?;
     let windows: Vec<Window> = [
-        ("rolling", "5 時間"),
-        ("weekly", "週間"),
-        ("monthly", "月間"),
+        ("rolling", say!("5 時間")),
+        ("weekly", say!("週間")),
+        ("monthly", say!("月間")),
     ]
     .iter()
     .filter_map(|(key, label)| {
@@ -683,7 +694,7 @@ pub fn go_meter(value: &Value) -> Result<Meter, String> {
     })
     .collect();
     if windows.is_empty() {
-        return Err("OpenCode Go の返事に使用量がありません".into());
+        return Err(say!("OpenCode Go の返事に使用量がありません").into());
     }
     Ok(Meter {
         service: "OpenCode Go".into(),
@@ -697,28 +708,31 @@ pub fn go_meter(value: &Value) -> Result<Meter, String> {
 pub fn opencode_go(key: &str, get: &GetDyn<'_>) -> Result<Meter, String> {
     let text = get(GO_USAGE_URL, &[("authorization", format!("Bearer {key}"))]).map_err(|e| {
         if key_rejected(&e) {
-            "OpenCode Go の API キーが無効です".to_owned()
+            say!("OpenCode Go の API キーが無効です").to_owned()
         } else {
-            "OpenCode Go に接続できません".to_owned()
+            say!("OpenCode Go に接続できません").to_owned()
         }
     })?;
     let value: Value = serde_json::from_str(&text)
-        .map_err(|_| "OpenCode Go の使用量の返事を読めませんでした".to_owned())?;
+        .map_err(|_| say!("OpenCode Go の使用量の返事を読めませんでした").to_owned())?;
     go_meter(&value)
 }
 
 pub fn claude_token(credentials: &str, now_ms: i64) -> Result<(String, Option<String>), String> {
     let value: Value = serde_json::from_str(credentials.trim())
-        .map_err(|_| "Claude Code のサインインの情報を読めませんでした".to_owned())?;
+        .map_err(|_| say!("Claude Code のサインインの情報を読めませんでした").to_owned())?;
     let oauth = &value["claudeAiOauth"];
     let token = oauth["accessToken"]
         .as_str()
         .filter(|t| !t.is_empty())
-        .ok_or("Claude Code が Claude のアカウントでサインインしていません")?;
+        .ok_or(say!(
+            "Claude Code が Claude のアカウントでサインインしていません"
+        ))?;
     if oauth["expiresAt"].as_i64().is_some_and(|at| at <= now_ms) {
-        return Err(
-            "Claude Code のサインインの期限が切れています。Claude Code を一度開いてください".into(),
-        );
+        return Err(say!(
+            "Claude Code のサインインの期限が切れています。Claude Code を一度開いてください"
+        )
+        .into());
     }
     let plan = oauth["subscriptionType"].as_str().map(plan_name);
     Ok((token.to_owned(), plan))
@@ -745,7 +759,7 @@ pub fn claude_meter(usage: &Value, plan: Option<String>) -> Result<Meter, String
     })
     .collect::<Vec<_>>();
     if windows.is_empty() {
-        return Err("Claude の返事に使用量の枠がありません".into());
+        return Err(say!("Claude の返事に使用量の枠がありません").into());
     }
     Ok(Meter {
         service: "Claude".into(),
@@ -767,13 +781,13 @@ pub fn claude_code(credentials: &str, now_ms: i64, get: &GetDyn<'_>) -> Result<M
     )
     .map_err(|e| {
         if key_rejected(&e) {
-            "Claude Code のサインインが無効です。Claude Code を一度開いてください".to_owned()
+            say!("Claude Code のサインインが無効です。Claude Code を一度開いてください").to_owned()
         } else {
-            "Claude の使用量を読めません".to_owned()
+            say!("Claude の使用量を読めません").to_owned()
         }
     })?;
     let value: Value = serde_json::from_str(&text)
-        .map_err(|_| "Claude の使用量の返事を読めませんでした".to_owned())?;
+        .map_err(|_| say!("Claude の使用量の返事を読めませんでした").to_owned())?;
     claude_meter(&value, plan)
 }
 
@@ -845,16 +859,17 @@ impl SignIn {
     pub fn read(&self, shell: &crate::shell::Shell) -> Result<String, String> {
         let place = shell.label();
         let missing = || {
-            format!(
-                "{} がサインインしていません。{} を開いてサインインしてください",
-                self.name, self.name
+            say!(
+                "{name} がサインインしていません。{app} を開いてサインインしてください",
+                name = self.name,
+                app = self.name
             )
         };
         if shell.is_wsl() {
             return match crate::shell::run(&shell.spec(&self.command())) {
                 Ok((Some(0), out, _)) => Ok(out),
-                Ok(_) => Err(format!("{place} の{}", missing())),
-                Err(e) => Err(crate::fault(&format!("{place} を起動できません"), e)),
+                Ok(_) => Err(say!("{place} の{why}", why = missing(), place)),
+                Err(e) => Err(crate::fault(&say!("{place} を起動できません", place), e)),
             };
         }
         if cfg!(target_os = "macos") && self.env == CLAUDE_SIGN_IN.env {
@@ -874,7 +889,7 @@ impl SignIn {
         let dir = std::env::var_os(self.env)
             .map(std::path::PathBuf::from)
             .or_else(|| dirs::home_dir().map(|home| home.join(self.dir)))
-            .ok_or("ホームのフォルダーが見つかりません")?;
+            .ok_or(say!("ホームのフォルダーが見つかりません"))?;
         std::fs::read_to_string(dir.join(self.file)).map_err(|_| missing())
     }
 }
@@ -889,7 +904,7 @@ fn seconds_of(value: &Value) -> Option<i64> {
 
 pub fn grok_token(credentials: &str, now: i64) -> Result<String, String> {
     let value: Value = serde_json::from_str(credentials.trim())
-        .map_err(|_| "Grok Build のサインインの情報を読めませんでした".to_owned())?;
+        .map_err(|_| say!("Grok Build のサインインの情報を読めませんでした").to_owned())?;
     let entries: Vec<(&str, Option<i64>)> = value
         .as_object()
         .into_iter()
@@ -900,16 +915,18 @@ pub fn grok_token(credentials: &str, now: i64) -> Result<String, String> {
         })
         .collect();
     if entries.is_empty() {
-        return Err(
-            "Grok Build がサインインしていません。Grok Build を開いてサインインしてください".into(),
-        );
+        return Err(say!(
+            "Grok Build がサインインしていません。Grok Build を開いてサインインしてください"
+        )
+        .into());
     }
     entries
         .iter()
         .find(|(_, at)| at.is_none_or(|at| at > now))
         .map(|(key, _)| (*key).to_owned())
         .ok_or_else(|| {
-            "Grok Build のサインインの期限が切れています。Grok Build を一度開いてください".into()
+            say!("Grok Build のサインインの期限が切れています。Grok Build を一度開いてください")
+                .into()
         })
 }
 
@@ -926,7 +943,7 @@ pub fn grok_meter(billing: &Value) -> Result<Meter, String> {
         .and_then(|p| number(&p["usagePercent"]));
     let percent = product
         .or_else(|| number(&config["creditUsagePercent"]))
-        .ok_or("Grok Build の返事に使用量の枠がありません")?;
+        .ok_or(say!("Grok Build の返事に使用量の枠がありません"))?;
     let weekly = config["currentPeriod"]["type"] == "USAGE_PERIOD_TYPE_WEEKLY";
     let resets_at = seconds_of(&config["currentPeriod"]["end"])
         .or_else(|| seconds_of(&config["billingPeriodEnd"]));
@@ -937,7 +954,7 @@ pub fn grok_meter(billing: &Value) -> Result<Meter, String> {
             label: if weekly {
                 window_label(10080)
             } else {
-                "上限".into()
+                say!("上限").into()
             },
             percent: percent.clamp(0., 100.),
             resets_at,
@@ -959,13 +976,13 @@ pub fn grok_build(credentials: &str, now: i64, get: &GetDyn<'_>) -> Result<Meter
     )
     .map_err(|e| {
         if key_rejected(&e) {
-            "Grok Build のサインインが無効です。Grok Build を一度開いてください".to_owned()
+            say!("Grok Build のサインインが無効です。Grok Build を一度開いてください").to_owned()
         } else {
-            "Grok の使用量を読めません".to_owned()
+            say!("Grok の使用量を読めません").to_owned()
         }
     })?;
     let value: Value = serde_json::from_str(&text)
-        .map_err(|_| "Grok の使用量の返事を読めませんでした".to_owned())?;
+        .map_err(|_| say!("Grok の使用量の返事を読めませんでした").to_owned())?;
     grok_meter(&value)
 }
 
@@ -1003,17 +1020,20 @@ pub fn agent_usage(output: &str, service: &str, page: &str) -> Option<Result<Met
     });
     let Some(percent) = percent else {
         return match said["status"].as_str()? {
-            "managedByTeam" => Some(Err(format!("{service} の使用量はチームが管理しています"))),
+            "managedByTeam" => Some(Err(say!(
+                "{service} の使用量はチームが管理しています",
+                service
+            ))),
             "planUsage" | "spend" | "noBillingData" => {
-                Some(Err(format!("{service} の返事に使用量がありません")))
+                Some(Err(say!("{service} の返事に使用量がありません", service)))
             }
             _ => None,
         };
     };
     let label = match part["period"].as_str() {
         Some("weekly") => window_label(10080),
-        Some("monthly") => "月間".into(),
-        _ => "プラン".into(),
+        Some("monthly") => say!("月間").into(),
+        _ => say!("プラン").into(),
     };
     Some(Ok(Meter {
         service: service.into(),
@@ -1034,7 +1054,13 @@ pub fn run_in(command: &str, shell: &crate::shell::Shell) -> Result<String, Stri
     let done = |lines: &[String]| printed_json(&lines.join("\n")).is_some();
     crate::shell::converse(&spec, &[], done, CODEX_WAIT)
         .map(|lines| lines.join("\n"))
-        .map_err(|_| format!("{} で {command} が失敗しました", shell.label()))
+        .map_err(|_| {
+            say!(
+                "{shell} で {command} が失敗しました",
+                shell = shell.label(),
+                command
+            )
+        })
 }
 
 fn agy_window(window: &str) -> String {
@@ -1102,7 +1128,7 @@ fn agy_windows(value: &Value, group: Option<&str>, hint: Option<&str>, out: &mut
                 (Some(group), Some(own)) => format!("{group} {own}"),
                 (Some(group), None) => group.to_owned(),
                 (None, Some(own)) => own,
-                (None, None) => "上限".to_owned(),
+                (None, None) => say!("上限").to_owned(),
             };
             let resets_at = ["reset_time", "resetTime", "reset_at", "resetAt"]
                 .iter()
@@ -1118,12 +1144,12 @@ fn agy_windows(value: &Value, group: Option<&str>, hint: Option<&str>, out: &mut
 }
 
 pub fn antigravity_meter(output: &str) -> Result<Meter, String> {
-    let unreadable = || "Antigravity の使用量の返事を読めませんでした".to_owned();
+    let unreadable = || say!("Antigravity の使用量の返事を読めませんでした").to_owned();
     let value = printed_json(output).ok_or_else(unreadable)?;
     let mut windows = Vec::new();
     agy_windows(&value, None, None, &mut windows);
     if windows.is_empty() {
-        return Err("Antigravity の返事に使用量の枠がありません".into());
+        return Err(say!("Antigravity の返事に使用量の枠がありません").into());
     }
     Ok(Meter {
         service: "Antigravity".into(),

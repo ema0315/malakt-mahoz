@@ -1,11 +1,12 @@
+use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 
 pub const USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 
 pub const SIGNED_OUT: &str =
-    "ChatGPT のサインインが切れました。設定の「ChatGPT アカウント」でもう一度サインインしてください。";
+    mark!("ChatGPT のサインインが切れました。設定の「ChatGPT アカウント」でもう一度サインインしてください。");
 
-pub const TOO_LONG: &str = "会話が長すぎて、モデルが一度に読める量を超えました。";
+pub const TOO_LONG: &str = mark!("会話が長すぎて、モデルが一度に読める量を超えました。");
 
 fn headline(status: Option<u16>, raw: &str) -> &'static str {
     let raw = raw.to_lowercase();
@@ -20,7 +21,7 @@ fn headline(status: Option<u16>, raw: &str) -> &'static str {
         "input is too long",
         "too many tokens",
     ]) {
-        return TOO_LONG;
+        return tell(TOO_LONG);
     }
     if status == Some(402)
         || says(&[
@@ -31,26 +32,34 @@ fn headline(status: Option<u16>, raw: &str) -> &'static str {
             "billing",
         ])
     {
-        return "サービスの残高が足りません。サービスの支払いの画面で残高を確かめてください。";
+        return say!(
+            "サービスの残高が足りません。サービスの支払いの画面で残高を確かめてください。"
+        );
     }
     if says(&["overloaded"]) {
-        return "サーバーが混み合っています。少し待ってから送り直してください。";
+        return say!("サーバーが混み合っています。少し待ってから送り直してください。");
     }
     match status {
-        Some(401 | 403) => "API キーが通りませんでした。「設定」で API キーを確かめてください。",
-        Some(404) => "モデルが見つかりませんでした。「設定」でモデルを確かめてください。",
-        Some(429) => "利用の上限に達しました。少し待ってから送り直してください。",
-        Some(500..=599) => "サーバーが応答できませんでした。少し待ってから送り直してください。",
+        Some(401 | 403) => {
+            say!("API キーが通りませんでした。「設定」で API キーを確かめてください。")
+        }
+        Some(404) => say!("モデルが見つかりませんでした。「設定」でモデルを確かめてください。"),
+        Some(429) => say!("利用の上限に達しました。少し待ってから送り直してください。"),
+        Some(500..=599) => {
+            say!("サーバーが応答できませんでした。少し待ってから送り直してください。")
+        }
         _ if says(&["rate_limit", "rate limit", "quota"]) => {
-            "利用の上限に達しました。少し待ってから送り直してください。"
+            say!("利用の上限に達しました。少し待ってから送り直してください。")
         }
-        Some(408) => "返事が時間内に届きませんでした。もう一度送ってください。",
-        Some(413) => TOO_LONG,
+        Some(408) => say!("返事が時間内に届きませんでした。もう一度送ってください。"),
+        Some(413) => tell(TOO_LONG),
         Some(_) if refuses_effort(&raw) => {
-            "このモデルでは、選んだ考える深さを使えません。考える深さを「標準」にして送り直してください。"
+            say!("このモデルでは、選んだ考える深さを使えません。考える深さを「標準」にして送り直してください。")
         }
-        Some(_) => "モデルが、送った内容を受け付けませんでした。ほかのモデルを選んで送り直してください。",
-        None => "返事が途中で止まりました。もう一度送ってください。",
+        Some(_) => say!(
+            "モデルが、送った内容を受け付けませんでした。ほかのモデルを選んで送り直してください。"
+        ),
+        None => say!("返事が途中で止まりました。もう一度送ってください。"),
     }
 }
 
@@ -87,7 +96,7 @@ fn broke_off(event: &Value, detail: Option<String>) -> String {
 }
 
 pub fn unreadable(e: impl std::fmt::Display) -> String {
-    crate::fault("返事を読めませんでした。もう一度送ってください。", e)
+    crate::fault(say!("返事を読めませんでした。もう一度送ってください。"), e)
 }
 
 fn plan_error(value: &Value) -> Option<String> {
@@ -107,9 +116,9 @@ pub fn read_reply(text: &str) -> Result<Value, String> {
         return read_events(text.as_bytes(), &|_| {});
     }
     if text.trim().is_empty() {
-        return Err("サーバーの返事が空でした。もう一度送ってください。".into());
+        return Err(say!("サーバーの返事が空でした。もう一度送ってください。").into());
     }
-    Err("サーバーの返事を読めませんでした。もう一度送ってください。".into())
+    Err(say!("サーバーの返事を読めませんでした。もう一度送ってください。").into())
 }
 
 #[derive(Default)]
@@ -219,15 +228,14 @@ impl Assembled {
                 .and_then(|i| self.message["content"].get_mut(i));
             let Some(block) = block else { continue };
             let name = block["name"].as_str().unwrap_or_default().to_owned();
-            block["input"] =
-                match serde_json::from_str(&text) {
-                    Ok(input) => input,
-                    Err(_) if cut || text.trim().is_empty() => json!({}),
-                    Err(e) => return Err(crate::fault(
-                        "AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。",
-                        format!("{name}: {e}"),
-                    )),
-                };
+            block["input"] = match serde_json::from_str(&text) {
+                Ok(input) => input,
+                Err(_) if cut || text.trim().is_empty() => json!({}),
+                Err(e) => return Err(crate::fault(
+                    say!("AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。"),
+                    format!("{name}: {e}"),
+                )),
+            };
         }
         Ok(std::mem::take(&mut self.message))
     }
@@ -317,9 +325,10 @@ pub fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Res
         let event: Value = match serde_json::from_str(data) {
             Ok(event) => event,
             Err(_) => {
-                return Some(Err(
-                    "サーバーの返事を読めませんでした。もう一度送ってください。".into(),
-                ))
+                return Some(Err(say!(
+                    "サーバーの返事を読めませんでした。もう一度送ってください。"
+                )
+                .into()))
             }
         };
         let kind = event.get("type").and_then(Value::as_str);
@@ -402,7 +411,7 @@ pub fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Res
     if chat.started && !chat.finish.is_null() {
         return Ok(chat.finish());
     }
-    Err("返事が途中で切れました。もう一度送ってください。".into())
+    Err(say!("返事が途中で切れました。もう一度送ってください。").into())
 }
 
 pub fn describe_plan(status: u16, body: &str) -> String {
@@ -411,16 +420,16 @@ pub fn describe_plan(status: u16, body: &str) -> String {
         return text;
     }
     let headline = match status {
-        400 => "ChatGPT が、送った内容を受け付けませんでした。モデルか考える深さを変えて送り直してください。",
-        401 => "ChatGPT のサインインが通りませんでした。もう一度送っても直らなければ、設定の「ChatGPT アカウント」でサインインし直してください。",
-        403 => "この ChatGPT アカウントか地域では、ほかのアプリから ChatGPT を使えません。",
-        404 => "このモデルは ChatGPT のプランでは使えません。ほかのモデルを選んでください。",
-        429 => "ChatGPT の利用の上限に達しました。少し待ってから送り直してください。",
-        500..=599 => "ChatGPT が応答できませんでした。少し待ってから送り直してください。",
+        400 => say!("ChatGPT が、送った内容を受け付けませんでした。モデルか考える深さを変えて送り直してください。"),
+        401 => say!("ChatGPT のサインインが通りませんでした。もう一度送っても直らなければ、設定の「ChatGPT アカウント」でサインインし直してください。"),
+        403 => say!("この ChatGPT アカウントか地域では、ほかのアプリから ChatGPT を使えません。"),
+        404 => say!("このモデルは ChatGPT のプランでは使えません。ほかのモデルを選んでください。"),
+        429 => say!("ChatGPT の利用の上限に達しました。少し待ってから送り直してください。"),
+        500..=599 => say!("ChatGPT が応答できませんでした。少し待ってから送り直してください。"),
         _ => return describe(status, body),
     };
     let detail = describe(status, body);
-    if crate::brief(&detail) == TOO_LONG {
+    if crate::brief(&detail) == tell(TOO_LONG) {
         return detail;
     }
     let raw = detail.split_once('\n').map_or("", |(_, raw)| raw);
@@ -430,26 +439,26 @@ pub fn describe_plan(status: u16, body: &str) -> String {
 pub fn plan_error_text(code: &str, param: Option<&str>) -> Option<String> {
     Some(match code {
         "subscription_sharing_usage_limit_exceeded" => {
-            format!("ChatGPT のプランの利用上限に達しました。使用量は {USAGE_URL} で確認できます。")
+            say!("ChatGPT のプランの利用上限に達しました。使用量は {url} で確認できます。", url = USAGE_URL)
         }
         "subscription_sharing_user_not_eligible" => {
-            "この ChatGPT アカウントのプランでは、ほかのアプリから ChatGPT を使えません。".into()
+            say!("この ChatGPT アカウントのプランでは、ほかのアプリから ChatGPT を使えません。").into()
         }
         "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
-            "ChatGPT のプランが一時的に使えません。少し待ってから送り直してください。".into()
+            say!("ChatGPT のプランが一時的に使えません。少し待ってから送り直してください。").into()
         }
         "subscription_sharing_unsupported_capability" if param == Some("model") => {
-            "このモデルは ChatGPT のプランでは使えません。ほかのモデルを選んでください。".into()
+            say!("このモデルは ChatGPT のプランでは使えません。ほかのモデルを選んでください。").into()
         }
         "subscription_sharing_unsupported_capability" => crate::fault(
-            "ChatGPT のプランでは使えない指定があります。「設定」のモデルと考える深さを確かめてください。",
+            say!("ChatGPT のプランでは使えない指定があります。「設定」のモデルと考える深さを確かめてください。"),
             param.unwrap_or_default(),
         ),
-        "subscription_sharing_invalid_user" => SIGNED_OUT.into(),
+        "subscription_sharing_invalid_user" => tell(SIGNED_OUT).into(),
         "subscription_sharing_route_not_supported"
         | "chatpass_v2_scope_not_authorized"
         | "chatpass_v2_invalid_authorization_context" => {
-            crate::fault("ChatGPT のプランでの呼び出しが受け付けられませんでした。", code)
+            crate::fault(say!("ChatGPT のプランでの呼び出しが受け付けられませんでした。"), code)
         }
         _ => return None,
     })

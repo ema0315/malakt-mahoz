@@ -1,4 +1,5 @@
 use crate::route::{self, Moved, Route};
+use malakt_words::say;
 
 pub const STOPPED_NOTE: &str =
     "ユーザーが、この前の依頼の実行を途中で止めました（会話には「中止しました。」と出ています）。\
@@ -206,7 +207,7 @@ impl<P> Queue<P> {
             Ok(Route::Continue) => self.queued.push(said),
             Err(why) => {
                 self.queued.push(said);
-                let why = format!("振り分けられなかったので、続きとして送ります: {why}");
+                let why = say!("振り分けられなかったので、続きとして送ります: {why}", why);
                 return (Shift::Kept, Some(why));
             }
         }

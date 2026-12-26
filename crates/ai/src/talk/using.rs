@@ -1,3 +1,4 @@
+use malakt_words::{mark, say};
 use std::cell::Cell;
 use std::collections::HashMap;
 
@@ -16,7 +17,7 @@ pub const REACT: &str = "react_to_message";
 pub const CHOICE: &str = "ask_choice";
 const DENIED: &str = "ユーザーが拒否しました";
 const STOPPED: &str = "ユーザーが中止しました";
-const STOPPED_SHOWN: &str = "中止しました";
+const STOPPED_SHOWN: &str = mark!("中止しました");
 const CHOICES_LATER: &str = "頼まれた仕事が残っていれば、選択肢を待たずに、先にツールで済ませてください。選択肢は、ツールの結果を読んだあとに書く返事の本文の下に、ボタンで出ます。ユーザーの最後の発言に答える返事の本文（質問には答え、作業には結果）を書いて、返事を終えてください。ask_choice をもう一度呼ぶ必要はありません。選択肢を文で並べ直さないでください。";
 const CHOICES_SHOWN: &str =
     "ユーザーが選ぶのを待ってください。ほかのツールは使わず、返事を終えてください。";
@@ -221,7 +222,9 @@ impl Talk {
                     at,
                     match &done {
                         Ok(output) => ToolState::Done(output.clone()),
-                        Err(_) if stopped => ToolState::Failed(STOPPED_SHOWN.into()),
+                        Err(_) if stopped => {
+                            ToolState::Failed(malakt_words::tell(STOPPED_SHOWN).into())
+                        }
                         Err(Fault::Denied) => ToolState::Denied,
                         Err(Fault::Failed(e)) => {
                             ToolState::Failed(tools::shown_failure(&call.name, e))
@@ -314,14 +317,19 @@ pub fn options(args: &Value) -> Result<Vec<String>, String> {
         .filter(|option| !option.is_empty())
         .collect();
     if !(2..=MAX_CHOICES).contains(&options.len()) {
-        return Err(format!("選択肢は 2〜{MAX_CHOICES} 個にしてください"));
+        return Err(say!(
+            "選択肢は 2〜{max} 個にしてください",
+            max = MAX_CHOICES
+        ));
     }
     match options
         .iter()
         .find(|option| option.chars().count() > MAX_CHOICE_CHARS)
     {
-        Some(long) => Err(format!(
-            "選択肢は 1 つ {MAX_CHOICE_CHARS} 文字までにしてください: {long}"
+        Some(long) => Err(say!(
+            "選択肢は 1 つ {max} 文字までにしてください: {long}",
+            max = MAX_CHOICE_CHARS,
+            long
         )),
         None => Ok(options),
     }
