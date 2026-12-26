@@ -23,7 +23,7 @@ fun HomePage(m: Mobile, window: Window) {
         Arrangement.spacedBy(s(3)),
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(3)), Alignment.CenterVertically) {
-            Txt(tr("期限が近いタスク"), Modifier.weight(1f), Size.LG, bold = true, lines = 1)
+            Txt(tr("期限が近いタスク", "home"), Modifier.weight(1f), Size.LG, bold = true, lines = 1)
             Row(
                 Modifier.press("due-mine", corner = Round.md) { window.mine = !window.mine }.heightIn(min = 32.dp),
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,

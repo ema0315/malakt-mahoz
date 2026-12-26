@@ -42,7 +42,7 @@ struct Devices<Label: View>: View {
 
     private var connect: some View {
         HStack(spacing: s(2)) {
-            Entry(sync.endpoint, hint: tr("アドレス"), tag: "peer-address", small: true, focus: focus, kind: .numbersAndPunctuation, action: .go, done: start) { sync.endpoint = $0 }
+            Entry(sync.endpoint, hint: tr("アドレス", of: "peer"), tag: "peer-address", small: true, focus: focus, kind: .numbersAndPunctuation, action: .go, done: start) { sync.endpoint = $0 }
             Btn(tr("接続"), size: .s, tag: "peer-connect", run: start)
             Plain(tr("待機", of: "listen"), tag: "peer-listen") { _ in sync.listen() }
         }

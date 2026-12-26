@@ -9,7 +9,7 @@ struct HomePage: View {
             Scroll(fill: true) {
                 VStack(alignment: .leading, spacing: s(3)) {
                     HStack(spacing: s(3)) {
-                        Txt(tr("期限が近いタスク"), size: Size.LG, bold: true, lines: 1).wide()
+                        Txt(tr("期限が近いタスク", of: "home"), size: Size.LG, bold: true, lines: 1).wide()
                         HStack(spacing: s(2)) {
                             Tick(window.mine)
                             Txt(tr("自分の担当だけ"), lines: 1)
