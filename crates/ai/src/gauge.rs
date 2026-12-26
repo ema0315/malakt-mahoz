@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell, Lang};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -177,13 +178,21 @@ pub fn money(amount: f64, estimated: bool) -> String {
         format!("${amount:.2}")
     };
     if estimated {
-        format!("約 {text}")
+        say!("約 {text}", text)
     } else {
         text
     }
 }
 
-const WEEKDAYS: [&str; 7] = ["月", "火", "水", "木", "金", "土", "日"];
+const WEEKDAYS: [&str; 7] = [
+    mark!("月"),
+    mark!("火"),
+    mark!("水"),
+    mark!("木"),
+    mark!("金"),
+    mark!("土"),
+    mark!("日"),
+];
 
 pub fn reset_label(at: i64, now: i64) -> String {
     let local = |t: i64| chrono::Local.timestamp_opt(t, 0).single();
@@ -192,14 +201,22 @@ pub fn reset_label(at: i64, now: i64) -> String {
     };
     let time = format!("{}:{:02}", at.hour(), at.minute());
     if at.date_naive() == now.date_naive() {
-        format!("{time} にリセット")
+        say!("{time} にリセット", time)
     } else {
-        format!(
-            "{}/{} ({}) {time} にリセット",
-            at.month(),
-            at.day(),
-            WEEKDAYS[at.weekday().num_days_from_monday() as usize]
+        say!(
+            "{month}/{day} ({weekday}) {time} にリセット",
+            month = at.month(),
+            day = at.day(),
+            weekday = tell(WEEKDAYS[at.weekday().num_days_from_monday() as usize]),
+            time
         )
+    }
+}
+
+fn month_name(day: chrono::NaiveDate) -> String {
+    match malakt_words::lang() {
+        Lang::Ja => day.month().to_string(),
+        Lang::En => day.format("%B").to_string(),
     }
 }
 
@@ -233,7 +250,7 @@ pub fn read_prices(path: &std::path::Path, get: &meter::GetDyn<'_>) -> Result<Pr
     let cached = kept_prices(path);
     let fetched = get(meter::PRICES_URL, &[]).and_then(|text| {
         serde_json::from_str::<serde_json::Value>(&text)
-            .map_err(|_| "モデルの単価の一覧を読めませんでした".to_owned())
+            .map_err(|_| say!("モデルの単価の一覧を読めませんでした").to_owned())
     });
     match (fetched, cached) {
         (Ok(catalog), _) => {
@@ -241,14 +258,14 @@ pub fn read_prices(path: &std::path::Path, get: &meter::GetDyn<'_>) -> Result<Pr
             let text = serde_json::to_string(&prices).map_err(|e| e.to_string())?;
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)
-                    .map_err(|e| format!("{} を作れませんでした: {e}", dir.display()))?;
+                    .map_err(|e| say!("{path} を作れませんでした: {e}", path = dir.display(), e))?;
             }
             std::fs::write(path, text)
-                .map_err(|e| format!("{} に書けませんでした: {e}", path.display()))?;
+                .map_err(|e| say!("{path} に書けませんでした: {e}", path = path.display(), e))?;
             Ok(prices)
         }
         (Err(_), Some(prices)) => Ok(prices),
-        (Err(_), None) => Err("モデルの単価を読めませんでした".to_owned()),
+        (Err(_), None) => Err(say!("モデルの単価を読めませんでした").to_owned()),
     }
 }
 
@@ -288,7 +305,7 @@ impl PriceList {
 }
 
 pub fn left_text(used: f64) -> String {
-    format!("残り {}", left_percent(used))
+    say!("残り {percent}", percent = left_percent(used))
 }
 
 pub fn left_percent(used: f64) -> String {
@@ -297,21 +314,21 @@ pub fn left_percent(used: f64) -> String {
 
 pub fn part_label(part: Part) -> &'static str {
     match part {
-        Part::System => "システムプロンプト",
-        Part::Skills => "スキル",
-        Part::Tools => "ツール定義",
-        Part::Plugins => "プラグインのツール",
-        Part::Index => "会話の索引",
-        Part::Notes => "アプリの補足",
-        Part::Talk => "会話",
-        Part::Results => "ツールの結果",
-        Part::Files => "添付ファイル",
+        Part::System => say!("システムプロンプト"),
+        Part::Skills => say!("スキル"; "context"),
+        Part::Tools => say!("ツール定義"),
+        Part::Plugins => say!("プラグインのツール"),
+        Part::Index => say!("会話の索引"),
+        Part::Notes => say!("アプリの補足"),
+        Part::Talk => say!("会話"),
+        Part::Results => say!("ツールの結果"),
+        Part::Files => say!("添付ファイル"),
     }
 }
 
-pub const CONTEXT_LABEL: &str = "コンテキスト";
+pub const CONTEXT_LABEL: &str = mark!("コンテキスト");
 
-pub const SHELL_LABEL: &str = "シェル";
+pub const SHELL_LABEL: &str = mark!("シェル");
 
 pub fn part_colors(part: Part) -> Option<[&'static str; 2]> {
     Some(match part {
@@ -387,7 +404,7 @@ impl Gauge {
                     return Value::Null;
                 };
                 let text = size.text();
-                json!({"face": {"text": text}, "label": format!("{CONTEXT_LABEL} {text}")})
+                json!({"face": {"text": text}, "label": format!("{} {text}", tell(CONTEXT_LABEL))})
             }
             Billing::Plan(_) => self.plan_drawn(),
             Billing::Api(_) => self.bill_drawn(),
@@ -412,7 +429,7 @@ impl Gauge {
         let Some(meter) = &self.meter else {
             return json!({
                 "face": {"ring": 0., "tone": tone(0.)},
-                "label": "使用量",
+                "label": say!("使用量"),
                 "head": self.head(self.provider.label(), None, None),
                 "rows": [],
                 "waiting": self.fault.is_none(),
@@ -423,7 +440,7 @@ impl Gauge {
         let spend = meter
             .spend
             .as_ref()
-            .map(|spend| json!({"kind": "line", "label": "従量", "text": spend_text(spend)}));
+            .map(|spend| json!({"kind": "line", "label": say!("従量"), "text": spend_text(spend)}));
         let rows: Vec<Value> = meter
             .windows
             .iter()
@@ -438,7 +455,7 @@ impl Gauge {
             .collect();
         json!({
             "face": {"ring": peak, "tone": tone(peak), "text": left},
-            "label": format!("使用量 {left}"),
+            "label": say!("使用量 {left}", left),
             "head": self.head(&meter.service, meter.plan.as_deref(), Some(&meter.page)),
             "rows": rows,
         })
@@ -453,10 +470,10 @@ impl Gauge {
         let line = |kind: &str, label: String, text: String| json!({"kind": kind, "label": label, "text": text});
         let mut rows = Vec::new();
         if let Some(bill) = &self.bill {
-            let month = chrono::Local::now().month();
+            let month = month_name(chrono::Local::now().date_naive());
             let cost = |amount: f64| money(amount, bill.estimated);
-            rows.push(line("line", "今日".into(), cost(bill.today)));
-            rows.push(line("line", format!("{month} 月"), cost(bill.month)));
+            rows.push(line("line", say!("今日").into(), cost(bill.today)));
+            rows.push(line("line", say!("{month} 月", month), cost(bill.month)));
             rows.extend(bill.models.iter().map(|(model, sum)| {
                 line(
                     "model",
@@ -467,8 +484,8 @@ impl Gauge {
         }
         json!({
             "face": {"text": text},
-            "label": format!("API 料金 {text}"),
-            "head": self.head(self.provider.label(), Some("API 料金"), None),
+            "label": say!("API 料金 {text}", text),
+            "head": self.head(self.provider.label(), Some(say!("API 料金")), None),
             "rows": rows,
             "waiting": self.bill.is_none() && self.fault.is_none(),
         })
@@ -486,7 +503,7 @@ fn context_drawn(context: &ContextSize) -> Value {
             })
         })
         .collect();
-    json!({"label": CONTEXT_LABEL, "text": context.text(), "parts": parts})
+    json!({"label": tell(CONTEXT_LABEL), "text": context.text(), "parts": parts})
 }
 
 #[cfg(test)]
@@ -733,5 +750,17 @@ mod tests {
     #[test]
     fn the_time_now_is_counted_from_the_unix_epoch() {
         assert!(now_unix() > 1_700_000_000);
+    }
+
+    #[test]
+    fn labels_are_told_in_the_language_of_the_screen() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+        assert_eq!(month_name(day), "12");
+        assert_eq!(left_text(64.), "残り 36%");
+        malakt_words::within(Lang::En, || {
+            assert_eq!(month_name(day), "December");
+            assert_eq!(left_text(64.), "36% left");
+            assert_eq!(part_label(Part::Talk), "Chat");
+        });
     }
 }
