@@ -680,6 +680,9 @@ pub struct AiPane {
     pub hosted: bool,
     dock_back: bool,
     face_edit: bool,
+    draft_bot: Option<String>,
+    left_texts: std::collections::HashMap<String, SharedString>,
+    left_carried: std::collections::HashMap<String, Entity<Session>>,
     naming: Option<(String, String)>,
     bot_name: Entity<InputState>,
     bot_edit_focus: FocusHandle,
@@ -1179,6 +1182,7 @@ impl AiPane {
         let chat_scroll = ScrollHandle::new();
         let chat_bar = crate::scroll::Bar::new("ai-messages", &chat_scroll, cx);
         let shown_session = session.entity_id();
+        let draft_bot = session.read(cx).draft_owner(cx);
         Self {
             session,
             db,
@@ -1186,6 +1190,9 @@ impl AiPane {
             main,
             panes: None,
             face_edit: false,
+            draft_bot,
+            left_texts: Default::default(),
+            left_carried: Default::default(),
             naming: None,
             bot_name,
             bot_edit_focus: cx.focus_handle(),
@@ -1412,10 +1419,54 @@ impl AiPane {
 
     fn set_guest(&mut self, next: Entity<Session>, cx: &mut Context<Self>) {
         let old = self.session.clone();
+        self.leave_carried(&old, &next, cx);
         self.set_thread(next, cx);
         ai::shared(cx).update(cx, |s, cx| s.release_guest(&old, cx));
         self.chats_drawer = false;
         cx.notify();
+    }
+
+    fn leave_carried(
+        &mut self,
+        old: &Entity<Session>,
+        next: &Entity<Session>,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = old.read(cx).draft_owner(cx);
+        let Some(owner) = owner.filter(|owner| next.read(cx).left_behind(owner, cx)) else {
+            return;
+        };
+        if old.read(cx).guest && old.read(cx).carried().is_some() {
+            self.left_carried.insert(owner, old.clone());
+        }
+        let now = next.read(cx).draft_owner(cx);
+        let own = now.and_then(|now| self.left_carried.remove(&now));
+        let own = own.filter(|own| own != next);
+        if let Some(carried) = own.and_then(|own| own.read(cx).carried()) {
+            next.update(cx, |s, cx| s.carry(carried, cx));
+        }
+    }
+
+    fn follow_draft_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.session.read(cx).draft_owner(cx);
+        if now == self.draft_bot {
+            return;
+        }
+        let Some(owner) = std::mem::replace(&mut self.draft_bot, now.clone()) else {
+            return;
+        };
+        if !self.session.read(cx).left_behind(&owner, cx) {
+            return;
+        }
+        let text = self.input.read(cx).value();
+        let own = now.and_then(|now| self.left_texts.remove(&now));
+        let own = own.unwrap_or_default();
+        if text != own {
+            self.input.update(cx, |s, cx| s.set_value(own, window, cx));
+        }
+        if !text.is_empty() {
+            self.left_texts.insert(owner, text);
+        }
     }
 
     pub fn show_bot(&mut self, bot: &str, cx: &mut Context<Self>) {
@@ -1495,6 +1546,10 @@ impl AiPane {
     }
 
     fn pick_bot(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.session.read(cx).bot_gone(cx) {
+            self.session.update(cx, |s, cx| s.choose_bot_again(id, cx));
+            return;
+        }
         if !self.holds_own_chat(cx) {
             self.session.update(cx, |s, cx| s.set_bot(id, cx));
         } else if self.pane_bot(cx).as_deref() != Some(id) {
@@ -2414,6 +2469,7 @@ impl AiPane {
     }
 
     pub fn drop_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_draft_bot(window, cx);
         self.input.update(cx, |input, cx| {
             input.focus(window, cx);
             input.drop_text(text, window, cx);
@@ -2485,6 +2541,7 @@ impl AiPane {
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_draft_bot(window, cx);
         self.absorb_task_links(window, cx);
         let text = self.input.read(cx).value().to_string();
         if self.send_text(&text, false, cx) {
@@ -2494,6 +2551,7 @@ impl AiPane {
     }
 
     pub fn submit_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_draft_bot(window, cx);
         self.absorb_task_links(window, cx);
         let text = self.input.read(cx).value().to_string();
         if self.send_text(&text, true, cx) {
@@ -5442,7 +5500,8 @@ impl AiPane {
         cx: &App,
     ) -> AnyElement {
         let theme = cx.theme().clone();
-        let name: SharedString = bot.map_or("AI bot".into(), |b| b.name.clone().into());
+        let name = bot.map(|b| b.name.clone().into());
+        let name: SharedString = name.unwrap_or_else(|| say!("bot を選ぶ").into());
         let current = bot.map(|b| b.id.clone());
         let bots: Vec<AiBot> = bots.to_vec();
         let main = db::shared(cx)
@@ -5717,14 +5776,18 @@ impl AiPane {
         let pane_for_picker = pane.clone();
         let (bot, bots, bot_error) = {
             let store = &self.db.read(cx).store;
-            match session
-                .current_bot(cx)
-                .and_then(|bot| Ok((bot, store.ai_bots().map_err(|e| e.to_string())?)))
-            {
-                Ok((bot, bots)) => (Some(bot), bots, None),
-                Err(error) => (None, Vec::new(), Some(SharedString::from(error))),
-            }
+            let (bot, bots) = (session.current_bot(cx), store.ai_bots());
+            let failed = bots.as_ref().err().map(ToString::to_string);
+            let error = bot.as_ref().err().cloned().or(failed);
+            (
+                bot.ok(),
+                bots.unwrap_or_default(),
+                error.map(SharedString::from),
+            )
         };
+        let gone = session.bot_gone(cx);
+        let choose_again =
+            || gone.then(|| self.bot_picker(None, &bots, false, pane_for_picker.clone(), cx));
         let close =
             (mode == PaneMode::Docked).then(|| {
                 feel::gloss(round_button("ai-close", "x", say!("閉じる"), cx).on_click(
@@ -5885,6 +5948,7 @@ impl AiPane {
                                 .child(elapsed),
                         )
                     })
+                    .children(choose_again())
                     .child(menu())
             } else if session.thread.is_some() {
                 let host = self.branch_host.clone();
@@ -5892,6 +5956,7 @@ impl AiPane {
                     .gap_2()
                     .child(app_icon("messages-square").size_4())
                     .child(div().flex_1().min_w_0().text_sm().child(say!("スレッド")))
+                    .children(choose_again())
                     .child(feel::gloss(
                         round_button("ai-thread-close", "x", say!("閉じる"), cx).on_click(
                             move |_, window, cx| {
@@ -5924,7 +5989,13 @@ impl AiPane {
                             .flex_shrink(1.)
                             .max_w(px(220.))
                             .min_w_0()
-                            .child(self.bot_picker(bot.as_ref(), &bots, busy, pane_for_picker, cx)),
+                            .child(self.bot_picker(
+                                bot.as_ref(),
+                                &bots,
+                                busy,
+                                pane_for_picker.clone(),
+                                cx,
+                            )),
                     )
                     .child(
                         side(right_items)
@@ -8425,6 +8496,7 @@ impl AiPane {
 impl Render for AiPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fill_group_edit(window, cx);
+        self.follow_draft_bot(window, cx);
         let pane = self.render_pane(window, cx);
         div()
             .id("ai-pane-text")

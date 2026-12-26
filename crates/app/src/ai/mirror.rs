@@ -161,6 +161,12 @@ pub enum Cmd {
     SetBot {
         id: String,
     },
+    ChooseBotAgain {
+        id: String,
+    },
+    Carry {
+        carried: Carried,
+    },
     SetBotChoice {
         id: String,
         choice: Choice,
@@ -981,6 +987,8 @@ impl ipc::Shared for Session {
             Cmd::SetArrange { on } => self.set_arrange(on, cx),
             Cmd::SetAutoRun { on } => self.set_auto_run(on, cx),
             Cmd::SetBot { id } => self.set_bot(&id, cx),
+            Cmd::ChooseBotAgain { id } => self.choose_bot_again(&id, cx),
+            Cmd::Carry { carried } => self.carry(carried, cx),
             Cmd::SetBotChoice { id, choice } => self.set_bot_choice(&id, choice, cx),
             Cmd::SetBrowserLinks { on } => self.set_browser_links(on, cx),
             Cmd::SetChatsShown { shown } => self.set_chats_shown(shown, cx),
