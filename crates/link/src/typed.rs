@@ -1,5 +1,6 @@
 use super::Key;
 use anyhow::{ensure, Result};
+use malakt_words::say;
 use sha2::{Digest, Sha256};
 
 const LETTERS: &[u8; 29] = b"0123456789ACDEFGHJKMNPQRTVWXY";
@@ -12,7 +13,7 @@ pub fn fresh() -> Result<String> {
     while text.len() < LENGTH {
         let mut bytes = [0; 32];
         getrandom::fill(&mut bytes)
-            .map_err(|_| anyhow::anyhow!("登録のコードを作れませんでした"))?;
+            .map_err(|_| anyhow::anyhow!(say!("登録のコードを作れませんでした")))?;
         let even = bytes
             .iter()
             .map(|byte| usize::from(*byte))
@@ -51,7 +52,10 @@ pub fn spaced(text: &str) -> String {
 pub fn read(text: &str) -> Result<String> {
     let all = letters(text);
     let known = all.bytes().all(|byte| LETTERS.contains(&byte));
-    ensure!(known && all.len() == LENGTH, "コードは英数字 16 桁です");
+    ensure!(
+        known && all.len() == LENGTH,
+        say!("コードは英数字 16 桁です")
+    );
     Ok(all)
 }
 

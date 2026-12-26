@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -87,7 +88,7 @@ impl Chat {
         let (failed, text) = match (&self.state, said) {
             (State::Failed(why), _) => (true, why.as_str()),
             (_, Some(said)) => (false, said),
-            (_, None) => (true, "返事が空でした"),
+            (_, None) => (true, say!("返事が空でした")),
         };
         let excerpt = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let kind = job.routine.as_ref().map_or("check_in", |_| "routine");
@@ -159,7 +160,7 @@ impl Chat {
     pub fn left_by_app(&mut self) {
         if self.far.take().is_some() {
             self.writing.clear();
-            self.state = State::Failed("アプリが閉じたので、返事が途中で終わりました".into());
+            self.state = State::Failed(say!("アプリが閉じたので、返事が途中で終わりました").into());
         }
     }
 
@@ -368,12 +369,12 @@ impl Host for Mind {
         store.put_folder_skills(folders::read(&self.homes));
         let bots = store.ai_bots().map_err(core)?;
         let bot = bots.into_iter().find(|bot| bot.id == start.bot);
-        let bot = bot.ok_or("bot が見つかりません")?;
+        let bot = bot.ok_or(say!("bot が見つかりません"))?;
         let seat = Seat::of_chat(&store, &bot.id, &chat.unwrap_or_default());
         if only_in_app(seat.provider) {
-            return Err(format!(
-                "{} は、アプリを開いている間に使えます",
-                seat.provider.label()
+            return Err(say!(
+                "{service} は、アプリを開いている間に使えます",
+                service = seat.provider.label()
             ));
         }
         let paid = (seat.provider, seat.model.clone());
@@ -408,7 +409,7 @@ impl Host for Mind {
     }
 
     fn coordinator(&self, _: &str, _: &str) -> Result<Coordinator, String> {
-        Err("ターミナル版は並列の会話を始めません".into())
+        Err(say!("ターミナル版は並列の会話を始めません").into())
     }
 
     fn splits(&self, _: &str, _: &str) -> bool {

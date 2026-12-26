@@ -1,3 +1,4 @@
+use malakt_words::{mark, say};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
@@ -152,13 +153,13 @@ pub struct Tab {
 const AUTO_LOCK: &str = "lock.auto_minutes";
 pub const OWN_SETTINGS: usize = 2;
 pub const SETTINGS: [(&str, &str); 7] = [
-    ("tui.dots", "ドット絵"),
-    (head::SETTING, "プレフィックスキー"),
-    ("panes.keys", "ペインのキー"),
-    (AUTO_LOCK, "自動でロック"),
-    ("ai.provider", "AI のサービス"),
-    ("ai.model", "モデル"),
-    ("ai.local.url", "ローカル AI の URL"),
+    ("tui.dots", mark!("ドット絵")),
+    (head::SETTING, mark!("プレフィックスキー")),
+    ("panes.keys", mark!("ペインのキー")),
+    (AUTO_LOCK, mark!("自動でロック")),
+    ("ai.provider", mark!("AI のサービス")),
+    ("ai.model", mark!("モデル")),
+    ("ai.local.url", mark!("ローカル AI の URL")),
 ];
 
 pub struct App {
@@ -281,7 +282,7 @@ impl App {
         for chat in self.chats.values_mut() {
             if chat.waiting && !chat.busy() && !self.app_open {
                 if let Err(error) = chat.save(&mut self.store, &self.db) {
-                    self.notice = Some(format!("会話を保存できませんでした。{error}"));
+                    self.notice = Some(say!("会話を保存できませんでした。{error}", error));
                 }
             }
         }
@@ -383,20 +384,20 @@ impl App {
     fn saved(&mut self, done: Result<(), String>) {
         self.note(Ok(()));
         if let Err(error) = done {
-            self.notice = Some(format!("会話を保存できませんでした。{error}"));
+            self.notice = Some(say!("会話を保存できませんでした。{error}", error));
         }
     }
 
     pub fn choices(&self, query: &str) -> Vec<(String, String, Go)> {
         let mut out = vec![
             (
-                "タスク".to_owned(),
-                "すべてのタスク".to_owned(),
+                say!("タスク").to_owned(),
+                say!("すべてのタスク").to_owned(),
                 Go::Tasks(Place::All),
             ),
             (
-                "タスク".to_owned(),
-                "未所属".to_owned(),
+                say!("タスク").to_owned(),
+                say!("未所属").to_owned(),
                 Go::Tasks(Place::Unfiled),
             ),
         ];
@@ -404,7 +405,7 @@ impl App {
         for w in &self.workspaces {
             let path = paths.get(w.id.as_str()).cloned().unwrap_or(w.name.clone());
             out.push((
-                "タスク".into(),
+                say!("タスク").into(),
                 path,
                 Go::Tasks(Place::Workspace(w.id.clone())),
             ));
@@ -413,20 +414,24 @@ impl App {
             out.push(("bot".into(), bot.name.clone(), Go::Bot(bot.id.clone())));
         }
         for (name, url) in [
-            ("ポモドーロ", "malakt-mahoz://pomodoro"),
-            ("タイマー", "malakt-mahoz://timer"),
+            (say!("ポモドーロ"), "malakt-mahoz://pomodoro"),
+            (say!("タイマー"), "malakt-mahoz://timer"),
         ] {
-            out.push(("アプリ".into(), name.into(), Go::Outside(url)));
+            out.push((say!("アプリ").into(), name.into(), Go::Outside(url)));
         }
         for (id, tab) in &self.shells {
             out.push((
-                "ターミナル".into(),
+                say!("ターミナル").into(),
                 format!("{} {id}", tab.name),
                 Go::Shell(*id),
             ));
         }
-        out.push(("ターミナル".into(), "新しいターミナル".into(), Go::NewShell));
-        out.push(("設定".into(), "設定".into(), Go::Settings));
+        out.push((
+            say!("ターミナル").into(),
+            say!("新しいターミナル").into(),
+            Go::NewShell,
+        ));
+        out.push((say!("設定").into(), say!("設定").into(), Go::Settings));
         let query = query.to_lowercase();
         out.retain(|(kind, name, _)| format!("{kind} {name}").to_lowercase().contains(&query));
         out
@@ -493,7 +498,7 @@ impl App {
             Go::NewShell => match self.new_shell() {
                 Ok(id) => Pane::Shell(id),
                 Err(error) => {
-                    self.notice = Some(format!("ターミナルを開けませんでした。{error}"));
+                    self.notice = Some(say!("ターミナルを開けませんでした。{error}", error));
                     return;
                 }
             },
@@ -505,7 +510,7 @@ impl App {
     fn new_shell(&mut self) -> std::io::Result<u32> {
         let profiles = malakt_term::profile::detect();
         let profile = malakt_term::profile::pick(&profiles, None)
-            .ok_or_else(|| std::io::Error::other("シェルがありません"))?;
+            .ok_or_else(|| std::io::Error::other(say!("シェルがありません")))?;
         let options = malakt_term::Options::of(profile, dirs::home_dir());
         let out = self.out.clone();
         let terminal = Terminal::spawn(&options, move |_| {
@@ -563,7 +568,7 @@ impl App {
             Action::Even => self.layout.even_all(),
             Action::Help => self.help = true,
             Action::Presets | Action::PopOut => {
-                self.notice = Some("ターミナル版にはありません".into());
+                self.notice = Some(say!("ターミナル版にはありません").into());
             }
         }
     }
@@ -578,7 +583,7 @@ impl App {
         let closed = match home::while_app_closed(&self.db) {
             Ok(closed) => closed,
             Err(error) => {
-                self.notice = Some(format!("送れませんでした。{error}"));
+                self.notice = Some(say!("送れませんでした。{error}", error));
                 return Some(text);
             }
         };
@@ -594,12 +599,12 @@ impl App {
         if !chat.busy() {
             chat.writing.clear();
             if let Err(error) = chat.reread(&self.store) {
-                self.notice = Some(format!("会話を読めませんでした。{error}"));
+                self.notice = Some(say!("会話を読めませんでした。{error}", error));
                 return Some(text);
             }
         }
         if let Err(error) = self.minds.say(id, chat, &text) {
-            self.notice = Some(format!("送れませんでした。{error}"));
+            self.notice = Some(say!("送れませんでした。{error}", error));
             return Some(text);
         }
         None
@@ -702,7 +707,7 @@ impl App {
         self.desk = None;
         let sent = std::mem::take(&mut self.sent);
         if !sent.is_empty() {
-            self.notice = Some("アプリにつなげませんでした。もう一度送ってください".into());
+            self.notice = Some(say!("アプリにつなげませんでした。もう一度送ってください").into());
         }
         for (id, text) in sent.into_values() {
             self.give_back(&id, &text);
@@ -1061,14 +1066,14 @@ impl App {
 
     pub fn setting(&self, key: &str, editing: Option<&str>) -> String {
         match key {
-            head::SETTING if self.choosing_head => "キーを押す".into(),
+            head::SETTING if self.choosing_head => say!("キーを押す").into(),
             head::SETTING => self.head.label(),
             "panes.keys" => self.keys.label().to_owned(),
-            "tui.dots" => self.grain.map_or("なし", Grain::label).to_owned(),
+            "tui.dots" => self.grain.map_or(say!("なし"), Grain::label).to_owned(),
             AUTO_LOCK => match self.auto_lock {
-                _ if !self.lockable => "ロックなし".into(),
-                Some(minutes) => format!("{minutes} 分後"),
-                None => "しない".into(),
+                _ if !self.lockable => say!("ロックなし").into(),
+                Some(minutes) => say!("{minutes} 分後", minutes),
+                None => say!("しない").into(),
             },
             "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,

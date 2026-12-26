@@ -1,3 +1,5 @@
+use malakt_words::say;
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -22,9 +24,9 @@ pub enum Failure {
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unavailable => f.write_str("この端末にはパスキーがありません"),
-            Self::Denied => f.write_str("パスキーで確認できませんでした"),
-            Self::Os(detail) => write!(f, "パスキーのエラー: {detail}"),
+            Self::Unavailable => f.write_str(say!("この端末にはパスキーがありません")),
+            Self::Denied => f.write_str(say!("パスキーで確認できませんでした")),
+            Self::Os(detail) => f.write_str(&say!("パスキーのエラー: {detail}", detail)),
         }
     }
 }

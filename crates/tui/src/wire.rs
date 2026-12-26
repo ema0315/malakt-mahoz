@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -79,7 +80,7 @@ pub fn next_shown(stream: &mut impl Read) -> std::io::Result<Shown> {
 fn verify() -> Sent {
     let request = malakt_passkey::Request {
         app: "Malakt Mahoz".into(),
-        action: "ロックを解除".into(),
+        action: say!("ロックを解除").into(),
         window: malakt_passkey::front_window(),
     };
     match malakt_passkey::verify(&request) {
@@ -171,11 +172,11 @@ fn start(db: &Path) -> Result<(TcpStream, Door), String> {
         }
     }
     let log = std::fs::read_to_string(db.with_extension("tui.log")).unwrap_or_default();
-    Err(format!("本体を起動できませんでした。{}", log.trim()))
+    Err(say!("本体を起動できませんでした。{log}", log = log.trim()))
 }
 
 pub fn stop(db: &Path) -> Result<(), String> {
-    let (mut stream, Door { token, .. }) = connect(db).ok_or("本体は動いていません")?;
+    let (mut stream, Door { token, .. }) = connect(db).ok_or(say!("本体は動いていません"))?;
     door::say(&mut stream, &Sent::Stop { token }).map_err(|e| e.to_string())
 }
 
@@ -262,7 +263,9 @@ pub fn attach(db: &Path) -> Result<(), String> {
         None => start(db)?,
     };
     if door.protocol != PROTOCOL {
-        return Err("前の版が裏で動いています。malakt stop で終えてから開いてください".into());
+        return Err(
+            say!("前の版が裏で動いています。malakt stop で終えてから開いてください").into(),
+        );
     }
     let (cols, rows) = terminal::size().map_err(text)?;
     let screen = Screen::enter().map_err(text)?;

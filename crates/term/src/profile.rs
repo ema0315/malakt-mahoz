@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -82,7 +83,12 @@ pub fn windows_profiles(distros: &[String], has: impl Fn(&str) -> bool) -> Vec<P
             &["-NoLogo"],
         ));
     }
-    out.push(Profile::shell("cmd", "コマンドプロンプト", "cmd.exe", &[]));
+    out.push(Profile::shell(
+        "cmd",
+        say!("コマンドプロンプト"),
+        "cmd.exe",
+        &[],
+    ));
     out
 }
 

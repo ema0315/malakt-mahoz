@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::fmt;
 
 #[cfg(target_os = "linux")]
@@ -19,11 +20,11 @@ pub enum Command {
 impl Command {
     pub fn label(self) -> &'static str {
         match self {
-            Command::Play => "再生",
-            Command::Pause => "一時停止",
-            Command::Toggle => "再生 / 一時停止",
-            Command::Next => "次の曲",
-            Command::Previous => "前の曲",
+            Command::Play => say!("再生"),
+            Command::Pause => say!("一時停止"),
+            Command::Toggle => say!("再生 / 一時停止"),
+            Command::Next => say!("次の曲"),
+            Command::Previous => say!("前の曲"),
         }
     }
 }
@@ -38,9 +39,13 @@ pub enum Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Failure::NoPlayer => f.write_str("操作できる再生中のメディアがありません"),
-            Failure::Unsupported => f.write_str("この OS では再生中のメディアを操作できません"),
-            Failure::Os(text) => write!(f, "OS がメディアの操作を断りました: {text}"),
+            Failure::NoPlayer => f.write_str(say!("操作できる再生中のメディアがありません")),
+            Failure::Unsupported => {
+                f.write_str(say!("この OS では再生中のメディアを操作できません"))
+            }
+            Failure::Os(text) => {
+                f.write_str(&say!("OS がメディアの操作を断りました: {text}", text))
+            }
         }
     }
 }

@@ -11,6 +11,7 @@ pub use channel::UNKNOWN;
 pub use code::Code;
 pub use code::HEAD;
 pub use guest::{join, join_typed, Guest, Join, Joined, Said};
+use malakt_words::{mark, say};
 
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -22,8 +23,8 @@ pub const SILENCE: Duration = Duration::from_secs(40);
 pub const APPROVAL: Duration = Duration::from_secs(180);
 const SHAKE: Duration = Duration::from_secs(10);
 const WRITE: Duration = Duration::from_secs(20);
-pub const NEEDS_LOCK: &str = "スマホのアプリのロックをオンにする必要があります";
-pub const PC_NEEDS_LOCK: &str = "PC のアプリのロックをオンにする必要があります";
+pub const NEEDS_LOCK: &str = mark!("スマホのアプリのロックをオンにする必要があります");
+pub const PC_NEEDS_LOCK: &str = mark!("PC のアプリのロックをオンにする必要があります");
 const TEXT: usize = 32 * 1024 * 1024;
 
 pub type Key = [u8; 32];
@@ -48,7 +49,7 @@ impl Keys {
         let bytes = bytes
             .as_deref()
             .and_then(|bytes| bytes.split_at_checked(32))
-            .context("接続の鍵を読めません")?;
+            .context(say!("接続の鍵を読めません"))?;
         Ok(Self {
             secret: key(bytes.0)?,
             public: key(bytes.1)?,
@@ -61,7 +62,7 @@ impl Keys {
 }
 
 pub fn key(bytes: &[u8]) -> Result<Key> {
-    bytes.try_into().ok().context("接続の鍵を読めません")
+    bytes.try_into().ok().context(say!("接続の鍵を読めません"))
 }
 
 pub fn key_text(key: &Key) -> String {
@@ -72,7 +73,7 @@ pub fn key_of(text: &str) -> Result<Key> {
     key(&URL_SAFE_NO_PAD
         .decode(text)
         .ok()
-        .context("接続の鍵を読めません")?)
+        .context(say!("接続の鍵を読めません"))?)
 }
 
 pub fn tailnet(ip: IpAddr) -> bool {
