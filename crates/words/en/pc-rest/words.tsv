@@ -279,7 +279,7 @@ WSL の中で動いていたプロセスが止まり切る前にアプリを閉�
 11/30、明日、金曜	11/30, tomorrow, Friday
 18:30、18時	18:30, 6pm
 1日3時間、90分、1.5h	1d 3h, 90m, 1.5h
-ラベルを追加して Enter	Add a label and press Enter
+ラベルを追加して Enter	New label + Enter
 例: -7（7 日前）	e.g. -7 (7 days before)
 HH:MM（空なら日付だけ）	HH:MM (empty for date only)
 「、」で区切って入力	Separate with commas

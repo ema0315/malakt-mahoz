@@ -16,7 +16,7 @@ pub fn title(kind: &str, tasks: &[&str]) -> String {
     };
     match tasks {
         [] => label.to_owned(),
-        tasks => format!("{label}: {}", tasks.join("、")),
+        tasks => format!("{label}: {}", tasks.join(say!("、"))),
     }
 }
 

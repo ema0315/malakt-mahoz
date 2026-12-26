@@ -833,7 +833,7 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
             return match ask["command"].as_str() {
                 Some("join" | "joined" | "typing" | "cancel") => at_home(path, input),
                 _ => command(far, &ask),
-            }
+            };
         }
         "plugin" if ask["command"] == "module_path" => return at_home(path, input),
         "ask" => return say(path, far, &ask),
@@ -960,7 +960,7 @@ fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
     ask["do"] = json!("mind");
     let mut said = live.long(in_my_language(ask), LONG)?;
     if let Some(why) = said["fault"].as_str().filter(|why| !why.is_empty()) {
-        said["fault"] = json!(format!("PC「{}」: {why}", far.pc.name));
+        said["fault"] = json!(say!("PC「{name}」: {why}", name = far.pc.name, why));
     }
     if said["rows"].is_object() {
         said["rows"] = whose::seated(&said["rows"], &place);

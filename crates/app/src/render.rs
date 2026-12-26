@@ -5994,7 +5994,13 @@ impl MainView {
                         gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
                     }
                 })
-                .child(roles.iter().map(Raci::code).collect::<Vec<_>>().join("・"))
+                .child(
+                    roles
+                        .iter()
+                        .map(Raci::code)
+                        .collect::<Vec<_>>()
+                        .join(say!("・"; "list")),
+                )
                 .test_support();
             list = list.child(
                 row()
@@ -8607,7 +8613,7 @@ impl MainView {
         };
         let (title, width, over) = match self.sub_shown().map(|(sub, _)| sub) {
             None | Some(SubModal::Skills | SubModal::Routines | SubModal::Schedules) => {
-                return sized("dialog", body, cx)
+                return sized("dialog", body, cx);
             }
             Some(SubModal::AppIcon) => (say!("アイコン"), px(520.), self.app_icon_picker(cx)),
             Some(SubModal::Font) => (say!("フォント"), px(440.), self.font_picker(false, cx)),

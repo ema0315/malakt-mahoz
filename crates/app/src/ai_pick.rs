@@ -542,7 +542,14 @@ impl AiPicker {
         let tip: Option<SharedString> = match (tip, abilities.is_empty()) {
             (Some(tip), false) => {
                 let names: Vec<&str> = abilities.iter().map(|(_, name)| *name).collect();
-                Some(format!("{tip}（{}）", names.join("・")).into())
+                Some(
+                    say!(
+                        "{tip}（{names}）",
+                        tip,
+                        names = names.join(say!("・"; "list"))
+                    )
+                    .into(),
+                )
             }
             (tip, _) => tip,
         };

@@ -67,7 +67,9 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
     let Call { name, args, .. } = call;
     let nobody = run.automatic || run.instructed;
     if run.read_only && !reads(name) && call.plugin_reads != Some(true) {
-        return Verdict::Refuse(say!("毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください"));
+        return Verdict::Refuse(say!(
+            "毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください"
+        ));
     }
     if run.automatic && !run.instructed && api::tool(Group::App, name).is_some() {
         return Verdict::Refuse(say!(
@@ -75,7 +77,9 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
         ));
     }
     if call.borrows && (nobody || call.relayed) {
-        return Verdict::Refuse(say!("ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください"));
+        return Verdict::Refuse(say!(
+            "ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください"
+        ));
     }
     let asks = (asks(name, args) && call.plugin_reads != Some(true))
         || call.borrows
@@ -125,8 +129,14 @@ fn question_built_in(store: &Store, name: &str, args: &Value, shell: &str) -> St
         "delete_workspace" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
             match store.workspace(id) {
-                Ok(w) => say!("ワークスペース「{name}」を、サブワークスペースとタスクごと削除します。元に戻せません。", name = w.name),
-                Err(_) => say!("ワークスペース（ID: {id}）を削除します。元に戻せません。", id),
+                Ok(w) => say!(
+                    "ワークスペース「{name}」を、サブワークスペースとタスクごと削除します。元に戻せません。",
+                    name = w.name
+                ),
+                Err(_) => say!(
+                    "ワークスペース（ID: {id}）を削除します。元に戻せません。",
+                    id
+                ),
             }
         }
         "delete_person" => {
@@ -165,8 +175,14 @@ fn question_built_in(store: &Store, name: &str, args: &Value, shell: &str) -> St
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             match store.task(id) {
-                Ok(t) => say!("タスク「{title}」の、使われていない完了チケットをすべて取り消します。元に戻せません。", title = t.title),
-                Err(_) => say!("タスク（ID: {id}）の完了チケットを取り消します。元に戻せません。", id),
+                Ok(t) => say!(
+                    "タスク「{title}」の、使われていない完了チケットをすべて取り消します。元に戻せません。",
+                    title = t.title
+                ),
+                Err(_) => say!(
+                    "タスク（ID: {id}）の完了チケットを取り消します。元に戻せません。",
+                    id
+                ),
             }
         }
         RUN_SHELL => {
@@ -208,7 +224,11 @@ fn question_built_in(store: &Store, name: &str, args: &Value, shell: &str) -> St
                     shell
                 );
                 for job in &jobs {
-                    lines.push_str(&format!("\n・{}（{}）", job.title, job.cli.label()));
+                    lines.push_str(&say!(
+                        "\n・{title}（{cli}）",
+                        title = job.title,
+                        cli = job.cli.label()
+                    ));
                 }
                 let new = jobs.iter().filter(|j| j.task_id.is_none()).count();
                 if new > 0 {
