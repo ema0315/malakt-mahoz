@@ -34,6 +34,7 @@ enum Glide {
     private var stood: CGFloat = 0
     private var rest: Task<Void, Never>?
     private(set) var lifts = 0
+    private var climbs = 0
     private(set) var touches = 0
     private var link: CADisplayLink?
     private var ticked: CFTimeInterval = 0
@@ -165,11 +166,14 @@ enum Glide {
             return put(page, before)
         }
         if !moving, page.contentSize.height == high, page.contentOffset.y < before - 1, left(page) > s(6) {
-            lifts += 1
-            snapped = false
+            climbs = Date().timeIntervalSince(lifted) < 0.1 ? climbs + 1 : 1
             lifted = Date()
-            if left(page) > rem(8) { pinned = false }
-            halt()
+            if climbs > 2 {
+                lifts += 1
+                snapped = false
+                if left(page) > rem(8) { pinned = false }
+                halt()
+            }
         }
         last = page.contentOffset
         high = page.contentSize.height
@@ -222,6 +226,7 @@ enum Glide {
         switch pan.state {
         case .began:
             touches += 1
+            lifts += 1
             pinned = false
             snapped = false
             fromEnd = gliding || left(page) <= s(6)
