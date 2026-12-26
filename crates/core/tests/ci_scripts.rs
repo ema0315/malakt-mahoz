@@ -693,17 +693,11 @@ esac"#,
     }
 
     fn stacks(&self) -> Vec<String> {
-        self.git(
-            "origin",
-            &[
-                "for-each-ref",
-                "--format=%(refname:short)",
-                "refs/heads/stack*",
-            ],
-        )
-        .lines()
-        .map(str::to_owned)
-        .collect()
+        let refs = std::fs::read_dir(self.root.path().join("origin/refs/heads")).unwrap();
+        let names = refs.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        let mut stacks: Vec<_> = names.filter(|name| name.starts_with("stack")).collect();
+        stacks.sort();
+        stacks
     }
 
     fn started_by_landing(&self) -> Vec<String> {
