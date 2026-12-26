@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
-use malakt_update::{check, latest, stage, staged, Error, Source};
+use malakt_update::{check, latest, look, prepare, stage, staged, Error, Looked, Source};
 use sha2::{Digest, Sha256};
 
 const LINUX: &str = "malakt-mahoz-v0.2.0-linux-x86_64.tar.gz";
@@ -216,6 +216,31 @@ fn the_same_or_an_older_release_is_ignored() {
     assert_eq!(latest(&source, "0.2.0", "linux-x86_64"), Ok(None));
     assert_eq!(latest(&source, "0.3.0", "linux-x86_64"), Ok(None));
     assert_eq!(latest(&source, "0.1.0", "macos-aarch64"), Ok(None));
+}
+
+#[test]
+fn looking_tells_why_there_is_nothing_to_install() {
+    let source = release_server("0.2.0", LINUX, linux_archive(), None);
+    let found = |current, platform| look(&source, current, platform).unwrap();
+    assert!(matches!(found("0.1.0", "linux-x86_64"), Looked::Newer(_)));
+    assert_eq!(found("0.2.0", "linux-x86_64"), Looked::Newest);
+    let missing = Looked::NoFile("0.2.0".into());
+    assert_eq!(found("0.1.0", "macos-aarch64"), missing);
+}
+
+#[test]
+fn an_older_version_already_downloaded_is_replaced_by_the_release() {
+    let source = release_server("0.2.0", LINUX, linux_archive(), None);
+    let release = latest(&source, "0.1.0", "linux-x86_64").unwrap().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("update");
+    let ready = r#"{"version":"0.1.5","payload":"malakt-mahoz"}"#;
+    std::fs::create_dir_all(dir.join("payload")).unwrap();
+    std::fs::write(dir.join("payload/malakt-mahoz"), "x7pq").unwrap();
+    std::fs::write(dir.join("ready.json"), ready).unwrap();
+    let got = prepare(&release, "0.1.0", &dir).unwrap().unwrap();
+    assert_eq!(got.version, "0.2.0");
+    assert_eq!(std::fs::read(got.payload).unwrap(), b"new binary");
 }
 
 #[test]

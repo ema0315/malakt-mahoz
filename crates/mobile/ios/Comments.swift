@@ -146,9 +146,9 @@ private struct Told: View {
 
     var body: some View {
         let _ = look
-        let font = Look.face(rem(Size.SM))
-        let gap = max(0, rem(Size.SM) * 1.618 - font.lineHeight)
-        let first = Text(verbatim: lead).font(Font(Look.face(rem(Size.SM), bold: true) as CTFont)).foregroundColor(C.foreground)
+        let font = Look.face(letters(Size.SM))
+        let gap = max(0, letters(Size.SM) * 1.618 - font.lineHeight)
+        let first = Text(verbatim: lead).font(Font(Look.face(letters(Size.SM), bold: true) as CTFont)).foregroundColor(C.foreground)
         let rest = Text(verbatim: text).font(Font(font as CTFont)).foregroundColor(C.mutedText)
         (first + rest)
             .lineSpacing(gap)
@@ -285,7 +285,8 @@ struct Bubble: View {
 
     private var head: some View {
         let who = row.obj("who")
-        return HStack(spacing: s(2)) {
+        let flow = Look.big ? AnyLayout(Wrap(gap: s(2), gapY: 0)) : AnyLayout(HStackLayout(spacing: s(2)))
+        return flow {
             if !mine {
                 Txt(who.text("name"), lines: 1)
                 if who.flag("main") { MainStar() }

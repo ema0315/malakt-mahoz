@@ -13,19 +13,24 @@ PC を確認できません	Couldn't verify the PC
 Tailscale に接続していません	Not connected to Tailscale
 Wi-Fi か有線のネットワークに接続していません	Not connected to a Wi-Fi or wired network
 bot が見つかりません	Bot not found
+v{version} にこの OS 用のファイルがありません	v{version} has no file for this OS
+v{version} に更新しました	Updated to v{version}
 v{version} に更新できませんでした。{why}	Couldn't update to v{version}. {why}
-v{version} に更新できませんでした。新しい版を置いた場所（{dir}）を使えませんでした: {e}	Couldn't update to v{version}. Couldn't use the folder with the new version ({dir}): {e}
+v{version} に更新できませんでした。新しいバージョンを置いた場所（{dir}）を使えませんでした: {e}	Couldn't update to v{version}. Couldn't use the folder with the new version ({dir}): {e}
 v{version} の {file} が {sums} と合いません。更新を取りやめました。	{file} for v{version} doesn't match {sums}. The update was canceled.
 v{version} の {file} にアプリが入っていません。	{file} for v{version} doesn't contain the app.
 v{version} の {file} を取り出せませんでした: {e}	Couldn't extract {file} for v{version}: {e}
 v{version} の {sums} に {file} のハッシュがありません。	{sums} for v{version} has no hash for {file}.
+v{version} はこの OS のバージョンでは動きません。OS を更新してください	v{version} doesn't run on this version of the OS. Update the OS
+v{version} は最新です	v{version} is the latest version
+v{version} をダウンロードしています	Downloading v{version}
 v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't prepare v{version} for installation. {what}: {e}
 {minutes} 分後	After {minutes} min
-{path} が見つかりません	{path} doesn't exist
-{path} に新しい版を置けませんでした	Couldn't put the new version at {path}
+{path} がないため更新できません。アプリをインストールし直してください	Can't update because {path} is missing. Install the app again
+{path} に新しいバージョンを置けませんでした	Couldn't put the new version at {path}
 {path} の置き場がありません	{path} has no parent folder
-{path} の隣に新しい版を置けませんでした	Couldn't put the new version next to {path}
-{path} の隣の前の版を消せませんでした	Couldn't delete the previous version next to {path}
+{path} の隣に新しいバージョンを置けませんでした	Couldn't put the new version next to {path}
+{path} の隣の前のバージョンを消せませんでした	Couldn't delete the previous version next to {path}
 {path} の隣の古い一時ファイルを消せませんでした	Couldn't delete the old temporary file next to {path}
 {path} を退けられませんでした	Couldn't move {path} aside
 {place} に目印を書けませんでした	Couldn't write the marker in {place}
@@ -41,6 +46,7 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 {url} の返事を読めませんでした: {e}	Couldn't read the reply from {url}: {e}
 {url} を最後まで読めませんでした: {e}	Couldn't finish reading {url}: {e}
 この OS では再生中のメディアを操作できません	This OS doesn't support controlling media playback
+この OS では更新できません	Can't update on this OS
 この PC に登録されていません。登録し直してください	Not registered with this PC. Register again
 このコードの PC が見つかりません。コードと、PC とスマホのネットワークを確認してください	No PC found for this code. Check the code, and the network on both the PC and the phone
 このコードは使い終わっています	This code has already been used
@@ -48,17 +54,21 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 この端末にはパスキーがありません。アプリで解除してください	This device has no passkey. Unlock in the app
 ふつう	Standard
 アプリで開けませんでした。{e}	Couldn't open in the app. {e}
+アプリを開いている間は更新できません。アプリを閉じてから、もう一度実行してください	Can't update while the app is open. Close the app, then try again
 キー@help	Keys
 コマンドプロンプト	Command Prompt
 コードが途中で切れています	The code is cut off
 コードは英数字 16 桁です	The code is 16 letters and digits
 コードを読めません	Couldn't read the code
+ソースからビルドした malakt は更新できません	Can't update a malakt built from source
 タブ	Tab
 ターミナルを開けませんでした。{error}	Couldn't open the terminal. {error}
 ターミナル版	Terminal version
 ターミナル版が閉じました	The terminal version closed
 データの長さが一致しません	The data length doesn't match
 ドット絵	Pixel art
+バックグラウンドでシェルか bot が動いています。malakt stop で終了してから、もう一度実行してください	Shells or bots are running in the background. Run malakt stop, then try again
+バックグラウンドのプロセスを終了できませんでした	Couldn't end the background process
 パスキーで確認できませんでした	Couldn't verify with the passkey
 パスキーのエラー: {detail}	Passkey error: {detail}
 パスキーを確認中	Checking passkey
@@ -71,17 +81,18 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 ロックなし	No lock
 ローカル AI の URL	Local AI URL
 ローカルネットワークのアドレスを指定してください	Enter an address on the local network
-ワークスペース「{name}」が見つかりません	Workspace "{name}" doesn't exist
 一覧@keys	Keys
 中身を変える	Change content
 中身を選ぶ	Choose content
 会話を保存できませんでした。{error}	Couldn't save the chat. {error}
 何かキーを押すとパスキーで解除	Press any key to unlock with passkey
+公開されているバージョンがありません	No version has been released yet
 再生 / 一時停止	Play / pause
 再生中のアプリが「{command}」を受け付けませんでした	The app that's playing didn't accept "{command}"
 再生中の曲の問い合わせに答えがありません	No reply when asking for the current track
+別の更新が進んでいます。終わってから、もう一度実行してください	Another update is in progress. Try again when it finishes
+前のバージョンのシェルと bot がバックグラウンドで動いています。終了して新しいバージョンを開きますか？	Shells and bots of the previous version are running in the background. End them and open the new version?
 前のリンク	Previous link
-前の版が裏で動いています。malakt stop で終えてから開いてください	An older version is running in the background. Run malakt stop, then open it again
 参照	Reference
 受信データが 64 MiB を超えます	The received data is over 64 MiB
 同じネットワークのアドレスではありません	The address isn't on the same network
@@ -95,9 +106,10 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 接続の鍵を読めません	Couldn't read the connection key
 接続を確認できません	Couldn't verify the connection
 操作できる再生中のメディアがありません	No media playback to control
-新しい版を {path} に保存できませんでした: {e}	Couldn't save the new version to {path}: {e}
-新しい版を置く場所（{dir}）を使えませんでした: {e}	Couldn't use the folder for the new version ({dir}): {e}
+新しいバージョンを {path} に保存できませんでした: {e}	Couldn't save the new version to {path}: {e}
+新しいバージョンを置く場所（{dir}）を使えませんでした: {e}	Couldn't use the folder for the new version ({dir}): {e}
 時間切れです。接続し直してください	Timed out. Connect again
+更新すると、バックグラウンドのシェルと bot の返事が終了します。v{version} に更新しますか？	Updating ends the shells and bot replies in the background. Update to v{version}?
 検索: {query}	Search: {query}
 画面を閉じる	Close screen
 登録していないスマホです	This phone isn't registered
@@ -114,6 +126,8 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 中身を変える@keys	Change
 拡大@pane	Zoom
 画面を閉じる@keys	Detach
+{path} が見つかりません	{path} doesn't exist
+ワークスペース「{name}」が見つかりません	Workspace "{name}" doesn't exist
 タスク名を入力してください	Enter a task name
 ターミナル版を起動できませんでした。{log}	Couldn't start the terminal version. {log}
 ターミナル版は起動していません	The terminal version isn't running
@@ -134,4 +148,4 @@ Ctrl か Alt と文字キーの組み合わせにしてください	Use Ctrl or 
 スクロール	Scroll
 アプリと共通	Shared with the app
 {name} の AI	AI for {name}
-使い方:\n  malakt                                            画面を開く\n  malakt add <タスク名> [--workspace <名前か ID>]   タスクを追加\n  malakt prefix [<キー>]                            プレフィックスキーを表示・変更（例: ctrl+g）\n  malakt stop                                       画面を閉じ、bot とシェルも終了\n\n  --profile <ID>                                    プロファイルを指定\n	Usage:\n  malakt                                              Open the screen\n  malakt add <task name> [--workspace <name or ID>]   Add a task\n  malakt prefix [<key>]                               Show or change the prefix key (example: ctrl+g)\n  malakt stop                                         Close the screen and end bots and shells\n\n  --profile <ID>                                      Choose a profile\n
+使い方:\n  malakt                                            画面を開く\n  malakt add <タスク名> [--workspace <名前か ID>]   タスクを追加\n  malakt prefix [<キー>]                            プレフィックスキーを表示・変更（例: ctrl+g）\n  malakt stop                                       画面を閉じ、bot とシェルも終了\n  malakt update                                     最新のバージョンに更新\n\n  --profile <ID>                                    プロファイルを指定\n	Usage:\n  malakt                                              Open the screen\n  malakt add <task name> [--workspace <name or ID>]   Add a task\n  malakt prefix [<key>]                               Show or change the prefix key (example: ctrl+g)\n  malakt stop                                         Close the screen and end bots and shells\n  malakt update                                       Update to the latest version\n\n  --profile <ID>                                      Choose a profile\n

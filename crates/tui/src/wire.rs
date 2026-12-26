@@ -1,5 +1,5 @@
 use malakt_words::say;
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -22,6 +22,9 @@ pub enum Sent {
     Stop {
         token: String,
     },
+    Busy {
+        token: String,
+    },
     Input(event::Event),
     Unlocked,
     Refused(Refusal),
@@ -34,6 +37,7 @@ pub enum Refusal {
 }
 
 const PROTOCOL: u32 = 2;
+const ANSWER_WAIT: Duration = Duration::from_secs(3);
 const DRAW: u8 = 0;
 const VERIFY: u8 = 1;
 
@@ -184,6 +188,45 @@ pub fn stop(db: &Path) -> Result<(), String> {
     door::say(&mut stream, &Sent::Stop { token }).map_err(|e| e.to_string())
 }
 
+pub fn quiet(db: &Path) -> bool {
+    let Some((mut stream, Door { token, .. })) = connect(db) else {
+        return true;
+    };
+    let asked = stream
+        .set_read_timeout(Some(ANSWER_WAIT))
+        .and_then(|()| door::say(&mut stream, &Sent::Busy { token }));
+    asked.is_ok() && door::hear::<bool>(stream).next() == Some(false)
+}
+
+pub fn end(db: &Path) -> Result<(), String> {
+    if connect(db).is_none() {
+        return Ok(());
+    }
+    stop(db)?;
+    for _ in 0..100 {
+        if connect(db).is_none() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err(say!("バックグラウンドのプロセスを終了できませんでした").into())
+}
+
+pub fn agreed(question: &str) -> Result<bool, String> {
+    if !std::io::stdin().is_terminal() {
+        return Err(say!("バックグラウンドでシェルか bot が動いています。malakt stop で終了してから、もう一度実行してください").into());
+    }
+    let text = |e: std::io::Error| e.to_string();
+    print!("{question} [y/N] ");
+    std::io::stdout().flush().map_err(text)?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).map_err(text)?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
 fn cell_tall() -> f32 {
     match terminal::window_size() {
         Ok(size) if size.width > 0 && size.height > 0 && size.columns > 0 && size.rows > 0 => {
@@ -263,14 +306,16 @@ fn pasted(inputs: Vec<Event>) -> Vec<Event> {
 pub fn attach(db: &Path) -> Result<(), String> {
     let text = |e: std::io::Error| e.to_string();
     let (mut stream, door) = match connect(db) {
-        Some(found) => found,
+        Some(found) if found.1.protocol == PROTOCOL => found,
+        Some(_) => {
+            if !quiet(db) && !agreed(say!("前のバージョンのシェルと bot がバックグラウンドで動いています。終了して新しいバージョンを開きますか？"))? {
+                return Ok(());
+            }
+            end(db)?;
+            start(db)?
+        }
         None => start(db)?,
     };
-    if door.protocol != PROTOCOL {
-        return Err(
-            say!("前の版が裏で動いています。malakt stop で終えてから開いてください").into(),
-        );
-    }
     let (cols, rows) = terminal::size().map_err(text)?;
     let screen = Screen::enter().map_err(text)?;
     door::say(

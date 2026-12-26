@@ -45,6 +45,7 @@ pub enum Msg {
     Errand(Told),
     Desk(Value),
     DeskGone,
+    Busy(TcpStream),
     Stop,
 }
 
@@ -192,8 +193,8 @@ impl Pane {
 
 #[derive(Default)]
 struct Drafts {
-    bots: Vec<(String, Editor)>,
-    lists: Vec<Box<TaskList>>,
+    bots: Vec<(Option<PaneId>, String, Editor)>,
+    lists: Vec<(PaneId, Box<TaskList>)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -514,15 +515,15 @@ impl App {
         id
     }
 
-    fn keep_draft(&mut self, pane: Option<Pane>) {
+    fn keep_draft(&mut self, id: PaneId, pane: Option<Pane>) {
         match pane {
             Some(Pane::Bot { chat, editor, .. }) if !editor.is_empty() => {
                 if let Some(chat) = self.chats.get(&chat) {
-                    self.drafts.bots.push((chat.bot.clone(), editor));
+                    self.drafts.bots.push((Some(id), chat.bot.clone(), editor));
                 }
             }
             Some(Pane::Tasks(list)) if list.typing != Typing::None && !list.editor.is_empty() => {
-                self.drafts.lists.push(list);
+                self.drafts.lists.push((id, list));
             }
             _ => {}
         }
@@ -530,19 +531,24 @@ impl App {
 
     fn put(&mut self, id: PaneId, mut pane: Pane) {
         let old = self.panes.remove(&id);
-        self.keep_draft(old);
+        self.keep_draft(id, old);
+        let open = &self.panes;
+        let mine = |of: PaneId| of == id || !open.contains_key(&of);
         match &mut pane {
             Pane::Bot { chat, editor, .. } => {
                 let bot = self.chats.get(chat).map(|c| &c.bot);
-                let kept = self.drafts.bots.iter().rposition(|(b, _)| Some(b) == bot);
+                let mut kept = self.drafts.bots.iter();
+                let kept = kept.rposition(|(of, b, _)| Some(b) == bot && of.is_none_or(mine));
                 if let Some(ix) = kept {
-                    *editor = self.drafts.bots.remove(ix).1;
+                    *editor = self.drafts.bots.remove(ix).2;
                 }
             }
             Pane::Tasks(list) => {
                 let lists = &mut self.drafts.lists;
-                if let Some(ix) = lists.iter().rposition(|kept| kept.place == list.place) {
-                    *list = lists.remove(ix);
+                let kept =
+                    |(of, kept): &(PaneId, Box<TaskList>)| kept.place == list.place && mine(*of);
+                if let Some(ix) = lists.iter().rposition(kept) {
+                    *list = lists.remove(ix).1;
                 }
             }
             _ => {}
@@ -650,7 +656,7 @@ impl App {
             Action::Close => {
                 if self.layout.close(focus) {
                     let closed = self.panes.remove(&focus);
-                    self.keep_draft(closed);
+                    self.keep_draft(focus, closed);
                 } else {
                     self.put(focus, Pane::pick());
                 }
@@ -773,9 +779,9 @@ impl App {
                 }
             }
         }
-        match self.drafts.bots.iter_mut().rfind(|(b, _)| *b == bot) {
-            Some((_, editor)) => editor.put_before(text),
-            None => self.drafts.bots.push((bot, Editor::with(text))),
+        match self.drafts.bots.iter_mut().rfind(|(_, b, _)| *b == bot) {
+            Some((.., editor)) => editor.put_before(text),
+            None => self.drafts.bots.push((None, bot, Editor::with(text))),
         }
     }
 
@@ -1545,10 +1551,16 @@ impl TaskList {
     }
 
     pub fn choose(&mut self, ix: usize) {
+        if self.typing == Typing::Comment {
+            return;
+        }
         self.cursor.choose(ix, &self.ids());
     }
 
     fn step(&mut self, up: bool) {
+        if self.typing == Typing::Comment {
+            return;
+        }
         self.cursor.step(up, &self.ids());
     }
 
@@ -1731,6 +1743,10 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
             let _ = out.send(Msg::Stop);
             return;
         }
+        Some(Sent::Busy { token: given }) if given == token => {
+            let _ = out.send(Msg::Busy(stream));
+            return;
+        }
         _ => return,
     }
     for sent in inputs {
@@ -1738,7 +1754,7 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
             Sent::Input(event) => Msg::Input(id, event),
             Sent::Unlocked => Msg::Unlock(id, Ok(())),
             Sent::Refused(why) => Msg::Unlock(id, Err(why)),
-            Sent::Hello { .. } | Sent::Stop { .. } => continue,
+            Sent::Hello { .. } | Sent::Stop { .. } | Sent::Busy { .. } => continue,
         });
     }
     let _ = out.send(Msg::Leave(id));
@@ -1846,6 +1862,11 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Errand(told) => app.errand(told),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
+                Msg::Busy(mut stream) => {
+                    app.end_exited_shells();
+                    let busy = app.busy() || !app.shells.is_empty();
+                    let _ = door::say(&mut stream, &busy);
+                }
                 Msg::Stop => {
                     for tab in app.shells.values() {
                         tab.terminal.kill();
@@ -2060,6 +2081,25 @@ mod tests {
     }
 
     #[test]
+    fn scrolling_while_writing_a_comment_keeps_the_shown_task_chosen() {
+        let (_dir, mut app) = open_with_tasks(2);
+        let [shown, other] = [0, 1].map(|ix| row_id(&app, ix));
+        press(&mut app, KeyCode::Enter);
+        typed(&mut app, "ch3vz8n");
+        app.inner.insert(0, Rect::new(0, 0, 80, 20));
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 5,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        });
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.store.task(&shown).unwrap().status, Status::Completed);
+        assert_eq!(app.store.task(&other).unwrap().status, Status::NeedsAction);
+    }
+
+    #[test]
     fn the_detail_closes_when_its_task_is_deleted_elsewhere() {
         let (_dir, mut app) = open_with_tasks(2);
         press(&mut app, KeyCode::Enter);
@@ -2138,6 +2178,29 @@ mod tests {
         app.give_back(&chat, "k3v8x1");
         app.go(Go::Bot(first));
         assert_eq!(bot_text(&app), "k3v8x1\ng6p1s4");
+    }
+
+    #[test]
+    fn what_is_being_typed_stays_in_its_own_pane() {
+        let (_dir, mut app) = open_app();
+        let bot = Go::Bot(app.bots[0].id.clone());
+        app.act(Action::Split(Dir::Right));
+        app.go(Go::Tasks(Place::All));
+        typed(&mut app, "/g6p1s4");
+        app.go(bot.clone());
+        typed(&mut app, "k3v8x1");
+        app.go(Go::Settings);
+        app.act(Action::FocusNext);
+        app.go(Go::Tasks(Place::All));
+        assert!(list(&app).typing == Typing::None);
+        assert_eq!(list(&app).query.q, "");
+        app.go(bot.clone());
+        assert_eq!(bot_text(&app), "");
+        app.act(Action::FocusNext);
+        app.go(bot);
+        assert_eq!(bot_text(&app), "k3v8x1");
+        app.go(Go::Tasks(Place::All));
+        assert_eq!(list(&app).query.q, "g6p1s4");
     }
 
     #[test]

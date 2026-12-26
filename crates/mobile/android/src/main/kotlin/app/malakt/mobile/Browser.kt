@@ -302,28 +302,30 @@ fun BrowserPage(m: Mobile, window: Window) {
         }
     }
     Column(Modifier.fillMaxSize().foot().testTag("browser-page")) {
-        Line(Modifier.fillMaxWidth().height(maxOf(s(9), TOUCH)).padding(horizontal = 4.dp), 0.dp) {
-            if (typing == null) {
-                Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("戻る"), tag = "browser-back", enabled = browsing.back) { browsing.web.goBack() }
-                Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = tr("進む"), tag = "browser-forward", enabled = browsing.forward) { browsing.web.goForward() }
-                if (browsing.loading) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("読み込みを止める"), tag = "browser-stop") { browsing.web.stopLoading() }
-                else Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = tr("読み込み直す"), tag = "browser-reload", enabled = browsing.page != null || browsing.fault.isNotEmpty()) { browsing.again() }
-            }
-            Entry(
-                typing ?: browsing.page.orEmpty(), { typing = it }, Modifier.weight(1f).padding(horizontal = s(1)), tr("URL を入力、または検索"), "URL", "browser-url",
-                small = true, focus = focus, all = true, kind = KeyboardType.Uri, action = ImeAction.Go, leave = { typing = null },
-            ) {
-                typing?.takeIf { it.isNotBlank() }?.let(browsing::go)
-                manager.clearFocus()
-            }
-            Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = tr("ブラウザで開く"), tag = "browser-external", enabled = browsing.page != null) { browsing.page?.let(m::browse) }
-            FetchedButton(m)
-            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("操作"), tag = "browser-menu", enabled = browsing.page != null, place = { at ->
-                m.run {
-                    val translation = m.send(native("page_menu", "url" to browsing.page.orEmpty()))
-                    m.layers.menu(at, choices(m, browsing, context, translation), Corner.TopRight)
+        Snug {
+            Line(Modifier.fillMaxWidth().height(maxOf(s(9), TOUCH)).padding(horizontal = 4.dp), 0.dp) {
+                if (typing == null) {
+                    Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("戻る"), tag = "browser-back", enabled = browsing.back) { browsing.web.goBack() }
+                    Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = tr("進む"), tag = "browser-forward", enabled = browsing.forward) { browsing.web.goForward() }
+                    if (browsing.loading) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("読み込みを止める"), tag = "browser-stop") { browsing.web.stopLoading() }
+                    else Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = tr("読み込み直す"), tag = "browser-reload", enabled = browsing.page != null || browsing.fault.isNotEmpty()) { browsing.again() }
                 }
-            }) {}
+                Entry(
+                    typing ?: browsing.page.orEmpty(), { typing = it }, Modifier.weight(1f).padding(horizontal = s(1)), tr("URL を入力、または検索"), "URL", "browser-url",
+                    small = true, focus = focus, all = true, kind = KeyboardType.Uri, action = ImeAction.Go, leave = { typing = null },
+                ) {
+                    typing?.takeIf { it.isNotBlank() }?.let(browsing::go)
+                    manager.clearFocus()
+                }
+                Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = tr("ブラウザで開く"), tag = "browser-external", enabled = browsing.page != null) { browsing.page?.let(m::browse) }
+                FetchedButton(m)
+                Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("操作"), tag = "browser-menu", enabled = browsing.page != null, place = { at ->
+                    m.run {
+                        val translation = m.send(native("page_menu", "url" to browsing.page.orEmpty()))
+                        m.layers.menu(at, choices(m, browsing, context, translation), Corner.TopRight)
+                    }
+                }) {}
+            }
         }
         val progress by animateFloatAsState(if (browsing.loading) browsing.progress else 0f, if (Look.still || !browsing.loading) snap() else tween(200), label = "progress")
         Box(Modifier.fillMaxWidth().height(2.dp)) { Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(C.primary)) }
@@ -373,20 +375,22 @@ private fun FindBar(browsing: Browsing) {
     val focus = remember { FocusRequester() }
     var text by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    Line(Modifier.fillMaxWidth().height(maxOf(s(9), TOUCH)).topLine().padding(horizontal = 4.dp), 0.dp) {
-        Entry(
-            text, {
-                text = it
-                browsing.find(it)
-            },
-            Modifier.weight(1f).padding(horizontal = s(1)), tr("ページ内を検索"), tag = "browser-find", icon = "search", small = true, focus = focus, action = ImeAction.Search,
-        ) { browsing.web.findNext(true) }
-        if (browsing.missing) Txt(tr("見つかりません"), size = Size.XS, color = C.danger)
-        Btn(icon = "chevron-up", fill = Fill.Ghost, size = Big.S, tip = tr("前を検索"), tag = "browser-find-previous") { browsing.web.findNext(false) }
-        Btn(icon = "chevron-down", fill = Fill.Ghost, size = Big.S, tip = tr("次を検索"), tag = "browser-find-next") { browsing.web.findNext(true) }
-        Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("閉じる"), tag = "browser-find-close") {
-            browsing.find("")
-            browsing.finding = false
+    Snug {
+        Line(Modifier.fillMaxWidth().height(maxOf(s(9), TOUCH)).topLine().padding(horizontal = 4.dp), 0.dp) {
+            Entry(
+                text, {
+                    text = it
+                    browsing.find(it)
+                },
+                Modifier.weight(1f).padding(horizontal = s(1)), tr("ページ内を検索"), tag = "browser-find", icon = "search", small = true, focus = focus, action = ImeAction.Search,
+            ) { browsing.web.findNext(true) }
+            if (browsing.missing) Txt(tr("見つかりません"), size = Size.XS, color = C.danger)
+            Btn(icon = "chevron-up", fill = Fill.Ghost, size = Big.S, tip = tr("前を検索"), tag = "browser-find-previous") { browsing.web.findNext(false) }
+            Btn(icon = "chevron-down", fill = Fill.Ghost, size = Big.S, tip = tr("次を検索"), tag = "browser-find-next") { browsing.web.findNext(true) }
+            Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("閉じる"), tag = "browser-find-close") {
+                browsing.find("")
+                browsing.finding = false
+            }
         }
     }
 }

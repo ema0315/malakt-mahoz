@@ -201,7 +201,7 @@ private fun KeyLine(name: String, first: Boolean = false, content: @Composable (
 private fun KeyName(m: Mobile, access: Access, key: JSONObject) {
     val name = key.text("name")
     if (!access.naming) return Row(
-        Modifier.height(u(26)).press("key-name", active = C.muted, corner = Round.md) { access.naming = true }.padding(horizontal = s(2)),
+        Modifier.heightIn(min = u(26)).press("key-name", active = C.muted, corner = Round.md) { access.naming = true }.padding(horizontal = s(2)),
         Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
         Txt(name, Modifier.weight(1f, false), lines = 1)
@@ -256,7 +256,7 @@ private fun Hours(m: Mobile, access: Access, told: JSONObject, key: JSONObject) 
                         Txt(name, lines = 1)
                     }
                     if (on) Stack(gap = s(1)) { ranges.forEachIndexed { slot, range -> RangeLine(m, id, range, "$day", "day" to "$day", "slot" to "$slot") } }
-                    else Box(Modifier.height(u(28)), contentAlignment = Alignment.CenterStart) { Quiet(tr("なし"), size = Size.SM) }
+                    else Box(Modifier.heightIn(min = u(28)), contentAlignment = Alignment.CenterStart) { Quiet(tr("なし"), size = Size.SM) }
                 }
             }
         }

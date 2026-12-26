@@ -36,10 +36,13 @@ fun Devices(m: Mobile, label: @Composable () -> Unit) {
             }
         }, below = s(1))
         when {
-            idle -> Line(Modifier.fillMaxWidth()) {
-                Entry(sync.endpoint, { sync.endpoint = it }, Modifier.weight(1f), tr("アドレス", "peer"), tag = "peer-address", small = true, focus = focus, action = ImeAction.Go, done = { lan(::start) })
-                Btn(tr("接続"), size = Big.S, tag = "peer-connect") { lan(::start) }
-                Plain(tr("待機", "listen"), tag = "peer-listen") { lan { sync.listen() } }
+            idle -> Ends(s(2), { across ->
+                Entry(sync.endpoint, { sync.endpoint = it }, across, tr("アドレス", "peer"), tag = "peer-address", small = true, focus = focus, action = ImeAction.Go, done = { lan(::start) })
+            }) {
+                Line {
+                    Btn(tr("接続"), size = Big.S, tag = "peer-connect") { lan(::start) }
+                    Plain(tr("待機", "listen"), tag = "peer-listen") { lan { sync.listen() } }
+                }
             }
             sync.addresses.isNotEmpty() -> Wrap {
                 for (host in sync.addresses) Plain(host, tag = "peer-host:$host") { sync.start("$host:0", true) }
