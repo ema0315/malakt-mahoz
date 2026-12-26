@@ -1086,6 +1086,12 @@ open class NativeTest : Screens() {
         tap("会話の一覧")
         tap("chat:$chat")
         until { m.talk(main).id == chat && m.talk(main).gone }
+        on {
+            addWindow(Place("bot", main))
+            openChat(main, chat)
+        }
+        until { m.talk(main, m.windows[1]).gone }
+        on { active = 0 }
         await("bot-again")
         type("message", "k92cvb")
         ui.onNodeWithTag("送信").performClick()
@@ -1097,6 +1103,7 @@ open class NativeTest : Screens() {
         until { m.window.place.id == next && m.talk(next).id == chat && m.talk(next).form != null }
         assertFalse(shown("bot-again"))
         assertEquals("k92cvb", m.drafts[m.talk(next).draft])
+        until { m.windows[1].place.id == next && m.talk(next, m.windows[1]).id == chat && !m.talk(next, m.windows[1]).gone }
         tap("送信")
         until { !m.talk(next).running && m.talk(next).history.count { it.text("kind") == "bot" } == 2 }
     }

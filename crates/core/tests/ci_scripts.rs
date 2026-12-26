@@ -303,10 +303,57 @@ fn a_release_waits_for_the_signed_android_app_and_goes_out_without_it_when_it_fa
     let (job, publish) = job.split_once("\n  publish:\n").unwrap();
     assert!(job.contains("    runs-on: ubuntu-24.04\n"));
     assert!(job.contains("      MALAKT_VERSION: ${{ needs.check.outputs.version }}\n"));
-    assert!(job.contains("crates/mobile/android/build.sh release\n"));
+    assert!(job.contains(
+        "          sh scripts/version.sh write \"$MALAKT_VERSION\"\n          sh crates/mobile/android/build.sh release\n"
+    ));
     assert!(job.contains("scripts/apk.sh \"$MALAKT_VERSION\" target/malakt-unsigned.apk\n"));
     assert!(publish
         .contains("      - if: needs.android.result != 'success'\n        run: echo \"::error::"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_release_build_leaves_the_unsigned_android_app_of_its_version() {
+    let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let place = tempfile::tempdir().unwrap();
+    let root = place.path();
+    for file in ["crates/mobile/android/build.sh", "scripts/version.sh"] {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::copy(ours.join(file), root.join(file)).unwrap();
+    }
+    std::fs::create_dir_all(root.join("crates/mobile/gh")).unwrap();
+    std::fs::create_dir_all(root.join("crates/app/assets/icon")).unwrap();
+    std::fs::write(root.join("crates/app/assets/icon/icon.png"), "k3vd").unwrap();
+    let ndk = root.join("ndk/toolchains/llvm/prebuilt/linux-x86_64/bin");
+    std::fs::create_dir_all(&ndk).unwrap();
+    fake_command(&ndk, "llvm-strip", "exit 0");
+    let bin = tempfile::tempdir().unwrap();
+    fake_command(bin.path(), "uname", "echo Linux");
+    fake_command(bin.path(), "cargo", "exit 0");
+    fake_command(
+        bin.path(),
+        "go",
+        "echo w8pz > ../../../target/gh/arm64-v8a.so",
+    );
+    fake_command(
+        bin.path(),
+        "gradle",
+        "made=target/mobile-android/build/outputs/apk/release\nmkdir -p $made\necho \"$@\" > $made/Malakt-release-unsigned.apk",
+    );
+    let built = clean("sh")
+        .arg(root.join("crates/mobile/android/build.sh"))
+        .arg("release")
+        .env("PATH", path_with(bin.path()))
+        .env("ANDROID_HOME", root)
+        .env("ANDROID_NDK_HOME", root.join("ndk"))
+        .env("MALAKT_VERSION", "1.4.20261209")
+        .status()
+        .unwrap();
+    assert!(built.success());
+    assert_eq!(
+        std::fs::read_to_string(root.join("target/malakt-unsigned.apk")).unwrap(),
+        "-p crates/mobile/android -Pabi=arm64-v8a -PappVersion=1.4.20261209 assembleRelease\n"
+    );
 }
 
 #[cfg(unix)]

@@ -154,7 +154,9 @@ jobs:
         with:
           shared-key: mobile-android-device
           save-if: false
-      - run: sh crates/mobile/android/build.sh release
+      - run: |
+          sh scripts/version.sh write "$MALAKT_VERSION"
+          sh crates/mobile/android/build.sh release
       - env:
           ANDROID_KEY: ${{ secrets.ANDROID_KEY }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
