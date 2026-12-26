@@ -1,3 +1,4 @@
+use malakt_words::{mark, say};
 use std::sync::mpsc;
 
 use block2::RcBlock;
@@ -11,7 +12,7 @@ use objc2_foundation::{NSArray, NSDate, NSDateComponents, NSError, NSString};
 
 use crate::{Item, List, Os, Seen};
 
-const DENIED: &str = "リマインダーへのアクセスが許可されていません。システム設定の「プライバシーとセキュリティ」>「リマインダー」で許可してください";
+const DENIED: &str = mark!("リマインダーへのアクセスが許可されていません。システム設定の「プライバシーとセキュリティ」>「リマインダー」で許可してください");
 
 pub struct Reminders {
     store: Retained<EKEventStore>,
@@ -24,7 +25,7 @@ pub fn open() -> Result<Reminders, String> {
         return Ok(Reminders { store });
     }
     if status != EKAuthorizationStatus::NotDetermined {
-        return Err(DENIED.into());
+        return Err(malakt_words::tell(DENIED).into());
     }
     let (sender, receiver) = mpsc::channel();
     let reply = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
@@ -43,8 +44,8 @@ pub fn open() -> Result<Reminders, String> {
     }
     match receiver.recv() {
         Ok(true) => Ok(Reminders { store }),
-        Ok(false) => Err(DENIED.into()),
-        Err(_) => Err("macOS から答えが返りませんでした".into()),
+        Ok(false) => Err(malakt_words::tell(DENIED).into()),
+        Err(_) => Err(say!("macOS から答えが返りませんでした").into()),
     }
 }
 
@@ -85,7 +86,7 @@ impl Reminders {
         };
         match receiver.recv() {
             Ok(Some(count)) => Ok(count),
-            _ => Err("リストの中身を読めませんでした".into()),
+            _ => Err(say!("リストの中身を読めませんでした").into()),
         }
     }
 }
@@ -110,7 +111,7 @@ impl Os for Reminders {
                     .defaultCalendarForNewReminders()
                     .and_then(|c| c.source());
                 let Some(source) = source else {
-                    return Err("リマインダーのリストの置き場所が見つかりません".into());
+                    return Err(say!("リマインダーのリストの置き場所が見つかりません").into());
                 };
                 calendar.setSource(Some(&source));
                 calendar
@@ -150,7 +151,7 @@ impl Os for Reminders {
         item: &Item,
     ) -> Result<String, String> {
         let Some(calendar) = self.calendar(list_external) else {
-            return Err("リストが見つかりません".into());
+            return Err(say!("リストが見つかりません").into());
         };
         let reminder = match external.and_then(|id| self.reminder(id)) {
             Some(reminder) => reminder,

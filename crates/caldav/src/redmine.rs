@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
@@ -45,7 +46,7 @@ fn errors_of(body: &Value) -> String {
             e.iter()
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
-                .join("、")
+                .join(say!("、"))
         })
         .unwrap_or_default()
 }
@@ -53,12 +54,12 @@ fn errors_of(body: &Value) -> String {
 fn message(status: u16, body: &Value) -> String {
     let errors = errors_of(body);
     match status {
-        401 => "Redmine の API キーが正しくありません".into(),
-        403 => "Redmine で権限がありません。管理の設定で REST API が有効か、プロジェクトのロールを確認してください".into(),
-        404 => "Redmine で見つかりません".into(),
-        422 => format!("Redmine が受け付けませんでした。{errors}"),
-        _ if errors.is_empty() => format!("Redmine がエラーを返しました（{status}）"),
-        _ => format!("Redmine がエラーを返しました（{status}）。{errors}"),
+        401 => say!("Redmine の API キーが正しくありません").into(),
+        403 => say!("Redmine で権限がありません。管理の設定で REST API が有効か、プロジェクトのロールを確認してください").into(),
+        404 => say!("Redmine で見つかりません").into(),
+        422 => say!("Redmine が受け付けませんでした。{errors}", errors),
+        _ if errors.is_empty() => say!("Redmine がエラーを返しました（{status}）", status),
+        _ => say!("Redmine がエラーを返しました（{status}）。{errors}", status, errors),
     }
 }
 
@@ -285,9 +286,9 @@ impl<T: Transport> Redmine<T> {
             _ => open.first(),
         };
         found.map(|s| s.id).ok_or_else(|| {
-            WriteError::Other(format!(
-                "Redmine に、状態「{}」に当たるステータスがありません",
-                status_label(status)
+            WriteError::Other(say!(
+                "Redmine に、状態「{status}」に当たるステータスがありません",
+                status = status_label(status)
             ))
         })
     }
@@ -499,8 +500,9 @@ impl<T: Transport> Service for Redmine<T> {
         if !(200..300).contains(&status) {
             return Err(write_error(status, &v));
         }
-        self.remote(&v["issue"])
-            .ok_or_else(|| WriteError::Other("Redmine で作ったチケットを読めませんでした".into()))
+        self.remote(&v["issue"]).ok_or_else(|| {
+            WriteError::Other(say!("Redmine で作ったチケットを読めませんでした").into())
+        })
     }
 
     fn update(
@@ -518,9 +520,9 @@ impl<T: Transport> Service for Redmine<T> {
             .map_err(WriteError::Other)?
             .filter(|i| Self::in_project(i, collection))
             .ok_or(WriteError::Gone)?;
-        let current = self
-            .remote(&issue)
-            .ok_or_else(|| WriteError::Other("Redmine のチケットを読めませんでした".into()))?;
+        let current = self.remote(&issue).ok_or_else(|| {
+            WriteError::Other(say!("Redmine のチケットを読めませんでした").into())
+        })?;
         if current.etag != etag {
             return Err(WriteError::Conflict);
         }
@@ -543,8 +545,9 @@ impl<T: Transport> Service for Redmine<T> {
             .issue(id)
             .map_err(WriteError::Other)?
             .ok_or(WriteError::Gone)?;
-        self.remote(&issue)
-            .ok_or_else(|| WriteError::Other("Redmine で書いたチケットを読めませんでした".into()))
+        self.remote(&issue).ok_or_else(|| {
+            WriteError::Other(say!("Redmine で書いたチケットを読めませんでした").into())
+        })
     }
 
     fn delete(&mut self, _collection: &str, id: &str) -> Result<(), WriteError> {
@@ -606,7 +609,7 @@ pub fn discover<T: Transport>(url: &str, t: &mut T) -> Result<Discovery, String>
     let login = me["login"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
-        .ok_or("Redmine のユーザーを読めませんでした")?
+        .ok_or(say!("Redmine のユーザーを読めませんでした"))?
         .to_owned();
     let mut addresses = Vec::new();
     if let Some(id) = me["id"].as_u64() {

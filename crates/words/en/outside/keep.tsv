@@ -1,0 +1,74 @@
+crates/caldav/src/memory.rs	サーバーに接続できませんでした
+crates/caldav/src/notion.rs	カテゴリ
+crates/caldav/src/notion.rs	カテゴリー
+crates/caldav/src/notion.rs	キャンセル
+crates/caldav/src/notion.rs	ステータス
+crates/caldav/src/notion.rs	タグ
+crates/caldav/src/notion.rs	メモ
+crates/caldav/src/notion.rs	ラベル
+crates/caldav/src/notion.rs	レビュー
+crates/caldav/src/notion.rs	中
+crates/caldav/src/notion.rs	中止
+crates/caldav/src/notion.rs	低
+crates/caldav/src/notion.rs	作業中
+crates/caldav/src/notion.rs	優先度
+crates/caldav/src/notion.rs	内容
+crates/caldav/src/notion.rs	却下
+crates/caldav/src/notion.rs	取り下げ
+crates/caldav/src/notion.rs	完了
+crates/caldav/src/notion.rs	対応中
+crates/caldav/src/notion.rs	担当
+crates/caldav/src/notion.rs	担当者
+crates/caldav/src/notion.rs	日付
+crates/caldav/src/notion.rs	日時
+crates/caldav/src/notion.rs	普通
+crates/caldav/src/notion.rs	最高
+crates/caldav/src/notion.rs	期日
+crates/caldav/src/notion.rs	期限
+crates/caldav/src/notion.rs	済
+crates/caldav/src/notion.rs	済み
+crates/caldav/src/notion.rs	状態
+crates/caldav/src/notion.rs	終了
+crates/caldav/src/notion.rs	緊急
+crates/caldav/src/notion.rs	締め切り
+crates/caldav/src/notion.rs	締切
+crates/caldav/src/notion.rs	至急
+crates/caldav/src/notion.rs	親
+crates/caldav/src/notion.rs	親アイテム
+crates/caldav/src/notion.rs	親タスク
+crates/caldav/src/notion.rs	詳細
+crates/caldav/src/notion.rs	説明
+crates/caldav/src/notion.rs	進捗
+crates/caldav/src/notion.rs	進捗状況
+crates/caldav/src/notion.rs	進捗率
+crates/caldav/src/notion.rs	進行
+crates/caldav/src/notion.rs	重要
+crates/caldav/src/notion.rs	重要度
+crates/caldav/src/notion.rs	開始
+crates/caldav/src/notion.rs	開始日
+crates/caldav/src/notion.rs	高
+crates/caldav/src/slack.rs	カテゴリ
+crates/caldav/src/slack.rs	ステータス
+crates/caldav/src/slack.rs	タグ
+crates/caldav/src/slack.rs	メモ
+crates/caldav/src/slack.rs	ラベル
+crates/caldav/src/slack.rs	優先
+crates/caldav/src/slack.rs	内容
+crates/caldav/src/slack.rs	完了
+crates/caldav/src/slack.rs	担当
+crates/caldav/src/slack.rs	済
+crates/caldav/src/slack.rs	状態
+crates/caldav/src/slack.rs	詳細
+crates/caldav/src/slack.rs	説明
+crates/caldav/src/slack.rs	進捗
+crates/caldav/src/slack.rs	開始
+crates/caldav/src/testkit.rs	*
+crates/catch/src/helper.rs	受け取った通知をアプリに渡せませんでした: {error}
+crates/catch/src/helper.rs	通知を読むプロセスを止められませんでした: {error}
+crates/catch/src/lib.rs	通知を読むプロセスがアプリとつながりません: {error}
+crates/catch/src/linux.rs	通知の受け取りを止められませんでした: {error}
+crates/catch/src/windows.rs	通知の受け取りを止められませんでした: {}
+crates/catch/src/windows.rs	通知へのアクセスの答えを待てませんでした: {error}
+crates/plugins/src/shelf.rs	プラグイン「{}」のツール。{}
+crates/plugins/src/studio.rs	標準の素材
+crates/reminders/src/lib.rs	保存できませんでした
