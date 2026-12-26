@@ -2120,16 +2120,12 @@ impl MainView {
         let floating = crate::theme::floating(cx);
         let half = FLOAT_GAP / 2.;
         let edges = [half, half, FLOAT_GAP, FLOAT_GAP];
-        let pad = rem * 0.75;
         let nav = col()
             .id("sidebar-nav")
             .flex_1()
             .min_h_0()
             .overflow_y_scrollbar()
-            .pt(padding_in_card(pad, edges[0], floating))
-            .pr(padding_in_card(pad, edges[1], floating))
-            .pb(padding_in_card(pad, edges[2], floating))
-            .pl(padding_in_card(pad, edges[3], floating))
+            .p(rem * 0.75)
             .gap_1()
             .child(row().child(self.nav_item(
                 "nav-home",

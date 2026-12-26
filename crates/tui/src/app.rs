@@ -55,7 +55,7 @@ pub enum Place {
     Workspace(String),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub enum Go {
     Tasks(Place),
     Bot(String),
@@ -82,6 +82,46 @@ pub enum Typing {
     Comment,
 }
 
+pub struct Cursor<T> {
+    pub at: usize,
+    held: Option<T>,
+}
+
+impl<T> Default for Cursor<T> {
+    fn default() -> Self {
+        Self { at: 0, held: None }
+    }
+}
+
+impl<T: Clone + PartialEq> Cursor<T> {
+    pub fn on(&self, all: &[T]) -> Option<usize> {
+        let held = self.held.as_ref()?;
+        all.iter().position(|one| one == held)
+    }
+
+    fn choose(&mut self, ix: usize, all: &[T]) {
+        self.at = ix.min(all.len().saturating_sub(1));
+        self.held = all.get(self.at).cloned();
+    }
+
+    fn step(&mut self, up: bool, all: &[T]) {
+        let next = match (self.on(all), up) {
+            (Some(ix), false) => ix + 1,
+            (None, false) => self.at,
+            (on, true) => on.unwrap_or(self.at).saturating_sub(1),
+        };
+        self.choose(next, all);
+    }
+
+    fn follow(&mut self, all: &[T]) {
+        match self.on(all) {
+            Some(ix) => self.at = ix,
+            None if self.held.is_none() => self.choose(self.at, all),
+            None => self.at = self.at.min(all.len()),
+        }
+    }
+}
+
 pub enum Entry {
     Folder {
         id: String,
@@ -96,12 +136,21 @@ pub enum Entry {
     },
 }
 
+impl Entry {
+    fn id(&self) -> &str {
+        match self {
+            Self::Folder { id, .. } => id,
+            Self::Task { task, .. } => &task.id,
+        }
+    }
+}
+
 pub struct TaskList {
     pub place: Place,
     pub rows: Vec<Entry>,
     pub empty: &'static str,
     folded_out: HashSet<String>,
-    pub at: usize,
+    cursor: Cursor<String>,
     pub query: view::ListQuery,
     listing: view::Listing,
     pub typing: Typing,
@@ -112,7 +161,7 @@ pub struct TaskList {
 pub enum Pane {
     Pick {
         query: Editor,
-        at: usize,
+        cursor: Cursor<Go>,
     },
     Tasks(Box<TaskList>),
     Bot {
@@ -133,9 +182,18 @@ impl Pane {
     fn pick() -> Self {
         Self::Pick {
             query: Editor::default(),
-            at: 0,
+            cursor: Cursor {
+                at: 0,
+                held: Some(Go::Tasks(Place::All)),
+            },
         }
     }
+}
+
+#[derive(Default)]
+struct Drafts {
+    bots: Vec<(String, Editor)>,
+    lists: Vec<Box<TaskList>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -180,6 +238,7 @@ pub struct App {
     talked: Option<String>,
     pub layout: Layout,
     pub panes: HashMap<PaneId, Pane>,
+    drafts: Drafts,
     pub chats: BTreeMap<String, Chat>,
     pub shells: BTreeMap<u32, Tab>,
     next_shell: u32,
@@ -233,6 +292,7 @@ impl App {
             talked: None,
             layout: Layout::default(),
             panes: HashMap::new(),
+            drafts: Drafts::default(),
             chats: BTreeMap::new(),
             shells: BTreeMap::new(),
             next_shell: 1,
@@ -453,6 +513,42 @@ impl App {
         id
     }
 
+    fn keep_draft(&mut self, pane: Option<Pane>) {
+        match pane {
+            Some(Pane::Bot { chat, editor, .. }) if !editor.is_empty() => {
+                if let Some(chat) = self.chats.get(&chat) {
+                    self.drafts.bots.push((chat.bot.clone(), editor));
+                }
+            }
+            Some(Pane::Tasks(list)) if list.typing != Typing::None && !list.editor.is_empty() => {
+                self.drafts.lists.push(list);
+            }
+            _ => {}
+        }
+    }
+
+    fn put(&mut self, id: PaneId, mut pane: Pane) {
+        let old = self.panes.remove(&id);
+        self.keep_draft(old);
+        match &mut pane {
+            Pane::Bot { chat, editor, .. } => {
+                let bot = self.chats.get(chat).map(|c| &c.bot);
+                let kept = self.drafts.bots.iter().rposition(|(b, _)| Some(b) == bot);
+                if let Some(ix) = kept {
+                    *editor = self.drafts.bots.remove(ix).1;
+                }
+            }
+            Pane::Tasks(list) => {
+                let lists = &mut self.drafts.lists;
+                if let Some(ix) = lists.iter().rposition(|kept| kept.place == list.place) {
+                    *list = lists.remove(ix);
+                }
+            }
+            _ => {}
+        }
+        self.panes.insert(id, pane);
+    }
+
     fn go(&mut self, go: Go) {
         let pane = match go {
             Go::Tasks(place) => Pane::Tasks(Box::new(TaskList::of(place))),
@@ -503,7 +599,7 @@ impl App {
                 }
             },
         };
-        self.panes.insert(self.layout.focus(), pane);
+        self.put(self.layout.focus(), pane);
         self.note(Ok(()));
     }
 
@@ -552,9 +648,10 @@ impl App {
             }
             Action::Close => {
                 if self.layout.close(focus) {
-                    self.panes.remove(&focus);
+                    let closed = self.panes.remove(&focus);
+                    self.keep_draft(closed);
                 } else {
-                    self.panes.insert(focus, Pane::pick());
+                    self.put(focus, Pane::pick());
                 }
             }
             Action::Focus(dir) => self.layout.focus_dir(dir),
@@ -662,18 +759,22 @@ impl App {
     }
 
     fn give_back(&mut self, id: &str, text: &str) {
-        if let Some(chat) = self.chats.get_mut(id) {
-            chat.refused_by_app();
-        }
+        let Some(chat) = self.chats.get_mut(id) else {
+            return;
+        };
+        chat.refused_by_app();
+        let bot = chat.bot.clone();
         for pane in self.panes.values_mut() {
             if let Pane::Bot { chat, editor, .. } = pane {
                 if chat == id {
-                    let typed = editor.take();
-                    let gap = if typed.is_empty() { "" } else { "\n" };
-                    *editor = Editor::with(&format!("{text}{gap}{typed}"));
+                    editor.put_before(text);
                     return;
                 }
             }
+        }
+        match self.drafts.bots.iter_mut().rfind(|(b, _)| *b == bot) {
+            Some((_, editor)) => editor.put_before(text),
+            None => self.drafts.bots.push((bot, Editor::with(text))),
         }
     }
 
@@ -774,7 +875,7 @@ impl App {
                 KeyCode::Char('l') if key.modifiers.contains(KeyModifiers::CONTROL) => self.lock(),
                 KeyCode::Char('s') => self.sidebar = !self.sidebar,
                 KeyCode::Char(' ') => {
-                    self.panes.insert(self.layout.focus(), Pane::pick());
+                    self.put(self.layout.focus(), Pane::pick());
                 }
                 code => {
                     let shift = code == KeyCode::BackTab;
@@ -820,7 +921,7 @@ impl App {
         let mut next = None;
         let quiet = matches!(pane, Pane::Shell(_) | Pane::Bot { .. } | Pane::Pick { .. });
         match &mut pane {
-            Pane::Pick { query, at } => next = self.key_pick(query, at, key),
+            Pane::Pick { query, cursor } => next = self.key_pick(query, cursor, key),
             Pane::Tasks(list) => self.key_tasks(list, key),
             Pane::Bot {
                 chat,
@@ -861,15 +962,25 @@ impl App {
         }
     }
 
-    fn key_pick(&mut self, query: &mut Editor, at: &mut usize, key: KeyEvent) -> Option<Go> {
-        let choices = self.choices(&query.text());
+    pub fn picks(&self, query: &str) -> Vec<Go> {
+        let choices = self.choices(query);
+        choices.into_iter().map(|(_, _, go)| go).collect()
+    }
+
+    fn key_pick(
+        &mut self,
+        query: &mut Editor,
+        cursor: &mut Cursor<Go>,
+        key: KeyEvent,
+    ) -> Option<Go> {
+        let picks = self.picks(&query.text());
         match key.code {
-            KeyCode::Up => *at = at.saturating_sub(1),
-            KeyCode::Down => *at = (*at + 1).min(choices.len().saturating_sub(1)),
-            KeyCode::Enter => return choices.into_iter().nth(*at).map(|(_, _, go)| go),
+            KeyCode::Up => cursor.step(true, &picks),
+            KeyCode::Down => cursor.step(false, &picks),
+            KeyCode::Enter => return cursor.on(&picks).map(|ix| picks[ix].clone()),
             _ => {
                 edit(query, key);
-                *at = 0;
+                cursor.choose(0, &self.picks(&query.text()));
             }
         }
         None
@@ -890,23 +1001,22 @@ impl App {
                     edit(&mut list.editor, key);
                     if list.typing == Typing::Search {
                         list.query.q = list.editor.text();
-                        list.at = 0;
+                        list.cursor = Cursor::default();
                     }
                 }
             }
             return;
         }
+        let mut left_by_us = false;
         match key.code {
             KeyCode::Esc => list.open = None,
             KeyCode::Char('c') if list.open.is_some() => list.typing = Typing::Comment,
-            KeyCode::Up | KeyCode::Char('k') => list.at = list.at.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => {
-                list.at = (list.at + 1).min(list.rows.len().saturating_sub(1));
-            }
+            KeyCode::Up | KeyCode::Char('k') => list.step(true),
+            KeyCode::Down | KeyCode::Char('j') => list.step(false),
             KeyCode::Char('a') => list.typing = Typing::Task,
             KeyCode::Char('/') => list.typing = Typing::Search,
             KeyCode::Char('o') => {
-                if let Some(task) = list.chosen() {
+                if let Some(task) = list.target() {
                     let url = malakt_core::tasklink::url(&task.id);
                     self.open_link(&url);
                 }
@@ -918,13 +1028,13 @@ impl App {
                     view::Tab::Closed => view::Tab::Others,
                     view::Tab::Others => view::Tab::Open,
                 };
-                list.at = 0;
+                list.cursor = Cursor::default();
             }
             KeyCode::Enter => {
                 list.enter_row();
             }
             KeyCode::Char(c @ (' ' | 's')) => {
-                let Some(task) = list.chosen() else {
+                let Some(task) = list.target() else {
                     return;
                 };
                 let status = match (c, task.status) {
@@ -938,6 +1048,7 @@ impl App {
                     body: String::new(),
                 };
                 let done = self.change_task(act).map(|_| ());
+                left_by_us = done.is_ok() && list.open.is_none();
                 self.note(done);
             }
             _ => {}
@@ -946,6 +1057,9 @@ impl App {
         let me = self.me();
         if let Err(error) = list.read(&self.store, me.as_deref()) {
             self.notice = Some(error.to_string());
+        }
+        if left_by_us && list.chosen_row().is_none() {
+            list.choose(list.cursor.at);
         }
     }
 
@@ -994,8 +1108,13 @@ impl App {
                     title: text.clone(),
                     quick: None,
                 };
-                self.change_task(act)
-                    .map(|done| list.query.tab = done.tab.unwrap_or_default())
+                self.change_task(act).map(|done| {
+                    let tab = done.tab.unwrap_or_default();
+                    if list.query.tab != tab {
+                        list.query.tab = tab;
+                        list.cursor = Cursor::default();
+                    }
+                })
             }
         };
         if done.is_err() {
@@ -1232,31 +1351,22 @@ impl App {
                         };
                     }
                     Some(Pane::Tasks(list)) => {
-                        let last = list.rows.len().saturating_sub(1);
-                        list.at = if up {
-                            list.at.saturating_sub(1)
-                        } else {
-                            (list.at + 1).min(last)
-                        };
+                        list.step(up);
                         list.open_chosen();
                         self.note(Ok(()));
                     }
-                    Some(
-                        Pane::Pick { at, .. }
-                        | Pane::Settings {
-                            at, editor: None, ..
-                        },
-                    ) if up => {
+                    Some(Pane::Settings {
+                        at, editor: None, ..
+                    }) if up => {
                         *at = at.saturating_sub(1);
                     }
-                    Some(Pane::Pick { query, at }) => {
+                    Some(Pane::Pick { query, .. }) => {
                         let query = query.text();
-                        let at = *at + 1;
-                        let last = self.choices(&query).len().saturating_sub(1);
-                        if let Some(Pane::Pick { at: held, .. }) =
+                        let picks = self.picks(&query);
+                        if let Some(Pane::Pick { cursor, .. }) =
                             under.and_then(|id| self.panes.get_mut(&id))
                         {
-                            *held = at.min(last);
+                            cursor.step(up, &picks);
                         }
                     }
                     Some(Pane::Settings {
@@ -1298,9 +1408,13 @@ impl App {
 
     fn click_row(&mut self, id: PaneId, ix: usize) {
         self.layout.set_focus(id);
+        let picks = match self.panes.get(&id) {
+            Some(Pane::Pick { query, .. }) => self.picks(&query.text()),
+            _ => Vec::new(),
+        };
         let enter = match self.panes.get_mut(&id) {
-            Some(Pane::Pick { at, .. }) => {
-                *at = ix;
+            Some(Pane::Pick { cursor, .. }) => {
+                cursor.choose(ix, &picks);
                 true
             }
             Some(Pane::Settings { at, editor, .. }) => {
@@ -1309,7 +1423,8 @@ impl App {
                 true
             }
             Some(Pane::Tasks(list)) => {
-                let again = std::mem::replace(&mut list.at, ix) == ix;
+                let again = list.chosen_row() == Some(ix);
+                list.choose(ix);
                 list.typing == Typing::None && (again || list.open.is_some())
             }
             _ => false,
@@ -1354,8 +1469,14 @@ impl App {
                     tab.terminal.paste(text);
                 }
             }
-            Some(Pane::Bot { editor, .. }) | Some(Pane::Pick { query: editor, .. }) => {
-                editor.insert(text);
+            Some(Pane::Bot { editor, .. }) => editor.insert(text),
+            Some(Pane::Pick { query, .. }) => {
+                query.insert(text);
+                let query = query.text();
+                let picks = self.picks(&query);
+                if let Some(Pane::Pick { cursor, .. }) = self.panes.get_mut(&focus) {
+                    cursor.choose(0, &picks);
+                }
             }
             Some(Pane::Tasks(list)) if list.typing != Typing::None => list.editor.insert(text),
             Some(Pane::Settings {
@@ -1377,10 +1498,7 @@ impl App {
             self.shells.remove(&id);
             for pane in self.panes.values_mut() {
                 if matches!(pane, Pane::Shell(held) if *held == id) {
-                    *pane = Pane::Pick {
-                        query: Editor::default(),
-                        at: 0,
-                    };
+                    *pane = Pane::pick();
                 }
             }
         }
@@ -1398,7 +1516,7 @@ impl TaskList {
             rows: Vec::new(),
             empty: "",
             folded_out: HashSet::new(),
-            at: 0,
+            cursor: Cursor::default(),
             query: view::ListQuery::default(),
             listing: view::Listing::default(),
             typing: Typing::None,
@@ -1407,31 +1525,68 @@ impl TaskList {
         }
     }
 
+    pub fn at(&self) -> usize {
+        self.cursor.at
+    }
+
+    pub fn chosen_row(&self) -> Option<usize> {
+        let row = self.rows.get(self.cursor.at)?;
+        (self.cursor.held.as_deref() == Some(row.id())).then_some(self.cursor.at)
+    }
+
+    fn chosen_entry(&self) -> Option<&Entry> {
+        self.rows.get(self.chosen_row()?)
+    }
+
+    fn ids(&self) -> Vec<String> {
+        self.rows.iter().map(|row| row.id().to_owned()).collect()
+    }
+
+    pub fn choose(&mut self, ix: usize) {
+        self.cursor.choose(ix, &self.ids());
+    }
+
+    fn step(&mut self, up: bool) {
+        self.cursor.step(up, &self.ids());
+    }
+
     pub fn on_folder(&self) -> bool {
-        matches!(self.rows.get(self.at), Some(Entry::Folder { .. }))
+        matches!(self.chosen_entry(), Some(Entry::Folder { .. }))
     }
 
     fn chosen(&self) -> Option<Arc<Task>> {
-        match self.rows.get(self.at)? {
+        match self.chosen_entry()? {
             Entry::Task { task, .. } => Some(task.clone()),
             Entry::Folder { .. } => None,
         }
     }
 
+    fn target(&self) -> Option<Arc<Task>> {
+        match (self.chosen_entry(), &self.open) {
+            (None, Some((task, _))) => Some(Arc::new(task.clone())),
+            _ => self.chosen(),
+        }
+    }
+
     fn enter_row(&mut self) {
-        match self.rows.get(self.at) {
-            Some(Entry::Folder { id, open: true, .. }) => {
+        let Some(row) = self.chosen_row() else {
+            return;
+        };
+        match &self.rows[row] {
+            Entry::Folder { id, open: true, .. } => {
                 self.folded_out.remove(id);
             }
-            Some(Entry::Folder { id, .. }) => {
+            Entry::Folder { id, .. } => {
                 self.folded_out.insert(id.clone());
             }
-            Some(Entry::Task { task, .. }) => self.open = Some(((**task).clone(), Vec::new())),
-            None => {}
+            Entry::Task { task, .. } => self.open = Some(((**task).clone(), Vec::new())),
         }
     }
 
     fn open_chosen(&mut self) {
+        if self.typing == Typing::Comment {
+            return;
+        }
         let chosen = self.chosen();
         if let (Some((open, _)), Some(task)) = (&mut self.open, chosen) {
             if open.id != task.id {
@@ -1489,10 +1644,16 @@ impl TaskList {
                 },
             })
             .collect();
-        self.at = self.at.min(self.rows.len().saturating_sub(1));
+        self.cursor.follow(&self.ids());
         if let Some((task, comments)) = &mut self.open {
-            *comments = store.comments(&task.id)?;
-            *task = store.task(&task.id)?;
+            match store.task(&task.id) {
+                Err(malakt_core::Error::NotFound(_)) if self.typing == Typing::Comment => {}
+                Err(malakt_core::Error::NotFound(_)) => self.open = None,
+                found => {
+                    *task = found?;
+                    *comments = store.comments(&task.id)?;
+                }
+            }
         }
         Ok(())
     }
@@ -1733,7 +1894,7 @@ mod tests {
         assert_eq!(read(&mut list), ["m3 1", "1:b2", "0:a1"]);
         list.enter_row();
         assert_eq!(read(&mut list), ["m3 1", "0:a1"]);
-        list.at = 1;
+        list.choose(1);
         list.enter_row();
         assert_eq!(list.open.as_ref().unwrap().0.title, "a1");
     }
@@ -1784,5 +1945,217 @@ mod tests {
         app.area = Rect::new(0, 0, 100, 40);
         assert_eq!(app.border_at(50, 10), Some(Vec::new()));
         assert_eq!(app.border_at(10, 10), None);
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn typed(app: &mut App, text: &str) {
+        for c in text.chars() {
+            press(app, KeyCode::Char(c));
+        }
+    }
+
+    fn list(app: &App) -> &TaskList {
+        match app.panes.get(&app.layout.focus()) {
+            Some(Pane::Tasks(list)) => list,
+            _ => panic!("一覧のペインではない"),
+        }
+    }
+
+    fn bot_text(app: &App) -> String {
+        match app.panes.get(&app.layout.focus()) {
+            Some(Pane::Bot { editor, .. }) => editor.text(),
+            _ => panic!("bot のペインではない"),
+        }
+    }
+
+    fn row_id(app: &App, ix: usize) -> String {
+        list(app).rows[ix].id().to_owned()
+    }
+
+    fn open_with_tasks(count: usize) -> (tempfile::TempDir, App) {
+        let (dir, mut app) = open_app();
+        for title in ["k3v8x1", "w5t2n6", "g6p1s4"].iter().take(count) {
+            let draft = TaskDraft::titled(title);
+            app.store.create_task(None, &draft).unwrap();
+        }
+        app.note(Ok(()));
+        (dir, app)
+    }
+
+    fn open_ones(app: &App) -> Vec<String> {
+        let tasks = app.store.listed_tasks(Scope::All).unwrap();
+        let open = tasks.iter().filter(|task| task.status.is_open());
+        open.map(|task| task.id.clone()).collect()
+    }
+
+    #[test]
+    fn space_completes_the_chosen_task_after_the_one_above_is_deleted_elsewhere() {
+        let (_dir, mut app) = open_with_tasks(3);
+        let [above, chosen, below] = [0, 1, 2].map(|ix| row_id(&app, ix));
+        press(&mut app, KeyCode::Down);
+        app.store.delete_task(&above).unwrap();
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.store.task(&chosen).unwrap().status, Status::Completed);
+        assert_eq!(open_ones(&app), [below]);
+    }
+
+    #[test]
+    fn nothing_is_changed_after_the_chosen_task_is_deleted_elsewhere_until_another_is_chosen() {
+        let (_dir, mut app) = open_with_tasks(3);
+        let [above, chosen, below] = [0, 1, 2].map(|ix| row_id(&app, ix));
+        press(&mut app, KeyCode::Down);
+        app.store.delete_task(&chosen).unwrap();
+        app.note(Ok(()));
+        for code in [KeyCode::Char(' '), KeyCode::Char('s'), KeyCode::Enter] {
+            press(&mut app, code);
+        }
+        assert!(list(&app).open.is_none());
+        for id in [&above, &below] {
+            assert_eq!(app.store.task(id).unwrap().status, Status::NeedsAction);
+        }
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(open_ones(&app), [above]);
+    }
+
+    #[test]
+    fn space_pressed_again_completes_the_next_task() {
+        let (_dir, mut app) = open_with_tasks(3);
+        let last = row_id(&app, 2);
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(open_ones(&app), [last]);
+    }
+
+    #[test]
+    fn space_in_the_detail_completes_the_shown_task_and_opens_it_again() {
+        let (_dir, mut app) = open_with_tasks(2);
+        let shown = row_id(&app, 0);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.store.task(&shown).unwrap().status, Status::Completed);
+        assert_eq!(list(&app).open.as_ref().unwrap().0.id, shown);
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(open_ones(&app).len(), 2);
+    }
+
+    #[test]
+    fn a_comment_goes_to_the_task_shown_in_the_detail_after_the_list_changes_elsewhere() {
+        let (_dir, mut app) = open_with_tasks(3);
+        let [above, shown, below] = [0, 1, 2].map(|ix| row_id(&app, ix));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        app.store.delete_task(&above).unwrap();
+        app.note(Ok(()));
+        typed(&mut app, "ch3vz8n");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.store.comments(&shown).unwrap()[0].body, "h3vz8n");
+        assert!(app.store.comments(&below).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_detail_closes_when_its_task_is_deleted_elsewhere() {
+        let (_dir, mut app) = open_with_tasks(2);
+        press(&mut app, KeyCode::Enter);
+        let shown = row_id(&app, 0);
+        app.store.delete_task(&shown).unwrap();
+        app.note(Ok(()));
+        assert!(list(&app).open.is_none());
+        assert_eq!(app.notice, None);
+    }
+
+    #[test]
+    fn the_chosen_bot_opens_after_a_workspace_is_added_elsewhere() {
+        let (_dir, mut app) = open_app();
+        let bot = app.store.create_ai_bot("w5t2n6", "").unwrap();
+        app.note(Ok(()));
+        app.put(0, Pane::pick());
+        let at = app
+            .picks("")
+            .iter()
+            .position(|go| *go == Go::Bot(bot.id.clone()));
+        for _ in 0..at.unwrap() {
+            press(&mut app, KeyCode::Down);
+        }
+        app.store.create_workspace(None, "k7n3p").unwrap();
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Enter);
+        match &app.panes[&0] {
+            Pane::Bot { chat, .. } => assert_eq!(app.chats[chat].bot, bot.id),
+            _ => panic!("bot が開いていない"),
+        }
+    }
+
+    #[test]
+    fn enter_opens_nothing_after_the_chosen_workspace_is_deleted_elsewhere() {
+        let (_dir, mut app) = open_app();
+        let gone = app.store.create_workspace(None, "k7n3p").unwrap().id;
+        app.store.create_workspace(None, "w5r8k").unwrap();
+        app.note(Ok(()));
+        app.put(0, Pane::pick());
+        typed(&mut app, "k7n3p");
+        app.store.delete_workspace(&gone).unwrap();
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.panes[&0], Pane::Pick { .. }));
+    }
+
+    #[test]
+    fn each_bot_keeps_its_unsent_text_while_another_is_open() {
+        let (_dir, mut app) = open_app();
+        let first = app.bots[0].id.clone();
+        let second = app.store.create_ai_bot("w5t2n6", "").unwrap().id;
+        app.note(Ok(()));
+        app.go(Go::Bot(first.clone()));
+        typed(&mut app, "k3v8x1");
+        app.go(Go::Bot(second.clone()));
+        assert_eq!(bot_text(&app), "");
+        typed(&mut app, "g6p1s4");
+        app.go(Go::Bot(first));
+        assert_eq!(bot_text(&app), "k3v8x1");
+        app.act(Action::Close);
+        app.go(Go::Bot(second));
+        assert_eq!(bot_text(&app), "g6p1s4");
+    }
+
+    #[test]
+    fn a_text_the_app_did_not_take_comes_back_to_its_bot_when_another_is_open() {
+        let (_dir, mut app) = open_app();
+        let first = app.bots[0].id.clone();
+        app.go(Go::Bot(first.clone()));
+        let Pane::Bot { chat, .. } = &app.panes[&0] else {
+            panic!("bot が開いていない");
+        };
+        let chat = chat.clone();
+        typed(&mut app, "g6p1s4");
+        app.go(Go::Tasks(Place::All));
+        app.give_back(&chat, "k3v8x1");
+        app.go(Go::Bot(first));
+        assert_eq!(bot_text(&app), "k3v8x1\ng6p1s4");
+    }
+
+    #[test]
+    fn each_workspace_keeps_the_task_and_the_search_being_typed() {
+        let (_dir, mut app) = open_app();
+        let [first, second] = ["k7n3p", "w5r8k"].map(|name| {
+            let made = app.store.create_workspace(None, name).unwrap();
+            Go::Tasks(Place::Workspace(made.id))
+        });
+        app.note(Ok(()));
+        app.go(first.clone());
+        typed(&mut app, "ak3v8x1");
+        app.go(second.clone());
+        assert!(list(&app).typing == Typing::None);
+        typed(&mut app, "/g6p1s4");
+        app.go(first);
+        assert!(list(&app).typing == Typing::Task);
+        assert_eq!(list(&app).editor.text(), "k3v8x1");
+        app.go(second);
+        assert!(list(&app).typing == Typing::Search);
+        assert_eq!(list(&app).query.q, "g6p1s4");
     }
 }

@@ -6,6 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::actor::Actor;
+use crate::lock::write_together;
 use crate::model::*;
 use crate::store::{insert_change, insert_task, record_created, touch};
 use crate::{Error, Result, Store};
@@ -566,20 +567,18 @@ impl Store {
     }
 
     pub fn sweep_repeats(&mut self, now: &str) -> Result<Vec<Id>> {
-        let due: Vec<Repeat> = self
+        let due: Vec<Id> = self
             .conn
-            .prepare_cached(&format!(
-                "SELECT {COLUMNS} FROM task_repeats WHERE next_at <= ?1 ORDER BY next_at, id"
-            ))?
-            .query_map(params![now], from_row)?
+            .prepare_cached("SELECT id FROM task_repeats WHERE next_at <= ?1 ORDER BY next_at, id")?
+            .query_map(params![now], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         if due.is_empty() {
             return Ok(Vec::new());
         }
         self.undo_mark()?;
         let mut made = Vec::new();
-        for repeat in due {
-            if let Some(id) = self.make_next(repeat, now)? {
+        for id in due {
+            if let Some(id) = write_together(self, |s| s.make_next(&id, now))? {
                 made.push(id);
             }
         }
@@ -587,7 +586,17 @@ impl Store {
         Ok(made)
     }
 
-    fn make_next(&mut self, mut repeat: Repeat, now: &str) -> Result<Option<Id>> {
+    fn make_next(&mut self, id: &str, now: &str) -> Result<Option<Id>> {
+        let current = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT {COLUMNS} FROM task_repeats WHERE id = ?1 AND next_at <= ?2"
+            ))?
+            .query_row(params![id, now], from_row)
+            .optional()?;
+        let Some(mut repeat) = current else {
+            return Ok(None);
+        };
         let rule = &repeat.rule;
         let Some(mut day) = date(date_of(&repeat.next_at)) else {
             return Err(Error::Invalid(say!(

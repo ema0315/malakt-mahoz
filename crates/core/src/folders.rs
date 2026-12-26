@@ -177,6 +177,7 @@ impl Store {
         }
         let off = self.folders_off()?;
         let mut all = self.folders.clone();
+        self.know(all.iter().map(|one| (&one.skill.id, &one.skill.name)));
         for one in &mut all {
             one.skill.enabled = !off.contains(&one.skill.name);
         }
@@ -187,7 +188,7 @@ impl Store {
         self.folder_skills()?
             .into_iter()
             .find(|one| one.skill.id == id)
-            .ok_or_else(|| Error::NotFound(say!("スキル {id}", id)))
+            .ok_or_else(|| self.missing(id, say!("スキル"; "in")))
     }
 
     pub(crate) fn turn_folder_skill(&mut self, id: &str, on: bool) -> Result<AiSkill> {

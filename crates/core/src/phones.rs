@@ -33,7 +33,9 @@ impl Store {
         let phones = stmt
             .query_map([], phone)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(phones)
+        let listed: Vec<_> = phones;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn phone_of_key(&self, public_key: &str) -> Result<Option<Phone>> {
@@ -74,20 +76,20 @@ impl Store {
         let removed = self
             .conn
             .execute("DELETE FROM phones WHERE id = ?1", params![id])?;
-        found(id, removed)
+        self.phone_found(id, removed)
     }
 
     fn change_phone(&mut self, id: &str, sql: &str, value: &dyn rusqlite::ToSql) -> Result<()> {
         let changed = self.conn.execute(sql, params![id, value])?;
-        found(id, changed)
+        self.phone_found(id, changed)
     }
-}
 
-fn found(id: &str, rows: usize) -> Result<()> {
-    if rows == 0 {
-        return Err(Error::NotFound(say!("スマホ {id}", id)));
+    fn phone_found(&self, id: &str, rows: usize) -> Result<()> {
+        if rows == 0 {
+            return Err(self.missing(id, say!("スマホ"; "in")));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn phone_name(name: &str) -> Result<String> {
