@@ -8697,10 +8697,13 @@ fn the_ai_promo_and_the_first_look_are_told_in_both_languages(cx: &mut TestAppCo
         within(lang, || {
             cx.update(|cx| view.update(cx, |_, cx| cx.notify()));
             cx.run_until_parked();
+            let mut labels = Vec::new();
             ui(cx, window, |window, _| {
-                let label = |id: &&'static str| window.find(*id).label().map(str::to_owned);
-                ids.iter().filter_map(label).collect::<Vec<_>>()
-            })
+                for id in ids {
+                    labels.extend(window.find(*id).label().map(str::to_owned));
+                }
+            });
+            labels
         })
     };
     cx.update(|cx| view.update(cx, |view, cx| view.offer_first_look(cx)));
