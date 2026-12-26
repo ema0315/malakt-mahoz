@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -48,7 +49,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -104,6 +108,28 @@ open class NativeTest : Screens() {
         on { selectProfile(mine) }
         on { window.go(Place("bot", base.text("mainBotId"))) }
         ui.onNodeWithTag("message").assertTextContains(NAMELESS)
+    }
+
+    @Test fun theAssigneesOfATaskUnfoldAndFold() {
+        val person = change("make", "kind" to "person", "workspace" to null).text("id")
+        change("put", "kind" to "person", "id" to person, "key" to "name", "value" to "w8dk3r")
+        val id = write(CAT)
+        on { window.task = id }
+        tap("p-people")
+        await("p-as:w8dk3r")
+        tap("p-people")
+        until { !shown("p-as:w8dk3r") }
+    }
+
+    @Test fun aLayerWaitsForItsContents() = runBlocking<Unit> {
+        val arrival = Arrival()
+        arrival.left = 1
+        val opened = launch(Dispatchers.Default) { arrival.wait(60_000) }
+        delay(100)
+        assertTrue(opened.isActive)
+        arrival.left = 0
+        Snapshot.sendApplyNotifications()
+        withTimeout(2_000) { opened.join() }
     }
 
     @Test fun aPaneIsSearchedAndTheTabStaysAsItWas() {

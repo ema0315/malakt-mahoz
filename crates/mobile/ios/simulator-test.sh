@@ -36,7 +36,10 @@ finish() {
     stage "Shutdown"
     xcrun simctl shutdown "$device" || true
   fi
-  if [ -f navigation.log ]; then grep -E '^(Navigation times|  [0-9.]+ )' navigation.log || true; fi
+  if [ -f navigation.log ]; then
+    grep -E '^(Navigation times|  [0-9.]+ )' navigation.log || true
+    worst navigation.log
+  fi
   if [ -f navigation-errors.log ]; then
     grep -m5 -F '*** ' navigation-errors.log | cut -c1-600 || true
     grep -v LaunchServicesMigrator navigation-errors.log | tail -20 || true

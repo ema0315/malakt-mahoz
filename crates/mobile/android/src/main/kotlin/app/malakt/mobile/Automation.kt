@@ -161,6 +161,13 @@ internal fun Shared(gap: Dp, least: Dp, modifier: Modifier, head: @Composable Ro
 }
 
 @Composable
+fun Unfold(open: Boolean, inside: @Composable () -> Unit) {
+    val time = Look.span(200)
+    val motion = tween<IntSize>(time, easing = Quint)
+    AnimatedVisibility(open, Modifier.fillMaxWidth(), enter = expandVertically(motion) + fadeIn(tween(time)), exit = shrinkVertically(motion) + fadeOut(tween(time))) { inside() }
+}
+
+@Composable
 fun Folding(
     tag: String,
     first: Boolean,
@@ -172,8 +179,6 @@ fun Folding(
     inside: @Composable () -> Unit,
 ) {
     val blur = LocalFocusManager.current
-    val time = Look.span(200)
-    val motion = tween<IntSize>(time, easing = Quint)
     Column(
         Modifier.fillMaxWidth().background(if (open) C.accent.copy(alpha = C.accent.alpha * .4f) else Color.Transparent)
             .then(if (first) Modifier else Modifier.topLine()),
@@ -190,9 +195,7 @@ fun Folding(
             },
             trail,
         )
-        AnimatedVisibility(open, Modifier.fillMaxWidth(), enter = expandVertically(motion) + fadeIn(tween(time)), exit = shrinkVertically(motion) + fadeOut(tween(time))) {
-            Box(Modifier.fillMaxWidth().padding(start = s(3), top = top, end = s(3), bottom = s(3))) { inside() }
-        }
+        Unfold(open) { Box(Modifier.fillMaxWidth().padding(start = s(3), top = top, end = s(3), bottom = s(3))) { inside() } }
     }
 }
 

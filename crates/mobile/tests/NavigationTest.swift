@@ -11,6 +11,7 @@ enum NavigationTest {
         let hand = Hand(window, m)
         if ProcessInfo.processInfo.environment["MALAKT_FINGER_CHAT"] != nil {
             do { try await hand.leaveLongChat() } catch { hand.flaw("long chat for the finger: \(error.localizedDescription)") }
+            hand.watchFingers()
             return
         }
         await hand.opened()
@@ -24,8 +25,10 @@ enum NavigationTest {
             await hand.limited(name, turn) {
                 try await hand.fresh()
                 turn.ready = Date()
+                hand.meter.begin("start of \(name)")
                 try await test()
             }
+            hand.meter.finish()
             await hand.rest()
             hand.say(String(format: "New profile %.2f", turn.ready.timeIntervalSince(began)))
             hand.timed(name, Date().timeIntervalSince(began))
@@ -88,6 +91,26 @@ private let turnLimit = 120
     private var late = ""
     private var part = ""
     private var pressed: Set<String> = []
+    private static var fingers: Meter?
+    private(set) lazy var meter = Meter(window, place: { [unowned self] in self.standing }, tell: { [unowned self] in self.say($0) })
+
+    private var standing: String { Hand.standing(m) }
+
+    private static func standing(_ m: Mobile) -> String {
+        if m.locked { return "lock" }
+        let page = m.window.menu ? "menu" : m.window.task.isEmpty ? m.window.place.kind : "task"
+        let over = m.layers.stack.last.map { ($0 as? DialogLayer)?.title ?? "popup" }
+        return page + (over.map { " > " + $0 } ?? "")
+    }
+
+    func watchFingers() {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("fingers.txt")
+        FileManager.default.createFile(atPath: file.path, contents: nil)
+        let out = try? FileHandle(forWritingTo: file)
+        let meter = Meter(window, place: { [m] in Hand.standing(m) }, tell: { out?.write(Data(($0 + "\n").utf8)) })
+        meter.begin("finger", endless: true)
+        Hand.fingers = meter
+    }
 
     init(_ window: UIWindow, _ m: Mobile) {
         self.window = window
@@ -96,7 +119,9 @@ private let turnLimit = 120
 
     private func hold(_ tag: String) async {
         await seek(tag)
-        (touches(tag).last { $0.hold != nil && reachable($0) } ?? button(tag))?.fireHold()
+        let found = touches(tag).last { $0.hold != nil && reachable($0) } ?? button(tag)
+        meter.begin("hold \(sort(tag))")
+        found?.fireHold()
         await settle()
     }
 
@@ -183,7 +208,9 @@ private let turnLimit = 120
         }
     }
 
-    private func outline() -> Int {
+    private func outline() -> Int { meter.aside { drawn() } }
+
+    private func drawn() -> Int {
         var made = Hasher()
         func add(_ layer: CALayer) {
             made.combine(layer.position.x)
@@ -210,9 +237,13 @@ private let turnLimit = 120
         }
     }
 
-    private func views(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap { views($0) } }
+    private func views(_ view: UIView) -> [UIView] { meter.aside { inside(view) } }
 
-    private func reachable(_ view: UIView) -> Bool {
+    private func inside(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap { inside($0) } }
+
+    private func reachable(_ view: UIView) -> Bool { meter.aside { pressable(view) } }
+
+    private func pressable(_ view: UIView) -> Bool {
         let parts: [CGFloat] = [0.5, 0.25, 0.75]
         return parts.contains { part in
             let point = view.convert(CGPoint(x: view.bounds.width * part, y: view.bounds.midY), to: window)
@@ -224,6 +255,7 @@ private let turnLimit = 120
     }
 
     private func reveal(_ view: UIView) {
+        meter.moved()
         var parent = view.superview
         while let next = parent {
             if let scroll = next as? UIScrollView {
@@ -268,6 +300,7 @@ private let turnLimit = 120
     private func slide(_ page: UIScrollView, _ move: (CGFloat, CGFloat) -> CGFloat) {
         let top = -page.adjustedContentInset.top
         let end = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height
+        meter.moved()
         page.setContentOffset(CGPoint(x: 0, y: max(top, min(end, move(top, end)))), animated: false)
     }
 
@@ -315,7 +348,9 @@ private let turnLimit = 120
 
     private func tap(_ tag: String, _ seconds: Int = 10) async {
         await seek(tag, seconds)
-        button(tag)?.fire()
+        let found = button(tag)
+        meter.begin("tap \(sort(tag))")
+        found?.fire()
         await settle()
     }
 
@@ -325,7 +360,9 @@ private let turnLimit = 120
             reveal(view)
             await settle()
         }
-        field(tag)?.becomeFirstResponder()
+        let found = field(tag)
+        meter.begin("type into \(sort(tag))")
+        found?.becomeFirstResponder()
         await settle()
         if let view = field(tag) as? UITextField {
             view.text = text
@@ -380,7 +417,9 @@ private let turnLimit = 120
         say("Captured \(name)")
     }
 
-    private func shot() -> UIImage {
+    private func shot() -> UIImage { meter.aside { photo() } }
+
+    private func photo() -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         return UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
@@ -388,7 +427,7 @@ private let turnLimit = 120
 
     private func save(_ image: UIImage, _ name: String) {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("screen-\(name).png")
-        do { try image.pngData()?.write(to: file) } catch { say("No picture \(name)") }
+        do { try meter.aside { image.pngData() }?.write(to: file) } catch { say("No picture \(name)") }
     }
 
     private func scroll(_ part: CGFloat) async {
@@ -591,7 +630,7 @@ private let turnLimit = 120
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
             ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
             ("end of a long chat", longChat), ("chat glides to the end", glides), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
-            ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
+            ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("leaps", leaps), ("late contents", lateContents), ("record unfolded", recordUnfolded), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
@@ -611,6 +650,7 @@ private let turnLimit = 120
                 await seek(control)
             }))
         }
+        for name in ["home", "list", "task", "bot", "menu", "timer", "pomodoro", "settings", "stats", "notices", "history", "icons"] { made.append(("scroll of \(name)", { [self] in try await rolled(name) })) }
         for (x, y) in [(CGFloat(22), CGFloat(0)), (0, 18), (0, -18)] { made.append(("bin pressed at \(x), \(y)", { [self] in try await binPressed(x, y) })) }
         for section in try await m.read(screen("settings", ["q": ""])).rows("pages").flatMap({ $0.rows("sections") }).map(\.selfID) {
             made.append(("press \(section)", { [self] in try await press(section) }))
@@ -1272,6 +1312,67 @@ private let turnLimit = 120
         await wait("closed bot") { field("bot-instructions") == nil }
     }
 
+    private func leaps() async throws {
+        check(Leap.far([0, 0, 8, 8]) == 0, "small move")
+        check(Leap.far([0, 0, 9, 9]) == 9, "move in one frame")
+        check(Leap.far([0, 40, 65, 80, 90, 96, 99, 100]) == 0, "move over frames")
+        check(Leap.far([0, 80, 100]) == 80, "most of a move in one frame")
+        check(Leap.far([0, 79, 100]) == 0, "less of a move in one frame")
+    }
+
+    private func lateContents() async throws {
+        var shown = 0
+        let arrival = Arrival()
+        arrival.begin()
+        arrival.wait(5) { shown += 1 }
+        await pause(0.1)
+        check(shown == 0, "layer before its contents")
+        arrival.end()
+        await wait("layer with its contents") { shown == 1 }
+        Arrival().wait(5) { shown += 1 }
+        check(shown == 2, "layer without contents to read")
+        m.history(task)
+        await wait("history drawn with its contents") { m.layers.stack.last?.shown == true }
+    }
+
+    private func recordUnfolded() async throws {
+        await openTask(task)
+        await tap("p-people")
+        await wait("people to choose") { button("p-as:w8dk3r") != nil }
+        await tap("p-people")
+        await wait("people put away") { button("p-as:w8dk3r") == nil }
+    }
+
+    private func rolled(_ name: String) async throws {
+        if name == "list" { for _ in 0..<40 { _ = try await act("add_task", ["scope": space, "title": second]) } }
+        if name == "bot" { await lengthen(try await talking("cat")) }
+        if name == "notices" { _ = try await noticed() }
+        try await m.load()
+        await settle(1)
+        meter.begin("open \(name)")
+        switch name {
+        case "home", "timer", "pomodoro": m.window.go(Place(name))
+        case "list": m.window.go(Place("list", space))
+        case "task": m.window.task = task
+        case "menu": m.window.menu = true
+        case "settings": m.settings("Appearance")
+        case "stats": m.stats("all")
+        case "notices": m.notices()
+        case "history": m.history(task)
+        case "icons": m.iconDialog("k6cs3n", "", "") { _, _ in }
+        default: break
+        }
+        await settle(1)
+        meter.begin("scroll \(name)")
+        guard let page = name == "bot" ? chatPage : longest else { return }
+        slide(page) { top, _ in top }
+        await settle(0.5)
+        for _ in 0..<60 {
+            slide(page) { _, _ in page.contentOffset.y + 60 }
+            await pause(0.016)
+        }
+    }
+
     private func everyService() async throws {
         _ = try await talking("cat")
         await tap("service")
@@ -1906,6 +2007,7 @@ private let turnLimit = 120
             guard let view = controls().last(where: { $0.accessibilityIdentifier == tag }) else { continue }
             let before = await sight()
             say("Press \(tag)")
+            meter.begin("tap \(sort(tag))")
             view.fire()
             await wait("answer of \(tag) in \(section)", 2) { await sight() != before }
             await settle()

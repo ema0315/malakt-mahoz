@@ -262,10 +262,10 @@ private struct Hand: View {
             }
             let runs = task.rows("runs")
             if !runs.isEmpty {
-                Btn(tr("AI の記録 {n}", ["n": runs.count]), open ? "chevron-down" : "chevron-right", fill: .ghost, size: .xs, tag: "ai-log") { open.toggle() }
+                Btn(tr("AI の記録 {n}", ["n": runs.count]), open ? "chevron-down" : "chevron-right", fill: .ghost, size: .xs, tag: "ai-log") { withAnimation(quint(0.2)) { open.toggle() } }
             }
         }
-        if open { VStack(alignment: .leading, spacing: 0) { ForEach(task.rows("runs"), id: \.selfID) { Run(m: m, row: $0, small: false) } } }
+        if open { VStack(alignment: .leading, spacing: 0) { ForEach(task.rows("runs"), id: \.selfID) { Run(m: m, row: $0, small: false) } }.transition(.opacity) }
     }
 }
 
@@ -477,11 +477,14 @@ private struct Assignees: View {
 
     var body: some View {
         let _ = look
-        VStack(alignment: .leading, spacing: s(1)) {
+        VStack(alignment: .leading, spacing: 0) {
             shown
-            if open {
-                choices
-                Btn(tr("担当者を登録"), "user-plus", fill: .ghost, size: .s, place: { m.menuOf($0, "other_people", ["id": id]) })
+            Unfold(open) {
+                VStack(alignment: .leading, spacing: s(1)) {
+                    choices
+                    Btn(tr("担当者を登録"), "user-plus", fill: .ghost, size: .s, place: { m.menuOf($0, "other_people", ["id": id]) })
+                }
+                .padding(.top, s(1))
             }
         }
     }
@@ -494,7 +497,7 @@ private struct Assignees: View {
         }
         .wide()
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
-        .press("p-people", base: open ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.4), corner: Round.md) { open.toggle() }
+        .press("p-people", base: open ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.4), corner: Round.md) { withAnimation(quint(0.2)) { open.toggle() } }
         .bleed(u(8))
     }
 

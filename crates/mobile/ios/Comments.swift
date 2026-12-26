@@ -144,9 +144,9 @@ private struct ThreadBox: View {
 
     var body: some View {
         let _ = look
-        VStack(alignment: .leading, spacing: s(1)) {
+        VStack(alignment: .leading, spacing: 0) {
             head
-            if open { inside }
+            Unfold(open) { VStack(alignment: .leading, spacing: s(1)) { inside }.padding(.top, s(1)) }
         }
         .task(id: sought) { if !sought.isEmpty { open = true } }
         .wide()
@@ -159,7 +159,7 @@ private struct ThreadBox: View {
         let id = row.selfID
         return HStack(spacing: s(1)) {
             Quiet((resolved ? tr("レビュー（解決済み）") : tr("レビュー", of: "comment")) + (open ? "" : "　" + row.text("first")), lines: 1).wide()
-            if resolved { Btn(open ? tr("折りたたむ") : tr("開く"), fill: .ghost, size: .xs, tag: "thread-fold:\(id)") { open.toggle() } }
+            if resolved { Btn(open ? tr("折りたたむ") : tr("開く"), fill: .ghost, size: .xs, tag: "thread-fold:\(id)") { withAnimation(quint(0.2)) { open.toggle() } } }
             Btn(resolved ? tr("再開する") : tr("解決済みにする"), fill: .ghost, size: .xs, tag: "resolve:\(id)") {
                 m.act("resolve_comment", ["id": id, "on": !resolved])
             }

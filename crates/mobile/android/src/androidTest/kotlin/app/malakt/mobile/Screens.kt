@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
@@ -157,6 +158,28 @@ abstract class Screens {
         return m.services()
     }
 
+    private fun standing(): String {
+        if (m.locked) return "lock"
+        val page = if (m.window.menu) "menu" else if (m.window.task.isNotEmpty()) "task" else m.window.place.kind
+        return page + (m.layers.stack.lastOrNull()?.let { " > " + if (it is DialogLayer) it.title else "popup" } ?: "")
+    }
+
+    protected fun sort(handle: String) = handle.replace(Regex("[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f-]{36}|\\d+"), "#")
+
+    protected fun <T> metered(name: String, work: () -> T): T {
+        val at = standing()
+        val meter = Meter()
+        runner.runOnMainSync { Looper.getMainLooper().setMessageLogging(meter) }
+        try { return work() } finally {
+            runner.runOnMainSync { Looper.getMainLooper().setMessageLogging(null) }
+            val after = standing()
+            if (meter.worst >= 100) {
+                val line = "\nHitch ${meter.worst} ms ${if (at == after) at else "$at to $after"} | ${sort(name)} | ${meter.stops} stops\n"
+                runner.sendStatus(0, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, line) })
+            }
+        }
+    }
+
     protected fun until(done: () -> Boolean) = ui.waitUntil(WAIT) {
         ui.waitForIdle()
         done()
@@ -169,8 +192,10 @@ abstract class Screens {
 
     protected fun on(block: Mobile.() -> Unit) {
         ready()
-        ui.runOnUiThread { m.block() }
-        ready()
+        metered("open") {
+            ui.runOnUiThread { m.block() }
+            ready()
+        }
     }
 
     protected fun fillsTheWindow() = ui.runOnUiThread {
@@ -227,8 +252,10 @@ abstract class Screens {
         val node = reach(tag)
         waitForTheKeyboard(node)
         until { SemanticsProperties.Disabled !in node.fetchSemanticsNode().config }
-        node.performClick()
-        ready()
+        metered("tap $tag") {
+            node.performClick()
+            ready()
+        }
     }
 
     protected fun type(tag: String, text: String) {

@@ -18,6 +18,12 @@ fun view(m: Mobile, ask: JSONObject, ready: JSONObject? = null, lost: () -> Unit
             lost()
         }
     }
+    val arrival = LocalArrival.current
+    val waits = shown == null && ready == null
+    DisposableEffect(arrival, waits) {
+        if (waits && arrival != null) arrival.left += 1
+        onDispose { if (waits && arrival != null) arrival.left -= 1 }
+    }
     return shown ?: ready
 }
 
