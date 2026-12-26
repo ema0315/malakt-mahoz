@@ -207,3 +207,33 @@ fn a_setting_changes_from_what_another_connection_saved_last() {
     one.change_setting("q7xk2mvp", |_| None).unwrap();
     assert_eq!(two.setting("q7xk2mvp").unwrap(), None);
 }
+
+#[test]
+fn a_task_pushed_a_week_later_moves_in_the_due_list_and_comes_back_on_undo() {
+    let mut s = Store::open_in_memory().unwrap();
+    let mut first = draft("q7xk2mvp");
+    first.start = Some("2026-12-01".into());
+    first.due = Some("2026-12-02".into());
+    let mut second = draft("w3n8c5rd");
+    second.due = Some("2026-12-05".into());
+    let a = s.create_task(None, &first).unwrap();
+    s.create_task(None, &second).unwrap();
+    let titles = |s: &Store| -> Vec<String> {
+        s.listed_due("2026-12-31", None)
+            .unwrap()
+            .iter()
+            .map(|t| t.title.clone())
+            .collect()
+    };
+    assert_eq!(titles(&s), ["q7xk2mvp", "w3n8c5rd"]);
+    s.undo_mark().unwrap();
+    let mut pushed = TaskDraft::from(&s.task(&a.id).unwrap());
+    pushed.start = Some("2026-12-08".into());
+    pushed.due = Some("2026-12-09".into());
+    s.update_task(&a.id, &pushed).unwrap();
+    assert_eq!(s.task(&a.id).unwrap().due.as_deref(), Some("2026-12-09"));
+    assert_eq!(titles(&s), ["w3n8c5rd", "q7xk2mvp"]);
+    assert!(s.undo().unwrap());
+    assert_eq!(s.task(&a.id).unwrap().due.as_deref(), Some("2026-12-02"));
+    assert_eq!(titles(&s), ["q7xk2mvp", "w3n8c5rd"]);
+}
