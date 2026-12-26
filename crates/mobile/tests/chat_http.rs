@@ -569,3 +569,73 @@ fn two_bots_keep_their_chats_apart_and_a_deleted_chat_leaves_the_other_with_its_
         .unwrap_or_default()
         .contains("吾輩は猫である")));
 }
+
+#[test]
+fn a_reply_that_arrives_after_its_chat_was_deleted_stays_out_of_the_list_and_the_next_chat() {
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Mutex::new(Some(gate));
+    let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let log = sent.clone();
+    let mut talk = talking(move |body| {
+        log.lock().unwrap().push(body.clone());
+        let waiting = gate.lock().unwrap().take();
+        if let Some(gate) = waiting {
+            gate.recv().unwrap();
+        }
+        json!("ニャーニャー泣いていた")
+    });
+    let run = talk.sent();
+    loop {
+        let news = watch(&talk.id, 0);
+        let shown = chats::index(&talk.s)
+            .unwrap()
+            .chats
+            .iter()
+            .any(|row| row.id == talk.id);
+        if news["running"] == true && shown {
+            break;
+        }
+    }
+    let row = chats::index(&talk.s)
+        .unwrap()
+        .chats
+        .into_iter()
+        .find(|row| row.id == talk.id)
+        .unwrap();
+    let deleted = talk.native(json!({
+        "action": "delete_chat",
+        "id": talk.id,
+        "bot": talk.bot,
+        "updated": row.updated,
+    }));
+    assert_eq!(deleted, json!({}));
+    assert!(chats::index(&talk.s).unwrap().chats.is_empty());
+
+    release.send(()).unwrap();
+    let answered = run.join().unwrap();
+    assert_eq!(answered["id"], talk.id.as_str());
+    assert!(chats::index(&talk.s).unwrap().chats.is_empty());
+    let kept = malakt_mobile::conversation(&talk.s, &talk.bot, Some(&talk.id)).unwrap();
+    assert_eq!(kept["history"], json!([]));
+
+    let draft = conversation(&talk.s, &talk.bot, None).unwrap();
+    let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
+    for key in ["provider", "endpoint", "model"] {
+        values.insert(key.into(), talk.values[key].clone());
+    }
+    values.insert("message".into(), "名前はまだ無い。".into());
+    let next = ask(&mut talk.s, draft, values, &web()).unwrap();
+    assert_ne!(next["id"], talk.id.as_str());
+    let rows = chats::index(&talk.s).unwrap().chats;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, next["id"].as_str().unwrap());
+    let said = sent.lock().unwrap().last().unwrap()["messages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(said.len(), 2);
+    assert!(said[1]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with("名前はまだ無い。"));
+}
