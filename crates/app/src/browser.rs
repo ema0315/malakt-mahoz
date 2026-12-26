@@ -1,4 +1,4 @@
-use malakt_words::{say, tell};
+use malakt_words::{mark, say, tell};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -3393,7 +3393,7 @@ impl BrowserPane {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let terms = term::shared(cx);
         let bar =
-            cx.new(|cx| InputState::new(window, cx).placeholder(say!("URL を入力、または検索")));
+            cx.new(|cx| InputState::new(window, cx).placeholder(mark!("URL を入力、または検索")));
         let find = cx.new(|cx| {
             FindBar::new(
                 |cx| term::shared(cx).read(cx).active_page().map(|p| p.id),
@@ -3821,7 +3821,7 @@ impl FindBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let terms = term::shared(cx);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(say!("ページ内を検索")));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("ページ内を検索")));
         let subscriptions = vec![
             cx.observe(&terms, |_, _, cx| cx.notify()),
             cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
@@ -4004,9 +4004,9 @@ impl PrintDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let terms = term::shared(cx);
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(say!("ファイル名")));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("ファイル名")));
         let ranges =
-            cx.new(|cx| InputState::new(window, cx).placeholder(say!("例: 1-5, 8, 11-13")));
+            cx.new(|cx| InputState::new(window, cx).placeholder(mark!("例: 1-5, 8, 11-13")));
         let scale = cx.new(|cx| InputState::new(window, cx));
         let margins = [(); 4].map(|_| cx.new(|cx| InputState::new(window, cx)));
         let mut subscriptions = vec![

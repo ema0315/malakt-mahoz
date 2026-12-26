@@ -1,4 +1,4 @@
-use malakt_words::say;
+use malakt_words::{mark, say};
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -66,7 +66,7 @@ impl NetView {
         let password = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder(say!("パスワード"))
+                .placeholder(mark!("パスワード"))
         });
         let subscriptions = vec![
             cx.observe(&terms, |_, _, cx| cx.notify()),

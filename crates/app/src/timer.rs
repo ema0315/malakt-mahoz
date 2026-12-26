@@ -1,4 +1,4 @@
-use malakt_words::say;
+use malakt_words::{mark, say};
 use std::time::Instant;
 
 use gpui_kit::base::TestSupportExt;
@@ -254,7 +254,7 @@ pub fn open(cx: &mut App) -> Result<AnyWindowHandle> {
     shared(cx).update(cx, |this, _| this.window = Some(handle));
     crate::on_top::opened(handle, crate::on_top::Kind::Timer, None, cx);
     crate::profile_icon::opened(handle, cx);
-    crate::app_look::titled_window(handle, Some(say!("タイマー")), cx);
+    crate::app_look::fixed_title(handle, mark!("タイマー"), cx);
     clock::mark_open(OPEN_KEY, cx)?;
     Ok(handle)
 }
