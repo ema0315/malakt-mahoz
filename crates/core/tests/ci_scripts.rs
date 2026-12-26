@@ -357,6 +357,19 @@ fn every_ci_asks_for_a_release_only_after_all_of_its_jobs_passed() {
 }
 
 #[test]
+fn the_phone_screens_run_in_english_only_when_asked_and_never_release() {
+    for name in ["mobile.yml", "ios.yml"] {
+        let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
+        let (jobs, release) = workflow.split_once("\n  release:\n").unwrap();
+        assert!(jobs.contains("      english:\n"));
+        let asked = "        if: inputs.english\n        run: echo \"MALAKT_ENGLISH=1\"";
+        assert_eq!(jobs.matches(asked).count(), 2, "{name}");
+        assert_eq!(jobs.matches("MALAKT_ENGLISH").count(), 2, "{name}");
+        assert!(release.contains("      - if: ${{ !inputs.english }}\n"));
+    }
+}
+
+#[test]
 fn only_the_pinned_rust_toolchain_is_kept() {
     let repo = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
