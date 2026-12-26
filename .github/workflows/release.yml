@@ -83,9 +83,35 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  iphone:
+    name: ビルド（ios-arm64）
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      MALAKT_VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: crates/mobile/gh/go.mod
+          cache: false
+      - run: rustup target add aarch64-apple-ios
+      - run: sh scripts/version.sh write "$MALAKT_VERSION"
+      - run: sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh device
+      - run: sh scripts/ipa.sh "$MALAKT_VERSION" target/aarch64-apple-ios/Malakt.app
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ios-arm64
+          path: dist/*
+          if-no-files-found: error
+
   publish:
     name: 公開する
-    needs: [check, build]
+    needs: [check, build, iphone]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

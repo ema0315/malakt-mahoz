@@ -36,6 +36,10 @@ next() {
   echo "$major.$middle.$patch"
 }
 current() {
+  if [ -n "${MALAKT_VERSION:-}" ]; then
+    echo "$MALAKT_VERSION"
+    return
+  fi
   last=$(last)
   echo "${last:-$major.0.$(month)00}"
 }

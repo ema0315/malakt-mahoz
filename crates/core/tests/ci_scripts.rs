@@ -198,6 +198,66 @@ fn a_release_build_gets_its_version_in_the_manifest_and_the_lock_file() {
     );
 }
 
+#[test]
+fn a_release_build_for_the_phone_shows_the_number_being_released() {
+    let release = Release::new();
+    release.commit("k3vd", "k3vd (#7)");
+    release.git(&["tag", "v1.4.20261209"]);
+    let shown = release.script(
+        "version.sh",
+        &["current"],
+        &[("MALAKT_VERSION", "1.4.20261210")],
+    );
+    assert_eq!(shown, "1.4.20261210");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_phone_app_is_released_as_an_ipa_that_can_be_signed_later() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = tempfile::tempdir().unwrap();
+    let app = place.path().join("Malakt.app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(app.join("Malakt"), "k3vd").unwrap();
+    std::fs::set_permissions(app.join("Malakt"), PermissionsExt::from_mode(0o755)).unwrap();
+    let packed = clean("sh")
+        .arg(script("ipa.sh"))
+        .arg("1.4.20261209")
+        .arg(&app)
+        .env("MALAKT_DIST", place.path())
+        .status()
+        .unwrap();
+    assert!(packed.success());
+    let unpacked = clean("unzip")
+        .arg("-q")
+        .arg(
+            place
+                .path()
+                .join("malakt-mahoz-v1.4.20261209-ios-arm64.ipa"),
+        )
+        .arg("-d")
+        .arg(place.path())
+        .status()
+        .unwrap();
+    assert!(unpacked.success());
+    let binary = place.path().join("Payload/Malakt.app/Malakt");
+    assert_eq!(std::fs::read_to_string(&binary).unwrap(), "k3vd");
+    assert_eq!(
+        std::fs::metadata(&binary).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+}
+
+#[test]
+fn a_release_waits_for_the_phone_app() {
+    let workflow = checked_out(script("../.github/workflows/release.yml"));
+    let (_, job) = workflow.split_once("\n  iphone:\n").unwrap();
+    let (job, publish) = job.split_once("\n  publish:\n").unwrap();
+    assert!(job.contains("      MALAKT_VERSION: ${{ needs.check.outputs.version }}\n"));
+    assert!(job.contains("scripts/ipa.sh"));
+    assert!(publish.contains("    needs: [check, build, iphone]\n"));
+}
+
 const PHONE_PATHS: &str = "on:\n  push:\n    paths:\n      - crates/mobile/**\n      - Cargo.lock\n  workflow_dispatch:\n";
 
 fn tested_on_phones() -> (Release, String) {
