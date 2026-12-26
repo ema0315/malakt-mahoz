@@ -8,6 +8,7 @@ use gpui_kit::*;
 use malakt_ai::provider::Access;
 use malakt_ai::shelf::shelve;
 use malakt_ai::Provider;
+use malakt_words::{mark, say};
 
 use crate::ai::Session;
 use crate::feel::{self, Lit};
@@ -50,7 +51,7 @@ pub enum PickerEvent {
     Unset(Provider),
 }
 
-const HEAD_PRESETS: &str = "おすすめ";
+const HEAD_PRESETS: &str = mark!("おすすめ");
 
 pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<SharedString>)> {
     let query = query.trim().to_lowercase();
@@ -79,7 +80,7 @@ pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<Sh
     rest.sort();
     let mut groups: Vec<(SharedString, Vec<SharedString>)> = Vec::new();
     if !presets.is_empty() {
-        groups.push((HEAD_PRESETS.into(), presets));
+        groups.push((malakt_words::tell(HEAD_PRESETS).into(), presets));
     }
     for m in rest {
         let family: SharedString = m
@@ -89,7 +90,7 @@ pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<Sh
             .into();
         match groups
             .iter_mut()
-            .skip_while(|(g, _)| g == HEAD_PRESETS)
+            .skip_while(|(g, _)| g == malakt_words::tell(HEAD_PRESETS))
             .find(|(g, _)| *g == family)
         {
             Some((_, names)) => names.push(m),
@@ -140,7 +141,7 @@ pub fn refresh(id: &'static str, busy: bool, again: impl Fn(&mut App) + 'static)
             .icon(app_icon("refresh-cw"))
             .ghost()
             .small()
-            .tooltip("モデル一覧を更新")
+            .tooltip(say!("モデル一覧を更新"))
             .on_click(move |_, _, cx| again(cx)),
     )
     .into_any_element()
@@ -259,7 +260,7 @@ impl AiPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("検索"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(say!("検索")));
         let subscriptions =
             vec![
                 cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
@@ -515,10 +516,16 @@ impl AiPicker {
                 false,
                 Some("pen"),
                 id.clone(),
-                Some("この ID を使う".into()),
+                Some(say!("この ID を使う").into()),
                 None,
             ),
-            Entry::Add => (false, Some("plus"), "サービスを追加".into(), None, None),
+            Entry::Add => (
+                false,
+                Some("plus"),
+                say!("サービスを追加").into(),
+                None,
+                None,
+            ),
         };
         let active = self.cursor == ix;
         let badge = match entry {
@@ -707,7 +714,7 @@ impl Render for AiPicker {
                     .child(
                         Input::new(&self.input)
                             .id(self.name)
-                            .aria_label("検索")
+                            .aria_label(say!("検索"))
                             .small()
                             .appearance(false)
                             .prefix(
