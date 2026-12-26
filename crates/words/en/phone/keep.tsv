@@ -1,0 +1,28 @@
+crates/mobile/src/bin/malakt-pair.rs	*
+crates/mobile/src/gh.rs	GitHub CLI の gh を実行する。args は gh に続く引数を 1 つずつ並べた配列、input は標準入力。リポジトリは -R 所有者/リポジトリ で指定する。一覧と表示はすぐに実行し、ほかの操作は利用者の確認を待つ。
+crates/mobile/src/gh.rs	gh の引数を文字列の配列で指定してください
+crates/mobile/src/gh.rs	gh の引数を指定してください
+crates/mobile/src/gh.rs	\n（全 {whole} 文字のうち先頭の {SHOWN} 文字）
+crates/mobile/src/mcp.rs	コマンド名を指定してください
+crates/mobile/src/mcp.rs	読み取り専用です
+crates/mobile/src/native/chat.rs	スマホ
+crates/mobile/src/native/chat/answer.rs	タスクのコメントで、ユーザーがあなたに話しかけました。聞き返さずに実行してください。最後の回答が、そのままコメントとしてタスクに載ります。\n\nタスク: {}\n\nコメントの流れ: {}\n\nユーザーのコメント:\n{}
+crates/mobile/src/native/chat/answer.rs	\n\nこのコメントは、あなたがこのタスクに書いたコメントのすぐあとに書かれましたが、あなたへの返事や指示とは限りません。あなたに向けたものでなければ、{NOT_FOR_ME} とだけ答えてください。
+crates/mobile/src/native/chat/app_tools.rs	テーマに「{name}」はありません
+crates/mobile/src/native/chat/app_tools.rs	変えるものを選んでください
+crates/mobile/src/native/chat/app_tools.rs	{arg} は、この端末では変えられません
+crates/mobile/src/native/chat/app_tools.rs	アイコン「{name}」はありません。find_icons で探してください
+crates/mobile/src/native/chat/app_tools.rs	query が必要です
+crates/mobile/src/native/chat/app_tools.rs	「{name}」というツールはありません
+crates/mobile/src/native/chat/app_tools.rs	{key} が必要です
+crates/mobile/src/native/chat/app_tools/screens.rs	*
+crates/mobile/src/native/chat/hands.rs	「{name}」というツールはありません
+crates/mobile/src/native/chat/peers.rs	この chat_id の会話は、あなたの返事を待っています。返事に書けば伝わります。別の話は chat_id を空にして送ってください。
+crates/mobile/src/native/chat/peers.rs	message が必要です
+crates/mobile/src/native/chat/peers.rs	chat_id「{id}」の会話を開けませんでした
+crates/mobile/src/native/chat/work.rs	{RUN_SHELL}・{TERMINAL}・{SLACK_FETCH} は、ユーザーの PC「{}」で動きます。
+crates/mobile/src/pc/far.rs	PC の写しを取れませんでした: {e}
+crates/mobile/src/pc/far.rs	PC の背景の画像を取れませんでした: {e}
+crates/mobile/src/pc/feed.rs	PC と同期できませんでした: {e}
+crates/mobile/src/pc/tools.json	*
+crates/mobile/src/stage.rs	*

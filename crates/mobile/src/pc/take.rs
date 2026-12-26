@@ -13,6 +13,7 @@ use malakt_core::handover::{self, Place, Slip, BROKEN, OLDER, PC};
 use malakt_core::{new_id, Store};
 use malakt_link::NEEDS_LOCK;
 use malakt_screens::reach::beside;
+use malakt_words::say;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -230,7 +231,8 @@ fn seal(path: &Path, live: &Live, took: &Took) -> Result<Option<Value>> {
         remove(&beside(path, TOOK))?;
         return Ok(None);
     }
-    let keys = serde_json::from_value(said["keys"].clone()).context("PC の返事を読めません")?;
+    let keys =
+        serde_json::from_value(said["keys"].clone()).context(say!("PC の返事を読めません"))?;
     kept(path, took, keys).map(Some)
 }
 
@@ -259,7 +261,7 @@ fn take(path: &Path, live: &Live, pc: &Pc, turn: u64) -> Result<Value> {
             return Ok(done);
         }
     }
-    anyhow::bail!(CHANGING)
+    anyhow::bail!(malakt_words::tell(CHANGING))
 }
 
 fn tell(pc: &Pc, step: &str) {
