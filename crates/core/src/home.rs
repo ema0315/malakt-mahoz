@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -36,12 +37,12 @@ pub fn take_arg(args: &mut Vec<String>) -> Result<Option<String>, String> {
         return Ok(None);
     };
     if at + 1 >= args.len() {
-        return Err(format!("{ARG} のあとにプロファイルの ID がありません"));
+        return Err(say!("{ARG} のあとにプロファイルの ID がありません", ARG));
     }
     let id = args.remove(at + 1);
     args.remove(at);
     if !id.is_empty() && !valid_id(&id) {
-        return Err(format!("プロファイルの ID「{id}」が正しくありません"));
+        return Err(say!("プロファイルの ID「{id}」が正しくありません", id));
     }
     Ok(Some(id))
 }
@@ -140,11 +141,13 @@ pub fn database_path() -> PathBuf {
         .filter(|_| moved_here)
     {
         if let Err(error) = move_database(&old, &dir) {
-            eprintln!(
-                "データベースを {} から {} へ移せませんでした: {error}",
-                old.display(),
-                dir.display()
+            let said = say!(
+                "データベースを {old} から {new} へ移せませんでした: {error}",
+                old = old.display(),
+                new = dir.display(),
+                error
             );
+            eprintln!("{said}");
             return old.join(DATA_FILE);
         }
     }

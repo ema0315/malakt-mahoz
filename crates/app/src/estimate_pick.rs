@@ -1,4 +1,5 @@
 use malakt_core::act::Act;
+use malakt_words::say;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -280,7 +281,7 @@ impl MainView {
             None => div()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child("未設定"),
+                .child(say!("未設定")),
         };
         let trigger = button(id)
             .ghost()
@@ -290,7 +291,7 @@ impl MainView {
             .max_w_full()
             .py_0p5()
             .justify_start()
-            .tooltip("予想工数を変更")
+            .tooltip(say!("予想工数を変更"))
             .when(open.is_some(), |b| b.bg(theme.accent.opacity(0.4)))
             .child(
                 row()
@@ -340,12 +341,14 @@ impl MainView {
         let hint = {
             let line = row().min_h_4().text_xs();
             match estimate::read(&text) {
-                Reading::Empty => line.text_color(theme.muted_foreground).child("未設定"),
+                Reading::Empty => line
+                    .text_color(theme.muted_foreground)
+                    .child(say!("未設定")),
                 Reading::Value(e) => line.text_color(theme.foreground).child(e.label()),
                 Reading::Unreadable => line
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.danger)
-                    .child("解釈できません"),
+                    .child(say!("解釈できません"; "estimate")),
             }
         };
         let mut chips = row().gap_1p5().flex_wrap();
@@ -375,12 +378,12 @@ impl MainView {
             let key = unit.key();
             let step = |sign: i32| {
                 let icon = if sign < 0 { "minus" } else { "plus" };
-                let tip = format!(
-                    "{}{}{}",
-                    unit.step(),
-                    unit.label(),
-                    if sign < 0 { "減らす" } else { "増やす" }
-                );
+                let step = unit.step();
+                let tip = if sign < 0 {
+                    say!("{step}{unit}減らす", step, unit = unit.label())
+                } else {
+                    say!("{step}{unit}増やす", step, unit = unit.label())
+                };
                 feel::gloss(
                     button(SharedString::from(format!("estimate-{key}-{icon}")))
                         .disabled(current.nudge(unit, sign) == current)
@@ -451,7 +454,7 @@ impl MainView {
                     .child(
                         Input::new(&self.inputs.estimate)
                             .id("estimate-input")
-                            .aria_label("予想工数")
+                            .aria_label(say!("予想工数"))
                             .small(),
                     )
                     .child(hint),
@@ -465,7 +468,7 @@ impl MainView {
                     .border_color(theme.border)
                     .child(feel::gloss(
                         button("estimate-clear")
-                            .label("クリア")
+                            .label(say!("クリア"))
                             .outline()
                             .small()
                             .on_click(cx.listener(|this, _, window, cx| {

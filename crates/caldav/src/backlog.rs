@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
@@ -47,7 +48,7 @@ fn errors_of(body: &Value) -> String {
             e.iter()
                 .filter_map(|e| e["message"].as_str())
                 .collect::<Vec<_>>()
-                .join("、")
+                .join(say!("、"))
         })
         .unwrap_or_default()
 }
@@ -55,11 +56,15 @@ fn errors_of(body: &Value) -> String {
 fn message(status: u16, body: &Value) -> String {
     let errors = errors_of(body);
     match status {
-        401 => "Backlog の API キーが正しくありません".into(),
-        403 => format!("Backlog で権限がありません。{errors}"),
-        404 => "Backlog で見つかりません".into(),
-        _ if errors.is_empty() => format!("Backlog がエラーを返しました（{status}）"),
-        _ => format!("Backlog がエラーを返しました（{status}）。{errors}"),
+        401 => say!("Backlog の API キーが正しくありません").into(),
+        403 => say!("Backlog で権限がありません。{errors}", errors),
+        404 => say!("Backlog で見つかりません").into(),
+        _ if errors.is_empty() => say!("Backlog がエラーを返しました（{status}）", status),
+        _ => say!(
+            "Backlog がエラーを返しました（{status}）。{errors}",
+            status,
+            errors
+        ),
     }
 }
 
@@ -226,9 +231,9 @@ impl<T: Transport> Backlog<T> {
             _ => open.first().map(|(id, _)| *id),
         };
         found.ok_or_else(|| {
-            WriteError::Other(format!(
-                "Backlog のプロジェクトに、状態「{}」に当たるものがありません",
-                status_label(status)
+            WriteError::Other(say!(
+                "Backlog のプロジェクトに、状態「{status}」に当たるものがありません",
+                status = status_label(status)
             ))
         })
     }
@@ -478,7 +483,7 @@ impl<T: Transport> Service for Backlog<T> {
         let mut status = Map::new();
         self.status_change(collection, "NEEDS-ACTION", &fields.status, &mut status)?;
         let issue_type = self.project(collection).issue_type.ok_or_else(|| {
-            WriteError::Other("Backlog のプロジェクトに課題の種別がありません".into())
+            WriteError::Other(say!("Backlog のプロジェクトに課題の種別がありません").into())
         })?;
         issue.insert(
             "projectId".into(),
@@ -494,10 +499,9 @@ impl<T: Transport> Service for Backlog<T> {
         if !(200..300).contains(&code) {
             return Err(write_error(code, &v));
         }
-        let made = v["id"]
-            .as_u64()
-            .map(|i| i.to_string())
-            .ok_or_else(|| WriteError::Other("Backlog で作った課題を読めませんでした".into()))?;
+        let made = v["id"].as_u64().map(|i| i.to_string()).ok_or_else(|| {
+            WriteError::Other(say!("Backlog で作った課題を読めませんでした").into())
+        })?;
         let v = if status.is_empty() {
             v
         } else {
@@ -511,16 +515,17 @@ impl<T: Transport> Service for Backlog<T> {
                     return Err(if (200..300).contains(&code) {
                         e
                     } else {
-                        WriteError::Other(format!(
-                            "{e}（作った課題も消せませんでした。{}）",
-                            message(code, &body)
+                        WriteError::Other(say!(
+                            "{e}（作った課題も消せませんでした。{failed}）",
+                            e,
+                            failed = message(code, &body)
                         ))
                     });
                 }
             }
         };
         self.remote(collection, &v)
-            .ok_or_else(|| WriteError::Other("Backlog で作った課題を読めませんでした".into()))
+            .ok_or_else(|| WriteError::Other(say!("Backlog で作った課題を読めませんでした").into()))
     }
 
     fn update(
@@ -538,7 +543,7 @@ impl<T: Transport> Service for Backlog<T> {
             .ok_or(WriteError::Gone)?;
         let current = self
             .remote(collection, &issue)
-            .ok_or_else(|| WriteError::Other("Backlog の課題を読めませんでした".into()))?;
+            .ok_or_else(|| WriteError::Other(say!("Backlog の課題を読めませんでした").into()))?;
         if current.etag != etag {
             return Err(WriteError::Conflict);
         }
@@ -554,7 +559,7 @@ impl<T: Transport> Service for Backlog<T> {
         }
         let v = self.patch(id, changes)?;
         self.remote(collection, &v)
-            .ok_or_else(|| WriteError::Other("Backlog で書いた課題を読めませんでした".into()))
+            .ok_or_else(|| WriteError::Other(say!("Backlog で書いた課題を読めませんでした").into()))
     }
 
     fn delete(&mut self, _collection: &str, id: &str) -> Result<(), WriteError> {
@@ -620,7 +625,7 @@ pub fn discover<T: Transport>(url: &str, t: &mut T) -> Result<Discovery, String>
         .as_str()
         .or(me["name"].as_str())
         .filter(|s| !s.trim().is_empty())
-        .ok_or("Backlog のユーザーを読めませんでした")?
+        .ok_or(say!("Backlog のユーザーを読めませんでした"))?
         .to_owned();
     let mut addresses = Vec::new();
     if let Some(id) = me["id"].as_u64() {

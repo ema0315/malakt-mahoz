@@ -6,6 +6,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::agent::{self, Cli};
 use malakt_core::AgentRun;
+use malakt_words::say;
 
 use crate::ai_view::AiPane;
 use crate::press::button;
@@ -59,10 +60,11 @@ fn build(
                     .when(small, |b| b.small())
                     .icon(app_icon("terminal"))
                     .when(spaced || !small, |b| {
-                        b.label(format!("{} で続ける", cli.label())).tooltip(shown)
+                        b.label(say!("{service} で続ける", service = cli.label()))
+                            .tooltip(shown)
                     })
                     .when(!spaced && small, |b| {
-                        b.tooltip(format!("{} で続ける", cli.label()))
+                        b.tooltip(say!("{service} で続ける", service = cli.label()))
                     })
                     .on_click(move |_, window, cx| continue_run(&run, pane.as_ref(), window, cx)),
             ))
@@ -107,7 +109,7 @@ pub(crate) fn copy_menu(
     command: SharedString,
 ) -> gpui_kit::component::menu::PopupMenu {
     menu.item(
-        PopupMenuItem::new("再開のコマンドをコピー").on_click(move |_, _, cx| {
+        PopupMenuItem::new(say!("再開のコマンドをコピー")).on_click(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()))
         }),
     )

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 
@@ -32,7 +33,7 @@ pub fn start(cx: &mut App) -> std::io::Result<()> {
                 let mut stream = match stream {
                     Ok(stream) => stream,
                     Err(error) => {
-                        eprintln!("別のウィンドウのプロセスからのつながりを受けられませんでした: {error}");
+                        eprintln!("{}", say!("別のウィンドウのプロセスからのつながりを受けられませんでした: {error}", error));
                         continue;
                     }
                 };
@@ -42,9 +43,9 @@ pub fn start(cx: &mut App) -> std::io::Result<()> {
                             break;
                         }
                     }
-                    Ok(_) => eprintln!("合言葉の違うつながりを捨てました"),
+                    Ok(_) => eprintln!("{}", say!("合言葉の違うつながりを捨てました")),
                     Err(error) => {
-                        eprintln!("別のウィンドウのプロセスの最初のメッセージを読めませんでした: {error}")
+                        eprintln!("{}", say!("別のウィンドウのプロセスの最初のメッセージを読めませんでした: {error}", error))
                     }
                 }
             }
@@ -55,7 +56,14 @@ pub fn start(cx: &mut App) -> std::io::Result<()> {
             match wire::attach(stream, &format!("child-{id}")) {
                 Ok((peer, inbox)) => cx.update(|cx| super::add_child_as(id, peer, inbox, cx)),
                 Err(error) => {
-                    eprintln!("別のウィンドウのプロセス（{id}）とつなげませんでした: {error}")
+                    eprintln!(
+                        "{}",
+                        say!(
+                            "別のウィンドウのプロセス（{id}）とつなげませんでした: {error}",
+                            id,
+                            error
+                        )
+                    )
                 }
             }
         }
@@ -115,7 +123,7 @@ pub fn connect() -> Option<std::io::Result<(u64, wire::Peer, wire::Inbox)>> {
     let value = std::env::var(ENV).ok()?;
     Some((|| {
         let mut parts = value.splitn(3, ':');
-        let bad = || std::io::Error::other(format!("{ENV} の形が違います"));
+        let bad = || std::io::Error::other(say!("{env} の形が違います", env = ENV));
         let port: u16 = parts.next().and_then(|p| p.parse().ok()).ok_or_else(bad)?;
         let token = parts.next().ok_or_else(bad)?.to_owned();
         let id: u64 = parts.next().and_then(|p| p.parse().ok()).ok_or_else(bad)?;

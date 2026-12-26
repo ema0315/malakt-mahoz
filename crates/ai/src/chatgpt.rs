@@ -12,7 +12,7 @@ pub fn adopt(store: &dyn KeyStore, text: &str) -> Result<(), String> {
         .ok()
         .and_then(|value| Account::from_json(&value))
         .filter(Account::signed_in)
-        .ok_or("ChatGPT のサインインを確認できません")?
+        .ok_or(say!("ChatGPT のサインインを確認できません"))?
         .save(store)
 }
 

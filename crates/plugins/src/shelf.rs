@@ -1,3 +1,4 @@
+use malakt_words::{mark, say};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -14,10 +15,10 @@ pub const SETTING_APPROVED: &str = "plugins.approved";
 pub const SETTING_DIRS: &str = "plugins.dirs";
 pub const SETTING_DEFAULT: &str = "plugins.default";
 pub const CHANGED: &str =
-    "有効にしたあとでファイルが変わりました。もう一度有効にするまで動きません";
-pub const SAME_ID: &str = "同じ ID のプラグインが登録されています";
+    mark!("有効にしたあとでファイルが変わりました。もう一度有効にするまで動きません");
+pub const SAME_ID: &str = mark!("同じ ID のプラグインが登録されています");
 
-const NO_FOLDER: &str = "プラグインのフォルダーを追加してください";
+const NO_FOLDER: &str = mark!("プラグインのフォルダーを追加してください");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Approval {
@@ -121,7 +122,7 @@ impl Plugins {
         let mut plugins = self.found.plugins.iter();
         plugins
             .find(|plugin| plugin.hash == hash)
-            .ok_or_else(|| "プラグインが見つかりません".to_owned())
+            .ok_or_else(|| say!("プラグインが見つかりません").to_owned())
     }
 
     pub fn active(&self) -> impl Iterator<Item = &Found> {
@@ -133,10 +134,8 @@ impl Plugins {
         let name = &plugin.manifest.name;
         match self.state(plugin) {
             State::On => Ok(plugin.hash.clone()),
-            State::Off => Err(format!("プラグイン「{name}」は無効です")),
-            State::Changed => Err(format!(
-                "プラグイン「{name}」のファイルが、有効にしたあとで変わりました。設定の「プラグイン」でもう一度有効にしてください"
-            )),
+            State::Off => Err(say!("プラグイン「{name}」は無効です", name)),
+            State::Changed => Err(say!("プラグイン「{name}」のファイルが、有効にしたあとで変わりました。設定の「プラグイン」でもう一度有効にしてください", name)),
         }
     }
 
@@ -173,7 +172,11 @@ impl Plugins {
 
     pub fn tool_label(&self, name: &str) -> Option<String> {
         let (found, tool) = self.tool(name)?;
-        Some(format!("プラグイン「{}」: {tool}", found.manifest.name))
+        Some(say!(
+            "プラグイン「{name}」: {tool}",
+            name = found.manifest.name,
+            tool
+        ))
     }
 
     pub fn shown_folders(&self) -> Vec<(Folder, bool)> {
@@ -246,7 +249,7 @@ pub fn read_settings(store: &Store) -> Result<Settings, String> {
     let use_default = saved(SETTING_DEFAULT)?.as_deref() != Some("off");
     let dirs = match saved(SETTING_DIRS)? {
         Some(text) => serde_json::from_str::<Vec<String>>(&text)
-            .map_err(|e| format!("プラグインのフォルダーの設定を読めませんでした: {e}"))?
+            .map_err(|e| say!("プラグインのフォルダーの設定を読めませんでした: {e}", e))?
             .into_iter()
             .map(PathBuf::from)
             .collect(),
@@ -254,7 +257,7 @@ pub fn read_settings(store: &Store) -> Result<Settings, String> {
     };
     let approved = match saved(SETTING_APPROVED)? {
         Some(text) => serde_json::from_str(&text)
-            .map_err(|e| format!("プラグインの承認の設定を読めませんでした: {e}"))?,
+            .map_err(|e| say!("プラグインの承認の設定を読めませんでした: {e}", e))?,
         None => BTreeMap::new(),
     };
     Ok(Settings {
@@ -354,7 +357,7 @@ pub fn saved_values(store: &Store, id: &str) -> Result<Value, String> {
         Some(text) => serde_json::from_str::<Value>(&text)
             .ok()
             .filter(Value::is_object)
-            .ok_or_else(|| format!("プラグイン {id} の設定の値を読めませんでした")),
+            .ok_or_else(|| say!("プラグイン {id} の設定の値を読めませんでした", id)),
     }
 }
 
@@ -365,11 +368,13 @@ pub fn values(store: &Store, plugin: &Found) -> Result<Value, String> {
 
 pub fn set_value(store: &mut Store, plugin: &Found, key: &str, value: Value) -> Result<(), String> {
     let m = &plugin.manifest;
-    let setting = m
-        .settings
-        .iter()
-        .find(|s| s.id == key)
-        .ok_or_else(|| format!("プラグイン「{}」に設定 {key} はありません", m.name))?;
+    let setting = m.settings.iter().find(|s| s.id == key).ok_or_else(|| {
+        say!(
+            "プラグイン「{name}」に設定 {key} はありません",
+            name = m.name,
+            key
+        )
+    })?;
     setting.check(&value)?;
     let mut saved = saved_values(store, &m.id)?;
     if saved.get(key) == Some(&value) {
@@ -383,28 +388,33 @@ pub fn set_value(store: &mut Store, plugin: &Found, key: &str, value: Value) -> 
 
 fn place(plugins: &Plugins, id: &str, files: &[(String, Vec<u8>)]) -> Result<(), String> {
     if plugins.plugin(id).is_some() {
-        return Err(SAME_ID.into());
+        return Err(malakt_words::tell(SAME_ID).into());
     }
     let own = |from: Source| plugins.folders.iter().find(move |f| f.from == from);
     let folder = own(Source::Default).or_else(|| own(Source::Setting));
-    let dir = folder.ok_or(NO_FOLDER)?.path.join(id);
+    let dir = folder.ok_or(malakt_words::tell(NO_FOLDER))?.path.join(id);
     if dir.exists() {
-        return Err(format!("{} はもうあります", dir.display()));
+        return Err(say!("{path} はもうあります", path = dir.display()));
     }
     let write = |at: PathBuf, data: &[u8]| {
         std::fs::create_dir_all(at.parent().unwrap_or(&dir))?;
         std::fs::write(at, data)
     };
     for (name, data) in files.iter().rev() {
-        write(dir.join(name), data)
-            .map_err(|e| format!("{} に書き込めませんでした: {e}", dir.display()))?;
+        write(dir.join(name), data).map_err(|e| {
+            say!(
+                "{path} に書き込めませんでした: {e}",
+                path = dir.display(),
+                e
+            )
+        })?;
     }
     Ok(())
 }
 
 fn take_away(found: &Found) -> Result<(), String> {
     if found.bundled.is_some() {
-        return Err("同梱のプラグインは削除できません".into());
+        return Err(say!("同梱のプラグインは削除できません").into());
     }
     let mut files = vec![found.dir.join(manifest::FILE)];
     if found.manifest.is_pack() {
@@ -413,8 +423,13 @@ fn take_away(found: &Found) -> Result<(), String> {
         files.push(found.wasm_path());
     }
     for file in &files {
-        std::fs::remove_file(file)
-            .map_err(|e| format!("{} を削除できませんでした: {e}", file.display()))?;
+        std::fs::remove_file(file).map_err(|e| {
+            say!(
+                "{path} を削除できませんでした: {e}",
+                path = file.display(),
+                e
+            )
+        })?;
     }
     for file in files {
         let mut at: &Path = &file;
@@ -456,7 +471,7 @@ pub fn change(store: &mut Store, plugins: &Plugins, change: ShelfChange) -> Resu
         ShelfChange::Add { id, files } => return place(plugins, &id, &files),
         ShelfChange::AddFolder { path } => {
             if !path.is_absolute() || !path.is_dir() {
-                return Err("PC のフォルダーの絶対パスを入力してください".into());
+                return Err(say!("PC のフォルダーの絶対パスを入力してください").into());
             }
             if !dirs.contains(&path) {
                 dirs.push(path);

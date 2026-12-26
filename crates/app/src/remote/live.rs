@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,8 +30,8 @@ const ROWS: [(&str, AiRow); 10] = [
 ];
 type KeyConfig = (Arc<dyn KeyStore>, Arc<EnvFn>);
 
-const UNREAD: &str = "設定を確認してください";
-const UNSAVED: &str = "設定を保存できませんでした";
+const UNREAD: &str = mark!("設定を確認してください");
+const UNSAVED: &str = mark!("設定を保存できませんでした");
 const LOOK: Duration = Duration::from_millis(50);
 const LONGEST: usize = 600;
 
@@ -71,7 +72,7 @@ fn coordinator(session: &Session) -> Value {
     if !chosen.is_empty() && models.iter().all(|id| id.as_ref() != chosen) {
         models.push(chosen.clone().into());
     }
-    let mut choices = vec![choice("", "今のモデル")];
+    let mut choices = vec![choice("", say!("今のモデル"))];
     choices.extend(models.iter().map(|id| choice(id, &session.model_label(id))));
     menu(&chosen, choices)
 }
@@ -83,20 +84,23 @@ fn drawn(id: &str, session: &Session, cx: &App) -> Value {
             let standard = malakt_ai::shell::Shell::standard().name();
             shells(
                 terms.ai_profile.as_deref(),
-                &format!("標準（{standard}）"),
+                &say!("標準（{standard}）", standard),
                 cx,
             )
         }
         "AiUsageShell" => {
-            let same = format!("AI のタブと同じ（{}）", terms.ai_shell().name());
+            let same = say!(
+                "AI のタブと同じ（{shell}）",
+                shell = terms.ai_shell().name()
+            );
             shells(terms.usage_profile.as_deref(), &same, cx)
         }
         "AiAcpShell" => {
-            let standard = format!("標準（{}）", terms.standard_acp_shell().name());
+            let standard = say!("標準（{shell}）", shell = terms.standard_acp_shell().name());
             shells(terms.acp_profile.as_deref(), &standard, cx)
         }
         "AiAgentShell" => {
-            let same = format!("標準（{}）", terms.acp_shell().name());
+            let same = say!("標準（{shell}）", shell = terms.acp_shell().name());
             shells(session.agent_profile.as_deref(), &same, cx)
         }
         "AiCoordinator" => coordinator(ai::shared(cx).read(cx)),
@@ -111,7 +115,7 @@ fn drawn(id: &str, session: &Session, cx: &App) -> Value {
         "AiAccount" => {
             let text = match ai::shared(cx).read(cx).github() {
                 GithubAccount::Login(login) => format!("@{login}"),
-                GithubAccount::Missing => "gh にログインしていません".into(),
+                GithubAccount::Missing => say!("gh にログインしていません").into(),
                 GithubAccount::Unknown => String::new(),
             };
             json!({"look": "account", "text": text, "busy": ai::shared(cx).read(cx).github_reading()})
@@ -172,11 +176,11 @@ fn custom(provider: Provider, value: &str, cx: &mut App) -> Result<(), String> {
     if value.is_empty() {
         root.update(cx, |s, cx| s.remove_custom(provider, cx));
     } else {
-        let next: Value = serde_json::from_str(value).map_err(|_| UNREAD)?;
+        let next: Value = serde_json::from_str(value).map_err(|_| tell(UNREAD))?;
         let shape = next["shape"].as_str().and_then(Shape::parse);
         let (name, url) = (next["name"].as_str(), next["url"].as_str());
         let (Some(name), Some(url), Some(shape)) = (name, url, shape) else {
-            return Err(UNREAD.into());
+            return Err(tell(UNREAD).into());
         };
         root.update(cx, |s, cx| s.edit_custom(provider, name, url, shape, cx));
     }
@@ -273,7 +277,7 @@ impl Remote {
                 });
                 return match kept {
                     true => Ok(()),
-                    false => Err(UNSAVED.into()),
+                    false => Err(tell(UNSAVED).into()),
                 };
             }
             "AiAccount" => root.update(cx, |s, cx| s.read_github(cx)),

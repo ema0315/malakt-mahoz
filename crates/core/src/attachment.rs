@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
@@ -39,7 +40,7 @@ fn attachment_in(conn: &Connection, id: &str) -> Result<Attachment> {
     conn.prepare_cached(&sql)?
         .query_row(params![id], from_row)
         .optional()?
-        .ok_or_else(|| Error::NotFound(format!("添付 {id}")))
+        .ok_or_else(|| Error::NotFound(say!("添付 {id}", id)))
 }
 
 fn blob_in(conn: &Connection, hash: &str) -> Result<Vec<u8>> {
@@ -47,8 +48,9 @@ fn blob_in(conn: &Connection, hash: &str) -> Result<Vec<u8>> {
         .prepare_cached("SELECT size, compressed, data FROM blobs WHERE hash = ?1")?
         .query_row(params![hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?
-        .ok_or_else(|| Error::NotFound(format!("添付の中身 {hash}")))?;
-    unpack(size, compressed, data).ok_or_else(|| Error::Invalid("添付の中身が壊れています".into()))
+        .ok_or_else(|| Error::NotFound(say!("添付の中身 {hash}", hash)))?;
+    unpack(size, compressed, data)
+        .ok_or_else(|| Error::Invalid(say!("添付の中身が壊れています").into()))
 }
 
 pub(crate) fn unpack(size: i64, compressed: bool, data: Vec<u8>) -> Option<Vec<u8>> {
@@ -198,9 +200,9 @@ impl Upload {
 }
 
 fn too_big_even_zipped(limit: u64) -> Error {
-    Error::Invalid(format!(
-        "zip に圧縮しても {} を超えるため添付できません",
-        crate::view::format_bytes(limit)
+    Error::Invalid(say!(
+        "zip に圧縮しても {limit} を超えるため添付できません",
+        limit = crate::view::format_bytes(limit)
     ))
 }
 
@@ -349,7 +351,7 @@ impl Store {
             .conn
             .execute("DELETE FROM attachments WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(format!("添付 {id}")));
+            return Err(Error::NotFound(say!("添付 {id}", id)));
         }
         Ok(())
     }

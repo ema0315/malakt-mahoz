@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 
 pub const RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
@@ -50,9 +51,9 @@ impl Shape {
 
     pub fn label(self) -> &'static str {
         match self {
-            Shape::OpenAi => "OpenAI 互換",
-            Shape::Claude => "Claude 互換",
-            Shape::Gemini => "Gemini 互換",
+            Shape::OpenAi => say!("OpenAI 互換"),
+            Shape::Claude => say!("Claude 互換"),
+            Shape::Gemini => say!("Gemini 互換"),
             Shape::Acp => "ACP",
         }
     }
@@ -67,8 +68,8 @@ impl Shape {
 
     pub fn target_label(self) -> &'static str {
         match self {
-            Shape::Acp => "コマンド",
-            _ => "ベース URL",
+            Shape::Acp => say!("コマンド"),
+            _ => say!("ベース URL"),
         }
     }
 
@@ -292,12 +293,12 @@ impl<'de> serde::Deserialize<'de> for Provider {
         let value = serde_json::Value::deserialize(deserializer)?;
         if let Some(name) = value.as_str() {
             return Provider::parse(name)
-                .ok_or_else(|| D::Error::custom(format!("知らないサービス「{name}」")));
+                .ok_or_else(|| D::Error::custom(say!("知らないサービス「{name}」", name)));
         }
         let number = value["n"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
-            .ok_or_else(|| D::Error::custom("接続先の番号がありません"))?;
+            .ok_or_else(|| D::Error::custom(say!("接続先の番号がありません")))?;
         let name = value["name"].as_str().unwrap_or_default();
         let url = value["url"].as_str().unwrap_or_default();
         let shape = value["api"]
@@ -399,7 +400,7 @@ impl Provider {
             Provider::OpenCode => "OpenCode",
             Provider::OpenCodeGo => "OpenCode Go",
             Provider::Cursor => "Cursor",
-            Provider::Local => "ローカル AI",
+            Provider::Local => say!("ローカル AI"),
             Provider::Compat(compat) => compat.name,
         }
     }
@@ -516,19 +517,19 @@ impl Access {
 
     pub fn group(self) -> &'static str {
         match self {
-            Access::Plan => "サブスクリプション",
+            Access::Plan => say!("サブスクリプション"),
             Access::Api => "API",
-            Access::Acp => "ACP エージェント",
-            Access::Local => "ローカル",
+            Access::Acp => say!("ACP エージェント"),
+            Access::Local => say!("ローカル"),
         }
     }
 
     pub fn badge(self) -> &'static str {
         match self {
-            Access::Plan => "サブスク",
+            Access::Plan => say!("サブスク"),
             Access::Api => "API",
             Access::Acp => "ACP",
-            Access::Local => "ローカル",
+            Access::Local => say!("ローカル"),
         }
     }
 
@@ -626,7 +627,7 @@ impl Effort {
 
     pub fn label(self) -> &'static str {
         match self {
-            Effort::Default => "標準",
+            Effort::Default => say!("標準"),
             other => other.as_str(),
         }
     }
@@ -739,7 +740,7 @@ pub fn parse_catalog(response: &serde_json::Value) -> Result<Vec<CatalogModel>, 
     let data = response
         .get("data")
         .and_then(|d| d.as_array())
-        .ok_or("モデルの一覧に data がありません")?;
+        .ok_or(say!("モデルの一覧に data がありません"))?;
     let text =
         |v: &serde_json::Value, key: &str| v.get(key).and_then(|s| s.as_str()).map(str::to_owned);
     let mut models = Vec::new();
@@ -801,19 +802,23 @@ pub fn opencode_endpoint(
     session: &str,
 ) -> Result<Endpoint, String> {
     let entry = catalog.iter().find(|m| m.id == model).ok_or_else(|| {
-        format!("{model} というモデルは、OpenCode のモデルの一覧にありません。モデルの名前を確認してください")
+        say!("{model} というモデルは、OpenCode のモデルの一覧にありません。モデルの名前を確認してください", model)
     })?;
     let (wire, base) = entry.api.clone().ok_or_else(|| {
-        format!("{model} は、このアプリから呼び出せる形式の API がありません。ほかのモデルを選んでください")
+        say!("{model} は、このアプリから呼び出せる形式の API がありません。ほかのモデルを選んでください", model)
     })?;
     if let Some(effort) = effort.wire() {
         if !entry.efforts.iter().any(|e| e == effort) {
             return Err(if entry.efforts.is_empty() {
-                format!("{model} は effort を指定できません。effort を「標準」にしてください")
+                say!(
+                    "{model} は effort を指定できません。effort を「標準」にしてください",
+                    model
+                )
             } else {
-                format!(
-                    "{model} で選べる effort は {} です。effort を選び直してください",
-                    entry.efforts.join(" / ")
+                say!(
+                    "{model} で選べる effort は {efforts} です。effort を選び直してください",
+                    efforts = entry.efforts.join(" / "),
+                    model
                 )
             });
         }
@@ -868,17 +873,17 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
             prefix_ttl: None,
             plan: false,
         }),
-        Provider::ChatGpt => Err("ChatGPT にサインインしてください".into()),
+        Provider::ChatGpt => Err(say!("ChatGPT にサインインしてください").into()),
         Provider::OpenCode | Provider::OpenCodeGo => {
-            Err("OpenCode の送り先は、モデルの一覧から決めます".into())
+            Err(say!("OpenCode の送り先は、モデルの一覧から決めます").into())
         }
-        Provider::Cursor => Err("Cursor は CLI（agent コマンド）で呼び出します".into()),
-        Provider::Local => Err("ローカル AI の送り先は、サーバーから決めます".into()),
+        Provider::Cursor => Err(say!("Cursor は CLI（agent コマンド）で呼び出します").into()),
+        Provider::Local => Err(say!("ローカル AI の送り先は、サーバーから決めます").into()),
         Provider::Compat(compat) => {
             if compat.base.is_empty() {
-                return Err(format!(
-                    "{} の URL が入っていません。「設定」の「名前と接続先」に入れてください",
-                    compat.name
+                return Err(say!(
+                    "{name} の URL が入っていません。「設定」の「名前と接続先」に入れてください",
+                    name = compat.name
                 ));
             }
             let (wire, url) = match compat.shape {
@@ -892,11 +897,14 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
                     )
                 }
                 Shape::Acp => {
-                    return Err(format!("{} は ACP のコマンドで呼び出します", compat.name))
+                    return Err(say!(
+                        "{name} は ACP のコマンドで呼び出します",
+                        name = compat.name
+                    ))
                 }
             };
             if model.is_empty() {
-                return Err(format!("{} のモデルを選んでください", compat.name));
+                return Err(say!("{name} のモデルを選んでください", name = compat.name));
             }
             Ok(Endpoint {
                 wire,
@@ -914,7 +922,7 @@ pub fn parse_models(response: &serde_json::Value) -> Result<Vec<(String, Option<
     let data = response
         .get("data")
         .and_then(|d| d.as_array())
-        .ok_or("モデルの一覧に data がありません")?;
+        .ok_or(say!("モデルの一覧に data がありません"))?;
     let text =
         |v: &serde_json::Value, key: &str| v.get(key).and_then(|s| s.as_str()).map(str::to_owned);
     Ok(data
@@ -935,7 +943,7 @@ pub fn parse_gemini_models(
     let models = response
         .get("models")
         .and_then(|m| m.as_array())
-        .ok_or("モデルの一覧に models がありません")?;
+        .ok_or(say!("モデルの一覧に models がありません"))?;
     Ok(models
         .iter()
         .filter(|m| {

@@ -8,6 +8,7 @@ use gpui_kit::{
     div, px, App, InteractiveElement, ParentElement, SharedString, Styled, WeakEntity, Window,
 };
 use malakt_core::issueref;
+use malakt_words::say;
 
 use crate::ai_view::AiPane;
 use crate::feel;
@@ -61,7 +62,7 @@ impl MarkdownPlugin for AgentIdChip {
             .into_iter()
             .find(|run| &run.id == id)?;
         let (cli, command) = crate::agent_chip::resume_command(&run, cx)?;
-        let tip: SharedString = format!("{} で続ける", cli.label()).into();
+        let tip: SharedString = say!("{service} で続ける", service = cli.label()).into();
         let written: SharedString = node.as_text().to_owned().into();
         let at = node.source_range().map_or(0, |range| range.start);
         let weak = self.pane.clone();

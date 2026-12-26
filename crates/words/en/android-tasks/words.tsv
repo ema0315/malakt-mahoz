@@ -1,0 +1,14 @@
+{name} さんが{text}	{name} {text}
+{name}が{text}	{name} {text}
+{time}（編集済み）	{time} (edited)
+が{text}	{text}
+このファイルを開けるアプリがありません	No app can open this file
+ロックの変更を保存できませんでした	Couldn't save the lock change
+予定を保存できませんでした	Couldn't save the event
+同期できませんでした	Couldn't sync
+操作できませんでした	Couldn't complete the action
+整えられませんでした	Couldn't organize the task
+新しいプロファイル	New profile
+新しいプロファイル {n}	New profile {n}
+移譲できませんでした	Couldn't transfer
+移譲の進み具合を読めませんでした	Couldn't read the transfer progress
