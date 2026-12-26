@@ -44,8 +44,11 @@ fun TextFieldValue.line(line: String): TextFieldValue {
     return insert(lead + line + trail)
 }
 
-private fun suggested(before: String, faces: List<JSONObject>): List<JSONObject> =
-    JSONObject(Main.call("", json("suggest" to "mentions", "before" to before, "faces" to faces).toString())).rows("found")
+private fun suggested(before: String, faces: List<JSONObject>): List<JSONObject> {
+    if (faces.isEmpty() || before.none { it in "@＠" }) return emptyList()
+    val names = faces.map { json("name" to it.text("name"), "bot" to it.optBoolean("bot")) }
+    return JSONObject(Main.call("", json("suggest" to "mentions", "before" to before, "faces" to names).toString())).rows("found")
+}
 
 @Composable
 fun Mentions(field: TextFieldValue, people: List<JSONObject>, pick: (TextFieldValue) -> Unit) {
@@ -87,7 +90,7 @@ fun Composer(
     var lit by remember(key) { mutableStateOf(false) }
     var seen by remember(key) { mutableIntStateOf(0) }
     val edge = if (lit) C.ring else strong
-    var field by remember(key) { mutableStateOf(TextFieldValue(m.drafts[key].ifEmpty { start }).let { it.copy(selection = TextRange(it.text.length)) }) }
+    var field by remember(key) { mutableStateOf(TextFieldValue(m.drafts.peek(key).ifEmpty { start }).let { it.copy(selection = TextRange(it.text.length)) }) }
     val kept = m.drafts[key]
     if (kept != field.text && !(kept.isEmpty() && field.text == start)) field = TextFieldValue(kept, TextRange(kept.length))
     val put = { next: TextFieldValue ->

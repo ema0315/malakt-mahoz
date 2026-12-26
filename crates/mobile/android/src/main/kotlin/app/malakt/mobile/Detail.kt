@@ -3,6 +3,13 @@ package app.malakt.mobile
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -13,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,11 +38,29 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
+private const val WHOLE = Int.MAX_VALUE
+
 @Composable
 fun TaskSheet(m: Mobile, window: Window, id: String) {
     val task = view(m, screen("task", "id" to id)) { if (window.task == id) window.task = "" } ?: return
     val scroll = rememberScrollState()
-    val readonly = task.optBoolean("readonly")
+    val crew = steady(task.part("id", "mentions", "tracked"))
+    val timeline = task.rows("timeline")
+    val tall = LocalConfiguration.current.screenHeightDp >= 1000
+    var step by rememberSaveable(id) { mutableIntStateOf(0) }
+    LaunchedEffect(id) {
+        if (step == WHOLE) return@LaunchedEffect
+        val start = withFrameNanos { it }
+        val rest = if (tall) 0L else Look.span(160) * 1_000_000L
+        while (withFrameNanos { it } - start < rest) continue
+        step = 1
+        while (step <= timeline.size) {
+            withFrameNanos { }
+            step += 8
+        }
+        withFrameNanos { }
+        step = WHOLE
+    }
     LaunchedEffect(id) { if (task.optBoolean("unread")) m.act("read_task", "id" to id, "all" to true) }
     LaunchedEffect(task.optBoolean("answered")) { if (task.optBoolean("answered")) m.act("read_task", "id" to id) }
     Column(Modifier.fillMaxSize().testTag("sheet")) {
@@ -67,19 +93,21 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
             }
             Hand(m, window, task)
             Made(m, task)
-            Card(gap = s(3), pad = s(4)) { for (prop in task.rows("props")) Prop(m, window, task, prop) }
+            Card(gap = s(3), pad = s(4)) { for (prop in task.rows("props")) key(prop.text("name")) { Prop(m, window, crew, steady(prop)) } }
             Actions(m, task)
             val pinned = task.rows("pinned")
             if (pinned.isNotEmpty()) Stack(Modifier.fillMaxWidth().clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(s(2)), s(1)) {
                 Quiet(tr("ピン留め"))
-                for (comment in pinned) Bubble(m, window, task, comment, true)
+                for (comment in pinned) key(comment.text("id")) { Bubble(m, window, crew, steady(comment), true) }
             }
-            Reports(m, window, task)
-            Description(m, window, task, readonly)
+            Reports(m, window, task, crew)
+            Description(m, window, steady(task.part("id", "description", "prose", "mentions", "readonly")))
+            if (step == 0) return@Column
             for (plugin in task.rows("plugins")) PluginCard(m, task, plugin)
             Subtasks(m, window, task)
             Attachments(m, task)
-            Comments(m, window, task)
+            Comments(m, window, task, crew, if (step == WHOLE) timeline else timeline.take(step - 1), step == WHOLE)
+            if (step != WHOLE) return@Column
             Card {
                 Section(tr("削除"))
                 Btn(tr("このタスクを削除"), fill = Fill.DangerFramed, size = Big.S) { m.deleteTasks(listOf(id), task.rows("props").any { it.rows("linked").isNotEmpty() }) }
@@ -478,12 +506,12 @@ private fun Actions(m: Mobile, task: JSONObject) = Stack {
 }
 
 @Composable
-private fun Reports(m: Mobile, window: Window, task: JSONObject) {
+private fun Reports(m: Mobile, window: Window, task: JSONObject, crew: JSONObject) {
     val reports = task.rows("reports")
     if (reports.isEmpty() && !task.optBoolean("reportEmpty")) return
     Stack(Modifier.fillMaxWidth().edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(2)), s(1)) {
         Quiet(tr("完了報告"))
-        for (report in reports) Bubble(m, window, task, report, true)
+        for (report in reports) key(report.text("id")) { Bubble(m, window, crew, steady(report), true) }
         if (reports.isEmpty()) {
             Txt(tr("完了報告はまだありません"))
             Btn(tr("完了報告を書く"), "pen", size = Big.S) { window.compose(task.text("id"), Compose("report")) }
@@ -492,38 +520,55 @@ private fun Reports(m: Mobile, window: Window, task: JSONObject) {
 }
 
 @Composable
-private fun Description(m: Mobile, window: Window, task: JSONObject, readonly: Boolean) {
+private fun Description(m: Mobile, window: Window, task: JSONObject) {
     val id = task.text("id")
     val key = "description:$id"
-    var open by remember(id) { mutableStateOf(m.drafts[key].isNotEmpty()) }
+    var open by remember(id) { mutableStateOf(m.drafts.peek(key).isNotEmpty()) }
     val focus = remember { FocusRequester() }
     Card {
         Section(tr("説明"))
-        if (open) {
-            val close = {
-                m.drafts[key] = ""
-                open = false
-            }
-            Composer(m, key, task.rows("mentions"), id, tr("説明を追加…"), focus, task.text("description"), 8)
-            LaunchedEffect(Unit) { focus.requestFocus() }
-            Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
-                Btn(tr("保存"), fill = Fill.Primary, size = Big.S, tag = "description-save") {
-                    val text = m.drafts[key].ifEmpty { task.text("description") }
-                    m.act("description", "id" to id, "text" to text) { close() }
-                }
-                Btn(tr("キャンセル"), size = Big.S, tag = "description-cancel", run = close)
-            }
-        } else if (task.text("description").isBlank()) {
-            Box(Modifier.fillMaxWidth().press("description", active = C.accent.copy(alpha = .4f), corner = Round.md) { open = true }.padding(vertical = s(1))) { Quiet(tr("説明を追加…"), size = Size.SM) }
-        } else {
-            val picked = remember(id) { Picked() }
-            picked.Around { Prose(m, task.rows("prose"), Modifier.fillMaxWidth()) }
-            Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
-                Btn(tr("編集"), fill = Fill.Ghost, size = Big.XS, tag = "description") { open = true }
-                if (!readonly) Btn(tr("選択範囲にコメント"), fill = Fill.Ghost, size = Big.XS, tag = "description-quote") {
-                    val quote = picked.text()
-                    if (quote.isEmpty()) m.fail(tr("説明の文章を選択してください。")) else window.compose(id, Compose(quote = quote))
-                }
+        val time = Look.span(200)
+        AnimatedContent(open, Modifier.fillMaxWidth(), {
+            fadeIn(tween(time)) togetherWith fadeOut(snap()) using SizeTransform(clip = false) { _, _ -> tween(time, easing = Quint) }
+        }, label = "description") { writing ->
+            if (writing) Stack { Writing(m, task, key, focus) { open = false } } else Written(m, window, task) { open = true }
+        }
+    }
+}
+
+@Composable
+private fun Writing(m: Mobile, task: JSONObject, key: String, focus: FocusRequester, leave: () -> Unit) {
+    val id = task.text("id")
+    val close = {
+        m.drafts[key] = ""
+        leave()
+    }
+    Composer(m, key, task.rows("mentions"), id, tr("説明を追加…"), focus, task.text("description"), 8)
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
+        Btn(tr("保存"), fill = Fill.Primary, size = Big.S, tag = "description-save") {
+            val text = m.drafts[key].ifEmpty { task.text("description") }
+            m.act("description", "id" to id, "text" to text) { close() }
+        }
+        Btn(tr("キャンセル"), size = Big.S, tag = "description-cancel", run = close)
+    }
+}
+
+@Composable
+private fun Written(m: Mobile, window: Window, task: JSONObject, edit: () -> Unit) {
+    val id = task.text("id")
+    if (task.text("description").isBlank()) {
+        Box(Modifier.fillMaxWidth().press("description", active = C.accent.copy(alpha = .4f), corner = Round.md, run = edit).padding(vertical = s(1))) { Quiet(tr("説明を追加…"), size = Size.SM) }
+        return
+    }
+    val picked = remember(id) { Picked() }
+    Stack {
+        picked.Around { Prose(m, task.rows("prose"), Modifier.fillMaxWidth()) }
+        Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
+            Btn(tr("編集"), fill = Fill.Ghost, size = Big.XS, tag = "description", run = edit)
+            if (!task.optBoolean("readonly")) Btn(tr("選択範囲にコメント"), fill = Fill.Ghost, size = Big.XS, tag = "description-quote") {
+                val quote = picked.text()
+                if (quote.isEmpty()) m.fail(tr("説明の文章を選択してください。")) else window.compose(id, Compose(quote = quote))
             }
         }
     }
@@ -540,8 +585,6 @@ private fun PluginCard(m: Mobile, task: JSONObject, plugin: JSONObject) = Card {
 
 @Composable
 private fun Subtasks(m: Mobile, window: Window, task: JSONObject) {
-    val id = task.text("id")
-    val key = "subtask:$id"
     val list = task.obj("subtasks")
     Card {
         Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
@@ -556,12 +599,18 @@ private fun Subtasks(m: Mobile, window: Window, task: JSONObject) {
             val closed = sub.optBoolean("closed")
             Txt(sub.text("title"), Modifier.weight(1f), color = if (closed) C.mutedText else ink(), strike = closed, lines = 1)
         }
-        val text = m.drafts[key]
-        Entry(text, { m.drafts[key] = it }, Modifier.fillMaxWidth(), tr("サブタスクを追加…"), tag = "subtask-input", small = true) {
-            if (text.isNotBlank()) {
-                m.drafts[key] = ""
-                m.act("subtask", "id" to id, "text" to text.trim())
-            }
+        SubtaskEntry(m, task.text("id"))
+    }
+}
+
+@Composable
+private fun SubtaskEntry(m: Mobile, id: String) {
+    val key = "subtask:$id"
+    val text = m.drafts[key]
+    Entry(text, { m.drafts[key] = it }, Modifier.fillMaxWidth(), tr("サブタスクを追加…"), tag = "subtask-input", small = true) {
+        if (text.isNotBlank()) {
+            m.drafts[key] = ""
+            m.act("subtask", "id" to id, "text" to text.trim())
         }
     }
 }

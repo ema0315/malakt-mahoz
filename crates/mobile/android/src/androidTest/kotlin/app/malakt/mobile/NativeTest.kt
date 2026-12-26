@@ -408,6 +408,26 @@ open class NativeTest : Screens() {
         capture("quote")
     }
 
+    @Test fun aLongTaskShowsItsSoughtCommentAndKeepsWhatIsTyped() {
+        val task = write(CAT)
+        val comments = List(20) { change("comment", "id" to task, "body" to NAMELESS).text("id") }
+        on {
+            window.go(Place("list", "all"))
+            window.comment = comments[10]
+            window.task = task
+        }
+        ready()
+        ui.onNodeWithTag("comment:${comments[10]}").assertIsDisplayed()
+        for (comment in comments) ui.onNodeWithTag("comment:$comment").assertExists()
+        type("composer", CAT)
+        change("comment", "id" to task, "body" to CAT)
+        until { ui.onAllNodesWithText(CAT, useUnmergedTree = true).fetchSemanticsNodes().size >= 3 }
+        assertEquals(CAT, m.drafts["comment:$task"])
+        tap("comment-send")
+        until { m.drafts["comment:$task"].isEmpty() }
+        assertEquals(22, ask(screen("task", "id" to task)).rows("timeline").count { it.text("body").isNotEmpty() })
+    }
+
     @Test fun romajiSuggestsABotWithAKanaName() {
         val bot = change("new_bot").text("id")
         change("rename_bot", "id" to bot, "text" to "えて")

@@ -15,6 +15,8 @@ fun JSONObject.words(key: String): List<List<String>> = optJSONArray(key)?.let {
 }.orEmpty()
 fun JSONObject.map(key: String): Map<String, String> = obj(key).let { row -> row.keys().asSequence().associateWith { row.text(it) } }
 
+fun JSONObject.part(vararg keys: String) = JSONObject().also { for (key in keys) it.put(key, opt(key)) }
+
 fun wrap(value: Any?): Any = when (value) {
     null -> JSONObject.NULL
     is Collection<*> -> JSONArray(value.map(::wrap))

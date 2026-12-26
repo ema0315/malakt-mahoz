@@ -2,7 +2,9 @@ import SwiftUI
 import UIKit
 
 private func suggested(_ before: String, _ faces: [Record]) -> [Record] {
-    (try? Rust.call("", json(["suggest": "mentions", "before": before, "faces": faces])))?.rows("found") ?? []
+    guard !faces.isEmpty, before.contains(where: { "@＠".contains($0) }) else { return [] }
+    let names = faces.map { ["name": $0.text("name"), "bot": $0.flag("bot")] as Record }
+    return (try? Rust.call("", json(["suggest": "mentions", "before": before, "faces": names])))?.rows("found") ?? []
 }
 
 struct Mentions: View {
@@ -81,7 +83,7 @@ private struct Oklab {
 }
 
 struct Composer<First: View>: View {
-    @ObservedObject private var m: Mobile
+    private let m: Mobile
     @ObservedObject private var drafts: Drafts
     private let key: String
     private let mentions: [Record]

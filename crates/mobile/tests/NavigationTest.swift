@@ -587,7 +587,7 @@ private let turnLimit = 120
     func tests() async throws -> [(String, @MainActor () async throws -> Void)] {
         var made: [(String, @MainActor () async throws -> Void)] = [
             ("new profile", profileAdded), ("light theme", lightTheme), ("new workspace", spaceAdded), ("new bot", botAdded), ("new task", taskAdded), ("new comment", commentAdded),
-            ("title kept by the close", titleKept), ("comment kept by the close", commentKept), ("bot by romaji", botByRomaji),
+            ("title kept by the close", titleKept), ("comment kept by the close", commentKept), ("long task", longTask), ("sought comment", soughtComment), ("bot by romaji", botByRomaji),
             ("unfinished text dropped", leftDropped), ("unfinished task", leftTask), ("unfinished workspace", leftSpace), ("unfinished links", leftLinks), ("open workspace deleted", openSpaceDeleted),
             ("new artifact", artifactAdded), ("written artifact", artifactWritten), ("artifact page", artifactShown), ("tone of an artifact", artifactTone), ("answer to an artifact", artifactAnswer),
             ("draft on an artifact", artifactDraft), ("text written on an artifact", artifactSaved), ("request of an artifact", artifactAsks), ("certificate of an artifact", artifactCert),
@@ -2869,6 +2869,34 @@ private let turnLimit = 120
         check(saved["comment:" + task] == "k92cvb", "saved comment")
         try saved.load("r95v4f")
         check(saved["comment:" + task].isEmpty, "comment of another profile")
+    }
+
+    private func longTimeline() async throws -> [String] {
+        var made: [String] = []
+        for _ in 0..<20 { made.append(try await act("comment", ["id": task, "body": first]).selfID) }
+        try await m.load()
+        return made
+    }
+
+    private func longTask() async throws {
+        _ = try await longTimeline()
+        await openTask(task)
+        await wait("whole task") { field("composer") != nil }
+        await pause(0.5)
+        let stamp = m.stamp
+        Drawn.counts = [:]
+        await enter("composer", third)
+        check(m.stamp != stamp || Drawn.counts["comment"] == nil, "comments drawn again while typing: \(Drawn.counts)")
+        check(m.stamp != stamp || Drawn.counts["task prop"] == nil, "fields drawn again while typing: \(Drawn.counts)")
+        check(m.drafts["comment:" + task] == third, "typed comment")
+    }
+
+    private func soughtComment() async throws {
+        let made = try await longTimeline()
+        m.window.comment = made[10]
+        m.window.task = task
+        await wait("sought comment on the screen") { shows("bubble:" + made[10]) }
+        await wait("last comment below") { button("bubble:" + made[19]) != nil }
     }
 
     private func botByRomaji() async throws {

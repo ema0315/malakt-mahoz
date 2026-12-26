@@ -1,6 +1,14 @@
 import SwiftUI
 import UIKit
 
+struct Same: Equatable, @unchecked Sendable {
+    private let values: [Any]
+
+    init(_ values: Any...) { self.values = values }
+
+    static func == (a: Same, b: Same) -> Bool { (a.values as NSArray).isEqual(to: b.values) }
+}
+
 struct TaskSheet: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
@@ -8,31 +16,49 @@ struct TaskSheet: View {
 
     var body: some View {
         Reading(m, screen("task", ["id": id]), lost: { if window.task == id { window.task = "" } }) { task in
-            Sheeting(m: m, window: window, task: task).id(task.selfID)
+            Sheeting(m: m, window: window, task: task, mark: Same(task)).equatable().id(task.selfID)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
 private struct Sheeting: View {
-    @ObservedObject var m: Mobile
-    @ObservedObject var window: Window
+    let m: Mobile
+    let window: Window
     let task: Record
+    let mark: Same
+    @State private var jump = Jump()
+    @State private var lower = false
+    @State private var whole = false
+    @State private var rows = 0
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         ScrollViewReader { reader in
-            Scroll(fill: true) { page.padding(s(4)) }
-                .environment(\.jump, { target in
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                        withAnimation(quint(0.2)) { reader.scrollTo(target, anchor: target == "compose" ? .bottom : .center) }
-                    }
-                })
+            let _ = (jump.reader = reader)
+            Scroll(fill: true) { page.padding(s(4)) }.environment(\.jump, jump)
         }
         .bar(.top) { bar }
+        .task { await fill() }
         .task(id: task.selfID) { if task.flag("unread") { m.act("read_task", ["id": task.selfID, "all": true]) } }
         .onChange(of: task.flag("answered")) { if $0 { m.act("read_task", ["id": task.selfID]) } }
+    }
+
+    private func fill() async {
+        guard !whole else { return }
+        do {
+            if Look.tall < 1000 { try await Task.sleep(nanoseconds: 160_000_000) }
+            lower = true
+            let count = task.rows("timeline").count
+            while rows < count {
+                try await Task.sleep(nanoseconds: 16_000_000)
+                rows += 8
+            }
+            try await Task.sleep(nanoseconds: 16_000_000)
+        } catch { return }
+        whole = true
+        jump.ready()
     }
 
     private var bar: some View {
@@ -60,36 +86,43 @@ private struct Sheeting: View {
     }
 
     private var page: some View {
-        VStack(alignment: .leading, spacing: s(4)) {
+        let crew = line(task.rows("mentions"))
+        return VStack(alignment: .leading, spacing: s(4)) {
             VStack(alignment: .leading, spacing: s(1.5)) {
                 TitleRow(m: m, task: task)
                 Links(m: m, task: task)
             }
             Hand(m: m, window: window, task: task)
             Made(m: m, task: task)
-            Card(gap: s(3)) { ForEach(task.rows("props"), id: \.name) { Prop(m: m, window: window, task: task, prop: $0) } }
+            Card(gap: s(3)) { ForEach(task.rows("props"), id: \.name) { Prop(m: m, window: window, id: task.selfID, tracked: task.text("tracked"), prop: $0, mark: Same($0)).equatable() } }
             Actions(m: m, task: task)
-            Pinned(m: m, window: window, task: task)
-            Reports(m: m, window: window, task: task)
-            Description(m: m, window: window, task: task)
-            more
+            Pinned(m: m, window: window, task: task, crew: crew)
+            Reports(m: m, window: window, task: task, crew: crew)
+            Description(m: m, window: window, task: task).equatable()
+            if lower { more(crew) }
         }
         .wide()
     }
 
-    @ViewBuilder private var more: some View {
+    @ViewBuilder private func more(_ crew: String) -> some View {
         ForEach(task.rows("plugins"), id: \.selfID) { PluginCard(m: m, task: task, plugin: $0) }
-        Subtasks(m: m, drafts: m.drafts, window: window, task: task)
+        Subtasks(m: m, window: window, task: task)
         Attachments(m: m, task: task)
-        Comments(m: m, window: window, task: task)
-        Card {
-            Section(tr("削除"))
-            Btn(tr("このタスクを削除"), fill: .dangerFramed, size: .s) {
-                m.deleteTasks([task.selfID], shared: task.rows("props").contains { !$0.rows("linked").isEmpty })
+        Comments(m: m, window: window, task: task, crew: crew, limit: whole ? nil : rows)
+        if whole {
+            Card {
+                Section(tr("削除"))
+                Btn(tr("このタスクを削除"), fill: .dangerFramed, size: .s) {
+                    m.deleteTasks([task.selfID], shared: task.rows("props").contains { !$0.rows("linked").isEmpty })
+                }
             }
         }
         Color.clear.frame(height: s(8))
     }
+}
+
+extension Sheeting: Equatable {
+    nonisolated static func == (a: Sheeting, b: Sheeting) -> Bool { a.mark == b.mark }
 }
 
 struct Section: View {
@@ -347,24 +380,28 @@ struct Mark: View {
 }
 
 private struct Prop: View {
-    @ObservedObject var m: Mobile
-    @ObservedObject var window: Window
-    let task: Record
+    let m: Mobile
+    let window: Window
+    let id: String
+    let tracked: String
     let prop: Record
+    let mark: Same
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
+        #if NAVIGATION_TEST
+        let _ = Drawn.count("task prop")
+        #endif
         HStack(alignment: .top, spacing: s(2)) {
             Txt(prop.text("name"), color: C.mutedText, bold: true).frame(width: u(96), alignment: .leading).padding(.top, s(1))
             value.wide()
         }
     }
 
-    private func menu(_ rect: CGRect) { m.menuOf(rect, prop.obj("menu").text("of"), ["id": task.selfID]) }
+    private func menu(_ rect: CGRect) { m.menuOf(rect, prop.obj("menu").text("of"), ["id": id]) }
 
     @ViewBuilder private var value: some View {
-        let id = task.selfID
         let tag = "p-\(prop.selfID)"
         switch prop.text("kind") {
         case "status": Cell("p-status", menu) { StatusBadge(prop.obj("status")) }
@@ -387,9 +424,8 @@ private struct Prop: View {
     }
 
     @ViewBuilder private var rest: some View {
-        let id = task.selfID
         switch prop.text("kind") {
-        case "percent": Parts(m: m, id: id, prop: prop, tracked: m.mirrored ? m.handed(id).text("tracked") : task.text("tracked"))
+        case "percent": Parts(m: m, id: id, prop: prop, tracked: tracked)
         case "elapsed": Spent(prop: prop, menu: menu)
         case "labels": Labels(m: m, id: id, labels: prop.strings("labels"))
         case "parent": Parent(m: m, window: window, id: id, parent: prop.maybe("parent"))
@@ -403,6 +439,10 @@ private struct Prop: View {
     }
 }
 
+extension Prop: Equatable {
+    nonisolated static func == (a: Prop, b: Prop) -> Bool { a.id == b.id && a.tracked == b.tracked && a.mark == b.mark }
+}
+
 private struct Parts: View {
     @ObservedObject var m: Mobile
     let id: String
@@ -411,6 +451,7 @@ private struct Parts: View {
 
     var body: some View {
         let state = m.handed(id)
+        let tracked = m.mirrored ? state.text("tracked") : self.tracked
         let value = prop.int("value")
         let choices = (prop["choices"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
         Wrap(gap: s(1.5)) {
@@ -664,8 +705,8 @@ private struct Labels: View {
 }
 
 private struct Parent: View {
-    @ObservedObject var m: Mobile
-    @ObservedObject var window: Window
+    let m: Mobile
+    let window: Window
     let id: String
     let parent: Record?
 
@@ -741,9 +782,10 @@ private struct Actions: View {
 }
 
 private struct Pinned: View {
-    @ObservedObject var m: Mobile
-    @ObservedObject var window: Window
+    let m: Mobile
+    let window: Window
     let task: Record
+    let crew: String
     @Environment(\.look) private var look
 
     var body: some View {
@@ -752,7 +794,7 @@ private struct Pinned: View {
         if !pinned.isEmpty {
             VStack(alignment: .leading, spacing: s(1)) {
                 Quiet(tr("ピン留め"))
-                ForEach(pinned, id: \.selfID) { Bubble(m, window, task, $0, true) }
+                ForEach(pinned, id: \.selfID) { Bubble(m, window, task, $0, crew, wide: true).equatable() }
             }
             .wide()
             .padding(s(2))
@@ -762,9 +804,10 @@ private struct Pinned: View {
 }
 
 private struct Reports: View {
-    @ObservedObject var m: Mobile
-    @ObservedObject var window: Window
+    let m: Mobile
+    let window: Window
     let task: Record
+    let crew: String
     @Environment(\.look) private var look
 
     var body: some View {
@@ -773,7 +816,7 @@ private struct Reports: View {
         if !reports.isEmpty || task.flag("reportEmpty") {
             VStack(alignment: .leading, spacing: s(1)) {
                 Quiet(tr("完了報告"))
-                ForEach(reports, id: \.selfID) { Bubble(m, window, task, $0, true) }
+                ForEach(reports, id: \.selfID) { Bubble(m, window, task, $0, crew, wide: true).equatable() }
                 if reports.isEmpty {
                     Txt(tr("完了報告はまだありません"))
                     Btn(tr("完了報告を書く"), "pen", size: .s) { window.compose(task.selfID, Compose("report")) }
@@ -786,10 +829,15 @@ private struct Reports: View {
     }
 }
 
+private extension AnyTransition {
+    static var swap: AnyTransition { .asymmetric(insertion: .opacity, removal: .identity) }
+}
+
 private struct Description: View {
-    @ObservedObject var m: Mobile
+    let m: Mobile
     let window: Window
     let task: Record
+    let mark: Same
     @State private var open: Bool
     @State private var written: String?
     @State private var focus = Focus()
@@ -800,6 +848,7 @@ private struct Description: View {
         self.m = m
         self.window = window
         self.task = task
+        mark = Same(task.selfID, task.text("description"), task.rows("prose"), task.rows("mentions"), task.flag("readonly"))
         _open = State(initialValue: !m.drafts["description:\(task.selfID)"].isEmpty)
     }
 
@@ -809,18 +858,24 @@ private struct Description: View {
         let _ = look
         Card {
             Section(tr("説明"))
-            if open { editor } else if task.text("description").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if open { VStack(alignment: .leading, spacing: s(2)) { editor }.transition(.swap) } else if task.text("description").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Quiet(tr("説明を追加…"), size: Size.SM).padding(.vertical, s(1)).wide()
-                    .press("description", active: C.accent.opacity(0.4), corner: Round.md) { open = true }
+                    .press("description", active: C.accent.opacity(0.4), corner: Round.md, run: edit)
+                    .transition(.swap)
             } else {
-                Prose(m, task.rows("prose")).environment(\.selects, true).environment(\.picked, picked)
-                HStack(spacing: s(1)) {
-                    Btn(tr("編集"), fill: .ghost, size: .xs, tag: "description") { open = true }
-                    if !task.flag("readonly") { Btn(tr("選択範囲にコメント"), fill: .ghost, size: .xs, tag: "description-quote", run: quote) }
+                VStack(alignment: .leading, spacing: s(2)) {
+                    Prose(m, task.rows("prose")).environment(\.selects, true).environment(\.picked, picked)
+                    HStack(spacing: s(1)) {
+                        Btn(tr("編集"), fill: .ghost, size: .xs, tag: "description", run: edit)
+                        if !task.flag("readonly") { Btn(tr("選択範囲にコメント"), fill: .ghost, size: .xs, tag: "description-quote", run: quote) }
+                    }
                 }
+                .transition(.swap)
             }
         }
     }
+
+    private func edit() { withAnimation(quint(0.2)) { open = true } }
 
     private func quote() {
         let text = picked.text
@@ -845,8 +900,12 @@ private struct Description: View {
     private func close() {
         m.drafts[key] = ""
         written = nil
-        open = false
+        withAnimation(quint(0.2)) { open = false }
     }
+}
+
+extension Description: Equatable {
+    nonisolated static func == (a: Description, b: Description) -> Bool { a.mark == b.mark }
 }
 
 private struct PluginCard: View {
@@ -868,13 +927,10 @@ private struct PluginCard: View {
 }
 
 private struct Subtasks: View {
-    @ObservedObject var m: Mobile
-    @ObservedObject var drafts: Drafts
-    @ObservedObject var window: Window
+    let m: Mobile
+    let window: Window
     let task: Record
     @Environment(\.look) private var look
-
-    private var key: String { "subtask:\(task.selfID)" }
 
     var body: some View {
         let _ = look
@@ -885,7 +941,7 @@ private struct Subtasks: View {
                 Quiet(list.text("text"), lines: 1)
             }
             ForEach(list.rows("rows"), id: \.selfID) { line($0) }
-            Entry(drafts[key], hint: tr("サブタスクを追加…"), tag: "subtask-input", small: true, done: add) { drafts[key] = $0 }
+            SubtaskEntry(m: m, drafts: m.drafts, id: task.selfID)
         }
     }
 
@@ -898,12 +954,24 @@ private struct Subtasks: View {
         .padding(.vertical, s(0.5))
         .press("subtask:\(sub.selfID)", corner: Round.md) { window.task = sub.selfID }
     }
+}
+
+private struct SubtaskEntry: View {
+    let m: Mobile
+    @ObservedObject var drafts: Drafts
+    let id: String
+
+    private var key: String { "subtask:\(id)" }
+
+    var body: some View {
+        Entry(drafts[key], hint: tr("サブタスクを追加…"), tag: "subtask-input", small: true, done: add) { drafts[key] = $0 }
+    }
 
     private func add() {
         let text = drafts[key].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         drafts[key] = ""
-        m.act("subtask", ["id": task.selfID, "text": text])
+        m.act("subtask", ["id": id, "text": text])
     }
 }
 
