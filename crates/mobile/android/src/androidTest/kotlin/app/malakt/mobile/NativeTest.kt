@@ -5,6 +5,7 @@ import android.app.Instrumentation
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
@@ -131,6 +132,28 @@ open class NativeTest : Screens() {
         arrival.left = 0
         Snapshot.sendApplyNotifications()
         withTimeout(2_000) { opened.join() }
+    }
+
+    @Test fun theLocalNetworkIsToldFromTheInternet() {
+        for (host in listOf("10.7.3.9", "100.64.7.3", "100.127.7.3", "169.254.7.3", "172.16.7.3", "172.31.7.3", "192.168.7.3", "[fd7a:7::3]", "[fe80::7]", "q7xk2mvp", "q7xk2mvp.local", "q7xk2mvp.ts.net")) {
+            assertTrue(host, onLan("http://$host:4173/v1"))
+        }
+        for (host in listOf("localhost", "127.0.0.1", "[::1]", "100.63.7.3", "100.128.7.3", "172.15.7.3", "172.32.7.3", "192.167.7.3", "q7xk2mvp.example")) {
+            assertFalse(host, onLan("http://$host:4173/v1"))
+        }
+        assertFalse(onLan(planEndpoint))
+        assertFalse(onLan(pcAgent))
+    }
+
+    @Test fun aSavedServiceOnTheLocalNetworkIsNoticed() {
+        val shelf = app.getSharedPreferences("r5mt28", Context.MODE_PRIVATE)
+        val kept = Connections(shelf)
+        kept.write("option.local.q7xk2mvp", Connection("https://r5mt28.example", "xn3v7k", provider = "local"))
+        assertFalse(kept.onLan)
+        kept.write("option.local.q7xk2mvp", Connection("https://r5mt28.local:4173", "xn3v7k", provider = "local"))
+        assertTrue(kept.onLan)
+        kept.write("option.local.q7xk2mvp", null)
+        assertFalse(kept.onLan)
     }
 
     @Test fun aRemovedRowStaysInItsPlaceWhileItFolds() {

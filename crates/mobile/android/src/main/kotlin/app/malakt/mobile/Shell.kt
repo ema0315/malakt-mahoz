@@ -65,6 +65,7 @@ fun App(m: Mobile) {
         Box(Modifier.fillMaxSize().background(C.background)) {
             Backdrop()
             val shut = m.locked || m.pcUnguarded
+            if (!shut) AskWhenOnLan(m)
             if (!shut) Column(Modifier.fillMaxSize().testTag("shell")) {
                 HeaderBar(m)
                 Tabs(m)
