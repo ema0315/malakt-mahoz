@@ -977,22 +977,22 @@ private fun FocusSettings(m: Mobile) {
         control()
     }
     @Composable
-    fun Stepper(key: String, name: String, unit: String, most: Int, wide: Int = 5) {
+    fun Stepper(key: String, name: String, shown: (Int) -> String, most: Int, wide: Int = 5) {
         val value = now.optInt(key)
         val less = max(1, value - if (value <= 5) 1 else wide)
         val more = min(most, value + if (value < 5) 1 else wide)
         Line(gap = s(1)) {
             Btn(icon = "minus", fill = Fill.Ghost, size = Big.XS, tip = tr("減らす"), tag = "$name-down", enabled = value > 1) { put(key, name, less) }
-            Txt("$value $unit", Modifier.width(u(52)), lines = 1, align = TextAlign.Center)
+            Txt(shown(value), Modifier.width(u(52)), lines = 1, align = TextAlign.Center)
             Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("増やす"), tag = "$name-up", enabled = value < most) { put(key, name, more) }
         }
     }
     val scroll = rememberScrollState()
     Stack(Modifier.fillMaxSize().clearOfKeys().fadingBar(scroll).verticalScroll(scroll).foot().padding(s(3))) {
-        Row(tr("作業")) { Stepper("work", "work", tr("分"), 180) }
-        Row(tr("休憩")) { Stepper("short", "short_break", tr("分"), 180) }
-        Row(tr("長い休憩")) { Stepper("long", "long_break", tr("分"), 180) }
-        Row(tr("長い休憩までの回数")) { Stepper("rounds", "rounds", tr("回"), 12, 1) }
+        Row(tr("作業")) { Stepper("work", "work", { tr("{n} 分", "n" to it) }, 180) }
+        Row(tr("休憩")) { Stepper("short", "short_break", { tr("{n} 分", "n" to it) }, 180) }
+        Row(tr("長い休憩")) { Stepper("long", "long_break", { tr("{n} 分", "n" to it) }, 180) }
+        Row(tr("長い休憩までの回数")) { Stepper("rounds", "rounds", { tr("{n} 回", "n" to it) }, 12, 1) }
         Row(tr("休憩を自動で始める")) {
             Toggle(now.text("auto") == "true", tip = tr("休憩を自動で始める"), tag = "auto_break") { put("auto", "auto_break", it) }
         }
