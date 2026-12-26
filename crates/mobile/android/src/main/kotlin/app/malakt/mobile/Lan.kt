@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import java.net.InetAddress
 
 fun onLan(url: String): Boolean {
+    if (!url.startsWith("http")) return false
     val host = Uri.parse(url).host?.trim('[', ']')?.lowercase().orEmpty()
     if (host.isEmpty() || host == "localhost") return false
     if (':' in host) return Regex("f[cd].*|fe[89ab].*").matches(host)
@@ -33,7 +34,8 @@ fun onLan(url: String): Boolean {
 
 fun reachesLan(url: String, look: (String) -> List<String> = ::addresses): Boolean {
     if (onLan(url)) return true
-    val host = Uri.parse(url).host?.takeIf { '.' in it }?.takeIf { url.startsWith("http") } ?: return false
+    if (!url.startsWith("http")) return false
+    val host = Uri.parse(url).host?.takeIf { '.' in it } ?: return false
     return look(host).any { onLan(if (':' in it) "http://[$it]" else "http://$it") }
 }
 
