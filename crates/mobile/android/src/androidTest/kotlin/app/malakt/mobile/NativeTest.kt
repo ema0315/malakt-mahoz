@@ -914,6 +914,30 @@ open class NativeTest : Screens() {
         capture("rewritten")
     }
 
+    @Test fun theChatGlidesPartOfTheWayToTheEndInEachFrame() {
+        assertEquals(1f, Glide.step(0.5f, .016f))
+        assertEquals(1f, Glide.step(1f, .016f))
+        assertTrue(Glide.step(100f, .016f) in 1f..50f)
+        assertEquals(Glide.step(100f, .034f), Glide.step(100f, 1f))
+    }
+
+    @Test fun theEndIsFollowedAndTheReadingPlaceIsKeptWhileTheBotAnswers() {
+        answering("cat")
+        val bot = mainBot()
+        on { openChat(bot) }
+        await("message")
+        for (text in listOf("q7xk2m", "k92cvb")) say(bot, List(24) { text }.joinToString("\n"))
+        assertFalse(shown("to-bottom"))
+        ui.onAllNodesWithTag("said-bot").onLast().assertIsDisplayed()
+        ui.onNodeWithTag("history").performScrollToIndex(0)
+        await("to-bottom")
+        on { talk(bot).writing = CAT }
+        ui.waitForIdle()
+        assertTrue(shown("to-bottom"))
+        ui.onAllNodesWithTag("said-me").onFirst().assertIsDisplayed()
+        on { talk(bot).writing = "" }
+    }
+
     @Test fun aMessageHasItsOwnThreadBesideTheChat() {
         answering("cat")
         val bot = mainBot()
@@ -3100,7 +3124,7 @@ open class NativeTest : Screens() {
         val perch = Perch(m, scroll)
         ui.runOnUiThread {
             ui.activity.setContent {
-                LaunchedEffect(Unit) { perch.follow("w8dk3r", false) }
+                LaunchedEffect(Unit) { perch.follow("w8dk3r", false, false, 0) }
                 LaunchedEffect(Unit) { perch.pin() }
                 LazyColumn(Modifier.height(100.dp), scroll) { items(20) { Box(Modifier.height(40.dp)) } }
             }

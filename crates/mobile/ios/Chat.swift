@@ -747,10 +747,11 @@ private struct History: View {
     @StateObject private var spot = Perch()
     @Environment(\.look) private var look
 
-    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.sentFiles.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.steps.isEmpty ? 0 : 1) + (talk.asker == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
+    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.sentFiles.isEmpty ? 0 : 1) + (talk.working ? 1 : 0) + (talk.steps.isEmpty ? 0 : 1) + (talk.asker == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
 
     private var ended: Bool { edge.tail <= edge.floor + s(6) || edge.whole && spot.unmoved }
-    private var answered: Bool { talk.running && (talk.sent.isEmpty || !talk.writing.isEmpty) }
+    private var near: Bool { ended || spot.gliding || edge.lifts == spot.lifts && Date() < edge.due }
+    private var answered: Bool { talk.working && (talk.sent.isEmpty || !talk.writing.isEmpty) }
     private var fits: Bool { spot.unmoved && (answered ? edge.status : edge.tail) <= edge.floor + s(2) }
 
     var body: some View {
@@ -787,7 +788,7 @@ private struct History: View {
                     ForEach(Array(now.indices), id: \.self) { live(now[$0], mine, theirs) }
                     ForEach(talk.later, id: \.mark) { followed(["text": $0.text, "files": $0.files], $0.mark, Record.waiting, mine) }
                     if let asker = talk.asker, let asks = asker.asks { PcAsk(talk: asker, asks: asks) }
-                    if talk.running { working.background { Brink { edge.status = $0 } }.onDisappear { edge.status = .infinity } }
+                    if talk.working { working.background { Brink { edge.status = $0 } }.onDisappear { edge.status = .infinity } }
                     Color.clear.frame(height: 1 + s(3)).id("end").background { Brink { edge.tail = $0 } }.onDisappear { edge.tail = .infinity }
                 }
                 .padding([.horizontal, .top], s(3))
@@ -795,9 +796,9 @@ private struct History: View {
                 .background(PerchFinder(spot: spot))
             }
             .accessibilityIdentifier("history")
-            .onChange(of: over) { if $0 { follow(reader, false) } }
-            .onAppear { follow(reader, false) }
-            .onChange(of: "\(talk.id).\(rows.count + extra).\(talk.steps.count).\(talk.reacted.count + (rows.last?.rows("reactions").count ?? 0))") { _ in follow(reader, true) }
+            .onChange(of: over) { if $0 { follow(reader, false, edge.working) } }
+            .onAppear { follow(reader, false, false) }
+            .onChange(of: "\(talk.id).\(talk.working).\(rows.count + extra).\(talk.steps.count).\(talk.reacted.count + (rows.last?.rows("reactions").count ?? 0))") { _ in follow(reader, true, true) }
             .onChange(of: talk.editing) { of in
                 guard let of, let place = talk.history.firstIndex(where: { $0.text("kind") == "me" && of.same(talk.of($0)) }) else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { show(reader, place) }
@@ -810,17 +811,23 @@ private struct History: View {
                 }
             }
             .animation(.easeOut(duration: 0.15), value: spot.away)
-            .onChange(of: talk.writing) { _ in if ended { jump(reader) } }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in if ended { jump(reader, 0.3) } }
+            .onChange(of: talk.writing) { _ in if near { jump(reader, true) } }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in if near { spot.glide() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in if near || spot.pulled { spot.glide() } }
         }
     }
 
-    private func follow(_ reader: ScrollViewProxy, _ grew: Bool) {
+    private func follow(_ reader: ScrollViewProxy, _ grew: Bool, _ smooth: Bool) {
+        let asked = talk.working && !edge.working || talk.later.count > edge.later
+        let stays = asked || near
+        edge.working = talk.working
+        edge.later = talk.later.count
         edge.whole = false
         guard !talk.history.isEmpty || extra > 0 else { return spot.leave() }
         let opened = spot.open(talk.id, "spot.\(m.profile).\(talk.id)", m.prefs)
+        guard opened || !grew || stays else { return }
         if grew && !opened || talk.running { spot.end() }
-        guard let kept = spot.held else { return jump(reader) }
+        guard let kept = spot.held else { return jump(reader, smooth && !opened) }
         for wait in [0, 0.06, 0.2] {
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
                 guard spot.held == kept else { return }
@@ -835,15 +842,18 @@ private struct History: View {
         reader.scrollTo(one.id, anchor: anchor)
     }
 
-    private func jump(_ reader: ScrollViewProxy, _ wait: Double = 0.06) {
+    private func jump(_ reader: ScrollViewProxy, _ smooth: Bool) {
         let lifts = spot.lifts
-        DispatchQueue.main.async { settle(reader) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if spot.lifts == lifts { settle(reader) } }
+        edge.lifts = lifts
+        edge.due = Date(timeIntervalSinceNow: 0.3)
+        if smooth && !(over && fits) { spot.glide() }
+        DispatchQueue.main.async { if spot.lifts == lifts { settle(reader, smooth) } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { if spot.lifts == lifts { settle(reader, smooth) } }
     }
 
-    private func settle(_ reader: ScrollViewProxy) {
+    private func settle(_ reader: ScrollViewProxy, _ smooth: Bool) {
         edge.whole = over && fits
-        if edge.whole { spot.recheck() } else { bottom(reader) }
+        if edge.whole { spot.recheck() } else if !smooth || !spot.glide() { bottom(reader) }
     }
 
     private func land(_ reader: ScrollViewProxy) {
@@ -940,6 +950,10 @@ private final class Edge {
     var space: CGFloat = 0
     var high: CGFloat = 0
     var whole = false
+    var working = false
+    var later = 0
+    var lifts = 0
+    var due = Date.distantPast
 }
 
 private struct Brink: View {

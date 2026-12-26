@@ -44,6 +44,9 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
     var page by mutableStateOf("")
     var running by mutableStateOf(false)
         private set
+    var replied by mutableStateOf(false)
+        private set
+    val working get() = running && !replied
     var since by mutableLongStateOf(0L)
         private set
     var sent by mutableStateOf("")
@@ -469,6 +472,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         val target = m.profile
         val turn = ++round
         running = true
+        replied = false
         since = System.currentTimeMillis()
         fault = ""
         steps = emptyList()
@@ -495,6 +499,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
                 routine = ""
                 val typed = draft
                 read()
+                replied = true
                 carry(typed)
                 sent = ""
                 sentFiles = emptyList()
@@ -520,6 +525,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
                     sentFiles = emptyList()
                     reacted = emptyList()
                     running = false
+                    replied = false
                     settled(target)
                     after?.invoke()
                     after = null
