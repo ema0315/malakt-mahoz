@@ -1,4 +1,5 @@
 use crate::view::{format_bytes, format_relative};
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -59,15 +60,15 @@ impl Item {
 
     pub fn detail(&self, now_ms: i64) -> String {
         match &self.state {
-            State::Running if self.waiting => "保存先の確認待ち".to_owned(),
+            State::Running if self.waiting => say!("保存先の確認待ち").to_owned(),
             State::Running => match (self.kind, self.total) {
-                (Kind::Pdf, _) => "PDF を作成中".to_owned(),
+                (Kind::Pdf, _) => say!("PDF を作成中").to_owned(),
                 (Kind::File, Some(total)) => {
                     format!("{} / {}", format_bytes(self.received), format_bytes(total))
                 }
                 (Kind::File, None) => format_bytes(self.received),
             },
-            State::Done if self.missing => "ファイルが見つかりません".to_owned(),
+            State::Done if self.missing => say!("ファイルが見つかりません").to_owned(),
             State::Done => format!(
                 "{} · {}",
                 format_bytes(self.received),
@@ -84,7 +85,7 @@ pub fn restored(items: Vec<Item>) -> Vec<Item> {
         .map(|mut item| {
             if item.running() {
                 item.state = State::Failed {
-                    reason: "途中でアプリを終了しました".to_owned(),
+                    reason: say!("途中でアプリを終了しました").to_owned(),
                 };
             }
             item

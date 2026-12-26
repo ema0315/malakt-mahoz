@@ -1,4 +1,5 @@
 use crate::{new_id, now_ms, Error, Result, Store};
+use malakt_words::say;
 use rusqlite::{params, OptionalExtension, Row};
 
 const COLUMNS: &str = "id, name, public_key, created_at, used_at, can_edit";
@@ -54,7 +55,7 @@ impl Store {
             params![new_id(), phone_name(name)?, public_key, now_ms(), can_edit],
         )?;
         self.phone_of_key(public_key)?
-            .ok_or_else(|| Error::NotFound(format!("スマホ {name}")))
+            .ok_or_else(|| Error::NotFound(say!("スマホ {name}", name)))
     }
 
     pub fn set_phone_can_edit(&mut self, id: &str, can_edit: bool) -> Result<()> {
@@ -84,7 +85,7 @@ impl Store {
 
 fn found(id: &str, rows: usize) -> Result<()> {
     if rows == 0 {
-        return Err(Error::NotFound(format!("スマホ {id}")));
+        return Err(Error::NotFound(say!("スマホ {id}", id)));
     }
     Ok(())
 }
@@ -92,7 +93,9 @@ fn found(id: &str, rows: usize) -> Result<()> {
 fn phone_name(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(Error::Invalid("スマホの名前を入力してください".into()));
+        return Err(Error::Invalid(
+            say!("スマホの名前を入力してください").into(),
+        ));
     }
     Ok(name.to_owned())
 }

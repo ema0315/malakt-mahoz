@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -29,8 +30,8 @@ pub enum PortMode {
 impl PortMode {
     pub fn label(self) -> &'static str {
         match self {
-            PortMode::Auto => "自動",
-            PortMode::Fixed => "固定",
+            PortMode::Auto => say!("自動"),
+            PortMode::Fixed => say!("固定"),
         }
     }
 }
@@ -125,7 +126,8 @@ impl Http {
                         .name("mcp-http-conn".into())
                         .spawn(move || serve_connection(stream, &shared));
                     if let Err(error) = spawned {
-                        eprintln!("MCP の HTTP の接続を受けられませんでした: {error}");
+                        let said = say!("MCP の HTTP の接続を受けられませんでした: {error}", error);
+                        eprintln!("{said}");
                     }
                 }
             })?;
@@ -237,19 +239,10 @@ pub enum OpenError {
 impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            OpenError::Busy { port, ours: true } => write!(
-                f,
-                "ポート {port} は、ほかに起動している Malakt Mahoz が使っています。"
-            ),
-            OpenError::Busy { port, ours: false } => write!(
-                f,
-                "ポート {port} はほかのアプリが使っています。ポートを自動にするか、別のポートにしてください。"
-            ),
-            OpenError::Denied { port } => write!(
-                f,
-                "ポート {port} は OS が使わせないポートです（Windows が予約しているなど）。ポートを自動にするか、別のポートにしてください。"
-            ),
-            OpenError::Failed { port } => write!(f, "ポート {port} で MCP を開けませんでした。"),
+            OpenError::Busy { port, ours: true } => f.write_str(&say!("ポート {port} は、ほかに起動している Malakt Mahoz が使っています。", port)),
+            OpenError::Busy { port, ours: false } => f.write_str(&say!("ポート {port} はほかのアプリが使っています。ポートを自動にするか、別のポートにしてください。", port)),
+            OpenError::Denied { port } => f.write_str(&say!("ポート {port} は OS が使わせないポートです（Windows が予約しているなど）。ポートを自動にするか、別のポートにしてください。", port)),
+            OpenError::Failed { port } => f.write_str(&say!("ポート {port} で MCP を開けませんでした。", port)),
         }
     }
 }
@@ -349,19 +342,23 @@ impl Shared {
         }
         let path = request.path.split('?').next().unwrap_or_default();
         if path != PATH {
-            return Response::text(404, "Not Found", format!("MCP は {PATH} です。"));
+            return Response::text(404, "Not Found", say!("MCP は {PATH} です。", PATH));
         }
         let session = request.header("mcp-session-id").map(str::to_owned);
         match request.method.as_str() {
             "POST" => self.post(request, session),
             "DELETE" => match session {
                 Some(id) if self.close_session(&id) => Response::empty(200, "OK"),
-                _ => Response::text(404, "Not Found", "そのセッションはありません。".into()),
+                _ => Response::text(
+                    404,
+                    "Not Found",
+                    say!("そのセッションはありません。").into(),
+                ),
             },
             _ => Response::text(
                 405,
                 "Method Not Allowed",
-                "POST か DELETE で送ってください。".into(),
+                say!("POST か DELETE で送ってください。").into(),
             )
             .with_header("Allow", "POST, DELETE"),
         }
@@ -384,7 +381,7 @@ impl Shared {
                 return Some(Response::text(
                     403,
                     "Forbidden",
-                    "この PC の 127.0.0.1 からだけつなげます。".into(),
+                    say!("この PC の 127.0.0.1 からだけつなげます。").into(),
                 ))
             }
         }
@@ -394,7 +391,7 @@ impl Shared {
             Some(_) => Some(Response::text(
                 403,
                 "Forbidden",
-                "ほかのサイトからはつなげません。".into(),
+                say!("ほかのサイトからはつなげません。").into(),
             )),
         }
     }
@@ -434,7 +431,8 @@ impl Shared {
                     return Response::text(
                         404,
                         "Not Found",
-                        "そのセッションはありません。initialize からやり直してください。".into(),
+                        say!("そのセッションはありません。initialize からやり直してください。")
+                            .into(),
                     )
                 }
             },
@@ -585,7 +583,7 @@ fn read_request(reader: &mut impl BufRead) -> Result<Option<Request>, Bad> {
             return Err(Bad(
                 431,
                 "Request Header Fields Too Large",
-                "ヘッダーが大きすぎます。".into(),
+                say!("ヘッダーが大きすぎます。").into(),
             ));
         }
         let line = &head[before..];
@@ -605,7 +603,7 @@ fn read_request(reader: &mut impl BufRead) -> Result<Option<Request>, Bad> {
             return Err(Bad(
                 400,
                 "Bad Request",
-                "HTTP のリクエストとして読めません。".into(),
+                say!("HTTP のリクエストとして読めません。").into(),
             ))
         }
     }
@@ -636,17 +634,29 @@ fn read_request(reader: &mut impl BufRead) -> Result<Option<Request>, Bad> {
     } else {
         let length: usize = match get("content-length") {
             None => 0,
-            Some(n) => n
-                .parse()
-                .map_err(|_| Bad(400, "Bad Request", "Content-Length が読めません。".into()))?,
+            Some(n) => n.parse().map_err(|_| {
+                Bad(
+                    400,
+                    "Bad Request",
+                    say!("Content-Length が読めません。").into(),
+                )
+            })?,
         };
         if length > MAX_BODY {
-            return Err(Bad(413, "Payload Too Large", "本文が大きすぎます。".into()));
+            return Err(Bad(
+                413,
+                "Payload Too Large",
+                say!("本文が大きすぎます。").into(),
+            ));
         }
         let mut body = vec![0; length];
-        reader
-            .read_exact(&mut body)
-            .map_err(|_| Bad(400, "Bad Request", "本文が途中で切れています。".into()))?;
+        reader.read_exact(&mut body).map_err(|_| {
+            Bad(
+                400,
+                "Bad Request",
+                say!("本文が途中で切れています。").into(),
+            )
+        })?;
         body
     };
     Ok(Some(Request {
@@ -659,7 +669,13 @@ fn read_request(reader: &mut impl BufRead) -> Result<Option<Request>, Bad> {
 }
 
 fn read_chunked(reader: &mut impl BufRead) -> Result<Vec<u8>, Bad> {
-    let bad = || Bad(400, "Bad Request", "本文（chunked）が読めません。".into());
+    let bad = || {
+        Bad(
+            400,
+            "Bad Request",
+            say!("本文（chunked）が読めません。").into(),
+        )
+    };
     let mut body = Vec::new();
     loop {
         let mut line = String::new();
@@ -676,7 +692,11 @@ fn read_chunked(reader: &mut impl BufRead) -> Result<Vec<u8>, Bad> {
             }
         }
         if body.len() + size > MAX_BODY {
-            return Err(Bad(413, "Payload Too Large", "本文が大きすぎます。".into()));
+            return Err(Bad(
+                413,
+                "Payload Too Large",
+                say!("本文が大きすぎます。").into(),
+            ));
         }
         let start = body.len();
         body.resize(start + size, 0);

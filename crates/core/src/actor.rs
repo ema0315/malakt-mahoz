@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 
 use crate::caldav::Kind;
@@ -184,19 +185,19 @@ impl Actor {
     pub fn machine_name(&self) -> Option<String> {
         match self {
             Actor::Ai { name, .. } if name.is_empty() => Some("AI".into()),
-            Actor::Ai { name, .. } => Some(format!("AI（{name}）")),
-            Actor::Agent(name) if name.is_empty() => Some("外部エージェント".into()),
+            Actor::Ai { name, .. } => Some(say!("{name}（{of}）", name = "AI", of = name)),
+            Actor::Agent(name) if name.is_empty() => Some(say!("外部エージェント").into()),
             Actor::Agent(name) => Some(name.clone()),
-            Actor::Command => Some("コマンド".into()),
-            Actor::Repeat => Some("繰り返し".into()),
-            Actor::Schedule => Some("定時タスク".into()),
+            Actor::Command => Some(say!("コマンド").into()),
+            Actor::Repeat => Some(say!("繰り返し").into()),
+            Actor::Schedule => Some(say!("定時タスク").into()),
             Actor::Sync(name) => match service_of(name) {
                 Some((kind, "")) => Some(kind.name().into()),
                 Some((_, rest)) => Some(rest.to_owned()),
                 None if name.is_empty() => Some("CalDAV".into()),
                 None => Some(name.clone()),
             },
-            Actor::Plugin(name) if name.is_empty() => Some("プラグイン".into()),
+            Actor::Plugin(name) if name.is_empty() => Some(say!("プラグイン").into()),
             Actor::Plugin(name) => Some(name.clone()),
             Actor::Bot { name, .. } if name.is_empty() => Some("AI bot".into()),
             Actor::Bot { name, .. } => Some(name.clone()),
@@ -206,18 +207,18 @@ impl Actor {
 
     pub fn badge(&self) -> Option<String> {
         match self {
-            Actor::Ticket(_) => Some("完了チケット".into()),
+            Actor::Ticket(_) => Some(say!("完了チケット").into()),
             Actor::Ai { run: Some(run), .. } => Some(run.clone()),
             Actor::Ai { run: None, .. } => Some("AI".into()),
-            Actor::Agent(_) => Some("外部エージェント".into()),
-            Actor::Reminders => Some("リマインダー".into()),
+            Actor::Agent(_) => Some(say!("外部エージェント").into()),
+            Actor::Reminders => Some(say!("リマインダー").into()),
             Actor::Sync(name) => Some(
                 service_of(name)
                     .map_or(Kind::CalDav, |(kind, _)| kind)
                     .name()
                     .into(),
             ),
-            Actor::Plugin(_) => Some("プラグイン".into()),
+            Actor::Plugin(_) => Some(say!("プラグイン").into()),
             Actor::Bot { via, .. } => match via.as_ref() {
                 Actor::Ai { run, .. } => run.clone(),
                 Actor::Agent(name) if !name.is_empty() => Some(name.clone()),

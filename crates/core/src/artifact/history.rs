@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -51,7 +52,7 @@ pub struct Entry {
 
 pub fn by_name(by: &Actor) -> Option<String> {
     match by {
-        Actor::Me => Some("自分".into()),
+        Actor::Me => Some(say!("自分").into()),
         other => other.machine_name(),
     }
 }
@@ -195,10 +196,12 @@ fn object(conn: &Connection, id: &str, hash: &str) -> Result<Vec<u8>> {
         )?
         .query_row(params![id, hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?
-        .ok_or_else(|| Error::NotFound(format!("アーティファクト {id} の版の中身 {hash}")))?;
+        .ok_or_else(|| {
+            Error::NotFound(say!("アーティファクト {id} の版の中身 {hash}", id, hash))
+        })?;
     unpack(size, compressed, data)
         .filter(|bytes| hash_of(bytes) == hash)
-        .ok_or_else(|| Error::Invalid(format!("アーティファクト {id} の版の中身が壊れています")))
+        .ok_or_else(|| Error::Invalid(say!("アーティファクト {id} の版の中身が壊れています", id)))
 }
 
 pub fn line_change(before: &str, after: &str) -> (i64, i64) {
@@ -282,18 +285,25 @@ fn versions_in(conn: &Connection, id: &str) -> Result<Vec<Version>> {
 }
 
 fn version_in(conn: &Connection, id: &str, n: i64) -> Result<(Artifact, Files)> {
-    let now = found(conn, id)?.ok_or_else(|| Error::NotFound(format!("アーティファクト {id}")))?;
+    let now = found(conn, id)?.ok_or_else(|| Error::NotFound(say!("アーティファクト {id}", id)))?;
     let version = conn
         .prepare_cached(&format!(
             "SELECT {COLUMNS} FROM artifact_versions WHERE artifact_id = ?1 AND n = ?2"
         ))?
         .query_row(params![now.id, n], from_row)
         .optional()?
-        .ok_or_else(|| Error::NotFound(format!("アーティファクト「{}」の版 {n}", now.title)))?;
+        .ok_or_else(|| {
+            Error::NotFound(say!(
+                "アーティファクト「{title}」の版 {n}",
+                title = now.title,
+                n
+            ))
+        })?;
     let body = String::from_utf8(object(conn, &now.id, &version.body)?).map_err(|_| {
-        Error::Invalid(format!(
-            "アーティファクト「{}」の版 {n} の中身が文字ではありません",
-            now.title
+        Error::Invalid(say!(
+            "アーティファクト「{title}」の版 {n} の中身が文字ではありません",
+            title = now.title,
+            n
         ))
     })?;
     let mut files = Vec::with_capacity(version.files.len());
@@ -314,7 +324,7 @@ fn version_in(conn: &Connection, id: &str, n: i64) -> Result<(Artifact, Files)> 
 
 fn holders(conn: &Connection, page: &str) -> Result<Vec<Id>> {
     let Some(own) = found(conn, page)? else {
-        return Err(Error::NotFound(format!("アーティファクト {page}")));
+        return Err(Error::NotFound(say!("アーティファクト {page}", page)));
     };
     let mut ids = vec![own.id];
     ids.extend(
@@ -330,7 +340,7 @@ fn shown_in(conn: &Connection, page: &str, id: &str) -> Result<Id> {
     holders(conn, page)?
         .into_iter()
         .find(|held| same_id(held, id))
-        .ok_or_else(|| Error::NotFound(format!("アーティファクト {page} の中の {id}")))
+        .ok_or_else(|| Error::NotFound(say!("アーティファクト {page} の中の {id}", page, id)))
 }
 
 fn inside(shelf: Shelf, root: &str) -> Result<Vec<Id>> {
@@ -382,7 +392,7 @@ impl Then {
 
     fn shown(&self, conn: &Connection, page: &str, part: Option<&str>) -> Result<Artifact> {
         let shelf = self.shelf(conn);
-        let missing = || Error::NotFound(format!("アーティファクト {page}"));
+        let missing = || Error::NotFound(say!("アーティファクト {page}", page));
         let page = shelf(page)?.ok_or_else(missing)?;
         let Some(part) = part else {
             return Ok(page);
@@ -391,7 +401,11 @@ impl Then {
             .into_iter()
             .find(|held| same_id(held, part))
             .ok_or_else(|| {
-                Error::NotFound(format!("アーティファクト {} の部品 {part}", page.id))
+                Error::NotFound(say!(
+                    "アーティファクト {id} の部品 {part}",
+                    id = page.id,
+                    part
+                ))
             })?;
         shelf(&held)?.ok_or_else(missing)
     }

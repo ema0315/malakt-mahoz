@@ -1,0 +1,223 @@
+' が閉じていません	' isn't closed
+1 時間	1 hour
+1 画面	Single
+4 つ	Four
+Content-Length が読めません。	Couldn't read Content-Length.
+HTTP のリクエストとして読めません。	Couldn't read this as an HTTP request.
+MCP の HTTP の接続を受けられませんでした: {error}	Couldn't accept the MCP HTTP connection: {error}
+MCP は {PATH} です。	MCP is at {PATH}.
+PC のフォルダにあるスキルは、アプリからは有効と無効だけを変えられます。中身はファイルを直してください	Skills in a PC folder can only be enabled or disabled in the app. Edit the file to change the content
+PDF を作成中	Creating PDF
+POST か DELETE で送ってください。	Use POST or DELETE.
+Slack CLI の出力を読めませんでした	Couldn't read the Slack CLI output
+Slack が断りました: {reason}	Slack refused the request: {reason}
+UTF-8 ではないデータです	The data isn't UTF-8
+bot の ID が空です	The bot ID is empty
+bot の名前が空です	The bot name is empty
+bot の背景の形「{shape}」は SVG の画像ではありません。形には SVG の画像を使ってください	The bot background shape "{shape}" isn't an SVG image. Use an SVG image for shapes
+bot の背景の画像「{name}」がありません	The bot background image "{name}" doesn't exist
+bot「{name}」が覚えていること「{fact}」	Memory "{fact}" of the bot "{name}"
+bot「{name}」は最後の 1 つなので消せません	The bot "{name}" can't be deleted because it's the last one
+malakt-mahoz にはアクセスキーが必要です。アプリの設定の「アクセスキー」でキーを発行して、環境変数 MALAKT_MAHOZ_KEY（HTTP では Authorization: Bearer）で渡してください。	malakt-mahoz requires an access key. Issue one under "Access keys" in the app settings and pass it in the MALAKT_MAHOZ_KEY environment variable (Authorization: Bearer over HTTP).
+malakt-mahoz はロックされています。アプリを開いて、ロックを解除してください。	malakt-mahoz is locked. Open the app and unlock it.
+malakt-mahoz をアクセスキーなしで使えるのは {hours} です。ほかのときはアクセスキーが必要です。	malakt-mahoz can be used without an access key only during these hours: {hours}. An access key is required at other times.
+zip に圧縮しても {limit} を超えるため添付できません	Couldn't attach the file because it exceeds {limit} even when zipped
+zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
+{ARG} のあとにプロファイルの ID がありません	There is no profile ID after {ARG}
+{days} {from}〜{to}	{days} {from}–{to}
+{field}の正規表現「{text}」が正しくありません: {why}	{field}: the regular expression "{text}" is invalid: {why}
+{line} 行目: タイトルが空です	Line {line}: the title is empty
+{line} 行目「{title}」: ID が空です	Line {line} "{title}": the ID is empty
+{line} 行目「{title}」: {values} を読めません	Line {line} "{title}": couldn't read {values}
+{name}（{of}）	{name} ({of})
+{n} バイト	{n} {n|byte|bytes}
+{origin} は http か https の送り先ではありません	{origin} isn't an http or https destination
+{path} はスキル「{name}」のフォルダの外にあります	{path} is outside the folder of the skill "{name}"
+{time} から	From {time}
+{time} まで	Until {time}
+{what}「{value}」	{what} "{value}"
+{who}「{name}」	{who} "{name}"
+「{c}」はフォルダの名前に使えません	"{c}" can't be used in a folder name
+「{name}」{e}	"{name}" {e}
+「{name}」に ID の列（{columns}）がありません	"{name}" has no ID column ({columns})
+「{name}」に、Notion のデータベースの CSV がありません。Notion で「Markdown & CSV」を選んで書き出してください	"{name}" has no Notion database CSV. Choose "Markdown & CSV" when exporting from Notion
+「{name}」にタイトルの列（{column}）がありません	"{name}" has no title column ({column})
+「{name}」はページだけのエクスポートです。データベースを開いて書き出してください	"{name}" is an export of pages only. Open the database and export it
+「{name}」は空です	"{name}" is empty
+「{name}」を zip として読めませんでした: {e}	Couldn't read "{name}" as a zip: {e}
+「{title}」が、このページの 2 か所で別々に書き換えられています。片方だけを書き換えてください	"{title}" was edited differently in 2 places on this page. Edit only one of them
+「{title}」が、書いている間にほかの場所で書き換えられました	"{title}" was changed elsewhere while you were editing
+「{title}」の親タスクをつなげませんでした。{e}	Couldn't link the parent task of "{title}". {e}
+「{title}」は、ページの上では書き換えられません	"{title}" can't be edited on the page
+くるくる	Spin
+この Markdown は、ページの上では書き換えられません	This Markdown can't be edited on the page
+この PC の 127.0.0.1 からだけつなげます。	Connections are accepted only from 127.0.0.1 on this PC.
+このページの部品ではないので、書けません	Couldn't edit this because it isn't part of this page
+このワークスペースは、もうカレンダー「{name}」とつないでいます	This workspace is already linked to the calendar "{name}"
+この一覧	This list
+この端末で削除した項目があります。同期を中止しました	Some items were deleted on this device. Sync was canceled
+そのセッションはありません。	There is no such session.
+そのセッションはありません。initialize からやり直してください。	There is no such session. Start again from initialize.
+どきどき	Pulse
+の文字コードを読めませんでした	couldn't be read because of its character encoding
+の文字コードを読めませんでした（UTF-8・Shift_JIS・EUC-JP のどれでもありません）	couldn't be read because its character encoding isn't UTF-8, Shift_JIS or EUC-JP
+ぴょんぴょん	Bounce
+ほかのサイトからはつなげません。	Connections from other sites aren't accepted.
+ゆらゆら	Sway
+アイコンの画像 {name} が壊れています	The icon image {name} is damaged
+アクセスキー {id}	Access key {id}
+アクセスキー「{name}」の期限が切れています（{until} まで）。	The access key "{name}" has expired (valid until {until}).
+アクセスキー「{name}」は {from} から使えます。	The access key "{name}" can be used from {from}.
+アクセスキー「{name}」を使える時間帯は {hours} です。	The access key "{name}" can be used only during these hours: {hours}.
+アクセスキーが違うか、失効しています。アプリの設定の「アクセスキー」でキーを発行し直してください。	The access key is wrong or has been revoked. Issue a new one under "Access keys" in the app settings.
+アクセスキーの{what}が正しくありません: {t}	Access key: invalid value for "{what}": {t}
+アクセスキーの名前が空です	The access key name is empty
+アクセスキーの時間帯が正しくありません: {why}	The access key hours are invalid: {why}
+アナログ時計	Analog clock
+アーティファクト {id}	Artifact {id}
+アーティファクト {id} が見つかりません	Artifact {id} not found
+アーティファクト {id} の版の中身 {hash}	Version content {hash} of artifact {id}
+アーティファクト {id} の版の中身が壊れています	The version content of artifact {id} is damaged
+アーティファクト {id} の部品 {part}	Part {part} of artifact {id}
+アーティファクト {id} は、自分の中には出せません	Artifact {id} can't be shown inside itself
+アーティファクト {page}	Artifact {page}
+アーティファクト {page} の中の {id}	{id} in artifact {page}
+アーティファクト「{title}」の ID が正しくありません	The ID of the artifact "{title}" is invalid
+アーティファクト「{title}」のファイル {path}	File {path} of the artifact "{title}"
+アーティファクト「{title}」の版 {n}	Version {n} of the artifact "{title}"
+アーティファクト「{title}」の版 {n} の中身が文字ではありません	Version {n} of the artifact "{title}" isn't text
+アーティファクト「{title}」は、このアーティファクトを中に持つので、部品やフレームワークにできません	The artifact "{title}" contains this artifact, so it can't be used as a part or framework
+アーティファクトのファイル {path} の ID が正しくありません	The ID of the artifact file {path} is invalid
+アーティファクトのファイル {path} は {max} MB までです（今は {size} MB）	The artifact file {path} can be up to {max} MB (currently {size} MB)
+アーティファクトの中身は {max} MB までです（今は {size} MB）	Artifact content can be up to {max} MB (currently {size} MB)
+オレンジ	Orange
+キーなし	Keyless
+キーなしの接続の決まり {id}	Keyless access rule {id}
+キー必須	Key required
+グループ {n}	Group {n}
+サーバーで消された「{title}」を消せませんでした。{e}	Couldn't delete "{title}", which was deleted on the server. {e}
+サーバーのタスク「{title}」を入れられませんでした。{e}	Couldn't add the server task "{title}". {e}
+サーバーの変更を「{title}」に入れられませんでした。{e}	Couldn't apply the server changes to "{title}". {e}
+スキル {id}	Skill {id}
+スキル「{name}」の {path} を読めませんでした: {e}	Couldn't read {path} of the skill "{name}": {e}
+スキルの ID が空です	The skill ID is empty
+スキルの名前が空です	The skill name is empty
+スマホ {id}	Phone {id}
+スマホ {name}	Phone {name}
+スマホの名前を入力してください	Enter a phone name
+セグメント	Segments
+データベースを {old} から {new} へ移せませんでした: {error}	Couldn't move the database from {old} to {new}: {error}
+トマト	Tomato
+ドット	Dots
+ピンク	Pink
+ファイルが見つかりません	File not found
+ファイルのパス {path} に .. は使えません	The file path {path} can't contain ..
+ファイルのパスが空です	The file path is empty
+フリップ	Flip
+フレームワーク「{title}」に <{slot}> がありません。部品を出す所に <{slot} name="{main}"></{slot}> を書いてください	The framework "{title}" has no <{slot}>. Add <{slot} name="{main}"></{slot}> where parts should appear
+フレームワーク「{title}」に slot「{slot}」がありません。slot は {slots} です	The framework "{title}" has no slot "{slot}". Available slots: {slots}
+フレームワークにできるのは html のアーティファクトです。「{title}」は markdown です	Only HTML artifacts can be used as a framework. "{title}" is Markdown
+プロファイルの ID「{id}」が正しくありません	The profile ID "{id}" is invalid
+ヘッダーが大きすぎます。	The headers are too large.
+ペインを別ウィンドウに出す	Move pane to a separate window
+ペインを拡大表示 / 戻す（Esc でも戻る）	Zoom / restore pane (Esc also restores)
+ペインを複製（右に）	Duplicate pane (to the right)
+ページの文が、今の Markdown と合いません。読み直してください	The page text doesn't match the current Markdown. Reload the page
+ページを翻訳	Translate page
+ポート {port} で MCP を開けませんでした。	Couldn't open MCP on port {port}.
+ポート {port} は OS が使わせないポートです（Windows が予約しているなど）。ポートを自動にするか、別のポートにしてください。	The system doesn't allow port {port} (for example, Windows has reserved it). Set the port to Auto or use another port.
+ポート {port} は、ほかに起動している Malakt Mahoz が使っています。	Port {port} is used by another running Malakt Mahoz.
+ポート {port} はほかのアプリが使っています。ポートを自動にするか、別のポートにしてください。	Port {port} is used by another app. Set the port to Auto or use another port.
+ミニマル	Minimal
+リサイズモード（hjkl・矢印、Esc / Enter で終了）	Resize mode (hjkl or arrows, Esc / Enter to exit)
+リサイズモード（矢印・hjkl、Esc / Enter で終了）	Resize mode (arrows or hjkl, Esc / Enter to exit)
+ロック中アクセス不可	No access while locked
+ロック中アクセス許可	Access while locked
+ローマ数字	Roman numerals
+上のペインと入れ替え	Swap with upper pane
+上のペインへ	Go to upper pane
+上下に 2 つ	Two stacked
+下のペインと入れ替え	Swap with lower pane
+下のペインへ	Go to lower pane
+今日中	Today
+保存先の確認待ち	Waiting for a save location
+削除した既定のスキル {key}	Deleted default skill {key}
+前のタブへ	Previous tab
+前のペインと入れ替え	Swap with previous pane
+前のペインへ	Go to previous pane
+原文に戻す	Show original
+右のペインと入れ替え	Swap with right pane
+右のペインへ	Go to right pane
+同じ識別子の添付が異なります。同期を中止しました	Attachments with the same ID differ. Sync was canceled
+同期するカレンダー。「設定」の「連携」で同期先を選び直してください	Calendar to sync. Choose the destination again under "Integration" in Settings
+同期できる容量を超えました。タスクだけを同期するか、ZIP を使ってください	This exceeds the size that can be synced. Sync only tasks, or use a ZIP
+同期の範囲かデータの形式が一致しません	The sync scope or data format doesn't match
+同期データが 64 MiB を超えます。範囲を変えてください	The sync data exceeds 64 MiB. Change the scope
+名前のない担当者	Unnamed assignee
+土日	Weekends
+声かけの時刻「{time}」は HH:MM（例: 09:00）で書いてください	Enter the check-in time "{time}" as HH:MM (e.g. 09:00)
+外部エージェント	External agent
+外部通知のルール「{rule}」（{app}）: {why}	External notification rule "{rule}" ({app}): {why}
+始まりと終わりが同じです	The start and end are the same
+左に 1 つ、右に 2 つ	One left, two right
+左のペインと入れ替え	Swap with left pane
+左のペインへ	Go to left pane
+左右に 2 つ	Two side by side
+常時	Always
+年（2 桁）	Year (2 digits)
+年（4 桁）	Year (4 digits)
+持ち主のスマホでアプリを開いている間だけ変更できます	Changes can be made only while the app is open on the owner's phone
+新しい bot	New bot
+新規アクセスキー	New access key
+新規スキル	New skill
+新規ルール	New rule
+日付のフォルダの形式「{pattern}」: {why}	Date folder format "{pattern}": {why}
+日（2 桁）	Day (2 digits)
+時刻は 0:00 から 24:00 です	The time must be from 0:00 to 24:00
+時間外	Outside hours
+曜日がありません	No days are selected
+曜日ごと	By day
+曜日は 0（月）から 6（日）です	The day must be from 0 (Monday) to 6 (Sunday)
+最終使用 {time}	Last used {time}
+月（2 桁）	Month (2 digits)
+期限切れ	Expired
+未使用	Never used
+本文が大きすぎます。	The body is too large.
+本文が途中で切れています。	The body is cut off.
+本文（chunked）が読めません。	Couldn't read the chunked body.
+次のタブへ	Next tab
+次のペインと入れ替え	Swap with next pane
+次のペインへ	Go to next pane
+添付 {id}	Attachment {id}
+添付の中身 {hash}	Attachment content {hash}
+添付の中身が壊れています	The attachment content is damaged
+漢数字	Kanji numerals
+灰	Gray
+理由なし	no reason given
+画像 {n} 件	{n} {n|image|images}
+画像が PNG・JPEG・SVG のどれでもありません	The image isn't a PNG, JPEG or SVG
+砂時計	Hourglass
+確認中に内容が変わりました。再接続してください	The content changed while you were reviewing it. Reconnect
+空のフォルダの名前があります	A folder name is empty
+競合した項目を選んでください	Choose which version to keep for each conflict
+紫	Purple
+組み合わせ	Composed
+緑	Green
+覚えることが空です	The memory is empty
+設定の形が違います	The settings format is wrong
+証明書 {id}	Certificate {id}
+証明書のファイルを選んでください	Choose a certificate file
+赤	Red
+輪	Ring
+途中でアプリを終了しました	The app was closed before it finished
+通知のルール {id}	Notification rule {id}
+通知のルール「{name}」が正しくありません	The notification rule "{name}" is invalid
+通知のルールの名前が空です	The notification rule name is empty
+通知の中身から、やることがあればタスクにしてください。同じ中身のタスクがすでにあれば、作らないでください。	If the notification contains something to do, create a task. Don't create one if the same task already exists.
+連携サービスのアカウント。「設定」の「連携」でアカウントを追加し直してください	Integration account. Add the account again under "Integration" in Settings
+進捗「{value}」	Progress "{value}"
+開始前	Not started yet
+青	Blue
+青緑	Teal
+黄	Yellow
+（タイトルなし）	(untitled)
