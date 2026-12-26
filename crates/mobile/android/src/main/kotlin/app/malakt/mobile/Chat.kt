@@ -52,11 +52,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private val ORB get() = u(32)
@@ -922,7 +920,7 @@ fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
     var late by remember { mutableStateOf<List<JSONObject>?>(null) }
     LaunchedEffect(ask) {
         val now = ask
-        late = withContext(Dispatchers.IO) { m.shelve(now) }
+        late = offMain { m.shelve(now) }
     }
     val groups = m.shelf.takeIf { it.first == ask }?.second ?: late
     Awaited(groups != null)

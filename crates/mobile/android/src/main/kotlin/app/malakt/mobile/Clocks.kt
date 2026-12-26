@@ -72,12 +72,10 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
@@ -147,7 +145,7 @@ object Chime {
             next.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
             m.copied(native("clock_sound", "owner" to owner, "field" to sound.text("field"))) { file, _ ->
                 file.inputStream().use { next.setDataSource(it.fd) }
-                withContext(Dispatchers.IO) { next.prepare() }
+                offMain { next.prepare() }
             }
             next.start()
         } catch (failure: Throwable) {

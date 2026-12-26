@@ -47,8 +47,6 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 import java.util.UUID
 import kotlin.math.ceil
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -304,7 +302,7 @@ object Pictures {
 
     suspend fun load(m: Mobile, id: String, ask: JSONObject = native("copy_file", "id" to id)): ImageBitmap? {
         kept[id]?.let { return it }
-        val image = m.copied(ask) { file, _ -> withContext(Dispatchers.IO) { read(file) } } ?: return null
+        val image = m.copied(ask) { file, _ -> offMain { read(file) } } ?: return null
         kept[id] = image
         return image
     }

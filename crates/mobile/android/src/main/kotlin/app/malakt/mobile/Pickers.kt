@@ -28,9 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 fun Mobile.setMenu(at: Rect, rows: List<JSONObject>, set: (JSONObject) -> Unit) = layers.menu(at, choices(rows, set))
@@ -286,7 +284,7 @@ fun ColumnScope.IconPicker(m: Mobile, first: String, tinted: String, change: (St
     val names = found.strings("own") + found.strings("icons")
     val scroll = rememberLazyGridState()
     val choose: (String) -> Unit = { pick(it, color) }
-    LaunchedEffect(names) { withContext(Dispatchers.IO) { Art.load(names) } }
+    LaunchedEffect(names) { offMain { Art.load(names) } }
     LaunchedEffect(names.size, limit) {
         if (names.size < limit) return@LaunchedEffect
         snapshotFlow { (scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= names.size - 1 }.first { it }
