@@ -1,4 +1,5 @@
 use malakt_core::{talks, Store};
+use malakt_words::say;
 
 use super::*;
 
@@ -19,7 +20,7 @@ impl Session {
             .db
             .update(cx, |db, _| db.talks.know_lists(&db.store, rows, threads));
         if let Err(why) = known {
-            self.error = Some(format!("会話の一覧を読めませんでした: {why}").into());
+            self.error = Some(say!("会話の一覧を読めませんでした: {why}", why).into());
         }
     }
 
@@ -27,7 +28,7 @@ impl Session {
         self.know_lists(cx);
         let id = self.conversation.clone();
         if let Err(e) = self.read_talk(&id, cx) {
-            self.error = Some(format!("会話を読めませんでした: {e}").into());
+            self.error = Some(say!("会話を読めませんでした: {e}", e).into());
         }
     }
 
@@ -125,7 +126,7 @@ impl Session {
                 self.know_lists(cx);
             }
             Err(why) => {
-                self.error = Some(format!("会話の一覧を読めませんでした: {why}").into());
+                self.error = Some(say!("会話の一覧を読めませんでした: {why}", why).into());
             }
         }
         self.seat_open_threads(cx);
@@ -166,7 +167,7 @@ impl Session {
             Ok(Some(chat)) => chat,
             Ok(None) => return false,
             Err(why) => {
-                self.error = Some(format!("会話を読めませんでした: {why}").into());
+                self.error = Some(say!("会話を読めませんでした: {why}", why).into());
                 return false;
             }
         };
