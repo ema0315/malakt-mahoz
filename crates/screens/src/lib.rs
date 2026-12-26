@@ -104,7 +104,8 @@ fn leads_to_a_value(said: &str) -> bool {
 pub fn told(error: &anyhow::Error) -> String {
     let whole = error.to_string();
     let mut line = malakt_ai::brief(&whole);
-    if !written_here(line) {
+    let starts_here = |(at, _): (usize, &str)| written_here(&line[..at]);
+    if !written_here(line) && !line.match_indices(": ").any(starts_here) {
         return tell(UNKNOWN).to_owned();
     }
     while let Some((said, raw)) = line.rsplit_once(": ") {

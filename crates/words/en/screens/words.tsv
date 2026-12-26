@@ -4,26 +4,19 @@
 表示の色を選んでください	Choose a display color
 列がありません: {id}	No such column: {id}
 {n} 枚の完了チケットを取り消しました。	Revoked {n} completion {n|ticket|tickets}.
-この項目は変えられませんでした。画面を開き直してください	Couldn't change this item. Reopen the screen
 コメントを確認してください	Check the comment
 この操作は端末から呼び出せません	This action can't be called from the device
 端末のファイルは選択画面から取り込んでください	Import files on the device from the file picker
 操作を完了できませんでした。アプリを開き直して、もう一度試してください	Couldn't finish. Reopen the app and try again
 入力が正しくありません: {what}	Invalid input: {what}
 別の場所で変更されました。開き直してください	It was changed elsewhere. Reopen it
-項目が変わりました。開き直してください	The items changed. Reopen it
 添付ファイルが見つかりません。画面を開き直してください	Attachment not found. Reopen the screen
-テーマを選んでください	Select a theme
-数字で入力してください	Enter a number
-状態を選び直してください	Select the status again
 選択してください	Select an option
 未分類にするには副所属をすべて外してください	To make it uncategorized, remove all other workspaces first
 担当者の役割を選んでください	Select the assignee's roles
 予想工数は 1:30 のように入力してください	Enter the estimate like 1:30
-計測方法を選んでください	Select how to measure
 表示テーマを選んでください	Select a display theme
 時間を入力してください	Enter a time
-時間を選んでください	Select a time
 繰り返しを選び直してください	Select the repeat again
 繰り返しの間隔は数字で入力してください	Enter the repeat interval as a number
 曜日を選んでください	Select a day of the week
@@ -66,7 +59,6 @@ gh 引数　GitHub を操作\ntasks　タスク一覧\nshow ID　タスクの詳
 版が変わりました。開き直してください	The version changed. Reopen it
 ファイル名がありません	There is no file name
 同じ名前のファイルがあります。名前を変えてください	A file with the same name exists. Change the name
-入力した内容を読めませんでした。入力し直してください	Couldn't read what you entered. Enter it again
 プレビューは合計 16 MB までです。ZIP に書き出してください	Previews can be up to 16 MB in total. Export it as a ZIP
 担当者が見つかりません	Assignee not found
 通知元を選択してください	Select a source
@@ -74,7 +66,6 @@ gh 引数　GitHub を操作\ntasks　タスク一覧\nshow ID　タスクの詳
 データの場所が分かりません	The data location is unknown
 ファイルを開けません	Can't open the file
 ページからの依頼を読めませんでした	Couldn't read the request from the page
-アーティファクトが見つかりません	Artifact not found
 アーティファクトを読めませんでした	Couldn't read the artifact
 登録した PC を読めません	Couldn't read the registered PCs
 実行が見つかりません	Run not found
@@ -82,7 +73,6 @@ gh 引数　GitHub を操作\ntasks　タスク一覧\nshow ID　タスクの詳
 スレッドの元の発言を読めませんでした	Couldn't read the thread's original message
 会話を開けません	Can't open the chat
 ルーティンを開き直してください	Reopen the routine
-操作を選んでください	Select an action
 プロファイルを開いてください	Open a profile
 「{name}」は {mb} MB を超えるので添付できません	"{name}" is over {mb} MB and can't be attached
 ファイルが大きすぎます	The file is too large
