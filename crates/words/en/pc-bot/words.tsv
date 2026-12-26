@@ -1,8 +1,8 @@
 返事が空でした	The reply was empty
-ルーティン「{name}」	Routine “{name}”
-「{title}」のコメント	Comment on “{title}”
-{bot} が「{title}」のコメントに答えました	{bot} replied to a comment on “{title}”
-{bot} が「{title}」のコメントに答えられませんでした	{bot} couldn't reply to a comment on “{title}”
+ルーティン「{name}」	Routine "{name}"
+「{title}」のコメント	Comment on "{title}"
+{bot} が「{title}」のコメントに答えました	{bot} replied to a comment on "{title}"
+{bot} が「{title}」のコメントに答えられませんでした	{bot} couldn't reply to a comment on "{title}"
 中断しました	Interrupted
 保存した会話を読めませんでした。	Couldn't read the saved chat.
 タスクを読めませんでした: {e}	Couldn't read the task: {e}
@@ -15,33 +15,33 @@ AI の設定を読めませんでした: {e}	Couldn't read the AI settings: {e}
 スレッドの一覧を読めませんでした: {e}	Couldn't read the threads: {e}
 AI の会話を消せませんでした: {e}	Couldn't delete the AI chat: {e}
 API キーが設定されていません	No API key is set
-「{text}」を並列で送れませんでした{why}	Couldn't send “{text}” in parallel{why}
+「{text}」を並列で送れませんでした{why}	Couldn't send "{text}" in parallel{why}
 会話の一覧から消えています	It's no longer in the chat list
-「{title}」はチャットで開いています	“{title}” is open in the chat
-「{title}」は裏で動いています。終わってから開けます	“{title}” is running in the background. You can open it when it finishes
-「{title}」は並列で動いています。終わってから開けます	“{title}” is running in parallel. You can open it when it finishes
+「{title}」はチャットで開いています	"{title}" is open in the chat
+「{title}」は裏で動いています。終わってから開けます	"{title}" is running in the background. You can open it when it finishes
+「{title}」は並列で動いています。終わってから開けます	"{title}" is running in parallel. You can open it when it finishes
 保存した中身がありません	No saved content
-会話「{title}」を開けませんでした: {why}	Couldn't open the chat “{title}”: {why}
+会話「{title}」を開けませんでした: {why}	Couldn't open the chat "{title}": {why}
 会話が変わりました。開き直してください	The chat changed. Open it again
 スレッドを開けませんでした: {why}	Couldn't open the thread: {why}
 並列の会話を開けませんでした: {why}	Couldn't open the parallel chat: {why}
 今この会話を開いています	This chat is already open
 分けて実行: {message}	Run separately: {message}
-「{bot}」に送る: {message}	Send to “{bot}”: {message}
-chat_id「{chat}」の会話を開けませんでした	Couldn't open the chat with chat_id “{chat}”
-「{bot}」に送れませんでした{why}	Couldn't send to “{bot}”{why}
+「{bot}」に送る: {message}	Send to "{bot}": {message}
+chat_id「{chat}」の会話を開けませんでした	Couldn't open the chat with chat_id "{chat}"
+「{bot}」に送れませんでした{why}	Couldn't send to "{bot}"{why}
 チャットが閉じられました	The chat was closed
 message が必要です	message is required
 ユーザーが、相手の bot の会話を閉じました	The user closed the other bot's chat
 並列の会話の結果を、元の会話に書けませんでした: {error}	Couldn't write the result of the parallel chat to the original chat: {error}
-「{text}」を通知に出せませんでした: {e}	Couldn't show “{text}” as a notification: {e}
+「{text}」を通知に出せませんでした: {e}	Couldn't show "{text}" as a notification: {e}
 声かけの会話が見つかりません（会話の一覧から消えています）	The check-in chat wasn't found (it's no longer in the chat list)
 並列: {title} ・ {doing}	Parallel: {title} · {doing}
 並列: {title}	Parallel: {title}
-「{text}」を取り消しました	“{text}” was canceled
+「{text}」を取り消しました	"{text}" was canceled
 外部通知の実行を読めませんでした: {e}	Couldn't read the external notification runs: {e}
-「{title}」の AI への指示は、もう残っていません	The AI instructions for “{title}” no longer exist
-「{title}」の AI への指示を読めませんでした: {e}	Couldn't read the AI instructions for “{title}”: {e}
+「{title}」の AI への指示は、もう残っていません	The AI instructions for "{title}" no longer exist
+「{title}」の AI への指示を読めませんでした: {e}	Couldn't read the AI instructions for "{title}": {e}
 {emoji} はリアクションの一覧にありません	{emoji} isn't in the reaction list
 発言を書き直せませんでした	Couldn't edit the message
 リアクションを付けるユーザーの発言がありません	There's no user message to react to
@@ -56,26 +56,26 @@ AI がタスクを整えられませんでした: {error}	The AI couldn't organi
 新しいタスク {titles} を AI が整えます。	The AI will organize new tasks: {titles}.
 元に戻せませんでした: {e}	Couldn't undo: {e}
 bot に向けたコメントを探せませんでした: {e}	Couldn't look for comments to bots: {e}
-「{text}」を前の会話で送れませんでした{why}	Couldn't send “{text}” in the previous chat{why}
-コメント「{comment}」を bot に渡せませんでした	Couldn't pass the comment “{comment}” to the bot
+「{text}」を前の会話で送れませんでした{why}	Couldn't send "{text}" in the previous chat{why}
+コメント「{comment}」を bot に渡せませんでした	Couldn't pass the comment "{comment}" to the bot
 {text}: {why}（通知にも出せませんでした: {e}）	{text}: {why} (couldn't show a notification either: {e})
 AI がコメントからタスクを更新できませんでした: {error}	The AI couldn't update the task from the comment: {error}
 {titles} のコメントから、AI がタスクを更新します。	The AI will update tasks from comments on {titles}.
-「{name}」のアイコンを AI が選べませんでした: {error}	The AI couldn't choose an icon for “{name}”: {error}
+「{name}」のアイコンを AI が選べませんでした: {error}	The AI couldn't choose an icon for "{name}": {error}
 {service} の API キーが設定されていないので、通知を渡せませんでした	Couldn't pass the notification because no API key is set for {service}
-「{rule}」の通知の実行済みの印を付けられませんでした: {e}	Couldn't mark the notification of “{rule}” as run: {e}
-「{app}」の通知を受け取りました。外部通知のルール「{rule}」の指示を実行します。	Received a notification from “{app}”. Running the instructions of the external notification rule “{rule}”.
+「{rule}」の通知の実行済みの印を付けられませんでした: {e}	Couldn't mark the notification of "{rule}" as run: {e}
+「{app}」の通知を受け取りました。外部通知のルール「{rule}」の指示を実行します。	Received a notification from "{app}". Running the instructions of the external notification rule "{rule}".
 AI に頼むことを読めませんでした: {e}	Couldn't read the requests to the AI: {e}
 {service} の API キーが設定されていないので、AI への指示を実行できませんでした	Couldn't run the AI instructions because no API key is set for {service}
-「{title}」の実行済みの AI への指示を消せませんでした: {e}	Couldn't delete the finished AI instructions for “{title}”: {e}
-「{title}」の定期実行: {error}	Scheduled run of “{title}”: {error}
-「{title}」の AI への指示を残せませんでした: {e}	Couldn't keep the AI instructions for “{title}”: {e}
-繰り返しのタスク「{title}」の回を作りました。AI が指示を実行します。	Created the next occurrence of the repeating task “{title}”. The AI will run the instructions.
+「{title}」の実行済みの AI への指示を消せませんでした: {e}	Couldn't delete the finished AI instructions for "{title}": {e}
+「{title}」の定期実行: {error}	Scheduled run of "{title}": {error}
+「{title}」の AI への指示を残せませんでした: {e}	Couldn't keep the AI instructions for "{title}": {e}
+繰り返しのタスク「{title}」の回を作りました。AI が指示を実行します。	Created the next occurrence of the repeating task "{title}". The AI will run the instructions.
 定期チェックの間隔と指示を入れてください	Enter the interval and instructions for regular checks
 bot の声かけを始められませんでした: {e}	Couldn't start the bot's check-in: {e}
 ルーティンの時刻を読めませんでした: {e}	Couldn't read the routine times: {e}
 ルーティンを始められませんでした: {e}	Couldn't start the routine: {e}
-ルーティン「{name}」を始められませんでした	Couldn't start the routine “{name}”
+ルーティン「{name}」を始められませんでした	Couldn't start the routine "{name}"
 {time} のチェックに失敗しました: {error}	The check at {time} failed: {error}
 定期チェック: {error}	Regular check: {error}
 {service} の API キーが設定されていないので、{time} のチェックをスキップしました。	Skipped the check at {time} because no API key is set for {service}.
@@ -84,15 +84,15 @@ AI の設定を保存できませんでした: {e}	Couldn't save the AI settings
 会話を読めませんでした: {e}	Couldn't read the chat: {e}
 モデルの一覧を取得できませんでした: {e}	Couldn't get the model list: {e}
 モデルの名前を保存できませんでした: {e}	Couldn't save the model name: {e}
-ロックを解除したあと、「{title}」を開けませんでした: {error}	Couldn't open “{title}” after unlocking: {error}
-「{title}」はペインで開いています	“{title}” is open in a pane
-会話「{title}」を開けませんでした: {error}	Couldn't open the chat “{title}”: {error}
-「{name}」を添えられませんでした: {e}	Couldn't attach “{name}”: {e}
-タスク「{name}」は削除されています	The task “{name}” was deleted
-ワークスペース「{name}」は削除されています	The workspace “{name}” was deleted
-コメント「{name}」は削除されています	The comment “{name}” was deleted
-「{name}」のファイルが見つかりません	The file for “{name}” wasn't found
-「{name}」を添えられませんでした	Couldn't attach “{name}”
+ロックを解除したあと、「{title}」を開けませんでした: {error}	Couldn't open "{title}" after unlocking: {error}
+「{title}」はペインで開いています	"{title}" is open in a pane
+会話「{title}」を開けませんでした: {error}	Couldn't open the chat "{title}": {error}
+「{name}」を添えられませんでした: {e}	Couldn't attach "{name}": {e}
+タスク「{name}」は削除されています	The task "{name}" was deleted
+ワークスペース「{name}」は削除されています	The workspace "{name}" was deleted
+コメント「{name}」は削除されています	The comment "{name}" was deleted
+「{name}」のファイルが見つかりません	The file for "{name}" wasn't found
+「{name}」を添えられませんでした	Couldn't attach "{name}"
 送れませんでした	Couldn't send
 強制終了しました	Force quit
 強制終了できませんでした: {e}	Couldn't force quit: {e}
@@ -109,14 +109,14 @@ session_id が会話の ID の形ではありません: {id}	session_id isn't in
 {program} を起動できませんでした: {e}	Couldn't start {program}: {e}
 {agent} の出力から会話の ID を読めませんでした。この会話は、ボタンからは続けられません。	Couldn't read the conversation ID from the output of {agent}. This conversation can't be continued from the button.
 {e}（途中までの {n} 件を元に戻せませんでした: {back}）	{e} (couldn't undo the {n} {n|change|changes} already made: {back})
-「{title}」: task_id {id} のタスクがありません	“{title}”: no task with task_id {id}
+「{title}」: task_id {id} のタスクがありません	"{title}": no task with task_id {id}
 parent_id {id} のタスクがありません	No task with parent_id {id}
 workspace_id {id} のワークスペースがありません	No workspace with workspace_id {id}
 タスクを作れませんでした: {e}	Couldn't create the task: {e}
-「{title}」のタスクの ID を読めませんでした	Couldn't read the task ID of “{title}”
+「{title}」のタスクの ID を読めませんでした	Couldn't read the task ID of "{title}"
 {label} に頼みました。動いている途中です。	Asked {label}. It's still running.
 コメントの ID を読めません	Can't read the comment ID
-「{title}」の続きを開くための情報を、タスクのコメントに書けませんでした: {e}	Couldn't write the information for continuing “{title}” to the task's comments: {e}
+「{title}」の続きを開くための情報を、タスクのコメントに書けませんでした: {e}	Couldn't write the information for continuing "{title}" to the task's comments: {e}
 終了コード {code}	Exit code {code}
 シグナルで終了	Ended by a signal
 {agent} に頼んだ作業が失敗しました: {why}	The work given to {agent} failed: {why}
@@ -128,7 +128,7 @@ Cursor のモデルの一覧を取得できませんでした。{e}	Couldn't get
 Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください	The Cursor CLI (cursor-agent command) wasn't found. Install it by following https://cursor.com/docs/cli
 Cursor の CLI を起動できませんでした。	Couldn't start the Cursor CLI.
 Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。	No reply came from the Cursor CLI. Send the message again.
-ローカル AI のモデルを選んでください。「設定」の「モデル」で選べます	Choose a local AI model under “Model” in Settings
+ローカル AI のモデルを選んでください。「設定」の「モデル」で選べます	Choose a local AI model under "Model" in Settings
 コメントからの更新では、コメントが書かれたタスクの更新だけができます	An update from a comment can only change the task the comment is on
 ページを読む前に、タブが閉じられました	The tab was closed before the page was read
 コマンドが終わる前に、ウィンドウが閉じられました	The window was closed before the command finished
@@ -164,7 +164,7 @@ gh を起動できませんでした。	Couldn't start gh.
 {label} は画像を読めないので、画像は置いた場所だけを伝えます	{label} can't read images, so it's only told where they are
 ホームのフォルダが分かりません	The home folder is unknown
 定期チェック: {urls} に進展がありました。AI がタスクにコメントします。	Regular check: there's progress on {urls}. The AI will comment on the task.
-{service} の URL が入っていません。「設定」の「名前と接続先」に入れてください	No URL is set for {service}. Enter it under “Name and destination” in Settings
+{service} の URL が入っていません。「設定」の「名前と接続先」に入れてください	No URL is set for {service}. Enter it under "Name and destination" in Settings
 モデルの一覧を読めませんでした。	Couldn't read the model list.
 OpenCode のモデルの一覧を読めませんでした。	Couldn't read the OpenCode model list.
 {path} を作れませんでした: {e}	Couldn't create {path}: {e}
@@ -256,7 +256,7 @@ MCP に登録	Register with MCP
 グループを解除	Ungroup
 グループを閉じる	Close group
 スレッドで聞く	Ask in thread
-ロックされています。ほかのウィンドウで解除してください。	Locked. Unlock it in another window.
+ロックされています。ほかのウィンドウで解除してください。	Locked. Unlock in another window.
 音声は32 MBまでのファイルを選んでください	Choose an audio file of up to 32 MB
 音声を開けませんでした: {e}	Couldn't open the audio: {e}
 通知音がありません。プラグインを確認してください	No notification sound. Check the plugins
@@ -295,14 +295,14 @@ Slack の読み取りが時間切れになりました	Reading Slack timed out
 Slack CLI が見つかりません	The Slack CLI wasn't found
 Slack が断りました	Slack refused
 中止しました・{elapsed}	Canceled · {elapsed}
-裏で動いている会話の「{what}」を送れませんでした{why}	Couldn't send “{what}” in a background chat{why}
-「{what}」を送れませんでした{why}	Couldn't send “{what}”{why}
+裏で動いている会話の「{what}」を送れませんでした{why}	Couldn't send "{what}" in a background chat{why}
+「{what}」を送れませんでした{why}	Couldn't send "{what}"{why}
 止めて送信（⌘Enter）	Stop and send (⌘Enter)
 止めて送信（Ctrl+Enter）	Stop and send (Ctrl+Enter)
 {name}に聞く	Ask {name}
 並列の会話	Parallel chats
 、	, 
 ・	, 
-「{name}」	“{name}”
-「{title}」: {e}	“{title}”: {e}
+「{name}」	"{name}"
+「{title}」: {e}	"{title}": {e}
 {why}（{wrote}）	{why} ({wrote})
