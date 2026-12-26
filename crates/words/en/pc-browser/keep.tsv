@@ -1,0 +1,23 @@
+crates/app/src/artifact_list.rs	アーティファクトの一覧が閉じられました: {e}
+crates/app/src/artifact_list.rs	アーティファクトを保存した画面が閉じられました: {e}
+crates/app/src/artifact_net.rs	アーティファクトの通信の結果を受け取る画面がありませんでした: {gone}
+crates/app/src/artifact_net.rs	アーティファクトの通信の結果を渡す先がありませんでした
+crates/app/src/artifact_net_view.rs	証明書のファイルを選べませんでした: {error} ({gone})
+crates/app/src/artifact_net_view.rs	証明書を追加する画面が閉じていました: {gone}
+crates/app/src/artifact_save.rs	アーティファクトを保存したウィンドウが閉じられました: {e}
+crates/app/src/browser.rs	action が必要です
+crates/app/src/browser.rs	action が正しくありません: {other}
+crates/app/src/browser.rs	tab が正しくありません: {v}
+crates/app/src/browser.rs	url が必要です
+crates/app/src/browser.rs	アーティファクトを保存したブラウザのペインが閉じられました: {e}
+crates/app/src/browser.rs	タブ {id} はまだ表示していません。show で表示してから操作してください
+crates/app/src/browser.rs	タブ {tab} はありません
+crates/app/src/browser.rs	ブラウザのタブ 
+crates/app/src/browser.rs	ブラウザのタブを見ていません。browser の list でタブを調べて、tab を渡してください
+crates/app/src/browser.rs	ブラウザのタブを見ていません。tab を渡してください
+crates/app/src/browser.rs	ページを閉じたことを、シェルを動かしているウィンドウに送れませんでした
+crates/app/src/browser.rs	ユーザーはアプリ内ブラウザでタブ {}「{}」（{}）を見ています。ページの中身が要るときは {READ_TOOL} で読めます。
+crates/app/src/browser/remote.rs	ページの操作の答えを送れる形にできませんでした: {error}
+crates/app/src/downloads.rs	ダウンロードの {name} を送れる形にできませんでした: {e}
+crates/app/src/outside_links.rs	ウィンドウを開けませんでした: {error}
+crates/app/src/webview.rs	ページの明暗を切り替えられませんでした: {error}

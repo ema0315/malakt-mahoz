@@ -4,6 +4,7 @@ use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::{ActiveTheme, Disableable, Placement, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_words::{say, tell};
 
 use crate::browser::{self, is_web, FindBar, PrintDialog, Step, Zoom, ZoomBadge};
 use crate::db;
@@ -92,7 +93,7 @@ pub fn show(id: u64, from: Option<WindowId>, cx: &mut App) {
         Err(e) => {
             terms.close(id, cx);
             terms.fail(
-                format!("{url} を小さなウィンドウで開けませんでした: {e}"),
+                say!("{url} を小さなウィンドウで開けませんでした: {e}", url, e),
                 cx,
             );
         }
@@ -319,7 +320,7 @@ impl PopupView {
         bar.child(
             row().occlude().child(feel::gloss_when(
                 can_back,
-                tool("popup-back", "arrow-left", "戻る", Placement::Right)
+                tool("popup-back", "arrow-left", say!("戻る"), Placement::Right)
                     .disabled(!can_back)
                     .on_click(cx.listener(|this, _, _, cx| this.step(Step::Back, cx))),
             )),
@@ -353,15 +354,20 @@ impl PopupView {
                     })
                 }))
                 .child(feel::gloss(
-                    tool("popup-dock", "panel-top", "タブで開く", Placement::Left)
-                        .on_click(cx.listener(|this, _, window, cx| this.dock(window, cx))),
+                    tool(
+                        "popup-dock",
+                        "panel-top",
+                        say!("タブで開く"),
+                        Placement::Left,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.dock(window, cx))),
                 ))
                 .child(feel::gloss_when(
                     is_web(&url),
                     tool(
                         "popup-external",
                         "external-link",
-                        "ブラウザで開く",
+                        say!("ブラウザで開く"),
                         Placement::Left,
                     )
                     .disabled(!is_web(&url))
@@ -375,7 +381,7 @@ impl PopupView {
                         tool(
                             "popup-attachment-app",
                             crate::attachment_page::OPEN_IN_APP_ICON,
-                            crate::attachment_page::OPEN_IN_APP,
+                            tell(crate::attachment_page::OPEN_IN_APP),
                             Placement::Left,
                         )
                         .on_click(move |_, window, cx| {
@@ -415,7 +421,7 @@ impl Render for PopupView {
         let title = page
             .as_ref()
             .map(|p| p.0.clone())
-            .unwrap_or_else(|| "ブラウザ".into());
+            .unwrap_or_else(|| say!("ブラウザ").into());
         if title != self.window_title {
             crate::app_look::set_title(window, &title, cx);
             self.window_title = title.clone();
@@ -448,7 +454,9 @@ impl Render for PopupView {
                         .justify_center()
                         .text_color(theme.muted_foreground)
                         .when(!unlocked, |d| {
-                            d.child("ロックされています。ほかのウィンドウで解除してください。")
+                            d.child(say!(
+                                "ロックされています。ほかのウィンドウで解除してください。"
+                            ))
                         }),
                 )
                 .child(browser::frame_end(true, window, cx))
@@ -476,7 +484,7 @@ impl Render for PopupView {
                 .child(feel::gloss(
                     button("popup-retry")
                         .icon(app_icon("rotate-cw"))
-                        .label("もう一度開く")
+                        .label(say!("もう一度開く"))
                         .ghost()
                         .small()
                         .on_click(cx.listener(|this, _, _, cx| this.step(Step::Reload, cx))),

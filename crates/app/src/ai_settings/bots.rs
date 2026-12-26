@@ -10,6 +10,7 @@ use malakt_core::bots::{
     AiBot, Backdrop, BotPatch, BubbleLook, Effect, Scene, Shade, Shadow, Speaker, SHADOW_ALPHAS,
     SHADOW_BLURS, SHADOW_WIDTHS,
 };
+use malakt_words::say;
 
 use malakt_core::Store;
 
@@ -237,7 +238,7 @@ impl AiSettings {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("アイコンにする".into()),
+            prompt: Some(say!("アイコンにする").into()),
         });
         let id = id.to_owned();
         cx.spawn_in(window, async move |this, cx| {
@@ -247,7 +248,7 @@ impl AiSettings {
                 Ok(Err(error)) => {
                     let _ = this.update(cx, |this, cx| {
                         this.bots_error =
-                            Some(format!("画像を選ぶ画面を開けませんでした。{error}").into());
+                            Some(say!("画像を選ぶ画面を開けませんでした。{error}", error).into());
                         cx.notify();
                     });
                     return;
@@ -310,14 +311,14 @@ impl AiSettings {
                 return div()
                     .text_sm()
                     .text_color(theme.danger)
-                    .child(format!("AI bot を読めませんでした: {error}"))
+                    .child(say!("AI bot を読めませんでした: {error}", error))
                     .into_any_element();
             }
         };
         let add = feel::gloss(
             button("ai-bot-add")
                 .icon(app_icon("plus"))
-                .tooltip("bot を追加")
+                .tooltip(say!("bot を追加"))
                 .ghost()
                 .small()
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -337,7 +338,7 @@ impl AiSettings {
                 return div()
                     .text_sm()
                     .text_color(theme.danger)
-                    .child(format!("メインの bot を読めませんでした: {error}"))
+                    .child(say!("メインの bot を読めませんでした: {error}", error))
                     .into_any_element();
             }
         };
@@ -386,7 +387,7 @@ impl AiSettings {
                 .child(
                     Input::new(&self.bot_name)
                         .id("ai-bot-name")
-                        .aria_label("bot の名前")
+                        .aria_label(say!("bot の名前"))
                         .text_sm()
                         .bg(theme.background)
                         .border_color(theme.ring)
@@ -448,9 +449,9 @@ impl AiSettings {
                     }),
                 )
                 .tooltip(if main {
-                    "メイン"
+                    say!("メイン")
                 } else {
-                    "メインにする"
+                    say!("メインにする")
                 })
                 .ghost()
                 .xsmall()
@@ -517,7 +518,8 @@ impl AiSettings {
                 cx,
             ))
             .tooltip(|window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new("アイコンを変える").build(window, cx)
+                gpui_kit::component::tooltip::Tooltip::new(say!("アイコンを変える"))
+                    .build(window, cx)
             })
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.bot_icons_open = !this.bot_icons_open;
@@ -545,15 +547,15 @@ impl AiSettings {
                         let forget = cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.forget(&id, &fact, cx)
                         });
-                        crate::render::remove_x(("ai-bot-forget", ix), "忘れる", forget, cx)
+                        crate::render::remove_x(("ai-bot-forget", ix), say!("忘れる"), forget, cx)
                     }),
             );
         }
 
         let muted = theme.muted_foreground;
         let shown = match &bot.check_in {
-            Some(time) => format!("毎日 {time}"),
-            None => "しない".to_owned(),
+            Some(time) => say!("毎日 {time}", time),
+            None => say!("しない").to_owned(),
         };
         let chosen = bot.check_in.clone();
         let settings = cx.entity().downgrade();
@@ -574,7 +576,7 @@ impl AiSettings {
                     options.push(chosen.clone());
                 }
                 for time in options {
-                    let label = time.clone().unwrap_or_else(|| "しない".to_owned());
+                    let label = time.clone().unwrap_or_else(|| say!("しない").to_owned());
                     let (settings, id) = (settings.clone(), check_in_id.clone());
                     let checked = time == chosen;
                     menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
@@ -636,7 +638,7 @@ impl AiSettings {
             .child(
                 col()
                     .gap_1()
-                    .child(field_label("インストラクション", cx))
+                    .child(field_label(say!("インストラクション"), cx))
                     .child(
                         div()
                             .id("ai-bot-text")
@@ -651,14 +653,14 @@ impl AiSettings {
             .child(
                 col()
                     .gap_1()
-                    .child(field_label("アイコン", cx))
+                    .child(field_label(say!("アイコン"), cx))
                     .child(look)
                     .children(icons),
             )
             .child(
                 col()
                     .gap_1()
-                    .child(field_label("背景", cx))
+                    .child(field_label(say!("背景"), cx))
                     .child(self.backdrop_row(bot, cx))
                     .child(self.backdrop_style_row(bot, cx))
                     .children(self.shadow_row(bot, cx)),
@@ -666,7 +668,7 @@ impl AiSettings {
             .child(
                 col()
                     .gap_1()
-                    .child(field_label("吹き出し", cx))
+                    .child(field_label(say!("吹き出し"), cx))
                     .child(self.bubble_row(bot, Speaker::Bot, false, cx))
                     .child(self.bubble_row(bot, Speaker::Me, false, cx)),
             )
@@ -674,14 +676,14 @@ impl AiSettings {
             .child(
                 col()
                     .gap_1()
-                    .child(field_label("毎日の声かけ", cx))
+                    .child(field_label(say!("毎日の声かけ"), cx))
                     .child(row().child(check_in)),
             )
             .when(!memories.is_empty(), |d| {
                 d.child(
                     col()
                         .gap_1()
-                        .child(field_label("覚えたこと", cx))
+                        .child(field_label(say!("覚えたこと"), cx))
                         .child(memory.test_support()),
                 )
             })
@@ -745,7 +747,7 @@ impl AiSettings {
                     div()
                         .text_xs()
                         .text_color(theme.danger)
-                        .child(format!("追加した画像を読めませんでした。{error}")),
+                        .child(say!("追加した画像を読めませんでした。{error}", error)),
                 );
             }
         };
@@ -766,11 +768,11 @@ impl AiSettings {
             let selected = choice == chosen;
             let id = bot.id.clone();
             let label = match &choice {
-                None => "背景なし",
-                Some(Backdrop::Tint(_)) => "色",
-                Some(Backdrop::Fade(..)) => "グラデーション",
-                Some(Backdrop::Lines(_)) => "線",
-                Some(Backdrop::Image(_)) => "画像",
+                None => say!("背景なし"),
+                Some(Backdrop::Tint(_)) => say!("色"),
+                Some(Backdrop::Fade(..)) => say!("グラデーション"),
+                Some(Backdrop::Lines(_)) => say!("線"),
+                Some(Backdrop::Image(_)) => say!("画像"),
                 Some(Backdrop::Plugin(_)) => continue,
             };
             let key = scene.clone().with_base(choice.clone()).key();
@@ -875,7 +877,7 @@ impl AiSettings {
         let mut choices: Vec<(ElementId, &str, &str, bool, Option<String>)> = vec![(
             "ai-bot-backdrop-vivid".into(),
             "zap",
-            "ギラギラ",
+            say!("ギラギラ"),
             style.vivid,
             Scene {
                 vivid: !style.vivid,
@@ -886,16 +888,16 @@ impl AiSettings {
         choices.push((
             "ai-bot-backdrop-still".into(),
             "ban",
-            "動きなし",
+            say!("動きなし"),
             style.effects.is_empty(),
             scene.clone().still().key(),
         ));
         let effects = Effect::ALL.into_iter().enumerate().map(|(ix, effect)| {
             let (icon, label) = match effect {
-                Effect::Sparkle => ("sparkles", "きらきら"),
-                Effect::Float => ("bubbles", "ふわふわ"),
-                Effect::Spin => ("orbit", "回転"),
-                Effect::Fall => ("cloud-snow", "流れる"),
+                Effect::Sparkle => ("sparkles", say!("きらきら")),
+                Effect::Float => ("bubbles", say!("ふわふわ")),
+                Effect::Spin => ("orbit", say!("回転")),
+                Effect::Fall => ("cloud-snow", say!("流れる")),
             };
             (
                 ("ai-bot-backdrop-effect", ix).into(),
@@ -995,9 +997,9 @@ impl AiSettings {
                 0,
                 ("ai-bot-text-color", ix).into(),
                 match color {
-                    None => "文字の色 テーマ".into(),
-                    Some(0xffffff) => "文字の色 白".into(),
-                    Some(_) => "文字の色 黒".into(),
+                    None => say!("文字の色 テーマ").into(),
+                    Some(0xffffff) => say!("文字の色 白").into(),
+                    Some(_) => say!("文字の色 黒").into(),
                 },
                 scene.text == color,
                 scene.clone().with_text(color),
@@ -1027,10 +1029,10 @@ impl AiSettings {
                 1,
                 ("ai-bot-shadow-color", ix).into(),
                 match (color, scene.text) {
-                    (None, None) => "影の色 テーマ".into(),
-                    (None, Some(_)) => "影の色 文字の反対".into(),
-                    (Some(0xffffff), _) => "影の色 白".into(),
-                    (Some(_), _) => "影の色 黒".into(),
+                    (None, None) => say!("影の色 テーマ").into(),
+                    (None, Some(_)) => say!("影の色 文字の反対").into(),
+                    (Some(0xffffff), _) => say!("影の色 白").into(),
+                    (Some(_), _) => say!("影の色 黒").into(),
                 },
                 shadow.color == color,
                 shadowed(Shadow {
@@ -1050,7 +1052,7 @@ impl AiSettings {
             chips.push((
                 2,
                 ("ai-bot-shadow-alpha", ix).into(),
-                format!("影の濃さ {}%", (level * 100.).round()),
+                say!("影の濃さ {value}%", value = (level * 100.).round()),
                 alpha == level,
                 shadowed(Shadow {
                     alpha: (level != crate::backdrop::SHADOW_ALPHA).then_some(level),
@@ -1070,7 +1072,7 @@ impl AiSettings {
             chips.push((
                 3,
                 ("ai-bot-shadow-width", ix).into(),
-                format!("影の幅 {level}px"),
+                say!("影の幅 {level}px", level),
                 width == level,
                 shadowed(Shadow {
                     width: (level != crate::backdrop::SHADOW_WIDTH).then_some(level),
@@ -1090,7 +1092,7 @@ impl AiSettings {
             chips.push((
                 4,
                 ("ai-bot-shadow-blur", ix).into(),
-                format!("影のぼかし {level}px"),
+                say!("影のぼかし {level}px", level),
                 blur == level,
                 shadowed(Shadow {
                     blur: (level != crate::backdrop::SHADOW_BLUR).then_some(level),
@@ -1171,8 +1173,8 @@ impl AiSettings {
             .collect();
         let custom = !plain || !looks.contains(&written[0]);
         let (prefix, icon, label) = match speaker {
-            Speaker::Bot => ("ai-bot-bubble-bot", "bot", "台詞"),
-            Speaker::Me => ("ai-bot-bubble-me", "user", "発言"),
+            Speaker::Bot => ("ai-bot-bubble-bot", "bot", say!("台詞")),
+            Speaker::Me => ("ai-bot-bubble-me", "user", say!("発言"; "me")),
         };
         if custom {
             looks.push(crate::bubbles::look(bot, speaker, cx));
@@ -1317,7 +1319,7 @@ impl AiSettings {
                             div()
                                 .text_xs()
                                 .text_color(theme.danger)
-                                .child(format!("追加した画像を読めませんでした。{error}")),
+                                .child(say!("追加した画像を読めませんでした。{error}", error)),
                         )
                         .into_any_element();
                 }
@@ -1385,7 +1387,7 @@ impl AiSettings {
                         div().flex_1().min_w_0().child(
                             Input::new(&self.bot_icon_query)
                                 .id("ai-bot-icon-search")
-                                .aria_label("アイコンを検索"),
+                                .aria_label(say!("アイコンを検索")),
                         ),
                     )
                     .child(feel::gloss(
@@ -1393,7 +1395,7 @@ impl AiSettings {
                             .icon(app_icon("image-plus"))
                             .ghost()
                             .large()
-                            .tooltip("画像を追加")
+                            .tooltip(say!("画像を追加"))
                             .on_click(cx.listener({
                                 let id = bot.id.clone();
                                 move |this, _, window, cx| this.add_bot_image(&id, window, cx)

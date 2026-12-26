@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,9 +18,9 @@ pub fn temp_path() -> PathBuf {
 
 pub fn render(path: &Path) -> Result<Vec<Arc<RenderImage>>, String> {
     let bytes =
-        std::fs::read(path).map_err(|e| format!("プレビューの PDF を読めませんでした: {e}"))?;
+        std::fs::read(path).map_err(|e| say!("プレビューの PDF を読めませんでした: {e}", e))?;
     std::panic::catch_unwind(move || render_bytes(bytes))
-        .unwrap_or_else(|_| Err("プレビューを描けませんでした".to_owned()))
+        .unwrap_or_else(|_| Err(say!("プレビューを描けませんでした").to_owned()))
 }
 
 fn render_bytes(bytes: Vec<u8>) -> Result<Vec<Arc<RenderImage>>, String> {
@@ -28,11 +29,15 @@ fn render_bytes(bytes: Vec<u8>) -> Result<Vec<Arc<RenderImage>>, String> {
     use hayro::vello_cpu::peniko::ImageAlphaType;
     use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
-    let pdf = hayro::hayro_syntax::Pdf::new(bytes)
-        .map_err(|e| format!("プレビューの PDF を開けませんでした: {e:?}"))?;
+    let pdf = hayro::hayro_syntax::Pdf::new(bytes).map_err(|e| {
+        say!(
+            "プレビューの PDF を開けませんでした: {e}",
+            e = format!("{e:?}")
+        )
+    })?;
     let pages = pdf.pages();
     if pages.is_empty() {
-        return Err("印刷するページがありません".to_owned());
+        return Err(say!("印刷するページがありません").to_owned());
     }
     let area: f32 = pages
         .iter()
@@ -76,7 +81,9 @@ fn render_bytes(bytes: Vec<u8>) -> Result<Vec<Arc<RenderImage>>, String> {
                                 pixel[3] = 255;
                             }
                             let frame = image::RgbaImage::from_raw(width, height, pixels)
-                                .ok_or_else(|| "プレビューの画像の大きさが合いません".to_owned());
+                                .ok_or_else(|| {
+                                    say!("プレビューの画像の大きさが合いません").to_owned()
+                                });
                             (at, frame)
                         })
                         .collect()
@@ -86,9 +93,9 @@ fn render_bytes(bytes: Vec<u8>) -> Result<Vec<Arc<RenderImage>>, String> {
         workers
             .into_iter()
             .map(|worker| {
-                worker
-                    .join()
-                    .unwrap_or_else(|_| vec![(0, Err("プレビューを描けませんでした".to_owned()))])
+                worker.join().unwrap_or_else(|_| {
+                    vec![(0, Err(say!("プレビューを描けませんでした").to_owned()))]
+                })
             })
             .collect()
     });
