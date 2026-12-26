@@ -19357,3 +19357,48 @@ fn a_task_chip_of_a_reply_opens_the_task_and_a_task_completed_there_is_read_by_t
         assert!(window.find(("task-chip", 0usize)).visible());
     });
 }
+
+#[gpui_kit::test]
+fn an_edit_left_for_a_new_chat_is_saved_in_its_own_chat(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat_with(cx, Store::open_in_memory().unwrap(), "sk-ant-1");
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "ニャーニャー泣いていた");
+    wait(cx, "吾輩は猫である", |s| {
+        !s.busy && s.items.len() >= 2
+    });
+    let first = read(cx, |s| s.chat_id().to_owned());
+    click(cx, window, ("ai-edit", 0usize));
+    ui(cx, window, |window, cx| {
+        window.press(key("ctrl-a", "cmd-a"), cx);
+        window.input("どこで生れたかとんと見当がつかぬ", cx)
+    });
+    world.reply(text_reply("吾輩はここで始めて人間というものを見た。"));
+    click(cx, window, "ai-new-chat");
+    cx.run_until_parked();
+    world.reply(text_reply(
+        "この書生というのは時々我々を捕えて煮て食うという話である。",
+    ));
+    say(cx, window, &pane, "何でも薄暗いじめじめした所で");
+    wait(cx, "この書生というのは", |s| {
+        !s.busy && s.items.len() >= 2
+    });
+    assert_eq!(
+        read(cx, |s| s.items.clone()),
+        vec![
+            Item::User("何でも薄暗いじめじめした所で".into()),
+            Item::Assistant("この書生というのは時々我々を捕えて煮て食うという話である。".into()),
+        ]
+    );
+
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&first, cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        read(cx, |s| s.items.clone()),
+        vec![
+            Item::User("どこで生れたかとんと見当がつかぬ".into()),
+            Item::Assistant("吾輩は猫である。".into()),
+            Item::Assistant("吾輩はここで始めて人間というものを見た。".into()),
+        ]
+    );
+}

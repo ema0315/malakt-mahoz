@@ -2697,3 +2697,35 @@ fn a_task_under_a_deleted_subtask_stays_without_a_parent_until_undo_restores_the
     assert!(open(&s).is_empty());
     assert_eq!(s.task(&parent.id).unwrap().status, Status::Completed);
 }
+
+#[test]
+fn a_title_changed_on_both_devices_asks_and_keeps_the_chosen_side() {
+    use malakt_core::peer::Selection;
+    let mut pc = Store::open_in_memory().unwrap();
+    let mut phone = Store::open_in_memory().unwrap();
+    let ws = pc.create_workspace(None, "x2ho5rsa").unwrap();
+    let t = pc.create_task(Some(&ws.id), &draft("m7bq1wzd")).unwrap();
+    phone
+        .peer_packet(Selection::Tasks)
+        .unwrap()
+        .review(pc.peer_packet(Selection::Tasks).unwrap())
+        .unwrap()
+        .apply(&mut phone, &[])
+        .unwrap();
+    pc.update_task(&t.id, &draft("c4lr9gux")).unwrap();
+    phone.update_task(&t.id, &draft("k8vn3ap2")).unwrap();
+    let unanswered = pc
+        .peer_packet(Selection::Tasks)
+        .unwrap()
+        .review(phone.peer_packet(Selection::Tasks).unwrap())
+        .unwrap();
+    assert!(unanswered.apply(&mut pc, &[]).is_err());
+    assert_eq!(pc.task(&t.id).unwrap().title, "c4lr9gux");
+    let review = pc
+        .peer_packet(Selection::Tasks)
+        .unwrap()
+        .review(phone.peer_packet(Selection::Tasks).unwrap())
+        .unwrap();
+    review.apply(&mut pc, &[false]).unwrap();
+    assert_eq!(pc.task(&t.id).unwrap().title, "c4lr9gux");
+}

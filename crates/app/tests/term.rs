@@ -2915,3 +2915,29 @@ fn a_task_terminal_keeps_its_task_and_group_when_switching_tabs_back(cx: &mut Te
     assert_eq!(terms(cx, |t| t.groups[0].name.clone()), "吾輩");
     assert_eq!(terms(cx, |t| t.groups[0].tabs.len()), 1);
 }
+
+#[gpui_kit::test]
+fn a_typed_half_line_waits_in_its_tab_while_another_tab_runs(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    ui(cx, window, |window, cx| {
+        window.input("echo q7xk2mvp-$((1+1))", cx)
+    });
+    wait_text(cx, "q7xk2mvp-$((1+1))");
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    run(cx, window, "echo z3r8wq");
+    wait_text(cx, "z3r8wq\n");
+    ui(cx, window, |window, cx| {
+        show_tab(window, ("term-tab", 1usize), cx);
+        window.click(("term-tab", 1usize), cx)
+    });
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    wait_text(cx, "q7xk2mvp-2\n");
+    assert!(
+        tab_text(cx, 0).contains("q7xk2mvp-2"),
+        "{}",
+        tab_text(cx, 0)
+    );
+    assert!(!tab_text(cx, 1).contains("q7xk2mvp"), "{}", tab_text(cx, 1));
+}

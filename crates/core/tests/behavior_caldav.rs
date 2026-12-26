@@ -310,3 +310,59 @@ fn a_task_repeated_and_completed_here_then_renamed_on_the_server_keeps_its_repea
     assert_eq!(server.objects.len(), 2);
     assert!(server.objects[&href].1.contains("SUMMARY:a8ke"));
 }
+
+#[test]
+fn a_title_renamed_here_and_a_due_date_moved_on_the_server_both_survive_a_sync() {
+    let (mut s, account, w) = setup();
+    let mut draft = TaskDraft::titled("t1gh");
+    draft.due = Some("2026-12-22".into());
+    let t = s.create_task(Some(&w.id), &draft).unwrap();
+    let mut server = Memory::new();
+    sync(&mut s, &account, &mut server);
+
+    let mut local = TaskDraft::from(&s.task(&t.id).unwrap());
+    local.title = "k5wd".into();
+    s.update_task(&t.id, &local).unwrap();
+
+    let (href, ics) = server
+        .objects
+        .iter()
+        .find(|(_, (_, ics))| ics.contains("SUMMARY:t1gh"))
+        .map(|(href, (_, ics))| (href.clone(), ics.clone()))
+        .unwrap();
+    server.edit(
+        &href,
+        &ics.replace("DUE;VALUE=DATE:20261222", "DUE;VALUE=DATE:20261224"),
+    );
+    sync(&mut s, &account, &mut server);
+
+    let merged = find(&s, &w, "k5wd");
+    assert_eq!(merged.id, t.id);
+    assert_eq!(merged.due.as_deref(), Some("2026-12-24"));
+    assert!(server.objects[&href].1.contains("SUMMARY:k5wd"));
+    assert!(server.objects[&href].1.contains("DUE;VALUE=DATE:20261224"));
+}
+
+#[test]
+fn a_task_deleted_here_is_not_brought_back_when_the_server_changes_it() {
+    let (mut s, account, w) = setup();
+    let t = s
+        .create_task(Some(&w.id), &TaskDraft::titled("m2vb"))
+        .unwrap();
+    let mut server = Memory::new();
+    sync(&mut s, &account, &mut server);
+
+    s.delete_task(&t.id).unwrap();
+    let (href, ics) = server
+        .objects
+        .iter()
+        .find(|(_, (_, ics))| ics.contains("SUMMARY:m2vb"))
+        .map(|(href, (_, ics))| (href.clone(), ics.clone()))
+        .unwrap();
+    server.edit(&href, &ics.replace("SUMMARY:m2vb", "SUMMARY:x7pn"));
+    sync(&mut s, &account, &mut server);
+
+    let left = s.tasks(w.id.as_str(), &Default::default()).unwrap();
+    assert!(left.is_empty());
+    assert!(server.objects[&href].1.contains("SUMMARY:x7pn"));
+}
