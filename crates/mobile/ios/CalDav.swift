@@ -17,7 +17,7 @@ private struct Service: Identifiable {
     var slack: Bool { id == "slack" }
     var server: Bool { project || id == "nextcloud" || id == "caldav" }
     var secret: String { login ? tr("パスワード") : project ? tr("API キー") : tr("トークン") }
-    var what: String { login ? tr("カレンダー") : project ? tr("プロジェクト") : id == "notion" ? tr("データベース") : tr("リスト") }
+    var what: String { login ? tr("カレンダー", of: "several") : project ? tr("プロジェクト", of: "several") : id == "notion" ? tr("データベース", of: "several") : tr("リスト", of: "several") }
     var host: String { ["nextcloud": "cloud.example.com", "redmine": "redmine.example.com", "backlog": "example.backlog.jp"][id] ?? "caldav.example.com" }
     var userHint: String { id == "fastmail" ? tr("メールアドレス") : tr("必須") }
     var secretHint: String {

@@ -149,7 +149,7 @@ private struct Adding: View {
             HStack(spacing: s(2)) {
                 Icon("file-key", size: s(4), tint: C.mutedText)
                 Txt(file.lastPathComponent, lines: 1).wide()
-                RemoveX(tr("やめる", of: "button"), tag: "net-cert-cancel", run: close)
+                RemoveX(tr("やめる", of: "cancel"), tag: "net-cert-cancel", run: close)
             }
             HStack(spacing: s(2)) {
                 Entry(password, hint: tr("パスワード"), tag: "net-cert-password", small: true, secret: true, enabled: !busy, done: add) { password = $0 }

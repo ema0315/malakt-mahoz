@@ -1,9 +1,9 @@
-AI と MCP にツール「{name}」	Tool "{name}" for AI and MCP
+AI と MCP にツール「{name}」	AI and MCP tool: "{name}"
 ChatGPT アカウントでサインインしてください	Sign in with your ChatGPT account
 GitHub で続ける	Continue with GitHub
 GitHub の接続を削除	Remove GitHub connection
-MCP の設定をコピーしました。	MCP settings copied.
-MCP の設定（JSON）	MCP settings (JSON)
+MCP の設定をコピーしました。	MCP configuration copied.
+MCP の設定（JSON）	MCP configuration (JSON)
 PC で「はい」を押してください	Press Yes on your PC
 PC で「はい」を押すと開きます	Press Yes on your PC to open it
 PC につながっていません。PC で Malakt Mahoz を開いてから、もう一度実行してください	Not connected to your PC. Open Malakt Mahoz on the PC, then run this again
@@ -44,7 +44,7 @@ p12 を追加	Add p12
 「{name}」を削除しました。	Deleted "{name}".
 「{name}」を外す	Remove "{name}"
 「{name}」を本当に外していいですか？	Remove "{name}"?
-このアカウントには、タスクを入れられるカレンダーがありません	This account has no calendars that accept tasks
+このアカウントには、タスクを入れられるカレンダーがありません	This account has no calendars that can hold tasks
 このキーを失効させる（元に戻せません）	Revoke this key (can't be undone)
 このスマホでの名前	Name on this phone
 この決まりを外す	Remove this rule
@@ -54,29 +54,29 @@ p12 を追加	Add p12
 すべて標準に戻す	Reset all to default
 その他の CalDAV アカウント	Other CalDAV account
 なし（アクセスキー必須）	None (access key required)
-やめる@button	Cancel
+やめる@cancel	Cancel
 アカウントを保存できませんでした。{why}	Couldn't save the account. {why}
 アカウントを外せませんでした。{why}	Couldn't remove the account. {why}
 アクセスを不可能にする	Block access
 アクセスを許可する	Allow access
-アクセスキー「{name}」をローテートしました。	Rotated access key "{name}".
-アクセスキー「{name}」を失効させました。	Revoked access key "{name}".
+アクセスキー「{name}」をローテートしました。	Rotated the access key "{name}".
+アクセスキー「{name}」を失効させました。	Revoked the access key "{name}".
 アクセスキーなし	No access keys
 アクセスキーの名前	Access key name
 アクセスキーをコピーしました。	Access key copied.
 アクセスキーを発行	Issue access key
-アプリのロックをオンにする必要があります	Turn on app lock
+アプリのロックをオンにする必要があります	App lock must be turned on
 アプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。	This clears sign-in data and the cache from the in-app browser. This can't be undone.
 インテグレーションのシークレット（ntn_…）	Integration secret (ntn_…)
-キーなしで使える時間を追加	Add keyless access hours
+キーなしで使える時間を追加	Add hours for keyless access
 コードをコピー	Copy code
 サインイン中	Signing in
 サブタスク「{name}」を外す	Remove subtask "{name}"
-スキル@list	Skills
+スキル@all	Skills
 タスクと bot	Tasks and bots
 タスクの一覧に列「{name}」	Column "{name}" in the task list
 タスクの詳細に欄「{name}」	Field "{name}" in task details
-タスクを入れられる{what}がありません	No {what}s accept tasks
+タスクを入れられる{what}がありません	No {what} can hold tasks
 タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する	Create, edit and delete tasks, workspaces, assignees and comments
 ダウンロードの設定	Download settings
 ダウンロードはまだありません。	No downloads yet.
@@ -91,8 +91,8 @@ p12 を追加	Add p12
 プラグインを読み直しました	Plugins reloaded
 ページを開く	Open page
 ラベル「{name}」を外す	Remove label "{name}"
-ルーティン@list	Routines
-ルール@list	Rules
+ルーティン@all	Routines
+ルール@all	Rules
 ロックをオンにする	Turn on lock
 ロックを解除して続けます	Unlock to continue
 ロック中@access	While locked
@@ -112,29 +112,29 @@ p12 を追加	Add p12
 保存した接続を開けません。AI の設定で選び直してください	Couldn't open the saved connection. Select it again in AI settings
 保存済み	Saved
 個人用 API トークン（pk_…）	Personal API token (pk_…)
-個人設定の API アクセスキー	API access key from your personal settings
-個人設定の「API」で発行したキー	Key issued under API in your personal settings
+個人設定の API アクセスキー	API access key from your account page
+個人設定の「API」で発行したキー	Key issued under API in personal settings
 再試行	Retry
-利用時間	Access hours
+利用時間	Hours
 反映	Apply
 取り込む先	Import to
 同期しました	Synced
 同期しますか？	Sync?
-同期する{what}	{what}s to sync
+同期する{what}	Choose {what} to sync
 同期する範囲	Sync scope
 名前を PC と同期	Sync name with PC
 変更 {n} 件	{n} {n|change|changes}
 始まりの時刻	Start time
-定時タスク@list	Scheduled tasks
+定時タスク@all	Scheduled tasks
 実行しました	Done
-待機@button	Listen
+待機@listen	Listen
 拒否@state	Denied
 拒否にする	Deny
 接続しない	Don't connect
 接続を削除	Remove connection
 接続を待っています	Waiting for a connection
 接続待ち	Waiting to connect
-新しいキーを発行する（今のキーは使えなくなります）	Issue a new key (the current key stops working)
+新しいキーを発行する（今のキーは使えなくなります）	Issue a new key (the current key will stop working)
 毎回選ぶ	Ask every time
 添付内容	Attachment content
 添付名	Attachment name
@@ -143,9 +143,9 @@ p12 を追加	Add p12
 発行したキー（表示は今回のみ）	Issued key (shown only once)
 発行時	When issued
 登録なし	Not registered
-登録を取り消す	Revoke registration
+登録を取り消す	Remove device
 相手@device	Other device
-相手の承認を待っています	Waiting for the other device to approve
+相手の承認を待っています	Waiting for approval on the other device
 種類・返信先	Type and reply target
 素材	Assets
 終わりの時刻	End time

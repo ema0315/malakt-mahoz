@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-private var titles: [String: String] { ["rule": tr("スキル", of: "list"), "routine": tr("ルーティン", of: "list"), "schedule": tr("定時タスク", of: "list"), "catch": tr("ルール", of: "list")] }
+private var titles: [String: String] { ["rule": tr("スキル", of: "all"), "routine": tr("ルーティン", of: "all"), "schedule": tr("定時タスク", of: "all"), "catch": tr("ルール", of: "all")] }
 
 extension Mobile {
     func automation(_ kind: String, _ workspace: String) {
