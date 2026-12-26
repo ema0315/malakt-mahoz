@@ -1071,6 +1071,36 @@ open class NativeTest : Screens() {
         on { talk(bot).writing = "" }
     }
 
+    @Test fun aChatOfADeletedBotWaitsForAnotherBot() {
+        answering("cat")
+        val old = change("new_bot").text("id")
+        val next = namedBot()
+        on { openChat(old) }
+        await("message")
+        say(old, "q7xk2m")
+        val chat = m.talk(old).id
+        on { window.go(Place()) }
+        change("delete_bot", "id" to old)
+        val main = mainBot()
+        on { openChat(main) }
+        tap("会話の一覧")
+        tap("chat:$chat")
+        until { m.talk(main).id == chat && m.talk(main).gone }
+        await("bot-again")
+        type("message", "k92cvb")
+        ui.onNodeWithTag("送信").performClick()
+        ui.waitForIdle()
+        assertFalse(m.talk(main).running)
+        capture("bot-gone")
+        tap("bot-again")
+        tap("menu:h6zm9r")
+        until { m.window.place.id == next && m.talk(next).id == chat && m.talk(next).form != null }
+        assertFalse(shown("bot-again"))
+        assertEquals("k92cvb", m.drafts[m.talk(next).draft])
+        tap("送信")
+        until { !m.talk(next).running && m.talk(next).history.count { it.text("kind") == "bot" } == 2 }
+    }
+
     @Test fun aMessageHasItsOwnThreadBesideTheChat() {
         answering("cat")
         val bot = mainBot()
@@ -2033,6 +2063,46 @@ open class NativeTest : Screens() {
         await("setting:AiService")
         assertEquals("en", Words.chosen)
         on { Words.choose(app, before) }
+    }
+
+    @Test fun theSizeOfTheButtonsIsKeptOnThePhone() {
+        on { settings("Display") }
+        val saved = m.base.obj("settings").toString()
+        for (size in listOf(160, 100)) {
+            tap("choice:ButtonSize:$size")
+            on { Buttons.load(app) }
+            assertEquals(size, Buttons.chosen)
+            assertEquals(size / 100f, Look.grip)
+        }
+        assertEquals(saved, m.base.obj("settings").toString())
+        tap("choice:ButtonSize:120")
+        assertFalse(prefs.contains("buttons"))
+    }
+
+    @Test fun theButtonsAreWideEnoughForAFingerInEverySize() {
+        val bot = namedBot()
+        change("put", "kind" to "settings", "id" to "", "key" to "AiAutoRun", "value" to true)
+        on { openChat(bot) }
+        reach("auto")
+        val bars = listOf(
+            listOf("配色", "タブを追加", "bots", "通知", "プロファイル", "設定"), listOf("会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"), listOf("ファイルを添付", "送信"),
+        )
+        var small = 0f
+        for (size in listOf(100, 120, 140, 160)) {
+            on { resize(size) }
+            ui.waitForIdle()
+            for (bar in bars) {
+                val nodes = bar.map { ui.onNodeWithTag(it).fetchSemanticsNode() }
+                for ((tag, node) in bar.zip(nodes)) with(ui.density) { assertTrue("$tag at $size: ${node.size}", node.size.width.toDp() >= 47.5.dp && node.size.height.toDp() >= 47.5.dp) }
+                nodes.zipWithNext { left, right -> assertTrue("$bar at $size", left.positionInRoot.x + left.size.width <= right.positionInRoot.x) }
+            }
+            ui.onNodeWithTag("設定").assertIsDisplayed()
+            val orb = ui.onNodeWithTag("送信").fetchSemanticsNode().size.width.toFloat()
+            assertTrue("$small, then $orb at $size", orb >= small)
+            small = orb
+        }
+        tap("配色")
+        await("menu:ダーク")
     }
 
     @Test fun settingsStartAtTheAskedSection() {

@@ -667,15 +667,15 @@ impl Act {
                 })
             }
             Act::Move { ids, workspace } => {
-                for id in &ids {
-                    s.move_task(id, workspace.as_deref())?;
-                }
+                let moved = s.together(|s| {
+                    let left = s.tasks_left(&ids)?;
+                    for id in &left {
+                        s.move_task(id, workspace.as_deref())?;
+                    }
+                    Ok(left.len())
+                })?;
                 let name = place_name(s, workspace.as_deref())?;
-                notice(say!(
-                    "{n} 件を「{name}」に移しました。",
-                    name,
-                    n = ids.len()
-                ))
+                notice(say!("{n} 件を「{name}」に移しました。", name, n = moved))
             }
             Act::Link { id, workspace } => {
                 s.link_task(&id, &workspace)?;
@@ -687,14 +687,17 @@ impl Act {
                 Ok(Done::default())
             }
             Act::UnlinkTasks { ids, workspace } => {
-                let mut removed = 0;
-                for id in &ids {
-                    if s.task(id)?.places().count() > 1 {
-                        s.unlink_task(id, &workspace)?;
-                        removed += 1;
+                let (removed, kept) = s.together(|s| {
+                    let left = s.tasks_left(&ids)?;
+                    let mut removed = 0;
+                    for id in &left {
+                        if s.task(id)?.places().count() > 1 {
+                            s.unlink_task(id, &workspace)?;
+                            removed += 1;
+                        }
                     }
-                }
-                let kept = ids.len() - removed;
+                    Ok((removed, left.len() - removed))
+                })?;
                 let mut said = say!("{removed} 件をこのワークスペースから外しました。", removed);
                 if kept > 0 {
                     said.push_str(&say!("同期先のない {kept} 件はそのままです。", kept));
@@ -702,15 +705,19 @@ impl Act {
                 notice(said)
             }
             Act::Duplicate { ids } => {
-                let mut last = None;
-                for id in &ids {
-                    let task = s.task(id)?;
-                    let mut draft = TaskDraft::from(&task);
-                    draft.title = say!("{title} のコピー", title = task.title);
-                    last = Some(s.create_task(task.workspace_id.as_deref(), &draft)?.id);
-                }
+                let (n, last) = s.together(|s| {
+                    let left = s.tasks_left(&ids)?;
+                    let mut last = None;
+                    for id in &left {
+                        let task = s.task(id)?;
+                        let mut draft = TaskDraft::from(&task);
+                        draft.title = say!("{title} のコピー", title = task.title);
+                        last = Some(s.create_task(task.workspace_id.as_deref(), &draft)?.id);
+                    }
+                    Ok((left.len(), last))
+                })?;
                 Ok(Done {
-                    notice: Some(say!("{n} 件のタスクを複製しました。", n = ids.len())),
+                    notice: Some(say!("{n} 件のタスクを複製しました。", n)),
                     id: last,
                     ..Done::default()
                 })
@@ -729,10 +736,13 @@ impl Act {
                         None => s.new_task_draft(place.as_deref(), line, &today)?,
                     });
                 }
-                let mut last = None;
-                for draft in &drafts {
-                    last = Some(s.create_task_shown(place.as_deref(), draft)?);
-                }
+                let last = s.together(|s| {
+                    let mut last = None;
+                    for draft in &drafts {
+                        last = Some(s.create_task_shown(place.as_deref(), draft)?);
+                    }
+                    Ok(last)
+                })?;
                 let me = me(s)?;
                 Ok(Done {
                     notice: Some(say!("{n} 件のタスクを追加しました。", n = drafts.len())),
@@ -745,22 +755,29 @@ impl Act {
                 if matches!(&to, BulkOp::Categories { values, .. } if values.is_empty()) {
                     return Err(invalid(say!("ラベルを入力してください。")));
                 }
-                let changed = s.bulk_apply(&ids, &to)?;
-                notice(if changed == ids.len() {
+                let (left, changed) = s.together(|s| {
+                    let left = s.tasks_left(&ids)?;
+                    Ok((left.len(), s.bulk_apply(&left, &to)?))
+                })?;
+                notice(if changed == left {
                     say!("{changed} 件のタスクを変更しました。", changed)
                 } else {
                     say!(
                         "{changed} 件のタスクを変更しました（{same} 件は、もともと同じでした）。",
                         changed,
-                        same = ids.len() - changed
+                        same = left - changed
                     )
                 })
             }
             Act::DeleteTasks { ids } => {
-                for id in &ids {
-                    s.delete_task(id)?;
-                }
-                undoable(say!("{n} 件のタスクを削除しました。", n = ids.len()))
+                let n = s.together(|s| {
+                    let left = s.tasks_left(&ids)?;
+                    for id in &left {
+                        s.delete_task(id)?;
+                    }
+                    Ok(left.len())
+                })?;
+                undoable(say!("{n} 件のタスクを削除しました。", n))
             }
             Act::Comment {
                 id,
@@ -1144,6 +1161,86 @@ mod tests {
             json!({"notice":"2 件のタスクを削除しました。","undo":true})
         );
         assert!(s.task(&ids[0]).is_err());
+    }
+
+    #[test]
+    fn a_task_deleted_elsewhere_does_not_stop_the_rest_of_a_bulk_action() {
+        let mut s = store();
+        let place = s.create_workspace(None, "h3nd8wzr").unwrap().id;
+        let far = s.create_workspace(None, "n6x2pb").unwrap().id;
+        let ids: Vec<Id> = ["x9g4b", "t6y1k", "c8v2n"]
+            .iter()
+            .map(|title| task(&mut s, title))
+            .collect();
+        s.delete_task(&ids[1]).unwrap();
+        let left = [&ids[0], &ids[2]];
+        let mut said = |ask: Value| act(&mut s, ask).unwrap().notice.unwrap();
+        assert_eq!(
+            said(json!({"act":"move","ids":ids,"workspace":place})),
+            "2 件を「h3nd8wzr」に移しました。"
+        );
+        assert_eq!(
+            said(json!({"act":"bulk","ids":ids,"to":{"due":"2026-12-27"}})),
+            "2 件のタスクを変更しました。"
+        );
+        assert_eq!(
+            said(json!({"act":"duplicate","ids":ids})),
+            "2 件のタスクを複製しました。"
+        );
+        for id in left {
+            let task = s.task(id).unwrap();
+            assert_eq!(task.workspace_id.as_ref(), Some(&place));
+            assert_eq!(task.due.as_deref(), Some("2026-12-27"));
+            s.link_task(id, &far).unwrap();
+        }
+        let ask = json!({"act":"unlink_tasks","ids":ids,"workspace":far});
+        assert_eq!(
+            act(&mut s, ask).unwrap().notice.unwrap(),
+            "2 件をこのワークスペースから外しました。"
+        );
+        let gone = act(&mut s, json!({"act":"delete_tasks","ids":ids})).unwrap();
+        assert_eq!(gone.notice.unwrap(), "2 件のタスクを削除しました。");
+        assert!(left.iter().all(|id| s.task(id).is_err()));
+    }
+
+    #[test]
+    fn a_missing_task_or_bot_is_told_by_its_name() {
+        let mut s = store();
+        let gone = task(&mut s, "x9g4b");
+        s.all_tasks().unwrap();
+        s.delete_task(&gone).unwrap();
+        let ask = json!({"act":"status","id":gone,"status":"completed"});
+        let told = "見つかりません: タスク「x9g4b」";
+        assert_eq!(act(&mut s, ask.clone()).unwrap_err().to_string(), told);
+        s.all_tasks().unwrap();
+        assert_eq!(act(&mut s, ask.clone()).unwrap_err().to_string(), told);
+        let all = json!({"act":"delete_tasks","ids":[gone]});
+        assert_eq!(act(&mut s, all).unwrap_err().to_string(), told);
+        s.forget_in_memory().unwrap();
+        let unnamed = act(&mut s, ask).unwrap_err().to_string();
+        assert_eq!(unnamed, "見つかりません: タスク");
+
+        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap().id;
+        s.ai_bots().unwrap();
+        s.delete_ai_bot(&bot).unwrap();
+        assert_eq!(
+            s.delete_ai_bot(&bot).unwrap_err().to_string(),
+            "見つかりません: bot「q7xk2mvp」"
+        );
+
+        let skill = s.create_ai_skill(None, "h2w6z", "k3vn8rtc").unwrap().id;
+        s.ai_skills(None).unwrap();
+        s.delete_ai_skill(&skill).unwrap();
+        let told = s.ai_skill(&skill).unwrap_err().to_string();
+        assert_eq!(told, "見つかりません: スキル「h2w6z」");
+        let place = s.create_workspace(None, "h3nd8wzr").unwrap().id;
+        s.workspaces().unwrap();
+        s.delete_workspace(&place).unwrap();
+        let told = s.workspace(&place).unwrap_err().to_string();
+        assert_eq!(told, "見つかりません: ワークスペース「h3nd8wzr」");
+        s.forget_in_memory().unwrap();
+        let unnamed = s.ai_skill(&skill).unwrap_err().to_string();
+        assert_eq!(unnamed, "見つかりません: スキル");
     }
 
     #[test]

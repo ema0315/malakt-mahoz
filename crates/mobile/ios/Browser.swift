@@ -317,14 +317,8 @@ private struct Browser: View {
     }
 
     private var bar: some View {
-        HStack(spacing: s(0.5)) {
-            Btn(icon: "arrow-left", fill: .ghost, size: .s, tip: tr("戻る"), tag: "browser-back", enabled: browsing.back) { browsing.web.goBack() }
-            Btn(icon: "arrow-right", fill: .ghost, size: .s, tip: tr("進む"), tag: "browser-forward", enabled: browsing.forward) { browsing.web.goForward() }
-            if browsing.loading {
-                Btn(icon: "x", fill: .ghost, size: .s, tip: tr("読み込みを止める"), tag: "browser-stop") { browsing.web.stopLoading() }
-            } else {
-                Btn(icon: "rotate-cw", fill: .ghost, size: .s, tip: tr("読み込み直す"), tag: "browser-reload", enabled: browsing.page != nil || !browsing.fault.isEmpty) { browsing.again() }
-            }
+        HStack(spacing: 0) {
+            if typing == nil { travel }
             Entry(
                 typing ?? browsing.page?.absoluteString ?? "", hint: tr("URL を入力、または検索"), tip: "URL", tag: "browser-url", small: true, focus: focus, all: true,
                 kind: .webSearch, action: .go, leave: { typing = nil },
@@ -340,9 +334,19 @@ private struct Browser: View {
             FetchedButton(m: m, fetched: m.fetched)
             Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("操作"), tag: "browser-menu", enabled: browsing.page != nil, place: menu)
         }
-        .padding(.horizontal, Capped.buttons)
+        .padding(.horizontal, Capped.cells)
         .frame(height: BAR)
         .snug()
+    }
+
+    @ViewBuilder private var travel: some View {
+        Btn(icon: "arrow-left", fill: .ghost, size: .s, tip: tr("戻る"), tag: "browser-back", enabled: browsing.back) { browsing.web.goBack() }
+        Btn(icon: "arrow-right", fill: .ghost, size: .s, tip: tr("進む"), tag: "browser-forward", enabled: browsing.forward) { browsing.web.goForward() }
+        if browsing.loading {
+            Btn(icon: "x", fill: .ghost, size: .s, tip: tr("読み込みを止める"), tag: "browser-stop") { browsing.web.stopLoading() }
+        } else {
+            Btn(icon: "rotate-cw", fill: .ghost, size: .s, tip: tr("読み込み直す"), tag: "browser-reload", enabled: browsing.page != nil || !browsing.fault.isEmpty) { browsing.again() }
+        }
     }
 
     private func menu(_ rect: CGRect) {
@@ -372,7 +376,7 @@ private struct Browser: View {
             Btn(tr("保存"), fill: .primary, size: .s, tag: "download-save", busy: browsing.busy) { browsing.save(m) }
             RemoveX(tr("閉じる"), tag: "download-close") { browsing.offer = nil }
         }
-        .padding(.leading, Capped.words(BAR)).padding(.trailing, Capped.buttons)
+        .padding(.leading, Capped.words(BAR)).padding(.trailing, Capped.cells)
         .frame(minHeight: BAR)
     }
 
@@ -409,7 +413,7 @@ private struct FindBar: View {
     @State private var focus = Focus()
 
     var body: some View {
-        HStack(spacing: s(0.5)) {
+        HStack(spacing: 0) {
             Entry(text, hint: tr("ページ内を検索"), tag: "browser-find", icon: "search", small: true, focus: focus, action: .search, done: { browsing.find(text) }) {
                 text = $0
                 browsing.find($0)
@@ -423,7 +427,7 @@ private struct FindBar: View {
                 browsing.finding = false
             }
         }
-        .padding(.horizontal, Capped.buttons)
+        .padding(.horizontal, Capped.cells)
         .frame(height: BAR)
         .snug()
         .onAppear { focus.request() }

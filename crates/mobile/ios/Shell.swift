@@ -211,15 +211,15 @@ private struct HeaderBar: View {
         let _ = look
         HStack(spacing: 0) {
             title
-                .padding(.leading, Capped.buttons).padding(.trailing, Capped.words(BAR))
+                .padding(.leading, Capped.cells).padding(.trailing, Capped.buttons)
                 .frame(height: BAR)
                 .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
                 .pane(BAR / 2, thick: .menu, inset: false)
-            Spacer(minLength: 6)
-            Limit(max: Look.wide * (m.mirrored ? 0.6 : 0.52)) {
+            Spacer(minLength: 4)
+            Limit(max: Look.wide - 138) {
                 ViewThatFits(in: .horizontal) {
                     buttons
-                    Side { buttons }
+                    Side(from: .trailing) { buttons }
                 }
             }
             .frame(height: BAR)
@@ -233,25 +233,25 @@ private struct HeaderBar: View {
     }
 
     private var buttons: some View {
-        HStack(spacing: 1) {
+        HStack(spacing: 0) {
             Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: tr("配色"), place: { rect in
                 m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight)
             })
             Btn(icon: "columns-2", fill: .ghost, size: .s, tip: tr("タブを追加"), run: { m.pickPane() })
             Btn(icon: "bot", fill: .ghost, size: .s, tip: "bots", busy: busy) { m.toggleBot() }
             Btn(icon: "bell", fill: .ghost, size: .s, tip: tr("通知")) { m.notices() }
-                .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5, y: -5) }
+                .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
             Btn(icon: "user", fill: .ghost, size: .s, tip: tr("プロファイル"), place: { m.profileMenu($0) })
-            if m.mirrored { SyncButton(m: m).padding(.horizontal, s(0.5)) }
+            if m.mirrored { SyncButton(m: m) }
             Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("設定")) { m.settings() }
         }
-        .padding(.horizontal, Capped.buttons)
+        .padding(.horizontal, Capped.cells)
     }
 
     private var title: some View {
         let spot = m.spot(window)
         return HStack(spacing: s(2)) {
-            Btn(icon: "menu", fill: .ghost, size: .s, tip: tr("メニュー"), on: window.menu) { window.menu.toggle() }.padding(.trailing, -s(1))
+            Btn(icon: "menu", fill: .ghost, size: .s, tip: tr("メニュー"), on: window.menu) { window.menu.toggle() }.padding(.trailing, -s(2))
             if let face = spot.face { Face(face, u(18)) } else if spot.tint != nil { SpotIcon(spot, u(18)) }
             Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
         }
@@ -378,7 +378,7 @@ private struct PanePicker: View {
 }
 
 private struct Tabs: View {
-    static var height: CGFloat { max(32, rem(1.8)) }
+    static var height: CGFloat { max(TOUCH, rem(1.8)) }
 
     @ObservedObject var m: Mobile
 
@@ -420,7 +420,7 @@ private struct TabLabel: View {
             RemoveX(tr("{title} を閉じる", ["title": title]), tag: "tab-close:\(index)") { m.closeWindow(index) }
         }
         .ink(on ? C.accentText : C.mutedText)
-        .padding(.leading, s(3)).padding(.trailing, s(1))
+        .padding(.leading, s(3))
         .frame(height: Tabs.height)
         .press("tab:\(index)", base: on ? C.accent : .clear, active: C.accent, corner: Tabs.height / 2, on: on, hold: { m.layers.menu($0, menu(), .free) }) { m.select(index) }
     }
@@ -739,10 +739,11 @@ private struct TreeRow<Inside: View>: View {
         HStack(spacing: s(2)) { inside() }
             .ink(lit ? C.accentText : C.foreground)
             .wide()
-            .padding(.leading, s(3)).padding(.trailing, naming ? s(3) : u(32)).padding(.vertical, naming ? tight : s(2))
+            .padding(.leading, s(3)).padding(.trailing, naming ? s(3) : TOUCH).padding(.vertical, naming ? tight : s(2))
+            .frame(minHeight: TOUCH)
             .press(tag, base: lit ? C.accent : .clear, active: C.sidebarAccent, corner: Round.md, on: on, hold: menu, run: go)
             .overlay(alignment: .trailing) {
-                if !naming { Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("メニュー"), tag: more, place: menu).padding(.trailing, u(4)) }
+                if !naming { Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("メニュー"), tag: more, place: menu) }
             }
     }
 }
@@ -772,14 +773,14 @@ private struct WindowRow: View {
             .wide()
         }
         .ink(on ? C.accentText : C.foreground)
-        .padding(.leading, s(3)).padding(.trailing, closes ? u(36) : s(3)).padding(.vertical, s(1))
+        .padding(.leading, s(3)).padding(.trailing, closes ? TOUCH : s(3)).padding(.vertical, s(1))
         .frame(minHeight: 44)
         .press("window:\(index)", base: on ? C.accent : .clear, active: C.sidebarAccent, corner: Round.md, on: on, hold: { m.layers.menu($0, menu(closes), .free) }) {
             m.window.menu = false
             m.select(index)
         }
         .overlay(alignment: .trailing) {
-            if closes { RemoveX(tr("{title} を閉じる", ["title": title]), tag: "window-close:\(index)", run: close).padding(.trailing, u(6)) }
+            if closes { RemoveX(tr("{title} を閉じる", ["title": title]), tag: "window-close:\(index)", run: close) }
         }
     }
 

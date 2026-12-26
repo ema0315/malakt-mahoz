@@ -149,9 +149,9 @@ private fun ClearRow(modifier: Modifier = Modifier, run: () -> Unit) =
 
 @Composable
 private fun Turn(icon: String, tip: String, run: () -> Unit) = Box(
-    Modifier.size(s(6)).press(tip, tip, base = C.background, active = C.pressed, corner = Round.md, run = run).edge(1.dp, C.input, RoundedCornerShape(Round.md)),
+    Modifier.size(TOUCH).press(tip, tip, base = C.background, active = C.pressed, corner = Round.md, run = run).edge(1.dp, C.input, RoundedCornerShape(Round.md)),
     contentAlignment = Alignment.Center,
-) { Icon(icon, size = rem(.875f)) }
+) { Icon(icon, size = grip(rem(.875f))) }
 
 private val sunday get() = Color(if (Look.dark) 0xfff58f9c else 0xffbe3348)
 

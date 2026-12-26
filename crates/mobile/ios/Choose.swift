@@ -404,7 +404,7 @@ private struct FontPicker: View {
                 .accessibilityAction(named: Text(verbatim: tr("下へ"))) { if ix < last { move(ix, ix + 1) } }
             if last > 0 { RemoveX(tr("外す"), tag: "font-remove:\(ix)") { drop(name) } }
         }
-        .padding(.leading, s(2) + 1).padding(.trailing, s(1) + 1)
+        .padding(.leading, s(2) + 1).padding(.trailing, 1)
         .frame(minHeight: u(40))
         .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.raised))
         .overlay(Frame(color: C.border, corner: Round.md))

@@ -65,7 +65,7 @@ private val PAGES_WIDE get() = u(760)
 private const val SETTLE = 3_000L
 private val unnamed = setOf("themes", "layouts", "people", "keys", "plugins")
 private val roomed = setOf(
-    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "Density", "Feel", "Cards", "Float", "Language", "AppNameShown", "AppName", "AppIcon",
+    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "ButtonSize", "Density", "Feel", "Cards", "Float", "Language", "AppNameShown", "AppName", "AppIcon",
     "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
     "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
 )
@@ -220,6 +220,9 @@ private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boole
 }
 
 private fun spoken(row: JSONObject): JSONObject {
+    if (row.text("look") == "buttons") return row.with(
+        "look" to "chips", "value" to "${Buttons.chosen}", "choices" to Buttons.choices, "standard" to "${Buttons.STANDARD}", "changed" to (Buttons.chosen != Buttons.STANDARD),
+    )
     if (row.text("look") != "language") return row
     val system = json("id" to "", "name" to tr("システムに合わせる"))
     return row.with("look" to "chips", "value" to Words.chosen, "choices" to listOf(system) + Words.languages)
@@ -350,6 +353,7 @@ private fun Mobile.backOf(row: JSONObject): (() -> Unit)? {
 
 fun Mobile.put(row: JSONObject, value: Any?, then: (JSONObject) -> Unit = {}) {
     if (row.text("id") == "Language") return speak(value as? String ?: "")
+    if (row.text("id") == "ButtonSize") return resize((value as? String)?.toIntOrNull() ?: Buttons.STANDARD)
     val put = row.obj("put")
     act("put", "kind" to put.text("kind"), "id" to put.text("id"), "key" to row.text("field").ifEmpty { row.text("id") }, "value" to value) { done ->
         if ("/" in put.text("id")) askMind(put.text("id"))
@@ -416,7 +420,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
     val value = row.text("value")
     val reset: @Composable () -> Unit = {
         val back = m.backOf(row)
-        if (back != null) Reset { back() } else if (id in roomed) Spacer(Modifier.size(s(6)))
+        if (back != null) Reset { back() } else if (id in roomed) Spacer(Modifier.size(TOUCH, if (row.text("look") == "chips" && id !in folded) 0.dp else TOUCH))
     }
     when (row.text("look")) {
         "chips" -> if (id in folded) Kept(reset) {

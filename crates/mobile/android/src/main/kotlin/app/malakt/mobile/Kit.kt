@@ -60,6 +60,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.offset
@@ -236,12 +238,22 @@ fun Modifier.press(
     clip(RoundedCornerShape(corner)).background(pressed(down, base, active)).tap(source, enabled, tag, label, hold, run)
 }
 
+fun Modifier.cell(hugs: Boolean) = layout { inner, limits ->
+    val least = TOUCH.roundToPx()
+    val shown = inner.measure(limits.copy(minWidth = if (hugs) 0 else limits.minWidth, minHeight = 0))
+    val wide = limits.constrainWidth(maxOf(shown.width, least))
+    val high = limits.constrainHeight(maxOf(shown.height, least))
+    layout(wide, high) { shown.place((wide - shown.width) / 2, (high - shown.height) / 2) }
+}
+
 enum class Fill { Ghost, Framed, Primary, Success, Danger, DangerFramed }
 enum class Big(val height: Float, val side: Float, val gap: Float, val icon: Float, val text: Float) {
     XS(22f / 17.6f, .25f, .25f, .75f, Size.XS),
     S(1.5f, .5f, .25f, .875f, Size.SM),
     M(2f, .625f, .5f, 1f, Size.SM),
-    L(2f, .75f, .5f, 1.5f, Size.BASE),
+    L(2f, .75f, .5f, 1.5f, Size.BASE);
+
+    val margin get() = maxOf(0.dp, (TOUCH - grip(rem(height))) / 2)
 }
 
 class Coat(val fill: Color, val line: Color?, val text: Color, val active: Color, val activeText: Color)
@@ -296,7 +308,8 @@ fun Btn(
     val coat = if (off) resting(fill) else coat(fill)
     val layers = LocalLayers.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    val high = rem(size.height)
+    val high = grip(rem(size.height))
+    val square = label.isEmpty() && !more
     val raised = !off && (fill == Fill.Framed || fill == Fill.DangerFramed)
     val color = if (down) coat.activeText else tint?.takeIf { !off } ?: coat.text
     val back = if (on && fill == Fill.Ghost) C.secondary else coat.fill
@@ -305,19 +318,20 @@ fun Btn(
         modifier.alpha(if (busy) .8f else 1f)
             .then(if (on) Modifier.semantics { selected = true } else Modifier)
             .onGloballyPositioned { bounds = it.boundsInRoot() }
+            .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { hold?.invoke(bounds) ?: layers.tip(tip, bounds) }) { place?.invoke(bounds); run() }
+            .cell(square)
             .then(if (raised && Look.scene.isEmpty()) Modifier.rise(Rise.Low, corner) else Modifier)
             .heightIn(min = high)
-            .then(if (label.isEmpty() && !more) Modifier.width(high) else Modifier)
+            .then(if (square) Modifier.width(high) else Modifier)
             .clip(RoundedCornerShape(corner))
             .background(pressed(down, back, coat.active))
             .then(coat.line?.let { Modifier.border(1.dp, it, RoundedCornerShape(corner)) } ?: Modifier)
-            .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { hold?.invoke(bounds) ?: layers.tip(tip, bounds) }) { place?.invoke(bounds); run() }
-            .then(if (label.isEmpty() && !more) Modifier else Modifier.padding(horizontal = rem(size.side) + edge, vertical = if (wraps) s(1) + edge else if (size == Big.XS) 1.dp else 2.dp)),
+            .then(if (square) Modifier else Modifier.padding(horizontal = rem(size.side) + edge, vertical = if (wraps) s(1) + edge else if (size == Big.XS) 1.dp else 2.dp)),
         contentAlignment = if (start) Alignment.CenterStart else Alignment.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(rem(size.gap)), verticalAlignment = Alignment.CenterVertically) {
-            if (busy) Spinner(rem(size.icon), color)
-            else if (icon.isNotEmpty()) Icon(icon, size = rem(size.icon), tint = color)
+            if (busy) Spinner(grip(rem(size.icon)), color)
+            else if (icon.isNotEmpty()) Icon(icon, size = grip(rem(size.icon)), tint = color)
             if (label.isNotEmpty()) {
                 Txt(label, if (start || more || wraps) Modifier.weight(1f, fill = start) else Modifier, size.text, color, bold, lines = if (wraps) Int.MAX_VALUE else 1, leading = 1.25f)
             }
@@ -572,7 +586,7 @@ fun Field(
     val single = most == 1
     val high = if (small) rem(1.5f) else rem(2)
     val side = if (bare) 0.dp else rem(if (small) .5f else .625f)
-    val frame = if (bare) Modifier else Modifier.heightIn(min = high).clip(shape).background(C.field)
+    val frame = if (bare) Modifier.heightIn(min = if (clear) TOUCH else 0.dp) else Modifier.heightIn(min = if (clear) maxOf(high, TOUCH) else high).clip(shape).background(C.field)
         .border(1.dp, if (lit) C.ring else C.input, shape)
     Row(modifier.alpha(if (enabled) 1f else .5f).then(frame).padding(start = side), verticalAlignment = if (single) Alignment.CenterVertically else Alignment.Top) {
         if (icon.isNotEmpty()) {
@@ -609,15 +623,13 @@ fun Field(
                 }
             },
         )
-        if (clear && field.text.isNotEmpty()) RemoveX(tr("{name} を消す", "name" to tip)) { change(TextFieldValue("")) }
-        Spacer(Modifier.width(side))
+        if (clear && field.text.isNotEmpty()) RemoveX(tr("{name} を消す", "name" to tip)) { change(TextFieldValue("")) } else Spacer(Modifier.width(side))
     }
 }
 
 @Composable
-fun RemoveX(tip: String, tag: String = tip, run: () -> Unit) = Box(
-    Modifier.size(s(6)).press(tag, tip, corner = 99.dp, run = run), contentAlignment = Alignment.Center,
-) { Icon("x", size = rem(.75f), tint = C.mutedText) }
+fun RemoveX(tip: String, tag: String = tip, run: () -> Unit) =
+    Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = tip, tag = tag, corner = 99.dp, tint = C.mutedText, run = run)
 
 @Composable
 fun FieldLabel(text: String, modifier: Modifier = Modifier) = Txt(text, modifier, Size.XS, C.mutedText, bold = true)

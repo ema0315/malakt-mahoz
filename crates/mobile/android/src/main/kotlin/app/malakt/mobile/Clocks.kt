@@ -779,7 +779,7 @@ private fun ticker(m: Mobile, focus: Boolean): Ticker {
 @Composable
 private fun ClockBar(title: String = "", back: (() -> Unit)? = null, tools: @Composable RowScope.() -> Unit = {}) =
     Snug {
-        Line(Modifier.fillMaxWidth().height(u(30)).bottomLine().padding(horizontal = s(1)), s(.5f)) {
+        Line(Modifier.fillMaxWidth().height(TOUCH).bottomLine().padding(horizontal = s(1)), s(.5f)) {
             if (back != null) Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.XS, tip = tr("戻る"), run = back)
             Txt(title, Modifier.weight(1f).padding(horizontal = s(1)), Size.SM, lines = 1)
             tools()
@@ -859,11 +859,11 @@ fun TimerPage(m: Mobile) {
                     ) { clock.tick("length", length = length) }
                 }
                 Line(gap = s(3)) {
-                    Box(Modifier.width(u(40)), Alignment.Center) {
+                    Box(Modifier.width(reach(rem(2))), Alignment.Center) {
                         Btn(icon = "rotate-ccw", fill = Fill.Ghost, tip = tr("リセット"), enabled = run != "ready") { send("reset") }
                     }
                     Toggler(clock.running) { send(if (clock.running) "hold" else "start") }
-                    Box(Modifier.width(u(40)), Alignment.Center) { if (countdown) Btn(icon = "plus", fill = Fill.Ghost, tip = tr("1 分追加")) { send("add") } }
+                    Box(Modifier.width(reach(rem(2))), Alignment.Center) { if (countdown) Btn(icon = "plus", fill = Fill.Ghost, tip = tr("1 分追加")) { send("add") } }
                 }
             }
         }

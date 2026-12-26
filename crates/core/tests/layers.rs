@@ -133,7 +133,6 @@ const SAVES: Rule = Rule {
         ("crates/app/src/ai.rs", 2),
         ("crates/app/src/ai_tools.rs", 1),
         ("crates/app/src/pr_times.rs", 1),
-        ("crates/app/src/reminders.rs", 1),
         ("crates/mobile/src/native/chat/answer.rs", 1),
         ("crates/mobile/src/native/chat/app_tools.rs", 1),
         ("crates/mobile/src/native/chat/jobs.rs", 2),

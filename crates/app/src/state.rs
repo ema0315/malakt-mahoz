@@ -519,6 +519,14 @@ pub enum CommentMode {
     Report,
 }
 
+#[derive(Debug, Clone, Default)]
+struct TaskTyped {
+    comment: String,
+    subtask: String,
+    mode: CommentMode,
+    anchor: Option<Anchor>,
+}
+
 pub struct Detail {
     pub task: Todo,
     pub comments: Vec<Comment>,
@@ -691,7 +699,9 @@ pub struct MainView {
     pub month_scroll: ScrollHandle,
     pub bulk_due: Option<String>,
     pub ticket_person: Option<Id>,
-    pub status_draft: Option<Id>,
+    status_typed: HashMap<Id, String>,
+    typed_for: Option<Id>,
+    task_typed: HashMap<Id, TaskTyped>,
     pub outside_busy: bool,
     pub issued_ticket: Option<IssuedTicket>,
     pub notices: Vec<Notice>,
@@ -1440,7 +1450,9 @@ impl MainView {
             month_scroll: ScrollHandle::new(),
             bulk_due: None,
             ticket_person: None,
-            status_draft: None,
+            status_typed: HashMap::new(),
+            typed_for: None,
+            task_typed: HashMap::new(),
             outside_busy: false,
             issued_ticket: None,
             notices: Vec::new(),
@@ -1759,6 +1771,11 @@ impl MainView {
         self.read_only_tasks = store.read_only_task_ids()?;
         self.synced_workspaces = store.sync_labels_of_workspaces()?;
         self.people = store.people()?;
+        if let view::AssigneeFilter::Person(id) = &self.query.assignee {
+            if !self.people.iter().any(|p| &p.id == id) {
+                self.query.assignee = view::AssigneeFilter::All;
+            }
+        }
         self.self_id = self.people.iter().find(|p| p.is_self).map(|p| p.id.clone());
         self.time_standard = store.time_basis_standard()?;
         self.categories = match &self.nav {
@@ -2202,9 +2219,11 @@ impl MainView {
         self.keep_picked_texts(window, cx);
         self.leave_task_edits(cx);
         if self.panel.as_deref() != Some(id) {
+            self.leave_task_inputs(window, cx);
+            let typed = self.swap_task_typed(id, window, cx);
             self.leave_report(window, cx);
-            self.comment_mode = CommentMode::New;
-            self.pending_anchor = None;
+            self.comment_mode = typed.mode;
+            self.pending_anchor = typed.anchor;
             self.expanded_threads.clear();
             self.comment_focus = None;
             self.detail_scroll.set_offset(Point::default());
@@ -2215,6 +2234,67 @@ impl MainView {
         self.date_pick = None;
         self.estimate_pick = None;
         self.reload(cx);
+    }
+
+    fn swap_task_typed(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> TaskTyped {
+        if self.typed_for.as_deref() == Some(id) {
+            return TaskTyped::default();
+        }
+        let next = self.task_typed.remove(id).unwrap_or_default();
+        let last = TaskTyped {
+            comment: Self::take_area(&self.inputs.comment.clone(), window, cx),
+            subtask: Self::take(&self.inputs.subtask.clone(), window, cx),
+            mode: match &self.comment_mode {
+                CommentMode::Report => CommentMode::New,
+                mode => mode.clone(),
+            },
+            anchor: self.pending_anchor.clone(),
+        };
+        if let Some(of) = self.typed_for.replace(id.to_owned()) {
+            if !last.comment.is_empty() || !last.subtask.is_empty() {
+                self.task_typed.insert(of, last);
+            }
+        }
+        self.previewing.remove(&Compose::Comment);
+        self.inputs
+            .comment
+            .update(cx, |s, cx| s.set_value(next.comment.clone(), window, cx));
+        self.inputs
+            .subtask
+            .update(cx, |s, cx| s.set_value(next.subtask.clone(), window, cx));
+        next
+    }
+
+    fn leave_task_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let inputs = &self.inputs;
+        if inputs.comment.focus_handle(cx).is_focused(window)
+            || inputs.subtask.focus_handle(cx).is_focused(window)
+        {
+            self.focus.focus(window, cx);
+        }
+    }
+
+    pub fn clear_parent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_task_inputs(window, cx);
+        self.act_on_open(cx, |id| Act::Parent { id, parent: None });
+    }
+
+    fn leave_list_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let inputs = &self.inputs;
+        let typing = inputs.search.focus_handle(cx).is_focused(window)
+            || inputs.quick_add.focus_handle(cx).is_focused(window);
+        if !typing || self.panel.is_some() {
+            return false;
+        }
+        self.focus.focus(window, cx);
+        self.error = None;
+        cx.notify();
+        true
     }
 
     fn set_detail(&mut self, next: Option<Detail>, cx: &App) {
@@ -3087,11 +3167,10 @@ impl MainView {
         } else {
             Status::NeedsAction
         };
-        if self.status_draft.take().as_deref() != Some(id) {
-            self.inputs
-                .status_comment
-                .update(cx, |s, cx| s.set_value("", window, cx));
-        }
+        let typed = self.status_typed.remove(id).unwrap_or_default();
+        self.inputs
+            .status_comment
+            .update(cx, |s, cx| s.set_value(typed, window, cx));
         self.modal = Modal::Status(id.to_owned(), next);
         self.previewing.remove(&Compose::Status);
         let input = self.inputs.status_comment.clone();
@@ -6489,7 +6568,26 @@ impl MainView {
             self.focus.focus(window, cx);
             return;
         }
+        let child = self.focused_child();
+        if !self.covered(cx) {
+            let left = match &child {
+                Some(child) => child.update(cx, |c, cx| c.leave_list_input(window, cx)),
+                None => self.leave_list_input(window, cx),
+            };
+            if left {
+                return;
+            }
+        }
         self.dismiss_dialog(window, cx);
+        let leave = |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if view.panel.is_none() {
+                view.leave_task_inputs(window, cx);
+            }
+        };
+        match child {
+            Some(child) => child.update(cx, |c, cx| leave(c, window, cx)),
+            None => leave(self, window, cx),
+        }
     }
 
     fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6575,7 +6673,8 @@ impl MainView {
                 return;
             }
             if let Modal::Status(id, _) = &self.modal {
-                self.status_draft = Some(id.clone());
+                let typed = self.inputs.status_comment.read(cx).value().to_string();
+                self.status_typed.insert(id.clone(), typed);
             }
         }
         self.close_top_dialog(window, cx);

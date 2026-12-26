@@ -63,7 +63,7 @@ private struct Sheeting: View {
 
     private var bar: some View {
         let id = task.selfID
-        return HStack(spacing: s(2)) {
+        return HStack(spacing: 0) {
             Txt(tr("タスクの詳細"), bold: true, lines: 1).wide()
             Btn(icon: "link", size: .s, tip: tr("リンクをコピー")) { m.copy(task.text("url"), tr("リンクをコピーしました。")) }
             Btn(icon: "bookmark", size: .s, tip: tr("完了チケット")) { m.tickets(id) }
@@ -78,7 +78,7 @@ private struct Sheeting: View {
             })
             Btn(icon: "x", size: .s, tip: tr("閉じる"), tag: "detail-close") { window.task = "" }
         }
-        .padding(.leading, Capped.words(BAR)).padding(.trailing, Capped.buttons)
+        .padding(.leading, Capped.words(BAR)).padding(.trailing, Capped.cells)
         .frame(height: BAR)
         .background(Touch { _ in })
         .pane(BAR / 2, thick: .menu, inset: false)

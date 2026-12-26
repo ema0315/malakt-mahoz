@@ -312,8 +312,8 @@ private struct Turn: View {
 
     var body: some View {
         let _ = look
-        Icon(icon, size: rem(0.875), tint: C.foreground)
-            .frame(width: s(6), height: s(6))
+        Icon(icon, size: grip(rem(0.875)), tint: C.foreground)
+            .frame(width: TOUCH, height: TOUCH)
             .press(tip, label: tip, base: C.raised, active: C.pressed, corner: Round.md, run: run)
             .overlay(Frame(color: C.input, corner: Round.md))
     }

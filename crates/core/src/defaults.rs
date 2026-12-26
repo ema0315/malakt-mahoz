@@ -198,7 +198,7 @@ impl Store {
             params![id, basis.map(|b| b.code()), now_ms()],
         )?;
         if n == 0 {
-            return Err(Error::NotFound(say!("ワークスペース {id}", id)));
+            return Err(Error::NotFound(say!("ワークスペース"; "in").into()));
         }
         self.workspace(id)
     }
@@ -244,7 +244,7 @@ impl Store {
             params![id, date, now_ms()],
         )?;
         if n == 0 {
-            return Err(Error::NotFound(say!("ワークスペース {id}", id)));
+            return Err(Error::NotFound(say!("ワークスペース"; "in").into()));
         }
         self.workspace(id)
     }
@@ -284,12 +284,12 @@ impl Store {
         let cleaned = clean(defaults)?;
         self.workspace(&cleaned.workspace_id)?;
         let people = self.people()?;
-        if let Some(id) = cleaned
+        if cleaned
             .assignee_ids
             .iter()
-            .find(|id| !people.iter().any(|p| p.id == **id))
+            .any(|id| !people.iter().any(|p| p.id == **id))
         {
-            return Err(Error::NotFound(say!("担当者 {id}", id)));
+            return Err(Error::NotFound(say!("担当者"; "in").into()));
         }
         for id in &cleaned.link_workspace_ids {
             self.workspace(id)?;

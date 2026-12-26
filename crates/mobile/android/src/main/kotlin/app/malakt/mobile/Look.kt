@@ -156,6 +156,7 @@ object Look {
     val big get() = system > ROOM
     val rem get() = 17.6f * data.optInt("zoom", 100) / 100f * minOf(system, ROOM)
     fun letters(size: Float) = size * rem * maxOf(1f, system / ROOM).pow(minOf(1f, Size.SM / size))
+    var grip by mutableFloatStateOf(Buttons.STANDARD / 100f)
     val family by derivedStateOf { Fonts.family(data.strings("fonts")) ?: stock }
     val mono by derivedStateOf { Fonts.family(data.strings("monos")) ?: stockMono }
     val floating get() = data.optBoolean("floating")
@@ -241,6 +242,31 @@ private object Loader : AndroidFont.TypefaceLoader {
     override fun loadBlocking(context: Context, font: AndroidFont) = (font as Ready).face
     override suspend fun awaitLoad(context: Context, font: AndroidFont) = (font as Ready).face
 }
+
+object Buttons {
+    const val STANDARD = 120
+    private const val KEY = "buttons"
+    private val sizes = listOf(100, STANDARD, 140, 160)
+    var chosen by mutableIntStateOf(STANDARD)
+        private set
+    val choices get() = sizes.zip(listOf(tr("小", "button-size"), tr("標準"), tr("大", "button-size"), tr("特大", "button-size"))) { size, name -> json("id" to "$size", "name" to name) }
+
+    private fun kept(context: Context) = context.getSharedPreferences("profiles", 0)
+
+    fun load(context: Context) {
+        chosen = kept(context).getInt(KEY, STANDARD).takeIf { it in sizes } ?: STANDARD
+        Look.grip = chosen / 100f
+    }
+
+    fun choose(context: Context, size: Int) {
+        kept(context).edit().apply { if (size == STANDARD) remove(KEY) else putInt(KEY, size) }.apply()
+        load(context)
+    }
+}
+
+val TOUCH = 48.dp
+fun grip(value: Dp): Dp = value * Look.grip
+fun reach(value: Dp): Dp = maxOf(TOUCH, grip(value))
 
 val C: Palette get() = Look.colors
 fun rem(value: Number): Dp = (value.toFloat() * Look.rem).dp

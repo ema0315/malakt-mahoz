@@ -16,8 +16,9 @@ use malakt_core::{
 use serde_json::{json, Value};
 
 use super::{
+    ensure_answered,
     hands::{held, Shared},
-    host, jobs, open, saved_chat, stop, usage, work, Turn, Values, STOPPED,
+    host, jobs, open, owner, saved_chat, stop, usage, work, Turn, Values, STOPPED,
 };
 
 pub(super) const ASKER: &str = "asker";
@@ -173,7 +174,8 @@ impl Peers {
                 ensure!(id != turn.chat, peers::OWN_CHAT);
                 let saved = saved_chat(s, id)?;
                 ensure!(saved["id"] == id, "chat_id「{id}」の会話を開けませんでした");
-                let theirs = s.ai_bot_or_main(saved["bot"].as_str())?;
+                ensure_answered(s, &saved)?;
+                let theirs = s.ai_bot(&owner(s, &saved)?)?;
                 ensure!(
                     theirs.id == bot.id,
                     peers::not_their_chat(id, &theirs.name, &bot.name)

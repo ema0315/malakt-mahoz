@@ -245,7 +245,7 @@ struct CalDav: View {
                 Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: tr("今すぐ同期"), tag: "caldav-sync:\(id)", enabled: !running) { accounts.sync(id, fresh: true) }
                 Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("アカウントを外す"), tag: "caldav-remove:\(id)") { leave(account) }
             }
-            .frame(minHeight: u(32))
+            .frame(minHeight: TOUCH)
             Group {
                 if let fault { Quiet(fault) } else if !said.isEmpty { Quiet(said, size: Size.SM) }
             }

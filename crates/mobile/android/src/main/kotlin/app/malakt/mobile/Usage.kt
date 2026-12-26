@@ -96,7 +96,7 @@ fun Meter(m: Mobile, talk: Talk) {
         Modifier.keep { bounds = it }.press("usage", shown.text("label"), active = C.pressed, corner = Round.md) {
             usage.look("open")
             layers.popup(bounds, Corner.BottomLeft) { usage.shown?.let { now -> UsagePanel(m, usage, now) } }
-        }.heightIn(min = u(28)).widthIn(max = 220.dp).padding(horizontal = s(1.5f)),
+        }.heightIn(min = TOUCH).widthIn(max = 220.dp).padding(horizontal = s(1.5f)),
         Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
         if (face.has("ring")) Ring(face.getDouble("ring"), C.tone(face.text("tone")))

@@ -369,7 +369,7 @@ private struct AutoRow: View {
             state
             if row.flag("run") { run }
             if open && !row.flag("fixed") { Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("削除"), tag: "\(kind)-delete:\(id)") { m.drop(kind, id, row.text("name")) } }
-            else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
+            else { Color.clear.frame(width: TOUCH, height: TOUCH) }
         } inside: {
             VStack(alignment: .leading, spacing: s(2)) {
                 ForEach(row.rows("fields"), id: \.selfID) { field in AutoField(m: m, row: field, tag: "\(kind)-\(field.selfID)", tall: kind == "rule") }

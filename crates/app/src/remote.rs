@@ -1130,6 +1130,10 @@ impl Remote {
                 let answer = self.delete_chat(&ask["ask"], cx);
                 line.answer(&ask, answer);
             }
+            "call" if ask["ask"]["action"] == "choose_bot" && self.edits(&line) => {
+                let answer = self.choose_bot(&ask["ask"], cx);
+                line.answer(&ask, answer);
+            }
             "call" if ask["ask"]["action"] == "react" && self.edits(&line) => {
                 let answer = self.react(&ask["ask"], cx);
                 line.answer(&ask, answer);

@@ -94,6 +94,10 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         private set
 
     val held get() = running || fault.isNotEmpty()
+    val gone get() = form?.optBoolean("gone") == true
+
+    fun face(bot: JSONObject) = form?.takeIf { gone }?.optJSONObject("face") ?: bot
+
     val draft get() = thread?.let { "chat:${it.key}" } ?: if (form?.rows("history").isNullOrEmpty()) "chat:$bot" else "chat:$id"
     val stamp get() = form?.text("stamp").orEmpty()
     val history get() = form?.rows("rows").orEmpty()
@@ -318,6 +322,12 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
                 m.fail(m.why(failure))
             }
         }
+    }
+
+    fun handFiles(next: Talk) {
+        val held = files.toList()
+        shelves.remove(shelf)
+        if (held.isNotEmpty()) next.put(held)
     }
 
     private fun hold(parts: List<JSONObject>) = put(parts.map { part -> Held(part.text("name")).also { it.part = part } })
@@ -688,6 +698,24 @@ fun Mobile.openChat(bot: String, id: String = "", workspace: String = "") {
     talk.page = ""
     if (id.isEmpty() || talk.id != id) talk.open(id, workspace)
     window.go(Place("bot", own))
+}
+
+fun Mobile.chooseBot(talk: Talk, bot: String) {
+    val chat = talk.thread?.chat ?: talk.id
+    run {
+        send(native("choose_bot", "id" to chat, "bot" to bot))
+        val left = talks.values.filter { it.thread == null && it.id == chat && it.bot != bot }
+        if (left.isEmpty()) talks.values.filter { it.id == chat || it.thread?.chat == chat }.forEach { it.load() }
+        else {
+            openChat(bot, chat)
+            val next = this@chooseBot.talk(bot, chat = chat)
+            for (old in left) {
+                old.handFiles(next)
+                old.open("")
+            }
+        }
+        load()
+    }
 }
 
 fun Mobile.runRoutine(bot: String, routine: String, workspace: String) {

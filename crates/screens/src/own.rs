@@ -7,6 +7,7 @@ pub trait Own: Sync {
     fn before(&self, chat: &str) -> Option<Vec<Value>>;
     fn branch(&self, chat: &str, at: usize) -> Option<String>;
     fn delete(&self, chat: &str) -> Result<()>;
+    fn reread(&self, chat: &str) -> Result<()>;
     fn reached(&self, pc: &str) -> bool;
 }
 
@@ -34,6 +35,10 @@ pub fn branch(chat: &str, at: usize) -> Option<String> {
 
 pub fn delete(chat: &str) -> Result<()> {
     own().map_or(Ok(()), |own| own.delete(chat))
+}
+
+pub fn reread(chat: &str) -> Result<()> {
+    own().map_or(Ok(()), |own| own.reread(chat))
 }
 
 pub fn reached(pc: &str) -> bool {
