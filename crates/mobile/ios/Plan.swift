@@ -10,7 +10,7 @@ extension Connections {
     }
 
     func savePlan(_ profile: String, _ result: Record) throws {
-        guard !result.text("secret").isEmpty else { throw Failure("認証情報を取得できません") }
+        guard !result.text("secret").isEmpty else { throw Failure(tr("認証情報を取得できません")) }
         try write("plan.\(profile)", Connection(planEndpoint, "ChatGPT", token: result.text("secret"), provider: "session"))
     }
 }
@@ -40,7 +40,7 @@ extension Connections {
     func signIn() {
         m.run { [self] in
             guard let url = URL(string: try await ask("begin").text("url")), url.scheme == "https", url.host == "auth.openai.com" else {
-                throw Failure("サインインのページを開けませんでした")
+                throw Failure(tr("サインインのページを開けませんでした"))
             }
             let page = SFSafariViewController(url: url)
             browser = page
@@ -105,7 +105,7 @@ extension Connections {
                 let lead = "\(m.profile).\(row.selfID)."
                 m.lists = m.lists.filter { !$0.key.hasPrefix(lead) }
             }
-            m.say(done.flag("revoked") ? "サインアウトしました" : "端末から削除しました。ChatGPT 側でも接続を解除してください。")
+            m.say(done.flag("revoked") ? tr("サインアウトしました") : tr("端末から削除しました。ChatGPT 側でも接続を解除してください。"))
         }
     }
 }

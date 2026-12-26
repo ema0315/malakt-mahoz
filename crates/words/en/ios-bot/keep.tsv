@@ -1,0 +1,7 @@
+crates/mobile/ios/Bots.swift	bot-color:標準
+crates/mobile/ios/Chat.swift	送信
+crates/mobile/ios/Terminal.swift	ターミナルを追加
+crates/mobile/ios/Terminal.swift	前のターミナル
+crates/mobile/ios/Terminal.swift	次のターミナル
+crates/mobile/ios/Terminal.swift	ターミナルを分割
+crates/mobile/ios/Terminal.swift	ターミナルを閉じる

@@ -269,10 +269,10 @@ struct Branch: Equatable {
                 let chip = chips[found]
                 if chip.flag("mine") && !chip.flag("both") { chips.remove(at: found) } else {
                     let mine = !chip.flag("mine")
-                    chips[found] = chip.with(["mine": mine, "both": mine, "who": mine ? "あなたと \(name)" : name])
+                    chips[found] = chip.with(["mine": mine, "both": mine, "who": mine ? tr("あなたと {name}", ["name": name]) : name])
                 }
             } else {
-                chips.append(json(["emoji": emoji, "mine": true, "both": false, "who": "あなた"]))
+                chips.append(json(["emoji": emoji, "mine": true, "both": false, "who": tr("あなた")]))
             }
             return row.with(["reactions": chips])
         }
@@ -403,7 +403,7 @@ struct Branch: Equatable {
         let target = m.profile
         start(files: parts, lost: { [self] in
             guard target == m.profile, !m.locked else {
-                do { try Drafts.restore(target, draft, message) } catch { m.fail("書きかけの文を残せませんでした") }
+                do { try Drafts.restore(target, draft, message) } catch { m.fail(tr("書きかけの文を残せませんでした")) }
                 return
             }
             hold(about: kept)
@@ -429,7 +429,7 @@ struct Branch: Equatable {
         guard !left.isEmpty else { return }
         hold(waiting.flatMap(\.files))
         guard target == m.profile, !m.locked else {
-            do { try Drafts.restore(target, draft, left.joined(separator: "\n")) } catch { m.fail("書きかけの文を残せませんでした") }
+            do { try Drafts.restore(target, draft, left.joined(separator: "\n")) } catch { m.fail(tr("書きかけの文を残せませんでした")) }
             return
         }
         putBack(left)
@@ -507,7 +507,7 @@ struct Branch: Equatable {
         let target = m.profile
         start(lost: { [self] in
             guard target == m.profile, !m.locked else {
-                do { try Drafts.restore(target, Talk.draftKey(bot, ""), text) } catch { m.fail("書きかけの文を残せませんでした") }
+                do { try Drafts.restore(target, Talk.draftKey(bot, ""), text) } catch { m.fail(tr("書きかけの文を残せませんでした")) }
                 return
             }
             keepDraft(text)
@@ -611,7 +611,7 @@ struct Branch: Equatable {
 
     private func asking() throws -> [String: String] {
         let served = served()
-        guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
+        guard let config = served.config else { throw Failure(tr("{name} の接続を設定してください", ["name": served.name])) }
         return fields(served, config)
     }
 
@@ -799,7 +799,7 @@ extension Mobile {
     }
 
     func deleteChat(_ row: Record) {
-        layers.confirm("会話を消す", "「\(row.text("title"))」を消します。元に戻せません。", "消す") { [self] in
+        layers.confirm(tr("会話を消す"), tr("「{title}」を消します。元に戻せません。", ["title": row.text("title")]), tr("消す", of: "chat")) { [self] in
             run { [self] in
                 let id = row.selfID
                 _ = try await send(native("delete_chat", ["id": id, "bot": row.obj("bot").selfID, "updated": row["updated"]]))

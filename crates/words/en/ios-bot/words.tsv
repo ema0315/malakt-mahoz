@@ -1,0 +1,88 @@
+接続先	Endpoint
+「{name}」を本当に削除していいですか？	Delete "{name}"?
+自動で探す	Find automatically
+探し直す	Search again
+ブラウザでサインイン中	Signing in in the browser
+{name} の接続を設定してください	Set up the connection to {name}
+ダウンロード@action	Download
+「{title}」を削除します。元に戻せません。	"{title}" will be deleted. This can't be undone.
+版の履歴	Version history
+この版に戻す	Restore this version
+今の版を表示	Show current version
+今の版	Current version
+保存して開く	Save and open
+外部通信を制限できないため表示を中止しました。	The page was not shown because network access couldn't be restricted.
+例: 敬語で短く答える。タスクの期限には厳しく	Example: Reply briefly and politely. Be strict about due dates
+「{name}」のアイコン	Icon for "{name}"
+モデル一覧を更新	Refresh models
+HTTPS の URL を入力してください	Enter an HTTPS URL
+ダウンロードできませんでした	Couldn't download
+キャンセルしました	Canceled
+{name} を保存しました	Saved {name}
+読み込みを止める	Stop loading
+URL を入力、または検索	Enter a URL or search
+操作	Actions
+ログインを使う	Use sign-in
+もう一度開く	Open again
+最終返信	Last reply
+チャットに戻る	Back to chat
+新しいタブで開く	Open in new tab
+会話を検索	Search chats
+会話を消す	Delete chat
+実行はまだありません	No runs yet
+並列: {title}	Parallel: {title}
+表示を消す	Dismiss
+書いています	Writing
+取り消す@edit	Cancel
+書き直す	Rewrite
+エラーをコピーしました。	Error copied.
+発言をコピー	Copy message
+回答をコピー	Copy reply
+一部を選択	Select text
+リアクションを付ける	Add reaction
+実行の確認	Confirm run
+{pc} で実行	Run on {pc}
+このチャットでは常に許可	Always allow in this chat
+サーバーを設定	Set up server
+エージェントを設定	Set up agent
+{name} に聞く	Ask {name}
+写真	Photos
+画像を貼り付け	Paste image
+貼り付けた画像.png	Pasted image.png
+読み込み中	Loading
+モデルはありません	No models
+使わない	Don't use
+端末に画面ロックが設定されていません	No screen lock is set on this device
+画像を開けませんでした	Couldn't open the image
+コードをコピーしました	Code copied
+通知はありません。	No notifications.
+一覧から消す	Remove from list
+この通知元でルールを追加	Add rule for this source
+読めません	Couldn't read
+認証情報を取得できません	Couldn't get the credentials
+サインインのページを開けませんでした	Couldn't open the sign-in page
+サインアウトしました	Signed out
+端末から削除しました。ChatGPT 側でも接続を解除してください。	Removed from this device. Disconnect it in ChatGPT too.
+あなたと {name}	You and {name}
+書きかけの文を残せませんでした	Couldn't keep the draft
+「{title}」を消します。元に戻せません。	"{title}" will be deleted. This can't be undone.
+消す@chat	Delete
+分割	Split
+画面をコピー	Copy screen
+ターミナルを終了	End terminal
+PC の「{name}」を終了します。動いているコマンドも止まります。	"{name}" on the PC will be ended. Running commands will stop too.
+終了する@terminal	End
+出力をコピー	Copy output
+画面を消す	Clear screen
+この端末	This device
+ペイン {n}	Pane {n}
+終了@terminal	End
+{name} を閉じる	Close {name}
+前に入力したコマンド	Previous commands
+止める	Stop
+出力	Output
+返事をコピー	Copy reply
+結果をコピー	Copy result
+エラーをコピー	Copy error
+{name} で続ける	Continue with {name}
+再開のコマンドをコピー	Copy resume command
