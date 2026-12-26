@@ -40,9 +40,16 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func meet() -> Bool {
         Self.met = true
-        guard thing("ai-promo-never").waitForExistence(timeout: 40) else { return false }
-        touch("ai-promo-never")
-        wait("closed promo") { !thing("ai-promo-cancel").exists }
+        let promo = thing("ai-promo-never")
+        let end = Date(timeIntervalSinceNow: 40)
+        while !promo.exists, !thing("first-look-done").exists {
+            if Date() > end { return false }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        if promo.exists {
+            touch("ai-promo-never")
+            wait("closed promo") { !thing("ai-promo-cancel").exists }
+        }
         return thing("first-look-done").waitForExistence(timeout: 10)
     }
 
