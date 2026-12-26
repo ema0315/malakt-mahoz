@@ -262,9 +262,63 @@ const LOOKED_UP: [&str; 8] = [
     "fetch", "retriev", "access", "verif", "confirm", "read", "load", "open",
 ];
 
-fn is_fetch_note(text: &str) -> bool {
+const LINKS: [&str; 4] = ["リンク", "url", "http", "link"];
+const TOLD_BY_THE_READER: [&str; 9] = [
+    "i ",
+    "i'm ",
+    "we ",
+    "wasn't ",
+    "was not ",
+    "not ",
+    "the link ",
+    "this link ",
+    "the url ",
+];
+
+fn failed_to_look_up(text: &str) -> bool {
     let text = text.to_lowercase().replace('’', "'");
     FETCH_NOTES.iter().any(|note| text.contains(note)) || is_unable(&text)
+}
+
+fn is_fetch_note(line: &str) -> bool {
+    let line = line.trim_start_matches(|c: char| c.is_whitespace() || "-*・•>".contains(c));
+    if line.starts_with('※') {
+        return failed_to_look_up(line);
+    }
+    let text = line.to_lowercase().replace('’', "'");
+    let japanese = ["リンク", "url", "http"]
+        .iter()
+        .any(|head| text.starts_with(head))
+        && FETCH_NOTES.iter().any(|note| text.contains(note));
+    let english = TOLD_BY_THE_READER
+        .iter()
+        .chain(&UNABLE)
+        .any(|head| text.starts_with(head))
+        && is_unable(&text);
+    LINKS.iter().any(|link| text.contains(link)) && (japanese || english)
+}
+
+fn without_note(line: &str) -> Option<String> {
+    if is_fetch_note(line) {
+        return None;
+    }
+    let mut kept = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find(['(', '（']) {
+        let Some(end) = rest[at..].find([')', '）']) else {
+            break;
+        };
+        let end = at + end + rest[at + end..].chars().next().map_or(0, char::len_utf8);
+        let aside = &rest[at..end];
+        if failed_to_look_up(aside) {
+            kept.push_str(rest[..at].trim_end());
+        } else {
+            kept.push_str(&rest[..end]);
+        }
+        rest = &rest[end..];
+    }
+    kept.push_str(rest);
+    (kept == line || !kept.trim().is_empty()).then_some(kept)
 }
 
 fn is_unable(text: &str) -> bool {
@@ -292,17 +346,26 @@ pub fn without_fetch_notes(store: &Store, args: &Value) -> Value {
     if map
         .get("title")
         .and_then(Value::as_str)
-        .is_some_and(|title| is_fetch_note(title) && title != old_title)
+        .is_some_and(|title| title != old_title && without_note(title).as_deref() != Some(title))
     {
         map.remove("title");
     }
     if let Some(description) = map.get("description").and_then(Value::as_str) {
-        let kept: Vec<&str> = description
+        let kept: Vec<String> = description
             .lines()
-            .filter(|line| !is_fetch_note(line) || old_description.lines().any(|old| old == *line))
+            .filter_map(
+                |line| match old_description.lines().any(|old| old == line) {
+                    true => Some(line.to_owned()),
+                    false => without_note(line),
+                },
+            )
             .collect();
         let kept = kept.join("\n").trim_end().to_owned();
-        map.insert("description".into(), Value::String(kept));
+        if kept.is_empty() && !description.trim().is_empty() && !old_description.is_empty() {
+            map.remove("description");
+        } else {
+            map.insert("description".into(), Value::String(kept));
+        }
     }
     args
 }
@@ -420,25 +483,36 @@ mod tests {
         for note in [
             "※取得できなかったため、未確認",
             "リンクを読み込めません",
-            "Couldn't fetch the page",
+            "- https://q7xk2mvp.example を読み込めませんでした",
+            "Couldn't fetch the link",
             "I couldn’t access this link.",
             "(could not be retrieved)",
-            "Unable to verify the state",
+            "（未確認）",
+            "Unable to verify the URL",
             "Wasn't able to open the URL",
             "The link cannot be read",
-            "Failed to load the page",
-            "PR 7 (unverified)",
         ] {
-            assert!(is_fetch_note(note), "{note}");
+            assert_eq!(without_note(note), None, "{note}");
+        }
+        for (line, kept) in [
+            ("PR 7 (unverified)", "PR 7"),
+            ("名前（取得できず未確認）はまだ無い", "名前はまだ無い"),
+        ] {
+            assert_eq!(without_note(line).as_deref(), Some(kept));
         }
         for text in [
+            "",
             "吾輩は猫である。",
+            "名前（まだ無い）(q7xk2mvp)",
             "Fetch the page and verify it",
             "Be able to open several files",
             "Can't save a draft",
-            "The build failed",
+            "Users cannot open downloaded files",
+            "Failed to load the page",
+            "一覧を読み込めません",
+            "未確認の件数を表示する",
         ] {
-            assert!(!is_fetch_note(text), "{text}");
+            assert_eq!(without_note(text).as_deref(), Some(text));
         }
     }
 
@@ -464,5 +538,7 @@ mod tests {
             without_fetch_notes(&store, &args),
             json!({"id": task.id, "description": "Unable to open q7xk2mvp\nm4zt8rwn"})
         );
+        let args = json!({"id": task.id, "description": "Couldn't fetch the link."});
+        assert_eq!(without_fetch_notes(&store, &args), json!({"id": task.id}));
     }
 }

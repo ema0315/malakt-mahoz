@@ -727,6 +727,48 @@ fn everything_on_the_stack_lands_on_main_at_once_and_starts_the_ci() {
     assert_eq!(stack.tip("main"), stack.head());
 }
 
+fn crates_the_phone_app_is_made_of() -> std::collections::BTreeSet<String> {
+    let mut found = std::collections::BTreeSet::new();
+    let mut left = vec!["mobile".to_owned(), "home-icons".to_owned()];
+    while let Some(name) = left.pop() {
+        if !found.insert(name.clone()) {
+            continue;
+        }
+        let manifest = checked_out(script(&format!("../crates/{name}/Cargo.toml")));
+        let used = manifest
+            .lines()
+            .take_while(|line| *line != "[dev-dependencies]")
+            .filter(|line| !line.contains("optional = true"))
+            .filter_map(|line| line.strip_prefix("malakt-")?.split(['.', ' ']).next());
+        left.extend(used.map(str::to_owned));
+    }
+    found
+}
+
+#[test]
+fn a_change_in_anything_the_phone_app_is_made_of_runs_the_phone_ci() {
+    let land = checked_out(script("stack-land.sh"));
+    let (_, watched) = land.split_once("phone=\"").unwrap();
+    let watched: Vec<&str> = watched.split('"').next().unwrap().split(' ').collect();
+    let crates = crates_the_phone_app_is_made_of();
+    assert!(crates.contains("plugins") && crates.contains("caldav"));
+    for name in crates {
+        let path = format!("crates/{name}");
+        assert!(watched.contains(&path.as_str()), "{path}");
+    }
+    for name in ["mobile.yml", "ios.yml"] {
+        let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
+        let (_, paths) = workflow.split_once("    paths:\n").unwrap();
+        let paths: Vec<&str> = paths
+            .lines()
+            .map_while(|line| line.strip_prefix("      - "))
+            .map(|path| path.trim_end_matches("/**"))
+            .collect();
+        let own = format!(".github/workflows/{name}");
+        assert_eq!(paths, [watched.clone(), vec![own.as_str()]].concat());
+    }
+}
+
 #[test]
 fn landing_replaces_the_stack_with_one_under_a_new_name() {
     let stack = Stack::new();

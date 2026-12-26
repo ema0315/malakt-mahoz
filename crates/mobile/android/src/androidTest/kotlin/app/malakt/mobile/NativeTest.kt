@@ -1955,7 +1955,7 @@ open class NativeTest : Screens() {
     }
 
     @Test fun theListOfServicesFillsAfterItsFirstRows() {
-        val rows = List(20) { json("id" to "$it") }
+        val rows = List(20) { json("id" to "${"q7xk2mvp9rtc4wzn8hbd"[it]}${"m3vd8wpa5kfj7ytg2sxe"[it]}4z${"t4hz9wk2nc6rb8qv3jfp"[it]}") }
         val families = listOf(Family("q7xk2m", rows.take(9), false), Family("v4tn8c", rows.drop(9), true))
         assertEquals(rows.take(16), Family.front(families, 16).flatMap { it.rows })
         assertEquals(listOf("q7xk2m"), Family.front(families, 9).map { it.name })
@@ -1964,6 +1964,21 @@ open class NativeTest : Screens() {
         on { openChat(bot) }
         tap("service")
         for (row in services()) await("service:${row.text("id")}")
+    }
+
+    @Test fun theChosenLanguageIsKept() {
+        val before = Words.chosen
+        for (code in listOf("ja", "", "en")) {
+            on {
+                Words.choose(app, code)
+                Words.load(app)
+            }
+            assertEquals(code, Words.chosen)
+        }
+        on { settings("AiModel") }
+        await("setting:AiService")
+        assertEquals("en", Words.chosen)
+        on { Words.choose(app, before) }
     }
 
     @Test fun settingsStartAtTheAskedSection() {

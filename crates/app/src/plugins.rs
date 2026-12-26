@@ -340,6 +340,7 @@ impl MainView {
         let permissions = permit::granted(&plugin, export);
         let rx = start(&plugin, &approved, export, &input)?;
         let (answer, answered) = async_channel::bounded(1);
+        let told = malakt_words::held();
         cx.spawn(async move |this, cx| {
             let mut done = None;
             loop {
@@ -368,8 +369,11 @@ impl MainView {
                     }
                 }
             }
-            let result = done
-                .unwrap_or_else(|| Err(malakt_words::tell(malakt_plugins::run::STOPPED).into()));
+            let result = done.unwrap_or_else(|| {
+                Err(told
+                    .run(|| malakt_words::tell(malakt_plugins::run::STOPPED))
+                    .into())
+            });
             let _ = answer.send(result).await;
         })
         .detach();
@@ -440,11 +444,13 @@ impl MainView {
         let ran = self.launch_plugin(plugin_id, malakt_plugins::EXPORT, input, cx)?;
         let (answer, answered) = async_channel::bounded(1);
         let title = command.title.clone();
+        let told = malakt_words::held();
         cx.spawn(async move |this, cx| {
-            let result = match ran.recv().await {
+            let ran = ran.recv().await;
+            let result = told.run(|| match ran {
                 Ok(result) => result.and_then(|text| malakt_plugins::run::outcome(&text)),
                 Err(_) => Err(malakt_words::tell(malakt_plugins::run::STOPPED).into()),
-            };
+            });
             let shown = this.update(cx, |this, cx| {
                 match &result {
                     Ok(outcome) => {

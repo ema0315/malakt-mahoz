@@ -125,6 +125,7 @@ const GIVEN_BY_THE_OS_OF_THE_PHONE: &[&str] = &[
     "100% に戻す",
     "ウィンドウに収める",
     "ファイル名",
+    "v{} に更新して再起動",
 ];
 
 const TOLD_BY_HOVERING_ON_THE_PC: &[&str] = &[
@@ -177,6 +178,11 @@ const SAID_IN_OTHER_WORDS_ON_THE_PHONE: &[(&str, &str)] = &[
     ("ラベルを追加して Enter", "ラベルを追加"),
     ("解除", "絞り込みを解除"),
     ("この PC にありません", "この端末にありません"),
+    ("{}の日付", "日付"),
+    ("{}の時刻（任意）", "時刻（任意）"),
+    ("{}を変更", "日付"),
+    ("所要時間の基準: {}", "所要時間の基準"),
+    ("{}の右クリックに「{}」", "{}のメニューに「{}」"),
 ];
 
 const STILL_MISSING_ON_THE_PHONE: &[&str] = &[];
@@ -259,7 +265,17 @@ fn said(dir: &str, kind: &str) -> Vec<(String, String)> {
 
 fn words(parts: &[(&str, &str)]) -> BTreeSet<String> {
     let all = parts.iter().flat_map(|(dir, kind)| said(dir, kind));
-    all.map(|(text, _)| text).collect()
+    all.map(|(text, _)| with_unnamed_blanks(&text)).collect()
+}
+
+fn with_unnamed_blanks(text: &str) -> String {
+    let mut parts = text.split('{');
+    let mut made = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        made += "{}";
+        made += part.split_once('}').map_or(part, |(_, rest)| rest);
+    }
+    made
 }
 
 fn phones() -> [(&'static str, BTreeSet<String>); 2] {
@@ -278,8 +294,8 @@ fn phones() -> [(&'static str, BTreeSet<String>); 2] {
 fn desktop() -> BTreeSet<String> {
     let control = |call: &str| CONTROLS.contains(&call) || call.ends_with("::Tooltip::new");
     let all = said("app/src", "rs").into_iter();
-    all.filter(|(text, call)| control(call) && !text.contains('{'))
-        .map(|(text, _)| text)
+    all.filter(|(text, call)| control(call))
+        .map(|(text, _)| with_unnamed_blanks(&text))
         .collect()
 }
 
@@ -299,6 +315,15 @@ fn a_label_is_read_with_the_control_it_is_on() {
             ("名前", "x::Tooltip::new")
         ]
     );
+}
+
+#[test]
+fn a_label_with_a_value_is_the_same_whatever_the_value_is_called() {
+    assert_eq!(
+        with_unnamed_blanks("ラベル「{label}」を外す"),
+        "ラベル「{}」を外す"
+    );
+    assert_eq!(with_unnamed_blanks("{a}（{b}）"), "{}（{}）");
 }
 
 #[test]

@@ -912,7 +912,7 @@ private struct UpdateSetting: View {
 
     var body: some View {
         HStack(spacing: s(1)) {
-            Quiet(m.base.obj("jobs").text("version"), lines: 1).accessibilityIdentifier("app-version")
+            Quiet(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "", lines: 1).accessibilityIdentifier("app-version")
             OnOff(m.base.obj("jobs").flag("refresh"), tip: row.text("name"), tag: "switch:\(row.selfID)") { on in
                 m.run {
                     _ = try await m.send(native("job", ["command": "release_auto", "values": ["enabled": String(on)] as Record]))

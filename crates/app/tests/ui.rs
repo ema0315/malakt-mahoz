@@ -21478,6 +21478,29 @@ file = "y9fz3wqd.wav"
 }
 
 #[gpui_kit::test]
+fn a_hint_that_is_replaced_later_is_told_in_the_shown_language(cx: &mut TestAppContext) {
+    use malakt_mahoz::language::{hint_line, retell};
+    use malakt_words::{within, Lang};
+    start(cx);
+    let (window, view) = open(cx, win(1600., 900.));
+    let input = cx.update(|cx| view.read(cx).inputs.customize_search.clone());
+    let shown = |cx: &mut TestAppContext| {
+        cx.update(|cx| input.read(cx).presentation().placeholder().to_string())
+    };
+    within(Lang::En, || {
+        ui(cx, window, |window, cx| {
+            hint_line(&input, "任意", window, cx)
+        });
+        assert_eq!(shown(cx), "Optional");
+    });
+    ui(cx, window, |_, cx| retell(cx));
+    assert_eq!(shown(cx), "任意");
+    ui(cx, window, |window, cx| hint_line(&input, "", window, cx));
+    ui(cx, window, |_, cx| retell(cx));
+    assert_eq!(shown(cx), "");
+}
+
+#[gpui_kit::test]
 fn the_language_is_picked_in_settings_and_the_hints_follow(cx: &mut TestAppContext) {
     use malakt_words::{within, Lang};
     start(cx);

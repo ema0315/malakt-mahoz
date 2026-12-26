@@ -2655,18 +2655,14 @@ impl MainView {
         self.pending_anchor = None;
         self.previewing.remove(&Compose::Comment);
         self.reveal_composer.set(true);
-        self.inputs.comment.update(cx, |s, cx| {
-            s.set_placeholder(malakt_words::tell(REPORT_HINT), window, cx);
-            s.focus(window, cx);
-        });
+        crate::language::hint_area(&self.inputs.comment, REPORT_HINT, window, cx);
+        self.inputs.comment.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
 
     fn leave_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.comment_mode = CommentMode::New;
-        self.inputs.comment.update(cx, |s, cx| {
-            s.set_placeholder(say!("コメントを追加"), window, cx)
-        });
+        crate::language::hint_area(&self.inputs.comment, mark!("コメントを追加"), window, cx);
         cx.notify();
     }
 

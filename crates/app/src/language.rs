@@ -53,6 +53,35 @@ macro_rules! follow_new {
     };
 }
 
+macro_rules! hint_input {
+    ($name:ident, $state:ty, $kind:ident) => {
+        pub fn $name(
+            input: &Entity<$state>,
+            ja: impl Into<SharedString>,
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            let ja = ja.into();
+            let shown = SharedString::from(tell(&ja).to_owned());
+            input.update(cx, |state, cx| {
+                state.set_placeholder(shown.clone(), window, cx)
+            });
+            let own = input.downgrade();
+            let hints = &mut cx.global_mut::<Hints>().all;
+            hints.retain(|hint| !matches!(&hint.input, Input::$kind(one) if *one == own));
+            hints.push(Hint {
+                ja,
+                shown,
+                window: window.window_handle(),
+                input: Input::$kind(own),
+            });
+        }
+    };
+}
+
+hint_input!(hint_line, InputState, Line);
+hint_input!(hint_area, TextareaState, Area);
+
 pub fn init(cx: &mut App) {
     let saved = chosen(cx);
     cx.set_global(Hints {

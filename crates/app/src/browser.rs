@@ -5681,8 +5681,9 @@ pub async fn read_page(
         waited += READER_STEP;
     };
     let (tx, rx) = async_channel::bounded(1);
+    let told = malakt_words::held();
     engine.read(Box::new(move |raw: String| {
-        let _ = tx.try_send(page_text(id, &raw, loading, max));
+        let _ = tx.try_send(told.run(|| page_text(id, &raw, loading, max)));
     }))?;
     Ok(rx)
 }
