@@ -343,8 +343,12 @@ final class Presses: NSObject, UIGestureRecognizerDelegate {
         center.addObserver(self, selector: #selector(hidden), name: UIResponder.keyboardWillHideNotification, object: nil)
     }
 
-    @objc private func shown() { Presses.away = false }
-    @objc private func hidden() { Presses.away = true }
+    @MainActor @objc private func shown() {
+        Keyboard.came()
+        if !Keyboard.warming { Presses.away = false }
+    }
+
+    @MainActor @objc private func hidden() { if !Keyboard.warming { Presses.away = true } }
 
     @MainActor static func open(_ view: UIView) {
         if !view.isFirstResponder { view.becomeFirstResponder() }
@@ -365,6 +369,40 @@ final class Presses: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ first: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
+@MainActor enum Keyboard {
+    private(set) static var ready = false
+    private(set) static var warming = false
+    private static var touched: CFTimeInterval = 0
+    private static var waiting: Task<Void, Never>?
+
+    static func came() { ready = true }
+    static func touch() { touched = CACurrentMediaTime() }
+
+    static func warm(_ window: UIWindow, _ calm: @escaping @MainActor () -> Bool) {
+        guard !ready, waiting == nil, !UIAccessibility.isVoiceOverRunning else { return }
+        touch()
+        waiting = Task { [weak window] in
+            defer { waiting = nil }
+            while !ready {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let window, UIApplication.shared.applicationState == .active else { return }
+                if CACurrentMediaTime() - touched >= 1, calm(), UIResponder.writing == nil, window.rootViewController?.presentedViewController == nil { open(window) }
+            }
+        }
+    }
+
+    private static func open(_ window: UIWindow) {
+        warming = true
+        let field = UITextField()
+        window.addSubview(field)
+        field.becomeFirstResponder()
+        field.resignFirstResponder()
+        field.removeFromSuperview()
+        ready = true
+        DispatchQueue.main.async { warming = false }
+    }
 }
 
 final class FocusField: UITextField {

@@ -534,6 +534,7 @@ struct Dock: View {
     }
 
     private func type(_ on: Bool, _ note: Notification) {
+        guard !Keyboard.warming else { return }
         let time = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         withAnimation(Look.still ? nil : .easeOut(duration: time)) { typing = on }
         if on { settle(time + 0.4) }

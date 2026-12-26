@@ -1007,6 +1007,12 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         change(key ?: UUID.randomUUID().toString(), if (key == null) tr("デフォルト") else profiles.text(key))
     }
 
+    fun addProfile(name: String) {
+        if (adding) return
+        adding = true
+        run { try { change(UUID.randomUUID().toString(), name) } finally { adding = false } }
+    }
+
     fun addProfile() {
         val names = profiles.keys().asSequence().map { profiles.text(it) }.toSet()
         val name = generateSequence(1) { it + 1 }.map { if (it == 1) tr("新しいプロファイル") else tr("新しいプロファイル {n}", "n" to it) }.first { it !in names }
@@ -1015,12 +1021,15 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     fun selectProfile(key: String, name: String = profiles.text(key)) = run { change(key, name) }
 
+    private var adding = false
+
     suspend fun change(key: String, name: String, proven: Boolean = false) {
         if (proven && mirrors(key)) reach(key)
         layers.blur()
         if (proven || !mirrors(key)) call(screen("base"), key)
         val look = runCatching { call(screen("look"), key) }.getOrNull()
         look?.let { prepareBackdrop(getApplication(), it) }
+        val words = Words.heard(getApplication(), key)
         keep()
         nameProfile(key, name)
         prefs.edit().putString("current", key).apply()
@@ -1034,7 +1043,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         following?.cancel()
         far = JSONObject()
         profile = key
-        Words.load(getApplication())
+        Words.take(words)
         Look.path = path
         Art.expire()
         lockEnabled = prefs.getBoolean("lock.$key", false)

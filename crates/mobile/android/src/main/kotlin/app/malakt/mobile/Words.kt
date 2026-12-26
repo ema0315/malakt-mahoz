@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 object Words {
@@ -19,15 +21,26 @@ object Words {
 
     private fun kept(context: Context) = context.getSharedPreferences("profiles", 0)
 
-    fun load(context: Context? = null) {
-        chosen = context?.let(::kept)?.getString(KEY, "").orEmpty()
+    class Heard(val chosen: String, val languages: List<JSONObject>, val english: Map<String, String>)
+
+    fun load(context: Context? = null) = take(ask(context, context?.let(::kept)?.getString("current", "data").orEmpty()))
+
+    suspend fun heard(context: Context, profile: String) = withContext(Dispatchers.IO) { ask(context, profile) }
+
+    private fun ask(context: Context?, profile: String): Heard {
+        val chosen = context?.let(::kept)?.getString(KEY, "").orEmpty()
         val asked = json("speak" to Locale.getDefault().toLanguageTag())
         if (chosen.isNotEmpty()) asked.put("chosen", chosen)
-        if (context != null) asked.put("profile", File(context.filesDir, "${kept(context).getString("current", "data")}.sqlite3").absolutePath)
+        if (context != null) asked.put("profile", File(context.filesDir, "$profile.sqlite3").absolutePath)
         val said = JSONObject(Main.call("", asked.toString()))
-        languages = said.rows("languages")
         val words = said.optJSONObject("words") ?: JSONObject()
-        english = words.keys().asSequence().associateWith { words.getString(it) }
+        return Heard(chosen, said.rows("languages"), words.keys().asSequence().associateWith { words.getString(it) })
+    }
+
+    fun take(heard: Heard) {
+        chosen = heard.chosen
+        languages = heard.languages
+        english = heard.english
     }
 
     fun choose(context: Context, code: String) {
