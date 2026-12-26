@@ -646,7 +646,7 @@ private let turnLimit = 120
             ("undo by the key", { [self] in try await undoStatus { m.shortcut("元に戻す") } }), ("rows upside down", rowsTurned), ("pick every row", pickAll), ("redo", redo),
             ("notice page", noticePage), ("notice row", noticeRow), ("pressed notification", noticePressed), ("notification behind the lock", noticeLocked),
             ("timer", { [self] in try await clockPage("timer", "running") }), ("pomodoro", { [self] in try await clockPage("pomodoro", "active") }), ("worked time", clockTip), ("clock sounds", clockSounds), ("music that is not there", musicAbsent),
-            ("settings pages", settingsPages), ("settings scroll", settingsScroll), ("settings search", settingsSearch),
+            ("settings pages", settingsPages), ("settings scroll", settingsScroll), ("settings under the finger", settingsUnderFinger), ("settings search", settingsSearch),
             ("saved theme", themeSaved), ("scene", scenePage), ("text zoom", textZoom),
             ("smaller text", { [self] in try await zoomStep("縮小", "110") }), ("fonts", fonts), ("larger text", { [self] in try await zoomStep("拡大", "125") }),
             ("key name", keyName), ("key issued once", keyOnce), ("key name put back", keyNamePutBack), ("key hours", keyHours), ("key expiry", keyExpiry), ("key days", keyDays), ("key revoked", keyRevoked), ("keyless rule", keylessRule),
@@ -1328,6 +1328,27 @@ private let turnLimit = 120
         }
         check(button("page-nav:General")?.accessibilityTraits == .selected, "next page of the settings while scrolling")
         check(Drawn.counts["settings"] == nil, "all settings drawn again while scrolling: \(Drawn.counts)")
+    }
+
+    private func settingsUnderFinger() async throws {
+        for section in ["", "Appearance"] {
+            if section.isEmpty { await tap("設定") } else { m.settings(section) }
+            await wait("settings shown") { m.layers.stack.last?.shown == true && button("dialog-close") != nil }
+            await settle(1)
+            for place in [CGPoint(x: 0.5, y: 0.7), CGPoint(x: 0.6, y: 0.45)] {
+                var over = window.hitTest(CGPoint(x: window.bounds.width * place.x, y: window.bounds.height * place.y), with: nil)
+                var chain: [String] = []
+                var scrolls = false
+                while let next = over {
+                    chain.append("\(type(of: next)) \(next.accessibilityIdentifier ?? "")")
+                    if let page = next as? UIScrollView, page.panGestureRecognizer.isEnabled, page.isScrollEnabled { scrolls = true }
+                    over = next.superview
+                }
+                check(scrolls, "settings reached by the finger at \(place): \(chain.prefix(8))")
+            }
+            m.layers.back()
+            await wait("settings closed") { m.layers.stack.isEmpty }
+        }
     }
 
     private func settingsSearch() async throws {
