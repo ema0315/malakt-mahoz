@@ -47,8 +47,6 @@ import androidx.webkit.WebViewFeature
 import java.net.URL
 import java.util.WeakHashMap
 import javax.net.ssl.HttpsURLConnection
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 val HEARS by lazy { listOf(WebViewFeature.WEB_MESSAGE_LISTENER, WebViewFeature.DOCUMENT_START_SCRIPT).all(WebViewFeature::isFeatureSupported) }
@@ -229,7 +227,7 @@ class Browsing(app: Context) {
         val profile = m.profile
         val id = m.fetched.run(profile, "start", "url" to url, "name" to URLUtil.guessFileName(url, null, null))
         try {
-            return withContext(Dispatchers.IO) {
+            return offMain {
                 val link = URL(url).openConnection() as HttpsURLConnection
                 try {
                     link.instanceFollowRedirects = false

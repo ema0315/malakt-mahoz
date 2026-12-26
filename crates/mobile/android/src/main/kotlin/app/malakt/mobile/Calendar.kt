@@ -28,9 +28,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -203,7 +201,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
 
     private suspend fun look() {
         places = m.send(native("agenda_places"), profile).rows("places")
-        calendars = withContext(Dispatchers.IO) { calendars(resolver) }
+        calendars = offMain { calendars(resolver) }
     }
 
     fun start() = run { look() }
@@ -240,7 +238,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
         m.say(listOfNotNull(tr("追加 {n} 件", "n" to added).takeIf { added > 0 }, tr("更新 {n} 件", "n" to updated).takeIf { updated > 0 }).joinToString(" · ").ifEmpty { tr("変更なし") })
     }
 
-    private suspend fun sync(pair: CalendarPair, calendar: Shelf): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun sync(pair: CalendarPair, calendar: Shelf): JSONObject = offMain {
         val known = ties(pair.calendar)
         val found = events(resolver, pair.calendar, known.keys)
         val elsewhere = pairs.filter { it.calendar != pair.calendar }.flatMap { other ->
