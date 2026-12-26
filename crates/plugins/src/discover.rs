@@ -214,9 +214,9 @@ fn decoded(name: &str, text: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| say!("{name} の base64 を読めませんでした: {e}", name, e))
 }
 
-pub fn read_with(
-    get: &dyn Fn(&str, Option<u64>) -> Result<Vec<u8>, String>,
-) -> Result<Whole, String> {
+type Get<'a> = &'a dyn Fn(&str, Option<u64>) -> Result<Vec<u8>, String>;
+
+pub fn read_with(get: Get) -> Result<Whole, String> {
     let text = get(manifest::FILE, None)?;
     let source = std::str::from_utf8(&text)
         .map_err(|_| say!("{name} が UTF-8 ではありません", name = manifest::FILE))?;

@@ -99,7 +99,7 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
         if (at < 0) return@LaunchedEffect
         scroll.scrollToItem(at)
         withTimeoutOrNull(SETTLE) {
-            snapshotFlow { dragged to (scroll.firstVisibleItemIndex != at && scroll.canScrollForward) }.takeWhile { !it.first }.collect { if (it.second) withContext(Dispatchers.Main.immediate) { scroll.scrollToItem(at) } }
+            snapshotFlow { dragged to (scroll.firstVisibleItemIndex != at && scroll.canScrollForward) }.takeWhile { !it.first }.collect { if (it.second) withContext(Dispatchers.Main) { scroll.scrollToItem(at) } }
         }
         aimed = ""
     }

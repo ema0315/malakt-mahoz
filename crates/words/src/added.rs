@@ -151,7 +151,7 @@ fn fits_the_blanks(ja: &str, en: &str, told: &str) -> bool {
         return false;
     };
     let known = |name: &&str| ja.0.contains(name) || ja.1.contains(name);
-    told.0.iter().chain(&told.1).all(|name| known(&name))
+    told.0.iter().chain(&told.1).all(known)
         && ja.0.intersection(&en.0).all(|name| told.0.contains(name))
         && ja
             .0
