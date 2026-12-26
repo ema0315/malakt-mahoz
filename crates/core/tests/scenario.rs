@@ -932,3 +932,137 @@ fn a_person_in_two_workspaces_keeps_both_after_a_round_trip_and_leaving_one_keep
         [guest.id.clone()]
     );
 }
+
+#[test]
+fn a_repeating_task_keeps_the_comments_of_its_round_and_the_next_round_starts_without_them() {
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "名前はまだ無い").unwrap();
+    let me = s.create_person("自分", true).unwrap();
+    let mut first = draft("とんと見当がつかぬ");
+    first.due = Some("2026-12-20".into());
+    let round = s.create_task(Some(&ws.id), &first).unwrap();
+    s.add_comment(&round.id, Some(&me.id), "薄暗いじめじめした所")
+        .unwrap();
+    let weekly = malakt_core::repeat::Rule::weekly("2026-12-20");
+    s.set_repeat(&round.id, Some(&weekly), "2026-11-27 12:00")
+        .unwrap();
+
+    let made = s.sweep_repeats("2026-12-27 00:00").unwrap();
+    assert_eq!(made.len(), 1);
+    assert_eq!(s.task(&made[0]).unwrap().due.as_deref(), Some("2026-12-27"));
+    assert_eq!(s.comments(&round.id).unwrap().len(), 1);
+    assert!(s.comments(&made[0]).unwrap().is_empty());
+}
+
+#[test]
+fn work_time_stays_with_its_task_through_a_move_a_delete_undo_and_an_archive() {
+    use malakt_core::pomodoro::Op;
+    let mut s = Store::open_in_memory().unwrap();
+    let home = s.create_workspace(None, "吾輩は猫である").unwrap();
+    let away = s.create_workspace(None, "名前はまだ無い").unwrap();
+    let first = s
+        .create_task(Some(&home.id), &draft("どこで生れたか"))
+        .unwrap();
+    let second = s
+        .create_task(Some(&home.id), &draft("とんと見当がつかぬ"))
+        .unwrap();
+    let minute: i64 = 60_000;
+
+    s.pomodoro(
+        Op::Start {
+            task: Some(Some(first.id.clone())),
+        },
+        0,
+    )
+    .unwrap();
+    s.pomodoro_now(25 * minute).unwrap();
+    s.pomodoro(Op::Skip, 30 * minute).unwrap();
+    s.pomodoro(
+        Op::Start {
+            task: Some(Some(second.id.clone())),
+        },
+        30 * minute,
+    )
+    .unwrap();
+    s.pomodoro(Op::Stop, 33 * minute).unwrap();
+
+    assert_eq!(s.work_total(&first.id).unwrap(), (1, 25 * 60));
+    assert_eq!(s.work_total(&second.id).unwrap(), (1, 3 * 60));
+
+    s.move_task(&first.id, Some(&away.id)).unwrap();
+    assert_eq!(s.work_total(&first.id).unwrap(), (1, 25 * 60));
+
+    s.undo_mark().unwrap();
+    s.delete_task(&first.id).unwrap();
+    s.undo_mark().unwrap();
+    assert_eq!(s.work_total(&first.id).unwrap(), (0, 0));
+    assert!(s.undo().unwrap());
+    assert_eq!(s.work_total(&first.id).unwrap(), (1, 25 * 60));
+
+    let mut zip = Cursor::new(Vec::new());
+    archive::export(&s, &mut zip).unwrap();
+    let mut b = Store::open_in_memory().unwrap();
+    zip.set_position(0);
+    archive::import(&mut b, &mut zip).unwrap();
+    assert_eq!(b.work_total(&first.id).unwrap(), (1, 25 * 60));
+    assert_eq!(b.work_total(&second.id).unwrap(), (1, 3 * 60));
+}
+
+#[test]
+fn due_alerts_are_read_per_task_and_postponed_tasks_alert_again_only_once_moved() {
+    use chrono::TimeZone;
+    use malakt_core::bulk::BulkOp;
+    use malakt_core::notice::NoticeKind;
+    let at = |text: &str| -> i64 {
+        let t = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap();
+        chrono::Local
+            .from_local_datetime(&t)
+            .earliest()
+            .unwrap()
+            .timestamp()
+    };
+    let mut s = Store::open_in_memory().unwrap();
+    let me = s.create_person("自分", true).unwrap();
+    let due_today = |s: &mut Store, title: &str| {
+        let mut d = draft(title);
+        d.due = Some("2026-12-24".into());
+        d.assignee_ids = vec![me.id.clone()];
+        s.create_task(None, &d).unwrap()
+    };
+    let done = due_today(&mut s, "どこで生れたか");
+    let first = due_today(&mut s, "とんと見当がつかぬ");
+    let second = due_today(&mut s, "薄暗いじめじめした所");
+
+    assert_eq!(s.sweep_due_alerts(at("2026-12-24 09:00")).unwrap().made, 3);
+    assert_eq!(s.unread_notice_count().unwrap(), 3);
+
+    assert_eq!(s.mark_task_notices_read(&first.id).unwrap(), 1);
+    assert_eq!(s.unread_notice_count().unwrap(), 2);
+    assert_eq!(s.mark_task_notices_read(&done.id).unwrap(), 1);
+    assert_eq!(s.mark_task_notices_read(&second.id).unwrap(), 1);
+    assert_eq!(s.unread_notice_count().unwrap(), 0);
+
+    s.set_task_status(&done.id, Status::Completed).unwrap();
+    s.bulk_apply(
+        &[first.id.clone(), second.id.clone()],
+        &BulkOp::Due(Some("2026-12-25".into())),
+    )
+    .unwrap();
+
+    assert_eq!(s.sweep_due_alerts(at("2026-12-24 18:00")).unwrap().made, 0);
+    assert_eq!(s.unread_notice_count().unwrap(), 0);
+
+    assert_eq!(s.sweep_due_alerts(at("2026-12-25 09:00")).unwrap().made, 2);
+    assert_eq!(s.unread_notice_count().unwrap(), 2);
+    let mut unread: Vec<String> = s
+        .notices(20)
+        .unwrap()
+        .into_iter()
+        .filter(|n| n.is_unread() && n.kind == NoticeKind::Due)
+        .filter_map(|n| n.task_id)
+        .collect();
+    unread.sort();
+    let mut expected = vec![first.id.clone(), second.id.clone()];
+    expected.sort();
+    assert_eq!(unread, expected);
+}
