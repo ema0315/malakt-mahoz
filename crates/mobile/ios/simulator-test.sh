@@ -150,7 +150,7 @@ until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$
 done
 test -n "$whole"
 grep -Fx "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"
-for screen in home menu list detail detail-2 comments status date notices stats history chat chats checked bot artifacts artifact terminal browser \
+for screen in home menu list detail detail-2 comments status date notices stats history chat chats run-failed runs bot artifacts artifact terminal browser \
     timer pomodoro sync scene tabs lock home-dark detail-dark chat-dark settings-appearance-dark \
     pc-joining pc-code settings-pcs pc-places pc-typing pc-terminal pc-needs-lock pc-ask pc-steps \
     settings-{appearance,general,tasks,workspaces,ai,notices,people,sync,security,keys,plugins}; do
