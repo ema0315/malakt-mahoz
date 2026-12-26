@@ -30,7 +30,7 @@
 色相	Hue
 彩度	Saturation
 明るさ	Brightness
-{done} / {all} 回　{worked}	{done} of {all} sessions, {worked}
+{done} / {all} 回　{worked}	Sessions: {done} of {all}, {worked}
 {n} 分	{n} min
 {n} 回	{n} {n|time|times}
 （一時停止中）	 (paused)
