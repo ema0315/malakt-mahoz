@@ -2729,3 +2729,326 @@ fn a_title_changed_on_both_devices_asks_and_keeps_the_chosen_side() {
     review.apply(&mut pc, &[false]).unwrap();
     assert_eq!(pc.task(&t.id).unwrap().title, "c4lr9gux");
 }
+
+#[test]
+fn a_deleted_assignee_comes_back_with_its_role_and_done_mark_on_undo_and_leaves_again_on_redo() {
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "u4dr").unwrap();
+    let me = s.create_person("m2ct", true).unwrap();
+    let guest = s.create_person("v9lg", false).unwrap();
+    let mut d = draft("c6hb");
+    d.assignee_ids = vec![me.id.clone(), guest.id.clone()];
+    let task = s.create_task(Some(&ws.id), &d).unwrap();
+    s.set_assignee_roles(
+        &task.id,
+        &me.id,
+        malakt_core::model::Roles::of(&[malakt_core::model::Role::R, malakt_core::model::Role::A]),
+    )
+    .unwrap();
+    let guest_roles =
+        malakt_core::model::Roles::of(&[malakt_core::model::Role::R, malakt_core::model::Role::C]);
+    s.set_assignee_roles(&task.id, &guest.id, guest_roles)
+        .unwrap();
+    s.set_assignee_done(&task.id, &guest.id, true).unwrap();
+    s.set_task_status(&task.id, Status::InProcess).unwrap();
+    s.undo_mark().unwrap();
+
+    s.delete_person(&guest.id).unwrap();
+    let left = s.task(&task.id).unwrap();
+    assert_eq!(left.assignee_ids, [me.id.clone()]);
+    assert_eq!(left.done_count(), (0, 1));
+
+    assert!(s.undo().unwrap());
+    let back = s.task(&task.id).unwrap();
+    assert_eq!(back.assignee_ids.len(), 2);
+    assert_eq!(back.roles_of(&guest.id), Some(guest_roles));
+    assert!(back.is_done_by(&guest.id));
+    assert!(!back.is_done_by(&me.id));
+    assert_eq!(back.done_count(), (1, 2));
+    assert_eq!(
+        back.roles_of(&me.id),
+        Some(malakt_core::model::Roles::of(&[
+            malakt_core::model::Role::R,
+            malakt_core::model::Role::A,
+        ]))
+    );
+
+    assert!(s.redo().unwrap());
+    let again = s.task(&task.id).unwrap();
+    assert_eq!(again.assignee_ids, [me.id.clone()]);
+    assert_eq!(again.done_count(), (0, 1));
+
+    assert!(s.undo().unwrap());
+    let restored = s.task(&task.id).unwrap();
+    assert_eq!(restored.roles_of(&guest.id), Some(guest_roles));
+    assert!(restored.is_done_by(&guest.id));
+    assert_eq!(restored.done_count(), (1, 2));
+    assert_eq!(restored.status, Status::InProcess);
+}
+
+#[test]
+fn a_rename_after_a_manual_reorder_is_undone_alone_and_the_order_stays() {
+    use malakt_core::view::{apply, ListQuery, Sort};
+
+    let mut s = Store::open_in_memory().unwrap();
+    let w = s.create_workspace(None, "p3yb").unwrap();
+    let a = add_due(&mut s, &w.id, "吾輩は猫である", "2099-03-10");
+    let b = add_due(&mut s, &w.id, "名前はまだ無い", "2099-01-05");
+    let c = add_due(&mut s, &w.id, "どこで生れたか", "2099-02-01");
+    s.undo_mark().unwrap();
+
+    let manual = |s: &Store| -> Vec<String> {
+        let tasks = s.tasks(&w.id, &TaskFilter::default()).unwrap();
+        let query = ListQuery {
+            sort: Sort::Manual,
+            ..Default::default()
+        };
+        apply(&tasks, &query, None)
+            .into_iter()
+            .map(|i| tasks[i].title.clone())
+            .collect()
+    };
+    assert_eq!(
+        manual(&s),
+        ["吾輩は猫である", "名前はまだ無い", "どこで生れたか"]
+    );
+
+    s.set_task_order(&[c.id.clone(), a.id.clone(), b.id.clone()])
+        .unwrap();
+    assert_eq!(
+        manual(&s),
+        ["どこで生れたか", "吾輩は猫である", "名前はまだ無い"]
+    );
+    s.undo_mark().unwrap();
+
+    let mut renamed = TaskDraft::from(&s.task(&a.id).unwrap());
+    renamed.title = "煮て食うという話である".into();
+    s.update_task(&a.id, &renamed).unwrap();
+    assert_eq!(
+        manual(&s),
+        ["どこで生れたか", "煮て食うという話である", "名前はまだ無い"]
+    );
+
+    assert!(s.undo().unwrap());
+    assert_eq!(s.task(&a.id).unwrap().title, "吾輩は猫である");
+    assert_eq!(
+        manual(&s),
+        ["どこで生れたか", "吾輩は猫である", "名前はまだ無い"]
+    );
+
+    assert!(s.undo().unwrap());
+    assert_eq!(
+        manual(&s),
+        ["吾輩は猫である", "名前はまだ無い", "どこで生れたか"]
+    );
+}
+
+#[test]
+fn attachments_of_a_deleted_task_read_back_from_another_store_after_undo_and_the_usage_returns() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("d7wr4kqs.db");
+    let mut app = Store::open(&path).unwrap();
+    let ws = app.create_workspace(None, "吾輩は猫である").unwrap();
+    let task = app
+        .create_task(Some(&ws.id), &draft("どこで生れたかとんと見当がつかぬ"))
+        .unwrap();
+    app.add_attachment(
+        &task.id,
+        None,
+        "t5lb8ncx.txt",
+        "薄暗いじめじめした所".as_bytes(),
+    )
+    .unwrap();
+    app.add_attachment(
+        &task.id,
+        None,
+        "j2pz6vsa.txt",
+        "ニャーニャー泣いていた".as_bytes(),
+    )
+    .unwrap();
+    app.undo_mark().unwrap();
+    let before = app.usage().unwrap().attachment_bytes;
+    assert!(before > 0);
+    let ids: Vec<String> = app
+        .attachments(&task.id)
+        .unwrap()
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+
+    app.delete_task(&task.id).unwrap();
+    let other = Store::open(&path).unwrap();
+    assert!(other.all_tasks().unwrap().is_empty());
+    assert_eq!(other.usage().unwrap().attachment_bytes, 0);
+
+    assert!(app.undo().unwrap());
+    assert_eq!(other.all_tasks().unwrap().len(), 1);
+    let back = other.attachments(&task.id).unwrap();
+    assert_eq!(back.len(), 2);
+    assert_eq!(
+        other.attachment_data(&ids[0]).unwrap(),
+        "薄暗いじめじめした所".as_bytes()
+    );
+    assert_eq!(
+        other.attachment_data(&ids[1]).unwrap(),
+        "ニャーニャー泣いていた".as_bytes()
+    );
+    assert_eq!(other.usage().unwrap().attachment_bytes, before);
+    assert_eq!(app.usage().unwrap().attachment_bytes, before);
+}
+
+#[test]
+fn a_version_another_store_writes_survives_an_undo_of_this_store_and_the_numbers_go_on() {
+    use malakt_core::artifact::{Kind, Patch};
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("y4hc1brn.db");
+    let mut app = Store::open(&path).unwrap();
+    let ws = app.create_workspace(None, "吾輩は猫である").unwrap();
+    let task = app
+        .create_task(Some(&ws.id), &draft("名前はまだ無い"))
+        .unwrap();
+    let made = app
+        .create_artifact(Some(&task.id), "どこで生れたか", Kind::Markdown, "a\n")
+        .unwrap();
+    for body in ["a\nb\n", "a\nb\nc\n"] {
+        app.update_artifact(
+            &made.id,
+            &Patch {
+                body: Some(body.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    app.undo_mark().unwrap();
+    assert_eq!(app.artifact_versions(&made.id).unwrap().len(), 3);
+
+    let mut other = Store::open(&path).unwrap();
+    other
+        .update_artifact(
+            &made.id,
+            &Patch {
+                body: Some("a\nb\nc\nd\n".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let fourth = other.artifact_versions(&made.id).unwrap();
+    assert_eq!(fourth.len(), 4);
+
+    app.update_artifact(
+        &made.id,
+        &Patch {
+            title: Some("煮て食うという話".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(app.undo().unwrap());
+
+    let after = app.artifact_versions(&made.id).unwrap();
+    assert_eq!(
+        after.iter().map(|v| v.n).collect::<Vec<_>>(),
+        [6, 5, 4, 3, 2, 1]
+    );
+    let (fourth_again, _) = app.artifact_version(&made.id, 4).unwrap();
+    assert_eq!(fourth_again.body, "a\nb\nc\nd\n");
+    assert_eq!(after[1].title, "煮て食うという話");
+    assert_eq!(after[0].title, "どこで生れたか");
+    assert_eq!(app.artifact(&made.id).unwrap().title, "どこで生れたか");
+    assert_eq!(other.artifact_versions(&made.id).unwrap(), after);
+}
+
+#[test]
+fn an_import_undone_here_keeps_tasks_another_store_added_while_it_ran() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("n8fg3ztw.db");
+    let mut source = Store::open_in_memory().unwrap();
+    let src_ws = source.create_workspace(None, "名前はまだ無い").unwrap();
+    source
+        .create_task(Some(&src_ws.id), &draft("何でも薄暗い"))
+        .unwrap();
+    source
+        .create_task(Some(&src_ws.id), &draft("じめじめした所"))
+        .unwrap();
+    let mut file = Cursor::new(Vec::new());
+    archive::export(&source, &mut file).unwrap();
+
+    let mut app = Store::open(&path).unwrap();
+    let ws = app.create_workspace(None, "吾輩は猫である").unwrap();
+    app.create_task(Some(&ws.id), &draft("ニャーニャー泣いていた"))
+        .unwrap();
+    app.undo_mark().unwrap();
+
+    let mut other = Store::open(&path).unwrap();
+    other
+        .create_task(Some(&ws.id), &draft("書生という人間"))
+        .unwrap();
+
+    file.set_position(0);
+    archive::import(&mut app, &mut file).unwrap();
+    assert_eq!(app.all_tasks().unwrap().len(), 4);
+
+    other
+        .create_task(Some(&ws.id), &draft("一番獰悪な種族"))
+        .unwrap();
+
+    assert!(app.undo().unwrap());
+    let all = other.all_tasks().unwrap();
+    let mut titles: Vec<String> = all.iter().map(|t| t.title.clone()).collect();
+    titles.sort();
+    assert_eq!(
+        titles,
+        ["ニャーニャー泣いていた", "一番獰悪な種族", "書生という人間",]
+    );
+    assert_eq!(app.all_tasks().unwrap().len(), 3);
+}
+
+#[test]
+fn a_due_notice_read_then_postponed_and_undone_keeps_its_read_state_and_alerts_once_on_the_restored_day(
+) {
+    use chrono::TimeZone;
+    use malakt_core::bulk::BulkOp;
+    use malakt_core::notice::NoticeKind;
+    let at = |text: &str| -> i64 {
+        let t = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap();
+        chrono::Local
+            .from_local_datetime(&t)
+            .earliest()
+            .unwrap()
+            .timestamp()
+    };
+    let mut s = Store::open_in_memory().unwrap();
+    let me = s.create_person("m7kx", true).unwrap();
+    let mut d = draft("名前はまだ無い");
+    d.due = Some("2026-12-24".into());
+    d.assignee_ids = vec![me.id.clone()];
+    let task = s.create_task(None, &d).unwrap();
+    s.undo_mark().unwrap();
+
+    assert_eq!(s.sweep_due_alerts(at("2026-12-24 09:00")).unwrap().made, 1);
+    assert_eq!(s.unread_notice_count().unwrap(), 1);
+    assert_eq!(s.mark_task_notices_read(&task.id).unwrap(), 1);
+    assert_eq!(s.unread_notice_count().unwrap(), 0);
+
+    s.bulk_apply(
+        std::slice::from_ref(&task.id),
+        &BulkOp::Due(Some("2026-12-25".into())),
+    )
+    .unwrap();
+    assert_eq!(s.sweep_due_alerts(at("2026-12-24 18:00")).unwrap().made, 0);
+    assert_eq!(s.unread_notice_count().unwrap(), 0);
+
+    assert!(s.undo().unwrap());
+    assert_eq!(s.task(&task.id).unwrap().due.as_deref(), Some("2026-12-24"));
+    assert_eq!(s.sweep_due_alerts(at("2026-12-24 18:00")).unwrap().made, 0);
+    assert_eq!(s.unread_notice_count().unwrap(), 0);
+    let due_notices = s
+        .notices(20)
+        .unwrap()
+        .into_iter()
+        .filter(|n| n.kind == NoticeKind::Due && n.task_id.as_deref() == Some(task.id.as_str()))
+        .count();
+    assert_eq!(due_notices, 1);
+}

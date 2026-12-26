@@ -23770,3 +23770,64 @@ fn rows_selected_then_hidden_by_a_search_are_left_out_of_a_bulk_priority_change(
     });
     assert_eq!(store(cx, |s| s.task(&b).unwrap()).priority, 0);
 }
+
+#[gpui_kit::test]
+fn the_cursor_stays_on_its_task_when_a_row_above_is_deleted_outside(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let [first, second, third] = write_in(cx, &view, |s| {
+        let mut ids = Vec::new();
+        for title in ["q7xk2mvp", "w3hd8rtz", "g4xp9nzc"] {
+            let draft = malakt_core::TaskDraft {
+                title: title.into(),
+                ..Default::default()
+            };
+            ids.push(s.create_task(None, &draft)?.id);
+        }
+        Ok([ids[0].clone(), ids[1].clone(), ids[2].clone()])
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
+    press(cx, window, "down");
+    press(cx, window, "down");
+    let cursor = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).cursor.clone());
+    assert_eq!(cursor(cx), Some(second.clone()));
+
+    write_store(cx, |s| s.delete_task(&first));
+    cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
+    ui(cx, window, |_, _| {});
+    cx.update(|cx| {
+        let view = view.read(cx);
+        let titles: Vec<&str> = view
+            .visible
+            .iter()
+            .map(|&i| view.tasks[i].title.as_str())
+            .collect();
+        assert_eq!(titles, ["w3hd8rtz", "g4xp9nzc"]);
+    });
+    assert_eq!(cursor(cx), Some(second.clone()));
+
+    press(cx, window, "space");
+    cx.update(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.selected, [second.clone()].into_iter().collect());
+    });
+    press(cx, window, "down");
+    assert_eq!(cursor(cx), Some(third.clone()));
+    press(cx, window, "enter");
+    cx.update(|cx| assert_eq!(view.read(cx).panel, Some(third.clone())));
+    press(cx, window, "escape");
+    cx.update(|cx| assert_eq!(view.read(cx).panel, None));
+
+    let statuses: Vec<(String, Status)> = all_tasks(cx)
+        .into_iter()
+        .map(|t| (t.title, t.status))
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("w3hd8rtz".to_owned(), Status::NeedsAction),
+            ("g4xp9nzc".to_owned(), Status::NeedsAction)
+        ]
+    );
+}
