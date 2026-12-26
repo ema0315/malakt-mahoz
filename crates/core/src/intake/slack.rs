@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -8,16 +9,20 @@ use crate::{Error, Result};
 pub fn json_of(output: &str) -> Result<Value> {
     let json = match (output.find('{'), output.rfind('}')) {
         (Some(start), Some(end)) if start < end => &output[start..=end],
-        _ => return Err(Error::Invalid("Slack CLI の出力を読めませんでした".into())),
+        _ => {
+            return Err(Error::Invalid(
+                say!("Slack CLI の出力を読めませんでした").into(),
+            ))
+        }
     };
     let value: Value = serde_json::from_str(json)
-        .map_err(|_| Error::Invalid("Slack CLI の出力を読めませんでした".into()))?;
+        .map_err(|_| Error::Invalid(say!("Slack CLI の出力を読めませんでした").into()))?;
     if value.get("ok").and_then(Value::as_bool) != Some(true) {
         let reason = value
             .get("error")
             .and_then(Value::as_str)
-            .unwrap_or("理由なし");
-        return Err(Error::Invalid(format!("Slack が断りました: {reason}")));
+            .unwrap_or(say!("理由なし"));
+        return Err(Error::Invalid(say!("Slack が断りました: {reason}", reason)));
     }
     Ok(value)
 }

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use unicode_normalization::{is_nfc_quick, IsNormalized, UnicodeNormalization};
 
 pub fn normalize(input: &str) -> String {
@@ -25,7 +26,8 @@ pub fn normalize_line(input: &str) -> String {
 
 pub fn decode_utf8(bytes: &[u8]) -> crate::Result<&str> {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-    std::str::from_utf8(bytes).map_err(|_| crate::Error::Invalid("UTF-8 ではないデータです".into()))
+    std::str::from_utf8(bytes)
+        .map_err(|_| crate::Error::Invalid(say!("UTF-8 ではないデータです").into()))
 }
 
 pub fn split_list(text: &str) -> Vec<String> {

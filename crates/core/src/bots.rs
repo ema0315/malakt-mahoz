@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +14,7 @@ pub use crate::backdrop::{
 };
 
 pub const MAIN_BOT_SETTING: &str = "ai.bot.main";
-pub const NEW_BOT_NAME: &str = "新しい bot";
+pub const NEW_BOT_NAME: &str = mark!("新しい bot");
 pub const DEFAULT_BOT_ICON: &str = "bot";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,12 +56,12 @@ impl Motion {
 
     pub fn label(self) -> &'static str {
         match self {
-            Motion::Still => "なし",
-            Motion::Float => "ふわふわ",
-            Motion::Bounce => "ぴょんぴょん",
-            Motion::Sway => "ゆらゆら",
-            Motion::Spin => "くるくる",
-            Motion::Pulse => "どきどき",
+            Motion::Still => say!("なし"),
+            Motion::Float => say!("ふわふわ"),
+            Motion::Bounce => say!("ぴょんぴょん"),
+            Motion::Sway => say!("ゆらゆら"),
+            Motion::Spin => say!("くるくる"),
+            Motion::Pulse => say!("どきどき"),
         }
     }
 }
@@ -172,7 +173,7 @@ fn from_row(r: &Row) -> rusqlite::Result<AiBot> {
 fn clean_name(name: &str) -> Result<String> {
     let name = normalize_line(name);
     if name.is_empty() {
-        return Err(Error::Invalid("bot の名前が空です".into()));
+        return Err(Error::Invalid(say!("bot の名前が空です").into()));
     }
     Ok(name)
 }
@@ -246,8 +247,9 @@ fn clean_check_in(time: Option<&str>) -> Result<Option<String>> {
         });
     match parsed {
         Some((h, m)) => Ok(Some(format!("{h:02}:{m:02}"))),
-        None => Err(Error::Invalid(format!(
-            "声かけの時刻「{time}」は HH:MM（例: 09:00）で書いてください"
+        None => Err(Error::Invalid(say!(
+            "声かけの時刻「{time}」は HH:MM（例: 09:00）で書いてください",
+            time
         ))),
     }
 }
@@ -263,7 +265,7 @@ fn clean_memory(text: &str) -> String {
 
 pub(crate) fn clean(bot: &AiBot) -> Result<AiBot> {
     if bot.id.is_empty() {
-        return Err(Error::Invalid("bot の ID が空です".into()));
+        return Err(Error::Invalid(say!("bot の ID が空です").into()));
     }
     Ok(AiBot {
         name: clean_name(&bot.name)?,
@@ -358,7 +360,7 @@ impl Store {
         instructions: &str,
     ) -> Result<AiBot> {
         let name = if name.trim().is_empty() {
-            NEW_BOT_NAME.to_owned()
+            tell(NEW_BOT_NAME).to_owned()
         } else {
             clean_name(name)?
         };
@@ -415,17 +417,16 @@ impl Store {
             let scene = bot.scene();
             for name in scene.images() {
                 if self.custom_icon(&name)?.is_none() {
-                    return Err(Error::Invalid(format!(
-                        "bot の背景の画像「{name}」がありません"
+                    return Err(Error::Invalid(say!(
+                        "bot の背景の画像「{name}」がありません",
+                        name
                     )));
                 }
             }
             for shape in scene.shapes().iter().filter(|s| crate::icon::is_custom(s)) {
                 let drawn = self.custom_icon(shape)?;
                 if !drawn.as_deref().is_some_and(crate::icon::is_svg) {
-                    return Err(Error::Invalid(format!(
-                        "bot の背景の形「{shape}」は SVG の画像ではありません。形には SVG の画像を使ってください"
-                    )));
+                    return Err(Error::Invalid(say!("bot の背景の形「{shape}」は SVG の画像ではありません。形には SVG の画像を使ってください", shape)));
                 }
             }
         }
@@ -443,7 +444,7 @@ impl Store {
     pub fn remember_ai_bot(&mut self, id: &str, fact: &str) -> Result<AiBot> {
         let fact = normalize_line(fact);
         if fact.is_empty() {
-            return Err(Error::Invalid("覚えることが空です".into()));
+            return Err(Error::Invalid(say!("覚えることが空です").into()));
         }
         let bot = self.ai_bot(id)?;
         if bot.memories().any(|m| m == fact) {
@@ -467,9 +468,10 @@ impl Store {
         let fact = normalize_line(fact);
         let bot = self.ai_bot(id)?;
         if !bot.memories().any(|m| m == fact) {
-            return Err(Error::NotFound(format!(
-                "bot「{}」が覚えていること「{fact}」",
-                bot.name
+            return Err(Error::NotFound(say!(
+                "bot「{name}」が覚えていること「{fact}」",
+                name = bot.name,
+                fact
             )));
         }
         let memory: Vec<&str> = bot.memories().filter(|m| *m != fact).collect();
@@ -488,9 +490,9 @@ impl Store {
             .conn
             .query_row("SELECT COUNT(*) FROM ai_bots", [], |r| r.get(0))?;
         if count <= 1 {
-            return Err(Error::Invalid(format!(
-                "bot「{}」は最後の 1 つなので消せません",
-                bot.name
+            return Err(Error::Invalid(say!(
+                "bot「{name}」は最後の 1 つなので消せません",
+                name = bot.name
             )));
         }
         self.conn

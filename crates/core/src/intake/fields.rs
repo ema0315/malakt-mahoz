@@ -4,6 +4,7 @@ use super::{
 };
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result};
+use malakt_words::{say, tell};
 
 fn key(name: &str) -> String {
     normalize_line(name).trim_matches('\u{feff}').to_lowercase()
@@ -252,7 +253,7 @@ pub(super) fn read_table_with(
     page: &mut dyn FnMut(&str, usize) -> Option<NotionPage>,
 ) -> Result<Batch> {
     let Some((header, rows)) = table.split_first() else {
-        return Err(Error::Invalid(format!("「{name}」は空です")));
+        return Err(Error::Invalid(say!("「{name}」は空です", name)));
     };
     let cols = columns(source);
     let title_col = find(header, cols.title).or(match source {
@@ -260,16 +261,18 @@ pub(super) fn read_table_with(
         _ => None,
     });
     let Some(title_col) = title_col else {
-        return Err(Error::Invalid(format!(
-            "「{name}」にタイトルの列（{}）がありません",
-            cols.title.first().copied().unwrap_or_default()
+        return Err(Error::Invalid(say!(
+            "「{name}」にタイトルの列（{column}）がありません",
+            name,
+            column = cols.title.first().copied().unwrap_or_default()
         )));
     };
     let key_col = find(header, cols.key);
     if key_col.is_none() && !cols.key.is_empty() {
-        return Err(Error::Invalid(format!(
-            "「{name}」に ID の列（{}）がありません",
-            cols.key.join("・")
+        return Err(Error::Invalid(say!(
+            "「{name}」に ID の列（{columns}）がありません",
+            name,
+            columns = cols.key.join(tell("・"))
         )));
     }
     let at = |cols: &[&str]| find(header, cols);
@@ -301,19 +304,19 @@ pub(super) fn read_table_with(
             continue;
         }
         if title.is_empty() {
-            problems.push(format!("{line} 行目: タイトルが空です"));
+            problems.push(say!("{line} 行目: タイトルが空です", line));
             continue;
         }
         let mut bad = Vec::new();
         let mut date = |what: &str, c: Option<usize>| match date_of(cell(c)) {
             Ok(d) => d,
             Err(_) => {
-                bad.push(format!("{what}「{}」", cell(c)));
+                bad.push(say!("{what}「{value}」", what, value = cell(c)));
                 None
             }
         };
-        let start_value = date("開始", start);
-        let mut due_value = date("期限", due);
+        let start_value = date(say!("開始"), start);
+        let mut due_value = date(say!("期限"), due);
         let mut start_value = start_value;
         if source == Source::Notion && start.is_none() {
             if let Ok(Some(end)) = range_end(cell(due)) {
@@ -324,14 +327,16 @@ pub(super) fn read_table_with(
         let percent_value = match percent_of(cell(percent)) {
             Ok(p) => p,
             Err(_) => {
-                bad.push(format!("進捗「{}」", cell(percent)));
+                bad.push(say!("進捗「{value}」", value = cell(percent)));
                 0
             }
         };
         if !bad.is_empty() {
-            problems.push(format!(
-                "{line} 行目「{title}」: {} を読めません",
-                bad.join("・")
+            problems.push(say!(
+                "{line} 行目「{title}」: {values} を読めません",
+                line,
+                title,
+                values = bad.join(tell("・"))
             ));
             continue;
         }
@@ -345,7 +350,7 @@ pub(super) fn read_table_with(
             _ => raw_key,
         };
         if key_col.is_some() && key.is_empty() {
-            problems.push(format!("{line} 行目「{title}」: ID が空です"));
+            problems.push(say!("{line} 行目「{title}」: ID が空です", line, title));
             continue;
         }
         let mut urls = Vec::new();
