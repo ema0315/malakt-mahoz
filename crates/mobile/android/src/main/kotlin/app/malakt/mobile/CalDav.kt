@@ -312,7 +312,7 @@ private fun AddAccount(m: Mobile, layer: DialogLayer, form: Adding) {
     if (service != null) return Stack(Modifier.fillMaxWidth(), s(3)) {
         val found = form.found
         if (found == null) AccountForm(m, layer, form, service) else Places(m, layer, form, service.what, found)
-        if (form.fault.isNotEmpty()) Txt(form.fault, color = C.danger)
+        if (form.fault.isNotEmpty()) Txt(form.fault, Modifier.testTag("caldav-fault"), color = C.danger)
     }
     Stack(Modifier.fillMaxWidth(), s(1)) {
         for (row in services) {

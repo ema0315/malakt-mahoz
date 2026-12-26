@@ -2,7 +2,6 @@ package app.malakt.mobile
 
 import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
@@ -41,7 +40,7 @@ fun reachesLan(url: String, look: (String) -> List<String> = ::addresses): Boole
 private fun addresses(host: String): List<String> =
     runCatching { InetAddress.getAllByName(host).mapNotNull { it.hostAddress?.substringBefore('%') } }.getOrDefault(emptyList())
 
-fun Context.mayUseLan() = checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+fun Context.mayUseLan() = Main.usesLan(this)
 
 suspend fun Context.needsLan(urls: List<String>) = !mayUseLan() && offMain { urls.any { reachesLan(it) } }
 

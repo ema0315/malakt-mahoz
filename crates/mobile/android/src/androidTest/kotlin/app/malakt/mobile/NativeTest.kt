@@ -3079,6 +3079,35 @@ open class NativeTest : Screens() {
         await("scanner")
     }
 
+    private fun beforeTheLanIsAllowed(work: () -> Unit): Int {
+        val real = Main.usesLan
+        var asked = 0
+        Main.usesLan = {
+            asked += 1
+            false
+        }
+        try { work() } finally { Main.usesLan = real }
+        return asked
+    }
+
+    @Test fun aPcIsAddedAfterTheLanIsAsked() {
+        assertTrue(beforeTheLanIsAllowed(::standBeforeThePc) > 0)
+    }
+
+    @Test fun anAccountOnTheLanIsLookedForAfterTheLanIsAsked() {
+        val asked = beforeTheLanIsAllowed {
+            open("Sync", "caldav-add")
+            tap("caldav-add")
+            tap("caldav-pick:caldav")
+            type("caldav-url", "q7xk2mvp.local")
+            type("caldav-user", "t8mz4q")
+            type("caldav-password", "h4q9xw")
+            tap("caldav-connect")
+            await("caldav-fault")
+        }
+        assertTrue(asked > 1)
+    }
+
     private fun havePc() {
         stage("on")
         stage("reset")
