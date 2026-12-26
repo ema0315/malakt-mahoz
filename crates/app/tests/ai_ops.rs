@@ -2101,3 +2101,130 @@ fn the_user_rewrites_an_artifact_the_ai_made_and_the_ai_restores_the_version_it_
     let (restored, error) = world.last_result();
     assert!(!error && restored.contains("\"restored\":2"), "{restored}");
 }
+
+#[gpui_kit::test]
+fn a_routine_the_ai_makes_moves_to_the_time_the_user_sets_and_runs_only_then(
+    cx: &mut TestAppContext,
+) {
+    let mut seed = Store::open_in_memory().unwrap();
+    let bot = seed.create_ai_bot("h3nd8wzr", "").unwrap();
+    let workspace = seed.create_workspace(None, "v2kc9xhp").unwrap().id;
+    let world = start(cx, seed);
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+    let routines = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .routines(Some(&workspace))
+                .unwrap()
+        })
+    };
+
+    world.call(
+        "create_routine",
+        json!({
+            "name": "q7xk2mvp",
+            "workspace_id": workspace,
+            "bot_id": bot.id,
+            "schedule": {"unit": "week", "from": "2099-11-30", "time": "15:00"},
+            "instruction": "名前はまだ無い",
+        }),
+        "どこで生れたかとんと見当がつかぬ。",
+    );
+    say(cx, window, &pane, "吾輩はここで始めて人間というものを見た");
+    wait(cx, "何でも薄暗いじめじめした", |s| {
+        !s.busy && world.sent.lock().unwrap().len() == 2
+    });
+    assert_eq!(
+        last_tool(cx),
+        ("ルーティンを追加: q7xk2mvp".into(), ToolState::Done)
+    );
+    let made = routines(cx);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].bot_id, bot.id);
+    assert_eq!(made[0].next_at, "2099-11-30 15:00");
+    assert!(made[0].enabled);
+
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_routines(&workspace, window, cx)
+        })
+    });
+    click(cx, window, ("routine-fold", 0usize));
+    assert!(found(cx, window, "routine-name"));
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.close_top_dialog(window, cx))
+    });
+
+    let rule = malakt_core::repeat::Rule {
+        unit: malakt_core::repeat::Unit::Week,
+        every: 1,
+        weekdays: Vec::new(),
+        from: "2099-11-30".into(),
+        time: Some("18:00".into()),
+    };
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_routine(
+                    &made[0].id,
+                    &malakt_core::routine::RoutinePatch {
+                        name: None,
+                        bot_id: None,
+                        rule: Some(rule),
+                        prompt: None,
+                        enabled: None,
+                    },
+                    "2099-11-01 00:00",
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    assert_eq!(routines(cx)[0].next_at, "2099-11-30 18:00");
+
+    world.call(
+        "list_routines",
+        json!({"workspace_id": workspace}),
+        "何でも薄暗いじめじめした所で",
+    );
+    say(cx, window, &pane, "ニャーニャー泣いていた事");
+    wait(cx, "何でも薄暗い", |s| {
+        !s.busy && world.sent.lock().unwrap().len() >= 4
+    });
+    let (listed, error) = world.last_result();
+    assert!(!error, "{listed}");
+    assert!(listed.contains("2099-11-30 18:00"), "{listed}");
+    assert!(!listed.contains("2099-11-30 15:00"), "{listed}");
+
+    let quiet = session(cx).update(cx, |s, cx| s.run_routines("2099-11-30 15:00", cx));
+    assert_eq!(quiet, 0);
+    world
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(text_reply("ここで始めて人間というものを見た。"));
+    let started = session(cx).update(cx, |s, cx| s.run_routines("2099-11-30 18:00", cx));
+    assert_eq!(started, 1);
+    wait(cx, "つかぬ何でも薄暗い", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let sent = world.sent.lock().unwrap();
+    let first = sent.last().unwrap()["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    drop(sent);
+    assert!(
+        first.starts_with("ルーティン「q7xk2mvp」の時間です"),
+        "{first}"
+    );
+    assert!(first.contains("名前はまだ無い"), "{first}");
+
+    let notices = cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap());
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].headline(), "h3nd8wzr のルーティン「q7xk2mvp」");
+    assert!(routines(cx)[0].next_at.as_str() > "2099-11-30 18:00");
+}

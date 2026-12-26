@@ -1315,3 +1315,79 @@ fn a_task_added_from_the_shell_pane_shows_in_the_list_and_the_shell_output_stays
     press(&terminal, &["\x11"]);
     closes(&terminal);
 }
+
+#[test]
+fn a_filter_and_a_commented_row_stay_when_another_pane_opens_beside_them() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    store.create_workspace(None, "k7n3p").unwrap();
+    drop(store);
+    for title in ["k3v8x1", "w5x2n6", "g6p1s4"] {
+        assert!(desk.run(&["add", title, "--workspace", "k7n3p"]));
+    }
+    assert!(desk.run(&["add", "h3vz8n"]));
+    let terminal = desk.open();
+    wait(&terminal, "未所属のタスクが出る", |s| {
+        s.contains("h3vz8n")
+    });
+    click(&terminal, sidebar_row(&terminal, "k7n3p"));
+    wait(
+        &terminal,
+        "ワークスペースのタスクが出る",
+        |s| s.contains("g6p1s4") && !s.contains("h3vz8n"),
+    );
+    press_and_wait(
+        &terminal,
+        &["/", "x", "\r"],
+        "検索で二つに絞られる",
+        |s| {
+            s.contains("検索: x")
+                && s.contains("k3v8x1")
+                && s.contains("w5x2n6")
+                && !s.contains("g6p1s4")
+        },
+    );
+    let mut titles = ["k3v8x1", "w5x2n6"];
+    titles.sort_by_key(|title| place(&terminal, title).1);
+    let lower = titles[1];
+    press_and_wait(&terminal, &["\x1b[B"], "二つ目の行を選ぶ", |s| {
+        s.contains("検索: x")
+    });
+    press_and_wait(&terminal, &["\r"], "詳細が開く", |s| {
+        s.contains("未着手")
+    });
+    press_and_wait(&terminal, &["c"], "コメントを書ける", |s| {
+        s.contains("Esc やめる")
+    });
+    press_and_wait(
+        &terminal,
+        &["m4x7v2", "\r"],
+        "コメントが詳細に出る",
+        |s| s.contains("m4x7v2") && !s.contains("Esc やめる"),
+    );
+    press_and_wait(&terminal, &["\x1b"], "詳細が閉じる", |s| {
+        s.contains("Enter 詳細")
+    });
+    press_and_wait(&terminal, &[PREFIX, "v"], "中身を選べる", |s| {
+        s.contains("新しいターミナル")
+    });
+    press_and_wait(&terminal, &["\r"], "右にタスクが出る", |s| {
+        task_shown(s)
+    });
+    press_and_wait(&terminal, &[PREFIX, "h"], "左に戻る", |s| {
+        s.contains("検索: x") && s.contains("k3v8x1") && s.contains("w5x2n6")
+    });
+    press_and_wait(&terminal, &["\r"], "選んだ行の詳細が開く", |s| {
+        s.contains("未着手") && s.contains("m4x7v2") && s.contains(lower)
+    });
+    let store = Store::open(desk.db()).unwrap();
+    let task = store
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|task| task.title == lower)
+        .unwrap();
+    let comments = store.comments(&task.id).unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].body, "m4x7v2");
+}
