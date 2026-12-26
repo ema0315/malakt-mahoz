@@ -176,7 +176,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
             if (turn != this.turn) return
             id = last?.text("id").orEmpty()
         }
-        val next = m.read(ask())
+        val next = m.read(ask(), form)
         if (turn != this.turn) return
         val from = shelf
         val typed = draft

@@ -6,6 +6,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +28,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 fun Mobile.setMenu(at: Rect, rows: List<JSONObject>, set: (JSONObject) -> Unit) = layers.menu(at, choices(rows, set))
@@ -276,23 +284,29 @@ fun ColumnScope.IconPicker(m: Mobile, first: String, tinted: String, change: (St
         }
     }
     val names = found.strings("own") + found.strings("icons")
-    val scroll = rememberScrollState()
-    LaunchedEffect(names) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Art.load(names) } }
-    LaunchedEffect(scroll.canScrollForward, names.size) { if (!scroll.canScrollForward && names.size >= limit) limit += 120 }
-    Column(Modifier.weight(1f).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4))) {
-        if (names.isEmpty()) Quiet(tr("見つかりません。"), size = Size.SM)
-        Wrap(gap = s(1)) {
-            val tint = hexOf(color)
-            for (name in names) key(name) {
-                Box(
-                    Modifier.size(u(52)).press("icon:$name", name, corner = Round.md) { pick(name, color) }
-                        .border(1.dp, if (icon == name) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)).semantics { selected = icon == name },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(name, size = u(36), tint = tint) }
-            }
-        }
+    val scroll = rememberLazyGridState()
+    val choose: (String) -> Unit = { pick(it, color) }
+    LaunchedEffect(names) { withContext(Dispatchers.IO) { Art.load(names) } }
+    LaunchedEffect(names.size, limit) {
+        if (names.size < limit) return@LaunchedEffect
+        snapshotFlow { (scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= names.size - 1 }.first { it }
+        limit += 120
+    }
+    LazyVerticalGrid(
+        GridCells.FixedSize(u(52)), Modifier.weight(1f).fillMaxWidth().fadingBar(scroll).testTag("icons"), scroll, PaddingValues(horizontal = s(4)),
+        verticalArrangement = Arrangement.spacedBy(s(1)), horizontalArrangement = Arrangement.spacedBy(s(1)),
+    ) {
+        if (names.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Quiet(tr("見つかりません。"), size = Size.SM) }
+        items(names) { name -> GlyphCell(name, icon == name, hexOf(color), choose) }
     }
 }
+
+@Composable
+private fun GlyphCell(name: String, on: Boolean, tint: Color, choose: (String) -> Unit) = Box(
+    Modifier.size(u(52)).press("icon:$name", name, corner = Round.md) { choose(name) }
+        .border(1.dp, if (on) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)).semantics { selected = on },
+    contentAlignment = Alignment.Center,
+) { Icon(name, size = u(36), tint = tint) }
 
 fun hexOf(color: String): Color = palette.firstOrNull { it.first == color }?.let { hex(it.second) } ?: C.foreground
 

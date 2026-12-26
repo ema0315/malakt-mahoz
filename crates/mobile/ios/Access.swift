@@ -19,6 +19,7 @@ struct Fresh {
     @Published var wording: String?
     @Published var daily = false
     @Published var issued: Fresh?
+    var issuing = false
 
     func show(_ id: String) {
         open = id
@@ -28,11 +29,13 @@ struct Fresh {
 }
 
 private extension Mobile {
-    func access(_ command: String, _ id: String = "", then: @escaping (Record) -> Void = { _ in }) { access(command, id, [:], lost: {}, then: then) }
+    @discardableResult
+    func access(_ command: String, _ id: String = "", then: @escaping (Record) -> Void = { _ in }) -> Task<Void, Never> { access(command, id, [:], lost: {}, then: then) }
 
+    @discardableResult
     func access(
         _ command: String, _ id: String, _ values: [String: String], lost: @escaping () -> Void, then: @escaping (Record) -> Void = { _ in }
-    ) {
+    ) -> Task<Void, Never> {
         run { [self] in
             do { then(try await send(native("access", ["command": command, "id": id, "values": values]))) } catch {
                 lost()
@@ -63,12 +66,18 @@ struct AccessKeys: View {
     }
 
     private func issue() {
-        m.access("issue") { told in
+        guard !access.issuing else { return }
+        access.issuing = true
+        let work = m.access("issue") { told in
             let made = told.text("made")
             access.show(made)
             access.issued = Fresh(id: made, secret: told.text("secret"))
             access.wording = nil
             access.naming = true
+        }
+        Task {
+            await work.value
+            access.issuing = false
         }
     }
 }

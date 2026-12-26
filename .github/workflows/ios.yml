@@ -51,6 +51,8 @@ jobs:
           name: ${{ inputs.english && 'ios-arm64-english' || 'ios-arm64-unsigned' }}
           path: Malakt-device.zip
   ios:
+    needs: ios-device
+    if: ${{ !cancelled() }}
     runs-on: [self-hosted, macOS]
     timeout-minutes: 75
     steps:

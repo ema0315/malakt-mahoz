@@ -61,6 +61,7 @@ struct Connection: Equatable {
 @MainActor final class Connections {
     private var opened: [String: Connection] = [:]
     private var absent = Set<String>()
+    private var link: String?
     var changed: () -> Void = {}
 
     private func query(_ name: String) -> [String: Any] {
@@ -86,9 +87,17 @@ struct Connection: Equatable {
         guard status == errSecSuccess else { throw Failure(tr("保存できませんでした")) }
     }
 
-    func linkKey() throws -> String { try fetch("link", Failure(tr("保存した PC の鍵を開けません。PC を追加し直してください"))) ?? "" }
+    func linkKey() throws -> String {
+        if let link { return link }
+        let secret = try fetch("link", Failure(tr("保存した PC の鍵を開けません。PC を追加し直してください"))) ?? ""
+        link = secret
+        return secret
+    }
 
-    func keepLinkKey(_ secret: String) throws { try store("link", secret) }
+    func keepLinkKey(_ secret: String) throws {
+        try store("link", secret)
+        link = secret
+    }
 
     func read(_ name: String) throws -> Connection? {
         if let kept = opened[name] { return kept }

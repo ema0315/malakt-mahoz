@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -439,6 +440,20 @@ fun Modifier.fadingBar(state: LazyListState): Modifier = bar(state.isScrollInPro
         val each = seen.sumOf { it.size } / seen.size.toFloat() + info.mainAxisItemSpacing
         val whole = each * info.totalItemsCount
         val at = each * seen.first().index - seen.first().offset
+        val high = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
+        (at / whole).coerceIn(0f, 1f) to (high / whole).coerceIn(.05f, 1f)
+    }
+}
+
+fun Modifier.fadingBar(state: LazyGridState): Modifier = bar(state.isScrollInProgress) {
+    val info = state.layoutInfo
+    val seen = info.visibleItemsInfo
+    if (seen.isEmpty() || (!state.canScrollForward && !state.canScrollBackward)) null
+    else {
+        val across = seen.maxOf { it.column } + 1
+        val each = seen.maxOf { it.size.height }.toFloat() + info.mainAxisItemSpacing
+        val whole = each * ((info.totalItemsCount + across - 1) / across)
+        val at = each * seen.first().row - seen.first().offset.y
         val high = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
         (at / whole).coerceIn(0f, 1f) to (high / whole).coerceIn(.05f, 1f)
     }
