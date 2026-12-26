@@ -21401,9 +21401,9 @@ fn the_language_is_picked_in_settings_and_the_hints_follow(cx: &mut TestAppConte
     });
     assert_eq!(hint(cx), "設定を検索");
     within(Lang::En, || {
-        cx.update(malakt_mahoz::language::retell);
+        ui(cx, window, |_, cx| malakt_mahoz::language::retell(cx));
         assert_eq!(hint(cx), "Search settings");
     });
-    cx.update(malakt_mahoz::language::retell);
+    ui(cx, window, |_, cx| malakt_mahoz::language::retell(cx));
     assert_eq!(hint(cx), "設定を検索");
 }

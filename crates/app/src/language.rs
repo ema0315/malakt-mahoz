@@ -95,9 +95,12 @@ fn follow(cx: &mut App) {
 }
 
 pub fn retell(cx: &mut App) {
-    if !cx.has_global::<Hints>() {
-        return;
+    if cx.has_global::<Hints>() {
+        cx.defer(retell_every_window);
     }
+}
+
+fn retell_every_window(cx: &mut App) {
     crate::show_menus(cx);
     crate::app_look::retitle_all(cx);
     let hints = std::mem::take(&mut cx.global_mut::<Hints>().all);
