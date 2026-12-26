@@ -1232,14 +1232,17 @@ private let turnLimit = 120
         await tap("設定")
         await wait("first page of the settings") { button(top)?.accessibilityTraits == .selected }
         guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) ?? longest else { return flaw("page of the settings") }
+        await settle(1)
         Drawn.counts = [:]
-        let stamp = m.stamp
+        page.contentOffset.y += 30
+        try await m.load()
+        await settle(1)
         for _ in 0..<400 where button("page-nav:General")?.accessibilityTraits != .selected {
             page.contentOffset.y += 30
             await pause(0.016)
         }
         check(button("page-nav:General")?.accessibilityTraits == .selected, "next page of the settings while scrolling")
-        check(m.stamp != stamp || Drawn.counts["settings"] == nil, "all settings drawn again while scrolling: \(Drawn.counts)")
+        check(Drawn.counts["settings"] == nil, "all settings drawn again while scrolling: \(Drawn.counts)")
     }
 
     private func settingsSearch() async throws {
