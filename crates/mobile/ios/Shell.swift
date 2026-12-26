@@ -347,7 +347,7 @@ private struct PanePicker: View {
                 VStack(spacing: s(1)) {
                     ForEach(rows, id: \.self) { row($0) }
                     if rows.isEmpty { Quiet(tr("一致する候補がありません")) }
-                }.wide()
+                }.wide().animation(quint(0.16), value: rows)
             }
             Entry(query, hint: tr("カラムを検索"), tag: "pane-search", icon: "search", clear: true) { query = $0 }
         }.padding(.horizontal, s(4))
@@ -626,11 +626,15 @@ private struct Page: View {
 private struct MenuPage: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
+    @State private var whole = false
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         let place = window.place
+        let spaces = open
+        let bots = m.shell.rows("bots")
+        let first = whole ? Int.max : Int(Look.tall / u(30))
         Scroll(fill: true) {
             VStack(alignment: .leading, spacing: s(1)) {
                 AppMark(size: Size.BASE).padding(.horizontal, s(3)).padding(.vertical, s(1))
@@ -645,9 +649,8 @@ private struct MenuPage: View {
                 NavLink(tr("すべてのタスク"), "list-todo", place == Place("list", "all"), hold: pinning(.place(Place("list", "all")))) { window.go(Place("list", "all")) }
                 NavLink(tr("未所属"), "inbox", place == Place("list", "unfiled"), hold: pinning(.place(Place("list", "unfiled")))) { window.go(Place("list", "unfiled")) }
                 Heading(name: tr("ワークスペース"), icon: "layers", add: tr("ワークスペースを追加"), run: { m.act("new_workspace") { m.naming = $0.selfID } })
-                let spaces = open
                 if !spaces.isEmpty {
-                    branch { ForEach(spaces, id: \.selfID) { space in
+                    branch { ForEach(spaces.prefix(first), id: \.selfID) { space in
                         SpaceRow(m: m, window: window, space: space, on: place == Place("list", space.selfID), folded: window.folded.contains(space.selfID))
                     } }
                 }
@@ -655,14 +658,19 @@ private struct MenuPage: View {
                 Heading(name: "bots", icon: folded ? "chevron-right" : "bot", add: tr("bot を追加"), fold: { withAnimation(quint(0.2)) { window.fold("bots") } }) {
                     m.act("new_bot") { m.naming = $0.selfID }
                 }
-                if !folded {
-                    branch { ForEach(m.shell.rows("bots"), id: \.selfID) { bot in
+                if !folded && spaces.count < first {
+                    branch { ForEach(bots.prefix(first - spaces.count), id: \.selfID) { bot in
                         BotRow(m: m, window: window, bot: bot, on: place.kind == "bot" && m.bot(place.id)?.selfID == bot.selfID)
                     } }
                 }
             }
             .wide()
             .padding(s(3))
+            .animation(quint(0.2), value: (m.shell.rows("workspaces") + bots).map(\.selfID))
+        }
+        .task {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            whole = true
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("menu-page")
@@ -775,7 +783,7 @@ private struct WindowRow: View {
 
     private func close() {
         let open = m.window.menu
-        m.closeWindow(index)
+        withAnimation(index == m.active ? nil : quint(0.2)) { m.closeWindow(index) }
         m.window.menu = open
     }
 
@@ -788,8 +796,8 @@ private struct WindowRow: View {
             Choice(tr("名前を変更"), "pencil") { m.naming = "row:" + window.key },
             m.pinChoice(window),
         ]
-        if index > 0 { items.append(Choice(tr("上へ移動"), "arrow-up") { m.moveWindow(index, index - 1) }) }
-        if index < m.windows.count - 1 { items.append(Choice(tr("下へ移動"), "arrow-down") { m.moveWindow(index, index + 1) }) }
+        if index > 0 { items.append(Choice(tr("上へ移動"), "arrow-up") { withAnimation(quint(0.2)) { m.moveWindow(index, index - 1) } }) }
+        if index < m.windows.count - 1 { items.append(Choice(tr("下へ移動"), "arrow-down") { withAnimation(quint(0.2)) { m.moveWindow(index, index + 1) } }) }
         if closes { items += [.line, Choice(tr("閉じる"), "x", run: close)] }
         return items
     }
@@ -910,9 +918,14 @@ private struct Naming: View {
     }
 
     var body: some View {
-        Entry(text, tip: tr("名前"), tag: "name", focus: focus, all: true, bare: !boxed, size: size, bold: bold, leave: done, done: done) { text = $0 }
+        Entry(text, tip: tr("名前"), tag: "name", focus: focus, all: true, bare: !boxed, size: size, bold: bold, leave: done, done: send) { text = $0 }
             .bleed(boxed ? u(8) : 0)
             .onAppear { focus.request() }
+    }
+
+    private func send() {
+        dismissKeyboard()
+        done()
     }
 
     private func done() {

@@ -133,6 +133,16 @@ open class NativeTest : Screens() {
         withTimeout(2_000) { opened.join() }
     }
 
+    @Test fun aRemovedRowStaysInItsPlaceWhileItFolds() {
+        fun ids(rows: List<Rolled<Int>>) = rows.map { it.id to it.state.targetState }
+        val start = roll(emptyList(), listOf("a" to 1, "b" to 2, "c" to 3), true)
+        assertTrue(start.all { it.state.isIdle && it.state.currentState })
+        val next = roll(start, listOf("a" to 1, "c" to 3, "d" to 4), false)
+        assertEquals(listOf("a" to true, "b" to false, "c" to true, "d" to true), ids(next))
+        assertFalse(next.last().state.currentState)
+        assertEquals(listOf("a" to true, "b" to true, "c" to true), ids(roll(next, listOf("a" to 1, "b" to 2, "c" to 3), false).take(3)))
+    }
+
     @Test fun aPaneIsSearchedAndTheTabStaysAsItWas() {
         on {
             window.go(Place("list", "all"))

@@ -43,6 +43,7 @@ enum Leap {
     private var tracks: [ObjectIdentifier: Track] = [:]
     private var leaps: [String: CGFloat] = [:]
     private var endless = false
+    private var skips = 0
     private var leaping = false
     private static let whole = ["tap 縮小", "tap 拡大", "tap theme:", "tap layout:", "tap choice:density:", "tap page-nav:"]
 
@@ -59,7 +60,7 @@ enum Leap {
         name = next
         at = place()
         (worst, stops, turn, own, last) = (0, 0, 0, 0, CACurrentMediaTime())
-        sample()
+        if skips == 0 { sample() }
         let made = CADisplayLink(target: self, selector: #selector(tick))
         made.add(to: .main, forMode: .common)
         link = made
@@ -87,6 +88,7 @@ enum Leap {
     func moved() {
         settleTracks()
         tracks = [:]
+        skips = 2
     }
 
     private func report() {
@@ -112,7 +114,7 @@ enum Leap {
         if gap >= Self.slow { stops += 1 }
         worst = max(worst, gap)
         turn += 1
-        if turn <= Self.filmed, !endless { sample() }
+        if skips > 0 { skips -= 1 } else if turn <= Self.filmed, !endless { sample() }
         if endless, turn % 60 == 0 {
             report()
             at = place()
