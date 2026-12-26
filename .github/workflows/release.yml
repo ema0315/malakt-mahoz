@@ -8,7 +8,7 @@ on:
         type: string
 
 env:
-  AUTO_RELEASE: 'off'
+  AUTO_RELEASE: 'on'
 
 permissions:
   contents: write
