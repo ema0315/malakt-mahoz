@@ -11,6 +11,14 @@ trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/Payload" "$(dirname "$out")"
 cp -R "$app" "$work/Payload/"
+plist="$work/Payload/$(basename "$app")/Info.plist"
+awk -v version="$version" '
+  shown { sub(/<string>[^<]*<\/string>/, "<string>" shown "</string>"); shown = "" }
+  /<key>CFBundleShortVersionString<\/key>/ { shown = version }
+  /<key>CFBundleVersion<\/key>/ { shown = version; sub(/.*\./, "", shown) }
+  { print }
+' "$plist" > "$work/Info.plist"
+mv "$work/Info.plist" "$plist"
 rm -f "$out"
 (cd "$work" && zip -qryX out.zip Payload)
 mv "$work/out.zip" "$out"

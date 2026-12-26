@@ -1078,6 +1078,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
     }
     let keys: Vec<(&str, &str)> = if app.prefix {
         vec![
+            ("?", say!("一覧"; "keys")),
             ("v", say!("右に分割")),
             ("-", say!("下に分割")),
             ("hjkl", say!("移動")),
@@ -1087,7 +1088,6 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
             ("x", say!("閉じる")),
             ("r", say!("リサイズ")),
             ("q", say!("画面を閉じる")),
-            ("?", say!("一覧"; "keys")),
         ]
     } else if app.resizing {
         vec![
