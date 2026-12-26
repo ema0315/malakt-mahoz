@@ -268,11 +268,13 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         return answer
     }
 
-    private suspend fun call(request: JSONObject, target: String): JSONObject = withContext(Dispatchers.IO) { reply(request, target) }
+    private suspend fun call(request: JSONObject, target: String): JSONObject = offMain { reply(request, target) }
 
-    suspend fun hear(request: JSONObject): JSONObject = suspendCancellableCoroutine { next ->
-        val target = profile
-        Dispatchers.IO.asExecutor().execute { next.resumeWith(runCatching { reply(request, target) }) }
+    suspend fun hear(request: JSONObject): JSONObject = withContext(Dispatchers.Main.immediate) {
+        suspendCancellableCoroutine { next ->
+            val target = profile
+            Dispatchers.IO.asExecutor().execute { next.resumeWith(runCatching { reply(request, target) }) }
+        }
     }
 
     private fun unpaid(values: JSONObject) =
@@ -410,7 +412,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val chat = if (place.kind == "bot") talks["${window.key}.${bot(place.id)?.text("id") ?: place.id}"]?.id.orEmpty() else ""
         val open = if (shown) listOf(window.task, chat).filter { it.isNotEmpty() } else emptyList()
         val rows = send(native("news", "quiet" to quiet, "open" to open), target).rows("news")
-        withContext(Dispatchers.IO) { Alerts.tell(getApplication(), target, rows) }
+        offMain { Alerts.tell(getApplication(), target, rows) }
     }
 
     fun opens(profile: String, id: String) {
@@ -499,7 +501,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (old.isEmpty()) return
         val kept = "scenes/${UUID.randomUUID()}/${File(old).nameWithoutExtension}.jpg"
         if (Look.scene == "photo" && File(old).exists()) {
-            withContext(Dispatchers.IO) { keepPhoto(File(old), File(files, kept)) }
+            offMain { keepPhoto(File(old), File(files, kept)) }
             if (locked || profile != target) return
             call(edit("put", "kind" to "settings", "id" to "", "key" to "Scene", "value" to OWN_SCENE + kept), target)
         }
@@ -572,7 +574,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     suspend fun updateAlarms(enabled: Boolean) {
         val target = profile
         val rows = if (enabled) send(native("alerts"), target).rows("alerts").map { voiced(it, target) } else emptyList()
-        withContext(Dispatchers.IO) { Alerts.apply(getApplication(), target, rows) }
+        offMain { Alerts.apply(getApplication(), target, rows) }
     }
 
     private suspend fun voiced(row: JSONObject, target: String): JSONObject {
@@ -583,7 +585,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (!file.exists()) {
             val made = File(file.parentFile, UUID.randomUUID().toString())
             try {
-                withContext(Dispatchers.IO) { made.parentFile?.mkdirs() }
+                offMain { made.parentFile?.mkdirs() }
                 send(native("clock_sound", "owner" to row.text("owner"), "field" to row.text("field"), "path" to made.absolutePath), target)
                 check(made.renameTo(file))
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -1086,7 +1088,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     suspend fun <T> staged(uri: Uri, use: suspend (File) -> T): T {
         val folder = File(cache, UUID.randomUUID().toString()).apply { mkdir() }
         try {
-            val file = withContext(Dispatchers.IO) {
+            val file = offMain {
                 val raw = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: uri.lastPathSegment.takeIf { uri.scheme == "file" }
                 val name = raw?.substringAfterLast('/')?.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "file"
                 File(folder, name).also { copy ->
@@ -1128,7 +1130,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     fun export(uri: Uri, request: JSONObject) = run {
         copied(request) { file, done ->
-            withContext(Dispatchers.IO) { file.inputStream().use { from -> checkNotNull(resolver.openOutputStream(uri, "wt")).use { from.copyTo(it) } } }
+            offMain { file.inputStream().use { from -> checkNotNull(resolver.openOutputStream(uri, "wt")).use { from.copyTo(it) } } }
             say(done.text("notice").ifEmpty { tr("保存しました。") })
         }
     }

@@ -20,8 +20,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private val clear get() = 1f - Look.data.optInt("clear", 40) / 100f
@@ -30,7 +28,7 @@ fun glass(color: Color): Color = if (Look.scene.isEmpty()) color else color.copy
 
 private var ready: Pair<Triple<String, Boolean, Int>, ImageBitmap>? = null
 
-private suspend fun backdrop(context: Context, scene: String, dark: Boolean, blur: Int) = withContext(Dispatchers.IO) {
+private suspend fun backdrop(context: Context, scene: String, dark: Boolean, blur: Int) = offMain {
     runCatching { readScene(context, scene, dark, 960)?.let { soft(it, blur * .12f).asImageBitmap() } }.getOrNull()
 }
 

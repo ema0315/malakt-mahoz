@@ -6,8 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.File
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 object Words {
@@ -25,7 +23,7 @@ object Words {
 
     fun load(context: Context? = null) = take(ask(context, context?.let(::kept)?.getString("current", "data").orEmpty()))
 
-    suspend fun heard(context: Context, profile: String) = withContext(Dispatchers.IO) { ask(context, profile) }
+    suspend fun heard(context: Context, profile: String) = offMain { ask(context, profile) }
 
     private fun ask(context: Context?, profile: String): Heard {
         val chosen = context?.let(::kept)?.getString(KEY, "").orEmpty()

@@ -62,8 +62,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -316,7 +314,7 @@ object Art {
 
     fun has(name: String) = drawings.containsKey(name)
 
-    suspend fun warm() = withContext(Dispatchers.IO) { usual }
+    suspend fun warm() = offMain { usual }
 
     fun gather(path: String, said: JSONObject) {
         val names = mutableSetOf<String>()
@@ -384,7 +382,7 @@ object Art {
         val art = kept
         if (art == null) {
             LaunchedEffect(name, turn) {
-                withContext(Dispatchers.IO) { load(listOf(name)) }
+                offMain { load(listOf(name)) }
                 kept = drawings[name]
             }
             return Spacer(modifier.size(size))

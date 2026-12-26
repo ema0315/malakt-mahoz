@@ -1797,3 +1797,307 @@ fn the_ai_changes_only_the_asked_columns_of_the_saved_table(cx: &mut TestAppCont
         assert!(saved.contains(kept), "{kept}: {saved}");
     }
 }
+
+#[gpui_kit::test]
+fn the_ai_filters_the_list_and_the_user_changes_only_the_selected_rows(cx: &mut TestAppContext) {
+    let mut seed = Store::open_in_memory().unwrap();
+    for (title, category) in [
+        ("吾輩は猫", Some("書生")),
+        ("名前はまだ無い", None),
+        ("どこで生れた", Some("書生")),
+        ("薄暗い", None),
+    ] {
+        let draft = TaskDraft {
+            title: title.into(),
+            categories: category.map(|c| vec![c.into()]).unwrap_or_default(),
+            ..Default::default()
+        };
+        seed.create_task(None, &draft).unwrap();
+    }
+    let world = start(cx, seed);
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+    click(cx, window, "nav-all");
+
+    world.call(
+        "set_list_view",
+        json!({"category": "書生"}),
+        "吾輩はここで始めて人間",
+    );
+    say(cx, window, &pane, "書生という人間");
+    cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 2));
+
+    let shown: Vec<String> = cx.update(|cx| {
+        let v = view.read(cx);
+        v.visible.iter().map(|&i| v.tasks[i].id.clone()).collect()
+    });
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.click_select(&shown[0], false, cx);
+            v.click_select(&shown[1], true, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).selected_ids(), shown));
+
+    click(cx, window, "bulk-due");
+    click_input_press(cx, window, "pick-date-input", "2026/12/24 午後6時", "enter");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::None);
+        assert_eq!(v.visible.len(), 2);
+    });
+    let dues: Vec<Option<String>> = tasks(cx).into_iter().map(|t| t.due).collect();
+    assert_eq!(dues.iter().flatten().count(), 2, "{dues:?}");
+    let mut due_of = |id: &str| store(cx, |s| s.task(id).unwrap().due);
+    assert_eq!(due_of(&shown[0]).as_deref(), Some("2026-12-24 18:00"));
+    assert_eq!(due_of(&shown[1]).as_deref(), Some("2026-12-24 18:00"));
+
+    world.call(
+        "set_list_view",
+        json!({"clear_filters": true}),
+        "何でも薄暗いじめじめした所で",
+    );
+    say(cx, window, &pane, "かったから");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.query.category, None);
+        assert_eq!(v.visible.len(), 4);
+    });
+    let dued = tasks(cx).into_iter().filter(|t| t.due.is_some()).count();
+    assert_eq!(dued, 2);
+}
+
+#[gpui_kit::test]
+fn the_ai_splits_a_task_the_user_renames_one_part_and_undo_goes_back_in_order(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+    click(cx, window, "nav-all");
+
+    world.call(
+        "create_task",
+        json!({"title": "吾輩は猫", "due": "2026-12-24", "priority": "high"}),
+        "しかしその当時は何という考もなかった",
+    );
+    say(cx, window, &pane, "吾輩は猫である");
+    let (parent_text, error) = world.last_result();
+    assert!(!error, "{parent_text}");
+    let parent: Value = serde_json::from_str(&parent_text).unwrap();
+    let parent = parent["id"].as_str().unwrap().to_owned();
+
+    world.call(
+        "create_task",
+        json!({"title": "名前はまだ無い", "parent_id": parent}),
+        "ニャーニャー泣いていた事",
+    );
+    say(cx, window, &pane, "名前はまだ無い");
+    world.call(
+        "create_task",
+        json!({"title": "どこで生れた", "parent_id": parent}),
+        "吾輩はここで始めて人間",
+    );
+    say(cx, window, &pane, "どこで生れた");
+    cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 3));
+    let children: Vec<malakt_core::Task> = tasks(cx)
+        .into_iter()
+        .filter(|t| t.parent_id.as_deref() == Some(parent.as_str()))
+        .collect();
+    assert_eq!(children.len(), 2);
+    let (first, second) = (children[0].id.clone(), children[1].id.clone());
+    let title_of = |cx: &mut TestAppContext, id: &str| store(cx, |s| s.task(id).unwrap().title);
+
+    let shown: Vec<String> = cx.update(|cx| {
+        let v = view.read(cx);
+        v.visible.iter().map(|&i| v.tasks[i].id.clone()).collect()
+    });
+    let index = shown.iter().position(|id| *id == first).unwrap();
+    act(cx, window, |window, cx| {
+        view.read(cx).focus.clone().focus(window, cx)
+    });
+    for _ in 0..=index {
+        press(cx, window, "down");
+    }
+    press(cx, window, "f2");
+    input_and_press(cx, window, "名前はまだ", "enter");
+    assert_eq!(title_of(cx, &first), "名前はまだ");
+
+    world.call(
+        "update_task",
+        json!({"id": second, "status": "completed"}),
+        "しかもあとで聞くとそれは書生",
+    );
+    say(cx, window, &pane, "とんと見当がつかぬ");
+    let status_of =
+        |cx: &mut TestAppContext, id: &str| store(cx, |s| s.task(id).unwrap().status.as_str());
+    assert_eq!(status_of(cx, &second), "completed");
+    assert_eq!(title_of(cx, &first), "名前はまだ");
+
+    act(cx, window, |window, cx| {
+        view.read(cx).focus.clone().focus(window, cx)
+    });
+    press(cx, window, "secondary-z");
+    assert_eq!(
+        status_of(cx, &second),
+        "needs_action",
+        "title={} status={}",
+        title_of(cx, &first),
+        status_of(cx, &second)
+    );
+    assert_eq!(title_of(cx, &first), "名前はまだ");
+
+    press(cx, window, "secondary-z");
+    assert_eq!(title_of(cx, &first), "名前はまだ無い");
+    assert_eq!(status_of(cx, &second), "needs_action");
+    assert_eq!(tasks(cx).len(), 3);
+}
+
+#[gpui_kit::test]
+fn the_ai_sets_workspace_defaults_and_the_hand_added_task_takes_them_into_the_bot_list(
+    cx: &mut TestAppContext,
+) {
+    let mut seed = Store::open_in_memory().unwrap();
+    let ws = seed.create_workspace(None, "族であったそ").unwrap().id;
+    let person = seed.create_person("q7xk2mvp n3vypxli", false).unwrap().id;
+    let world = start(cx, seed);
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+
+    world.call(
+        "update_workspace_settings",
+        json!({"id": ws, "categories": ["書生"], "priority": "high", "due_time": "18:00", "assignee_ids": [person]}),
+        "この書生というのは時々我々を捕えて煮て食う",
+    );
+    say(cx, window, &pane, "この書生というのは時々");
+    let saved = store(cx, |s| s.task_defaults(&ws).unwrap());
+    assert_eq!(saved.categories, ["書生"]);
+    assert_eq!(saved.assignee_ids, std::slice::from_ref(&person));
+
+    world.call("navigate", json!({"to": ws}), "書生という人間中");
+    say(cx, window, &pane, "煮て食うという話である");
+    cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.clone())));
+
+    click(cx, window, "quick-add");
+    input_and_press(cx, window, "吾輩は猫", "enter");
+    cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
+    let added = tasks(cx).remove(0);
+    assert_eq!(added.title, "吾輩は猫");
+    assert_eq!(added.categories, ["書生"]);
+    assert_eq!(added.assignee_ids, std::slice::from_ref(&person));
+    assert_eq!(added.priority, 1);
+
+    world.call(
+        "list_tasks",
+        json!({"query": "吾輩は猫"}),
+        "しかしその当時は何という考もなかった",
+    );
+    say(cx, window, &pane, "吾輩は猫である");
+    let (listed, error) = world.last_result();
+    assert!(!error, "{listed}");
+    assert!(listed.contains(&added.id), "{listed}");
+    assert!(listed.contains("書生"), "{listed}");
+    assert!(listed.contains(&person), "{listed}");
+}
+
+#[gpui_kit::test]
+fn the_user_changes_the_density_in_settings_and_the_ai_reads_it_back(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+
+    world.call(
+        "set_appearance",
+        json!({"density": "compact"}),
+        "吾輩は猫である",
+    );
+    say(cx, window, &pane, "ここで始めて人間");
+    cx.update(|cx| assert_eq!(theme::density(cx), Density::Compact));
+
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_appearance(window, cx);
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Display, window, cx);
+        })
+    });
+    let roomy = Density::ALL
+        .iter()
+        .position(|d| *d == Density::Roomy)
+        .unwrap();
+    click(cx, window, ("density", roomy));
+    cx.update(|cx| assert_eq!(theme::density(cx), Density::Roomy));
+    press(cx, window, "escape");
+
+    world.call("get_customization", json!({}), "別段恐しいとも思わなかった");
+    say(cx, window, &pane, "何という考もなかった");
+    let (look, error) = world.last_result();
+    assert!(!error, "{look}");
+    assert!(look.contains("\"density\":\"roomy\""), "{look}");
+    cx.update(|cx| assert_eq!(theme::density(cx), Density::Roomy));
+}
+
+#[gpui_kit::test]
+fn the_user_rewrites_an_artifact_the_ai_made_and_the_ai_restores_the_version_it_wrote(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+
+    world.call(
+        "create_artifact",
+        json!({"title": "q7xk2mvp", "kind": "markdown", "content": "名前はまだ無い"}),
+        "吾輩はここで始めて人間",
+    );
+    say(cx, window, &pane, "吾輩は猫である");
+    let (made, error) = world.last_result();
+    assert!(!error, "{made}");
+    let id = serde_json::from_str::<Value>(&made).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let body_of = |cx: &mut TestAppContext| store(cx, |s| s.artifact(&id).unwrap().body);
+    assert_eq!(body_of(cx), "名前はまだ無い");
+
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
+            let patch = malakt_core::artifact::Patch {
+                body: Some("どこで生れた".into()),
+                ..Default::default()
+            };
+            db.store.update_artifact(&id, &patch).unwrap();
+            cx.notify();
+        })
+    });
+    assert_eq!(body_of(cx), "どこで生れた");
+
+    world.call(
+        "update_artifact",
+        json!({"id": id, "content": "薄暗いじめじめ"}),
+        "しかもあとで聞くと",
+    );
+    say(cx, window, &pane, "何でも薄暗い");
+    assert_eq!(body_of(cx), "薄暗いじめじめ");
+
+    world.call(
+        "list_artifact_versions",
+        json!({"id": id}),
+        "この書生というのは",
+    );
+    say(cx, window, &pane, "しかしその当時は何");
+    let (versions, error) = world.last_result();
+    assert!(!error, "{versions}");
+    let listed: Vec<Value> = serde_json::from_str(&versions).unwrap();
+    assert_eq!(listed.len(), 3, "{versions}");
+
+    world.call(
+        "restore_artifact_version",
+        json!({"id": id, "revision": 2}),
+        "時々我々を捕えて煮て食う",
+    );
+    say(cx, window, &pane, "ニャーニャー泣いていた事");
+    assert_eq!(body_of(cx), "どこで生れた");
+    let (restored, error) = world.last_result();
+    assert!(!error && restored.contains("\"restored\":2"), "{restored}");
+}

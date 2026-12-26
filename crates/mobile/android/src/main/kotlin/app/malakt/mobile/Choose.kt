@@ -60,8 +60,6 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.floor
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -90,7 +88,7 @@ fun readScene(context: Context, scene: String, dark: Boolean, most: Int): Bitmap
 fun ScenePicture(scene: String, dark: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val picture by produceState<ImageBitmap?>(null, scene, dark) {
-        value = withContext(Dispatchers.IO) { runCatching { readScene(context, scene, dark, 480)?.asImageBitmap() }.getOrNull() }
+        value = offMain { runCatching { readScene(context, scene, dark, 480)?.asImageBitmap() }.getOrNull() }
     }
     picture?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
 }
@@ -224,7 +222,7 @@ fun Mobile.pickScene(row: JSONObject) = layers.dialog(tr("背景の画像")) { l
         if (uri != null) m.run {
             m.staged(uri) { file ->
                 val name = "scenes/${UUID.randomUUID()}/${file.nameWithoutExtension}.jpg"
-                withContext(Dispatchers.IO) { keepPhoto(file, File(context.filesDir, name)) }
+                offMain { keepPhoto(file, File(context.filesDir, name)) }
                 put(OWN_SCENE + if (m.mirrored) File(context.filesDir, name).path else name)
             }
         }
@@ -282,7 +280,7 @@ private fun AppIcons(m: Mobile, row: JSONObject) {
     val cell: @Composable (String) -> Unit = { name ->
         AppCell(name, name, icon == name, tint) { put(name, if (name.startsWith("custom") || !drawn) "" else color) }
     }
-    LaunchedEffect(names) { withContext(Dispatchers.IO) { Art.load(names) } }
+    LaunchedEffect(names) { offMain { Art.load(names) } }
     Wrap(gap = s(1)) {
         val glyph = if (drawn) icon else "folder"
         Dot(Navy, drawn && color.isEmpty(), tr("標準")) { put(glyph, "") }

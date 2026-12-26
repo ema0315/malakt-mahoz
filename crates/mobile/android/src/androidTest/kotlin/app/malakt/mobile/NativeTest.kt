@@ -538,7 +538,8 @@ open class NativeTest : Screens() {
         capture("sort-menu")
         tap("menu:降順")
         until { titles() == listOf("c5drx9", "b8nq3v") }
-        on { window.picked.add(ask(screen("list", "scope" to "all")).strings("visible").first()) }
+        val first = ask(screen("list", "scope" to "all")).strings("visible").first()
+        on { window.picked.add(first) }
         tap("pick-all")
         capture("pick-all")
         assertEquals(ask(screen("list", "scope" to "all")).strings("visible").toSet(), m.window.picked.toSet())

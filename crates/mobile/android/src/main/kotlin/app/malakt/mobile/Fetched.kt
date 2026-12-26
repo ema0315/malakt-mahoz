@@ -11,8 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 class Fetched(private val prefs: SharedPreferences) {
@@ -60,7 +58,7 @@ fun FetchedButton(m: Mobile) {
 private fun FetchedList(m: Mobile) {
     val context = LocalContext.current
     val items = m.fetched.items(m.profile)
-    val missing by produceState(emptyList<Int>(), items.map { it.text("place") }) { value = withContext(Dispatchers.IO) { missing(context, items) } }
+    val missing by produceState(emptyList<Int>(), items.map { it.text("place") }) { value = offMain { missing(context, items) } }
     val shown = m.fetched.shown(m.profile, missing)
     Popover(Modifier.width(u(320)), corner = Round.md) {
         Line(Modifier.fillMaxWidth().padding(start = s(2)), s(1)) {

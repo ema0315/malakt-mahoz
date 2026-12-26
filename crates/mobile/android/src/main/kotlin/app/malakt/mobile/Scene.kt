@@ -25,8 +25,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private val moving = setOf("sparkle", "float", "spin", "fall")
@@ -111,7 +109,7 @@ private class Mote(row: JSONObject) {
 private fun Motes(kind: String, layer: JSONObject, colors: List<Color>) {
     val motes = remember(layer) { layer.rows("motes").map(::Mote) }
     val shape = layer.text("shape")
-    LaunchedEffect(shape) { withContext(Dispatchers.IO) { Art.load(listOf(shape)) } }
+    LaunchedEffect(shape) { offMain { Art.load(listOf(shape)) } }
     var time by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var start = 0L

@@ -31,7 +31,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private suspend fun treeFile(context: Context, tree: Uri, name: String): Uri = withContext(Dispatchers.IO) {
+private suspend fun treeFile(context: Context, tree: Uri, name: String): Uri = offMain {
     val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
     var id = DocumentsContract.getTreeDocumentId(tree)
     for (part in name.split('/')) {
@@ -47,7 +47,7 @@ private suspend fun treeFile(context: Context, tree: Uri, name: String): Uri = w
 
 private suspend fun <T> Mobile.stagedPlugin(context: Context, tree: Uri, use: suspend (File) -> T): T {
     val root = File(cache, UUID.randomUUID().toString()).canonicalFile
-    suspend fun copy(name: String) = withContext(Dispatchers.IO) {
+    suspend fun copy(name: String) = offMain {
         val to = File(root, name).canonicalFile
         require(to.path.startsWith(root.path + "/")) { tr("plugin.toml にあるファイルの場所を開けません") }
         to.parentFile?.mkdirs()
