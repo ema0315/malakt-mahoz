@@ -140,7 +140,12 @@ fn a_terminal_opens_and_runs_what_is_typed(cx: &mut TestAppContext) {
 fn keys_go_to_the_program_not_to_the_app(cx: &mut TestAppContext) {
     let (window, view) = start(cx);
     open_terminal(cx, window);
-    run(cx, window, "sleep 60 && echo not-reached");
+    run(
+        cx,
+        window,
+        "sh -c 'echo began-$((1+1)); exec sleep 60' && echo not-reached",
+    );
+    wait_text(cx, "began-2");
     press(cx, window, "ctrl-c");
     run(cx, window, "echo after-$((1+1))");
     wait_text(cx, "after-2");
