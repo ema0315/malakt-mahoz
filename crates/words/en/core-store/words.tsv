@@ -2,10 +2,8 @@
 新規担当者	New assignee
 新規ワークスペース	New workspace
 {error}（作ったワークスペースも消せませんでした。{more}）	{error} (couldn't delete the new workspace either. {more})
-解釈できません@estimate	Can't read this estimate
 役を選んでください	Select a role
 担当者を選んでください	Select an assignee
-役は 1 つ以上必要です。別の役を付けてから外してください。	At least one role is required. Add another role before removing this one.
 {n} 件を「{name}」に移しました。	Moved {n} {n|task|tasks} to "{name}".
 「{name}」と同期しました。	Synced with "{name}".
 {removed} 件をこのワークスペースから外しました。	Removed {removed} {removed|task|tasks} from this workspace.
@@ -13,7 +11,6 @@
 {title} のコピー	Copy of {title}
 {n} 件のタスクを複製しました。	Duplicated {n} {n|task|tasks}.
 {n} 件のタスクを追加しました。	Added {n} {n|task|tasks}.
-ラベルを入力してください。	Enter a label.
 {changed} 件のタスクを変更しました。	Changed {changed} {changed|task|tasks}.
 {changed} 件のタスクを変更しました（{same} 件は、もともと同じでした）。	Changed {changed} {changed|task|tasks} ({same} already matched).
 {n} 件のタスクを削除しました。	Deleted {n} {n|task|tasks}.
@@ -21,7 +18,6 @@
 ワークスペースの設定を保存しました。	Workspace settings saved.
 ガラスと青い空	Glass and blue sky
 ダークフォレスト	Dark forest
-夕暮れ	Dusk
 星空	Starry sky
 朝の森	Morning forest
 宵の空	Twilight sky
@@ -31,8 +27,6 @@
 ノート風	Notebook
 エディタ風	Editor
 明るいエディタ風	Light editor
-青い空	Blue sky
-森	Forest
 アクセント	Accent
 背景（ライト）	Background (light)
 背景（ダーク）	Background (dark)
@@ -58,7 +52,6 @@
 作業の記録の、タスク {id} がありません	Task {id} of a work log is missing
 定時タスクの添付「{name}」の、定時タスクがありません	The scheduled task of attachment "{name}" is missing
 Malakt Mahoz のエクスポートではありません	This isn't a Malakt Mahoz export
-アーティファクト {id} の版の中身が壊れています	The content of a version of artifact {id} is corrupted
 ワークスペース「{name}」のアイコンの画像がありません	The icon image of workspace "{name}" is missing
 添付「{name}」の中身がありません	The content of attachment "{name}" is missing
 {name} がありません	{name} is missing
@@ -136,7 +129,6 @@ URL {urls}を外しました	URLs removed: {urls}
 説明責任者（Accountable）。結果に責任を持つ人。1 つのタスクにつき 1 人まで	Accountable: owns the result. One person per task
 相談先（Consulted）。作業の前後に意見を聞く人	Consulted: gives input before and after the work
 報告先（Informed）。結果を知らせる人	Informed: is told the result
-{n} 時間	{n} h
 新しいタスクの状態は未着手か進行中です	A new task must be not started or in progress
 この項目は変えられませんでした。画面を開き直してください	Couldn't change this field. Reopen the screen
 入力した内容を読めませんでした。入力し直してください	Couldn't read what you entered. Enter it again
@@ -168,7 +160,6 @@ URL {urls}を外しました	URLs removed: {urls}
 期限が正しくありません: {d}	Invalid due date: {d}
 開始日が正しくありません: {d}	Invalid start date: {d}
 完了チケットを発行できるのは、自分か、そのタスクの担当者の分だけです	Completion tickets can only be issued for yourself or an assignee of the task
-完了チケットを指定してください	Specify a completion ticket
 この完了チケットは使用済みです	This completion ticket has already been used
 完了報告の本文が空です	The completion report is empty
 この完了チケットは引き換え済みですが、そのとき書いた完了報告はもうありません	This completion ticket was redeemed, but its completion report no longer exists
