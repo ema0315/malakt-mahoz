@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
@@ -27,10 +28,19 @@ impl Unit {
 
     pub fn label(self) -> &'static str {
         match self {
-            Unit::Month => "か月",
-            Unit::Day => "日",
-            Unit::Hour => "時間",
-            Unit::Minute => "分",
+            Unit::Month => say!("か月"; "short"),
+            Unit::Day => say!("日"; "short"),
+            Unit::Hour => say!("時間"; "short"),
+            Unit::Minute => say!("分"; "short"),
+        }
+    }
+
+    fn count(self, n: i64) -> String {
+        match self {
+            Unit::Month => say!("{n}か月"; "short", n),
+            Unit::Day => say!("{n}日"; "short", n),
+            Unit::Hour => say!("{n}時間"; "short", n),
+            Unit::Minute => say!("{n}分"; "short", n),
         }
     }
 
@@ -110,8 +120,9 @@ impl Estimate {
         Unit::ALL
             .into_iter()
             .filter(|&u| self.get(u) > 0)
-            .map(|u| format!("{}{}", self.get(u), u.label()))
-            .collect()
+            .map(|u| u.count(self.get(u).into()))
+            .reduce(|a, b| say!("{a}{b}"; "durations", a, b))
+            .unwrap_or_default()
     }
 
     pub fn to_iso(&self) -> String {
@@ -242,7 +253,7 @@ impl<'de> Deserialize<'de> for Estimate {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         let text = String::deserialize(d)?;
         parse(&text)
-            .ok_or_else(|| serde::de::Error::custom(format!("予想工数が読めません: {text}")))
+            .ok_or_else(|| serde::de::Error::custom(say!("予想工数が読めません: {text}", text)))
     }
 }
 
@@ -394,32 +405,32 @@ pub fn common() -> [Estimate; 10] {
 pub fn elapsed_label(ms: i64) -> String {
     let minutes = ms.max(0) / 60_000;
     if minutes == 0 {
-        return "1分未満".into();
+        return say!("1分未満").into();
     }
-    let both = |a: i64, ua: &str, b: i64, ub: &str| {
+    let both = |a: i64, ua: Unit, b: i64, ub: Unit| {
         if b == 0 {
-            format!("{a}{ua}")
+            ua.count(a)
         } else {
-            format!("{a}{ua}{b}{ub}")
+            say!("{a}{b}"; "durations", a = ua.count(a), b = ub.count(b))
         }
     };
     if minutes < 60 {
-        format!("{minutes}分")
+        Unit::Minute.count(minutes)
     } else if minutes < DAY_MINUTES {
-        both(minutes / 60, "時間", minutes % 60, "分")
+        both(minutes / 60, Unit::Hour, minutes % 60, Unit::Minute)
     } else if minutes < MONTH_MINUTES {
         both(
             minutes / DAY_MINUTES,
-            "日",
+            Unit::Day,
             minutes % DAY_MINUTES / 60,
-            "時間",
+            Unit::Hour,
         )
     } else {
         both(
             minutes / MONTH_MINUTES,
-            "か月",
+            Unit::Month,
             minutes % MONTH_MINUTES / DAY_MINUTES,
-            "日",
+            Unit::Day,
         )
     }
 }
@@ -596,5 +607,15 @@ mod tests {
         );
         let estimate = parse("2h30m").unwrap();
         assert_eq!(estimate.to_string(), estimate.label());
+    }
+
+    #[test]
+    fn 英語の表示は読み直すと同じ長さになる() {
+        malakt_words::within(malakt_words::Lang::En, || {
+            let long = Estimate::new(1, 2, 3, 30);
+            assert_eq!(long.label(), "1 mo 2 d 3 h 30 min");
+            assert_eq!(parse(&long.label()), Some(long));
+            assert_eq!(elapsed_label(90 * 60_000), "1 h 30 min");
+        });
     }
 }

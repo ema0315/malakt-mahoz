@@ -1,5 +1,6 @@
 use crate::view::Priority;
 use crate::{Task, TaskDraft};
+use malakt_words::say;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Tracked {
@@ -19,20 +20,23 @@ impl Tracked {
         }
         if before.due != after.due && now.due == after.due {
             parts.push(match &after.due {
-                Some(due) => format!("期限 {due}"),
-                None => "期限なし".to_owned(),
+                Some(due) => say!("期限 {due}", due),
+                None => say!("期限なし").to_owned(),
             });
         }
         if before.start != after.start && now.start == after.start {
             parts.push(match &after.start {
-                Some(start) => format!("開始 {start}"),
-                None => "開始日なし".to_owned(),
+                Some(start) => say!("開始 {start}", start),
+                None => say!("開始日なし").to_owned(),
             });
         }
         if before.priority != after.priority && now.priority == after.priority {
-            parts.push(format!("優先度 {}", Priority::of(after.priority).label()));
+            parts.push(say!(
+                "優先度 {level}",
+                level = Priority::of(after.priority).label()
+            ));
         }
-        (!parts.is_empty()).then(|| parts.join("・"))
+        (!parts.is_empty()).then(|| parts.join(say!("・"; "changes")))
     }
 
     pub fn undone(&self, now: &Task) -> TaskDraft {

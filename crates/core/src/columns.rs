@@ -1,4 +1,5 @@
 use crate::{view, Result, Store};
+use malakt_words::say;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
@@ -28,15 +29,15 @@ impl Column {
 
     pub fn label(self) -> &'static str {
         match self {
-            Column::Status => "状態",
-            Column::Priority => "優先度",
-            Column::Assignee => "担当",
-            Column::Due => "期限",
-            Column::Updated => "更新",
-            Column::Estimate => "予想工数",
-            Column::Elapsed => "所要時間",
-            Column::LastComment => "最後のコメント",
-            Column::Comments => "コメント数",
+            Column::Status => say!("状態"),
+            Column::Priority => say!("優先度"),
+            Column::Assignee => say!("担当"),
+            Column::Due => say!("期限"),
+            Column::Updated => say!("更新"; "column"),
+            Column::Estimate => say!("予想工数"),
+            Column::Elapsed => say!("所要時間"),
+            Column::LastComment => say!("最後のコメント"),
+            Column::Comments => say!("コメント数"),
         }
     }
 

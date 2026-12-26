@@ -1,0 +1,296 @@
+未分類	Uncategorized
+{n} 週間前@before	{n} {n|week|weeks} before
+{n} 日前@before	{n} {n|day|days} before
+{n} 時間前@before	{n} h before
+{h} 時間 {m} 分前@before	{h} h {m} min before
+{n} 分前@before	{n} min before
+期限ちょうど	When due
+当日@before	On the due date
+前日	The day before
+通知しない	No notifications
+、	, 
+{what}は 0〜{max} にしてください: {bad}	{what} must be from 0 to {max}: {bad}
+期限の何分前か	Minutes before the due time
+期限の何日前か	Days before the due date
+「{title}」の期限は {due} です	“{title}” is due {due}
+今日@sentence	today
+明日@sentence	tomorrow
+{month}{day}日	{month} {day}
+「{title}」の期限です	“{title}” is due
+「{title}」の期限（{time}）を過ぎました	“{title}” was due at {time}
+「{title}」の期限まであと {left} 分です	“{title}” is due in {left} min
+「{title}」の期限は{when}の {time} です	“{title}” is due {when} at {time}
+「{title}」の期限は {when} {time} です	“{title}” is due {when} at {time}
+「{title}」の期限は{when}です	“{title}” is due {when}
+「{title}」の期限は {when}です	“{title}” is due {when}
+知らせる時刻は 0〜23 時にしてください: {hour}	The notification hour must be from 0 to 23: {hour}
+タスク {id}	Task {id}
+1月	Jan
+2月	Feb
+3月	Mar
+4月	Apr
+5月	May
+6月	Jun
+7月	Jul
+8月	Aug
+9月	Sep
+10月	Oct
+11月	Nov
+12月	Dec
+明日	Tomorrow
+昨日	Yesterday
+あと {n} 日	In {n} {n|day|days}
+{n} 日前	{n} {n|day|days} ago
+{n} 日後	In {n} {n|day|days}
+{year}年{month}	{month} {year}
+今週末(土)	This Saturday
+来週月曜	Next Monday
+1週間後	In 1 week
+基準日の前日	Day before base date
+Enter で日付をなくします	Press Enter to clear the date
+日付を選んでください	Select a date
+先に日付を	Set a date first
+時刻なし（終日）	No time (all day)
+元日	New Year's Day
+成人の日	Coming of Age Day
+建国記念の日	National Foundation Day
+天皇誕生日	Emperor's Birthday
+春分の日	Vernal Equinox Day
+昭和の日	Showa Day
+憲法記念日	Constitution Memorial Day
+みどりの日	Greenery Day
+こどもの日	Children's Day
+敬老の日	Respect for the Aged Day
+秋分の日	Autumnal Equinox Day
+文化の日	Culture Day
+勤労感謝の日	Labor Thanksgiving Day
+海の日	Marine Day
+スポーツの日	Sports Day
+山の日	Mountain Day
+国民の休日	National holiday
+振替休日	Substitute holiday
+等幅	Monospace
+ゴシック	Sans serif
+明朝	Serif
+太字	Bold
+細字	Light
+css は 2048 バイトまでです	css can be up to 2048 bytes
+使えないスタイルです: {line}	Unsupported style: {line}
+{name} の値を確認してください: {value}	Check the value of {name}: {value}
+更新@column	Updated
+最後のコメント	Last comment
+コメント数	Comments
+基準日からの日数は、-7 のような整数で入力してください。	Enter the days from the base date as a whole number, such as -7.
+基準日からの日数は {max} 日以内にしてください	Days from the base date must be within {max}
+期限の日付を YYYY-MM-DD で入れてください	Enter the due date as YYYY-MM-DD
+期限の時刻を HH:MM で入れてください	Enter the due time as HH:MM
+優先度は 0 から 9 です	Priority must be from 0 to 9
+ワークスペース {id}	Workspace {id}
+基準日の日付が正しくありません: {date}	Invalid base date: {date}
+担当者 {id}	Assignee {id}
+1 人ずつ	Each person
+タスクが完了したとき	When the task is done
+知らせる役を 1 つ以上選んでください	Select at least one role to notify
+か月@short	mo
+日@short	d
+時間@short	h
+分@short	min
+{n}か月@short	{n} mo
+{n}日@short	{n} d
+{n}時間@short	{n} h
+{n}分@short	{n} min
+{a}{b}@durations	{a} {b}
+{a}{b}@list	{a}, {b}
+予想工数が読めません: {text}	Couldn't read the estimate: {text}
+1分未満	Under 1 min
+1 分未満	Under 1 min
+最後の 1 つは外せません。消すときはタスクを削除してください	The last workspace can't be removed. To remove the task, delete it
+ロック中です	Locked
+自動でロックするまでの時間は {choices} 分のどれかです: {m}	Auto-lock time must be one of {choices} min: {m}
+タイトルを出す	Show title
+タイトルを出さない	Hide title
+{what}「{name}」: {at} の回を {ran} に{done}	{what} “{name}”: {at} run {done} at {ran}
+ほか {n} 回	{n} more
+{left}（{n} 回）: {times}	{left} ({n}): {times}
+新しい通知があります	You have a new notification
+だれか	Someone
+{name} さん	{name}
+「{title}」の期限は今日です	“{title}” is due today
+「{title}」の担当になりました	You were assigned to “{title}”
+{who}が「{title}」の担当にあなたを入れました	{who} assigned you to “{title}”
+{who}が「{title}」にコメントしました	{who} commented on “{title}”
+{who}が「{title}」であなたにメンションしました	{who} mentioned you in “{title}”
+{who}が「{title}」を「{status}」にしました	{who} changed “{title}” to “{status}”
+{who}が「{title}」の自分の分を完了にしました（{done}/{total} 人）	{who} finished their part of “{title}” ({done}/{total})
+{phase}の長さは {min}〜{max} 分です（{m} 分）	{phase} must be from {min} to {max} min ({m} min)
+長い休憩までの回数は {min}〜{max} 回です（{n} 回）	Sessions until long break must be from {min} to {max} ({n})
+。	. 
+{n} 分@short	{n} min
+{n} 時間@short	{n} h
+{n} 秒@short	{n} sec
+{h} 時間 {m} 分@short	{h} h {m} min
+作業の記録が正しくありません	Invalid work log
+{phase} {minutes} 分を始めました	{phase} started: {minutes} min
+次は{phase} {minutes} 分	Next: {phase}, {minutes} min
+{phase}が終わりました	{phase} finished
+{bot} から	From {bot}
+{bot} の声かけに失敗しました	{bot}'s check-in failed
+ルーティン「{name}」	Routine “{name}”
+{bot} のルーティン「{name}」	{bot}'s routine “{name}”
+{bot} のルーティン「{name}」に失敗しました	{bot}'s routine “{name}” failed
+繰り返しの次の回	the next repeat
+定時タスクのタスク	tasks from scheduled tasks
+{what}を作れませんでした: {error}	Couldn't create {what}: {error}
+日時が正しくありません: {now}	Invalid date and time: {now}
+日@every	days
+週間@every	weeks
+か月@every	months
+年@every	years
+毎日	Daily
+毎週	Weekly
+毎月	Monthly
+毎年	Yearly
+{n} {unit}ごと	Every {n} {unit}
+繰り返しの起点が正しくありません: {from}	Invalid repeat start: {from}
+繰り返しの間隔は 1 から {max} です	The repeat interval must be from 1 to {max}
+繰り返しの時刻が正しくありません: {time}	Invalid repeat time: {time}
+曜日が正しくありません: {bad}	Invalid day of the week: {bad}
+・@weekdays	, 
+・@changes	 · 
+{n} 日ごと	Every {n} days
+毎週 {days}	Weekly on {days}
+{n} 週間ごと {days}	Every {n} weeks on {days}
+毎月 {day} 日	Monthly on day {day}
+{n} か月ごと {day} 日	Every {n} months on day {day}
+毎年 {m}/{d}	Yearly on {m}/{d}
+{n} 年ごと {m}/{d}	Every {n} years on {m}/{d}
+{m}/{d}（{weekday}）	{m}/{d} ({weekday})
+{day}{time}	{day} {time}
+タスク {id} の繰り返しが正しくありません	Invalid repeat for task {id}
+日付が正しくありません: {at}	Invalid date: {at}
+次の回が見つかりません	Next run not found
+繰り返しのないタスクです	This task doesn't repeat
+繰り返しの次の時刻が正しくありません: {at}	Invalid next repeat time: {at}
+新規ルーティン	New routine
+ルーティンの名前が空です	The routine name is empty
+ルーティン「{name}」が正しくありません	Invalid routine “{name}”
+ルーティン {id}	Routine {id}
+ルーティン「{name}」は指示が空なので実行できません	Routine “{name}” can't run because its instructions are empty
+ルーティン「{name}」の次の時刻が正しくありません: {at}	Invalid next time for routine “{name}”: {at}
+始めました@late	started
+実行していない回	Missed runs
+新規定時タスク	New scheduled task
+当日@after	Same day
+{n} 週間後@after	{n} {n|week|weeks} later
+{n} 日後@after	{n} {n|day|days} later
+定時タスクのタイトルが空です	The scheduled task title is empty
+定時タスクの{what}は 0 から {max} 日後です	{what} of a scheduled task must be from 0 to {max} days later
+定時タスクの{what}の時刻が正しくありません: {time}	Invalid time for {what} of a scheduled task: {time}
+進捗は 0 から 100 です	Progress must be from 0 to 100
+定時タスクのサブタスクは {max} 件までです	A scheduled task can have up to {max} subtasks
+定時タスク「{title}」が正しくありません	Invalid scheduled task “{title}”
+定時タスク {id}	Scheduled task {id}
+未所属の定時タスクは、ほかのワークスペースに表示できません	A scheduled task without a workspace can't be shown in other workspaces
+次の時刻が正しくありません: {at}	Invalid next time: {at}
+作りました@late	created
+作っていない回	Missed runs
+定時タスクの添付 {id}	Scheduled task attachment {id}
+時間を追加できるのはカウントダウンだけです	Time can only be added to a countdown
+追加する時間は 1 秒以上です（{secs} 秒）	Time to add must be at least 1 sec ({secs} sec)
+タイマーの長さは 1 秒から 99 時間 59 分 59 秒までです（{secs} 秒）	The timer must be from 1 sec to 99 h 59 min 59 sec ({secs} sec)
+タイマーが終わりました	Timer finished
+作った時	When created
+担当が付いた時	When assigned
+進行中にした時	When moved to In progress
+PR を作った時	When the PR was opened
+完了にした時	When marked as done
+自分の分を完了にした時	When my part was done
+PR の 1 回目のレビュー	First PR review
+PR をマージした時	When the PR was merged
+所要時間の基準が読めません: {text}	Couldn't read the time spent basis: {text}
+PR のリンクなし	No PR link
+{name}　読み込み中	{name}  Loading
+{name}　作成 {opened}・レビュー {reviewed}・マージ {merged}	{name}  Opened {opened} · Reviewed {reviewed} · Merged {merged}
+〜1時間	≤1 h
+〜4時間	≤4 h
+〜1日	≤1 d
+〜3日	≤3 d
+〜1週間	≤1 wk
+〜1か月	≤1 mo
+1か月〜	>1 mo
+〜50%	≤50%
+〜80%	≤80%
+〜100%	≤100%
+〜125%	≤125%
+〜150%	≤150%
+〜200%	≤200%
+200%〜	>200%
+直近 7 日	Last 7 days
+月曜	Monday
+日曜	Sunday
+{m}/{d}〜	{m}/{d}–
+7 日	7 days
+30 日	30 days
+90 日	90 days
+1 年	1 year
+担当なし	Unassigned
+このワークスペース	This workspace
+期限 {due}	Due {due}
+開始 {start}	Start {start}
+開始日なし	No start date
+優先度 {level}	Priority {level}
+期限が近い順	Due date
+優先度が高い順	Highest priority
+更新が新しい順	Recently updated
+作成が新しい順	Recently created
+タイトル順	Title
+状態順	Status
+担当順	Assignee
+予想工数が短い順	Shortest estimate
+所要時間が短い順	Least time spent
+手動の順	Manual
+コメントが多い順	Most comments
+コメントが新しい順	Latest comment
+予想工数あり	Has estimate
+相対	Relative
+{text}（期限切れ）	{text} (overdue)
+{text}（今日）	{text} (today)
+状態を「{status}」にしました。	Status changed to “{status}”.
+自分の分を完了にしました（{done}/{total} 人）。	Your part is done ({done}/{total}).
+自分の分を未完了に戻しました。	Your part was reopened.
+完了報告を投稿しました。	Completion report posted.
+コメントしました。	Comment posted.
+成果物やエビデンス（スクショ・ファイル）を添えて書くと、タスクの上に固定されます	Attach deliverables or evidence such as screenshots and files. The report is pinned to the top of the task
+完了報告を投稿	Post completion report
+再開してコメント	Reopen with comment
+コメントして自分の分を完了	Comment and finish my part
+自分の分を完了にする	Finish my part
+コメントして完了	Comment and mark as done
+中止にしてコメント	Cancel with comment
+{all} 件	{all}
+{all} 件（{verb}のは {on} 件）	{all} ({on} {verb})
+担当者全員の分を完了にします	Marks the task as done for all assignees
+自分の分を完了にします（残り: {names}）	Marks your part as done (remaining: {names})
+自分の分はすでに完了しています（残り: {names}）	Your part is already done (remaining: {names})
+自分の分だけを未完了に戻します（ほかの担当者の分は完了のままです）	Reopens only your part. Other assignees' parts stay done
+{from}～{to}	{from} – {to}
+{from}～	From {from}
+たった今	Just now
+{n} 分前	{n} min ago
+{n} 時間前	{n} h ago
+今日 {time}	Today {time}
+昨日 {time}	Yesterday {time}
+{n} 件の返信	{n} {n|reply|replies}
+{n}秒@short	{n} sec
+{m}分{s}秒@short	{m} min {s} sec
+{h}時間{m}分@short	{h} h {m} min
+未完了	Open
+担当外	Not mine
+（不明）	(unknown)
+まだタスクがありません	No tasks yet
+条件に合うタスクはありません。	No matching tasks.
+未完了のタスクはありません。	No open tasks.
+完了したタスクはありません。	No completed tasks.
+担当外のタスクはありません。	No tasks assigned to others.
+「{url}」	“{url}”
+URL ではありません: {urls}	Not a URL: {urls}

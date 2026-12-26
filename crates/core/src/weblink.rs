@@ -1,3 +1,5 @@
+use malakt_words::say;
+
 pub fn is_web(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
@@ -55,8 +57,12 @@ pub fn clean_all(urls: &[String]) -> Result<Vec<String>, String> {
         }
     }
     if !bad.is_empty() {
-        let names: Vec<String> = bad.iter().map(|b| format!("「{}」", clip(b))).collect();
-        return Err(format!("URL ではありません: {}", names.join("")));
+        let names = bad
+            .iter()
+            .map(|b| say!("「{url}」", url = clip(b)))
+            .reduce(|a, b| say!("{a}{b}"; "list", a, b))
+            .unwrap_or_default();
+        return Err(say!("URL ではありません: {urls}", urls = names));
     }
     Ok(out)
 }
