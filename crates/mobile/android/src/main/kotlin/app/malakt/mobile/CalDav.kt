@@ -31,18 +31,18 @@ private class Service(val id: String, val name: String, val icon: String) {
     val project get() = id in setOf("redmine", "backlog")
     val slack get() = id == "slack"
     val server get() = project || id == "nextcloud" || id == "caldav"
-    val what get() = mapOf("notion" to "データベース", "clickup" to "リスト", "slack" to "リスト", "redmine" to "プロジェクト", "backlog" to "プロジェクト")[id] ?: "カレンダー"
-    val secret get() = if (login) "パスワード" else if (project) "API キー" else "トークン"
+    val what get() = mapOf("notion" to tr("データベース", "several"), "clickup" to tr("リスト", "several"), "slack" to tr("リスト", "several"), "redmine" to tr("プロジェクト", "several"), "backlog" to tr("プロジェクト", "several"))[id] ?: tr("カレンダー", "several")
+    val secret get() = if (login) tr("パスワード") else if (project) tr("API キー") else tr("トークン")
     val host get() = mapOf("nextcloud" to "cloud.example.com", "redmine" to "redmine.example.com", "backlog" to "example.backlog.jp")[id] ?: "caldav.example.com"
-    val userHint get() = if (id == "fastmail") "メールアドレス" else "必須"
+    val userHint get() = if (id == "fastmail") tr("メールアドレス") else tr("必須")
     val secretHint get() = mapOf(
-        "fastmail" to "アプリパスワード", "notion" to "インテグレーションのシークレット（ntn_…）", "clickup" to "個人用 API トークン（pk_…）",
-        "redmine" to "個人設定の API アクセスキー", "backlog" to "個人設定の「API」で発行したキー",
-    )[id] ?: "必須"
+        "fastmail" to tr("アプリパスワード"), "notion" to tr("インテグレーションのシークレット（ntn_…）"), "clickup" to tr("個人用 API トークン（pk_…）"),
+        "redmine" to tr("個人設定の API アクセスキー"), "backlog" to tr("個人設定の「API」で発行したキー"),
+    )[id] ?: tr("必須")
 }
 
-private val services = listOf(
-    Service("fastmail", "Fastmail", "mail"), Service("nextcloud", "Nextcloud", "cloud"), Service("caldav", "その他の CalDAV アカウント", "server"),
+private val services get() = listOf(
+    Service("fastmail", "Fastmail", "mail"), Service("nextcloud", "Nextcloud", "cloud"), Service("caldav", tr("その他の CalDAV アカウント"), "server"),
     Service("notion", "Notion", "book"), Service("redmine", "Redmine", "bug"), Service("backlog", "Backlog", "layers"),
     Service("clickup", "ClickUp", "check-check"), Service("slack", "Slack", "message-square"),
 )
@@ -70,29 +70,29 @@ class Accounts(private val m: Mobile) {
     private fun token(account: JSONObject): String {
         if (m.mirrored) return ""
         val kept = m.connections.read(prefix + account.text("id"))
-        check(kept != null && kept.endpoint == account.text("server") && kept.model == account.text("binding") && kept.token.isNotEmpty()) { "パスワードかトークンを入力し直してください" }
+        check(kept != null && kept.endpoint == account.text("server") && kept.model == account.text("binding") && kept.token.isNotEmpty()) { tr("パスワードかトークンを入力し直してください") }
         return kept.token
     }
 
     private fun keep(account: JSONObject, token: String) =
         if (m.mirrored) Unit else m.connections.write(prefix + account.text("id"), Connection(account.text("server"), account.text("binding"), token))
 
-    private fun change(about: String, block: suspend () -> Unit) {
+    private fun change(about: (String) -> String, block: suspend () -> Unit) {
         m.run {
             fault = ""
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { fault = about + failure.message.orEmpty() }
+            catch (failure: Exception) { fault = about(failure.message.orEmpty()) }
         }
     }
 
-    fun link(account: JSONObject, calendar: JSONObject, to: Pair<String, String>) = change("「${calendar.text("name")}」をつなげませんでした。") {
+    fun link(account: JSONObject, calendar: JSONObject, to: Pair<String, String>) = change({ tr("「{name}」をつなげませんでした。{why}", "name" to calendar.text("name"), "why" to it) }) {
         send("link", "id" to account.text("id"), "calendar" to calendar.text("id"), to)
         m.load()
         if (to.second.isNotEmpty()) sync(account.text("id"))
     }
 
-    fun remove(account: JSONObject) = change("アカウントを外せませんでした。") {
+    fun remove(account: JSONObject) = change({ tr("アカウントを外せませんでした。{why}", "why" to it) }) {
         val id = account.text("id")
         send("remove", "id" to id)
         again.remove(id)
@@ -133,7 +133,7 @@ class Accounts(private val m: Mobile) {
         m.load()
         fault
     } catch (cancelled: CancellationException) { throw cancelled }
-    catch (failure: Exception) { failure.message ?: "同期できませんでした" }
+    catch (failure: Exception) { failure.message ?: tr("同期できませんでした") }
 
     suspend fun discover(provider: String, endpoint: String, user: String, token: String) =
         send("discover", "provider" to provider, "endpoint" to endpoint, "model" to user, "token" to token).obj("found")
@@ -141,14 +141,14 @@ class Accounts(private val m: Mobile) {
     suspend fun add(found: JSONObject, chosen: List<String>, name: String, token: String) {
         val reply = try { send("add", "found" to "$found", "chosen" to "${wrap(chosen)}", "name" to name, "token" to if (m.mirrored) token else "") }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error("アカウントを保存できませんでした。${failure.message.orEmpty()}") }
+        catch (failure: Exception) { error(tr("アカウントを保存できませんでした。{why}", "why" to failure.message.orEmpty())) }
         val id = reply.text("added")
         try { keep(checkNotNull(find(reply, id)), token) }
         catch (failure: Exception) {
             val more = runCatching { send("remove", "id" to id) }.exceptionOrNull() ?: throw failure
-            error("${failure.message}（追加したアカウントも外せませんでした。${more.message}）")
+            error(tr("{first}（追加したアカウントも外せませんでした。{why}）", "first" to failure.message.orEmpty(), "why" to more.message.orEmpty()))
         }
-        fault = if (found.rows("calendars").isEmpty()) "このアカウントには、タスクを入れられるカレンダーがありません" else ""
+        fault = if (found.rows("calendars").isEmpty()) tr("このアカウントには、タスクを入れられるカレンダーがありません") else ""
         m.load()
         if (chosen.isNotEmpty()) sync(id)
     }
@@ -170,9 +170,9 @@ fun CalDav(m: Mobile) {
             AccountRow(m, accounts, account)
             for (row in account.rows("calendars")) key(row.text("id")) { CalendarRow(m, accounts, told.rows("workspaces"), account, row) }
         }
-        Plain("連携を追加", "plus", tag = "caldav-add") {
+        Plain(tr("連携を追加"), "plus", tag = "caldav-add") {
             val form = Adding()
-            m.layers.dialog("連携を追加") { layer -> AddAccount(m, layer, form) }
+            m.layers.dialog(tr("連携を追加")) { layer -> AddAccount(m, layer, form) }
         }
         if (accounts.fault.isNotEmpty()) Txt(accounts.fault, Modifier.testTag("fault"), Size.XS, C.danger)
     }
@@ -191,17 +191,17 @@ private fun AccountRow(m: Mobile, accounts: Accounts, account: JSONObject) {
             Icon(services.firstOrNull { it.name == account.text("service") }?.icon ?: "server", size = s(4), tint = C.mutedText)
             Txt(name, Modifier.weight(1f), Size.BASE, lines = 1)
             if (fault != null) {
-                Btn(icon = "key-round", fill = Fill.Ghost, size = Big.XS, tip = "認証情報を変更", tag = "caldav-key:$id") {
+                Btn(icon = "key-round", fill = Fill.Ghost, size = Big.XS, tip = tr("認証情報を変更"), tag = "caldav-key:$id") {
                     m.layers.dialog(name) { layer -> Reenter(m, layer, accounts, account) }
                 }
             }
-            Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = "今すぐ同期", tag = "caldav-sync:$id", enabled = !runs) { accounts.sync(id, true) }
-            Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "アカウントを外す", tag = "caldav-remove:$id") {
-                m.layers.dialog("アカウントを外す") { layer ->
-                    Quiet("「$name」を本当に外していいですか？", size = Size.SM)
+            Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = tr("今すぐ同期"), tag = "caldav-sync:$id", enabled = !runs) { accounts.sync(id, true) }
+            Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("アカウントを外す"), tag = "caldav-remove:$id") {
+                m.layers.dialog(tr("アカウントを外す")) { layer ->
+                    Quiet(tr("「{name}」を本当に外していいですか？", "name" to name), size = Size.SM)
                     Foot {
-                        Btn("いいえ", fill = Fill.Ghost) { m.layers.close(layer) }
-                        Btn("はい", fill = Fill.Danger, tag = "confirm") {
+                        Btn(tr("いいえ"), fill = Fill.Ghost) { m.layers.close(layer) }
+                        Btn(tr("はい"), fill = Fill.Danger, tag = "confirm") {
                             m.layers.close(layer)
                             accounts.remove(account)
                         }
@@ -211,8 +211,8 @@ private fun AccountRow(m: Mobile, accounts: Accounts, account: JSONObject) {
         }
         val under = Modifier.padding(start = s(6), bottom = s(1))
         if (fault != null) Quiet(fault, under)
-        else if (runs) Quiet("同期中…", under, Size.SM)
-        else if (at != null) Quiet("${Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(clock)} に同期", under, Size.SM)
+        else if (runs) Quiet(tr("同期中…"), under, Size.SM)
+        else if (at != null) Quiet(tr("{time} に同期", "time" to Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(clock)), under, Size.SM)
     }
 }
 
@@ -231,8 +231,8 @@ private fun CalendarRow(m: Mobile, accounts: Accounts, spaces: List<JSONObject>,
         }
         if (on) {
             val shown = spaces.firstOrNull { it.text("id") == current }?.text("name").orEmpty()
-            Plain(shown, "chevron-down", Modifier.padding(start = s(12), bottom = s(1)), "caldav-link:$id", "$name のワークスペース $shown", wide = true) { at ->
-                m.layers.menu(at, listOf(Choice("接続しない") { link("workspace" to "") }, Choice("新しいワークスペース") { link("own" to "new") }, Choice(kind = "line")) + spaces.map { space ->
+            Plain(shown, "chevron-down", Modifier.padding(start = s(12), bottom = s(1)), "caldav-link:$id", "${tr("{name} のワークスペース", "name" to name)} $shown", wide = true) { at ->
+                m.layers.menu(at, listOf(Choice(tr("接続しない")) { link("workspace" to "") }, Choice(tr("新しいワークスペース")) { link("own" to "new") }, Choice(kind = "line")) + spaces.map { space ->
                     val mine = space.text("id") == current
                     Choice(space.text("name"), checked = mine, enabled = mine || !space.optBoolean("taken")) { link("workspace" to space.text("id")) }
                 })
@@ -242,7 +242,7 @@ private fun CalendarRow(m: Mobile, accounts: Accounts, spaces: List<JSONObject>,
 }
 
 @Composable
-private fun Lock() = Icon("lock", Modifier.semantics { contentDescription = "読み取りのみ" }, s(4), C.mutedText)
+private fun Lock() = Icon("lock", Modifier.semantics { contentDescription = tr("読み取りのみ") }, s(4), C.mutedText)
 
 @Composable
 private fun Labelled(name: String, content: @Composable () -> Unit) = Line(Modifier.fillMaxWidth(), s(3)) {
@@ -264,16 +264,16 @@ private fun Reenter(m: Mobile, layer: Layer, accounts: Accounts, account: JSONOb
                 accounts.reenter(account, token)
                 m.layers.close(layer)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { fault = failure.message ?: "保存できませんでした" }
+            catch (failure: Exception) { fault = failure.message ?: tr("保存できませんでした") }
             finally { busy = false }
         }
     }
     Stack(Modifier.fillMaxWidth(), s(3)) {
-        Entry(token, { token = it }, Modifier.fillMaxWidth(), "パスワード・トークン", tag = "caldav-token", secret = true, enabled = !busy, action = ImeAction.Go, done = ::save)
+        Entry(token, { token = it }, Modifier.fillMaxWidth(), tr("パスワード・トークン"), tag = "caldav-token", secret = true, enabled = !busy, action = ImeAction.Go, done = ::save)
         if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), Size.XS, C.danger)
         Foot {
-            Btn("キャンセル", fill = Fill.Ghost, tag = "caldav-cancel", enabled = !busy) { m.layers.close(layer) }
-            Btn("保存", fill = Fill.Primary, tag = "caldav-save", enabled = token.isNotEmpty(), busy = busy) { save() }
+            Btn(tr("キャンセル"), fill = Fill.Ghost, tag = "caldav-cancel", enabled = !busy) { m.layers.close(layer) }
+            Btn(tr("保存"), fill = Fill.Primary, tag = "caldav-save", enabled = token.isNotEmpty(), busy = busy) { save() }
         }
     }
 }
@@ -300,7 +300,7 @@ private class Adding {
         m.scope.launch {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { fault = failure.message ?: "接続できませんでした" }
+            catch (failure: Exception) { fault = failure.message ?: tr("接続できませんでした") }
             finally { busy = false }
         }
     }
@@ -335,9 +335,9 @@ private fun AddAccount(m: Mobile, layer: DialogLayer, form: Adding) {
 private fun Places(m: Mobile, layer: Layer, form: Adding, what: String, found: JSONObject) {
     val rows = found.rows("calendars")
     val scroll = rememberScrollState()
-    Quiet("同期する$what", size = Size.SM)
+    Quiet(tr("同期する{what}", "what" to what), size = Size.SM)
     Stack(Modifier.fillMaxWidth().heightIn(max = u(360)).fadingBar(scroll).verticalScroll(scroll), s(1)) {
-        if (rows.isEmpty()) Quiet("タスクを入れられる${what}がありません", size = Size.SM)
+        if (rows.isEmpty()) Quiet(tr("タスクを入れられる{what}がありません", "what" to what), size = Size.SM)
         rows.forEachIndexed { ix, row ->
             val on = ix !in form.off
             Line(
@@ -351,8 +351,8 @@ private fun Places(m: Mobile, layer: Layer, form: Adding, what: String, found: J
         }
     }
     Foot {
-        Btn("キャンセル", fill = Fill.Ghost, tag = "caldav-cancel") { m.layers.close(layer) }
-        Btn("追加", fill = Fill.Primary, tag = "caldav-finish") {
+        Btn(tr("キャンセル"), fill = Fill.Ghost, tag = "caldav-cancel") { m.layers.close(layer) }
+        Btn(tr("追加"), fill = Fill.Primary, tag = "caldav-finish") {
             form.work(m) {
                 m.accounts.add(found, rows.filterIndexed { ix, _ -> ix !in form.off }.map { it.text("href") }, form.name.trim(), form.secret.trim())
                 m.layers.close(layer)
@@ -365,14 +365,14 @@ private fun Places(m: Mobile, layer: Layer, form: Adding, what: String, found: J
 private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service) {
     val context = LocalContext.current
     val pick = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) form.file = it }
-    fun way(on: Boolean) = if (on) "同期する" else if (service.slack) "取り込む" else "ファイルから取り込む"
+    fun way(on: Boolean) = if (on) tr("同期する") else if (service.slack) tr("取り込む") else tr("ファイルから取り込む")
     fun missing(): String {
-        if (!form.syncs && !service.slack) return if (form.file == null) "ファイルを選んでください" else ""
-        if (service.slack && (form.syncs || form.listed) && form.host.isBlank()) return "Slack リストの URL を入れてください"
+        if (!form.syncs && !service.slack) return if (form.file == null) tr("ファイルを選んでください") else ""
+        if (service.slack && (form.syncs || form.listed) && form.host.isBlank()) return tr("Slack リストの URL を入れてください")
         val gaps = listOfNotNull(
-            "サーバー".takeIf { service.server && form.host.isBlank() }, "ユーザー名".takeIf { service.login && form.user.isBlank() }, service.secret.takeIf { form.secret.isBlank() && !(service.slack && m.mirrored) },
+            tr("サーバー").takeIf { service.server && form.host.isBlank() }, tr("ユーザー名").takeIf { service.login && form.user.isBlank() }, service.secret.takeIf { form.secret.isBlank() && !(service.slack && m.mirrored) },
         )
-        return if (gaps.isEmpty()) "" else gaps.joinToString("・") + "を入れてください"
+        return if (gaps.isEmpty()) "" else tr("{names}を入れてください", "names" to gaps.joinToString(tr("・", "list")))
     }
     fun submit() {
         val gap = missing()
@@ -395,12 +395,12 @@ private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service)
     }
     @Composable fun Pick(value: String, tag: String, tip: String, items: List<Choice>) =
         Plain(value, "chevron-down", tag = tag, tip = tip, enabled = !form.busy, wide = true) { at -> m.layers.menu(at, items) }
-    @Composable fun Server(hint: String) = Labelled("サーバー") { Entry(form.host, { form.host = it }, Modifier.fillMaxWidth(), hint, "サーバー", "caldav-url", kind = KeyboardType.Uri) }
-    @Composable fun Listed(tag: String) = Labelled("リスト") { Entry(form.host, { form.host = it }, Modifier.fillMaxWidth(), "https://example.slack.com/lists/…", "リスト", tag, kind = KeyboardType.Uri) }
+    @Composable fun Server(hint: String) = Labelled(tr("サーバー")) { Entry(form.host, { form.host = it }, Modifier.fillMaxWidth(), hint, tr("サーバー"), "caldav-url", kind = KeyboardType.Uri) }
+    @Composable fun Listed(tag: String) = Labelled(tr("リスト")) { Entry(form.host, { form.host = it }, Modifier.fillMaxWidth(), "https://example.slack.com/lists/…", tr("リスト"), tag, kind = KeyboardType.Uri) }
     @Composable fun Secret() = if (service.slack && m.mirrored) Unit else Labelled(service.secret) { Entry(form.secret, { form.secret = it }, Modifier.fillMaxWidth(), service.secretHint, service.secret, "caldav-password", secret = true) }
     Stack(Modifier.fillMaxWidth()) {
-        if (!service.login) Labelled("方法") {
-            Pick(way(form.syncs), "intake-mode", "方法", listOf(false, true).map { on ->
+        if (!service.login) Labelled(tr("方法")) {
+            Pick(way(form.syncs), "intake-mode", tr("方法"), listOf(false, true).map { on ->
                 Choice(way(on), checked = on == form.syncs) {
                     form.syncs = on
                     form.fault = ""
@@ -410,13 +410,13 @@ private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service)
         if (form.syncs) {
             if (service.slack) Listed("caldav-list")
             if (service.server) Server(service.host)
-            if (service.login) Labelled("ユーザー名") { Entry(form.user, { form.user = it }, Modifier.fillMaxWidth(), service.userHint, "ユーザー名", "caldav-user") }
+            if (service.login) Labelled(tr("ユーザー名")) { Entry(form.user, { form.user = it }, Modifier.fillMaxWidth(), service.userHint, tr("ユーザー名"), "caldav-user") }
             Secret()
-            Labelled("説明") { Entry(form.name, { form.name = it }, Modifier.fillMaxWidth(), "省略可", "説明", "caldav-name") }
+            Labelled(tr("説明")) { Entry(form.name, { form.name = it }, Modifier.fillMaxWidth(), tr("省略可"), tr("説明"), "caldav-name") }
         } else {
             if (service.slack) {
-                Labelled("種類") {
-                    Pick(if (form.listed) "Slack リスト" else "リマインダー", "intake-slack-kind", "種類", listOf(false to "リマインダー", true to "Slack リスト").map { (on, name) ->
+                Labelled(tr("種類")) {
+                    Pick(if (form.listed) tr("Slack リスト") else tr("リマインダー"), "intake-slack-kind", tr("種類"), listOf(false to tr("リマインダー"), true to tr("Slack リスト")).map { (on, name) ->
                         Choice(name, checked = on == form.listed) {
                             form.listed = on
                             form.fault = ""
@@ -431,22 +431,22 @@ private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service)
                         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: uri.lastPathSegment
                     }
                 }
-                Labelled("ファイル") { Plain(chosen ?: "ファイルを選ぶ", "folder", tag = "intake-file", enabled = !form.busy, wide = true) { pick.launch(arrayOf("*/*")) } }
-                if (service.project) Server("${service.host}（省略可）")
+                Labelled(tr("ファイル")) { Plain(chosen ?: tr("ファイルを選ぶ"), "folder", tag = "intake-file", enabled = !form.busy, wide = true) { pick.launch(arrayOf("*/*")) } }
+                if (service.project) Server(tr("{host}（省略可）", "host" to service.host))
             }
-            Labelled("取り込む先") {
+            Labelled(tr("取り込む先")) {
                 val spaces = view(m, native("caldav", "command" to "list"))?.rows("workspaces").orEmpty()
-                val fresh = Choice("新しいワークスペース", checked = form.place.isEmpty()) { form.place = "" }
+                val fresh = Choice(tr("新しいワークスペース"), checked = form.place.isEmpty()) { form.place = "" }
                 val rest = spaces.map { row -> Choice(row.text("name"), checked = row.text("id") == form.place) { form.place = row.text("id") } }
                 Pick(
-                    spaces.firstOrNull { it.text("id") == form.place }?.text("name") ?: fresh.label, "intake-place", "取り込む先",
+                    spaces.firstOrNull { it.text("id") == form.place }?.text("name") ?: fresh.label, "intake-place", tr("取り込む先"),
                     if (rest.isEmpty()) listOf(fresh) else listOf(fresh, Choice(kind = "line")) + rest,
                 )
             }
         }
     }
     Foot {
-        Btn("キャンセル", fill = Fill.Ghost, tag = "caldav-cancel", enabled = !form.busy) { m.layers.close(layer) }
-        Btn(if (form.syncs) "次へ" else "取り込む", fill = Fill.Primary, tag = if (form.syncs) "caldav-connect" else "intake-import", busy = form.busy) { submit() }
+        Btn(tr("キャンセル"), fill = Fill.Ghost, tag = "caldav-cancel", enabled = !form.busy) { m.layers.close(layer) }
+        Btn(if (form.syncs) tr("次へ") else tr("取り込む"), fill = Fill.Primary, tag = if (form.syncs) "caldav-connect" else "intake-import", busy = form.busy) { submit() }
     }
 }
