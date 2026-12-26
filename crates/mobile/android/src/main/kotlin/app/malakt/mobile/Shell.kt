@@ -44,6 +44,8 @@ import org.json.JSONObject
 fun App(m: Mobile) {
     val context = LocalContext.current
     remember { Look.load(context.assets) }
+    val unfollow = remember { Look.follow(context) }
+    DisposableEffect(Unit) { onDispose(unfollow) }
     Look.system = LocalDensity.current.fontScale
     val system = isSystemInDarkTheme()
     Look.dark = when (Look.data.text("theme")) {

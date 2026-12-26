@@ -32,6 +32,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -1091,7 +1094,7 @@ open class NativeTest : Screens() {
             openChat(main, chat)
         }
         until { m.talk(main, m.windows[1]).gone }
-        on { active = 0 }
+        on { select(0) }
         await("bot-again")
         type("message", "k92cvb")
         ui.onNodeWithTag("送信").performClick()
@@ -1309,6 +1312,25 @@ open class NativeTest : Screens() {
             for ((system, size) in listOf(1.3f, 1.4f, 2f, 3.1f).zip(sizes)) assertEquals(system, size.third, .001f)
             assertTrue(Look.letters(Size.XL) / Look.letters(Size.SM) < Size.XL / Size.SM)
         } finally { Look.system = before }
+    }
+
+    @Test fun moreContrastDarkensTheLinesAndThePaleLetters() {
+        until { Look.ready }
+        for (dark in listOf(false, true)) {
+            val tokens = Look.data.getJSONObject(if (dark) "dark" else "light")
+            val (plain, half, full) = listOf(0f, .5f, 1f).map { Palette(tokens, dark, it) }
+            fun apart(palette: Palette, color: Color): Float {
+                val (low, high) = listOf(palette.background.luminance(), color.compositeOver(palette.background).luminance()).sorted()
+                return (high + .05f) / (low + .05f)
+            }
+            for (of in listOf(Palette::border, Palette::input, Palette::rowBorder, Palette::mutedText, Palette::faint)) {
+                assertTrue(apart(plain, of(plain)) < apart(half, of(half)))
+                assertTrue(apart(half, of(half)) < apart(full, of(full)))
+            }
+            assertTrue(apart(full, full.mutedText) >= 7f)
+            assertTrue(apart(full, full.border) >= 3f)
+            assertEquals(plain.foreground, full.foreground)
+        }
     }
 
     @Test fun removingAKeyLeavesTheServiceAndItsModel() {

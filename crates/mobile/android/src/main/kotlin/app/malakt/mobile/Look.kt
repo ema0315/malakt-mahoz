@@ -1,5 +1,7 @@
 package app.malakt.mobile
 
+import android.animation.ValueAnimator
+import android.app.UiModeManager
 import android.content.Context
 import android.content.res.AssetManager
 import android.graphics.BitmapFactory
@@ -43,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.AndroidFont
@@ -71,13 +74,15 @@ fun hex(text: String): Color {
     return Color((alpha shl 24) or value)
 }
 
-class Palette(private val tokens: JSONObject, val dark: Boolean) {
+class Palette(private val tokens: JSONObject, val dark: Boolean, contrast: Float = 0f) {
+    private val strength = contrast.coerceIn(0f, 1f)
     private fun of(key: String) = if (tokens.has(key)) hex(tokens.getString(key)) else Color.Magenta
+    private fun strong(key: String, part: Float) = if (strength == 0f) of(key) else lerp(of(key), of("foreground"), part * strength)
 
     val background = of("background")
     val foreground = of("foreground")
-    val border = of("border")
-    val input = of("input.border")
+    val border = strong("border", .45f)
+    val input = strong("input.border", .45f)
     val ring = of("ring")
     val selection = of("selection.background")
     val primary = of("primary.background")
@@ -88,7 +93,7 @@ class Palette(private val tokens: JSONObject, val dark: Boolean) {
     val secondaryHover = of("secondary.hover.background")
     val pressed = of("button.active.background")
     val muted = of("muted.background")
-    val mutedText = of("muted.foreground")
+    val mutedText = strong("muted.foreground", .5f)
     val accent = of("accent.background")
     val accentText = of("accent.foreground")
     val danger = of("danger.background")
@@ -105,15 +110,16 @@ class Palette(private val tokens: JSONObject, val dark: Boolean) {
     val popover = of("popover.background")
     val popoverText = of("popover.foreground")
     val sidebar = of("sidebar.background")
-    val sidebarBorder = of("sidebar.border")
+    val sidebarBorder = strong("sidebar.border", .45f)
     val sidebarAccent = of("sidebar.accent.background")
     val listHover = of("list.hover.background")
     val listActive = of("list.active.background")
-    val rowBorder = of("table.row.border")
-    val switch = of("switch.background")
+    val rowBorder = strong("table.row.border", .45f)
+    val switch = strong("switch.background", .45f)
     val thumb = of("scrollbar.thumb.background")
     val overlay = of("overlay")
     val field = if (dark) input.copy(alpha = input.alpha * .3f) else background
+    val faint = mutedText.copy(alpha = mutedText.alpha * (.5f + .3f * strength))
     val high = hex("#b04e1c")
     val medium = hex("#80660d")
 
@@ -143,9 +149,12 @@ object Look {
     var system by mutableFloatStateOf(1f)
     var path = ""
     var still = false
+        get() = field || calm
+    private var calm by mutableStateOf(false)
+    private var contrast by mutableFloatStateOf(0f)
     fun span(time: Int) = if (still) 0 else time
-    private var light by mutableStateOf<Palette?>(null)
-    private var night by mutableStateOf<Palette?>(null)
+    private val light by derivedStateOf { data.optJSONObject("light")?.let { Palette(it, false, contrast) } }
+    private val night by derivedStateOf { data.optJSONObject("dark")?.let { Palette(it, true, contrast) } }
     var stock by mutableStateOf<FontFamily>(FontFamily.Default)
         private set
     var stockMono by mutableStateOf<FontFamily>(FontFamily.Monospace)
@@ -174,9 +183,21 @@ object Look {
         if (nextMark.toString() != mark.toString()) mark = nextMark
         val nextData = JSONObject(next, rest.toTypedArray())
         if (nextData.toString() == data.toString()) return
-        light = Palette(next.getJSONObject("light"), false)
-        night = Palette(next.getJSONObject("dark"), true)
         data = nextData
+    }
+
+    fun follow(context: Context): () -> Unit {
+        val modes = context.getSystemService(UiModeManager::class.java)
+        val speed = ValueAnimator.DurationScaleChangeListener { calm = it == 0f }
+        val contrasts = UiModeManager.ContrastChangeListener { contrast = it }
+        calm = ValueAnimator.getDurationScale() == 0f
+        contrast = modes.contrast
+        ValueAnimator.registerDurationScaleChangeListener(speed)
+        modes.addContrastChangeListener(context.mainExecutor, contrasts)
+        return {
+            ValueAnimator.unregisterDurationScaleChangeListener(speed)
+            modes.removeContrastChangeListener(contrasts)
+        }
     }
 
     fun load(assets: AssetManager) {

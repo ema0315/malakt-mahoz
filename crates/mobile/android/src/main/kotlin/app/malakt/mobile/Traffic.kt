@@ -107,7 +107,10 @@ fun TrafficButton(m: Mobile, traffic: Traffic) {
 
 @Composable
 private fun Moving(modifier: Modifier) {
-    val at by rememberInfiniteTransition(label = "").animateFloat(-1f, 1f, infiniteRepeatable(tween(1_100, easing = LinearEasing)), label = "")
+    val at = if (Look.still) 0f else {
+        val moved by rememberInfiniteTransition(label = "").animateFloat(-1f, 1f, infiniteRepeatable(tween(1_100, easing = LinearEasing)), label = "")
+        moved
+    }
     Box(modifier.width(s(4)).height(2.dp).clip(CircleShape).background(C.muted).testTag("net-busy")) {
         Box(Modifier.align(BiasAlignment(at, 0f)).fillMaxHeight().fillMaxWidth(.4f).background(C.primary))
     }
