@@ -107,7 +107,6 @@ Slack リスト {list} を読めませんでした。{e}	Couldn't read the Slack
 素材を読み込めません（合計 32 MB まで）: {file}	Can't load the asset (32 MB total limit): {file}
 素材が大きすぎます	The assets are too large
 タスク・ワークスペース・担当者・コメントを読む	Read tasks, workspaces, people and comments
-タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する	Create, edit and delete tasks, workspaces, people and comments
 設定「{title}」は {MAX_TEXT_CHARS} 文字までにしてください	Setting "{title}" must be {MAX_TEXT_CHARS} characters or fewer
 設定「{title}」は文字にしてください	Setting "{title}" must be text
 設定「{title}」は true か false にしてください	Setting "{title}" must be true or false
