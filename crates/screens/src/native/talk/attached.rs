@@ -1,11 +1,12 @@
 use anyhow::{Context, Result};
 use malakt_ai::files::{self, FilePart, Shelf};
 use malakt_core::Store;
+use malakt_words::say;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 pub fn dir(s: &Store) -> Result<PathBuf> {
-    let path = s.path().context("プロファイルを開いてください")?;
+    let path = s.path().context(say!("プロファイルを開いてください"))?;
     Ok(path.with_file_name("ai-files"))
 }
 
@@ -20,9 +21,11 @@ pub fn put(s: &Store, path: &Path) -> Result<Value> {
     let part = part.map_err(anyhow::Error::msg)?;
     anyhow::ensure!(
         !part.hash.is_empty(),
-        "「{}」は {} MB を超えるので添付できません",
-        part.name,
-        files::MAX_COPY_BYTES / 1024 / 1024
+        say!(
+            "「{name}」は {mb} MB を超えるので添付できません",
+            name = part.name,
+            mb = files::MAX_COPY_BYTES / 1024 / 1024
+        )
     );
     let mut told = shown(&part);
     told["icon"] = json!(malakt_core::view::file_icon(&part.name));
@@ -46,7 +49,7 @@ pub fn on_shelf(s: &Store, path: &str) -> Result<PathBuf> {
     let file = Path::new(path).canonicalize()?;
     anyhow::ensure!(
         file.starts_with(dir(s)?.canonicalize()?),
-        "ファイルを開けません"
+        say!("ファイルを開けません")
     );
     Ok(file)
 }

@@ -6,6 +6,7 @@ use malakt_core::{
     view::format_chat_time,
     Result, Store,
 };
+use malakt_words::say;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -19,7 +20,7 @@ fn label(kind: Kind) -> &'static str {
     match kind {
         Kind::Markdown => "Markdown",
         Kind::Html => "HTML",
-        Kind::Composed => "組み合わせ",
+        Kind::Composed => say!("組み合わせ"),
     }
 }
 
@@ -30,7 +31,7 @@ pub fn list(s: &Store) -> Result<Vec<Value>> {
         .map(|t| (&t.id, t.title.as_str()))
         .collect::<HashMap<_, _>>();
     Ok(s.artifacts()?.iter().map(|a|{
-        let task=a.task_id.as_ref().and_then(|t|tasks.get(t)).copied().unwrap_or("タスクなし");
+        let task=a.task_id.as_ref().and_then(|t|tasks.get(t)).copied().unwrap_or(say!("タスクなし"));
         json!({"id":a.id,"name":a.title,"task":a.task_id,"detail":format!("{}　{task}",label(a.kind))})
     }).collect())
 }
@@ -47,7 +48,7 @@ pub fn fields(s: &Store, id: Option<&str>, f: &mut Form, details: bool) -> Resul
             .map(|k| option(k.as_str(), label(*k)))
             .collect(),
     );
-    let mut tasks = vec![option("", "なし")];
+    let mut tasks = vec![option("", say!("なし"))];
     let mut parts = vec![];
     if details {
         tasks.extend(s.all_tasks()?.iter().map(|t| option(&t.id, &t.title)));
@@ -67,7 +68,7 @@ pub fn fields(s: &Store, id: Option<&str>, f: &mut Form, details: bool) -> Resul
     f.add("parts", "", "multi", parts);
     if let Some(a) = a {
         f.values.insert("stamp".into(), stamp(s, a)?);
-        let mut versions = vec![option("", "編集中の内容")];
+        let mut versions = vec![option("", say!("編集中の内容"))];
         if details {
             let now = now_ms();
             for v in s.artifact_history(&a.id)? {
@@ -76,11 +77,11 @@ pub fn fields(s: &Store, id: Option<&str>, f: &mut Form, details: bool) -> Resul
                     false => format!("{}:{}", v.artifact_id, v.n),
                 };
                 let words = [
-                    Some(format!("第 {} 版", v.n)),
+                    Some(say!("第 {n} 版", n = v.n)),
                     Some(format_chat_time(v.at, now)),
                     by_name(&v.by),
                     Some(v.title),
-                    v.restored.map(|from| format!("第 {from} 版から戻した")),
+                    v.restored.map(|from| say!("第 {n} 版から戻した", n = from)),
                     Some(format!("+{} −{}", v.added, v.removed)),
                 ];
                 versions.push(option(
@@ -100,7 +101,7 @@ pub fn fields(s: &Store, id: Option<&str>, f: &mut Form, details: bool) -> Resul
 }
 
 fn body(v: &Values) -> Result<(Kind, String)> {
-    let kind = Kind::parse(&v["format"]).ok_or_else(|| invalid("形式を選んでください"))?;
+    let kind = Kind::parse(&v["format"]).ok_or_else(|| invalid(say!("形式を選んでください")))?;
     if kind == Kind::Composed && !v["parts"].is_empty() {
         let mut document = if v["body"].trim().is_empty() {
             Composition::default()
@@ -148,7 +149,7 @@ impl Version {
             Self::Own(n) => return Ok((id, *n)),
             Self::Named(name) => name.split_once(':').unwrap_or((id, name)),
         };
-        let n = n.parse().map_err(|_| invalid("版を選んでください"))?;
+        let n = n.parse().map_err(|_| invalid(say!("版を選んでください")))?;
         Ok((id, n))
     }
 }
@@ -168,7 +169,7 @@ fn stamp(s: &Store, a: &Artifact) -> Result<String> {
 pub fn check(s: &Store, id: &str, seen: &str) -> Result<Artifact> {
     let a = s.artifact(id)?;
     if stamp(s, &a)? != seen {
-        return Err(invalid("版が変わりました。開き直してください"));
+        return Err(invalid(say!("版が変わりました。開き直してください")));
     }
     Ok(a)
 }
@@ -178,7 +179,7 @@ pub fn add(s: &mut Store, id: &str, path: &str, stamp: &str) -> anyhow::Result<V
     let name = artifact::clean_path(
         &path
             .file_name()
-            .ok_or_else(|| invalid("ファイル名がありません"))?
+            .ok_or_else(|| invalid(say!("ファイル名がありません")))?
             .to_string_lossy(),
     )?;
     let mut bytes = vec![];
@@ -188,9 +189,9 @@ pub fn add(s: &mut Store, id: &str, path: &str, stamp: &str) -> anyhow::Result<V
     Ok(lock::write_while_unlocked(s, |s| {
         check(s, id, stamp)?;
         if s.artifact_files(id)?.iter().any(|f| f.path == name) {
-            return Err(invalid(
-                "同じ名前のファイルがあります。名前を変えてください",
-            ));
+            return Err(invalid(say!(
+                "同じ名前のファイルがあります。名前を変えてください"
+            )));
         }
         s.update_artifact(
             id,
@@ -219,7 +220,7 @@ pub fn preview(
     for key in ["format", "parts", "title", "body"] {
         anyhow::ensure!(
             v.contains_key(key),
-            "入力した内容を読めませんでした。入力し直してください"
+            say!("入力した内容を読めませんでした。入力し直してください")
         );
     }
     let version = v.get("version").filter(|v| !v.is_empty());
@@ -276,7 +277,7 @@ pub fn preview(
     let total = files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() + page.len();
     anyhow::ensure!(
         total <= 16 * 1024 * 1024,
-        "プレビューは合計 16 MB までです。ZIP に書き出してください"
+        say!("プレビューは合計 16 MB までです。ZIP に書き出してください")
     );
     let assets=files.into_iter().map(|(name,data)|json!({"name":name,"mime":artifact::content_type(&name),"data":STANDARD.encode(data)})).collect::<Vec<_>>();
     Ok(json!({"html":page,"assets":assets}))

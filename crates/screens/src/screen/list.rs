@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -95,11 +96,11 @@ pub fn home(ctx: &Ctx<'_>, mine: bool) -> Result<Value> {
         })
         .collect();
     Ok(json!({
-        "heading":"期限が近いタスク","mine":mine,
+        "heading":say!("期限が近いタスク"),"mine":mine,
         "empty":if mine {
-            "自分が担当の、期限が近いタスクはありません。"
+            say!("自分が担当の、期限が近いタスクはありません。")
         } else {
-            "期限が近いタスクはありません。"
+            say!("期限が近いタスクはありません。")
         },
         "due":due,"spaces":spaces
     }))
@@ -203,26 +204,31 @@ fn column_menu(
     let flip = sort.starts_from_the_largest();
     let current = Sort::ALL.get(query.sort).copied().unwrap_or_default();
     let at = Sort::ALL.iter().position(|s| *s == sort);
-    let mut menu: Vec<Entry> = [("昇順で並べ替え", false), ("降順で並べ替え", true)]
-        .map(|(name, down)| {
-            item(name)
-                .checked(current == sort && (query.descending != flip) == down)
-                .set(json!({"sort":at,"descending":down != flip}))
-        })
-        .into();
+    let mut menu: Vec<Entry> = [
+        (say!("昇順で並べ替え"), false),
+        (say!("降順で並べ替え"), true),
+    ]
+    .map(|(name, down)| {
+        item(name)
+            .checked(current == sort && (query.descending != flip) == down)
+            .set(json!({"sort":at,"descending":down != flip}))
+    })
+    .into();
     menu.push(line());
     if column == Column::Due {
         menu.extend(view::DueFormat::ALL.map(|format| {
             item(match format {
-                view::DueFormat::Date => "日付で表示",
-                view::DueFormat::Relative => "相対で表示",
+                view::DueFormat::Date => say!("日付で表示"),
+                view::DueFormat::Relative => say!("相対で表示"),
             })
             .checked(ctx.format == format)
             .act(json!({"act":"due_format","value":format.key()}))
         }));
         menu.push(line());
     }
-    menu.push(item("この列を隠す").act(json!({"act":"column","id":column.key(),"hidden":true})));
+    menu.push(
+        item(say!("この列を隠す")).act(json!({"act":"column","id":column.key(),"hidden":true})),
+    );
     menu.push(line());
     menu.extend(toggles(columns));
     menu
@@ -276,19 +282,26 @@ fn sorts(query: &Query, columns: &[columns::TableColumn]) -> Value {
         })
         .collect();
     menu.push(line());
-    menu.push(item("列").menu(toggles(columns)));
+    menu.push(item(say!("列")).menu(toggles(columns)));
     menu.push(line());
-    menu.extend([("昇順", false), ("降順", true)].map(|(name, down)| {
-        item(name)
-            .checked(falls == down)
-            .set(json!({"descending":down != sort.starts_from_the_largest()}))
-    }));
+    menu.extend(
+        [(say!("昇順"), false), (say!("降順"), true)].map(|(name, down)| {
+            item(name)
+                .checked(falls == down)
+                .set(json!({"descending":down != sort.starts_from_the_largest()}))
+        }),
+    );
     let value = match (query.descending, falls) {
         (false, _) => sort.label().to_owned(),
-        (true, down) => format!("{}・{}", sort.label(), if down { "降順" } else { "昇順" }),
+        (true, down) => format!(
+            "{}{}{}",
+            sort.label(),
+            say!("・"),
+            if down { say!("降順") } else { say!("昇順") }
+        ),
     };
     json!({
-        "id":"sort","name":"並び順","value":value,"active":false,"clearable":false,
+        "id":"sort","name":say!("並び順"),"value":value,"active":false,"clearable":false,
         "clear":{"sort":Value::Null},"menu":menu
     })
 }
@@ -320,7 +333,7 @@ fn selects(
     labels: Vec<String>,
     columns: &[columns::TableColumn],
 ) -> Vec<Value> {
-    let every = |none: Value| vec![("すべて".to_owned(), none)];
+    let every = |none: Value| vec![(say!("すべて").to_owned(), none)];
     let mut status = every(json!(""));
     status.extend(
         Status::ALL
@@ -328,8 +341,8 @@ fn selects(
             .map(|s| (s.label().into(), json!(s.as_str()))),
     );
     let mut people = every(json!(""));
-    people.push(("自分".into(), json!("me")));
-    people.push(("未割り当て".into(), json!("none")));
+    people.push((say!("自分").into(), json!("me")));
+    people.push((say!("未割り当て").into(), json!("none")));
     let here = target_of(&query.scope);
     people.extend(
         ctx.people
@@ -340,7 +353,7 @@ fn selects(
     let mut roles = every(json!(""));
     roles.extend(Role::ALL.iter().map(|role| {
         (
-            format!("{}（{}）", role.code(), role.label()),
+            say!("{code}（{role}）", code = role.code(), role = role.label()),
             json!(role.code()),
         )
     }));
@@ -363,12 +376,12 @@ fn selects(
             .map(|(i, f)| (f.label().into(), json!(i))),
     );
     vec![
-        select("status", "状態", &json!(query.status), status),
-        select("assignee", "担当", &json!(query.assignee), people),
-        select("role", "自分の役", &json!(query.role), roles),
-        select("priority", "優先度", &json!(query.priority), priority),
-        select("label", "ラベル", &json!(query.label), category),
-        select("time", "予想工数", &json!(query.time), time),
+        select("status", say!("状態"), &json!(query.status), status),
+        select("assignee", say!("担当"), &json!(query.assignee), people),
+        select("role", say!("自分の役"), &json!(query.role), roles),
+        select("priority", say!("優先度"), &json!(query.priority), priority),
+        select("label", say!("ラベル"), &json!(query.label), category),
+        select("time", say!("予想工数"), &json!(query.time), time),
         sorts(query, columns),
     ]
 }
@@ -449,8 +462,8 @@ pub fn list(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
     .collect();
     let empty = view::empty_text(&tasks, &filters);
     let title = match scope_of(&query.scope) {
-        Scope::All => "すべてのタスク".into(),
-        Scope::Unfiled => "未所属のタスク".into(),
+        Scope::All => say!("すべてのタスク").into(),
+        Scope::Unfiled => say!("未所属のタスク").into(),
         Scope::Workspace(id) => ctx.space_name(Some(id)),
     };
     let path = place.map(|space| view::workspace_path(&ctx.workspaces, &space.id));
@@ -585,7 +598,7 @@ pub fn tree<'a>(ctx: &'a Ctx<'_>) -> Vec<(&'a Workspace, usize)> {
 }
 
 pub fn places(ctx: &Ctx<'_>, except: &[Id]) -> Value {
-    let mut rows = vec![json!({"id":null,"name":"未所属","icon":"inbox","depth":0})];
+    let mut rows = vec![json!({"id":null,"name":say!("未所属"),"icon":"inbox","depth":0})];
     rows.extend(
         tree(ctx)
             .into_iter()

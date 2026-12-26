@@ -3,6 +3,7 @@ use malakt_core::{
     repeat::{Rule, Unit},
     view, Result,
 };
+use malakt_words::say;
 
 fn ids(raw: &str) -> Vec<String> {
     raw.split(',')
@@ -28,19 +29,20 @@ impl Form {
 }
 
 pub fn rule(v: &Values) -> Result<Rule> {
-    let unit = Unit::parse(&v["repeat"]).ok_or_else(|| invalid("繰り返しを選び直してください"))?;
+    let unit =
+        Unit::parse(&v["repeat"]).ok_or_else(|| invalid(say!("繰り返しを選び直してください")))?;
     let start = optional(&v["from"]).unwrap_or_else(view::today);
     let mut rule = Rule::of(unit, &start);
     rule.every = v["every"]
         .parse()
-        .map_err(|_| invalid("繰り返しの間隔は数字で入力してください"))?;
+        .map_err(|_| invalid(say!("繰り返しの間隔は数字で入力してください")))?;
     rule.time = optional(&v["at"]);
     if unit == Unit::Week && !v["weekdays"].is_empty() {
         rule.weekdays = ids(&v["weekdays"])
             .iter()
             .map(|val| {
                 val.parse::<u8>()
-                    .map_err(|_| invalid("曜日を選んでください"))
+                    .map_err(|_| invalid(say!("曜日を選んでください")))
             })
             .collect::<Result<_>>()?;
     }

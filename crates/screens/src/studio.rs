@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
@@ -23,21 +24,21 @@ const TURN: f32 = 145.;
 const LOCAL: &str = "local";
 
 const BACKS: [(&str, &str); 4] = [
-    ("", "盤面の標準"),
-    ("plain", "背景なし"),
-    ("progress", "進捗の塗り"),
-    ("jacket", "再生中のジャケット"),
+    ("", mark!("盤面の標準")),
+    ("plain", mark!("背景なし")),
+    ("progress", mark!("進捗の塗り")),
+    ("jacket", mark!("再生中のジャケット")),
 ];
 const ACCENTS: [(&str, &str); 9] = [
-    ("", "標準"),
-    ("#128BA8", "青磁"),
-    ("#4378DC", "瑠璃"),
-    ("#855BD4", "藤"),
-    ("#DA4775", "木苺"),
-    ("#EC693C", "柿"),
-    ("#DDA520", "琥珀"),
-    ("#249561", "若葉"),
-    ("#8494AA", "銀鼠"),
+    ("", mark!("標準")),
+    ("#128BA8", mark!("青磁")),
+    ("#4378DC", mark!("瑠璃")),
+    ("#855BD4", mark!("藤")),
+    ("#DA4775", mark!("木苺")),
+    ("#EC693C", mark!("柿")),
+    ("#DDA520", mark!("琥珀")),
+    ("#249561", mark!("若葉")),
+    ("#8494AA", mark!("銀鼠")),
 ];
 
 fn packs(s: &Store) -> Result<Vec<(Manifest, Option<Assets>)>> {
@@ -176,7 +177,7 @@ fn path_key(owner: Owner, field: &str) -> String {
 
 fn folder(s: &Store) -> Result<PathBuf> {
     Ok(s.path()
-        .context("プロファイルを開いてください")?
+        .context(say!("プロファイルを開いてください"))?
         .with_extension("sounds"))
 }
 
@@ -184,11 +185,13 @@ fn keep_sound(s: &mut Store, owner: Owner, field: &str, path: &Path) -> Result<(
     let size = path.metadata()?.len();
     ensure!(
         size <= SOUND_MOST,
-        "音声は32 MBまでのファイルを選んでください"
+        say!("音声は32 MBまでのファイルを選んでください")
     );
     let dir = folder(s)?.join(new_id());
     std::fs::create_dir_all(&dir)?;
-    let name = path.file_name().context("音声ファイルを選んでください")?;
+    let name = path
+        .file_name()
+        .context(say!("音声ファイルを選んでください"))?;
     let kept = dir.join(name);
     std::fs::copy(path, &kept)?;
     let shown = match crate::native::on_desktop() {
@@ -228,12 +231,12 @@ pub fn sound(s: &Store, owner: Owner, field: &str) -> Result<Vec<u8>> {
     if key == LOCAL {
         let path = s
             .setting(&path_key(owner, field))?
-            .context("音声ファイルを選んでください")?;
+            .context(say!("音声ファイルを選んでください"))?;
         return Ok(std::fs::read(folder(s)?.join(path))?);
     }
     lookup(s, &key, true)?
         .and_then(|(_, data)| data)
-        .context("通知音がありません。プラグインを確認してください")
+        .context(say!("通知音がありません。プラグインを確認してください"))
 }
 
 pub fn menu(s: &Store, owner: Owner) -> Result<Vec<Entry>> {
@@ -243,31 +246,31 @@ pub fn menu(s: &Store, owner: Owner) -> Result<Vec<Entry>> {
             .checked(value == now)
             .set(json!({"set":{field:value}}))
     };
-    let mut backs = vec![item("画像ファイルを選択…").set(json!({"pick":"background"}))];
-    backs.extend(BACKS.map(|(key, title)| put("background", key, title, &style.background)));
+    let mut backs = vec![item(say!("画像ファイルを選択…")).set(json!({"pick":"background"}))];
+    backs.extend(BACKS.map(|(key, title)| put("background", key, tell(title), &style.background)));
     for (key, title) in choices(s, false)? {
         backs.push(put("background", &key, &title, &style.background));
     }
-    let accents = ACCENTS.map(|(key, title)| put("accent", key, title, &style.accent));
-    let mut fonts = vec![put("font", "", "標準", &style.font)];
-    fonts.extend(FONTS.map(|(key, title)| put("font", key, title, &style.font)));
+    let accents = ACCENTS.map(|(key, title)| put("accent", key, tell(title), &style.accent));
+    let mut fonts = vec![put("font", "", say!("標準"), &style.font)];
+    fonts.extend(FONTS.map(|(key, title)| put("font", key, tell(title), &style.font)));
     let mut menu = vec![
-        heading("装飾"),
-        item("背景").menu(backs),
-        item("配色").menu(accents.into()),
-        item("フォント").menu(fonts),
+        heading(say!("装飾")),
+        item(say!("背景")).menu(backs),
+        item(say!("配色")).menu(accents.into()),
+        item(say!("フォント")).menu(fonts),
     ];
     let ends = match owner {
-        Owner::Timer => vec![("sound", "終了音", &style.sound)],
+        Owner::Timer => vec![("sound", say!("終了音"), &style.sound)],
         Owner::Pomodoro => vec![
-            ("sound", "作業終了音", &style.sound),
-            ("break_sound", "休憩終了音", &style.break_sound),
+            ("sound", say!("作業終了音"), &style.sound),
+            ("break_sound", say!("休憩終了音"), &style.break_sound),
         ],
     };
     for (field, title, now) in ends {
         let mut sounds = vec![
-            put(field, "", "無音", now),
-            item("音声ファイルを選択…").set(json!({ "pick": field })),
+            put(field, "", say!("無音"), now),
+            item(say!("音声ファイルを選択…")).set(json!({ "pick": field })),
         ];
         if let Some(path) = s.setting(&path_key(owner, field))? {
             let file = Path::new(&path).file_name().unwrap_or_default();
@@ -280,7 +283,7 @@ pub fn menu(s: &Store, owner: Owner) -> Result<Vec<Entry>> {
         menu.push(item(title).menu(sounds));
     }
     menu.push(line());
-    menu.push(item("装飾を標準に戻す").set(json!({
+    menu.push(item(say!("装飾を標準に戻す")).set(json!({
         "set":{"background":"","accent":"","font":"","css":""}
     })));
     Ok(menu)

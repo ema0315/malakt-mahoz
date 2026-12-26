@@ -9,6 +9,7 @@ use malakt_core::{
     skills::SkillPatch,
     view, Error, Result, Store,
 };
+use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -60,7 +61,7 @@ fn lines(raw: &str) -> Vec<String> {
 }
 
 fn flag(raw: &str) -> Result<bool> {
-    raw.parse().map_err(|_| invalid("選択してください"))
+    raw.parse().map_err(|_| invalid(say!("選択してください")))
 }
 
 fn overlay(mut now: Values, changed: &Values) -> Values {
@@ -99,7 +100,7 @@ impl Draft {
                 None => {
                     let picked = ids(&value);
                     let names = picked.iter().map(|id| named(id).map_or(&**id, |c| &c.name));
-                    names.collect::<Vec<_>>().join("、")
+                    names.collect::<Vec<_>>().join(say!("、"))
                 }
             };
             Some(json!({"name":field.name,"text":text}))
@@ -140,9 +141,9 @@ impl Draft {
             "person" => person(s, id, &changed)?,
             "rule" | "routine" | "schedule" | "catch" => auto(s, kind, id, &changed)?,
             _ => {
-                return Err(invalid(
-                    "この項目は変えられませんでした。画面を開き直してください",
-                ))
+                return Err(invalid(say!(
+                    "この項目は変えられませんでした。画面を開き直してください"
+                )))
             }
         };
         Ok(json!({"kind":kind,"id":made}))
@@ -158,7 +159,9 @@ fn focus(s: &mut Store, v: &Values) -> Result<String> {
         ("rounds", &mut next.rounds),
     ] {
         if let Some(raw) = v.get(key) {
-            *slot = raw.parse().map_err(|_| invalid("数字で入力してください"))?;
+            *slot = raw
+                .parse()
+                .map_err(|_| invalid(say!("数字で入力してください")))?;
         }
     }
     if let Some(on) = v.get("auto") {
@@ -270,7 +273,7 @@ fn person(s: &mut Store, id: Option<&str>, v: &Values) -> Result<String> {
                 .find(|p| Some(&p.id) == made.as_ref())
         }
     };
-    let before = before.ok_or_else(|| Error::Invalid("担当者が見つかりません".into()))?;
+    let before = before.ok_or_else(|| Error::Invalid(say!("担当者が見つかりません").into()))?;
     let name = v.get("name").unwrap_or(&before.name);
     s.update_person(&before.id, name, v.get("note").unwrap_or(&before.note))?;
     Ok(before.id)

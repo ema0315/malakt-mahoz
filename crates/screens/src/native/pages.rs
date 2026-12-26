@@ -2,6 +2,7 @@ use super::documents::Version;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::artifact::{self as page, direct, Draft, Wrote};
 use malakt_core::{artifact, commentlink, lock, tasklink, wslink, Store};
+use malakt_words::say;
 use serde_json::{json, Value};
 use std::{fs::File, io::Write, path::Path};
 
@@ -18,7 +19,7 @@ pub fn open(s: &Store, id: &str, n: Option<&Version>) -> Result<Value> {
         }
         None => page::page_url(id),
     };
-    let host = page::host(&url).context("アーティファクトが見つかりません")?;
+    let host = page::host(&url).context(say!("アーティファクトが見つかりません"))?;
     let stamp = s.artifact_stamp(id)?.unwrap_or(shown.updated_at);
     let html = page::reply(
         &host,
@@ -69,7 +70,9 @@ fn fitted(html: Vec<u8>) -> Vec<u8> {
 }
 
 pub fn body(s: &Store, host: &str, path: &str, out: &Path) -> Result<Value> {
-    let from = s.path().context("アーティファクトを読めませんでした")?;
+    let from = s
+        .path()
+        .context(say!("アーティファクトを読めませんでした"))?;
     let made = page::reply(
         host,
         path,
@@ -92,7 +95,7 @@ pub fn say(s: &mut Store, host: &str, path: &str, text: &str, draft: &Value) -> 
     let from = format!("{}://{host}{path}", page::SCHEME);
     ensure!(
         page::id_in(&from).is_some(),
-        "アーティファクトが見つかりません"
+        say!("アーティファクトが見つかりません")
     );
     if let Some((call, copied)) = page::copy_asked(text) {
         return Ok(json!({"copy":copied,"script":page::copied(call)}));
@@ -114,7 +117,7 @@ pub fn say(s: &mut Store, host: &str, path: &str, text: &str, draft: &Value) -> 
     } else {
         page::answer(text, &from, s, true)
     };
-    let answer = answer.context("ページからの依頼を読めませんでした")?;
+    let answer = answer.context(say!("ページからの依頼を読めませんでした"))?;
     Ok(
         json!({"script":answer.script,"quiet":answer.wrote == Wrote::Quietly,"wrote":answer.wrote != Wrote::Nothing}),
     )

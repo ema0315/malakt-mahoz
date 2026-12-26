@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use malakt_core::{Scope, Store, TaskFilter};
+use malakt_words::say;
 use serde_json::{json, Value};
 
 pub fn has_mobile_format(name: &str) -> bool {
@@ -42,7 +43,7 @@ pub fn definitions() -> Vec<Value> {
 
 pub fn execute(s: &mut Store, name: &str, a: &Value) -> Result<Value> {
     let text = |k: &str| a[k].as_str().map(str::trim).filter(|v| !v.is_empty());
-    let required = |k: &str| text(k).with_context(|| format!("{k} が必要です"));
+    let required = |k: &str| text(k).with_context(|| say!("{key} が必要です", key = k));
     if has_mobile_format(name) && a.get("mobile_format").and_then(Value::as_bool) != Some(true) {
         return crate::data_tools::execute(s, name, a);
     }
@@ -75,12 +76,14 @@ pub fn execute(s: &mut Store, name: &str, a: &Value) -> Result<Value> {
             let task = required("id")?;
             args["task_id"] = json!(task);
             let reply = crate::data_tools::execute(s, name, &args)?;
-            let id = reply["id"].as_str().context("コメントを確認してください")?;
+            let id = reply["id"]
+                .as_str()
+                .context(say!("コメントを確認してください"))?;
             json!(s
                 .comments(task)?
                 .into_iter()
                 .find(|c| c.id == id)
-                .context("コメントを確認してください")?)
+                .context(say!("コメントを確認してください"))?)
         }
         _ => crate::data_tools::execute(s, name, a)?,
     })

@@ -9,6 +9,7 @@ use malakt_caldav::{
 };
 use malakt_core::folders::Home;
 use malakt_plugins::{Plugins, ShelfChange};
+use malakt_words::say;
 mod intake;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -53,7 +54,7 @@ use std::collections::HashSet;
 use url::Url;
 
 fn secure(raw: &str) -> Result<Url> {
-    let url = Url::parse(raw).context("サーバーの URL を確認してください")?;
+    let url = Url::parse(raw).context(say!("サーバーの URL を確認してください"))?;
     ensure!(
         url.scheme() == "https"
             && url.host().is_some()
@@ -61,7 +62,7 @@ fn secure(raw: &str) -> Result<Url> {
             && url.password().is_none()
             && url.query().is_none()
             && url.fragment().is_none(),
-        "認証情報やクエリを含まない HTTPS URL を入力してください"
+        say!("認証情報やクエリを含まない HTTPS URL を入力してください")
     );
     Ok(url)
 }
@@ -73,8 +74,8 @@ fn target(provider: &str, raw: &str) -> Result<String> {
         "fastmail" => "https://caldav.fastmail.com/".to_owned(),
         "slack" => {
             let ids = slack::list_ids(raw)
-                .map_err(|_| anyhow::anyhow!("リストの URL を確認してください"))?;
-            ensure!(!ids.is_empty(), "リストを指定してください");
+                .map_err(|_| anyhow::anyhow!(say!("リストの URL を確認してください")))?;
+            ensure!(!ids.is_empty(), say!("リストを指定してください"));
             slack::account_url(&ids)
         }
         "redmine" => redmine::account_url(secure(raw)?.as_str()),
@@ -83,11 +84,11 @@ fn target(provider: &str, raw: &str) -> Result<String> {
             secure(raw)?;
             ensure!(
                 Kind::of(raw) == Kind::CalDav,
-                "接続するサービスを選択してください"
+                say!("接続するサービスを選択してください")
             );
             raw.to_owned()
         }
-        _ => anyhow::bail!("接続先を選んでください"),
+        _ => anyhow::bail!(say!("接続先を選んでください")),
     })
 }
 
@@ -104,7 +105,7 @@ fn validate_account(url: &str) -> Result<Kind> {
     };
     ensure!(
         target(kind.tag(), original)? == url,
-        "接続先を確認してください"
+        say!("接続先を確認してください")
     );
     Ok(kind)
 }
@@ -170,7 +171,7 @@ impl<'a> Login<'a> {
         };
         ensure!(
             (open || !password.is_empty()) && (kind != Kind::CalDav || !user.is_empty()),
-            "接続に必要な項目を入力してください"
+            say!("接続に必要な項目を入力してください")
         );
         Ok(Login {
             url,
@@ -189,16 +190,16 @@ impl<'a> Login<'a> {
             None => service::discover(&self.url, self.user, &self.password),
         }
         .map_err(|_| {
-            anyhow::anyhow!(
+            anyhow::anyhow!(say!(
                 "一覧を取得できません。接続先と認証情報、読み取り権限を確認してください"
-            )
+            ))
         })?;
         ensure!(
             validate_account(&found.base)? == self.kind
                 && (found.base == self.url
                     || (self.kind == Kind::CalDav
                         && secure(&found.base)?.origin() == secure(&self.url)?.origin())),
-            "接続先が変更されました"
+            say!("接続先が変更されました")
         );
         let user = match found.user.filter(|user| !user.is_empty()) {
             _ if self.kind == Kind::CalDav => self.user.to_owned(),
@@ -231,7 +232,7 @@ impl<'a> Login<'a> {
 fn unlocked(s: &Store) -> Result<()> {
     ensure!(
         malakt_core::lock::allows_outside(s, malakt_core::now_ms() / 1000)?,
-        "ロック中です"
+        say!("ロック中です")
     );
     Ok(())
 }
@@ -251,7 +252,7 @@ pub fn run(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                 |a: &malakt_core::caldav::Account| a.url == found.base && a.username == found.user;
             ensure!(
                 !s.caldav_accounts()?.iter().any(same),
-                "このアカウントは、もう追加しています"
+                say!("このアカウントは、もう追加しています")
             );
             return Ok(json!({ "found": found }));
         }
@@ -278,7 +279,7 @@ pub fn run(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                 .caldav_calendars(id)?
                 .into_iter()
                 .find(|c| c.id == get("calendar"))
-                .context("同期対象が見つかりません")?;
+                .context(say!("同期対象が見つかりません"))?;
             match (get("own"), get("workspace")) {
                 ("", workspace) => {
                     s.link_caldav_calendar(&calendar.id, super::optional(workspace).as_deref())?
@@ -297,14 +298,14 @@ pub fn run(s: &mut Store, command: &str, v: Values) -> Result<Value> {
             let account = s.caldav_account(id)?;
             ensure!(
                 account.url == login.url && account.username == login.user,
-                "接続先が変わりました。再認証してください"
+                say!("接続先が変わりました。再認証してください")
             );
             if command == "refresh" {
                 let found = login.discover()?;
                 unlocked(s)?;
                 ensure!(
                     found.user == login.user,
-                    "アカウントが変わりました。新しい接続として追加してください"
+                    say!("アカウントが変わりました。新しい接続として追加してください")
                 );
                 s.refresh_caldav_calendars(id, &found.addresses, &found.places())?;
                 if let Some(ties) = ties().filter(|_| !get("token").is_empty()) {
@@ -317,13 +318,14 @@ pub fn run(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                 unlocked(s)?;
                 let failed = s.apply_caldav(id, &outcome)?.errors.len();
                 if failed > 0 {
-                    fault = format!(
-                        "同期エラーが {failed} 件あります。アクセス権限と接続を確認してください"
+                    fault = say!(
+                        "同期エラーが {n} 件あります。アクセス権限と接続を確認してください",
+                        n = failed
                     );
                 }
             }
         }
-        _ => anyhow::bail!("この操作はできません。アプリを更新してください"),
+        _ => anyhow::bail!(say!("この操作はできません。アプリを更新してください")),
     }
     let mut accounts = Vec::new();
     let mut linked = HashSet::new();

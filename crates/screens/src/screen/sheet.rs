@@ -7,6 +7,7 @@ use malakt_core::{
     timing::{self, Basis},
     view, Actor, CompleteNote, Role, Status, Task,
 };
+use malakt_words::say;
 use serde_json::{json, Value};
 
 use super::{menus, person_face, priority_look, prose, space_look, status_look, talk, Ctx};
@@ -48,7 +49,7 @@ pub fn task(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
         "closed":!task.status.is_open(),"status":status_look(task.status),
         "urls":urls,"artifacts":artifacts,
         "workspace":place(ctx, task.workspace_id.as_deref()),
-        "synced":ctx.s.sync_label_of_task(&task.id)?.map(|label| format!("同期: {label}")),
+        "synced":ctx.s.sync_label_of_task(&task.id)?.map(|label| say!("同期: {label}", label)),
         "made":made(ctx, &task),"props":props(ctx, &task)?,
         "actions":status_actions(ctx, &task),
         "note":if task.status.is_open() {
@@ -61,7 +62,7 @@ pub fn task(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
             "text":if subtasks.is_empty() {
                 String::new()
             } else {
-                format!("（{done}/{} 件が完了）", subtasks.len())
+                say!("（{done}/{all} 件が完了）", done, all = subtasks.len())
             },
             "rows":subtasks
                 .iter()
@@ -74,7 +75,7 @@ pub fn task(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
         "files":files,"filesText":if files.is_empty() {
             String::new()
         } else {
-            format!("{} 件", files.len())
+            say!("{n} 件"; "file", n = files.len())
         }
     });
     let unread = ctx.s.unread_task_notices(id)?;
@@ -89,7 +90,7 @@ pub fn task(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
 fn place(ctx: &Ctx<'_>, id: Option<&str>) -> Value {
     match id.and_then(|id| ctx.space(id)) {
         Some(space) => space_look(space),
-        None => json!({"id":null,"name":"未所属","icon":"inbox"}),
+        None => json!({"id":null,"name":say!("未所属"),"icon":"inbox"}),
     }
 }
 
@@ -103,13 +104,13 @@ fn made(ctx: &Ctx<'_>, task: &Task) -> Value {
     json!([
         line(
             &task.created_by,
-            format!("が作成 {created}"),
-            format!("作成 {created}")
+            say!("が作成 {at}", at = created),
+            say!("作成 {at}", at = created)
         ),
         line(
             &task.updated_by,
-            format!("が更新 {updated}"),
-            format!("更新 {updated}")
+            say!("が更新 {at}", at = updated),
+            say!("更新 {at}", at = updated)
         )
     ])
 }
@@ -118,72 +119,72 @@ fn props(ctx: &Ctx<'_>, task: &Task) -> Result<Vec<Value>> {
     let id = &task.id;
     let mut out = vec![
         json!({
-            "id":"status","name":"状態","kind":"status","status":status_look(task.status),
+            "id":"status","name":say!("状態"),"kind":"status","status":status_look(task.status),
             "menu":{"of":"status","id":id}
         }),
         json!({
-            "id":"priority","name":"優先度","kind":"priority",
+            "id":"priority","name":say!("優先度"),"kind":"priority",
             "priority":priority_look(task.priority),"menu":{"of":"priority","id":id}
         }),
         people(ctx, task)?,
-        date(ctx, task, "start", "開始日", task.start.as_deref()),
-        date(ctx, task, "due", "期限", task.due.as_deref()),
+        date(ctx, task, "start", say!("開始日"), task.start.as_deref()),
+        date(ctx, task, "due", say!("期限"), task.due.as_deref()),
     ];
     if let Some(alerts) = menus::alert_kind(ctx, task)? {
         out.push(json!({
-            "id":"alerts","name":"通知","kind":"menu","text":alerts.shown(),
+            "id":"alerts","name":say!("通知"),"kind":"menu","text":alerts.shown(),
             "menu":{"of":"alerts","id":id}
         }));
     }
     let repeated = ctx.s.repeat(id)?;
     out.push(json!({
-        "id":"repeat","name":"繰り返し","kind":"menu","icon":"repeat",
-        "text":repeated.as_ref().map_or_else(|| "なし".into(), |r| r.rule.label()),
+        "id":"repeat","name":say!("繰り返し"),"kind":"menu","icon":"repeat",
+        "text":repeated.as_ref().map_or_else(|| say!("なし").into(), |r| r.rule.label()),
         "note":repeated.as_ref().map(|r| repeat::next_label(&r.next_at)),
         "menu":{"of":"repeat","id":id}
     }));
     if let Some(repeated) = &repeated {
         out.push(json!({
-            "id":"repeat_ai","name":"AI への指示","kind":"words","text":repeated.ai
+            "id":"repeat_ai","name":say!("AI への指示"),"kind":"words","text":repeated.ai
         }));
     }
     out.push(json!({
-        "id":"percent","name":"進捗","kind":"percent","value":task.percent,"choices":PERCENTS
+        "id":"percent","name":say!("進捗"),"kind":"percent","value":task.percent,"choices":PERCENTS
     }));
     let (count, spent) = ctx.s.work_total(id)?;
     if count > 0 {
         out.push(json!({
-            "id":"work","name":"作業時間","kind":"text",
-            "text":format!("{}（{count} 回）", duration_label(spent))
+            "id":"work","name":say!("作業時間"),"kind":"text",
+            "text":say!("{length}（{n} 回）", length = duration_label(spent), n = count)
         }));
     }
     out.push(json!({
-        "id":"estimate","name":"予想工数","kind":"estimate",
+        "id":"estimate","name":say!("予想工数"),"kind":"estimate",
         "text":task.estimate.map(|e| e.label())
     }));
     out.push(elapsed(ctx, task));
     out.push(json!({
-        "id":"labels","name":"ラベル","kind":"labels","labels":task.categories
+        "id":"labels","name":say!("ラベル"),"kind":"labels","labels":task.categories
     }));
     let parent = task
         .parent_id
         .as_deref()
         .and_then(|id| ctx.s.task(id).ok())
         .map(|t| json!({"id":t.id,"title":t.title}));
-    out.push(json!({"id":"parent","name":"親タスク","kind":"parent","parent":parent}));
+    out.push(json!({"id":"parent","name":say!("親タスク"),"kind":"parent","parent":parent}));
     let linked: Vec<Value> = task
         .linked_workspace_ids
         .iter()
         .map(|id| place(ctx, Some(id)))
         .collect();
     out.push(json!({
-        "id":"places","name":"ワークスペース","kind":"places",
+        "id":"places","name":say!("ワークスペース"),"kind":"places",
         "home":place(ctx, task.workspace_id.as_deref()),"linked":linked,
         "linkable":task.workspace_id.is_some()
     }));
     if let Some(at) = task.completed_at {
         out.push(json!({
-            "id":"completed","name":"完了日時","kind":"text","text":view::format_datetime(at)
+            "id":"completed","name":say!("完了日時"),"kind":"text","text":view::format_datetime(at)
         }));
     }
     Ok(out)
@@ -212,7 +213,7 @@ fn people(ctx: &Ctx<'_>, task: &Task) -> Result<Value> {
                     .iter()
                     .map(Role::code)
                     .collect::<Vec<_>>()
-                    .join("・"));
+                    .join(say!("・")));
             }
             face
         })
@@ -238,7 +239,7 @@ fn people(ctx: &Ctx<'_>, task: &Task) -> Result<Value> {
         })
         .collect();
     Ok(json!({
-        "id":"people","name":"担当","kind":"people","people":assigned,"choices":choices,
+        "id":"people","name":say!("担当"),"kind":"people","people":assigned,"choices":choices,
         "menu":{"of":"other_people","id":task.id}
     }))
 }
@@ -247,7 +248,7 @@ fn elapsed(ctx: &Ctx<'_>, task: &Task) -> Value {
     let basis: Basis = timing::basis_of(task, &ctx.workspaces, ctx.standard);
     let span = timing::span(task, basis, ctx.me(), malakt_core::now_ms());
     let mut row = json!({
-        "id":"elapsed","name":"所要時間","kind":"elapsed","basis":basis.label(),
+        "id":"elapsed","name":say!("所要時間"),"kind":"elapsed","basis":basis.label(),
         "menu":{"of":"task_basis","id":task.id},
         "pr":basis.uses_pr()
             .then(|| timing::pr_text(task, &|url| malakt_ai::link::shown(url).label))
@@ -277,13 +278,13 @@ fn status_actions(ctx: &Ctx<'_>, task: &Task) -> Vec<Value> {
         })
     };
     if !task.status.is_open() {
-        return vec![set("再開する", Status::NeedsAction)];
+        return vec![set(say!("再開する"), Status::NeedsAction)];
     }
     let mut out = match task.complete_note(ctx.me()) {
         Some(CompleteNote::MineDone(_)) => Vec::new(),
-        Some(CompleteNote::Mine(_)) => vec![set("自分の分を完了にする", Status::Completed)],
-        _ => vec![set("完了にする", Status::Completed)],
+        Some(CompleteNote::Mine(_)) => vec![set(say!("自分の分を完了にする"), Status::Completed)],
+        _ => vec![set(say!("完了にする"), Status::Completed)],
     };
-    out.push(set("中止にする", Status::Cancelled));
+    out.push(set(say!("中止にする"), Status::Cancelled));
     out
 }
