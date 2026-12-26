@@ -142,23 +142,59 @@ final class FingerTest: XCTestCase {
         start()
     }
 
-    @MainActor
-    func testScreensFollowTheFinger() {
+    @MainActor private func ready() -> Bool {
         continueAfterFailure = true
         launch()
-        guard wait("dock", 40, { dock.exists && dock.isHittable }) else { return }
+        return wait("dock", 40) { dock.exists && dock.isHittable }
+    }
 
+    @MainActor private func add(_ name: String) {
         let add = thing("fab").frame
         XCTAssert(add.width > 0 && add.width < 80 && add.height < 80, "shadow read as a part of the button \(add)")
         touch("fab")
-        write("title-input", "吾輩は猫である。")
+        write("title-input", name)
         aboveKeyboard("title-input")
         touch("detail-close")
         wait("closed task") { !thing("title-input").exists && dock.isHittable }
+    }
 
+    @MainActor private func openList() {
         choose("その他")
         touch("すべてのタスク")
-        wait("list") { tasks.firstMatch.exists }
+        wait("list") { thing("list-search").exists }
+    }
+
+    @MainActor
+    func testScreensFollowTheFingerInATask() {
+        guard ready() else { return }
+        add("吾輩は猫である。")
+        openList()
+        wait("tasks of the list") { tasks.firstMatch.exists }
+        let row = tasks.firstMatch
+        wait("first row") { row.exists && row.isHittable }
+        let name = app.staticTexts["吾輩は猫である。"].firstMatch
+        wait("name of the task kept by the close") { name.exists && name.isHittable }
+        (name.exists ? name : row).tap()
+        let close = thing("detail-close")
+        wait("task") { slidIn(close) }
+        say("close button of the task hittable \(close.exists && close.isHittable)")
+        if close.exists { close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        wait("task closed by the button") { !close.exists && row.exists && row.isHittable }
+        (name.exists ? name : row).tap()
+        wait("task again") { slidIn(close) }
+        up()
+        up()
+        down()
+        fromTheEdge()
+        wait("task closed from the edge") { !thing("detail-close").exists }
+    }
+
+    @MainActor
+    func testScreensFollowTheFingerInTheList() {
+        guard ready() else { return }
+        add("名前はまだ無い。")
+        openList()
+        wait("tasks of the list") { tasks.firstMatch.exists }
         let line = thing("quick-add")
         for _ in 0..<4 where line.exists && line.frame.maxY > dock.frame.minY - 8 { drag(CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.55), .slow) }
         wait("quick-add above the dock") { line.exists && line.frame.maxY <= dock.frame.minY }
@@ -190,22 +226,12 @@ final class FingerTest: XCTestCase {
         wait("last row above the dock") { thing("quick-submit").isHittable && thing("quick-submit").frame.maxY <= dock.frame.minY }
         top()
         wait("list back at the top") { row.exists && abs(row.frame.minY - before) < 2 }
+    }
 
-        let name = app.staticTexts["吾輩は猫である。"].firstMatch
-        wait("name of the task kept by the close") { name.exists && name.isHittable }
-        (name.exists ? name : row).tap()
-        let close = thing("detail-close")
-        wait("task") { slidIn(close) }
-        say("close button of the task hittable \(close.exists && close.isHittable)")
-        if close.exists { close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
-        wait("task closed by the button") { !close.exists && row.exists && row.isHittable }
-        (name.exists ? name : row).tap()
-        wait("task again") { slidIn(close) }
-        up()
-        up()
-        down()
-        fromTheEdge()
-        wait("task closed from the edge") { !thing("detail-close").exists }
+    @MainActor
+    func testScreensFollowTheFingerInTheMenu() {
+        guard ready() else { return }
+        openList()
         drag(CGVector(dx: 0.3, dy: 0.5), CGVector(dx: 0.38, dy: 0.5), .slow)
         wait("list back after a short pull") { thing("list-search").exists && thing("list-search").isHittable }
         pullRight()
@@ -232,7 +258,11 @@ final class FingerTest: XCTestCase {
         touch("window-close:1")
         wait("one window") { !thing("tab:1").exists }
         touch("ホーム")
+    }
 
+    @MainActor
+    func testScreensFollowTheFingerInAChat() {
+        guard ready() else { return }
         choose("bot")
         wait("bot") { thing("message").exists }
         write("message", "名前はまだ無い。")
@@ -249,7 +279,12 @@ final class FingerTest: XCTestCase {
 
         stop("bot").press(forDuration: 0.2, thenDragTo: stop("タスク"))
         wait("page of the tasks") { !thing("message").exists }
+    }
 
+    @MainActor
+    func testScreensFollowTheFingerInTheSettings() {
+        guard ready() else { return }
+        choose("タスク")
         touch("設定")
         wait("settings") { thing("dialog-title").exists }
         for move in [up, up, down] {

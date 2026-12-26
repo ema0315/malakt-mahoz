@@ -17,6 +17,15 @@ enum NavigationTest {
         await hand.opened()
         var tests: [(String, @MainActor () async throws -> Void)] = []
         do { tests = try await hand.tests() } catch { hand.flaw("tests: \(error.localizedDescription)") }
+        if let only = ProcessInfo.processInfo.environment["MALAKT_NAVIGATION_ONLY"], !only.isEmpty {
+            tests = only.split(separator: ";").map(String.init).compactMap { name in
+                let chosen = tests.first { $0.0 == name }
+                if chosen == nil { hand.say("No test named \(name)") }
+                return chosen
+            }
+        }
+        let part = (ProcessInfo.processInfo.environment["MALAKT_NAVIGATION_PART"] ?? "").split(separator: "/").compactMap { Int($0) }
+        if part.count == 2 { tests = tests.enumerated().filter { $0.offset % part[1] == part[0] }.map(\.element) }
         let done = ProcessInfo.processInfo.environment["MALAKT_NAVIGATION_FROM"].flatMap { Int($0) } ?? 0
         for (name, test) in tests.dropFirst(done) {
             hand.say("Test \(name)")

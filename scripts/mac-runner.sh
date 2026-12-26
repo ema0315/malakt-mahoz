@@ -59,13 +59,14 @@ if [ "$(free)" -lt 25 ]; then need "空き容量が $(free)GB です。25GB 以�
 if [ "$missing" != 0 ]; then exit 1; fi
 
 git clean -ffdxq -e /target
-rm -rf target/ios-simulator target/aarch64-apple-ios/Malakt.app target/fingers target/Fingers.xcodeproj "$kept/home"
+rm -rf target/ios-simulator target/aarch64-apple-ios/Malakt.app target/fingers target/fingers-lane* target/phone-tests target/Fingers.xcodeproj "$kept/home"
 mkdir -p "$kept/home/Downloads" "$kept/home/Library" "$kept/cargo/bin"
 touch "$kept/home/.zshrc"
 
 cat >>"$GITHUB_ENV" <<END
 DEVELOPER_DIR=$xcode
 MAC_HOME=$kept/home
+MALAKT_FAILED_TESTS=$kept/failed-tests
 CARGO_HOME=$kept/cargo
 RUSTUP_HOME=$kept/rustup
 CARGO_INCREMENTAL=0
