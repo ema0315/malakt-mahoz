@@ -946,3 +946,97 @@ fn a_skill_in_another_distro_is_copied_for_the_agent() {
     let name = other.files[0].0.file_name().unwrap();
     assert_eq!(name, "folder-q7xk2m.md");
 }
+
+#[test]
+fn an_artifact_is_edited_twice_restored_to_its_first_version_and_listed_under_its_task() {
+    let mut store = Store::open_in_memory().unwrap();
+    let task = new_task(&mut store, "t8wy3hgk");
+    let made = run(
+        &mut store,
+        "create_artifact",
+        json!({"title": "r5ke2nsd", "kind": "html", "content": "<p>m2dc7pzv</p>", "task_id": task}),
+    );
+    let id = made["id"].as_str().unwrap().to_owned();
+    assert_eq!(made["task_id"], task.as_str());
+    run(
+        &mut store,
+        "update_artifact",
+        json!({"id": id, "content": "<p>f6xj9qlr</p>"}),
+    );
+    run(
+        &mut store,
+        "update_artifact",
+        json!({"id": id, "content": "<p>b4ts1vwo</p>"}),
+    );
+    let latest = run(&mut store, "get_artifact", json!({"id": id}));
+    assert_eq!(latest["content"], "<p>b4ts1vwo</p>");
+    let versions = run(&mut store, "list_artifact_versions", json!({"id": id}));
+    let numbers: Vec<i64> = versions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["n"].as_i64().unwrap())
+        .collect();
+    assert_eq!(numbers.len(), 3);
+    let first = *numbers.last().unwrap();
+    let restored = run(
+        &mut store,
+        "restore_artifact_version",
+        json!({"id": id, "revision": first}),
+    );
+    assert_eq!(restored["restored"], first);
+    let back = run(&mut store, "get_artifact", json!({"id": id}));
+    assert_eq!(back["content"], "<p>m2dc7pzv</p>");
+    let under_task = run(&mut store, "list_artifacts", json!({"task_id": task}));
+    assert_eq!(under_task.as_array().unwrap().len(), 1);
+    assert_eq!(under_task[0]["id"], id.as_str());
+}
+
+#[test]
+fn a_settled_review_opens_again_with_a_reply_and_the_thread_reads_back_in_order_with_the_task() {
+    let mut store = Store::open_in_memory().unwrap();
+    let task = new_task(&mut store, "d7nk4qxw");
+    let root = id_of(run(
+        &mut store,
+        "add_comment",
+        json!({"task_id": task, "body": "z3bt8hmr", "review": true}),
+    ));
+    let settle = |store: &mut Store, resolved: bool| {
+        run(
+            store,
+            "update_comment",
+            json!({"id": root, "resolved": resolved}),
+        )["resolved"]
+            .clone()
+    };
+    assert_eq!(settle(&mut store, true), true);
+    let reply = id_of(run(
+        &mut store,
+        "add_comment",
+        json!({"task_id": task, "body": "p6vj1fsc", "reply_to": root}),
+    ));
+    let thread = |store: &mut Store| -> Vec<(String, bool)> {
+        run(store, "get_task", json!({"id": task}))["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["id"].as_str().unwrap().to_owned(),
+                    c["resolved"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let open = [(root.clone(), false), (reply.clone(), false)];
+    assert_eq!(thread(&mut store), open);
+    assert_eq!(settle(&mut store, true), true);
+    run(
+        &mut store,
+        "update_task",
+        json!({"id": task, "status": "completed"}),
+    );
+    assert_eq!(thread(&mut store), [(root.clone(), true), (reply, false)]);
+    let done = run(&mut store, "get_task", json!({"id": task}));
+    assert_eq!(done["status"], "completed");
+}
