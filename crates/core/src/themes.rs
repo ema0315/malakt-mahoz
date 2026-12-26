@@ -1,3 +1,4 @@
+use malakt_words::{say, tell};
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
@@ -22,10 +23,10 @@ impl Scene {
 
     pub fn label(&self) -> String {
         match self {
-            Scene::None => "なし".into(),
-            Scene::Sky => "青い空".into(),
-            Scene::Forest => "森".into(),
-            Scene::Dusk => "夕暮れ".into(),
+            Scene::None => say!("なし").into(),
+            Scene::Sky => say!("青い空").into(),
+            Scene::Forest => say!("森").into(),
+            Scene::Dusk => say!("夕暮れ").into(),
             Scene::File(path) => path.file_name().map_or_else(
                 || path.display().to_string(),
                 |n| n.to_string_lossy().into(),
@@ -72,9 +73,9 @@ impl Slot {
 
     pub fn label(self) -> &'static str {
         match self {
-            Slot::Accent => "アクセント",
-            Slot::Light => "背景（ライト）",
-            Slot::Dark => "背景（ダーク）",
+            Slot::Accent => say!("アクセント"),
+            Slot::Light => say!("背景（ライト）"),
+            Slot::Dark => say!("背景（ダーク）"),
         }
     }
 
@@ -157,7 +158,7 @@ impl Preset {
         THEMES
             .iter()
             .map(|p| Preset {
-                name: p.name.into(),
+                name: tell(p.name).into(),
                 mode: p.mode.map(Mode::from_key),
                 scene: p.scene.map(Scene::from_key).unwrap_or_default(),
                 look: Look {
@@ -266,8 +267,9 @@ impl Store {
         let Some(saved) = self.setting(PRESETS)? else {
             return Ok(Vec::new());
         };
-        let broken =
-            || Error::Invalid("保存したテーマを読めませんでした（中身が壊れています）。".into());
+        let broken = || {
+            Error::Invalid(say!("保存したテーマを読めませんでした（中身が壊れています）。").into())
+        };
         let list: Vec<Value> = serde_json::from_str(&saved).map_err(|_| broken())?;
         list.iter()
             .map(|value| Preset::from_json(value).ok_or_else(broken))

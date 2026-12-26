@@ -1,3 +1,4 @@
+use malakt_words::mark;
 use serde_json::Value;
 
 use crate::{Result, Store};
@@ -23,7 +24,7 @@ pub struct Theme {
 
 const STANDARD: Theme = Theme {
     id: "standard",
-    name: "標準",
+    name: mark!("標準"),
     mode: None,
     scene: None,
     clear: 40,
@@ -86,27 +87,40 @@ const fn dense(theme: Theme, mono: bool) -> Theme {
 
 pub const THEMES: [Theme; 13] = [
     STANDARD,
-    glass("sky", "ガラスと青い空", "sky", "light", 50, 30),
-    glass("forest", "ダークフォレスト", "forest", "dark", 45, 25),
-    glass("dusk", "夕暮れ", "dusk", "light", 45, 30),
-    glass("stars", "星空", "sky", "dark", 50, 10),
-    glass("morning", "朝の森", "forest", "light", 40, 30),
-    glass("twilight", "宵の空", "dusk", "dark", 50, 20),
-    tinted("sakura", "さくら", false, "#c2477a", "#fdf1f5"),
-    tinted("paper", "紙とインク", false, "#7a4a1e", "#f6f0e2"),
-    tinted("midnight", "ミッドナイト", true, "#6aa7ff", "#0d1424"),
+    glass("sky", mark!("ガラスと青い空"), "sky", "light", 50, 30),
+    glass(
+        "forest",
+        mark!("ダークフォレスト"),
+        "forest",
+        "dark",
+        45,
+        25,
+    ),
+    glass("dusk", mark!("夕暮れ"), "dusk", "light", 45, 30),
+    glass("stars", mark!("星空"), "sky", "dark", 50, 10),
+    glass("morning", mark!("朝の森"), "forest", "light", 40, 30),
+    glass("twilight", mark!("宵の空"), "dusk", "dark", 50, 20),
+    tinted("sakura", mark!("さくら"), false, "#c2477a", "#fdf1f5"),
+    tinted("paper", mark!("紙とインク"), false, "#7a4a1e", "#f6f0e2"),
+    tinted(
+        "midnight",
+        mark!("ミッドナイト"),
+        true,
+        "#6aa7ff",
+        "#0d1424",
+    ),
     dense(
-        tinted("note", "ノート風", true, "#8f7bf0", "#1e1e1e"),
+        tinted("note", mark!("ノート風"), true, "#8f7bf0", "#1e1e1e"),
         false,
     ),
     dense(
-        tinted("editor", "エディタ風", true, "#2f8fe0", "#1f1f1f"),
+        tinted("editor", mark!("エディタ風"), true, "#2f8fe0", "#1f1f1f"),
         true,
     ),
     dense(
         tinted(
             "editor-light",
-            "明るいエディタ風",
+            mark!("明るいエディタ風"),
             false,
             "#005fb8",
             "#f8f8f8",

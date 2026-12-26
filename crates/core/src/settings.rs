@@ -1,6 +1,7 @@
 use crate::appearance::{parse_fonts, tidy_fonts};
 use crate::prefs::WATCH_MINUTES;
 use crate::{Result, Store};
+use malakt_words::say;
 
 pub const MODE: &str = "theme";
 pub const SCENE: &str = "scene";
@@ -168,9 +169,9 @@ impl Density {
 
     pub fn label(self) -> &'static str {
         match self {
-            Density::Roomy => "ゆったり",
-            Density::Standard => "標準",
-            Density::Compact => "詰める",
+            Density::Roomy => say!("ゆったり"),
+            Density::Standard => say!("標準"),
+            Density::Compact => say!("詰める"),
         }
     }
 
@@ -272,10 +273,10 @@ impl Feel {
 
     pub fn label(self) -> &'static str {
         match self {
-            Feel::Standard => "標準",
-            Feel::Glass => "ガラス",
-            Feel::Crisp => "くっきり",
-            Feel::Tint => "色づく",
+            Feel::Standard => say!("標準"),
+            Feel::Glass => say!("ガラス"),
+            Feel::Crisp => say!("くっきり"),
+            Feel::Tint => say!("色づく"),
         }
     }
 
@@ -311,9 +312,9 @@ impl Mode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Mode::System => "システムに合わせる",
-            Mode::Light => "ライト",
-            Mode::Dark => "ダーク",
+            Mode::System => say!("システムに合わせる"),
+            Mode::Light => say!("ライト"),
+            Mode::Dark => say!("ダーク"),
         }
     }
 
