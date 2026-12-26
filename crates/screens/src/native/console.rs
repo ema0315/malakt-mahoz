@@ -1,9 +1,10 @@
 use super::{documents, talk, Scope, Store, TaskFilter, Value, Values};
 use anyhow::{ensure, Context, Result};
 use malakt_core::lock;
+use malakt_words::{mark, say, tell};
 use serde_json::json;
 
-const HELP:&str="gh 引数　GitHub を操作\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nticket チケット　完了チケットのタスクを表示\nredeem チケット --message 本文　完了報告を書く\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\necho 文字列　文字列を出力\n出力の絞り込み　| grep [-i] 検索語　| head 件数　| tail 件数　| sort [-r]　| uniq　| count　| wc -l";
+const HELP:&str=mark!("gh 引数　GitHub を操作\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nticket チケット　完了チケットのタスクを表示\nredeem チケット --message 本文　完了報告を書く\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\necho 文字列　文字列を出力\n出力の絞り込み　| grep [-i] 検索語　| head 件数　| tail 件数　| sort [-r]　| uniq　| count　| wc -l");
 
 fn pipeline(line: &str) -> Vec<&str> {
     let mut start = 0;
@@ -93,11 +94,11 @@ pub struct Told {
 pub type Gh<'a> = &'a dyn Fn(&Store, &[String], &str, &Values) -> Result<Told>;
 
 pub fn no_gh(_: &Store, _: &[String], _: &str, _: &Values) -> Result<Told> {
-    anyhow::bail!("この操作は PC にありません")
+    anyhow::bail!(say!("この操作は PC にありません"))
 }
 
 pub fn run(s: &mut Store, line: &str, values: &Values, gh: Gh<'_>) -> Result<Value> {
-    ensure!(line.len() <= 16384, "コマンドが長すぎます");
+    ensure!(line.len() <= 16384, say!("コマンドが長すぎます"));
     let mut parts = pipeline(line.trim()).into_iter();
     let command = parts.next().unwrap_or_default();
     let (name, rest) = command.split_once(' ').unwrap_or((command, ""));
@@ -107,7 +108,7 @@ pub fn run(s: &mut Store, line: &str, values: &Values, gh: Gh<'_>) -> Result<Val
     let mut links = vec![];
     let mut account = None;
     let mut github = |s: &Store, rest: &str, input: &str, last: bool| -> Result<String> {
-        let args = shlex::split(rest).context("引用符を閉じてください")?;
+        let args = shlex::split(rest).context(say!("引用符を閉じてください"))?;
         let mut values = values.clone();
         if !last {
             values.remove("columns");
@@ -118,7 +119,7 @@ pub fn run(s: &mut Store, line: &str, values: &Values, gh: Gh<'_>) -> Result<Val
         Ok(told.output)
     };
     let mut text = match name {
-        "help" | "" => HELP.to_owned(),
+        "help" | "" => tell(HELP).to_owned(),
         "echo" => argument(rest).to_owned(),
         "gh" => github(s, rest, "", parts.len() == 0)?,
         "tasks" | "ls" => s
@@ -153,17 +154,17 @@ pub fn run(s: &mut Store, line: &str, values: &Values, gh: Gh<'_>) -> Result<Val
         "cat" => s.artifact(rest)?.body,
         "ticket" => serde_json::to_string_pretty(&s.ticket_task(rest)?)?,
         "redeem" => {
-            let words = shlex::split(rest).context("引用符を閉じてください")?;
+            let words = shlex::split(rest).context(say!("引用符を閉じてください"))?;
             let [ticket, flag, message @ ..] = words.as_slice() else {
-                anyhow::bail!("完了チケットを指定してください");
+                anyhow::bail!(say!("完了チケットを指定してください"));
             };
             ensure!(
                 flag == "--message" && !message.is_empty(),
-                "完了報告の本文を --message で指定してください"
+                say!("完了報告の本文を --message で指定してください")
             );
             ensure!(
                 parts.clone().next().is_none(),
-                "変更するコマンドは単独で実行してください"
+                say!("変更するコマンドは単独で実行してください")
             );
             let report =
                 lock::write_while_unlocked(s, |s| s.redeem_ticket(ticket, &message.join(" ")))?;
@@ -187,7 +188,11 @@ pub fn run(s: &mut Store, line: &str, values: &Values, gh: Gh<'_>) -> Result<Val
                         .count();
                 }
             }
-            format!("この端末の会話 {} 件　返信 {} 件", chats.len(), replies)
+            say!(
+                "この端末の会話 {chats} 件　返信 {replies} 件",
+                chats = chats.len(),
+                replies
+            )
         }
         _ => {
             let (tool, params) = match name {
@@ -205,7 +210,7 @@ pub fn run(s: &mut Store, line: &str, values: &Values, gh: Gh<'_>) -> Result<Val
             changed = !only_reads(tool);
             ensure!(
                 !changed || parts.clone().next().is_none(),
-                "変更するコマンドは単独で実行してください"
+                say!("変更するコマンドは単独で実行してください")
             );
             let mut out = if crate::manifest::split_tool_name(tool).is_some() {
                 crate::plugins::invoke(s, tool, &params, false)?
@@ -214,7 +219,7 @@ pub fn run(s: &mut Store, line: &str, values: &Values, gh: Gh<'_>) -> Result<Val
             };
             if tool == "help" {
                 out.as_array_mut()
-                    .context("ツール一覧を開けません")?
+                    .context(say!("ツール一覧を開けません"))?
                     .extend(crate::plugins::tools(s, false)?);
             }
             if tool == "create_task" {
@@ -264,9 +269,9 @@ pub fn run(s: &mut Store, line: &str, values: &Values, gh: Gh<'_>) -> Result<Val
                 .take(arg.parse().unwrap_or(10))
                 .collect::<Vec<_>>()
                 .join("\n"),
-            _ => anyhow::bail!(
+            _ => anyhow::bail!(say!(
                 "絞り込みは grep、head、tail、sort、uniq、count、wc -l、gh が使えます"
-            ),
+            )),
         };
     }
     let text = crate::tui::render(text);

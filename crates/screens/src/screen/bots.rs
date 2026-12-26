@@ -3,6 +3,7 @@ use malakt_core::bots::{
     bubble_fills, AiBot, Backdrop, BubbleLook, Effect, Scene, Shade, Shadow, Speaker, SHADOW_ALPHA,
     SHADOW_ALPHAS, SHADOW_BLUR, SHADOW_BLURS, SHADOW_WIDTH, SHADOW_WIDTHS,
 };
+use malakt_words::say;
 use serde_json::{json, Value};
 
 use crate::{native::talk::layers, studio};
@@ -28,7 +29,7 @@ pub fn bot(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
     };
     Ok(json!({
         "face":ctx.bot_face(&bot),"icon":bot.icon,"color":bot.color,
-        "instructions":put.area("instructions", "インストラクション", &bot.instructions, ""),
+        "instructions":put.area("instructions", say!("インストラクション"), &bot.instructions, ""),
         "backdrops":backdrops(ctx, &put, &bot)?,
         "effects":effects(&put, &bot),
         "shadows":shadows(&put, &bot),
@@ -46,7 +47,7 @@ pub fn bot(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
 fn check_in(put: &Put<'_>, bot: &AiBot) -> Value {
     let chosen = bot.check_in.as_deref();
     let pick = |time: Option<String>| -> Entry {
-        item(time.as_deref().unwrap_or("しない"))
+        item(time.as_deref().unwrap_or(say!("しない")))
             .checked(time.as_deref() == chosen)
             .act(put.act("checkIn", json!(time)))
     };
@@ -57,9 +58,9 @@ fn check_in(put: &Put<'_>, bot: &AiBot) -> Value {
     }
     menu(
         "checkIn",
-        "毎日の声かけ",
+        say!("毎日の声かけ"),
         "",
-        chosen.map_or_else(|| "しない".into(), |time| format!("毎日 {time}")),
+        chosen.map_or_else(|| say!("しない").into(), |time| say!("毎日 {time}", time)),
         times.into_iter().map(pick).collect(),
     )
 }
@@ -96,18 +97,18 @@ fn backdrops(ctx: &Ctx<'_>, put: &Put<'_>, bot: &AiBot) -> Result<Vec<Value>> {
         .into_iter()
         .map(|choice| {
             let (name, picture) = match &choice {
-                None => ("背景なし", None),
-                Some(Backdrop::Tint(_)) => ("色", None),
-                Some(Backdrop::Fade(_)) => ("グラデーション", None),
-                Some(Backdrop::Lines(_)) => ("線", None),
+                None => (say!("背景なし"), None),
+                Some(Backdrop::Tint(_)) => (say!("色"), None),
+                Some(Backdrop::Fade(_)) => (say!("グラデーション"), None),
+                Some(Backdrop::Lines(_)) => (say!("線"), None),
                 Some(Backdrop::Plugin(key)) => (
                     packs
                         .iter()
                         .find(|(k, _)| k == key)
-                        .map_or("プラグイン", |(_, title)| title),
+                        .map_or(say!("プラグイン"), |(_, title)| title),
                     None,
                 ),
-                Some(Backdrop::Image(name)) => ("画像", Some(name.clone())),
+                Some(Backdrop::Image(name)) => (say!("画像"), Some(name.clone())),
             };
             let look = choice
                 .as_ref()
@@ -137,7 +138,7 @@ fn effects(put: &Put<'_>, bot: &AiBot) -> Vec<Value> {
     let mut chips = vec![
         chip(
             "zap",
-            "ギラギラ",
+            say!("ギラギラ"),
             style.vivid,
             Scene {
                 vivid: !style.vivid,
@@ -146,17 +147,17 @@ fn effects(put: &Put<'_>, bot: &AiBot) -> Vec<Value> {
         ),
         chip(
             "ban",
-            "動きなし",
+            say!("動きなし"),
             style.effects.is_empty(),
             scene.clone().still(),
         ),
     ];
     chips.extend(Effect::ALL.map(|effect| {
         let (icon, name) = match effect {
-            Effect::Sparkle => ("sparkles", "きらきら"),
-            Effect::Float => ("bubbles", "ふわふわ"),
-            Effect::Spin => ("orbit", "回転"),
-            Effect::Fall => ("cloud-snow", "流れる"),
+            Effect::Sparkle => ("sparkles", say!("きらきら")),
+            Effect::Float => ("bubbles", say!("ふわふわ")),
+            Effect::Spin => ("orbit", say!("回転")),
+            Effect::Fall => ("cloud-snow", say!("流れる")),
         };
         chip(
             icon,
@@ -187,13 +188,13 @@ fn shadows(put: &Put<'_>, bot: &AiBot) -> Vec<Vec<Value>> {
             .iter()
             .map(|color| {
                 let name = match color {
-                    None => "テーマ",
-                    Some(0xffffff) => "白",
-                    Some(_) => "黒",
+                    None => say!("文字の色 テーマ"),
+                    Some(0xffffff) => say!("文字の色 白"),
+                    Some(_) => say!("文字の色 黒"),
                 };
                 chip(
                     "ink",
-                    format!("文字の色 {name}"),
+                    name.to_owned(),
                     scene.text == *color,
                     scene.clone().with_text(*color),
                     json!(color.map(hex)),
@@ -204,14 +205,14 @@ fn shadows(put: &Put<'_>, bot: &AiBot) -> Vec<Vec<Value>> {
             .iter()
             .map(|color| {
                 let name = match (color, scene.text) {
-                    (None, None) => "テーマ",
-                    (None, Some(_)) => "文字の反対",
-                    (Some(0xffffff), _) => "白",
-                    (Some(_), _) => "黒",
+                    (None, None) => say!("影の色 テーマ"),
+                    (None, Some(_)) => say!("影の色 文字の反対"),
+                    (Some(0xffffff), _) => say!("影の色 白"),
+                    (Some(_), _) => say!("影の色 黒"),
                 };
                 chip(
                     "shade",
-                    format!("影の色 {name}"),
+                    name.to_owned(),
                     shadow.color == *color,
                     cast(Shadow {
                         color: *color,
@@ -226,7 +227,7 @@ fn shadows(put: &Put<'_>, bot: &AiBot) -> Vec<Vec<Value>> {
             .map(|level| {
                 chip(
                     "alpha",
-                    format!("影の濃さ {}%", (level * 100.).round()),
+                    say!("影の濃さ {value}%", value = (level * 100.).round()),
                     alpha == *level,
                     cast(Shadow {
                         alpha: (*level != SHADOW_ALPHA).then_some(*level),
@@ -241,7 +242,7 @@ fn shadows(put: &Put<'_>, bot: &AiBot) -> Vec<Vec<Value>> {
             .map(|level| {
                 chip(
                     "width",
-                    format!("影の幅 {level}px"),
+                    say!("影の幅 {level}px", level),
                     width == *level,
                     cast(Shadow {
                         width: (*level != SHADOW_WIDTH).then_some(*level),
@@ -256,7 +257,7 @@ fn shadows(put: &Put<'_>, bot: &AiBot) -> Vec<Vec<Value>> {
             .map(|level| {
                 chip(
                     "blur",
-                    format!("影のぼかし {level}px"),
+                    say!("影のぼかし {level}px", level),
                     blur == *level,
                     cast(Shadow {
                         blur: (*level != SHADOW_BLUR).then_some(*level),
@@ -292,8 +293,8 @@ fn bubbles(put: &Put<'_>, bot: &AiBot, speaker: Speaker) -> Value {
         rows.push(json!({"fill":light,"dark":dark,"on":true}));
     }
     let (icon, name) = match speaker {
-        Speaker::Bot => ("bot", "台詞"),
-        Speaker::Me => ("user", "発言"),
+        Speaker::Bot => ("bot", say!("台詞")),
+        Speaker::Me => ("user", say!("発言"; "me")),
     };
     json!({"icon":icon,"name":name,"me":speaker == Speaker::Me,"rows":rows})
 }

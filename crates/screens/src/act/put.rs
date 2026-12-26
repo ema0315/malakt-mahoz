@@ -1,4 +1,5 @@
 use malakt_core::{put, Id, Result, Store};
+use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -21,9 +22,9 @@ pub enum Kind {
 fn shared(kind: Kind) -> Result<put::Kind> {
     match kind {
         Kind::Shared(kind) => Ok(kind),
-        Kind::Own(Own::Settings) => Err(invalid(
-            "この項目は変えられませんでした。画面を開き直してください",
-        )),
+        Kind::Own(Own::Settings) => Err(invalid(say!(
+            "この項目は変えられませんでした。画面を開き直してください"
+        ))),
     }
 }
 

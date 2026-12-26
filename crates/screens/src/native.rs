@@ -26,6 +26,7 @@ use malakt_core::{
     timing::{Basis, EndBasis, Period, StartBasis, WeekStart},
     view, when, Error, Id, Result, Role, Roles, Scope, Status, Store, TaskDraft, TaskFilter,
 };
+use malakt_words::{mark, say, tell};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::Cell;
@@ -236,7 +237,7 @@ pub enum Kind {
     Focus,
 }
 
-pub const HIDDEN_ALERT: &str = "タスクの期限";
+pub const HIDDEN_ALERT: &str = mark!("タスクの期限");
 
 pub fn hides_titles(s: &Store) -> Result<bool> {
     Ok(lock::locked_notices(s)? == lock::LockedNotices::Hidden)
@@ -326,7 +327,7 @@ fn news(
         .iter()
         .filter(|n| !quiet && !n.kind.rings_by_itself() && !n.is_read_in(open))
         .map(|n| match hidden {
-            true => json!({"id":n.id,"title":HIDDEN_NOTICE,"body":""}),
+            true => json!({"id":n.id,"title":tell(HIDDEN_NOTICE),"body":""}),
             false => json!({"id":n.id,"title":n.headline(),"body":n.excerpt}),
         })
         .collect();
@@ -352,7 +353,11 @@ impl Action {
                     if task.status.is_open() {
                         for at in s.task_fire_times(&task.id, task.due.as_deref())? {
                             if at > now {
-                                let title = if hidden { HIDDEN_ALERT } else { &task.title };
+                                let title = if hidden {
+                                    tell(HIDDEN_ALERT)
+                                } else {
+                                    &task.title
+                                };
                                 upcoming.push(
                                     json!({"id":format!("{}-{at}",task.id),"title":title,"at":at}),
                                 );
@@ -427,10 +432,12 @@ impl Action {
             } => act::from_outside(s, |s| {
                 let current = form(s, kind, id.as_deref(), false)?;
                 if id.is_some() && current.values != original {
-                    return Err(invalid("別の場所で変更されました。開き直してください"));
+                    return Err(invalid(say!(
+                        "別の場所で変更されました。開き直してください"
+                    )));
                 }
                 if current.values.keys().ne(values.keys()) {
-                    return Err(invalid("項目が変わりました。開き直してください"));
+                    return Err(invalid(say!("項目が変わりました。開き直してください")));
                 }
                 let saved = save(s, kind, id.as_deref(), values)?;
                 Ok(json!({"id":saved}))
@@ -481,7 +488,9 @@ impl Action {
                         files.find(|f| f.id == id).map(|f| f.name)
                     };
                     let name = kept.ok_or_else(|| {
-                        invalid("添付ファイルが見つかりません。画面を開き直してください")
+                        invalid(say!(
+                            "添付ファイルが見つかりません。画面を開き直してください"
+                        ))
                     })?;
                     if schedule {
                         s.delete_schedule_file(&id)?;
@@ -490,7 +499,7 @@ impl Action {
                     }
                     Ok(name)
                 })?;
-                json!({"notice":format!("「{name}」を削除しました。"),"undo":true})
+                json!({"notice":say!("「{name}」を削除しました。", name),"undo":true})
             }
             Self::CopyFile { id, path, schedule } => {
                 use std::io::Write;
@@ -616,7 +625,7 @@ pub fn appearance_form(s: &Store) -> Result<Value> {
     let mut fields = form.fields.into_iter();
     fields
         .find(|field| field["id"] == "preset")
-        .ok_or_else(|| invalid("テーマを選んでください"))
+        .ok_or_else(|| invalid(say!("テーマを選んでください")))
 }
 
 pub fn change_settings(s: &mut Store, key: &str, value: String) -> Result<()> {
@@ -645,7 +654,7 @@ pub fn change_settings(s: &mut Store, key: &str, value: String) -> Result<()> {
 fn save_settings(s: &mut Store, mut values: Values, before: &Values) -> Result<()> {
     appearance::save_presets(s, &mut values, before)?;
     if before.keys().ne(values.keys()) {
-        return Err(invalid("項目が変わりました。開き直してください"));
+        return Err(invalid(say!("項目が変わりました。開き直してください")));
     }
     appearance::save(s, &values, before)?;
     settings::save(s, &values, before)?;
@@ -765,7 +774,7 @@ fn form(s: &Store, kind: Kind, id: Option<&str>, details: bool) -> Result<Form> 
 
 fn settings_form(s: &Store) -> Result<Form> {
     let mut f = Form::default();
-    let mut spaces = vec![option("", "未分類")];
+    let mut spaces = vec![option("", say!("未分類"))];
     spaces.extend(s.workspaces()?.iter().map(|w| option(&w.id, &w.name)));
     let priorities = view::Priority::ALL
         .iter()
@@ -916,11 +925,11 @@ impl Edits<'_> {
 
     fn number(&self, key: &str) -> Result<u8> {
         let number = self.text(key).parse();
-        number.map_err(|_| invalid("数字で入力してください"))
+        number.map_err(|_| invalid(say!("数字で入力してください")))
     }
 
     fn status(&self) -> Result<Status> {
-        Status::parse(&self.text("status")).ok_or_else(|| invalid("状態を選び直してください"))
+        Status::parse(&self.text("status")).ok_or_else(|| invalid(say!("状態を選び直してください")))
     }
 
     fn date(&self, key: &str) -> Option<String> {
@@ -938,7 +947,7 @@ impl Edits<'_> {
         keys.filter_map(|key| Some((key.strip_prefix(prefix)?, self.changed(key)?)))
             .map(|(id, on)| match on.parse() {
                 Ok(on) => Ok((id.to_owned(), on)),
-                Err(_) => Err(invalid("選択してください")),
+                Err(_) => Err(invalid(say!("選択してください"))),
             })
             .collect()
     }
@@ -955,7 +964,9 @@ impl Edits<'_> {
     fn places(&self, id: &str) -> Result<Vec<Act>> {
         let home = optional(&self.text("workspace"));
         if home.is_none() && !self.text("links").is_empty() {
-            return Err(invalid("未分類にするには副所属をすべて外してください"));
+            return Err(invalid(say!(
+                "未分類にするには副所属をすべて外してください"
+            )));
         }
         let mut acts = Vec::new();
         if self.changed("workspace").is_some() {
@@ -987,7 +998,7 @@ impl Edits<'_> {
                 continue;
             };
             if next.is_empty() {
-                return Err(invalid("担当者の役割を選んでください"));
+                return Err(invalid(say!("担当者の役割を選んでください")));
             }
             let next = Roles::parse(&next);
             let now = Roles::parse(self.before.get(&key).map_or("", String::as_str));
@@ -1028,14 +1039,14 @@ impl Edits<'_> {
         }
         if let Some(text) = self.changed("estimate") {
             if optional(&text).is_some() && estimate::parse(&text).is_none() {
-                return Err(invalid("予想工数は 1:30 のように入力してください"));
+                return Err(invalid(say!("予想工数は 1:30 のように入力してください")));
             }
             acts.push(Act::Estimate { id: id(), text });
         }
         if let Some(basis) = self.changed("basis") {
             let value = optional(&basis);
             if value.as_deref().is_some_and(|b| Basis::parse(b).is_none()) {
-                return Err(invalid("計測方法を選んでください"));
+                return Err(invalid(say!("計測方法を選んでください")));
             }
             acts.push(Act::TaskBasis { id: id(), value });
         }
@@ -1156,9 +1167,9 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             Act::Quick { scope, quick }.run(s)?;
             Ok(id)
         }
-        Kind::Focus => Err(invalid(
-            "この項目は変えられませんでした。画面を開き直してください",
-        )),
+        Kind::Focus => Err(invalid(say!(
+            "この項目は変えられませんでした。画面を開き直してください"
+        ))),
     }
 }
 
@@ -1175,7 +1186,7 @@ fn clock_ends(s: &Store) -> Result<Vec<ClockEnd>> {
     let countdown = timer.mode == timer::Mode::Countdown;
     let timer = timer.ends_at().filter(|_| countdown);
     let ends = [
-        (Owner::Timer, "タイマー", "sound", timer),
+        (Owner::Timer, say!("タイマー"), "sound", timer),
         (
             Owner::Pomodoro,
             pomo.phase.label(),
@@ -1186,7 +1197,7 @@ fn clock_ends(s: &Store) -> Result<Vec<ClockEnd>> {
     let running = ends.into_iter().filter_map(|(owner, name, field, at)| {
         Some(ClockEnd {
             owner,
-            title: format!("{name}が終わりました"),
+            title: say!("{phase}が終わりました", phase = name),
             field,
             at: at?,
         })
@@ -1251,7 +1262,7 @@ fn clock(
         let face = task
             .as_deref()
             .and_then(Face::parse)
-            .ok_or_else(|| invalid("表示テーマを選んでください"))?;
+            .ok_or_else(|| invalid(say!("表示テーマを選んでください")))?;
         lock::write_while_unlocked(s, |s| s.set_face(owner, face))?;
     }
     let pomo = match command {
@@ -1274,12 +1285,12 @@ fn clock(
             timer::Op::SetLength(
                 task.as_deref()
                     .and_then(timer::parse_length)
-                    .ok_or_else(|| invalid("時間を入力してください"))?,
+                    .ok_or_else(|| invalid(say!("時間を入力してください")))?,
             ),
             at,
         )?,
         Some("length") => s.timer(
-            timer::Op::SetLength(length.ok_or_else(|| invalid("時間を選んでください"))?),
+            timer::Op::SetLength(length.ok_or_else(|| invalid(say!("時間を選んでください")))?),
             at,
         )?,
         Some("stopwatch") => s.timer(timer::Op::SetMode(timer::Mode::Stopwatch), at)?,
@@ -1295,8 +1306,8 @@ fn clock(
     };
     let countdown = timer.mode == timer::Mode::Countdown;
     let status = match timer.run() {
-        timer::Run::Paused => "一時停止中".into(),
-        timer::Run::Done => "終わりました".into(),
+        timer::Run::Paused => say!("一時停止中").into(),
+        timer::Run::Done => say!("終わりました").into(),
         _ if countdown => timer::length_label(timer.length),
         _ => timer.mode.label().to_owned(),
     };
@@ -1315,7 +1326,11 @@ fn clock(
     let rounds = s.pomodoro_settings()?.rounds;
     let midnight = pomodoro::day_start(&malakt_core::view::today()).unwrap_or(0);
     let (worked, spent) = s.work_total_since(midnight)?;
-    let worked = format!("今日 {worked} 回・{}", pomodoro::duration_label(spent));
+    let worked = say!(
+        "今日 {n} 回・{length}",
+        n = worked,
+        length = pomodoro::duration_label(spent)
+    );
     let look =
         |owner: Owner| crate::studio::look(s, owner).map_err(|why| Error::Invalid(why.to_string()));
     Ok(

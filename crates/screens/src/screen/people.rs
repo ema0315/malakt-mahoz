@@ -1,4 +1,5 @@
 use malakt_core::{Id, Person};
+use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 
 use super::{
@@ -7,7 +8,7 @@ use super::{
     Ctx,
 };
 
-const EVERYWHERE: &str = "すべてのワークスペース";
+const EVERYWHERE: &str = mark!("すべてのワークスペース");
 
 pub fn people(ctx: &Ctx<'_>) -> Value {
     let rows: Vec<Value> = ctx.people.iter().map(|p| person(ctx, p)).collect();
@@ -30,11 +31,11 @@ fn person(ctx: &Ctx<'_>, person: &Person) -> Value {
         .collect();
     let name = |id: &str| ctx.space_name(Some(id));
     let shown = match current.as_slice() {
-        [] => EVERYWHERE.into(),
+        [] => tell(EVERYWHERE).into(),
         [one] => name(one),
-        [first, rest @ ..] => format!("{} ほか {}", name(first), rest.len()),
+        [first, rest @ ..] => say!("{name} ほか {n}", name = name(first), n = rest.len()),
     };
-    let mut menu = vec![item(EVERYWHERE)
+    let mut menu = vec![item(tell(EVERYWHERE))
         .checked(person.is_global())
         .act(put.act("scope", json!([])))];
     let roots: Vec<_> = ctx
