@@ -6341,6 +6341,7 @@ dependencies = [
 name = "malakt-autostart"
 version = "0.1.0"
 dependencies = [
+ "malakt-words",
  "tempfile",
  "windows-registry 0.6.1",
  "windows-result 0.4.1",
@@ -6425,6 +6426,7 @@ dependencies = [
  "getrandom 0.3.4",
  "if-addrs",
  "malakt-core",
+ "malakt-words",
  "polling",
  "serde_json",
  "sha2 0.10.9",
@@ -6495,6 +6497,7 @@ name = "malakt-media"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
+ "malakt-words",
  "windows 0.62.2",
  "windows-future 0.3.2",
  "zbus 5.19.0",
@@ -6537,6 +6540,7 @@ name = "malakt-passkey"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
+ "malakt-words",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-local-authentication",
@@ -6605,6 +6609,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "libc",
+ "malakt-words",
  "polling",
  "serde",
  "tempfile",
@@ -6636,6 +6641,7 @@ name = "malakt-update"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "malakt-words",
  "serde_json",
  "sha2 0.10.9",
  "tar",

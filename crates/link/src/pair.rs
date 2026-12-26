@@ -1,5 +1,6 @@
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::peer::{Packet, Selection};
+use malakt_words::say;
 use snow::{Builder, TransportState};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
@@ -45,10 +46,10 @@ impl Pair {
     pub fn start(selection: Selection, address: &str, listen: bool) -> Result<Self> {
         let endpoint: SocketAddrV4 = address
             .parse()
-            .context("IPv4 アドレスとポートを確認してください")?;
+            .context(say!("IPv4 アドレスとポートを確認してください"))?;
         ensure!(
             local(*endpoint.ip()),
-            "ローカルネットワークのアドレスを指定してください"
+            say!("ローカルネットワークのアドレスを指定してください")
         );
         let listener = listen.then(|| TcpListener::bind(endpoint)).transpose()?;
         let address = match listener.as_ref() {
@@ -65,10 +66,10 @@ impl Pair {
                     listener.set_nonblocking(true)?;
                     let deadline = Instant::now() + TIMEOUT;
                     loop {
-                        ensure!(Instant::now() < deadline, "待ち時間を過ぎました");
+                        ensure!(Instant::now() < deadline, say!("待ち時間を過ぎました"));
                         ensure!(
                             rx.try_recv() == Err(mpsc::TryRecvError::Empty),
-                            "中止しました"
+                            say!("中止しました")
                         );
                         match listener.accept() {
                             Ok((socket, std::net::SocketAddr::V4(peer))) if local(*peer.ip()) => {
@@ -108,14 +109,14 @@ impl Pair {
         match self.receiver.try_recv() {
             Ok(result) => result.map(Some),
             Err(mpsc::TryRecvError::Empty) => Ok(None),
-            Err(_) => bail!("接続が終了しました"),
+            Err(_) => bail!(say!("接続が終了しました")),
         }
     }
 
     pub fn approve(&self, packet: Packet) -> Result<()> {
         self.approve
             .send(packet)
-            .map_err(|_| anyhow::anyhow!("時間切れです。接続し直してください"))
+            .map_err(|_| anyhow::anyhow!(say!("時間切れです。接続し直してください")))
     }
 }
 
@@ -165,7 +166,7 @@ fn exchange(
         } else {
             ensure!(
                 hs.read_message(&receive(&mut stream)?, &mut buf)? == 0,
-                "接続を確認できません"
+                say!("接続を確認できません")
             );
         }
     }
@@ -179,20 +180,23 @@ fn exchange(
     let mut transport = hs.into_transport_mode()?;
     events
         .send(Ok(Event::Code(code)))
-        .map_err(|_| anyhow::anyhow!("中止しました"))?;
+        .map_err(|_| anyhow::anyhow!(say!("中止しました")))?;
     let deadline = Instant::now() + TIMEOUT;
     let packet = approval
         .recv_timeout(TIMEOUT)
-        .context("承認の時間切れです")?;
+        .context(say!("承認の時間切れです"))?;
     let data = serde_json::to_vec(&packet)?;
-    ensure!(data.len() <= LIMIT, "同期するデータが 64 MiB を超えます");
+    ensure!(
+        data.len() <= LIMIT,
+        say!("同期するデータが 64 MiB を超えます")
+    );
     let len = transport.write_message(b"approved", &mut buf)?;
     send(&mut stream, &buf[..len])?;
     stream.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))?;
     let len = transport.read_message(&receive(&mut stream)?, &mut buf)?;
     ensure!(
         &buf[..len] == b"approved" && Instant::now() <= deadline,
-        "承認を確認できません"
+        say!("承認を確認できません")
     );
     stream.set_read_timeout(Some(IO))?;
     let mut received = Vec::new();
@@ -228,13 +232,13 @@ fn read_packet(
 ) -> Result<Vec<u8>> {
     let n = state.read_message(&receive(stream)?, buf)?;
     let size = u32::from_be_bytes(buf[..n].try_into()?) as usize;
-    ensure!(size <= LIMIT, "受信データが 64 MiB を超えます");
+    ensure!(size <= LIMIT, say!("受信データが 64 MiB を超えます"));
     let mut bytes = Vec::with_capacity(size);
     while bytes.len() < size {
         let n = state.read_message(&receive(stream)?, buf)?;
         ensure!(
             n == (size - bytes.len()).min(60000),
-            "データの長さが一致しません"
+            say!("データの長さが一致しません")
         );
         bytes.extend_from_slice(&buf[..n]);
     }

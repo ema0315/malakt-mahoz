@@ -1,0 +1,139 @@
++ 新規	+ New
+AI のサービス	AI service
+Ctrl か Alt と文字のキーを押してください	Press Ctrl or Alt with a character key
+Ctrl+Q で閉じる	Ctrl+Q to close
+IPv4 アドレスとポートを確認してください	Check the IPv4 address and port
+OS がメディアの操作を断りました: {text}	The OS refused the media command: {text}
+PC で「いいえ」が選ばれました	"No" was chosen on the PC
+PC との接続が切れました	Lost the connection to the PC
+PC とスマホのアプリの版が違います。両方を新しくしてください	The app versions on the PC and the phone don't match. Update both
+PC と通信できませんでした。PC とスマホのアプリを更新してください	Couldn't communicate with the PC. Update the app on both the PC and the phone
+PC に届きません。PC の電源とスリープ、PC とスマホのネットワークを確認してください	Couldn't reach the PC. Check that it's on and awake, and check the network on both the PC and the phone
+PC のアドレスがありません。PC のネットワークを確認してください	The PC has no address. Check the PC's network
+PC の画面に出ているコードを読み取ってください	Scan the code shown on the PC
+PC の返事がありません	No reply from the PC
+PC を確認できません	Couldn't verify the PC
+Tailscale に接続していません	Not connected to Tailscale
+Wi-Fi か有線のネットワークに接続していません	Not connected to a Wi-Fi or wired network
+bot が見つかりません	Bot not found
+macOS から答えが返りませんでした	No reply from macOS
+v{version} に更新できませんでした。{why}	Couldn't update to v{version}. {why}
+v{version} に更新できませんでした。新しい版を置いた場所（{dir}）を使えませんでした: {e}	Couldn't update to v{version}. Couldn't use the folder with the new version ({dir}): {e}
+v{version} の {file} が {sums} と合いません。更新を取りやめました。	{file} for v{version} doesn't match {sums}. The update was canceled.
+v{version} の {file} にアプリが入っていません。	{file} for v{version} doesn't contain the app.
+v{version} の {file} を取り出せませんでした: {e}	Couldn't extract {file} for v{version}: {e}
+v{version} の {sums} に {file} のハッシュがありません。	{sums} for v{version} has no hash for {file}.
+v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't prepare v{version} for installation. {what}: {e}
+{key} は別の働きがあります	{key} already does something else
+{minutes} 分後	After {minutes} min
+{path} がありません	{path} doesn't exist
+{path} に新しい版を置けませんでした	Couldn't put the new version at {path}
+{path} の置き場がありません	{path} has no parent folder
+{path} の隣に新しい版を置けませんでした	Couldn't put the new version next to {path}
+{path} の隣の前の版を消せませんでした	Couldn't delete the previous version next to {path}
+{path} の隣の古い一時ファイルを消せませんでした	Couldn't delete the old temporary file next to {path}
+{path} を退けられませんでした	Couldn't move {path} aside
+{place} に目印を書けませんでした	Couldn't write the marker in {place}
+{place} に置けませんでした	Couldn't put the files in {place}
+{place} のアーカイブを消せませんでした	Couldn't delete the archive in {place}
+{place} を作れませんでした	Couldn't create {place}
+{place} を片付けられませんでした	Couldn't clean up {place}
+{place} を空にできませんでした	Couldn't empty {place}
+{service} は、アプリを開いている間に使えます	{service} is available while the app is open
+{url} が {status} を返しました	{url} returned {status}
+{url} に接続できませんでした: {e}	Couldn't connect to {url}: {e}
+{url} の返事が読めません: {e}	The reply from {url} is unreadable: {e}
+{url} の返事を読めませんでした: {e}	Couldn't read the reply from {url}: {e}
+{url} を最後まで読めませんでした: {e}	Couldn't finish reading {url}: {e}
+この OS では再生中のメディアを操作できません	This OS doesn't support controlling media playback
+この PC に登録されていません。登録し直してください	Not registered with this PC. Register again
+このコードの PC が見つかりません。コードと、PC とスマホのネットワークを確認してください	No PC found for this code. Check the code, and the network on both the PC and the phone
+このコードは使い終わっています	This code has already been used
+この端末にはパスキーがありません	This device has no passkey
+この端末にはパスキーがありません。アプリで解除してください	This device has no passkey. Unlock in the app
+さかのぼる	Scroll back
+ふつう	Standard
+アプリが閉じたので、返事が途中で終わりました	The app closed, so the reply was cut off
+アプリで開けませんでした。{e}	Couldn't open in the app. {e}
+アプリにつなげませんでした。もう一度送ってください	Couldn't connect to the app. Send it again
+エージェント	Agent
+キー@help	Keys
+キーを押す	Press a key
+コマンドプロンプト	Command Prompt
+コードが途中で切れています	The code is cut off
+コードは英数字 16 桁です	The code is 16 letters and digits
+コードを読めません	Couldn't read the code
+シェルがありません	No shell found
+スマホのアプリのロックをオンにする必要があります	Turn on app lock on your phone
+タスクの題を書いてください	Enter a task title
+タブ	Tab
+ターミナルを開けませんでした。{error}	Couldn't open the terminal. {error}
+ターミナル版	Terminal version
+ターミナル版が閉じました	The terminal version closed
+ターミナル版にはありません	Not available in the terminal version
+ターミナル版は並列の会話を始めません	The terminal version doesn't start parallel chats
+データの長さが一致しません	The data length doesn't match
+ドット絵	Pixel art
+パスキーで確認できませんでした	Couldn't verify with the passkey
+パスキーのエラー: {detail}	Passkey error: {detail}
+パスキーを確認中	Checking passkey
+ブラウザを開けませんでした。{e}	Couldn't open the browser. {e}
+プレフィックスキー	Prefix key
+ペインのキー	Pane keys
+ホームフォルダーがわかりません（HOME がありません）	Couldn't find the home folder (HOME isn't set)
+ポート {port} を開けませんでした	Couldn't open port {port}
+メッセージ	Message
+リサイズ	Resize
+ロックなし	No lock
+ローカル AI の URL	Local AI URL
+ローカルネットワークのアドレスを指定してください	Enter an address on the local network
+ワークスペース「{name}」がありません	Workspace "{name}" doesn't exist
+一覧@keys	Shortcuts
+中身を変える	Change content
+中身を選ぶ	Choose content
+会話を保存できませんでした。{error}	Couldn't save the chat. {error}
+会話を読めませんでした。{error}	Couldn't read the chat. {error}
+何かキーを押すとパスキーで解除	Press any key to unlock with passkey
+使い方:\n  malakt                                  画面を開く\n  malakt add <題> [--workspace <名前か ID>]   タスクを追加\n  malakt prefix [<キー>]                    プレフィックスキーを見る・変える（例: ctrl+g）\n  malakt stop                             裏で動く bot とシェルも終える\n\n  --profile <ID>                          プロファイルを選ぶ\n	Usage:\n  malakt                                       Open the screen\n  malakt add <title> [--workspace <name or ID>]  Add a task\n  malakt prefix [<key>]                        Show or change the prefix key (example: ctrl+g)\n  malakt stop                                  Also stop bots and shells in the background\n\n  --profile <ID>                               Choose a profile\n
+共通	Shared
+再生 / 一時停止	Play / pause
+再生中のアプリが「{command}」を受け付けませんでした	The app that's playing didn't accept "{command}"
+再生中の曲の問い合わせに答えがありません	No reply when asking for the current track
+前のリンク	Previous link
+前の版が裏で動いています。malakt stop で終えてから開いてください	An older version is running in the background. Run malakt stop, then open it again
+参照	Reference
+受信データが 64 MiB を超えます	The received data is over 64 MiB
+同じネットワークのアドレスではありません	The address isn't on the same network
+同期するデータが 64 MiB を超えます	The data to sync is over 64 MiB
+変更	Change
+届いた内容が大きすぎます	The received content is too large
+左のメニュー	Left menu
+待ち時間を過ぎました	Timed out
+承認の時間切れです	Approval timed out
+承認を確認できません	Couldn't verify the approval
+接続が終了しました	The connection ended
+接続の鍵を読めません	Couldn't read the connection key
+接続を確認できません	Couldn't verify the connection
+操作できる再生中のメディアがありません	No media playback to control
+新しい版を {path} に保存できませんでした: {e}	Couldn't save the new version to {path}: {e}
+新しい版を置く場所（{dir}）を使えませんでした: {e}	Couldn't use the folder for the new version ({dir}): {e}
+時間切れです。接続し直してください	Timed out. Connect again
+未完了・完了・担当外	Open, Done, Not mine
+本体は動いていません	The background process isn't running
+本体を起動できませんでした。{log}	Couldn't start the background process. {log}
+検索: {query}	Search: {query}
+画面を閉じる	Close screen
+登録していないスマホです	This phone isn't registered
+登録のコードを作れませんでした	Couldn't create the registration code
+登録の受け付けが終わっています。PC でコードを出し直してください	Registration has closed. Show a new code on the PC
+登録を中止しました	Registration canceled
+登録を受け付けていません	Registration isn't open
+相手の端末で「デバイス間同期」を開いてください	Open "Device sync" on the other device
+相手の鍵を確認できません	Couldn't verify the other device's key
+粗い	Coarse
+細かい	Fine
+裏@side	Hidden
+返事待ち@side	Waiting
+送れませんでした。{error}	Couldn't send. {error}
+選ぶ	Select
+選択肢	Choices
