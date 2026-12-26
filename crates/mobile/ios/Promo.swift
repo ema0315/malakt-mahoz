@@ -25,7 +25,7 @@ extension Mobile {
         guard dressing, !promoting, !locked, !base.isEmpty, layers.stack.isEmpty else { return }
         dressing = false
         guard !mirrored else { return }
-        layers.dialog("見た目を選びましょう", width: 680) { [self] layer in FirstLook(m: self, layer: layer) }
+        layers.dialog("見た目を選びましょう", width: 680, bare: true) { [self] layer in FirstLook(m: self, layer: layer) }
     }
 }
 
@@ -38,8 +38,8 @@ private struct FirstLook: View {
     var body: some View {
         let _ = look
         VStack(alignment: .leading, spacing: s(4)) {
-            Themes(m: m, row: row, saves: false)
-            Foot { Btn("始める", fill: .primary, tag: "first-look-done") { m.layers.close(layer) } }
+            Scroll { Themes(m: m, row: row, saves: false).wide().padding(.horizontal, s(4)) }
+            Foot { Btn("始める", fill: .primary, tag: "first-look-done") { m.layers.close(layer) } }.padding(.horizontal, s(4))
         }
         .task(id: m.stamp) {
             do {

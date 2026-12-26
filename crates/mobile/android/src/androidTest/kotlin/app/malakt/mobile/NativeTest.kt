@@ -3974,6 +3974,7 @@ open class NativeTest : Screens() {
         on { offerLook() }
         await("theme:midnight")
         assertFalse(shown("theme-save"))
+        ui.onNodeWithTag("first-look-done").assertIsDisplayed()
         capture("first-look")
         tap("theme:midnight")
         until { Look.dark }
