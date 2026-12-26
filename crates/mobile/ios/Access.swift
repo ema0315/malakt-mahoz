@@ -22,9 +22,11 @@ struct Fresh {
     var issuing = false
 
     func show(_ id: String) {
-        open = id
-        naming = false
-        daily = false
+        withAnimation(quint(0.2)) {
+            open = id
+            naming = false
+            daily = false
+        }
     }
 }
 
@@ -56,11 +58,12 @@ struct AccessKeys: View {
         Reading(m, native("access", ["command": "list"])) { told in
             let keys = told.rows("keys")
             if let key = keys.first(where: { $0.selfID == access.open }) {
-                KeyDetail(m: m, access: access, told: told, kept: key, rule: false).id(key.selfID)
+                KeyDetail(m: m, access: access, told: told, kept: key, rule: false).id(key.selfID).transition(.appears)
             } else {
                 KeyList(keys: keys, icon: "key-round", tag: "key", none: tr("アクセスキーなし"), open: access.show) {
                     Btn(tr("アクセスキーを発行"), "plus", tag: "key-add", run: issue)
                 }
+                .transition(.appears)
             }
         }
     }
@@ -70,10 +73,12 @@ struct AccessKeys: View {
         access.issuing = true
         let work = m.access("issue") { told in
             let made = told.text("made")
-            access.show(made)
-            access.issued = Fresh(id: made, secret: told.text("secret"))
-            access.wording = nil
-            access.naming = true
+            withAnimation(quint(0.2)) {
+                access.show(made)
+                access.issued = Fresh(id: made, secret: told.text("secret"))
+                access.wording = nil
+                access.naming = true
+            }
         }
         Task {
             await work.value
@@ -92,11 +97,12 @@ struct Keyless: View {
         Reading(m, native("access", ["command": "list"])) { told in
             let rules = told.rows("rules")
             if let rule = rules.first(where: { $0.selfID == access.open }) {
-                KeyDetail(m: m, access: access, told: told, kept: rule, rule: true).id(rule.selfID)
+                KeyDetail(m: m, access: access, told: told, kept: rule, rule: true).id(rule.selfID).transition(.appears)
             } else {
                 KeyList(keys: rules, icon: "plug-zap", tag: "keyless", none: tr("なし（アクセスキー必須）"), open: access.show) {
                     Btn(tr("キーなしで使える時間を追加"), "plus", tag: "keyless-add", whole: true) { m.access("add_rule") { access.show($0.text("made")) } }
                 }
+                .transition(.appears)
             }
         }
     }
@@ -182,7 +188,7 @@ private struct KeyDetail: View {
                 dismissKeyboard()
                 access.show("")
             }
-            if let issued = access.issued, issued.id == id { Issued(m: m, secret: issued.secret) { access.issued = nil } }
+            if let issued = access.issued, issued.id == id { Issued(m: m, secret: issued.secret) { withAnimation(quint(0.2)) { access.issued = nil } } }
             VStack(alignment: .leading, spacing: 0) {
                 if !rule {
                     KeyLine(tr("名前"), first: true) { name }
@@ -339,9 +345,11 @@ private struct KeyDetail: View {
 
     private func change(_ command: String, _ values: [String: String] = [:], daily each: Bool? = nil) {
         m.access(command, id, values, lost: { access.naming = false }) { told in
-            next = told.rows(rule ? "rules" : "keys").first { $0.selfID == id }
-            if let each { access.daily = each }
-            if command == "name" { access.naming = false }
+            withAnimation(quint(0.2)) {
+                next = told.rows(rule ? "rules" : "keys").first { $0.selfID == id }
+                if let each { access.daily = each }
+                if command == "name" { access.naming = false }
+            }
         }
     }
 
@@ -359,7 +367,7 @@ private struct KeyDetail: View {
         let name = key.text("name")
         owned(key.flag("while_locked"), tr("ロック中も使えるアクセスキーをローテートする")) {
             m.access("rotate", id) { told in
-                access.issued = Fresh(id: told.text("made"), secret: told.text("secret"))
+                withAnimation(quint(0.2)) { access.issued = Fresh(id: told.text("made"), secret: told.text("secret")) }
                 m.say(tr("アクセスキー「{name}」をローテートしました。", ["name": name]))
             }
         }
@@ -482,10 +490,12 @@ struct HttpSetting<Label: View>: View {
             do {
                 let entries: [String: Any?] = ["command": command, "port": Int(UInt16(port) ?? 0), "fixed": fixed, "epoch": state?.int("epoch") ?? 0]
                 let next = try await m.send(native("mcp", entries))
-                state = next
-                fixed = next.flag("fixed")
-                port = next.text("port")
-            } catch { fault = error.localizedDescription }
+                withAnimation(state == nil ? nil : quint(0.2)) {
+                    state = next
+                    fixed = next.flag("fixed")
+                    port = next.text("port")
+                }
+            } catch { withAnimation(quint(0.2)) { fault = error.localizedDescription } }
         }
     }
 
@@ -525,8 +535,8 @@ struct HttpSetting<Label: View>: View {
         Wrap(gap: s(3)) {
             Quiet(tr("ポート"), size: Size.SM).frame(width: u(96), alignment: .leading)
             HStack(spacing: s(1.5)) {
-                Pill(tr("自動"), !fixed, enabled: !running) { fixed = false }
-                Pill(tr("固定"), fixed, enabled: !running) { fixed = true }
+                Pill(tr("自動"), !fixed, enabled: !running) { withAnimation(quint(0.2)) { fixed = false } }
+                Pill(tr("固定"), fixed, enabled: !running) { withAnimation(quint(0.2)) { fixed = true } }
             }
             if fixed && !running {
                 Entry(port, tip: tr("ポート"), tag: "http-port", small: true, mono: true, kind: .numberPad) { port = String($0.filter(\.isNumber).prefix(5)) }
