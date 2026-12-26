@@ -1,6 +1,0 @@
-crates/ai/src/app_summary.rs
-crates/ai/src/route.rs
-crates/ai/src/settings_patch.rs
-crates/ai/src/toolbox.rs
-crates/ai/src/tools.rs
-crates/ai/src/view_args.rs

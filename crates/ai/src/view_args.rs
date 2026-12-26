@@ -3,6 +3,7 @@ use malakt_core::{
     view::{AssigneeFilter, ListQuery, Priority, Sort, Tab, TimeFilter},
     Status,
 };
+use malakt_words::say;
 use serde_json::{json, Value};
 
 pub const SORTS: [(&str, Sort); 12] = [
@@ -115,7 +116,7 @@ pub fn arrange_columns(columns: &mut [TableColumn], args: &Value) -> Result<(), 
             let c = columns
                 .iter_mut()
                 .find(|c| c.column == column)
-                .ok_or_else(|| format!("列がありません: {key}"))?;
+                .ok_or_else(|| say!("列がありません: {key}", key))?;
             if let Some(shown) = shown {
                 c.hidden = !shown;
             }
@@ -195,7 +196,7 @@ pub fn arrange_list(
                 "unassigned" => AssigneeFilter::Unassigned,
                 id => {
                     if !people.contains(&id) {
-                        return Err(format!("担当者が見つかりません: {id}"));
+                        return Err(say!("担当者が見つかりません: {id}", id));
                     }
                     AssigneeFilter::Person(id.to_owned())
                 }
@@ -215,9 +216,10 @@ pub fn arrange_list(
         Some(Value::String(s)) if s.is_empty() => q.category = None,
         Some(Value::String(s)) => {
             if !categories.contains(s) {
-                return Err(format!(
-                    "この画面のタスクにないラベルです: {s}（ある: {}）",
-                    categories.join("、")
+                return Err(say!(
+                    "この画面のタスクにないラベルです: {label}（ある: {labels}）",
+                    label = s,
+                    labels = categories.join(say!("、"))
                 ));
             }
             q.category = Some(s.clone());

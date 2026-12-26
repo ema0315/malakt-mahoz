@@ -143,7 +143,7 @@ private fun marker(start: Int?, at: Int, depth: Int): String {
 @Composable
 fun Code(m: Mobile, text: String, modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().panel(C.muted, C.border, Round.md)) {
     Txt(text, Modifier.padding(start = s(4), end = s(4), top = 36.dp, bottom = 14.dp), MONO, mono = true, leading = 1.6f)
-    Btn(icon = "copy", modifier = Modifier.align(Alignment.TopEnd).padding(6.dp), fill = Fill.Ghost, size = Big.S, tip = "コピー") { m.copy(text, "コピーしました。") }
+    Btn(icon = "copy", modifier = Modifier.align(Alignment.TopEnd).padding(6.dp), fill = Fill.Ghost, size = Big.S, tip = tr("コピー")) { m.copy(text, tr("コピーしました。")) }
 }
 
 private class Laid(var text: TextLayoutResult? = null)
@@ -331,7 +331,7 @@ fun Picture(m: Mobile, block: JSONObject, modifier: Modifier = Modifier) {
     LaunchedEffect(id) {
         if (image == null) try { image = Pictures.load(m, id) }
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-        catch (failure: Exception) { m.fail(failure.message ?: "画像を開けませんでした") }
+        catch (failure: Exception) { m.fail(failure.message ?: tr("画像を開けませんでした")) }
     }
     var bounds by remember { mutableStateOf(Rect.Zero) }
     image?.let {
@@ -343,7 +343,7 @@ fun Picture(m: Mobile, block: JSONObject, modifier: Modifier = Modifier) {
     }
 }
 
-fun Mobile.pictureMenu(at: Rect, open: () -> Unit) = layers.menu(at, listOf(Choice("ほかのアプリで開く", "external-link", run = open)), Corner.Free)
+fun Mobile.pictureMenu(at: Rect, open: () -> Unit) = layers.menu(at, listOf(Choice(tr("ほかのアプリで開く"), "external-link", run = open)), Corner.Free)
 
 fun Mobile.openFile(id: String, name: String, choose: Boolean = false) = run {
     val folder = File(cache, "open").apply { mkdirs() }

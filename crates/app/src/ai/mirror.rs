@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -961,7 +962,8 @@ impl ipc::Shared for Session {
             Cmd::RetryTrack { id } => self.retry_track(&id, cx),
             Cmd::RunRoutineNow { id } => {
                 if let Err(error) = self.run_routine_now(&id, cx) {
-                    self.error = Some(format!("ルーティンを実行できませんでした: {error}").into());
+                    self.error =
+                        Some(say!("ルーティンを実行できませんでした: {error}", error).into());
                     cx.notify();
                 }
             }
