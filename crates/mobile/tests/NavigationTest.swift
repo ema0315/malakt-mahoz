@@ -370,9 +370,10 @@ private let turnLimit = 120
             await settle()
         }
         let found = field(tag)
-        meter.begin("type into \(sort(tag))")
+        meter.begin("focus \(sort(tag))")
         found?.becomeFirstResponder()
         await settle()
+        meter.begin("type into \(sort(tag))")
         if let view = field(tag) as? UITextField {
             view.text = text
             view.sendActions(for: .editingChanged)
@@ -657,7 +658,7 @@ private let turnLimit = 120
             ("key of a service", bare), ("automatic update", autoUpdate), ("work in the app", pulseOnce),
             ("conditions", conditions), ("forward", forward), ("columns", columns), ("glass", glass), ("quote", quote), ("tracked", tracked), ("history", history),
             ("sync", sync), ("calendars", calendars), ("faults", faults),
-            ("model of a bot", chatModel), ("answer", chatAnswer), ("chats", chatList), ("steady chat", chatSteady), ("converted words", chatConverted),
+            ("model of a bot", chatModel), ("answer", chatAnswer), ("chats", chatList), ("steady chat", chatSteady), ("converted words", chatConverted), ("glass while typing", typedGlass),
             ("mark of running alone", chatAuto), ("settings of a bot", chatSettings), ("routine", chatRoutine), ("buttons while thinking", heldButtons), ("message taken back", heldTakenBack),
             ("message sent now", heldNow), ("new chat while thinking", heldBehind), ("message in its own thread", heldApart), ("menu to attach", attachMenu), ("attached files", attachedFiles),
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
@@ -2202,6 +2203,22 @@ private let turnLimit = 120
         let talk = try await talking("cat")
         await answered(talk)
         await steady(talk)
+    }
+
+    private func typedGlass() async throws {
+        let talk = try await talking("cat")
+        await answered(talk)
+        await enter("message", first)
+        await wait("send button for the words") { shows("送信") }
+        await pause(0.3)
+        var drawn: [Int] = []
+        for text in ["吾輩", "吾輩は"] {
+            Drawn.counts = [:]
+            await enter("message", text)
+            check(m.drafts[talk.draft] == text && typed("message") == text, "typed message \(text)")
+            drawn.append(Drawn.counts["surface"] ?? 0)
+        }
+        check(drawn.contains(0), "glass drawn again for every word: \(drawn)")
     }
 
     private func chatConverted() async throws {
