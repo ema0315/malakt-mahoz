@@ -750,7 +750,7 @@ private struct History: View {
     private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.sentFiles.isEmpty ? 0 : 1) + (talk.working ? 1 : 0) + (talk.steps.isEmpty ? 0 : 1) + (talk.asker == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
 
     private var ended: Bool { edge.tail <= edge.floor + s(6) || edge.whole && spot.unmoved }
-    private var near: Bool { ended || spot.gliding || edge.lifts == spot.lifts && Date() < edge.due }
+    private var near: Bool { ended || spot.holding || spot.gliding || edge.lifts == spot.lifts && Date() < edge.due }
     private var answered: Bool { talk.working && (talk.sent.isEmpty || !talk.writing.isEmpty) }
     private var fits: Bool { spot.unmoved && (answered ? edge.status : edge.tail) <= edge.floor + s(2) }
 
@@ -845,6 +845,7 @@ private struct History: View {
 
     private func show(_ reader: ScrollViewProxy, _ at: Int, _ anchor: UnitPoint? = nil) {
         guard let one = Placed.all(talk.history).first(where: { $0.at == at }) else { return }
+        spot.pin(false)
         reader.scrollTo(one.id, anchor: anchor)
     }
 
@@ -869,6 +870,7 @@ private struct History: View {
 
     private func settle(_ reader: ScrollViewProxy, _ smooth: Bool) {
         edge.whole = over && fits
+        spot.pin(!edge.whole)
         if edge.whole { spot.recheck() } else if !smooth || !spot.glide() { bottom(reader) }
     }
 

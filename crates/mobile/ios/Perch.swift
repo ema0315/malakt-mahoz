@@ -14,6 +14,8 @@ enum Glide {
         return now + (gap < 0 ? -1 : 1) * min(step, abs(gap))
     }
 
+    static func snapped(from last: CGFloat, to now: CGFloat, top: CGFloat) -> Bool { last - now > 40 && now - top < 1 }
+
     static func clamped(from last: CGFloat, to now: CGFloat, end: CGFloat, room: CGFloat) -> Bool {
         now < last - 0.5 && last - now < room / 2 && abs(now - end) < 1
     }
@@ -25,6 +27,9 @@ enum Glide {
     private var rows: [Int: Anchor] = [:]
     private weak var page: UIScrollView?
     private var watch: NSKeyValueObservation?
+    private var sizes: NSKeyValueObservation?
+    private var pinned = false
+    private var snapped = false
     private var rest: Task<Void, Never>?
     private(set) var lifts = 0
     private(set) var touches = 0
@@ -56,6 +61,10 @@ enum Glide {
 
     func end() { held = nil }
 
+    func pin(_ on: Bool) { pinned = on }
+
+    var holding: Bool { page.map { pinned && held == nil && (snapped || left($0) <= rem(8)) } ?? false }
+
     var unmoved: Bool { page.map { $0.contentOffset.y <= 1 - $0.adjustedContentInset.top } ?? false }
 
     func recheck() { if away { moved() } }
@@ -64,6 +73,7 @@ enum Glide {
         chat = ""
         key = ""
         held = nil
+        pinned = false
         if away { away = false }
     }
 
@@ -79,6 +89,7 @@ enum Glide {
         while let now = above, !(now is UIScrollView) { above = now.superview }
         guard let found = above as? UIScrollView, found !== page else { return }
         halt()
+        snapped = false
         page?.panGestureRecognizer.removeTarget(self, action: #selector(dragged))
         page = found
         found.panGestureRecognizer.addTarget(self, action: #selector(dragged))
@@ -89,6 +100,9 @@ enum Glide {
                 self?.followed()
                 self?.moved()
             }
+        }
+        sizes = found.observe(\.contentSize) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.returnToEnd() }
         }
     }
 
@@ -113,9 +127,20 @@ enum Glide {
         page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height - page.contentOffset.y
     }
 
+    private func returnToEnd() {
+        guard pinned, snapped, held == nil, let page, !page.isTracking, left(page) > s(6) else { return }
+        put(page, end(page))
+    }
+
     private func followed() {
         guard let page else { return }
         let before = last.y
+        if !moving, Glide.snapped(from: before, to: page.contentOffset.y, top: -page.adjustedContentInset.top) {
+            snapped = true
+            last = page.contentOffset
+            high = page.contentSize.height
+            return returnToEnd()
+        }
         if link != nil, !moving, !page.isTracking, Glide.clamped(from: before, to: page.contentOffset.y, end: end(page), room: page.bounds.height) {
             return put(page, before)
         }
@@ -175,6 +200,8 @@ enum Glide {
         switch pan.state {
         case .began:
             touches += 1
+            pinned = false
+            snapped = false
             fromEnd = gliding || left(page) <= s(6)
             halt()
         case .ended, .cancelled, .failed: released = Date()
@@ -216,6 +243,12 @@ enum Glide {
     private func rested() {
         guard let page, page.window != nil, !key.isEmpty else { return }
         let next = left(page) > s(6)
+        if next, holding {
+            if !glide() { put(page, end(page)) }
+            return
+        }
+        snapped = false
+        if next { pinned = false }
         if away != next { away = next }
         guard next else {
             held = nil
