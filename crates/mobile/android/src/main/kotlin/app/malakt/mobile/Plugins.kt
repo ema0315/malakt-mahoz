@@ -239,7 +239,7 @@ private fun told(command: JSONObject) = when (command.text("export")) {
 
 @Composable
 private fun PluginLines(plugin: JSONObject, commands: Boolean = true) = Stack(Modifier.fillMaxWidth(), s(2)) {
-    val lines = plugin.strings("permissions").map { (if (it == tr("タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する")) "pencil" else "eye") to it } +
+    val lines = plugin.rows("permissions").map { (if (it.text("id") == "write") "pencil" else "eye") to it.text("name") } +
         if (commands) plugin.rows("commands").map { lineIcon(it) to told(it) } else emptyList()
     for ((icon, text) in lines) Line(Modifier.fillMaxWidth()) {
         Icon(icon, size = rem(1), tint = C.mutedText)

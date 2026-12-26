@@ -13,7 +13,7 @@ mod check;
 #[cfg(test)]
 mod tests;
 
-pub const ENGLISH_IS_OPEN: bool = false;
+pub const ENGLISH_IS_OPEN: bool = option_env!("MALAKT_ENGLISH").is_some();
 
 const CONTEXT: char = '@';
 

@@ -7314,7 +7314,7 @@ impl MainView {
         let comment_actions = self.comment_actions(cx);
         let comment_notes: Vec<String> =
             if is_new && self.pending_anchor.is_none() && task.status.is_open() {
-                std::iter::once(crate::state::REPORT_HINT.to_owned())
+                std::iter::once(malakt_words::tell(crate::state::REPORT_HINT).to_owned())
                     .chain(self.complete_note_text())
                     .collect()
             } else {
@@ -8972,6 +8972,8 @@ impl MainView {
         for layout in crate::theme::Layout::PATTERNS {
             layouts.push(' ');
             layouts.push_str(layout.name);
+            layouts.push(' ');
+            layouts.push_str(malakt_words::tell(layout.name));
         }
         let mut all = vec![
             Setting::new(
@@ -10652,7 +10654,14 @@ impl MainView {
                     .lit(theme.accent, cx)
                     .sunk(theme.primary.opacity(0.4), cx)
                     .child(picture(&layout))
-                    .child(div().h_6().px_1().text_sm().truncate().child(layout.name))
+                    .child(
+                        div()
+                            .h_6()
+                            .px_1()
+                            .text_sm()
+                            .truncate()
+                            .child(malakt_words::tell(layout.name)),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.apply_layout(&layout, window, cx)
                     }))

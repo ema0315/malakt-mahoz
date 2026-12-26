@@ -217,7 +217,9 @@ impl MainView {
     }
 
     pub fn issue_access_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(issued) = self.write(cx, |s| s.issue_access_key(NEW_KEY_NAME, false, false)) {
+        if let Some(issued) = self.write(cx, |s| {
+            s.issue_access_key(malakt_words::tell(NEW_KEY_NAME), false, false)
+        }) {
             let id = issued.key.id.clone();
             self.issued_access_key = Some(issued);
             self.open_access_entry(&id, cx);
@@ -1120,7 +1122,7 @@ impl MainView {
                                                 this.toggle_key_day(&id, d as u8, cx)
                                             })),
                                     )
-                                    .child(div().text_sm().child(WEEKDAYS[d])),
+                                    .child(div().text_sm().child(malakt_words::tell(WEEKDAYS[d]))),
                             )
                             .child(ranges),
                     );

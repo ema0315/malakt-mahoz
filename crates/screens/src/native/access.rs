@@ -47,7 +47,13 @@ fn change(s: &mut Store, command: &str, id: &str, v: &Values) -> Result<(Id, Opt
     let mut patch = KeyPatch::default();
     match command {
         "list" => return Ok(Default::default()),
-        "issue" => return Ok(issued(s.issue_access_key(NEW_KEY_NAME, false, false)?)),
+        "issue" => {
+            return Ok(issued(s.issue_access_key(
+                malakt_words::tell(NEW_KEY_NAME),
+                false,
+                false,
+            )?))
+        }
         "rotate" => return Ok(issued(s.rotate_access_key(id)?)),
         "revoke" => {
             s.revoke_access_key(id)?;

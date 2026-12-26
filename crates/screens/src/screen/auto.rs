@@ -594,7 +594,7 @@ fn caught_rules(ctx: &Ctx<'_>) -> Result<Vec<Value>> {
                     put.text("app", say!("通知元"), &r.app, say!("すべて")),
                     put.text("text", say!("一致"), &r.text, say!("すべて")),
                     put.text("skip", say!("除外"), &r.skip, say!("なし")),
-                    put.area("prompt", say!("指示"), &r.prompt, malakt_core::catch::DEFAULT_PROMPT)
+                    put.area("prompt", say!("指示"), &r.prompt, malakt_words::tell(malakt_core::catch::DEFAULT_PROMPT))
                 ]
             })
         })

@@ -29,6 +29,11 @@ pub fn refusal(code: &str) -> &'static str {
     }
 }
 
+pub(crate) fn reply_in(output: &str) -> Option<Value> {
+    let (start, end) = (output.find('{')?, output.rfind('}')?);
+    serde_json::from_str(output.get(start..=end)?).ok()
+}
+
 impl Link {
     fn args(&self) -> Vec<String> {
         [
@@ -65,12 +70,7 @@ impl Link {
         output: &str,
         time: impl Fn(i64) -> String,
     ) -> Result<String, String> {
-        let json = match (output.find('{'), output.rfind('}')) {
-            (Some(start), Some(end)) if start < end => &output[start..=end],
-            _ => return Err(say!("Slack CLI の出力を読めませんでした").into()),
-        };
-        let value: Value = serde_json::from_str(json)
-            .map_err(|_| say!("Slack CLI の出力を読めませんでした").to_owned())?;
+        let value = reply_in(output).ok_or(say!("Slack CLI の出力を読めませんでした"))?;
         if value.get("ok").and_then(Value::as_bool) != Some(true) {
             let reason = value
                 .get("error")

@@ -285,7 +285,7 @@ impl Act {
                         commentlink::label(text.trim_start_matches(['#', ' '])),
                         text,
                     ),
-                    None => (NEW_TITLE.into(), kind.starter()),
+                    None => (malakt_words::tell(NEW_TITLE).into(), kind.starter()),
                 };
                 let made = s.create_artifact(task.as_deref(), &title, kind, &body)?;
                 Ok(json!({"id":made.id}))

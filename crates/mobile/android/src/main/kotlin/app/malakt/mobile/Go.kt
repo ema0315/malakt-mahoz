@@ -26,11 +26,10 @@ fun Mobile.menuOf(at: Rect, of: String, vararg entries: Pair<String, Any?>, corn
 }
 
 fun Mobile.choices(rows: List<JSONObject>, set: (JSONObject) -> Unit = {}): List<Choice> = rows.map { row ->
-    val deletes = row.text("name") == tr("削除")
     Choice(
         row.text("name"), row.text("icon"),
         checked = if (row.has("checked")) row.optBoolean("checked") else null,
-        kind = row.text("kind"), tint = row.text("tint").ifEmpty { null }?.let(::hex), danger = deletes,
+        kind = row.text("kind"), tint = row.text("tint").ifEmpty { null }?.let(::hex), danger = row.optBoolean("danger"),
         menu = if (row.has("menu")) choices(row.rows("menu"), set) else null,
     ) {
         row.optJSONObject("act")?.let { act(it) { done -> made(it.text("act"), done) } }

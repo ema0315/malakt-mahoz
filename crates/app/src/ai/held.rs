@@ -7,7 +7,7 @@ impl Session {
     pub(super) fn only_views(&mut self, cx: &mut Context<Self>) -> bool {
         let views = self.db.read(cx).only_views();
         if views {
-            self.error = Some(malakt_core::held::REFUSED.into());
+            self.error = Some(malakt_words::tell(malakt_core::held::REFUSED).into());
             cx.notify();
         }
         views

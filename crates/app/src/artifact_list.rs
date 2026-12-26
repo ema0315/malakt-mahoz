@@ -76,7 +76,9 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Option<Id> {
         let body = kind.starter();
-        let made = self.write(cx, |s| s.create_artifact(None, NEW_TITLE, kind, &body))?;
+        let made = self.write(cx, |s| {
+            s.create_artifact(None, malakt_words::tell(NEW_TITLE), kind, &body)
+        })?;
         self.load_artifacts(cx);
         self.show_artifact_edit(made.clone(), window, cx);
         self.inputs.artifact_title.update(cx, |s, cx| {

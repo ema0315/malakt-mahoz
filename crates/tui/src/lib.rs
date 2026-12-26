@@ -89,6 +89,18 @@ fn prefix(db: &Path, name: Option<&String>) -> Result<(), String> {
     Ok(())
 }
 
+fn speak(db: &Path) {
+    let locale = malakt_words::os_locale();
+    match db.exists().then(|| Store::open(db)) {
+        Some(Ok(store)) => settings::speak(&store, locale.as_deref()),
+        _ => malakt_words::show(malakt_words::choose(
+            None,
+            locale.as_deref(),
+            malakt_words::ENGLISH_IS_OPEN,
+        )),
+    }
+}
+
 pub fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let profile = home::choose(&mut args).unwrap_or_else(|error| {
@@ -96,13 +108,8 @@ pub fn main() {
         std::process::exit(2);
     });
     malakt_ai::keys::set_service(home::key_service_of(&profile));
-    let locale = malakt_words::os_locale();
-    malakt_words::show(malakt_words::choose(
-        None,
-        locale.as_deref(),
-        malakt_words::ENGLISH_IS_OPEN,
-    ));
     let db = home::database_path();
+    speak(&db);
     let done = match args.first().map(String::as_str) {
         None => wire::attach(&db),
         Some("serve") => app::serve(&db),

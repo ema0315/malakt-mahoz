@@ -214,12 +214,9 @@ pub fn slack_text(
         "network" => return Err(say!("Slack に接続できませんでした").into()),
         _ => return Err(say!("Slack を読むスクリプトが失敗しました").into()),
     }
-    link.format_response(text("body"), time).map_err(|e| {
-        match e == say!("Slack CLI の出力を読めませんでした") {
-            true => say!("Slack の返事を読めませんでした").into(),
-            false => e,
-        }
-    })
+    let body = text("body");
+    slack::reply_in(body).ok_or(say!("Slack の返事を読めませんでした"))?;
+    link.format_response(body, time)
 }
 
 #[cfg(test)]

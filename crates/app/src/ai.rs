@@ -339,7 +339,7 @@ impl After {
 
     fn title(&self) -> String {
         match self {
-            After::CheckIn(_) => CHECK_IN_TITLE.to_owned(),
+            After::CheckIn(_) => malakt_words::tell(CHECK_IN_TITLE).to_owned(),
             After::Routine { name, .. } => say!("ルーティン「{name}」", name),
             After::Comment(call) => say!("「{title}」のコメント", title = call.title),
         }
@@ -11264,7 +11264,7 @@ impl Session {
                             .map(|all| s.new_tasks(all).into_iter().map(|t| t.id.clone()).collect())
                             .unwrap_or_default();
                         let cleaned = (!s.arranging.is_empty())
-                            .then(|| without_fetch_notes(&s.db.read(cx).store, &call.args));
+                            .then(|| upkeep::without_fetch_notes(&s.db.read(cx).store, &call.args));
                         let cleaned = if !s.tracks() || name != "update_task" {
                             cleaned
                         } else {
@@ -12139,52 +12139,6 @@ fn now_label() -> String {
         .chars()
         .skip(5)
         .collect()
-}
-
-const FETCH_NOTE_MARKS: &[&str] = &[
-    "取得でき",
-    "取得に失敗",
-    "取得失敗",
-    "読み込めな",
-    "読み込めません",
-    "読めな",
-    "読めません",
-    "アクセスでき",
-    "確認できな",
-    "確認できません",
-    "未確認",
-];
-
-fn is_fetch_note(text: &str) -> bool {
-    FETCH_NOTE_MARKS.iter().any(|mark| text.contains(mark))
-}
-
-fn without_fetch_notes(store: &malakt_core::Store, args: &Value) -> Value {
-    let mut args = args.clone();
-    let before = args
-        .get("id")
-        .and_then(Value::as_str)
-        .and_then(|id| store.task(id).ok());
-    let (old_title, old_description) = before.map(|t| (t.title, t.description)).unwrap_or_default();
-    let Some(map) = args.as_object_mut() else {
-        return args;
-    };
-    if map
-        .get("title")
-        .and_then(Value::as_str)
-        .is_some_and(|title| is_fetch_note(title) && title != old_title)
-    {
-        map.remove("title");
-    }
-    if let Some(description) = map.get("description").and_then(Value::as_str) {
-        let kept: Vec<&str> = description
-            .lines()
-            .filter(|line| !is_fetch_note(line) || old_description.lines().any(|old| old == *line))
-            .collect();
-        let kept = kept.join("\n").trim_end().to_owned();
-        map.insert("description".into(), Value::String(kept));
-    }
-    args
 }
 
 fn opened_summary(call: &ToolCall, output: &str) -> Option<String> {

@@ -234,7 +234,7 @@ pub fn reactions(q: &str) -> Value {
         return json!({"groups":[{"name":"","rows":search(q)}]});
     }
     let groups = GROUPS.iter();
-    json!({"groups":groups.map(|(name, rows)| json!({"name":name,"rows":rows})).collect::<Vec<_>>()})
+    json!({"groups":groups.map(|(name, rows)| json!({"name":malakt_words::tell(name),"rows":rows})).collect::<Vec<_>>()})
 }
 
 fn list<'a>(turn: &'a Value, key: &str) -> &'a [Value] {
