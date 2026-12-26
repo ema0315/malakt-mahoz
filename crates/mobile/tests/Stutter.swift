@@ -18,7 +18,7 @@ enum Leap {
     }
 }
 
-@MainActor final class Meter: NSObject {
+@MainActor final class Stutter: NSObject {
     static let slow = 0.05
     private static let filmed = 45
     private struct Track {

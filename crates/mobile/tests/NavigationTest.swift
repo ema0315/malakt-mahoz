@@ -91,8 +91,8 @@ private let turnLimit = 120
     private var late = ""
     private var part = ""
     private var pressed: Set<String> = []
-    private static var fingers: Meter?
-    private(set) lazy var meter = Meter(window, place: { [unowned self] in self.standing }, tell: { [unowned self] in self.say($0) })
+    private static var fingers: Stutter?
+    private(set) lazy var meter = Stutter(window, place: { [unowned self] in self.standing }, tell: { [unowned self] in self.say($0) })
 
     private var standing: String { Hand.standing(m) }
 
@@ -107,7 +107,7 @@ private let turnLimit = 120
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("fingers.txt")
         FileManager.default.createFile(atPath: file.path, contents: nil)
         let out = try? FileHandle(forWritingTo: file)
-        let meter = Meter(window, place: { [m] in Hand.standing(m) }, tell: { out?.write(Data(($0 + "\n").utf8)) })
+        let meter = Stutter(window, place: { [m] in Hand.standing(m) }, tell: { out?.write(Data(($0 + "\n").utf8)) })
         meter.begin("finger", endless: true)
         Hand.fingers = meter
     }
