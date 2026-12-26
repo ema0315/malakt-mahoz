@@ -72,7 +72,7 @@ private struct BotRow: View {
         } trail: {
             star
             if !single {
-                if open { Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("削除"), tag: "bot-delete:\(id)", run: remove).reaching(EdgeInsets(top: 11, leading: 5, bottom: 11, trailing: 14)) } else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
+                if open { Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("削除"), tag: "bot-delete:\(id)", run: remove).reaching(EdgeInsets(top: 11, leading: 5, bottom: 11, trailing: 14)) } else if !Look.big { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
             }
         } inside: {
             BotBody(m: m, id: id, kept: $kept).id(id)
@@ -93,7 +93,7 @@ private struct BotRow: View {
             MainStar(size: rem(0.875)).frame(width: rem(1.25), height: rem(1.25)).accessibilityElement().accessibilityLabel(tr("メイン"))
         } else if open {
             Btn(icon: "star", fill: .ghost, size: .xs, tip: tr("メインにする"), tag: "bot-main:\(id)", tint: C.mutedText) { m.act("main_bot", ["id": id]) }
-        } else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
+        } else if !Look.big { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
     }
 
     private func remove() {

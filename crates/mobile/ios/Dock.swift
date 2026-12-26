@@ -484,6 +484,7 @@ private struct DockPill: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, Capped.words(DockPill.height)).frame(height: DockPill.height)
+            .snug()
             .press(tag, label: label, active: tint == nil ? C.pressed : C.primaryPressed, corner: DockPill.height / 2, at: run)
             .pane(DockPill.height / 2, tint: tint, thick: .menu, inset: false)
     }
@@ -576,7 +577,7 @@ private struct StopFace: View {
         let _ = signature
         VStack(spacing: 2) {
             if let face = look.face { Face(face, 22, round: false) } else { Icon(look.icon, size: 22, tint: look.tint ?? color) }
-            Txt(look.name, size: 0.65, color: color, bold: true, lines: 1, leading: 1.1).padding(.horizontal, 3)
+            Txt(look.name, size: 0.65, color: color, bold: true, lines: 1, leading: 1.1).snug().padding(.horizontal, 3)
         }
     }
 }

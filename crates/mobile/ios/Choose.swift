@@ -405,7 +405,7 @@ private struct FontPicker: View {
             if last > 0 { RemoveX(tr("外す"), tag: "font-remove:\(ix)") { drop(name) } }
         }
         .padding(.leading, s(2) + 1).padding(.trailing, s(1) + 1)
-        .frame(height: u(40))
+        .frame(minHeight: u(40))
         .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.raised))
         .overlay(Frame(color: C.border, corner: Round.md))
         .opacity(held == ix ? 0.4 : 1)

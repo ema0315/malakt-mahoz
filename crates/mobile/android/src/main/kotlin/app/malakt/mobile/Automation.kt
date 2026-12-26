@@ -136,6 +136,8 @@ private fun Modifier.pull(start: Dp): Modifier = layout { item, limits ->
 @Composable
 fun Fold(open: Boolean) = Icon(if (open) "chevron-down" else "chevron-right", size = rem(.875f), tint = C.mutedText)
 
+internal fun roomy(least: Dp) = if (Look.big) letters(Size.BASE) * 8 else least
+
 @Composable
 internal fun Shared(gap: Dp, least: Dp, modifier: Modifier, head: @Composable RowScope.() -> Unit, trail: @Composable RowScope.() -> Unit, space: Dp = s(1)) = Layout(
     {
@@ -216,7 +218,7 @@ fun Folding(
             .then(if (first) Modifier else Modifier.topLine()),
     ) {
         Shared(
-            s(1), u(60),
+            s(1), roomy(u(60)),
             Modifier.fillMaxWidth().press(tag, active = C.muted) {
                 blur.clearFocus()
                 turn()

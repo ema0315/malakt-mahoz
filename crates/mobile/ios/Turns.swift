@@ -12,7 +12,7 @@ struct StepLine: View {
     var body: some View {
         let _ = look
         HStack(alignment: .top, spacing: s(2)) {
-            ZStack { mark }.frame(height: rem(Size.XS * 1.618))
+            ZStack { mark }.frame(height: letters(Size.XS) * 1.618)
             VStack(alignment: .leading, spacing: 0) {
                 Txt(text, size: Size.XS)
                 if !detail.isEmpty { Txt(detail, size: Size.XS, color: state == "denied" ? C.mutedText : C.danger) }
@@ -117,7 +117,7 @@ private struct Sent: View {
             Txt(name, lines: 1)
         }
         .padding(.horizontal, s(2))
-        .frame(height: s(8))
+        .frame(minHeight: s(8))
         .press(tag, label: name, active: C.pressed, corner: Round.lg, run: run)
         .pane(Round.lg, thick: .menu, inset: false)
     }

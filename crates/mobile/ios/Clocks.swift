@@ -261,7 +261,7 @@ private struct Dial: View {
         ZStack(alignment: .top) {
             Canvas { context, area in draw(Brush(to: context), area) }
             if roman {
-                Text(verbatim: status).font(Font(serif(rem(Size.XS)))).foregroundColor(C.mutedText)
+                Text(verbatim: status).font(Font(serif(letters(Size.XS)))).foregroundColor(C.mutedText)
                     .padding(.top, size / 2 * 1.26)
             }
         }
@@ -900,6 +900,7 @@ private struct ClockBar<Tools: View>: View {
         .padding(.horizontal, s(1))
         .frame(height: u(30) - 1)
         .bottomLine()
+        .snug()
     }
 }
 
@@ -982,7 +983,7 @@ struct TimerPage: View {
             }
             VStack(spacing: s(3)) {
                 if state.has("face") { shown } else { Spacer(minLength: 0) }
-                presets.frame(height: max(u(28), 32))
+                presets.frame(minHeight: max(u(28), 32))
                 controls
             }
             .padding(s(3))
@@ -1015,11 +1016,12 @@ struct TimerPage: View {
             draft, tip: tr("時間"), tag: "timer-input", focus: focus, all: true, kind: .numbersAndPunctuation, size: min(style.font, u(40)) / Look.rem,
             align: .center, leave: { editing = false }, done: commit
         ) { draft = $0 }
+        .snug()
         .frame(width: u(176))
     }
 
     private var presets: some View {
-        HStack(spacing: s(1)) {
+        Wrap(gap: s(1)) {
             if countdown && !clock.running {
                 ForEach(PRESETS, id: \.self) { length in
                     Chip(tr("{n} 分", ["n": length / 60]), run == "ready" && state.int("length") == length, tag: "preset:\(length)") {

@@ -183,7 +183,10 @@ enum Look {
     static var foot: CGFloat = 34
 
     static var colors: Palette { solid ? (dark ? nightSolid : lightSolid) : dark ? night : light }
-    static var rem: CGFloat { 17.6 * CGFloat(data.num("zoom", 100)) / 100 * system }
+    static let room: CGFloat = 1.3
+    static var big: Bool { system > room }
+    static var rem: CGFloat { 17.6 * CGFloat(data.num("zoom", 100)) / 100 * min(system, room) }
+    static func letters(_ size: CGFloat) -> CGFloat { size * rem * pow(max(1, system / room), min(1, Size.SM / size)) }
     static var floating: Bool { data.flag("floating") }
     static var cards: Bool { data.flag("cards") }
     static var beside: Bool { data.flag("beside") }
@@ -260,6 +263,7 @@ enum Fonts {
 
 var C: Palette { Look.colors }
 func rem(_ value: CGFloat) -> CGFloat { value * Look.rem }
+func letters(_ size: CGFloat) -> CGFloat { Look.letters(size) }
 func s(_ steps: CGFloat) -> CGFloat { rem(steps / 4) }
 func u(_ value: CGFloat) -> CGFloat { value * 1.25 }
 
@@ -282,6 +286,7 @@ enum Round {
 private struct InkKey: EnvironmentKey { static let defaultValue: Color? = nil }
 private struct LookKey: EnvironmentKey { static let defaultValue = "" }
 private struct MarkKey: EnvironmentKey { static let defaultValue = "" }
+private struct SnugKey: EnvironmentKey { static let defaultValue = false }
 private struct LeadingKey: EnvironmentKey { static let defaultValue: CGFloat = 1.618 }
 
 struct Halo: Equatable {
@@ -293,6 +298,10 @@ struct Halo: Equatable {
 private struct HaloKey: EnvironmentKey { static let defaultValue: Halo? = nil }
 
 extension EnvironmentValues {
+    var snug: Bool {
+        get { self[SnugKey.self] }
+        set { self[SnugKey.self] = newValue }
+    }
     var leading: CGFloat {
         get { self[LeadingKey.self] }
         set { self[LeadingKey.self] = newValue }
@@ -317,6 +326,7 @@ extension EnvironmentValues {
 
 extension View {
     func ink(_ color: Color?) -> some View { environment(\.ink, color) }
+    func snug() -> some View { environment(\.snug, true) }
 }
 
 struct Drawing {

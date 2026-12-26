@@ -220,6 +220,7 @@ private struct ThreadPanel: View {
                     Orb("x", tr("閉じる"), tag: "thread-close", run: close)
                 }
                 .frame(height: u(44))
+                .snug()
                 if !root.isEmpty {
                     Txt(root, lines: 4)
                         .wide()
@@ -262,7 +263,7 @@ private struct ThreadMark: View {
                 }
             }
             .padding(.horizontal, s(1.5))
-            .frame(height: u(28))
+            .frame(minHeight: u(28))
             .press("thread:\(of.at)", label: tr("スレッドを開く"), active: C.pressed, corner: Round.md) { talk.branch = of }
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
             .ink(nil)
@@ -288,6 +289,7 @@ private struct SideBar: View {
         .background(Touch { _ in })
         .pane(BAR / 2, thick: .menu, inset: false)
         .padding(.horizontal, 6).padding(.bottom, 6)
+        .snug()
     }
 }
 
@@ -455,9 +457,8 @@ private struct ChatRow: View {
         HStack(spacing: s(2)) {
             Face(row.obj("bot").merged(["main": false]), u(28), busy: busy, round: false)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: s(2)) {
-                    Txt(row.text("title"), lines: 1).wide()
-                    if busy { Spinner(rem(0.75)) } else { Quiet(row.text("time"), lines: 1).layoutPriority(1) }
+                Ends { Txt(row.text("title"), lines: 1).wide() } tail: {
+                    if busy { Spinner(rem(0.75)) } else { Quiet(row.text("time"), lines: 1) }
                 }
                 if !row.text("preview").isEmpty { Quiet(row.text("preview"), lines: 1) }
             }
@@ -629,7 +630,7 @@ private struct Tray: View {
         }
         .wide()
         .padding(.horizontal, s(2))
-        .frame(height: s(7))
+        .frame(minHeight: s(7))
         .tap("running") { if !row.text("task").isEmpty { m.window.task = row.text("task") } }
         .background(Touch { _ in })
         .pane(s(3.5), thick: .menu, inset: false)
@@ -684,9 +685,10 @@ struct Run: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Txt(row.text("title"), size: size, lines: 1)
                         if failed { Txt(row.text("reason"), size: size, color: C.danger) }
+                        if !small, Look.big { Quiet(row.text("time"), lines: 1) }
                     }
                     .wide()
-                    if small { Icon(open ? "chevron-down" : "chevron-right", size: s(3.5), tint: C.mutedText) } else { Quiet(row.text("time"), lines: 1).layoutPriority(1) }
+                    if small { Icon(open ? "chevron-down" : "chevron-right", size: s(3.5), tint: C.mutedText) } else if !Look.big { Quiet(row.text("time"), lines: 1).layoutPriority(1) }
                 }
                 .tap("run:\(id)") { withAnimation(quint(0.2)) { open.toggle() } }
                 if failed { Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: tr("もう一度実行"), tag: "run-again:\(id)") { m.again(id) } }
@@ -957,7 +959,7 @@ private struct Waiting: View {
             Quiet(wait.text("text"), lines: 1)
         }
         .padding(.horizontal, s(1))
-        .frame(height: u(28))
+        .frame(minHeight: u(28))
     }
 }
 
@@ -1151,7 +1153,7 @@ private struct Reacted: View {
             if chip.flag("both") { Txt("2", size: Size.XS, color: C.mutedText, lines: 1) }
         }
         .padding(.horizontal, s(2))
-        .frame(height: high)
+        .frame(minHeight: high)
         .press("reaction:\(chip.emoji)", label: "\(chip.emoji) \(chip.text("who"))", active: C.pressed, corner: high / 2, on: mine, hold: { layers?.tip(chip.text("who"), $0) }, run: run)
         .pane(high / 2, tint: mine ? C.primary.opacity(0.14) : nil, line: mine ? C.primary : nil, thick: .menu, inset: false)
     }
@@ -1183,7 +1185,7 @@ private struct ReactionPick: View {
             ForEach(rows, id: \.self) { emoji in
                 Txt(emoji, size: Size.LG, lines: 1)
                     .frame(maxWidth: .infinity)
-                    .frame(height: u(38))
+                    .frame(minHeight: u(38))
                     .press("react:\(emoji)", label: emoji, active: C.pressed, corner: Round.md) { pick(emoji) }
             }
         }
@@ -1326,7 +1328,7 @@ private struct Blank: View {
         VStack(spacing: s(1)) {
             Face(bot, u(56)).tap("bot-face", label: tr("アイコン")) { m.settings("AiBots", id) }
             Limit(max: 240) { Name(m, id, bot.text("name")) { m.act("rename_bot", ["id": id, "text": $0]) } }
-                .frame(height: u(28))
+                .frame(minHeight: u(28))
                 .press("bot-name", corner: Round.md) { m.naming = id }
             if !m.mirrored { setup(talk.served()) }
         }
@@ -1383,7 +1385,7 @@ private struct Message: View {
 
     var body: some View {
         let _ = look
-        return Field(now, hint: hint, tag: "message", focus: focus, most: max(2, Int(180 / (rem(Size.SM) * 1.618))), bare: true, done: { talk.submit(m, off: off) }, change: put)
+        return Field(now, hint: hint, tag: "message", focus: focus, most: max(2, Int(180 / (letters(Size.SM) * 1.618))), bare: true, done: { talk.submit(m, off: off) }, change: put)
     }
 }
 
@@ -1436,7 +1438,7 @@ private struct Abouts: View {
                     RemoveX(task.text("drop"), tag: "drop:\(task.text("url"))") { talk.drop(task) }
                 }
                 .padding(.leading, s(2)).padding(.trailing, s(0.5))
-                .frame(height: s(6))
+                .frame(minHeight: s(6))
                 .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.secondary))
             }
         }
@@ -1533,7 +1535,7 @@ private struct Caret: View {
                 if busy { Spinner(rem(0.875)) } else { Icon("chevron-down", size: rem(0.875), tint: C.secondaryText.opacity(0.75)) }
             }
             .padding(.horizontal, Capped.words(u(28)))
-            .frame(height: u(28))
+            .frame(minHeight: u(28))
         }
         .press(tag, label: tip == label ? label : "\(tip): \(spoken)", active: C.pressed, corner: u(14), at: place)
         .pane(u(14), thick: .menu, inset: false)
@@ -1676,7 +1678,7 @@ private struct Finder: View {
             Entry(text, hint: tr("検索"), tip: tip, tag: tag, clear: true, bare: true, change: change)
         }
         .padding(.leading, s(2))
-        .frame(height: s(6))
+        .frame(minHeight: s(6))
     }
 }
 
@@ -1690,7 +1692,7 @@ private struct Heading: View {
         let _ = look
         Quiet(text, lines: 1)
             .padding(.horizontal, s(2)).padding(.bottom, s(1))
-            .frame(height: rem(Size.SM * 1.618) + s(2), alignment: .bottomLeading)
+            .frame(minHeight: rem(Size.SM * 1.618) + s(2), alignment: .bottomLeading)
     }
 }
 

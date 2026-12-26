@@ -828,6 +828,7 @@ private struct FarKeys: View {
             cap("paste", tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }
         }
         .padding(s(1.5))
+        .snug()
         .background(barColor)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pc-keys")

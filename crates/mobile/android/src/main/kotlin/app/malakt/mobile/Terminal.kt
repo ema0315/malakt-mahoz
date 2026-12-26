@@ -347,20 +347,22 @@ fun TerminalPage(m: Mobile, window: Window) {
     val scroll = rememberScrollState()
     LoadPcs(m)
     Column(Modifier.fillMaxSize().imePadding().testTag("terminal-page")) {
-        Line(Modifier.fillMaxWidth().height(u(30)).bottomLine().padding(horizontal = s(2)), s(1)) {
-            Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
-                StripRow(m, terminal.strip, s(1)) { index -> terminal.panes.getOrNull(index)?.let { PaneTab(m, terminal, it, index) } }
-                Box(Modifier.height(u(26)), Alignment.Center) {
-                    Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("ペインを追加"), tag = "pane-add", place = { at ->
-                        if (m.remote.pcs.isEmpty()) terminal.add(Console()) else m.layers.popup(at) { Places(m, terminal) }
-                    }) {}
+        Snug {
+            Line(Modifier.fillMaxWidth().height(u(30)).bottomLine().padding(horizontal = s(2)), s(1)) {
+                Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
+                    StripRow(m, terminal.strip, s(1)) { index -> terminal.panes.getOrNull(index)?.let { PaneTab(m, terminal, it, index) } }
+                    Box(Modifier.height(u(26)), Alignment.Center) {
+                        Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("ペインを追加"), tag = "pane-add", place = { at ->
+                            if (m.remote.pcs.isEmpty()) terminal.add(Console()) else m.layers.popup(at) { Places(m, terminal) }
+                        }) {}
+                    }
                 }
+                if (terminal.background.isNotEmpty()) Btn(icon = "layers", fill = Fill.Ghost, size = Big.XS, tip = tr("バックグラウンド"), tag = "pane-background", place = { at ->
+                    m.layers.popup(at, Corner.TopRight) { Behind(m, terminal) }
+                }) {}
+                if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = tr("分割"), tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
+                if (choices(m, terminal.pane).isNotEmpty()) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = tr("操作"), tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, terminal.pane), Corner.TopRight) }) {}
             }
-            if (terminal.background.isNotEmpty()) Btn(icon = "layers", fill = Fill.Ghost, size = Big.XS, tip = tr("バックグラウンド"), tag = "pane-background", place = { at ->
-                m.layers.popup(at, Corner.TopRight) { Behind(m, terminal) }
-            }) {}
-            if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = tr("分割"), tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
-            if (choices(m, terminal.pane).isNotEmpty()) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = tr("操作"), tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, terminal.pane), Corner.TopRight) }) {}
         }
         val shown = if (terminal.split) terminal.panes.indices.toList() else listOf(terminal.index)
         for (index in shown) {

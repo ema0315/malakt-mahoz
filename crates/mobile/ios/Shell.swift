@@ -229,6 +229,7 @@ private struct HeaderBar: View {
         }
         .padding(.horizontal, 6)
         .frame(height: HEADER)
+        .snug()
     }
 
     private var buttons: some View {
@@ -394,6 +395,7 @@ private struct Tabs: View {
             .background(Touch { _ in })
             .pane(Tabs.height / 2 + 4, thick: .menu, inset: false)
             .padding(.horizontal, 6).padding(.bottom, 6)
+            .snug()
         }
     }
 }

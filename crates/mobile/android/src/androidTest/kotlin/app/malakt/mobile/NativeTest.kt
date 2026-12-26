@@ -1258,6 +1258,22 @@ open class NativeTest : Screens() {
         ui.onNodeWithTag("column-task").assertDoesNotExist()
     }
 
+    @Test fun lettersFollowThePhoneWhileGapsStopAtTheRoomTheyHave() {
+        val before = Look.system
+        try {
+            Look.system = 1f
+            val rem = Look.rem
+            val sizes = listOf(1.3f, 1.4f, 2f, 3.1f).map { system ->
+                Look.system = system
+                Triple(Look.big, Look.rem / rem, Look.letters(Size.SM) / (Size.SM * rem))
+            }
+            assertEquals(listOf(false, true, true, true), sizes.map { it.first })
+            for (size in sizes) assertEquals(1.3f, size.second, .001f)
+            for ((system, size) in listOf(1.3f, 1.4f, 2f, 3.1f).zip(sizes)) assertEquals(system, size.third, .001f)
+            assertTrue(Look.letters(Size.XL) / Look.letters(Size.SM) < Size.XL / Size.SM)
+        } finally { Look.system = before }
+    }
+
     @Test fun removingAKeyLeavesTheServiceAndItsModel() {
         val service = services().first { it.text("id") == "openai" }
         on { keep(service, Connection.make(service).copy(model = "z8c5rt", token = "z42jq6")) }

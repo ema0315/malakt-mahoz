@@ -342,6 +342,7 @@ private struct Browser: View {
         }
         .padding(.horizontal, Capped.buttons)
         .frame(height: BAR)
+        .snug()
     }
 
     private func menu(_ rect: CGRect) {
@@ -424,6 +425,7 @@ private struct FindBar: View {
         }
         .padding(.horizontal, Capped.buttons)
         .frame(height: BAR)
+        .snug()
         .onAppear { focus.request() }
     }
 }

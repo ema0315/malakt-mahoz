@@ -341,7 +341,7 @@ private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject,
     }
     val go = { window.go(Place("list", id)) }
     Row(
-        Modifier.fillMaxWidth().height(u(44) * Look.rows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
+        Modifier.fillMaxWidth().heightIn(min = u(44) * Look.rows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
             .press("folder:$id", active = C.accent.copy(alpha = .6f), corner = if (card) Round.lg else 0.dp, hold = {
                 m.layers.menu(bounds, listOf(Choice(tr("開く"), run = go), Choice(if (open) tr("折りたたむ") else tr("展開"), run = fold)), Corner.Free)
             }, run = go).padding(start = s(3) + u(24) * row.optInt("depth"), end = s(3)),

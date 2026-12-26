@@ -59,6 +59,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
@@ -132,6 +133,7 @@ class Palette(private val tokens: JSONObject, val dark: Boolean) {
 fun tint(text: String, fallback: Color) = if (text.isEmpty()) fallback else hex(text)
 
 object Look {
+    const val ROOM = 1.3f
     private val marks = setOf("appIcon", "appTint", "homeIcon")
     var data by mutableStateOf(JSONObject())
         private set
@@ -151,7 +153,9 @@ object Look {
 
     val ready get() = light != null
     val colors: Palette get() = checkNotNull(if (dark) night else light)
-    val rem get() = 17.6f * data.optInt("zoom", 100) / 100f * system
+    val big get() = system > ROOM
+    val rem get() = 17.6f * data.optInt("zoom", 100) / 100f * minOf(system, ROOM)
+    fun letters(size: Float) = size * rem * maxOf(1f, system / ROOM).pow(minOf(1f, Size.SM / size))
     val family by derivedStateOf { Fonts.family(data.strings("fonts")) ?: stock }
     val mono by derivedStateOf { Fonts.family(data.strings("monos")) ?: stockMono }
     val floating get() = data.optBoolean("floating")
@@ -240,6 +244,7 @@ private object Loader : AndroidFont.TypefaceLoader {
 
 val C: Palette get() = Look.colors
 fun rem(value: Number): Dp = (value.toFloat() * Look.rem).dp
+fun letters(size: Number): Dp = Look.letters(size.toFloat()).dp
 fun s(steps: Number): Dp = rem(steps.toFloat() / 4f)
 fun u(value: Number): Dp = (value.toFloat() * 1.25f).dp
 
@@ -256,12 +261,19 @@ object Round {
     val lg: Dp get() = if (Look.floating) 14.dp else rem(.5f)
 }
 
+val LocalSnug = compositionLocalOf { false }
 val LocalInk = compositionLocalOf { Color.Unspecified }
 val LocalHalo = compositionLocalOf<Shadow?> { null }
 
 @Composable
 fun halo(color: Color, width: Double, blur: Double): Shadow =
     Shadow(color, Offset.Zero, with(LocalDensity.current) { (width * 2 + blur).toFloat().dp.toPx() }.coerceAtLeast(.1f))
+
+@Composable
+fun Snug(content: @Composable () -> Unit) = CompositionLocalProvider(LocalSnug provides true, content = content)
+
+@Composable
+fun grows(): Boolean = Look.big && !LocalSnug.current
 
 @Composable
 fun Ink(color: Color, content: @Composable () -> Unit) =

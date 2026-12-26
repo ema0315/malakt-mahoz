@@ -460,7 +460,7 @@ private struct FolderRow: View {
             Spacer(minLength: 0)
         }
         .padding(.leading, s(3) + u(24) * CGFloat(row.int("depth"))).padding(.trailing, s(3))
-        .frame(height: u(44) * Look.rows - (card ? 2 : 1))
+        .frame(minHeight: u(44) * Look.rows - (card ? 2 : 1))
         .bottomLine(nil, !card)
         .press("folder:\(id)", active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
             m.layers.menu(rect, [Choice(tr("開く"), run: go), Choice(open ? tr("折りたたむ") : tr("展開"), run: fold)], .free)

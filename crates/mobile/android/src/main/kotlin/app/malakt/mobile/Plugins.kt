@@ -327,7 +327,7 @@ private fun PluginAbout(row: JSONObject) {
 
 @Composable
 internal fun Tucked(modifier: Modifier = Modifier, head: @Composable RowScope.() -> Unit, tail: @Composable RowScope.() -> Unit) =
-    Shared(s(2), u(96), modifier.fillMaxWidth().heightIn(min = u(36)), head, tail, s(2))
+    Shared(s(2), roomy(u(96)), modifier.fillMaxWidth().heightIn(min = u(36)), head, tail, s(2))
 
 private fun lineIcon(command: JSONObject) = when (command.text("export")) {
     "command" -> "mouse-pointer-click"

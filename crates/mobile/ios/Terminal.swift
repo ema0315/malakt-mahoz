@@ -70,7 +70,7 @@ private struct Pen {
     }
 
     func style(_ size: CGFloat, _ row: NSParagraphStyle) -> [NSAttributedString.Key: Any] {
-        var made: [NSAttributedString.Key: Any] = [.font: Look.face(rem(size), bold: bold, mono: true), .foregroundColor: ink ?? base, .paragraphStyle: row]
+        var made: [NSAttributedString.Key: Any] = [.font: Look.face(letters(size), bold: bold, mono: true), .foregroundColor: ink ?? base, .paragraphStyle: row]
         if let back { made[.backgroundColor] = back }
         if under { made[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         return made
@@ -81,7 +81,7 @@ func printed(_ text: String, _ color: UIColor, _ size: CGFloat = Size.XS) -> NSA
     let whole = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") as NSString
     let row = NSMutableParagraphStyle()
     row.lineBreakMode = .byCharWrapping
-    row.minimumLineHeight = rem(size) * 1.54
+    row.minimumLineHeight = letters(size) * 1.54
     row.maximumLineHeight = row.minimumLineHeight
     let made = NSMutableAttributedString()
     var pen = Pen(color)
@@ -394,6 +394,7 @@ private struct Consoles: View {
         .padding(.horizontal, Capped.buttons)
         .frame(height: 38)
         .pane(19, thick: .menu, inset: false)
+        .snug()
     }
 
     private func choices(_ pane: Pane) -> [Choice] {
@@ -578,7 +579,7 @@ private struct ConsoleView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Paper(pane: pane, count: pane.parts.count, wiped: pane.wiped, size: rem(shellSize)).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Paper(pane: pane, count: pane.parts.count, wiped: pane.wiped, size: letters(shellSize)).frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: s(2)) {
                 Txt("$", size: shellSize, color: pane.busy ? dimColor : promptColor, mono: true).accessibilityHidden(true)
                 Entry(
@@ -643,7 +644,7 @@ private struct Paper: UIViewRepresentable {
         view.addGestureRecognizer(tap)
         pane.columns = { [weak view] in
             guard let view else { return 0 }
-            let glyph = ("0" as NSString).size(withAttributes: [.font: Look.face(rem(shellSize), mono: true)]).width
+            let glyph = ("0" as NSString).size(withAttributes: [.font: Look.face(letters(shellSize), mono: true)]).width
             return Int((view.bounds.width - u(24)) / glyph)
         }
         return view

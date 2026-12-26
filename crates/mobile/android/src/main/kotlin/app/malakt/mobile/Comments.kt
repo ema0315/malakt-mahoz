@@ -152,14 +152,16 @@ fun Bubble(m: Mobile, window: Window, task: JSONObject, row: JSONObject, wide: B
     ) {
         if (!mine) face()
         Column(Modifier.weight(1f), Arrangement.spacedBy(s(1)), if (mine) Alignment.End else Alignment.Start) {
-            if (!grouped) Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
+            val head: @Composable (Modifier) -> Unit = { across ->
                 if (!mine) {
-                    Txt(who.text("name"), Modifier.weight(1f, fill = false), lines = 1)
+                    Txt(who.text("name"), across, lines = 1)
                     if (who.optBoolean("main")) MainStar()
                 }
                 if (!who.isNull("badge")) Badge(who.text("badge"))
                 Quiet(if (row.optBoolean("edited")) tr("{time}（編集済み）", "time" to row.text("time")) else row.text("time"), lines = 1)
             }
+            if (!grouped && Look.big) Wrap(gapY = 0.dp) { head(Modifier) }
+            else if (!grouped) Line { head(Modifier.weight(1f, fill = false)) }
             if (editing) {
                 val close = {
                     m.drafts[edit] = ""

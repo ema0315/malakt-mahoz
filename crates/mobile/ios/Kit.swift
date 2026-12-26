@@ -27,6 +27,7 @@ struct Txt: View {
     let align: TextAlignment
     let leading: CGFloat?
     @Environment(\.leading) private var around
+    @Environment(\.snug) private var snug
     @Environment(\.ink) private var ink
     @Environment(\.look) private var look
     @Environment(\.halo) private var halo
@@ -48,14 +49,16 @@ struct Txt: View {
 
     var body: some View {
         let _ = look
-        let font = Look.face(rem(size), bold: bold, mono: mono)
-        let gap = max(lines == 1 ? -font.lineHeight / 2 : 0, rem(size) * (leading ?? around) - font.lineHeight)
+        let high = snug ? rem(size) : letters(size)
+        let most = Look.big && !snug ? nil : lines
+        let font = Look.face(high, bold: bold, mono: mono)
+        let gap = max(most == 1 ? -font.lineHeight / 2 : 0, high * (leading ?? around) - font.lineHeight)
         Text(verbatim: text)
             .font(Font(font as CTFont))
             .strikethrough(strike)
             .foregroundColor(color ?? ink ?? C.foreground)
             .lineSpacing(max(0, gap))
-            .lineLimit(lines)
+            .lineLimit(most)
             .truncationMode(.tail)
             .multilineTextAlignment(align)
             .fixedSize(horizontal: false, vertical: true)
@@ -739,7 +742,7 @@ struct Avatar: View {
         let icon = face.text("icon")
         ZStack {
             Circle().fill(icon.isEmpty ? C.secondary : C.muted)
-            if icon.isEmpty { Txt(face.text("initial"), size: size / Look.rem * 0.5, bold: true, lines: 1, leading: 1.25) }
+            if icon.isEmpty { Txt(face.text("initial"), size: size / Look.rem * 0.5, bold: true, lines: 1, leading: 1.25).snug() }
             else { Icon(icon, size: size * 0.6, tint: C.mutedText) }
         }
         .frame(width: size, height: size)
@@ -1068,6 +1071,30 @@ struct Push: View {
     var body: some View { Spacer(minLength: 0).layoutValue(key: Pushing.self, value: true) }
 }
 
+struct Ends<Lead: View, Tail: View>: View {
+    private let spacing: CGFloat
+    private let lead: Lead
+    private let tail: Tail
+    @Environment(\.look) private var look
+    @Environment(\.snug) private var snug
+
+    init(spacing: CGFloat = s(2), @ViewBuilder lead: () -> Lead, @ViewBuilder tail: () -> Tail) {
+        self.spacing = spacing
+        self.lead = lead()
+        self.tail = tail()
+    }
+
+    var body: some View {
+        let _ = look
+        if Look.big && !snug { VStack(alignment: .leading, spacing: 0) { lead; tail } } else {
+            HStack(spacing: spacing) {
+                lead
+                tail.layoutPriority(1)
+            }
+        }
+    }
+}
+
 struct Pushing: LayoutValueKey { static let defaultValue = false }
 
 struct Wrap: Layout {
@@ -1287,7 +1314,7 @@ struct NavLink: View {
 }
 
 func measure(_ text: String, _ size: CGFloat, bold: Bool = false, mono: Bool = false) -> CGFloat {
-    let font = Look.face(rem(size), bold: bold, mono: mono)
+    let font = Look.face(letters(size), bold: bold, mono: mono)
     return ceil((text as NSString).size(withAttributes: [.font: font]).width) + 1
 }
 
