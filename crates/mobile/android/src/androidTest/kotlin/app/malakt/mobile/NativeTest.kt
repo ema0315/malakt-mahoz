@@ -671,6 +671,18 @@ open class NativeTest : Screens() {
         bar.zipWithNext { left, right -> assertTrue("$bar", left.right <= right.left) }
     }
 
+    @Test fun aBotIsEditedInTheAiSettingsOfItsChat() {
+        val bot = namedBot()
+        on { openChat(bot) }
+        tap("bot-pill")
+        tap("menu:bot を編集")
+        await("bot-delete:$bot")
+        assertEquals("bot", m.talk(bot).page)
+        tap("チャットに戻る")
+        await("bot-pill")
+        assertEquals("", m.talk(bot).page)
+    }
+
     @Test fun aRoutineRunsInAChatOfItsBot() {
         val bot = namedBot()
         answering("cat")

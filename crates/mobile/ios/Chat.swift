@@ -122,8 +122,8 @@ private struct BotRoom: View {
         let _ = look
         VStack(spacing: 0) {
             switch talk.page {
-            case "settings":
-                SettingsPanel(m: m, page: "Ai", seat: talk.seat).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            case "settings", "bot":
+                SettingsPanel(m: m, page: "Ai", seat: talk.seat, about: talk.page == "bot" ? bot.selfID : "").id("\(talk.page):\(bot.selfID)").frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .bar(.top) { SideBar(title: tr("AI の設定")) { talk.page = "" } }
             case "runs":
                 Runs(m: m).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -350,7 +350,7 @@ extension Mobile {
         return rows + [
             .line,
             Choice(tr("bot を追加"), "plus") { [self] in newBot(window) },
-            Choice(tr("bot を編集"), "square-pen") { [self] in settings("AiBots", own) },
+            Choice(tr("bot を編集"), "square-pen") { [self] in talk(own, window).page = "bot" },
             pinChoice(.bot(own)),
         ]
     }

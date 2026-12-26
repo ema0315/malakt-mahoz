@@ -77,7 +77,7 @@ fun Mobile.go(to: JSONObject, window: Window = this.window) {
         "read_pr" -> readPr(id)
         "bot_settings" -> {
             window.go(Place("bot", id))
-            talk(id, window).page = "settings"
+            talk(id, window).page = "bot"
         }
         "home" -> window.go(Place("home"))
         "close_task" -> window.task = ""

@@ -109,9 +109,9 @@ fun BotPage(m: Mobile, window: Window, place: Place) {
     LaunchedEffect(talk, m.stamp) { if (place.chat.isNotEmpty() && talk.id.isEmpty() && talk.form == null) talk.open(place.chat) else talk.load() }
     Column(Modifier.fillMaxSize().background(glass(C.background)).testTag("bot-page")) {
         when (talk.page) {
-            "settings" -> {
+            "settings", "bot" -> {
                 SideBar(tr("AI の設定")) { talk.page = "" }
-                SettingsPanel(m, "Ai", talk.seat, Modifier.weight(1f))
+                key(talk.page, talk.bot) { SettingsPanel(m, "Ai", talk.seat, Modifier.weight(1f), if (talk.page == "bot") talk.bot else "") }
             }
             "runs" -> {
                 SideBar(tr("AI の実行履歴")) { talk.page = "" }
@@ -260,7 +260,7 @@ private fun Mobile.botMenu(window: Window, bot: JSONObject): List<Choice> = shel
             window.go(Place("bot", it.text("id")))
         }
     },
-    Choice(tr("bot を編集"), "square-pen") { settings("AiBots", bot.text("id")) },
+    Choice(tr("bot を編集"), "square-pen") { talk(bot.text("id"), window).page = "bot" },
 )
 
 @Composable

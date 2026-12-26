@@ -195,12 +195,12 @@ private fun slots(m: Mobile, seat: Seat, pages: List<JSONObject>, about: String,
 }
 
 @Composable
-fun SettingsPanel(m: Mobile, page: String, seat: Seat, modifier: Modifier = Modifier) {
+fun SettingsPanel(m: Mobile, page: String, seat: Seat, modifier: Modifier = Modifier, about: String = "") {
     val shown = view(m, screen("settings", "q" to "")) ?: return
     val scroll = rememberLazyListState()
     val caught = view(m, screen("caught"))?.rows("rows").orEmpty().isNotEmpty()
     val pages = m.pagesOf(shown, seat, caught).filter { it.text("id") == page }
-    val slots = slots(m, seat, pages, "", {}, false)
+    val slots = slots(m, seat, pages, about, {}, false)
     val unsent = remember { mutableStateMapOf<String, String>() }
     CompositionLocalProvider(LocalUnsent provides unsent) {
         LazyColumn(modifier.fillMaxWidth().clearOfKeys().fadingBar(scroll).testTag("settings"), scroll, PaddingValues(s(3))) {

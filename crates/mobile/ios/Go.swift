@@ -91,7 +91,7 @@ extension Mobile {
         case "bot": if to.flag("here") { window.swap(Place("bot", id)) } else { window.go(Place("bot", id)) }
         case "bot_settings":
             window.go(Place("bot", id))
-            talk(id, window).page = "settings"
+            talk(id, window).page = "bot"
         case "home": window.go(Place("home"))
         case "close_task": window.task = ""
         case "list": window.go(Place("list", to.text("scope")))

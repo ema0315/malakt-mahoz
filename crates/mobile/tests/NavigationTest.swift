@@ -2058,6 +2058,12 @@ private let turnLimit = 120
         await capture("bot")
         await tap("チャットに戻る")
         await wait("message box again") { field("message") != nil }
+        await tap("bot-pill")
+        await tap("menu:bot を編集")
+        await seek("bot-delete:" + bot)
+        check(m.layers.quiet, "a bot is edited without a dialog")
+        await tap("チャットに戻る")
+        await wait("message box after editing the bot") { field("message") != nil }
     }
 
     private func chatRoutine() async throws {
