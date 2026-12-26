@@ -2537,6 +2537,12 @@ private let turnLimit = 120
         await tap("会話の一覧")
         await tap("chat:" + chat)
         await wait("chat of the deleted bot") { m.talk(main).id == chat && m.talk(main).gone && button("bot-again") != nil }
+        m.addWindow(Place("bot", main))
+        m.openChat(main, chat)
+        let other = m.window
+        await wait("chat of the deleted bot in the other tab") { m.talk(main, other).gone }
+        m.select(0)
+        await wait("first tab again") { button("bot-again") != nil }
         await enter("message", second)
         check(button("送信")?.enabled == false, "message to a deleted bot")
         await capture("bot-gone")
@@ -2544,6 +2550,8 @@ private let turnLimit = 120
         await tap("menu:h6zm9r")
         await wait("chat of the chosen bot") { m.window.place.id == next && m.talk(next).id == chat && m.talk(next).form != nil && button("bot-again") == nil }
         check(m.drafts[m.talk(next).draft] == second, "draft in the chat of the chosen bot")
+        await wait("chosen bot in the other tab") { other.place.id == next && m.talk(next, other).id == chat && !m.talk(next, other).gone }
+        m.closeWindow(1)
         await tap("送信")
         await wait("answer of the chosen bot", 60) { !m.talk(next).running && said(m.talk(next), "bot").count == 2 }
     }

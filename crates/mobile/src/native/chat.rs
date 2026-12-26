@@ -30,8 +30,8 @@ pub(super) mod usage;
 pub(crate) mod work;
 
 use malakt_screens::native::talk::{
-    ensure_answered, heard, history, items_now, open, owner, remember, saved_chat, thread_note,
-    CHANGED,
+    ensure_answered, heard, history, items_now, open, owner, remember, saved_chat, settle_owner,
+    thread_note, CHANGED,
 };
 
 const PLACE: &str = "スマホ";
@@ -271,6 +271,9 @@ pub(crate) fn ask(
 ) -> Result<Value> {
     if original["follow"] != true {
         ensure_answered(s, &original)?;
+        if let Some(id) = original["id"].as_str() {
+            settle_owner(s, id)?;
+        }
     }
     hold_thread(s, &mut original)?;
     hold_edit(s, &mut original)?;

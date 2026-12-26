@@ -342,13 +342,20 @@ struct Branch: Equatable {
         Task {
             do {
                 let part = try await put { [self] in try await m.send(native("chat_attach", ["path": $0.path]), target) }
-                for (name, all) in shelves {
-                    if let at = all.firstIndex(where: { $0.id == held.id }) { shelves[name]?[at].part = part }
-                }
+                holders.forEach { $0.fill(held.id, part) }
             } catch {
-                for name in shelves.keys { shelves[name]?.removeAll { $0.id == held.id } }
+                holders.forEach { $0.fill(held.id, nil) }
                 if !(error is CancellationError) { m.fail(m.why(error)) }
             }
+        }
+    }
+
+    private var holders: [Talk] { [self] + m.talks.values.filter { $0 !== self } }
+
+    private func fill(_ id: UUID, _ part: Record?) {
+        for (name, all) in shelves {
+            guard let at = all.firstIndex(where: { $0.id == id }) else { continue }
+            if let part { shelves[name]?[at].part = part } else { shelves[name] = all.count == 1 ? nil : all.filter { $0.id != id } }
         }
     }
 
@@ -762,8 +769,8 @@ extension Mobile {
         return made
     }
 
-    func setAside(_ bot: String) {
-        let key = "\(window.key).\(self.bot(bot)?.selfID ?? bot)"
+    func setAside(_ bot: String, _ window: Window? = nil) {
+        let key = "\((window ?? self.window).key).\(self.bot(bot)?.selfID ?? bot)"
         guard let talk = talks[key], talk.running else { return }
         objectWillChange.send()
         talks[key] = nil
@@ -788,13 +795,22 @@ extension Mobile {
         let chat = talk.thread?.chat ?? talk.id
         run { [self] in
             _ = try await send(native("choose_bot", ["id": chat, "bot": bot]))
-            let left = talks.values.filter { $0.thread == nil && $0.id == chat && $0.bot != bot }
-            if left.isEmpty { talks.values.filter { $0.id == chat || $0.thread?.chat == chat }.forEach { $0.load() } } else {
-                openChat(bot, chat)
-                let next = self.talk(bot, chat: chat)
-                for old in left {
+            let left = talks.filter { $0.value.thread == nil && $0.value.id == chat && $0.value.bot != bot }
+            talks.values.filter { old in (old.id == chat || old.thread?.chat == chat) && !left.values.contains { $0 === old } }.forEach { $0.load() }
+            let seated = Dictionary(grouping: left) { row in (windows.first { row.key.hasPrefix("\($0.key).") } ?? window).key }
+            for one in windows {
+                guard let olds = seated[one.key]?.map(\.value) else { continue }
+                let shown = one === window || one.place.kind == "bot" && olds.contains { $0.bot == self.bot(one.place.id)?.selfID ?? one.place.id }
+                if let now = talks["\(one.key).\(bot)"], now.id != chat { setAside(bot, one) }
+                let next = self.talk(bot, one, chat: chat)
+                if next.id != chat { next.open(chat) }
+                for old in olds {
                     old.handFiles(next)
                     old.open("")
+                }
+                if shown {
+                    next.page = ""
+                    one.go(Place("bot", bot))
                 }
             }
             try await load()

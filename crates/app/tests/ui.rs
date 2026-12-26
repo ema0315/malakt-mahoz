@@ -24380,10 +24380,13 @@ every_task_place!(
     undo_after_clearing_the_parent_brings_it_back_here
 );
 
-#[gpui_kit::test]
-fn the_status_dialog_keeps_what_was_typed_for_each_task(cx: &mut TestAppContext) {
-    start(cx);
-    let (window, view) = open(cx, win(1280., 900.));
+fn keeps_what_was_typed_for_each_task_in_the_status_dialog_here(
+    cx: &mut TestAppContext,
+    spot: TaskSpot,
+) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let (window, view) = (here.window, here.view.clone());
     let ids = write_in(cx, &view, |s| {
         Ok([
             s.add_task_in(None, "じめじめした所")?.id,
@@ -24419,6 +24422,10 @@ fn the_status_dialog_keeps_what_was_typed_for_each_task(cx: &mut TestAppContext)
     write_and_leave(cx, "一番獰悪な種族");
     assert_eq!(ask(cx, &ids[1]), "何でも薄暗い");
 }
+every_task_place!(
+    every_task_place_keeps_what_was_typed_for_each_task_in_the_status_dialog,
+    keeps_what_was_typed_for_each_task_in_the_status_dialog_here
+);
 
 #[gpui_kit::test]
 fn a_person_deleted_elsewhere_leaves_the_assignee_filter(cx: &mut TestAppContext) {

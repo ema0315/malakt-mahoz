@@ -574,17 +574,20 @@ fn two_bots_keep_their_chats_apart_and_a_deleted_chat_leaves_the_other_with_its_
 fn a_reply_that_arrives_after_its_chat_was_deleted_stays_out_of_the_list_and_the_next_chat() {
     let (release, gate) = std::sync::mpsc::channel::<()>();
     let gate = Mutex::new(Some(gate));
+    let (reach, reached) = std::sync::mpsc::channel::<()>();
     let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
     let log = sent.clone();
     let mut talk = talking(move |body| {
         log.lock().unwrap().push(body.clone());
         let waiting = gate.lock().unwrap().take();
         if let Some(gate) = waiting {
+            reach.send(()).unwrap();
             gate.recv().unwrap();
         }
         json!("ニャーニャー泣いていた")
     });
     let run = talk.sent();
+    reached.recv_timeout(Duration::from_secs(15)).unwrap();
     loop {
         let news = watch(&talk.id, 0);
         let shown = chats::index(&talk.s)
