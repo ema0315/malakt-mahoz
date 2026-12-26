@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -150,7 +151,7 @@ pub fn default_label(models: &[CatalogModel]) -> SharedString {
     entry(models, "")
         .filter(|m| !["", "default", "auto"].contains(&m.id.as_str()))
         .map(|m| m.name.clone().unwrap_or_else(|| m.id.clone()).into())
-        .unwrap_or_else(|| "標準のモデル".into())
+        .unwrap_or_else(|| say!("標準のモデル").into())
 }
 
 pub fn has_settings(models: &[CatalogModel], model: &str) -> bool {
@@ -373,7 +374,7 @@ pub fn look_up(
                 Ok(listed) => learn(&target, listed, cx),
                 Err(e) => {
                     let fault =
-                        SharedString::from(format!("モデルの一覧を取得できませんでした: {e}"));
+                        SharedString::from(say!("モデルの一覧を取得できませんでした: {e}", e));
                     cx.default_global::<Agents>()
                         .0
                         .borrow_mut()
@@ -461,7 +462,7 @@ pub fn learn(target: &Target, listed: Vec<CatalogModel>, cx: &mut App) {
             });
         }
         Some(Err(e)) => root.update(cx, |s, _| {
-            s.error = Some(format!("モデルの一覧を保存できませんでした: {e}").into())
+            s.error = Some(say!("モデルの一覧を保存できませんでした: {e}", e).into())
         }),
         None => {}
     }

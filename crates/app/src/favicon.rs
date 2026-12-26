@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -71,7 +72,7 @@ pub fn origin(url: &str) -> Option<String> {
 pub fn data_bytes(url: &str) -> Option<Result<Vec<u8>, String>> {
     let rest = url.strip_prefix("data:")?;
     let Some((meta, payload)) = rest.split_once(',') else {
-        return Some(Err("data: の URL にカンマがありません".to_owned()));
+        return Some(Err(say!("data: の URL にカンマがありません").to_owned()));
     };
     let raw = unescape(payload);
     if meta.to_ascii_lowercase().ends_with(";base64") {
@@ -117,7 +118,7 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
         return bytes;
     }
     if !crate::browser::is_web(url) {
-        return Err(format!("{url} は読める場所ではありません"));
+        return Err(say!("{url} は読める場所ではありません", url));
     }
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)

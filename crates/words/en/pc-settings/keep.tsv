@@ -1,0 +1,5 @@
+crates/app/src/app_look_view.rs	app_look_view の設定ではありません
+crates/app/src/prefs_view.rs	prefs_view の設定ではありません
+crates/app/src/theme.rs	同梱の画像
+crates/app/src/theme.rs	同梱の画像は正しい JPEG
+crates/app/src/theme.rs	重ねたあとも正しい配色

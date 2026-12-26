@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -97,7 +98,7 @@ fn ask_parent(cmd: Cmd, cx: &mut App) -> Result<(), String> {
     if crate::ipc::call(KEY, &cmd, cx) {
         Ok(())
     } else {
-        Err("アップデートの操作をアプリに頼めませんでした".into())
+        Err(say!("アップデートの操作をアプリに頼めませんでした").into())
     }
 }
 
@@ -122,7 +123,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(Updater {
         available: false,
         check: Arc::new(|_| Ok(None)),
-        install: Arc::new(|_| Err("ここでは更新できません".into())),
+        install: Arc::new(|_| Err(say!("ここでは更新できません").into())),
     });
     let remote = crate::ipc::is_child(cx);
     let progress = cx.new(|_| Progress {
@@ -193,9 +194,9 @@ pub fn menu_label(cx: &App) -> Option<&'static str> {
         return None;
     }
     Some(if enabled(cx) {
-        "自動アップデートを無効にする"
+        say!("自動アップデートを無効にする")
     } else {
-        "自動アップデートを有効にする"
+        say!("自動アップデートを有効にする")
     })
 }
 
@@ -209,7 +210,7 @@ pub fn ready_version(cx: &App) -> Option<SharedString> {
 
 pub fn set_enabled(on: bool, cx: &mut App) -> Result<(), String> {
     set_setting(SETTING, (!on).then_some("off"), cx)
-        .map_err(|e| format!("設定を保存できませんでした。{e}"))?;
+        .map_err(|e| say!("設定を保存できませんでした。{e}", e))?;
     if is_remote(cx) {
         return ask_parent(Cmd::Enabled { on }, cx);
     }
@@ -227,10 +228,11 @@ fn turned(on: bool, cx: &mut App) -> Result<(), String> {
     });
     match staged {
         Some(staged) => malakt_update::discard(&staged).map_err(|e| {
-            format!(
-                "取ってきた v{} を消せませんでした（{}）: {e}",
-                staged.version,
-                staged.dir.display()
+            say!(
+                "取ってきた v{version} を消せませんでした（{dir}）: {e}",
+                version = staged.version,
+                dir = staged.dir.display(),
+                e
             )
         }),
         None => Ok(()),
@@ -267,10 +269,11 @@ pub fn check_now(cx: &mut App) {
                     Ok(Some(staged)) => {
                         if let Err(error) = malakt_update::discard(&staged) {
                             progress.failed(
-                                format!(
-                                    "取ってきた v{} を消せませんでした（{}）: {error}",
-                                    staged.version,
-                                    staged.dir.display()
+                                say!(
+                                    "取ってきた v{version} を消せませんでした（{dir}）: {error}",
+                                    version = staged.version,
+                                    dir = staged.dir.display(),
+                                    error
                                 )
                                 .into(),
                                 cx,
@@ -301,12 +304,15 @@ fn install(cx: &mut App) -> Option<Result<(), String>> {
     if result.is_err() {
         if released {
             if let Err(error) = crate::mcp::resume() {
-                eprintln!("アプリが動いている印を付け直せませんでした: {error}");
+                eprintln!(
+                    "{}",
+                    say!("アプリが動いている印を付け直せませんでした: {error}", error)
+                );
             }
         }
         let _ = malakt_update::discard(&staged);
         if let Err(error) = set_setting(SKIPPED, Some(&staged.version), cx) {
-            eprintln!("見送る版を保存できませんでした: {error}");
+            eprintln!("{}", say!("見送る版を保存できませんでした: {error}", error));
         }
     }
     Some(result)
@@ -315,7 +321,10 @@ fn install(cx: &mut App) -> Option<Result<(), String>> {
 pub fn install_on_quit(cx: &mut App) {
     if let Some(Err(text)) = install(cx) {
         if let Err(error) = set_setting(FAILURE, Some(&text), cx) {
-            eprintln!("{text}（保存できませんでした: {error}）");
+            eprintln!(
+                "{}",
+                say!("{text}（保存できませんでした: {error}）", text, error)
+            );
         }
     }
 }
@@ -340,7 +349,10 @@ pub fn install_and_restart(cx: &mut App) -> Result<(), String> {
 pub fn take_failure(cx: &mut App) -> Option<SharedString> {
     let text = setting(FAILURE, cx)?;
     if let Err(error) = set_setting(FAILURE, None, cx) {
-        eprintln!("更新の失敗の控えを消せませんでした: {error}");
+        eprintln!(
+            "{}",
+            say!("更新の失敗の控えを消せませんでした: {error}", error)
+        );
     }
     Some(text.into())
 }

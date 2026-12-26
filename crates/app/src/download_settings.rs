@@ -6,6 +6,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_words::say;
 
 use crate::download_rules::{self, Rules, DEFAULT_PATTERN};
 use crate::edits::newer;
@@ -107,7 +108,7 @@ impl DownloadSettings {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("保存先にする".into()),
+            prompt: Some(say!("保存先にする").into()),
         });
         cx.spawn(async move |this, cx| {
             let folder = match chosen.await {
@@ -117,7 +118,7 @@ impl DownloadSettings {
                     let _ = this.update(cx, |this, cx| {
                         this.error = Some((
                             DownloadRow::Folder,
-                            format!("保存先のフォルダを選べませんでした: {e}"),
+                            say!("保存先のフォルダを選べませんでした: {e}", e),
                         ));
                         cx.notify();
                     });
@@ -194,7 +195,7 @@ impl DownloadSettings {
                                     .icon(app_icon("rotate-ccw"))
                                     .ghost()
                                     .small()
-                                    .tooltip("標準（OS のダウンロードのフォルダ）に戻す")
+                                    .tooltip(say!("標準（OS のダウンロードのフォルダ）に戻す"))
                                     .when(rules.folder.is_none(), |b| b.invisible().disabled(true))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let rules =
@@ -271,7 +272,7 @@ impl DownloadSettings {
                                         Input::new(&self.pattern)
                                             .small()
                                             .disabled(!on)
-                                            .aria_label("日付のフォルダの形式"),
+                                            .aria_label(say!("日付のフォルダの形式")),
                                     )
                                     .test_support(),
                             ),

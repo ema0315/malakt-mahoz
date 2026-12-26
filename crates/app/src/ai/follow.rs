@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -412,10 +413,7 @@ impl Session {
             std::mem::take(&mut self.files),
         );
         let by_phone = self.from_phone;
-        let behind = match self.front.is_some() {
-            true => "裏で動いている会話の",
-            false => "",
-        };
+        let behind = self.front.is_some();
         for one in queued {
             self.attached = one.attached;
             self.attached_workspaces = one.attached_workspaces;
@@ -429,7 +427,15 @@ impl Session {
                 let (first, last) = one.shown.unwrap_or((1, 0));
                 let unsent = (first..=last).filter_map(|ix| rows.get_mut(ix).map(Value::take));
                 self.show_unsent(&unsent.collect::<Vec<_>>(), cx);
-                self.error = Some(format!("{behind}「{what}」を送れませんでした{why}").into());
+                self.error = Some(match behind {
+                    true => say!(
+                        "裏で動いている会話の「{what}」を送れませんでした{why}",
+                        what,
+                        why
+                    )
+                    .into(),
+                    false => say!("「{what}」を送れませんでした{why}", what, why).into(),
+                });
                 cx.notify();
             }
         }
@@ -584,7 +590,7 @@ impl Session {
                 self.know_lists(cx);
             }
             Err(why) => {
-                self.error = Some(format!("会話を保存できませんでした: {why}").into());
+                self.error = Some(say!("会話を保存できませんでした: {why}", why).into());
             }
         }
         cx.notify();
@@ -847,7 +853,7 @@ impl Session {
             .update(cx, |s, cx| s.begin_apart(message, place, cx))
             .map_err(gone)??;
         let done = ended.recv().await;
-        let done = done.unwrap_or_else(|_| Err("チャットが閉じられました".into()));
+        let done = done.unwrap_or_else(|_| Err(say!("チャットが閉じられました").into()));
         this.update(cx, |s, _| s.end_apart(done.is_err()))
             .map_err(gone)?;
         done
@@ -859,7 +865,7 @@ impl Session {
         place: String,
         cx: &mut Context<Self>,
     ) -> Result<async_channel::Receiver<Result<(), String>>, String> {
-        let talks = talks(cx).ok_or("会話を始められませんでした")?;
+        let talks = talks(cx).ok_or(say!("会話を始められませんでした"))?;
         let bot = self.speaking_bot(cx)?.id;
         let (tell, ended) = async_channel::bounded(1);
         let chat = malakt_core::new_id();
@@ -945,7 +951,7 @@ impl Session {
         }
         for tx in asking {
             drop(tx.try_send(match stopped {
-                true => Err(ASKED_STOPPED.to_owned()),
+                true => Err(malakt_words::tell(ASKED_STOPPED).to_owned()),
                 false => Ok(ThreadResult {
                     told: true,
                     ..result.clone()

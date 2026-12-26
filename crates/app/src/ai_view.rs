@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::ops::Range;
 use std::time::Duration;
 
@@ -37,18 +38,18 @@ use malakt_core::carried;
 
 pub fn chat_help() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("Enter", "送信"),
-        (SEND_NOW_KEY, "動いている bot を止めて送信"),
-        ("Shift+Enter", "改行"),
-        ("↑", "最後の発言を編集（入力欄が空のとき）"),
-        ("Ctrl+C", "止める（文字を選んでいればコピー）"),
+        ("Enter", say!("送信")),
+        (SEND_NOW_KEY, say!("動いている bot を止めて送信")),
+        ("Shift+Enter", say!("改行")),
+        ("↑", say!("最後の発言を編集（入力欄が空のとき）")),
+        ("Ctrl+C", say!("止める（文字を選んでいればコピー）")),
     ]
 }
 
 const SEND_NOW_TIP: &str = if cfg!(target_os = "macos") {
-    "止めて送信（⌘Enter）"
+    mark!("止めて送信（⌘Enter）")
 } else {
-    "止めて送信（Ctrl+Enter）"
+    mark!("止めて送信（Ctrl+Enter）")
 };
 
 const SEND_NOW_KEY: &str = if cfg!(target_os = "macos") {
@@ -59,10 +60,10 @@ const SEND_NOW_KEY: &str = if cfg!(target_os = "macos") {
 
 pub fn shell_help() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("Enter", "実行"),
-        ("↑ ↓", "前に入力したコマンド"),
-        ("Ctrl+C", "止める（文字を選んでいればコピー）"),
-        ("Ctrl+L", "画面を消す"),
+        ("Enter", say!("実行")),
+        ("↑ ↓", say!("前に入力したコマンド")),
+        ("Ctrl+C", say!("止める（文字を選んでいればコピー）")),
+        ("Ctrl+L", say!("画面を消す")),
     ]
 }
 
@@ -90,7 +91,7 @@ fn copy_menu(
     let text = text.clone();
     menu.when(!picked.is_empty(), |menu| {
         menu.item(
-            PopupMenuItem::new("選択をコピー").on_click(move |_, _, cx| {
+            PopupMenuItem::new(say!("選択をコピー")).on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(picked.clone()))
             }),
         )
@@ -210,12 +211,16 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> D
                 (text.clone(), theme.foreground)
             }
             Item::Agent(run) | Item::AgentTalk { run, .. } => (
-                format!("{} の会話: {}", run.cli, run.id).into(),
+                say!("{agent} の会話: {id}", agent = run.cli, id = run.id).into(),
                 theme.muted_foreground,
             ),
             Item::Thread(_) => continue,
             Item::Agents(batch) => (
-                format!("エージェントに並列で頼んだ作業: {} 件", batch.jobs.len()).into(),
+                say!(
+                    "エージェントに並列で頼んだ作業: {n} 件",
+                    n = batch.jobs.len()
+                )
+                .into(),
                 theme.muted_foreground,
             ),
             Item::Choices(options) => (
@@ -229,7 +234,7 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> D
             ),
             Item::Refs(refs) => (
                 refs.iter()
-                    .map(|r| format!("「{}」", r.name))
+                    .map(|r| say!("「{name}」", name = r.name))
                     .collect::<String>()
                     .into(),
                 theme.foreground,
@@ -237,7 +242,7 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> D
             Item::Files(files) => (
                 files
                     .iter()
-                    .map(|f| format!("「{}」", f.name))
+                    .map(|f| say!("「{name}」", name = f.name))
                     .collect::<String>()
                     .into(),
                 theme.foreground,
@@ -278,7 +283,7 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> D
                         .icon(app_icon("copy"))
                         .ghost()
                         .xsmall()
-                        .tooltip("コピー")
+                        .tooltip(say!("コピー"))
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(detail.to_string()))
                         }),
@@ -327,7 +332,7 @@ pub(crate) fn pasted_files(item: &ClipboardItem) -> Option<Pasted> {
                     ImageFormat::Ico => "ico",
                     _ => "png",
                 };
-                images.push((format!("貼り付けた画像.{ext}"), image.bytes.clone()));
+                images.push((say!("貼り付けた画像.{ext}", ext), image.bytes.clone()));
             }
             ClipboardEntry::String(s) => text |= !s.text().trim().is_empty(),
         }
@@ -396,7 +401,7 @@ fn file_chip(ix: usize, file: &AttachedFile, cx: &mut Context<AiPane>) -> AnyEle
         .child(
             remove_x(
                 ("ai-file-remove", ix),
-                "ファイルを外す",
+                say!("ファイルを外す"),
                 cx.listener(move |this, _, _, cx| {
                     this.session.update(cx, |s, cx| s.detach_file(id, cx));
                 }),
@@ -477,7 +482,8 @@ pub fn ask_placeholder(name: &str) -> SharedString {
     } else {
         ""
     };
-    format!("{name}{gap}に聞く").into()
+    let name = format!("{name}{gap}");
+    say!("{name}に聞く", name).trim_end().to_owned().into()
 }
 
 const BUBBLE: Pixels = px(18.);
@@ -769,7 +775,7 @@ pub(crate) fn keep_dropped(pane: Entity<AiPane>, cx: &mut App) {
     });
 }
 
-pub const THREADS_TITLE: &str = "並列の会話";
+pub const THREADS_TITLE: &str = mark!("並列の会話");
 
 fn now_ms() -> i64 {
     malakt_core::now_ms()
@@ -962,8 +968,8 @@ impl AiPane {
         settings.update(cx, |settings, cx| settings.follow(session.clone(), cx));
         let bot_name = cx.new(|cx| InputState::new(window, cx));
         let shell_input = cx.new(|cx| InputState::new(window, cx));
-        let chats_search = cx.new(|cx| InputState::new(window, cx).placeholder("検索"));
-        let react_query = cx.new(|cx| InputState::new(window, cx).placeholder("検索"));
+        let chats_search = cx.new(|cx| InputState::new(window, cx).placeholder(say!("検索")));
+        let react_query = cx.new(|cx| InputState::new(window, cx).placeholder(say!("検索")));
         let picker = cx.new(|cx| AiPicker::new(session.clone(), "ai-pick-row", window, cx));
         term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
 
@@ -1567,7 +1573,7 @@ impl AiPane {
         if let Err(error) = crate::open_threads(chat, cx) {
             ai::shared(cx).update(cx, |s, cx| {
                 s.set_error(
-                    Some(format!("並列の会話のウィンドウを開けませんでした: {error}").into()),
+                    Some(say!("並列の会話のウィンドウを開けませんでした: {error}", error).into()),
                     cx,
                 )
             });
@@ -1678,7 +1684,7 @@ impl AiPane {
         if let Err(error) = crate::db::mark_read(&self.db, cx, |s| s.mark_chat_notices_read(chat)) {
             self.session.update(cx, |s, cx| {
                 s.set_error(
-                    Some(format!("会話の通知を既読にできませんでした: {error}").into()),
+                    Some(say!("会話の通知を既読にできませんでした: {error}", error).into()),
                     cx,
                 )
             });
@@ -1781,7 +1787,7 @@ impl AiPane {
             Ok(text) => text.map(|t| Spot::read(Some(&t))),
             Err(e) => {
                 self.spot_error(
-                    format!("チャットのスクロール位置を読めませんでした: {e}"),
+                    say!("チャットのスクロール位置を読めませんでした: {e}", e),
                     cx,
                 );
                 None
@@ -1846,7 +1852,7 @@ impl AiPane {
         match result {
             Ok(()) => self.spot.saved = Some(now),
             Err(e) => self.spot_error(
-                format!("チャットのスクロール位置を保存できませんでした: {e}"),
+                say!("チャットのスクロール位置を保存できませんでした: {e}", e),
                 cx,
             ),
         }
@@ -1882,7 +1888,7 @@ impl AiPane {
         if crate::chat_spot::at_bottom(offset, self.chat_scroll.max_offset().y) {
             return None;
         }
-        let button = round_button("ai-to-bottom", "arrow-down", "一番下へ", cx)
+        let button = round_button("ai-to-bottom", "arrow-down", say!("一番下へ"), cx)
             .elevate(Elevation::Mid, cx)
             .on_click(cx.listener(|this, _, _, cx| this.chat_to_bottom(cx)));
         Some(
@@ -2255,7 +2261,7 @@ impl AiPane {
                 cx,
             ))
             .tooltip(|window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new("アイコン").build(window, cx)
+                gpui_kit::component::tooltip::Tooltip::new(say!("アイコン")).build(window, cx)
             })
             .on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_face_edit(window, cx)),
@@ -2267,54 +2273,55 @@ impl AiPane {
         } else {
             bot.name.clone().into()
         };
-        let name =
-            div()
-                .id("ai-empty-name")
-                .relative()
-                .h(px(28.))
-                .min_w(px(8.))
-                .max_w_full()
-                .flex()
-                .items_center()
-                .text_sm()
-                .text_color(theme.foreground)
-                .child(
+        let name = div()
+            .id("ai-empty-name")
+            .relative()
+            .h(px(28.))
+            .min_w(px(8.))
+            .max_w_full()
+            .flex()
+            .items_center()
+            .text_sm()
+            .text_color(theme.foreground)
+            .child(
+                div()
+                    .truncate()
+                    .when(naming, |d| d.invisible().whitespace_nowrap())
+                    .child(shown),
+            )
+            .when(naming, |d| {
+                d.child(
                     div()
-                        .truncate()
-                        .when(naming, |d| d.invisible().whitespace_nowrap())
-                        .child(shown),
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .right(px(-NAME_SLACK))
+                        .child(
+                            Input::new(&self.bot_name)
+                                .id("ai-empty-name-input")
+                                .aria_label(say!("bot の名前"))
+                                .appearance(false)
+                                .text_sm()
+                                .px_0()
+                                .py_0()
+                                .h_full(),
+                        ),
                 )
-                .when(naming, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left_0()
-                            .right(px(-NAME_SLACK))
-                            .child(
-                                Input::new(&self.bot_name)
-                                    .id("ai-empty-name-input")
-                                    .aria_label("bot の名前")
-                                    .appearance(false)
-                                    .text_sm()
-                                    .px_0()
-                                    .py_0()
-                                    .h_full(),
-                            ),
-                    )
-                })
-                .when(!naming, |d| {
-                    d.cursor_pointer()
-                        .hover(|s| s.text_color(theme.muted_foreground))
-                        .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("名前").build(window, cx)
-                        })
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            })
+            .when(!naming, |d| {
+                d.cursor_pointer()
+                    .hover(|s| s.text_color(theme.muted_foreground))
+                    .tooltip(|window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(say!("名前")).build(window, cx)
+                    })
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.start_naming(window, cx)
-                        }))
-                })
-                .test_support();
+                        }),
+                    )
+            })
+            .test_support();
         let error = if looks.is_some() {
             None
         } else {
@@ -2447,7 +2454,7 @@ impl AiPane {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("添える".into()),
+            prompt: Some(say!("添える").into()),
         });
         let session = self.session.clone();
         cx.spawn_in(window, async move |_, cx| {
@@ -2457,7 +2464,7 @@ impl AiPane {
                 Ok(Err(error)) => {
                     session.update(cx, |s, cx| {
                         s.set_error(
-                            Some(format!("ファイルを選べませんでした: {error}").into()),
+                            Some(say!("ファイルを選べませんでした: {error}", error).into()),
                             cx,
                         )
                     });
@@ -2629,7 +2636,7 @@ impl AiPane {
             },
             Err(e) => self.session.update(cx, |s, cx| {
                 s.set_error(
-                    Some(format!("ウィンドウを開けませんでした: {e}").into()),
+                    Some(say!("ウィンドウを開けませんでした: {e}", e).into()),
                     cx,
                 )
             }),
@@ -2854,7 +2861,7 @@ impl AiPane {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(format!("振り分け中: {}", one_line(text))),
+                            .child(say!("振り分け中: {text}", text = one_line(text))),
                     ),
             );
         }
@@ -2870,7 +2877,7 @@ impl AiPane {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(format!("続き: {}", one_line(&text))),
+                            .child(say!("続き: {text}", text = one_line(&text))),
                     )
                     .when(can_parallel, |el| {
                         el.child(feel::gloss(
@@ -2878,7 +2885,7 @@ impl AiPane {
                                 .icon(app_icon("split"))
                                 .ghost()
                                 .xsmall()
-                                .tooltip("並列にする")
+                                .tooltip(say!("並列にする"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.session
                                         .update(cx, |s, cx| s.queued_to_parallel(ix, cx));
@@ -2890,7 +2897,7 @@ impl AiPane {
                             .icon(app_icon("x"))
                             .ghost()
                             .xsmall()
-                            .tooltip("取り消す")
+                            .tooltip(say!("取り消す"; "queue"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.session.update(cx, |s, cx| s.unqueue(ix, cx));
                             })),
@@ -2919,8 +2926,8 @@ impl AiPane {
                 })
                 .child({
                     let label = match doing {
-                        Some(doing) => format!("並列: {title} ・ {doing}"),
-                        None => format!("並列: {title}"),
+                        Some(doing) => say!("並列: {title} ・ {doing}", title, doing),
+                        None => say!("並列: {title}", title),
                     };
                     match error.as_ref().filter(|_| done) {
                         Some(error) => fail_label(label, error, &theme)
@@ -2973,7 +2980,7 @@ impl AiPane {
                             .icon(app_icon("picture-in-picture-2"))
                             .ghost()
                             .xsmall()
-                            .tooltip("別ウィンドウで開く")
+                            .tooltip(say!("別ウィンドウで開く"))
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.open_thread(&chat, cx)),
                             ),
@@ -2984,7 +2991,7 @@ impl AiPane {
                                 .icon(app_icon("merge"))
                                 .ghost()
                                 .xsmall()
-                                .tooltip("続きにする")
+                                .tooltip(say!("続きにする"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.tray_host(cx)
                                         .update(cx, |s, cx| s.parallel_to_queued(ix, cx));
@@ -2996,7 +3003,11 @@ impl AiPane {
                             .icon(app_icon("x"))
                             .ghost()
                             .xsmall()
-                            .tooltip(if done { "表示を消す" } else { "停止" })
+                            .tooltip(if done {
+                                say!("表示を消す")
+                            } else {
+                                say!("停止")
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.tray_host(cx)
                                     .update(cx, |s, cx| s.dismiss_parallel(ix, cx));
@@ -3057,7 +3068,7 @@ impl AiPane {
                                     .icon(app_icon("refresh-cw"))
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("もう一度実行")
+                                    .tooltip(say!("もう一度実行"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.tray_host(cx)
                                             .update(cx, |s, cx| s.retry_run(&retry, cx));
@@ -3069,7 +3080,7 @@ impl AiPane {
                                         .icon(app_icon("list-todo"))
                                         .ghost()
                                         .xsmall()
-                                        .tooltip("タスクを開く")
+                                        .tooltip(say!("タスクを開く"))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.open_task(&task, window, cx);
                                         })),
@@ -3080,7 +3091,7 @@ impl AiPane {
                                     .icon(app_icon("x"))
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("表示を消す")
+                                    .tooltip(say!("表示を消す"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.tray_host(cx)
                                             .update(cx, |s, cx| s.dismiss_run(&dismiss, cx));
@@ -3135,9 +3146,9 @@ impl AiPane {
                     .text_sm()
                     .text_color(theme.muted_foreground)
                     .child(if query.is_empty() {
-                        "会話はまだありません"
+                        say!("会話はまだありません")
                     } else {
-                        "見つかりません"
+                        say!("見つかりません")
                     })
                     .test_support(),
             );
@@ -3246,7 +3257,7 @@ impl AiPane {
                             .icon(app_icon("trash"))
                             .ghost()
                             .xsmall()
-                            .tooltip("会話を消す")
+                            .tooltip(say!("会話を消す"))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 ai::shared(cx).update(cx, |s, cx| s.delete_chat(&delete, cx));
                             })),
@@ -3267,7 +3278,7 @@ impl AiPane {
                     .child(
                         Input::new(&self.chats_search)
                             .id("ai-chats-search")
-                            .aria_label("検索")
+                            .aria_label(say!("検索"))
                             .small()
                             .appearance(false)
                             .prefix(
@@ -3278,7 +3289,7 @@ impl AiPane {
                     ),
             )
             .child(feel::gloss(
-                icon_button("ai-side-add-bot", "plus", "bot を追加").on_click(cx.listener(
+                icon_button("ai-side-add-bot", "plus", say!("bot を追加")).on_click(cx.listener(
                     |this, _, window, cx| {
                         this.open_settings(window, cx);
                         if let Some(bot) = this.settings.update(cx, |s, cx| s.add_bot(window, cx)) {
@@ -3373,7 +3384,7 @@ impl AiPane {
                     .text_center()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("実行はまだありません")
+                    .child(say!("実行はまだありません"))
                     .test_support(),
             );
         }
@@ -3452,7 +3463,7 @@ impl AiPane {
                                     .icon(app_icon("refresh-cw"))
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("もう一度実行")
+                                    .tooltip(say!("もう一度実行"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.tray_host(cx)
                                             .update(cx, |s, cx| s.retry_run(&retry, cx));
@@ -3465,7 +3476,7 @@ impl AiPane {
                                     .icon(app_icon("list-todo"))
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("タスクを開く")
+                                    .tooltip(say!("タスクを開く"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.open_task(&task, window, cx);
                                     })),
@@ -3605,8 +3616,8 @@ impl AiPane {
                         .enumerate()
                         .map(|(n, (emoji, by_me, by_bot))| {
                             let who: SharedString = match (by_me, by_bot) {
-                                (true, true) => format!("あなたと {bot_name}").into(),
-                                (true, false) => "あなた".into(),
+                                (true, true) => say!("あなたと {bot_name}", bot_name).into(),
+                                (true, false) => say!("あなた").into(),
                                 _ => bot_name.clone(),
                             };
                             let toggle = emoji.clone();
@@ -3657,7 +3668,7 @@ impl AiPane {
                     .pt_0p5()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child("（編集済み）")
+                    .child(say!("（編集済み）"))
                     .test_support(),
             )
         });
@@ -3670,7 +3681,7 @@ impl AiPane {
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.background)
-                .tooltip("編集")
+                .tooltip(say!("編集"))
                 .on_click({
                     let pane = pane.clone();
                     move |_, window, cx| {
@@ -3692,7 +3703,7 @@ impl AiPane {
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.background)
-                .tooltip("スレッド")
+                .tooltip(say!("スレッド"))
                 .on_click({
                     let pane = pane.clone();
                     move |_, window, cx| {
@@ -3739,7 +3750,7 @@ impl AiPane {
                     .gap_1()
                     .items_center()
                     .child(Spinner::new().xsmall())
-                    .child("考え中")
+                    .child(say!("考え中"))
                     .test_support()
             } else if mark.failed {
                 row()
@@ -3748,14 +3759,14 @@ impl AiPane {
                     .items_center()
                     .text_color(theme.danger)
                     .child(app_icon("circle-alert").size_3p5())
-                    .child("エラー")
+                    .child(say!("エラー"))
                     .test_support()
             } else {
                 row()
                     .id(("ai-thread-last", ix))
                     .gap_1()
                     .items_center()
-                    .child("最終返信")
+                    .child(say!("最終返信"))
                     .child(
                         div()
                             .mono_font(cx)
@@ -3792,7 +3803,8 @@ impl AiPane {
                 )
                 .child(state)
                 .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new("スレッドを開く").build(window, cx)
+                    gpui_kit::component::tooltip::Tooltip::new(say!("スレッドを開く"))
+                        .build(window, cx)
                 })
                 .on_click(move |_, window, cx| {
                     let _ = pane.update(cx, |this, cx| this.open_branch(ix, window, cx));
@@ -3834,7 +3846,7 @@ impl AiPane {
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.background)
-                    .tooltip("リアクションを付ける")
+                    .tooltip(say!("リアクションを付ける"))
                     .on_click({
                         let pane = pane.clone();
                         move |_, window, cx| {
@@ -3894,7 +3906,7 @@ impl AiPane {
                             .py_2()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("見つかりません")
+                            .child(say!("見つかりません"))
                             .into_any_element()
                     } else {
                         row()
@@ -3916,7 +3928,7 @@ impl AiPane {
                         div().rounded(feel::md()).bg(theme.secondary).child(
                             Input::new(&query_input)
                                 .id("ai-react-search")
-                                .aria_label("絵文字を検索")
+                                .aria_label(say!("絵文字を検索"))
                                 .small()
                                 .appearance(false)
                                 .prefix(
@@ -4027,7 +4039,7 @@ impl AiPane {
                         .cursor_pointer()
                         .hover(|s| s.bg(theme.secondary))
                         .child(app_icon("terminal").size_3p5())
-                        .child(format!("{name} の返事"))
+                        .child(say!("{name} の返事", name))
                         .child(app_icon("chevron-right").size_3p5())
                         .on_click(move |_, _, cx| {
                             let _ = pane.update(cx, |this, cx| {
@@ -4058,7 +4070,9 @@ impl AiPane {
                     .test_support()
                     .right_menu({
                         let text = reply.clone();
-                        move |menu, window, cx| copy_menu(menu, "返事をコピー", &text, window, cx)
+                        move |menu, window, cx| {
+                            copy_menu(menu, say!("返事をコピー"), &text, window, cx)
+                        }
                     }),
             )
             .children(
@@ -4123,7 +4137,7 @@ impl AiPane {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .child(format!("並列: {}", result.title)),
+                                .child(say!("並列: {title}", title = result.title)),
                         )
                         .children(
                             malakt_core::view::chat_elapsed_label(result.ms)
@@ -4131,7 +4145,7 @@ impl AiPane {
                         )
                         .child(app_icon("picture-in-picture-2").size_3p5().flex_none())
                         .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("別ウィンドウで開く")
+                            gpui_kit::component::tooltip::Tooltip::new(say!("別ウィンドウで開く"))
                                 .build(window, cx)
                         })
                         .on_click(move |_, _, cx| {
@@ -4151,7 +4165,7 @@ impl AiPane {
                     .child(body)
                     .test_support()
                     .right_menu(move |menu, window, cx| {
-                        copy_menu(menu, "結果をコピー", &copied, window, cx)
+                        copy_menu(menu, say!("結果をコピー"), &copied, window, cx)
                     }),
             )
             .into_any_element()
@@ -4338,7 +4352,7 @@ impl AiPane {
         list.children(chip).child(
             row().justify_center().pt_3().child(feel::gloss(
                 button("ai-talk-close")
-                    .label("チャットを閉じる")
+                    .label(say!("チャットを閉じる"))
                     .outline()
                     .rounded(ButtonRounded::Large)
                     .on_click({
@@ -4404,9 +4418,9 @@ impl AiPane {
             .hover(|s| s.border_color(theme.primary))
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(match kind {
-                    RefKind::Task => "タスクを開く",
-                    RefKind::Workspace => "ワークスペースを開く",
-                    RefKind::Comment => "コメントを開く",
+                    RefKind::Task => say!("タスクを開く"),
+                    RefKind::Workspace => say!("ワークスペースを開く"),
+                    RefKind::Comment => say!("コメントを開く"),
                 })
                 .build(window, cx)
             })
@@ -4444,17 +4458,17 @@ impl AiPane {
             ai::Waiting::Routing => line()
                 .id(("ai-waiting", ix))
                 .child(Spinner::new().small())
-                .child(crate::shimmer::shimmer("振り分け中", cx))
+                .child(crate::shimmer::shimmer(say!("振り分け中"), cx))
                 .test_support(),
             ai::Waiting::Unread => line()
                 .id(("ai-waiting", ix))
                 .child(app_icon("circle-alert").size_3p5())
-                .child("未送信")
+                .child(say!("未送信"))
                 .test_support(),
             ai::Waiting::Queued(_) => line()
                 .id(("ai-waiting", ix))
                 .child(app_icon("clock").size_3p5())
-                .child("送信待ち")
+                .child(say!("送信待ち"))
                 .when(can_interrupt, |el| {
                     let session = self.session.clone();
                     el.child(feel::gloss(
@@ -4462,7 +4476,7 @@ impl AiPane {
                             .icon(app_icon("zap"))
                             .ghost()
                             .xsmall()
-                            .tooltip(SEND_NOW_TIP)
+                            .tooltip(tell(SEND_NOW_TIP))
                             .on_click(move |_, _, cx| {
                                 session.update(cx, |s, cx| s.waiting_now(ix, cx));
                             }),
@@ -4475,7 +4489,7 @@ impl AiPane {
                             .icon(app_icon("split"))
                             .ghost()
                             .xsmall()
-                            .tooltip("並列にする")
+                            .tooltip(say!("並列にする"))
                             .on_click(move |_, _, cx| {
                                 session.update(cx, |s, cx| s.waiting_to_parallel(ix, cx));
                             }),
@@ -4488,7 +4502,7 @@ impl AiPane {
                             .icon(app_icon("x"))
                             .ghost()
                             .xsmall()
-                            .tooltip("取り消す")
+                            .tooltip(say!("取り消す"; "queue"))
                             .on_click(move |_, _, cx| {
                                 session.update(cx, |s, cx| s.cancel_waiting(ix, cx));
                             }),
@@ -4518,10 +4532,16 @@ impl AiPane {
                         .cursor_pointer()
                         .hover(|s| s.bg(theme.secondary))
                         .child(thread_state(done, failed, theme))
-                        .child(div().min_w_0().truncate().child(format!("並列: {title}")))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(say!("並列: {title}", title)),
+                        )
                         .child(app_icon("messages-square").size_3p5().flex_none())
                         .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("スレッド").build(window, cx)
+                            gpui_kit::component::tooltip::Tooltip::new(say!("スレッド"))
+                                .build(window, cx)
                         })
                         .on_click(move |_, window, cx| {
                             let _ = pane.update(cx, |this, cx| {
@@ -4550,7 +4570,7 @@ impl AiPane {
                                 .icon(app_icon("merge"))
                                 .ghost()
                                 .xsmall()
-                                .tooltip("続きにする")
+                                .tooltip(say!("続きにする"))
                                 .on_click(move |_, _, cx| {
                                     session.update(cx, |s, cx| s.waiting_back(ix, cx));
                                 }),
@@ -4703,11 +4723,11 @@ impl AiPane {
                             let asked = from.is_some();
                             move |menu, window, cx| {
                                 let pane = pane.clone();
-                                let menu = copy_menu(menu, "発言をコピー", &text, window, cx);
+                                let menu = copy_menu(menu, say!("発言をコピー"), &text, window, cx);
                                 if asked {
                                     return menu;
                                 }
-                                menu.item(PopupMenuItem::new("編集").on_click(
+                                menu.item(PopupMenuItem::new(say!("編集")).on_click(
                                     move |_, window, cx| {
                                         let _ = pane
                                             .update(cx, |this, cx| this.start_edit(ix, window, cx));
@@ -4768,7 +4788,7 @@ impl AiPane {
                         .right_menu({
                             let text = text.clone();
                             move |menu, window, cx| {
-                                copy_menu(menu, "回答をコピー", &text, window, cx)
+                                copy_menu(menu, say!("回答をコピー"), &text, window, cx)
                             }
                         }),
                 )
@@ -4778,7 +4798,11 @@ impl AiPane {
                     ToolState::Running => ("…", theme.muted_foreground, None),
                     ToolState::Done => ("✓", theme.success, None),
                     ToolState::Failed(e) => ("×", theme.danger, Some(e.clone())),
-                    ToolState::Denied => ("×", theme.muted_foreground, Some("拒否しました".into())),
+                    ToolState::Denied => (
+                        "×",
+                        theme.muted_foreground,
+                        Some(say!("拒否しました").into()),
+                    ),
                 };
                 col()
                     .id(("ai-tool", ix))
@@ -4886,7 +4910,11 @@ impl AiPane {
         let waiting = count(|s| *s == JobState::Waiting);
         let failed = count(|s| matches!(s, JobState::Failed(_)));
         let mut detail: Vec<String> = Vec::new();
-        for (label, n) in [("実行中", running), ("待ち", waiting), ("失敗", failed)] {
+        for (label, n) in [
+            (say!("実行中"), running),
+            (say!("待ち"), waiting),
+            (say!("失敗"), failed),
+        ] {
             if n > 0 {
                 detail.push(format!("{label} {n}"));
             }
@@ -4923,7 +4951,7 @@ impl AiPane {
                         div()
                             .id(("ai-agents-count", ix))
                             .flex_none()
-                            .child(format!("エージェント {settled} / {total}"))
+                            .child(say!("エージェント {settled} / {total}", settled, total))
                             .test_support(),
                     )
                     .child(
@@ -4978,7 +5006,8 @@ impl AiPane {
                     .cursor_pointer()
                     .hover(|s| s.text_color(theme.primary))
                     .tooltip(|window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new("タスクを開く").build(window, cx)
+                        gpui_kit::component::tooltip::Tooltip::new(say!("タスクを開く"))
+                            .build(window, cx)
                     })
                     .on_click(move |_, window, cx| {
                         if !exists {
@@ -5070,8 +5099,8 @@ impl AiPane {
             _ => None,
         });
         let (look_icon, look_label) = match term_row {
-            Some(ToolShell::Page(_)) => ("globe", "ブラウザで見る"),
-            _ => ("square-terminal", "ターミナルで見る"),
+            Some(ToolShell::Page(_)) => ("globe", say!("ブラウザで見る")),
+            _ => ("square-terminal", say!("ターミナルで見る")),
         };
         let in_shell = self.mode != PaneMode::Threads
             && tools.iter().any(|item| match item {
@@ -5156,7 +5185,7 @@ impl AiPane {
                     .child(
                         div()
                             .flex_none()
-                            .child(format!("ツール {} 件", tools.len())),
+                            .child(say!("ツール {n} 件", n = tools.len())),
                     )
                     .child(
                         div()
@@ -5300,9 +5329,9 @@ impl AiPane {
             let (shown, tip): (SharedString, SharedString) = if !model.is_empty() {
                 (session.model_label(&model), model.clone().into())
             } else if provider.compat().is_some() && !provider.is_agent() {
-                ("未選択".into(), "モデル".into())
+                (say!("未選択").into(), say!("モデル").into())
             } else {
-                (session.default_model_label(), "モデル".into())
+                (session.default_model_label(), say!("モデル").into())
             };
             div()
                 .min_w_0()
@@ -5330,15 +5359,15 @@ impl AiPane {
             let values = session.model_values(&model);
             let shown_effort = session.effort_label();
             let tip = if controls.is_empty() {
-                "考える深さ"
+                say!("考える深さ")
             } else {
-                "モデルの設定"
+                say!("モデルの設定")
             };
             pills.push(
                 pill("ai-pick-effort", session.settings_label(), tip.into())
                     .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, _| {
                         if !controls.is_empty() && !efforts.is_empty() {
-                            menu = menu.label("考える深さ");
+                            menu = menu.label(say!("考える深さ"));
                         }
                         for e in efforts.iter().copied() {
                             let pane = pane.clone();
@@ -5454,7 +5483,7 @@ impl AiPane {
                             .text_color(theme.muted_foreground),
                     ),
             )
-            .tooltip("bot を選ぶ")
+            .tooltip(say!("bot を選ぶ"))
             .pop_menu_at(Anchor::TopCenter, move |mut menu, _, _| {
                 for (ix, bot) in bots.iter().enumerate() {
                     let pane = pane.clone();
@@ -5485,7 +5514,7 @@ impl AiPane {
                 let editing = current.clone();
                 menu.separator()
                     .item(
-                        PopupMenuItem::new("bot を追加")
+                        PopupMenuItem::new(say!("bot を追加"))
                             .icon(app_icon("plus"))
                             .on_click(move |_, window, cx| {
                                 let _ = add.update(cx, |this, cx| {
@@ -5500,7 +5529,7 @@ impl AiPane {
                             }),
                     )
                     .item(
-                        PopupMenuItem::new("bot を編集")
+                        PopupMenuItem::new(say!("bot を編集"))
                             .icon(app_icon("square-pen"))
                             .on_click(move |_, window, cx| {
                                 let editing = editing.clone();
@@ -5678,10 +5707,10 @@ impl AiPane {
         let typed = !self.input.read(cx).value().trim().is_empty();
         let auto_run = session.auto_run;
         let shell_label = match (session.shell_place, ai::shared(cx).read(cx).shell_place) {
-            (ShellPlace::Docked, _) => "シェルを閉じる",
+            (ShellPlace::Docked, _) => say!("シェルを閉じる"),
             (ShellPlace::Window(_) | ShellPlace::Pane(_), _)
-            | (_, ShellPlace::Window(_) | ShellPlace::Pane(_)) => "シェルを表示",
-            _ => "シェルを開く",
+            | (_, ShellPlace::Window(_) | ShellPlace::Pane(_)) => say!("シェルを表示"),
+            _ => say!("シェルを開く"),
         };
         let mode = self.mode;
         let pane = cx.entity().downgrade();
@@ -5696,10 +5725,10 @@ impl AiPane {
                 Err(error) => (None, Vec::new(), Some(SharedString::from(error))),
             }
         };
-        let close = (mode == PaneMode::Docked).then(|| {
-            feel::gloss(
-                round_button("ai-close", "x", "閉じる", cx).on_click(cx.listener(
-                    |this, _, _, cx| {
+        let close =
+            (mode == PaneMode::Docked).then(|| {
+                feel::gloss(round_button("ai-close", "x", say!("閉じる"), cx).on_click(
+                    cx.listener(|this, _, _, cx| {
                         if let Some(main) = &this.main {
                             let _ = main.update(cx, |main, cx| {
                                 main.ai_open = false;
@@ -5707,10 +5736,9 @@ impl AiPane {
                             });
                             this.session.update(cx, |s, cx| s.set_open(false, cx));
                         }
-                    },
-                )),
-            )
-        });
+                    }),
+                ))
+            });
         let bar = || {
             row()
                 .id("ai-bar")
@@ -5736,14 +5764,14 @@ impl AiPane {
                 .text_color(theme.warning_foreground)
                 .child(app_icon("zap").size_4())
                 .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new("オート実行").build(window, cx)
+                    gpui_kit::component::tooltip::Tooltip::new(say!("オート実行")).build(window, cx)
                 })
                 .test_support()
         });
         let right_items = 2 + usize::from(badge.is_some()) + usize::from(close.is_some());
         let sub_close = || {
             feel::gloss(
-                round_button("ai-sub-close", "x", "閉じる", cx).on_click(cx.listener(
+                round_button("ai-sub-close", "x", say!("閉じる"), cx).on_click(cx.listener(
                     |this, _, window, cx| {
                         this.close_settings(window, cx);
                         this.side = None;
@@ -5754,7 +5782,7 @@ impl AiPane {
         };
         let menu = || {
             let pane = pane.clone();
-            round_button("ai-menu", "ellipsis", "メニュー", cx).pop_menu_at(
+            round_button("ai-menu", "ellipsis", say!("メニュー"), cx).pop_menu_at(
                 Anchor::TopRight,
                 move |menu, _, _| {
                     let item = |label: &'static str,
@@ -5767,12 +5795,16 @@ impl AiPane {
                             },
                         )
                     };
-                    let menu = menu.item(item("設定", "settings", |this, window, cx| {
+                    let menu = menu.item(item(say!("設定"), "settings", |this, window, cx| {
                         this.open_settings(window, cx);
                     }));
-                    let history = item("AI の実行履歴", "list-todo", |this, window, cx| {
-                        this.open_side(Side::Runs, window, cx);
-                    });
+                    let history = item(
+                        say!("AI の実行履歴"),
+                        "list-todo",
+                        |this, window, cx| {
+                            this.open_side(Side::Runs, window, cx);
+                        },
+                    );
                     if matches!(mode, PaneMode::Pane | PaneMode::Threads) {
                         return menu.item(history);
                     }
@@ -5781,13 +5813,13 @@ impl AiPane {
                     }))
                     .item(if mode == PaneMode::ChatWindow {
                         item(
-                            "メインウィンドウに戻す",
+                            say!("メインウィンドウに戻す"),
                             "panel-right",
                             |_, window, _| window.remove_window(),
                         )
                     } else {
                         item(
-                            "別ウィンドウで開く",
+                            say!("別ウィンドウで開く"),
                             "picture-in-picture-2",
                             |this, _, cx| this.detach(PaneMode::ChatWindow, cx),
                         )
@@ -5801,18 +5833,26 @@ impl AiPane {
                 bar()
                     .pl_2()
                     .child(feel::gloss(
-                        icon_button("ai-settings-toggle", "arrow-left", "チャットに戻る").on_click(
-                            cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
-                        ),
+                        icon_button("ai-settings-toggle", "arrow-left", say!("チャットに戻る"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
+                            ),
                     ))
-                    .child(div().flex_1().min_w_0().pl_1().text_sm().child("AI の設定"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .pl_1()
+                            .text_sm()
+                            .child(say!("AI の設定")),
+                    )
                     .children(badge)
                     .child(sub_close())
             } else if let Some(side) = self.side {
                 bar()
                     .pl_2()
                     .child(feel::gloss(
-                        icon_button("ai-side-back", "arrow-left", "チャットに戻る").on_click(
+                        icon_button("ai-side-back", "arrow-left", say!("チャットに戻る")).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.side = None;
                                 cx.notify();
@@ -5820,7 +5860,7 @@ impl AiPane {
                         ),
                     ))
                     .child(div().flex_1().min_w_0().pl_1().text_sm().child(match side {
-                        Side::Runs => "AI の実行履歴",
+                        Side::Runs => say!("AI の実行履歴"),
                     }))
                     .children(badge)
                     .child(sub_close())
@@ -5851,9 +5891,9 @@ impl AiPane {
                 bar()
                     .gap_2()
                     .child(app_icon("messages-square").size_4())
-                    .child(div().flex_1().min_w_0().text_sm().child("スレッド"))
+                    .child(div().flex_1().min_w_0().text_sm().child(say!("スレッド")))
                     .child(feel::gloss(
-                        round_button("ai-thread-close", "x", "閉じる", cx).on_click(
+                        round_button("ai-thread-close", "x", say!("閉じる"), cx).on_click(
                             move |_, window, cx| {
                                 if let Some(host) = &host {
                                     let _ = host.update(cx, |host, cx| {
@@ -5875,7 +5915,7 @@ impl AiPane {
                     .pl_2()
                     .gap_2()
                     .child(side(1).child(feel::gloss(
-                        round_button("ai-chats", "history", "会話の一覧", cx).on_click(
+                        round_button("ai-chats", "history", say!("会話の一覧"), cx).on_click(
                             cx.listener(|this, _, window, cx| this.toggle_chats(window, cx)),
                         ),
                     )))
@@ -5894,7 +5934,7 @@ impl AiPane {
                                 round_button(
                                     "ai-new-chat",
                                     "message-square-plus",
-                                    "新しいチャット",
+                                    say!("新しいチャット"),
                                     cx,
                                 )
                                 .on_click(cx.listener(Self::new_chat_here)),
@@ -5927,7 +5967,7 @@ impl AiPane {
                     .child(feel::gloss(
                         button("ai-empty-server")
                             .icon(app_icon("server"))
-                            .label("サーバーを設定")
+                            .label(say!("サーバーを設定"))
                             .outline()
                             .small()
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -5948,7 +5988,7 @@ impl AiPane {
                 start = start.child(feel::gloss(
                     button("ai-empty-sign-in")
                         .icon(app_icon("log-in"))
-                        .label("ChatGPT で続ける")
+                        .label(say!("ChatGPT で続ける"))
                         .outline()
                         .small()
                         .loading(!matches!(session.chatgpt, crate::ai::ChatGptSignIn::Idle))
@@ -5960,7 +6000,7 @@ impl AiPane {
                 start = start.child(feel::gloss(
                     button("ai-empty-key")
                         .icon(app_icon("settings"))
-                        .label("API キーを設定")
+                        .label(say!("API キーを設定"))
                         .outline()
                         .small()
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -6014,11 +6054,11 @@ impl AiPane {
                         if (session.command_running() && !session.thinking_in_cli())
                             || session.agents_running()
                         {
-                            "コマンドを実行中"
+                            say!("コマンドを実行中")
                         } else if session.streaming.is_some() {
-                            "書いています"
+                            say!("書いています")
                         } else {
-                            "考え中"
+                            say!("考え中")
                         },
                         cx,
                     )))
@@ -6058,16 +6098,18 @@ impl AiPane {
                         .gap_2()
                         .flex_wrap()
                         .child(feel::gloss(
-                            button("ai-allow").label("許可").primary().small().on_click(
-                                cx.listener(|this, _, _, cx| {
+                            button("ai-allow")
+                                .label(say!("許可"))
+                                .primary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
                                     this.session
                                         .update(cx, |s, cx| s.answer(Decision::Allow, cx));
-                                }),
-                            ),
+                                })),
                         ))
                         .child(feel::gloss(
                             button("ai-allow-always")
-                                .label("このチャットでは常に許可")
+                                .label(say!("このチャットでは常に許可"))
                                 .small()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.session
@@ -6076,7 +6118,7 @@ impl AiPane {
                         ))
                         .child(feel::gloss(
                             button("ai-deny")
-                                .label("拒否")
+                                .label(say!("拒否"))
                                 .small()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.session
@@ -6251,7 +6293,7 @@ impl AiPane {
                                                         .child(
                                                             remove_x(
                                                                 ("ai-attached-remove", ix),
-                                                                "タスクを外す",
+                                                                say!("タスクを外す"),
                                                                 cx.listener(
                                                                     move |this, _, _, cx| {
                                                                         this.session.update(
@@ -6300,7 +6342,7 @@ impl AiPane {
                                                         .child(
                                                             remove_x(
                                                                 ("ai-attached-ws-remove", ix),
-                                                                "ワークスペースを外す",
+                                                                say!("ワークスペースを外す"),
                                                                 cx.listener(
                                                                     move |this, _, _, cx| {
                                                                         this.session.update(
@@ -6348,7 +6390,7 @@ impl AiPane {
                                                         .child(
                                                             remove_x(
                                                                 ("ai-attached-comment-remove", ix),
-                                                                "コメントを外す",
+                                                                say!("コメントを外す"),
                                                                 cx.listener(
                                                                     move |this, _, _, cx| {
                                                                         this.session.update(
@@ -6386,7 +6428,7 @@ impl AiPane {
                                             icon_button(
                                                 "ai-attach-file",
                                                 "plus",
-                                                "ファイルを添える",
+                                                say!("ファイルを添える"),
                                             )
                                             .size(px(32.))
                                             .rounded_full()
@@ -6440,7 +6482,7 @@ impl AiPane {
                                     )
                                     .when(crate::dictation::available(), |d| {
                                         d.child(feel::gloss(
-                                            icon_button("ai-dictate", "mic", "音声入力")
+                                            icon_button("ai-dictate", "mic", say!("音声入力"))
                                                 .size(px(32.))
                                                 .rounded_full()
                                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -6450,13 +6492,15 @@ impl AiPane {
                                     })
                                     .when(busy && !typed, |d| {
                                         d.child(feel::gloss(
-                                            icon_button("ai-stop", "square", "停止（Ctrl+C）")
-                                                .size(px(32.))
-                                                .rounded_full()
-                                                .danger_framed(cx)
-                                                .on_click(
-                                                    cx.listener(|this, _, _, cx| this.stop(cx)),
-                                                ),
+                                            icon_button(
+                                                "ai-stop",
+                                                "square",
+                                                say!("停止（Ctrl+C）"),
+                                            )
+                                            .size(px(32.))
+                                            .rounded_full()
+                                            .danger_framed(cx)
+                                            .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                                         ))
                                     })
                                     .when(!busy || typed, |d| {
@@ -6465,7 +6509,7 @@ impl AiPane {
                                             icon_button(
                                                 "ai-send",
                                                 "arrow-up",
-                                                unsent.unwrap_or("送信（Enter）"),
+                                                unsent.unwrap_or(say!("送信（Enter）")),
                                             )
                                             .size(px(32.))
                                             .rounded_full()
@@ -6811,7 +6855,7 @@ impl AiPane {
         match self.mode {
             PaneMode::ShellWindow => Some(term::shared(cx).read(cx).active_label(cx)),
             PaneMode::ChatWindow => Some("bots".into()),
-            PaneMode::Threads => Some(THREADS_TITLE.into()),
+            PaneMode::Threads => Some(tell(THREADS_TITLE).into()),
             PaneMode::Docked | PaneMode::Pane | PaneMode::ShellPane => None,
         }
     }
@@ -7064,7 +7108,7 @@ impl AiPane {
             .child(self.render_term_tabs(cx))
             .when(running && on_ai, |d| {
                 d.child(feel::gloss(
-                    icon_button("ai-shell-kill", "square", "強制終了（Ctrl+C）")
+                    icon_button("ai-shell-kill", "square", say!("強制終了（Ctrl+C）"))
                         .danger_framed(cx)
                         .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                 ))
@@ -7074,12 +7118,12 @@ impl AiPane {
                     icon_button(
                         "ai-shell-copy",
                         if self.copied { "check" } else { "copy" },
-                        "すべてコピー",
+                        say!("すべてコピー"),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.copy_shell(cx))),
                 ))
                 .child(feel::gloss(
-                    icon_button("ai-shell-clear", "eraser", "クリア（Ctrl+L）").on_click(
+                    icon_button("ai-shell-clear", "eraser", say!("クリア（Ctrl+L）")).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.session.update(cx, |s, cx| s.clear_shell(cx));
                         }),
@@ -7096,9 +7140,9 @@ impl AiPane {
                             "maximize-2"
                         },
                         if self.shell_wide {
-                            "元の大きさに戻す"
+                            say!("元の大きさに戻す")
                         } else {
-                            "チャットの場所まで広げる"
+                            say!("チャットの場所まで広げる")
                         },
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -7110,25 +7154,24 @@ impl AiPane {
                     icon_button(
                         "ai-shell-detach",
                         "picture-in-picture-2",
-                        "別ウィンドウで開く",
+                        say!("別ウィンドウで開く"),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.detach(PaneMode::ShellWindow, cx))),
                 ))
             })
             .when(!detached && !in_pane, |d| {
                 d.child(feel::gloss(
-                    icon_button("ai-shell-close", "x", "閉じる")
+                    icon_button("ai-shell-close", "x", say!("閉じる"))
                         .on_click(cx.listener(|this, _, _, cx| this.close_shell(cx))),
                 ))
             })
             .when(detached, |d| {
                 d.child(feel::gloss(
-                    icon_button("ai-shell-attach", "panel-right", "チャットの横に戻す").on_click(
-                        cx.listener(|this, _, window, _| {
+                    icon_button("ai-shell-attach", "panel-right", say!("チャットの横に戻す"))
+                        .on_click(cx.listener(|this, _, window, _| {
                             this.dock_back = true;
                             window.remove_window();
-                        }),
-                    ),
+                        })),
                 ))
             });
 
@@ -7323,7 +7366,7 @@ impl AiPane {
                         .child(feel::gloss(
                             button("term-error-close")
                                 .icon(app_icon("x"))
-                                .tooltip("閉じる")
+                                .tooltip(say!("閉じる"))
                                 .ghost()
                                 .xsmall()
                                 .on_click(|_, _, cx| {
@@ -7404,7 +7447,7 @@ impl AiPane {
                                         .min_w_0()
                                         .child(
                                             Input::new(&self.shell_input)
-                                                .aria_label("コマンド")
+                                                .aria_label(say!("コマンド"))
                                                 .appearance(false)
                                                 .text_color(rgb(TERM_FG)),
                                         )
@@ -7702,7 +7745,7 @@ impl AiPane {
                         let (restart, close, end) =
                             (shared.clone(), shared.clone(), shared.clone());
                         menu.item(
-                            PopupMenuItem::new("再起動")
+                            PopupMenuItem::new(say!("再起動"))
                                 .icon(app_icon("rotate-ccw"))
                                 .on_click(move |_, _, cx| {
                                     restart.update(cx, |terms, cx| {
@@ -7712,16 +7755,18 @@ impl AiPane {
                                 }),
                         )
                         .item(
-                            PopupMenuItem::new("タブを閉じる")
+                            PopupMenuItem::new(say!("タブを閉じる"))
                                 .icon(app_icon("x"))
                                 .on_click(move |_, _, cx| {
                                     close.update(cx, |terms, cx| terms.close(id, cx))
                                 }),
                         )
                         .item(
-                            PopupMenuItem::new("終了").icon(app_icon("power")).on_click(
-                                move |_, _, cx| end.update(cx, |terms, cx| terms.end(id, cx)),
-                            ),
+                            PopupMenuItem::new(say!("終了"; "terminal"))
+                                .icon(app_icon("power"))
+                                .on_click(move |_, _, cx| {
+                                    end.update(cx, |terms, cx| terms.end(id, cx))
+                                }),
                         )
                     })
                     .into_any_element()
@@ -7749,16 +7794,18 @@ impl AiPane {
                                 }),
                         )
                         .item(
-                            PopupMenuItem::new("タブを閉じる")
+                            PopupMenuItem::new(say!("タブを閉じる"))
                                 .icon(app_icon("x"))
                                 .on_click(move |_, _, cx| {
                                     close.update(cx, |terms, cx| terms.close(id, cx))
                                 }),
                         )
                         .item(
-                            PopupMenuItem::new("終了").icon(app_icon("power")).on_click(
-                                move |_, _, cx| end.update(cx, |terms, cx| terms.end(id, cx)),
-                            ),
+                            PopupMenuItem::new(say!("終了"; "terminal"))
+                                .icon(app_icon("power"))
+                                .on_click(move |_, _, cx| {
+                                    end.update(cx, |terms, cx| terms.end(id, cx))
+                                }),
                         )
                     })
                     .into_any_element()
@@ -7840,8 +7887,8 @@ impl AiPane {
         }
         background.sort_by_key(|(owner, _)| owner.is_some());
         let new_tip: SharedString = match terms.default_profile() {
-            Some(profile) => format!("新しいターミナル（{}）", profile.name).into(),
-            None => "新しいターミナル".into(),
+            Some(profile) => say!("新しいターミナル（{name}）", name = profile.name).into(),
+            None => say!("新しいターミナル").into(),
         };
         if !favicons_wanted.is_empty() {
             let shared = shared.clone();
@@ -7919,7 +7966,7 @@ impl AiPane {
             .child(feel::gloss(
                 button("browser-new")
                     .icon(app_icon("globe"))
-                    .tooltip("新しいブラウザのタブ")
+                    .tooltip(say!("新しいブラウザのタブ"))
                     .ghost()
                     .small()
                     .on_click({
@@ -7932,7 +7979,7 @@ impl AiPane {
                     }),
             ))
             .child(
-                icon_button("term-shells", "chevron-down", "シェルを選ぶ").pop_menu_at(
+                icon_button("term-shells", "chevron-down", say!("シェルを選ぶ")).pop_menu_at(
                     Anchor::TopRight,
                     move |mut menu, _, _| {
                         if !ai_visible {
@@ -7969,7 +8016,7 @@ impl AiPane {
             )
             .when(!background.is_empty(), |d| {
                 d.child(
-                    icon_button("term-background", "layers", "バックグラウンド").pop_menu_at(
+                    icon_button("term-background", "layers", say!("バックグラウンド")).pop_menu_at(
                         Anchor::TopRight,
                         move |mut menu, _, _| {
                             for (at, (owner, rows)) in background.iter().enumerate() {
@@ -7999,50 +8046,54 @@ impl AiPane {
                 )
             })
             .when(on_term, |d| {
-                d.child(icon_button("term-mcp", "plug", "MCP に登録").pop_menu_at(
-                    Anchor::TopRight,
-                    |menu, _, _| {
-                        use crate::mcp_register::Agent;
-                        use crate::state::CustomizeSection;
-                        let typed = |name: &'static str, agent: Agent| {
-                            PopupMenuItem::new(name)
-                                .icon(app_icon("square-terminal"))
-                                .on_click(move |_, _, cx| {
-                                    term::shared(cx).update(cx, |terms, cx| {
-                                        terms.type_mcp_command(agent, cx);
+                d.child(
+                    icon_button("term-mcp", "plug", say!("MCP に登録")).pop_menu_at(
+                        Anchor::TopRight,
+                        |menu, _, _| {
+                            use crate::mcp_register::Agent;
+                            use crate::state::CustomizeSection;
+                            let typed = |name: &'static str, agent: Agent| {
+                                PopupMenuItem::new(name)
+                                    .icon(app_icon("square-terminal"))
+                                    .on_click(move |_, _, cx| {
+                                        term::shared(cx).update(cx, |terms, cx| {
+                                            terms.type_mcp_command(agent, cx);
+                                        })
                                     })
-                                })
-                        };
-                        let settings = |name: &'static str, icon: &'static str, section| {
-                            PopupMenuItem::new(name).icon(app_icon(icon)).on_click(
-                                move |_, _, cx| crate::open_settings_in(None, Some(section), cx),
-                            )
-                        };
-                        menu.label("MCP に登録")
-                            .item(typed("Claude Code", Agent::Claude))
-                            .item(typed("Codex", Agent::Codex))
-                            .item(
-                                PopupMenuItem::new("Cursor")
-                                    .icon(app_icon("file-cog"))
-                                    .on_click(|_, _, cx| {
-                                        term::shared(cx)
-                                            .update(cx, |terms, cx| terms.add_to_cursor(cx))
-                                    }),
-                            )
-                            .separator()
-                            .label("設定")
-                            .item(settings(
-                                "アクセスキー",
-                                "key-round",
-                                CustomizeSection::AccessKeys,
-                            ))
-                            .item(settings(
-                                "MCP の接続",
-                                "plug",
-                                CustomizeSection::McpConnection,
-                            ))
-                    },
-                ))
+                            };
+                            let settings = |name: &'static str, icon: &'static str, section| {
+                                PopupMenuItem::new(name).icon(app_icon(icon)).on_click(
+                                    move |_, _, cx| {
+                                        crate::open_settings_in(None, Some(section), cx)
+                                    },
+                                )
+                            };
+                            menu.label(say!("MCP に登録"))
+                                .item(typed("Claude Code", Agent::Claude))
+                                .item(typed("Codex", Agent::Codex))
+                                .item(
+                                    PopupMenuItem::new("Cursor")
+                                        .icon(app_icon("file-cog"))
+                                        .on_click(|_, _, cx| {
+                                            term::shared(cx)
+                                                .update(cx, |terms, cx| terms.add_to_cursor(cx))
+                                        }),
+                                )
+                                .separator()
+                                .label(say!("設定"))
+                                .item(settings(
+                                    say!("アクセスキー"),
+                                    "key-round",
+                                    CustomizeSection::AccessKeys,
+                                ))
+                                .item(settings(
+                                    say!("MCP の接続"),
+                                    "plug",
+                                    CustomizeSection::McpConnection,
+                                ))
+                        },
+                    ),
+                )
             })
     }
 }
@@ -8051,14 +8102,14 @@ type BackgroundGroup = (Option<SharedString>, Vec<(u64, SharedString)>);
 
 fn background_tab_menu(menu: PopupMenu, id: u64) -> PopupMenu {
     menu.item(
-        PopupMenuItem::new("表示")
+        PopupMenuItem::new(say!("表示"; "terminal"))
             .icon(app_icon("app-window"))
             .on_click(move |_, _, cx| {
                 term::shared(cx).update(cx, |terms, cx| terms.activate(Some(id), cx))
             }),
     )
     .item(
-        PopupMenuItem::new("終了")
+        PopupMenuItem::new(say!("終了"; "terminal"))
             .icon(app_icon("power"))
             .on_click(move |_, _, cx| term::shared(cx).update(cx, |terms, cx| terms.end(id, cx))),
     )
@@ -8100,7 +8151,7 @@ fn tab_group_items(
     move |mut menu, window, cx| {
         let pane = pane.clone();
         menu = menu.item(
-            PopupMenuItem::new("新しいグループに追加")
+            PopupMenuItem::new(say!("新しいグループに追加"))
                 .icon(app_icon("folder-plus"))
                 .on_click(move |_, window, cx| {
                     term::shared(cx).update(cx, |terms, cx| {
@@ -8115,7 +8166,7 @@ fn tab_group_items(
             let others = others.clone();
             menu = menu.submenu_with_icon(
                 Some(app_icon("group")),
-                "グループに追加",
+                say!("グループに追加"),
                 window,
                 cx,
                 move |mut menu, _, _| {
@@ -8143,7 +8194,7 @@ fn tab_group_items(
         }
         if mine.is_some() {
             menu = menu.item(
-                PopupMenuItem::new("グループから外す")
+                PopupMenuItem::new(say!("グループから外す"))
                     .icon(app_icon("folder-minus"))
                     .on_click(move |_, _, cx| {
                         term::shared(cx).update(cx, |terms, cx| terms.ungroup_tabs(vec![tab], cx))
@@ -8229,7 +8280,7 @@ fn group_chip(
             let pane = pane.clone();
             if let Some(first) = first {
                 menu = menu.item(
-                    PopupMenuItem::new("名前を変更")
+                    PopupMenuItem::new(say!("名前を変更"))
                         .icon(app_icon("pencil"))
                         .on_click(move |_, window, cx| {
                             if let Some(pane) = pane.upgrade() {
@@ -8243,7 +8294,7 @@ fn group_chip(
             let chosen = chosen.clone();
             menu.submenu_with_icon(
                 Some(app_icon("palette")),
-                "色",
+                say!("色"),
                 window,
                 cx,
                 move |mut menu, _, _| {
@@ -8268,27 +8319,31 @@ fn group_chip(
             )
             .separator()
             .item(
-                PopupMenuItem::new(if collapsed { "開く" } else { "畳む" })
-                    .icon(app_icon(if collapsed {
-                        "chevrons-up-down"
-                    } else {
-                        "chevrons-down-up"
-                    }))
-                    .on_click(move |_, _, cx| {
-                        term::shared(cx).update(cx, |terms, cx| {
-                            terms.set_group_collapsed(id, !collapsed, cx)
-                        })
-                    }),
+                PopupMenuItem::new(if collapsed {
+                    say!("開く"; "group")
+                } else {
+                    say!("畳む")
+                })
+                .icon(app_icon(if collapsed {
+                    "chevrons-up-down"
+                } else {
+                    "chevrons-down-up"
+                }))
+                .on_click(move |_, _, cx| {
+                    term::shared(cx).update(cx, |terms, cx| {
+                        terms.set_group_collapsed(id, !collapsed, cx)
+                    })
+                }),
             )
             .item(
-                PopupMenuItem::new("グループを解除")
+                PopupMenuItem::new(say!("グループを解除"))
                     .icon(app_icon("ungroup"))
                     .on_click(move |_, _, cx| {
                         term::shared(cx).update(cx, |terms, cx| terms.ungroup(id, cx))
                     }),
             )
             .item(
-                PopupMenuItem::new("グループを閉じる")
+                PopupMenuItem::new(say!("グループを閉じる"))
                     .icon(app_icon("x"))
                     .on_click(move |_, _, cx| {
                         term::shared(cx).update(cx, |terms, cx| terms.close_group(id, cx))
@@ -8435,7 +8490,7 @@ impl AiPane {
         }
         if let Ok(bot) = self.session.read(cx).current_bot(cx) {
             let asking = match self.session.read(cx).thread {
-                Some(_) => SharedString::from("スレッドで聞く"),
+                Some(_) => SharedString::from(say!("スレッドで聞く")),
                 None => ask_placeholder(&bot.name),
             };
             if asking != self.asking {
@@ -8459,7 +8514,9 @@ impl AiPane {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child("ロックされています。ほかのウィンドウで解除してください。"),
+                        .child(say!(
+                            "ロックされています。ほかのウィンドウで解除してください。"
+                        )),
                 )
                 .child(crate::browser::frame_end(true, window, cx))
                 .into_any_element();
@@ -8625,7 +8682,7 @@ impl AiPane {
                         d.items_center().justify_center().child(
                             button("pane-term-here")
                                 .on_click(cx.listener(|this, _, _, cx| this.claim_shell(cx)))
-                                .label("ターミナル")
+                                .label(say!("ターミナル"))
                                 .icon(app_icon("square-terminal")),
                         )
                     })

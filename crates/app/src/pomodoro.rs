@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -26,8 +27,8 @@ actions!(pomodoro, [OpenPomodoro, TogglePomodoro, ClosePomodoroPage]);
 
 pub fn help() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("Space", "開始 / 一時停止"),
-        ("Esc", "タイマーの画面に戻る"),
+        ("Space", say!("開始 / 一時停止")),
+        ("Esc", say!("タイマーの画面に戻る")),
     ]
 }
 
@@ -83,7 +84,7 @@ pub fn init(cx: &mut App) {
             Timer::default(),
             Settings::default(),
             Face::default(),
-            Some(format!("ポモドーロの設定を読めませんでした: {e}").into()),
+            Some(say!("ポモドーロの設定を読めませんでした: {e}", e).into()),
         ),
     };
     let entity = cx.new(|cx| {
@@ -126,7 +127,7 @@ pub fn show(cx: &mut App) {
     cx.defer(|cx| {
         if let Err(e) = open(cx) {
             shared(cx).update(cx, |this, cx| {
-                this.fail(format!("ポモドーロのウィンドウを開けませんでした: {e}"), cx)
+                this.fail(say!("ポモドーロのウィンドウを開けませんでした: {e}", e), cx)
             });
         }
     });
@@ -149,7 +150,7 @@ pub fn reopen(cx: &mut App) {
     if clock::was_open(OPEN_KEY, cx) {
         if let Err(e) = open(cx) {
             shared(cx).update(cx, |this, cx| {
-                this.fail(format!("ポモドーロのウィンドウを開けませんでした: {e}"), cx)
+                this.fail(say!("ポモドーロのウィンドウを開けませんでした: {e}", e), cx)
             });
         }
     }
@@ -211,7 +212,7 @@ impl Pomodoro {
                 self.face = face;
                 self.apply(timer, settings, today, now, cx)
             }
-            Err(e) => self.fail(format!("ポモドーロのタイマーを読めませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("ポモドーロのタイマーを読めませんでした: {e}", e), cx),
         }
     }
 
@@ -251,7 +252,7 @@ impl Pomodoro {
         });
         match result {
             Ok(_) => self.refresh(cx),
-            Err(e) => self.fail(format!("ポモドーロを操作できませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("ポモドーロを操作できませんでした: {e}", e), cx),
         }
     }
 
@@ -272,7 +273,7 @@ impl Pomodoro {
         });
         match result {
             Ok(_) => self.refresh(cx),
-            Err(e) => self.fail(format!("ポモドーロの設定を変えられませんでした: {e}"), cx),
+            Err(e) => self.fail(say!("ポモドーロの設定を変えられませんでした: {e}", e), cx),
         }
     }
 
@@ -288,9 +289,10 @@ impl Pomodoro {
                 cx.notify();
             }
             Err(e) => self.fail(
-                format!(
-                    "表示テーマを「{}」に変えられませんでした: {e}",
-                    face.label()
+                say!(
+                    "表示テーマを「{face}」に変えられませんでした: {e}",
+                    face = face.label(),
+                    e
                 ),
                 cx,
             ),
@@ -312,7 +314,11 @@ impl Pomodoro {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => crate::now_playing::shared(cx).update(cx, |m, cx| m.read_soon(cx)),
                 Err(e) => this.fail(
-                    format!("音楽を「{}」にできませんでした: {e}", command.label()),
+                    say!(
+                        "音楽を「{command}」にできませんでした: {e}",
+                        command = command.label(),
+                        e
+                    ),
                     cx,
                 ),
             });
@@ -338,15 +344,20 @@ pub fn open(cx: &mut App) -> Result<AnyWindowHandle> {
             return Ok(handle);
         }
     }
-    let options =
-        clock::window_options("ポモドーロ", WINDOW_KEY, SIZE, size(px(260.), px(320.)), cx);
+    let options = clock::window_options(
+        say!("ポモドーロ"),
+        WINDOW_KEY,
+        SIZE,
+        size(px(260.), px(320.)),
+        cx,
+    );
     let (handle, _) = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| PomodoroView::new(window, cx))
     })?;
     shared(cx).update(cx, |this, _| this.window = Some(handle));
     crate::on_top::opened(handle, crate::on_top::Kind::Pomodoro, None, cx);
     crate::profile_icon::opened(handle, cx);
-    crate::app_look::titled_window(handle, Some("ポモドーロ"), cx);
+    crate::app_look::titled_window(handle, Some(say!("ポモドーロ")), cx);
     clock::mark_open(OPEN_KEY, cx)?;
     Ok(handle)
 }
@@ -374,7 +385,7 @@ pub struct PomodoroView {
 impl PomodoroView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let pomodoro = shared(cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("タスクを検索"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(say!("タスクを検索")));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let music = crate::now_playing::shared(cx);
@@ -414,7 +425,7 @@ impl PomodoroView {
                     if let Err(e) = clock::remember_closed(WINDOW_KEY, OPEN_KEY, bounds, cx) {
                         shared(cx).update(cx, |this, cx| {
                             this.fail(
-                                format!("ポモドーロのウィンドウの位置を保存できませんでした: {e}"),
+                                say!("ポモドーロのウィンドウの位置を保存できませんでした: {e}", e),
                                 cx,
                             )
                         });
@@ -466,7 +477,7 @@ impl PomodoroView {
                 self.found = tasks;
             }
             Err(e) => self.pomodoro.update(cx, |this, cx| {
-                this.fail(format!("タスクの一覧を読めませんでした: {e}"), cx)
+                this.fail(say!("タスクの一覧を読めませんでした: {e}", e), cx)
             }),
         }
         cx.notify();
@@ -487,9 +498,9 @@ impl PomodoroView {
 
     fn render_bar(&self, unlocked: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let (back, title) = match self.page {
-            Page::Timer => (false, "ポモドーロ"),
-            Page::Tasks => (true, "タスクを選ぶ"),
-            Page::Settings => (true, "ポモドーロの設定"),
+            Page::Timer => (false, say!("ポモドーロ")),
+            Page::Tasks => (true, say!("タスクを選ぶ")),
+            Page::Settings => (true, say!("ポモドーロの設定")),
         };
         let left = if back {
             clock::back_button("pomodoro-back", cx, |this, window, cx| {
@@ -512,7 +523,7 @@ impl PomodoroView {
                 feel::gloss(
                     button("pomodoro-settings")
                         .icon(app_icon("settings"))
-                        .tooltip("設定")
+                        .tooltip(say!("設定"))
                         .tooltip_placement(Placement::Left)
                         .ghost()
                         .xsmall()
@@ -556,16 +567,16 @@ impl PomodoroView {
                     .when(i >= done, |d| d.border_1().border_color(theme.border))
             }))
             .tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(format!(
-                    "今日 {} 回・{}",
-                    today.0,
-                    pomodoro::duration_label(today.1)
+                gpui_kit::component::tooltip::Tooltip::new(say!(
+                    "今日 {n} 回・{length}",
+                    n = today.0,
+                    length = pomodoro::duration_label(today.1)
                 ))
                 .build(window, cx)
             })
             .test_support();
         let label = match timer.run() {
-            Run::Paused => format!("{}（一時停止中）", timer.phase.label()),
+            Run::Paused => say!("{phase}（一時停止中）", phase = timer.phase.label()),
             _ => timer.phase.label().to_owned(),
         };
         let clock_label = pomodoro::clock_label(timer.remaining_ms(now));
@@ -676,9 +687,9 @@ impl PomodoroView {
             .icon(app_icon("list-todo"))
             .label(match (&task_title, unlocked) {
                 (Some(title), true) => title.clone(),
-                _ => "タスクなし".to_owned(),
+                _ => say!("タスクなし").to_owned(),
             })
-            .tooltip("タスクを選ぶ")
+            .tooltip(say!("タスクを選ぶ"))
             .ghost()
             .small()
             .disabled(!unlocked)
@@ -692,7 +703,7 @@ impl PomodoroView {
                 .items_center()
                 .child(feel::gloss_when(
                     !fresh,
-                    tool("pomodoro-stop", "square", "停止")
+                    tool("pomodoro-stop", "square", say!("停止"))
                         .disabled(fresh)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.pomodoro.update(cx, |p, cx| p.act(Op::Stop, cx))
@@ -701,11 +712,15 @@ impl PomodoroView {
                 .child(feel::gloss_round(
                     button("pomodoro-toggle")
                         .icon(app_icon(if running { "pause" } else { "play" }))
-                        .accessibility_label(if running { "一時停止" } else { "開始" })
-                        .tooltip(if running {
-                            "一時停止（Space）"
+                        .accessibility_label(if running {
+                            say!("一時停止")
                         } else {
-                            "開始（Space）"
+                            say!("開始")
+                        })
+                        .tooltip(if running {
+                            say!("一時停止（Space）")
+                        } else {
+                            say!("開始（Space）")
                         })
                         .large()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -713,7 +728,7 @@ impl PomodoroView {
                         })),
                 ))
                 .child(feel::gloss(
-                    tool("pomodoro-skip", "skip-forward", "次の段へ").on_click(cx.listener(
+                    tool("pomodoro-skip", "skip-forward", say!("次の段へ")).on_click(cx.listener(
                         |this, _, _, cx| this.pomodoro.update(cx, |p, cx| p.act(Op::Skip, cx)),
                     )),
                 ));
@@ -756,21 +771,26 @@ impl PomodoroView {
                 .xsmall()
         };
         let toggle = match &track {
-            Some(t) if t.playing => ("pause", "再生中の音楽を一時停止"),
-            Some(_) => ("play", "再生中の音楽を再生"),
-            None => ("music", "再生中の音楽を再生 / 一時停止"),
+            Some(t) if t.playing => ("pause", say!("再生中の音楽を一時停止")),
+            Some(_) => ("play", say!("再生中の音楽を再生")),
+            None => ("music", say!("再生中の音楽を再生 / 一時停止")),
         };
         let buttons = row()
             .flex_none()
             .gap_1()
             .text_color(theme.muted_foreground)
-            .child(tool("media-previous", "skip-back", "前の曲").on_click(send(Command::Previous)))
+            .child(
+                tool("media-previous", "skip-back", say!("前の曲"))
+                    .on_click(send(Command::Previous)),
+            )
             .child(
                 tool("media-toggle", toggle.0, toggle.1)
                     .accessibility_label(toggle.1)
                     .on_click(send(Command::Toggle)),
             )
-            .child(tool("media-next", "skip-forward", "次の曲").on_click(send(Command::Next)));
+            .child(
+                tool("media-next", "skip-forward", say!("次の曲")).on_click(send(Command::Next)),
+            );
         let Some(track) = track else {
             return col()
                 .items_center()
@@ -872,7 +892,7 @@ impl PomodoroView {
         let mut list = col().id("pomodoro-tasks").gap_0p5().child(
             entry(
                 "pomodoro-no-task".into(),
-                "タスクなし".into(),
+                say!("タスクなし").into(),
                 current.is_none(),
                 true,
             )
@@ -902,7 +922,7 @@ impl PomodoroView {
             .child(
                 Input::new(&self.search)
                     .id("pomodoro-search")
-                    .aria_label("タスクを検索")
+                    .aria_label(say!("タスクを検索"))
                     .small(),
             )
             .child(
@@ -930,15 +950,16 @@ impl PomodoroView {
         let stepper = |id: &'static str,
                        value: u32,
                        unit: &'static str,
+                       jump: u32,
                        min: u32,
                        max: u32,
                        set: fn(&mut Settings, u32),
                        cx: &mut Context<Self>| {
             let step = |value: u32, up: bool| -> u32 {
-                let by = if unit == "回" || value < 5 || (value == 5 && !up) {
+                let by = if value < jump || (value == jump && !up) {
                     1
                 } else {
-                    5
+                    jump
                 };
                 if up {
                     (value + by).min(max)
@@ -953,7 +974,7 @@ impl PomodoroView {
                 .child(
                     button(SharedString::from(format!("{id}-down")))
                         .icon(app_icon("minus"))
-                        .tooltip("減らす")
+                        .tooltip(say!("減らす"))
                         .ghost()
                         .xsmall()
                         .disabled(value <= min)
@@ -973,7 +994,7 @@ impl PomodoroView {
                 .child(
                     button(SharedString::from(format!("{id}-up")))
                         .icon(app_icon("plus"))
-                        .tooltip("増やす")
+                        .tooltip(say!("増やす"))
                         .ghost()
                         .xsmall()
                         .disabled(value >= max)
@@ -994,44 +1015,48 @@ impl PomodoroView {
         let mut list = col()
             .id("pomodoro-settings-list")
             .gap_2()
-            .child(line("作業").child(stepper(
+            .child(line(say!("作業")).child(stepper(
                 "pomodoro-work",
                 settings.work,
-                "分",
+                say!("分"),
+                5,
                 min,
                 max,
                 |s, v| s.work = v,
                 cx,
             )))
-            .child(line("休憩").child(stepper(
+            .child(line(say!("休憩")).child(stepper(
                 "pomodoro-short",
                 settings.short_break,
-                "分",
+                say!("分"),
+                5,
                 min,
                 max,
                 |s, v| s.short_break = v,
                 cx,
             )))
-            .child(line("長い休憩").child(stepper(
+            .child(line(say!("長い休憩")).child(stepper(
                 "pomodoro-long",
                 settings.long_break,
-                "分",
+                say!("分"),
+                5,
                 min,
                 max,
                 |s, v| s.long_break = v,
                 cx,
             )))
-            .child(line("長い休憩までの回数").child(stepper(
+            .child(line(say!("長い休憩までの回数")).child(stepper(
                 "pomodoro-rounds-count",
                 settings.rounds,
-                "回",
+                say!("回"),
+                1,
                 pomodoro::MIN_ROUNDS,
                 pomodoro::MAX_ROUNDS,
                 |s, v| s.rounds = v,
                 cx,
             )))
             .child(
-                line("休憩を自動で始める").child(
+                line(say!("休憩を自動で始める")).child(
                     Switch::new("pomodoro-auto-break")
                         .checked(settings.auto_break)
                         .on_click(cx.listener(|this, on: &bool, _, cx| {
@@ -1043,14 +1068,14 @@ impl PomodoroView {
         if malakt_media::supported() {
             list = list
                 .child(div().h(gpui_kit::px(1.)).bg(theme.border))
-                .child(line("作業を始めたときの音楽"))
+                .child(line(say!("作業を始めたときの音楽")))
                 .child(media_row(
                     "pomodoro-work-media",
                     settings.work_media,
                     |s, m| s.work_media = m,
                     cx,
                 ))
-                .child(line("休憩を始めたときの音楽"))
+                .child(line(say!("休憩を始めたときの音楽")))
                 .child(media_row(
                     "pomodoro-break-media",
                     settings.break_media,

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -196,7 +197,7 @@ pub(crate) fn toolbar_button(bubble: &Entity<DownloadsBubble>, cx: &App) -> Opti
                     .icon(app_icon("download"))
                     .ghost()
                     .small()
-                    .tooltip("ダウンロード")
+                    .tooltip(say!("ダウンロード"))
                     .tooltip_placement(Placement::Top)
                     .on_click(move |_, window, cx| {
                         bubble.update(cx, |bubble, cx| bubble.toggle(window, cx))
@@ -335,7 +336,7 @@ fn list(press: &Press, cx: &mut App) -> Div {
                                 round_icon(
                                     ("download-reveal", ix),
                                     "folder-open",
-                                    "フォルダで表示",
+                                    say!("フォルダで表示"),
                                     move |_, _, cx| downloads.update(cx, |d, cx| d.reveal(id, cx)),
                                     cx,
                                 )
@@ -352,7 +353,7 @@ fn list(press: &Press, cx: &mut App) -> Div {
                             .child(
                                 remove_x(
                                     ("download-remove", ix),
-                                    "一覧から削除",
+                                    say!("一覧から削除"),
                                     move |_, _, cx| downloads.update(cx, |d, cx| d.remove(id, cx)),
                                     cx,
                                 )
@@ -382,13 +383,13 @@ fn list(press: &Press, cx: &mut App) -> Div {
                     );
                     let url = url.clone();
                     menu.item(
-                        PopupMenuItem::new("フォルダで表示")
+                        PopupMenuItem::new(say!("フォルダで表示"))
                             .icon(app_icon("folder-open"))
                             .disabled(!open)
                             .on_click(move |_, _, cx| reveal.update(cx, |d, cx| d.reveal(id, cx))),
                     )
                     .item(
-                        PopupMenuItem::new("開く")
+                        PopupMenuItem::new(say!("開く"))
                             .icon(app_icon("external-link"))
                             .disabled(!open)
                             .on_click(move |_, _, cx| {
@@ -396,7 +397,7 @@ fn list(press: &Press, cx: &mut App) -> Div {
                             }),
                     )
                     .item(
-                        PopupMenuItem::new("リンクをコピー")
+                        PopupMenuItem::new(say!("リンクをコピー"))
                             .icon(app_icon("link"))
                             .disabled(!crate::browser::is_web(&url))
                             .on_click(move |_, _, cx| {
@@ -405,7 +406,7 @@ fn list(press: &Press, cx: &mut App) -> Div {
                     )
                     .separator()
                     .item(
-                        PopupMenuItem::new("一覧から削除")
+                        PopupMenuItem::new(say!("一覧から削除"))
                             .icon(app_icon("x"))
                             .disabled(running)
                             .on_click(move |_, _, cx| remover.update(cx, |d, cx| d.remove(id, cx))),
@@ -432,7 +433,7 @@ fn list(press: &Press, cx: &mut App) -> Div {
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("ダウンロードはまだありません。"),
+                    .child(say!("ダウンロードはまだありません。")),
             )
         })
         .child(
@@ -453,7 +454,7 @@ fn list(press: &Press, cx: &mut App) -> Div {
                         .icon(app_icon("folder-open"))
                         .ghost()
                         .small()
-                        .tooltip("ダウンロードのフォルダを開く")
+                        .tooltip(say!("ダウンロードのフォルダを開く"))
                         .on_click(|_, _, cx| cx.open_with_system(&crate::downloads::root_dir(cx))),
                 ))
                 .when(any_done, |d| {
@@ -463,7 +464,7 @@ fn list(press: &Press, cx: &mut App) -> Div {
                             .icon(app_icon("list-x"))
                             .ghost()
                             .small()
-                            .tooltip("一覧を消去")
+                            .tooltip(say!("一覧を消去"))
                             .on_click(move |_, _, cx| downloads.update(cx, |d, cx| d.clear(cx))),
                     ))
                 }),
@@ -504,11 +505,11 @@ impl Render for DownloadsBubble {
             .child(self.follow_press(cx))
             .child(
                 row()
-                    .child(div().flex_1().text_base().child("ダウンロード"))
+                    .child(div().flex_1().text_base().child(say!("ダウンロード")))
                     .child(feel::gloss(
                         button("downloads-settings")
                             .icon(app_icon("settings"))
-                            .tooltip("ダウンロードの設定")
+                            .tooltip(say!("ダウンロードの設定"))
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -523,7 +524,7 @@ impl Render for DownloadsBubble {
                     .child(feel::gloss(
                         button("downloads-close")
                             .icon(app_icon("x"))
-                            .tooltip("閉じる（Esc）")
+                            .tooltip(say!("閉じる（Esc）"))
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use gpui_kit::base::TestSupportExt;
@@ -63,7 +64,7 @@ impl MainView {
             }
             Err(error) => {
                 self.error =
-                    Some(format!("アーティファクトの一覧を読めませんでした: {error}").into())
+                    Some(say!("アーティファクトの一覧を読めませんでした: {error}", error).into())
             }
         }
     }
@@ -96,7 +97,7 @@ impl MainView {
             .read(cx)
             .store
             .artifact(id)
-            .map_err(|e| format!("アーティファクトを読めませんでした: {e}"))?;
+            .map_err(|e| say!("アーティファクトを読めませんでした: {e}", e))?;
         self.show_artifact_edit(artifact, window, cx);
         let body = self.inputs.artifact_body.clone();
         body.update(cx, |s, cx| s.focus(window, cx));
@@ -154,9 +155,9 @@ impl MainView {
             Ok(now) => now,
             Err(malakt_core::Error::NotFound(_)) => {
                 self.error = Some(
-                    format!(
-                        "アーティファクト「{}」は、ほかの場所で削除されました",
-                        opened.title
+                    say!(
+                        "アーティファクト「{title}」は、ほかの場所で削除されました",
+                        title = opened.title
                     )
                     .into(),
                 );
@@ -164,7 +165,8 @@ impl MainView {
                 return false;
             }
             Err(error) => {
-                self.error = Some(format!("アーティファクトを読めませんでした: {error}").into());
+                self.error =
+                    Some(say!("アーティファクトを読めませんでした: {error}", error).into());
                 cx.notify();
                 return false;
             }
@@ -173,29 +175,25 @@ impl MainView {
         let mut clashed = Vec::new();
         if !title.is_empty() && title != opened.title {
             if now.title != opened.title {
-                clashed.push("題名");
+                clashed.push(say!("題名"));
             }
             patch.title = Some(title);
         }
         if edit.kind != opened.kind {
             if now.kind != opened.kind {
-                clashed.push("種類");
+                clashed.push(say!("種類"));
             }
             patch.kind = Some(edit.kind);
         }
         if body != opened.body {
             if now.body != opened.body {
-                clashed.push("中身");
+                clashed.push(say!("中身"));
             }
             patch.body = Some(body);
         }
         if !clashed.is_empty() {
             self.error = Some(
-                format!(
-                    "アーティファクト「{}」の{}が、この画面を開いている間にほかの場所で書き換えられました。「読み直す」で今の中身にできます",
-                    now.title,
-                    clashed.join("・")
-                )
+                say!("アーティファクト「{title}」の{parts}が、この画面を開いている間にほかの場所で書き換えられました。「読み直す」で今の中身にできます", title = now.title, parts = clashed.join(say!("・")))
                 .into(),
             );
             cx.notify();
@@ -322,7 +320,7 @@ impl MainView {
             .icon(app_icon("plus"))
             .ghost()
             .small()
-            .tooltip("アーティファクトを作る")
+            .tooltip(say!("アーティファクトを作る"))
             .pop_menu(move |mut menu, _, _| {
                 for kind in Kind::ALL {
                     let view = view.clone();
@@ -351,7 +349,7 @@ impl MainView {
                     div()
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child("アーティファクトはまだありません。"),
+                        .child(say!("アーティファクトはまだありません。")),
                 )
             })
             .child(
@@ -434,7 +432,7 @@ impl MainView {
                             .icon(app_icon("pencil"))
                             .ghost()
                             .xsmall()
-                            .tooltip("編集")
+                            .tooltip(say!("編集"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 if let Err(error) = this.edit_artifact(&edit, window, cx) {
@@ -448,7 +446,7 @@ impl MainView {
                             .icon(app_icon(crate::artifact_save::ICON))
                             .ghost()
                             .xsmall()
-                            .tooltip(crate::artifact_save::LABEL)
+                            .tooltip(crate::artifact_save::label())
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.download_listed_artifact(&save, window, cx)
@@ -459,7 +457,7 @@ impl MainView {
                             .icon(app_icon("trash"))
                             .ghost()
                             .xsmall()
-                            .tooltip("削除")
+                            .tooltip(say!("削除"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.delete_listed_artifact(&delete, cx)
@@ -502,7 +500,7 @@ impl MainView {
                         div().flex_1().min_w(px(200.)).child(
                             Input::new(&self.inputs.artifact_title)
                                 .id("artifact-title")
-                                .aria_label("題名"),
+                                .aria_label(say!("題名")),
                         ),
                     )
                     .child(kinds),
@@ -530,8 +528,8 @@ impl MainView {
                     .child(feel::gloss(
                         button("artifact-open")
                             .icon(app_icon("external-link"))
-                            .when(narrow, |b| b.tooltip("保存して開く"))
-                            .when(!narrow, |b| b.label("保存して開く"))
+                            .when(narrow, |b| b.tooltip(say!("保存して開く")))
+                            .when(!narrow, |b| b.label(say!("保存して開く")))
                             .ghost()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.save_artifact(cx) {
@@ -543,7 +541,7 @@ impl MainView {
                         button("artifact-download")
                             .icon(app_icon(crate::artifact_save::ICON))
                             .ghost()
-                            .tooltip(crate::artifact_save::LABEL)
+                            .tooltip(crate::artifact_save::label())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.download_edited_artifact(window, cx)
                             })),
@@ -552,7 +550,7 @@ impl MainView {
                     .when(self.error.is_some(), |d| {
                         d.child(feel::gloss(
                             button("artifact-reload")
-                                .label("読み直す")
+                                .label(say!("読み直す"))
                                 .ghost()
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.reload_artifact_edit(window, cx)
@@ -561,13 +559,13 @@ impl MainView {
                     })
                     .child(feel::gloss(
                         button("artifact-cancel")
-                            .label("キャンセル")
+                            .label(say!("キャンセル"))
                             .ghost()
                             .on_click(cx.listener(|this, _, _, cx| this.close_artifact_edit(cx))),
                     ))
                     .child(feel::gloss(
                         button("artifact-save")
-                            .label("保存")
+                            .label(say!("保存"))
                             .primary()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.save_artifact(cx);
@@ -590,22 +588,24 @@ fn row_menu(menu: PopupMenu, view: &WeakEntity<MainView>, id: &str) -> PopupMenu
                 }
             })
     };
-    menu.item(item("開く", "external-link", |this, id, window, cx| {
-        this.open_listed_artifact(id, window, cx)
-    }))
-    .item(item("編集", "pencil", |this, id, window, cx| {
+    menu.item(item(
+        say!("開く"),
+        "external-link",
+        |this, id, window, cx| this.open_listed_artifact(id, window, cx),
+    ))
+    .item(item(say!("編集"), "pencil", |this, id, window, cx| {
         if let Err(error) = this.edit_artifact(id, window, cx) {
             this.error = Some(error.into());
             cx.notify();
         }
     }))
     .item(item(
-        crate::artifact_save::LABEL,
+        crate::artifact_save::label(),
         crate::artifact_save::ICON,
         |this, id, window, cx| this.download_listed_artifact(id, window, cx),
     ))
     .separator()
-    .item(item("削除", "trash", |this, id, _, cx| {
+    .item(item(say!("削除"), "trash", |this, id, _, cx| {
         this.delete_listed_artifact(id, cx)
     }))
 }

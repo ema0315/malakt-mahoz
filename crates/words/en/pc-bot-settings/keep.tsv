@@ -1,0 +1,21 @@
+crates/app/src/ai_tools.rs	画面のツールの結果を、アプリに返せませんでした
+crates/app/src/ai_tools.rs	OS の認証が出ています。通ると有効になります
+crates/app/src/ai_tools.rs	OS の認証が出ています。通ると無効になります
+crates/app/src/ai_tools.rs	ここより前の {point} 件のやり取りを、話題ごとの見出しと番号だけにしました。次の送信から使います。元の全文はコンテキストプールにあります。
+crates/app/src/mcp.rs	malakt-mahoz はロックされています。アプリを開いて、ロックを解除してください。
+crates/app/src/mcp.rs	malakt-mahoz にはアクセスキーが必要です。アプリの設定の「アクセスキー」でキーを発行して、環境変数 MALAKT_MAHOZ_KEY（HTTP では Authorization: Bearer）で渡してください。
+crates/app/src/mcp.rs	アクセスキーが違うか、失効しています。アプリの設定の「アクセスキー」でキーを発行し直してください。
+crates/app/src/mcp.rs	タスク管理アプリ malakt-mahoz のタスク、ワークスペース、担当者、コメントを読み書きします。ID は list_workspaces、list_people、list_tasks で調べてから使ってください。日付は YYYY-MM-DD、時刻つきなら YYYY-MM-DD HH:MM で渡します。変更は undo で 1 つずつ元に戻せます（このサーバーが動いている間）。ユーザーが決めたスキルは list_ai_skills で一覧できます。enabled が true のスキルが description に合う作業では、ids を渡して中身を読み、従ってください。ワークスペースのスキルは、そのワークスペースとサブワークスペースのタスクを扱うときに従ってください。
+crates/app/src/mcp.rs	元に戻せないので、実行の前にユーザーに確認が出る。
+crates/app/src/mcp.rs	undo で元に戻せる。
+crates/app/src/mcp.rs	MCP サーバーの番号を {} に書けませんでした: {error}
+crates/app/src/mcp.rs	直前に開いた
+crates/app/src/mcp_http.rs	MCP の HTTP を止めた答えが、アプリから届きませんでした
+crates/app/src/mcp_http.rs	MCP の HTTP を開いたことを、ほかのウィンドウに知らせられませんでした
+crates/app/src/mcp_http.rs	MCP の HTTP を止めたことを、ほかのウィンドウに知らせられませんでした
+crates/app/src/mcp_http.rs	MCP の HTTP の操作の答えを、頼んだウィンドウに返せませんでした
+crates/app/src/mcp_http.rs	MCP の HTTP の操作の答えを、待っている画面に渡せませんでした
+crates/app/src/mcp_http.rs	MCP の HTTP の操作の答えを読めませんでした: {error}
+crates/app/src/mcp_http.rs	MCP の HTTP の操作の答えがありません
+crates/app/src/mcp_keys.rs	アクセスキーを読めませんでした: {error}
+crates/app/src/mcp_keys.rs	キーなしの接続の決まりを読めませんでした: {error}

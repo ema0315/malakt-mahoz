@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use gpui_kit::base::TestSupportExt;
@@ -134,7 +135,10 @@ fn retitle_all(cx: &mut App) {
             None => main_title(cx),
         };
         if let Err(error) = handle.update(cx, |_, window, _| window.set_window_title(&title)) {
-            eprintln!("ウィンドウの名前を変えられませんでした: {error}");
+            eprintln!(
+                "{}",
+                say!("ウィンドウの名前を変えられませんでした: {error}", error)
+            );
         }
     }
 }
@@ -169,7 +173,10 @@ fn install(look: AppLook, cx: &mut App) {
 fn follow(cx: &mut App) {
     match AppLook::read(&crate::db::shared(cx).read(cx).store) {
         Ok(look) => install(look, cx),
-        Err(error) => eprintln!("アプリ名とアイコンを読めませんでした: {error}"),
+        Err(error) => eprintln!(
+            "{}",
+            say!("アプリ名とアイコンを読めませんでした: {error}", error)
+        ),
     }
 }
 
@@ -185,16 +192,18 @@ pub fn set_name(name: Option<&str>, cx: &mut App) -> Result<(), String> {
 pub fn set_icon(icon: Option<&str>, color: Option<&str>, cx: &mut App) -> Result<(), String> {
     if let Some(icon) = icon {
         if !is_choosable(icon) {
-            return Err(format!(
-                "アイコン「{icon}」はありません。find_icons で探してください"
+            return Err(say!(
+                "アイコン「{icon}」はありません。find_icons で探してください",
+                icon
             ));
         }
     }
     if let Some(color) = color {
         if !malakt_core::WORKSPACE_COLORS.contains(&color) {
-            return Err(format!(
-                "色「{color}」はありません。{} から選んでください",
-                malakt_core::WORKSPACE_COLORS.join(" / ")
+            return Err(say!(
+                "色「{color}」はありません。{colors} から選んでください",
+                color,
+                colors = malakt_core::WORKSPACE_COLORS.join(" / ")
             ));
         }
     }
@@ -202,8 +211,9 @@ pub fn set_icon(icon: Option<&str>, color: Option<&str>, cx: &mut App) -> Result
     save(cx, |store| {
         if let Some(icon) = icon.filter(|icon| malakt_core::icon::is_custom(icon)) {
             if store.custom_icon(icon)?.is_none() {
-                return Err(malakt_core::Error::Invalid(format!(
-                    "アイコンの画像 {icon} がありません"
+                return Err(malakt_core::Error::Invalid(say!(
+                    "アイコンの画像 {icon} がありません",
+                    icon
                 )));
             }
         }

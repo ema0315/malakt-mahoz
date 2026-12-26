@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -128,7 +129,7 @@ impl RemoteEngine {
         }) {
             Ok(())
         } else {
-            Err("ページを開いているウィンドウが閉じられました".to_owned())
+            Err(say!("ページを開いているウィンドウが閉じられました").to_owned())
         }
     }
 }
@@ -199,7 +200,7 @@ impl Engine for RemoteEngine {
         self.send(Op::ClearData)
     }
     fn snapshot(&self, _done: Shot) -> Result<(), String> {
-        Err("このページは別のウィンドウで開いています".to_owned())
+        Err(say!("このページは別のウィンドウで開いています").to_owned())
     }
     fn zoom(&self, factor: f64) -> Result<(), String> {
         self.send(Op::Zoom { factor })
