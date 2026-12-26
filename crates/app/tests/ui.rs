@@ -10538,6 +10538,7 @@ fn a_plugin_from_a_url_is_warned_about_kept_off_and_renewed_by_the_button(cx: &m
     use malakt_mahoz::plugin_net::Net;
     use malakt_mahoz::plugins;
     use malakt_mahoz::state::{CustomizeSection, SubModal};
+    use malakt_mahoz::theme::{self, Choice};
     start(cx);
     let root = tempfile::tempdir().unwrap();
     let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
@@ -10583,6 +10584,12 @@ fn a_plugin_from_a_url_is_warned_about_kept_off_and_renewed_by_the_button(cx: &m
 
     ask(cx);
     assert!(found(cx, window, "plugin-warning"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("plugin-warning {choice:?}"));
+    }
     assert!(found(cx, window, "plugin-source"));
     assert!(found(cx, window, "plugin-revision"));
     assert!(found(cx, window, ("plugin-permission", 0usize)));
@@ -10619,6 +10626,20 @@ fn a_plugin_from_a_url_is_warned_about_kept_off_and_renewed_by_the_button(cx: &m
     assert!(!found(cx, window, ("plugin-permission-added", 0usize)));
     assert!(found(cx, window, ("plugin-permission-added", 1usize)));
     assert_eq!(now(cx), Some(("1".to_owned(), plugins::State::On)));
+    let file = root.path().join("q7xk2mvp/plugin.toml");
+    let elsewhere = toml("3", "\"read\"");
+    std::fs::write(&file, &elsewhere).unwrap();
+    click(cx, window, "plugin-keep");
+    assert_eq!(sub(cx), Some(SubModal::KeepPlugin));
+    cx.update(|cx| {
+        let error = view.read(cx).error.clone();
+        assert_eq!(error.as_deref(), Some(malakt_plugins::shelf::MOVED_ON));
+    });
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), elsewhere);
+    click(cx, window, "plugin-keep-cancel");
+    std::fs::write(&file, toml("1", "\"read\"")).unwrap();
+    click(cx, window, ("plugin-update", 0usize));
+    cx.run_until_parked();
     click(cx, window, "plugin-keep");
     assert_eq!(now(cx), Some(("2".to_owned(), plugins::State::On)));
 }
