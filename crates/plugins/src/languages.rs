@@ -57,18 +57,13 @@ fn offered(plugins: &Plugins) -> Vec<Tongue> {
     packs.flat_map(read).collect()
 }
 
-pub fn speak(store: &Store, plugins: &Plugins, locale: Option<&str>, open: bool) -> bool {
+pub fn speak(store: &Store, plugins: &Plugins, locale: Option<&str>) -> bool {
     let added = malakt_words::offer(offered(plugins));
-    malakt_core::settings::speak(store, locale, &added, open)
+    malakt_core::settings::speak(store, locale, &added)
 }
 
 pub fn speak_own(store: &Store, locale: Option<&str>) -> bool {
-    let open = malakt_words::ENGLISH_IS_OPEN;
-    let plugins = match open {
-        true => crate::shelf::load(store),
-        false => Plugins::default(),
-    };
-    speak(store, &plugins, locale, open)
+    speak(store, &crate::shelf::load(store), locale)
 }
 
 pub fn started(code: &str, name: &str) -> Result<[(&'static str, String); 2], String> {
@@ -143,7 +138,7 @@ mod tests {
         assert_eq!(manifest.languages[0].title, "Q7\"xk2mvp");
         let assets = Assets::from([(WORDS.to_owned(), table.as_bytes().into())]);
         let tongues = read(&manifest, &assets).unwrap();
-        let shown = choose(Some("pt-br"), None, &malakt_words::offer(tongues), true);
+        let shown = choose(Some("pt-br"), None, &malakt_words::offer(tongues));
         malakt_words::showing(shown, || assert_eq!(say!("一覧"), "List"));
         assert_eq!(shown.lang(), Lang::En);
         assert!(matches!(shown, Shown::Added(_)));

@@ -39,9 +39,6 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - name: 英語の画面でビルドする
-        if: inputs.english
-        run: echo "MALAKT_ENGLISH=1" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.11.1'
@@ -76,9 +73,6 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - name: 英語の画面でビルドする
-        if: inputs.english
-        run: echo "MALAKT_ENGLISH=1" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.11.1'
@@ -113,6 +107,7 @@ jobs:
             adb install -t target/mobile-android/build/outputs/apk/androidTest/debug/Malakt-debug-androidTest.apk
             adb shell pm grant app.malakt.mobile android.permission.READ_CALENDAR
             adb shell pm grant app.malakt.mobile android.permission.WRITE_CALENDAR
+            adb shell cmd locale set-app-locales app.malakt.mobile --locales ${{ inputs.english && 'en-US' || 'ja-JP' }}
             adb shell wm size 540x1170
             adb shell wm density 220
             adb shell wm size

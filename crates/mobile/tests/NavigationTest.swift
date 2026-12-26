@@ -640,6 +640,7 @@ private let turnLimit = 120
         let left = key
         m.layers.hush()
         m.sorting = false
+        if !Words.chosen.isEmpty { Words.choose("") }
         key = UUID().uuidString
         try await m.change(key, "k6cs3n")
         m.forgetProfile(left)

@@ -337,7 +337,7 @@ fn a_release_uses_the_phone_app_that_ci_built_while_it_is_kept() {
 }
 
 #[test]
-fn a_phone_app_built_in_english_is_not_released() {
+fn a_phone_app_tried_in_english_is_not_released() {
     let workflow = checked_out(script("../.github/workflows/ios.yml"));
     assert!(workflow.contains(
         "          name: ${{ inputs.english && 'ios-arm64-english' || 'ios-arm64-unsigned' }}\n"
@@ -417,9 +417,11 @@ fn the_phone_screens_run_in_english_only_when_asked_and_never_release() {
         let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
         let (jobs, release) = workflow.split_once("\n  release:\n").unwrap();
         assert!(jobs.contains("      english:\n"));
-        let asked = "        if: inputs.english\n        run: echo \"MALAKT_ENGLISH=1\"";
-        assert_eq!(jobs.matches(asked).count(), 2, "{name}");
-        assert_eq!(jobs.matches("MALAKT_ENGLISH").count(), 2, "{name}");
+        let asked = match name {
+            "ios.yml" => "        if: inputs.english\n        run: echo \"MALAKT_ENGLISH=1\"",
+            _ => "app.malakt.mobile --locales ${{ inputs.english && 'en-US' || 'ja-JP' }}\n",
+        };
+        assert_eq!(jobs.matches(asked).count(), 1, "{name}");
         assert!(release.contains("      - if: ${{ !inputs.english }}\n"));
     }
 }

@@ -9134,23 +9134,21 @@ impl MainView {
                 list(&[mark!("カード"), mark!("パネル")]),
             ),
         ]);
-        if malakt_words::open() {
-            all.push(Setting::new(
-                Section::Display,
-                SettingKey::Language,
-                say!("言語"),
-                None,
-                format!(
-                    "{} Language {}",
-                    list(&[mark!("言語"), mark!("システムに合わせる")]),
-                    malakt_words::languages()
-                        .into_iter()
-                        .map(|l| l.name)
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                ),
-            ));
-        }
+        all.push(Setting::new(
+            Section::Display,
+            SettingKey::Language,
+            say!("言語"),
+            None,
+            format!(
+                "{} Language {}",
+                list(&[mark!("言語"), mark!("システムに合わせる")]),
+                malakt_words::languages()
+                    .into_iter()
+                    .map(|l| l.name)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+        ));
         all.extend(crate::app_look_view::settings(list, cx));
         all.extend(crate::prefs_view::settings(list));
         for row_kind in crate::ai_settings::AiRow::ALL {

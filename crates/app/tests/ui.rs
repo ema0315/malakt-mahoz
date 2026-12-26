@@ -21521,7 +21521,9 @@ fn a_hint_that_is_replaced_later_is_told_in_the_shown_language(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn the_language_is_picked_in_settings_and_the_hints_follow(cx: &mut TestAppContext) {
-    use malakt_words::{within, Lang};
+    if ran_in_its_own_process() {
+        return;
+    }
     start(cx);
     let (window, view) = open(cx, win(1600., 900.));
     let hint = |cx: &mut TestAppContext| {
@@ -21531,32 +21533,24 @@ fn the_language_is_picked_in_settings_and_the_hints_follow(cx: &mut TestAppConte
         })
     };
     let saved = |cx: &mut TestAppContext| store(cx, |s| s.setting("language").unwrap());
-    within(Lang::Ja, || {
-        ui(cx, window, |window, cx| {
-            view.update(cx, |v, cx| v.open_appearance(window, cx))
-        });
-        ui(cx, window, |window, cx| {
-            view.update(cx, |v, cx| {
-                v.show_appearance_section(
-                    malakt_mahoz::state::CustomizeSection::Display,
-                    window,
-                    cx,
-                )
-            })
-        });
-        assert_eq!(saved(cx), None);
-        click(cx, window, ("language", 2usize));
-        assert_eq!(saved(cx).as_deref(), Some("en"));
-        click(cx, window, ("language", 1usize));
-        assert_eq!(saved(cx).as_deref(), Some("ja"));
-        click(cx, window, ("language", 0usize));
-        assert_eq!(saved(cx), None);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
-    assert_eq!(hint(cx), "設定を検索");
-    within(Lang::En, || {
-        ui(cx, window, |_, cx| malakt_mahoz::language::retell(cx));
-        assert_eq!(hint(cx), "Search settings");
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Display, window, cx)
+        })
     });
-    ui(cx, window, |_, cx| malakt_mahoz::language::retell(cx));
+    assert_eq!(saved(cx), None);
     assert_eq!(hint(cx), "設定を検索");
+    for (chip, code, told) in [
+        (2usize, Some("en"), "Search settings"),
+        (1, Some("ja"), "設定を検索"),
+        (2, Some("en"), "Search settings"),
+        (0, None, "設定を検索"),
+    ] {
+        click(cx, window, ("language", chip));
+        assert_eq!(saved(cx).as_deref(), code);
+        assert_eq!(hint(cx), told);
+    }
 }

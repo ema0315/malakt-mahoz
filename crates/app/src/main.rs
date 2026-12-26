@@ -6,6 +6,7 @@
 use malakt_words::say;
 
 fn main() {
+    malakt_words::follow_the_os();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let [mark, link] = args.as_slice() {
         if mark == malakt_ai::github::LINK_MARK {

@@ -18,14 +18,9 @@ pub const APP_ICON: &str = "app.icon";
 pub const WATCH_EVERY: &str = "ai.watch.minutes";
 pub const WATCH_ASK: &str = "ai.watch.instruction";
 
-pub fn speak(
-    store: &Store,
-    locale: Option<&str>,
-    added: &[&'static malakt_words::Tongue],
-    open: bool,
-) -> bool {
+pub fn speak(store: &Store, locale: Option<&str>, added: &[&'static malakt_words::Tongue]) -> bool {
     let saved = store.setting(LANGUAGE).ok().flatten();
-    malakt_words::show(malakt_words::choose(saved.as_deref(), locale, added, open))
+    malakt_words::show(malakt_words::choose(saved.as_deref(), locale, added))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

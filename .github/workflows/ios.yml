@@ -54,9 +54,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           clean: false
-      - name: 英語の画面でビルドする
-        if: inputs.english
-        run: echo "MALAKT_ENGLISH=1" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup
         with:
           phone: device
@@ -87,7 +84,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           clean: false
-      - name: 英語の画面でビルドする
+      - name: 英語の画面で動かす
         if: inputs.english
         run: echo "MALAKT_ENGLISH=1" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup
