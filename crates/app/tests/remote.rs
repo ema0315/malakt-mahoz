@@ -3365,6 +3365,20 @@ fn a_message_from_a_terminal_on_the_same_pc_is_answered_by_the_bot(cx: &mut Test
     assert!(said.lock().unwrap()[0].contains("吾輩は猫である"));
 }
 
+#[gpui_kit::test]
+fn a_phone_in_english_reads_the_settings_of_the_pc_in_english(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let _kept = start_with_bot(cx);
+    let mut here = Here::opened(cx);
+    let said = here
+        .ask(cx, json!({"do": "live", "lang": "en"}))
+        .to_string();
+    assert!(said.contains("Default ("), "{said}");
+    assert!(!said.contains("標準（"), "{said}");
+}
+
 fn start_waiting(cx: &mut TestAppContext) -> (tempfile::TempDir, tempfile::TempDir, String, Here) {
     let (store, bot, _) = start_with_bot(cx);
     let dir = tempfile::tempdir().unwrap();

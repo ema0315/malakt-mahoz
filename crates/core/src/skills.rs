@@ -19,7 +19,7 @@ macro_rules! direct_edit {
         "direct-edit"
     };
     (name) => {
-        "編集は表示の上で"
+        malakt_words::mark!("編集は表示の上で")
     };
     (body) => {
         "編集できるページや画面を作るときは、表示したままの見た目の上で、文字を直接書き換える形にする。原文（Markdown や HTML のソース）を横に並べてプレビューを書き換える形は、ユーザーがはっきり頼んだときだけ作る。「ダイレクト編集」「プレビュー編集」「その場で編集」は、表示の上で直接書き換えることを指す。"
@@ -38,7 +38,7 @@ pub struct Preset {
 pub const PRESETS: &[Preset] = &[Preset {
     key: direct_edit!(key),
     name: direct_edit!(name),
-    description: "編集できるページや画面を作るとき",
+    description: mark!("編集できるページや画面を作るとき"),
     body: direct_edit!(body),
 }];
 
@@ -321,6 +321,24 @@ impl AiSkill {
         match self.description.as_str() {
             "" => first_sentence(&self.body),
             written => written,
+        }
+    }
+
+    pub fn shown_name(&self) -> &str {
+        self.shown_of(&self.name, |preset| preset.name)
+    }
+
+    pub fn shown_description(&self) -> &str {
+        self.shown_of(&self.description, |preset| preset.description)
+    }
+
+    fn shown_of<'a>(&'a self, held: &'a str, given: fn(&Preset) -> &'static str) -> &'a str {
+        let untouched = PRESETS
+            .iter()
+            .any(|preset| self.preset.as_deref() == Some(preset.key) && held == given(preset));
+        match untouched {
+            true => tell(held),
+            false => held,
         }
     }
 
@@ -639,6 +657,28 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_skill_that_comes_with_the_app_is_named_in_the_shown_language_until_it_is_renamed() {
+        use malakt_words::{within, Lang};
+
+        let mut store = crate::Store::open_in_memory().unwrap();
+        let given = store.ai_skills(None).unwrap().remove(0);
+        within(Lang::En, || {
+            assert_eq!(given.shown_name(), "Edit in place");
+            assert_eq!(
+                given.shown_description(),
+                "When making editable pages or screens"
+            );
+        });
+        within(Lang::Ja, || assert_eq!(given.shown_name(), given.name));
+        let patch = super::SkillPatch {
+            name: Some("q7xk2mvp".to_owned()),
+            ..super::SkillPatch::default()
+        };
+        let renamed = store.update_ai_skill(&given.id, &patch).unwrap();
+        within(Lang::En, || assert_eq!(renamed.shown_name(), "q7xk2mvp"));
+    }
+
     use super::*;
 
     #[test]

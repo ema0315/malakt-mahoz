@@ -199,14 +199,14 @@ css は 2048 バイトまでです	css can be up to 2048 bytes
 追加する時間は 1 秒以上です（{secs} 秒）	Time to add must be at least 1 sec ({secs} sec)
 タイマーの長さは 1 秒から 99 時間 59 分 59 秒までです（{secs} 秒）	The timer must be from 1 sec to 99 h 59 min 59 sec ({secs} sec)
 タイマーが終わりました	Timer finished
-作った時	When created
-担当が付いた時	When assigned
-進行中にした時	When moved to In progress
-PR を作った時	When the PR was opened
-完了にした時	When marked as done
-自分の分を完了にした時	When my part was done
+作った時	Created
+担当が付いた時	Assigned
+進行中にした時	Started
+PR を作った時	PR opened
+完了にした時	Done
+自分の分を完了にした時	My part done
 PR の 1 回目のレビュー	First PR review
-PR をマージした時	When the PR was merged
+PR をマージした時	PR merged
 所要時間の基準が読めません: {text}	Couldn't read the time spent basis: {text}
 PR のリンクなし	No PR link
 {name}　読み込み中	{name}  Loading
