@@ -80,7 +80,7 @@ struct CalendarPair: Codable, Equatable {
     }
     private func keep(_ next: [CalendarPair]) {
         guard let data = try? JSONEncoder().encode(next) else { return }
-        pairs = next
+        withAnimation(quint(0.2)) { pairs = next }
         m.prefs.set(data, forKey: shelf(kind))
     }
     private func ties(_ calendar: String) -> String { "calendar.\(profile).\(calendar)" }

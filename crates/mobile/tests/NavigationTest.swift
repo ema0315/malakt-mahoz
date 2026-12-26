@@ -173,6 +173,7 @@ private let turnLimit = 120
     }
 
     func rest() async {
+        meter.finish()
         dismissKeyboard()
         m.layers.clear()
         await wait("closed layers") { m.layers.stack.isEmpty }
@@ -3058,6 +3059,7 @@ private let turnLimit = 120
         await wait("three columns") { Look.beside && Look.columns == 3 }
         await rest()
         let frame = window.frame
+        meter.finish()
         window.frame.size.width = 1000
         await wait("wide screen") { Look.wide >= 700 }
         m.window.go(Place("list", space))
@@ -3072,6 +3074,7 @@ private let turnLimit = 120
         await tap("detail-close")
         await seek("task:" + task)
         await wait("closed column") { m.window.task.isEmpty && !shows("detail-close") && shows("task:" + task) }
+        meter.finish()
         window.frame = frame
         await wait("narrow screen") { Look.wide < 700 }
         m.settings("Layout")

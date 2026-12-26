@@ -338,9 +338,12 @@ class TouchView: UIView {
 
     var rect: CGRect { convert(bounds, to: nil) }
 
+    static let fired = Notification.Name("fired")
+
     func fire() {
         guard enabled else { return }
         InputKeeper.settle()
+        NotificationCenter.default.post(name: TouchView.fired, object: nil)
         run(rect)
     }
 

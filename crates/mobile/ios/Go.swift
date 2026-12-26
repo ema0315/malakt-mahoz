@@ -1,5 +1,18 @@
 import SwiftUI
 
+private struct GlidesKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    var glides: Bool {
+        get { self[GlidesKey.self] }
+        set { self[GlidesKey.self] = newValue }
+    }
+}
+
+extension AnyTransition {
+    static var appears: AnyTransition { .asymmetric(insertion: .opacity, removal: .identity) }
+}
+
 struct Reading<Content: View>: View {
     @ObservedObject private var m: Mobile
     private let ask: Record
@@ -9,7 +22,9 @@ struct Reading<Content: View>: View {
     private let content: (Record) -> Content
     @State private var shown: Record?
     @State private var waits = false
+    @State private var answered = ""
     @Environment(\.arrival) private var arrival
+    @Environment(\.glides) private var glides
 
     init(_ m: Mobile, _ ask: Record, left: @escaping () async -> Bool = { false }, lost: @escaping () -> Void = {}, kept: Binding<Record?> = .constant(nil), @ViewBuilder content: @escaping (Record) -> Content) {
         self.m = m
@@ -34,7 +49,9 @@ struct Reading<Content: View>: View {
             do {
                 let next = try await m.read(ask)
                 guard !Task.isCancelled else { return }
-                shown = next
+                let asked = "\(m.profile)|\(line(ask))"
+                if glides && answered == asked { withAnimation(quint(0.2)) { shown = next } } else { shown = next }
+                answered = asked
                 kept.wrappedValue = next
                 arrived()
             } catch {

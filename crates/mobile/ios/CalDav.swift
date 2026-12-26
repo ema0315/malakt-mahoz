@@ -68,7 +68,7 @@ private func syncedAt(_ value: Any?) -> String {
     func ask(_ command: String, _ values: Record = [:], in owner: String? = nil) async throws -> Record {
         let target = owner ?? m.profile
         let reply = try await m.send(native("caldav", ["command": command, "values": values]), target)
-        if target == m.profile, !m.locked, reply.has("accounts") { catalog = reply }
+        if target == m.profile, !m.locked, reply.has("accounts") { withAnimation(catalog == nil ? nil : quint(0.2)) { catalog = reply } }
         return reply
     }
 

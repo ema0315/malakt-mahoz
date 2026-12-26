@@ -43,6 +43,8 @@ enum Leap {
     private var tracks: [ObjectIdentifier: Track] = [:]
     private var leaps: [String: CGFloat] = [:]
     private var endless = false
+    private var leaping = false
+    private static let whole = ["tap 縮小", "tap 拡大", "tap theme:", "tap layout:", "tap choice:density:", "tap page-nav:"]
 
     init(_ window: UIWindow, place: @escaping () -> String, tell: @escaping (String) -> Void) {
         self.window = window
@@ -53,6 +55,7 @@ enum Leap {
     func begin(_ next: String, endless: Bool = false) {
         finish()
         self.endless = endless
+        leaping = !Self.whole.contains { next.hasPrefix($0) }
         name = next
         at = place()
         (worst, stops, turn, own, last) = (0, 0, 0, 0, CACurrentMediaTime())
@@ -91,7 +94,7 @@ enum Leap {
         let after = place()
         let whole = at == after ? at : "\(at) to \(after)"
         if worst >= Self.slow { tell(String(format: "Hitch %.0f ms %@ | %@ | %d stops", worst * 1000, whole, name, stops)) }
-        if let most = leaps.max(by: { $0.value < $1.value }) {
+        if leaping, let most = leaps.max(by: { $0.value < $1.value }) {
             tell(String(format: "Jump %.0f pt %@ | %@ | %d parts, %@", most.value, whole, name, leaps.count, most.key))
         }
         leaps = [:]

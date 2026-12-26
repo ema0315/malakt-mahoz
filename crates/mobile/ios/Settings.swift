@@ -49,6 +49,13 @@ extension Mobile {
         }
     }
 
+    fileprivate func stance(_ seat: Seat) -> String {
+        let served = seat.served()
+        return line([
+            "service": served.id, "model": served.model, "effort": served.effort, "depths": depths(served).map(\.0), "knobs": knobs(served), "lock": lockEnabled,
+        ] as Record)
+    }
+
     fileprivate func pagesOf(_ shown: Record, _ seat: Seat, _ caught: Bool) -> [Record] {
         let served = seat.served()
         return shown.rows("pages").compactMap { page in
@@ -140,6 +147,7 @@ private struct SettingsFrame: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.glides, true)
         .environmentObject(access)
         .environmentObject(unsent)
         .knowsMind(m, m.mindKey())
@@ -149,6 +157,13 @@ private struct SettingsFrame: View {
 
 @MainActor private final class Here: ObservableObject {
     @Published var page = 0
+    @Published var landed = false
+}
+
+private struct Landing: View {
+    @ObservedObject var here: Here
+
+    var body: some View { Color.clear.modifier(Awaited(ready: here.landed)) }
 }
 
 private final class Spots {
@@ -179,6 +194,7 @@ private struct SettingsBody: View {
         let rail = all.rows("pages").map { ["id": $0.selfID, "name": $0.text("name"), "icon": $0.text("icon")] as Record }
         let mark = line(["rail": rail, "pages": pages, "fit": m.fitting, "about": about, "find": find] as Record)
         SettingsList(m: m, mark: mark, seat: seat, rail: rail, pages: pages, about: about, close: close, find: $find, aimed: aimed).equatable()
+            .animation(quint(0.2), value: m.stance(seat))
     }
 }
 
@@ -215,6 +231,7 @@ private struct SettingsList: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .leftLine()
                 }
+                .background(Landing(here: here))
                 .task(id: slots.count) { aim(reader, slots, room.size.height) }
             }
         }
@@ -241,6 +258,7 @@ private struct SettingsList: View {
         }
         .coordinateSpace(name: "settings")
         .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in spots.goal = "" })
+        .onReceive(NotificationCenter.default.publisher(for: TouchView.fired)) { _ in spots.goal = "" }
         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { _ in spots.goal = "" }
         .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { _ in spots.goal = "" }
         .accessibilityIdentifier("settings")
@@ -314,9 +332,13 @@ private struct SettingsList: View {
     }
 
     private func aim(_ reader: ScrollViewProxy, _ slots: [Slot], _ high: CGFloat) {
-        guard !aimed.isEmpty, let slot = slots.first(where: { ["page:\(aimed)", "section:\(aimed)", "card:\(aimed)"].contains($0.id) }) else { return }
+        guard !aimed.isEmpty, let slot = slots.first(where: { ["page:\(aimed)", "section:\(aimed)", "card:\(aimed)"].contains($0.id) }) else {
+            here.landed = true
+            return
+        }
         aimed = ""
         jump(reader, slot.id, slots, high)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { here.landed = true }
     }
 }
 
@@ -419,6 +441,7 @@ struct SettingsPanel: View {
                 .accessibilityIdentifier("settings")
             }
         }
+        .environment(\.glides, true)
         .environmentObject(unsent)
     }
 }
