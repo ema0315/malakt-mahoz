@@ -52,16 +52,12 @@
 取り込み元を選んでください	Select where to import from
 トークンを入力してください	Enter a token
 gh 引数　GitHub を操作\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nticket チケット　完了チケットのタスクを表示\nredeem チケット --message 本文　完了報告を書く\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\necho 文字列　文字列を出力\n出力の絞り込み　| grep [-i] 検索語　| head 件数　| tail 件数　| sort [-r]　| uniq　| count　| wc -l	gh ARGS  Use GitHub\ntasks  List tasks\nshow ID  Show task details\nadd TITLE  Add a task\nticket TICKET  Show the task of a completion ticket\nredeem TICKET --message TEXT  Write a completion report\nspaces  Workspaces\npeople  Assignees\nfiles  Artifacts\ncat ID  Show the body\nusage  Number of chats and replies on this device\ntools  Available tools\nTOOL JSON  Run any tool\nclear  Clear the screen\necho TEXT  Print text\nFilter output  | grep [-i] TERM  | head COUNT  | tail COUNT  | sort [-r]  | uniq  | count  | wc -l
-この操作は PC にありません	This action isn't available on the PC
 コマンドが長すぎます	The command is too long
 引用符を閉じてください	Close the quotation marks
-完了チケットを指定してください	Specify a completion ticket
-完了報告の本文を --message で指定してください	Specify the completion report with --message
 変更するコマンドは単独で実行してください	Run commands that make changes on their own
 この端末の会話 {chats} 件　返信 {replies} 件	Chats on this device: {chats}  Replies: {replies}
 ツール一覧を開けません	Couldn't open the tool list
 絞り込みは grep、head、tail、sort、uniq、count、wc -l、gh が使えます	You can filter with grep, head, tail, sort, uniq, count, wc -l and gh
-組み合わせ	Composed
 編集中の内容	Current draft
 第 {n} 版	Version {n}
 第 {n} 版から戻した	Restored from version {n}
@@ -83,11 +79,7 @@ gh 引数　GitHub を操作\ntasks　タスク一覧\nshow ID　タスクの詳
 登録した PC を読めません	Couldn't read the registered PCs
 実行が見つかりません	Run not found
 利用可能なモデル	Available models
-OpenAI 互換	OpenAI compatible
-Claude 互換	Claude compatible
-Gemini 互換	Gemini compatible
 スレッドの元の発言を読めませんでした	Couldn't read the thread's original message
-会話が変更されました。履歴を開き直してください	The chat changed. Reopen it from the history
 会話を開けません	Can't open the chat
 ルーティンを開き直してください	Reopen the routine
 操作を選んでください	Select an action
@@ -104,7 +96,6 @@ Wasm ファイルを確認してください	Check the Wasm file
 ファイル名を読めません	Couldn't read the file name
 入れたあとに中身が変わっています	The contents changed after installation
 設定が変わりました。開き直してください	The settings changed. Reopen them
-コマンドがありません	There are no commands
 操作が見つかりません	Command not found
 {path} を読み込めません	Couldn't load {path}
 読み取り専用です	Read only
@@ -112,43 +103,19 @@ plugin_id が必要です	plugin_id is required
 command_id が必要です	command_id is required
 setting_id が必要です	setting_id is required
 設定の項目 {id} はありません	There is no setting {id}
-削除した担当者	Deleted assignee
-削除したワークスペース	Deleted workspace
-削除したタスク	Deleted task
 失敗 {n}	{n} failed
-昇順で並べ替え	Sort ascending
-降順で並べ替え	Sort descending
-日付で表示	Show as date
-相対で表示	Show as relative
-この列を隠す	Hide this column
 列	Columns
 昇順	Ascending
 降順	Descending
 {day}曜	{day}
-曜日	Days of the week
-{name} ほか {n}	{name} and {n} more
-（{done}/{all} 件が完了）	({done}/{all} done)
 が作成 {at}	created {at}
 作成 {at}	Created {at}
 が更新 {at}	updated {at}
 更新 {at}	Updated {at}
-作業時間	Work time
 {length}（{n} 回）	{length} ({n} {n|session|sessions})
-完了日時	Completed
-基準日からの日数	Days from base date
-日付を指定	Specific date
-指定しない	Not specified
-使う@count	on
-動かす@count	on
-{name}（自分）	{name} (me)
 最大 {n} 件	Max {n}
-（未解決のレビュー {n} 件）	({n} unresolved {n|review|reviews})
 作成@history	Created
 更新@history	Updated
-変更履歴はまだありません。	No history yet.
-差分はありません。	No differences.
-これより前の変更は記録されていません	Earlier changes aren't recorded
-通知はまだありません。	No notifications yet.
 このプロファイルは閲覧のみです	This profile is view only
 ファイルをもう一度選んでください	Choose the file again
 PC で開けませんでした	Couldn't open it on the PC
