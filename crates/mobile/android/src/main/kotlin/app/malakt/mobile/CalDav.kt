@@ -98,7 +98,7 @@ class Accounts(private val m: Mobile) {
         again.remove(id)
         faults.remove(id)
         m.load()
-        change("") { m.connections.write(prefix + id, null) }
+        change({ it }) { m.connections.write(prefix + id, null) }
     }
 
     fun hears(before: JSONObject, now: JSONObject) {
