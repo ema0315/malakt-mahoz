@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -139,7 +140,7 @@ impl Transport for Api {
                     Some((_, v)) if !v.is_empty() => text.replace(v.as_str(), "…"),
                     _ => text,
                 };
-                format!("{name} に接続できませんでした（{text}）")
+                say!("{name} に接続できませんでした（{text}）", name, text)
             })?;
             let status = response.status().as_u16();
             if status == 429 && attempt < RETRIES {
@@ -158,19 +159,19 @@ impl Transport for Api {
                 .with_config()
                 .limit(64 * 1024 * 1024)
                 .read_to_string()
-                .map_err(|e| format!("{name} の返事を読めませんでした（{e}）"))?;
+                .map_err(|e| say!("{name} の返事を読めませんでした（{e}）", name, e))?;
             let value = if text.trim().is_empty() {
                 Value::Null
             } else {
                 match serde_json::from_str(&text) {
                     Ok(v) => v,
                     Err(_) if !(200..300).contains(&status) => Value::Null,
-                    Err(e) => return Err(format!("{name} の返事を読めませんでした（{e}）")),
+                    Err(e) => return Err(say!("{name} の返事を読めませんでした（{e}）", name, e)),
                 }
             };
             return Ok((status, value));
         }
-        Err(format!("{name} が混んでいて、返事がありません"))
+        Err(say!("{name} が混んでいて、返事がありません", name))
     }
 }
 

@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 base64 = "0.22"
 jiff = "1"
+malakt-words.workspace = true
 roxmltree = "0.21"
 serde.workspace = true
 serde_json.workspace = true

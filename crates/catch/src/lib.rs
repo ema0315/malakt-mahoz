@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::fmt;
 use std::path::Path;
 
@@ -31,16 +32,23 @@ pub enum Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Failure::Unsupported => f.write_str("この OS では、ほかのアプリの通知を読めません"),
-            Failure::NeedsPackage => f.write_str(
-                "ほかのアプリの通知を読むには、アプリを Windows に登録する必要があります",
-            ),
-            Failure::NeedsDeveloperMode => f.write_str(
-                "ほかのアプリの通知を読むには、Windows の設定で開発者モードをオンにしてください",
-            ),
-            Failure::NeedsAccess => f.write_str("通知へのアクセスが許可されていません"),
-            Failure::Denied => f.write_str("通知へのアクセスが Windows の設定で拒否されています"),
-            Failure::Os(text) => write!(f, "OS の通知を読めませんでした: {text}"),
+            Failure::Unsupported => {
+                f.write_str(say!("この OS では、ほかのアプリの通知を読めません"))
+            }
+            Failure::NeedsPackage => f.write_str(say!(
+                "ほかのアプリの通知を読むには、アプリを Windows に登録する必要があります"
+            )),
+            Failure::NeedsDeveloperMode => f.write_str(say!(
+                "ほかのアプリの通知を読むには、Windows の設定で開発者モードをオンにしてください"
+            )),
+            Failure::NeedsAccess => f.write_str(say!("通知へのアクセスが許可されていません")),
+            Failure::Denied => {
+                f.write_str(say!("通知へのアクセスが Windows の設定で拒否されています"))
+            }
+            Failure::Os(text) => f.write_str(&say!(
+                "OS の通知を読めませんでした: {text}",
+                text = malakt_words::tell(text)
+            )),
         }
     }
 }
