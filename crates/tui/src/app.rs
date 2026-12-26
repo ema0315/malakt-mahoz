@@ -1515,6 +1515,10 @@ impl App {
     pub fn busy(&self) -> bool {
         self.chats.values().any(Chat::busy)
     }
+
+    fn working(&self) -> bool {
+        self.busy() || self.errands.busy() || !self.shells.is_empty()
+    }
 }
 
 impl TaskList {
@@ -1864,7 +1868,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Busy(mut stream) => {
                     app.end_exited_shells();
-                    let busy = app.busy() || !app.shells.is_empty();
+                    let busy = app.working();
                     let _ = door::say(&mut stream, &busy);
                 }
                 Msg::Stop => {
@@ -1920,6 +1924,16 @@ mod tests {
         list.choose(1);
         list.enter_row();
         assert_eq!(list.open.as_ref().unwrap().0.title, "a1");
+    }
+
+    #[test]
+    fn a_running_check_counts_as_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, _inbox) = channel();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
+        assert!(!app.working());
+        app.errands.checking = true;
+        assert!(app.working());
     }
 
     #[test]

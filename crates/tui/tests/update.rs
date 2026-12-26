@@ -122,6 +122,24 @@ fn older_version_serving(db: &Path) {
     });
 }
 
+fn starts_working_after_the_first_question(db: &Path) {
+    let listener = door::open(&door_of(db), "x7pq", 1).unwrap();
+    std::thread::spawn(move || {
+        let mut working = false;
+        for stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            if line.contains("Stop") {
+                return;
+            }
+            if line.contains("Busy") {
+                let _ = door::say(&mut &stream, &working);
+                working = true;
+            }
+        }
+    });
+}
+
 #[test]
 fn the_newest_version_is_left_as_it_is() {
     let desk = Desk::new();
@@ -162,4 +180,18 @@ fn a_background_that_may_be_working_ends_only_after_a_yes() {
     install.update(|_| Ok(true)).unwrap();
     assert_eq!(desk.installed(), ["new app", "new command"]);
     assert!(door::knock(&door_of(&desk.db())).is_none());
+}
+
+#[test]
+fn work_that_starts_during_the_download_ends_only_after_a_yes() {
+    let desk = Desk::new();
+    starts_working_after_the_first_question(&desk.db());
+    let mut asked = 0;
+    let refused = desk.install("0.1.0").update(|_| {
+        asked += 1;
+        Ok(false)
+    });
+    assert_eq!((refused.unwrap(), asked), (None, 1));
+    assert_eq!(desk.installed(), ["old app", "old command"]);
+    assert!(door::knock(&door_of(&desk.db())).is_some());
 }
