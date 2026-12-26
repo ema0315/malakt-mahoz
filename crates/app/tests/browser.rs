@@ -8256,3 +8256,111 @@ fn the_artifact_title_changed_elsewhere_is_reported_and_read_again_on_save(
         ("w3n8c5rd", "<p>3</p>")
     );
 }
+
+#[gpui_kit::test]
+fn a_draft_typed_in_one_tab_is_not_loaded_by_enter_in_the_other_tab(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let first = open_page(cx, window, "https://q7xk2mvp.example/a");
+    let second = open_page(cx, window, "https://q7xk2mvp.example/b");
+    click(cx, window, ("browser-tab", first as usize));
+    ui(cx, window, |_, _| {});
+    click(cx, window, "browser-url");
+    input(cx, window, "m5xq8t w2dk9v");
+    assert_eq!(bar(cx, window), "m5xq8t w2dk9v");
+    click(cx, window, ("browser-tab", second as usize));
+    ui(cx, window, |_, _| {});
+    assert_eq!(bar(cx, window), "https://q7xk2mvp.example/b");
+    click(cx, window, "browser-url");
+    press(cx, window, "enter");
+    assert!(!world
+        .fake(second)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c.contains("m5xq8t w2dk9v")));
+    assert_eq!(
+        terms(cx, |t| t.page(second).unwrap().url.clone()),
+        "https://q7xk2mvp.example/b"
+    );
+    assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(second));
+    click(cx, window, ("browser-tab", first as usize));
+    ui(cx, window, |_, _| {});
+    assert_eq!(bar(cx, window), "https://q7xk2mvp.example/a");
+    assert!(!world
+        .fake(first)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c.contains("m5xq8t w2dk9v")));
+}
+
+#[gpui_kit::test]
+fn a_late_title_and_icon_go_to_the_tab_they_came_from_after_a_switch(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let first = open_page(cx, window, "https://q7xk2mvp.example/a");
+    let second = open_page(cx, window, "https://q7xk2mvp.example/b");
+    click(cx, window, ("browser-tab", second as usize));
+    ui(cx, window, |_, _| {});
+    let second_label = terms(cx, |t| t.page(second).unwrap().label().to_string());
+    world.send(first, Event::Title("ニャーニ".into()));
+    world.send(first, Event::Icon(RED_ICON.into()));
+    ui(cx, window, |_, _| {});
+    assert_eq!(
+        terms(cx, |t| t.page(first).unwrap().label().to_string()),
+        "ニャーニ"
+    );
+    assert_eq!(
+        terms(cx, |t| t.page(first).unwrap().icon_url().map(str::to_owned)),
+        Some(RED_ICON.to_owned())
+    );
+    assert_eq!(
+        terms(cx, |t| t.page(second).unwrap().label().to_string()),
+        second_label
+    );
+    assert_eq!(
+        terms(cx, |t| t
+            .page(second)
+            .unwrap()
+            .icon_url()
+            .map(str::to_owned)),
+        None
+    );
+    assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(second));
+}
+
+#[gpui_kit::test]
+fn a_task_deleted_elsewhere_leaves_its_page_open_and_is_gone_from_the_side(
+    cx: &mut TestAppContext,
+) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let task = task_with_url(cx, "それは", "https://q7xk2mvp.example/1");
+    open_task(cx, window, &view, &task);
+    click(cx, window, ("task-url", 0usize));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).unwrap();
+    cx.update_window(window, |_, _, cx| {
+        view.update(cx, |v, cx| v.close_panel(cx))
+    })
+    .unwrap();
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| db.store.delete_task(&task).unwrap())
+    });
+    ui(cx, window, |_, _| {});
+    assert_eq!(
+        terms(cx, |t| t.page(tab).unwrap().url.clone()),
+        "https://q7xk2mvp.example/1"
+    );
+    click(cx, window, "browser-task");
+    ui(cx, window, |_, _| {});
+    assert!(terms(cx, |t| t.page(tab).is_some()));
+    assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(tab));
+    let mut side_shows_the_task = true;
+    ui(cx, window, |window, _| {
+        side_shows_the_task = window.try_find("browser-task-side").is_some()
+            && window
+                .within("browser-task-side")
+                .try_find(("task-url", 0usize))
+                .is_some()
+    });
+    assert!(!side_shows_the_task);
+}
