@@ -1,5 +1,4 @@
 返事が空でした	The reply was empty
-ルーティン「{name}」	Routine "{name}"
 「{title}」のコメント	Comment on "{title}"
 {bot} が「{title}」のコメントに答えました	{bot} replied to a comment on "{title}"
 {bot} が「{title}」のコメントに答えられませんでした	{bot} couldn't reply to a comment on "{title}"
@@ -130,7 +129,6 @@ Cursor の CLI を起動できませんでした。	Couldn't start the Cursor CL
 Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。	No reply came from the Cursor CLI. Send the message again.
 ローカル AI のモデルを選んでください。「設定」の「モデル」で選べます	Choose a local AI model under "Model" in Settings
 コメントからの更新では、コメントが書かれたタスクの更新だけができます	An update from a comment can only change the task the comment is on
-ページを読む前に、タブが閉じられました	The tab was closed before the page was read
 コマンドが終わる前に、ウィンドウが閉じられました	The window was closed before the command finished
 ツールが終わる前に、ウィンドウが閉じられました	The window was closed before the tool finished
 画面のツールが終わる前に、ウィンドウが閉じられました	The window was closed before the screen tool finished
@@ -176,15 +174,11 @@ OpenCode のモデルの一覧を読めませんでした。	Couldn't read the O
 会話を読めませんでした: {why}	Couldn't read the chat: {why}
 ルーティンを実行できませんでした: {error}	Couldn't run the routine: {error}
 {label} はツールを使えないモデルなので、タスクを読み書きできません。ツールを使えるモデルを「設定」で選んでください	{label} can't use tools, so it can't read or write tasks. Choose a model that can use tools in Settings
-モデル一覧を更新	Refresh models
 この ID を使う	Use this ID
 動いている bot を止めて送信	Stop the running bot and send
 改行	New line
 最後の発言を編集（入力欄が空のとき）	Edit last message (when the input is empty)
 止める（文字を選んでいればコピー）	Stop (copy if text is selected)
-前に入力したコマンド	Previous commands
-画面を消す	Clear screen
-選択をコピー	Copy selection
 {agent} の会話: {id}	{agent} conversation: {id}
 エージェントに並列で頼んだ作業: {n} 件	{n} parallel agent {n|task|tasks}
 貼り付けた画像.{ext}	Pasted image.{ext}
@@ -194,29 +188,19 @@ OpenCode のモデルの一覧を読めませんでした。	Couldn't read the O
 チャットのスクロール位置を保存できませんでした: {e}	Couldn't save the chat's scroll position: {e}
 添える	Attach
 ファイルを選べませんでした: {error}	Couldn't choose a file: {error}
-ウィンドウを開けませんでした: {e}	Couldn't open the window: {e}
 振り分け中: {text}	Routing: {text}
 続き: {text}	Follow-up: {text}
 並列にする	Run in parallel
 取り消す@queue	Cancel
 別ウィンドウで開く	Open in new window
 続きにする	Make follow-up
-表示を消す	Dismiss
 会話はまだありません	No chats yet
-会話を消す	Delete chat
-実行はまだありません	No runs yet
 あなたと {bot_name}	You and {bot_name}
-最終返信	Last reply
-リアクションを付ける	Add reaction
 絵文字を検索	Search emoji
 {name} の返事	{name}'s reply
-返事をコピー	Copy reply
-結果をコピー	Copy result
 チャットを閉じる	Close chat
 ワークスペースを開く	Open workspace
 コメントを開く	Open comment
-発言をコピー	Copy message
-回答をコピー	Copy answer
 拒否しました	Denied
 待ち	Waiting
 エージェント {settled} / {total}	Agents {settled} / {total}
@@ -226,10 +210,6 @@ OpenCode のモデルの一覧を読めませんでした。	Couldn't read the O
 シェルを閉じる	Close shell
 シェルを表示	Show shell
 メインウィンドウに戻す	Return to main window
-チャットに戻る	Back to chat
-サーバーを設定	Set up server
-書いています	Writing
-このチャットでは常に許可	Always allow in this chat
 タスクを外す	Remove task
 ワークスペースを外す	Remove workspace
 コメントを外す	Remove comment
@@ -239,10 +219,8 @@ OpenCode のモデルの一覧を読めませんでした。	Couldn't read the O
 強制終了（Ctrl+C）	Force quit (Ctrl+C)
 すべてコピー	Copy all
 クリア（Ctrl+L）	Clear (Ctrl+L)
-元の大きさに戻す	Restore size
 チャットの場所まで広げる	Expand over chat
 チャットの横に戻す	Return beside chat
-終了@terminal	End
 新しいターミナル（{name}）	New terminal ({name})
 新しいブラウザのタブ	New browser tab
 シェルを選ぶ	Select shell
@@ -256,7 +234,6 @@ MCP に登録	Register with MCP
 グループを解除	Ungroup
 グループを閉じる	Close group
 スレッドで聞く	Ask in thread
-ロックされています。ほかのウィンドウで解除してください。	Locked. Unlock in another window.
 音声は32 MBまでのファイルを選んでください	Choose an audio file of up to 32 MB
 音声を開けませんでした: {e}	Couldn't open the audio: {e}
 通知音がありません。プラグインを確認してください	No notification sound. Check the plugins
@@ -301,8 +278,6 @@ Slack が断りました	Slack refused
 止めて送信（Ctrl+Enter）	Stop and send (Ctrl+Enter)
 {name}に聞く	Ask {name}
 並列の会話	Parallel chats
-、	, 
-・	, 
 「{name}」	"{name}"
 「{title}」: {e}	"{title}": {e}
 {why}（{wrote}）	{why} ({wrote})
