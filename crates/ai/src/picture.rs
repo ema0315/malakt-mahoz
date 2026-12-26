@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::Path;
 
 const MAX_SOURCE_BYTES: u64 = 20 * 1024 * 1024;
@@ -12,18 +13,23 @@ fn file_name(path: &Path) -> String {
 pub fn shrink_file_to(path: &Path, px: u32) -> Result<Vec<u8>, String> {
     let name = file_name(path);
     let size = std::fs::metadata(path)
-        .map_err(|error| format!("画像 {name} を読めませんでした。{error}"))?
+        .map_err(|error| say!("画像 {name} を読めませんでした。{error}", name, error))?
         .len();
     if size > MAX_SOURCE_BYTES {
-        return Err(format!(
-            "画像 {name} が大きすぎます（{} MB まで）。",
-            MAX_SOURCE_BYTES / 1024 / 1024
+        return Err(say!(
+            "画像 {name} が大きすぎます（{max} MB まで）。",
+            name,
+            max = MAX_SOURCE_BYTES / 1024 / 1024
         ));
     }
-    let bytes =
-        std::fs::read(path).map_err(|error| format!("画像 {name} を読めませんでした。{error}"))?;
+    let bytes = std::fs::read(path)
+        .map_err(|error| say!("画像 {name} を読めませんでした。{error}", name, error))?;
     shrink_to(&bytes, px).map_err(|error| {
-        format!("画像 {name} を開けませんでした（PNG・JPEG・SVG を選んでください）。{error}")
+        say!(
+            "画像 {name} を開けませんでした（PNG・JPEG・SVG を選んでください）。{error}",
+            name,
+            error
+        )
     })
 }
 
@@ -34,16 +40,16 @@ pub fn fit_file(path: &Path) -> Result<Vec<u8>, String> {
             return Ok(png);
         }
     }
-    Err(format!(
-        "画像 {} が大きすぎて取り込めませんでした。",
-        file_name(path)
+    Err(say!(
+        "画像 {name} が大きすぎて取り込めませんでした。",
+        name = file_name(path)
     ))
 }
 
 pub fn check_svg(bytes: &[u8]) -> Result<(), String> {
     resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())
         .map(|_| ())
-        .map_err(|error| format!("SVG を読めませんでした。{error}"))
+        .map_err(|error| say!("SVG を読めませんでした。{error}", error))
 }
 
 pub fn keep(bytes: &[u8]) -> Result<Vec<u8>, String> {
@@ -66,9 +72,9 @@ pub fn keep(bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 pub fn keep_file(path: &Path) -> Result<Vec<u8>, String> {
     let name = file_name(path);
-    let bytes =
-        std::fs::read(path).map_err(|error| format!("画像 {name} を読めませんでした。{error}"))?;
-    keep(&bytes).map_err(|error| format!("画像 {name} を開けませんでした。{error}"))
+    let bytes = std::fs::read(path)
+        .map_err(|error| say!("画像 {name} を読めませんでした。{error}", name, error))?;
+    keep(&bytes).map_err(|error| say!("画像 {name} を開けませんでした。{error}", name, error))
 }
 
 pub fn shrink_to(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
@@ -95,10 +101,10 @@ pub fn shrink_to(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
 
 pub fn photo(path: &Path, px: u32) -> Result<Vec<u8>, String> {
     let name = file_name(path);
-    let bytes =
-        std::fs::read(path).map_err(|error| format!("画像 {name} を読めませんでした。{error}"))?;
+    let bytes = std::fs::read(path)
+        .map_err(|error| say!("画像 {name} を読めませんでした。{error}", name, error))?;
     let decoded = image::load_from_memory(&bytes)
-        .map_err(|error| format!("画像 {name} を開けませんでした。{error}"))?;
+        .map_err(|error| say!("画像 {name} を開けませんでした。{error}", name, error))?;
     let small = if decoded.width() > px {
         decoded.resize(px, u32::MAX, image::imageops::FilterType::Triangle)
     } else {
@@ -120,7 +126,7 @@ fn shrink_svg(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
     let width = ((size.width() * scale).round() as u32).clamp(1, px);
     let height = ((size.height() * scale).round() as u32).clamp(1, px);
     let mut pixmap =
-        tiny_skia::Pixmap::new(width, height).ok_or("画像の大きさが正しくありません")?;
+        tiny_skia::Pixmap::new(width, height).ok_or(say!("画像の大きさが正しくありません"))?;
     resvg::render(
         &tree,
         tiny_skia::Transform::from_scale(scale, scale),

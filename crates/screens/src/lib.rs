@@ -122,7 +122,9 @@ pub fn task(t: &malakt_core::Task) -> Value {
 }
 
 pub fn settings_catalog() -> Value {
-    serde_json::from_str(include_str!("native/settings.json")).expect("設定の一覧")
+    screen::settings::worded(
+        serde_json::from_str(include_str!("native/settings.json")).expect("設定の一覧"),
+    )
 }
 
 #[cfg(test)]

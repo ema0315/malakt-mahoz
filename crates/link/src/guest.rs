@@ -1,6 +1,7 @@
 use super::channel::{self, Kind, Receiver, Sender, Shaken, UNKNOWN};
 use super::{typed, Code, Key, Keys, APPROVAL, PING, SILENCE};
 use anyhow::{bail, ensure, Context, Result};
+use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
@@ -12,8 +13,8 @@ use std::time::Duration;
 
 const REACH: Duration = Duration::from_secs(6);
 const UNREACHED: &str =
-    "PC に届きません。PC の電源とスリープ、PC とスマホのネットワークを確認してください";
-const CUT: &str = "PC との接続が切れました";
+    mark!("PC に届きません。PC の電源とスリープ、PC とスマホのネットワークを確認してください");
+const CUT: &str = mark!("PC との接続が切れました");
 
 const GLANCE: Duration = Duration::from_millis(900);
 const AT_ONCE: usize = 64;
@@ -32,7 +33,7 @@ pub(super) fn reach(addresses: &[IpAddr], port: u16, wait: Duration) -> mpsc::Re
 }
 
 fn open_one(streams: mpsc::Receiver<TcpStream>, keys: &Keys, host: &Key) -> Result<Shaken> {
-    let mut last = anyhow::anyhow!(UNREACHED);
+    let mut last = anyhow::anyhow!(tell(UNREACHED));
     for stream in streams {
         match channel::begin(stream, Kind::Open, keys, host, None) {
             Ok(shaken) if shaken.remote == *host => return Ok(shaken),
@@ -52,12 +53,13 @@ fn look_around(near: &[IpAddr], port: u16, keys: &Keys, host: &Key) -> Result<Sh
             Err(_) => {}
         }
     }
-    bail!(UNREACHED)
+    bail!(tell(UNREACHED))
 }
 
 const TYPED_TRIES: usize = 3;
-const NOT_FOUND: &str =
-    "このコードの PC が見つかりません。コードと、PC とスマホのネットワークを確認してください";
+const NOT_FOUND: &str = mark!(
+    "このコードの PC が見つかりません。コードと、PC とスマホのネットワークを確認してください"
+);
 
 fn find_typed(
     near: &[IpAddr],
@@ -78,7 +80,7 @@ pub fn join_typed(text: &str, near: &[IpAddr], keys: &Keys, name: &str) -> Resul
     let text = typed::read(text)?;
     let (port, once) = (typed::port(&text), typed::secret(&text));
     let found = (0..TYPED_TRIES).find_map(|_| find_typed(near, port, keys, &once));
-    let (mut shaken, addresses) = found.context(NOT_FOUND)?;
+    let (mut shaken, addresses) = found.context(tell(NOT_FOUND))?;
     let shown: Value = serde_json::from_slice(&shaken.receiver.receive_soon()?)?;
     let port = shown["port"]
         .as_u64()
@@ -86,7 +88,9 @@ pub fn join_typed(text: &str, near: &[IpAddr], keys: &Keys, name: &str) -> Resul
     let code = Code {
         host: shaken.remote,
         once,
-        port: port.context("PC と通信できませんでした。PC とスマホのアプリを更新してください")?,
+        port: port.context(say!(
+            "PC と通信できませんでした。PC とスマホのアプリを更新してください"
+        ))?,
         addresses,
         name: channel::named(&shown),
     };
@@ -119,9 +123,9 @@ pub fn join(code: Code, keys: &Keys, name: &str) -> Result<Join> {
     let stream = reach(&code.addresses, code.port, REACH)
         .recv()
         .ok()
-        .context(UNREACHED)?;
+        .context(tell(UNREACHED))?;
     let shaken = channel::begin(stream, Kind::Join, keys, &code.host, Some(&code.once))?;
-    ensure!(shaken.remote == code.host, "PC を確認できません");
+    ensure!(shaken.remote == code.host, say!("PC を確認できません"));
     ask_in(code, shaken, name)
 }
 
@@ -134,12 +138,10 @@ impl Join {
         self.receiver.patience(APPROVAL + REACH)?;
         let said = self.receiver.receive();
         self.sender.close();
-        let said: Value = serde_json::from_slice(&said.context("登録を中止しました")?)?;
+        let said: Value = serde_json::from_slice(&said.context(say!("登録を中止しました"))?)?;
         let Some(device) = said["device"].as_str() else {
-            bail!(said["why"]
-                .as_str()
-                .unwrap_or("PC で「いいえ」が選ばれました")
-                .to_owned())
+            let why = said["why"].as_str();
+            bail!(tell(why.unwrap_or(mark!("PC で「いいえ」が選ばれました"))).to_owned())
         };
         Ok(Joined {
             device: device.to_owned(),
@@ -242,7 +244,10 @@ impl Guest {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         ask["id"] = json!(id);
         let (tx, rx) = mpsc::channel();
-        locked(&self.waits).as_mut().context(CUT)?.insert(id, tx);
+        locked(&self.waits)
+            .as_mut()
+            .context(tell(CUT))?
+            .insert(id, tx);
         self.out.send(ask.to_string().into_bytes()).ok();
         Ok(rx)
     }
@@ -251,8 +256,8 @@ impl Guest {
         match self.send(ask)?.recv_timeout(wait) {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(error)) => bail!(error),
-            Err(RecvTimeoutError::Timeout) => bail!("PC の返事がありません"),
-            Err(RecvTimeoutError::Disconnected) => bail!(CUT),
+            Err(RecvTimeoutError::Timeout) => bail!(say!("PC の返事がありません")),
+            Err(RecvTimeoutError::Disconnected) => bail!(tell(CUT)),
         }
     }
 

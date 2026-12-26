@@ -8,6 +8,7 @@ use malakt_core::{
     timing::{Basis, Period, WeekStart},
     view, Role, Roles, Status,
 };
+use malakt_words::say;
 
 const SWITCHES: [Switch; 10] = [
     settings::CARDS,
@@ -151,11 +152,11 @@ pub fn fields(s: &Store, f: &mut Form) -> Result<()> {
             .map(|x| option(x.code(), x.label()))
             .collect(),
     );
-    let mut timeout = vec![option("", "しない")];
+    let mut timeout = vec![option("", say!("しない"))];
     timeout.extend(
         lock::AUTO_CHOICES
             .into_iter()
-            .map(|m| option(&m.to_string(), &format!("{m} 分"))),
+            .map(|m| option(&m.to_string(), &say!("{n} 分", n = m))),
     );
     f.choice(
         "AutoLock",
@@ -172,7 +173,7 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
     let on = |id: &str| {
         v[id]
             .parse::<bool>()
-            .map_err(|_| invalid("選んだものが見つかりません。選び直してください"))
+            .map_err(|_| invalid(say!("選んだものが見つかりません。選び直してください")))
     };
     for row in SWITCHES {
         if changed(row.id) {
@@ -189,7 +190,7 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
                 && !v[id].trim().is_empty()
                 && settings::watch_minutes(&v[id]).is_none()
             {
-                return Err(invalid("確認間隔を選んでください"));
+                return Err(invalid(say!("確認間隔を選んでください")));
             }
             if id == "Download2" {
                 download::subfolder(v[id].trim(), download::today()).map_err(|e| invalid(&e))?;
@@ -230,7 +231,7 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
                 Some(
                     v["AutoLock"]
                         .parse()
-                        .map_err(|_| invalid("時間を選んでください"))?,
+                        .map_err(|_| invalid(say!("時間を選んでください")))?,
                 )
             },
         )?;
@@ -239,7 +240,7 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         lock::set_locked_notices(
             s,
             lock::LockedNotices::parse(&v["LockedNotices"])
-                .ok_or_else(|| invalid("通知の設定を選び直してください"))?,
+                .ok_or_else(|| invalid(say!("通知の設定を選び直してください")))?,
         )?;
     }
     if v.keys().any(|id| id.starts_with("Done") && changed(id)) {
@@ -251,7 +252,7 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         s.set_done_notices(&DoneNotices {
             enabled: on("DoneOn")?,
             when: When::parse(&v["DoneWhen"])
-                .ok_or_else(|| invalid("通知の設定を選び直してください"))?,
+                .ok_or_else(|| invalid(say!("通知の設定を選び直してください")))?,
             roles: Roles::of(
                 &v["DoneRoles"]
                     .split(',')
@@ -279,18 +280,18 @@ pub fn save_prefs(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
             .map(|entry| {
                 entry
                     .parse::<u32>()
-                    .map_err(|_| invalid("通知時刻を選んでください"))
+                    .map_err(|_| invalid(say!("通知時刻を選んでください")))
             })
             .collect::<Result<Vec<_>>>()
     };
     let on = |id: &str| {
         v[id]
             .parse::<bool>()
-            .map_err(|_| invalid("選んだものが見つかりません。選び直してください"))
+            .map_err(|_| invalid(say!("選んだものが見つかりません。選び直してください")))
     };
     if changed("theme") {
         let mode = Mode::ALL.into_iter().find(|mode| mode.key() == v["theme"]);
-        let mode = mode.ok_or_else(|| invalid("外観を選んでください"))?;
+        let mode = mode.ok_or_else(|| invalid(say!("外観を選んでください")))?;
         s.set_setting(settings::MODE, Some(mode.key()))?;
     }
     if changed("density") {
@@ -298,27 +299,27 @@ pub fn save_prefs(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         let density = Density::ALL
             .into_iter()
             .find(|row| row.key().unwrap_or("standard") == density)
-            .ok_or_else(|| invalid("外観を選んでください"))?;
+            .ok_or_else(|| invalid(say!("外観を選んでください")))?;
         s.set_setting(settings::DENSITY, density.key())?;
     }
     if changed("status") {
         let status =
-            Status::parse(&v["status"]).ok_or_else(|| invalid("状態を選び直してください"))?;
+            Status::parse(&v["status"]).ok_or_else(|| invalid(say!("状態を選び直してください")))?;
         s.set_task_pref(&TaskPref::Status(status))?;
     }
     if changed("priority") {
         let priority = v["priority"]
             .parse()
-            .map_err(|_| invalid("数字で入力してください"))?;
+            .map_err(|_| invalid(say!("数字で入力してください")))?;
         s.set_task_pref(&TaskPref::Priority(priority))?;
     }
     if changed("person") {
-        let who =
-            NewAssignee::parse(&v["person"]).ok_or_else(|| invalid("担当者を選んでください"))?;
+        let who = NewAssignee::parse(&v["person"])
+            .ok_or_else(|| invalid(say!("担当者を選んでください")))?;
         s.set_task_pref(&TaskPref::Assignee(who))?;
     }
     if changed("due") {
-        let due = NewDue::parse(&v["due"]).ok_or_else(|| invalid("期限を選んでください"))?;
+        let due = NewDue::parse(&v["due"]).ok_or_else(|| invalid(say!("期限を選んでください")))?;
         s.set_task_pref(&TaskPref::Due(due))?;
     }
     if changed("workspace") {
@@ -339,21 +340,22 @@ pub fn save_prefs(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
     if changed("hour") {
         let hour = v["hour"]
             .parse()
-            .map_err(|_| invalid("数字で入力してください"))?;
+            .map_err(|_| invalid(say!("数字で入力してください")))?;
         s.set_due_alert_hour(hour)?;
     }
     if changed("basis") {
-        let basis = Basis::parse(&v["basis"]).ok_or_else(|| invalid("計測方法を選んでください"))?;
+        let basis =
+            Basis::parse(&v["basis"]).ok_or_else(|| invalid(say!("計測方法を選んでください")))?;
         s.set_time_basis_standard(basis)?;
     }
     if changed("week") {
-        let week =
-            WeekStart::parse(&v["week"]).ok_or_else(|| invalid("週の始まりを選んでください"))?;
+        let week = WeekStart::parse(&v["week"])
+            .ok_or_else(|| invalid(say!("週の始まりを選んでください")))?;
         s.set_stats_pref(StatsPref::Week(week))?;
     }
     if changed("period") {
         let period =
-            Period::parse(&v["period"]).ok_or_else(|| invalid("集計期間を選んでください"))?;
+            Period::parse(&v["period"]).ok_or_else(|| invalid(say!("集計期間を選んでください")))?;
         s.set_stats_pref(StatsPref::Period(period))?;
     }
     Ok(())

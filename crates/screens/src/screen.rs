@@ -9,7 +9,7 @@ mod people;
 pub mod pick;
 mod prose;
 mod runs;
-mod settings;
+pub(crate) mod settings;
 mod sheet;
 mod space;
 mod stats;
