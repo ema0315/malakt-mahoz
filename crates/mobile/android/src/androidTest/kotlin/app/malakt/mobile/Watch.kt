@@ -35,6 +35,11 @@ object Watch : TestRule {
         }
     }
 
+    fun <T> tellingWhereItIsStuck(meter: Meter, work: () -> T): T {
+        val look = guard.scheduleWithFixedDelay({ if (meter.isNewlyStuck()) tell(stack(Looper.getMainLooper().thread)) }, 250, 250, TimeUnit.MILLISECONDS)
+        try { return work() } finally { look.cancel(false) }
+    }
+
     private fun stop(name: String, tester: Thread) {
         try {
             tell("\nStuck $LIMIT $name\n")

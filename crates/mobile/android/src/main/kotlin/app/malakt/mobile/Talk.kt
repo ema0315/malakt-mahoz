@@ -10,9 +10,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.UUID
 
@@ -177,6 +179,8 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
             id = last?.text("id").orEmpty()
         }
         val next = m.read(ask())
+        val shown = form
+        val changed = withContext(Dispatchers.Default) { shown == null || next.toString() != shown.toString() } || form !== shown
         if (turn != this.turn) return
         val from = shelf
         val typed = draft
@@ -188,7 +192,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
             m.drafts.move("chat:${of.chat}/${of.at}", "chat:${of.key}")
         }
         id = next.text("id")
-        form = next
+        if (changed) form = next
         if (shelf != from) shelves.remove(from)?.let { put(it.toList(), true) }
         edits.forEach(::rewritten)
         if (!running) pick = picked()

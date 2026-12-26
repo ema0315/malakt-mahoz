@@ -47,6 +47,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -912,6 +913,42 @@ open class NativeTest : Screens() {
             keep(service, still)
         }
         return still
+    }
+
+    @Test fun aChatIsLaidOutAtItsEndOrAtTheReadingPlaceFromTheFirstFrame() {
+        answering("react")
+        val bot = mainBot()
+        on { openChat(bot) }
+        await("message")
+        for (text in listOf("q7xk2m", "k92cvb", "x84jmw")) say(bot, List(24) { text }.joinToString("\n"))
+        val chat = m.talk(bot).id
+        for ((kept, first) in listOf(null to false, "0.0" to true)) {
+            on { window.go(Place()) }
+            ui.runOnUiThread { prefs.edit().putString("spot.$mine.$chat", kept).commit() }
+            ui.mainClock.autoAdvance = false
+            ui.runOnUiThread { m.openChat(bot, chat) }
+            ui.waitUntil(WAIT) {
+                ui.mainClock.advanceTimeByFrame()
+                shown("history")
+            }
+            assertEquals(first, ui.onAllNodesWithText("q7xk2m", true).fetchSemanticsNodes().isNotEmpty())
+            ui.mainClock.autoAdvance = true
+            ready()
+            assertEquals(first, shown("to-bottom"))
+        }
+    }
+
+    @Test fun theKeyOfThePcIsDecryptedOnceUntilItChanges() {
+        val key = SecretKeySpec(ByteArray(32), "AES")
+        var opened = 0
+        val kept = Connections(prefs) { key.also { opened += 1 } }
+        for (secret in listOf("q7xk2m", "k92cvb")) {
+            kept.linkKey = secret
+            opened = 0
+            repeat(3) { assertEquals(secret, kept.linkKey) }
+            assertEquals(1, opened)
+        }
+        prefs.edit().remove("link.key").commit()
     }
 
     @Test fun aMessageIsRewrittenInItsBubbleAndTheReadingPlaceIsKept() {

@@ -216,7 +216,7 @@ struct Branch: Equatable {
             }
         }
         id = next.selfID
-        form = next
+        if !(form.map { ($0 as NSDictionary).isEqual(to: next) } ?? false) { form = next }
         carryFiles(from)
         edits.forEach(rewritten)
         if !running { pick = picked() }

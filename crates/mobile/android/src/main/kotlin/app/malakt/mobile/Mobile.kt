@@ -140,6 +140,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val lists = mutableStateMapOf<String, Listed>()
     val unsaved = mutableStateMapOf<String, Connection>()
     val minds = mutableStateMapOf<String, Mindset>()
+    val catalog = derivedStateOf { offers() }
     val usual = derivedStateOf { placed(null) }
     val verdicts = ConcurrentHashMap<String, JSONObject>()
     val agentsHere = mutableStateMapOf<String, List<String>>()
