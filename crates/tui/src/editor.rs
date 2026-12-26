@@ -28,6 +28,12 @@ impl Editor {
         std::mem::take(&mut self.text).into_iter().collect()
     }
 
+    pub fn put_before(&mut self, text: &str) {
+        let typed = self.take();
+        let gap = if typed.is_empty() { "" } else { "\n" };
+        *self = Self::with(&format!("{text}{gap}{typed}"));
+    }
+
     pub fn insert(&mut self, text: &str) {
         for c in text.chars().filter(|c| *c == '\n' || !c.is_control()) {
             self.text.insert(self.at, c);
