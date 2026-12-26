@@ -37,7 +37,5 @@ crates/core/src/skills.rs	どの作業でも守る
 crates/core/src/skills.rs	チャットではなく自動の処理のときだけ使う
 crates/core/src/skills.rs	ユーザーとのチャットのときだけ使う
 crates/core/src/skills.rs	次に関わる作業のとき: {}
-crates/core/src/skills.rs	編集できるページや画面を作るとき
 crates/core/src/skills.rs	編集できるページや画面を作るときは、表示したままの見た目の上で、文字を直接書き換える形にする。原文（Markdown や HTML のソース）を横に並べてプレビューを書き換える形は、ユーザーがはっきり頼んだときだけ作る。「ダイレクト編集」「プレビュー編集」「その場で編集」は、表示の上で直接書き換えることを指す。
-crates/core/src/skills.rs	編集は表示の上で
 crates/core/src/tasklink.rs	[タスク]({PREFIX}{id})

@@ -172,7 +172,7 @@ gh が {n} 秒たっても終わりませんでした	gh didn't finish within {n
 このスマホは閲覧のみです	This phone is view only
 スマホのアプリのロックをオンにする必要があります	The app lock on the phone must be turned on
 ターミナルを開けませんでした	Couldn't open a terminal
-PC の「Tailscale で接続」がオフです	"Connect with Tailscale" is off on the PC
+PC の「Tailscale で接続」がオフです	"Connect via Tailscale" is off on the PC
 このターミナルは閉じられました	This terminal was closed
 PC がロックされています	The PC is locked
 デバイス間同期の設定を読めませんでした: {e}	Couldn't read the device sync settings: {e}
@@ -185,7 +185,7 @@ PC がロックされています	The PC is locked
 ポートを保存できませんでした	Couldn't save the port
 スマホを登録できませんでした	Couldn't register the phone
 PC のデータベースを開けません	Can't open the database on the PC
-スマホの登録を取り消せませんでした	Couldn't unregister the phone
+スマホの登録を取り消せませんでした	Couldn't remove the phone
 使った日時を保存できませんでした	Couldn't save the last used time
 フォルダー {dir} が見つかりません	Folder {dir} not found
 terminal が必要です	terminal is required

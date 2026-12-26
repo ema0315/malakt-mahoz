@@ -212,7 +212,7 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 通知のルール {id}	Notification rule {id}
 通知のルール「{name}」が正しくありません	The notification rule "{name}" is invalid
 通知のルールの名前が空です	The notification rule name is empty
-通知の中身から、やることがあればタスクにしてください。同じ中身のタスクがすでにあれば、作らないでください。	If the notification contains something to do, create a task. Don't create one if the same task already exists.
+通知の中身から、やることがあればタスクにしてください。同じ中身のタスクがすでにあれば、作らないでください。	If there's a to-do, create a task.\nSkip it if one already exists.
 連携サービスのアカウント。「設定」の「連携」でアカウントを追加し直してください	Integration account. Add the account again under "Integration" in Settings
 進捗「{value}」	Progress "{value}"
 開始前	Not started yet
@@ -220,3 +220,5 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 青緑	Teal
 黄	Yellow
 （タイトルなし）	(untitled)
+編集は表示の上で	Edit in place
+編集できるページや画面を作るとき	When making editable pages or screens

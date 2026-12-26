@@ -11,7 +11,7 @@ use malakt_core::{
     view::{self, Priority},
     Id, Role, Scope, Status, TaskFilter,
 };
-use malakt_words::say;
+use malakt_words::{say, tell};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -124,10 +124,10 @@ fn rule(r: &AiSkill) -> Value {
         id: &r.id,
     };
     json!({
-        "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("スキルの名前"),
+        "id":r.id,"name":r.shown_name(),"enabled":r.enabled,"tip":say!("スキルの名前"),
         "state":switch(&put, r.enabled, say!("無効")),
         "fields":[
-            put.text("description", "", &r.description, say!("使うとき")),
+            put.text("description", "", r.shown_description(), say!("使うとき")),
             put.area("body", "", &r.body, say!("例: PR のタスクは優先度を高にする"))
         ]
     })
@@ -141,7 +141,7 @@ fn lost(ctx: &Ctx<'_>, scope: Option<&str>) -> Result<Vec<Value>> {
         .s
         .missing_default_ai_skills()?
         .iter()
-        .map(|r| json!({"name":r.name,"act":{"act":"restore_rule","key":r.key}}))
+        .map(|r| json!({"name":tell(r.name),"act":{"act":"restore_rule","key":r.key}}))
         .collect())
 }
 
@@ -594,7 +594,7 @@ fn caught_rules(ctx: &Ctx<'_>) -> Result<Vec<Value>> {
                     put.text("app", say!("通知元"), &r.app, say!("すべて")),
                     put.text("text", say!("一致"), &r.text, say!("すべて")),
                     put.text("skip", say!("除外"), &r.skip, say!("なし")),
-                    put.area("prompt", say!("指示"), &r.prompt, malakt_words::tell(malakt_core::catch::DEFAULT_PROMPT))
+                    put.area("prompt", say!("指示"), &r.prompt, tell(malakt_core::catch::DEFAULT_PROMPT))
                 ]
             })
         })

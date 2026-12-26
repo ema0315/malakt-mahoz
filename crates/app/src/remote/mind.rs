@@ -233,9 +233,11 @@ impl Remote {
         if let Some(how) = ask["usage"].as_str().map(str::to_owned) {
             return self.watched(line, ask, seat, how, cx);
         }
+        let shown = malakt_words::asked(ask["lang"].as_str());
         if ask["models"] != true {
             let session = seat.session.read(cx);
-            let (said, rows) = (told(session), Rows::of(session, cx));
+            let (said, rows) =
+                malakt_words::showing(shown, || (told(session), Rows::of(session, cx)));
             seat.leave(cx);
             return answer(line, ask, said, rows, cx);
         }
@@ -261,7 +263,8 @@ impl Remote {
             }
             cx.update(|cx| {
                 let session = seat.session.read(cx);
-                let mut said = told(session);
+                let (mut said, rows) =
+                    malakt_words::showing(shown, || (told(session), Rows::of(session, cx)));
                 let late = session.models_loading();
                 said["busy"] = json!(late);
                 said["fault"] = json!(session
@@ -269,7 +272,6 @@ impl Remote {
                     .or(session.error.clone())
                     .or(late.then(|| tell(LATE).into()))
                     .map(|why| malakt_ai::brief(&why).to_owned()));
-                let rows = Rows::of(session, cx);
                 seat.leave(cx);
                 answer(line, ask, said, rows, cx);
             });
