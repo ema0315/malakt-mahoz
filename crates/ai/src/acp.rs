@@ -59,6 +59,7 @@ pub struct Turn {
     sign_in: Option<String>,
     version: Option<String>,
     system: Option<Value>,
+    ephemeral: bool,
     model_set: bool,
     effort_set: bool,
     settings_set: usize,
@@ -117,6 +118,7 @@ impl Turn {
             sign_in: None,
             version: None,
             system: None,
+            ephemeral: false,
             model_set: false,
             effort_set: false,
             settings_set: 0,
@@ -338,6 +340,9 @@ impl Turn {
         if let Some(system) = &self.system {
             params["_meta"] = system.clone();
         }
+        if self.ephemeral {
+            params["_meta"]["codex"]["ephemeral"] = Value::Bool(true);
+        }
         self.ask("session/new", params);
     }
 
@@ -407,6 +412,7 @@ impl Turn {
                     ));
                 }
                 self.sign_in = sign_in_already_done(&result);
+                self.ephemeral = offers_ephemeral_sessions(&result);
                 self.version = result["agentInfo"]["version"].as_str().map(str::to_owned);
                 if let Goal::Reply { prompt, .. } = &mut self.goal {
                     let handing = Handing::to(&result, prompt);
@@ -626,6 +632,10 @@ fn sign_in_already_done(initialized: &Value) -> Option<String> {
         .filter_map(|method| method["id"].as_str())
         .find(|id| SIGN_INS_ALREADY_DONE.contains(id))
         .map(str::to_owned)
+}
+
+fn offers_ephemeral_sessions(initialized: &Value) -> bool {
+    initialized["agentCapabilities"]["sessionCapabilities"]["_meta"]["ephemeral"].is_object()
 }
 
 pub fn with_known_settings(
@@ -1027,6 +1037,61 @@ mod tests {
             crate::wire::parse(crate::wire::Wire::Cursor, &json!({"result": text})).unwrap();
         assert_eq!(parsed.text, "名前はまだ無い。");
         assert_eq!(parsed.calls[0].name, "list_tasks");
+    }
+
+    fn opened(mut turn: Turn, capabilities: Value) -> Value {
+        turn.line(&reply(
+            0,
+            json!({
+                "protocolVersion": 1,
+                "agentInfo": {"name": "Antigravity ACP Server"},
+                "agentCapabilities": capabilities
+            }),
+        ));
+        let new = sent(&mut turn);
+        assert_eq!(new[0]["method"], "session/new");
+        new[0]["params"].clone()
+    }
+
+    #[test]
+    fn replies_and_model_lists_leave_no_history_where_the_agent_offers_that() {
+        let offered = json!({"sessionCapabilities": {"_meta": {"ephemeral": {}}}});
+        let turns = || {
+            [
+                Turn::reply(
+                    "k3vn8rtc",
+                    &cwd(),
+                    "吾輩は猫である".into(),
+                    "",
+                    None,
+                    Vec::new(),
+                ),
+                Turn::models("k3vn8rtc", &cwd(), ""),
+            ]
+        };
+        for turn in turns() {
+            let params = opened(turn, offered.clone());
+            assert_eq!(params["_meta"], json!({"codex": {"ephemeral": true}}));
+        }
+        for turn in turns() {
+            let params = opened(turn, json!({"sessionCapabilities": {}}));
+            assert_eq!(params, json!({"cwd": "/q7xk2mvp", "mcpServers": []}));
+        }
+    }
+
+    #[test]
+    fn a_session_without_history_keeps_the_system_prompt() {
+        let prompt = "## ユーザー\n吾輩は猫である\n\n".repeat(8_000);
+        let turn = Turn::reply("k3vn8rtc", &cwd(), prompt, "", None, Vec::new());
+        let params = opened(
+            turn,
+            json!({
+                "_meta": {"antigravity": {"systemPrompt": {"append": true}}},
+                "sessionCapabilities": {"_meta": {"ephemeral": {}}}
+            }),
+        );
+        assert_eq!(params["_meta"]["codex"]["ephemeral"], true);
+        assert!(params["_meta"]["antigravity"]["systemPrompt"]["append"].is_string());
     }
 
     #[test]

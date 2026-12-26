@@ -9,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::keys::Source;
 use malakt_ai::Provider;
-use malakt_words::say;
+use malakt_words::{mark, say};
 use std::rc::Rc;
 
 use crate::ai::{self, GithubAccount, KeyState, Session, Watch, Whose, WATCH_MINUTES};
@@ -491,47 +491,47 @@ impl AiSettings {
         let key_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder(if optional { say!("任意") } else { "" })
+                .placeholder(if optional { mark!("任意") } else { "" })
         });
         let local_url = session.read(cx).local_url.clone();
         let local_loaded = local_url.clone();
         let local_input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder(say!("自動で探す"));
+            let mut state = InputState::new(window, cx).placeholder(mark!("自動で探す"));
             state.set_value(local_url, window, cx);
             state
         });
         let model_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(say!("検索、またはモデル ID を入力"))
+            InputState::new(window, cx).placeholder(mark!("検索、またはモデル ID を入力"))
         });
         let service_picker =
             cx.new(|cx| AiPicker::new(session.clone(), "ai-service-row", window, cx));
-        let custom_name = cx.new(|cx| InputState::new(window, cx).placeholder(say!("名前")));
+        let custom_name = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("名前")));
         let custom_url =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/v1"));
         let instruction = session.read(cx).watch.instruction.clone();
         let watch_loaded = instruction.clone();
         let watch_input = cx.new(|cx| {
-            let mut state = TextareaState::new(window, cx).placeholder(say!("AI への指示"));
+            let mut state = TextareaState::new(window, cx).placeholder(mark!("AI への指示"));
             state.set_value(instruction, window, cx);
             state
         });
         let bot_name = cx.new(|cx| InputState::new(window, cx));
         let bot_text = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(say!("例: 敬語で短く答える。タスクの期限には厳しく"))
+                .placeholder(mark!("例: 敬語で短く答える。タスクの期限には厳しく"))
         });
-        let bot_icon_query = cx.new(|cx| InputState::new(window, cx).placeholder(say!("検索")));
+        let bot_icon_query = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("検索")));
         let skill_name = cx.new(|cx| InputState::new(window, cx));
-        let skill_about = cx.new(|cx| InputState::new(window, cx).placeholder(say!("使うとき")));
+        let skill_about = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("使うとき")));
         let skill_body = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(say!("例: PR のタスクは優先度を高にする"))
+            TextareaState::new(window, cx).placeholder(mark!("例: PR のタスクは優先度を高にする"))
         });
         let routine_name = cx.new(|cx| InputState::new(window, cx));
         let routine_prompt = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
                 .auto_grow(2, 8)
-                .placeholder(say!(
+                .placeholder(mark!(
                     "例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする"
                 ))
         });
@@ -540,7 +540,7 @@ impl AiSettings {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
                 .auto_grow(2, 8)
-                .placeholder(say!("例: 先週完了したタスクから、定例の報告を下書きする"))
+                .placeholder(mark!("例: 先週完了したタスクから、定例の報告を下書きする"))
         });
         let schedule_inputs = schedules::TemplateInputs::new(window, cx);
         crate::term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
@@ -899,7 +899,7 @@ impl AiSettings {
         let optional = !self.pick.read(cx).provider.needs_key();
         if self.key_optional != optional {
             self.key_optional = optional;
-            let placeholder = if optional { say!("任意") } else { "" };
+            let placeholder = if optional { mark!("任意") } else { "" };
             self.key_input
                 .update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
         }

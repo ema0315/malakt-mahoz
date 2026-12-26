@@ -121,6 +121,10 @@ pub fn languages() -> Vec<Language> {
         .collect()
 }
 
+pub fn open() -> bool {
+    ENGLISH_IS_OPEN || WITHIN.get().is_some()
+}
+
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn os_locale() -> Option<String> {
     sys_locale::get_locale()

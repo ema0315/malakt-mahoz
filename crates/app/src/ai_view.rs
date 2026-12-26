@@ -968,8 +968,8 @@ impl AiPane {
         settings.update(cx, |settings, cx| settings.follow(session.clone(), cx));
         let bot_name = cx.new(|cx| InputState::new(window, cx));
         let shell_input = cx.new(|cx| InputState::new(window, cx));
-        let chats_search = cx.new(|cx| InputState::new(window, cx).placeholder(say!("検索")));
-        let react_query = cx.new(|cx| InputState::new(window, cx).placeholder(say!("検索")));
+        let chats_search = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("検索")));
+        let react_query = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("検索")));
         let picker = cx.new(|cx| AiPicker::new(session.clone(), "ai-pick-row", window, cx));
         term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
 

@@ -260,7 +260,7 @@ impl AiPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(say!("検索")));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("検索")));
         let subscriptions =
             vec![
                 cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {

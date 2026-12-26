@@ -1,4 +1,4 @@
-use malakt_words::say;
+use malakt_words::{mark, say};
 use std::collections::HashMap;
 
 use gpui_kit::base::TestSupportExt;
@@ -231,7 +231,7 @@ impl KeysHelp {
     pub fn new(panes: Option<Keys>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let place = place_of(window);
         let back = window.focused(cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(say!("キーを検索")));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("キーを検索")));
         search.update(cx, |search, cx| search.focus(window, cx));
         let subscription = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
