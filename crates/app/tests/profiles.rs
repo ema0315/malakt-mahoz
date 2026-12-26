@@ -9,8 +9,12 @@ use gpui_kit::{
     px, size, AnyWindowHandle, AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds,
     WindowOptions,
 };
+use malakt_core::columns::{format_columns, Column, TableColumn, COLUMNS_SETTING};
+use malakt_core::settings;
 use malakt_core::{lock, Store};
+use malakt_mahoz::db;
 use malakt_mahoz::profiles::{self, Profiles};
+use malakt_mahoz::theme::{self, Choice};
 use malakt_mahoz::{MainView, Modal};
 
 type Opened = Arc<Mutex<Vec<String>>>;
@@ -475,4 +479,102 @@ fn a_running_profile_is_not_removed() {
     drop(held);
     assert!(lets_go(|| profiles::running(base, &a.id)));
     profiles::remove(base, &a.id).unwrap();
+}
+
+fn start_on_disk(cx: &mut TestAppContext, base: &Path, current: &str) -> Opened {
+    std::fs::create_dir_all(profiles::dir_in(base, current)).unwrap();
+    let store = Store::open(profiles::database_in(base, current)).unwrap();
+    cx.update(|cx| malakt_mahoz::init(store, cx));
+    let opened: Opened = Arc::default();
+    let log = opened.clone();
+    let launch: profiles::Launch = Arc::new(move |_, id| {
+        log.lock().unwrap().push(id.to_owned());
+        Ok(())
+    });
+    cx.update(|cx| cx.set_global(Profiles::at(base.to_owned(), current.to_owned(), launch)));
+    opened
+}
+
+fn titles_in(path: &Path) -> Vec<String> {
+    Store::open(path)
+        .unwrap()
+        .tasks(malakt_core::Scope::All, &malakt_core::TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .map(|task| task.title)
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_change_in_one_profile_stays_out_of_the_other_and_removing_one_keeps_the_rest(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, base) = tmp();
+    let work = profiles::add(&base, "書生という").unwrap();
+    let home = profiles::add(&base, "見当がつかぬ").unwrap();
+    std::fs::create_dir_all(profiles::dir_in(&base, &home.id)).unwrap();
+    Store::open(profiles::database_in(&base, &home.id)).unwrap();
+    let work_db = profiles::database_in(&base, &work.id);
+    let home_db = profiles::database_in(&base, &home.id);
+    let opened = start_on_disk(cx, &base, &work.id);
+    let (window, view) = open(cx);
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = malakt_core::TaskDraft::titled("吾輩は猫である");
+            db.store.create_task(None, &draft).unwrap();
+            cx.notify();
+        })
+    });
+    cx.update_window(window, |_, window, cx| {
+        theme::set(Choice::Dark, window, cx).unwrap()
+    })
+    .unwrap();
+    let mut columns: Vec<TableColumn> = Column::ALL.map(TableColumn::new).to_vec();
+    columns[0].hidden = true;
+    columns[1].width = 200.;
+    let columns = format_columns(&columns);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .set_setting(COLUMNS_SETTING, Some(&columns))
+                .unwrap();
+        })
+    });
+    assert_eq!(titles_in(&work_db), ["吾輩は猫である"]);
+    assert_eq!(
+        Store::open(&work_db)
+            .unwrap()
+            .setting(COLUMNS_SETTING)
+            .unwrap()
+            .as_deref(),
+        Some(columns.as_str())
+    );
+
+    click(cx, window, "profile-menu");
+    click(cx, window, ("profile-row", 2usize));
+    assert_eq!(opened.lock().unwrap().last(), Some(&home.id));
+    let other = Store::open(&home_db).unwrap();
+    assert!(titles_in(&home_db).is_empty());
+    assert_eq!(other.setting(COLUMNS_SETTING).unwrap(), None);
+    assert_eq!(other.setting(settings::MODE).unwrap(), None);
+
+    click(cx, window, "profile-menu");
+    ui(cx, window, |window, cx| {
+        window.hover(("profile-row", 2usize), cx)
+    });
+    click(cx, window, ("profile-remove", 2usize));
+    click(cx, window, "remove-profile-yes");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
+    assert_eq!(names(&base), ["デフォルト", "書生という"]);
+    assert!(!profiles::dir_in(&base, &home.id).exists());
+    assert_eq!(titles_in(&work_db), ["吾輩は猫である"]);
+    assert_eq!(
+        Store::open(&work_db)
+            .unwrap()
+            .setting(COLUMNS_SETTING)
+            .unwrap()
+            .as_deref(),
+        Some(columns.as_str())
+    );
 }

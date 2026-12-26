@@ -411,3 +411,45 @@ fn a_task_the_bot_adds_waits_for_the_user_and_the_kept_chat_goes_on_when_loaded_
         .collect();
     assert_eq!(said, ["k3", "k5", "w5t2", "k7"]);
 }
+
+#[test]
+fn a_comment_written_on_a_task_the_bot_added_reaches_the_bot_when_the_kept_chat_goes_on() {
+    let mut desk = Desk::new();
+    let (url, _) = service(vec![
+        calls("create_task", json!({"title": "m3vd8wpa"})),
+        says("k5"),
+    ]);
+    let bot = seat(&mut desk, &url);
+    let (out, inbox) = channel();
+    let minds = Minds::new(&desk.db(), Vec::new(), out).unwrap();
+    let mut chat = Chat::new("c4", &bot.id);
+    minds.say("c4", &mut chat, "r6tw2c").unwrap();
+    until_answered(&mut desk, &minds, &inbox, &mut chat, true);
+    let made = desk
+        .store
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap();
+    assert_eq!(made.len(), 1);
+    let task = made[0].id.clone();
+    desk.store.add_comment(&task, None, "w5t2n6").unwrap();
+
+    let (url, served) = service(vec![calls("get_task", json!({"id": task})), says("k7")]);
+    seat(&mut desk, &url);
+    let saved = chats::load(&desk.store, "c4").unwrap().unwrap();
+    let (out, inbox) = channel();
+    let minds = Minds::new(&desk.db(), Vec::new(), out).unwrap();
+    let mut chat = Chat::load(&bot.id, saved);
+    minds.say("c4", &mut chat, "b8wd4k").unwrap();
+    until_answered(&mut desk, &minds, &inbox, &mut chat, true);
+
+    let asked = served.join().unwrap();
+    assert!(asked[1].to_string().contains("r6tw2c"));
+    assert!(asked[1].to_string().contains("w5t2n6"));
+    let said: Vec<_> = chat
+        .items()
+        .iter()
+        .filter(|item| item["k"] == "assistant" || item["k"] == "user")
+        .map(|item| item["t"].as_str().unwrap())
+        .collect();
+    assert_eq!(said, ["r6tw2c", "k5", "b8wd4k", "k7"]);
+}

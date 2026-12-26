@@ -1245,3 +1245,111 @@ fn a_parent_with_three_subtasks_is_reordered_completed_and_one_leaves_it_found_b
     let all = listed(&mut phone, json!({"scope":space}));
     assert!(all.contains(&parent) && all.contains(&second));
 }
+
+fn sync_pair(host: &mut Client, guest: &mut Client) {
+    let host_addr = call(
+        host,
+        json!({"op":"start","address":"127.0.0.1:0","listen":true,"selection":"work"}),
+    );
+    call(
+        guest,
+        json!({"op":"start","address":host_addr["address"],"listen":false,"selection":"work"}),
+    );
+    let code = wait(host, "code");
+    assert_eq!(code, wait(guest, "code"));
+    call(host, json!({"op":"approve","code":code}));
+    call(guest, json!({"op":"approve","code":code}));
+    wait(host, "changes");
+    wait(guest, "changes");
+    call(host, json!({"op":"apply","choices":[]}));
+    call(guest, json!({"op":"apply","choices":[]}));
+}
+
+#[test]
+fn two_phone_tasks_moved_to_another_workspace_sync_to_the_pc_and_a_pc_due_change_and_a_phone_completion_come_back(
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("v8ns4l");
+    let target = root.path().join("t2fk7x");
+    let mut phone = Client::open(&path).unwrap();
+    let mut pc = Client::open(&target).unwrap();
+    let day = |n| malakt_core::view::add_days(&malakt_core::view::today(), n);
+    let space = made(&mut phone, json!({"act":"new_workspace"}));
+    act(
+        &mut phone,
+        json!({"act":"rename_workspace","id":space,"text":"h4qd9w"}),
+    );
+    let other = made(&mut phone, json!({"act":"new_workspace"}));
+    act(
+        &mut phone,
+        json!({"act":"rename_workspace","id":other,"text":"s6bp2n"}),
+    );
+    let first = made(
+        &mut phone,
+        json!({"act":"add_task","scope":space,"title":"吾輩は猫である。"}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"date","id":first,"field":"due","value":day(1)}),
+    );
+    let second = made(
+        &mut phone,
+        json!({"act":"add_task","scope":space,"title":"名前はまだ無い。"}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"date","id":second,"field":"due","value":day(2)}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"move","ids":[first.clone(), second.clone()],"workspace":other}),
+    );
+    let mut pair = vec![first.clone(), second.clone()];
+    pair.sort();
+    assert_eq!(listed(&mut phone, json!({"scope":other})), pair);
+    assert!(listed(&mut phone, json!({"scope":space})).is_empty());
+    let before = home_due(&mut phone);
+    let before_text = before
+        .iter()
+        .find(|(title, _)| title == "吾輩は猫である。")
+        .unwrap()
+        .1
+        .clone();
+
+    sync_pair(&mut phone, &mut pc);
+    let synced = row_of(&target, &first);
+    assert_eq!(synced[5], other.as_str());
+    let d1 = day(1);
+    assert_eq!(synced[4], d1.as_str());
+    assert_eq!(row_of(&target, &second)[5], other.as_str());
+
+    act(
+        &mut pc,
+        json!({"act":"date","id":first,"field":"due","value":day(5)}),
+    );
+    sync_pair(&mut pc, &mut phone);
+    let after = home_due(&mut phone);
+    let after_text = after
+        .iter()
+        .find(|(title, _)| title == "吾輩は猫である。")
+        .unwrap()
+        .1
+        .clone();
+    assert_ne!(before_text, after_text);
+    let d5 = day(5);
+    assert_eq!(row_of(&path, &first)[4], d5.as_str());
+
+    act(
+        &mut phone,
+        json!({"act":"status","id":first,"status":"completed"}),
+    );
+    sync_pair(&mut phone, &mut pc);
+    assert_eq!(
+        Store::open(&target).unwrap().task(&first).unwrap().status,
+        malakt_core::Status::Completed
+    );
+    assert_eq!(
+        Store::open(&target).unwrap().task(&second).unwrap().status,
+        malakt_core::Status::NeedsAction
+    );
+}
