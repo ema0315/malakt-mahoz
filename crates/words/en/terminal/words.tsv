@@ -4,7 +4,6 @@ Ctrl か Alt と文字のキーを押してください	Press Ctrl or Alt with a
 Ctrl+Q で閉じる	Ctrl+Q to close
 IPv4 アドレスとポートを確認してください	Check the IPv4 address and port
 OS がメディアの操作を断りました: {text}	The OS refused the media command: {text}
-PC で「いいえ」が選ばれました	"No" was chosen on the PC
 PC との接続が切れました	Lost the connection to the PC
 PC とスマホのアプリの版が違います。両方を新しくしてください	The app versions on the PC and the phone don't match. Update both
 PC と通信できませんでした。PC とスマホのアプリを更新してください	Couldn't communicate with the PC. Update the app on both the PC and the phone
@@ -62,7 +61,6 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 コードは英数字 16 桁です	The code is 16 letters and digits
 コードを読めません	Couldn't read the code
 シェルがありません	No shell found
-スマホのアプリのロックをオンにする必要があります	Turn on app lock on your phone
 タスクの題を書いてください	Enter a task title
 タブ	Tab
 ターミナルを開けませんでした。{error}	Couldn't open the terminal. {error}
