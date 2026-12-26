@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::collections::HashMap;
 
 use gpui_kit::*;
@@ -13,9 +14,9 @@ use crate::term::bot::{self, Gate};
 const NOT_YOURS: &str =
     "ユーザーが開いたターミナルは使えません。open で自分のターミナルを開いてください";
 
-const STOPPED: &str = "止めました";
-const ENDED: &str = "PC で止められました";
-const LOST: &str = "PC との接続が切れて、結果を確認できません";
+const STOPPED: &str = mark!("止めました");
+const ENDED: &str = mark!("PC で止められました");
+const LOST: &str = mark!("PC との接続が切れて、結果を確認できません");
 
 pub(super) type Key = (String, String);
 
@@ -61,7 +62,7 @@ impl Jobs {
         job.stopped = true;
         job.kill();
         if job.typing.take().is_some() || job.done.is_some() {
-            job.answer(&Err(STOPPED.into()));
+            job.answer(&Err(tell(STOPPED).into()));
             self.all.remove(key);
         }
     }
@@ -81,12 +82,12 @@ impl Jobs {
         let app = app.unwrap_or_default().to_owned();
         let before = self.apps.insert(device.to_owned(), app.clone());
         if before.is_some_and(|before| before != app) {
-            self.drop_where(|of, _| of == device, STOPPED);
+            self.drop_where(|of, _| of == device, tell(STOPPED));
         }
     }
 
     pub fn stop_all(&mut self) {
-        self.drop_where(|_, _| true, ENDED);
+        self.drop_where(|_, _| true, tell(ENDED));
     }
 
     pub fn leave(&mut self, line: u64, why: &str) {
@@ -99,7 +100,7 @@ impl Jobs {
 
     pub fn forget_device(&mut self, device: &str) {
         self.apps.remove(device);
-        self.drop_where(|of, _| of == device, ENDED);
+        self.drop_where(|of, _| of == device, tell(ENDED));
     }
 }
 
@@ -126,7 +127,7 @@ fn speaker(ask: &Value) -> AiBot {
 impl Remote {
     fn is_new(&mut self, line: &Line, ask: &Value) -> Option<Key> {
         let Some(key) = key(line, ask) else {
-            line.answer(ask, Err("call が必要です".into()));
+            line.answer(ask, Err(say!("call が必要です").into()));
             return None;
         };
         if let Some(job) = self.jobs.all.get_mut(&key) {
@@ -137,7 +138,7 @@ impl Remote {
             return None;
         }
         if ask["again"] == true {
-            line.answer(ask, Err(LOST.into()));
+            line.answer(ask, Err(tell(LOST).into()));
             return None;
         }
         Some(key)
@@ -209,7 +210,7 @@ impl Remote {
                 if let Some(asked) = args["id"].as_u64().filter(|_| bot::uses_tab(&args)) {
                     let id = asked ^ tag;
                     if id > u64::from(u32::MAX) {
-                        line.answer(&ask, Err(CLOSED.into()));
+                        line.answer(&ask, Err(tell(CLOSED).into()));
                         return;
                     }
                     args["id"] = json!(id);
@@ -230,7 +231,7 @@ impl Remote {
                 });
                 self.waits_for(&key, typing);
             }
-            _ => line.answer(&ask, Err("このツールは PC にありません".into())),
+            _ => line.answer(&ask, Err(say!("このツールは PC にありません").into())),
         }
     }
 
@@ -274,7 +275,7 @@ impl Remote {
 
     fn run_shell(&mut self, key: Key, args: &Value, shell: Option<&str>, cx: &mut Context<Self>) {
         let Some(command) = args["command"].as_str().filter(|c| !c.trim().is_empty()) else {
-            self.finish(&key, Err("command が必要です".into()));
+            self.finish(&key, Err(say!("command が必要です").into()));
             return;
         };
         let shell = crate::term::profile_shell(shell, cx);
@@ -288,7 +289,7 @@ impl Remote {
             dir => malakt_ai::tools::expand_dir(dir),
         };
         if !dir.is_dir() {
-            let text = format!("フォルダー {} が見つかりません", dir.display());
+            let text = say!("フォルダー {dir} が見つかりません", dir = dir.display());
             self.finish(&key, Err(text));
             return;
         }
@@ -299,7 +300,7 @@ impl Remote {
         let handle = match shell::spawn_paced(&spec, move |batch| tx.send_blocking(batch).is_ok()) {
             Ok(handle) => handle,
             Err(e) => {
-                self.finish(&key, Err(format!("コマンドを起動できませんでした: {e}")));
+                self.finish(&key, Err(say!("コマンドを起動できませんでした: {e}", e)));
                 return;
             }
         };
@@ -331,7 +332,7 @@ impl Remote {
         let words: Vec<String> = match serde_json::from_value(args["args"].clone()) {
             Ok(words) => words,
             Err(e) => {
-                self.finish(&key, Err(format!("gh の引数を読めませんでした: {e}")));
+                self.finish(&key, Err(say!("gh の引数を読めませんでした: {e}", e)));
                 return;
             }
         };
@@ -370,7 +371,7 @@ impl Remote {
 
     fn start_gh(&mut self, key: &Key, spec: &shell::Spec) -> Option<Batches> {
         if self.jobs.all.get(key)?.stopped {
-            self.finish(key, Err(STOPPED.into()));
+            self.finish(key, Err(tell(STOPPED).into()));
             return None;
         }
         let (tx, rx) = async_channel::bounded(1);
@@ -380,7 +381,7 @@ impl Remote {
                 Some(rx)
             }
             Err(e) => {
-                self.finish(key, Err(format!("PC の gh を起動できませんでした: {e}")));
+                self.finish(key, Err(say!("PC の gh を起動できませんでした: {e}", e)));
                 None
             }
         }

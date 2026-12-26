@@ -57,7 +57,13 @@ pub fn apply_all(cx: &mut App) {
         let icon = win::remember(key(cx), image(cx, 256));
         for window in cx.windows() {
             if let Err(error) = window.update(cx, |_, window, _| win::set(window, icon)) {
-                eprintln!("ウィンドウのアイコンを変えられませんでした: {error}");
+                eprintln!(
+                    "{}",
+                    malakt_words::say!(
+                        "ウィンドウのアイコンを変えられませんでした: {error}",
+                        error
+                    )
+                );
             }
         }
     }
@@ -96,7 +102,10 @@ pub fn opened(window: AnyWindowHandle, cx: &mut App) {
         }
         let icon = win::remember(key(cx), image(cx, 256));
         if let Err(error) = window.update(cx, |_, window, _| win::set(window, icon)) {
-            eprintln!("ウィンドウのアイコンを変えられませんでした: {error}");
+            eprintln!(
+                "{}",
+                malakt_words::say!("ウィンドウのアイコンを変えられませんでした: {error}", error)
+            );
         }
     }
     let _ = (window, cx);
@@ -122,8 +131,9 @@ mod x11 {
         if windows.is_empty() {
             return Ok(());
         }
-        let failed =
-            |e: &dyn std::fmt::Display| format!("ウィンドウのアイコンを変えられませんでした: {e}");
+        let failed = |e: &dyn std::fmt::Display| {
+            malakt_words::say!("ウィンドウのアイコンを変えられませんでした: {e}", e)
+        };
         let (conn, _) = x11rb::connect(None).map_err(|e| failed(&e))?;
         let atom = conn
             .intern_atom(false, b"_NET_WM_ICON")

@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -16,10 +17,10 @@ use crate::usage::Watched;
 
 const LOOK: Duration = Duration::from_millis(100);
 const LONGEST: usize = 300;
-const LATE: &str = "モデルの一覧が時間内に届きませんでした。";
+const LATE: &str = mark!("モデルの一覧が時間内に届きませんでした。");
 const ADD: &str = "add";
 const FITTING: &str = "fit:";
-const UNKNOWN: &str = "このサービスは PC にありません";
+const UNKNOWN: &str = mark!("このサービスは PC にありません");
 
 pub(super) struct Seat {
     pub(super) session: Entity<Session>,
@@ -76,7 +77,7 @@ fn told(session: &Session) -> Value {
     let shown = match model.is_empty() {
         false => session.model_label(model),
         true if session.provider.is_agent() => session.default_model_label(),
-        true => "未選択".into(),
+        true => say!("未選択").into(),
     };
     let efforts = session.effort_choices().into_iter();
     let (values, usual) = (session.model_values(model), session.usual_values());
@@ -108,7 +109,7 @@ fn choose(session: &mut Session, ask: &Value, cx: &mut Context<Session>) -> Resu
     if ask["service"] == ADD {
         session.add_custom(cx);
     } else if let Some(id) = ask["service"].as_str() {
-        let provider = session.provider_named(id).ok_or(UNKNOWN)?;
+        let provider = session.provider_named(id).ok_or(tell(UNKNOWN))?;
         session.set_provider(provider, cx);
     }
     if let Some(model) = ask["model"].as_str() {
@@ -164,7 +165,7 @@ impl Remote {
         }
         let session = shared.update(cx, |shared, cx| {
             if let Some(service) = fitted(ask) {
-                let provider = shared.provider_named(service).ok_or(UNKNOWN)?;
+                let provider = shared.provider_named(service).ok_or(tell(UNKNOWN))?;
                 let shell = shared.shell_beside(provider);
                 return Ok(shared.new_fitting(provider, shell, ai::Whose::Talk, cx));
             }
@@ -266,7 +267,7 @@ impl Remote {
                 said["fault"] = json!(session
                     .models_fault()
                     .or(session.error.clone())
-                    .or(late.then(|| LATE.into()))
+                    .or(late.then(|| tell(LATE).into()))
                     .map(|why| malakt_ai::brief(&why).to_owned()));
                 let rows = Rows::of(session, cx);
                 seat.leave(cx);

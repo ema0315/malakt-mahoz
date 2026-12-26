@@ -1,8 +1,10 @@
+use malakt_words::{mark, say, tell};
 use std::io::{BufRead, Write};
 
 use malakt_core::Store;
 
-pub const USAGE: &str = "\
+pub const USAGE: &str = mark!(
+    "\
 使い方:
   malakt-mahoz                                   アプリを開く
   malakt-mahoz mcp                               MCP サーバーとして動く（Claude Code などから使う）
@@ -27,7 +29,8 @@ pub const USAGE: &str = "\
 終了コードは、成功が 0、失敗が 1、使い方の誤りが 2、ロックやアクセスキーで使えないときが 3 です。
 ロックが有効なときは、アプリでロックを解除している間だけタスクを読み書きできます
 （ロック中も使えるアクセスキーを除く）。
-";
+"
+);
 
 pub fn is_command(args: &[String]) -> bool {
     !args.is_empty()
@@ -57,7 +60,7 @@ pub fn run_by(
     match execute(args, key, bot, open, input, out) {
         Ok(()) => 0,
         Err(Failure::Usage(message)) => {
-            let _ = writeln!(err, "{message}\n\n{USAGE}");
+            let _ = writeln!(err, "{message}\n\n{}", tell(USAGE));
             2
         }
         Err(Failure::Failed(message)) => {
@@ -100,10 +103,10 @@ fn execute(
     let usage = |message: &str| Failure::Usage(message.to_owned());
     let (command, rest) = args
         .split_first()
-        .ok_or_else(|| usage("コマンドがありません"))?;
+        .ok_or_else(|| usage(say!("コマンドがありません")))?;
     match command.as_str() {
         "--help" | "-h" | "help" => {
-            write!(out, "{USAGE}")?;
+            write!(out, "{}", tell(USAGE))?;
             Ok(())
         }
         "--version" | "-V" => {
@@ -124,7 +127,7 @@ fn execute(
                 writeln!(out, "{text}")?;
                 Ok(())
             }
-            [other, ..] => Err(Failure::Usage(format!("知らない指定です: {other}"))),
+            [other, ..] => Err(Failure::Usage(say!("知らない指定です: {other}", other))),
         },
         "api" => match rest {
             [] => {
@@ -132,8 +135,8 @@ fn execute(
                 Ok(())
             }
             [sub, dir] if sub == "tsp" => write_api_files(std::path::Path::new(dir), out),
-            [sub] if sub == "tsp" => Err(usage("書き出すフォルダーを指定してください")),
-            [other, ..] => Err(Failure::Usage(format!("知らない指定です: {other}"))),
+            [sub] if sub == "tsp" => Err(usage(say!("書き出すフォルダーを指定してください"))),
+            [other, ..] => Err(Failure::Usage(say!("知らない指定です: {other}", other))),
         },
         "workspaces" | "people" | "tasks" | "task" | "call" => {
             let (tool, tool_args) = tool_call(command, rest)?;
@@ -163,43 +166,43 @@ fn execute(
                     "--message" | "-m" => {
                         let text = rest
                             .next()
-                            .ok_or_else(|| usage("--message に本文がありません"))?;
+                            .ok_or_else(|| usage(say!("--message に本文がありません")))?;
                         message = Some(text.clone());
                     }
                     "--message-file" => {
                         let path = rest
                             .next()
-                            .ok_or_else(|| usage("--message-file にファイルがありません"))?;
+                            .ok_or_else(|| usage(say!("--message-file にファイルがありません")))?;
                         let bytes = std::fs::read(path)
                             .map_err(|e| Failure::Failed(format!("{path}: {e}")))?;
                         message = Some(malakt_core::text::decode_utf8(&bytes)?.to_owned());
                     }
                     flag if flag.starts_with('-') => {
-                        return Err(Failure::Usage(format!("知らない指定です: {flag}")))
+                        return Err(Failure::Usage(say!("知らない指定です: {flag}", flag)))
                     }
                     value if ticket.is_none() => ticket = Some(value.to_owned()),
-                    extra => return Err(Failure::Usage(format!("余分な引数です: {extra}"))),
+                    extra => return Err(Failure::Usage(say!("余分な引数です: {extra}", extra))),
                 }
             }
             let ticket = ticket
                 .or_else(|| std::env::var("MALAKT_MAHOZ_TICKET").ok())
                 .filter(|t| !t.is_empty())
-                .ok_or_else(|| usage("完了チケットを指定してください"))?;
+                .ok_or_else(|| usage(say!("完了チケットを指定してください")))?;
             if command == "ticket" {
                 if message.is_some() {
-                    return Err(usage("ticket は読むだけなので、本文は要りません"));
+                    return Err(usage(say!("ticket は読むだけなので、本文は要りません")));
                 }
                 let task = open()?.ticket_task(&ticket)?;
                 writeln!(out, "{}", json(&task)?)?;
             } else {
                 let message = message
-                    .ok_or_else(|| usage("完了報告の本文を --message で指定してください"))?;
+                    .ok_or_else(|| usage(say!("完了報告の本文を --message で指定してください")))?;
                 let comment = open()?.redeem_ticket(&ticket, &message)?;
                 writeln!(out, "{}", json(&comment)?)?;
             }
             Ok(())
         }
-        other => Err(Failure::Usage(format!("知らないコマンドです: {other}"))),
+        other => Err(Failure::Usage(say!("知らないコマンドです: {other}", other))),
     }
 }
 
@@ -212,9 +215,9 @@ fn write_api_files(dir: &std::path::Path, out: &mut dyn Write) -> Result<(), Fai
         .map(|path| path.display().to_string())
         .collect();
     if !taken.is_empty() {
-        return Err(Failure::Failed(format!(
-            "書き出す先にもうファイルがあります: {}",
-            taken.join("、")
+        return Err(Failure::Failed(say!(
+            "書き出す先にもうファイルがあります: {files}",
+            files = taken.join(say!("、"))
         )));
     }
     std::fs::create_dir_all(dir)?;
@@ -226,18 +229,28 @@ fn write_api_files(dir: &std::path::Path, out: &mut dyn Write) -> Result<(), Fai
                 .filter(|path| std::fs::remove_file(path).is_err())
                 .map(|path| path.display().to_string())
                 .collect();
-            let mut message = format!("{} を書けませんでした: {error}", dir.join(name).display());
+            let mut message = say!(
+                "{path} を書けませんでした: {error}",
+                path = dir.join(name).display(),
+                error
+            );
             if !left.is_empty() {
-                message.push_str(&format!("。消せなかったファイル: {}", left.join("、")));
+                message.push_str(&say!(
+                    "。消せなかったファイル: {files}",
+                    files = left.join(say!("、"))
+                ));
             }
             return Err(Failure::Failed(message));
         }
     }
     writeln!(
         out,
-        "{} 個のファイルを {} に書きました",
-        files.len(),
-        dir.display()
+        "{}",
+        say!(
+            "{n} 個のファイルを {dir} に書きました",
+            n = files.len(),
+            dir = dir.display()
+        )
     )?;
     Ok(())
 }
@@ -253,7 +266,7 @@ fn tool_call(command: &str, rest: &[String]) -> Result<(String, serde_json::Valu
     use serde_json::json;
     let usage = |message: String| Failure::Usage(message);
     let none = |rest: &[String]| match rest.first() {
-        Some(extra) => Err(usage(format!("余分な引数です: {extra}"))),
+        Some(extra) => Err(usage(say!("余分な引数です: {extra}", extra))),
         None => Ok(()),
     };
     match command {
@@ -270,32 +283,35 @@ fn tool_call(command: &str, rest: &[String]) -> Result<(String, serde_json::Valu
                     }
                     "--workspace" | "-w" => "workspace_id",
                     "--query" | "-q" => "query",
-                    other => return Err(usage(format!("知らない指定です: {other}"))),
+                    other => return Err(usage(say!("知らない指定です: {other}", other))),
                 };
                 let value = rest
                     .next()
-                    .ok_or_else(|| usage(format!("{arg} に値がありません")))?;
+                    .ok_or_else(|| usage(say!("{arg} に値がありません", arg)))?;
                 args[key] = json!(value);
             }
             Ok(("list_tasks".to_owned(), args))
         }
         "task" => match rest {
             [id] => Ok(("get_task".to_owned(), json!({"id": id}))),
-            [] => Err(usage("タスクの ID を指定してください".to_owned())),
-            [_, extra, ..] => Err(usage(format!("余分な引数です: {extra}"))),
+            [] => Err(usage(say!("タスクの ID を指定してください").to_owned())),
+            [_, extra, ..] => Err(usage(say!("余分な引数です: {extra}", extra))),
         },
         _ => match rest {
-            [] => Err(usage("ツールの名前を指定してください".to_owned())),
+            [] => Err(usage(say!("ツールの名前を指定してください").to_owned())),
             [tool] => Ok((tool.clone(), json!({}))),
             [tool, args] => {
                 let args: serde_json::Value = serde_json::from_str(args)
-                    .map_err(|e| usage(format!("引数の JSON が読めません: {e}")))?;
+                    .map_err(|e| usage(say!("引数の JSON が読めません: {e}", e)))?;
                 if !args.is_object() {
-                    return Err(usage("引数の JSON は {} の形で渡してください".to_owned()));
+                    return Err(usage(
+                        say!("引数の JSON は {shape} の形で渡してください", shape = "{}")
+                            .to_owned(),
+                    ));
                 }
                 Ok((tool.clone(), args))
             }
-            [_, _, extra, ..] => Err(usage(format!("余分な引数です: {extra}"))),
+            [_, _, extra, ..] => Err(usage(say!("余分な引数です: {extra}", extra))),
         },
     }
 }

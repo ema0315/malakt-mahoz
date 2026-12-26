@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::time::Duration;
 
 use gpui_kit::{
@@ -117,7 +118,10 @@ pub fn quitting(cx: &mut App) {
     }
     crate::ai::kill_all(cx);
     if !malakt_ai::shell::wait_for_wsl_ends(malakt_ai::shell::WSL_ENDING_WAIT) {
-        eprintln!("WSL の中で動いていたプロセスが止まり切る前にアプリを閉じます");
+        eprintln!(
+            "{}",
+            say!("WSL の中で動いていたプロセスが止まり切る前にアプリを閉じます")
+        );
     }
     crate::ai::clear_staged(cx);
     let _held = crate::mcp::quitting();
@@ -273,7 +277,10 @@ fn save(cx: &mut App) {
     let json = serde_json::to_string(&states).unwrap_or_default();
     let result = db::shared(cx).update(cx, |db, _| db.store.set_setting(SETTING, Some(&json)));
     if let Err(error) = result {
-        eprintln!("画面の状態を保存できませんでした: {error}");
+        eprintln!(
+            "{}",
+            say!("画面の状態を保存できませんでした: {error}", error)
+        );
     }
 }
 
@@ -291,14 +298,14 @@ pub(crate) fn take_from_child(note: &serde_json::Value, from: u64, cx: &mut App)
             .and_then(|v| serde_json::from_value::<WindowState>(v.clone()).ok());
         match (view, state) {
             (Some(view), Some(state)) if view.proc == from => remember(view, state, cx),
-            _ => eprintln!("別のウィンドウの画面の状態を読めませんでした"),
+            _ => eprintln!("{}", say!("別のウィンドウの画面の状態を読めませんでした")),
         }
         return true;
     }
     if let Some(view) = note.get("session_closed") {
         match serde_json::from_value::<ViewRef>(view.clone()) {
             Ok(view) if view.proc == from => forget(|v| *v == view, cx),
-            _ => eprintln!("閉じた別のウィンドウを読めませんでした"),
+            _ => eprintln!("{}", say!("閉じた別のウィンドウを読めませんでした")),
         }
         return true;
     }
@@ -646,7 +653,7 @@ impl MainView {
             cx,
         );
         if !sent {
-            eprintln!("画面の状態をアプリに送れませんでした");
+            eprintln!("{}", say!("画面の状態をアプリに送れませんでした"));
         }
     }
 }
