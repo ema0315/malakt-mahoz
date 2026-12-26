@@ -1391,3 +1391,51 @@ fn a_filter_and_a_commented_row_stay_when_another_pane_opens_beside_them() {
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].body, "m4x7v2");
 }
+
+#[test]
+fn a_task_added_in_a_workspace_inside_a_workspace_counts_in_the_parent_and_completes_from_the_search(
+) {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let parent = store.create_workspace(None, "k7n3p").unwrap();
+    store.create_workspace(Some(&parent.id), "w5r8k").unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "ワークスペースが出る", |s| {
+        s.contains("k7n3p") && s.contains("w5r8k")
+    });
+
+    click(&terminal, sidebar_row(&terminal, "k7n3p"));
+    press_and_wait(
+        &terminal,
+        &["a", "g6p1s4", "\r"],
+        "親に追加したタスクが出る",
+        |s| s.contains("g6p1s4") && !s.contains("Enter 決定"),
+    );
+    assert!(!screen(&terminal).contains("w5r8k  1"));
+    click(&terminal, sidebar_row(&terminal, "w5r8k"));
+    press_and_wait(
+        &terminal,
+        &["a", "z4m9c", "\r"],
+        "子に追加したタスクが出る",
+        |s| s.contains("z4m9c") && !s.contains("Enter 決定"),
+    );
+    click(&terminal, sidebar_row(&terminal, "k7n3p"));
+    wait(&terminal, "親の一覧に子の数が出る", |s| {
+        s.contains("g6p1s4") && s.contains("w5r8k  1") && !s.contains("z4m9c")
+    });
+
+    click(&terminal, sidebar_row(&terminal, "w5r8k"));
+    press_and_wait(&terminal, &["/", "z4m9"], "検索の入力が出る", |s| {
+        s.contains("z4m9")
+    });
+    press_and_wait(&terminal, &["\r"], "検索で一つに絞られる", |s| {
+        s.contains("検索: z4m9") && s.contains("z4m9c") && !s.contains("g6p1s4")
+    });
+    press_and_wait(
+        &terminal,
+        &[" "],
+        "絞った行が完了の行になる",
+        |s| s.contains("条件に合うタスクはありません。"),
+    );
+    assert_eq!(completed_titles(&desk.db()), ["z4m9c"]);
+}

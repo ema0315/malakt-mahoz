@@ -76,3 +76,55 @@ fn a_notion_page_whose_title_has_a_slash_is_matched_by_its_file_name() {
     assert_eq!(item.key, id);
     assert_eq!(item.description, "e5tq");
 }
+
+const REDMINE_HEADER: &str = "#,Tracker,Status,Priority,Subject,Assignee,Start date,Due date,% Done,Parent task,Description,Notes\n";
+
+#[test]
+fn a_second_import_from_the_same_service_adds_only_the_new_item_and_keeps_local_edits() {
+    let mut s = malakt_core::Store::open_in_memory().unwrap();
+    s.ensure_self().unwrap();
+    let w = s.create_workspace(None, "でも薄暗い").unwrap();
+    let first_csv = format!(
+        "{REDMINE_HEADER}12,Bug,New,High,間中で一番,,,2024/05/10,,,,\n13,Bug,Closed,Normal,じめじめした所,,,,100,#12,,\n"
+    );
+    let first =
+        malakt_core::intake::read_bytes(first_csv.as_bytes(), "issues.csv", &Default::default())
+            .unwrap();
+    let report = s.import_batch(Some(&w.id), &first).unwrap();
+    assert_eq!((report.added, report.skipped), (2, 0));
+    let parent_id = report.task_ids[0].clone();
+
+    let mut edited = malakt_core::TaskDraft::from(&s.task(&parent_id).unwrap());
+    edited.priority = 9;
+    s.update_task(&parent_id, &edited).unwrap();
+    s.add_comment(&parent_id, None, "食うという").unwrap();
+
+    let second_csv = format!(
+        "{REDMINE_HEADER}12,Bug,New,High,人間中で一番獰悪,,,2026/12/30,,,,\n13,Bug,Closed,Normal,じめじめした所,,,,100,#12,,\n14,Bug,New,Normal,でも薄暗いじめじめした所,,,,,,,\n"
+    );
+    let second =
+        malakt_core::intake::read_bytes(second_csv.as_bytes(), "issues.csv", &Default::default())
+            .unwrap();
+    let again = s.import_batch(Some(&w.id), &second).unwrap();
+    assert_eq!((again.added, again.skipped), (1, 2));
+
+    let tasks = s.tasks(w.id.as_str(), &Default::default()).unwrap();
+    assert_eq!(tasks.len(), 3);
+    let parent = s.task(&parent_id).unwrap();
+    assert_eq!(parent.priority, 9);
+    let bodies: Vec<String> = s
+        .comments(&parent_id)
+        .unwrap()
+        .into_iter()
+        .map(|c| c.body)
+        .collect();
+    assert_eq!(
+        bodies.iter().filter(|b| b.as_str() == "食うという").count(),
+        1
+    );
+    assert!(tasks.iter().any(|t| t.title == "でも薄暗いじめじめした所"));
+    assert_eq!(
+        tasks.iter().filter(|t| t.title == "じめじめした所").count(),
+        1
+    );
+}

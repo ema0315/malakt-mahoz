@@ -355,3 +355,69 @@ fn a_synced_task_edited_here_is_sent_back_and_stays_after_the_account_is_removed
     assert!(has_title(cx, "ニャーニャー泣いていた"));
     assert_eq!(server.lock().objects.len(), 2);
 }
+
+fn two_calendars(cx: &mut TestAppContext) -> malakt_caldav::memory::Shared {
+    cx.update(|cx| malakt_mahoz::init(Store::open_in_memory().unwrap(), cx));
+    let server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
+    let shared = server.clone();
+    let caldav = CalDav {
+        secrets: Arc::new(MemorySecrets::default()),
+        discover: Arc::new(|_, _, _| {
+            Ok(Discovery {
+                base: format!("{URL}dav/"),
+                addresses: Vec::new(),
+                calendars: vec![
+                    Found {
+                        href: "/dav/a/".into(),
+                        name: "h4xq7mzd".into(),
+                        read_only: false,
+                    },
+                    Found {
+                        href: "/dav/b/".into(),
+                        name: "t9wk2ncs".into(),
+                        read_only: false,
+                    },
+                ],
+                user: None,
+            })
+        }),
+        connect: Arc::new(move |_, _, _| Box::new(shared.clone())),
+    };
+    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
+    server
+}
+
+#[gpui_kit::test]
+fn a_calendar_turned_on_and_off_brings_and_keeps_its_own_tasks(cx: &mut TestAppContext) {
+    let server = two_calendars(cx);
+    server
+        .lock()
+        .edit("/dav/a/r7kq2vxm.ics", &ics("r7kq2vxm", "名前はまだ無い"));
+    server.lock().edit(
+        "/dav/b/k3wz8qtp.ics",
+        &ics("k3wz8qtp", "ニャーニャー泣いていた"),
+    );
+    let (window, view) = open(cx);
+    add(cx, window, &view, "caldav-pick-other");
+    fill(cx, window);
+    click(cx, window, ("caldav-new-on", 1usize));
+    click(cx, window, "caldav-finish");
+    settle(cx, window);
+    assert!(has_title(cx, "名前はまだ無い"));
+    assert!(!has_title(cx, "ニャーニャー泣いていた"));
+
+    click(cx, window, ("caldav-on", 1usize));
+    click(cx, window, "caldav-sync");
+    settle(cx, window);
+    assert!(has_title(cx, "名前はまだ無い"));
+    assert!(has_title(cx, "ニャーニャー泣いていた"));
+    let kept = task_id(cx, "ニャーニャー泣いていた");
+    assert!(store(cx, |s| s.sync_label_of_task(&kept).unwrap()).is_some());
+
+    click(cx, window, ("caldav-on", 0usize));
+    click(cx, window, "caldav-sync");
+    settle(cx, window);
+    assert!(has_title(cx, "名前はまだ無い"));
+    assert!(has_title(cx, "ニャーニャー泣いていた"));
+    assert_eq!(server.lock().objects.len(), 2);
+}

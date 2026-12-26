@@ -5241,6 +5241,47 @@ every_shell_place!(
 );
 
 #[gpui_kit::test]
+fn a_task_url_brings_the_page_the_bot_opened_to_front_without_a_new_tab(cx: &mut TestAppContext) {
+    let (world, window, view, pane) = start_chat(cx);
+    world.call(
+        "browser",
+        json!({"action": "open", "url": "https://ij8nrifm.example/doc"}),
+        "一番獰悪な種族",
+    );
+    say(cx, window, &pane, "人間中で一番");
+    let (result, failed) = world.last_result();
+    assert!(!failed, "{result}");
+    let tab = serde_json::from_str::<Value>(&result).unwrap()["tab"]
+        .as_u64()
+        .expect("吾輩は猫");
+    assert_eq!(terms(cx, |t| t.active), None);
+    assert_eq!(terms(cx, |t| t.pages.len()), 1);
+
+    let id = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            let draft = TaskDraft {
+                title: "獰悪な種族".into(),
+                urls: vec!["https://ij8nrifm.example/doc".into()],
+                ..Default::default()
+            };
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    open_task(cx, window, &view, &id);
+    click(cx, window, ("task-url", 0usize));
+    assert_eq!(terms(cx, |t| t.pages.len()), 1);
+    assert_eq!(terms(cx, |t| t.active), Some(tab));
+    assert_eq!(
+        terms(cx, |t| t.active_page().and_then(|p| p.task.clone())),
+        Some(id.clone())
+    );
+
+    click(cx, window, ("task-url", 0usize));
+    assert_eq!(terms(cx, |t| t.pages.len()), 1);
+    assert_eq!(terms(cx, |t| t.active), Some(tab));
+}
+
+#[gpui_kit::test]
 fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);

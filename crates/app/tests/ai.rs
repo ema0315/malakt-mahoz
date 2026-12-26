@@ -18208,6 +18208,167 @@ fn a_chat_compacted_on_request_stays_compacted_when_opened_again(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn a_task_from_before_a_compaction_is_fixed_and_the_talk_stays_when_reopened(
+    cx: &mut TestAppContext,
+) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let shared = session(cx);
+    world.tool(
+        "t0",
+        "create_task",
+        json!({"title": "獰悪な種族", "due": "2099-12-01"}),
+    );
+    world.reply(text_reply("一番獰悪な種族であった"));
+    cx.update(|cx| shared.update(cx, |s, cx| s.send("書生という人間中で", String::new(), cx)));
+    wait(cx, "書生という人間中で", |s| !s.busy);
+    let task = all_tasks(cx)[0].id.clone();
+    for said in ["吾輩は猫", "名前はまだ無い", "どこで生れたか"] {
+        world.reply(text_reply("ニャーニャー泣いていた"));
+        cx.update(|cx| shared.update(cx, |s, cx| s.send(said, String::new(), cx)));
+        wait(cx, said, |s| !s.busy);
+    }
+    world.tool("c1", "compact_context", json!({}));
+    world.reply(text_reply("一番獰悪な種族であった"));
+    cx.update(|cx| shared.update(cx, |s, cx| s.send("とんと見当がつかぬ", String::new(), cx)));
+    wait(cx, "とんと見当がつかぬ", |s| !s.busy);
+
+    world.tool(
+        "u1",
+        "update_task",
+        json!({"id": task, "due": "2099-12-05"}),
+    );
+    world.reply(text_reply("その当時は何という考もなかった"));
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.send("しかもあとで聞くとそれは", String::new(), cx)
+        })
+    });
+    wait(cx, "その当時", |s| !s.busy);
+
+    let tasks = all_tasks(cx);
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].due.as_deref(), Some("2099-12-05"));
+    let sent = world.sent();
+    let summary = sent
+        .iter()
+        .position(|s| {
+            s.2["messages"][0]["content"][0]["text"]
+                .to_string()
+                .contains("会話が長いので")
+        })
+        .expect("the summary is sent after compacting");
+    assert!(sent[summary + 1..].iter().any(|s| s.2["messages"]
+        .to_string()
+        .contains("しかもあとで聞くとそれは")));
+
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    shared.update(cx, |s, cx| s.open_chat(&chat, cx));
+    cx.run_until_parked();
+    let items = read(cx, |s| s.items.clone());
+    assert!(items.contains(&Item::User("書生という人間中で".into())));
+    assert!(items.contains(&Item::User("どこで生れたか".into())));
+    assert!(items.contains(&Item::Assistant("その当時は何という考もなかった".into())));
+}
+
+#[gpui_kit::test]
+fn a_task_added_while_a_reply_is_cut_off_is_listed_once_and_the_next_request_sees_it(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, view, pane) = chat(cx, "k");
+    let session = session(cx);
+    world.parts.store(1, Ordering::SeqCst);
+    world.reply(text_reply("吾輩は猫である。名前はまだ無い。どこで生れたか"));
+    cx.update(|cx| session.update(cx, |s, cx| s.send("書生という人間中で", String::new(), cx)));
+    for _ in 0..1000 {
+        while cx.executor().tick() {}
+        if read(cx, |s| s.streaming.is_some()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(read(cx, |s| s.streaming.clone()).as_deref(), Some("吾輩は"));
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("nav-all", cx);
+        window.render_frame(cx);
+        window.click("quick-add", cx);
+        type_text(window, "獰悪な種族", cx);
+        strike(window, "enter", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
+    let tasks = all_tasks(cx);
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].title, "獰悪な種族");
+    assert!(read(cx, |s| s.busy && s.streaming.is_some()));
+
+    world.parts.store(usize::MAX, Ordering::SeqCst);
+    wait(cx, "どこで生れたか", |s| !s.busy);
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Assistant(
+            "吾輩は猫である。名前はまだ無い。どこで生れたか".into()
+        ))
+    );
+    assert_eq!(all_tasks(cx).len(), 1);
+
+    world.tool("l1", "list_tasks", json!({"query": "獰悪な種族"}));
+    world.reply(text_reply("その当時は何という考もなかった"));
+    say(cx, window, &pane, "しかしその当時");
+    wait(cx, "その当時は", |s| !s.busy && s.items.len() >= 5);
+    let sent = world.sent();
+    let last = sent.last().unwrap().2["messages"].to_string();
+    assert!(last.contains("獰悪な種族"), "{last}");
+    assert_eq!(all_tasks(cx).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_bots_shell_result_is_a_task_comment_and_the_typed_follow_up_stays_in_the_same_shell(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    let task = new_task(cx, "獰悪な種族");
+    open_shell(cx, window);
+    world.tool("t1", "run_shell", json!({"command": "echo in-tab"}));
+    world.reply(text_reply("ていた事だ"));
+    say(cx, window, &pane, "吾輩は猫");
+    click(cx, window, "ai-allow");
+    wait(cx, "ていた事だ", |s| !s.busy);
+    assert!(shell_texts(cx).iter().any(|l| l == "in-tab"));
+
+    world.tool(
+        "t2",
+        "add_comment",
+        json!({"task_id": task, "body": "ニャーニャー泣いていた"}),
+    );
+    world.reply(text_reply("名前はまだ無い"));
+    say(cx, window, &pane, "どこで生れたか");
+    wait(cx, "名前はまだ無い", |s| !s.busy);
+    let comments = store(cx, |s| s.comments(&task).unwrap());
+    assert_eq!(comments.len(), 1);
+    assert!(comments[0].body.contains("ニャーニャー泣いていた"));
+
+    type_line(cx, window, "echo next");
+    let texts = shell_texts(cx);
+    assert_eq!(
+        &texts[texts.len() - 2..],
+        [cmd_line("echo next"), "next".into()]
+    );
+    assert_eq!(
+        read(cx, |s| s
+            .shell
+            .iter()
+            .filter(|l| l.text.as_ref() == "in-tab")
+            .count()),
+        1
+    );
+}
+
+#[gpui_kit::test]
 fn a_conversation_over_the_window_is_shortened_and_the_pool_keeps_every_word(
     cx: &mut TestAppContext,
 ) {

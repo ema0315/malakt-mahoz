@@ -982,3 +982,72 @@ fn a_changed_length_runs_through_the_controls_and_goes_on_after_reopening(cx: &m
         assert_eq!(window.find("pomodoro-time").label(), Some("15:00"));
     });
 }
+
+#[gpui_kit::test]
+fn four_rounds_reach_the_long_break_and_a_task_changed_midway_splits_the_time(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let _main = open(cx);
+    let first = add_task(cx, "k4vn8czt");
+    let second = add_task(cx, "p2qw7rjb");
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+
+    click(cx, window, "pomodoro-task");
+    input(cx, window, "k4vn");
+    click(cx, window, ("pomodoro-pick", 0usize));
+    assert_eq!(timer(cx).task_id.as_deref(), Some(first.as_str()));
+    click(cx, window, "pomodoro-toggle");
+    rewind(cx, 25 * 60_000);
+    assert_eq!(timer(cx).phase, Phase::ShortBreak);
+    click(cx, window, "pomodoro-toggle");
+    rewind(cx, 5 * 60_000);
+    assert_eq!(timer(cx).phase, Phase::Work);
+    assert_eq!(timer(cx).done, 1);
+
+    click(cx, window, "pomodoro-toggle");
+    rewind(cx, 10 * 60_000);
+    click(cx, window, "pomodoro-task");
+    click(cx, window, "pomodoro-search");
+    input(cx, window, "p2qw");
+    click(cx, window, ("pomodoro-pick", 0usize));
+    assert_eq!(timer(cx).task_id.as_deref(), Some(second.as_str()));
+    rewind(cx, 15 * 60_000);
+    assert_eq!(timer(cx).phase, Phase::ShortBreak);
+    assert_eq!(timer(cx).done, 2);
+
+    for _ in 0..2 {
+        click(cx, window, "pomodoro-toggle");
+        rewind(cx, 5 * 60_000);
+        assert_eq!(timer(cx).phase, Phase::Work);
+        click(cx, window, "pomodoro-toggle");
+        rewind(cx, 25 * 60_000);
+    }
+    let t = timer(cx);
+    assert_eq!(
+        (t.phase, t.run(), t.done),
+        (Phase::LongBreak, Run::Ready, 4)
+    );
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("pomodoro-phase").label(), Some("長い休憩"));
+        assert_eq!(window.find("pomodoro-time").label(), Some("15:00"));
+    });
+
+    let (first_count, first_secs) =
+        cx.update(|cx| db::shared(cx).read(cx).store.work_total(&first).unwrap());
+    let (second_count, second_secs) =
+        cx.update(|cx| db::shared(cx).read(cx).store.work_total(&second).unwrap());
+    assert!(
+        (35 * 60 - 5..35 * 60 + 30).contains(&first_secs),
+        "{first_secs}"
+    );
+    assert!(
+        (65 * 60 - 5..65 * 60 + 30).contains(&second_secs),
+        "{second_secs}"
+    );
+    let (all_count, all_secs) =
+        cx.update(|cx| db::shared(cx).read(cx).store.work_total_since(0).unwrap());
+    assert_eq!(all_count, first_count + second_count);
+    assert_eq!(all_secs, first_secs + second_secs);
+}

@@ -265,3 +265,48 @@ fn a_task_finished_and_given_a_subtask_here_while_the_server_renames_it_keeps_bo
     assert!(server.objects[&href].1.contains("SUMMARY:a8ke"));
     assert!(server.objects[&href].1.contains("DUE;VALUE=DATE:20261222"));
 }
+
+#[test]
+fn a_task_repeated_and_completed_here_then_renamed_on_the_server_keeps_its_repeat_and_next_round() {
+    let (mut s, account, w) = setup();
+    let mut first = TaskDraft::titled("t1gh");
+    first.due = Some("2026-12-20".into());
+    let t = s.create_task(Some(&w.id), &first).unwrap();
+    let mut server = Memory::new();
+    sync(&mut s, &account, &mut server);
+    let href = server
+        .objects
+        .iter()
+        .find(|(_, (_, ics))| ics.contains("SUMMARY:t1gh"))
+        .map(|(href, _)| href.clone())
+        .unwrap();
+
+    let weekly = malakt_core::repeat::Rule::weekly("2026-12-20");
+    s.set_repeat(&t.id, Some(&weekly), "2026-11-27 12:00")
+        .unwrap();
+    s.set_task_status(&t.id, Status::Completed).unwrap();
+    sync(&mut s, &account, &mut server);
+    assert!(server.objects[&href].1.contains("STATUS:COMPLETED"));
+
+    let made = s.sweep_repeats("2026-12-27 00:00").unwrap();
+    assert_eq!(made.len(), 1);
+    sync(&mut s, &account, &mut server);
+    assert_eq!(server.objects.len(), 2);
+
+    let ics = server.objects[&href]
+        .1
+        .replace("SUMMARY:t1gh", "SUMMARY:a8ke");
+    server.edit(&href, &ics);
+    sync(&mut s, &account, &mut server);
+
+    let renamed = s.task(&t.id).unwrap();
+    assert_eq!(renamed.title, "a8ke");
+    assert_eq!(renamed.status, Status::Completed);
+    assert!(s.repeat(&t.id).unwrap().is_none());
+    assert!(s.repeat(&made[0]).unwrap().is_some());
+    let next = s.task(&made[0]).unwrap();
+    assert_eq!(next.title, "t1gh");
+    assert_eq!(next.due.as_deref(), Some("2026-12-27"));
+    assert_eq!(server.objects.len(), 2);
+    assert!(server.objects[&href].1.contains("SUMMARY:a8ke"));
+}
