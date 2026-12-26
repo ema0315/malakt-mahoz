@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application android:label="Malakt Mahoz" android:icon="@drawable/icon" android:theme="@style/Malakt" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
         <provider android:name=".Files" android:authorities="app.malakt.mobile.files" android:exported="false" android:grantUriPermissions="true" />
