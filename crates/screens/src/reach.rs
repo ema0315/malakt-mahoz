@@ -37,6 +37,10 @@ pub fn carry(ask: &Value) -> Option<Carry> {
     }
 }
 
+pub fn goes_out(ask: &Value) -> bool {
+    native::page_net::sends(ask) || ask["action"] == "plugin" && ask["command"] == "fetch"
+}
+
 pub fn kind(ask: &Value) -> Option<Kind> {
     let writes = |yes: bool| if yes { Kind::Write } else { Kind::Read };
     match ask["op"].as_str()? {
@@ -71,4 +75,19 @@ pub fn beside(path: &Path, end: &str) -> PathBuf {
 
 pub fn is_far(path: &Path) -> bool {
     beside(path, ".pc").exists()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_asks_that_wait_for_the_internet_get_a_thread_of_their_own() {
+        let plugin = |command: &str| json!({"op":"native","action":"plugin","command":command});
+        assert!(goes_out(&plugin("fetch")));
+        assert!(!goes_out(&plugin("keep")));
+        assert!(!goes_out(&plugin("list")));
+        assert_eq!(kind(&plugin("fetch")), Some(Kind::Write));
+    }
 }

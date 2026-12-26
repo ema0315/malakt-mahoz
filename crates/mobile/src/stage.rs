@@ -6,7 +6,9 @@ use malakt_core::{handover, Store};
 use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
 use malakt_link::knock::knock;
 use malakt_link::{key_text, Key, Keys, PC_NEEDS_LOCK};
-use malakt_plugins::{Approval, Folder, Found as Plugin, Plugins, ShelfChange, Source};
+use malakt_plugins::{
+    Approval, Fetched, Folder, Found as Plugin, Plugins, Reply, ShelfChange, Source,
+};
 use malakt_screens::serve::{self, Serve};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -778,7 +780,17 @@ impl Room {
 }
 
 #[derive(Default)]
-struct Safe(AtomicBool);
+struct Safe {
+    on: AtomicBool,
+    published: AtomicUsize,
+    kept: Mutex<Option<Fetched>>,
+}
+
+impl Safe {
+    fn kept(&self) -> MutexGuard<'_, Option<Fetched>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 impl serve::Ties for Safe {
     fn discover(&self, url: &str, user: &str, _: &str) -> Result<Discovery, String> {
@@ -815,11 +827,23 @@ impl serve::Ties for Safe {
         let mut plugin = Plugin::bundled(toml, b"")?;
         plugin.hash = "k92cvb".into();
         let mut plugins = Plugins::default();
-        if self.0.load(Ordering::SeqCst) {
+        if self.on.load(Ordering::SeqCst) {
             let id = plugin.manifest.id.clone();
             plugins.approved.insert(id, Approval::of(&plugin));
         }
         plugins.found.plugins.push(plugin);
+        if let Some(kept) = self.kept().clone() {
+            plugins.found.plugins.push(Plugin {
+                manifest: kept.manifest,
+                assets: kept.assets,
+                files: Vec::new(),
+                hash: kept.origin.hash.clone(),
+                origin: Some(kept.origin),
+                dir: "/n4rj9w/plugins/q7xk2mvp".into(),
+                shadowed: Vec::new(),
+                bundled: None,
+            });
+        }
         for (path, from) in [
             ("/n4rj9w/plugins", Source::Default),
             ("/n4rj9w/t8mz4q", Source::Setting),
@@ -832,11 +856,28 @@ impl serve::Ties for Safe {
 
     fn change_shelf(&self, _: &mut Store, change: ShelfChange) -> Result<(), String> {
         match change {
-            ShelfChange::Enable { .. } => self.0.store(true, Ordering::SeqCst),
-            ShelfChange::Disable { .. } => self.0.store(false, Ordering::SeqCst),
+            ShelfChange::Enable { .. } => self.on.store(true, Ordering::SeqCst),
+            ShelfChange::Disable { .. } => self.on.store(false, Ordering::SeqCst),
+            ShelfChange::Keep { fetched, .. } => *self.kept() = Some(*fetched),
             _ => {}
         }
         Ok(())
+    }
+
+    fn web(&self, _: &str, _: &str, _: u64) -> Result<Reply, String> {
+        let version = self.published.fetch_add(1, Ordering::SeqCst) + 1;
+        let permissions = match version {
+            1 => r#""read""#,
+            _ => r#""read", "write""#,
+        };
+        let body = format!(
+            "id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"{version}\"\napi = 1\npermissions = [{permissions}]\nwasm_base64 = \"AGFzbQ==\"\n"
+        );
+        Ok(Reply {
+            status: 200,
+            location: None,
+            body: body.into_bytes(),
+        })
     }
 
     fn run_plugin(

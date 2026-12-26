@@ -8,7 +8,7 @@ use malakt_caldav::{
     slack, sync, Input, Outcome,
 };
 use malakt_core::folders::Home;
-use malakt_plugins::{Plugins, ShelfChange};
+use malakt_plugins::{Plugins, Reply, ShelfChange};
 use malakt_words::say;
 mod intake;
 use std::cell::RefCell;
@@ -28,6 +28,9 @@ pub trait Ties: Send + Sync {
     }
     fn shelf(&self, store: &Store) -> Result<Plugins, String>;
     fn change_shelf(&self, store: &mut Store, change: ShelfChange) -> Result<(), String>;
+    fn web(&self, url: &str, accept: &str, max: u64) -> Result<Reply, String> {
+        crate::plugins::ask(url, accept, max)
+    }
     fn run_plugin(
         &self,
         store: &mut Store,

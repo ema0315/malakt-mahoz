@@ -253,6 +253,18 @@ fn is_id(text: &str) -> bool {
 }
 
 impl Manifest {
+    pub fn materials_line(&self) -> Option<String> {
+        let (styles, sounds) = (self.styles.len(), self.sounds.len());
+        (styles + sounds > 0).then(|| say!("背景 {styles} 件・通知音 {sounds} 件", styles, sounds))
+    }
+
+    pub fn language_lines(&self) -> impl Iterator<Item = String> + '_ {
+        self.languages.iter().map(|language| {
+            let title = format!("{} ({})", language.title, language.id);
+            say!("表示言語「{title}」", title)
+        })
+    }
+
     pub fn is_pack(&self) -> bool {
         !self.styles.is_empty() || !self.sounds.is_empty() || !self.languages.is_empty()
     }

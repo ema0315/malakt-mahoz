@@ -17,7 +17,7 @@ malakt-ai = { path = "../ai", default-features = false, features = ["reach", "fi
 malakt-caldav.workspace = true
 malakt-core.workspace = true
 malakt-link.workspace = true
-malakt-plugins = { path = "../plugins", default-features = false }
+malakt-plugins = { path = "../plugins", default-features = false, features = ["net"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
