@@ -747,7 +747,7 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
                 return Ok(whose::merged(&own, &Value::Null, &Value::Null));
             }
             std::thread::scope(|both| {
-                let live = both.spawn(|| tell(&far, json!({"do": "live"})));
+                let live = both.spawn(|| tell(&far, in_my_language(json!({"do": "live"}))));
                 let theirs = pass(path, far.clone(), ask, input)?;
                 let live = live.join().ok().and_then(Result::ok).unwrap_or_default();
                 Ok(whose::merged(&own, &theirs, &live))
@@ -940,6 +940,11 @@ fn command(far: Far, ask: &Value) -> Result<Value> {
     }
 }
 
+fn in_my_language(mut ask: Value) -> Value {
+    ask["lang"] = json!(malakt_words::shown().code());
+    ask
+}
+
 fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
     let far = follow(path, far)?;
     let live = live(&far).context(Away)?;
@@ -953,7 +958,7 @@ fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
     let part = |key: &str| ask[key].as_str().unwrap_or_default();
     let place = format!("{}/{}", part("bot"), part("chat"));
     ask["do"] = json!("mind");
-    let mut said = live.long(ask, LONG)?;
+    let mut said = live.long(in_my_language(ask), LONG)?;
     if let Some(why) = said["fault"].as_str().filter(|why| !why.is_empty()) {
         said["fault"] = json!(format!("PC「{}」: {why}", far.pc.name));
     }

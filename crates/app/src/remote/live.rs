@@ -200,12 +200,16 @@ impl Remote {
             Ok(seat) => seat,
             Err(why) => return line.answer(&ask, Err(why)),
         };
-        let mut rows = Rows::of(seat.session.read(cx), cx);
-        for id in own::ROWS {
-            if let Some(row) = own::drawn(id, cx) {
-                rows.shown.insert(id.to_owned(), row);
+        let shown = malakt_words::asked(ask["lang"].as_str());
+        let rows = malakt_words::showing(shown, || {
+            let mut rows = Rows::of(seat.session.read(cx), cx);
+            for id in own::ROWS {
+                if let Some(row) = own::drawn(id, cx) {
+                    rows.shown.insert(id.to_owned(), row);
+                }
             }
-        }
+            rows
+        });
         seat.leave(cx);
         cx.background_executor()
             .spawn(async move { line.answer(&ask, Ok(rows.with_key())) })

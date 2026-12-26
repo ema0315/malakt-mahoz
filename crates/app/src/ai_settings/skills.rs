@@ -10,7 +10,7 @@ use gpui_kit::*;
 use malakt_core::folders::{is_folder, FolderSkill};
 use malakt_core::skills::{AiSkill, Preset, SkillPatch};
 use malakt_core::{Store, Workspace};
-use malakt_words::say;
+use malakt_words::{say, tell};
 
 use super::{
     col, delete_button, fold_mark, name_input, name_label, newer, px, row, AiSettings,
@@ -118,8 +118,8 @@ impl AiSettings {
 
     fn open_skill_now(&mut self, skill: &AiSkill, window: &mut Window, cx: &mut Context<Self>) {
         self.skill_open = Some(skill.id.clone());
-        let (name, body) = (skill.name.clone(), skill.body.clone());
-        let about = skill.description.clone();
+        let (name, body) = (skill.shown_name().to_owned(), skill.body.clone());
+        let about = skill.shown_description().to_owned();
         self.skill_loaded = Loaded {
             name: name.clone(),
             about: about.clone(),
@@ -161,7 +161,7 @@ impl AiSettings {
             return true;
         };
         let name = self.skill_name.read(cx).value().trim().to_owned();
-        if name.is_empty() || name == skill.name || name == self.skill_loaded.name.trim() {
+        if name.is_empty() || name == skill.shown_name() || name == self.skill_loaded.name.trim() {
             return true;
         }
         let patch = SkillPatch {
@@ -180,7 +180,7 @@ impl AiSettings {
             return true;
         };
         let about = self.skill_about.read(cx).value().trim().to_owned();
-        if about == skill.description || about == self.skill_loaded.about.trim() {
+        if about == skill.shown_description() || about == self.skill_loaded.about.trim() {
             return true;
         }
         let patch = SkillPatch {
@@ -218,12 +218,14 @@ impl AiSettings {
             return;
         };
         let shown = self.skill_name.read(cx).value();
-        if let Some(name) = newer(&shown, &mut self.skill_loaded.name, skill.name) {
+        let name = skill.shown_name().to_owned();
+        if let Some(name) = newer(&shown, &mut self.skill_loaded.name, name) {
             self.skill_name
                 .update(cx, |s, cx| s.set_value(name, window, cx));
         }
         let shown = self.skill_about.read(cx).value();
-        if let Some(about) = newer(&shown, &mut self.skill_loaded.about, skill.description) {
+        let about = skill.shown_description().to_owned();
+        if let Some(about) = newer(&shown, &mut self.skill_loaded.about, about) {
             self.skill_about
                 .update(cx, |s, cx| s.set_value(about, window, cx));
         }
@@ -241,10 +243,12 @@ impl AiSettings {
             return;
         };
         if let Some(skill) = self.skill(&id, cx) {
+            let name = skill.shown_name().to_owned();
             self.skill_name
-                .update(cx, |s, cx| s.set_value(skill.name, window, cx));
+                .update(cx, |s, cx| s.set_value(name, window, cx));
+            let about = skill.shown_description().to_owned();
             self.skill_about
-                .update(cx, |s, cx| s.set_value(skill.description, window, cx));
+                .update(cx, |s, cx| s.set_value(about, window, cx));
             self.skill_body
                 .update(cx, |s, cx| s.set_value(skill.body, window, cx));
         }
@@ -427,7 +431,11 @@ impl AiSettings {
                     .flex_none()
                     .child(app_icon("trash").small().text_color(theme.muted_foreground)),
             )
-            .child(name_label(preset.name, false, theme.muted_foreground));
+            .child(name_label(
+                tell(preset.name).to_owned(),
+                false,
+                theme.muted_foreground,
+            ));
         let line = row()
             .id(("ai-skill-lost", ix))
             .gap_1()
@@ -549,7 +557,11 @@ impl AiSettings {
                 &theme,
             )
         } else {
-            name_label(skill.name.clone(), skill.enabled, theme.muted_foreground)
+            name_label(
+                skill.shown_name().to_owned(),
+                skill.enabled,
+                theme.muted_foreground,
+            )
         };
         let head = row()
             .id(("ai-skill", ix))

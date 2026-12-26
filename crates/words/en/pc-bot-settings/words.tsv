@@ -49,11 +49,11 @@ AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今�
 AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化	AI bot main external notifications receive chat regular expression regex rule filter task
 自動で探す	Detect automatically
 検索、またはモデル ID を入力	Search, or enter a model ID
-例: 敬語で短く答える。タスクの期限には厳しく	e.g. Keep answers short and polite. Be strict about due dates
+例: 敬語で短く答える。タスクの期限には厳しく	e.g. Keep answers short and polite.\nBe strict about due dates
 使うとき	When to use
 例: PR のタスクは優先度を高にする	e.g. Set PR tasks to high priority
-例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする	e.g. Summarize this week's tasks and comment on the "Weekly summary" task
-例: 先週完了したタスクから、定例の報告を下書きする	e.g. Draft the regular report from the tasks completed last week
+例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする	e.g. Sum up this week's tasks\nin the "Weekly summary" task
+例: 先週完了したタスクから、定例の報告を下書きする	e.g. Draft the regular report\nfrom last week's done tasks
 確認中…	Checking…
 ブラウザでサインイン中	Signing in with the browser
 ChatGPT のプランを使用中	Using your ChatGPT plan
@@ -284,3 +284,5 @@ API 料金	API cost
 ロック中@access	While locked
 期限@access	Expiry
 期限なし@access	No expiry
+標準（{value}）@basis	{value}
+ワークスペースの設定（{value}）@basis	{value}
