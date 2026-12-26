@@ -60,6 +60,8 @@ stage "Move the fingers over a long chat"
 xcrun simctl uninstall "$device" "$app"
 xcrun simctl install "$device" target/ios-simulator/NavigationTests.app
 move "-only-testing:$long_chat"
+data=$(xcrun simctl get_app_container "$device" "$app" data || true)
+if [ -s "$data/tmp/fingers.txt" ]; then worst "$data/tmp/fingers.txt"; fi
 grep -E 'error:|FINGER|Test Case|\*\* TEST' fingers.log || tail -60 fingers.log
 xcrun simctl uninstall "$device" "$app"
 exit "$passed"

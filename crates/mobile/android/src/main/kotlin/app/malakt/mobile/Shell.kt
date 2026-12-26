@@ -561,20 +561,17 @@ private fun MenuPage(m: Mobile, window: Window) {
         if (spaces.isNotEmpty()) Column(Modifier.padding(start = s(5)).leftLine().padding(start = s(2)), Arrangement.spacedBy(s(.5f))) {
             for (space in spaces) {
                 val id = space.text("id")
-                if (space.text("parent") in hidden) {
-                    hidden += id
-                    continue
-                }
+                val buried = space.text("parent") in hidden
                 val folded = id in window.folded
-                if (folded) hidden += id
-                key(id) { SpaceRow(m, window, space, place == Place("list", id), folded) }
+                if (buried || folded) hidden += id
+                key(id) { Unfold(!buried) { SpaceRow(m, window, space, place == Place("list", id), folded) } }
             }
         }
         val folded = "bots" in window.folded
         Group("bots", if (folded) "chevron-right" else "bot", tr("bot を追加"), { if (folded) window.folded.remove("bots") else window.folded.add("bots") }) {
             m.act("new_bot") { m.naming = it.text("id") }
         }
-        if (!folded) Column(Modifier.padding(start = s(5)).leftLine().padding(start = s(2)), Arrangement.spacedBy(s(.5f))) {
+        Unfold(!folded) { Column(Modifier.padding(start = s(5)).leftLine().padding(start = s(2)), Arrangement.spacedBy(s(.5f))) {
             for (bot in shell.rows("bots")) key(bot.text("id")) {
                 val id = bot.text("id")
                 TreeRow(
@@ -585,7 +582,7 @@ private fun MenuPage(m: Mobile, window: Window) {
                     Name(m, id, bot.text("name"), Modifier.weight(1f), boxed = true) { m.act("rename_bot", "id" to id, "text" to it) }
                 }
             }
-        }
+        } }
     }
 }
 

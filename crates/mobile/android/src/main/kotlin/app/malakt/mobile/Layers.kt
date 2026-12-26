@@ -48,12 +48,25 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+class Arrival {
+    var left by mutableIntStateOf(0)
+
+    suspend fun wait(limit: Long) {
+        withTimeoutOrNull(limit) { snapshotFlow { left }.first { it == 0 } }
+    }
+}
+
+val LocalArrival = compositionLocalOf<Arrival?> { null }
 
 sealed class Layer {
     val shown = Animatable(0f)
     var leaving by mutableStateOf(false)
     open val scrim get() = 0f
+    val arrival = Arrival()
 }
 
 enum class Corner { TopLeft, TopRight, TopCenter, BottomLeft, Free }
@@ -119,7 +132,8 @@ class Layers(private val scope: CoroutineScope) {
         if (layer !is MenuLayer) blur()
         stack.add(layer)
         scope.launch {
-            withFrameNanos { }
+            repeat(2) { withFrameNanos { } }
+            layer.arrival.wait(250)
             if (!layer.leaving) layer.shown.animateTo(1f, tween(Look.span(time), easing = Quint))
         }
     }
@@ -246,9 +260,9 @@ private fun Show(layer: Layer, layers: Layers, covered: Boolean) {
     ) {
         when (layer) {
             is MenuLayer -> Anchored(layer.at, Modifier.graphicsLayer { alpha = at; translationY = (1f - at) * -4.dp.toPx() }, layer.corner, layer.edge) {
-                Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) { layer.content(layer) }
+                Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) { CompositionLocalProvider(LocalArrival provides layer.arrival) { layer.content(layer) } }
             }
-            is DialogLayer -> Frame(layer, at) { layers.close(layer) }
+            is DialogLayer -> CompositionLocalProvider(LocalArrival provides layer.arrival) { Frame(layer, at) { layers.close(layer) } }
         }
     }
 }

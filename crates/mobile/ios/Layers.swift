@@ -5,7 +5,43 @@ import UIKit
     nonisolated let id = UUID()
     @Published var shown = false
     @Published var leaving = false
+    let arrival = Arrival()
     var scrim: Bool { false }
+}
+
+@MainActor final class Arrival {
+    private var left = 0
+    private var ready: (() -> Void)?
+
+    func begin() { left += 1 }
+
+    func end() {
+        left -= 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { self.check() }
+    }
+
+    func wait(_ limit: Double, _ run: @escaping () -> Void) {
+        ready = run
+        check()
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { self.finish() }
+    }
+
+    private func check() { if left == 0 { finish() } }
+
+    private func finish() {
+        let run = ready
+        ready = nil
+        run?()
+    }
+}
+
+private struct ArrivalKey: EnvironmentKey { static let defaultValue: Arrival? = nil }
+
+extension EnvironmentValues {
+    var arrival: Arrival? {
+        get { self[ArrivalKey.self] }
+        set { self[ArrivalKey.self] = newValue }
+    }
 }
 
 enum Corner { case topLeft, topRight, topCenter, bottomLeft, free }
@@ -278,13 +314,15 @@ private struct Show: View {
             }
             .ignoresSafeArea()
             .accessibilityHidden(true)
-            inside
+            inside.environment(\.arrival, layer.arrival)
         }
         .allowsHitTesting(!layer.leaving)
         .onAppear {
             DispatchQueue.main.async {
-                guard !layer.leaving else { return }
-                withAnimation(quint(layer is MenuLayer ? 0.14 : 0.2)) { layer.shown = true }
+                layer.arrival.wait(0.25) {
+                    guard !layer.leaving else { return }
+                    withAnimation(quint(layer is MenuLayer ? 0.14 : 0.2)) { layer.shown = true }
+                }
             }
         }
     }

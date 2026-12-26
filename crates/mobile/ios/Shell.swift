@@ -650,7 +650,7 @@ private struct MenuPage: View {
                     } }
                 }
                 let folded = window.folded.contains("bots")
-                Heading(name: "bots", icon: folded ? "chevron-right" : "bot", add: tr("bot を追加"), fold: { window.fold("bots") }) {
+                Heading(name: "bots", icon: folded ? "chevron-right" : "bot", add: tr("bot を追加"), fold: { withAnimation(quint(0.2)) { window.fold("bots") } }) {
                     m.act("new_bot") { m.naming = $0.selfID }
                 }
                 if !folded {
@@ -840,7 +840,7 @@ private struct SpaceRow: View {
     private var caret: some View {
         Icon(folded ? "chevron-right" : "chevron-down", size: rem(0.75), tint: C.mutedText)
             .frame(width: u(22)).frame(maxHeight: .infinity)
-            .press("fold:\(space.selfID)", label: folded ? tr("開く") : tr("折りたたむ"), active: C.muted, corner: Round.md) { window.fold(space.selfID) }
+            .press("fold:\(space.selfID)", label: folded ? tr("開く") : tr("折りたたむ"), active: C.muted, corner: Round.md) { withAnimation(quint(0.2)) { window.fold(space.selfID) } }
     }
 }
 

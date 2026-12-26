@@ -230,15 +230,29 @@ struct Folding<Head: View, Trail: View, Inside: View>: View {
                 dismissKeyboard()
                 withAnimation(quint(0.2)) { turn() }
             }
-            ZStack(alignment: .top) {
-                if open { inside.wide().padding(EdgeInsets(top: top, leading: s(3), bottom: s(3), trailing: s(3))).transition(.opacity) }
-            }
-            .wide()
-            .clipped()
+            Unfold(open) { inside.wide().padding(EdgeInsets(top: top, leading: s(3), bottom: s(3), trailing: s(3))) }
         }
         .padding(.top, first ? 0 : 1)
         .background(open ? C.accent.opacity(0.4) : Color.clear)
         .overlay(alignment: .top) { if !first { Rule() } }
+    }
+}
+
+struct Unfold<Inside: View>: View {
+    private let open: Bool
+    private let inside: () -> Inside
+
+    init(_ open: Bool, @ViewBuilder inside: @escaping () -> Inside) {
+        self.open = open
+        self.inside = inside
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if open { inside().wide().transition(.opacity) }
+        }
+        .wide()
+        .clipShape(Rectangle().inset(by: -s(2)))
     }
 }
 

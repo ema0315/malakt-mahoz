@@ -90,23 +90,26 @@ private fun ThreadBox(m: Mobile, window: Window, task: JSONObject, row: JSONObje
     var open by remember(id, resolved) { mutableStateOf(!resolved) }
     val sought = window.comment.isNotEmpty() && (listOf(row.obj("comment")) + row.rows("replies")).any { it.text("id") == window.comment }
     LaunchedEffect(sought, window.comment) { if (sought) open = true }
-    Stack(Modifier.fillMaxWidth().edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(2)), s(1)) {
+    Stack(Modifier.fillMaxWidth().edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(2)), 0.dp) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
             Quiet((if (resolved) tr("レビュー（解決済み）") else tr("レビュー", "comment")) + if (open) "" else "　" + row.text("first"), Modifier.weight(1f), lines = 1)
             if (resolved) Btn(if (open) tr("折りたたむ") else tr("開く"), fill = Fill.Ghost, size = Big.XS, tag = "thread-fold:$id") { open = !open }
             Btn(if (resolved) tr("再開する") else tr("解決済みにする"), fill = Fill.Ghost, size = Big.XS, tag = "resolve:$id") { m.act("resolve_comment", "id" to id, "on" to !resolved) }
         }
-        if (!open) return@Stack
-        row.optJSONObject("anchor")?.let { anchor ->
-            Column(Modifier.leftLine(2.dp).padding(start = s(2))) {
-                Quiet(anchor.text("text"), size = Size.SM)
-                if (!anchor.optBoolean("found")) Quiet(tr("（説明のこの部分は書き換えられました）"))
+        Unfold(open) {
+            Stack(Modifier.fillMaxWidth().padding(top = s(1)), s(1)) {
+                row.optJSONObject("anchor")?.let { anchor ->
+                    Column(Modifier.leftLine(2.dp).padding(start = s(2))) {
+                        Quiet(anchor.text("text"), size = Size.SM)
+                        if (!anchor.optBoolean("found")) Quiet(tr("（説明のこの部分は書き換えられました）"))
+                    }
+                }
+                Bubble(m, window, task, row.obj("comment"))
+                val replies = row.rows("replies")
+                if (replies.isNotEmpty()) Stack(Modifier.padding(start = s(4)), s(1)) { for (reply in replies) key(reply.text("id")) { Bubble(m, window, task, reply) } }
+                Btn(tr("返信"), fill = Fill.Ghost, size = Big.XS, tag = "reply:$id") { window.compose(task.text("id"), Compose("reply", id)) }
             }
         }
-        Bubble(m, window, task, row.obj("comment"))
-        val replies = row.rows("replies")
-        if (replies.isNotEmpty()) Stack(Modifier.padding(start = s(4)), s(1)) { for (reply in replies) key(reply.text("id")) { Bubble(m, window, task, reply) } }
-        Btn(tr("返信"), fill = Fill.Ghost, size = Big.XS, tag = "reply:$id") { window.compose(task.text("id"), Compose("reply", id)) }
     }
 }
 
