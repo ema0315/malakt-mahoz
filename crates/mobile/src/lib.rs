@@ -253,21 +253,33 @@ static VIEWS: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
 struct Speak {
     speak: String,
     chosen: Option<String>,
+    profile: Option<String>,
 }
 
 impl Speak {
     fn run(&self, open: bool) -> Value {
-        let lang = malakt_words::choose(self.chosen.as_deref(), Some(&self.speak), open);
-        malakt_words::show(lang);
-        words_of(lang)
+        let profile = self.profile.as_deref().map(Path::new);
+        let profile = profile.filter(|path| open && path.is_file());
+        if let Some(store) = profile.and_then(|path| Store::open(path).ok()) {
+            let _ = malakt_screens::plugins::speak(&store, Some(&self.speak), open);
+        }
+        let added = malakt_words::offered();
+        let shown = malakt_words::choose(self.chosen.as_deref(), Some(&self.speak), &added, open);
+        malakt_words::show(shown);
+        words_of(shown)
     }
 }
 
-fn words_of(lang: malakt_words::Lang) -> Value {
-    match lang {
-        malakt_words::Lang::Ja => json!({"lang":lang.code(),"words":{}}),
-        malakt_words::Lang::En => json!({"lang":lang.code(),"words":malakt_words::english()}),
-    }
+fn words_of(shown: malakt_words::Shown) -> Value {
+    use malakt_words::{Lang, Shown};
+    let words = match shown {
+        Shown::BuiltIn(Lang::Ja) => json!({}),
+        Shown::BuiltIn(Lang::En) => json!(malakt_words::english()),
+        Shown::Added(tongue) => json!(tongue.whole()),
+    };
+    let languages = malakt_words::languages().into_iter();
+    let languages = languages.map(|one| json!({"code":one.code,"name":one.name}));
+    json!({"lang":shown.code(),"words":words,"languages":languages.collect::<Vec<_>>()})
 }
 
 #[derive(Deserialize)]
@@ -427,14 +439,17 @@ pub(crate) fn web() -> ureq::Agent {
 
 #[cfg(test)]
 mod tests {
+    use malakt_words::{Lang, Shown};
+
     use super::*;
 
     #[test]
     fn a_phone_gets_every_word_in_english_and_none_in_japanese() {
-        let english = words_of(malakt_words::Lang::En);
+        let english = words_of(Shown::BuiltIn(Lang::En));
         assert_eq!(english["words"]["保存"], "Save");
-        let japanese = words_of(malakt_words::Lang::Ja);
-        assert_eq!(japanese, json!({"lang":"ja","words":{}}));
+        let japanese = words_of(Shown::BuiltIn(Lang::Ja));
+        assert_eq!(japanese["lang"], "ja");
+        assert_eq!(japanese["words"], json!({}));
     }
 
     #[test]

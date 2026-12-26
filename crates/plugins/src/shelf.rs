@@ -215,6 +215,7 @@ impl Plugins {
                 })).collect::<Vec<_>>(),
                 "fields": m.fields.iter().map(|f| json!({"id": f.id, "title": f.title})).collect::<Vec<_>>(),
                 "columns": m.columns.iter().map(|c| json!({"id": c.id, "title": c.title})).collect::<Vec<_>>(),
+                "languages": m.languages.iter().map(|l| json!({"id": l.id, "title": l.title})).collect::<Vec<_>>(),
                 "tools": m.tools.iter().map(|t| tool_name(&m.id, &t.name)).collect::<Vec<_>>(),
             })
         });

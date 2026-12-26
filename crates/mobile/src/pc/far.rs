@@ -905,7 +905,7 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
         }
     }
     let answer = live.send(json!({
-        "do": "call", "ask": ask, "lang": malakt_words::lang().code(),
+        "do": "call", "ask": ask, "lang": malakt_words::shown().code(),
     }));
     let answer = answer.and_then(|answer| Ok(answer.recv_timeout(LONG)?));
     let mut said = match answer {

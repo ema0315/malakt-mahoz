@@ -102,6 +102,16 @@ pub fn call_tool_checked(
     name: &str,
     args: &Value,
 ) -> Result<String, Refused> {
+    malakt_words::built_in(|| call_tool_checked_built_in(store, now, key, name, args))
+}
+
+fn call_tool_checked_built_in(
+    store: &mut Store,
+    now: i64,
+    key: Option<&str>,
+    name: &str,
+    args: &Value,
+) -> Result<String, Refused> {
     let core = |e: malakt_core::Error| Refused::Failed(e.to_string());
     let grant = access::check(store, key, now)
         .map_err(core)?

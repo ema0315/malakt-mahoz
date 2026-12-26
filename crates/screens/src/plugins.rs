@@ -100,8 +100,8 @@ fn parts(manifest: &Manifest) -> Vec<String> {
     if !manifest.is_pack() {
         return vec![manifest.wasm.clone()];
     }
-    let items = manifest.styles.iter().chain(&manifest.sounds);
-    let files = items
+    let files = manifest
+        .materials()
         .map(|item| item.file.clone())
         .filter(|f| !f.is_empty());
     let files: std::collections::BTreeSet<String> = files.collect();
@@ -141,6 +141,9 @@ fn package(data: &[u8]) -> Result<(Manifest, Files)> {
         );
         files.push((name, data));
     }
+    let assets = files.iter();
+    let assets = assets.map(|(name, data)| (name.clone(), data.as_slice().into()));
+    malakt_plugins::languages::read(&manifest, &assets.collect()).map_err(Error::msg)?;
     Ok((manifest, files))
 }
 
@@ -162,6 +165,11 @@ fn plugins(s: &Store) -> Result<Plugins> {
     let bundled = bundled.map_err(Error::msg)?;
     let plugins = shelf::load_own(s, folder(s), vec![bundled]);
     plugins.opened().map_err(Error::msg)
+}
+
+pub fn speak(s: &Store, locale: Option<&str>, open: bool) -> Result<bool> {
+    let plugins = plugins(s)?;
+    Ok(malakt_plugins::languages::speak(s, &plugins, locale, open))
 }
 
 fn change(s: &mut Store, change: ShelfChange) -> Result<()> {

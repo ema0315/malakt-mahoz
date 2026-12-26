@@ -337,6 +337,16 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
+        malakt_words::built_in(|| self.run_ai_tool_built_in(name, args, window, cx))
+    }
+
+    fn run_ai_tool_built_in(
+        &mut self,
+        name: &str,
+        args: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
         if matches!(
             name,
             "navigate" | "open_task" | "close_task" | "set_list_view" | "set_columns"
@@ -1528,6 +1538,15 @@ impl MainView {
 
 impl Session {
     pub fn run_setting_tool(
+        &mut self,
+        name: &str,
+        args: &Value,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        malakt_words::built_in(|| self.run_setting_tool_built_in(name, args, cx))
+    }
+
+    fn run_setting_tool_built_in(
         &mut self,
         name: &str,
         args: &Value,

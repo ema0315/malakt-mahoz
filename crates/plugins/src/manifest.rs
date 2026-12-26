@@ -189,6 +189,8 @@ pub struct Manifest {
     pub styles: Vec<Resource>,
     #[serde(default)]
     pub sounds: Vec<Resource>,
+    #[serde(default)]
+    pub languages: Vec<Resource>,
     pub id: String,
     pub name: String,
     pub version: String,
@@ -246,7 +248,12 @@ fn is_id(text: &str) -> bool {
 
 impl Manifest {
     pub fn is_pack(&self) -> bool {
-        !self.styles.is_empty() || !self.sounds.is_empty()
+        !self.styles.is_empty() || !self.sounds.is_empty() || !self.languages.is_empty()
+    }
+
+    pub fn materials(&self) -> impl Iterator<Item = &Resource> {
+        let languages = self.languages.iter();
+        self.styles.iter().chain(&self.sounds).chain(languages)
     }
 
     pub fn parse(text: &str) -> Result<Manifest, String> {
@@ -319,7 +326,18 @@ impl Manifest {
             {
                 problems.push(say!("スタイルと音のプラグインには実行機能を追加できません").into());
             }
-            for (items, sound) in [(&manifest.styles, false), (&manifest.sounds, true)] {
+            for language in &manifest.languages {
+                if !malakt_words::is_code(&language.id)
+                    || !malakt_words::is_plain_name(&language.title)
+                {
+                    problems.push(say!("素材の指定を確認してください: {id}", id = language.id));
+                }
+            }
+            for (items, sound) in [
+                (&manifest.styles, false),
+                (&manifest.sounds, true),
+                (&manifest.languages, true),
+            ] {
                 let mut ids = std::collections::HashSet::new();
                 for item in items {
                     if !is_id(&item.id)
