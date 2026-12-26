@@ -52,12 +52,12 @@ AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール 
 例: 敬語で短く答える。タスクの期限には厳しく	e.g. Keep answers short and polite. Be strict about due dates
 使うとき	When to use
 例: PR のタスクは優先度を高にする	e.g. Set PR tasks to high priority
-例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする	e.g. Summarize this week's tasks and comment on the “Weekly summary” task
+例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする	e.g. Summarize this week's tasks and comment on the "Weekly summary" task
 例: 先週完了したタスクから、定例の報告を下書きする	e.g. Draft the regular report from the tasks completed last week
 確認中…	Checking…
 ブラウザでサインイン中	Signing in with the browser
 ChatGPT のプランを使用中	Using your ChatGPT plan
-「{name}」を本当に削除していいですか？	Delete “{name}”?
+「{name}」を本当に削除していいですか？	Delete "{name}"?
 サーバーの URL	Server URL
 探し直す	Search again
 OS のキーチェーン	System keychain
@@ -66,15 +66,12 @@ gh にログインしていません	Not signed in to gh
 gh から読み直す	Reload from gh
 Enter で、入力した ID を使います	Press Enter to use the ID you typed
 モデルを検索	Search models
-標準（{name}）	Default ({name})
 AI のタブと同じ（{name}）	Same as AI tabs ({name})
 AI のタブと同じにする	Use the same shell as AI tabs
-アイコンにする	Use as icon
 画像を選ぶ画面を開けませんでした。{error}	Couldn't open the image picker. {error}
 AI bot を読めませんでした: {error}	Couldn't load the bots: {error}
 メインの bot を読めませんでした: {error}	Couldn't load the main bot: {error}
 毎日 {time}	Daily at {time}
-追加した画像を読めませんでした。{error}	Couldn't load the added images. {error}
 グラデーション	Gradient
 線	Lines
 ギラギラ	Dazzling
@@ -119,7 +116,7 @@ bot への指示	Instructions for the bot
 ワークスペースの設定	Workspace setting
 1日3時間、90分、1.5h	1d 3h, 90m, 1.5h
 添付できませんでした。{list}	Couldn't attach. {list}
-予想工数「{text}」を読めませんでした	Couldn't read the estimate “{text}”
+予想工数「{text}」を読めませんでした	Couldn't read the estimate "{text}"
 定時タスクを読めませんでした: {error}	Couldn't load the scheduled tasks: {error}
 定時タスクを追加	Add scheduled task
 定時タスクのタイトル	Scheduled task title
@@ -138,21 +135,18 @@ bot への指示	Instructions for the bot
 所要時間の基準: {shown_basis}	Time spent basis: {shown_basis}
 ワークスペースの設定（なし）	Workspace setting (none)
 ワークスペースの設定（{list}）	Workspace setting ({list})
-ラベル「{c}」を外す	Remove label “{c}”
+ラベル「{c}」を外す	Remove label "{c}"
 ワークスペースの設定に戻す	Reset to workspace setting
 （消したタスク）	(deleted task)
 親タスク: {shown_parent}	Parent task: {shown_parent}
 同期先: {shown_links}	Synced to: {shown_links}
-サブタスク「{title}」を外す	Remove subtask “{title}”
+サブタスク「{title}」を外す	Remove subtask "{title}"
 同期先	Synced to
 スキルを読めませんでした: {error}	Couldn't load the skills: {error}
 スキルを追加	Add skill
 スキルの名前	Skill name
-{key} が必要です	{key} is required
 別のウィンドウから、画面のツールの結果を読めませんでした	Couldn't read the screen tool's result from another window
 画面のツールを動かしていたウィンドウが閉じられました	The window running the screen tool was closed
-タスクのウィンドウが開いていません	No task window is open
-タスクのウィンドウが閉じられました	The task window was closed
 ウィンドウを開けませんでした: {e}	Couldn't open the window: {e}
 kind は main / pomodoro / timer のどれかです: {other}	kind must be main, pomodoro or timer: {other}
 on（true か false）が必要です	on (true or false) is required
@@ -164,25 +158,22 @@ action が正しくありません: {other}	Invalid action: {other}
 {key} が正しくありません: {other}	Invalid {key}: {other}
 icon と image_path は一緒に渡せません	icon and image_path can't be used together
 画像をアイコンにできませんでした	Couldn't use the image as an icon
-アイコン「{icon}」はありません。find_icons で探してください	There is no icon “{icon}”. Look for one with find_icons
 アイコンを変えられませんでした	Couldn't change the icon
 bot のアイコンを変えられませんでした	Couldn't change the bot's icon
-「{name}」という名前のテーマがもうあります	There is already a theme named “{name}”
-「{new_name}」という名前のテーマがもうあります	There is already a theme named “{new_name}”
-自分のテーマに「{name}」はありません	You have no custom theme named “{name}”
+「{name}」という名前のテーマがもうあります	There is already a theme named "{name}"
+「{new_name}」という名前のテーマがもうあります	There is already a theme named "{new_name}"
+自分のテーマに「{name}」はありません	You have no custom theme named "{name}"
 レイアウトは {choices} のどれかです: {name}	The layout must be one of {choices}: {name}
-{other} というツールはありません	There is no tool named {other}
 expanded が正しくありません	Invalid expanded
 expanded の {id} が正しくありません	Invalid {id} in expanded
 ワークスペースが見つかりません: {id}	Workspace not found: {id}
 ペインが 1 つだけなので閉じられません	Can't close the only pane
-「{name}」という配置はありません	There is no layout named “{name}”
+「{name}」という配置はありません	There is no layout named "{name}"
 workspace_id が必要です	workspace_id is required
 変更履歴は、タスクを開いているときに出せます	History is available while a task is open
 task_id が必要です	task_id is required
 name が正しくありません: {other}	Invalid name: {other}
 shell は {list} のどれかです: {shell}	shell must be one of {list}: {shell}
-ターミナルを開けませんでした	Couldn't open the terminal
 auto_lock_minutes は分数です: {value}	auto_lock_minutes must be a number of minutes: {value}
 auto_lock_minutes は 0 / {list} のどれかです: {minutes}	auto_lock_minutes must be 0 or one of {list}: {minutes}
 locked_notices は title / hidden のどれかです: {code}	locked_notices must be title or hidden: {code}
@@ -196,7 +187,7 @@ pane_keys は herdr / tmux のどれかです: {code}	pane_keys must be herdr or
 scene は none / sky / forest / dusk か、画像ファイルの場所です（ファイルが見つかりません: {key}）	scene must be none, sky, forest, dusk or the path of an image file (file not found: {key})
 {key} は 0〜{max} の整数です: {v}	{key} must be a whole number from 0 to {max}: {v}
 text_size は {min}〜{max} の整数です: {v}	text_size must be a whole number from {min} to {max}: {v}
-書体「{name}」はこの PC にありません。list_fonts で探してください	The font “{name}” isn't on this PC. Look for one with list_fonts
+書体「{name}」はこの PC にありません。list_fonts で探してください	The font "{name}" isn't on this PC. Look for one with list_fonts
 font が正しくありません: {other}	Invalid font: {other}
 app_name が正しくありません: {other}	Invalid app_name: {other}
 {key} は #rrggbb の色です: {s}	{key} must be a #rrggbb color: {s}
@@ -206,13 +197,11 @@ emoji が必要です	emoji is required
 provider は {choices} のどれかです: {p}	provider must be one of {choices}: {p}
 model が空です	model is empty
 effort は {choices} のどれかです: {e}	effort must be one of {choices}: {e}
-アクセスキー「{key}」は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。	The access key “{key}” is read only. {name} is a tool of a plugin with write permission, so it can't be used.
+アクセスキー「{key}」は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。	The access key "{key}" is read only. {name} is a tool of a plugin with write permission, so it can't be used.
 アクセスキーなしの接続は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。	Keyless access is read only. {name} is a tool of a plugin with write permission, so it can't be used.
-アクセスキー「{key}」は読み取りのみです。{name} は使えません。	The access key “{key}” is read only. {name} can't be used.
+アクセスキー「{key}」は読み取りのみです。{name} は使えません。	The access key "{key}" is read only. {name} can't be used.
 アクセスキーなしの接続は読み取りのみです。{name} は使えません。	Keyless access is read only. {name} can't be used.
-{name} というツールはありません	There is no tool named {name}
 enabled（true か false）が必要です	enabled (true or false) is required
-この OS ではスタートアップに登録できません	Can't add to startup on this OS
 ほかのアプリがロックしています	Another app has locked it
 データベースを開けませんでした。malakt-mahoz mcp を起動し直してください。	Couldn't open the database. Restart malakt-mahoz mcp.
 データベースを開けませんでした: {e}	Couldn't open the database: {e}
@@ -224,15 +213,15 @@ MCP の URL をコピーしました。	MCP URL copied.
 ロック中もキーなしの接続を許可する	Allow keyless access while locked
 ロック中もこのアクセスキーを許可する	Allow this access key while locked
 ロック中も使えるアクセスキーをローテートする	Rotate an access key that works while locked
-アクセスキー「{name}」をローテートしました。	Rotated the access key “{name}”.
-アクセスキー「{name}」を失効させました。	Revoked the access key “{name}”.
+アクセスキー「{name}」をローテートしました。	Rotated the access key "{name}".
+アクセスキー「{name}」を失効させました。	Revoked the access key "{name}".
 ポート番号は 1〜65535 の数字です: {text}	The port must be a number from 1 to 65535: {text}
 アプリの実行ファイルの場所が分かりません: {error}	Couldn't find the app's executable: {error}
 MCP の設定を作れませんでした: {error}	Couldn't create the MCP configuration: {error}
 アクセスキーなし	No access keys
 アクセスキーを発行	Issue access key
 なし（アクセスキー必須）	None (access key required)
-発行 {date}・{used}	Issued {date} · {used}
+発行 {date}・{used}	Issued {date}, {used}
 無効（{value}）	Disabled ({value})
 追加時	When added
 発行時	When issued
@@ -283,11 +272,9 @@ API 料金	API cost
 ルール@all	Rules
 発言@me	Your message
 停止@state	Stopped
-・	 · 
-、	, 
 〜	–
 {model}（{list}）	{model} ({list})
-「{name}」: {error}	“{name}”: {error}
+「{name}」: {error}	"{name}": {error}
 ワークスペース@read	the workspaces
 添付@read	the attachments
 タスク@read	the tasks
