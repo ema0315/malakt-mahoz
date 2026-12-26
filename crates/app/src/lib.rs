@@ -118,6 +118,7 @@ mod webview;
 pub mod ws_drag;
 
 use gpui_kit::*;
+use malakt_words::say;
 
 pub use ai::AiConfig;
 pub use ai_view::{AiPane, PaneMode};
@@ -281,7 +282,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
         if let Err(error) = open_main_window_anywhere(None, cx) {
             ai::shared(cx).update(cx, |s, cx| {
                 s.set_error(
-                    Some(format!("ウィンドウを開けませんでした: {error}").into()),
+                    Some(say!("ウィンドウを開けませんでした: {error}", error).into()),
                     cx,
                 )
             });
@@ -299,22 +300,22 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     cx.set_menus([Menu {
         name: APP_NAME.into(),
         items: vec![
-            MenuItem::action("新しいタスク", shortcuts::NewTask),
-            MenuItem::action("新しいウィンドウ", NewWindow),
-            MenuItem::action("ポモドーロ", pomodoro::OpenPomodoro),
-            MenuItem::action("タイマー", timer::OpenTimer),
-            MenuItem::action("元に戻す", shortcuts::Undo),
-            MenuItem::action("やり直す", shortcuts::Redo),
-            MenuItem::action("検索", shortcuts::Find),
+            MenuItem::action(say!("新しいタスク"), shortcuts::NewTask),
+            MenuItem::action(say!("新しいウィンドウ"), NewWindow),
+            MenuItem::action(say!("ポモドーロ"), pomodoro::OpenPomodoro),
+            MenuItem::action(say!("タイマー"), timer::OpenTimer),
+            MenuItem::action(say!("元に戻す"), shortcuts::Undo),
+            MenuItem::action(say!("やり直す"), shortcuts::Redo),
+            MenuItem::action(say!("検索"), shortcuts::Find),
             MenuItem::action("bots", ToggleAi),
-            MenuItem::action("文字を大きく", shortcuts::TextLarger),
-            MenuItem::action("文字を小さく", shortcuts::TextSmaller),
-            MenuItem::action("文字を標準の大きさに", shortcuts::TextReset),
-            MenuItem::action("全画面", shortcuts::ToggleFullscreen),
-            MenuItem::action("キー操作", shortcuts::ShowKeys),
-            MenuItem::action("今すぐロック", LockNow),
+            MenuItem::action(say!("文字を大きく"), shortcuts::TextLarger),
+            MenuItem::action(say!("文字を小さく"), shortcuts::TextSmaller),
+            MenuItem::action(say!("文字を標準の大きさに"), shortcuts::TextReset),
+            MenuItem::action(say!("全画面"), shortcuts::ToggleFullscreen),
+            MenuItem::action(say!("キー操作"), shortcuts::ShowKeys),
+            MenuItem::action(say!("今すぐロック"), LockNow),
             MenuItem::separator(),
-            MenuItem::action("終了", Quit),
+            MenuItem::action(say!("終了"), Quit),
         ],
         disabled: false,
     }]);
@@ -584,7 +585,13 @@ pub(crate) fn guard_close(handle: AnyWindowHandle, cx: &mut App) {
         })
     });
     if let Err(error) = guarded {
-        eprintln!("ロック中に閉じたときの動きを、ウィンドウに付けられませんでした: {error}");
+        eprintln!(
+            "{}",
+            say!(
+                "ロック中に閉じたときの動きを、ウィンドウに付けられませんでした: {error}",
+                error
+            )
+        );
     }
 }
 
@@ -680,10 +687,19 @@ pub(crate) fn open_in_place(op: MainOp, window: &mut Window, cx: &mut App) {
                 if ipc::send_note(Some(0), OPEN_IN_PLACE, body, cx) {
                     return;
                 }
-                eprintln!("メインのウィンドウに、開く画面を渡せませんでした");
+                eprintln!(
+                    "{}",
+                    say!("メインのウィンドウに、開く画面を渡せませんでした")
+                );
             }
             Err(error) => {
-                eprintln!("開く画面を、メインのウィンドウへ送る形にできませんでした: {error}")
+                eprintln!(
+                    "{}",
+                    say!(
+                        "開く画面を、メインのウィンドウへ送る形にできませんでした: {error}",
+                        error
+                    )
+                )
             }
         }
     }
@@ -700,7 +716,13 @@ fn serve_open_in_place(cx: &mut App) {
                 }
             }
             Err(error) => {
-                eprintln!("別のウィンドウから届いた、開く画面を読めませんでした: {error}")
+                eprintln!(
+                    "{}",
+                    say!(
+                        "別のウィンドウから届いた、開く画面を読めませんでした: {error}",
+                        error
+                    )
+                )
             }
         },
         cx,
@@ -822,7 +844,7 @@ fn in_recent_task_window(op: &MainOp, cx: &mut App) {
     if let Err(err) = open_main_window_anywhere(Some(state), cx) {
         ai::shared(cx).update(cx, |s, cx| {
             s.set_error(
-                Some(format!("タスクの画面のウィンドウを開けませんでした: {err}").into()),
+                Some(say!("タスクの画面のウィンドウを開けませんでした: {err}", err).into()),
                 cx,
             )
         });
@@ -905,7 +927,10 @@ pub(crate) fn show_shell_pane(pane: ipc::ViewRef, cx: &mut App) -> bool {
     let body = serde_json::json!({ "entity": pane.entity });
     let asked = ipc::send_note(Some(pane.proc), SHOW_SHELL_PANE, body, cx);
     if !asked {
-        eprintln!("ブラウザとターミナルのペインがあるウィンドウに、手前に出るよう頼めませんでした");
+        eprintln!(
+            "{}",
+            say!("ブラウザとターミナルのペインがあるウィンドウに、手前に出るよう頼めませんでした")
+        );
     }
     asked
 }
@@ -915,7 +940,10 @@ fn serve_shell_panes(cx: &mut App) {
         SHOW_SHELL_PANE,
         |body, _, cx| {
             let Some(entity) = body.get("entity").and_then(serde_json::Value::as_u64) else {
-                eprintln!("別のウィンドウから届いた、手前に出すペインを読めませんでした");
+                eprintln!(
+                    "{}",
+                    say!("別のウィンドウから届いた、手前に出すペインを読めませんでした")
+                );
                 return;
             };
             let pane = ipc::ViewRef {
@@ -1116,7 +1144,7 @@ pub(crate) fn open_shell_window(cx: &mut App) {
             s.put_shell(ai::ShellPlace::Window(handle), of, cx)
         }
         Err(e) => s.set_error(
-            Some(format!("ターミナルのウィンドウを開けませんでした: {e}").into()),
+            Some(say!("ターミナルのウィンドウを開けませんでした: {e}", e).into()),
             cx,
         ),
     });

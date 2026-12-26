@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::time::Duration;
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
@@ -16,7 +17,7 @@ use crate::usage::Plan;
 
 const EVERY: Duration = Duration::from_millis(120);
 const CURSOR: &str = "acp-cursor";
-const NO_SUCH: &str = "このサービスは PC にありません";
+const NO_SUCH: &str = mark!("このサービスは PC にありません");
 
 pub(super) fn added(cx: &App) -> Vec<Value> {
     let session = ai::shared(cx).read(cx);
@@ -117,7 +118,7 @@ fn carried(prompt: &str, files: &Value) -> Result<String, String> {
         let text = |key: &str| file[key].as_str().unwrap_or_default();
         let data = BASE64_STANDARD
             .decode(text("data"))
-            .map_err(|_| format!("「{}」を受け取れませんでした", text("name")))?;
+            .map_err(|_| say!("「{name}」を受け取れませんでした", name = text("name")))?;
         let path = kept(&shelf, text("name"), data)?;
         prompt = prompt.replace(text("path"), &path);
     }
@@ -134,7 +135,7 @@ fn settings(chosen: &Value) -> Vec<(String, String)> {
 impl Remote {
     pub(super) fn agent_file(&mut self, line: &Line, ask: &Value) -> Result<Value, String> {
         let text = |key: &str| ask[key].as_str().unwrap_or_default();
-        let lost = || format!("「{}」を受け取れませんでした", text("name"));
+        let lost = || say!("「{name}」を受け取れませんでした", name = text("name"));
         let key = (line.id, text("file").to_owned());
         let at = ask["at"].as_u64().unwrap_or_default() as usize;
         let held = self.pieces.entry(key.clone()).or_default();
@@ -165,7 +166,7 @@ impl Remote {
         }
         let wanted = text("agent");
         let Some((provider, compat)) = answering(&wanted, cx) else {
-            self.finish(&key, Err(NO_SUCH.into()));
+            self.finish(&key, Err(tell(NO_SUCH).into()));
             return;
         };
         let target = agents::Target {
@@ -354,7 +355,11 @@ impl Remote {
                 }
             }
             if let Err(e) = handle.kill() {
-                return Err(format!("{} を止められませんでした: {e}", compat.name));
+                return Err(say!(
+                    "{name} を止められませんでした: {e}",
+                    name = compat.name,
+                    e
+                ));
             }
             let done = turn.outcome().cloned().unwrap_or_else(|| {
                 let tail = malakt_ai::clip_tail(errors.join("\n").trim(), 2000);

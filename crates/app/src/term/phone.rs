@@ -1,3 +1,4 @@
+use malakt_words::tell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -43,7 +44,7 @@ impl Terms {
     pub(crate) fn phone_terminal(&self, id: u64) -> Result<(u64, Arc<Terminal>), String> {
         self.tab(id)
             .map(|tab| (tab.run, tab.terminal.clone()))
-            .ok_or_else(|| crate::remote::CLOSED.to_owned())
+            .ok_or_else(|| tell(crate::remote::CLOSED).to_owned())
     }
 
     pub(crate) fn fit_phone(&self, id: u64, size: (usize, usize), cx: &App) {

@@ -1,10 +1,11 @@
 use gpui_kit::*;
+use malakt_words::{mark, tell};
 use serde_json::{json, Value};
 
 use super::Remote;
 use crate::ai;
 
-const GONE: &str = "この実行は終わっています";
+const GONE: &str = mark!("この実行は終わっています");
 
 pub(super) fn takes(ask: &Value) -> bool {
     matches!(
@@ -46,8 +47,11 @@ pub(super) fn act(ask: &Value, cx: &mut App) -> Result<Value, String> {
             }
             Ok(json!({}))
         }
-        Some("let_go") => session.let_go(id, cx).then(|| json!({})).ok_or(GONE.into()),
-        _ if session.runs.iter().all(|run| run.id != id) => Err(GONE.into()),
+        Some("let_go") => session
+            .let_go(id, cx)
+            .then(|| json!({}))
+            .ok_or(tell(GONE).into()),
+        _ if session.runs.iter().all(|run| run.id != id) => Err(tell(GONE).into()),
         Some("run_again") => {
             session.retry_run(id, cx);
             Ok(json!({}))

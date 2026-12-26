@@ -1,0 +1,333 @@
+{service} で続ける	Continue with {service}
+再開のコマンドをコピー	Copy resume command
+プログラムの場所を読めません: {e}	Can't read the program location: {e}
+受け取り中	Listening
+処理中	Processing
+未登録	Not registered
+開発者モード オフ	Developer Mode off
+未許可	Not allowed
+Windows の設定	Windows Settings
+外部通知の設定を読めませんでした: {e}	Couldn't read the external notification settings: {e}
+外部通知の操作をアプリに頼めませんでした	Couldn't send the external notification action to the app
+外部通知の設定を保存できませんでした: {e}	Couldn't save the external notification settings: {e}
+受け取った通知を渡せませんでした: アプリが閉じています	Couldn't pass on a received notification: the app is closed
+通知へのアクセスの答えを渡せませんでした: アプリが閉じています	Couldn't pass on the notification access result: the app is closed
+「{app}」の通知をルールに通せませんでした: {e}	Couldn't run the rules on a notification from "{app}": {e}
+開く画面を起動の引数にできませんでした: {error}	Couldn't turn the screen to open into a launch argument: {error}
+開く画面を読めませんでした: {error}	Couldn't read the screen to open: {error}
+ウィンドウのプロセスを起動できませんでした: {e}	Couldn't start the window process: {e}
+別のウィンドウから、知らないウィンドウを頼まれました: {what}	Another window asked for an unknown window: {what}
+開くものが分かりません: {what}	Unknown item to open: {what}
+アプリから起動されていません（{name} がありません）	Not started from the app ({name} is missing)
+アプリにつなげませんでした: {e}	Couldn't connect to the app: {e}
+ウィンドウを開けませんでした: {error}	Couldn't open the window: {error}
+コマンドがありません	No command given
+知らない指定です: {other}	Unknown option: {other}
+書き出すフォルダーを指定してください	Specify the folder to write to
+--message に本文がありません	--message has no text
+--message-file にファイルがありません	--message-file has no file
+知らない指定です: {flag}	Unknown option: {flag}
+余分な引数です: {extra}	Unexpected argument: {extra}
+完了チケットを指定してください	Specify a completion ticket
+ticket は読むだけなので、本文は要りません	ticket only reads, so it takes no message
+完了報告の本文を --message で指定してください	Specify the completion report text with --message
+知らないコマンドです: {other}	Unknown command: {other}
+書き出す先にもうファイルがあります: {files}	Files already exist at the destination: {files}
+、	, 
+{path} を書けませんでした: {error}	Couldn't write {path}: {error}
+。消せなかったファイル: {files}	. Files that couldn't be deleted: {files}
+{n} 個のファイルを {dir} に書きました	Wrote {n} {n|file|files} to {dir}
+{arg} に値がありません	{arg} has no value
+タスクの ID を指定してください	Specify a task ID
+ツールの名前を指定してください	Specify a tool name
+引数の JSON が読めません: {e}	Can't read the JSON arguments: {e}
+引数の JSON は {shape} の形で渡してください	Pass the JSON arguments in the form {shape}
+プロファイルの持ち主を読めませんでした: {error}	Couldn't read the owner of the profile: {error}
+ロックしたときに、メモリの中のデータを消せませんでした: {error}	Couldn't clear the data in memory when locking: {error}
+ロックを解除したことを、ほかのウィンドウに送れませんでした	Couldn't tell other windows about the unlock
+パスキーで確かめていることを、ほかのウィンドウに送れませんでした	Couldn't tell other windows about the passkey check
+ロックしたことを、ほかのウィンドウに送れませんでした	Couldn't tell other windows about the lock
+音声入力を始められませんでした（NSApplication がありません）	Couldn't start voice input (NSApplication is missing)
+音声入力を始められませんでした。システム設定の「キーボード」で音声入力をオンにしてください	Couldn't start voice input. Turn on Dictation under "Keyboard" in System Settings
+音声入力を始められませんでした（{error}）	Couldn't start voice input ({error})
+この OS では音声入力を始められません	Voice input isn't available on this OS
+ドラッグ中の項目のウィンドウを開けませんでした: {error}	Couldn't open the window for the dragged item: {error}
+ドラッグ中の項目のウィンドウを動かせませんでした: {error}	Couldn't move the window for the dragged item: {error}
+予想工数を変更	Change estimate
+解釈できません	Can't interpret this
+{step}{unit}減らす	Decrease by {step} {unit}
+{step}{unit}増やす	Increase by {step} {unit}
+ほかのウィンドウの位置を読めませんでした: {error}	Couldn't read the positions of other windows: {error}
+ほかのウィンドウから来たドラッグを読めませんでした	Couldn't read the drag from another window
+「{name}」を AI bot に添えられませんでした。bot の画面が閉じています。	Couldn't attach "{name}" to the AI bot. The bot's screen is closed.
+MALAKT_HANGS のファイルを作れませんでした: {e}	Couldn't create the MALAKT_HANGS file: {e}
+メインスレッドを測るスレッドを起こせませんでした: {e}	Couldn't start the thread that measures the main thread: {e}
+削除した担当者	Deleted person
+削除したワークスペース	Deleted workspace
+削除したタスク	Deleted task
+{name}が	{name} 
+{name} さんが	{name} 
+が作成 {when}	created {when}
+作成 {when}	Created {when}
+が更新 {when}	updated {when}
+更新 {when}	Updated {when}
+が{text}	{text}
+変更履歴はまだありません。	No history yet.
+これより前の変更は記録されていません	Earlier changes weren't recorded
+作成@past	Created
+更新@past	Updated
+差分はありません。	No differences.
+ウィンドウに収める	Fit to window
+画像を読み込めません	Can't load the image
+別のウィンドウのプロセスからのつながりを受けられませんでした: {error}	Couldn't accept a connection from another window's process: {error}
+合言葉の違うつながりを捨てました	Dropped a connection with the wrong token
+別のウィンドウのプロセスの最初のメッセージを読めませんでした: {error}	Couldn't read the first message from another window's process: {error}
+別のウィンドウのプロセス（{id}）とつなげませんでした: {error}	Couldn't connect to another window's process ({id}): {error}
+{env} の形が違います	{env} has the wrong format
+操作する相手がもうありません	The target of this action no longer exists
+別のウィンドウの一覧を読めませんでした: {error}	Couldn't read the list from another window: {error}
+別のウィンドウの一覧の、変わった位置が合いません	The changed position in the list from another window doesn't match
+別のウィンドウからの操作の相手（{key}）がもうありません	The target ({key}) of the action from another window no longer exists
+別のウィンドウからの操作（{key}）を受け付けられませんでした: {error}	Couldn't accept the action ({key}) from another window: {error}
+子のプロセスから、思わないメッセージが届きました: {other}	Unexpected message from a child process: {other}
+ほかのウィンドウから、受け取り手のない知らせが届きました: {topic}	Received a notice from another window that nothing handles: {topic}
+親のプロセスから、思わないメッセージが届きました: {other}	Unexpected message from the parent process: {other}
+別のウィンドウへの操作（{key}）を送れる形にできませんでした: {error}	Couldn't encode the action ({key}) for another window: {error}
+別のウィンドウの項目「{name}」を読めませんでした: {error}	Couldn't read the item "{name}" from another window: {error}
+メッセージが長すぎます	The message is too long
+メッセージの長さ（{len} バイト）が上限を超えています	The message length ({len} bytes) is over the limit
+プロセスの間のつながりに書けませんでした: {error}	Couldn't write to the connection between processes: {error}
+プロセスの間のつながりを読めませんでした: {error}	Couldn't read from the connection between processes: {error}
+文字を大きく	Larger text
+文字を小さく	Smaller text
+文字を標準の大きさに	Default text size
+ロック中に閉じたときの動きを、ウィンドウに付けられませんでした: {error}	Couldn't set up closing the window while locked: {error}
+メインのウィンドウに、開く画面を渡せませんでした	Couldn't pass the screen to open to the main window
+開く画面を、メインのウィンドウへ送る形にできませんでした: {error}	Couldn't encode the screen to open for the main window: {error}
+別のウィンドウから届いた、開く画面を読めませんでした: {error}	Couldn't read the screen to open from another window: {error}
+タスクの画面のウィンドウを開けませんでした: {err}	Couldn't open the task window: {err}
+ブラウザとターミナルのペインがあるウィンドウに、手前に出るよう頼めませんでした	Couldn't ask the window with the browser and terminal pane to come to the front
+別のウィンドウから届いた、手前に出すペインを読めませんでした	Couldn't read which pane to bring to the front from another window
+ターミナルのウィンドウを開けませんでした: {e}	Couldn't open the terminal window: {e}
+データベースを開けませんでした（{path}）: {error}	Couldn't open the database ({path}): {error}
+malakt-mahoz のアプリが起動していません。アプリを起動してから、もう一度つないでください。	The malakt-mahoz app isn't running. Start the app and connect again.
+アプリが動いている印を付けられませんでした: {error}	Couldn't mark the app as running: {error}
+ウィンドウを別のプロセスで開けません（1 つのプロセスで開きます）: {error}	Can't open windows in separate processes (using a single process): {error}
+ターミナル版の受け口を開けませんでした: {error}	Couldn't open the endpoint for the terminal version: {error}
+再生中の曲を読めませんでした: {e}	Couldn't read the track now playing: {e}
+window は task / pomodoro / timer / chat / shell のどれかです: {key}	window must be one of task / pomodoro / timer / chat / shell: {key}
+タスクのウィンドウ	Task window
+ポモドーロのウィンドウ	Pomodoro window
+タイマーのウィンドウ	Timer window
+bots のウィンドウ	Bots window
+シェルのウィンドウ	Shell window
+最前面の表示を解除	Turn off always on top
+最前面の表示	Always on top
+{window}を最前面に出すかを保存できませんでした: {e}	Couldn't save the always-on-top setting ({window}): {e}
+{window}の切り替えを頼めませんでした: {e}	Couldn't request the always-on-top change ({window}): {e}
+{window}は閉じられました	Window closed: {window}
+タスクのウィンドウが開いていません	No task window is open
+MCP からの最前面の表示の切り替えを読めませんでした: {e}	Couldn't read the always-on-top change from MCP: {e}
+ウィンドウの番号を読めませんでした: {e}	Couldn't read the window handle: {e}
+Wayland では、ウィンドウを最前面に表示できません（X11 のセッションで使えます）	Windows can't stay on top in Wayland (available in X11 sessions)
+この OS では、ウィンドウを最前面に表示できません	Windows can't stay on top on this OS
+ウィンドウを最前面に表示できませんでした: {e}	Couldn't keep the window on top: {e}
+ウィンドウを最前面に表示できませんでした: ウィンドウが見つかりません	Couldn't keep the window on top: window not found
+フォルダで表示	Show in folder
+パスをコピー	Copy path
+{written} を開けませんでした	Couldn't open {written}
+{written} が見つかりません	{written} not found
+PR の時刻を読むタスクを探せませんでした: {e}	Couldn't look up tasks to read PR times for: {e}
+gh が見つかりません。GitHub CLI を入れて gh auth login してください	gh not found. Install the GitHub CLI and run gh auth login
+PR の時刻を保存できませんでした: {e}	Couldn't save the PR times: {e}
+GitHub の PR の時刻を読めませんでした: {why}	Couldn't read the PR times from GitHub: {why}
+PR のリンクとして読めません	Not a valid PR link
+gh を起動できませんでした: {e}	Couldn't start gh: {e}
+gh が失敗しました（終了コード {code}）: {tail}	gh failed (exit code {code}): {tail}
+gh が {n} 秒たっても終わりませんでした	gh didn't finish within {n} {n|second|seconds}
+ウィンドウのアイコンを変えられませんでした: {error}	Couldn't change the window icon: {error}
+ウィンドウのアイコンを変えられませんでした: {e}	Couldn't change the window icon: {e}
+プロファイル: {name}	Profile: {name}
+{phones} 台	{phones} {phones|phone|phones}
+「{name}」のアイコン	Icon for "{name}"
+プロファイルの一覧（{list}）が読めません: {e}	Can't read the profile list ({list}): {e}
+プロファイルの一覧（{path}）を読めませんでした: {e}	Couldn't read the profile list ({path}): {e}
+{path} を作れませんでした: {e}	Couldn't create {path}: {e}
+{path} を開けませんでした: {e}	Couldn't open {path}: {e}
+プロファイルの一覧をロックできませんでした: {e}	Couldn't lock the profile list: {e}
+プロファイルの一覧を書けませんでした: {e}	Couldn't write the profile list: {e}
+プロファイルの一覧（{path}）を保存できませんでした: {e}	Couldn't save the profile list ({path}): {e}
+プロファイルの名前がありません	The profile has no name
+プロファイルが見つかりません（ほかのウィンドウで削除されました）	Profile not found (deleted in another window)
+デフォルトのプロファイルは削除できません	The default profile can't be deleted
+プロファイルの ID「{id}」が正しくありません	The profile ID "{id}" is invalid
+「{label}」は開いているので削除できません。そのウィンドウを閉じてから、もう一度削除してください。	"{label}" is open, so it can't be deleted. Close its window and delete it again.
+「{label}」のデータ（{dir}）を削除できませんでした: {e}	Couldn't delete the data of "{label}" ({dir}): {e}
+開いているウィンドウを前に出せませんでした（{path}）: {e}	Couldn't bring the open window to the front ({path}): {e}
+プロファイルのロックを解除できませんでした: {e}	Couldn't unlock the profile: {e}
+デバイス間同期を開けませんでした: {e}	Couldn't open device sync: {e}
+アプリの場所がわからないので、プロファイルを開けませんでした: {e}	Couldn't open the profile because the app location is unknown: {e}
+プロファイルを開けませんでした（{path}）: {e}	Couldn't open the profile ({path}): {e}
+スマホの接続の鍵	Phone connection key
+このスマホは閲覧のみです	This phone is view only
+スマホのアプリのロックをオンにする必要があります	The app lock on the phone must be turned on
+ターミナルを開けませんでした	Couldn't open the terminal
+PC の「Tailscale で接続」がオフです	"Connect with Tailscale" is off on the PC
+このターミナルは閉じられました	This terminal was closed
+PC がロックされています	The PC is locked
+デバイス間同期の設定を読めませんでした: {e}	Couldn't read the device sync settings: {e}
+スマホの接続の操作を、アプリに送れませんでした	Couldn't send the phone connection action to the app
+登録したスマホを読めませんでした: {e}	Couldn't read the registered phones: {e}
+設定を保存できませんでした	Couldn't save the settings
+相手の端末で「いいえ」が選ばれました	"No" was selected on the other device
+相手の端末から返事がありませんでした	The other device didn't respond
+スマホの接続の設定を読めませんでした: {e}	Couldn't read the phone connection settings: {e}
+ポートを保存できませんでした	Couldn't save the port
+スマホを登録できませんでした	Couldn't register the phone
+PC のデータベースを開けません	Can't open the database on the PC
+スマホの登録を取り消せませんでした	Couldn't unregister the phone
+使った日時を保存できませんでした	Couldn't save the last used time
+フォルダー {dir} が見つかりません	Folder {dir} not found
+terminal が必要です	terminal is required
+この操作は PC にありません	This action isn't available on the PC
+スマホの接続に使えるポートがありません	No port is available for the phone connection
+スマホの接続を始められませんでした: {e}	Couldn't start the phone connection: {e}
+このサービスは PC にありません	This service isn't available on the PC
+「{name}」を受け取れませんでした	Couldn't receive "{name}"
+{name} を止められませんでした: {e}	Couldn't stop {name}: {e}
+この実行は終わっています	This run has already ended
+このスマホは持ち主ではありません	This phone isn't the owner
+はじめから送り直してください	Send it again from the start
+同期完了	Synced
+ · 最終同期 {time}	 · Last synced {time}
+ · 閲覧のみ	 · View only
+同期した時刻を保存できませんでした	Couldn't save the sync time
+編集できる状態を切り替えられませんでした	Couldn't switch the editing state
+スマホに保存できませんでした: {why}	Couldn't save to the phone: {why}
+PC のアプリのロックを解除してください	Unlock the app on the PC
+移譲を始め直してください	Start the transfer again
+PC で「いいえ」が選ばれました	"No" was selected on the PC
+PC はほかのプロファイルを受け取っています	The PC is receiving another profile
+スマホで「いいえ」が選ばれました	"No" was selected on the phone
+このプロファイルはもう移譲されています	This profile has already been transferred
+受け取りの状態を保存できませんでした	Couldn't save the transfer state
+受け取るデータの置き場所を作れませんでした	Couldn't create a place for the received data
+受け取ったデータを保存できませんでした	Couldn't save the received data
+受け取ったデータを消せませんでした	Couldn't delete the received data
+プロファイルを作れませんでした	Couldn't create the profile
+移譲したプロファイルの鍵	Keys of the transferred profile
+プロファイルのデータを読めませんでした	Couldn't read the profile data
+ChatGPT のサインイン	ChatGPT sign-in
+設定を確認してください	Check the settings
+標準（{standard}）	Default ({standard})
+AI のタブと同じ（{shell}）	Same as AI tabs ({shell})
+標準（{shell}）	Default ({shell})
+gh にログインしていません	Not signed in to gh
+モデルの一覧が時間内に届きませんでした。	The model list didn't arrive in time.
+Tailscale の端末を読めませんでした	Couldn't read the Tailscale devices
+この PC では OS の通知を受け取れません	This PC can't receive system notifications
+PC が確認しています	The PC is checking
+確認は終わっています	This confirmation has already ended
+この発言は送信済みです	This message has already been sent
+会話が変更されました。履歴を開き直してください	The chat has changed. Reopen the history
+止めて送信	Stop and send
+並列にする	Run in parallel
+取り消す@queue	Cancel
+続きにする	Send as a follow-up
+並列: {title}	Parallel: {title}
+会話を削除できませんでした	Couldn't delete the chat
+この環境ではサーバーに接続できません	Can't connect to servers in this environment
+データベースの場所が分からないので、MCP を HTTP で起動できません。	Can't start MCP over HTTP because the database location is unknown.
+PC のアプリが閉じられました	The app on the PC was closed
+ポートを指定してください	Specify a port
+止めました	Stopped
+PC で止められました	Stopped on the PC
+PC との接続が切れて、結果を確認できません	The connection to the PC was lost, so the result can't be checked
+call が必要です	call is required
+このツールは PC にありません	This tool isn't available on the PC
+command が必要です	command is required
+コマンドを起動できませんでした: {e}	Couldn't start the command: {e}
+gh の引数を読めませんでした: {e}	Couldn't read the gh arguments: {e}
+PC の gh を起動できませんでした: {e}	Couldn't start gh on the PC: {e}
+曜日	Days of the week
+{name}曜	{name}
+繰り返し: {shown}	Repeat: {shown}
+次の回	Next occurrence
+回を作ったときに AI に頼むこと	What to ask the AI when an occurrence is created
+AI への指示を外す	Remove AI instructions
+WSL の中で動いていたプロセスが止まり切る前にアプリを閉じます	Closing the app before the processes in WSL have fully stopped
+画面の状態を保存できませんでした: {error}	Couldn't save the screen state: {error}
+別のウィンドウの画面の状態を読めませんでした	Couldn't read the screen state of another window
+閉じた別のウィンドウを読めませんでした	Couldn't read which window was closed
+画面の状態をアプリに送れませんでした	Couldn't send the screen state to the app
+マイテーマ	My theme
+一般	General
+見た目	Appearance
+タスク@page	Tasks
+ワークスペース@page	Workspaces
+担当者@page	People
+連携と同期	Integrations and sync
+プラグイン@page	Plugins
+色と書体	Colors and fonts
+ワークスペースごと	Per workspace
+期限@notices	Due date notifications
+ほかの人の完了	Completions by others
+アップデート	Updates
+リモート接続	Remote connection
+テーマの名前	Theme name
+配置の名前	Layout name
+11/30、明日、金曜	11/30, tomorrow, Friday
+18:30、18時	18:30, 6pm
+1日3時間、90分、1.5h	1d 3h, 90m, 1.5h
+ラベルを追加して Enter	Add a label and press Enter
+例: -7（7 日前）	e.g. -7 (7 days before)
+HH:MM（空なら日付だけ）	HH:MM (empty for date only)
+「、」で区切って入力	Separate with commas
+透明度を保存できませんでした。{error}	Couldn't save the transparency. {error}
+ウィンドウを開けませんでした: {e}	Couldn't open the window: {e}
+アイコンにする	Use as icon
+役は 1 つ以上必要です。別の役を付けてから外してください。	At least one role is required. Add another role before removing this one.
+説明の文章を選択してください。	Select text in the description.
+「{title}」をほかのウィンドウに移せませんでした。	Couldn't move "{title}" to another window.
+「{title}」を移せませんでした。{error}	Couldn't move "{title}". {error}
+「{title}」を AI bot に添えられませんでした。bot の画面が閉じています。	Couldn't attach "{title}" to the AI bot. The bot's screen is closed.
+「{title}」を「{name}」に移しました。	Moved "{title}" to "{name}".
+期限を選んでください。	Select a due date.
+担当者を選んでください。	Select an assignee.
+ラベルを入力してください。	Enter a label.
+ブラウザのデータを消しました。	Browser data cleared.
+密度を保存できませんでした。{error}	Couldn't save the density. {error}
+文字の大きさを保存できませんでした。{error}	Couldn't save the text size. {error}
+期限の表示を保存できませんでした。{error}	Couldn't save the due date format. {error}
+ホバーの設定を保存できませんでした。{error}	Couldn't save the hover setting. {error}
+レイアウト「{name}」を保存できませんでした。{error}	Couldn't save the layout "{name}". {error}
+パネルの出し方を保存できませんでした。{error}	Couldn't save the panel style. {error}
+一覧の表示のしかたを保存できませんでした。{error}	Couldn't save the list style. {error}
+フォントを保存できませんでした。{error}	Couldn't save the font. {error}
+{name}の色を保存できませんでした。{error}	Couldn't save the color for {name}. {error}
+コメントを開けませんでした: {error}	Couldn't open the comment: {error}
+昇順で並べ替え	Sort ascending
+降順で並べ替え	Sort descending
+この列を隠す	Hide column
+ロックを有効にする	Enable lock
+ロックを有効にしました。	Lock enabled.
+ロックを無効にする	Disable lock
+ロックを無効にしました。	Lock disabled.
+完了チケットをコピーしました。	Completion ticket copied.
+{count} 枚の完了チケットを取り消しました。	Revoked {count} completion {count|ticket|tickets}.
+設定を保存できませんでした。{error}	Couldn't save the settings. {error}
+タスクの通知を既読にできませんでした: {error}	Couldn't mark the task notifications as read: {error}
+bot の通知を既読にできませんでした: {error}	Couldn't mark the bot notifications as read: {error}
+フォルダーが見つかりません: {dir}	Folder not found: {dir}
+{path} に保存しました。	Saved to {path}.
+{n} 件のタスクを {path} に書き出しました。	Exported {n} {n|task|tasks} to {path}.
+{n} 件のタスクを取り込みました。	Imported {n} {n|task|tasks}.
+タスクを読めませんでした: {e}	Couldn't read the task: {e}
+ワークスペースを読めませんでした: {e}	Couldn't read the workspace: {e}
+AI のおすすめの設定を読めませんでした: {e}	Couldn't read the AI recommendation setting: {e}
+設定を保存できませんでした: {e}	Couldn't save the settings: {e}
+日付で表示	Show as date
+相対で表示	Show as relative
+コメントを開く	Open comment
+「{name}」をほかのウィンドウに移せませんでした。	Couldn't move "{name}" to another window.
+使い方:\n  malakt-mahoz                                   アプリを開く\n  malakt-mahoz mcp                               MCP サーバーとして動く（Claude Code などから使う）\n  malakt-mahoz mcp config                        Claude Code に渡す MCP の設定（JSON）を出す\n  malakt-mahoz workspaces                        ワークスペースの一覧\n  malakt-mahoz people                            担当者の一覧\n  malakt-mahoz tasks [--workspace <ID>] [--query <文字>] [--all]\n                                                 タスクの一覧（--all で完了・中止も含める）\n  malakt-mahoz task <ID>                         タスク 1 件と、コメント、サブタスク\n  malakt-mahoz call <ツール> [<引数の JSON>]        MCP と同じツールを 1 回呼ぶ\n  malakt-mahoz api                               ツールの一覧（JSON）を出す\n  malakt-mahoz api tsp <フォルダー>                API の定義（TypeSpec）を書き出す\n  malakt-mahoz redeem <チケット> --message <本文>   完了チケットを引き換えて、完了報告を書く\n  malakt-mahoz redeem <チケット> --message-file <ファイル>\n  malakt-mahoz ticket <チケット>                   完了チケットのタスクを読む（引き換えない）\n  malakt-mahoz --version\n  malakt-mahoz --profile <ID> [コマンド]           プロファイルを選んで開く・コマンドを動かす\n\nチケットは、環境変数 MALAKT_MAHOZ_TICKET でも渡せます。\nデータベースの場所は、環境変数 MALAKT_MAHOZ_DB で変えられます。\nアクセスキーは、環境変数 MALAKT_MAHOZ_KEY で渡します（アプリの設定の「アクセスキー」で発行）。\n終了コードは、成功が 0、失敗が 1、使い方の誤りが 2、ロックやアクセスキーで使えないときが 3 です。\nロックが有効なときは、アプリでロックを解除している間だけタスクを読み書きできます\n（ロック中も使えるアクセスキーを除く）。\n	Usage:\n  malakt-mahoz                                   Open the app\n  malakt-mahoz mcp                               Run as an MCP server (for Claude Code and other clients)\n  malakt-mahoz mcp config                        Print the MCP settings (JSON) for Claude Code\n  malakt-mahoz workspaces                        List workspaces\n  malakt-mahoz people                            List people\n  malakt-mahoz tasks [--workspace <ID>] [--query <text>] [--all]\n                                                 List tasks (--all includes done and canceled tasks)\n  malakt-mahoz task <ID>                         Show a task with its comments and subtasks\n  malakt-mahoz call <tool> [<JSON arguments>]    Call an MCP tool once\n  malakt-mahoz api                               Print the list of tools (JSON)\n  malakt-mahoz api tsp <folder>                  Write the API definition (TypeSpec)\n  malakt-mahoz redeem <ticket> --message <text>  Redeem a completion ticket and write a completion report\n  malakt-mahoz redeem <ticket> --message-file <file>\n  malakt-mahoz ticket <ticket>                   Show the task of a completion ticket without redeeming it\n  malakt-mahoz --version\n  malakt-mahoz --profile <ID> [command]          Choose the profile to open or to run a command in\n\nYou can also pass the ticket in the environment variable MALAKT_MAHOZ_TICKET.\nSet the database location with the environment variable MALAKT_MAHOZ_DB.\nPass the access key in the environment variable MALAKT_MAHOZ_KEY (issue one under "Access key" in the app's settings).\nExit codes: 0 for success, 1 for failure, 2 for incorrect usage, 3 when blocked by the lock or an access key.\nWhen the lock is enabled, tasks can be read and written only while the app is unlocked\n(except with access keys that work while locked).\n

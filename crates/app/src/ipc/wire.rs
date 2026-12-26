@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::io::{Read, Write};
 
 use serde::{Deserialize, Serialize};
@@ -35,8 +36,8 @@ pub enum Msg {
 
 pub fn write_msg(out: &mut impl Write, msg: &Msg) -> std::io::Result<()> {
     let body = serde_json::to_vec(msg)?;
-    let len =
-        u32::try_from(body.len()).map_err(|_| std::io::Error::other("メッセージが長すぎます"))?;
+    let len = u32::try_from(body.len())
+        .map_err(|_| std::io::Error::other(say!("メッセージが長すぎます")))?;
     out.write_all(&len.to_le_bytes())?;
     out.write_all(&body)?;
     out.flush()
@@ -51,8 +52,9 @@ pub fn read_msg(input: &mut impl Read) -> std::io::Result<Option<Msg>> {
     }
     let len = u32::from_le_bytes(len) as usize;
     if len > MAX_FRAME {
-        return Err(std::io::Error::other(format!(
-            "メッセージの長さ（{len} バイト）が上限を超えています"
+        return Err(std::io::Error::other(say!(
+            "メッセージの長さ（{len} バイト）が上限を超えています",
+            len
         )));
     }
     let mut body = vec![0u8; len];
@@ -101,7 +103,10 @@ pub fn attach(stream: std::net::TcpStream, name: &str) -> std::io::Result<(Peer,
             move || {
                 while let Ok(msg) = out_rx.recv_blocking() {
                     if let Err(error) = write_msg(&mut writer, &msg) {
-                        eprintln!("プロセスの間のつながりに書けませんでした: {error}");
+                        eprintln!(
+                            "{}",
+                            say!("プロセスの間のつながりに書けませんでした: {error}", error)
+                        );
                         break;
                     }
                 }
@@ -120,7 +125,10 @@ pub fn attach(stream: std::net::TcpStream, name: &str) -> std::io::Result<(Peer,
                     }
                     Ok(None) => break,
                     Err(error) => {
-                        eprintln!("プロセスの間のつながりを読めませんでした: {error}");
+                        eprintln!(
+                            "{}",
+                            say!("プロセスの間のつながりを読めませんでした: {error}", error)
+                        );
                         break;
                     }
                 }

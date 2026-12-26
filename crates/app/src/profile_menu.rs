@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -132,13 +133,21 @@ impl MainView {
                 |this, id, _, cx| this.open_profile_sync(&id, cx),
             ))
             .separator()
-            .item(item("名前を変更", "pencil", Self::start_rename_profile))
-            .item(item("アイコンを変更", "palette", Self::start_profile_look));
+            .item(item(
+                say!("名前を変更"),
+                "pencil",
+                Self::start_rename_profile,
+            ))
+            .item(item(
+                say!("アイコンを変更"),
+                "palette",
+                Self::start_profile_look,
+            ));
         if !removable {
             return menu;
         }
         menu.separator()
-            .item(item("削除", "trash", Self::start_remove_profile))
+            .item(item(say!("削除"), "trash", Self::start_remove_profile))
     }
 
     fn start_profile_look(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -373,9 +382,9 @@ impl MainView {
                 .small()
                 .when(open, |b| b.selected(true))
                 .tooltip(if profile.is_default() && profile.name.is_empty() {
-                    "プロファイル".to_owned()
+                    say!("プロファイル").to_owned()
                 } else {
-                    format!("プロファイル: {}", profile.label())
+                    say!("プロファイル: {name}", name = profile.label())
                 })
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_profile_menu(window, cx))),
         );
@@ -458,7 +467,7 @@ impl MainView {
                 .text_sm()
                 .lit(theme.secondary_hover, cx)
                 .child(app_icon("plus").text_color(theme.muted_foreground))
-                .child("プロファイルを追加")
+                .child(say!("プロファイルを追加"))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.start_add_profile(window, cx)
                 }))
@@ -482,7 +491,7 @@ impl MainView {
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(format!("{phones} 台")),
+                        .child(say!("{phones} 台", phones)),
                 )
             })
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -553,7 +562,7 @@ impl MainView {
                 div().flex_1().min_w_0().mx(px(-8.)).child(
                     Input::new(&self.inputs.profile_name)
                         .id("profile-name-input")
-                        .aria_label("プロファイルの名前")
+                        .aria_label(say!("プロファイルの名前"))
                         .text_sm()
                         .bg(theme.background)
                         .border_color(theme.ring)
@@ -593,7 +602,7 @@ impl MainView {
         let actions = row()
             .flex_none()
             .child(
-                action("profile-rename", "pencil", "名前を変更").on_click(cx.listener({
+                action("profile-rename", "pencil", say!("名前を変更")).on_click(cx.listener({
                     let id = profile.id.clone();
                     move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -602,7 +611,7 @@ impl MainView {
                 })),
             )
             .child(
-                action("profile-look", "palette", "アイコンを変更").on_click(cx.listener({
+                action("profile-look", "palette", say!("アイコンを変更")).on_click(cx.listener({
                     let id = profile.id.clone();
                     move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -612,7 +621,7 @@ impl MainView {
             )
             .when(removable, |d| {
                 d.child(
-                    action("profile-remove", "trash", "削除").on_click(cx.listener({
+                    action("profile-remove", "trash", say!("削除")).on_click(cx.listener({
                         let id = profile.id.clone();
                         move |this, _, window, cx| {
                             cx.stop_propagation();
@@ -745,7 +754,7 @@ impl MainView {
             .child(
                 Input::new(&self.inputs.icon_search)
                     .id("icon-search")
-                    .aria_label("アイコンを検索")
+                    .aria_label(say!("アイコンを検索"))
                     .prefix(app_icon("search").small())
                     .cleanable(true),
             )
@@ -759,7 +768,7 @@ impl MainView {
             .when_some(self.error.clone(), |d, error| {
                 d.child(div().text_sm().text_color(theme.danger).child(error))
             });
-        Some((format!("「{}」のアイコン", profile.label()), body))
+        Some((say!("「{name}」のアイコン", name = profile.label()), body))
     }
 }
 
@@ -811,7 +820,7 @@ pub(crate) fn come_to_front(cx: &mut App) {
     if let Err(error) = crate::open_main_window_anywhere(None, cx) {
         crate::ai::shared(cx).update(cx, |s, cx| {
             s.set_error(
-                Some(format!("ウィンドウを開けませんでした: {error}").into()),
+                Some(say!("ウィンドウを開けませんでした: {error}", error).into()),
                 cx,
             )
         });

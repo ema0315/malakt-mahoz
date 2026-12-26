@@ -3,6 +3,8 @@
     windows_subsystem = "windows"
 )]
 
+use malakt_words::say;
+
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let [mark, link] = args.as_slice() {
@@ -30,8 +32,12 @@ fn main() {
             Ok(store) => store,
             Err(error) => {
                 eprintln!(
-                    "データベースを開けませんでした（{}）: {error}",
-                    path.display()
+                    "{}",
+                    say!(
+                        "データベースを開けませんでした（{path}）: {error}",
+                        path = path.display(),
+                        error
+                    )
                 );
                 std::process::exit(1);
             }
@@ -46,7 +52,7 @@ fn main() {
         malakt_term::console::attach();
         if args == ["mcp"] {
             if !malakt_mahoz::mcp::app_running(&path) {
-                eprintln!("malakt-mahoz のアプリが起動していません。アプリを起動してから、もう一度つないでください。");
+                eprintln!("{}", say!("malakt-mahoz のアプリが起動していません。アプリを起動してから、もう一度つないでください。"));
                 std::process::exit(1);
             }
             malakt_mahoz::mcp::note_pid();
@@ -82,8 +88,12 @@ fn main() {
         Ok(store) => store,
         Err(error) => {
             eprintln!(
-                "データベースを開けませんでした（{}）: {error}",
-                path.display()
+                "{}",
+                say!(
+                    "データベースを開けませんでした（{path}）: {error}",
+                    path = path.display(),
+                    error
+                )
             );
             std::process::exit(1);
         }
@@ -94,14 +104,21 @@ fn main() {
             #[cfg(feature = "hangs")]
             malakt_mahoz::hangs::start(cx);
             if let Err(error) = malakt_mahoz::mcp::hold_running(&malakt_mahoz::database_path()) {
-                eprintln!("アプリが動いている印を付けられませんでした: {error}");
+                eprintln!(
+                    "{}",
+                    say!("アプリが動いている印を付けられませんでした: {error}", error)
+                );
             }
             malakt_mahoz::db::clear_stale_opened();
             malakt_mahoz::init(store, cx);
             malakt_mahoz::ai::clear_staged(cx);
             if let Err(error) = malakt_mahoz::ipc::host::start(cx) {
                 eprintln!(
-                    "ウィンドウを別のプロセスで開けません（1 つのプロセスで開きます）: {error}"
+                    "{}",
+                    say!(
+                        "ウィンドウを別のプロセスで開けません（1 つのプロセスで開きます）: {error}",
+                        error
+                    )
                 );
             }
             malakt_mahoz::child::serve(cx);
@@ -140,7 +157,10 @@ fn main() {
                 .expect("開いたばかりのウィンドウがありません");
             malakt_mahoz::remote::start_at_launch(cx);
             if let Err(error) = malakt_mahoz::here::start(&malakt_mahoz::database_path(), cx) {
-                eprintln!("ターミナル版の受け口を開けませんでした: {error}");
+                eprintln!(
+                    "{}",
+                    say!("ターミナル版の受け口を開けませんでした: {error}", error)
+                );
             }
             if malakt_mahoz::profile_icon::changed(cx) {
                 malakt_mahoz::profile_icon::apply_all(cx);
