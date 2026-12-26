@@ -6,6 +6,7 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::provider::Access;
+use malakt_ai::seat;
 use malakt_ai::shelf::shelve;
 use malakt_ai::Provider;
 use malakt_words::{mark, say};
@@ -51,8 +52,6 @@ pub enum PickerEvent {
     Unset(Provider),
 }
 
-const HEAD_PRESETS: &str = mark!("おすすめ");
-
 pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<SharedString>)> {
     let query = query.trim().to_lowercase();
     let matches = |m: &str| {
@@ -60,67 +59,7 @@ pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<Sh
             || m.to_lowercase().contains(&query)
             || session.model_label(m).to_lowercase().contains(&query)
     };
-    let presets: Vec<SharedString> = session
-        .recommended_models()
-        .into_iter()
-        .filter(|m| matches(m))
-        .collect();
-    if session.provider.is_agent() {
-        return agent_groups(session, matches);
-    }
-    let mut rest: Vec<SharedString> = Vec::new();
-    let mut seen: std::collections::HashSet<&SharedString> = presets.iter().collect();
-    let current = SharedString::from(session.model().to_owned());
-    for m in session.listed.iter().chain(std::iter::once(&current)) {
-        if !m.is_empty() && !seen.contains(m) && matches(m) {
-            seen.insert(m);
-            rest.push(m.clone());
-        }
-    }
-    rest.sort();
-    let mut groups: Vec<(SharedString, Vec<SharedString>)> = Vec::new();
-    if !presets.is_empty() {
-        groups.push((malakt_words::tell(HEAD_PRESETS).into(), presets));
-    }
-    for m in rest {
-        let family: SharedString = m
-            .chars()
-            .take_while(|c| c.is_ascii_alphabetic())
-            .collect::<String>()
-            .into();
-        match groups
-            .iter_mut()
-            .skip_while(|(g, _)| g == malakt_words::tell(HEAD_PRESETS))
-            .find(|(g, _)| *g == family)
-        {
-            Some((_, names)) => names.push(m),
-            None => groups.push((family, vec![m])),
-        }
-    }
-    groups
-}
-
-fn agent_groups(
-    session: &Session,
-    matches: impl Fn(&str) -> bool,
-) -> Vec<(SharedString, Vec<SharedString>)> {
-    let current = SharedString::from(session.model().to_owned());
-    let missing = (!current.is_empty() && !session.listed.contains(&current)).then_some(current);
-    let mut groups: Vec<(SharedString, Vec<SharedString>)> = Vec::new();
-    for id in session.listed.iter().cloned().chain(missing) {
-        if !matches(&id) {
-            continue;
-        }
-        let group: SharedString = match id.split_once('/') {
-            Some((maker, _)) => maker.to_owned().into(),
-            None => session.provider.label().into(),
-        };
-        match groups.iter_mut().find(|(name, _)| *name == group) {
-            Some((_, models)) => models.push(id),
-            None => groups.push((group, vec![id])),
-        }
-    }
-    groups
+    seat::model_groups(session.provider, session.model(), &session.listed, matches)
 }
 
 pub fn refresh(id: &'static str, busy: bool, again: impl Fn(&mut App) + 'static) -> AnyElement {

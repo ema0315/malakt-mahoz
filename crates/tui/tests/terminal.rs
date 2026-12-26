@@ -1206,19 +1206,19 @@ fn a_new_chat_starts_empty_and_the_model_changed_in_the_settings_shows_for_the_b
     store
         .set_setting("ai.bot.ai", Some(&own.to_string()))
         .unwrap();
-    chat_kept(&mut store, &bot.id, json!([{"k": "user", "t": "k3v8x1"}]));
+    chat_kept(&mut store, &bot.id, json!([{"k": "user", "t": "w5t2n6"}]));
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
     wait(&terminal, "前の会話が出る", |s| {
-        s.contains("k3v8x1") && s.contains("メッセージ")
+        s.contains("w5t2n6") && s.contains("メッセージ")
     });
 
     press_and_wait(
         &terminal,
         &["\x0e"],
         "新しいチャットが始まる",
-        |s| !s.contains("k3v8x1") && s.contains("メッセージ"),
+        |s| !s.contains("w5t2n6") && s.contains("メッセージ"),
     );
     click(&terminal, place(&terminal, "設定"));
     wait(&terminal, "設定が出る", |s| s.contains("k3v8x1"));
@@ -1236,7 +1236,7 @@ fn a_new_chat_starts_empty_and_the_model_changed_in_the_settings_shows_for_the_b
     wait(
         &terminal,
         "前の会話に戻り、新しいモデルが出る",
-        |s| s.contains("メッセージ") && s.contains("m9z4q") && s.contains("k3v8x1"),
+        |s| s.contains("メッセージ") && s.contains("m9z4q") && s.contains("w5t2n6"),
     );
 }
 
@@ -1515,4 +1515,77 @@ fn a_comment_draft_in_the_detail_stays_on_its_task_when_the_list_changes_outside
         .collect();
     assert_eq!(comments, ["g6p1s4"]);
     assert!(store.comments(&id).unwrap().is_empty());
+}
+
+#[test]
+fn a_model_chosen_in_a_chat_is_kept_by_that_chat_and_by_new_chats() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let own = json!({&bot.id: {"provider": "claude", "model": "k3v8x1", "effort": "high"}});
+    store
+        .set_setting("ai.bot.ai", Some(&own.to_string()))
+        .unwrap();
+    chat_kept(&mut store, &bot.id, json!([{"k": "user", "t": "w5t2n6"}]));
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "モデルが出る", |s| {
+        s.contains("Claude · k3v8x1 (high)")
+    });
+    press_and_wait(&terminal, &["/"], "コマンドが出る", |s| {
+        s.contains("/model  モデルを変更")
+    });
+    let keys = ["model gpt-6.2-sol", "\r"];
+    press_and_wait(&terminal, &keys, "モデルが見つかる", |s| {
+        s.contains("ChatGPT · API")
+    });
+    press_and_wait(&terminal, &["\r"], "深さを選べる", |s| {
+        s.contains("考える深さ")
+    });
+    let shown = "変えたモデルが出る";
+    press_and_wait(&terminal, &["low", "\r"], shown, |s| {
+        s.contains("gpt-6.2-sol (low)") && s.contains("メッセージ")
+    });
+    let read = |key: &str| -> Value {
+        serde_json::from_str(&store.setting(key).unwrap().unwrap()).unwrap()
+    };
+    let chosen = &read("ai.bot.ai")[&bot.id];
+    assert_eq!(
+        (&chosen["model"], &chosen["effort"]),
+        (&json!("gpt-6.2-sol"), &json!("low"))
+    );
+    let index = read("ai.chats");
+    let chat = index["chats"][0]["id"].as_str().unwrap();
+    let chat = read(&format!("ai.chat.{chat}"));
+    assert_eq!(&chat["ai"], chosen);
+    assert_eq!(chat["items"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_model_chosen_while_the_app_is_open_is_asked_of_the_app() {
+    let desk = Desk::new();
+    let store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let app = app_opens(&desk.db());
+    let listener = door::open(&door::of_app(&desk.db()), "q7xk2mvp", 0).unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    press(&terminal, &["/model gpt-6.2-sol", "\r", "\r", "high", "\r"]);
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut asks = door::hear::<Value>(stream.try_clone().unwrap());
+    let ask = asks.find(|ask| ask["do"] == "mind").unwrap();
+    assert_eq!(ask["bot"], json!(bot.id));
+    assert_eq!(
+        (&ask["service"], &ask["model"], &ask["effort"]),
+        (&json!("chatgpt"), &json!("gpt-6.2-sol"), &json!("high"))
+    );
+    assert!(store.setting("ai.bot.ai").unwrap().is_none());
+    door::say(&mut stream, &json!({"id": ask["id"], "error": "p2xw7d"})).unwrap();
+    wait(&terminal, "断られた理由が出る", |s| {
+        s.contains("p2xw7d")
+    });
+    drop(app);
 }

@@ -20,6 +20,7 @@ use crate::bot::{Chat, State};
 use crate::dots;
 use crate::editor::Editor;
 use crate::link::{self, Link};
+use crate::model::{self, Chooser, Known};
 use crate::seat::Seat;
 use crate::wire::Refusal;
 
@@ -442,9 +443,20 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             editor,
             back,
             link,
+            chooser,
         }) => {
             if let Some(chat) = app.chats.get(chat) {
-                let links = talk(app, frame, padded, chat, editor, (*back, *link), on);
+                let chooser = chooser.as_deref();
+                let links;
+                (links, rows) = talk(
+                    app,
+                    frame,
+                    padded,
+                    chat,
+                    (editor, chooser),
+                    (*back, *link),
+                    on,
+                );
                 spots.extend(links.into_iter().map(|(r, url)| (r, Spot::Link(url))));
             }
         }
@@ -843,9 +855,89 @@ fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
     }
 }
 
-fn model_of(app: &App, chat: &Chat) -> String {
+fn seated(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    chat: &Chat,
+    (editor, chooser): (&Editor, Option<&Chooser>),
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let known = Known::read(&app.store);
+    let mut spots = Vec::new();
+    let [above, input] = Split::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(input_rows(area, editor)),
+    ])
+    .areas(area);
+    match chooser {
+        Some(chooser) => {
+            put(
+                frame,
+                row(above, 0),
+                Line::styled(chooser.title(&known), ink(MUTED)),
+            );
+            let list = Rect {
+                y: above.y + 1,
+                height: above.height.saturating_sub(1),
+                ..above
+            };
+            let rows = chooser.rows(&known, app.around());
+            let chosen = chooser.on(&rows);
+            let skip = (chosen.unwrap_or(chooser.at()) + 1).saturating_sub(list.height as usize);
+            let shown = rows.into_iter().enumerate().skip(skip);
+            for (y, (ix, one)) in shown.take(list.height as usize).enumerate() {
+                let area = row(list, y as u16);
+                spots.push((area, ix));
+                if chosen == Some(ix) {
+                    frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+                }
+                let mark = if one.now { "✓" } else { " " };
+                let note = cut(&one.note, area.width as usize / 2);
+                let room = (area.width as usize).saturating_sub(note.width() + 5);
+                let name = cut(&one.name, room);
+                let gap = " ".repeat(room.saturating_sub(name.width()) + 1);
+                let line = vec![
+                    Span::styled(format!(" {mark} "), ink(GREEN)),
+                    Span::raw(name),
+                    Span::styled(format!("{gap}{note}"), ink(MUTED)),
+                ];
+                put(frame, area, Line::from(line));
+            }
+            field(frame, input, chooser.query(), say!("検索"), on);
+        }
+        None => {
+            if model::suggested(&editor.text()) {
+                frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), above);
+                let line = vec![
+                    Span::raw(format!(" {}  ", model::COMMAND)),
+                    Span::styled(say!("モデルを変更"), ink(MUTED)),
+                ];
+                put(frame, above, Line::from(line));
+            }
+            field(frame, input, editor, say!("メッセージ"), on);
+        }
+    }
+    let room = (input.width as usize).saturating_sub(6);
     let seat = Seat::of_chat(&app.store, &chat.bot, &chat.saved);
-    malakt_ai::provider::display_name(&seat.model)
+    let label = format!(" {} ", cut(&known.label(&seat, room), room));
+    let width = wide(&label);
+    let border = Rect {
+        x: input.right().saturating_sub(width + 2),
+        width,
+        ..row(input, input.height.saturating_sub(1))
+    };
+    put(
+        frame,
+        border.intersection(input),
+        Line::styled(label, ink(MUTED)),
+    );
+    spots
+}
+
+fn input_rows(area: Rect, editor: &Editor) -> u16 {
+    let rows = editor.rows(area.width.saturating_sub(4) as usize).0.len() as u16;
+    rows.clamp(1, 6) + 2
 }
 
 fn talk(
@@ -853,14 +945,17 @@ fn talk(
     frame: &mut Frame,
     area: Rect,
     chat: &Chat,
-    editor: &Editor,
+    (editor, chooser): (&Editor, Option<&Chooser>),
     (back, chosen): (usize, Option<usize>),
     on: bool,
-) -> Vec<(Rect, String)> {
-    let rows = editor.rows(area.width.saturating_sub(4) as usize).0.len() as u16;
+) -> (Vec<(Rect, String)>, Vec<(Rect, usize)>) {
+    let above = match chooser {
+        Some(_) => 13.min(area.height.saturating_sub(4)),
+        None => u16::from(model::suggested(&editor.text())),
+    };
     let [body, bottom] = Split::vertical([
         Constraint::Fill(1),
-        Constraint::Length(rows.clamp(1, 6) + 2),
+        Constraint::Length(input_rows(area, editor) + above),
     ])
     .areas(area);
     let bot = app.bots.iter().find(|b| b.id == chat.bot);
@@ -877,16 +972,6 @@ fn talk(
         } else {
             let face = Rect::new(body.x, body.y, 6, 3);
             portrait(app, frame, face.intersection(body), bot, CARD);
-            let beside = Rect {
-                x: body.x + 8,
-                width: body.width.saturating_sub(8),
-                ..body
-            };
-            put(
-                frame,
-                row(beside, 1),
-                Line::styled(model_of(app, chat), ink(MUTED)),
-            );
             body.y += 4;
             body.height -= 4;
         }
@@ -978,9 +1063,8 @@ fn talk(
     }
     frame.render_widget(Paragraph::new(shown), body);
     let typing = on && !matches!(chat.state, State::Asking(_));
-    let hint = say!("メッセージ");
-    field(frame, bottom, editor, hint, typing);
-    spots
+    let rows = seated(app, frame, bottom, chat, (editor, chooser), typing);
+    (spots, rows)
 }
 
 fn settings(
@@ -1149,6 +1233,13 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("o", say!("アプリで開く")),
                 ("Tab", say!("タブを切り替え")),
             ],
+            Some(Pane::Bot {
+                chooser: Some(_), ..
+            }) => vec![
+                ("↑↓", say!("選ぶ")),
+                ("Enter", say!("決定")),
+                ("Esc", say!("戻る")),
+            ],
             Some(Pane::Bot { link: Some(_), .. }) => vec![
                 ("Enter", say!("リンクを開く")),
                 ("Tab", say!("前のリンク")),
@@ -1305,6 +1396,7 @@ mod tests {
                 editor: Editor::default(),
                 back: 0,
                 link: None,
+                chooser: None,
             },
         );
         let text = shown(&mut app);
@@ -1376,6 +1468,7 @@ mod tests {
                 editor: Editor::default(),
                 back: 0,
                 link: None,
+                chooser: None,
             },
         );
         app.sidebar = false;

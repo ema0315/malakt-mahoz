@@ -45,6 +45,7 @@ pub struct Chat {
     pub job: Option<Begun>,
     ask: Option<u64>,
     known: Value,
+    chosen: Option<Value>,
     heard: Option<String>,
     far: Option<Far>,
 }
@@ -72,6 +73,7 @@ impl Chat {
             waiting: false,
             job: None,
             ask: None,
+            chosen: None,
             heard: None,
             far: None,
         }
@@ -170,6 +172,15 @@ impl Chat {
         Some(json!({"do": "decide", "chat": self.id(), "ask": ask, "answer": answer}))
     }
 
+    pub fn choose(&mut self, ai: Value) {
+        self.saved["ai"] = ai.clone();
+        self.chosen = Some(ai);
+    }
+
+    pub fn has_own_ai(&self) -> bool {
+        self.saved["ai"].is_object()
+    }
+
     pub fn in_app(&self) -> bool {
         self.far.is_some()
     }
@@ -216,12 +227,15 @@ impl Chat {
             if let Some(mut saved) = saved.and_then(|v| serde_json::from_str::<Value>(&v).ok()) {
                 let bot = saved["bot"].as_str().unwrap_or_default().to_owned();
                 let known = saved[KNOWN].take();
+                let chosen = saved.get(CHOSEN).cloned();
                 if let Some(saved) = saved.as_object_mut() {
                     saved.remove(KNOWN);
+                    saved.remove(CHOSEN);
                 }
                 out.push(Self {
                     waiting: true,
                     known,
+                    chosen,
                     ..Self::load(&bot, saved)
                 });
             }
@@ -237,6 +251,9 @@ impl Chat {
             let key = waiting_key(self.id());
             let mut left = self.saved.clone();
             left[KNOWN] = self.known.clone();
+            if let Some(chosen) = &self.chosen {
+                left[CHOSEN] = chosen.clone();
+            }
             return store
                 .set_setting(&key, Some(&left.to_string()))
                 .map_err(text);
@@ -257,6 +274,9 @@ impl Chat {
                     }
                 }
                 self.saved = now;
+                if let Some(chosen) = &self.chosen {
+                    self.saved["ai"] = chosen.clone();
+                }
             } else {
                 self.saved["id"] = json!(malakt_core::new_id());
             }
@@ -264,6 +284,7 @@ impl Chat {
         let id = self.id().to_owned();
         chats::save(store, &id, &self.saved)?;
         self.known = turns_in(&self.saved);
+        self.chosen = None;
         chats::touch(
             store,
             chats::Row {
@@ -307,6 +328,7 @@ impl Chat {
 }
 
 const KNOWN: &str = "known";
+const CHOSEN: &str = "chosen";
 
 fn turns_in(saved: &Value) -> Value {
     saved["turns"]
@@ -331,7 +353,7 @@ pub fn checks_in() -> permit::Run {
     }
 }
 
-fn only_in_app(provider: Provider) -> bool {
+pub fn only_in_app(provider: Provider) -> bool {
     use Provider::{ChatGpt, Cursor, OpenCode, OpenCodeGo};
     provider.is_agent() || matches!(provider, ChatGpt | Cursor | OpenCode | OpenCodeGo)
 }
@@ -349,6 +371,7 @@ struct Mind {
     homes: Vec<Home>,
     rooms: Arc<Mutex<Store>>,
     jobs: Mutex<HashMap<String, (String, permit::Run)>>,
+    chosen: Mutex<HashMap<String, Value>>,
     seats: Mutex<HashMap<String, (Provider, String)>>,
     told: Mutex<HashSet<String>>,
     out: Sender<Msg>,
@@ -370,7 +393,11 @@ impl Host for Mind {
         let bots = store.ai_bots().map_err(core)?;
         let bot = bots.into_iter().find(|bot| bot.id == start.bot);
         let bot = bot.ok_or(say!("bot が見つかりません"))?;
-        let seat = Seat::of_chat(&store, &bot.id, &chat.unwrap_or_default());
+        let mut chat = chat.unwrap_or_default();
+        if let Some(chosen) = open(&self.chosen).get(start.chat) {
+            chat = json!({"ai": chosen});
+        }
+        let seat = Seat::of_chat(&store, &bot.id, &chat);
         if only_in_app(seat.provider) {
             return Err(say!(
                 "{service} は、アプリを開いている間に使えます",
@@ -523,6 +550,7 @@ impl Minds {
             homes,
             rooms: store.clone(),
             jobs: Mutex::default(),
+            chosen: Mutex::default(),
             seats: Mutex::default(),
             told: Mutex::default(),
             out,
@@ -579,6 +607,7 @@ impl Minds {
 
     fn send(&self, id: &str, chat: &mut Chat, text: &str, place: String) -> Result<(), String> {
         if !self.running(id) {
+            open(&self.mind.chosen).remove(id);
             let mut store = open(&self.mind.rooms);
             let kept = store.setting(&chats::key(id)).map_err(|e| e.to_string())?;
             if kept.is_none() || chat.heard.is_none() || kept == chat.heard {
@@ -599,6 +628,13 @@ impl Minds {
             chat.since = malakt_core::now_ms();
         }
         Ok(())
+    }
+
+    pub fn choose(&self, id: &str, chat: &mut Chat, ai: Value) {
+        if self.running(id) {
+            open(&self.mind.chosen).insert(id.to_owned(), ai.clone());
+        }
+        chat.choose(ai);
     }
 
     pub fn decide(&self, id: &str, chat: &mut Chat, allow: bool) -> Result<(), String> {
@@ -634,6 +670,9 @@ impl Minds {
             let mut saved: Value = serde_json::from_str(&kept).map_err(|e| e.to_string())?;
             saved["id"] = json!(chat.id());
             chat.saved = saved;
+            if let Some(chosen) = &chat.chosen {
+                chat.saved["ai"] = chosen.clone();
+            }
             chat.name_job();
             chat.heard = Some(kept);
             done = save(chat).map(|()| true);
@@ -762,6 +801,25 @@ pub(crate) mod tests {
         chat.reread(&desk.store).unwrap();
         assert!(chat.items().is_empty());
         assert_ne!(chat.id(), "c4");
+    }
+
+    #[test]
+    fn a_model_chosen_while_the_app_is_open_stays_with_the_chat_after_it_closes() {
+        let mut desk = Desk::new();
+        let ai = |model: &str| json!({"provider": "claude", "model": model, "effort": "high"});
+        let mut chat = Chat::new("c4", "b2");
+        chat.choose(ai("k3v8"));
+        desk.say(&mut chat, "k3");
+        let app = desk.open_app();
+        chat.choose(ai("m8x2"));
+        desk.say(&mut chat, "k5");
+        drop(app);
+        let mut left = Chat::left_waiting(&desk.store).unwrap();
+        let db = desk.db();
+        left[0].save(&mut desk.store, &db).unwrap();
+        let saved = chats::load(&desk.store, "c4").unwrap().unwrap();
+        assert_eq!(saved["ai"], ai("m8x2"));
+        assert!(saved.get(CHOSEN).is_none());
     }
 
     pub(crate) fn seat(desk: &mut Desk, url: &str) -> AiBot {

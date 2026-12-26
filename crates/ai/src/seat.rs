@@ -205,6 +205,54 @@ pub fn offered(provider: Provider, told: Option<&[String]>) -> Vec<Effort> {
     }
 }
 
+pub fn model_groups<S>(
+    provider: Provider,
+    current: &str,
+    listed: &[S],
+    hit: impl Fn(&str) -> bool,
+) -> Vec<(S, Vec<S>)>
+where
+    S: AsRef<str> + From<String> + Clone + Ord,
+{
+    let known = |id: &str, among: &[S]| among.iter().any(|one| one.as_ref() == id);
+    let mut groups: Vec<(S, Vec<S>)> = Vec::new();
+    let mut put =
+        |group: String, id: S| match groups.iter_mut().find(|(name, _)| name.as_ref() == group) {
+            Some((_, ids)) => ids.push(id),
+            None => groups.push((group.into(), vec![id])),
+        };
+    let mut rest: Vec<S> = listed.to_vec();
+    if !current.is_empty() && !known(current, listed) {
+        rest.push(current.to_owned().into());
+    }
+    rest.retain(|id| !id.as_ref().is_empty() && hit(id.as_ref()));
+    if provider.is_agent() {
+        for id in rest {
+            let maker = id.as_ref().split_once('/').map(|(maker, _)| maker);
+            put(maker.unwrap_or(provider.label()).to_owned(), id);
+        }
+        return groups;
+    }
+    let mut presets: Vec<S> = provider
+        .recommended(listed)
+        .into_iter()
+        .map(S::from)
+        .collect();
+    presets.retain(|id| hit(id.as_ref()));
+    let mut seen: std::collections::HashSet<String> =
+        presets.iter().map(|id| id.as_ref().to_owned()).collect();
+    rest.retain(|id| seen.insert(id.as_ref().to_owned()));
+    rest.sort();
+    for id in presets {
+        put(say!("おすすめ").to_owned(), id);
+    }
+    for id in rest {
+        let family = id.as_ref().chars().take_while(char::is_ascii_alphabetic);
+        put(family.collect(), id);
+    }
+    groups
+}
+
 pub fn sent(provider: Provider, told: Option<&[String]>, effort: Effort) -> Effort {
     match told.filter(|_| !provider.is_agent()) {
         Some(told) if !effort.wire().is_some_and(|e| told.iter().any(|t| t == e)) => {
