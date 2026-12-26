@@ -4,7 +4,7 @@ use std::time::Duration;
 use gpui_kit::base::{Disableable, TestSupportExt};
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_plugins::shelf::{change, renewed};
@@ -15,7 +15,7 @@ use crate::feel;
 use crate::fonts::MonoFont;
 use crate::plugins::{allowed_lines, get, refresh};
 use crate::press::button;
-use crate::render::{app_icon, col, px, row};
+use crate::render::{app_icon, col, row};
 use crate::state::{MainView, SubModal};
 
 const TIME: Duration = Duration::from_secs(60);

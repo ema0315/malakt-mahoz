@@ -1032,7 +1032,7 @@ pub(crate) fn allowed_lines(m: &Manifest, before: Option<&Manifest>, cx: &App) -
                 div()
                     .id(("plugin-permission-added", ix))
                     .flex_none()
-                    .child(say!("追加"))
+                    .child(say!("追加"; "permission"))
                     .test_support(),
             )
         }));

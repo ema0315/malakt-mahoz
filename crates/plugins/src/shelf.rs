@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::discover::{
-    default_dir, discover, folders, Discovery, Folder, Found, Problem, Source, ENV_DIRS, ORIGIN,
+    default_dir, discover, folders, Discovery, Folder, Found, Source, ENV_DIRS, ORIGIN,
 };
 use crate::fetch::{safe_name, Fetched};
 use crate::manifest::{self, tool_name, Permission, Place};
