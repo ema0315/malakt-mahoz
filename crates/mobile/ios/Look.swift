@@ -192,7 +192,7 @@ enum Look {
     static var feel: String { data.text("feel") }
     static var rows: CGFloat { CGFloat(data.num("rows", 1)) }
     static var cardRows: CGFloat { CGFloat(data.num("cardRows", 1)) }
-    static var signature: String { "\(Words.lang).\(stamp).\(dark).\(system).\(solid).\(tall).\(foot)" }
+    static var signature: String { "\(Words.lang).\(stamp).\(dark).\(system).\(solid).\(tall).\(foot).\(Art.turn)" }
 
     static func read(_ next: Record) {
         guard line(next) != line(data) || !ready else { return }
@@ -386,46 +386,124 @@ struct Drawing {
 }
 
 enum Art {
+    private static let lock = NSLock()
+    private static let named: Set<String> = ["icon", "appIcon", "mark", "picture", "shape"]
     private static var drawings: [String: Drawing] = [:]
-    private static var stencils: [String: UIImage] = [:]
+    private static var stencils: [String: [CGFloat: UIImage]] = [:]
+    private static var stale: Set<String> = []
+    private static var asked: Set<String> = []
+    private static var era = 0
+    private static let usual = Task.detached(priority: .userInitiated) { keep((try? Rust.call("", ["icons": "usual"])) ?? [:]) }
+    private(set) static var turn = 0
+    static var changed: () -> Void = {}
 
-    static func load(_ names: [String]) {
-        let missing = names.filter { drawings[$0] == nil }
-        guard !missing.isEmpty else { return }
-        let found = (try? Rust.call(Look.path, screen("draw", ["names": missing]))) ?? [:]
-        for name in missing { if let row = found.maybe(name) { drawings[name] = Drawing(row) } }
+    static func warm() async { await usual.value }
+
+    static func gather(_ path: String, _ said: Record) {
+        var names: Set<String> = []
+        collect(said, &names)
+        sketch(names)
+        let own = lacking(names)
+        if Mobile.mirrors(URL(fileURLWithPath: path).lastPathComponent) { late(path, own) } else { trace(path, own) }
     }
 
     @MainActor static func fetch(_ names: [String]) async {
-        let missing = names.filter { drawings[$0] == nil }
-        guard !missing.isEmpty, let found = try? await Rust.later(Look.path, screen("draw", ["names": missing])) else { return }
-        for name in missing { if let row = found.maybe(name) { drawings[name] = Drawing(row) } }
+        let path = Look.path
+        guard !lacking(names).isEmpty else { return }
+        await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                sketch(names)
+                trace(path, lacking(names))
+                next.resume()
+            }
+        }
     }
 
-    static func forget() {
-        drawings = drawings.filter { !$0.key.hasPrefix("custom") }
-        stencils = stencils.filter { !$0.key.hasPrefix("custom") }
+    static func expire() {
+        lock.withLock {
+            stale.formUnion(drawings.keys.filter { $0.hasPrefix("custom") })
+            asked = []
+            era += 1
+        }
     }
 
     static func drawing(_ name: String) -> Drawing? {
-        load([name])
-        return drawings[name]
+        guard !name.isEmpty else { return nil }
+        if let kept = lock.withLock({ drawings[name] }) { return kept }
+        late(Look.path, [name])
+        return nil
     }
 
     static func picture(_ name: String, _ size: CGFloat) -> UIImage? {
+        if let made = kept(name, size) { return made }
+        _ = drawing(name)
+        return nil
+    }
+
+    static func kept(_ name: String, _ size: CGFloat) -> UIImage? {
         guard !name.isEmpty, size > 0 else { return nil }
-        let key = "\(name).\(size)"
-        if let kept = stencils[key] { return kept }
-        guard let drawing = drawing(name) else { return nil }
+        let (stencil, drawing) = lock.withLock { (stencils[name]?[size], drawings[name]) }
+        if let stencil { return stencil }
+        guard let drawing else { return nil }
         if let image = drawing.image { return image }
         let made = UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image {
             drawing.paint($0.cgContext, size, UIColor.black.cgColor)
         }.withRenderingMode(.alwaysTemplate)
-        stencils[key] = made
+        lock.withLock { stencils[name, default: [:]][size] = made }
         return made
     }
 
-    static func own(_ name: String) -> Bool { drawing(name)?.image != nil }
+    static func own(_ name: String) -> Bool { lock.withLock { drawings[name]?.image != nil } }
+
+    private static func collect(_ value: Any, _ names: inout Set<String>) {
+        if let row = value as? Record {
+            for (key, inner) in row {
+                if let text = inner as? String {
+                    if named.contains(key), !text.isEmpty, text.utf8.count <= 80 { names.insert(text) }
+                } else { collect(inner, &names) }
+            }
+        } else if let list = value as? [Any] { for inner in list { collect(inner, &names) } }
+    }
+
+    private static func lacking<Names: Sequence>(_ names: Names) -> [String] where Names.Element == String {
+        lock.withLock { names.filter { !$0.isEmpty && (drawings[$0] == nil || stale.contains($0)) } }
+    }
+
+    private static func sketch<Names: Sequence>(_ names: Names) where Names.Element == String {
+        let missing = lacking(names)
+        if !missing.isEmpty { keep((try? Rust.call("", ["icons": "named", "names": missing])) ?? [:]) }
+    }
+
+    private static func trace(_ path: String, _ names: [String]) {
+        guard !names.isEmpty else { return }
+        let began = lock.withLock { era }
+        keep((try? Rust.call(path, screen("draw", ["names": names]))) ?? [:], began)
+    }
+
+    private static func late(_ path: String, _ names: [String]) {
+        let fresh = lock.withLock { names.filter { asked.insert($0).inserted } }
+        guard !fresh.isEmpty else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            sketch(fresh)
+            trace(path, lacking(fresh))
+            DispatchQueue.main.async {
+                turn += 1
+                changed()
+            }
+        }
+    }
+
+    private static func keep(_ found: Record, _ began: Int? = nil) {
+        let made = found.compactMapValues { ($0 as? Record).map(Drawing.init) }
+        lock.withLock {
+            guard began == nil || began == era else { return }
+            for (name, drawing) in made {
+                drawings[name] = drawing
+                stencils[name] = nil
+                stale.remove(name)
+            }
+        }
+    }
 }
 
 struct Icon: View {
@@ -434,6 +512,7 @@ struct Icon: View {
     let color: Color?
     let round: Bool
     @Environment(\.ink) private var ink
+    @State private var came = ""
     @Environment(\.look) private var look
 
     init(_ name: String, size: CGFloat = rem(1), tint: Color? = nil, round: Bool = false) {
@@ -446,8 +525,13 @@ struct Icon: View {
     var body: some View {
         let _ = look
         ZStack {
-            if let picture = Art.picture(name, size) {
+            if let picture = Art.kept(name, size) {
                 if Art.own(name) { own(picture) } else { Image(uiImage: picture).foregroundColor(color ?? ink ?? C.foreground) }
+            } else if !name.isEmpty, came != name {
+                Color.clear.task(id: name) {
+                    await Art.fetch([name])
+                    if !Task.isCancelled { withAnimation(Look.still ? nil : .easeOut(duration: 0.12)) { came = name } }
+                }
             }
         }
         .frame(width: size, height: size)

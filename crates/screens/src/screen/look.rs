@@ -92,18 +92,22 @@ pub fn draw(s: &Store, names: &[String]) -> Result<Value> {
                     .or_else(|| glyph::drawing(name))
                     .or_else(|| glyph::drawing(DEFAULT_WORKSPACE_ICON))
                     .unwrap_or_default();
-                let outline = malakt_ai::picture::outline(&svg).map_err(anyhow::Error::msg)?;
-                let lines: Vec<Value> = outline
-                    .shapes
-                    .iter()
-                    .map(|s| json!({"path":s.path,"fill":s.fill,"stroke":s.stroke}))
-                    .collect();
-                json!({"box":outline.width.max(outline.height),"outlines":lines})
+                outlined(&svg)?
             }
         };
         out.insert(name.clone(), drawing);
     }
     Ok(Value::Object(out))
+}
+
+pub fn outlined(svg: &[u8]) -> Result<Value> {
+    let outline = malakt_ai::picture::outline(svg).map_err(anyhow::Error::msg)?;
+    let lines: Vec<Value> = outline
+        .shapes
+        .iter()
+        .map(|s| json!({"path":s.path,"fill":s.fill,"stroke":s.stroke}))
+        .collect();
+    Ok(json!({"box":outline.width.max(outline.height),"outlines":lines}))
 }
 
 fn picture(s: &Store, name: &str) -> Result<Option<String>> {

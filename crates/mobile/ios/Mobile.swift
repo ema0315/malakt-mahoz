@@ -92,6 +92,7 @@ private let earlierKeys: [String: String] = [
     var places: [String: Served] = [:]
     var verdicts: [String: Record] = [:]
     @Published var agentsHere: [String: [String]] = [:]
+    var shelf: (ask: String, groups: [Record]) = ("", [])
     @Published var dock = Mobile.usual([]) { didSet { prefs.set(dock.map(\.tag), forKey: "dock.\(profile)") } }
     @Published var sorting = false
     var picking: Task<Void, Never>?
@@ -144,6 +145,8 @@ private let earlierKeys: [String: String] = [
         strip.settle = { [unowned self] in self.settle($0, $1, $2) }
         restoreWindows()
         Look.path = path
+        Art.changed = { [weak self] in self?.objectWillChange.send() }
+        Task { await Art.warm() }
         asks = locked
         if locked { peek() } else { open() }
     }
@@ -165,6 +168,7 @@ private let earlierKeys: [String: String] = [
     private func peek() {
         Task {
             if let look = try? await call(screen("look"), profile) {
+                await Art.warm()
                 Look.read(look)
                 dress()
                 objectWillChange.send()
@@ -197,7 +201,7 @@ private let earlierKeys: [String: String] = [
                     var news = try await self.hear(distant("wait", ["after": seen]))
                     if news.text("state") == "closed" {
                         news = try await self.send(distant("open", ["secret": self.pcSecret(), "lock": true]), target)
-                        Art.forget()
+                        Art.expire()
                     }
                     guard !Task.isCancelled, target == self.profile, !self.locked else { return }
                     seen = news.int("revision")
@@ -315,6 +319,7 @@ private let earlierKeys: [String: String] = [
         let look = try await call(screen("look"), target)
         let nextShell = try await call(screen("shell"), target)
         let nextBase = try await call(screen("base"), target)
+        await Art.warm()
         guard target == profile, !locked else { return }
         Look.read(look)
         let nextSpaces = Set(nextShell.rows("workspaces").map(\.selfID))
@@ -1025,7 +1030,7 @@ private let earlierKeys: [String: String] = [
         profile = key
         Words.load()
         Look.path = path
-        Art.forget()
+        Art.expire()
         Pictures.forget()
         lockEnabled = prefs.bool(forKey: "lock.\(key)")
         locked = !proven && (lockEnabled ? !opened : mirrored)

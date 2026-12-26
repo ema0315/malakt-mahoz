@@ -1878,8 +1878,25 @@ open class NativeTest : Screens() {
         tap("service")
         val (group, rows) = services().groupBy { it.text("group") }.entries.first { (name, rows) -> rows.none { name in it.text("name") } }
         type("pick-search", group)
-        for (row in rows) ui.onNodeWithTag("service:${row.text("id")}").assertExists()
+        for (row in rows) await("service:${row.text("id")}")
         capture("service-group")
+    }
+
+    @Test fun iconsAreDrawnBeforeTheScreenThatShowsThem() {
+        assertTrue(Art.has("search") && Art.has("star-filled"))
+        var made = ""
+        on { run {
+            made = send(edit("new_workspace")).text("id")
+            send(edit("workspace_icon", "id" to made, "icon" to "squirrel", "color" to null))
+            load()
+        } }
+        until { m.shell.rows("workspaces").any { it.text("icon") == "squirrel" } }
+        assertTrue(Art.has("squirrel"))
+        on { run {
+            send(edit("delete_workspace", "id" to made))
+            load()
+        } }
+        until { m.shell.rows("workspaces").none { it.text("id") == made } }
     }
 
     @Test fun aServiceWithoutAKeyIsListedLastAndOpensItsSettings() {

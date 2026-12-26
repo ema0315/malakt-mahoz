@@ -143,6 +143,7 @@ private struct Motes: UIViewRepresentable {
     let colors: [Color]
     private let shape: String
     private let motes: [Mote]
+    private let turn = Art.turn
 
     init(kind: String, layer: Record, colors: [Color]) {
         self.kind = kind
@@ -153,7 +154,7 @@ private struct Motes: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MotesView { MotesView() }
 
-    func updateUIView(_ view: MotesView, context: Context) { view.show(kind, shape, colors.map { UIColor($0) }, motes) }
+    func updateUIView(_ view: MotesView, context: Context) { view.show(kind, shape, colors.map { UIColor($0) }, motes, turn) }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: MotesView, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 1, height: proposal.height ?? 1)
@@ -166,6 +167,7 @@ final class MotesView: UIView {
     private var shape = ""
     private var colors: [UIColor] = []
     private var motes: [Mote] = []
+    private var turn = 0
     private var room = CGSize.zero
 
     override init(frame: CGRect) {
@@ -176,9 +178,9 @@ final class MotesView: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    fileprivate func show(_ kind: String, _ shape: String, _ colors: [UIColor], _ motes: [Mote]) {
-        guard (kind, shape) != (self.kind, self.shape) || colors != self.colors || motes != self.motes else { return }
-        (self.kind, self.shape, self.colors, self.motes) = (kind, shape, colors, motes)
+    fileprivate func show(_ kind: String, _ shape: String, _ colors: [UIColor], _ motes: [Mote], _ turn: Int) {
+        guard (kind, shape) != (self.kind, self.shape) || colors != self.colors || motes != self.motes || turn != self.turn else { return }
+        (self.kind, self.shape, self.colors, self.motes, self.turn) = (kind, shape, colors, motes, turn)
         room = .zero
         setNeedsLayout()
     }

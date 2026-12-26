@@ -16,8 +16,14 @@ enum Rust {
 
     static func later(_ path: String, _ request: Record) async throws -> Record {
         try await withCheckedThrowingContinuation { (next: CheckedContinuation<Record, Error>) in
-            DispatchQueue.global(qos: .userInitiated).async { next.resume(with: Result { try call(path, request) }) }
+            DispatchQueue.global(qos: .userInitiated).async { next.resume(with: Result { try told(path, request) }) }
         }
+    }
+
+    private static func told(_ path: String, _ request: Record) throws -> Record {
+        let said = try call(path, request)
+        if !path.isEmpty { Art.gather(path, said) }
+        return said
     }
 
     static func hear(_ path: String, _ request: Record) async throws -> Record {
@@ -25,7 +31,7 @@ enum Rust {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { next in
                 ear.wait(next)
-                DispatchQueue.global(qos: .userInitiated).async { ear.end(Result { try call(path, request) }) }
+                DispatchQueue.global(qos: .userInitiated).async { ear.end(Result { try told(path, request) }) }
             }
         } onCancel: { ear.end(.failure(CancellationError())) }
     }

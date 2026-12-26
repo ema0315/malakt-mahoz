@@ -44,6 +44,29 @@ extension EnvironmentValues {
     }
 }
 
+struct Awaited: ViewModifier {
+    let ready: Bool
+    @State private var waits = false
+    @Environment(\.arrival) private var arrival
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard !waits, !ready, let arrival else { return }
+                waits = true
+                arrival.begin()
+            }
+            .onChange(of: ready) { if $0 { arrived() } }
+            .onDisappear { arrived() }
+    }
+
+    private func arrived() {
+        guard waits else { return }
+        waits = false
+        arrival?.end()
+    }
+}
+
 enum Corner { case topLeft, topRight, topCenter, bottomLeft, free }
 
 final class MenuLayer: Layer {

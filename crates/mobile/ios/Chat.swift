@@ -1652,6 +1652,7 @@ struct ServicePick: View {
     let on: String
     let pick: (String) -> Void
     @State private var find = ""
+    @State private var groups: [Record]?
 
     private var rows: [Record] {
         let word = find.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1660,7 +1661,10 @@ struct ServicePick: View {
 
     var body: some View {
         let rows = self.rows
-        let shelves = m.shelved(rows)
+        let ask = m.shelfAsk()
+        let key = line(ask)
+        let known = m.shelf.ask == key ? m.shelf.groups : groups
+        let shelves = known.map { m.shelved(rows, $0) } ?? []
         PickList($find, count: rows.count, more: { EmptyView() }) { limit in
             ForEach(Family.front(shelves, limit)) { family in
                 Heading(family.id)
@@ -1670,6 +1674,11 @@ struct ServicePick: View {
             }
             if rows.isEmpty { Quiet(tr("見つかりません"), size: Size.SM).padding(s(2)) }
             if m.mirrored && limit >= rows.count { PickRow(tag: "service:add", label: tr("サービスを追加"), on: false) { pick("add") } }
+        }
+        .modifier(Awaited(ready: known != nil))
+        .task(id: key) {
+            let next = await m.shelve(ask) ?? groups ?? []
+            if !Task.isCancelled { groups = next }
         }
         .loadsPcs(m, when: !m.mirrored)
         .task { await m.findAgents() }

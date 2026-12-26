@@ -1,6 +1,7 @@
 pub mod account;
 mod fetched;
 mod gh;
+mod icons;
 
 pub mod mcp;
 mod native;
@@ -326,6 +327,9 @@ pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
     }
     if let Ok(suggest) = serde_json::from_str::<suggest::Suggest>(input) {
         return suggest.run().to_string();
+    }
+    if let Ok(icons) = serde_json::from_str::<icons::Icons>(input) {
+        return icons.run().to_string();
     }
     if let Ok(judge) = serde_json::from_str::<native::Judge>(input) {
         return judge.run().to_string();
