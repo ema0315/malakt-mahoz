@@ -1331,8 +1331,8 @@ fn a_job_that_got_no_mac_runs_again() {
 }
 
 #[test]
-fn the_desktop_and_phone_runs_both_ask_for_a_job_that_got_no_mac() {
-    for name in ["ci.yml", "ios.yml"] {
+fn the_desktop_phone_and_release_runs_ask_for_a_job_that_got_no_mac() {
+    for name in ["ci.yml", "ios.yml", "release.yml"] {
         let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
         let (_, next) = workflow.split_once("\n  next:\n").unwrap();
         assert!(next.contains("    if: always()"), "{name}");
