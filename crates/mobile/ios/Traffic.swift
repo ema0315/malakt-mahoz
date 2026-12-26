@@ -297,7 +297,7 @@ private struct Sent: View {
 
     var body: some View {
         let _ = look
-        VStack(alignment: .leading, spacing: s(0.5)) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: s(2)) {
                 Txt(row.text("time"), size: Size.XS, color: C.mutedText, mono: true)
                 Txt(row.text("method"), size: Size.XS, mono: true)
@@ -305,14 +305,17 @@ private struct Sent: View {
                 if !row.text("cert").isEmpty { Icon("file-key", size: rem(0.875), tint: C.mutedText) }
                 Txt(row.text("state"), size: Size.XS, color: row.flag("bad") ? C.danger : C.mutedText, mono: true)
             }
-            if open {
-                ForEach(Array(lines.enumerated()), id: \.offset) { Txt($0.element, size: Size.XS, mono: true) }
-                if !row.text("body").isEmpty { Txt(row.text("body"), size: Size.XS, mono: true).padding(s(1)).wide().pane(Round.md) }
-                if !row.text("fault").isEmpty { Txt(row.text("fault"), size: Size.XS, color: C.danger, mono: true) }
+            Unfold(open) {
+                VStack(alignment: .leading, spacing: s(0.5)) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { Txt($0.element, size: Size.XS, mono: true) }
+                    if !row.text("body").isEmpty { Txt(row.text("body"), size: Size.XS, mono: true).padding(s(1)).wide().pane(Round.md) }
+                    if !row.text("fault").isEmpty { Txt(row.text("fault"), size: Size.XS, color: C.danger, mono: true) }
+                }
+                .padding(.top, s(0.5))
             }
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
-        .press("net-sent:\(n)", label: "\(row.text("method")) \(row.text("url")) \(row.text("state"))", active: C.secondaryHover, corner: Round.md) { open.toggle() }
+        .press("net-sent:\(n)", label: "\(row.text("method")) \(row.text("url")) \(row.text("state"))", active: C.secondaryHover, corner: Round.md) { withAnimation(quint(0.2)) { open.toggle() } }
         .pane(Round.md)
     }
 }

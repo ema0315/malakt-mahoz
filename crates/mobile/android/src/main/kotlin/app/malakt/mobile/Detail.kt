@@ -199,7 +199,7 @@ private fun Hand(m: Mobile, window: Window, task: JSONObject) {
         val runs = task.rows("runs")
         if (runs.isNotEmpty()) Btn(tr("AI の記録 {n}", "n" to runs.size), if (open) "chevron-down" else "chevron-right", fill = Fill.Ghost, size = Big.XS, tag = "ai-log") { open = !open }
     }
-    if (open) Column(Modifier.fillMaxWidth()) { for (run in task.rows("runs")) key(run.text("id")) { Run(m, run, false) } }
+    Unfold(open) { Column(Modifier.fillMaxWidth()) { for (run in task.rows("runs")) key(run.text("id")) { Run(m, run, false) } } }
 }
 
 @Composable
@@ -326,7 +326,7 @@ fun Inline(text: String, empty: String, tag: String, save: (String) -> Unit) {
 private fun Assignees(m: Mobile, id: String, prop: JSONObject) {
     var open by remember(id) { mutableStateOf(false) }
     val people = prop.rows("people")
-    Stack(gap = s(1)) {
+    Stack(gap = 0.dp) {
         Column(
             Modifier.fillMaxWidth().bleed(u(8)).press("p-people", base = if (open) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .4f), corner = Round.md) { open = !open }
                 .padding(horizontal = s(2), vertical = s(1)),
@@ -344,39 +344,41 @@ private fun Assignees(m: Mobile, id: String, prop: JSONObject) {
                 ) { Txt(person.text("roles"), size = Size.XS, color = C.mutedText, bold = true, lines = 1) }
             }
         }
-        if (open) {
-            Column(Modifier.fillMaxWidth().panel(C.background, C.border, Round.md)) {
-                prop.rows("choices").forEachIndexed { at, person ->
-                    val key = person.text("id")
-                    val on = person.optBoolean("on")
-                    Column(if (at > 0) Modifier.topLine() else Modifier) {
-                        Row(
-                            Modifier.fillMaxWidth().press("p-as:${person.text("name")}", active = C.accent) { m.act("person", "id" to id, "person" to key) }.padding(horizontal = s(3), vertical = s(2)),
-                            Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
-                        ) {
-                            Tick(on, s(5))
-                            Avatar(person)
-                            Name(m, key, person.text("name"), Modifier.weight(1f)) { m.act("rename_person", "id" to key, "text" to it) }
-                        }
-                        if (person.has("roles")) Wrap(Modifier.padding(start = s(10), end = s(3), top = s(.5f), bottom = s(2)), s(1.5f)) {
-                            for (role in person.rows("roles")) {
-                                val lit = role.optBoolean("on")
-                                val color = if (lit) C.primaryText else ink()
-                                Row(
-                                    Modifier.press("p-role:${person.text("name")}:${role.text("code")}", base = if (lit) C.primary else C.background, active = if (lit) C.primaryPressed else C.accent, corner = Round.md) {
-                                        m.act("role", "id" to id, "person" to key, "role" to role.text("code"))
-                                    }.edge(1.dp, if (lit) C.primary else C.border, RoundedCornerShape(Round.md)).padding(horizontal = s(2), vertical = s(1)),
-                                    Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
-                                ) {
-                                    Txt(role.text("code"), size = Size.XS, color = color, bold = true)
-                                    Txt(role.text("label"), size = Size.XS, color = color, lines = 1)
+        Unfold(open) {
+            Stack(Modifier.fillMaxWidth().padding(top = s(1)), s(1)) {
+                Column(Modifier.fillMaxWidth().panel(C.background, C.border, Round.md)) {
+                    prop.rows("choices").forEachIndexed { at, person ->
+                        val key = person.text("id")
+                        val on = person.optBoolean("on")
+                        Column(if (at > 0) Modifier.topLine() else Modifier) {
+                            Row(
+                                Modifier.fillMaxWidth().press("p-as:${person.text("name")}", active = C.accent) { m.act("person", "id" to id, "person" to key) }.padding(horizontal = s(3), vertical = s(2)),
+                                Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+                            ) {
+                                Tick(on, s(5))
+                                Avatar(person)
+                                Name(m, key, person.text("name"), Modifier.weight(1f)) { m.act("rename_person", "id" to key, "text" to it) }
+                            }
+                            if (person.has("roles")) Wrap(Modifier.padding(start = s(10), end = s(3), top = s(.5f), bottom = s(2)), s(1.5f)) {
+                                for (role in person.rows("roles")) {
+                                    val lit = role.optBoolean("on")
+                                    val color = if (lit) C.primaryText else ink()
+                                    Row(
+                                        Modifier.press("p-role:${person.text("name")}:${role.text("code")}", base = if (lit) C.primary else C.background, active = if (lit) C.primaryPressed else C.accent, corner = Round.md) {
+                                            m.act("role", "id" to id, "person" to key, "role" to role.text("code"))
+                                        }.edge(1.dp, if (lit) C.primary else C.border, RoundedCornerShape(Round.md)).padding(horizontal = s(2), vertical = s(1)),
+                                        Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
+                                    ) {
+                                        Txt(role.text("code"), size = Size.XS, color = color, bold = true)
+                                        Txt(role.text("label"), size = Size.XS, color = color, lines = 1)
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                Btn(tr("担当者を登録"), "user-plus", fill = Fill.Ghost, size = Big.S, place = { m.menuOf(it, "other_people", "id" to id) }) {}
             }
-            Btn(tr("担当者を登録"), "user-plus", fill = Fill.Ghost, size = Big.S, place = { m.menuOf(it, "other_people", "id" to id) }) {}
         }
     }
 }

@@ -18,7 +18,7 @@ flags="-isysroot $(xcrun --sdk "$sdk" --show-sdk-path) -target $triple"
 out="target/$place/Malakt.app"
 if [ "${1:-simulator}" = simulator-test ]; then
     out="target/$place/NavigationTests.app"
-    set -- -D NAVIGATION_TEST crates/mobile/tests/NavigationTest.swift
+    set -- -D NAVIGATION_TEST crates/mobile/tests/NavigationTest.swift crates/mobile/tests/Stutter.swift
 else
     set --
 fi
