@@ -1,0 +1,299 @@
+動作	Behavior
+名前と接続先	Name and endpoint
+振り分けのモデル	Routing model
+ChatGPT アカウント	ChatGPT account
+使用量のシェル	Usage shell
+新しいタスクを整える	Tidy up new tasks
+コメントから進捗を更新する	Update progress from comments
+リンクのブラウザ取得	Read links with the browser
+Slack をブラウザで読む	Read Slack with the browser
+AI のタブのシェル	Shell for AI tabs
+ACP のシェル	ACP shell
+最近の通知	Recent notifications
+考え中に送ったメッセージを、続きか並列かに振り分ける	Decides whether a message sent while thinking continues the current run or starts a parallel one
+コマンド実行とタスク削除を確認なしで行う	Runs commands and deletes tasks without asking
+名前・インストラクション・アイコン	Name, instructions and icon
+AI が従う指示と手順	Instructions and procedures the AI follows
+決まった時刻に、bot がワークスペースで指示を実行する	The bot carries out instructions in a workspace at set times
+決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する	Creates a new task at set times. If there are AI instructions, the AI carries them out
+タスクを作ると、AI がリンクを読んでタイトルと説明を整える	When you create a task, the AI reads its links and tidies up the title and description
+タスクにコメントを書くと、AI が進捗・状態・期限を更新する	When you comment on a task, the AI updates its progress, status and due date
+gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む	Reads GitHub and Slack links that gh and the Slack CLI can't read, using your in-app browser sign-in
+Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む	Reads Slack links using your in-app browser sign-in, without the Slack CLI
+AI のコマンドを動かすシェル	Shell that runs the AI's commands
+ACP エージェントを起動する標準のシェル	Default shell for starting ACP agents
+使用量を読む codex を動かすシェル	Shell that runs codex to read usage
+ACP エージェントを起動するシェル	Shell for starting ACP agents
+gh でログインしているアカウント	Account signed in to gh
+タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする	When a task's issue or pull request has activity, the AI comments on the task
+ほかのアプリの通知を受け取る	Receives notifications from other apps
+アプリ内ブラウザのページの通知を受け取る	Receives notifications from pages in the in-app browser
+上から順に見て、最初に合ったルールの指示でメイン bot が動く	Rules are checked from the top. The main bot follows the instructions of the first match
+AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと	AI bot character name instructions icon motion animation bubble memory memories
+AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換 ACP エージェント Claude Code Codex Copilot goose Qwen pi	AI Claude ChatGPT OpenCode Cursor provider endpoint local Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI compatible ACP agent Claude Code Codex Copilot goose Qwen pi
+AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除	AI service endpoint base URL OpenAI compatible ACP agent command add delete
+AI ローカル Ollama LM Studio llama.cpp vLLM LocalAI Jan URL ポート localhost	AI local Ollama LM Studio llama.cpp vLLM LocalAI Jan URL port localhost
+AI 考える	AI thinking
+AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell	AI ACP agent shell terminal profile WSL PowerShell
+AI ChatGPT OpenAI サインイン ログイン プラン SSO	AI ChatGPT OpenAI sign in login plan SSO
+AI キー 鍵	AI key
+ターミナル シェル	terminal shell
+AI ACP エージェント ターミナル シェル WSL PowerShell	AI ACP agent terminal shell WSL PowerShell
+AI ChatGPT codex 使用量 ターミナル シェル WSL	AI ChatGPT codex usage terminal shell WSL
+gh ログイン	gh login sign in
+AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得	AI GitHub Slack gh slack-cli CLI link browser login fetch
+AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web	AI Slack slack-cli CLI link browser login fetch Web
+AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース	AI skill rule SKILL.md procedure instructions context prompt workspace
+AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース	AI bot routine scheduled regular weekly daily monthly summary report run now workspace
+定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース	scheduled regular weekly daily monthly report repeat schedule workspace
+AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化	AI bot main external notifications receive chat regular expression regex rule filter task
+自動で探す	Detect automatically
+検索、またはモデル ID を入力	Search, or enter a model ID
+例: 敬語で短く答える。タスクの期限には厳しく	e.g. Keep answers short and polite. Be strict about due dates
+使うとき	When to use
+例: PR のタスクは優先度を高にする	e.g. Set PR tasks to high priority
+例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする	e.g. Summarize this week's tasks and comment on the “Weekly summary” task
+例: 先週完了したタスクから、定例の報告を下書きする	e.g. Draft the regular report from the tasks completed last week
+確認中…	Checking…
+ブラウザでサインイン中	Signing in with the browser
+ChatGPT のプランを使用中	Using your ChatGPT plan
+「{name}」を本当に削除していいですか？	Delete “{name}”?
+サーバーの URL	Server URL
+探し直す	Search again
+OS のキーチェーン	System keychain
+環境変数 {name}	Environment variable {name}
+gh にログインしていません	Not signed in to gh
+gh から読み直す	Reload from gh
+Enter で、入力した ID を使います	Press Enter to use the ID you typed
+モデルを検索	Search models
+標準（{name}）	Default ({name})
+AI のタブと同じ（{name}）	Same as AI tabs ({name})
+AI のタブと同じにする	Use the same shell as AI tabs
+アイコンにする	Use as icon
+画像を選ぶ画面を開けませんでした。{error}	Couldn't open the image picker. {error}
+AI bot を読めませんでした: {error}	Couldn't load the bots: {error}
+メインの bot を読めませんでした: {error}	Couldn't load the main bot: {error}
+毎日 {time}	Daily at {time}
+追加した画像を読めませんでした。{error}	Couldn't load the added images. {error}
+グラデーション	Gradient
+線	Lines
+ギラギラ	Dazzling
+動きなし	No motion
+きらきら	Sparkle
+ふわふわ	Float
+回転	Spin
+流れる	Fall
+文字の色 テーマ	Text color: theme
+文字の色 白	Text color: white
+文字の色 黒	Text color: black
+影の色 テーマ	Shadow color: theme
+影の色 文字の反対	Shadow color: opposite of text
+影の色 白	Shadow color: white
+影の色 黒	Shadow color: black
+影の濃さ {value}%	Shadow opacity {value}%
+影の幅 {level}px	Shadow width {level}px
+影のぼかし {level}px	Shadow blur {level}px
+台詞	Bot message
+外部通知のルールを読めませんでした: {error}	Couldn't load the external notification rules: {error}
+ルールを追加	Add rule
+ルールの名前	Rule name
+すべての通知元	All sources
+通知元の正規表現	Source regular expression
+一致の正規表現	Match regular expression
+除外の正規表現	Exclude regular expression
+メイン bot への指示	Instructions for the main bot
+この通知元でルールを追加	Add a rule for this source
+サービス: {service_label}	Service: {service_label}
+モデル: {model_label}	Model: {model_label}
+シェル: {shown}	Shell: {shown}
+考える深さ: {value}	Thinking effort: {value}
+ルーティンを読めませんでした: {error}	Couldn't load the routines: {error}
+ルーティンを追加	Add routine
+ルーティンの名前	Routine name
+bot の AI	Bot's AI
+いつ: {value}	When: {value}
+次に実行する日時	Next run
+bot への指示	Instructions for the bot
+いつ	When
+{what}を読めませんでした: {e}	Couldn't load {what}: {e}
+ワークスペースの設定	Workspace setting
+1日3時間、90分、1.5h	1d 3h, 90m, 1.5h
+添付できませんでした。{list}	Couldn't attach. {list}
+予想工数「{text}」を読めませんでした	Couldn't read the estimate “{text}”
+定時タスクを読めませんでした: {error}	Couldn't load the scheduled tasks: {error}
+定時タスクを追加	Add scheduled task
+定時タスクのタイトル	Scheduled task title
+通知の標準	the default notifications
+所要時間の基準の標準	the default time spent basis
+次に作る日時	Next creation
+状態: {value}	Status: {value}
+ワークスペースの設定（{value}）	Workspace setting ({value})
+優先度: {shown_priority}	Priority: {shown_priority}
+担当: {shown_people}	Assignee: {shown_people}
+{name} の役: {code}	Roles of {name}: {code}
+標準（{value}）	Default ({value})
+通知: {shown}	Notifications: {shown}
+標準に合わせる（{value}）	Use default ({value})
+進捗: {value}%	Progress: {value}%
+所要時間の基準: {shown_basis}	Time spent basis: {shown_basis}
+ワークスペースの設定（なし）	Workspace setting (none)
+ワークスペースの設定（{list}）	Workspace setting ({list})
+ラベル「{c}」を外す	Remove label “{c}”
+ワークスペースの設定に戻す	Reset to workspace setting
+（消したタスク）	(deleted task)
+親タスク: {shown_parent}	Parent task: {shown_parent}
+同期先: {shown_links}	Synced to: {shown_links}
+サブタスク「{title}」を外す	Remove subtask “{title}”
+同期先	Synced to
+スキルを読めませんでした: {error}	Couldn't load the skills: {error}
+スキルを追加	Add skill
+スキルの名前	Skill name
+{key} が必要です	{key} is required
+別のウィンドウから、画面のツールの結果を読めませんでした	Couldn't read the screen tool's result from another window
+画面のツールを動かしていたウィンドウが閉じられました	The window running the screen tool was closed
+タスクのウィンドウが開いていません	No task window is open
+タスクのウィンドウが閉じられました	The task window was closed
+ウィンドウを開けませんでした: {e}	Couldn't open the window: {e}
+kind は main / pomodoro / timer のどれかです: {other}	kind must be main, pomodoro or timer: {other}
+on（true か false）が必要です	on (true or false) is required
+action が正しくありません: {other}	Invalid action: {other}
+入れ替えられる新しい版はまだありません	No new version is ready to install yet
+{n} 件のタスクを {path} に書き出しました。	Exported {n} {n|task|tasks} to {path}.
+取り込めませんでした	Couldn't import
+{n} 件のタスクを取り込みました。	Imported {n} {n|task|tasks}.
+{key} が正しくありません: {other}	Invalid {key}: {other}
+icon と image_path は一緒に渡せません	icon and image_path can't be used together
+画像をアイコンにできませんでした	Couldn't use the image as an icon
+アイコン「{icon}」はありません。find_icons で探してください	There is no icon “{icon}”. Look for one with find_icons
+アイコンを変えられませんでした	Couldn't change the icon
+bot のアイコンを変えられませんでした	Couldn't change the bot's icon
+「{name}」という名前のテーマがもうあります	There is already a theme named “{name}”
+「{new_name}」という名前のテーマがもうあります	There is already a theme named “{new_name}”
+自分のテーマに「{name}」はありません	You have no custom theme named “{name}”
+レイアウトは {choices} のどれかです: {name}	The layout must be one of {choices}: {name}
+{other} というツールはありません	There is no tool named {other}
+expanded が正しくありません	Invalid expanded
+expanded の {id} が正しくありません	Invalid {id} in expanded
+ワークスペースが見つかりません: {id}	Workspace not found: {id}
+ペインが 1 つだけなので閉じられません	Can't close the only pane
+「{name}」という配置はありません	There is no layout named “{name}”
+workspace_id が必要です	workspace_id is required
+変更履歴は、タスクを開いているときに出せます	History is available while a task is open
+task_id が必要です	task_id is required
+name が正しくありません: {other}	Invalid name: {other}
+shell は {list} のどれかです: {shell}	shell must be one of {list}: {shell}
+ターミナルを開けませんでした	Couldn't open the terminal
+auto_lock_minutes は分数です: {value}	auto_lock_minutes must be a number of minutes: {value}
+auto_lock_minutes は 0 / {list} のどれかです: {minutes}	auto_lock_minutes must be 0 or one of {list}: {minutes}
+locked_notices は title / hidden のどれかです: {code}	locked_notices must be title or hidden: {code}
+auto_lock_minutes か locked_notices を渡してください	Pass auto_lock_minutes or locked_notices
+自動でロックするまでの時間を保存できませんでした	Couldn't save the auto-lock time
+ロック中の通知の設定を保存できませんでした	Couldn't save the setting for notifications while locked
+pane_keys は herdr / tmux のどれかです: {code}	pane_keys must be herdr or tmux: {code}
+リマインダーの設定を保存できませんでした: {e}	Couldn't save the reminder settings: {e}
+キー操作を保存できませんでした	Couldn't save the keyboard shortcuts
+テーマは {choices} のどれかです: {name}	The theme must be one of {choices}: {name}
+scene は none / sky / forest / dusk か、画像ファイルの場所です（ファイルが見つかりません: {key}）	scene must be none, sky, forest, dusk or the path of an image file (file not found: {key})
+{key} は 0〜{max} の整数です: {v}	{key} must be a whole number from 0 to {max}: {v}
+text_size は {min}〜{max} の整数です: {v}	text_size must be a whole number from {min} to {max}: {v}
+書体「{name}」はこの PC にありません。list_fonts で探してください	The font “{name}” isn't on this PC. Look for one with list_fonts
+font が正しくありません: {other}	Invalid font: {other}
+app_name が正しくありません: {other}	Invalid app_name: {other}
+{key} は #rrggbb の色です: {s}	{key} must be a #rrggbb color: {s}
+emoji が必要です	emoji is required
+詰める前のやり取りがありません	There are no earlier messages to compact
+この OS では受け取れない	Not available on this OS
+provider は {choices} のどれかです: {p}	provider must be one of {choices}: {p}
+model が空です	model is empty
+effort は {choices} のどれかです: {e}	effort must be one of {choices}: {e}
+アクセスキー「{key}」は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。	The access key “{key}” is read only. {name} is a tool of a plugin with write permission, so it can't be used.
+アクセスキーなしの接続は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。	Keyless access is read only. {name} is a tool of a plugin with write permission, so it can't be used.
+アクセスキー「{key}」は読み取りのみです。{name} は使えません。	The access key “{key}” is read only. {name} can't be used.
+アクセスキーなしの接続は読み取りのみです。{name} は使えません。	Keyless access is read only. {name} can't be used.
+{name} というツールはありません	There is no tool named {name}
+enabled（true か false）が必要です	enabled (true or false) is required
+この OS ではスタートアップに登録できません	Can't add to startup on this OS
+ほかのアプリがロックしています	Another app has locked it
+データベースを開けませんでした。malakt-mahoz mcp を起動し直してください。	Couldn't open the database. Restart malakt-mahoz mcp.
+データベースを開けませんでした: {e}	Couldn't open the database: {e}
+name が必要です	name is required
+知らないメソッドです: {other}	Unknown method: {other}
+データベースの場所が分からないので、MCP を HTTP で起動できません。	Can't start MCP over HTTP because the database location is unknown.
+MCP を HTTP で起動できませんでした。{error}	Couldn't start MCP over HTTP. {error}
+MCP の URL をコピーしました。	MCP URL copied.
+ロック中もキーなしの接続を許可する	Allow keyless access while locked
+ロック中もこのアクセスキーを許可する	Allow this access key while locked
+ロック中も使えるアクセスキーをローテートする	Rotate an access key that works while locked
+アクセスキー「{name}」をローテートしました。	Rotated the access key “{name}”.
+アクセスキー「{name}」を失効させました。	Revoked the access key “{name}”.
+ポート番号は 1〜65535 の数字です: {text}	The port must be a number from 1 to 65535: {text}
+アプリの実行ファイルの場所が分かりません: {error}	Couldn't find the app's executable: {error}
+MCP の設定を作れませんでした: {error}	Couldn't create the MCP configuration: {error}
+アクセスキーなし	No access keys
+アクセスキーを発行	Issue access key
+なし（アクセスキー必須）	None (access key required)
+発行 {date}・{used}	Issued {date} · {used}
+無効（{value}）	Disabled ({value})
+追加時	When added
+発行時	When issued
+利用時間	Hours
+この決まりを外す	Remove this rule
+新しいキーを発行する（今のキーは使えなくなります）	Issue a new key (the current key will stop working)
+このキーを失効させる（元に戻せません）	Revoke this key (can't be undone)
+アクセスキーの名前	Access key name
+始まりの時刻	Start time
+終わりの時刻	End time
+接続元: この PC（127.0.0.1）のみ	Connections from: this PC (127.0.0.1) only
+起動する	Start
+起動時に自動起動	Start automatically at launch
+{port}（空きポートを自動で選択）	{port} (free port chosen automatically)
+発行したキー（表示は今回のみ）	Issued key (shown only once)
+Claude Code のコマンド	Claude Code command
+Claude Code（HTTP）のコマンド	Claude Code (HTTP) command
+MCP の設定（JSON）	MCP configuration (JSON)
+Claude Code に登録するコマンドをコピー	Copy the command to add this to Claude Code
+Claude Code に HTTP で登録するコマンドをコピー	Copy the command to add this to Claude Code over HTTP
+MCP の設定（JSON）をコピー	Copy the MCP configuration (JSON)
+アクセスキーをコピーしました。	Access key copied.
+Claude Code に登録するコマンドをコピーしました。	Command to add this to Claude Code copied.
+Claude Code に HTTP で登録するコマンドをコピーしました。	Command to add this to Claude Code over HTTP copied.
+MCP の設定をコピーしました。	MCP configuration copied.
+アクセスを許可する	Allow access
+アクセスを不可能にする	Block access
+{n} 秒待っても終わりませんでした	Not finished after {n} seconds
+{shown} を読めません（{e}）	Couldn't read {shown} ({e})
+{shown} の形が違います	{shown} has an unexpected format
+{shown} の mcpServers の形が違います	mcpServers in {shown} has an unexpected format
+{shown} に書けません（{e}）	Couldn't write to {shown} ({e})
+{e}。agy を最新にして、サインインしてください	{e}. Update agy to the latest version and sign in
+Cursor の API キーがありません	No Cursor API key
+OpenCode の API キーがありません	No OpenCode API key
+使用量 {left}	Usage {left}
+API 料金 {text}	API cost {text}
+従量 {text}	Pay as you go {text}
+今日 {amount}	Today {amount}
+{month} 月 {amount}	{month} {amount}
+API 料金	API cost
+使用量のページ	Usage page
+従量	Pay as you go
+{month} 月	{month}
+スキル@all	Skills
+ルーティン@all	Routines
+定時タスク@all	Scheduled tasks
+ルール@all	Rules
+発言@me	Your message
+停止@state	Stopped
+・	 · 
+、	, 
+〜	–
+{model}（{list}）	{model} ({list})
+「{name}」: {error}	“{name}”: {error}
+ワークスペース@read	the workspaces
+添付@read	the attachments
+タスク@read	the tasks
+ワークスペースの設定@read	the workspace settings
+添付@do	Attach
+キーなしで使える時間を追加	Add hours for keyless access
+ロック中@access	While locked
+期限@access	Expiry
+期限なし@access	No expiry

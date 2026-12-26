@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -585,7 +586,7 @@ fn read_meter(
         }
         Plan::Antigravity => {
             let output = run(meter::AGY_USAGE, shell)
-                .map_err(|e| format!("{e}。agy を最新にして、サインインしてください"))?;
+                .map_err(|e| say!("{e}。agy を最新にして、サインインしてください", e))?;
             meter::antigravity_meter(&output)
         }
         Plan::ChatGpt => {
@@ -593,14 +594,14 @@ fn read_meter(
             meter::codex(env!("CARGO_PKG_VERSION"), email.as_deref(), shell, talk)
         }
         Plan::Cursor => {
-            let (key, _) = found.ok_or("Cursor の API キーがありません")?;
+            let (key, _) = found.ok_or(say!("Cursor の API キーがありません"))?;
             let post = |url: &str, headers: &[(&'static str, String)], body: &serde_json::Value| {
                 (config.post)(url, headers, body, &|_| {})
             };
             meter::cursor(&key, &post)
         }
         Plan::Go => {
-            let (key, _) = found.ok_or("OpenCode の API キーがありません")?;
+            let (key, _) = found.ok_or(say!("OpenCode の API キーがありません"))?;
             meter::opencode_go(&key, &*config.get)
         }
     }
@@ -913,8 +914,8 @@ pub fn pill(
             let percent = meter.map_or(0., Meter::peak);
             let left = left_text(percent);
             let label = match meter {
-                Some(_) => format!("使用量 {left}"),
-                None => "使用量".into(),
+                Some(_) => say!("使用量 {left}", left),
+                None => say!("使用量").into(),
             };
             let face = div()
                 .flex()
@@ -933,7 +934,7 @@ pub fn pill(
             };
             (
                 div().child(text.clone()).into_any_element(),
-                format!("API 料金 {text}"),
+                say!("API 料金 {text}", text),
             )
         }
         Billing::Free => return None,
@@ -1008,30 +1009,33 @@ fn tip_lines(billing: Billing, usage: &Usage) -> Vec<(String, Option<String>)> {
                     .collect();
                 if let Some(spend) = &meter.spend {
                     let text = spend_text(spend);
-                    lines.push((format!("従量 {text}"), None));
+                    lines.push((say!("従量 {text}", text), None));
                 }
                 lines
             }
             None => vec![(
                 usage
                     .meter_error(plan)
-                    .map_or_else(|| "使用量".to_owned(), |e| e.to_string()),
+                    .map_or_else(|| say!("使用量").to_owned(), |e| e.to_string()),
                 None,
             )],
         },
         Billing::Api(service) => match usage.bill(service) {
             Ok(Some(bill)) => vec![
-                (format!("今日 {}", money(bill.today, bill.estimated)), None),
                 (
-                    format!(
-                        "{} 月 {}",
-                        chrono::Local::now().month(),
-                        money(bill.month, bill.estimated)
+                    say!("今日 {amount}", amount = money(bill.today, bill.estimated)),
+                    None,
+                ),
+                (
+                    say!(
+                        "{month} 月 {amount}",
+                        month = month_text(chrono::Local::now().date_naive()),
+                        amount = money(bill.month, bill.estimated)
                     ),
                     None,
                 ),
             ],
-            Ok(None) => vec![("API 料金".to_owned(), None)],
+            Ok(None) => vec![(say!("API 料金").to_owned(), None)],
             Err(e) => vec![(e.to_string(), None)],
         },
         Billing::Free => Vec::new(),
@@ -1173,7 +1177,7 @@ fn head(
                     .ghost()
                     .xsmall()
                     .icon(app_icon("external-link"))
-                    .tooltip("使用量のページ")
+                    .tooltip(say!("使用量のページ"))
                     .on_click(move |_, _, cx| cx.open_url(&page)),
             )
         })
@@ -1256,7 +1260,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                     .xsmall()
                     .flex_none()
                     .icon(app_icon("rotate-cw"))
-                    .tooltip("再読み込み")
+                    .tooltip(say!("再読み込み"))
                     .loading(loading)
                     .on_click(move |_, _, cx| {
                         shared(cx).update(cx, |usage, cx| usage.retry(billing, cx))
@@ -1317,7 +1321,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
             }
             if let Some(spend) = &meter.spend {
                 let text = spend_text(spend);
-                body = body.child(priced("ai-usage-spend", "従量", text, cx).test_support());
+                body = body.child(priced("ai-usage-spend", say!("従量"), text, cx).test_support());
             }
             if let Some(e) = usage.meter_error(plan) {
                 body = body.child(error_line(e, usage.meter_error_note(plan), loading));
@@ -1328,7 +1332,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
             let body = body.child(head(
                 provider.label().into(),
                 access,
-                Some("API 料金".into()),
+                Some(say!("API 料金").into()),
                 None,
                 cx,
             ));
@@ -1343,12 +1347,12 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                     )
                     .into_any_element(),
                 Ok(Some(bill)) => {
-                    let month = chrono::Local::now().month();
+                    let month = month_text(chrono::Local::now().date_naive());
                     let mut body = body
                         .child(
                             priced(
                                 "ai-usage-today",
-                                "今日",
+                                say!("今日"),
                                 money(bill.today, bill.estimated),
                                 cx,
                             )
@@ -1357,7 +1361,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                         .child(
                             priced(
                                 "ai-usage-month",
-                                format!("{month} 月"),
+                                say!("{month} 月", month),
                                 money(bill.month, bill.estimated),
                                 cx,
                             )
@@ -1393,6 +1397,13 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
     }
 }
 
+fn month_text(day: chrono::NaiveDate) -> String {
+    match malakt_words::lang() {
+        malakt_words::Lang::Ja => day.month().to_string(),
+        malakt_words::Lang::En => day.format("%b").to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1401,7 +1412,16 @@ mod tests {
     use malakt_ai::shell::Shell;
     use serde_json::json;
 
-    use super::{asks_usage, read_meter, used_fraction, AiConfig, Plan, Provider};
+    use super::{asks_usage, month_text, read_meter, used_fraction, AiConfig, Plan, Provider};
+    use malakt_words::{say, within, Lang};
+
+    #[test]
+    fn the_month_is_a_number_in_japanese_and_a_name_in_english() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let shown = || say!("{month} 月", month = month_text(day));
+        assert_eq!(shown(), "12 月");
+        assert_eq!(within(Lang::En, shown), "Dec");
+    }
 
     struct LockedKeys;
 

@@ -10,6 +10,7 @@ use malakt_core::access::{
     self, AccessKey, Expiry, HoursMode, KeyPatch, Window as Hours, NEW_KEY_NAME, WEEKDAYS,
 };
 use malakt_core::{view, Id};
+use malakt_words::say;
 
 use crate::date_pick::{pill, DateTarget};
 use crate::feel::{self, Lit};
@@ -21,8 +22,6 @@ use crate::state::{CustomizeSection, LimitField, MainView};
 
 pub(crate) const ENTRY_ROW_HEIGHT: Pixels = px(52.);
 const LABEL_WIDTH: Pixels = px(96.);
-
-const KEYLESS_ADD: &str = "キーなしで使える時間を追加";
 
 impl MainView {
     pub fn access_keys(&self, cx: &App) -> Vec<AccessKey> {
@@ -159,8 +158,9 @@ impl MainView {
             return;
         }
         let Some(db) = self.db.read(cx).store.file_path() else {
-            self.mcp_http_error =
-                Some("データベースの場所が分からないので、MCP を HTTP で起動できません。".into());
+            self.mcp_http_error = Some(
+                say!("データベースの場所が分からないので、MCP を HTTP で起動できません。").into(),
+            );
             cx.notify();
             return;
         };
@@ -181,7 +181,7 @@ impl MainView {
                     }
                     Err(error) if at_launch => {
                         this.error =
-                            Some(format!("MCP を HTTP で起動できませんでした。{error}").into());
+                            Some(say!("MCP を HTTP で起動できませんでした。{error}", error).into());
                     }
                     Err(error) => this.mcp_http_error = Some(error.to_string().into()),
                 }
@@ -212,7 +212,7 @@ impl MainView {
     pub fn copy_mcp_url(&mut self, cx: &mut Context<Self>) {
         let port = mcp_http::port(cx).unwrap_or(self.mcp_http(cx).port);
         cx.write_to_clipboard(ClipboardItem::new_string(mcp_http::url(port)));
-        self.show_notice("MCP の URL をコピーしました。".into());
+        self.show_notice(say!("MCP の URL をコピーしました。").into());
         cx.notify();
     }
 
@@ -293,9 +293,9 @@ impl MainView {
             return;
         }
         let what = if self.is_keyless_rule(&id, cx) {
-            "ロック中もキーなしの接続を許可する"
+            say!("ロック中もキーなしの接続を許可する")
         } else {
-            "ロック中もこのアクセスキーを許可する"
+            say!("ロック中もこのアクセスキーを許可する")
         };
         self.pending_key_unlock = Some(id);
         self.with_passkey(what, window, cx, |this, cx| {
@@ -326,7 +326,7 @@ impl MainView {
         }
         self.pending_key_rotate = Some(id);
         self.with_passkey(
-            "ロック中も使えるアクセスキーをローテートする",
+            say!("ロック中も使えるアクセスキーをローテートする"),
             window,
             cx,
             |this, cx| {
@@ -340,7 +340,11 @@ impl MainView {
     fn rotate_key(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(issued) = self.write(cx, |s| s.rotate_access_key(id)) {
             self.show_notice(
-                format!("アクセスキー「{}」をローテートしました。", issued.key.name).into(),
+                say!(
+                    "アクセスキー「{name}」をローテートしました。",
+                    name = issued.key.name
+                )
+                .into(),
             );
             self.issued_access_key = Some(issued);
         }
@@ -363,7 +367,7 @@ impl MainView {
             }
             self.forget_access_entry(id);
             if let Some(name) = name {
-                self.show_notice(format!("アクセスキー「{name}」を失効させました。").into());
+                self.show_notice(say!("アクセスキー「{name}」を失効させました。", name).into());
             }
         }
         cx.notify();
@@ -488,7 +492,7 @@ impl MainView {
                     Ok(port) if port > 0 => port,
                     _ => {
                         self.mcp_http_error =
-                            Some(format!("ポート番号は 1〜65535 の数字です: {text}").into());
+                            Some(say!("ポート番号は 1〜65535 の数字です: {text}", text).into());
                         cx.notify();
                         return;
                     }
@@ -521,7 +525,7 @@ impl MainView {
                     Ok(exe) => exe,
                     Err(error) => {
                         self.error = Some(
-                            format!("アプリの実行ファイルの場所が分かりません: {error}").into(),
+                            say!("アプリの実行ファイルの場所が分かりません: {error}", error).into(),
                         );
                         cx.notify();
                         return;
@@ -537,7 +541,7 @@ impl MainView {
                         Ok(text) => text,
                         Err(error) => {
                             self.error =
-                                Some(format!("MCP の設定を作れませんでした: {error}").into());
+                                Some(say!("MCP の設定を作れませんでした: {error}", error).into());
                             cx.notify();
                             return;
                         }
@@ -562,7 +566,11 @@ impl MainView {
         let theme = cx.theme().clone();
         let mut list = col().gap_2();
         if keys.is_empty() {
-            list = list.child(empty_line("access-key-none", "アクセスキーなし", &theme));
+            list = list.child(empty_line(
+                "access-key-none",
+                say!("アクセスキーなし"),
+                &theme,
+            ));
         }
         for (ix, key) in keys.iter().enumerate() {
             list = list.child(self.entry_row(("access-key", ix), key, false, cx));
@@ -574,7 +582,7 @@ impl MainView {
                 row().child(feel::gloss(
                     button("access-key-add")
                         .icon(app_icon("plus"))
-                        .label("アクセスキーを発行")
+                        .label(say!("アクセスキーを発行"))
                         .framed(cx)
                         .on_click(
                             cx.listener(|this, _, window, cx| this.issue_access_key(window, cx)),
@@ -598,7 +606,7 @@ impl MainView {
         if rules.is_empty() {
             list = list.child(empty_line(
                 "keyless-none",
-                "なし（アクセスキー必須）",
+                say!("なし（アクセスキー必須）"),
                 &theme,
             ));
         }
@@ -613,10 +621,16 @@ impl MainView {
                     .py_1()
                     .gap_2()
                     .child(app_icon("plus").size_4().flex_none())
-                    .child(div().min_w_0().whitespace_normal().child(KEYLESS_ADD)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .child(say!("キーなしで使える時間を追加")),
+                    ),
             )
         } else {
-            add.icon(app_icon("plus")).label(KEYLESS_ADD)
+            add.icon(app_icon("plus"))
+                .label(say!("キーなしで使える時間を追加"))
         };
         col()
             .gap_3()
@@ -695,9 +709,9 @@ impl MainView {
                     } else {
                         div().text_sm().truncate().child(title)
                     })
-                    .child(fact(facts.join("・")))
+                    .child(fact(facts.join(say!("・"))))
                     .when(!rule, |d| {
-                        d.child(fact(format!("{}・{}", key.masked(), key.used_label())))
+                        d.child(fact([key.masked(), key.used_label()].join(say!("・"))))
                     }),
             )
             .when(!slim, |d| d.child(status_badge(key, &theme)))
@@ -719,9 +733,9 @@ impl MainView {
         let id = key.id.clone();
         let mut lines: Vec<(&'static str, AnyElement)> = Vec::new();
         if !rule {
-            lines.push(("名前", self.key_name_control(&key, cx)));
+            lines.push((say!("名前"), self.key_name_control(&key, cx)));
             lines.push((
-                "キー",
+                say!("キー"),
                 col()
                     .gap_0p5()
                     .child(
@@ -736,46 +750,52 @@ impl MainView {
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(format!(
-                                "発行 {}・{}",
-                                view::format_datetime(key.created_at),
-                                key.used_label()
+                            .child(say!(
+                                "発行 {date}・{used}",
+                                date = view::format_datetime(key.created_at),
+                                used = key.used_label()
                             )),
                     )
                     .into_any_element(),
             ));
         }
         lines.push((
-            "状態",
+            say!("状態"),
             div()
                 .id("access-entry-status")
                 .text_sm()
                 .map(|d| match key.usable_at(access::now_local()) {
-                    Ok(()) => d.child("有効"),
+                    Ok(()) => d.child(say!("有効")),
                     Err(denied) => d
                         .text_color(theme.danger)
-                        .child(format!("無効（{}）", denied.short())),
+                        .child(say!("無効（{value}）", value = denied.short())),
                 })
                 .test_support()
                 .into_any_element(),
         ));
         let (write_id, read_id) = (id.clone(), id.clone());
         lines.push((
-            "権限",
+            say!("権限"),
             row()
                 .gap_1p5()
                 .flex_wrap()
                 .child(
-                    pill("access-entry-write", "読み書き", !key.read_only, false, cx)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.set_key_read_only(&write_id, false, cx)
-                        }))
-                        .test_support(),
+                    pill(
+                        "access-entry-write",
+                        say!("読み書き"),
+                        !key.read_only,
+                        false,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_key_read_only(&write_id, false, cx)
+                    }))
+                    .test_support(),
                 )
                 .child(
                     pill(
                         "access-entry-read",
-                        "読み取りのみ",
+                        say!("読み取りのみ"),
                         key.read_only,
                         false,
                         cx,
@@ -804,17 +824,21 @@ impl MainView {
                 .test_support(),
             );
         }
-        lines.push(("ロック中", lock_choices.into_any_element()));
+        lines.push((say!("ロック中"; "access"), lock_choices.into_any_element()));
         let starts_text = match &key.starts {
             Some(at) => div().text_sm().child(access::moment_label(at)),
             None => div()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child(if rule { "追加時" } else { "発行時" }),
+                .child(if rule {
+                    say!("追加時")
+                } else {
+                    say!("発行時")
+                }),
         };
         let clear_id = id.clone();
         lines.push((
-            "開始",
+            say!("開始"),
             row()
                 .gap_1()
                 .flex_wrap()
@@ -827,7 +851,7 @@ impl MainView {
                 .when(key.starts.is_some(), |d| {
                     d.child(feel::gloss(
                         button("access-entry-starts-clear")
-                            .label("外す")
+                            .label(say!("外す"))
                             .ghost()
                             .small()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -842,12 +866,12 @@ impl MainView {
             None => div()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child("なし"),
+                .child(say!("なし")),
         };
         let view_handle = cx.entity().downgrade();
         let expiry_id = id.clone();
         lines.push((
-            "期限",
+            say!("期限"; "access"),
             row()
                 .gap_1()
                 .flex_wrap()
@@ -859,14 +883,14 @@ impl MainView {
                 ))
                 .child(
                     button("access-entry-expiry-menu")
-                        .label("期間")
+                        .label(say!("期間"))
                         .icon(app_icon("chevron-down"))
                         .ghost()
                         .small()
                         .pop_menu(move |mut menu, _, _| {
                             for preset in std::iter::once(None).chain(Expiry::ALL.map(Some)) {
                                 let (view, id) = (view_handle.clone(), expiry_id.clone());
-                                let name = preset.map_or("期限なし", Expiry::label);
+                                let name = preset.map_or(say!("期限なし"; "access"), Expiry::label);
                                 menu = menu.item(PopupMenuItem::new(name).on_click(
                                     move |_, _, cx| {
                                         let _ = view.update(cx, |this, cx| {
@@ -880,12 +904,15 @@ impl MainView {
                 )
                 .into_any_element(),
         ));
-        lines.push(("利用時間", self.hours_editor(&key, cx).into_any_element()));
+        lines.push((
+            say!("利用時間"),
+            self.hours_editor(&key, cx).into_any_element(),
+        ));
 
         let back_label = if rule {
-            "キーなしの接続"
+            say!("キーなしの接続")
         } else {
-            "アクセスキー"
+            say!("アクセスキー")
         };
         let header = row().child(feel::gloss(
             button("access-entry-back")
@@ -893,7 +920,7 @@ impl MainView {
                 .label(back_label)
                 .ghost()
                 .small()
-                .tooltip("一覧に戻る")
+                .tooltip(say!("一覧に戻る"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.close_access_entry();
                     cx.notify();
@@ -908,7 +935,7 @@ impl MainView {
             row().child(feel::gloss(
                 button("keyless-remove")
                     .icon(app_icon("trash"))
-                    .label("この決まりを外す")
+                    .label(say!("この決まりを外す"))
                     .danger_framed(cx)
                     .small()
                     .on_click(
@@ -925,14 +952,14 @@ impl MainView {
                 .child(
                     button("access-key-rotate")
                         .icon(app_icon("refresh-cw"))
-                        .label("ローテート")
+                        .label(say!("ローテート"))
                         .outline()
                         .small()
                         .pop_menu(move |menu, _, _| {
                             let (view, id) = (rotate_view.clone(), rotate_id.clone());
                             menu.item(
                                 lone_choice(
-                                    "新しいキーを発行する（今のキーは使えなくなります）",
+                                    say!("新しいキーを発行する（今のキーは使えなくなります）"),
                                     slim,
                                 )
                                 .on_click(move |_, window, cx| {
@@ -946,13 +973,13 @@ impl MainView {
                 .child(
                     button("access-key-revoke")
                         .icon(app_icon("trash"))
-                        .label("失効させる")
+                        .label(say!("失効させる"))
                         .danger_framed(cx)
                         .small()
                         .pop_menu(move |menu, _, _| {
                             let (view, id) = (view_handle.clone(), remove_id.clone());
                             menu.item(
-                                lone_choice("このキーを失効させる（元に戻せません）", slim)
+                                lone_choice(say!("このキーを失効させる（元に戻せません）"), slim)
                                     .on_click(move |_, _, cx| {
                                         let _ = view
                                             .update(cx, |this, cx| this.revoke_access_key(&id, cx));
@@ -999,7 +1026,7 @@ impl MainView {
                 .child(
                     Input::new(&self.inputs.key_name)
                         .id("access-key-input")
-                        .aria_label("アクセスキーの名前")
+                        .aria_label(say!("アクセスキーの名前"))
                         .small()
                         .bg(theme.background)
                         .border_color(theme.ring),
@@ -1022,7 +1049,7 @@ impl MainView {
                     .text_color(theme.muted_foreground),
             )
             .tooltip(|window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new("名前を変更").build(window, cx)
+                gpui_kit::component::tooltip::Tooltip::new(say!("名前を変更")).build(window, cx)
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.rename_access_key(id.clone(), window, cx)
@@ -1067,7 +1094,7 @@ impl MainView {
                                 .items_center()
                                 .text_sm()
                                 .text_color(theme.muted_foreground)
-                                .child("なし"),
+                                .child(say!("なし")),
                         );
                     }
                     for (rx, range) in hours.iter().enumerate() {
@@ -1118,13 +1145,13 @@ impl MainView {
             .gap_1p5()
             .when(self.slim(), |d| d.gap_1().flex_wrap())
             .child(self.time_choice(("access-entry-from", slot), key, day, ix, true, from, cx))
-            .child(div().text_sm().child("〜"))
+            .child(div().text_sm().child(say!("〜")))
             .when(to <= from, |d| {
                 d.child(
                     div()
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child("翌日"),
+                        .child(say!("翌日")),
                 )
             })
             .child(self.time_choice(("access-entry-to", slot), key, day, ix, false, to, cx))
@@ -1149,9 +1176,9 @@ impl MainView {
             .outline()
             .small()
             .accessibility_label(if from {
-                "始まりの時刻"
+                say!("始まりの時刻")
             } else {
-                "終わりの時刻"
+                say!("終わりの時刻")
             })
             .pop_menu(move |mut menu, _, _| {
                 menu = menu.max_h(px(320.));
@@ -1182,18 +1209,18 @@ impl MainView {
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(div().text_sm().child("HTTP 接続"))
+                    .child(div().text_sm().child(say!("HTTP 接続")))
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("接続元: この PC（127.0.0.1）のみ"),
+                            .child(say!("接続元: この PC（127.0.0.1）のみ")),
                     ),
             )
             .child(feel::gloss(match running {
                 Some(_) => button("mcp-http-stop")
                     .icon(app_icon("square"))
-                    .label("停止する")
+                    .label(say!("停止する"))
                     .outline()
                     .small()
                     .loading(self.mcp_http_busy)
@@ -1201,7 +1228,7 @@ impl MainView {
                     .on_click(cx.listener(|this, _, _, cx| this.stop_mcp_http(cx))),
                 None => button("mcp-http-start")
                     .icon(app_icon("play"))
-                    .label("起動する")
+                    .label(say!("起動する"))
                     .outline()
                     .small()
                     .loading(self.mcp_http_busy)
@@ -1213,7 +1240,7 @@ impl MainView {
                 .gap_2()
                 .flex_wrap()
                 .child(div().size_2().rounded_full().bg(theme.success))
-                .child(div().text_sm().child("受付中"))
+                .child(div().text_sm().child(say!("受付中")))
                 .child(
                     div()
                         .id("mcp-http-url")
@@ -1225,7 +1252,7 @@ impl MainView {
                 .child(feel::gloss(
                     button("mcp-http-copy")
                         .icon(app_icon("copy"))
-                        .label("URL をコピー")
+                        .label(say!("URL をコピー"))
                         .ghost()
                         .small()
                         .on_click(cx.listener(|this, _, _, cx| this.copy_mcp_url(cx))),
@@ -1238,7 +1265,7 @@ impl MainView {
                         .id("mcp-http-state")
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child("停止中")
+                        .child(say!("停止中"))
                         .test_support(),
                 ),
         };
@@ -1250,7 +1277,7 @@ impl MainView {
                     .min_w_0()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("起動時に自動起動"),
+                    .child(say!("起動時に自動起動")),
             )
             .child(crate::render::on_off(
                 config.autostart,
@@ -1286,9 +1313,9 @@ impl MainView {
                 .text_color(theme.muted_foreground)
                 .child(match running {
                     Some(port) => {
-                        format!("{port}（空きポートを自動で選択）")
+                        say!("{port}（空きポートを自動で選択）", port)
                     }
-                    None => format!("{}（空きポートを自動で選択）", config.port),
+                    None => say!("{port}（空きポートを自動で選択）", port = config.port),
                 })
                 .test_support()
                 .into_any_element(),
@@ -1310,7 +1337,7 @@ impl MainView {
                     .flex_none()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("ポート"),
+                    .child(say!("ポート")),
             )
             .child(modes)
             .child(port_value);
@@ -1431,12 +1458,12 @@ impl MainView {
                             .flex_1()
                             .min_w_0()
                             .text_sm()
-                            .child("発行したキー（表示は今回のみ）"),
+                            .child(say!("発行したキー（表示は今回のみ）")),
                     )
                     .child(feel::gloss(
                         button("access-key-hide")
                             .icon(app_icon("x"))
-                            .label("隠す")
+                            .label(say!("隠す"))
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1479,43 +1506,43 @@ enum Copy {
 impl Copy {
     fn label(self) -> &'static str {
         match self {
-            Copy::Key => "キーをコピー",
-            Copy::Claude => "Claude Code のコマンド",
-            Copy::ClaudeHttp => "Claude Code（HTTP）のコマンド",
-            Copy::Config => "MCP の設定（JSON）",
+            Copy::Key => say!("キーをコピー"),
+            Copy::Claude => say!("Claude Code のコマンド"),
+            Copy::ClaudeHttp => say!("Claude Code（HTTP）のコマンド"),
+            Copy::Config => say!("MCP の設定（JSON）"),
         }
     }
 
     fn tip(self) -> &'static str {
         match self {
-            Copy::Key => "キーをコピー",
-            Copy::Claude => "Claude Code に登録するコマンドをコピー",
-            Copy::ClaudeHttp => "Claude Code に HTTP で登録するコマンドをコピー",
-            Copy::Config => "MCP の設定（JSON）をコピー",
+            Copy::Key => say!("キーをコピー"),
+            Copy::Claude => say!("Claude Code に登録するコマンドをコピー"),
+            Copy::ClaudeHttp => say!("Claude Code に HTTP で登録するコマンドをコピー"),
+            Copy::Config => say!("MCP の設定（JSON）をコピー"),
         }
     }
 
     fn done(self) -> &'static str {
         match self {
-            Copy::Key => "アクセスキーをコピーしました。",
-            Copy::Claude => "Claude Code に登録するコマンドをコピーしました。",
-            Copy::ClaudeHttp => "Claude Code に HTTP で登録するコマンドをコピーしました。",
-            Copy::Config => "MCP の設定をコピーしました。",
+            Copy::Key => say!("アクセスキーをコピーしました。"),
+            Copy::Claude => say!("Claude Code に登録するコマンドをコピーしました。"),
+            Copy::ClaudeHttp => say!("Claude Code に HTTP で登録するコマンドをコピーしました。"),
+            Copy::Config => say!("MCP の設定をコピーしました。"),
         }
     }
 }
 
 pub(crate) fn lock_access_label(on: bool) -> &'static str {
     if on {
-        "アクセスを許可する"
+        say!("アクセスを許可する")
     } else {
-        "アクセスを不可能にする"
+        say!("アクセスを不可能にする")
     }
 }
 
 fn status_badge(key: &AccessKey, theme: &gpui_kit::component::Theme) -> Div {
     let (text, color) = match key.usable_at(access::now_local()) {
-        Ok(()) => ("有効".into(), theme.foreground),
+        Ok(()) => (say!("有効").into(), theme.foreground),
         Err(denied) => (SharedString::from(denied.short()), theme.danger),
     };
     div()

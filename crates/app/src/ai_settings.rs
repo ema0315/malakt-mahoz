@@ -9,6 +9,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::keys::Source;
 use malakt_ai::Provider;
+use malakt_words::say;
 use std::rc::Rc;
 
 use crate::ai::{self, GithubAccount, KeyState, Session, Watch, Whose, WATCH_MINUTES};
@@ -99,7 +100,7 @@ fn delete_button(
 ) -> crate::press::Unpressed {
     button(id)
         .icon(app_icon("trash"))
-        .tooltip("削除")
+        .tooltip(say!("削除"))
         .ghost()
         .xsmall()
         .when(!open, |b| {
@@ -134,13 +135,13 @@ impl AiGroup {
     pub fn label(self) -> &'static str {
         match self {
             AiGroup::Bots => "bot",
-            AiGroup::Model => "モデル",
-            AiGroup::Behavior => "動作",
-            AiGroup::Skills => "スキル",
-            AiGroup::Routines => "ルーティン",
-            AiGroup::Schedules => "定時タスク",
+            AiGroup::Model => say!("モデル"),
+            AiGroup::Behavior => say!("動作"),
+            AiGroup::Skills => say!("スキル"; "all"),
+            AiGroup::Routines => say!("ルーティン"; "all"),
+            AiGroup::Schedules => say!("定時タスク"; "all"),
             AiGroup::Github => "GitHub",
-            AiGroup::Catch => "外部通知",
+            AiGroup::Catch => say!("外部通知"),
         }
     }
 }
@@ -246,100 +247,102 @@ impl AiRow {
     pub fn name(self) -> &'static str {
         match self {
             AiRow::Bots => "bot",
-            AiRow::Service => "サービス",
-            AiRow::Custom => "名前と接続先",
-            AiRow::Server => "サーバー",
-            AiRow::Model => "モデル",
-            AiRow::Effort => "考える深さ",
-            AiRow::AgentShell => "シェル",
-            AiRow::Coordinator => "振り分けのモデル",
-            AiRow::ChatGpt => "ChatGPT アカウント",
-            AiRow::UsageShell => "使用量のシェル",
-            AiRow::Key => "API キー",
-            AiRow::AutoRun => "オート実行",
-            AiRow::Skills => "スキル",
-            AiRow::Routines => "ルーティン",
-            AiRow::Schedules => "定時タスク",
-            AiRow::Arrange => "新しいタスクを整える",
-            AiRow::Track => "コメントから進捗を更新する",
-            AiRow::BrowserLinks => "リンクのブラウザ取得",
-            AiRow::SlackBrowser => "Slack をブラウザで読む",
-            AiRow::Shell => "AI のタブのシェル",
-            AiRow::AcpShell => "ACP のシェル",
-            AiRow::Account => "アカウント",
-            AiRow::Watch => "定期チェック",
-            AiRow::WatchMinutes => "間隔",
-            AiRow::WatchInstruction => "AI への指示",
-            AiRow::CatchOs => "OS の通知",
-            AiRow::CatchBrowser => "アプリ内ブラウザ",
-            AiRow::CatchRules => "ルール",
-            AiRow::CatchRecent => "最近の通知",
+            AiRow::Service => say!("サービス"),
+            AiRow::Custom => say!("名前と接続先"),
+            AiRow::Server => say!("サーバー"),
+            AiRow::Model => say!("モデル"),
+            AiRow::Effort => say!("考える深さ"),
+            AiRow::AgentShell => say!("シェル"),
+            AiRow::Coordinator => say!("振り分けのモデル"),
+            AiRow::ChatGpt => say!("ChatGPT アカウント"),
+            AiRow::UsageShell => say!("使用量のシェル"),
+            AiRow::Key => say!("API キー"),
+            AiRow::AutoRun => say!("オート実行"),
+            AiRow::Skills => say!("スキル"; "all"),
+            AiRow::Routines => say!("ルーティン"; "all"),
+            AiRow::Schedules => say!("定時タスク"; "all"),
+            AiRow::Arrange => say!("新しいタスクを整える"),
+            AiRow::Track => say!("コメントから進捗を更新する"),
+            AiRow::BrowserLinks => say!("リンクのブラウザ取得"),
+            AiRow::SlackBrowser => say!("Slack をブラウザで読む"),
+            AiRow::Shell => say!("AI のタブのシェル"),
+            AiRow::AcpShell => say!("ACP のシェル"),
+            AiRow::Account => say!("アカウント"),
+            AiRow::Watch => say!("定期チェック"),
+            AiRow::WatchMinutes => say!("間隔"),
+            AiRow::WatchInstruction => say!("AI への指示"),
+            AiRow::CatchOs => say!("OS の通知"),
+            AiRow::CatchBrowser => say!("アプリ内ブラウザ"),
+            AiRow::CatchRules => say!("ルール"; "all"),
+            AiRow::CatchRecent => say!("最近の通知"),
         }
     }
 
     pub fn note(self) -> Option<&'static str> {
         Some(match self {
-            AiRow::Coordinator => "考え中に送ったメッセージを、続きか並列かに振り分ける",
-            AiRow::AutoRun => "コマンド実行とタスク削除を確認なしで行う",
-            AiRow::Bots => "名前・インストラクション・アイコン",
-            AiRow::Skills => "AI が従う指示と手順",
-            AiRow::Routines => "決まった時刻に、bot がワークスペースで指示を実行する",
+            AiRow::Coordinator => say!("考え中に送ったメッセージを、続きか並列かに振り分ける"),
+            AiRow::AutoRun => say!("コマンド実行とタスク削除を確認なしで行う"),
+            AiRow::Bots => say!("名前・インストラクション・アイコン"),
+            AiRow::Skills => say!("AI が従う指示と手順"),
+            AiRow::Routines => say!("決まった時刻に、bot がワークスペースで指示を実行する"),
             AiRow::Schedules => {
-                "決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する"
+                say!("決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する")
             }
-            AiRow::Arrange => "タスクを作ると、AI がリンクを読んでタイトルと説明を整える",
-            AiRow::Track => "タスクにコメントを書くと、AI が進捗・状態・期限を更新する",
+            AiRow::Arrange => say!("タスクを作ると、AI がリンクを読んでタイトルと説明を整える"),
+            AiRow::Track => say!("タスクにコメントを書くと、AI が進捗・状態・期限を更新する"),
             AiRow::BrowserLinks => {
-                "gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む"
+                say!("gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む")
             }
             AiRow::SlackBrowser => {
-                "Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む"
+                say!("Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む")
             }
-            AiRow::Shell => "AI のコマンドを動かすシェル",
-            AiRow::AcpShell => "ACP エージェントを起動する標準のシェル",
-            AiRow::UsageShell => "使用量を読む codex を動かすシェル",
-            AiRow::AgentShell => "ACP エージェントを起動するシェル",
-            AiRow::Account => "gh でログインしているアカウント",
+            AiRow::Shell => say!("AI のコマンドを動かすシェル"),
+            AiRow::AcpShell => say!("ACP エージェントを起動する標準のシェル"),
+            AiRow::UsageShell => say!("使用量を読む codex を動かすシェル"),
+            AiRow::AgentShell => say!("ACP エージェントを起動するシェル"),
+            AiRow::Account => say!("gh でログインしているアカウント"),
             AiRow::Watch => {
-                "タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする"
+                say!("タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする")
             }
-            AiRow::CatchOs => "ほかのアプリの通知を受け取る",
-            AiRow::CatchBrowser => "アプリ内ブラウザのページの通知を受け取る",
-            AiRow::CatchRules => "上から順に見て、最初に合ったルールの指示でメイン bot が動く",
+            AiRow::CatchOs => say!("ほかのアプリの通知を受け取る"),
+            AiRow::CatchBrowser => say!("アプリ内ブラウザのページの通知を受け取る"),
+            AiRow::CatchRules => {
+                say!("上から順に見て、最初に合ったルールの指示でメイン bot が動く")
+            }
             _ => return None,
         })
     }
 
     pub fn words(self) -> &'static str {
         match self {
-            AiRow::Bots => "AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと",
+            AiRow::Bots => say!("AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと"),
             AiRow::Service => {
-                "AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換 ACP エージェント Claude Code Codex Copilot goose Qwen pi"
+                say!("AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換 ACP エージェント Claude Code Codex Copilot goose Qwen pi")
             }
-            AiRow::Custom => "AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除",
+            AiRow::Custom => say!("AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除"),
             AiRow::Server => {
-                "AI ローカル Ollama LM Studio llama.cpp vLLM LocalAI Jan URL ポート localhost"
+                say!("AI ローカル Ollama LM Studio llama.cpp vLLM LocalAI Jan URL ポート localhost")
             }
             AiRow::Model => "AI",
-            AiRow::Effort => "AI 考える",
-            AiRow::AgentShell => "AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell",
-            AiRow::ChatGpt => "AI ChatGPT OpenAI サインイン ログイン プラン SSO",
-            AiRow::Key => "AI キー 鍵",
-            AiRow::Shell => "ターミナル シェル",
-            AiRow::AcpShell => "AI ACP エージェント ターミナル シェル WSL PowerShell",
-            AiRow::UsageShell => "AI ChatGPT codex 使用量 ターミナル シェル WSL",
-            AiRow::Account => "gh ログイン",
-            AiRow::BrowserLinks => "AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得",
-            AiRow::SlackBrowser => "AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web",
-            AiRow::Skills => "AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース",
+            AiRow::Effort => say!("AI 考える"),
+            AiRow::AgentShell => say!("AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell"),
+            AiRow::ChatGpt => say!("AI ChatGPT OpenAI サインイン ログイン プラン SSO"),
+            AiRow::Key => say!("AI キー 鍵"),
+            AiRow::Shell => say!("ターミナル シェル"),
+            AiRow::AcpShell => say!("AI ACP エージェント ターミナル シェル WSL PowerShell"),
+            AiRow::UsageShell => say!("AI ChatGPT codex 使用量 ターミナル シェル WSL"),
+            AiRow::Account => say!("gh ログイン"),
+            AiRow::BrowserLinks => say!("AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得"),
+            AiRow::SlackBrowser => say!("AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web"),
+            AiRow::Skills => say!("AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース"),
             AiRow::Routines => {
-                "AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース"
+                say!("AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース")
             }
             AiRow::Schedules => {
-                "定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース"
+                say!("定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース")
             }
             AiRow::CatchOs | AiRow::CatchBrowser | AiRow::CatchRules | AiRow::CatchRecent => {
-                "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化"
+                say!("AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化")
             }
             _ => "AI",
         }
@@ -488,55 +491,56 @@ impl AiSettings {
         let key_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder(if optional { "任意" } else { "" })
+                .placeholder(if optional { say!("任意") } else { "" })
         });
         let local_url = session.read(cx).local_url.clone();
         let local_loaded = local_url.clone();
         let local_input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder("自動で探す");
+            let mut state = InputState::new(window, cx).placeholder(say!("自動で探す"));
             state.set_value(local_url, window, cx);
             state
         });
-        let model_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("検索、またはモデル ID を入力"));
+        let model_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(say!("検索、またはモデル ID を入力"))
+        });
         let service_picker =
             cx.new(|cx| AiPicker::new(session.clone(), "ai-service-row", window, cx));
-        let custom_name = cx.new(|cx| InputState::new(window, cx).placeholder("名前"));
+        let custom_name = cx.new(|cx| InputState::new(window, cx).placeholder(say!("名前")));
         let custom_url =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/v1"));
         let instruction = session.read(cx).watch.instruction.clone();
         let watch_loaded = instruction.clone();
         let watch_input = cx.new(|cx| {
-            let mut state = TextareaState::new(window, cx).placeholder("AI への指示");
+            let mut state = TextareaState::new(window, cx).placeholder(say!("AI への指示"));
             state.set_value(instruction, window, cx);
             state
         });
         let bot_name = cx.new(|cx| InputState::new(window, cx));
         let bot_text = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("例: 敬語で短く答える。タスクの期限には厳しく")
+                .placeholder(say!("例: 敬語で短く答える。タスクの期限には厳しく"))
         });
-        let bot_icon_query = cx.new(|cx| InputState::new(window, cx).placeholder("検索"));
+        let bot_icon_query = cx.new(|cx| InputState::new(window, cx).placeholder(say!("検索")));
         let skill_name = cx.new(|cx| InputState::new(window, cx));
-        let skill_about = cx.new(|cx| InputState::new(window, cx).placeholder("使うとき"));
+        let skill_about = cx.new(|cx| InputState::new(window, cx).placeholder(say!("使うとき")));
         let skill_body = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder("例: PR のタスクは優先度を高にする")
+            TextareaState::new(window, cx).placeholder(say!("例: PR のタスクは優先度を高にする"))
         });
         let routine_name = cx.new(|cx| InputState::new(window, cx));
         let routine_prompt = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
                 .auto_grow(2, 8)
-                .placeholder(
-                    "例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする",
-                )
+                .placeholder(say!(
+                    "例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする"
+                ))
         });
         let schedule_title = cx.new(|cx| InputState::new(window, cx));
         let schedule_ai = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
                 .auto_grow(2, 8)
-                .placeholder("例: 先週完了したタスクから、定例の報告を下書きする")
+                .placeholder(say!("例: 先週完了したタスクから、定例の報告を下書きする"))
         });
         let schedule_inputs = schedules::TemplateInputs::new(window, cx);
         crate::term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
@@ -895,7 +899,7 @@ impl AiSettings {
         let optional = !self.pick.read(cx).provider.needs_key();
         if self.key_optional != optional {
             self.key_optional = optional;
-            let placeholder = if optional { "任意" } else { "" };
+            let placeholder = if optional { say!("任意") } else { "" };
             self.key_input
                 .update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
         }
@@ -1089,7 +1093,7 @@ impl AiSettings {
                 .id("ai-chatgpt-state")
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child("確認中…")
+                .child(say!("確認中…"))
                 .test_support()
                 .into_any_element();
         }
@@ -1098,7 +1102,7 @@ impl AiSettings {
                 .gap_1()
                 .child(
                     button("ai-chatgpt-waiting")
-                        .label("ブラウザでサインイン中")
+                        .label(say!("ブラウザでサインイン中"))
                         .outline()
                         .small()
                         .loading(true)
@@ -1106,9 +1110,11 @@ impl AiSettings {
                         .on_click(|_, _, _| {}),
                 )
                 .child(feel::gloss(
-                    icon_button("ai-chatgpt-cancel", "x", "キャンセル").on_click(cx.listener(
-                        |this, _, _, cx| this.pick.update(cx, |s, cx| s.cancel_chatgpt(cx)),
-                    )),
+                    icon_button("ai-chatgpt-cancel", "x", say!("キャンセル")).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.pick.update(cx, |s, cx| s.cancel_chatgpt(cx))
+                        }),
+                    ),
                 )),
             (
                 chatgpt,
@@ -1130,13 +1136,15 @@ impl AiSettings {
                         )
                         .child(div().text_sm().child(masked.clone()))
                         .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("ChatGPT のプランを使用中")
-                                .build(window, cx)
+                            gpui_kit::component::tooltip::Tooltip::new(say!(
+                                "ChatGPT のプランを使用中"
+                            ))
+                            .build(window, cx)
                         })
                         .test_support(),
                 )
                 .child(feel::gloss(
-                    icon_button("ai-chatgpt-sign-out", "log-out", "サインアウト")
+                    icon_button("ai-chatgpt-sign-out", "log-out", say!("サインアウト"))
                         .disabled(matches!(chatgpt, ai::ChatGptSignIn::SigningOut))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.pick.update(cx, |s, cx| s.sign_out_chatgpt(cx));
@@ -1144,7 +1152,7 @@ impl AiSettings {
                 )),
             _ => row().child(
                 button("ai-chatgpt-sign-in")
-                    .label("ChatGPT で続ける")
+                    .label(say!("ChatGPT で続ける"))
                     .outline()
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1263,15 +1271,15 @@ impl AiSettings {
                                 .flex_1()
                                 .min_w_0()
                                 .text_sm()
-                                .child(format!(
-                                    "「{}」を本当に削除していいですか？",
-                                    provider.label()
+                                .child(say!(
+                                    "「{name}」を本当に削除していいですか？",
+                                    name = provider.label()
                                 ))
                                 .test_support(),
                         )
                         .child(
                             button("ai-custom-keep")
-                                .label("いいえ")
+                                .label(say!("いいえ"))
                                 .ghost()
                                 .small()
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1281,7 +1289,7 @@ impl AiSettings {
                         )
                         .child(
                             button("ai-custom-remove-yes")
-                                .label("はい")
+                                .label(say!("はい"))
                                 .danger()
                                 .small()
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1314,7 +1322,7 @@ impl AiSettings {
                     .child(
                         Input::new(&self.custom_name)
                             .id("ai-custom-name")
-                            .aria_label("名前")
+                            .aria_label(say!("名前"))
                             .small()
                             .w(px(140.))
                             .flex_none(),
@@ -1327,7 +1335,7 @@ impl AiSettings {
                             .flex_1(),
                     )
                     .child(feel::gloss(
-                        icon_button("ai-custom-remove", "trash", "サービスを削除").on_click(
+                        icon_button("ai-custom-remove", "trash", say!("サービスを削除")).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.custom_removing = true;
                                 cx.notify();
@@ -1371,7 +1379,7 @@ impl AiSettings {
                             .child(
                                 Input::new(&self.local_input)
                                     .id("ai-local-url")
-                                    .aria_label("サーバーの URL")
+                                    .aria_label(say!("サーバーの URL"))
                                     .small()
                                     .flex_1(),
                             )
@@ -1385,7 +1393,7 @@ impl AiSettings {
                                     .into_any_element()
                             } else {
                                 feel::gloss(
-                                    icon_button("ai-local-search", "refresh-cw", "探し直す")
+                                    icon_button("ai-local-search", "refresh-cw", say!("探し直す"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.session.update(cx, |s, cx| s.search_local(cx));
                                         })),
@@ -1419,7 +1427,7 @@ impl AiSettings {
                                 && provider.compat().is_some()
                                 && !provider.is_agent()
                             {
-                                SharedString::from("未選択")
+                                SharedString::from(say!("未選択"))
                             } else if model.is_empty() {
                                 session.default_model_label()
                             } else {
@@ -1505,7 +1513,7 @@ impl AiSettings {
                     .then(|| session.coordinator_model());
                 let shown: SharedString = match &set {
                     Some(id) => session.model_label(id),
-                    None => "今のモデル".into(),
+                    None => say!("今のモデル").into(),
                 };
                 let models: Vec<(String, SharedString)> = session
                     .recommended_models()
@@ -1518,8 +1526,8 @@ impl AiSettings {
                     .small()
                     .dropdown_caret(true)
                     .pop_menu(move |mut menu, _, _| {
-                        let choices = std::iter::once((None, SharedString::from("今のモデル")))
-                            .chain(
+                        let choices =
+                            std::iter::once((None, SharedString::from(say!("今のモデル")))).chain(
                                 models
                                     .iter()
                                     .map(|(id, name)| (Some(id.clone()), name.clone())),
@@ -1556,18 +1564,18 @@ impl AiSettings {
                         .id("ai-key-state")
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child("確認中…")
+                        .child(say!("確認中…"))
                         .test_support()
                         .into_any_element();
                 }
                 if let Some((masked, source)) = saved {
                     let (icon, place): (&str, SharedString) = match source {
-                        Source::Keychain => ("key-round", "OS のキーチェーン".into()),
+                        Source::Keychain => ("key-round", say!("OS のキーチェーン").into()),
                         Source::Env | Source::None => (
                             "variable",
-                            format!("環境変数 {}", provider.env_var()).into(),
+                            say!("環境変数 {name}", name = provider.env_var()).into(),
                         ),
-                        Source::ChatGpt => ("circle-user-round", "ChatGPT アカウント".into()),
+                        Source::ChatGpt => ("circle-user-round", say!("ChatGPT アカウント").into()),
                     };
                     return row()
                         .gap_1()
@@ -1585,18 +1593,17 @@ impl AiSettings {
                                 .test_support(),
                         )
                         .child(feel::gloss(
-                            icon_button("ai-key-edit", "pen", "API キーを変更").on_click(
+                            icon_button("ai-key-edit", "pen", say!("API キーを変更")).on_click(
                                 cx.listener(|this, _, window, cx| this.edit_key(window, cx)),
                             ),
                         ))
                         .when(source == Source::Keychain, |d| {
                             d.child(feel::gloss(
-                                icon_button("ai-key-delete", "trash", "API キーを削除").on_click(
-                                    cx.listener(|this, _, _, cx| {
+                                icon_button("ai-key-delete", "trash", say!("API キーを削除"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                         this.pick.update(cx, |s, cx| s.delete_key(cx));
                                         this.keys_changed(cx);
-                                    }),
-                                ),
+                                    })),
                             ))
                         })
                         .into_any_element();
@@ -1633,12 +1640,12 @@ impl AiSettings {
                             .child(
                                 Input::new(&self.key_input)
                                     .id("ai-key-input")
-                                    .aria_label("API キー")
+                                    .aria_label(say!("API キー"))
                                     .small()
                                     .flex_1(),
                             )
                             .child(feel::gloss(
-                                icon_button("ai-key-save", "check", "API キーを保存")
+                                icon_button("ai-key-save", "check", say!("API キーを保存"))
                                     .primary()
                                     .on_click(
                                         cx.listener(|this, _, window, cx| {
@@ -1648,7 +1655,7 @@ impl AiSettings {
                             ))
                             .when(editing, |d| {
                                 d.child(feel::gloss(
-                                    icon_button("ai-key-cancel", "x", "キャンセル").on_click(
+                                    icon_button("ai-key-cancel", "x", say!("キャンセル")).on_click(
                                         cx.listener(|this, _, window, cx| {
                                             this.cancel_key(window, cx)
                                         }),
@@ -1728,7 +1735,7 @@ impl AiSettings {
             AiRow::Account => {
                 let (account, signed_in): (SharedString, bool) = match session.github() {
                     GithubAccount::Login(login) => (format!("@{login}").into(), true),
-                    GithubAccount::Missing => ("gh にログインしていません".into(), false),
+                    GithubAccount::Missing => (say!("gh にログインしていません").into(), false),
                     GithubAccount::Unknown => ("".into(), false),
                 };
                 row()
@@ -1749,11 +1756,10 @@ impl AiSettings {
                             .test_support(),
                     )
                     .child(feel::gloss(
-                        icon_button("ai-github-read", "refresh-cw", "gh から読み直す").on_click(
-                            cx.listener(|this, _, _, cx| {
+                        icon_button("ai-github-read", "refresh-cw", say!("gh から読み直す"))
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.session.update(cx, |s, cx| s.read_github(cx));
-                            }),
-                        ),
+                            })),
                     ))
                     .into_any_element()
             }
@@ -1768,7 +1774,7 @@ impl AiSettings {
                         row()
                             .gap_1()
                             .child(feel::gloss(
-                                icon_button("ai-watch-now", "play", "今すぐチェック")
+                                icon_button("ai-watch-now", "play", say!("今すぐチェック"))
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.session.update(cx, |s, cx| {
@@ -1833,7 +1839,7 @@ impl AiSettings {
                         .test_support(),
                 )
                 .child(feel::gloss(
-                    icon_button("ai-watch-save", "check", "保存")
+                    icon_button("ai-watch-save", "check", say!("保存"))
                         .on_click(cx.listener(|this, _, _, cx| this.set_watch(|_| {}, cx))),
                 ))
                 .into_any_element(),
@@ -1900,7 +1906,12 @@ impl AiSettings {
                 let tip: SharedString = if abilities.is_empty() {
                     m.clone()
                 } else {
-                    format!("{m}（{}）", abilities.join("・")).into()
+                    say!(
+                        "{model}（{list}）",
+                        model = m,
+                        list = abilities.join(say!("・"))
+                    )
+                    .into()
                 };
                 move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
@@ -1966,7 +1977,7 @@ impl AiSettings {
                     .py_2()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("Enter で、入力した ID を使います"),
+                    .child(say!("Enter で、入力した ID を使います")),
             );
         }
         col()
@@ -1984,7 +1995,7 @@ impl AiSettings {
                     .child(
                         Input::new(&self.model_input)
                             .id("ai-model-input")
-                            .aria_label("モデルを検索")
+                            .aria_label(say!("モデルを検索"))
                             .small()
                             .flex_1(),
                     )
@@ -2012,7 +2023,10 @@ impl AiSettings {
     fn shell_choice(&self, cx: &mut Context<Self>) -> Div {
         let terms = crate::term::shared(cx).read(cx);
         let chosen = terms.ai_profile.clone();
-        let standard = format!("標準（{}）", malakt_ai::shell::Shell::standard().name());
+        let standard = say!(
+            "標準（{name}）",
+            name = malakt_ai::shell::Shell::standard().name()
+        );
         let shown = match chosen {
             Some(_) => crate::term::agent_shell_label(chosen.as_deref(), cx),
             None => terms.ai_shell().name(),
@@ -2022,7 +2036,7 @@ impl AiSettings {
             chosen,
             standard,
             shown,
-            "標準に戻す",
+            say!("標準に戻す"),
             Rc::new(|id, cx| {
                 crate::term::shared(cx).update(cx, |terms, cx| terms.set_ai_profile(id, cx))
             }),
@@ -2033,7 +2047,7 @@ impl AiSettings {
     fn acp_shell_choice(&self, cx: &mut Context<Self>) -> Div {
         let terms = crate::term::shared(cx).read(cx);
         let chosen = terms.acp_profile.clone();
-        let standard = format!("標準（{}）", terms.standard_acp_shell().name());
+        let standard = say!("標準（{name}）", name = terms.standard_acp_shell().name());
         let shown = match chosen {
             Some(_) => crate::term::agent_shell_label(chosen.as_deref(), cx),
             None => standard.clone(),
@@ -2043,7 +2057,7 @@ impl AiSettings {
             chosen,
             standard,
             shown,
-            "標準に戻す",
+            say!("標準に戻す"),
             Rc::new(|id, cx| {
                 crate::term::shared(cx).update(cx, |terms, cx| terms.set_acp_profile(id, cx))
             }),
@@ -2068,7 +2082,7 @@ impl AiSettings {
             chosen,
             follow,
             shown,
-            "標準に戻す",
+            say!("標準に戻す"),
             Rc::new(move |id, cx| {
                 let _ = settings.update(cx, |this, cx| this.set_agent_shell(id, cx));
             }),
@@ -2079,7 +2093,7 @@ impl AiSettings {
     fn usage_shell_choice(&self, cx: &mut Context<Self>) -> Div {
         let terms = crate::term::shared(cx).read(cx);
         let chosen = terms.usage_profile.clone();
-        let follow = format!("AI のタブと同じ（{}）", terms.ai_shell().name());
+        let follow = say!("AI のタブと同じ（{name}）", name = terms.ai_shell().name());
         let shown = match chosen {
             Some(_) => crate::term::agent_shell_label(chosen.as_deref(), cx),
             None => follow.clone(),
@@ -2089,7 +2103,7 @@ impl AiSettings {
             chosen,
             follow,
             shown,
-            "AI のタブと同じにする",
+            say!("AI のタブと同じにする"),
             Rc::new(|id, cx| {
                 crate::term::shared(cx).update(cx, |terms, cx| terms.set_usage_profile(id, cx))
             }),
