@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde_json::Value;
 
 use crate::link::github::{Kind, Link};
@@ -143,11 +144,11 @@ fn state_label(kind: &Kind, v: &Value) -> String {
 pub fn read(link: &Link, outputs: &[String]) -> Result<Snapshot, String> {
     let view = outputs
         .first()
-        .ok_or_else(|| "gh の出力がありません".to_owned())?;
+        .ok_or_else(|| say!("gh の出力がありません").to_owned())?;
     let v: Value = serde_json::from_str(view.trim())
-        .map_err(|e| format!("gh の出力を JSON として読めませんでした: {e}"))?;
+        .map_err(|e| say!("gh の出力を JSON として読めませんでした: {e}", e))?;
     if !v.is_object() {
-        return Err("gh の出力が JSON のオブジェクトではありませんでした".into());
+        return Err(say!("gh の出力が JSON のオブジェクトではありませんでした").into());
     }
     let mut events = Vec::new();
     let list = |key: &str| {
@@ -198,10 +199,13 @@ pub fn read(link: &Link, outputs: &[String]) -> Result<Snapshot, String> {
     }
     if let Some(inline) = outputs.get(1) {
         let comments: Value = serde_json::from_str(inline.trim()).map_err(|e| {
-            format!("コードへのコメント（gh api）の出力を JSON として読めませんでした: {e}")
+            say!(
+                "コードへのコメント（gh api）の出力を JSON として読めませんでした: {e}",
+                e
+            )
         })?;
         let comments = comments.as_array().ok_or_else(|| {
-            "コードへのコメント（gh api）の出力が一覧ではありませんでした".to_owned()
+            say!("コードへのコメント（gh api）の出力が一覧ではありませんでした").to_owned()
         })?;
         for c in comments {
             let path = text(c, "path");

@@ -3,6 +3,7 @@ use malakt_core::{
     access::{self, AccessKey, Expiry, HoursMode, IssuedKey, KeyPatch, NEW_KEY_NAME, WEEKDAYS},
     lock, view, Id,
 };
+use malakt_words::{say, tell};
 use serde_json::json;
 
 const MODES: [(&str, HoursMode); 4] = [
@@ -25,13 +26,13 @@ pub fn run(s: &mut Store, command: &str, id: &str, v: &Values) -> Result<Value> 
         let (made, secret) = change(s, command, id, v)?;
         let pair = |id: &str, name: &str| json!({"id":id,"name":name});
         let modes: Vec<Value> = MODES.map(|(id, mode)| pair(id, mode.label())).into();
-        let mut presets = vec![pair("", "期限なし")];
+        let mut presets = vec![pair("", say!("期限なし"; "access"))];
         presets.extend(PRESETS.map(|(id, preset)| pair(id, preset.label())));
         let rows = |keys: Vec<AccessKey>, rule: bool| -> Vec<Value> {
             keys.iter().map(|key| row(key, rule)).collect()
         };
         Ok(json!({
-            "made":made,"secret":secret,"modes":modes,"presets":presets,"weekdays":WEEKDAYS,
+            "made":made,"secret":secret,"modes":modes,"presets":presets,"weekdays":WEEKDAYS.map(tell),
             "keys":rows(s.access_keys()?, false),"rules":rows(s.keyless_rules()?, true)
         }))
     })
@@ -70,7 +71,7 @@ fn change(s: &mut Store, command: &str, id: &str, v: &Values) -> Result<(Id, Opt
             let (_, mode) = MODES
                 .into_iter()
                 .find(|(id, _)| *id == value)
-                .ok_or_else(|| invalid("利用時間を選んでください"))?;
+                .ok_or_else(|| invalid(say!("利用時間を選んでください")))?;
             patch.windows = Some(mode.apply(&windows(s)?));
         }
         "day" => {
@@ -78,11 +79,11 @@ fn change(s: &mut Store, command: &str, id: &str, v: &Values) -> Result<(Id, Opt
         }
         "from" | "to" => {
             let slot = number("slot").unwrap_or_default() as usize;
-            let minutes = number("value").ok_or_else(|| invalid("時刻を選んでください"))?;
+            let minutes = number("value").ok_or_else(|| invalid(say!("時刻を選んでください")))?;
             let next = access::retimed(&windows(s)?, day, slot, command == "from", minutes);
             patch.windows = Some(next);
         }
-        _ => return Err(invalid("操作を選んでください")),
+        _ => return Err(invalid(say!("操作を選んでください"))),
     }
     s.update_access_key(id, &patch)?;
     Ok(Default::default())
@@ -90,12 +91,15 @@ fn change(s: &mut Store, command: &str, id: &str, v: &Values) -> Result<(Id, Opt
 
 fn row(key: &AccessKey, rule: bool) -> Value {
     let (when, used) = (key.when_label(), key.used_label());
-    let ability = format!("{}・{}", key.ability_label(), key.lock_label());
+    let ability = [key.ability_label(), key.lock_label()].join(say!("・"));
     let (title, facts) = if rule {
         (when, vec![ability])
     } else {
-        let kept = format!("{}・{used}", key.masked());
-        (key.name.clone(), vec![format!("{ability}・{when}"), kept])
+        let kept = [key.masked(), used.clone()].join(say!("・"));
+        (
+            key.name.clone(),
+            vec![[ability, when].join(say!("・")), kept],
+        )
     };
     let denied = key.usable_at(access::now_local()).err();
     let moment = |text: &Option<String>| text.as_deref().map(access::moment_label);
@@ -108,9 +112,9 @@ fn row(key: &AccessKey, rule: bool) -> Value {
     });
     json!({
         "id":key.id,"name":key.name,"title":title,"facts":facts,"masked":key.masked(),
-        "issued":format!("発行 {}・{used}", view::format_datetime(key.created_at)),
+        "issued":say!("発行 {date}・{used}", date = view::format_datetime(key.created_at), used),
         "read_only":key.read_only,"while_locked":key.while_locked,
-        "usable":denied.is_none(),"state":denied.map_or("有効", |d| d.short()),
+        "usable":denied.is_none(),"state":denied.map_or(say!("有効"), |d| d.short()),
         "starts":key.starts,"startsText":moment(&key.starts),
         "expires":key.expires,"expiresText":moment(&key.expires),
         "hours":MODES.iter().find(|(_, m)| *m == mode).map(|(id, _)| id),"days":days

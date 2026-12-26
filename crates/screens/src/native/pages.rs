@@ -31,7 +31,7 @@ pub fn open(s: &Store, id: &str, n: Option<&Version>) -> Result<Value> {
     );
     let grounded = String::from_utf8_lossy(&html.body).contains(GROUND);
     Ok(json!({
-        "mark":format!("{host}:{stamp}"),"host":host,"script":page::DATA_SCRIPT,
+        "mark":format!("{host}:{stamp}"),"host":host,"script":page::data_script(),
         "ground":grounded.then_some(GROUND),
         "edit":direct::EDIT_PATH,"toggle":direct::TOGGLE
     }))

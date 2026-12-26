@@ -91,7 +91,11 @@ pub fn clip_tail(text: &str, max: usize) -> String {
         return text.to_owned();
     }
     let tail: String = text.chars().skip(count - max).collect();
-    format!("（長いので先頭の {} 文字を省略）\n{tail}", count - max)
+    malakt_words::say!(
+        "（長いので先頭の {n} 文字を省略）\n{tail}",
+        n = count - max,
+        tail
+    )
 }
 
 pub fn fault(headline: &str, detail: impl std::fmt::Display) -> String {

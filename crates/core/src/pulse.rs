@@ -3,7 +3,7 @@ use crate::notice::{AlertBasis, Sweep};
 use crate::repeat::AiJob;
 use crate::routine::{Next, Routine};
 use crate::{Changes, Error, Id, Result, Store};
-use malakt_words::{mark, say, tell};
+use malakt_words::{lang, mark, say, tell, Lang};
 
 pub const EXPIRE_EVERY: i64 = 60 * 60;
 
@@ -14,6 +14,19 @@ pub const CHECK_IN_TITLE: &str = mark!("毎日の声かけ");
 pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と明日が期限のタスク、期限を過ぎたタスク、\
 進んでいないタスクをツールで読み、ユーザーに今日伝えたいことを 3 文までで書いてください。\
 タスクは変えず、したほうがよいことは「〜しましょうか」と提案してください。ユーザーが答えたら、この会話で実行します。";
+
+const IN_ENGLISH: &str = "返事は英語で書いてください。";
+
+pub fn in_shown_language(message: String) -> String {
+    match lang() {
+        Lang::Ja => message,
+        Lang::En => format!("{}\n\n{IN_ENGLISH}", message.trim_end()),
+    }
+}
+
+pub fn check_in_message() -> String {
+    in_shown_language(CHECK_IN_PROMPT.to_owned())
+}
 
 pub const REPEAT_PLACE: &str = "定期実行（ユーザーは画面を見ていないことがあります）";
 
@@ -39,13 +52,13 @@ impl Routine {
     }
 
     pub fn message(&self, commands: bool) -> String {
-        format!(
+        in_shown_language(format!(
             "ルーティン「{}」の時間です（アプリが時刻どおりに始めました）。ユーザーは見ていないので、\
              質問せずに最後まで実行してください。{}終わったら、したことを 3 文までで書いてください。\n\n{}",
             self.name,
             alone(commands),
             self.prompt
-        )
+        ))
     }
 
     pub fn place(&self, store: &Store) -> Result<String> {
@@ -72,7 +85,7 @@ pub fn routine_notice(bot: &str, name: &str, failed: bool) -> String {
 
 impl AiJob {
     pub fn message(&self, commands: bool) -> String {
-        format!(
+        in_shown_language(format!(
             "（アプリの定期実行からの自動のメッセージです）\n\
              繰り返しのタスク「{title}」（id: {id}）の新しい回を、アプリが作りました。\
              次の指示を実行して、結果を add_comment でこのタスクにコメントしてください。\
@@ -83,7 +96,7 @@ impl AiJob {
             id = self.task_id,
             alone = alone(commands),
             prompt = self.prompt,
-        )
+        ))
     }
 }
 
@@ -104,7 +117,7 @@ impl Begun {
     pub fn message(&self, commands: bool) -> String {
         match &self.routine {
             Some(routine) => routine.message(commands),
-            None => CHECK_IN_PROMPT.to_owned(),
+            None => check_in_message(),
         }
     }
 
@@ -457,6 +470,24 @@ mod tests {
         let left = s.begin_job(now, |_, _, _| true).unwrap().unwrap();
         assert_eq!(left.bot.id, far.id);
         assert_eq!(s.begin_job(now, |_, _, _| true).unwrap(), None);
+    }
+
+    #[test]
+    fn a_message_no_one_wrote_asks_for_the_shown_language() {
+        let shown = |lang| malakt_words::within(lang, check_in_message);
+        assert_eq!(shown(Lang::Ja), CHECK_IN_PROMPT);
+        assert_eq!(
+            shown(Lang::En),
+            format!("{CHECK_IN_PROMPT}\n\n{IN_ENGLISH}")
+        );
+        let job = AiJob {
+            task_id: "x6r82k".into(),
+            title: "w4n9zt".into(),
+            prompt: "名前はまだ無い。".into(),
+            failed: false,
+        };
+        let told = malakt_words::within(Lang::En, || job.message(false));
+        assert!(told.ends_with(&format!("指示: 名前はまだ無い。\n\n{IN_ENGLISH}")));
     }
 
     #[test]

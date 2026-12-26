@@ -17,7 +17,7 @@ use malakt_ai::{
 };
 use malakt_core::{
     lock, now_ms,
-    pulse::{check_in_notice, Pulse, CHECK_IN_PROMPT, CHECK_IN_TITLE, REPEAT_PLACE},
+    pulse::{check_in_message, check_in_notice, Pulse, CHECK_IN_TITLE, REPEAT_PLACE},
     routine::Next,
     timing::{PrJob, PrTimes},
     view,
@@ -258,7 +258,7 @@ fn check_in(s: &mut Store, bot: &str, v: &mut Values, reach: &dyn Reach) -> Resu
     draft["shown"] = json!(CHECK_IN_TITLE);
     v.insert("pc".into(), String::new());
     v.insert(answer::READS.into(), "true".into());
-    answer::alone(s, draft, v, CHECK_IN_PROMPT.into(), None, reach)
+    answer::alone(s, draft, v, check_in_message(), None, reach)
 }
 
 struct Whichever<'a> {
@@ -371,10 +371,13 @@ impl Drop for Checking {
 }
 
 pub(super) fn check_now(s: &Store, v: &Values) -> Result<Value> {
-    ensure!(crate::native::watch(s)?.enabled, watched::OFF);
+    ensure!(
+        crate::native::watch(s)?.enabled,
+        malakt_words::tell(watched::OFF)
+    );
     ensure!(gh::connected(s, v)?, gh::APART);
     let path = s.path().context("プロファイルを開いてください")?.to_owned();
-    let checking = Checking::begin().context(watched::BUSY)?;
+    let checking = Checking::begin().context(malakt_words::tell(watched::BUSY))?;
     let v = alone_values(v);
     std::thread::spawn(move || {
         let _checking = checking;
@@ -525,6 +528,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
 mod tests {
     use super::super::line::played;
     use super::*;
+    use malakt_core::pulse::CHECK_IN_PROMPT;
 
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
