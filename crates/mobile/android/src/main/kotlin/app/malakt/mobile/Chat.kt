@@ -472,6 +472,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
     val scroll = rememberLazyListState()
     val spot = remember { Perch(m, scroll) }
     val key = listOf(talk.id, talk.working, rows.size + extra, talk.steps.size, talk.reacted.size + (rows.lastOrNull()?.rows("reactions")?.size ?: 0))
+    if (rows.size + extra > 0) SideEffect { spot.stand(talk.id, talk.running, rows.size + extra) }
     LaunchedEffect(key) { if (rows.size + extra > 0) spot.follow(talk.id, talk.running, talk.working, talk.later.size) else spot.leave() }
     LaunchedEffect(spot) { spot.watch() }
     LaunchedEffect(spot) { spot.pin() }
