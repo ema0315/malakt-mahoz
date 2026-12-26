@@ -4,8 +4,9 @@ cd "$(dirname "$0")/../../.."
 : "${ANDROID_HOME:?}" "${ANDROID_NDK_HOME:?}"
 host=$(uname -s | tr '[:upper:]' '[:lower:]')
 bin=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$host-x86_64/bin
-case "${1:-device}" in
-    device) rust=aarch64-linux-android; abi=arm64-v8a; go=arm64; features=; profile=phone; made=phone ;;
+kind=${1:-device}
+case "$kind" in
+    device | release) rust=aarch64-linux-android; abi=arm64-v8a; go=arm64; features=; profile=phone; made=phone ;;
     emulator) rust=x86_64-linux-android; abi=x86_64; go=amd64; features=stage; profile=dev; made=debug ;;
     *) exit 2 ;;
 esac
@@ -22,7 +23,13 @@ cp "target/gh/$abi.so" "$out/jniLibs/$abi/libgh.so"
 cp crates/app/assets/icon/icon.png "$out/res/drawable/"
 cargo run --locked -p malakt-home-icons -- android "$out"
 "$bin/llvm-strip" -o "$out/jniLibs/$abi/libmalakt_mobile.so" "target/$rust/$made/libmalakt_mobile.so"
-gradle -p crates/mobile/android -Pabi="$abi" -PappVersion="$(sh scripts/version.sh current)" assembleDebug
+version=$(sh scripts/version.sh current)
+if [ "$kind" = release ]; then
+    gradle -p crates/mobile/android -Pabi="$abi" -PappVersion="$version" assembleRelease
+    cp "$out/build/outputs/apk/release/Malakt-release-unsigned.apk" target/malakt-unsigned.apk
+    exit
+fi
+gradle -p crates/mobile/android -Pabi="$abi" -PappVersion="$version" assembleDebug
 cp "$out/build/outputs/apk/debug/Malakt-debug.apk" "target/malakt-$abi-debug.apk"
 "${BUILD_TOOLS:-$ANDROID_HOME/build-tools/37.0.0}/apksigner" verify --verbose "target/malakt-$abi-debug.apk"
 if [ "$abi" = arm64-v8a ]; then

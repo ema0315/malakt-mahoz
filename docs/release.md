@@ -41,9 +41,12 @@ CI・Mobile・iPhone のどれかが main で通ると `.github/workflows/releas
 | `malakt-mahoz-v<番号>-macos-aarch64.tar.gz` | macOS |
 | `malakt-mahoz-v<番号>-windows-x86_64.zip` | Windows |
 | `malakt-mahoz-v<番号>-ios-arm64.ipa` | iPhone。未署名なので、入れる前に署名します |
+| `malakt-mahoz-v<番号>-android-arm64.apk` | Android 17 以降。リリース用の鍵で署名済みです |
 | `minimum-os` | macOS のバージョンと Linux の glibc の下限。`packaging/minimum-os` の写しです |
 | `SHA256SUMS` | 全部のファイルのハッシュ |
 
 IPA は、main の iPhone の CI が作った未署名のビルドに `scripts/ipa.sh` でリリースの番号を入れて作ります。そのビルドの保存期間が切れていれば、GitHub の `xcode-27` のランナーでビルドします。IPA を作れなかったときは、ログにエラーを出して IPA なしで公開します。
+
+APK は `crates/mobile/android/build.sh release` でビルドし、`scripts/apk.sh` で署名します。鍵は GitHub Actions のシークレットから読みます。`ANDROID_KEY` は PKCS12 を base64 にした値、`ANDROID_KEY_PASSWORD` はそのパスワードです。鍵が変わると、入れてあるアプリを上書き更新できません。シークレットがないときと APK を作れなかったときは、ログにエラーを出して APK なしで公開します。
 
 Linux 版は Ubuntu 24.04 でビルドします。glibc 2.39 以降で動きます。
