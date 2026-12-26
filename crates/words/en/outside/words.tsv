@@ -168,6 +168,7 @@ call_tool を呼べません	Can't call call_tool
 プラグインが {code} を返しました	The plugin returned {code}
 結果を文字として読めません: {e}	Can't read the result as text: {e}
 有効にしたあとでファイルが変わりました。もう一度有効にするまで動きません	The files changed after it was enabled. It won't run until you enable it again
+警告を出したあとで、プラグインが変わりました。もう一度取得してください	The plugin changed after the warning appeared. Fetch it again
 同じ ID のプラグインが登録されています	A plugin with the same ID is already registered
 プラグインのフォルダーを追加してください	Add a plugin folder
 プラグインが見つかりません	Plugin not found

@@ -282,7 +282,7 @@ fn painted(manifest: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
-fn read_one(dir: &Path) -> Result<Whole, String> {
+pub(crate) fn read_one(dir: &Path) -> Result<Whole, String> {
     read_with(&|name, budget| {
         let path = dir.join(name);
         let unread = |e: std::io::Error| say!("{name} を読めませんでした: {e}", name, e);

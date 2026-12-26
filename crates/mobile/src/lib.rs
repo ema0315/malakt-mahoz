@@ -469,7 +469,7 @@ mod tests {
         let speak: Speak = serde_json::from_str(r#"{"speak":"en-US"}"#).unwrap();
         let said = speak.run(false);
         assert_eq!(said["lang"], "ja");
-        assert_eq!(said["languages"], json!([]));
+        assert_eq!(said["languages"], Value::Null);
     }
 
     #[test]

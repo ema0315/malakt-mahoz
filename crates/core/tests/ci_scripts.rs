@@ -64,6 +64,8 @@ impl Release {
   *workflows/ci.yml/runs*) echo "$CI" ;;
   *workflows/mobile.yml/runs*) echo "$MOBILE" ;;
   *workflows/ios.yml/runs*) echo "$IOS" ;;
+  *runs/27/artifacts*) echo 17 ;;
+  *runs/*/artifacts*) ;;
   *issues*labels=機能*) echo "$FEATURES" ;;
   *) exit 1 ;;
 esac"#,
@@ -219,6 +221,11 @@ fn the_phone_app_is_released_as_an_ipa_that_can_be_signed_later() {
     let app = place.path().join("Malakt.app");
     std::fs::create_dir(&app).unwrap();
     std::fs::write(app.join("Malakt"), "k3vd").unwrap();
+    std::fs::write(
+        app.join("Info.plist"),
+        "<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.4.20261208</string>\n\t<key>CFBundleVersion</key>\n\t<string>20261208</string>\n\t<key>k3vd</key>\n\t<string>w8pz</string>\n</dict>\n",
+    )
+    .unwrap();
     std::fs::set_permissions(app.join("Malakt"), PermissionsExt::from_mode(0o755)).unwrap();
     let packed = clean("sh")
         .arg(script("ipa.sh"))
@@ -246,6 +253,10 @@ fn the_phone_app_is_released_as_an_ipa_that_can_be_signed_later() {
         std::fs::metadata(&binary).unwrap().permissions().mode() & 0o777,
         0o755
     );
+    assert_eq!(
+        std::fs::read_to_string(place.path().join("Payload/Malakt.app/Info.plist")).unwrap(),
+        "<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.4.20261209</string>\n\t<key>CFBundleVersion</key>\n\t<string>20261209</string>\n\t<key>k3vd</key>\n\t<string>w8pz</string>\n</dict>\n"
+    );
 }
 
 #[test]
@@ -254,6 +265,10 @@ fn a_release_waits_for_the_phone_app_and_goes_out_without_it_when_it_fails() {
     let (_, job) = workflow.split_once("\n  iphone:\n").unwrap();
     let (job, publish) = job.split_once("\n  publish:\n").unwrap();
     assert!(job.contains("      MALAKT_VERSION: ${{ needs.check.outputs.version }}\n"));
+    assert!(job.contains(
+        "    runs-on: ${{ needs.check.outputs.phone && 'ubuntu-latest' || 'xcode-27' }}\n"
+    ));
+    assert!(job.contains("          run-id: ${{ needs.check.outputs.phone }}\n"));
     assert!(job.contains("scripts/ipa.sh"));
     assert!(publish.contains(
         "    needs: [check, build, iphone]\n    if: ${{ !cancelled() && needs.build.result == 'success' }}\n"
@@ -287,6 +302,28 @@ fn main_is_released_when_every_ci_passed() {
         decided_after_every_ci_passed("on", None),
         "version=1.0.20261201\nrelease=true\n"
     );
+}
+
+#[test]
+fn a_release_uses_the_phone_app_that_ci_built_while_it_is_kept() {
+    let (release, phone) = tested_on_phones();
+    let head = format!("success {}", release.commit("crates/app/w8pz", "w8pz"));
+    assert_eq!(
+        release.decide("on", [&head, &phone, &format!("{phone} 27")]),
+        "version=1.0.20261201\nphone=27\nrelease=true\n"
+    );
+    assert_eq!(
+        release.decide("on", [&head, &phone, &format!("{phone} 28")]),
+        "version=1.0.20261201\nrelease=true\n"
+    );
+}
+
+#[test]
+fn a_phone_app_built_in_english_is_not_released() {
+    let workflow = checked_out(script("../.github/workflows/ios.yml"));
+    assert!(workflow.contains(
+        "          name: ${{ inputs.english && 'ios-arm64-english' || 'ios-arm64-unsigned' }}\n"
+    ));
 }
 
 #[test]

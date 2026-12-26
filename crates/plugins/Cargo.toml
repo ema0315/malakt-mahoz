@@ -7,8 +7,9 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["compiled"]
+default = ["compiled", "net"]
 compiled = ["dep:extism", "dep:wasmtime"]
+net = ["dep:ureq", "malakt-ai/reach"]
 
 [dependencies]
 base64 = "0.22"
@@ -23,6 +24,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
+ureq = { version = "3", optional = true }
 wasmi = { version = "0.46", default-features = false, features = ["std"] }
 wasmi_wasi = "0.46"
 

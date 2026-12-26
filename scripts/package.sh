@@ -43,8 +43,10 @@ case "$name" in
     ;;
   windows-*)
     cp "$binary" "$out/malakt-mahoz.exe"
-    cp "$terminal" "$out/malakt.exe"
     printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$(readlink -f "$0")")/malakt.exe" "$@"' > "$out/malakt"
+    cp "$terminal" "$out/malakt.exe"
+    cmp "$terminal" "$out/malakt.exe"
+    [ "$(ls "$out" | grep -cx -e malakt -e malakt.exe)" = 2 ]
     (cd "$root/dist" && 7z a "$dir.zip" "$dir" >/dev/null)
     ;;
   *)

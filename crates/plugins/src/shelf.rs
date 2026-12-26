@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::discover::{
-    default_dir, discover, folders, Discovery, Folder, Found, Source, ENV_DIRS, ORIGIN,
+    default_dir, discover, folders, read_one, Discovery, Folder, Found, Source, ENV_DIRS, ORIGIN,
 };
-use crate::fetch::{safe_name, Fetched};
+use crate::fetch::{safe_name, Fetched, Origin};
 use crate::manifest::{self, tool_name, Permission, Place};
 
 pub const SETTING_APPROVED: &str = "plugins.approved";
@@ -19,6 +19,8 @@ pub const CHANGED: &str =
     mark!("有効にしたあとでファイルが変わりました。もう一度有効にするまで動きません");
 pub const REWRITTEN: &str =
     mark!("保存したあとでファイルが書き換えられています。更新すると取得し直します");
+pub const MOVED_ON: &str =
+    mark!("警告を出したあとで、プラグインが変わりました。もう一度取得してください");
 pub const SAME_ID: &str = mark!("同じ ID のプラグインが登録されています");
 
 const NO_FOLDER: &str = mark!("プラグインのフォルダーを追加してください");
@@ -83,7 +85,10 @@ pub enum ShelfChange {
         id: String,
         files: Vec<(String, Vec<u8>)>,
     },
-    Keep(Box<Fetched>),
+    Keep {
+        fetched: Box<Fetched>,
+        over: Option<String>,
+    },
     AddFolder {
         path: PathBuf,
     },
@@ -425,7 +430,11 @@ fn take_away(found: &Found) -> Result<(), String> {
         return Err(say!("同梱のプラグインは削除できません").into());
     }
     let mut files: Vec<PathBuf> = found.files.iter().map(|f| found.dir.join(f)).collect();
-    if found.origin.is_some() {
+    if let Some(origin) = &found.origin {
+        let left = origin.left.iter().filter(|name| safe_name(name).is_ok());
+        let left = left.map(|name| found.dir.join(name));
+        let left = left.filter(|at| at.symlink_metadata().is_ok() && !files.contains(at));
+        files.extend(left.collect::<Vec<_>>());
         files.push(found.dir.join(ORIGIN));
     }
     remove_files(&found.dir, files)
@@ -463,15 +472,43 @@ pub fn renewed<'a>(plugins: &'a Plugins, fetched: &Fetched) -> Result<Option<&'a
     }
 }
 
-fn keep(plugins: &Plugins, fetched: &Fetched) -> Result<(), String> {
+pub fn over(plugins: &Plugins, asked: &str, fetched: &Fetched) -> Result<Option<String>, String> {
+    let id = &fetched.manifest.id;
+    if !asked.is_empty() && id != asked {
+        return Err(say!("取得したプラグインの ID が違います: {id}", id));
+    }
+    Ok(renewed(plugins, fetched)?.map(|old| old.hash.clone()))
+}
+
+fn keep(plugins: &Plugins, fetched: &Fetched, over: Option<&str>) -> Result<(), String> {
     let id = &fetched.manifest.id;
     safe_name(id)?;
+    for (name, _) in &fetched.files {
+        safe_name(name)?;
+    }
     let old = renewed(plugins, fetched)?;
+    let now = old.map(|found| read_one(&found.dir)).transpose()?;
+    if now.map(|now| now.hash).as_deref() != over {
+        return Err(malakt_words::tell(MOVED_ON).into());
+    }
     let dir = match old {
         Some(found) => found.dir.clone(),
         None => vacant(plugins, id)?,
     };
-    let origin = serde_json::to_vec_pretty(&fetched.origin).map_err(|e| e.to_string())?;
+    let mut left: Vec<String> = Vec::new();
+    for name in old.into_iter().flat_map(|found| {
+        let earlier = found.origin.iter().flat_map(|origin| &origin.left);
+        found.files.iter().chain(earlier)
+    }) {
+        if !left.contains(name) && !fetched.files.iter().any(|(new, _)| new == name) {
+            left.push(name.clone());
+        }
+    }
+    let origin = Origin {
+        left,
+        ..fetched.origin.clone()
+    };
+    let origin = serde_json::to_vec_pretty(&origin).map_err(|e| e.to_string())?;
     let origin = (ORIGIN.to_owned(), origin);
     let unwritten = |e: std::io::Error| {
         say!(
@@ -482,7 +519,6 @@ fn keep(plugins: &Plugins, fetched: &Fetched) -> Result<(), String> {
     };
     let mut staged = Vec::new();
     for (name, data) in fetched.files.iter().chain([&origin]) {
-        safe_name(name).or_else(|e| if name == ORIGIN { Ok(()) } else { Err(e) })?;
         let to = dir.join(name);
         let mut parent = dir.clone();
         std::fs::create_dir_all(&parent).map_err(unwritten)?;
@@ -503,9 +539,7 @@ fn keep(plugins: &Plugins, fetched: &Fetched) -> Result<(), String> {
     for (from, to) in staged {
         std::fs::rename(from, to).map_err(unwritten)?;
     }
-    let left = old.into_iter().flat_map(|found| &found.files);
-    let left = left.filter(|name| !fetched.files.iter().any(|(new, _)| new == *name));
-    remove_files(&dir, left.map(|name| dir.join(name)).collect())
+    Ok(())
 }
 
 pub fn change(store: &mut Store, plugins: &Plugins, change: ShelfChange) -> Result<(), String> {
@@ -537,8 +571,8 @@ pub fn change(store: &mut Store, plugins: &Plugins, change: ShelfChange) -> Resu
                 .and_then(|()| save_approved(store, &approved))
         }
         ShelfChange::Add { id, files } => return place(plugins, &id, &files),
-        ShelfChange::Keep(fetched) => {
-            keep(plugins, &fetched)?;
+        ShelfChange::Keep { fetched, over } => {
+            keep(plugins, &fetched, over.as_deref())?;
             let id = &fetched.manifest.id;
             let on = plugins.plugin(id).map(|p| plugins.state(p)) == Some(State::On);
             if !on {
@@ -654,6 +688,40 @@ type = "object"
         crate::fetch(&send, url, "").unwrap()
     }
 
+    fn kept(now: &Plugins, fetched: Fetched) -> ShelfChange {
+        let old = now.plugin(&fetched.manifest.id);
+        ShelfChange::Keep {
+            over: old.map(|found| found.hash.clone()),
+            fetched: Box::new(fetched),
+        }
+    }
+
+    #[test]
+    fn a_plugin_changed_after_the_warning_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        let at = |version: &str| {
+            let body = format!("{WASM}{TOML}").replace("version = \"1\"", version);
+            fetched("https://q7xk2mvp.example/w5c8hz.toml", &body)
+        };
+        let now = shelf(&store, dir.path());
+        let new = kept(&now, at("version = \"1\""));
+        change(&mut store, &now, kept(&now, at("version = \"1\""))).unwrap();
+        let warned = shelf(&store, dir.path());
+        assert_eq!(change(&mut store, &warned, new).unwrap_err(), MOVED_ON);
+        change(&mut store, &warned, kept(&warned, at("version = \"3\""))).unwrap();
+        let second = || kept(&warned, at("version = \"2\""));
+        assert_eq!(change(&mut store, &warned, second()).unwrap_err(), MOVED_ON);
+        let now = shelf(&store, dir.path());
+        assert_eq!(change(&mut store, &now, second()).unwrap_err(), MOVED_ON);
+        let found = now.plugin("q7xk2mvp").unwrap();
+        assert_eq!(found.manifest.version, "3");
+        let hash = found.hash.clone();
+        change(&mut store, &now, ShelfChange::Remove { hash }).unwrap();
+        let now = shelf(&store, dir.path());
+        assert_eq!(change(&mut store, &now, second()).unwrap_err(), MOVED_ON);
+    }
+
     #[test]
     fn a_plugin_from_the_net_is_kept_off_and_renewed_only_from_the_same_place() {
         let dir = tempfile::tempdir().unwrap();
@@ -661,7 +729,7 @@ type = "object"
         let url = "https://q7xk2mvp.example/w5c8hz.toml";
         let keep = |store: &mut Store, fetched: Fetched| {
             let now = shelf(store, dir.path());
-            change(store, &now, ShelfChange::Keep(Box::new(fetched)))
+            change(store, &now, kept(&now, fetched))
         };
         let first = format!("{WASM}{TOML}");
         keep(&mut store, fetched(url, &first)).unwrap();
@@ -679,6 +747,9 @@ type = "object"
         let hash = found.hash.clone();
         change(&mut store, &now, ShelfChange::Enable { hash: hash.clone() }).unwrap();
         assert_eq!(found.code(&hash).unwrap(), b"\0asm");
+        let same = fetched(url, &first);
+        assert_eq!(over(&now, "q7xk2mvp", &same), Ok(Some(hash.clone())));
+        assert!(over(&now, "k3vn8rtc", &same).is_err());
         let next = first
             .replace("version = \"1\"", "version = \"2\"")
             .replace("[\"read\"]", "[\"read\", \"write\"]");
@@ -701,12 +772,10 @@ type = "object"
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::open_in_memory().unwrap();
         let body = format!("{WASM}{TOML}");
-        let keep = || {
-            let fetched = fetched("https://q7xk2mvp.example/w5c8hz.toml", &body);
-            ShelfChange::Keep(Box::new(fetched))
-        };
+        let keep =
+            |now: &Plugins| kept(now, fetched("https://q7xk2mvp.example/w5c8hz.toml", &body));
         let now = shelf(&store, dir.path());
-        change(&mut store, &now, keep()).unwrap();
+        change(&mut store, &now, keep(&now)).unwrap();
         let file = dir.path().join("plugins/q7xk2mvp").join(manifest::FILE);
         std::fs::write(&file, body.replace("AGFzbQ==", "AGFzbTI=")).unwrap();
         let now = shelf(&store, dir.path());
@@ -715,13 +784,13 @@ type = "object"
         let hash = found.hash.clone();
         let refused = change(&mut store, &now, ShelfChange::Enable { hash });
         assert_eq!(refused.unwrap_err(), REWRITTEN);
-        change(&mut store, &now, keep()).unwrap();
+        change(&mut store, &now, keep(&now)).unwrap();
         let now = shelf(&store, dir.path());
         assert_eq!(now.state(now.plugin("q7xk2mvp").unwrap()), State::Off);
     }
 
     #[test]
-    fn files_in_folders_are_kept_inside_the_plugin_and_replaced_together() {
+    fn files_an_update_no_longer_uses_stay_until_the_plugin_is_removed() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::open_in_memory().unwrap();
         let url = "https://q7xk2mvp.example/w5c8hz.toml";
@@ -733,17 +802,22 @@ type = "object"
             ("n4/k9.wasm".to_owned(), b"\0asm".to_vec()),
         ];
         let now = shelf(&store, dir.path());
-        change(&mut store, &now, ShelfChange::Keep(Box::new(first.clone()))).unwrap();
+        change(&mut store, &now, kept(&now, first.clone())).unwrap();
         let now = shelf(&store, dir.path());
         let found = now.plugin("q7xk2mvp").unwrap();
         assert!(!found.rewritten() && found.dir.join("n4/k9.wasm").is_file());
         let one = fetched(url, &format!("{WASM}{TOML}"));
-        change(&mut store, &now, ShelfChange::Keep(Box::new(one))).unwrap();
-        assert!(!found.dir.join("n4").exists());
+        change(&mut store, &now, kept(&now, one.clone())).unwrap();
+        let now = shelf(&store, dir.path());
+        change(&mut store, &now, kept(&now, one)).unwrap();
+        assert!(found.dir.join("n4/k9.wasm").is_file());
         first.files[1].0 = "../k9.wasm".to_owned();
         let now = shelf(&store, dir.path());
-        assert!(change(&mut store, &now, ShelfChange::Keep(Box::new(first))).is_err());
+        assert!(change(&mut store, &now, kept(&now, first)).is_err());
         assert!(!dir.path().join("plugins/k9.wasm").exists());
+        let hash = now.plugin("q7xk2mvp").unwrap().hash.clone();
+        change(&mut store, &now, ShelfChange::Remove { hash }).unwrap();
+        assert!(!found.dir.exists());
     }
 
     #[test]
