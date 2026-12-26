@@ -688,14 +688,14 @@ struct Run: View {
                     .wide()
                     if small { Icon(open ? "chevron-down" : "chevron-right", size: s(3.5), tint: C.mutedText) } else { Quiet(row.text("time"), lines: 1).layoutPriority(1) }
                 }
-                .tap("run:\(id)") { open.toggle() }
+                .tap("run:\(id)") { withAnimation(quint(0.2)) { open.toggle() } }
                 if failed { Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: tr("もう一度実行"), tag: "run-again:\(id)") { m.again(id) } }
                 if !row.text("task").isEmpty { Btn(icon: "list-todo", fill: .ghost, size: .xs, tip: tr("タスクを開く"), tag: "run-task:\(id)") { m.window.task = row.text("task") } }
                 if small { Btn(icon: "x", fill: .ghost, size: .xs, tip: tr("表示を消す"), tag: "run-close:\(id)") { m.forgive(id) } }
             }
             .padding(.horizontal, s(2)).padding(.vertical, s(1))
             .frame(minHeight: small ? s(7) : s(10))
-            if open { lines }
+            Unfold(open) { lines }
         }
     }
 
@@ -1213,8 +1213,8 @@ private struct Tools: View {
                 if !row.text("time").isEmpty { Txt(row.text("time"), size: Size.XS, color: C.mutedText, mono: true, lines: 1) }
             }
             .padding(.horizontal, s(2)).padding(.vertical, s(1))
-            .press("tools:\(at)") { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } }
-            if open { inside(rows) }
+            .press("tools:\(at)") { withAnimation(quint(0.2)) { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } } }
+            Unfold(open) { inside(rows) }
         }
         .pane(Round.menu)
         .ink(nil)

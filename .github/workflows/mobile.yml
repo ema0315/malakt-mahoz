@@ -114,6 +114,7 @@ jobs:
             adb shell am force-stop com.android.launcher3
             sh crates/mobile/android/test.sh ${{ matrix.part }}
             grep '^Took ' android-test.log | tr -d '\r' | sort -k2,2nr | awk '$2 >= 3 { print; n++ } END { print n + 0 " of " NR " took 3 seconds or more" }'
+            tr -d '\r' < android-test.log | grep '^Hitch ' | sort -k2,2nr | awk '{ name = $0; sub(/^[^ ]+ [0-9]+ ms /, "", name); sub(/ \| [0-9]+ stops$/, "", name) } !seen[name]++' | head -80 || true
             sh crates/mobile/android/pictures.sh
             grep '^Stuck ' android-test.log || true
             ! grep -Eq '^Error in |^Stuck |Process crashed' android-test.log

@@ -176,12 +176,12 @@ open class ControlTest(private val slice: Slice) : Screens() {
         if (found.fetchSemanticsNodes().isEmpty()) return false
         val node = found.onLast()
         if (runCatching { node.assertIsDisplayed() }.isFailure) runCatching { node.performScrollTo() }
-        node.performSemanticsAction(SemanticsActions.OnClick)
-        ready()
+        metered("tap $handle") {
+            node.performSemanticsAction(SemanticsActions.OnClick)
+            ready()
+        }
         return true
     }
-
-    private fun sort(handle: String) = handle.replace(Regex("[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f-]{36}|\\d+"), "#")
 
     private data class Spot(val layers: List<Layer>, val place: Place, val task: String, val menu: Boolean)
 

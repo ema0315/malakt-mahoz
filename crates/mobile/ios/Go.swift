@@ -8,6 +8,8 @@ struct Reading<Content: View>: View {
     private let kept: Binding<Record?>
     private let content: (Record) -> Content
     @State private var shown: Record?
+    @State private var waits = false
+    @Environment(\.arrival) private var arrival
 
     init(_ m: Mobile, _ ask: Record, left: @escaping () async -> Bool = { false }, lost: @escaping () -> Void = {}, kept: Binding<Record?> = .constant(nil), @ViewBuilder content: @escaping (Record) -> Content) {
         self.m = m
@@ -22,20 +24,34 @@ struct Reading<Content: View>: View {
         ZStack(alignment: .topLeading) {
             if let now = shown ?? kept.wrappedValue { content(now) } else { Color.clear.frame(width: 1, height: 1) }
         }
+        .onAppear {
+            guard !waits, shown == nil, kept.wrappedValue == nil, let arrival else { return }
+            waits = true
+            arrival.begin()
+        }
+        .onDisappear { arrived() }
         .task(id: "\(m.stamp)|\(m.profile)|\(line(ask))") {
             do {
                 let next = try await m.read(ask)
                 guard !Task.isCancelled else { return }
                 shown = next
                 kept.wrappedValue = next
+                arrived()
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
+                arrived()
                 let gone = await left()
                 guard !gone, !Task.isCancelled else { return }
                 m.fail(error.localizedDescription)
                 lost()
             }
         }
+    }
+
+    private func arrived() {
+        guard waits else { return }
+        waits = false
+        arrival?.end()
     }
 }
 

@@ -444,14 +444,14 @@ internal fun Run(m: Mobile, row: JSONObject, small: Boolean) {
         if (task.isNotEmpty()) Btn(icon = "list-todo", fill = Fill.Ghost, size = Big.XS, tip = tr("タスクを開く"), tag = "run-task:$id") { m.window.task = task }
         if (small) Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = tr("表示を消す"), tag = "run-close:$id") { m.forgive(id) }
     }
-    if (open) Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(bottom = s(2)).testTag("run-lines"), Arrangement.spacedBy(s(1))) {
+    Unfold(open) { Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(bottom = s(2)).testTag("run-lines"), Arrangement.spacedBy(s(1))) {
         for (line in row.rows("lines")) Txt(line.text("text"), size = Size.XS, color = when (line.text("look")) { "danger" -> C.danger; "quiet" -> C.mutedText; else -> C.foreground })
         val detail = row.text("detail")
         if (detail.isNotEmpty()) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1))) {
             Txt(detail, Modifier.weight(1f).clip(RoundedCornerShape(Round.md)).background(C.muted).padding(s(2)), Size.XS, C.mutedText, mono = true)
             Btn(icon = "copy", fill = Fill.Ghost, size = Big.XS, tip = tr("コピー"), tag = "run-copy:$id") { m.copy(detail, tr("エラーをコピーしました。")) }
         }
-    }
+    } }
 }
 
 @Composable
@@ -707,8 +707,10 @@ private fun Tools(talk: Talk, row: JSONObject) {
                 Quiet(rows.lastOrNull()?.text("text").orEmpty().lineSequence().first(), Modifier.weight(1f), lines = 1)
                 if (row.text("time").isNotEmpty()) Txt(row.text("time"), size = Size.XS, color = C.mutedText, mono = true, lines = 1)
             }
-            if (open) Stack(Modifier.fillMaxWidth().topLine().padding(horizontal = s(2), vertical = s(1.5f)), s(1)) {
-                for (line in rows) StepLine(line.text("text"), line.text("state"), line.text("detail"))
+            Unfold(open) {
+                Stack(Modifier.fillMaxWidth().topLine().padding(horizontal = s(2), vertical = s(1.5f)), s(1)) {
+                    for (line in rows) StepLine(line.text("text"), line.text("state"), line.text("detail"))
+                }
             }
         }
     }

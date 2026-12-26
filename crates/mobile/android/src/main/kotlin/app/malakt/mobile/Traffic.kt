@@ -231,7 +231,7 @@ private fun Sent(row: JSONObject, n: Int) {
     Stack(
         Modifier.fillMaxWidth().press("net-sent:$n", "${row.text("method")} $url ${row.text("state")}", base = C.secondary, active = C.secondaryHover, corner = Round.md) { open = !open }
             .padding(s(2), s(1)),
-        s(.5f),
+        0.dp,
     ) {
         Line(Modifier.fillMaxWidth()) {
             Txt(row.text("time"), size = Size.XS, color = C.mutedText, mono = true)
@@ -240,11 +240,11 @@ private fun Sent(row: JSONObject, n: Int) {
             if (row.text("cert").isNotEmpty()) Icon("file-key", size = rem(.875f), tint = C.mutedText)
             Txt(row.text("state"), size = Size.XS, color = if (row.optBoolean("bad")) C.danger else C.mutedText, mono = true)
         }
-        if (open) {
+        Unfold(open) { Stack(Modifier.fillMaxWidth().padding(top = s(.5f)), s(.5f)) {
             val lines = listOf(url) + listOfNotNull(row.text("cert").ifEmpty { null }?.let { tr("証明書: {name}", "name" to it) }) + row.strings("heads")
             for (line in lines) Txt(line, size = Size.XS, mono = true)
             if (row.text("body").isNotEmpty()) Txt(row.text("body"), Modifier.fillMaxWidth().panel(C.background, null, Round.md).padding(s(1)), Size.XS, mono = true)
             if (row.text("fault").isNotEmpty()) Txt(row.text("fault"), size = Size.XS, color = C.danger, mono = true)
-        }
+        } }
     }
 }

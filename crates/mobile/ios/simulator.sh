@@ -34,6 +34,13 @@ running() {
 crashes() {
   find ~/Library/Logs/DiagnosticReports -name 'Malakt*.ips' -mmin -15 -exec grep -lF "$device" {} + 2>/dev/null | tail -1 || true
 }
+worst() {
+  local kind
+  for kind in Hitch Jump; do
+    echo "$kind: $(grep -c "^$kind " "$1" || true)"
+    grep "^$kind " "$1" | sort -k2,2nr | awk '{ name = $0; sub(/^[^ ]+ [0-9]+ [a-z]+ /, "", name); sub(/ \| [0-9]+ (stops|parts).*$/, "", name) } !seen[name]++' | head -80 || true
+  done
+}
 software_keyboard() {
   defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$device" '<dict><key>ConnectHardwareKeyboard</key><false/></dict>'
 }
