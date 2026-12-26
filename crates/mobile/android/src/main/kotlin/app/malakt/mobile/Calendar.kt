@@ -156,7 +156,7 @@ internal fun writeEvent(resolver: ContentResolver, calendar: String, entry: JSON
             if (!named(resolver, series)) return ""
             values.put(Events.ORIGINAL_INSTANCE_TIME, at)
             values.put(Events.DURATION, if (day) "P${(end - start) / DAY}D" else "P${(end - start) / 1000}S")
-            resolver.insert(Events.CONTENT_EXCEPTION_URI.buildUpon().appendPath(series).build(), values) ?: error("予定を保存できませんでした")
+            resolver.insert(Events.CONTENT_EXCEPTION_URI.buildUpon().appendPath(series).build(), values) ?: error(tr("予定を保存できませんでした"))
             return id
         }
     }
@@ -168,7 +168,7 @@ internal fun writeEvent(resolver: ContentResolver, calendar: String, entry: JSON
     for (before in alarms) steps += ContentProviderOperation.newInsert(Reminders.CONTENT_URI).withValueBackReference(Reminders.EVENT_ID, 0)
         .withValue(Reminders.MINUTES, before).withValue(Reminders.METHOD, Reminders.METHOD_ALERT).build()
     val done = resolver.applyBatch(CalendarContract.AUTHORITY, steps)
-    return id.ifEmpty { done.first().uri?.lastPathSegment ?: error("予定を保存できませんでした") }
+    return id.ifEmpty { done.first().uri?.lastPathSegment ?: error(tr("予定を保存できませんでした")) }
 }
 
 private class CalendarPlan(private val m: Mobile, context: Context) {
@@ -208,11 +208,11 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
 
     fun start() = run { look() }
 
-    fun refuse() { fault = "カレンダーへのアクセスを許可してください" }
+    fun refuse() { fault = tr("カレンダーへのアクセスを許可してください") }
 
     fun add() = run {
         look()
-        check(calendars.isNotEmpty()) { "カレンダーがありません" }
+        check(calendars.isNotEmpty()) { tr("カレンダーがありません") }
         (free.firstOrNull { it.writable } ?: free.firstOrNull())?.let { keep(pairs + CalendarPair(it.id, "")) }
     }
 
@@ -237,7 +237,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
                 updated += made.optInt("updated")
             }
         } finally { m.run { m.load() } }
-        m.say(listOfNotNull("追加 $added 件".takeIf { added > 0 }, "更新 $updated 件".takeIf { updated > 0 }).joinToString(" · ").ifEmpty { "変更なし" })
+        m.say(listOfNotNull(tr("追加 {n} 件", "n" to added).takeIf { added > 0 }, tr("更新 {n} 件", "n" to updated).takeIf { updated > 0 }).joinToString(" · ").ifEmpty { tr("変更なし") })
     }
 
     private suspend fun sync(pair: CalendarPair, calendar: Shelf): JSONObject = withContext(Dispatchers.IO) {
@@ -272,7 +272,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
         m.scope.launch {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { fault = failure.message ?: "同期できませんでした" }
+            catch (failure: Exception) { fault = failure.message ?: tr("同期できませんでした") }
             finally { busy = false }
         }
     }
@@ -290,9 +290,9 @@ fun CalendarSetting(m: Mobile) {
         for (pair in plan.pairs) key(pair.calendar) { Tie(m, plan, pair) }
         Wrap {
             val none = plan.pairs.isEmpty()
-            if (!none) Btn("同期する", "refresh-cw", size = Big.S, tag = "calendar-sync", enabled = plan.ready, busy = plan.busy) { plan.sync() }
+            if (!none) Btn(tr("同期する"), "refresh-cw", size = Big.S, tag = "calendar-sync", enabled = plan.ready, busy = plan.busy) { plan.sync() }
             Btn(
-                if (none) "連携" else "追加", if (none) "calendar-sync" else "plus", fill = if (none) Fill.Framed else Fill.Ghost, size = Big.S, tag = "calendar-start",
+                if (none) tr("連携", "button") else tr("追加"), if (none) "calendar-sync" else "plus", fill = if (none) Fill.Framed else Fill.Ghost, size = Big.S, tag = "calendar-start",
                 enabled = !plan.busy && (plan.calendars.isEmpty() || plan.free.isNotEmpty()),
             ) { if (allowed()) plan.add() else ask.launch(needs) }
         }
@@ -303,23 +303,23 @@ fun CalendarSetting(m: Mobile) {
 @Composable
 private fun Tie(m: Mobile, plan: CalendarPlan, pair: CalendarPair) {
     val id = pair.calendar
-    val name = plan.calendar(pair)?.name ?: "未選択"
+    val name = plan.calendar(pair)?.name ?: tr("未選択")
     Stack(Modifier.fillMaxWidth(), s(1.5f)) {
         Line(Modifier.fillMaxWidth()) {
             Box(Modifier.weight(1f)) {
-                Select(name, tag = "calendar-list:$id", tip = "カレンダー", icon = "calendar", small = true, enabled = !plan.busy) { at ->
+                Select(name, tag = "calendar-list:$id", tip = tr("カレンダー"), icon = "calendar", small = true, enabled = !plan.busy) { at ->
                     m.layers.menu(at, plan.calendars.map { one ->
                         val mine = one.id == id
                         Choice(one.name, checked = mine, enabled = mine || one in plan.free) { plan.put(pair, pair.copy(calendar = one.id)) }
                     })
                 }
             }
-            Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "連携を外す", tag = "calendar-remove:$id", enabled = !plan.busy) {
-                m.layers.dialog("連携を外す") { layer ->
-                    Quiet("「$name」の連携を外していいですか？タスクと予定は残ります。", size = Size.SM)
+            Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("連携を外す"), tag = "calendar-remove:$id", enabled = !plan.busy) {
+                m.layers.dialog(tr("連携を外す")) { layer ->
+                    Quiet(tr("「{name}」の連携を外していいですか？タスクと予定は残ります。", "name" to name), size = Size.SM)
                     Foot {
-                        Btn("いいえ", fill = Fill.Ghost) { m.layers.close(layer) }
-                        Btn("はい", fill = Fill.Danger, tag = "confirm") {
+                        Btn(tr("いいえ"), fill = Fill.Ghost) { m.layers.close(layer) }
+                        Btn(tr("はい"), fill = Fill.Danger, tag = "confirm") {
                             m.layers.close(layer)
                             plan.remove(pair)
                         }
@@ -329,7 +329,7 @@ private fun Tie(m: Mobile, plan: CalendarPlan, pair: CalendarPair) {
         }
         Line(Modifier.fillMaxWidth()) {
             Icon("arrow-up-down", size = rem(.875f), tint = C.mutedText)
-            Select(plan.space(pair).ifEmpty { "ワークスペース" }, tag = "calendar-space:$id", tip = "ワークスペース", icon = "folder", small = true, enabled = !plan.busy) { at ->
+            Select(plan.space(pair).ifEmpty { tr("ワークスペース") }, tag = "calendar-space:$id", tip = tr("ワークスペース"), icon = "folder", small = true, enabled = !plan.busy) { at ->
                 m.layers.menu(at, plan.places.map { one -> Choice(one.text("name"), checked = one.text("id") == pair.space) { plan.put(pair, pair.copy(space = one.text("id"))) } })
             }
         }

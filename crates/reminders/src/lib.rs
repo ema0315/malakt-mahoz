@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::{HashMap, HashSet};
 
 #[cfg(target_os = "macos")]
@@ -41,7 +42,7 @@ pub fn run(
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (app_id, app_name, snapshot, links);
-        Err("この OS にはリマインダーがありません".into())
+        Err(say!("この OS にはリマインダーがありません").into())
     }
 }
 
@@ -218,7 +219,8 @@ pub fn sync(os: &mut dyn Os, snapshot: &Snapshot, links: &[Link]) -> Outcome {
                 });
             }
             Err(error) => {
-                out.errors.push(format!("リスト「{}」: {error}", list.name));
+                out.errors
+                    .push(say!("リスト「{name}」: {error}", name = list.name, error));
                 out.links.extend(link.cloned());
             }
         }
@@ -231,7 +233,8 @@ pub fn sync(os: &mut dyn Os, snapshot: &Snapshot, links: &[Link]) -> Outcome {
             continue;
         };
         let fail = |out: &mut Outcome, error: String| {
-            out.errors.push(format!("「{}」: {error}", item.title));
+            out.errors
+                .push(say!("「{name}」: {error}", name = item.title, error));
             out.links.extend(link.cloned());
         };
         let seen = match link {

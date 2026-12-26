@@ -1,0 +1,194 @@
+Backlog の API キーが正しくありません	The Backlog API key is incorrect
+Backlog で権限がありません。{errors}	No permission in Backlog. {errors}
+Backlog で見つかりません	Not found in Backlog
+Backlog がエラーを返しました（{status}）	Backlog returned an error ({status})
+Backlog がエラーを返しました（{status}）。{errors}	Backlog returned an error ({status}). {errors}
+Backlog のプロジェクトに、状態「{status}」に当たるものがありません	The Backlog project has no status that matches "{status}"
+Backlog のプロジェクトに課題の種別がありません	The Backlog project has no issue types
+Backlog で作った課題を読めませんでした	Couldn't read the issue created in Backlog
+{e}（作った課題も消せませんでした。{failed}）	{e} (Couldn't delete the created issue either. {failed})
+Backlog の課題を読めませんでした	Couldn't read the Backlog issue
+Backlog で書いた課題を読めませんでした	Couldn't read the issue updated in Backlog
+Backlog のユーザーを読めませんでした	Couldn't read the Backlog user
+タスクの場所 {href} を読めません	Can't read the task location {href}
+タスクではありません	This is not a task
+ClickUp のトークンが正しくありません	The ClickUp token is incorrect
+ClickUp で権限がありません。{text}	No permission in ClickUp. {text}
+ClickUp で見つかりません	Not found in ClickUp
+ClickUp がエラーを返しました（{status}）	ClickUp returned an error ({status})
+ClickUp がエラーを返しました（{status}）。{text}	ClickUp returned an error ({status}). {text}
+ClickUp のリストに、状態「{status}」に当たるステータスがありません	The ClickUp list has no status that matches "{status}"
+日付 {d} を ClickUp の形にできませんでした	Couldn't convert the date {d} for ClickUp
+ClickUp で作ったタスクを読めませんでした	Couldn't read the task created in ClickUp
+ClickUp のタスクを読めませんでした	Couldn't read the ClickUp task
+ClickUp で書いたタスクを読めませんでした	Couldn't read the task updated in ClickUp
+ClickUp のユーザーを読めませんでした	Couldn't read the ClickUp user
+サーバーが暗号化されていない URL（{to}）へ案内したので、接続をやめました	Connection stopped because the server redirected to an unencrypted URL ({to})
+サーバーが別のサーバー（{server}）へ案内したので、パスワードを送らずに止めました。そのサーバーを使うときは、URL に {url} を入れて追加してください	Stopped without sending the password because the server redirected to another server ({server}). To use that server, add it with {url} as the URL
+サーバーの返事を読めませんでした（{e}）	Couldn't read the server's response ({e})
+ユーザー名かパスワードが違います（401）	Incorrect username or password (401)
+このアカウントでは使えません（403）	This account can't be used (403)
+URL が見つかりません（404）	URL not found (404)
+短い時間に何度もつないだため、断られました。少し待ってから試してください（429）	Refused because of too many connections in a short time. Wait a moment and try again (429)
+同期先のサーバーが応答できませんでした。少し待ってから試してください（{s}）	The sync server couldn't respond. Wait a moment and try again ({s})
+同期先のサーバーに断られました。接続の設定を確かめてください（{s}）	The sync server refused the request. Check the connection settings ({s})
+{name} に接続できませんでした（{e}）	Couldn't connect to {name} ({e})
+リダイレクトが多すぎます	Too many redirects
+CalDAV のサーバーではないようです	This doesn't seem to be a CalDAV server
+CalDAV のサーバーが見つかりません	CalDAV server not found
+カレンダーの置き場が見つかりません	Calendar location not found
+iCalendar の形ではありません	Not in iCalendar format
+UID がありません	UID is missing
+Notion のトークンが正しくありません	The Notion token is incorrect
+Notion で権限がありません。{text}	No permission in Notion. {text}
+Notion で見つかりません。インテグレーションにデータベースをつないでいるか確認してください	Not found in Notion. Check that the database is connected to the integration
+Notion がエラーを返しました（{status}）	Notion returned an error ({status})
+Notion がエラーを返しました（{status}）。{text}	Notion returned an error ({status}). {text}
+Notion のデータベースのプロパティを読めませんでした	Couldn't read the properties of the Notion database
+Notion のデータベースにタイトルのプロパティがありません	The Notion database has no title property
+Notion のデータベースに、状態「{status}」に当たる選択肢がありません	The Notion database has no option that matches the status "{status}"
+Notion のデータベースに、この優先度に当たる選択肢がありません	The Notion database has no option that matches this priority
+日付 {d} を Notion の形にできませんでした	Couldn't convert the date {d} for Notion
+Notion で作ったページを読めませんでした	Couldn't read the page created in Notion
+Notion のページを読めませんでした	Couldn't read the Notion page
+Notion で書いたページを読めませんでした	Couldn't read the page updated in Notion
+（名前のないデータベース）	(Untitled database)
+Redmine の API キーが正しくありません	The Redmine API key is incorrect
+Redmine で権限がありません。管理の設定で REST API が有効か、プロジェクトのロールを確認してください	No permission in Redmine. Check that the REST API is enabled in the administration settings, and check your project role
+Redmine で見つかりません	Not found in Redmine
+Redmine が受け付けませんでした。{errors}	Redmine rejected the request. {errors}
+Redmine がエラーを返しました（{status}）	Redmine returned an error ({status})
+Redmine がエラーを返しました（{status}）。{errors}	Redmine returned an error ({status}). {errors}
+Redmine に、状態「{status}」に当たるステータスがありません	Redmine has no status that matches "{status}"
+Redmine で作ったチケットを読めませんでした	Couldn't read the issue created in Redmine
+Redmine のチケットを読めませんでした	Couldn't read the Redmine issue
+Redmine で書いたチケットを読めませんでした	Couldn't read the issue updated in Redmine
+Redmine のユーザーを読めませんでした	Couldn't read the Redmine user
+{name} に接続できませんでした（{text}）	Couldn't connect to {name} ({text})
+{name} の返事を読めませんでした（{e}）	Couldn't read the response from {name} ({e})
+{name} が混んでいて、返事がありません	{name} is busy and not responding
+Slack CLI を呼べません	Can't run the Slack CLI
+Slack リストの URL ではありません: {urls}	Not a Slack list URL: {urls}
+Slack CLI のトークンが使えません（{code}）	The Slack CLI token can't be used ({code})
+Slack CLI のトークンに {needed} の権限がありません（missing_scope）	The Slack CLI token doesn't have the {needed} permission (missing_scope)
+Slack リストが見つかりません（list_not_found）	Slack list not found (list_not_found)
+Slack への呼び出しが多すぎました。少し待ってから同期してください	Too many requests to Slack. Wait a moment, then sync
+Slack が断りました（{code}）	Slack refused the request ({code})
+Slack CLI の答えを読めませんでした	Couldn't read the Slack CLI's response
+理由なし	no reason given
+Slack のユーザーを読めませんでした	Couldn't read the Slack user
+Slack の担当者 {id} を読めませんでした。{text}	Couldn't read the Slack assignee {id}. {text}
+Slack リスト {list} の列を読めませんでした	Couldn't read the columns of the Slack list {list}
+Slack リストの「{column}」に、優先度「{priority}」に当たる選択肢がありません	"{column}" in the Slack list has no option that matches the priority "{priority}"
+Slack リストの「{column}」に、状態「{status}」に当たる選択肢がありません	"{column}" in the Slack list has no option that matches the status "{status}"
+Slack リストで作った項目を読めませんでした	Couldn't read the item created in the Slack list
+Slack リスト {list} を読めませんでした。{e}	Couldn't read the Slack list {list}. {e}
+通知を読むプロセスとつながりません: {error}	Can't connect to the process that reads notifications: {error}
+通知を読むプロセスが起動しませんでした	The process that reads notifications didn't start
+通知を読むプロセスが途中で終わりました	The process that reads notifications ended unexpectedly
+通知を読むプロセスが終わりました	The process that reads notifications ended
+この OS では、ほかのアプリの通知を読めません	Notifications from other apps can't be read on this OS
+ほかのアプリの通知を読むには、アプリを Windows に登録する必要があります	To read notifications from other apps, this app must be registered with Windows
+ほかのアプリの通知を読むには、Windows の設定で開発者モードをオンにしてください	To read notifications from other apps, turn on developer mode in Windows settings
+通知へのアクセスが許可されていません	Access to notifications isn't allowed
+通知へのアクセスが Windows の設定で拒否されています	Access to notifications is denied in Windows settings
+セッション D-Bus から通知が届かなくなりました	Notifications stopped arriving from the session D-Bus
+プログラムの場所を読めません: {e}	Can't read the program's location: {e}
+プログラムのフォルダを読めません: {path}	Can't read the program's folder: {path}
+プログラムの名前を読めません: {path}	Can't read the program's name: {path}
+{path} に書けませんでした: {e}	Couldn't write to {path}: {e}
+通知を読むプロセスが Windows のパッケージとして起動しませんでした	The process that reads notifications didn't start as a Windows package
+素材のプラグインは実行できません	Asset plugins can't be run
+{name} を読めませんでした: {e}	Couldn't read {name}: {e}
+有効にしたあとで、プラグインのファイルが変わりました。設定の「プラグイン」でもう一度有効にしてください	The plugin's files changed after it was enabled. Enable it again under "Plugins" in settings
+フォルダーを読めませんでした: {error}	Couldn't read the folder: {error}
+{name} が UTF-8 ではありません	{name} is not UTF-8
+{name} が正しくありません: {e}	{name} is invalid: {e}
+素材を読み込めません（合計 32 MB まで）: {file}	Can't load the asset (32 MB total limit): {file}
+素材が大きすぎます	The assets are too large
+タスク・ワークスペース・担当者・コメントを読む	Read tasks, workspaces, assignees and comments
+設定「{title}」は {MAX_TEXT_CHARS} 文字までにしてください	Setting "{title}" must be {MAX_TEXT_CHARS} characters or fewer
+設定「{title}」は文字にしてください	Setting "{title}" must be text
+設定「{title}」は true か false にしてください	Setting "{title}" must be true or false
+設定「{title}」は {options} のどれかにしてください	Setting "{title}" must be one of {options}
+id「{id}」は英小文字・数字・- の {MAX_ID_CHARS} 文字までにしてください	id "{id}" must be up to {MAX_ID_CHARS} lowercase letters, digits or -
+name は 1〜{MAX_NAME_CHARS} 文字にしてください	name must be 1 to {MAX_NAME_CHARS} characters
+api {api} には対応していません（このアプリは {API_VERSION}）	api {api} is not supported (this app uses {API_VERSION})
+wasm「{wasm}」は、plugin.toml のフォルダーの中のファイルにしてください	wasm "{wasm}" must be a file in the folder of plugin.toml
+コマンドの id「{id}」は英小文字・数字・- にしてください	Command id "{id}" must use only lowercase letters, digits and -
+コマンドの id「{id}」が 2 つあります	Command id "{id}" is used twice
+コマンド「{id}」の title は 1〜{MAX_NAME_CHARS} 文字にしてください	The title of command "{id}" must be 1 to {MAX_NAME_CHARS} characters
+スタイルと音のプラグインには実行機能を追加できません	Style and sound plugins can't have executable features
+素材の指定を確認してください: {id}	Check the asset definition: {id}
+{what}の id「{id}」は英小文字・数字・- にしてください	{what} id "{id}" must use only lowercase letters, digits and -
+{what}の id「{id}」が 2 つあります	{what} id "{id}" is used twice
+{what}「{id}」の title は 1〜{MAX_NAME_CHARS} 文字にしてください	{what} "{id}": title must be 1 to {MAX_NAME_CHARS} characters
+設定@plugin	Setting
+欄@plugin	Field
+列@plugin	Column
+設定「{id}」の options がありません	Setting "{id}" has no options
+設定「{id}」の options は 1〜{MAX_NAME_CHARS} 文字にしてください	The options of setting "{id}" must be 1 to {MAX_NAME_CHARS} characters
+設定「{id}」の options に「{option}」が 2 つあります	The options of setting "{id}" contain "{option}" twice
+設定「{id}」の options は type = "select" のときだけ書けます	Setting "{id}" can have options only when type = "select"
+ツールの name「{name}」は英小文字で始め、英小文字・数字・_ にしてください（__ と、最後の _ は使えません）	Tool name "{name}" must start with a lowercase letter and use only lowercase letters, digits and _ (no __ and no trailing _)
+ツールの name「{name}」が 2 つあります	Tool name "{name}" is used twice
+ツール「{name}」は、プラグインの id と合わせて {max} 文字までにしてください（{full}）	Tool "{name}" must be {max} characters or fewer including the plugin id ({full})
+ツール「{name}」の description は 1〜{MAX_DESCRIPTION_CHARS} 文字にしてください	The description of tool "{name}" must be 1 to {MAX_DESCRIPTION_CHARS} characters
+ツール「{name}」の input は type = "object" の JSON Schema にしてください	The input of tool "{name}" must be a JSON Schema with type = "object"
+{tool} というツールはありません	There is no tool named {tool}
+{tool} はプラグインからは使えません	{tool} can't be used from a plugin
+{tool} を使うには、plugin.toml の permissions に "{need}" が要ります	To use {tool}, add "{need}" to permissions in plugin.toml
+{tool} で画像ファイルを読むことは、プラグインからはできません	Plugins can't read image files with {tool}
+{tool} でフォルダーを指定することは、プラグインからはできません	Plugins can't specify a folder with {tool}
+結果が JSON ではありません: {e}	The result is not JSON: {e}
+結果は JSON のオブジェクトにしてください	The result must be a JSON object
+結果の {key} が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）	{key} in the result is too long (up to {MAX_OUTCOME_CHARS} characters)
+結果の {key} は文字列にしてください: {other}	{key} in the result must be a string: {other}
+結果に知らない項目 {key} があります	The result contains an unknown key {key}
+call_tool の入力が JSON ではありません: {error}	The call_tool input is not JSON: {error}
+call_tool の入力に name がありません	The call_tool input has no name
+プラグインに関数 {export} がありません	The plugin has no function {export}
+結果の markdown が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）	markdown in the result is too long (up to {MAX_OUTCOME_CHARS} characters)
+結果の markdown は文字列にしてください: {other}	markdown in the result must be a string: {other}
+結果の values の {id} が長すぎます（{MAX_CELL_CHARS} 文字まで）	{id} in the result's values is too long (up to {MAX_CELL_CHARS} characters)
+結果の values の {id} は文字列にしてください: {other}	{id} in the result's values must be a string: {other}
+結果の values は、タスクの ID ごとの文字のオブジェクトにしてください: {other}	values in the result must be an object of strings keyed by task ID: {other}
+結果が長すぎます（{MAX_TOOL_CHARS} 文字まで）	The result is too long (up to {MAX_TOOL_CHARS} characters)
+呼んだ側が止まりました	The caller stopped
+プラグインを動かすスレッドを作れませんでした: {e}	Couldn't create a thread to run the plugin: {e}
+call_tool を呼べません	Can't call call_tool
+プラグインを読み込めませんでした: {e}	Couldn't load the plugin: {e}
+プラグインの時間を測るスレッドを作れませんでした: {e}	Couldn't create the thread that times the plugin: {e}
+プラグインの時間を測るスレッドが止まりました	The thread that times the plugin stopped
+メモリの上限を超えました	Memory limit exceeded
+メモリの範囲外です	Out of memory bounds
+参照できないメモリです	This memory can't be accessed
+変数名を確認してください	Check the variable name
+プラグインからネットワークへは接続できません	Plugins can't connect to the network
+プラグインが {code} を返しました	The plugin returned {code}
+結果を文字として読めません: {e}	Can't read the result as text: {e}
+有効にしたあとでファイルが変わりました。もう一度有効にするまで動きません	The files changed after it was enabled. It won't run until you enable it again
+同じ ID のプラグインが登録されています	A plugin with the same ID is already registered
+プラグインのフォルダーを追加してください	Add a plugin folder
+プラグインが見つかりません	Plugin not found
+プラグイン「{name}」は無効です	Plugin "{name}" is disabled
+プラグイン「{name}」のファイルが、有効にしたあとで変わりました。設定の「プラグイン」でもう一度有効にしてください	The files of plugin "{name}" changed after it was enabled. Enable it again under "Plugins" in settings
+プラグイン「{name}」: {tool}	Plugin "{name}": {tool}
+プラグインのフォルダーの設定を読めませんでした: {e}	Couldn't read the plugin folder settings: {e}
+プラグインの承認の設定を読めませんでした: {e}	Couldn't read the plugin approval settings: {e}
+プラグイン {id} の設定の値を読めませんでした	Couldn't read the setting values of plugin {id}
+プラグイン「{name}」に設定 {key} はありません	Plugin "{name}" has no setting {key}
+{path} はもうあります	{path} already exists
+{path} に書き込めませんでした: {e}	Couldn't write to {path}: {e}
+同梱のプラグインは削除できません	Bundled plugins can't be deleted
+{path} を削除できませんでした: {e}	Couldn't delete {path}: {e}
+PC のフォルダーの絶対パスを入力してください	Enter the absolute path of a folder on the PC
+リスト「{name}」: {error}	List "{name}": {error}
+リマインダーへのアクセスが許可されていません。システム設定の「プライバシーとセキュリティ」>「リマインダー」で許可してください	Access to Reminders isn't allowed. Allow it in System Settings > Privacy & Security > Reminders
+macOS から答えが返りませんでした	macOS didn't respond
+リストの中身を読めませんでした	Couldn't read the contents of the list
+リマインダーのリストの置き場所が見つかりません	Couldn't find a location for the Reminders list
+リストが見つかりません	List not found
+期限 {due}@toast	Due {due}
+。	. 
+OS の通知を読めませんでした: {text}	Couldn't read OS notifications: {text}

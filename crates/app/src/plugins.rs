@@ -357,7 +357,8 @@ impl MainView {
                     }
                 }
             }
-            let result = done.unwrap_or_else(|| Err(malakt_plugins::run::STOPPED.into()));
+            let result = done
+                .unwrap_or_else(|| Err(malakt_words::tell(malakt_plugins::run::STOPPED).into()));
             let _ = answer.send(result).await;
         })
         .detach();
@@ -431,7 +432,7 @@ impl MainView {
         cx.spawn(async move |this, cx| {
             let result = match ran.recv().await {
                 Ok(result) => result.and_then(|text| malakt_plugins::run::outcome(&text)),
-                Err(_) => Err(malakt_plugins::run::STOPPED.into()),
+                Err(_) => Err(malakt_words::tell(malakt_plugins::run::STOPPED).into()),
             };
             let shown = this.update(cx, |this, cx| {
                 match &result {
@@ -687,9 +688,9 @@ impl MainView {
                                 .text_color(theme.danger)
                                 .child(say!("変更あり"))
                                 .tooltip(|window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(
+                                    gpui_kit::component::tooltip::Tooltip::new(malakt_words::tell(
                                         malakt_plugins::shelf::CHANGED,
-                                    )
+                                    ))
                                     .build(window, cx)
                                 })
                                 .test_support(),

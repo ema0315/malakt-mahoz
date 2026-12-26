@@ -33,7 +33,7 @@ fun Mobile.heardOffer() {
 
 private fun Mobile.takeSheet(turn: Int, name: String) {
     taker.fault = ""
-    taker.layer = layers.dialog("スマホに移譲", leave = { false }) { TakeSheet(taker, turn, name) }
+    taker.layer = layers.dialog(tr("スマホに移譲"), leave = { false }) { TakeSheet(taker, turn, name) }
 }
 
 private suspend fun Mobile.took(said: JSONObject) {
@@ -79,7 +79,7 @@ class Taker(private val m: Mobile) {
             catch (failure: Exception) { failure }
             finally { busy = false }
             if (failure == null) return@launch
-            failed(failure.message ?: "移譲できませんでした")
+            failed(failure.message ?: tr("移譲できませんでした"))
             if (!m.locked) m.heardOffer()
         }
     }
@@ -108,23 +108,23 @@ private fun TakeSheet(taker: Taker, turn: Int, name: String) {
             LaunchedEffect(taker) {
                 try { taker.watch() }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) { taker.fault = failure.message ?: "移譲の進み具合を読めませんでした" }
+                catch (failure: Exception) { taker.fault = failure.message ?: tr("移譲の進み具合を読めませんでした") }
             }
             Line {
                 Spinner()
                 Txt(when {
-                    taker.now.isNull("got") -> "接続しています"
-                    taker.now.optInt("got") < 100 -> "受信中 ${taker.now.optInt("got")}%"
-                    else -> "照合しています"
+                    taker.now.isNull("got") -> tr("接続しています")
+                    taker.now.optInt("got") < 100 -> tr("受信中 {got}%", "got" to taker.now.optInt("got"))
+                    else -> tr("照合しています")
                 }, Modifier.testTag("take-state"))
             }
-            Btn("中止", tag = "take-stop") { taker.stop() }
+            Btn(tr("中止", "button"), tag = "take-stop") { taker.stop() }
         } else {
             if (taker.fault.isNotEmpty()) Txt(taker.fault, Modifier.testTag("fault"), color = C.danger, align = TextAlign.Center)
-            Txt("このスマホに移譲しますか？", align = TextAlign.Center)
+            Txt(tr("このスマホに移譲しますか？"), align = TextAlign.Center)
             Line {
-                Btn("いいえ", tag = "take-no") { taker.refuse() }
-                Btn("はい", fill = Fill.Primary, tag = "take-yes") { taker.start(turn) }
+                Btn(tr("いいえ"), tag = "take-no") { taker.refuse() }
+                Btn(tr("はい"), fill = Fill.Primary, tag = "take-yes") { taker.start(turn) }
             }
         }
     }
