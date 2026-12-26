@@ -271,6 +271,15 @@ private let turnLimit = 120
         page.setContentOffset(CGPoint(x: 0, y: max(top, min(end, move(top, end)))), animated: false)
     }
 
+    private func lift(_ page: UIScrollView, _ far: CGFloat) async {
+        let from = page.contentOffset.y
+        for _ in 0..<20 {
+            slide(page) { _, _ in page.contentOffset.y - far / 20 }
+            await pause(0.016)
+        }
+        say("Lifted from \(from) to \(page.contentOffset.y) of \(page.contentSize.height)")
+    }
+
     private func hunt() {
         guard let page = longest else { return }
         slide(page) { top, end in page.contentOffset.y >= end - 1 ? top : page.contentOffset.y + page.bounds.height * 0.6 }
@@ -2322,7 +2331,7 @@ private let turnLimit = 120
         guard let page = chatPage else { return check(false, "page of the chat") }
         await wait("end of the new answer") { page.contentOffset.y >= page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height - 4 }
         await settle(1)
-        page.contentOffset.y = max(0, page.contentOffset.y - 300)
+        await lift(page, 300)
         await wait("button to the end of the chat") { shows("to-bottom") }
         await capture("to-bottom")
         await tap("to-bottom")
