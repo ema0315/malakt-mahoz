@@ -320,6 +320,8 @@ private let turnLimit = 120
 
     private func seek(_ tag: String, _ seconds: Int = 10) async {
         var next = Date(timeIntervalSinceNow: 0.4)
+        let patience = Date(timeIntervalSinceNow: 3)
+        var start = longest?.contentOffset.y
         let found = await wait("touch \(tag)", seconds) {
             guard let view = button(tag) else {
                 if Date() >= next {
@@ -328,7 +330,14 @@ private let turnLimit = 120
                 }
                 return false
             }
-            if !reachable(view) { reveal(view) }
+            if reachable(view) { return true }
+            if Date() < patience {
+                reveal(view)
+            } else if Date() >= next {
+                if let top = start, let page = longest { slide(page) { _, _ in top } } else { hunt() }
+                start = nil
+                next = Date(timeIntervalSinceNow: 0.2)
+            }
             return reachable(view)
         }
         if !found, button(tag) == nil {
@@ -3754,9 +3763,7 @@ private let turnLimit = 120
     }
 
     private func mirrorPluginUpdated() async throws {
-        if try await fetchedPlugin() == nil { try await mirrorPluginFetched() }
-        _ = try await mirroring()
-        m.settings("Plugins")
+        try await mirrorPluginFetched()
         guard let kept = try await fetchedPlugin() else { throw Failure("plugin from a URL") }
         await tap("plugin-update:\(kept.selfID)")
         await tap("plugin-keep")
