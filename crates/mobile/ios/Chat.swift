@@ -856,8 +856,15 @@ private struct History: View {
         DispatchQueue.main.async { if spot.lifts == lifts { settle(reader, smooth) } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { if spot.lifts == lifts { settle(reader, smooth) } }
         guard !smooth else { return }
-        for wait in [0.3, 0.7] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if spot.lifts == lifts && !ended && !spot.gliding { settle(reader, false) } }
+        settleAgain(reader, lifts, [0.3, 0.4, 0.5])
+    }
+
+    private func settleAgain(_ reader: ScrollViewProxy, _ lifts: Int, _ waits: [Double]) {
+        guard let wait = waits.first else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            guard spot.lifts == lifts else { return }
+            if !ended && !spot.gliding { settle(reader, false) }
+            settleAgain(reader, lifts, Array(waits.dropFirst()))
         }
     }
 

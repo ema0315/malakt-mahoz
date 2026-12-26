@@ -354,6 +354,10 @@ private let turnLimit = 120
                 say("  under \(type(of: next)) \(next.accessibilityIdentifier ?? "") \(next.convert(next.bounds, to: window))")
                 over = next.superview
             }
+            for part in stride(from: CGFloat(0.1), through: 0.9, by: 0.1) {
+                let hit = window.hitTest(CGPoint(x: window.bounds.midX, y: window.bounds.height * part), with: nil)
+                say("  hit at \(part) \(hit.map { "\(type(of: $0)) \($0.accessibilityIdentifier ?? "")" } ?? "nothing")")
+            }
         }
     }
 
