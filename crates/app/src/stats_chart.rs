@@ -4,6 +4,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::timing::Bar;
+use malakt_words::say;
 
 use crate::render::{col, px, row};
 
@@ -26,11 +27,11 @@ fn swatch(color: Hsla) -> Div {
 pub(crate) fn legend(cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     let mut out = row().gap_4().flex_wrap().text_xs().text_color(muted);
-    for (color, name) in
-        colors(cx)
-            .into_iter()
-            .zip(["予想工数に収まった", "予想工数を超えた", "予想工数なし"])
-    {
+    for (color, name) in colors(cx).into_iter().zip([
+        say!("予想工数に収まった"),
+        say!("予想工数を超えた"),
+        say!("予想工数なし"),
+    ]) {
         out = out.child(
             row()
                 .gap_1p5()
@@ -45,18 +46,23 @@ pub(crate) fn legend(cx: &App) -> Div {
 fn tip(bar: &Bar) -> String {
     let mut parts = Vec::new();
     if bar.within > 0 {
-        parts.push(format!("収まった {}", bar.within));
+        parts.push(say!("収まった {n}", n = bar.within));
     }
     if bar.over > 0 {
-        parts.push(format!("超えた {}", bar.over));
+        parts.push(say!("超えた {n}", n = bar.over));
     }
     if bar.unestimated > 0 {
-        parts.push(format!("予想工数なし {}", bar.unestimated));
+        parts.push(say!("予想工数なし {n}", n = bar.unestimated));
     }
     if parts.is_empty() {
-        format!("{}: 0 件", bar.label)
+        say!("{label}: 0 件", label = bar.label)
     } else {
-        format!("{}: {} 件（{}）", bar.label, bar.total(), parts.join("・"))
+        say!(
+            "{label}: {n} 件（{parts}）",
+            label = bar.label,
+            n = bar.total(),
+            parts = parts.join(say!("・"))
+        )
     }
 }
 
@@ -134,7 +140,7 @@ pub(crate) fn bar_chart(id: &'static str, title: &'static str, bars: &[Bar], cx:
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(format!("最大 {top} 件")),
+                        .child(say!("最大 {top} 件", top)),
                 ),
         )
         .child(plot)

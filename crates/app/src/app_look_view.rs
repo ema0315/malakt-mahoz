@@ -5,6 +5,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_words::say;
 
 use crate::app_look::{self, AppLook};
 use crate::feel::{self, Lit, Sunk};
@@ -19,25 +20,43 @@ pub(crate) fn settings(list: impl Fn(&[&str]) -> String, cx: &App) -> Vec<Settin
     let mut all = vec![Setting::new(
         Section::App,
         SettingKey::AppNameShown,
-        "アプリ名",
+        say!("アプリ名"),
         None,
-        list(&["アプリ名", "名前", "ヘッダー", "タイトル", "表示", "非表示"]),
+        list(&[
+            say!("アプリ名"),
+            say!("名前"),
+            say!("ヘッダー"),
+            say!("タイトル"),
+            say!("表示"; "show"),
+            say!("非表示"),
+        ]),
     )];
     if !app_look::current(cx).hidden {
         all.push(Setting::new(
             Section::App,
             SettingKey::AppName,
-            "表示名",
+            say!("表示名"),
             None,
-            list(&["アプリ名", "名前", "ヘッダー", "タイトル"]),
+            list(&[
+                say!("アプリ名"),
+                say!("名前"),
+                say!("ヘッダー"),
+                say!("タイトル"),
+            ]),
         ));
     }
     all.push(Setting::new(
         Section::App,
         SettingKey::AppIcon,
-        "アイコン",
+        say!("アイコン"),
         None,
-        list(&["アイコン", "タスクバー", "Dock", "ロゴ", "画像"]),
+        list(&[
+            say!("アイコン"),
+            say!("タスクバー"),
+            "Dock",
+            say!("ロゴ"),
+            say!("画像"),
+        ]),
     ));
     all
 }
@@ -47,7 +66,7 @@ fn reset(id: &'static str, shown: bool) -> Unpressed {
         .icon(app_icon("rotate-ccw"))
         .ghost()
         .small()
-        .tooltip("標準に戻す")
+        .tooltip(say!("標準に戻す"))
         .when(!shown, |b| b.invisible().disabled(true))
 }
 
@@ -58,7 +77,7 @@ impl MainView {
             SettingKey::AppNameShown => row()
                 .gap_1()
                 .children(
-                    [("表示", false), ("非表示", true)]
+                    [(say!("表示"; "show"), false), (say!("非表示"), true)]
                         .into_iter()
                         .enumerate()
                         .map(|(ix, (label, hidden))| {
@@ -78,7 +97,7 @@ impl MainView {
                         div().w(CONTROL_WIDTH).min_w_0().child(
                             Input::new(&self.inputs.app_name)
                                 .id("app-name")
-                                .aria_label("表示名"),
+                                .aria_label(say!("表示名")),
                         ),
                     )
                     .child(reset("app-name-reset", look.name.is_some()).on_click(
@@ -89,8 +108,8 @@ impl MainView {
             SettingKey::AppIcon => {
                 let theme = cx.theme().clone();
                 let label = match look.icon.as_deref() {
-                    None => "標準",
-                    Some(icon) if malakt_core::icon::is_custom(icon) => "画像",
+                    None => say!("標準"),
+                    Some(icon) if malakt_core::icon::is_custom(icon) => say!("画像"),
                     Some(_) => "",
                 };
                 row()
@@ -142,7 +161,7 @@ impl MainView {
 
     pub fn set_app_name_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         if let Err(error) = app_look::set_hidden(hidden, cx) {
-            self.error = Some(format!("アプリ名の表示を保存できませんでした。{error}").into());
+            self.error = Some(say!("アプリ名の表示を保存できませんでした。{error}", error).into());
         }
         self.size_rows(cx);
         cx.notify();
@@ -157,7 +176,7 @@ impl MainView {
         match app_look::set_name(name, cx) {
             Ok(()) => self.sync_app_name(true, window, cx),
             Err(error) => {
-                self.error = Some(format!("表示名を保存できませんでした。{error}").into());
+                self.error = Some(say!("表示名を保存できませんでした。{error}", error).into());
             }
         }
         cx.notify();
@@ -165,7 +184,7 @@ impl MainView {
 
     pub fn reset_app_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = app_look::set_name(None, cx) {
-            self.error = Some(format!("表示名を保存できませんでした。{error}").into());
+            self.error = Some(say!("表示名を保存できませんでした。{error}", error).into());
         }
         self.sync_app_name(true, window, cx);
         cx.notify();
@@ -209,7 +228,7 @@ impl MainView {
                 true
             }
             Err(error) => {
-                self.error = Some(format!("アイコンを変えられませんでした。{error}").into());
+                self.error = Some(say!("アイコンを変えられませんでした。{error}", error).into());
                 cx.notify();
                 false
             }
@@ -221,7 +240,7 @@ impl MainView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("アイコンにする".into()),
+            prompt: Some(say!("アイコンにする").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let paths = match chosen.await {
@@ -229,10 +248,13 @@ impl MainView {
                 Ok(Ok(None)) => return,
                 Ok(Err(error)) => {
                     if let Err(gone) = this.update(cx, |this, cx| {
-                        this.error = Some(format!("画像を選べませんでした。{error}").into());
+                        this.error = Some(say!("画像を選べませんでした。{error}", error).into());
                         cx.notify();
                     }) {
-                        eprintln!("画像を選べませんでした: {error} ({gone})");
+                        eprintln!(
+                            "{}",
+                            say!("画像を選べませんでした: {error} ({gone})", error, gone)
+                        );
                     }
                     return;
                 }
@@ -242,7 +264,10 @@ impl MainView {
                 return;
             };
             if let Err(gone) = this.update(cx, |this, cx| this.add_app_icon_file(&path, cx)) {
-                eprintln!("画像を追加する画面が閉じていました: {gone}");
+                eprintln!(
+                    "{}",
+                    say!("画像を追加する画面が閉じていました: {gone}", gone)
+                );
             }
         })
         .detach();
@@ -339,7 +364,7 @@ impl MainView {
                 Ok(names) => (names, None),
                 Err(error) => (
                     Vec::new(),
-                    Some(format!("追加した画像を読めませんでした。{error}")),
+                    Some(say!("追加した画像を読めませんでした。{error}", error)),
                 ),
             }
         } else {
@@ -410,7 +435,7 @@ impl MainView {
                         div().flex_1().child(
                             Input::new(&self.inputs.icon_search)
                                 .id("icon-search")
-                                .aria_label("アイコンを検索")
+                                .aria_label(say!("アイコンを検索"))
                                 .prefix(app_icon("search").small())
                                 .cleanable(true),
                         ),
@@ -419,7 +444,7 @@ impl MainView {
                         button("app-icon-add-image")
                             .icon(app_icon("image-plus"))
                             .ghost()
-                            .tooltip("画像を追加")
+                            .tooltip(say!("画像を追加"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.add_app_icon_image(window, cx)
                             })),
@@ -436,7 +461,7 @@ impl MainView {
                             div()
                                 .text_sm()
                                 .text_color(theme.muted_foreground)
-                                .child("見つかりません。"),
+                                .child(say!("見つかりません。")),
                         )
                     }),
             )

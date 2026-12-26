@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::phones::Phone;
 use malakt_core::{lock, view, Id};
+use malakt_words::{mark, say, tell};
 
 use crate::clock::{self, BarHold};
 use crate::date_pick::pill;
@@ -21,7 +22,7 @@ use crate::render::{app_icon, col, px, row, Framed};
 use crate::shadow::{Elevate, Elevation};
 use crate::state::MainView;
 
-pub const TITLE: &str = "デバイス間同期";
+pub const TITLE: &str = mark!("デバイス間同期");
 const QUIET: i32 = 4;
 pub const GIVES_PROFILES: bool = false;
 const CODE_SIZE: Pixels = px(190.);
@@ -92,9 +93,9 @@ fn code_picture(text: &str) -> Option<impl IntoElement> {
 
 fn last_seen(phone: &Phone, online: bool) -> String {
     match phone.used_at {
-        _ if online => "接続中".into(),
-        Some(at) => format!("最終接続 {}", view::format_datetime(at)),
-        None => "未接続".into(),
+        _ if online => say!("接続中").into(),
+        Some(at) => say!("最終接続 {at}", at = view::format_datetime(at)),
+        None => say!("未接続").into(),
     }
 }
 
@@ -119,7 +120,7 @@ pub fn open_anywhere(cx: &mut App) {
     if let Err(error) = open(cx) {
         crate::ai::shared(cx).update(cx, |s, cx| {
             s.set_error(
-                Some(format!("ウィンドウを開けませんでした: {error}").into()),
+                Some(say!("ウィンドウを開けませんでした: {error}", error).into()),
                 cx,
             )
         });
@@ -136,7 +137,7 @@ pub fn open(cx: &mut App) -> Result<Option<AnyWindowHandle>> {
         return Ok(Some(handle));
     }
     let options = clock::window_options(
-        TITLE,
+        tell(TITLE),
         WINDOW_KEY,
         size(px(400.), px(540.)),
         size(px(340.), px(420.)),
@@ -149,7 +150,7 @@ pub fn open(cx: &mut App) -> Result<Option<AnyWindowHandle>> {
     crate::guard_close(handle, cx);
     crate::ipc::window_opened(handle, cx);
     crate::profile_icon::opened(handle, cx);
-    crate::app_look::titled_window(handle, Some(TITLE), cx);
+    crate::app_look::titled_window(handle, Some(tell(TITLE)), cx);
     handle.update(cx, |_, window, _| window.activate_window())?;
     Ok(Some(handle))
 }
@@ -257,20 +258,27 @@ impl SyncWindow {
     }
 
     fn enable_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.verified("ロックを有効にする", window, cx, |this, cx| {
-            let enabled = db::shared(cx).update(cx, |db, cx| {
-                let enabled = lock::enable(&mut db.store);
-                cx.notify();
-                enabled
-            });
-            match enabled {
-                Ok(()) => {
-                    db::sync_open_mark(cx);
-                    this.remote.update(cx, |remote, cx| remote.offer(cx));
+        self.verified(
+            say!("ロックを有効にする"),
+            window,
+            cx,
+            |this, cx| {
+                let enabled = db::shared(cx).update(cx, |db, cx| {
+                    let enabled = lock::enable(&mut db.store);
+                    cx.notify();
+                    enabled
+                });
+                match enabled {
+                    Ok(()) => {
+                        db::sync_open_mark(cx);
+                        this.remote.update(cx, |remote, cx| remote.offer(cx));
+                    }
+                    Err(e) => {
+                        this.error = Some(say!("ロックを有効にできませんでした: {e}", e).into())
+                    }
                 }
-                Err(e) => this.error = Some(format!("ロックを有効にできませんでした: {e}").into()),
-            }
-        });
+            },
+        );
     }
 
     fn remove(&mut self, cx: &mut Context<Self>) {
@@ -300,7 +308,7 @@ impl SyncWindow {
             .px_1()
             .child(app_icon("refresh-cw").size_4())
             .into_any_element();
-        clock::bar("sync-bar", icon, TITLE.into(), Vec::new(), window, cx)
+        clock::bar("sync-bar", icon, tell(TITLE).into(), Vec::new(), window, cx)
     }
 
     fn whose(&self, cx: &App) -> Option<AnyElement> {
@@ -328,14 +336,16 @@ impl SyncWindow {
         let verifying = db::shared(cx).read(cx).verifying;
         self.middle(
             "lock",
-            "ロックされています",
+            say!("ロックされています"),
             button("sync-unlock")
                 .icon(app_icon("fingerprint-pattern"))
-                .label("パスキーで解除")
+                .label(say!("パスキーで解除"))
                 .primary()
                 .loading(verifying)
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.verified("ロックを解除", window, cx, |_, cx| db::unlock(cx))
+                    this.verified(say!("ロックを解除"), window, cx, |_, cx| {
+                        db::unlock(cx)
+                    })
                 })),
             cx,
         )
@@ -361,11 +371,11 @@ impl SyncWindow {
             let verifying = db::shared(cx).read(cx).verifying;
             let ask = button("sync-lock")
                 .icon(app_icon("fingerprint-pattern"))
-                .label("ロックをオンにする")
+                .label(say!("ロックをオンにする"))
                 .primary()
                 .loading(verifying)
                 .on_click(cx.listener(|this, _, window, cx| this.enable_lock(window, cx)));
-            let text = "アプリのロックをオンにする必要があります";
+            let text = say!("アプリのロックをオンにする必要があります");
             return Some(self.middle("lock", text, ask, cx).into_any_element());
         }
         if !door.on {
@@ -392,12 +402,12 @@ impl SyncWindow {
         if !door.on_lan() {
             let look = button("sync-look")
                 .icon(app_icon("refresh-cw"))
-                .label("再確認")
+                .label(say!("再確認"))
                 .framed(cx)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.remote.update(cx, |remote, cx| remote.look(cx));
                 }));
-            let text = "ネットワークに接続していません";
+            let text = say!("ネットワークに接続していません");
             return Some(self.middle("wifi-off", text, look, cx).into_any_element());
         }
         None
@@ -414,7 +424,7 @@ impl SyncWindow {
         }
         let add = button("sync-add")
             .icon(app_icon("plus"))
-            .label("端末を追加")
+            .label(say!("端末を追加"))
             .framed(cx)
             .w_full()
             .on_click(cx.listener(|this, _, _, cx| {
@@ -424,7 +434,7 @@ impl SyncWindow {
     }
 
     fn access(&self, edit: bool, cx: &mut Context<Self>) -> Div {
-        let choices = [("編集", true), ("閲覧のみ", false)];
+        let choices = [(say!("編集"), true), (say!("閲覧のみ"), false)];
         row()
             .flex_none()
             .gap_1()
@@ -440,7 +450,11 @@ impl SyncWindow {
     fn device_access(&self, ix: usize, phone: &Phone, cx: &App) -> impl IntoElement + use<> {
         let (remote, id, edit) = (self.remote.clone(), phone.id.clone(), phone.can_edit);
         button(("sync-access", ix))
-            .label(if edit { "編集" } else { "閲覧のみ" })
+            .label(if edit {
+                say!("編集")
+            } else {
+                say!("閲覧のみ")
+            })
             .dropdown_caret(true)
             .small()
             .framed(cx)
@@ -453,8 +467,8 @@ impl SyncWindow {
                             remote.update(cx, |remote, cx| remote.can_edit(&id, on, cx))
                         })
                 };
-                menu.item(choice("編集", true))
-                    .item(choice("閲覧のみ", false))
+                menu.item(choice(say!("編集"), true))
+                    .item(choice(say!("閲覧のみ"), false))
             })
     }
 
@@ -462,15 +476,15 @@ impl SyncWindow {
         let muted = cx.theme().muted_foreground;
         let until = door.until.map(|at| {
             let time = view::format_chat_time(at, malakt_core::now_ms());
-            let shown = format!("期限 {time}");
+            let shown = say!("期限 {time}", time);
             div().text_xs().text_color(muted).child(shown)
         });
         let turn = button("sync-code-turn")
             .icon(app_icon(if self.typed { "qr-code" } else { "keyboard" }))
             .label(if self.typed {
-                "QR を表示"
+                say!("QR を表示")
             } else {
-                "コードを表示"
+                say!("コードを表示")
             })
             .framed(cx)
             .small()
@@ -481,7 +495,7 @@ impl SyncWindow {
             }));
         let several = !self.remote.read(cx).phones(cx).is_empty();
         let stop = button("sync-code-stop")
-            .label("キャンセル")
+            .label(say!("キャンセル"))
             .ghost()
             .small()
             .on_click(cx.listener(|this, _, _, cx| {
@@ -543,9 +557,9 @@ impl SyncWindow {
                     .text_color(theme.muted_foreground)
                     .child(app_icon(if self.copied { "check" } else { "copy" }).size_3())
                     .child(if self.copied {
-                        "コピー済み"
+                        say!("コピー済み")
                     } else {
-                        "コピー"
+                        say!("コピー")
                     }),
             )
             .on_click(cx.listener(|this, _, _, cx| this.copy_code(cx)))
@@ -575,10 +589,10 @@ impl SyncWindow {
                     .test_support(),
             )
             .child(self.access(edit, cx))
-            .child("相手の端末で「はい」を押してください")
+            .child(say!("相手の端末で「はい」を押してください"))
             .child(
                 button("sync-ask-stop")
-                    .label("中止")
+                    .label(say!("中止"; "button"))
                     .framed(cx)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.remote.update(cx, |remote, cx| remote.offer(cx));
@@ -623,7 +637,7 @@ impl SyncWindow {
                         .icon(app_icon("plus"))
                         .ghost()
                         .small()
-                        .tooltip("登録")
+                        .tooltip(say!("登録"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.remote.update(cx, |remote, cx| remote.ask(&id, cx));
                         }))
@@ -633,7 +647,7 @@ impl SyncWindow {
                         .pr_2()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child("オフライン")
+                        .child(say!("オフライン"))
                         .into_any_element()
                 })
                 .test_support()
@@ -663,22 +677,19 @@ impl SyncWindow {
                     .child(name.to_owned())
                     .test_support(),
             )
-            .child("同期しますか？")
+            .child(say!("同期しますか？"))
             .child(div().pt_3().pb_4().child(self.access(edit, cx)))
             .child(
                 row()
                     .gap_2()
-                    .child(
-                        button("sync-no")
-                            .label("いいえ")
-                            .framed(cx)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.remote.update(cx, |remote, cx| remote.deny(cx));
-                            })),
-                    )
+                    .child(button("sync-no").label(say!("いいえ")).framed(cx).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.remote.update(cx, |remote, cx| remote.deny(cx));
+                        }),
+                    ))
                     .child(
                         button("sync-yes")
-                            .label("はい")
+                            .label(say!("はい"))
                             .primary()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.remote.update(cx, |remote, cx| remote.allow(asked, cx));
@@ -725,30 +736,27 @@ impl SyncWindow {
                 .child(
                     div()
                         .id("hand-got")
-                        .aria_label(format!("受信中 {got}%"))
+                        .aria_label(say!("受信中 {got}%", got))
                         .font_family(theme.mono_font_family.clone())
-                        .child(format!("受信中 {got}%"))
+                        .child(say!("受信中 {got}%", got))
                         .test_support(),
                 )
                 .into_any_element();
         }
-        head.child("この PC に移譲しますか？")
+        head.child(say!("この PC に移譲しますか？"))
             .child(
                 row()
                     .gap_2()
                     .pt_3()
-                    .child(
-                        button("hand-no")
-                            .label("いいえ")
-                            .framed(cx)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.remote
-                                    .update(cx, |remote, cx| remote.refuse_profile(cx));
-                            })),
-                    )
+                    .child(button("hand-no").label(say!("いいえ")).framed(cx).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.remote
+                                .update(cx, |remote, cx| remote.refuse_profile(cx));
+                        }),
+                    ))
                     .child(
                         button("hand-yes")
-                            .label("はい")
+                            .label(say!("はい"))
                             .primary()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.remote
@@ -762,8 +770,8 @@ impl SyncWindow {
     fn giving(&self, giving: &Giving, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let state = match giving.got {
-            Some(got) => format!("送信中 {got}%"),
-            None => "スマホで「はい」を押してください".to_owned(),
+            Some(got) => say!("送信中 {got}%", got),
+            None => say!("スマホで「はい」を押してください").to_owned(),
         };
         col()
             .items_center()
@@ -806,16 +814,14 @@ impl SyncWindow {
                     .test_support(),
             )
             .child(
-                div()
-                    .pt_3()
-                    .child(
-                        button("give-stop")
-                            .label("中止")
-                            .framed(cx)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.remote.update(cx, |remote, cx| remote.stop_giving(cx));
-                            })),
-                    ),
+                div().pt_3().child(
+                    button("give-stop")
+                        .label(say!("中止"; "button"))
+                        .framed(cx)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.remote.update(cx, |remote, cx| remote.stop_giving(cx));
+                        })),
+                ),
             )
             .into_any_element()
     }
@@ -829,7 +835,13 @@ impl SyncWindow {
                 .py_3()
                 .border_t_1()
                 .border_color(cx.theme().border)
-                .child(div().flex_1().min_w_0().text_sm().child("Tailscale で接続"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .child(say!("Tailscale で接続")),
+                )
                 .child(
                     Switch::new("sync-outside")
                         .checked(door.outside)
@@ -857,7 +869,7 @@ impl SyncWindow {
                 .icon(app_icon("smartphone"))
                 .ghost()
                 .small()
-                .tooltip("プロファイルを移譲")
+                .tooltip(say!("プロファイルを移譲"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.remote
                         .update(cx, |remote, cx| remote.give_profile(&to, cx));
@@ -905,7 +917,7 @@ impl SyncWindow {
                             .icon(app_icon("trash"))
                             .ghost()
                             .small()
-                            .tooltip("登録を取り消す")
+                            .tooltip(say!("登録を取り消す"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.removing = Some(gone.clone());
                                 cx.notify();
@@ -921,7 +933,7 @@ impl SyncWindow {
         let phone = phones
             .iter()
             .find(|phone| self.removing.as_ref() == Some(&phone.id))?;
-        let ask = format!("「{}」の登録を取り消しますか？", phone.name);
+        let ask = say!("「{name}」の登録を取り消しますか？", name = phone.name);
         Some(
             div()
                 .absolute()
@@ -950,15 +962,18 @@ impl SyncWindow {
                             row()
                                 .justify_end()
                                 .gap_2()
-                                .child(button("sync-remove-no").label("いいえ").ghost().on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.removing = None;
-                                        cx.notify();
-                                    }),
-                                ))
+                                .child(
+                                    button("sync-remove-no")
+                                        .label(say!("いいえ"))
+                                        .ghost()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.removing = None;
+                                            cx.notify();
+                                        })),
+                                )
                                 .child(
                                     button("sync-remove-yes")
-                                        .label("はい")
+                                        .label(say!("はい"))
                                         .danger()
                                         .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
                                 ),
@@ -998,7 +1013,12 @@ impl SyncWindow {
                 d.child(
                     col()
                         .gap_2()
-                        .child(div().text_xs().text_color(muted).child("同期する端末"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(say!("同期する端末")),
+                        )
                         .children(devices),
                 )
             })
@@ -1090,7 +1110,7 @@ impl MainView {
             .child(feel::gloss(
                 button("open-sync")
                     .icon(app_icon("refresh-cw"))
-                    .label(TITLE)
+                    .label(tell(TITLE))
                     .framed(cx)
                     .on_click(cx.listener(|_, _, _, cx| cx.defer(open_anywhere))),
             ))

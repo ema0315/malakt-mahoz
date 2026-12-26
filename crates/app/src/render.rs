@@ -293,22 +293,22 @@ pub(crate) fn window_menu(
     let split = host.clone().filter(|p| p.read(cx).layout.panes().len() > 1);
     let supported = window.window_controls();
     let (max_icon, max_label) = if window.is_maximized() {
-        (IconName::WindowRestore, "元のサイズに戻す")
+        (IconName::WindowRestore, say!("元のサイズに戻す"))
     } else {
-        (IconName::WindowMaximize, "最大化")
+        (IconName::WindowMaximize, say!("最大化"))
     };
     let (full_icon, full_label) = if window.is_fullscreen() {
-        ("minimize-2", "全画面を終了")
+        ("minimize-2", say!("全画面を終了"))
     } else {
-        ("maximize-2", "全画面")
+        ("maximize-2", say!("全画面"))
     };
     let (top_icon, top_label) = if crate::on_top::is_on(window, cx) {
-        ("pin-off", "最前面の表示を解除")
+        ("pin-off", say!("最前面の表示を解除"))
     } else {
-        ("pin", "常に最前面に表示")
+        ("pin", say!("常に最前面に表示"))
     };
     let menu = menu.item(
-        PopupMenuItem::new("ロックする")
+        PopupMenuItem::new(say!("ロックする"))
             .icon(app_icon("lock"))
             .action(Box::new(LockNow))
             .disabled(!unlocked),
@@ -316,22 +316,22 @@ pub(crate) fn window_menu(
     let menu = if unlocked {
         menu.submenu_with_icon(
             Some(app_icon("app-window")),
-            "新しいウィンドウ",
+            say!("新しいウィンドウ"),
             window,
             cx,
             |menu, _, _| {
                 menu.item(
-                    PopupMenuItem::new("タスク")
+                    PopupMenuItem::new(say!("タスク"))
                         .icon(app_icon("list-todo"))
                         .action(Box::new(NewWindow)),
                 )
                 .item(
-                    PopupMenuItem::new("ポモドーロ")
+                    PopupMenuItem::new(say!("ポモドーロ"))
                         .icon(app_icon("timer"))
                         .action(Box::new(crate::pomodoro::OpenPomodoro)),
                 )
                 .item(
-                    PopupMenuItem::new("タイマー")
+                    PopupMenuItem::new(say!("タイマー"))
                         .icon(app_icon("alarm-clock"))
                         .action(Box::new(crate::timer::OpenTimer)),
                 )
@@ -342,21 +342,21 @@ pub(crate) fn window_menu(
     };
     menu.when(unlocked, |menu| {
         menu.item(
-            PopupMenuItem::new("設定")
+            PopupMenuItem::new(say!("設定"))
                 .icon(app_icon("settings"))
                 .action(Box::new(crate::shortcuts::OpenSettings))
                 .on_click(move |_, _, cx| crate::open_settings_in(main.as_ref(), None, cx)),
         )
     })
     .item(
-        PopupMenuItem::new("キー操作")
+        PopupMenuItem::new(say!("キー操作"))
             .icon(app_icon("keyboard"))
             .action(Box::new(crate::shortcuts::ShowKeys))
             .on_click(|_, window, cx| crate::keys_help::open_from_menu(window, cx)),
     )
     .when_some(host, |menu, host| {
         menu.item(
-            PopupMenuItem::new("中身を変える…")
+            PopupMenuItem::new(say!("中身を変える…"))
                 .icon(app_icon("panels-top-left"))
                 .on_click(move |_, window, cx| {
                     host.update(cx, |view, cx| {
@@ -369,7 +369,7 @@ pub(crate) fn window_menu(
     .separator()
     .when(supported.minimize, |menu| {
         menu.item(
-            PopupMenuItem::new("最小化")
+            PopupMenuItem::new(say!("最小化"))
                 .icon(Icon::new(IconName::WindowMinimize))
                 .on_click(|_, window, _| window.minimize_window()),
         )
@@ -394,7 +394,7 @@ pub(crate) fn window_menu(
     )
     .when_some(split, |menu, panes| {
         menu.item(
-            PopupMenuItem::new("幅を均等にする")
+            PopupMenuItem::new(say!("幅を均等にする"))
                 .icon(app_icon("columns-3"))
                 .on_click(move |_, _, cx| {
                     panes.update(cx, |view, cx| {
@@ -407,13 +407,13 @@ pub(crate) fn window_menu(
     .separator()
     .when(!crate::closing_ends_app(window, cx), |menu| {
         menu.item(
-            PopupMenuItem::new("ウィンドウを閉じる")
+            PopupMenuItem::new(say!("ウィンドウを閉じる"))
                 .icon(Icon::new(IconName::WindowClose))
                 .on_click(|_, window, cx| crate::close_window(window, cx)),
         )
     })
     .item(
-        PopupMenuItem::new("終了")
+        PopupMenuItem::new(say!("終了"))
             .icon(app_icon("power"))
             .action(Box::new(crate::Quit))
             .on_click(|_, _, cx| crate::end_app_soon(cx)),
@@ -867,7 +867,7 @@ pub(crate) fn on_off(on: bool, switch: impl IntoElement, cx: &App) -> AnyElement
                 } else {
                     theme.muted_foreground
                 })
-                .child(if on { "オン" } else { "オフ" }),
+                .child(if on { say!("オン") } else { say!("オフ") }),
         )
         .child(switch)
         .into_any_element()
@@ -1131,7 +1131,7 @@ fn notice_undo(cx: &mut Context<MainView>) -> impl IntoElement {
             .icon(app_icon("undo-2").text_color(theme.primary_foreground))
             .ghost()
             .small()
-            .tooltip("元に戻す")
+            .tooltip(say!("元に戻す"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.undo(false, cx);
             })),
@@ -1157,7 +1157,7 @@ fn status_items(
     let (view, task) = (view.clone(), task.clone());
     menu.separator()
         .item(
-            PopupMenuItem::new("コメントを付けて変更…").on_click(move |_, window, cx| {
+            PopupMenuItem::new(say!("コメントを付けて変更…")).on_click(move |_, window, cx| {
                 let _ = view.update(cx, |this, cx| this.ask_status(&task, window, cx));
             }),
         )
@@ -1179,7 +1179,7 @@ fn person_items(
     }
     let view = view.clone();
     menu.item(
-        PopupMenuItem::new("新規担当として登録").on_click(move |_, window, cx| {
+        PopupMenuItem::new(say!("新規担当として登録")).on_click(move |_, window, cx| {
             let _ = view.update(cx, |this, cx| this.add_assignee_person(window, cx));
         }),
     )
@@ -1194,7 +1194,7 @@ fn person_workspace_items(
 ) -> PopupMenu {
     let mut menu = menu.item({
         let (view, person) = (view.clone(), person.clone());
-        PopupMenuItem::new("すべてのワークスペース")
+        PopupMenuItem::new(say!("すべてのワークスペース"))
             .checked(current.is_empty())
             .on_click(move |_, _, cx| {
                 let _ = view.update(cx, |this, cx| {
@@ -1277,7 +1277,7 @@ fn clear_filter(
                 .ghost()
                 .small()
                 .disabled(!active)
-                .tooltip("解除")
+                .tooltip(say!("解除"))
                 .on_click(on_click),
         ))
         .with_animation(
@@ -1391,7 +1391,7 @@ impl MainView {
             None => div()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child("未設定"),
+                .child(say!("未設定")),
         };
         self.date_trigger(
             SharedString::from(format!("{name}-value")),
@@ -1424,13 +1424,16 @@ impl MainView {
         };
         let shown = match &own {
             Some(values) => alert::summary(values, label),
-            None => format!("標準（{}）", alert::summary(&base, label)),
+            None => say!("標準（{when}）", when = alert::summary(&base, label)),
         };
         let muted = cx.theme().muted_foreground;
         let view = cx.entity().downgrade();
         let task_id = task_id.to_owned();
         let chosen = own.clone().unwrap_or_else(|| base.clone());
-        let standard_label = format!("標準に合わせる（{}）", alert::summary(&base, label));
+        let standard_label = say!(
+            "標準に合わせる（{when}）",
+            when = alert::summary(&base, label)
+        );
         let menu = button("task-alerts")
             .outline()
             .small()
@@ -1675,39 +1678,42 @@ impl MainView {
                         let _ = view.update(cx, |this, cx| run(this, id.clone(), window, cx));
                     })
                 };
-            menu.item(item("アイコンを変更", |this, id, window, cx| {
-                this.inputs.icon_search.update(cx, |state, cx| {
-                    state.set_value("", window, cx);
-                    state.focus(window, cx);
-                });
-                this.icon_category = None;
-                this.modal = Modal::WorkspaceIcon(id);
-                cx.notify();
-            }))
-            .item(item("名前を変更", |this, id, window, cx| {
+            menu.item(item(
+                say!("アイコンを変更"),
+                |this, id, window, cx| {
+                    this.inputs.icon_search.update(cx, |state, cx| {
+                        state.set_value("", window, cx);
+                        state.focus(window, cx);
+                    });
+                    this.icon_category = None;
+                    this.modal = Modal::WorkspaceIcon(id);
+                    cx.notify();
+                },
+            ))
+            .item(item(say!("名前を変更"), |this, id, window, cx| {
                 this.rename_workspace(id, window, cx)
             }))
             .item(item(
-                "サブワークスペースを追加",
+                say!("サブワークスペースを追加"),
                 |this, id, window, cx| this.add_workspace(Some(id), window, cx),
             ))
-            .item(item("設定", |this, id, window, cx| {
+            .item(item(say!("設定"), |this, id, window, cx| {
                 this.open_workspace_settings(&id, window, cx)
             }))
-            .item(item("スキル", |this, id, window, cx| {
+            .item(item(say!("スキル"), |this, id, window, cx| {
                 this.open_workspace_skills(&id, window, cx)
             }))
-            .item(item("ルーティン", |this, id, window, cx| {
+            .item(item(say!("ルーティン"), |this, id, window, cx| {
                 this.open_workspace_routines(&id, window, cx)
             }))
-            .item(item("定時タスク", |this, id, window, cx| {
+            .item(item(say!("定時タスク"), |this, id, window, cx| {
                 this.open_workspace_schedules(&id, window, cx)
             }))
             .separator()
-            .item(item("AI bot に添える", |this, id, window, cx| {
+            .item(item(say!("AI bot に添える"), |this, id, window, cx| {
                 this.attach_workspace_to_chat(&id, window, cx)
             }))
-            .item(item("コピー", |this, id, _, cx| {
+            .item(item(say!("コピー"), |this, id, _, cx| {
                 this.copy_workspace_link(&id, cx)
             }))
             .map(|menu| {
@@ -1719,7 +1725,7 @@ impl MainView {
                 )
             })
             .separator()
-            .item(item("削除", |this, id, _, cx| {
+            .item(item(say!("削除"), |this, id, _, cx| {
                 this.modal = Modal::DeleteWorkspace(id);
                 cx.notify();
             }))
@@ -1745,21 +1751,27 @@ impl MainView {
                     })
                 };
             let menu = menu
-                .item(item("ペインで開く", |this, id, window, cx| {
+                .item(item(say!("ペインで開く"), |this, id, window, cx| {
                     this.open_bot_pane(&id, window, cx);
                 }))
-                .item(item("名前を変更", |this, id, window, cx| {
+                .item(item(say!("名前を変更"), |this, id, window, cx| {
                     this.rename_bot(id, window, cx)
                 }))
-                .item(item("設定", |this, id, window, cx| {
+                .item(item(say!("設定"), |this, id, window, cx| {
                     this.edit_bot(&id, window, cx)
                 }))
-                .item(item("メイン", |this, id, _, cx| this.set_main_bot(&id, cx)).checked(main));
+                .item(
+                    item(say!("メイン"), |this, id, _, cx| {
+                        this.set_main_bot(&id, cx)
+                    })
+                    .checked(main),
+                );
             if single {
                 return menu;
             }
-            menu.separator()
-                .item(item("削除", |this, id, _, cx| this.delete_bot(&id, cx)))
+            menu.separator().item(item(say!("削除"), |this, id, _, cx| {
+                this.delete_bot(&id, cx)
+            }))
         }
     }
 
@@ -1814,7 +1826,7 @@ impl MainView {
                             div().flex_1().min_w_0().mx(px(-8.)).child(
                                 Input::new(&self.inputs.bot_name)
                                     .id("bot-name-input")
-                                    .aria_label("bot の名前")
+                                    .aria_label(say!("bot の名前"))
                                     .text_sm()
                                     .bg(theme.background)
                                     .border_color(theme.ring)
@@ -1999,7 +2011,7 @@ impl MainView {
                             div().flex_1().min_w_0().mx(px(-8.)).child(
                                 Input::new(&self.inputs.workspace_name)
                                     .id("workspace-name-input")
-                                    .aria_label("ワークスペース名")
+                                    .aria_label(say!("ワークスペース名"))
                                     .text_sm()
                                     .bg(theme.background)
                                     .border_color(theme.ring)
@@ -2035,8 +2047,9 @@ impl MainView {
                                             .text_color(theme.muted_foreground),
                                     )
                                     .tooltip(move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(format!(
-                                            "同期: {label}"
+                                        gpui_kit::component::tooltip::Tooltip::new(say!(
+                                            "同期: {label}",
+                                            label
                                         ))
                                         .build(window, cx)
                                     })
@@ -2117,7 +2130,7 @@ impl MainView {
             .child(row().child(self.nav_item(
                 "nav-home",
                 app_icon("house").size(NAV_ICON_SIZE).flex_none(),
-                "ホーム",
+                say!("ホーム"),
                 Nav::Home,
                 cx,
             )))
@@ -2126,7 +2139,7 @@ impl MainView {
                     self.nav_link(
                         "nav-notices",
                         app_icon("bell").size(NAV_ICON_SIZE).flex_none(),
-                        "通知",
+                        say!("通知"),
                         self.modal == Modal::Notices,
                         cx,
                     )
@@ -2150,7 +2163,7 @@ impl MainView {
                         app_icon(crate::artifact_chip::ICON)
                             .size(NAV_ICON_SIZE)
                             .flex_none(),
-                        "アーティファクト",
+                        say!("アーティファクト"),
                         matches!(self.modal, Modal::Artifacts | Modal::ArtifactEdit),
                         cx,
                     )
@@ -2163,7 +2176,7 @@ impl MainView {
             .child(row().child(self.nav_item(
                 "nav-all",
                 app_icon("list-todo").size(NAV_ICON_SIZE).flex_none(),
-                "すべてのタスク",
+                say!("すべてのタスク"),
                 Nav::All,
                 cx,
             )))
@@ -2172,7 +2185,7 @@ impl MainView {
                     .child(self.nav_item(
                         "nav-unfiled",
                         app_icon("inbox").size(NAV_ICON_SIZE).flex_none(),
-                        "未所属",
+                        say!("未所属"),
                         Nav::Unfiled,
                         cx,
                     )),
@@ -2184,13 +2197,13 @@ impl MainView {
                     .gap_2()
                     .text_color(theme.muted_foreground)
                     .child(app_icon("layers").xsmall().flex_none())
-                    .child(div().flex_1().text_xs().child("ワークスペース"))
+                    .child(div().flex_1().text_xs().child(say!("ワークスペース")))
                     .child(feel::gloss(
                         button("add-workspace")
                             .icon(app_icon("plus"))
                             .ghost()
                             .small()
-                            .tooltip("ワークスペースを追加")
+                            .tooltip(say!("ワークスペースを追加"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.add_workspace(None, window, cx)
                             })),
@@ -2232,7 +2245,7 @@ impl MainView {
                             .icon(app_icon("plus"))
                             .ghost()
                             .small()
-                            .tooltip("bot を追加")
+                            .tooltip(say!("bot を追加"))
                             .on_click(cx.listener(|this, _, window, cx| this.add_bot(window, cx))),
                     )),
             )
@@ -2258,7 +2271,7 @@ impl MainView {
             .test_support()
             .right_menu(move |menu, _, _| {
                 let view = view.clone();
-                menu.item(PopupMenuItem::new("ワークスペースを追加").on_click(
+                menu.item(PopupMenuItem::new(say!("ワークスペースを追加")).on_click(
                     move |_, window, cx| {
                         let _ = view.update(cx, |this, cx| this.add_workspace(None, window, cx));
                     },
@@ -2325,7 +2338,7 @@ impl MainView {
             .child(self.rail_item(
                 "rail-home",
                 app_icon("house").size(RAIL_ICON_SIZE).into_any_element(),
-                "ホーム",
+                say!("ホーム"),
                 Nav::Home,
                 cx,
             ))
@@ -2334,7 +2347,7 @@ impl MainView {
                 self.rail_link(
                     "rail-notices",
                     app_icon("bell").size(RAIL_ICON_SIZE).into_any_element(),
-                    "通知",
+                    say!("通知"),
                     self.modal == Modal::Notices,
                     cx,
                 )
@@ -2356,7 +2369,7 @@ impl MainView {
                     app_icon(crate::artifact_chip::ICON)
                         .size(RAIL_ICON_SIZE)
                         .into_any_element(),
-                    "アーティファクト",
+                    say!("アーティファクト"),
                     matches!(self.modal, Modal::Artifacts | Modal::ArtifactEdit),
                     cx,
                 )
@@ -2371,7 +2384,7 @@ impl MainView {
                     app_icon("list-todo")
                         .size(RAIL_ICON_SIZE)
                         .into_any_element(),
-                    "すべてのタスク",
+                    say!("すべてのタスク"),
                     Nav::All,
                     cx,
                 ),
@@ -2385,7 +2398,7 @@ impl MainView {
                 .child(self.rail_item(
                     "rail-unfiled",
                     app_icon("inbox").size(RAIL_ICON_SIZE).into_any_element(),
-                    "未所属",
+                    say!("未所属"),
                     Nav::Unfiled,
                     cx,
                 )),
@@ -2407,7 +2420,7 @@ impl MainView {
                             .icon(app_icon("plus"))
                             .ghost()
                             .small()
-                            .tooltip("ワークスペースを追加")
+                            .tooltip(say!("ワークスペースを追加"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.add_workspace(None, window, cx)
                             })),
@@ -2463,7 +2476,7 @@ impl MainView {
                             .icon(app_icon("plus"))
                             .ghost()
                             .small()
-                            .tooltip("bot を追加")
+                            .tooltip(say!("bot を追加"))
                             .on_click(cx.listener(|this, _, window, cx| this.add_bot(window, cx))),
                     )),
             );
@@ -2526,7 +2539,7 @@ impl MainView {
             .test_support()
             .right_menu(move |menu, _, _| {
                 let view = view.clone();
-                menu.item(PopupMenuItem::new("ワークスペースを追加").on_click(
+                menu.item(PopupMenuItem::new(say!("ワークスペースを追加")).on_click(
                     move |_, window, cx| {
                         let _ = view.update(cx, |this, cx| this.add_workspace(None, window, cx));
                     },
@@ -2633,10 +2646,10 @@ impl MainView {
             .as_ref()
             .is_some_and(|pane| pane.read(cx).is_term())
         {
-            return ("ターミナル".into(), None);
+            return (say!("ターミナル").into(), None);
         }
         if self.chats_pane.is_some() {
-            return ("会話の一覧".into(), None);
+            return (say!("会話の一覧").into(), None);
         }
         if self.task_pane {
             if let Some(detail) = &self.detail {
@@ -2644,9 +2657,9 @@ impl MainView {
             }
         }
         match &self.nav {
-            Nav::Home => ("ホーム".into(), None),
-            Nav::All => ("すべてのタスク".into(), None),
-            Nav::Unfiled => ("未所属のタスク".into(), None),
+            Nav::Home => (say!("ホーム").into(), None),
+            Nav::All => (say!("すべてのタスク").into(), None),
+            Nav::Unfiled => (say!("未所属のタスク").into(), None),
             Nav::Workspace(id) => {
                 let ws = self.workspaces.iter().find(|w| &w.id == id);
                 (
@@ -2666,7 +2679,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         if let Err(error) = crate::theme::set(choice, window, cx) {
-            self.error = Some(format!("配色の選択を保存できませんでした。{error}").into());
+            self.error = Some(say!("配色の選択を保存できませんでした。{error}", error).into());
         }
         if let Some(error) = crate::theme::take_failure(cx) {
             self.error = Some(error.into());
@@ -2685,7 +2698,7 @@ impl MainView {
             .icon(app_icon(icon))
             .ghost()
             .small()
-            .tooltip("配色")
+            .tooltip(say!("配色"))
             .pop_menu_at(gpui_kit::Anchor::TopRight, move |menu, _, _| {
                 THEME_CHOICES
                     .into_iter()
@@ -2874,8 +2887,10 @@ impl MainView {
                             .flex_none()
                             .child(crate::bot_look::main_star())
                             .tooltip(|window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new("メインのウィンドウ")
-                                    .build(window, cx)
+                                gpui_kit::component::tooltip::Tooltip::new(say!(
+                                    "メインのウィンドウ"
+                                ))
+                                .build(window, cx)
                             })
                             .test_support(),
                     )
@@ -2904,7 +2919,7 @@ impl MainView {
                 .child(feel::gloss(
                     button("pane-split")
                         .icon(app_icon("columns-2"))
-                        .tooltip("右に分割（Ctrl+B → v）")
+                        .tooltip(say!("右に分割（Ctrl+B → v）"))
                         .ghost()
                         .small()
                         .on_click(cx.listener(|this, _, window, cx| this.split_right(window, cx))),
@@ -2925,7 +2940,7 @@ impl MainView {
                             .icon(app_icon("refresh-cw"))
                             .ghost()
                             .small()
-                            .tooltip(format!("v{version} に更新して再起動"))
+                            .tooltip(say!("v{version} に更新して再起動", version))
                             .on_click(cx.listener(|this, _, _, cx| this.update_now(cx))),
                     )
                 }))
@@ -2937,7 +2952,7 @@ impl MainView {
                                 .icon(app_icon("bell"))
                                 .ghost()
                                 .small()
-                                .tooltip("通知")
+                                .tooltip(say!("通知"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.open_notices(cx);
                                 })),
@@ -2956,7 +2971,7 @@ impl MainView {
                         .icon(app_icon("settings"))
                         .ghost()
                         .small()
-                        .tooltip("設定")
+                        .tooltip(say!("設定"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.open_appearance(window, cx)),
                         ),
@@ -2993,13 +3008,13 @@ impl MainView {
                     .flex_wrap()
                     .gap_x_3()
                     .gap_y_2()
-                    .child(heading("期限が近いタスク"))
+                    .child(heading(say!("期限が近いタスク")))
                     .child(div().flex_1())
                     .child(
                         Checkbox::new("due-mine")
                             .py(px(4.))
                             .my(px(-4.))
-                            .label("自分の担当だけ")
+                            .label(say!("自分の担当だけ"))
                             .checked(self.due_mine)
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 this.due_mine = *checked;
@@ -3017,9 +3032,9 @@ impl MainView {
                     .text_sm()
                     .text_color(theme.muted_foreground)
                     .child(if self.due_mine {
-                        "自分が担当の、期限が近いタスクはありません。"
+                        say!("自分が担当の、期限が近いタスクはありません。")
                     } else {
-                        "期限が近いタスクはありません。"
+                        say!("期限が近いタスクはありません。")
                     })
             } else {
                 col()
@@ -3048,7 +3063,7 @@ impl MainView {
                     ))
                     .vertical_scrollbar(&self.due_scroll)
             })
-            .child(div().mt_6().child(heading("ワークスペース")))
+            .child(div().mt_6().child(heading(say!("ワークスペース"))))
             .child(row().flex_wrap().items_start().gap_3().children(
                 roots.into_iter().enumerate().map(|(ix, ws)| {
                     let id = ws.id.clone();
@@ -3129,7 +3144,8 @@ impl MainView {
                 .text_color(cx.theme().muted_foreground)
                 .child(app_icon("lock").size(size))
                 .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new("読み取りのみ").build(window, cx)
+                    gpui_kit::component::tooltip::Tooltip::new(say!("読み取りのみ"))
+                        .build(window, cx)
                 })
                 .test_support()
         })
@@ -3227,9 +3243,9 @@ impl MainView {
 
     pub(crate) fn list_title(&self) -> SharedString {
         match &self.nav {
-            Nav::Home => "ホーム".into(),
-            Nav::All => "すべてのタスク".into(),
-            Nav::Unfiled => "未所属のタスク".into(),
+            Nav::Home => say!("ホーム").into(),
+            Nav::All => say!("すべてのタスク").into(),
+            Nav::Unfiled => say!("未所属のタスク").into(),
             Nav::Workspace(id) => self
                 .workspaces
                 .iter()
@@ -3330,23 +3346,23 @@ impl MainView {
     fn render_filters(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let q = &self.query;
-        let mut status = vec![("すべて".into(), q.status.is_none(), None)];
+        let mut status = vec![(say!("すべて").into(), q.status.is_none(), None)];
         for s in Status::ALL {
             status.push((s.label().into(), q.status == Some(s), Some(s)));
         }
         let mut assignee = vec![
             (
-                SharedString::from("すべて"),
+                SharedString::from(say!("すべて")),
                 q.assignee == AssigneeFilter::All,
                 AssigneeFilter::All,
             ),
             (
-                "自分".into(),
+                say!("自分").into(),
                 q.assignee == AssigneeFilter::Me,
                 AssigneeFilter::Me,
             ),
             (
-                "未割り当て".into(),
+                say!("未割り当て").into(),
                 q.assignee == AssigneeFilter::Unassigned,
                 AssigneeFilter::Unassigned,
             ),
@@ -3355,19 +3371,31 @@ impl MainView {
             let value = AssigneeFilter::Person(p.id.clone());
             assignee.push((p.name.clone().into(), q.assignee == value, value));
         }
-        let mut my_role = vec![(SharedString::from("すべて"), q.my_role.is_none(), None)];
+        let mut my_role = vec![(
+            SharedString::from(say!("すべて")),
+            q.my_role.is_none(),
+            None,
+        )];
         for role in Raci::ALL {
             my_role.push((
-                format!("{}（{}）", role.code(), role.label()).into(),
+                say!("{code}（{role}）", code = role.code(), role = role.label()).into(),
                 q.my_role == Some(role),
                 Some(role),
             ));
         }
-        let mut priority = vec![(SharedString::from("すべて"), q.priority.is_none(), None)];
+        let mut priority = vec![(
+            SharedString::from(say!("すべて")),
+            q.priority.is_none(),
+            None,
+        )];
         for p in [Prio::High, Prio::Mid, Prio::Low, Prio::None] {
             priority.push((p.label().into(), q.priority == Some(p), Some(p)));
         }
-        let mut category = vec![(SharedString::from("すべて"), q.category.is_none(), None)];
+        let mut category = vec![(
+            SharedString::from(say!("すべて")),
+            q.category.is_none(),
+            None,
+        )];
         for c in &self.categories {
             category.push((
                 c.clone().into(),
@@ -3375,7 +3403,7 @@ impl MainView {
                 Some(c.clone()),
             ));
         }
-        let mut time = vec![(SharedString::from("すべて"), q.time.is_none(), None)];
+        let mut time = vec![(SharedString::from(say!("すべて")), q.time.is_none(), None)];
         for f in view::TimeFilter::ALL {
             time.push((f.label().into(), q.time == Some(f), Some(f)));
         }
@@ -3396,7 +3424,7 @@ impl MainView {
                     .flex_1()
                     .min_w(px(180.))
                     .gap_1()
-                    .child(field_label("検索", cx))
+                    .child(field_label(say!("検索"), cx))
                     .child(
                         row()
                             .w_full()
@@ -3405,7 +3433,7 @@ impl MainView {
                                 div().flex_1().min_w_0().child(
                                     Input::new(&self.inputs.search)
                                         .id("task-search")
-                                        .aria_label("検索")
+                                        .aria_label(say!("検索"))
                                         .prefix(app_icon("search").small()),
                                 ),
                             )
@@ -3426,47 +3454,53 @@ impl MainView {
             )
             .child(self.filter_select(
                 "f-status",
-                "状態",
+                say!("状態"),
                 status,
                 |this, v| this.query.status = v,
                 cx,
             ))
             .child(self.filter_select(
                 "f-assignee",
-                "担当",
+                say!("担当"),
                 assignee,
                 |this, v| this.query.assignee = v,
                 cx,
             ))
             .child(self.filter_select(
                 "f-role",
-                "自分の役",
+                say!("自分の役"),
                 my_role,
                 |this, v| this.query.my_role = v,
                 cx,
             ))
             .child(self.filter_select(
                 "f-priority",
-                "優先度",
+                say!("優先度"),
                 priority,
                 |this, v| this.query.priority = v,
                 cx,
             ))
             .child(self.filter_select(
                 "f-category",
-                "ラベル",
+                say!("ラベル"),
                 category,
                 |this, v| this.query.category = v,
                 cx,
             ))
             .child(self.filter_select(
                 "f-time",
-                "予想工数",
+                say!("予想工数"),
                 time,
                 |this, v| this.query.time = v,
                 cx,
             ))
-            .child(self.select("f-sort", "並び順", sort, |this, v| this.query.sort = v, cx))
+            .child(self.select(
+                "f-sort",
+                say!("並び順"),
+                sort,
+                |this, v| this.query.sort = v,
+                cx,
+            ))
     }
 
     fn render_bulk_bar(&self, cx: &mut Context<Self>) -> Div {
@@ -3478,12 +3512,12 @@ impl MainView {
             .p_2()
             .rounded(feel::md())
             .bg(theme.secondary)
-            .child(div().text_sm().child(format!("{count} 件を選択中")))
+            .child(div().text_sm().child(say!("{count} 件を選択中", count)))
             .child(
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("状態"),
+                    .child(say!("状態")),
             );
         for (i, s) in Status::ALL.into_iter().enumerate() {
             bar = bar.child(
@@ -3498,7 +3532,7 @@ impl MainView {
             div()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child("優先度"),
+                .child(say!("優先度")),
         );
         for (i, p) in Prio::ALL.into_iter().enumerate() {
             bar = bar.child(
@@ -3510,9 +3544,9 @@ impl MainView {
             );
         }
         for (id, label, modal) in [
-            ("bulk-due", "期限", Modal::BulkDue),
-            ("bulk-assignees", "担当", Modal::BulkAssignees),
-            ("bulk-categories", "ラベル", Modal::BulkCategories),
+            ("bulk-due", say!("期限"), Modal::BulkDue),
+            ("bulk-assignees", say!("担当"), Modal::BulkAssignees),
+            ("bulk-categories", say!("ラベル"), Modal::BulkCategories),
         ] {
             bar = bar.child(feel::gloss(button(id).label(label).small().on_click(
                 cx.listener(move |this, _, window, cx| this.open_bulk(modal.clone(), window, cx)),
@@ -3521,7 +3555,7 @@ impl MainView {
         bar.child(div().flex_1())
             .child(feel::gloss(
                 button("bulk-move")
-                    .label("移動")
+                    .label(say!("移動"))
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.modal = Modal::MoveTasks(this.selected_ids());
@@ -3530,7 +3564,7 @@ impl MainView {
             ))
             .child(feel::gloss(
                 button("bulk-delete")
-                    .label("削除")
+                    .label(say!("削除"))
                     .danger_framed(cx)
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3540,7 +3574,7 @@ impl MainView {
             ))
             .child(feel::gloss(
                 button("bulk-clear")
-                    .label("選択を解除")
+                    .label(say!("選択を解除"))
                     .ghost()
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3623,8 +3657,12 @@ impl MainView {
                     .gap_2()
                     .text_sm()
                     .when_some(date, |d, date| {
-                        d.child(div().text_color(theme.muted_foreground).child("基準日"))
-                            .child(view::format_date(&date, &self.today))
+                        d.child(
+                            div()
+                                .text_color(theme.muted_foreground)
+                                .child(say!("基準日")),
+                        )
+                        .child(view::format_date(&date, &self.today))
                     }),
             );
         if let Some(id) = workspace_id.clone() {
@@ -3633,7 +3671,7 @@ impl MainView {
                 .child(feel::gloss(
                     button("ws-settings")
                         .icon(app_icon("sliders-horizontal"))
-                        .tooltip("タスク追加時の既定値")
+                        .tooltip(say!("タスク追加時の既定値"))
                         .framed(cx)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_workspace_settings(&d, window, cx)
@@ -3642,21 +3680,21 @@ impl MainView {
                 .child(feel::gloss(
                     button("ws-export")
                         .icon(app_icon("download"))
-                        .tooltip("エクスポート")
+                        .tooltip(say!("エクスポート"))
                         .framed(cx)
                         .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
                 ))
                 .child(feel::gloss(
                     button("ws-import")
                         .icon(app_icon("upload"))
-                        .tooltip("インポート")
+                        .tooltip(say!("インポート"))
                         .framed(cx)
                         .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
                 ))
                 .child(feel::gloss(
                     button("ws-delete")
                         .icon(app_icon("trash"))
-                        .tooltip("削除")
+                        .tooltip(say!("削除"))
                         .framed(cx)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.modal = Modal::DeleteWorkspace(c.clone());
@@ -3667,7 +3705,7 @@ impl MainView {
         header = header.child(self.stats_button(cx)).child(feel::gloss(
             button("new-task-open")
                 .icon(app_icon("plus"))
-                .label("新しいタスク")
+                .label(say!("新しいタスク"))
                 .primary()
                 .elevate(Elevation::Low, cx)
                 .on_click(cx.listener(|this, _, window, cx| this.add_task(window, cx))),
@@ -3686,7 +3724,7 @@ impl MainView {
                 .when(active > 0, |d| {
                     d.child(feel::gloss(
                         button("clear-filters")
-                            .label("絞り込みを解除")
+                            .label(say!("絞り込みを解除"))
                             .small()
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.query.clear_filters();
@@ -3830,7 +3868,7 @@ impl MainView {
                             .large()
                             .rounded(px(999.))
                             .elevate(Elevation::High, cx)
-                            .tooltip("新しいタスク")
+                            .tooltip(say!("新しいタスク"))
                             .on_click(cx.listener(|this, _, window, cx| this.add_task(window, cx))),
                     )),
             )
@@ -3855,7 +3893,7 @@ impl MainView {
                     Checkbox::new("select-all")
                         .py(px(4.))
                         .my(px(-4.))
-                        .accessibility_label("表示中のタスクをすべて選択")
+                        .accessibility_label(say!("表示中のタスクをすべて選択"))
                         .checked(all)
                         .indeterminate(!all && !self.selected.is_empty())
                         .on_click(cx.listener(|this, _: &bool, _, cx| this.toggle_select_all(cx))),
@@ -3863,7 +3901,7 @@ impl MainView {
             )
             .child(div().flex_1().min_w_0().flex().child(self.column_menu(
                 "col-title",
-                "タイトル",
+                say!("タイトル"),
                 None,
                 cx,
             )))
@@ -4157,7 +4195,7 @@ impl MainView {
             .child(app_icon("message-square").small())
             .child(div().mono_font(cx).child(task.comments.count.to_string()));
         self.comment_button(("comment-count", ix), &last.id, cx)
-            .tooltip("最新のコメントを開く")
+            .tooltip(say!("最新のコメントを開く"))
             .child(value_shown(shown))
             .into_any_element()
     }
@@ -4199,7 +4237,7 @@ impl MainView {
             return div()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child("未割り当て");
+                .child(say!("未割り当て"));
         }
         let rem = theme.font_size;
         let line = rem * 1.5;
@@ -4342,7 +4380,7 @@ impl MainView {
                         .icon(app_icon("ellipsis"))
                         .ghost()
                         .small()
-                        .tooltip("上の階層")
+                        .tooltip(say!("上の階層"))
                         .pop_menu(move |mut menu, _, _| {
                             for (id, name) in &hidden {
                                 let (view, id) = (view.clone(), id.clone());
@@ -4521,11 +4559,15 @@ impl MainView {
                             let _ = view.update(cx, |this, cx| run(this, id.clone(), cx));
                         })
                     };
-                menu.item(item("開く", |this, id, cx| {
+                menu.item(item(say!("開く"), |this, id, cx| {
                     this.go_here(Nav::Workspace(id), cx)
                 }))
                 .item(item(
-                    if open { "折りたたむ" } else { "展開" },
+                    if open {
+                        say!("折りたたむ")
+                    } else {
+                        say!("展開")
+                    },
                     |this, id, cx| this.toggle_list_folder(&id, cx),
                 ))
             })
@@ -4557,7 +4599,7 @@ impl MainView {
                 Checkbox::new(("select", ix))
                     .py(px(4.))
                     .my(px(-4.))
-                    .accessibility_label(format!("「{}」を選択", task.title))
+                    .accessibility_label(say!("「{title}」を選択", title = task.title))
                     .checked(self.selected.contains(&task.id))
                     .on_click(cx.listener(move |this, _: &bool, window, cx| {
                         this.click_select(&id, window.modifiers().shift, cx)
@@ -4659,7 +4701,7 @@ impl MainView {
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(app_icon("link").xsmall())
-                    .child(format!("同期 {}", task.linked_workspace_ids.len() + 1)),
+                    .child(say!("同期 {n}", n = task.linked_workspace_ids.len() + 1)),
             );
         }
         let repeating = self.repeating.contains(&task.id).then(|| {
@@ -4669,7 +4711,7 @@ impl MainView {
                 .text_color(theme.muted_foreground)
                 .child(app_icon("repeat").xsmall())
                 .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new("繰り返し").build(window, cx)
+                    gpui_kit::component::tooltip::Tooltip::new(say!("繰り返し")).build(window, cx)
                 })
         });
         let title = {
@@ -4908,15 +4950,17 @@ impl MainView {
                         let _ = view.update(cx, |this, cx| run(this, id.clone(), window, cx));
                     })
                 };
-                menu.item(item("開く", |this, id, window, cx| {
+                menu.item(item(say!("開く"), |this, id, window, cx| {
                     this.open_panel(&id, window, cx)
                 }))
-                .submenu("状態を変更", window, cx, {
+                .submenu(say!("状態を変更"), window, cx, {
                     let (view, id) = (view.clone(), menu_id.clone());
                     move |menu, _, _| status_items(menu, &view, &id, menu_status)
                 })
                 .separator()
-                .item(item("コピー", |this, id, _, cx| this.copy_task(&id, cx)))
+                .item(item(say!("コピー"), |this, id, _, cx| {
+                    this.copy_task(&id, cx)
+                }))
                 .item(paste_item(&view, cx))
                 .map(|menu| {
                     crate::plugins::menu_items(
@@ -4927,7 +4971,7 @@ impl MainView {
                     )
                 })
                 .separator()
-                .item(item("削除", |this, id, _, cx| {
+                .item(item(say!("削除"), |this, id, _, cx| {
                     this.modal = Modal::DeleteTasks(vec![id]);
                     cx.notify();
                 }))
@@ -4990,17 +5034,20 @@ impl MainView {
         );
         let input = Input::new(&self.inputs.quick_add)
             .id("quick-add")
-            .aria_label("タスクを追加")
+            .aria_label(say!("タスクを追加"))
             .prefix(app_icon("plus").small())
             .flex_1();
         let view = cx.entity().downgrade();
         let submit = move || {
             let view = view.clone();
-            feel::gloss(button("quick-add-submit").label("追加").primary().on_click(
-                move |_, window, cx| {
-                    let _ = view.update(cx, |this, cx| this.submit_quick_add(window, cx));
-                },
-            ))
+            feel::gloss(
+                button("quick-add-submit")
+                    .label(say!("追加"))
+                    .primary()
+                    .on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| this.submit_quick_add(window, cx));
+                    }),
+            )
         };
         let updated_shown = self.shown_columns().any(|c| c.column == Column::Updated);
         let base = div()
@@ -5096,8 +5143,8 @@ impl MainView {
         let tabs = row()
             .items_end()
             .gap_1()
-            .child(tab("write", "書く", !preview, cx))
-            .child(tab("preview", "プレビュー", preview, cx))
+            .child(tab("write", say!("書く"), !preview, cx))
+            .child(tab("preview", say!("プレビュー"), preview, cx))
             .child(
                 div()
                     .id(SharedString::from(format!("{key}-hint")))
@@ -5109,9 +5156,9 @@ impl MainView {
                     .text_color(theme.muted_foreground)
                     .when(self.viewport_width >= NARROW, |d| {
                         d.child(if which == Compose::Comment {
-                            "Markdown が使えます（@ でメンション）"
+                            say!("Markdown が使えます（@ でメンション）")
                         } else {
-                            "Markdown が使えます"
+                            say!("Markdown が使えます")
                         })
                     })
                     .test_support(),
@@ -5123,7 +5170,11 @@ impl MainView {
                             .icon(app_icon(if wide { "minimize-2" } else { "maximize-2" }))
                             .ghost()
                             .small()
-                            .tooltip(if wide { "縮める" } else { "広げる" })
+                            .tooltip(if wide {
+                                say!("縮める")
+                            } else {
+                                say!("広げる")
+                            })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.set_wide_compose((!wide).then_some(which), window, cx)
                             })),
@@ -5152,7 +5203,7 @@ impl MainView {
             let shown = if value.trim().is_empty() {
                 panel
                     .text_color(theme.muted_foreground)
-                    .child("プレビューするものがありません")
+                    .child(say!("プレビューするものがありません"))
                     .test_support()
                     .into_any_element()
             } else {
@@ -5260,7 +5311,7 @@ impl MainView {
                     }),
                 )
                 .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new("高さを変更").build(window, cx)
+                    gpui_kit::component::tooltip::Tooltip::new(say!("高さを変更")).build(window, cx)
                 })
                 .test_support()
         });
@@ -5273,9 +5324,7 @@ impl MainView {
                     .max_w_full()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(format!(
-                        "貼り付けやドラッグ＆ドロップでも添付できます（{} を超えるファイルは zip に圧縮）",
-                        view::format_bytes(malakt_core::MAX_ATTACHMENT_BYTES)
+                    .child(say!("貼り付けやドラッグ＆ドロップでも添付できます（{size} を超えるファイルは zip に圧縮）", size = view::format_bytes(malakt_core::MAX_ATTACHMENT_BYTES)
                     )),
             );
         col()
@@ -5325,7 +5374,7 @@ impl MainView {
         feel::gloss(
             button(SharedString::from(format!("{key}-attach")))
                 .icon(app_icon("paperclip"))
-                .label("ファイルを添付")
+                .label(say!("ファイルを添付"))
                 .framed(cx)
                 .xsmall()
                 .loading(self.attaching > 0)
@@ -5360,7 +5409,7 @@ impl MainView {
                     )
                     .child(feel::gloss(
                         button(("att-open", ix))
-                            .label("開く")
+                            .label(say!("開く"))
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -5369,7 +5418,7 @@ impl MainView {
                     ))
                     .child(feel::gloss(
                         button(("att-save", ix))
-                            .label("保存")
+                            .label(say!("保存"))
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -5378,7 +5427,7 @@ impl MainView {
                     ))
                     .child(feel::gloss(
                         button(("att-del", ix))
-                            .label("削除")
+                            .label(say!("削除"))
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -5393,19 +5442,19 @@ impl MainView {
                 row()
                     .gap_2()
                     .items_center()
-                    .child(section_title("添付"))
+                    .child(section_title(say!("添付")))
                     .when(!detail.attachments.is_empty(), |d| {
                         d.child(
                             div()
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
-                                .child(format!("{} 件", detail.attachments.len())),
+                                .child(say!("{n} 件"; "file", n = detail.attachments.len())),
                         )
                     })
                     .child(div().flex_1())
                     .child(feel::gloss(
                         button("att-add")
-                            .label("ファイルを追加")
+                            .label(say!("ファイルを追加"))
                             .small()
                             .loading(self.attaching > 0)
                             .on_click(cx.listener(|this, _, window, cx| this.attach(window, cx))),
@@ -5505,14 +5554,14 @@ impl MainView {
             .hover(|s| s.opacity(1.))
             .group_hover(group.clone(), |s| s.opacity(1.))
             .child(feel::gloss(
-                tool(("comment-link", ix).into(), "link", "リンク").on_click(cx.listener(
+                tool(("comment-link", ix).into(), "link", say!("リンク")).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.copy_comment_link(&link_id, cx);
                     },
                 )),
             ))
             .child(feel::gloss(
-                tool(("edit-comment", ix).into(), "pen", "編集").on_click(cx.listener(
+                tool(("edit-comment", ix).into(), "pen", say!("編集")).on_click(cx.listener(
                     move |this, _, window, cx| this.start_edit_comment(&edit_id, window, cx),
                 )),
             ))
@@ -5522,9 +5571,9 @@ impl MainView {
                         ("pin", ix).into(),
                         if pinned { "pin-off" } else { "pin" },
                         if pinned {
-                            "ピン留めを外す"
+                            say!("ピン留めを外す")
                         } else {
-                            "ピン留め"
+                            say!("ピン留め")
                         },
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -5534,7 +5583,7 @@ impl MainView {
                 ))
             })
             .child(feel::gloss(
-                tool(("del-comment", ix).into(), "trash", "削除").on_click(cx.listener(
+                tool(("del-comment", ix).into(), "trash", say!("削除")).on_click(cx.listener(
                     move |this, _, _, cx| {
                         let id = delete_id.clone();
                         this.act(Act::DeleteComment { id }, cx);
@@ -5573,7 +5622,7 @@ impl MainView {
             .children(tools_before)
             .child(div().text_sm().text_color(theme.foreground).child(name))
             .child(view::format_relative(c.created_at, now))
-            .when(c.is_edited(), |d| d.child("（編集済み）"))
+            .when(c.is_edited(), |d| d.child(say!("（編集済み）")))
             .children(tools_after);
         let corner = px(4.);
         let bubble = col()
@@ -5736,7 +5785,7 @@ impl MainView {
                     .items_center()
                     .child(feel::gloss(
                         button(("comment-edit-save", ix))
-                            .label("保存")
+                            .label(say!("保存"))
                             .primary()
                             .xsmall()
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -5745,7 +5794,7 @@ impl MainView {
                     ))
                     .child(feel::gloss(
                         button(("comment-edit-cancel", ix))
-                            .label("キャンセル")
+                            .label(say!("キャンセル"))
                             .xsmall()
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.cancel_comment_edit(window, cx)
@@ -5756,7 +5805,7 @@ impl MainView {
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("Ctrl / ⌘ + Enter で保存、Esc でキャンセル"),
+                            .child(say!("Ctrl / ⌘ + Enter で保存、Esc でキャンセル")),
                     ),
             )
     }
@@ -5849,7 +5898,7 @@ impl MainView {
             None => card
                 .text_color(theme.muted_foreground)
                 .child(app_icon("link").small())
-                .child("リンク先のタスクが見つかりません"),
+                .child(say!("リンク先のタスクが見つかりません")),
         };
         div().child(card.test_support())
     }
@@ -5863,7 +5912,7 @@ impl MainView {
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("未割り当て"),
+                    .child(say!("未割り当て")),
             );
         }
         for (i, person_id) in task.assignee_ids.iter().enumerate() {
@@ -5894,9 +5943,9 @@ impl MainView {
                 .active(|s| s.opacity(0.7))
                 .tooltip({
                     let text = if done {
-                        format!("{name} さんの分を未完了に戻す")
+                        say!("{name} さんの分を未完了に戻す", name)
                     } else {
-                        format!("{name} さんの分を完了にする")
+                        say!("{name} さんの分を完了にする", name)
                     };
                     move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
@@ -6026,7 +6075,7 @@ impl MainView {
                                         .child(
                                             Input::new(&self.inputs.name)
                                                 .id("person-input")
-                                                .aria_label("名前")
+                                                .aria_label(say!("名前"))
                                                 .text_sm()
                                                 .bg(theme.background)
                                                 .border_color(theme.ring)
@@ -6094,7 +6143,7 @@ impl MainView {
             row().child(
                 button("p-add-person")
                     .icon(app_icon("user-plus"))
-                    .label("担当者を登録")
+                    .label(say!("担当者を登録"))
                     .ghost()
                     .small()
                     .pop_menu(move |menu, _, _| person_items(menu, &view, &others)),
@@ -6148,7 +6197,7 @@ impl MainView {
                     .child(
                         remove_x(
                             ("task-url-remove", ix),
-                            "URL を外す",
+                            say!("URL を外す"),
                             cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.remove_url(&remove, cx);
                             }),
@@ -6202,7 +6251,7 @@ impl MainView {
                         .child(
                             remove_x(
                                 ("task-artifact-remove", ix),
-                                "アーティファクトを削除",
+                                say!("アーティファクトを削除"),
                                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     this.write(cx, |s| s.delete_artifact(&remove));
                                 }),
@@ -6212,8 +6261,10 @@ impl MainView {
                             .test_support(),
                         )
                         .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("アーティファクトを開く")
-                                .build(window, cx)
+                            gpui_kit::component::tooltip::Tooltip::new(say!(
+                                "アーティファクトを開く"
+                            ))
+                            .build(window, cx)
                         })
                         .on_click(move |_, window, cx| crate::browser::open(&link, window, cx))
                         .test_support(),
@@ -6243,7 +6294,7 @@ impl MainView {
                     .icon(app_icon("link"))
                     .ghost()
                     .xsmall()
-                    .tooltip("URL を追加")
+                    .tooltip(say!("URL を追加"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.start_editing(Editing::Url, window, cx)
                     })),
@@ -6278,7 +6329,7 @@ impl MainView {
                 .is_some_and(|p| p.read(cx).bots_window);
         button("detail-menu")
             .icon(app_icon("ellipsis"))
-            .tooltip("メニュー")
+            .tooltip(say!("メニュー"))
             .framed(cx)
             .small()
             .pop_menu_at(Anchor::TopRight, move |mut menu, _, _| {
@@ -6295,14 +6346,14 @@ impl MainView {
                 if splits {
                     menu = menu
                         .item(item(
-                            "右に分割して出す",
+                            say!("右に分割して出す"),
                             "columns-2",
                             |this, window, cx| {
                                 this.task_to_pane(Some(malakt_core::panes::Dir::Right), window, cx)
                             },
                         ))
                         .item(item(
-                            "下に分割して出す",
+                            say!("下に分割して出す"),
                             "rows-2",
                             |this, window, cx| {
                                 this.task_to_pane(Some(malakt_core::panes::Dir::Down), window, cx)
@@ -6310,19 +6361,19 @@ impl MainView {
                         ));
                     if !in_pane {
                         menu = menu.item(item(
-                            "タブで出す",
+                            say!("タブで出す"),
                             "panels-top-left",
                             |this, window, cx| this.task_to_pane(None, window, cx),
                         ));
                     }
                 }
                 menu = menu.item(item(
-                    "別のウィンドウに出す",
+                    say!("別のウィンドウに出す"),
                     "picture-in-picture-2",
                     |this, window, cx| this.task_to_window(window, cx),
                 ));
                 if in_pane && !beside_browser {
-                    menu = menu.item(item("一覧に戻す", "list-todo", |this, _, cx| {
+                    menu = menu.item(item(say!("一覧に戻す"), "list-todo", |this, _, cx| {
                         this.task_pane = false;
                         cx.notify();
                     }));
@@ -6345,7 +6396,7 @@ impl MainView {
                         .id("task-pane-missing")
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child("タスクが見つかりません")
+                        .child(say!("タスクが見つかりません"))
                         .test_support(),
                 ),
             })
