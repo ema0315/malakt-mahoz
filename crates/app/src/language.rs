@@ -136,8 +136,11 @@ fn retold(mut hint: Hint, cx: &mut App) -> Option<Hint> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use malakt_core::settings::LANGUAGE;
     use malakt_core::Store;
+
+    use super::{choose, chosen, Hints};
+    use crate::db;
 
     #[gpui_kit::test]
     fn the_language_is_kept_and_a_change_from_another_process_is_followed(
