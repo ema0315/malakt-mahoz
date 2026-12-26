@@ -31,7 +31,7 @@ import UIKit
         objectWillChange.send()
     }
 
-    func copy() { m.copy(code, "コードをコピーしました") }
+    func copy() { m.copy(code, tr("コードをコピーしました")) }
 
     func open() {
         guard let url = URL(string: page), url.scheme == "https" else { return }

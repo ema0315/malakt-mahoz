@@ -23,7 +23,7 @@ extension Mobile {
 
     private func takeSheet(_ turn: Int, _ name: String) {
         taker.fault = ""
-        taker.layer = layers.dialog("スマホに移譲", leave: { false }) { [self] _ in TakeSheet(m: self, taker: taker, turn: turn, name: name) }
+        taker.layer = layers.dialog(tr("スマホに移譲"), leave: { false }) { [self] _ in TakeSheet(m: self, taker: taker, turn: turn, name: name) }
     }
 
     fileprivate func took(_ said: Record) async throws {
@@ -99,9 +99,9 @@ private struct TakeSheet: View {
     @Environment(\.look) private var look
 
     private var state: String {
-        if taker.now.isNull("got") { return "接続しています" }
+        if taker.now.isNull("got") { return tr("接続しています") }
         let got = taker.now.int("got")
-        return got < 100 ? "受信中 \(got)%" : "照合しています"
+        return got < 100 ? tr("受信中 {n}%", ["n": got]) : tr("照合しています")
     }
 
     var body: some View {
@@ -115,13 +115,13 @@ private struct TakeSheet: View {
                     Txt(state).accessibilityIdentifier("take-state")
                 }
                 .task { await taker.watch() }
-                Btn("中止", tag: "take-stop") { taker.stop() }
+                Btn(tr("中止", of: "button"), tag: "take-stop") { taker.stop() }
             } else {
                 if !taker.fault.isEmpty { Txt(taker.fault, color: C.danger, align: .center).accessibilityIdentifier("fault") }
-                Txt("このスマホに移譲しますか？", align: .center)
+                Txt(tr("このスマホに移譲しますか？"), align: .center)
                 HStack(spacing: s(2)) {
-                    Btn("いいえ", tag: "take-no") { taker.refuse() }
-                    Btn("はい", fill: .primary, tag: "take-yes") { taker.start(turn) }
+                    Btn(tr("いいえ"), tag: "take-no") { taker.refuse() }
+                    Btn(tr("はい"), fill: .primary, tag: "take-yes") { taker.start(turn) }
                 }
             }
         }

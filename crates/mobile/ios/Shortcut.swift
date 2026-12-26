@@ -2,8 +2,8 @@ import AppIntents
 import SwiftUI
 import UIKit
 
-private let noPc = "PC につながっていません。PC で Malakt Mahoz を開いてから、もう一度実行してください"
-private let shut = "ロック中です。Malakt Mahoz を開いてロックを解除してください"
+private var noPc: String { tr("PC につながっていません。PC で Malakt Mahoz を開いてから、もう一度実行してください") }
+private var shut: String { tr("ロック中です。Malakt Mahoz を開いてロックを解除してください") }
 
 extension Failure: CustomLocalizedStringResourceConvertible {
     var localizedStringResource: LocalizedStringResource { "\(message)" }
@@ -61,21 +61,21 @@ extension Mobile {
     func errand(_ bot: String, _ text: String, within seconds: Double = 22, front: (String) async throws -> Void) async throws -> String {
         let until = Date().addingTimeInterval(seconds)
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw Failure("送る文がありません") }
+        guard !text.isEmpty else { throw Failure(tr("送る文がありません")) }
         lockIfIdle()
         if locked { try await unlocked(front) }
         if mirrored { try await joinedPc() }
-        guard try await choices().contains(where: { $0.id == bot }) else { throw Failure("bot が見つかりません。ショートカットで bot を選び直してください") }
+        guard try await choices().contains(where: { $0.id == bot }) else { throw Failure(tr("bot が見つかりません。ショートカットで bot を選び直してください")) }
         let talk = Talk(self, bot)
         let key = "shortcut-\(UUID().uuidString).\(bot)"
         talks[key] = talk
         talk.deliver(text)
         while talk.running, talk.asks == nil, Date() < until { try? await Task.sleep(nanoseconds: 100_000_000) }
         if talk.running {
-            let why = talk.asks == nil ? "返事に時間がかかっています。アプリで続けます" : "bot が許可を待っています。アプリで確認してください"
+            let why = talk.asks == nil ? tr("返事に時間がかかっています。アプリで続けます") : tr("bot が許可を待っています。アプリで確認してください")
             do { try await front(why) } catch {
                 leave(talk, key, text)
-                throw Failure(talk.asks == nil ? "返事に時間がかかっています。アプリの会話で確認してください" : why)
+                throw Failure(talk.asks == nil ? tr("返事に時間がかかっています。アプリの会話で確認してください") : why)
             }
             while talk.running, talk.id.isEmpty { try await Task.sleep(nanoseconds: 100_000_000) }
             if !locked, !talk.id.isEmpty {
@@ -88,7 +88,7 @@ extension Mobile {
     }
 
     private func unlocked(_ front: (String) async throws -> Void) async throws {
-        do { try await front("ロックを解除して続けます") } catch { throw Failure(shut) }
+        do { try await front(tr("ロックを解除して続けます")) } catch { throw Failure(shut) }
         let until = Date().addingTimeInterval(60)
         while locked, Date() < until { try await Task.sleep(nanoseconds: 100_000_000) }
         if locked { throw Failure(shut) }
@@ -109,7 +109,7 @@ extension Mobile {
         guard talk.fault.isEmpty else { throw Failure(talk.fault) }
         if talks[key] === talk { talks[key] = nil }
         guard talk.failed.isEmpty else { throw Failure(talk.failed) }
-        guard let reply = talk.history.last(where: { $0.text("kind") == "bot" }) else { throw Failure(mirrored ? noPc : "返事がありません") }
+        guard let reply = talk.history.last(where: { $0.text("kind") == "bot" }) else { throw Failure(mirrored ? noPc : tr("返事がありません")) }
         return reply.text("text")
     }
 

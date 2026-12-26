@@ -31,7 +31,7 @@ func sends(_ text: String) -> Bool { (try? parsed(text))?.text("name") == "fetch
     var shown: Bool { !log.isEmpty || !hosts.isEmpty }
     var busy: Bool { log.contains { $0.flag("busy") } }
 
-    func named(_ cert: String) -> String { certs.first { $0.selfID == cert }?.text("name") ?? "証明書なし" }
+    func named(_ cert: String) -> String { certs.first { $0.selfID == cert }?.text("name") ?? tr("証明書なし") }
     private func kept(_ cert: String) -> String { "cert.\(profile).\(cert)" }
 
     private func ask(_ command: String, _ more: Record = [:]) async throws -> Record {
@@ -93,8 +93,8 @@ struct TrafficButton: View {
 
     var body: some View {
         if traffic.shown {
-            Btn(icon: "arrow-up-down", fill: .ghost, size: .s, tip: traffic.log.isEmpty ? "通信" : "通信 \(traffic.log.count) 件", tag: "open-net") {
-                m.layers.dialog("通信", width: u(560)) { _ in Panel(m: m, traffic: traffic) }
+            Btn(icon: "arrow-up-down", fill: .ghost, size: .s, tip: traffic.log.isEmpty ? tr("通信") : tr("通信 {n} 件", ["n": traffic.log.count]), tag: "open-net") {
+                m.layers.dialog(tr("通信"), width: u(560)) { _ in Panel(m: m, traffic: traffic) }
             }
             .overlay(alignment: .bottom) { if traffic.busy { Moving().padding(.bottom, 3) } }
         }
@@ -123,15 +123,15 @@ private struct CertButton: View {
     let pick: (String) -> Void
 
     var body: some View {
-        Btn(traffic.named(chosen), "file-key", fill: .ghost, size: .s, tip: "クライアント証明書", tag: tag, enabled: m.writes, place: menu)
+        Btn(traffic.named(chosen), "file-key", fill: .ghost, size: .s, tip: tr("クライアント証明書"), tag: tag, enabled: m.writes, place: menu)
             .frame(maxWidth: u(180), alignment: .trailing)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func menu(_ at: CGRect) {
-        let none = Choice("証明書なし", "", chosen.isEmpty) { pick("") }
+        let none = Choice(tr("証明書なし"), "", chosen.isEmpty) { pick("") }
         let rows = traffic.certs.map { cert in Choice(cert.text("name"), "", cert.selfID == chosen) { pick(cert.selfID) } }
-        m.layers.menu(at, [none] + rows + [.line, Choice("p12 を追加", "plus", run: add)])
+        m.layers.menu(at, [none] + rows + [.line, Choice(tr("p12 を追加"), "plus", run: add)])
     }
 }
 
@@ -149,11 +149,11 @@ private struct Adding: View {
             HStack(spacing: s(2)) {
                 Icon("file-key", size: s(4), tint: C.mutedText)
                 Txt(file.lastPathComponent, lines: 1).wide()
-                RemoveX("やめる", tag: "net-cert-cancel", run: close)
+                RemoveX(tr("やめる", of: "cancel"), tag: "net-cert-cancel", run: close)
             }
             HStack(spacing: s(2)) {
-                Entry(password, hint: "パスワード", tag: "net-cert-password", small: true, secret: true, enabled: !busy, done: add) { password = $0 }
-                Btn("追加", fill: .primary, size: .s, tag: "net-cert-add", busy: busy, run: add)
+                Entry(password, hint: tr("パスワード"), tag: "net-cert-password", small: true, secret: true, enabled: !busy, done: add) { password = $0 }
+                Btn(tr("追加"), fill: .primary, size: .s, tag: "net-cert-add", busy: busy, run: add)
             }
             if !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger).accessibilityIdentifier("net-cert-error") }
         }
@@ -191,7 +191,7 @@ private struct Asking: View {
         VStack(alignment: .leading, spacing: s(1)) {
             HStack(spacing: s(2)) {
                 Icon("globe-lock", size: s(4))
-                Txt("\(origin) と通信").wide()
+                Txt(tr("{origin} と通信", ["origin": origin])).wide()
             }
             if let file {
                 Adding(traffic: traffic, file: file, close: { self.file = nil }) {
@@ -202,8 +202,8 @@ private struct Asking: View {
             HStack(spacing: s(2)) {
                 Spacer(minLength: 0)
                 if file == nil { CertButton(m: m, traffic: traffic, chosen: cert, tag: "net-ask-cert", add: pick) { cert = $0 } }
-                Btn("許可", fill: .primary, size: .s, tag: "net-ask-allow", enabled: m.writes) { decide(true) }
-                Btn("拒否", fill: .ghost, size: .s, tag: "net-ask-deny", enabled: m.writes) { decide(false) }
+                Btn(tr("許可"), fill: .primary, size: .s, tag: "net-ask-allow", enabled: m.writes) { decide(true) }
+                Btn(tr("拒否"), fill: .ghost, size: .s, tag: "net-ask-deny", enabled: m.writes) { decide(false) }
             }
         }
         .padding(.horizontal, s(3)).padding(.vertical, s(1.5))
@@ -228,15 +228,15 @@ private struct Panel: View {
         Limit(high: u(480)) {
             Scroll {
                 VStack(alignment: .leading, spacing: s(2)) {
-                    Quiet("送り先")
+                    Quiet(tr("送り先"))
                     ForEach(traffic.hosts, id: \.selfID) { host($0) }
                     HStack(spacing: 0) {
-                        Quiet("証明書").wide()
-                        Btn(icon: "plus", fill: .ghost, size: .s, tip: "p12 を追加", tag: "net-cert-pick", enabled: m.writes) { pick() }
+                        Quiet(tr("証明書")).wide()
+                        Btn(icon: "plus", fill: .ghost, size: .s, tip: tr("p12 を追加"), tag: "net-cert-pick", enabled: m.writes) { pick() }
                     }
                     if let file { Adding(traffic: traffic, file: file, close: { self.file = nil }) { _ in self.file = nil } }
                     ForEach(traffic.certs, id: \.selfID) { cert($0) }
-                    Quiet("記録")
+                    Quiet(tr("記録"))
                     ForEach(Array(traffic.log.indices.reversed()), id: \.self) { Sent(row: traffic.log[$0], n: $0) }
                 }
                 .wide()
@@ -254,13 +254,13 @@ private struct Panel: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: s(2)) {
                 Txt(origin).wide()
-                if m.writes { RemoveX("許可を取り消す", tag: "net-forget:\(origin)") { traffic.forget(origin) } }
+                if m.writes { RemoveX(tr("許可を取り消す"), tag: "net-forget:\(origin)") { traffic.forget(origin) } }
             }
             HStack(spacing: s(2)) {
                 Spacer(minLength: 0)
                 CertButton(m: m, traffic: traffic, chosen: host.text("cert"), tag: "net-cert:\(origin)", add: pick) { decide(origin, open, $0, only: "cert") }
                 Btn(
-                    open ? "許可" : "拒否", fill: .ghost, size: .s, tip: open ? "拒否にする" : "許可にする", tag: "net-state:\(origin)", enabled: m.writes,
+                    open ? tr("許可", of: "state") : tr("拒否", of: "state"), fill: .ghost, size: .s, tip: open ? tr("拒否にする") : tr("許可にする"), tag: "net-state:\(origin)", enabled: m.writes,
                     tint: open ? nil : C.danger
                 ) { decide(origin, !open, host.text("cert"), only: "allowed") }
             }
@@ -277,7 +277,7 @@ private struct Panel: View {
         HStack(spacing: s(2)) {
             Icon("file-key", size: s(4), tint: C.mutedText)
             Txt(cert.text("name"), lines: 1).wide()
-            if m.writes { RemoveX("証明書を外す", tag: "net-cert-remove:\(cert.text("name"))") { traffic.remove(cert.selfID) } }
+            if m.writes { RemoveX(tr("証明書を外す"), tag: "net-cert-remove:\(cert.text("name"))") { traffic.remove(cert.selfID) } }
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
         .pane(Round.md)
@@ -292,7 +292,7 @@ private struct Sent: View {
 
     private var lines: [String] {
         let cert = row.text("cert")
-        return [row.text("url")] + (cert.isEmpty ? [] : ["証明書: \(cert)"]) + row.strings("heads")
+        return [row.text("url")] + (cert.isEmpty ? [] : [tr("証明書: {name}", ["name": cert])]) + row.strings("heads")
     }
 
     var body: some View {

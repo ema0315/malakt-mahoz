@@ -114,10 +114,10 @@ struct KeyCommands: View {
         ZStack {
             ForEach(defaultKeys, id: \.0) { row in
                 if let key = m.keyText(row.0).first {
-                    Button(row.0) { m.shortcut(row.0) }.keyboardShortcut(KeyEquivalent(key), modifiers: .command)
+                    Button(tr(row.0)) { m.shortcut(row.0) }.keyboardShortcut(KeyEquivalent(key), modifiers: .command)
                 }
             }
-            Button("閉じる") { m.layers.back() }.keyboardShortcut(.escape, modifiers: [])
+            Button(tr("閉じる")) { m.layers.back() }.keyboardShortcut(.escape, modifiers: [])
         }
         .frame(width: 0, height: 0)
         .opacity(0)

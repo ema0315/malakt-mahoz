@@ -6,12 +6,12 @@ private func version(_ id: String) -> Any? { id.isEmpty ? nil : Int(id).map { $0
 
 extension Mobile {
     func artifacts() {
-        layers.dialog("アーティファクト", width: u(560)) { [self] layer in Shelf(m: self, layer: layer) }
+        layers.dialog(tr("アーティファクト"), width: u(560)) { [self] layer in Shelf(m: self, layer: layer) }
     }
 
     func editArtifact(_ id: String, fresh: Bool = false, listed: Bool = false) {
         let back = { [self] in if listed { artifacts() } }
-        layers.dialog("アーティファクトを編集", width: u(820), leave: { back(); return true }) { [self] layer in
+        layers.dialog(tr("アーティファクトを編集"), width: u(820), leave: { back(); return true }) { [self] layer in
             Editor(self, id, fresh: fresh) { [self] place in
                 layers.close(layer)
                 if let place { window.go(place) } else { back() }
@@ -29,7 +29,7 @@ private struct Shelf: View {
         let _ = look
         Reading(m, screen("artifacts")) { list in
             VStack(alignment: .leading, spacing: s(3)) {
-                Foot { Btn(icon: "plus", fill: .ghost, size: .s, tip: "アーティファクトを作る", tag: "add-artifact", place: { create($0, list.rows("kinds")) }) }
+                Foot { Btn(icon: "plus", fill: .ghost, size: .s, tip: tr("アーティファクトを作る"), tag: "add-artifact", place: { create($0, list.rows("kinds")) }) }
                 if list.rows("rows").isEmpty { Quiet(list.text("empty"), size: Size.SM) }
                 Limit(high: u(460)) {
                     Scroll {
@@ -80,9 +80,9 @@ private struct ArtifactRow: View {
             }
             .wide()
             HStack(spacing: s(0.5)) {
-                Btn(icon: "pencil", fill: .ghost, size: .xs, tip: "編集", tag: "edit:\(id)", run: edit)
-                Btn(icon: "file-down", fill: .ghost, size: .xs, tip: "ダウンロード", tag: "download:\(id)") { m.downloadArtifact(id) }
-                Btn(icon: "trash", fill: .ghost, size: .xs, tip: "削除", tag: "delete:\(id)") { m.deleteArtifact(id, row.text("title")) }
+                Btn(icon: "pencil", fill: .ghost, size: .xs, tip: tr("編集"), tag: "edit:\(id)", run: edit)
+                Btn(icon: "file-down", fill: .ghost, size: .xs, tip: tr("ダウンロード", of: "action"), tag: "download:\(id)") { m.downloadArtifact(id) }
+                Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("削除"), tag: "delete:\(id)") { m.deleteArtifact(id, row.text("title")) }
             }
         }
         .padding(s(2))
@@ -91,11 +91,11 @@ private struct ArtifactRow: View {
 
     private func menu(_ at: CGRect, _ id: String) {
         m.layers.menu(at, [
-            Choice("開く", "external-link", run: open),
-            Choice("編集", "pencil", run: edit),
-            Choice("ダウンロード", "file-down") { m.downloadArtifact(id) },
+            Choice(tr("開く"), "external-link", run: open),
+            Choice(tr("編集"), "pencil", run: edit),
+            Choice(tr("ダウンロード", of: "action"), "file-down") { m.downloadArtifact(id) },
             .line,
-            Choice("削除", "trash", danger: true) { m.deleteArtifact(id, row.text("title")) },
+            Choice(tr("削除"), "trash", danger: true) { m.deleteArtifact(id, row.text("title")) },
         ])
     }
 }
@@ -109,7 +109,7 @@ extension Mobile {
     }
 
     func deleteArtifact(_ id: String, _ title: String, then: @escaping () -> Void = {}) {
-        layers.confirm("アーティファクトを削除", "「\(title)」を削除します。元に戻せません。", "削除する") { [self] in
+        layers.confirm(tr("アーティファクトを削除"), tr("「{title}」を削除します。元に戻せません。", ["title": title]), tr("削除する")) { [self] in
             act("delete_artifact", ["id": id]) { _ in then() }
         }
     }
@@ -199,7 +199,7 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
         let kept = m.drafts[directKey]
         let said = try await m.send(native("page_say", ["host": shown?.text("host"), "at": path, "text": text, "draft": kept.isEmpty ? nil : try parsed(kept)]), home)
         if said["draft"] != nil, !left { try m.keepDraft(home, directKey, (said["draft"] as? Record).map(line) ?? "") }
-        if said["copy"] != nil { m.copy(said.text("copy"), "コピーしました。") }
+        if said["copy"] != nil { m.copy(said.text("copy"), tr("コピーしました。")) }
         if said.flag("wrote") {
             quiet = said.flag("quiet")
             m.run { [m] in try await m.load() }
@@ -292,11 +292,11 @@ struct ArtifactPage: View {
                 Btn(page.name("task"), "list-todo", fill: .ghost, size: .s, tag: "artifact-task") { m.go(["go": "task", "id": page.values["task"] ?? ""]) }
             }
             Spacer(minLength: 0)
-            Btn(icon: "pencil", fill: .ghost, size: .s, tip: "編集", tag: "edit-artifact", enabled: m.writes, on: page.editing) { edit() }
+            Btn(icon: "pencil", fill: .ghost, size: .s, tip: tr("編集"), tag: "edit-artifact", enabled: m.writes, on: page.editing) { edit() }
             TrafficButton(m: m, traffic: m.traffic(id))
-            Btn(icon: "history", fill: .ghost, size: .s, tip: "版の履歴", enabled: !page.choices("version").isEmpty, place: versions)
-            Btn(icon: "file-down", fill: .ghost, size: .s, tip: "ダウンロード") { m.downloadArtifact(id) }
-            Btn(icon: "trash", fill: .ghost, size: .s, tip: "削除") { m.deleteArtifact(id, page.values["title"] ?? "", then: leave) }
+            Btn(icon: "history", fill: .ghost, size: .s, tip: tr("版の履歴"), enabled: !page.choices("version").isEmpty, place: versions)
+            Btn(icon: "file-down", fill: .ghost, size: .s, tip: tr("ダウンロード", of: "action")) { m.downloadArtifact(id) }
+            Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("削除")) { m.deleteArtifact(id, page.values["title"] ?? "", then: leave) }
         }
         .padding(.horizontal, s(1))
         .frame(minHeight: u(30))
@@ -306,8 +306,8 @@ struct ArtifactPage: View {
     private var old: some View {
         HStack(spacing: s(1)) {
             Quiet(page.name("version"), lines: 1).wide()
-            Btn("この版に戻す", "rotate-ccw", fill: .ghost, size: .s, tag: "restore-version") { restore() }
-            RemoveX("今の版を表示") { choose("") }
+            Btn(tr("この版に戻す"), "rotate-ccw", fill: .ghost, size: .s, tag: "restore-version") { restore() }
+            RemoveX(tr("今の版を表示")) { choose("") }
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
         .bottomLine()
@@ -335,7 +335,7 @@ struct ArtifactPage: View {
 
     private func versions(_ at: CGRect) {
         m.layers.menu(at, page.choices("version").map { row in
-            Choice(row.selfID.isEmpty ? "今の版" : row.text("name"), "", row.selfID == page.values["version"]) { choose(row.selfID) }
+            Choice(row.selfID.isEmpty ? tr("今の版") : row.text("name"), "", row.selfID == page.values["version"]) { choose(row.selfID) }
         })
     }
 
@@ -375,14 +375,14 @@ private struct Editor: View {
         let _ = look
         VStack(alignment: .leading, spacing: s(3)) {
             VStack(alignment: .leading, spacing: s(2)) {
-                Entry(page.values["title"] ?? "", tip: "題名", tag: "artifact-title", focus: focus, all: true) { page.write("title", $0) }
+                Entry(page.values["title"] ?? "", tip: tr("題名"), tag: "artifact-title", focus: focus, all: true) { page.write("title", $0) }
                 Wrap(gap: s(1)) {
                     ForEach(page.choices("format"), id: \.selfID) { kind in
                         Chip(kind.text("name"), page.values["format"] == kind.selfID, tag: "format:\(kind.selfID)") { page.write("format", kind.selfID) }
                     }
                 }
             }
-            Entry(page.values["body"] ?? "", tip: "本文", tag: "artifact-body", mono: true, lines: 2, high: u(440), size: Size.XS) { page.write("body", $0) }
+            Entry(page.values["body"] ?? "", tip: tr("本文"), tag: "artifact-body", mono: true, lines: 2, high: u(440), size: Size.XS) { page.write("body", $0) }
                 .frame(height: u(440))
             Wrap(gap: s(2)) {
                 ForEach(page.form?.rows("files") ?? [], id: \.selfID) { file in
@@ -394,14 +394,14 @@ private struct Editor: View {
             }
             if !page.fault.isEmpty { Txt(page.fault, color: C.danger).accessibilityIdentifier("fault") }
             HStack(spacing: s(2)) {
-                Btn(icon: "external-link", fill: .ghost, tip: "保存して開く", tag: "open-artifact", enabled: !busy) { save(Place("artifact", id)) }
-                Btn(icon: "file-down", fill: .ghost, tip: "ダウンロード", tag: "download-artifact") { m.downloadArtifact(id) }
+                Btn(icon: "external-link", fill: .ghost, tip: tr("保存して開く"), tag: "open-artifact", enabled: !busy) { save(Place("artifact", id)) }
+                Btn(icon: "file-down", fill: .ghost, tip: tr("ダウンロード", of: "action"), tag: "download-artifact") { m.downloadArtifact(id) }
                 Spacer(minLength: 0)
-                Btn("キャンセル", fill: .ghost, tag: "cancel-artifact") {
+                Btn(tr("キャンセル"), fill: .ghost, tag: "cancel-artifact") {
                     page.forget()
                     close(nil)
                 }
-                Btn("保存", fill: .primary, tag: "save-artifact", busy: busy) { save(nil) }
+                Btn(tr("保存"), fill: .primary, tag: "save-artifact", busy: busy) { save(nil) }
             }
         }
         .task {
@@ -544,7 +544,7 @@ private struct Paper: UIViewRepresentable {
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "ArtifactPage", encodedContentRuleList: rules) { [weak view, page] list, _ in
             guard let view else { return }
             guard let list else {
-                page.fault = "外部通信を制限できないため表示を中止しました。"
+                page.fault = tr("外部通信を制限できないため表示を中止しました。")
                 return
             }
             view.configuration.userContentController.add(list)

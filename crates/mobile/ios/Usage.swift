@@ -128,7 +128,7 @@ private struct UsagePanel: View {
             if context != nil || !shell.isEmpty {
                 VStack(alignment: .leading, spacing: s(3)) {
                     if let context { ContextGauge(context: context) }
-                    if !shell.isEmpty { Told(label: "シェル", text: shell, mono: false) }
+                    if !shell.isEmpty { Told(label: tr("シェル"), text: shell, mono: false) }
                 }
                 .padding(.horizontal, s(4)).padding(.vertical, s(3))
             }
@@ -147,7 +147,7 @@ private struct UsagePanel: View {
                 if !head.text("sub").isEmpty { Quiet("· \(head.text("sub"))", size: Size.SM, lines: 1) }
                 Spacer(minLength: 0)
                 if !head.text("page").isEmpty {
-                    Btn(icon: "external-link", fill: .ghost, size: .s, tip: "使用量のページ", tag: "usage-page") { m.browse(head.text("page")) }
+                    Btn(icon: "external-link", fill: .ghost, size: .s, tip: tr("使用量のページ"), tag: "usage-page") { m.browse(head.text("page")) }
                 }
             }
             if shown.flag("waiting") { Quiet("…", size: Size.SM) }
@@ -169,7 +169,7 @@ private struct UsagePanel: View {
                 if !shown.text("note").isEmpty { Quiet(shown.text("note")) }
             }
             .wide()
-            Btn(icon: "rotate-cw", fill: .ghost, size: .s, tip: "再読み込み", tag: "usage-retry", busy: usage.busy) { usage.look("retry") }
+            Btn(icon: "rotate-cw", fill: .ghost, size: .s, tip: tr("再読み込み"), tag: "usage-retry", busy: usage.busy) { usage.look("retry") }
         }
     }
 }

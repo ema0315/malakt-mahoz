@@ -119,8 +119,8 @@ fun Themes(m: Mobile, row: JSONObject, saves: Boolean = true) = Wrap(gap = s(1))
                 }
             }
             if (own) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
-                Btn(icon = "trash", size = Big.XS, tip = "削除", tag = "theme-remove:$id") {
-                    m.layers.confirm("テーマを削除", "「$name」を削除します。元に戻せません。", "削除する") {
+                Btn(icon = "trash", size = Big.XS, tip = tr("削除"), tag = "theme-remove:$id") {
+                    m.layers.confirm(tr("テーマを削除"), tr("「{name}」を削除します。元に戻せません。", "name" to name), tr("削除する")) {
                         m.act("put", "kind" to "settings", "id" to "", "key" to "remove.$id", "value" to name)
                     }
                 }
@@ -129,7 +129,7 @@ fun Themes(m: Mobile, row: JSONObject, saves: Boolean = true) = Wrap(gap = s(1))
     }
     if (saves) Tile(false, "theme-save", u(124), {
         val names = row.rows("choices").map { it.text("name") }.toSet()
-        val name = generateSequence(1) { it + 1 }.map { if (it == 1) "新しいテーマ" else "新しいテーマ $it" }.first { it !in names }
+        val name = generateSequence(1) { it + 1 }.map { if (it == 1) tr("新しいテーマ") else tr("新しいテーマ {n}", "n" to it) }.first { it !in names }
         m.act("put", "kind" to "settings", "id" to "", "key" to "presetName", "value" to name) {
             m.run {
                 val all = m.read(screen("settings", "q" to "")).rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }
@@ -138,7 +138,7 @@ fun Themes(m: Mobile, row: JSONObject, saves: Boolean = true) = Wrap(gap = s(1))
         }
     }) {
         Box(Modifier.fillMaxWidth().height(u(56)).dashed(C.border, Round.md), contentAlignment = Alignment.Center) { Icon("plus", size = rem(1), tint = C.mutedText) }
-        Box(Modifier.heightIn(min = s(6)).padding(horizontal = s(1)), contentAlignment = Alignment.CenterStart) { Txt("今のテーマを保存", lines = 1) }
+        Box(Modifier.heightIn(min = s(6)).padding(horizontal = s(1)), contentAlignment = Alignment.CenterStart) { Txt(tr("今のテーマを保存"), lines = 1) }
     }
 }
 
@@ -210,7 +210,7 @@ private fun LayoutPicture(id: String) {
     }
 }
 
-fun Mobile.pickScene(row: JSONObject) = layers.dialog("背景の画像") { layer ->
+fun Mobile.pickScene(row: JSONObject) = layers.dialog(tr("背景の画像")) { layer ->
     val m = this@pickScene
     val now = Look.scene
     val put = { scene: String -> m.act("put", "kind" to "settings", "id" to "", "key" to "Scene", "value" to scene) }
@@ -238,18 +238,18 @@ fun Mobile.pickScene(row: JSONObject) = layers.dialog("背景の画像") { layer
             }
         }
         val own = now.startsWith(OWN_SCENE)
-        tile(own, "scene:file", if (own) now.substringAfterLast('/') else "画像を選ぶ", { pick.launch(arrayOf("image/*")) }) {
+        tile(own, "scene:file", if (own) now.substringAfterLast('/') else tr("画像を選ぶ"), { pick.launch(arrayOf("image/*")) }) {
             if (own) ScenePicture(now, Look.dark, Modifier.fillMaxSize()) else Icon("upload", tint = C.mutedText)
         }
     }
 }
 
 fun keepPhoto(from: File, to: File) {
-    val image = checkNotNull(BitmapFactory.decodeFile(from.path)) { "画像を読めませんでした" }
+    val image = checkNotNull(BitmapFactory.decodeFile(from.path)) { tr("画像を読めませんでした") }
     val scale = PHOTO / maxOf(image.width, image.height).toFloat()
     val fitted = if (scale >= 1f) image else Bitmap.createScaledBitmap(image, (image.width * scale).roundToInt(), (image.height * scale).roundToInt(), true)
     checkNotNull(to.parentFile).mkdirs()
-    to.outputStream().use { check(fitted.compress(Bitmap.CompressFormat.JPEG, 90, it)) { "画像を保存できませんでした" } }
+    to.outputStream().use { check(fitted.compress(Bitmap.CompressFormat.JPEG, 90, it)) { tr("画像を保存できませんでした") } }
 }
 
 internal val Navy = Color(0xff17223b)
@@ -280,24 +280,24 @@ private fun AppIcons(m: Mobile, row: JSONObject) {
     LaunchedEffect(names) { withContext(Dispatchers.IO) { Art.load(names) } }
     Wrap(gap = s(1)) {
         val glyph = if (drawn) icon else "folder"
-        Dot(Navy, drawn && color.isEmpty(), "標準") { put(glyph, "") }
+        Dot(Navy, drawn && color.isEmpty(), tr("標準")) { put(glyph, "") }
         for (choice in found.rows("colors")) Dot(hex(choice.text("tint")), drawn && color == choice.text("name"), choice.text("name")) { put(glyph, choice.text("name")) }
     }
     Line(Modifier.fillMaxWidth()) {
-        Entry(find, { find = it }, Modifier.weight(1f), "アイコンを検索", tag = "icon-search", icon = "search", clear = true)
-        Btn(icon = "image-plus", fill = Fill.Ghost, tip = "画像を追加") { image.launch(arrayOf("image/*")) }
+        Entry(find, { find = it }, Modifier.weight(1f), tr("アイコンを検索"), tag = "icon-search", icon = "search", clear = true)
+        Btn(icon = "image-plus", fill = Fill.Ghost, tip = tr("画像を追加")) { image.launch(arrayOf("image/*")) }
     }
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxWidth().height(u(320)).fadingBar(scroll).verticalScroll(scroll)) {
-        if (names.isEmpty()) Quiet("見つかりません。", size = Size.SM)
-        if (find.isBlank() || home.isNotEmpty()) Quiet("ホーム画面とアプリの中", Modifier.padding(bottom = s(2)), Size.SM)
+        if (names.isEmpty()) Quiet(tr("見つかりません。"), size = Size.SM)
+        if (find.isBlank() || home.isNotEmpty()) Quiet(tr("ホーム画面とアプリの中"), Modifier.padding(bottom = s(2)), Size.SM)
         Wrap(gap = s(1)) {
-            if (find.isBlank()) AppCell("", "標準", icon.isEmpty(), "") { put("", "") }
+            if (find.isBlank()) AppCell("", tr("標準"), icon.isEmpty(), "") { put("", "") }
             for (name in names.filter { it in home }) key(name) { cell(name) }
         }
         val inside = names.filter { it !in home }
         if (inside.isNotEmpty()) {
-            Quiet("アプリの中だけ", Modifier.padding(vertical = s(2)), Size.SM)
+            Quiet(tr("アプリの中だけ"), Modifier.padding(vertical = s(2)), Size.SM)
             Wrap(gap = s(1)) { for (name in inside) key(name) { cell(name) } }
         }
     }
@@ -345,7 +345,7 @@ private fun FontPicker(m: Mobile, first: JSONObject) {
     }
     FontChain(list, put)
     Box(Modifier.fillMaxWidth().height(u(1)).background(C.border))
-    Entry(find, { find = it }, Modifier.fillMaxWidth(), "フォントを検索", icon = "search", clear = true)
+    Entry(find, { find = it }, Modifier.fillMaxWidth(), tr("フォントを検索"), icon = "search", clear = true)
     val scroll = rememberLazyListState()
     LazyColumn(Modifier.fillMaxWidth().height(u(300)).fadingBar(scroll).testTag("fonts"), scroll) {
         items(shown, key = { it }) { name ->
@@ -360,7 +360,7 @@ private fun FontPicker(m: Mobile, first: JSONObject) {
                 Icon(if (on) "check" else "plus", size = rem(.875f), tint = if (on) C.primary else C.mutedText)
             }
         }
-        if (shown.isEmpty()) item { Quiet("見つかりません。", size = Size.SM) }
+        if (shown.isEmpty()) item { Quiet(tr("見つかりません。"), size = Size.SM) }
     }
 }
 
@@ -393,8 +393,8 @@ private fun FontChain(list: List<String>, put: (List<String>) -> Unit) {
                         if (kept && from >= 0 && over != from) save(now.moved(from, over))
                         from = -1
                     }, { put(list - name) }, listOfNotNull(
-                        CustomAccessibilityAction("上へ") { put(list.moved(index, index - 1)); true }.takeIf { index > 0 },
-                        CustomAccessibilityAction("下へ") { put(list.moved(index, index + 1)); true }.takeIf { index < list.lastIndex },
+                        CustomAccessibilityAction(tr("上へ")) { put(list.moved(index, index - 1)); true }.takeIf { index > 0 },
+                        CustomAccessibilityAction(tr("下へ")) { put(list.moved(index, index + 1)); true }.takeIf { index < list.lastIndex },
                     ))
                     if (from >= 0 && over == index && from != index) Box(
                         Modifier.align(if (from < index) Alignment.BottomStart else Alignment.TopStart).offset(y = if (from < index) u(3) - 1.dp else 1.dp - u(3))
@@ -440,11 +440,11 @@ private fun FontRow(
             if (missing) {
                 var bounds by remember { mutableStateOf(Rect.Zero) }
                 Icon(
-                    "triangle-exclamation-point", Modifier.keep { bounds = it }.tap(tag = "font-missing:$index", label = "この端末にありません") { layers.tip("この端末にありません", bounds) },
+                    "triangle-exclamation-point", Modifier.keep { bounds = it }.tap(tag = "font-missing:$index", label = tr("この端末にありません")) { layers.tip(tr("この端末にありません"), bounds) },
                     rem(.875f), C.warning,
                 )
             }
-            if (many) RemoveX("外す", "font-remove:$index", remove)
+            if (many) RemoveX(tr("外す"), "font-remove:$index", remove)
         }
     }
 }
@@ -464,7 +464,7 @@ fun Mobile.pickPlace(row: JSONObject) = layers.dialog(row.text("name")) { layer 
 
 fun Mobile.pickSpace(name: String) = layers.dialog(name) { layer ->
     val spaces = shell.rows("workspaces")
-    if (spaces.isEmpty()) Quiet("ワークスペースはありません。", size = Size.SM)
+    if (spaces.isEmpty()) Quiet(tr("ワークスペースはありません。"), size = Size.SM)
     Stack(gap = s(.5f)) {
         for (space in spaces) SpaceChoice(space, false, "chevron-right") {
             layers.close(layer)
@@ -484,11 +484,11 @@ private fun SpaceChoice(place: JSONObject, on: Boolean, trail: String = "check",
     if (on || trail != "check") Icon(trail, size = rem(.875f), tint = if (on) C.primary else C.mutedText)
 }
 
-fun Mobile.pickExcept(id: String) = layers.dialog(if (id == "DonePeople") "知らせる担当者" else "知らせるワークスペース") {
+fun Mobile.pickExcept(id: String) = layers.dialog(if (id == "DonePeople") tr("知らせる担当者") else tr("知らせるワークスペース")) {
     val shown = view(this@pickExcept, screen("settings", "q" to "")) ?: return@dialog
     val row = shown.rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }.firstOrNull { it.text("id") == id } ?: return@dialog
     val choices = row.rows("choices")
-    if (choices.isEmpty()) Quiet(if (id == "DonePeople") "ほかの担当者はいません。" else "ワークスペースはありません。", size = Size.SM)
+    if (choices.isEmpty()) Quiet(if (id == "DonePeople") tr("ほかの担当者はいません。") else tr("ワークスペースはありません。"), size = Size.SM)
     Stack(gap = s(.5f)) {
         for (choice in choices) {
             val own = choice.text("id")
@@ -603,15 +603,15 @@ private fun ColorPicker(first: String, featured: List<String>, change: (String) 
                     for (hue in listOf(0f, 28f, 48f, 140f, 190f, 220f, 270f)) cell(hsl(hue, .75f, light))
                 }
             }
-            Slider(hsl[0].roundToInt(), 0..360, Modifier.fillMaxWidth(), "色相", Brush.horizontalGradient((0..6).map { hsl(it * 60f, 1f, .5f) }), true) {
+            Slider(hsl[0].roundToInt(), 0..360, Modifier.fillMaxWidth(), tr("色相"), Brush.horizontalGradient((0..6).map { hsl(it * 60f, 1f, .5f) }), true) {
                 hsl = floatArrayOf(it.toFloat(), hsl[1], hsl[2])
                 set(hsl(hsl[0], hsl[1], hsl[2]), true, false)
             }
-            Slider((hsl[1] * 100).roundToInt(), 0..100, Modifier.fillMaxWidth(), "彩度", Brush.horizontalGradient(listOf(hsl(hsl[0], 0f, hsl[2]), hsl(hsl[0], 1f, hsl[2]))), true) {
+            Slider((hsl[1] * 100).roundToInt(), 0..100, Modifier.fillMaxWidth(), tr("彩度"), Brush.horizontalGradient(listOf(hsl(hsl[0], 0f, hsl[2]), hsl(hsl[0], 1f, hsl[2]))), true) {
                 hsl = floatArrayOf(hsl[0], it / 100f, hsl[2])
                 set(hsl(hsl[0], hsl[1], hsl[2]), true, false)
             }
-            Slider((hsl[2] * 100).roundToInt(), 0..100, Modifier.fillMaxWidth(), "明るさ", Brush.horizontalGradient(listOf(Color.Black, hsl(hsl[0], hsl[1], .5f), Color.White)), true) {
+            Slider((hsl[2] * 100).roundToInt(), 0..100, Modifier.fillMaxWidth(), tr("明るさ"), Brush.horizontalGradient(listOf(Color.Black, hsl(hsl[0], hsl[1], .5f), Color.White)), true) {
                 hsl = floatArrayOf(hsl[0], hsl[1], it / 100f)
                 set(hsl(hsl[0], hsl[1], hsl[2]), true, false)
             }
@@ -619,8 +619,8 @@ private fun ColorPicker(first: String, featured: List<String>, change: (String) 
                 Box(Modifier.size(s(6)).clip(RoundedCornerShape(Round.md)).background(color).border(1.dp, C.border, RoundedCornerShape(Round.md)))
                 val fresh = Regex("#?[0-9a-fA-F]{6}").matches(text.trim()) && hexText(hex(text.trim())) != kept
                 val typed = { if (fresh) set(hex(text.trim()), false, true) }
-                Entry(text, { text = it }, Modifier.weight(1f), "#rrggbb", "色のコード", "color-code", small = true, mono = true, done = typed)
-                Btn(icon = "check", size = Big.S, tip = "決定", tag = "color-done", enabled = fresh, fill = Fill.Primary) { typed() }
+                Entry(text, { text = it }, Modifier.weight(1f), "#rrggbb", tr("色のコード"), "color-code", small = true, mono = true, done = typed)
+                Btn(icon = "check", size = Big.S, tip = tr("決定"), tag = "color-done", enabled = fresh, fill = Fill.Primary) { typed() }
             }
         }
     }

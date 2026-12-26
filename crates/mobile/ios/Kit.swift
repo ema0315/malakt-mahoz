@@ -1002,7 +1002,7 @@ struct OnOff: View {
     var body: some View {
         let _ = look
         HStack(spacing: s(2)) {
-            Txt(on ? "オン" : "オフ", color: on ? nil : C.mutedText, lines: 1)
+            Txt(on ? tr("オン") : tr("オフ"), color: on ? nil : C.mutedText, lines: 1)
             Toggle(on, enabled: enabled, tip: tip, tag: tag, change: change)
         }
     }
