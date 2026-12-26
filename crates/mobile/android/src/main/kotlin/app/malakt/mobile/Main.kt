@@ -24,7 +24,10 @@ import kotlinx.coroutines.launch
 
 class Main : ComponentActivity() {
     companion object {
-        init { System.loadLibrary("malakt_mobile") }
+        init {
+            System.loadLibrary("malakt_mobile")
+            Words.load()
+        }
         var offersAi = true
         @JvmStatic external fun stopHttp()
         @JvmStatic external fun holdHttp(on: Boolean)

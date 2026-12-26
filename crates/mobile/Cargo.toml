@@ -12,6 +12,7 @@ crate-type = ["lib", "cdylib", "staticlib"]
 stage = ["malakt-link/host", "malakt-screens/serve"]
 
 [dependencies]
+malakt-words.workspace = true
 malakt-caldav.workspace = true
 malakt-ai = { path = "../ai", default-features = false, features = ["reach", "files"] }
 malakt-plugins = { path = "../plugins", default-features = false }

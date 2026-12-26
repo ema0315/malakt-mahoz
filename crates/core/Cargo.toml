@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+malakt-words.workspace = true
 malakt-reminders.workspace = true
 malakt-caldav.workspace = true
 dirs = "5"

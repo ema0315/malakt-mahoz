@@ -211,6 +211,7 @@ pub struct App {
 impl App {
     pub fn new(db: &Path, homes: Vec<Home>, out: Sender<Msg>) -> malakt_core::Result<Self> {
         let mut store = Store::open(db)?;
+        malakt_core::settings::speak(&store, malakt_words::os_locale().as_deref());
         store.ensure_self()?;
         let keys = Keys::from_code(&store.setting("panes.keys")?.unwrap_or_default());
         let mut app = Self {

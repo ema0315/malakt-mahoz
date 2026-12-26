@@ -13,4 +13,7 @@ install -Dm644 "$here/malakt-mahoz.desktop" \
   "$data/applications/io.github.ema0315.malakt-mahoz.desktop"
 sed -i "s|^Exec=.*|Exec=$bin/malakt-mahoz|" \
   "$data/applications/io.github.ema0315.malakt-mahoz.desktop"
-echo "$bin/malakt-mahoz と $bin/malakt に入れました。"
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+  ja | ja_*) echo "$bin/malakt-mahoz と $bin/malakt に入れました。" ;;
+  *) echo "Installed $bin/malakt-mahoz and $bin/malakt." ;;
+esac

@@ -120,6 +120,7 @@ private let earlierKeys: [String: String] = [
     private func path(_ profile: String) -> String { Folder.documents.appendingPathComponent("\(profile).sqlite3").path }
 
     init() {
+        Words.load()
         awake = true
         untouched = Mobile.neverUsed()
         let prefs = UserDefaults.standard

@@ -1,0 +1,464 @@
+なし	None
+完了	Done
+タスク	Task
+ワークスペース	Workspace
+期限	Due date
+設定	Settings
+コメント	Comment
+説明	Description
+ラベル	Label
+優先度	Priority
+削除	Delete
+名前	Name
+名前を変更	Rename
+標準	Default
+閉じる	Close
+開く	Open
+キャンセル	Cancel
+コピー	Copy
+予想工数	Estimate
+担当	Assignee
+未所属	No workspace
+検索	Search
+開始	Start
+開始日	Start date
+カレンダー	Calendar
+タイトル	Title
+定時タスク	Scheduled task
+担当者	Assignee
+状態	Status
+編集	Edit
+親タスク	Parent task
+追加	Add
+進捗	Progress
+bot を追加	Add bot
+はい	Yes
+いいえ	No
+キー操作	Keyboard shortcuts
+スキル	Skill
+タイマー	Timer
+ターミナル	Terminal
+リンク	Link
+ルーティン	Routine
+中止	Canceled
+停止	Stop
+外す	Remove
+所要時間の基準	Time spent basis
+日付	Date
+添付	Attachment
+終了	Quit
+自分	Me
+進行中	In progress
+アイコン	Icon
+アクセスキー	Access key
+アーティファクト	Artifact
+インポート	Import
+エクスポート	Export
+サーバー	Server
+デバイス間同期	Device sync
+ポモドーロ	Pomodoro
+メイン	Main
+リンクをコピー	Copy link
+ロック	Lock
+今日	Today
+会話の一覧	Chats
+保存	Save
+基準日	Base date
+新しいタスク	New task
+時刻	Time
+時間	Duration
+未着手	Not started
+未設定	Not set
+未選択	None selected
+繰り返し	Repeat
+見つかりません。	Not found.
+見つかりません	Not found
+API キー	API key
+URL を外す	Remove URL
+URL を追加	Add URL
+bot の名前	Bot name
+すべて	All
+すべてのタスク	All tasks
+アイコンを検索	Search icons
+アーティファクトを削除	Delete artifact
+シェル	Shell
+タスクを開く	Open task
+ピン留め	Pin
+ピン留めを外す	Unpin
+ブラウザ	Browser
+ホーム	Home
+メニュー	Menu
+モデル	Model
+リマインダー	Reminders
+ロック中	Locked
+一致	Match
+高	High
+中	Medium
+低	Low
+元に戻す	Undo
+やり直す	Redo
+定期チェック	Regular checks
+戻る	Back
+進む	Forward
+拒否	Deny
+許可	Allow
+新しいウィンドウ	New window
+統計	Statistics
+背景	Background
+自動	Auto
+読み取りのみ	Read only
+送信待ち	Queued
+通知	Notifications
+（編集済み）	(edited)
+その他	Other
+ウィンドウ	Window
+オフライン	Offline
+オンライン	Online
+オート実行	Auto-run
+キー	Key
+キーなしの接続	Keyless access
+コマンド	Command
+サブタスク	Subtask
+スマホ	Phone
+タスクの詳細	Task details
+ダウンロード	Downloads
+フォルダー	Folder
+プラグイン	Plugin
+ポート	Port
+リスト	List
+リンクをコピーしました。	Link copied.
+一時停止	Pause
+一時停止中	Paused
+中止しました	Canceled
+中止しました。	Canceled.
+休憩	Break
+長い休憩	Long break
+使用量	Usage
+再開する	Resume
+削除する	Delete
+取り消す	Revoke
+同期する	Sync
+完了チケット	Completion ticket
+所要時間	Time spent
+拡大	Zoom in
+縮小	Zoom out
+指示	Instructions
+接続しています	Connecting
+新しいタブ	New tab
+新しいターミナル	New terminal
+新しいチャット	New chat
+新しいワークスペース	New workspace
+更新	Update
+期間	Period
+未所属のタスク	Tasks without a workspace
+標準に戻す	Reset to default
+毎日の声かけ	Daily check-in
+画像	Image
+画像を追加	Add image
+発言	Message
+移動	Move
+種類	Type
+考える深さ	Thinking effort
+背景の画像	Background image
+色	Color
+親	Parent
+詳細	Details
+配色	Colors
+題名	Title
+AI への指示	AI instructions
+ChatGPT で続ける	Continue with ChatGPT
+PC に移譲	Transfer to PC
+スマホに移譲	Transfer to phone
+bot を編集	Edit bot
+bot を選ぶ	Select bot
+botsを開く	Open bots
+bot と記憶・装飾	Bots, memory and appearance
+あなた	You
+しない	Never
+すべてのタスクの統計	Statistics for all tasks
+やめる	Stop
+アーティファクトを編集	Edit artifact
+アーティファクトを作る	Create artifact
+アーティファクトを開く	Open artifact
+インストラクション	Instructions
+エラー	Error
+カウントダウン	Countdown
+ストップウォッチ	Stopwatch
+キーワード	Keyword
+クリア	Clear
+コピーしました。	Copied.
+コピーしました	Copied
+コメントを追加	Add comment
+コード	Code
+サービス	Service
+スレッド	Thread
+タスクなし	No tasks
+タスクを削除	Delete task
+タスクを移動	Move task
+タスクを追加	Add task
+タスクを追加…	Add task…
+タスクを検索	Search tasks
+タスクを選ぶ	Select task
+タブを追加	Add tab
+タブを閉じる	Close tab
+ターミナルを分割	Split terminal
+ターミナルを追加	Add terminal
+ターミナルを閉じる	Close terminal
+ターミナルを開く	Open terminal
+トークン	Token
+パスキー	Passkey
+パスキーで解除	Unlock with passkey
+パスワード	Password
+ファイル	File
+ファイルを添付	Attach file
+ファイルを追加	Add file
+ファイルを外す	Remove file
+ファイルを選ぶ	Choose file
+フォルダーを追加	Add folder
+フォント	Font
+フォントを検索	Search fonts
+ペインを追加	Add pane
+ペインを閉じる	Close pane
+ページ内を検索	Find in page
+ラベルを追加	Add label
+ルール	Rule
+レイアウト	Layout
+レビュー	In review
+ロックされています	Locked
+ワークスペースはありません。	No workspaces.
+ワークスペースを削除	Delete workspace
+ワークスペースを追加	Add workspace
+ワークスペース名	Workspace name
+一覧	List
+今すぐロック	Lock now
+今のモデル	Current model
+会話	Chat
+作業	Work
+保存できませんでした	Couldn't save
+再生	Play
+再起動	Restart
+分	min
+秒	sec
+前のターミナル	Previous terminal
+次のターミナル	Next terminal
+前の曲	Previous track
+次の曲	Next track
+固定	Fixed
+増やす	Increase
+減らす	Decrease
+変更なし	No changes
+変更履歴	History
+実行中	Running
+平日	Weekdays
+形式	Format
+戻す	Restore
+振り分け中	Routing
+更新中	Updating
+期限が近いタスク	Tasks due soon
+月	Mon
+火	Tue
+水	Wed
+木	Thu
+金	Fri
+土	Sat
+日	Sun
+未割り当て	Unassigned
+未送信	Not sent
+標準のモデル	Default model
+照合コード	Verification code
+状態を変更	Change status
+翌日	Next day
+考え中	Thinking
+表示	View
+解決済み	Resolved
+記録	Log
+設定を検索	Search settings
+説明の雛形	Description template
+読み書き	Read and write
+読み直す	Reload
+読み込み直す	Reload
+再読み込み	Reload
+貼り付け	Paste
+送信	Send
+連携	Integration
+閲覧のみ	View only
+（なし）	(none)
+1 分追加	Add 1 minute
+AI の実行履歴	AI run history
+AI の設定	AI settings
+API キーを保存	Save API key
+API キーを削除	Delete API key
+API キーを変更	Change API key
+API キーを設定	Set API key
+HTTP 接続	HTTP connection
+MCP の接続	MCP connections
+OS の通知	System notifications
+Slack リスト	Slack list
+URL をコピー	Copy URL
+あなただけのボットです	Your own bot
+おすすめ	Recommended
+すべてのワークスペース	All workspaces
+すべて取り消す	Revoke all
+すべて既読にする	Mark all as read
+ほかのアプリで開く	Open in another app
+もう一度実行	Run again
+アイコンを変更	Change icon
+アイコンを変える	Change icon
+アカウント	Account
+アカウントを外す	Remove account
+アドレス	Address
+アプリ	App
+アプリパスワード	App password
+アプリ内ブラウザ	In-app browser
+ウィンドウを閉じる	Close window
+オフ	Off
+オン	On
+カード	Card
+ガラス	Glass
+キーをコピー	Copy key
+キー操作の一覧	Keyboard shortcuts
+クライアント証明書	Client certificate
+コマンドを実行中	Running command
+コメントする	Comment
+コメント（任意）	Comment (optional)
+サインアウト	Sign out
+サブタスクを追加	Add subtask
+サブタスクを追加…	Add subtask…
+サービスを追加	Add service
+サービスを削除	Delete service
+シェルを開く	Open shell
+システムに合わせる	Match system
+スタートアップ	Startup
+スレッドを開く	Open thread
+セキュリティ	Security
+ダーク	Dark
+ライト	Light
+テーマ	Theme
+デフォルト	Default
+データ	Data
+データベース	Database
+バックグラウンド	Background
+ブラウザで開く	Open in browser
+プラグインはありません。	No plugins.
+プレビュー	Preview
+プロジェクト	Project
+プロファイル	Profile
+プロファイルの名前	Profile name
+プロファイルを追加	Add profile
+ボットがタスクの追加・管理・更新をしてくれます。	Your bot adds, manages and updates tasks for you.
+ポモドーロの設定	Pomodoro settings
+メインにする	Set as main
+メモ	Note
+メールアドレス	Email address
+モデルの設定	Model settings
+ユーザー名	Username
+リセット	Reset
+ロックする	Lock
+ロックを解除	Unlock
+ローテート	Rotate
+一番下へ	Jump to latest
+一覧から削除	Remove from list
+一覧に戻る	Back to list
+一覧に戻す	Return to list
+上	Up
+下	Down
+左	Left
+右	Right
+上へ移動	Move up
+下へ移動	Move down
+右に分割	Split right
+下に分割	Split down
+中止にする	Mark as canceled
+予想工数なし	No estimate
+予想工数を超えた	Over estimate
+予想工数に収まった	Within estimate
+二度と表示しない	Don't show again
+今すぐチェック	Check now
+今すぐ同期	Sync now
+今すぐ実行	Run now
+任意	Optional
+作成時刻	Created
+保存先	Save to
+停止する	Stop
+停止中	Stopped
+元に戻しました。	Undone.
+やり直しました。	Redone.
+全員	Everyone
+全画面	Full screen
+前を検索	Find previous
+次を検索	Find next
+前の月	Previous month
+次の月	Next month
+副所属	Also in
+印刷	Print
+取り込む	Import
+受付中	Open
+同期中…	Syncing…
+吹き出し	Bubbles
+回	times
+変更あり	Changed
+変更する	Change
+外部通知	External notifications
+失効させる	Revoke
+失敗	Failed
+始める	Get started
+完了にする	Mark as done
+完了報告	Completion report
+実行	Run
+展開	Expand
+折りたたむ	Collapse
+常に最前面に表示	Always on top
+幅を均等にする	Equalize widths
+待機	Idle
+必須	Required
+忘れる	Forget
+担当者を登録	Register assignee
+担当者を追加	Add assignee
+接続	Connect
+接続中	Connected
+未接続	Not connected
+新しい状態	New status
+方法	Method
+日数	Days
+時	h
+時刻（任意）	Time (optional)
+書く	Write
+有効	Enabled
+無効	Disabled
+有効にする	Enable
+期限なし	No due date
+本文	Body
+権限	Permissions
+次へ	Next
+決定	OK
+消す	Clear
+画像を選ぶ	Choose image
+発行	Issue
+登録	Register
+相手	Contact
+省略可	Optional
+背景なし	No background
+自動でロック	Auto-lock
+複製	Duplicate
+見た目を選びましょう	Choose your look
+覚えたこと	Memories
+記憶	Memory
+証明書	Certificate
+証明書なし	No certificate
+返信	Reply
+返信する	Reply
+通信	Network
+選択を解除	Clear selection
+絞り込みを解除	Clear filters
+長い休憩までの回数	Sessions until long break
+間隔	Interval
+関連タスク	Related tasks
+除外	Exclude
+隠す	Hide
+送り先	Destination
+通知元	Source
+音声入力	Voice input
+合計	Total
+平均	Average
+中央値	Median
+予想内	On estimate

@@ -4,6 +4,7 @@ use std::sync::{mpsc, Arc};
 
 use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_core::{lock, snapshot::Sent, Store};
+use malakt_words::Lang;
 use serde_json::{json, Value};
 
 use crate::native::page_net::sends;
@@ -132,7 +133,10 @@ fn work(
             }
             let wrote_something =
                 job.ask["do"] == "call" && kind(&job.ask["ask"]) == Some(Kind::Write);
-            let answer = worker.run(&job.ask, job.edit);
+            let asked = job.ask["lang"].as_str().and_then(Lang::from_code);
+            let answer = malakt_words::within(asked.unwrap_or_else(malakt_words::lang), || {
+                worker.run(&job.ask, job.edit)
+            });
             job.line.answer(&job.ask, answer);
             if wrote_something && !wrote() {
                 return;

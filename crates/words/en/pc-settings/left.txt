@@ -1,0 +1,13 @@
+crates/app/src/app_look.rs
+crates/app/src/app_look_view.rs
+crates/app/src/autostart.rs
+crates/app/src/caldav.rs
+crates/app/src/caldav_settings.rs
+crates/app/src/devices.rs
+crates/app/src/plugin_views.rs
+crates/app/src/plugins.rs
+crates/app/src/prefs_view.rs
+crates/app/src/reminders.rs
+crates/app/src/sync_window.rs
+crates/app/src/theme.rs
+crates/app/src/update.rs

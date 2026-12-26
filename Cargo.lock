@@ -6383,6 +6383,7 @@ dependencies = [
  "jiff",
  "malakt-caldav",
  "malakt-reminders",
+ "malakt-words",
  "markdown",
  "rand 0.8.8",
  "regex",
@@ -6463,6 +6464,7 @@ dependencies = [
  "malakt-screens",
  "malakt-term",
  "malakt-update",
+ "malakt-words",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -6514,6 +6516,7 @@ dependencies = [
  "malakt-link",
  "malakt-plugins",
  "malakt-screens",
+ "malakt-words",
  "p12-keystore",
  "rustix 1.1.6",
  "rustls",
@@ -6582,6 +6585,7 @@ dependencies = [
  "malakt-core",
  "malakt-link",
  "malakt-plugins",
+ "malakt-words",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6618,6 +6622,7 @@ dependencies = [
  "malakt-core",
  "malakt-passkey",
  "malakt-term",
+ "malakt-words",
  "ratatui",
  "serde",
  "serde_json",
@@ -6636,6 +6641,13 @@ dependencies = [
  "tempfile",
  "ureq",
  "zip",
+]
+
+[[package]]
+name = "malakt-words"
+version = "0.1.0"
+dependencies = [
+ "sys-locale",
 ]
 
 [[package]]

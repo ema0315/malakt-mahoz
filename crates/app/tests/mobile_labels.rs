@@ -224,7 +224,8 @@ fn literals(source: &str) -> Vec<(String, String)> {
                 }
                 let text = source.get(from..at).unwrap_or_default();
                 if japanese(text) {
-                    let call = open.last().copied().unwrap_or_default();
+                    let told = |call: &&&str| !["say!", "mark!"].contains(call);
+                    let call = open.iter().rfind(told).copied().unwrap_or_default();
                     found.push((text.to_owned(), call.to_owned()));
                 }
             }
@@ -284,7 +285,7 @@ fn desktop() -> BTreeSet<String> {
 
 #[test]
 fn a_label_is_read_with_the_control_it_is_on() {
-    let source = r#"button(id).tooltip("吾輩").child(('"', "猫", x::Tooltip::new("名前")))"#;
+    let source = r#"button(id).tooltip("吾輩").child(('"', say!("猫"), x::Tooltip::new("名前")))"#;
     let found = literals(source);
     let found: Vec<_> = found
         .iter()

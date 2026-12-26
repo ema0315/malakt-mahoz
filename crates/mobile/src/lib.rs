@@ -244,6 +244,28 @@ static VIEWS: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Speak {
+    speak: String,
+    chosen: Option<String>,
+}
+
+impl Speak {
+    fn run(&self, open: bool) -> Value {
+        let lang = malakt_words::choose(self.chosen.as_deref(), Some(&self.speak), open);
+        malakt_words::show(lang);
+        words_of(lang)
+    }
+}
+
+fn words_of(lang: malakt_words::Lang) -> Value {
+    match lang {
+        malakt_words::Lang::Ja => json!({"lang":lang.code(),"words":{}}),
+        malakt_words::Lang::En => json!({"lang":lang.code(),"words":malakt_words::english()}),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Forget {
     forget: String,
 }
@@ -268,6 +290,9 @@ pub fn request(path: &str, input: &str) -> String {
 
 pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
     native::answer_as_a_phone();
+    if let Ok(speak) = serde_json::from_str::<Speak>(input) {
+        return speak.run(malakt_words::ENGLISH_IS_OPEN).to_string();
+    }
     if let Ok(ask) = serde_json::from_str::<Forget>(input) {
         return forget(&ask.forget)
             .unwrap_or_else(|e| json!({"error":told(&e)}))
@@ -392,4 +417,23 @@ pub(crate) fn web() -> ureq::Agent {
         )
         .build()
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_gets_every_word_in_english_and_none_in_japanese() {
+        let english = words_of(malakt_words::Lang::En);
+        assert_eq!(english["words"]["保存"], "Save");
+        let japanese = words_of(malakt_words::Lang::Ja);
+        assert_eq!(japanese, json!({"lang":"ja","words":{}}));
+    }
+
+    #[test]
+    fn a_phone_in_english_stays_japanese_until_english_is_open() {
+        let speak: Speak = serde_json::from_str(r#"{"speak":"en-US"}"#).unwrap();
+        assert_eq!(speak.run(false)["lang"], "ja");
+    }
 }

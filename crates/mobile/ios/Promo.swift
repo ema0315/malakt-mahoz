@@ -11,7 +11,7 @@ extension Mobile {
         promoting = false
         do { _ = try connections.read(profile) } catch { return }
         guard !mirrored, !base.flag("aiPromoHidden"), window.place.kind != "bot", !Seat(m: self).served().ready else { return }
-        layers.dialog("あなただけのボットです") { [self] layer in Promo(m: self, layer: layer) }
+        layers.dialog(tr("あなただけのボットです")) { [self] layer in Promo(m: self, layer: layer) }
     }
 }
 
@@ -25,7 +25,7 @@ extension Mobile {
         guard dressing, !promoting, !locked, !base.isEmpty, layers.stack.isEmpty else { return }
         dressing = false
         guard !mirrored else { return }
-        layers.dialog("見た目を選びましょう", width: 680, bare: true) { [self] layer in FirstLook(m: self, layer: layer) }
+        layers.dialog(tr("見た目を選びましょう"), width: 680, bare: true) { [self] layer in FirstLook(m: self, layer: layer) }
     }
 }
 
@@ -39,7 +39,7 @@ private struct FirstLook: View {
         let _ = look
         VStack(alignment: .leading, spacing: s(4)) {
             Scroll { Themes(m: m, row: row, saves: false).wide().padding(.horizontal, s(4)) }
-            Foot { Btn("始める", fill: .primary, tag: "first-look-done") { m.layers.close(layer) } }.padding(.horizontal, s(4))
+            Foot { Btn(tr("始める"), fill: .primary, tag: "first-look-done") { m.layers.close(layer) } }.padding(.horizontal, s(4))
         }
         .task(id: m.stamp) {
             do {
@@ -61,18 +61,18 @@ private struct Promo: View {
         VStack(alignment: .leading, spacing: s(4)) {
             HStack(spacing: s(3)) {
                 Icon("bot", size: s(8), tint: C.primary)
-                Quiet("ボットがタスクの追加・管理・更新をしてくれます。", size: Size.SM)
+                Quiet(tr("ボットがタスクの追加・管理・更新をしてくれます。"), size: Size.SM)
             }
             ForEach(offered, id: \.selfID) { row in
                 PickRow(tag: "ai-promo-\(row.selfID)", label: m.called(row), on: picked == row.selfID, mark: Badged(row)) { Seat(m: m).service(row.selfID) }
             }
             Foot {
-                Btn("二度と表示しない", tag: "ai-promo-never") {
+                Btn(tr("二度と表示しない"), tag: "ai-promo-never") {
                     m.act("hide_ai_promo", ["on": true])
                     m.layers.close(layer)
                 }
-                Btn("キャンセル", tag: "ai-promo-cancel") { m.layers.close(layer) }
-                Btn("botsを開く", "bot", fill: .primary, tag: "ai-promo-open") {
+                Btn(tr("キャンセル"), tag: "ai-promo-cancel") { m.layers.close(layer) }
+                Btn(tr("botsを開く"), "bot", fill: .primary, tag: "ai-promo-open") {
                     let chosen = picked
                     m.layers.close(layer)
                     m.openChat("")
