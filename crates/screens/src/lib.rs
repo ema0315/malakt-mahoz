@@ -114,7 +114,7 @@ pub fn told(error: &anyhow::Error) -> String {
         }
         line = said;
     }
-    let wrong = say!("入力が正しくありません: {what}", what = "");
+    let wrong = say!("入力が正しくありません: {why}", why = "");
     line.strip_prefix(&wrong).unwrap_or(line).to_owned()
 }
 
@@ -155,7 +155,10 @@ mod tests {
                     "missing field `id` at line 1",
                     "Couldn't finish. Reopen the app and try again",
                 ),
-                ("Can't open the chat: os error 2", "Can't open the chat"),
+                (
+                    "Couldn't open the chat: os error 2",
+                    "Couldn't open the chat",
+                ),
                 (
                     "Couldn't read the file: os error 2",
                     "Couldn't read the file",
