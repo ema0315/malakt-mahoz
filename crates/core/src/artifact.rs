@@ -541,7 +541,7 @@ fn read(conn: &Connection, id: &str) -> Result<Artifact> {
     ))?
     .query_row(params![id], from_row)
     .optional()?
-    .ok_or_else(|| Error::NotFound(say!("アーティファクト {id}", id)))
+    .ok_or_else(|| Error::NotFound(say!("アーティファクト"; "in").into()))
 }
 
 fn found(conn: &Connection, id: &str) -> Result<Option<Artifact>> {
@@ -652,13 +652,17 @@ fn direct_in(conn: &Connection, id: &str) -> Result<String> {
 fn page_in(conn: &Connection, id: &str, part: Option<&str>) -> Result<String> {
     let id = shown_part(conn, id, part)?;
     let shelf = |id: &str| found(conn, id);
-    let shown = shelf(&id)?.ok_or_else(|| Error::NotFound(say!("アーティファクト {id}", id)))?;
+    let shown =
+        shelf(&id)?.ok_or_else(|| Error::NotFound(say!("アーティファクト"; "in").into()))?;
     page(&shelf, &shown)
 }
 
 impl Store {
     pub fn artifact(&self, id: &str) -> Result<Artifact> {
-        read(&self.conn, id)
+        read(&self.conn, id).map_err(|error| match error {
+            Error::NotFound(_) => self.missing(id, say!("アーティファクト"; "in")),
+            error => error,
+        })
     }
 
     pub fn artifacts(&self) -> Result<Vec<Info>> {
@@ -666,7 +670,9 @@ impl Store {
             "SELECT {INFO_COLUMNS} FROM artifacts ORDER BY updated_at DESC, id DESC"
         ))?;
         let rows = stmt.query_map([], info_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.title)));
+        Ok(listed)
     }
 
     pub fn task_artifacts(&self, task: &str) -> Result<Vec<Info>> {
@@ -674,7 +680,9 @@ impl Store {
             "SELECT {INFO_COLUMNS} FROM artifacts WHERE task_id = ?1 ORDER BY created_at, id"
         ))?;
         let rows = stmt.query_map(params![task], info_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.title)));
+        Ok(listed)
     }
 
     pub(crate) fn all_artifacts(&self) -> Result<Vec<Artifact>> {
@@ -1243,7 +1251,7 @@ impl Store {
             .conn
             .execute("DELETE FROM artifacts WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(say!("アーティファクト {id}", id)));
+            return Err(self.missing(id, say!("アーティファクト"; "in")));
         }
         Ok(())
     }

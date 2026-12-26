@@ -315,7 +315,7 @@ impl Store {
         ))?;
         let rows = stmt.query_map([], from_row)?;
         let bots = rows.collect::<rusqlite::Result<Vec<AiBot>>>()?;
-        self.know_bots(&bots);
+        self.know(bots.iter().map(|bot| (&bot.id, &bot.name)));
         Ok(bots)
     }
 
@@ -324,7 +324,7 @@ impl Store {
             .prepare_cached(&format!("SELECT {COLUMNS} FROM ai_bots WHERE id = ?1"))?
             .query_row(params![id], from_row)
             .optional()?
-            .ok_or_else(|| self.missing_bot(id))
+            .ok_or_else(|| self.missing(id, "bot"))
     }
 
     pub fn main_ai_bot(&self) -> Result<AiBot> {
@@ -507,7 +507,7 @@ impl Store {
         let mut order: Vec<&str> = Vec::new();
         for id in ids {
             if !all.iter().any(|b| &b.id == id) {
-                return Err(self.missing_bot(id));
+                return Err(self.missing(id, "bot"));
             }
             if !order.contains(&id.as_str()) {
                 order.push(id);

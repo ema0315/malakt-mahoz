@@ -436,7 +436,9 @@ impl Store {
             "SELECT {COLUMNS} FROM schedules WHERE workspace_id IS ?1 ORDER BY position, id"
         ))?;
         let rows = stmt.query_map(params![workspace], from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.title)));
+        Ok(listed)
     }
 
     pub fn all_schedules(&self) -> Result<Vec<Schedule>> {
@@ -444,7 +446,9 @@ impl Store {
             "SELECT {COLUMNS} FROM schedules ORDER BY position, id"
         ))?;
         let rows = stmt.query_map([], from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.title)));
+        Ok(listed)
     }
 
     pub fn schedule(&self, id: &str) -> Result<Schedule> {
@@ -452,7 +456,7 @@ impl Store {
             .prepare_cached(&format!("SELECT {COLUMNS} FROM schedules WHERE id = ?1"))?
             .query_row(params![id], from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(say!("定時タスク {id}", id)))
+            .ok_or_else(|| self.missing(id, say!("定時タスク"; "in")))
     }
 
     pub fn create_schedule(
@@ -529,7 +533,7 @@ impl Store {
             let ids = clean_assignees(ids)?;
             let people = self.people()?;
             if let Some(id) = ids.iter().find(|id| !people.iter().any(|p| p.id == **id)) {
-                return Err(Error::NotFound(say!("担当者 {id}", id)));
+                return Err(self.missing(id, say!("担当者"; "in")));
             }
             if patch.task.is_none() {
                 s.task.roles = ids
@@ -588,7 +592,7 @@ impl Store {
             .conn
             .execute("DELETE FROM schedules WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(say!("定時タスク {id}", id)));
+            return Err(self.missing(id, say!("定時タスク"; "in")));
         }
         Ok(())
     }
@@ -899,7 +903,9 @@ impl Store {
              ORDER BY created_at, id"
         ))?;
         let rows = stmt.query_map(params![schedule_id], file_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let listed: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub(crate) fn all_schedule_files(&self) -> Result<Vec<ScheduleFile>> {
@@ -950,7 +956,7 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?
-            .ok_or_else(|| Error::NotFound(say!("定時タスクの添付 {id}", id)))?;
+            .ok_or_else(|| self.missing(id, say!("定時タスクの添付"; "in")))?;
         self.blob(&hash)
     }
 
@@ -959,7 +965,7 @@ impl Store {
             .conn
             .execute("DELETE FROM schedule_files WHERE id = ?1", params![id])?;
         if n == 0 {
-            return Err(Error::NotFound(say!("定時タスクの添付 {id}", id)));
+            return Err(self.missing(id, say!("定時タスクの添付"; "in")));
         }
         Ok(())
     }
