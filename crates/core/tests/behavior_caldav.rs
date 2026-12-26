@@ -460,3 +460,37 @@ fn a_task_also_shown_in_another_workspace_keeps_its_server_copy_when_unlinked_an
         .is_empty());
     assert_eq!(server.objects.len(), 1);
 }
+
+#[test]
+fn a_task_completed_on_the_server_then_reopened_here_reaches_a_second_store_as_open() {
+    let (mut s, account, w) = setup();
+    let t = s
+        .create_task(Some(&w.id), &TaskDraft::titled("k4vt"))
+        .unwrap();
+    let mut server = Memory::new();
+    sync(&mut s, &account, &mut server);
+    let href = server.objects.keys().next().unwrap().clone();
+
+    let done = server.objects[&href]
+        .1
+        .replace("STATUS:NEEDS-ACTION", "STATUS:COMPLETED");
+    server.edit(&href, &done);
+    sync(&mut s, &account, &mut server);
+    assert_eq!(find(&s, &w, "k4vt").status, Status::Completed);
+
+    s.set_task_status(&t.id, Status::NeedsAction).unwrap();
+    sync(&mut s, &account, &mut server);
+    assert!(server.objects[&href].1.contains("STATUS:NEEDS-ACTION"));
+    assert_eq!(server.objects.len(), 1);
+
+    let (mut other, other_account, other_w) = setup();
+    sync(&mut other, &other_account, &mut server);
+    assert_eq!(find(&other, &other_w, "k4vt").status, Status::NeedsAction);
+    assert_eq!(
+        other
+            .tasks(other_w.id.as_str(), &Default::default())
+            .unwrap()
+            .len(),
+        1
+    );
+}
