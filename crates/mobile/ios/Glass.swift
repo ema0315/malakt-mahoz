@@ -202,7 +202,7 @@ private struct Paned: ViewModifier {
             .environment(\.appeared, true)
             .modifier(Trimmed(corner: corner, scrolls: scrolls))
             .overlay(Rim(corner: corner, line: line, tinted: tint != nil, inside: inside))
-            .opacity(appeared ? 1 : 0.02)
+            .modifier(Fade(shown: appeared))
             .background(under)
     }
 
@@ -241,7 +241,22 @@ extension View {
 
 extension View {
     @ViewBuilder func fades(_ shown: Bool) -> some View {
-        if Look.solid { opacity(shown ? 1 : 0.02) } else { environment(\.appeared, shown) }
+        if Look.solid { modifier(Fade(shown: shown)) } else { environment(\.appeared, shown) }
+    }
+}
+
+private struct Fade: ViewModifier {
+    let shown: Bool
+    @State private var settling = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(!shown ? 0.02 : settling ? 0.999 : 1)
+            .onChange(of: shown) { now in
+                settling = now
+                guard now else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { settling = false }
+            }
     }
 }
 
