@@ -151,7 +151,7 @@ class Browsing(app: Context) {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) fault = error.description?.toString().orEmpty().ifEmpty { "ページを開けませんでした" }
+                if (request.isForMainFrame) fault = error.description?.toString().orEmpty().ifEmpty { tr("ページを開けませんでした") }
             }
         }
         webChromeClient = object : WebChromeClient() {
@@ -180,7 +180,7 @@ class Browsing(app: Context) {
 
     fun go(text: String) {
         val url = typedURL(text)
-        if (url == null) fault = "HTTPS の URL を入力してください" else show(url.toString())
+        if (url == null) fault = tr("HTTPS の URL を入力してください") else show(url.toString())
     }
 
     private fun show(url: String) {
@@ -236,7 +236,7 @@ class Browsing(app: Context) {
                     if (!cookie.isNullOrEmpty()) link.setRequestProperty("Cookie", cookie)
                     link.connectTimeout = 15_000
                     link.readTimeout = 30_000
-                    check(link.responseCode == 200) { "ダウンロードできませんでした" }
+                    check(link.responseCode == 200) { tr("ダウンロードできませんでした") }
                     val type = link.contentType?.substringBefore(';')?.trim().orEmpty().ifEmpty { "application/octet-stream" }
                     val name = URLUtil.guessFileName(url, link.getHeaderField("Content-Disposition"), type)
                     val to = place(name, type)
@@ -249,7 +249,7 @@ class Browsing(app: Context) {
                 saved.name
             }
         } catch (failure: Exception) {
-            m.fetched.run(profile, "failed", "id" to id, "why" to (failure.message ?: "ダウンロードできませんでした"))
+            m.fetched.run(profile, "failed", "id" to id, "why" to (failure.message ?: tr("ダウンロードできませんでした")))
             throw failure
         } finally { busy = false }
     }
@@ -265,7 +265,7 @@ private fun folder(context: Context, tree: Uri, sub: String): Uri {
     context.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, root), columns, null, null, null)?.use { rows ->
         while (rows.moveToNext()) if (rows.getString(0) == sub) return DocumentsContract.buildDocumentUriUsingTree(tree, rows.getString(1))
     }
-    return DocumentsContract.createDocument(context.contentResolver, whole, DocumentsContract.Document.MIME_TYPE_DIR, sub) ?: error("フォルダーを作成できませんでした")
+    return DocumentsContract.createDocument(context.contentResolver, whole, DocumentsContract.Document.MIME_TYPE_DIR, sub) ?: error(tr("フォルダーを作成できませんでした"))
 }
 
 @Composable
@@ -284,7 +284,7 @@ fun BrowserPage(m: Mobile, window: Window) {
     val pick = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) m.run {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            m.say("${browsing.save(m) { _, _ -> uri }} を保存しました")
+            m.say(tr("{name} を保存しました", "name" to browsing.save(m) { _, _ -> uri }))
         }
     }
     fun save() {
@@ -294,27 +294,27 @@ fun BrowserPage(m: Mobile, window: Window) {
         if (jobs.optBoolean("ask", true) || tree.isNullOrEmpty()) pick.launch(URLUtil.guessFileName(url, null, null))
         else m.run {
             val name = browsing.save(m) { name, type ->
-                DocumentsContract.createDocument(context.contentResolver, folder(context, Uri.parse(tree), jobs.text("folder")), type, name) ?: error("ファイルを作成できませんでした")
+                DocumentsContract.createDocument(context.contentResolver, folder(context, Uri.parse(tree), jobs.text("folder")), type, name) ?: error(tr("ファイルを作成できませんでした"))
             }
-            m.say("$name を保存しました")
+            m.say(tr("{name} を保存しました", "name" to name))
         }
     }
     Column(Modifier.fillMaxSize().foot().testTag("browser-page")) {
         Line(Modifier.fillMaxWidth().height(s(9)).padding(horizontal = s(2)), s(.5f)) {
-            Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = "戻る", tag = "browser-back", enabled = browsing.back) { browsing.web.goBack() }
-            Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = "進む", tag = "browser-forward", enabled = browsing.forward) { browsing.web.goForward() }
-            if (browsing.loading) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "読み込みを止める", tag = "browser-stop") { browsing.web.stopLoading() }
-            else Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = "読み込み直す", tag = "browser-reload", enabled = browsing.page != null || browsing.fault.isNotEmpty()) { browsing.again() }
+            Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("戻る"), tag = "browser-back", enabled = browsing.back) { browsing.web.goBack() }
+            Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = tr("進む"), tag = "browser-forward", enabled = browsing.forward) { browsing.web.goForward() }
+            if (browsing.loading) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("読み込みを止める"), tag = "browser-stop") { browsing.web.stopLoading() }
+            else Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = tr("読み込み直す"), tag = "browser-reload", enabled = browsing.page != null || browsing.fault.isNotEmpty()) { browsing.again() }
             Entry(
-                typing ?: browsing.page.orEmpty(), { typing = it }, Modifier.weight(1f).padding(horizontal = s(1)), "URL を入力、または検索", "URL", "browser-url",
+                typing ?: browsing.page.orEmpty(), { typing = it }, Modifier.weight(1f).padding(horizontal = s(1)), tr("URL を入力、または検索"), "URL", "browser-url",
                 small = true, focus = focus, all = true, kind = KeyboardType.Uri, action = ImeAction.Go, leave = { typing = null },
             ) {
                 typing?.takeIf { it.isNotBlank() }?.let(browsing::go)
                 manager.clearFocus()
             }
-            Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = "ブラウザで開く", tag = "browser-external", enabled = browsing.page != null) { browsing.page?.let(m::browse) }
+            Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = tr("ブラウザで開く"), tag = "browser-external", enabled = browsing.page != null) { browsing.page?.let(m::browse) }
             FetchedButton(m)
-            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "操作", tag = "browser-menu", enabled = browsing.page != null, place = { at ->
+            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("操作"), tag = "browser-menu", enabled = browsing.page != null, place = { at ->
                 m.run {
                     val translation = m.send(native("page_menu", "url" to browsing.page.orEmpty()))
                     m.layers.menu(at, choices(m, browsing, context, translation), Corner.TopRight)
@@ -327,16 +327,16 @@ fun BrowserPage(m: Mobile, window: Window) {
             Line(Modifier.fillMaxWidth().bottomLine().padding(s(3), s(1))) {
                 Icon("file-down", size = rem(.875f), tint = C.mutedText)
                 Txt(Uri.parse(url).lastPathSegment ?: Uri.parse(url).host.orEmpty(), Modifier.weight(1f), Size.XS, lines = 1)
-                if (sameSite(browsing.page, url)) Chip("ログインを使う", browsing.signed, tag = "download-signed") { browsing.signed = !browsing.signed }
-                Btn("保存", fill = Fill.Primary, size = Big.S, tag = "download-save", busy = browsing.busy) { save() }
-                RemoveX("閉じる", "download-close") { browsing.offer(null) }
+                if (sameSite(browsing.page, url)) Chip(tr("ログインを使う"), browsing.signed, tag = "download-signed") { browsing.signed = !browsing.signed }
+                Btn(tr("保存"), fill = Fill.Primary, size = Big.S, tag = "download-save", busy = browsing.busy) { save() }
+                RemoveX(tr("閉じる"), "download-close") { browsing.offer(null) }
             }
         }
         if (browsing.finding) FindBar(browsing)
         Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
             if (browsing.fault.isNotEmpty()) Column(Modifier.padding(s(4)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
                 Txt(browsing.fault, color = C.danger, align = TextAlign.Center)
-                Btn("もう一度開く", "rotate-cw", fill = Fill.Ghost, size = Big.S, tag = "browser-retry") { browsing.again() }
+                Btn(tr("もう一度開く"), "rotate-cw", fill = Fill.Ghost, size = Big.S, tag = "browser-retry") { browsing.again() }
             }
             else if (browsing.page == null && !browsing.loading) Box(Modifier.fillMaxSize().tap { focus.requestFocus() }, Alignment.Center) { Icon("globe", size = s(8), tint = C.mutedText) }
             else key(browsing) {
@@ -357,11 +357,11 @@ fun BrowserPage(m: Mobile, window: Window) {
 }
 
 private fun choices(m: Mobile, browsing: Browsing, context: Context, translation: JSONObject) = listOf(
-    Choice("ページ内を検索", "search") { browsing.finding = true },
+    Choice(tr("ページ内を検索"), "search") { browsing.finding = true },
     Choice(translation.text("name"), "languages") { browsing.go(translation.text("to")) },
-    Choice("印刷", "printer") { m.attempt { browsing.print(context) } },
-    Choice("URL をコピー", "copy") { m.copy(browsing.page.orEmpty(), "コピーしました") },
-    Choice("保存", "file-down") { browsing.offer(browsing.page) },
+    Choice(tr("印刷"), "printer") { m.attempt { browsing.print(context) } },
+    Choice(tr("URL をコピー"), "copy") { m.copy(browsing.page.orEmpty(), tr("コピーしました")) },
+    Choice(tr("保存"), "file-down") { browsing.offer(browsing.page) },
 )
 
 @Composable
@@ -375,12 +375,12 @@ private fun FindBar(browsing: Browsing) {
                 text = it
                 browsing.find(it)
             },
-            Modifier.weight(1f).padding(horizontal = s(1)), "ページ内を検索", tag = "browser-find", icon = "search", small = true, focus = focus, action = ImeAction.Search,
+            Modifier.weight(1f).padding(horizontal = s(1)), tr("ページ内を検索"), tag = "browser-find", icon = "search", small = true, focus = focus, action = ImeAction.Search,
         ) { browsing.web.findNext(true) }
-        if (browsing.missing) Txt("見つかりません", size = Size.XS, color = C.danger)
-        Btn(icon = "chevron-up", fill = Fill.Ghost, size = Big.S, tip = "前を検索", tag = "browser-find-previous") { browsing.web.findNext(false) }
-        Btn(icon = "chevron-down", fill = Fill.Ghost, size = Big.S, tip = "次を検索", tag = "browser-find-next") { browsing.web.findNext(true) }
-        Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "閉じる", tag = "browser-find-close") {
+        if (browsing.missing) Txt(tr("見つかりません"), size = Size.XS, color = C.danger)
+        Btn(icon = "chevron-up", fill = Fill.Ghost, size = Big.S, tip = tr("前を検索"), tag = "browser-find-previous") { browsing.web.findNext(false) }
+        Btn(icon = "chevron-down", fill = Fill.Ghost, size = Big.S, tip = tr("次を検索"), tag = "browser-find-next") { browsing.web.findNext(true) }
+        Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("閉じる"), tag = "browser-find-close") {
             browsing.find("")
             browsing.finding = false
         }
